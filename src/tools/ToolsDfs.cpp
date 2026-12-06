@@ -544,12 +544,15 @@ namespace dragon
 		return ErrorNoError;
 	}
 
-	// The kernel as a file (Drake loads it at 0x01410000, at most 1 MiB), and the DPT boot
-	// header (0xF1C4, then 0xFF) in the partition's first 32 bytes, which DFS never uses.
+	// The kernel as a file, and the DPT boot header (0xF1C4, then 0xFF) in the partition's first 32
+	// bytes, which DFS never uses. Drake loads a DRX kernel anywhere between itself and the heap
+	// (at most 10 MiB: its MAX_KERNEL0_SIZE), a raw one at 0x01410000 (at most 1 MiB: the DPT's
+	// CodeSize).
 	i32 Tools::dfs_install_kernel(dfs::Volume* vol, const String& hostPath, const String& path, bool bootFlag)
 	{
 		const u32 HeaderSize = 32;
-		const u32 MaxKernelSize = 1048576;
+		const u32 MaxDrxKernelSize = 10 * 1048576;
+		const u32 MaxRawKernelSize = 1048576;
 		stdvec<u8> data;
 		String error = "";
 		if (!storage::readFile(hostPath, data, error))
@@ -557,6 +560,8 @@ namespace dragon
 		// Built with --header KERNEL0_BOOT: the file has the header, Drake only wants the code.
 		if (data.size() >= HeaderSize && data[0] == 0xF1 && data[1] == 0xC4)
 			data.erase(data.begin(), data.begin() + HeaderSize);
+		const bool drx = data.size() >= 4 && data[0] == 'D' && data[1] == 'R' && data[2] == 'X' && data[3] == '1';
+		const u32 MaxKernelSize = drx ? MaxDrxKernelSize : MaxRawKernelSize;
 		if (data.empty() || data.size() > MaxKernelSize)
 			return dfs_fail(String("the kernel must be 1 to ").add(MaxKernelSize).add(" bytes (it is ").add(cast<u64>(data.size())).add(")"));
 		const std::string target = path.cpp_str();
