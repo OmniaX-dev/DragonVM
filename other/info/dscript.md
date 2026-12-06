@@ -171,26 +171,39 @@ it; `drun --unix-time <seconds>` fixes it for tests). A DragonOS program asks th
 libstd's `std::time::millis()`, `cycles()`, `unix_time()`, `sleep(ms)` and `std::time::Timer`
 (system calls).
 
-The calendar is libcore's (no clock: it works with the times it is given): `std::time::DateTime`,
-a moment in time like `ostd::Date` (1970 to 2106-02-07, the timer's `u32`):
+The calendar is libcore's (no clock: it works with the times it is given):
+`std::time::BasicDateTime<A>`, `ostd::Date` with the same subs and operators (1970 to 2106-02-07,
+the timer's `u32`). A owns the format's text: libstd's `std::time::DateTime` is
+`BasicDateTime<std::MallocAllocator>` (and `std::time::now()` is now); a kernel uses
+`BasicDateTime<dr::SystemAllocator>`.
 ```
-var now: std::time::DateTime(dr::time_get_unix());   // constructors: () 1970-01-01, (unix_seconds),
-var d: std::time::DateTime(1993, 12, 19, 18, 30);    //   (year, month, day, hour, minute, second) UTC
-var text: u8[32];
-d.setFormat("YYYY-MM-DD HH:Min:SS")->toString(text, 32);    // "1993-12-19 18:30:00"
-if (d.parse("01.02.2026", "DD.MM.YYYY")) ...          // strict; false: unchanged, not valid
-d.addDays(30)->addHours(-2);                        // addSeconds / Minutes / Hours / Days
+var d: std::time::DateTime(1993, 12, 19, 18, 30);     // (year, month, day, hour, minute, second) UTC
+d.format("YYYY-MM-DD HH:Min:SS");
+std::print(d.toString());                            // "1993-12-19 18:30:00"
+var p: std::time::DateTime("01.02.2026");            // parsed (format: DD.MM.YYYY by default)
+p = "02.02.2026";                                    // parsed with its format: isValid() tells
+if (p > d and p - d > 30) ...                        // compared; - gives whole days
+p += 7;                                              // + / - / += / -= days
+d.addDays(30).addHours(-2);                          // addSeconds / Minutes / Hours / Days
 ```
+- Constructors: `()` 1970-01-01 (ostd's is now: libcore has no clock), `(unix_seconds)`,
+  `(text, format = "DD.MM.YYYY")`, `(y, m, d, h = 0, mi = 0, s = 0)`. Not valid when it isn't one.
 - Format tokens (as in `ostd::Date`): `YYYY`, `YY` (parsed: 00..69 the 2000s), `MM`, `DD`, `HH` /
   `hh` (24h, padded / not), `Min` / `min`, `SS` / `ss`; anything else is literal text.
+- `toString` / `get` (a String), `format(fmt)`, `new_format(fmt)` (a copy), `getFormat`,
+  `truncateToFormat` / `new_truncateToFormat` (the fields the format doesn't show reset),
+  `= "text"`, `parse(text [, format]) -> bool`, `isValid`.
+- `==`, `!=`, `<`, `<=`, `>`, `>=` with another (the moments) or with a text (parsed with the
+  format: false, and `!=` true, when it isn't one).
 - `getYear`, `getMonth`, `getDay`, `getHour`, `getMinute`, `getSecond`, `getWeekDay` (0 Sunday),
-  `getDayOfYear`, `getFields(&y, &m, &d, &h, &mi, &s)`, `getUnixTime`, `setUnixTime`,
-  `set(y, m, d, h, mi, s) -> bool`, `isValid`, `compare(&other)` (-1 / 0 / 1), `equals`,
-  `daysUntil(&other)`.
-- `setTimeZone(minutes)`: a fixed UTC offset (no daylight saving) for the fields (the getters,
-  `set`, `parse`, `toString`); comparisons and arithmetic use the moment itself.
+  `getDayOfYear`, `getEpochSeconds`, `setEpochSeconds`, `set(y, m, d, h, mi, s) -> bool`.
+- `setTimeZone(minutes)` / `getTimeZoneOffsetMinutes`: a fixed UTC offset (no daylight saving)
+  for the fields (the getters, the constructor's, `set`, parsed text, `toString`); comparisons and
+  arithmetic use the moment itself.
+- `range(min, max, format, eRangeType)` (static): a Vector of every moment from min to max, a step
+  of the finest field the format shows (months and years by the calendar), each truncated to it.
 - The calendar: `is_leap_year`, `days_in_month`, `days_from_civil(y, m, d)` (days from 1970-01-01),
-  `civil_from_days(days, &y, &m, &d)`.
+  `civil_from_days(days, y, m, d)`.
 
 ### Supervisor and user mode (SDK)
 
@@ -294,7 +307,8 @@ var a: u32* = ages.get("bob");              // null: not there
 for (ref e in ages) { ... e.key ... e.value ... }       // in key order (a HashMap: none)
 var s: std::String = "Hello";
 s += ", ";
-s.appendf("{} times", 3);
+s.addf("{} times", 3).add('!');
+s.trim().toUpper();                         // ostd::String's subs: they change it, and chain
 std::print(s);                              // a String is a string where one is expected
 ```
 - Elements, keys and values are values: `push` / `set` take theirs (`own` parameters: a call's
@@ -319,11 +333,23 @@ std::print(s);                              // a String is a string where one is
   enums as they are; a `string` (`const u8*`) by its text (the map keeps the pointer, not a copy:
   `std::String` keys own their text); a struct by its `operator<`, `operator==` and
   `readonly sub hash() -> u32`.
-- `BasicString`: from a `string` (implicit), copies, `= "text"`, `c_str()` (never null) and the
-  implicit conversion to `string`, `len`, `empty`, `[i]`, `append`, `append_n`, `append_char`,
-  `append_int`, `append_uint(v, base)`, `appendf(fmt, ...)` (std::format), `+=` (a string or a
-  `u8`), `truncate`, `clear`, `reserve`, `find`, `find_char`, `contains`, `starts_with`,
-  `ends_with`, `substr(from, n)`, `==` / `<` with a string, `hash()`.
+- `BasicString`: `ostd::String`'s subs (same names, same meanings). From a `string` (implicit),
+  copies, `= "text"`, `c_str()` (never null) and the implicit conversion to `string`, `len`,
+  `empty`, `at(i)` / `[i]`, `==` / `!=` / `<` with a string, `+` (a new String), `+=` (a string or
+  a `u8`), `set`, `clr`, `clear`, a for-in over its bytes.
+  - Modifiers (they change it and return it: `s.trim().toLower()`): `ltrim`, `rtrim`, `trim`,
+    `toLower`, `toUpper`, `addPadding(len, c, ePaddingBehavior)`, `addLeftPadding`,
+    `addRightPadding`, `reverse`, `replaceAll`, `replaceFirst`, `put(i, c)`, `substr(start, end)`
+    (end excluded; -1: to the end), `fixedLength(len, fill, indicator)`, `addChar`, `addPtr`,
+    `add` (a string; a number: every integer type, `U64` / `I64`, `f32` with a precision; a `u8`
+    is a number: `addChar` adds a character). Each also as `new_...`: a changed copy.
+  - `toInt`, `toFloat`, `toBool`, `isBool`, `isNumeric(decimal)`, `isInt`, `isHex`, `isBin`,
+    `contains`, `startsWith`, `endsWith`, `count`, `indexOf`, `lastIndexOf` (a `u8` or a string;
+    -1: not there), `tokenize(delimiter, trim, allow_whitespace_only)` (a `Tokens`: `next`,
+    `previous`, `hasNext`, `count`, `getRawData`, a for-in); static `getHexStr`, `getBinStr`,
+    `duplicateChar`; `utf8` (`decode`, `encode`, `count_codepoints`, `is_valid`, `truncate`,
+    `next_codepoint_start`, ...).
+  - Beyond ostd: `addf(fmt, ...)` (std::format), `reserve`, `capacity`, `data`, `hash()`. No regex.
 
 ### Text formatting (libcore)
 
@@ -1357,7 +1383,9 @@ for (var v: i32* in values) *v *= 2; // v: T*
 for (auto item in list) { }          // a struct that is a range (below), or a pointer to one
 ```
 A struct is a range when it has these methods (a "cursor" `C` is any integer or pointer: an
-index, a node pointer, ...; `T` is the element's type, which gives `auto` its type):
+index, a node pointer, ...; `T` is the element's type, which gives `auto` its type; the loop uses
+the `next` and `get` taking one cursor, so others with those names, as a map's `get(key)` or a
+token list's `next()`, don't get in the way):
 ```
 sub begin() -> C            // the cursor of the first element
 sub end() -> C              // the cursor one past the last (compared with !=)

@@ -1,9 +1,15 @@
 #include(os/syscall.ds)
+#include(containers.ds)
 #import("libcore")
 
-// std::time, the clock part: the timer through system calls (the calendar and DateTime are in
-// libcore).
+// std::time, the clock part: the timer through system calls, and DateTime: libcore's
+// BasicDateTime (the calendar, formats, operators: see libcore's time.ds) with malloc / free.
 namespace std::time {
+	alias DateTime = BasicDateTime<MallocAllocator>;
+
+	// Now (the timer's Unix time), format DD.MM.YYYY: ostd::Date's default.
+	inline sub now() -> DateTime { return DateTime.new(unix_time()); }
+
 	// Milliseconds since the machine started (the timer device). Wraps after about 49.7 days:
 	// measure intervals as millis() - start, which stays right across the wrap.
 	inline sub millis() -> u32 {

@@ -1,8 +1,10 @@
 // The timer's Unix time (dr::time_get_unix, fixed by drun --unix-time) and libcore's std::time
-// (DateTime, the calendar).
-// drun-flags: --unix-time 1763200000
+// (BasicDateTime: ostd::Date's subs and operators; the calendar). The expected texts of the
+// ostd-style section are what ostd::Date gives for the same calls.
+// drun-flags: --boot --unix-time 1763200000
 // expect-rv: 0
 #import("dragon-sdk")
+alias DateTime = std::time::BasicDateTime<dr::SystemAllocator>;
 
 var g_failures: i32 = 0;
 
@@ -16,12 +18,11 @@ sub expect(var id: i32, var ok: bool) {
 	g_failures++;
 }
 
-sub text_is(var d: std::time::DateTime*, var fmt: string, var expected: string) -> bool {
-	var buff: u8[48];
-	d->setFormat(fmt)->toString(buff, 48);
-	var ok: bool = std::strcmp(buff, expected) == 0;
+sub text_is(var d: ref DateTime, var fmt: string, var expected: string) -> bool {
+	var text = d.format(fmt).toString();
+	var ok: bool = text == expected;
 	if (not ok) {
-		debug_print(buff);
+		debug_print(text);
 		debug_print(" != ");
 		debug_print(expected);
 		debug_print("\n");
@@ -33,33 +34,33 @@ sub main() -> i32 {
 	// 1763200000 = 2025-11-15 09:46:40 UTC (a Saturday); the run takes a few machine seconds.
 	var t: u32 = dr::time_get_unix();
 	expect(1, t >= 1763200000 and t < 1763200000 + 60);
-	var now: std::time::DateTime(dr::time_get_unix());
-	expect(2, now.getUnixTime() >= 1763200000 and now.getYear() == 2025 and now.getMonth() == 11 and now.getDay() == 15);
+	var now: DateTime(dr::time_get_unix());
+	expect(2, now.getEpochSeconds() >= 1763200000 and now.getYear() == 2025 and now.getMonth() == 11 and now.getDay() == 15);
 
-	var d: std::time::DateTime(1763200000);
-	expect(10, text_is(&d, "YYYY-MM-DD HH:Min:SS", "2025-11-15 09:46:40"));
-	expect(11, text_is(&d, "DD.MM.YY hh:min:ss", "15.11.25 9:46:40"));
+	var d: DateTime(1763200000);
+	expect(10, text_is(d, "YYYY-MM-DD HH:Min:SS", "2025-11-15 09:46:40"));
+	expect(11, text_is(d, "DD.MM.YY hh:min:ss", "15.11.25 9:46:40"));
 	expect(12, d.getWeekDay() == 6 and d.getDayOfYear() == 319);
-	expect(13, text_is(&d, "[YYYY/MM] at hh", "[2025/11] at 9"));
+	expect(13, text_is(d, "[YYYY/MM] at hh", "[2025/11] at 9"));
 
 	// Calendar edges.
-	var e: std::time::DateTime(0);
-	expect(20, text_is(&e, "YYYY-MM-DD HH:Min:SS", "1970-01-01 00:00:00") and e.getWeekDay() == 4);
-	var last: std::time::DateTime(4294967295);
-	expect(21, text_is(&last, "YYYY-MM-DD HH:Min:SS", "2106-02-07 06:28:15"));
-	var leap: std::time::DateTime(2024, 2, 29, 23, 59, 59);
-	expect(22, leap.isValid() and text_is(&leap, "DD.MM.YYYY HH:Min:SS", "29.02.2024 23:59:59"));
+	var e: DateTime(0);
+	expect(20, text_is(e, "YYYY-MM-DD HH:Min:SS", "1970-01-01 00:00:00") and e.getWeekDay() == 4);
+	var last: DateTime(4294967295);
+	expect(21, text_is(last, "YYYY-MM-DD HH:Min:SS", "2106-02-07 06:28:15"));
+	var leap: DateTime(2024, 2, 29, 23, 59, 59);
+	expect(22, leap.isValid() and text_is(leap, "DD.MM.YYYY HH:Min:SS", "29.02.2024 23:59:59"));
 	leap.addSeconds(1);
-	expect(23, text_is(&leap, "DD.MM.YYYY HH:Min:SS", "01.03.2024 00:00:00"));
-	var noLeap: std::time::DateTime(2100, 2, 29);
+	expect(23, text_is(leap, "DD.MM.YYYY HH:Min:SS", "01.03.2024 00:00:00"));
+	var noLeap: DateTime(2100, 2, 29);
 	expect(24, not noLeap.isValid());
-	var y2000: std::time::DateTime(2000, 2, 29);
+	var y2000: DateTime(2000, 2, 29);
 	expect(25, y2000.isValid() and y2000.getDayOfYear() == 60);
-	var tooEarly: std::time::DateTime(1969, 12, 31, 23, 59, 59);
+	var tooEarly: DateTime(1969, 12, 31, 23, 59, 59);
 	expect(26, not tooEarly.isValid());
-	var tooLate: std::time::DateTime(2106, 2, 7, 6, 28, 16);
+	var tooLate: DateTime(2106, 2, 7, 6, 28, 16);
 	expect(27, not tooLate.isValid());
-	var bad: std::time::DateTime(2025, 13, 1);
+	var bad: DateTime(2025, 13, 1);
 	expect(28, not bad.isValid());
 	expect(29, std::time::days_in_month(1900, 2) == 28 and std::time::days_in_month(2000, 2) == 29);
 
@@ -69,48 +70,94 @@ sub main() -> i32 {
 		var y: i32;
 		var m: u32;
 		var dd: u32;
-		std::time::civil_from_days(day, &y, &m, &dd);
+		std::time::civil_from_days(day, y, m, dd);
 		if (std::time::days_from_civil(y, m, dd) != day)
 			okDays = false;
 	}
 	expect(30, okDays);
 
 	// Time zones: the fields move, the moment doesn't.
-	var z: std::time::DateTime(1763200000);
+	var z: DateTime(1763200000);
 	z.setTimeZone(-600);
-	expect(40, text_is(&z, "YYYY-MM-DD HH:Min", "2025-11-14 23:46") and z.getWeekDay() == 5);
+	expect(40, text_is(z, "YYYY-MM-DD HH:Min", "2025-11-14 23:46") and z.getWeekDay() == 5);
 	z.setTimeZone(330);
-	expect(41, text_is(&z, "HH:Min", "15:16") and z.getUnixTime() == 1763200000);
-	var zero: std::time::DateTime(0);
+	expect(41, text_is(z, "HH:Min", "15:16") and z.getEpochSeconds() == 1763200000);
+	var zero: DateTime(0);
 	zero.setTimeZone(-60);
-	expect(42, text_is(&zero, "YYYY-MM-DD HH", "1969-12-31 23"));
-	var local: std::time::DateTime(0);
+	expect(42, text_is(zero, "YYYY-MM-DD HH", "1969-12-31 23"));
+	var local: DateTime(0);
 	local.setTimeZone(120);
-	expect(43, local.set(2025, 11, 15, 11, 46, 40) and local.getUnixTime() == 1763200000);
+	expect(43, local.set(2025, 11, 15, 11, 46, 40) and local.getEpochSeconds() == 1763200000);
 
 	// Arithmetic and comparisons.
-	var a: std::time::DateTime(2025, 1, 31);
-	var b: std::time::DateTime(2025, 1, 31);
-	b.addDays(30)->addHours(5);
-	expect(50, text_is(&b, "DD.MM.YYYY HH", "02.03.2025 05"));
-	expect(51, a.daysUntil(&b) == 30 and b.daysUntil(&a) == -30);
-	expect(52, a.compare(&b) == -1 and b.compare(&a) == 1 and not a.equals(&b));
-	b.addHours(-5)->addDays(-30)->addMinutes(-1)->addMinutes(1);
-	expect(53, a.compare(&b) == 0 and a.equals(&b));
+	var a: DateTime(2025, 1, 31);
+	var b: DateTime(2025, 1, 31);
+	b.addDays(30).addHours(5);
+	expect(50, text_is(b, "DD.MM.YYYY HH", "02.03.2025 05"));
+	expect(51, b - a == 30 and a - b == -30);
+	expect(52, a < b and b > a and a <= b and not (a >= b) and a != b and not (a == b));
+	b.addHours(-5).addDays(-30).addMinutes(-1).addMinutes(1);
+	expect(53, a == b and a <= b and a >= b and not (a != b));
 
 	// Parsing.
-	var p: std::time::DateTime(0);
+	var p: DateTime(0);
 	expect(60, p.parse("19.12.1993") and p.getYear() == 1993 and p.getMonth() == 12 and p.getDay() == 19);
-	expect(61, p.parse("2026-02-01 7:05:09", "YYYY-MM-DD hh:Min:SS") and text_is(&p, "DD.MM.YYYY HH:Min:SS", "01.02.2026 07:05:09"));
-	var keep: u32 = p.getUnixTime();
-	p.setFormat("DD.MM.YYYY");
-	expect(62, not p.parse("12.19.93") and not p.isValid() and p.getUnixTime() == keep);
+	expect(61, p.parse("2026-02-01 7:05:09", "YYYY-MM-DD hh:Min:SS") and text_is(p, "DD.MM.YYYY HH:Min:SS", "01.02.2026 07:05:09"));
+	var keep: u32 = p.getEpochSeconds();
+	p.format("DD.MM.YYYY");
+	expect(62, not p.parse("12.19.93") and not p.isValid() and p.getEpochSeconds() == keep);
 	expect(63, not p.parse("31.04.2025"));
 	expect(64, not p.parse("01.01.2025 "));
 	expect(65, not p.parse("1.01.2025"));
 	expect(66, p.parse("05.06.07", "DD.MM.YY") and p.getYear() == 2007 and p.isValid());
 	expect(67, p.parse("05.06.85") and p.getYear() == 1985);
-	expect(68, p.parse("12:30", "HH:Min") and text_is(&p, "YYYY-MM-DD HH:Min", "1970-01-01 12:30"));
+	expect(68, p.parse("12:30", "HH:Min") and text_is(p, "YYYY-MM-DD HH:Min", "1970-01-01 12:30"));
 	expect(69, not p.parse("24:00", "HH:Min"));
+
+	// ostd::Date style: constructors, formats, operators, range.
+	var o: DateTime(2026, 11, 26, 12, 30, 5);
+	expect(70, text_is(o, "YYYY-MM-DD HH:Min:SS", "2026-11-26 12:30:05") and o.get() == "2026-11-26 12:30:05");
+	expect(71, o.new_format("DD.MM.YY hh:min:ss").toString() == "26.11.26 12:30:5" and o.getFormat() == "YYYY-MM-DD HH:Min:SS");
+	var later = o + 40;
+	expect(72, later.toString() == "2027-01-05 12:30:05" and later - o == 40 and (later - 40) == o and o.toString() == "2026-11-26 12:30:05");
+	later -= 40;
+	later += 1;
+	expect(73, later - o == 1);
+	var month = o.new_format("MM.YYYY").truncateToFormat();
+	expect(74, month.new_format("YYYY-MM-DD HH:Min:SS").toString() == "2026-11-01 00:00:00" and o.new_truncateToFormat() == o);
+	expect(75, o == "2026-11-26 12:30:05" and o < "2026-11-26 12:30:06" and not (o >= "bad") and o != "bad" and o > "2026-11-26 12:30:04");
+	expect(76, o <= "2026-11-26 12:30:05" and o >= "2026-11-26 12:30:05" and not (o != "2026-11-26 12:30:05"));
+	var parsed: DateTime("19.12.1993");
+	expect(77, parsed.isValid() and parsed.getYear() == 1993 and parsed.getFormat() == "DD.MM.YYYY");
+	var fmtd: DateTime("1993-12-19", "YYYY-MM-DD");
+	var wrong: DateTime("12.19.93");
+	expect(78, fmtd == parsed and not wrong.isValid() and wrong.getEpochSeconds() == 0);
+	parsed = "20.12.1993";
+	expect(79, parsed.isValid() and parsed - fmtd == 1);
+	parsed = "nope";
+	expect(80, not parsed.isValid() and parsed - fmtd == 1);
+	var copy: DateTime;
+	copy = o;
+	copy.format("DD");
+	expect(81, copy == o and copy.toString() == "26" and o.toString() == "2026-11-26 12:30:05");
+	var tz: DateTime(2026, 1, 1, 23, 30);
+	expect(82, tz.setTimeZone(60).format("YYYY-MM-DD HH:Min").toString() == "2026-01-02 00:30" and tz.getTimeZoneOffsetMinutes() == 60);
+	var start: DateTime(0);
+	expect(83, start.setEpochSeconds(1763200000).getEpochSeconds() == 1763200000 and start.isValid());
+
+	var months = DateTime.range(DateTime.new(2026, 1, 31), DateTime.new(2026, 4, 2), "MM.YYYY");
+	expect(90, months.size() == 4 and months[0].toString() == "01.2026" and months[3].toString() == "04.2026" and months[1].getDay() == 1);
+	var days = DateTime.range(DateTime.new(2026, 1, 1), DateTime.new(2026, 1, 4), "DD.MM", DateTime::eRangeType.Exclusive);
+	expect(91, days.size() == 2 and days[0].toString() == "02.01" and days[1].toString() == "03.01");
+	var hours = DateTime.range(DateTime.new(2026, 1, 1, 10), DateTime.new(2025, 12, 31, 22), "HH", DateTime::eRangeType.LeftInclusive);
+	expect(92, hours.size() == 12 and hours[0].new_format("DD HH").toString() == "31 22" and hours[11].new_format("DD HH").toString() == "01 09");
+	var years = DateTime.range(DateTime.new(2024, 6, 1), DateTime.new(2026, 1, 1), "YYYY", DateTime::eRangeType.RightInclusive);
+	expect(93, years.size() == 2 and years[0].toString() == "2025" and years[1].toString() == "2026");
+	var none = DateTime.range(DateTime.new(2026, 1, 1), DateTime.new(2026, 1, 1), "-", DateTime::eRangeType.Exclusive);
+	expect(94, none.size() == 0);
+	var sum: u32 = 0;
+	for (const ref m in months)
+		sum += m.getMonth();
+	expect(95, sum == 10);
 	return g_failures;
 }

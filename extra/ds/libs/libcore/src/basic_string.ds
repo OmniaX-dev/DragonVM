@@ -2,22 +2,252 @@
 // a struct with static alloc(size) -> void* and free(p), as BasicVector's). libstd's std::String is
 // BasicString<std::MallocAllocator>.
 //
-//     var s: std::String = "Hello";      // from a string (implicit)
-//     s += ", ";
-//     s.append("world");
-//     s.appendf(" {} times", 3);          // std::format's {} and % specs
-//     std::print(s);                      // a String is a string where one is expected (c_str())
-//     if (s == "Hello, world 3 times") ...
+// Its subs are ostd::String's (OmniaFramework), with the same names and meanings:
+//
+//     var s: std::String = "  Hello";     // from a string (implicit)
+//     s.trim().add(", ").add("world ").add(3);           // the modifiers change it, and chain
+//     var loud = s.new_toUpper();          // new_*: a changed copy, s stays as it is
+//     s.substr(0, 5);                      // [start, end): "Hello" (end -1: to the end)
+//     if (s == "Hello" and s.indexOf('l') == 2) ...
+//     for (auto word in "a, b, c".tokenize(","))   // Tokens: "a", "b", "c"
+//         std::print(word);
+//     std::print(s);                       // a String is a string where one is expected (c_str())
+//
+// Beyond ostd::String: addf (std::format's text, see va.ds), reserve / capacity / data, clear,
+// hash and operator< (a Map / HashMap key compares and hashes by its text), and add(U64 / I64)
+// for the 64-bit numbers there are. ostd's regex subs aren't here (libcore has no regex engine).
+//
+// Text parameters are `string`s: a literal, or a String (it converts to its c_str()), with no
+// copy made. Bytes and indices count bytes, as ostd's do (utf8 has the code point subs).
 //
 // The text always ends with a 0, so c_str() (and the implicit conversion) is a string for any sub
 // that reads one; it stays valid until the String changes or ends. Empty, it is "" (never null).
-// Copies copy the text; as a HashMap / Map key it compares and hashes by its text.
+// Copies copy the text.
 //
-// When the allocator has no memory: the subs returning bool return false and leave the text as it
-// was; a constructor or an assignment leaves it empty.
+// When the allocator has no memory, a modifier leaves the text as it was (reserve and addf say
+// so with false); a constructor or an assignment leaves it empty.
 namespace std {
 	template(A) {
 		struct BasicString {
+			// The words of a text (tokenize): next / previous walk them, and it is a range.
+			struct Tokens {
+				priv var m_tokens: BasicVector<BasicString<A>, A>;
+				priv var m_current_index: u32 = 0;
+
+				sub new() { this->m_current_index = 0; }
+
+				readonly inline sub hasNext() -> bool { return this->m_tokens.size() > 0 and this->m_current_index < this->m_tokens.size(); }
+				readonly inline sub hasPrevious() -> bool { return this->m_tokens.size() > 0 and this->m_current_index > 0; }
+				// The next word ("" when there is none).
+				sub next() -> BasicString<A> {
+					var out: BasicString<A>;
+					if (this->hasNext())
+						out = this->m_tokens[this->m_current_index++];
+					return out;
+				}
+				// The word before ("" when there is none).
+				sub previous() -> BasicString<A> {
+					var out: BasicString<A>;
+					if (this->hasPrevious())
+						out = this->m_tokens[--this->m_current_index];
+					return out;
+				}
+				readonly inline sub count() -> u32 { return this->m_tokens.size(); }
+				readonly inline sub getRawData() -> const ref BasicVector<BasicString<A>, A> { return this->m_tokens; }
+				readonly inline sub getCurrentIndex() -> u32 { return this->m_current_index; }
+				inline sub cycle() { this->m_current_index = 0; }
+				inline sub __add(var t: const ref BasicString<A>) { this->m_tokens.push(t); }
+
+				// (a range: for (auto word in tokens))
+				readonly inline sub begin() -> u32 { return 0; }
+				readonly inline sub end() -> u32 { return this->m_tokens.size(); }
+				readonly inline sub next(var i: u32) -> u32 { return i + 1; }
+				priv inline sub get(var i: u32) -> ref BasicString<A> { return this->m_tokens[i]; }
+				priv readonly inline sub get(var i: u32) -> const ref BasicString<A> { return this->m_tokens[i]; }
+			};
+
+			// How addPadding shares an odd number of padding characters: ForceEvenPositive adds
+			// one more (the text gets a character longer than asked), ForceEvenNegative one fewer,
+			// AllowOddExtraLeft / AllowOddExtraRight put the extra one on that side.
+			enum ePaddingBehavior: u8 { ForceEvenPositive = 1, ForceEvenNegative, AllowOddExtraLeft, AllowOddExtraRight };
+
+			// UTF-8, as ostd::String::utf8 (positions and lengths in bytes; a malformed sequence
+			// counts as one byte, decoded as U+FFFD).
+			struct utf8 {
+				// byte_pos, or the start of the code point it is in (len(): past the end).
+				static sub align_to_codepoint(var s: const ref BasicString<A>, var byte_pos: u32) -> u32 {
+					if (byte_pos >= s.len())
+						return s.len();
+					var i: u32 = byte_pos;
+					while (i > 0 and (s[i] & 0xC0) == 0x80)
+						i--;
+					return i;
+				}
+				// The start of the code point before byte_pos (0 at the start).
+				static sub prev_codepoint_start(var s: const ref BasicString<A>, var byte_pos: u32) -> u32 {
+					if (byte_pos == 0 or s.empty())
+						return 0;
+					var i: u32 = byte_pos > s.len() ? s.len() : byte_pos;
+					i--;
+					while (i > 0 and (s[i] & 0xC0) == 0x80)
+						i--;
+					return i;
+				}
+				// The start of the code point after the one at byte_pos (len() at the end).
+				static sub next_codepoint_start(var s: const ref BasicString<A>, var byte_pos: u32) -> u32 {
+					if (byte_pos >= s.len())
+						return s.len();
+					var result: u32 = byte_pos + codepoint_length(s, byte_pos);
+					return result > s.len() ? s.len() : result;
+				}
+				// The bytes of the code point at byte_pos (from its first byte: 1 for anything else,
+				// 0 past the end).
+				static sub codepoint_length(var s: const ref BasicString<A>, var byte_pos: u32) -> u8 {
+					if (byte_pos >= s.len())
+						return 0;
+					return lead_length(s[byte_pos]);
+				}
+				// The bytes a code point takes (0: beyond U+10FFFF).
+				static sub encode_length(var codepoint: u32) -> u8 {
+					if (codepoint < 0x80) return 1;
+					if (codepoint < 0x800) return 2;
+					if (codepoint < 0x10000) return 3;
+					if (codepoint <= 0x10FFFF) return 4;
+					return 0;
+				}
+
+				// The code point as text ("" beyond U+10FFFF).
+				static sub encode(var codepoint: u32) -> BasicString<A> {
+					var out: BasicString<A>;
+					add_codepoint(out, codepoint, false);
+					return out;
+				}
+				// The code points as text (surrogates and those beyond U+10FFFF are left out).
+				static sub encode(var codepoints: const ref BasicVector<u32, A>) -> BasicString<A> {
+					var out: BasicString<A>;
+					var total: u32 = 0;
+					for (const cp in codepoints)
+						total += encode_length(cp);
+					out.reserve(total);
+					for (const cp in codepoints)
+						add_codepoint(out, cp, true);
+					return out;
+				}
+				static sub decode(var s: const ref BasicString<A>) -> BasicVector<u32, A> {
+					var out: BasicVector<u32, A>;
+					out.reserve(s.len());
+					var i: u32 = 0;
+					while (i < s.len()) {
+						var c: u8 = s[i];
+						if (c < 0x80) {
+							out.push(c);
+							i++;
+							continue;
+						}
+						var expected: u32 = 0;
+						var codepoint: u32 = 0;
+						if ((c >> 5) == 0x6) { expected = 1; codepoint = c & 0x1F; }
+						else if ((c >> 4) == 0xE) { expected = 2; codepoint = c & 0x0F; }
+						else if ((c >> 3) == 0x1E) { expected = 3; codepoint = c & 0x07; }
+						else {
+							out.push(0xFFFD);
+							i++;
+							continue;
+						}
+						i++;
+						var ok: bool = true;
+						for (var k: u32 = 0; k < expected; k++) {
+							if (i >= s.len() or (s[i] & 0xC0) != 0x80) {
+								ok = false;
+								break;
+							}
+							codepoint = (codepoint << 6) | (s[i] & 0x3F);
+							i++;
+						}
+						out.push(ok ? codepoint : 0xFFFD);
+					}
+					return out;
+				}
+
+				static sub count_codepoints(var s: const ref BasicString<A>) -> u32 {
+					var count: u32 = 0;
+					for (var i: u32 = 0; i < s.len(); i++) {
+						if ((s[i] & 0xC0) != 0x80)
+							count++;
+					}
+					return count;
+				}
+				// Well formed: no stray or missing continuation bytes, no overlong forms, no
+				// surrogates, nothing beyond U+10FFFF.
+				static sub is_valid(var s: const ref BasicString<A>) -> bool {
+					var i: u32 = 0;
+					while (i < s.len()) {
+						var c: u8 = s[i];
+						if (c < 0x80) {
+							i++;
+							continue;
+						}
+						var expected: u32 = 0;
+						var codepoint: u32 = 0;
+						var min_codepoint: u32 = 0;
+						if ((c >> 5) == 0x6) { expected = 1; codepoint = c & 0x1F; min_codepoint = 0x80; }
+						else if ((c >> 4) == 0xE) { expected = 2; codepoint = c & 0x0F; min_codepoint = 0x800; }
+						else if ((c >> 3) == 0x1E) { expected = 3; codepoint = c & 0x07; min_codepoint = 0x10000; }
+						else
+							return false;
+						i++;
+						for (var k: u32 = 0; k < expected; k++) {
+							if (i >= s.len() or (s[i] & 0xC0) != 0x80)
+								return false;
+							codepoint = (codepoint << 6) | (s[i] & 0x3F);
+							i++;
+						}
+						if (codepoint < min_codepoint or codepoint > 0x10FFFF or (codepoint >= 0xD800 and codepoint <= 0xDFFF))
+							return false;
+					}
+					return true;
+				}
+				// The first max_codepoints code points of s.
+				static sub truncate(var s: const ref BasicString<A>, var max_codepoints: u32) -> BasicString<A> {
+					var i: u32 = 0;
+					var count: u32 = 0;
+					while (i < s.len() and count < max_codepoints) {
+						i = next_codepoint_start(s, i);
+						count++;
+					}
+					return s.new_substr(0, cast<i32>(i));
+				}
+
+				priv static sub lead_length(var c: u8) -> u8 {
+					if (c < 0x80) return 1;
+					if ((c >> 5) == 0x6) return 2;
+					if ((c >> 4) == 0xE) return 3;
+					if ((c >> 3) == 0x1E) return 4;
+					return 1;
+				}
+				priv static sub add_codepoint(var out: ref BasicString<A>, var cp: u32, var skip_surrogates: bool) {
+					if (cp < 0x80)
+						out.addChar(cast<u8>(cp));
+					else if (cp < 0x800) {
+						out.addChar(cast<u8>(0xC0 | (cp >> 6)));
+						out.addChar(cast<u8>(0x80 | (cp & 0x3F)));
+					}
+					else if (cp < 0x10000) {
+						if (skip_surrogates and cp >= 0xD800 and cp <= 0xDFFF)
+							return;
+						out.addChar(cast<u8>(0xE0 | (cp >> 12)));
+						out.addChar(cast<u8>(0x80 | ((cp >> 6) & 0x3F)));
+						out.addChar(cast<u8>(0x80 | (cp & 0x3F)));
+					}
+					else if (cp <= 0x10FFFF) {
+						out.addChar(cast<u8>(0xF0 | (cp >> 18)));
+						out.addChar(cast<u8>(0x80 | ((cp >> 12) & 0x3F)));
+						out.addChar(cast<u8>(0x80 | ((cp >> 6) & 0x3F)));
+						out.addChar(cast<u8>(0x80 | (cp & 0x3F)));
+					}
+				}
+			};
+
 			priv var m_data: u8*;		// null while it has no memory (the text is then "")
 			priv var m_len: u32;
 			priv var m_capacity: u32;	// bytes for the text, not counting the 0
@@ -27,13 +257,13 @@ namespace std {
 				this->m_data = null;
 				this->m_len = 0;
 				this->m_capacity = 0;
-				this->append(s);
+				this->add_bytes(s, strlen(s));
 			}
 			sub new(var o: const ref BasicString<A>) {
 				this->m_data = null;
 				this->m_len = 0;
 				this->m_capacity = 0;
-				this->append_n(o.c_str(), o.m_len);
+				this->add_bytes(o.c_str(), o.m_len);
 			}
 			sub del() {
 				if (this->m_data != null)
@@ -55,20 +285,46 @@ namespace std {
 				this->m_len = 0;
 				if (this->m_data != null)
 					this->m_data[0] = 0;
-				this->append(s);
+				this->add_bytes(s, strlen(s));
 			}
 
 			readonly inline sub c_str() -> string { return this->m_data != null ? this->m_data : ""; }
 			implicit readonly inline sub operator cast() -> string { return this->c_str(); }
 			readonly inline sub len() -> u32 { return this->m_len; }
 			readonly inline sub empty() -> bool { return this->m_len == 0; }
+			// Byte i, itself (s[i] = 'x' changes it; not past len()).
+			inline sub at(var i: u32) -> ref u8 { return this->m_data[i]; }
+			readonly inline sub at(var i: u32) -> const ref u8 { return this->c_str()[i]; }
+			inline sub operator[](var i: u32) -> ref u8 { return this->m_data[i]; }
+			readonly inline sub operator[](var i: u32) -> const ref u8 { return this->c_str()[i]; }
+
+			readonly inline sub operator==(var s: string) -> bool { return strcmp(this->c_str(), s) == 0; }
+			readonly inline sub operator!=(var s: string) -> bool { return strcmp(this->c_str(), s) != 0; }
+			readonly inline sub operator<(var s: string) -> bool { return strcmp(this->c_str(), s) < 0; }
+			readonly sub operator+(var s: string) -> BasicString<A> {
+				var out: BasicString<A> = *this;
+				out.add(s);
+				return out;
+			}
+			inline sub operator+=(var s: string) -> ref BasicString<A> { return this->add(s); }
+			inline sub operator+=(var c: u8) -> ref BasicString<A> { return this->addChar(c); }
+
+			inline sub clr() -> ref BasicString<A> { this->truncate_to(0); return *this; }
+			inline sub clear() { this->truncate_to(0); }
+			inline sub set(var s: string) -> ref BasicString<A> { *this = s; return *this; }
+			readonly inline sub getUTF8Codepoints() -> BasicVector<u32, A> { return utf8::decode(*this); }
+
+			// (a range of its bytes: for (auto c in s), for (ref c in s) to change them)
+			readonly inline sub begin() -> u32 { return 0; }
+			readonly inline sub end() -> u32 { return this->m_len; }
+			readonly inline sub next(var i: u32) -> u32 { return i + 1; }
+			priv inline sub get(var i: u32) -> ref u8 { return this->m_data[i]; }
+			priv readonly inline sub get(var i: u32) -> const ref u8 { return this->c_str()[i]; }
+
 			readonly inline sub capacity() -> u32 { return this->m_capacity; }
 			// Its bytes, to change them (not past len(); null while it has no memory).
 			inline sub data() -> u8* { return this->m_data; }
-
-			// Byte i, itself (s[i] = 'x' changes it; not past len()).
-			inline sub operator[](var i: u32) -> ref u8 { return this->m_data[i]; }
-			readonly inline sub operator[](var i: u32) -> const ref u8 { return this->c_str()[i]; }
+			readonly inline sub hash() -> u32 { return hash_text(this->c_str()); }
 
 			// Room for a text of n bytes. false: no memory.
 			sub reserve(var n: u32) -> bool {
@@ -87,8 +343,511 @@ namespace std {
 				return true;
 			}
 
+			// ---- Modifiers (they change the text, and return it for chaining) ----
+
+			// Without the spaces (' ', \t, \n, \v, \f, \r) at the start / at the end / at both.
+			sub ltrim() -> ref BasicString<A> {
+				var n: u32 = 0;
+				while (n < this->m_len and is_space(this->m_data[n]))
+					n++;
+				if (n > 0)
+					this->erase(0, n);
+				return *this;
+			}
+			sub rtrim() -> ref BasicString<A> {
+				var n: u32 = this->m_len;
+				while (n > 0 and is_space(this->m_data[n - 1]))
+					n--;
+				this->truncate_to(n);
+				return *this;
+			}
+			inline sub trim() -> ref BasicString<A> { return this->ltrim().rtrim(); }
+			// (ASCII letters)
+			sub toLower() -> ref BasicString<A> {
+				for (var i: u32 = 0; i < this->m_len; i++) {
+					if (this->m_data[i] >= 'A' and this->m_data[i] <= 'Z')
+						this->m_data[i] += 32;
+				}
+				return *this;
+			}
+			sub toUpper() -> ref BasicString<A> {
+				for (var i: u32 = 0; i < this->m_len; i++) {
+					if (this->m_data[i] >= 'a' and this->m_data[i] <= 'z')
+						this->m_data[i] -= 32;
+				}
+				return *this;
+			}
+			// Centered in new_string_length characters of c (see ePaddingBehavior for an odd
+			// number of them); nothing changes when it is that long already.
+			sub addPadding(var new_string_length: u32, var c: u8 = ' ', var padding_behavior: ePaddingBehavior = ePaddingBehavior.ForceEvenPositive) -> ref BasicString<A> {
+				if (this->m_len >= new_string_length)
+					return *this;
+				var diff: u32 = new_string_length - this->m_len;
+				var left: u32 = diff / 2;
+				var right: u32 = diff / 2;
+				if (diff % 2 != 0) {
+					if (padding_behavior == ePaddingBehavior.ForceEvenPositive) {
+						left++;
+						right++;
+					}
+					else if (padding_behavior == ePaddingBehavior.AllowOddExtraLeft)
+						left++;
+					else if (padding_behavior == ePaddingBehavior.AllowOddExtraRight)
+						right++;
+				}
+				return this->addLeftPadding(this->m_len + left, c).addRightPadding(this->m_len + right, c);
+			}
+			// c added at the start / at the end until it is new_string_length long.
+			sub addLeftPadding(var new_string_length: u32, var c: u8 = ' ') -> ref BasicString<A> {
+				if (this->m_len >= new_string_length or not this->reserve(new_string_length))
+					return *this;
+				var n: u32 = new_string_length - this->m_len;
+				memmove(this->m_data + n, this->m_data, this->m_len + 1);
+				memset(this->m_data, c, n);
+				this->m_len = new_string_length;
+				return *this;
+			}
+			sub addRightPadding(var new_string_length: u32, var c: u8 = ' ') -> ref BasicString<A> {
+				if (this->m_len >= new_string_length or not this->reserve(new_string_length))
+					return *this;
+				memset(this->m_data + this->m_len, c, new_string_length - this->m_len);
+				this->m_len = new_string_length;
+				this->m_data[this->m_len] = 0;
+				return *this;
+			}
+			sub reverse() -> ref BasicString<A> {
+				if (this->m_len < 2)
+					return *this;
+				var i: u32 = 0;
+				var j: u32 = this->m_len - 1;
+				while (i < j) {
+					var t: u8 = this->m_data[i];
+					this->m_data[i] = this->m_data[j];
+					this->m_data[j] = t;
+					i++;
+					j--;
+				}
+				return *this;
+			}
+			// Every `what` replaced with `with` (from the start, not overlapping; "" what: none).
+			sub replaceAll(var what: string, var with: string) -> ref BasicString<A> {
+				var wn: u32 = strlen(what);
+				if (wn == 0 or this->indexOf(what) < 0)
+					return *this;
+				var out: BasicString<A>;
+				var start: u32 = 0;
+				var pos: i32 = this->indexOf(what);
+				while (pos >= 0) {
+					out.add_bytes(this->c_str() + start, cast<u32>(pos) - start);
+					out.add(with);
+					start = cast<u32>(pos) + wn;
+					pos = this->indexOf(what, start);
+				}
+				out.add_bytes(this->c_str() + start, this->m_len - start);
+				this->take(out);
+				return *this;
+			}
+			// The first `what` from startIndex on replaced with `with`.
+			sub replaceFirst(var what: string, var with: string, var startIndex: i32 = 0) -> ref BasicString<A> {
+				var pos: i32 = this->indexOf(what, startIndex < 0 ? 0 : cast<u32>(startIndex));
+				if (pos < 0)
+					return *this;
+				var wn: u32 = strlen(what);
+				var out: BasicString<A>;
+				out.add_bytes(this->c_str(), cast<u32>(pos));
+				out.add(with);
+				out.add_bytes(this->c_str() + cast<u32>(pos) + wn, this->m_len - cast<u32>(pos) - wn);
+				this->take(out);
+				return *this;
+			}
+			// Byte index set to c (nothing when index is past the end).
+			sub put(var index: u32, var c: u8) -> ref BasicString<A> {
+				if (index < this->m_len)
+					this->m_data[index] = c;
+				return *this;
+			}
+			// The bytes from start to end (not included; -1: to the end), the rest cut off.
+			sub substr(var start: u32, var end: i32 = -1) -> ref BasicString<A> {
+				if (start >= this->m_len) {
+					this->truncate_to(0);
+					return *this;
+				}
+				var stop: u32 = this->m_len;
+				if (end >= 0 and cast<u32>(end) >= start and cast<u32>(end) < this->m_len)
+					stop = cast<u32>(end);
+				this->truncate_to(stop);
+				this->erase(0, start);
+				return *this;
+			}
+			// Exactly length bytes: cut, ending with truncate_indicator, or padded with
+			// fill_character (nothing changes when length is less than the indicator).
+			sub fixedLength(var length: u32, var fill_character: u8 = ' ', var truncate_indicator: string = "... ") -> ref BasicString<A> {
+				var tn: u32 = strlen(truncate_indicator);
+				if (length < tn)
+					return *this;
+				if (this->m_len > length) {
+					if (tn == length)
+						return this->set(truncate_indicator);
+					this->truncate_to(length - tn);
+					return this->add(truncate_indicator);
+				}
+				return this->addRightPadding(length, fill_character);
+			}
+
+			sub addChar(var c: u8) -> ref BasicString<A> {
+				var one: u8[2];
+				one[0] = c;
+				one[1] = 0;
+				this->add_bytes(&one[0], 1);
+				return *this;
+			}
+			// The address in hex (capitals, no leading zeros) after prefix.
+			sub addPtr(var p: const void*, var prefix: string = "0x") -> ref BasicString<A> {
+				var digits: u8[12];
+				utoa(cast<u32>(p), &digits[0], 16);
+				this->add(prefix);
+				var at: u32 = this->m_len;
+				this->add(&digits[0]);
+				for (var i: u32 = at; i < this->m_len; i++) {
+					if (this->m_data[i] >= 'a' and this->m_data[i] <= 'f')
+						this->m_data[i] -= 32;
+				}
+				return *this;
+			}
+			inline sub add(var s: string) -> ref BasicString<A> { this->add_bytes(s, strlen(s)); return *this; }
+			// The numbers in decimal.
+			inline sub add(var i: u8) -> ref BasicString<A> { return this->add(cast<u32>(i)); }
+			inline sub add(var i: i8) -> ref BasicString<A> { return this->add(cast<i32>(i)); }
+			inline sub add(var i: u16) -> ref BasicString<A> { return this->add(cast<u32>(i)); }
+			inline sub add(var i: i16) -> ref BasicString<A> { return this->add(cast<i32>(i)); }
+			sub add(var i: u32) -> ref BasicString<A> {
+				var digits: u8[12];
+				return this->add(utoa(i, &digits[0]));
+			}
+			sub add(var i: i32) -> ref BasicString<A> {
+				var digits: u8[12];
+				return this->add(itoa(i, &digits[0]));
+			}
+			sub add(var i: U64) -> ref BasicString<A> {
+				var digits: u8[24];
+				return this->add(int64::to_text(i.hi, i.lo, false, &digits[0], 10));
+			}
+			sub add(var i: I64) -> ref BasicString<A> {
+				var digits: u8[24];
+				var negative: bool = (i.hi & 0x80000000) != 0;
+				var hi: u32 = i.hi;
+				var lo: u32 = i.lo;
+				if (negative) {				// (the magnitude: two's complement)
+					hi = ~hi;
+					lo = ~lo + 1;
+					if (lo == 0)
+						hi++;
+				}
+				return this->add(int64::to_text(hi, lo, negative, &digits[0], 10));
+			}
+			// With precision digits after the point; 0: as C++ streams write it (6 significant
+			// digits, no trailing zeros, 1e+06 style for big and small values).
+			sub add(var f: f32, var precision: u8 = 0) -> ref BasicString<A> {
+				var digits: u8[24];
+				if (precision != 0)
+					return this->add(ftoa(f, &digits[0], precision));
+				return this->add_general(f);
+			}
+			// std::format's text added ({}, {:spec}, %spec: see va.ds). false: no memory.
+			sub addf(var fmt: string, ...typed) -> bool {
+				var args: VaList(va_start(), va_count(), va_types());
+				var one: u8[1];
+				var n: u32 = vformat(&one[0], 1, fmt, &args);		// (its length)
+				if (not this->reserve(this->m_len + n))
+					return false;
+				vformat(this->m_data + this->m_len, n + 1, fmt, &args);
+				this->m_len += n;
+				return true;
+			}
+
+			// ---- The same, as a changed copy (the text itself stays as it is) ----
+
+			readonly sub new_ltrim() -> BasicString<A> { var s: BasicString<A> = *this; s.ltrim(); return s; }
+			readonly sub new_rtrim() -> BasicString<A> { var s: BasicString<A> = *this; s.rtrim(); return s; }
+			readonly sub new_trim() -> BasicString<A> { var s: BasicString<A> = *this; s.trim(); return s; }
+			readonly sub new_toLower() -> BasicString<A> { var s: BasicString<A> = *this; s.toLower(); return s; }
+			readonly sub new_toUpper() -> BasicString<A> { var s: BasicString<A> = *this; s.toUpper(); return s; }
+			readonly sub new_addPadding(var new_string_length: u32, var c: u8 = ' ', var padding_behavior: ePaddingBehavior = ePaddingBehavior.ForceEvenPositive) -> BasicString<A> {
+				var s: BasicString<A> = *this;
+				s.addPadding(new_string_length, c, padding_behavior);
+				return s;
+			}
+			readonly sub new_addLeftPadding(var new_string_length: u32, var c: u8 = ' ') -> BasicString<A> { var s: BasicString<A> = *this; s.addLeftPadding(new_string_length, c); return s; }
+			readonly sub new_addRightPadding(var new_string_length: u32, var c: u8 = ' ') -> BasicString<A> { var s: BasicString<A> = *this; s.addRightPadding(new_string_length, c); return s; }
+			readonly sub new_reverse() -> BasicString<A> { var s: BasicString<A> = *this; s.reverse(); return s; }
+			readonly sub new_replaceAll(var what: string, var with: string) -> BasicString<A> { var s: BasicString<A> = *this; s.replaceAll(what, with); return s; }
+			readonly sub new_replaceFirst(var what: string, var with: string, var startIndex: i32 = 0) -> BasicString<A> { var s: BasicString<A> = *this; s.replaceFirst(what, with, startIndex); return s; }
+			readonly sub new_put(var index: u32, var c: u8) -> BasicString<A> { var s: BasicString<A> = *this; s.put(index, c); return s; }
+			readonly sub new_substr(var start: u32, var end: i32 = -1) -> BasicString<A> {
+				var s: BasicString<A>;
+				if (start < this->m_len) {
+					var stop: u32 = this->m_len;
+					if (end >= 0 and cast<u32>(end) >= start and cast<u32>(end) < this->m_len)
+						stop = cast<u32>(end);
+					s.add_bytes(this->c_str() + start, stop - start);
+				}
+				return s;
+			}
+			readonly sub new_fixedLength(var length: u32, var fill_character: u8 = ' ', var truncate_indicator: string = "... ") -> BasicString<A> {
+				var s: BasicString<A> = *this;
+				s.fixedLength(length, fill_character, truncate_indicator);
+				return s;
+			}
+			readonly sub new_addChar(var c: u8) -> BasicString<A> { var s: BasicString<A> = *this; s.addChar(c); return s; }
+			readonly sub new_addPtr(var p: const void*, var prefix: string = "0x") -> BasicString<A> { var s: BasicString<A> = *this; s.addPtr(p, prefix); return s; }
+			readonly sub new_add(var v: string) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: u8) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: i8) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: u16) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: i16) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: u32) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: i32) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: U64) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: I64) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v); return s; }
+			readonly sub new_add(var v: f32, var precision: u8 = 0) -> BasicString<A> { var s: BasicString<A> = *this; s.add(v, precision); return s; }
+
+			// ---- Utility ----
+
+			// The number (decimal, 0x hex or 0b binary, spaces around it allowed); 0 when it
+			// isn't one (isInt), and for negative numbers.
+			readonly sub toInt() -> i32 {
+				if (not this->isInt())
+					return 0;
+				var s: BasicString<A> = this->new_trim();
+				s.toLower();
+				var base: i32 = 10;
+				var digits: string = s.c_str();
+				if (s.startsWith("0x")) {
+					base = 16;
+					digits = digits + 2;
+				}
+				else if (s.startsWith("0b")) {
+					base = 2;
+					digits = digits + 2;
+				}
+				var value: u32 = 0xFFFFFFFF;		// (too big: the biggest, as strtoul)
+				atou(digits, &value, base);
+				return cast<i32>(value);
+			}
+			// The number (isNumeric(true)); 0 when it isn't one.
+			readonly sub toFloat() -> f32 {
+				var value: f32 = 0.0;
+				if (this->isNumeric(true))
+					atof(this->c_str(), &value);
+				return value;
+			}
+			// "true" (any case, spaces around it allowed).
+			readonly sub toBool() -> bool {
+				var s: BasicString<A> = this->new_trim();
+				return s.toLower() == "true";
+			}
+			readonly sub isBool() -> bool {
+				var s: BasicString<A> = this->new_trim();
+				s.toLower();
+				return s == "true" or s == "false";
+			}
+			// decimal: a float as C++ streams read one ("-1.5", "2e10", ".5"; no spaces);
+			// otherwise isInt.
+			readonly sub isNumeric(var decimal: bool = false) -> bool {
+				if (not decimal)
+					return this->isInt();
+				var p: string = this->c_str();
+				if (*p == '+' or *p == '-')
+					p++;
+				var digits: u32 = 0;
+				while (*p >= '0' and *p <= '9') { p++; digits++; }
+				if (*p == '.') {
+					p++;
+					while (*p >= '0' and *p <= '9') { p++; digits++; }
+				}
+				if (digits == 0)
+					return false;
+				if (*p == 'e' or *p == 'E') {
+					p++;
+					if (*p == '+' or *p == '-')
+						p++;
+					if (*p < '0' or *p > '9')
+						return false;
+					while (*p >= '0' and *p <= '9')
+						p++;
+				}
+				return *p == 0;
+			}
+			// Decimal digits, or isHex, or isBin (spaces around it allowed; no sign).
+			readonly sub isInt() -> bool {
+				var s: BasicString<A> = this->new_trim();
+				if (s.empty())
+					return false;
+				if (s.isHex() or s.isBin())
+					return true;
+				for (var i: u32 = 0; i < s.m_len; i++) {
+					if (s.m_data[i] < '0' or s.m_data[i] > '9')
+						return false;
+				}
+				return true;
+			}
+			// "0x" and hex digits (any case, spaces around it allowed).
+			readonly sub isHex() -> bool {
+				var s: BasicString<A> = this->new_trim();
+				s.toLower();
+				if (s.m_len <= 2 or not s.startsWith("0x"))
+					return false;
+				for (var i: u32 = 2; i < s.m_len; i++) {
+					var c: u8 = s.m_data[i];
+					if (not ((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f')))
+						return false;
+				}
+				return true;
+			}
+			// "0b" and binary digits (spaces around it allowed).
+			readonly sub isBin() -> bool {
+				var s: BasicString<A> = this->new_trim();
+				s.toLower();
+				if (s.m_len <= 2 or not s.startsWith("0b"))
+					return false;
+				for (var i: u32 = 2; i < s.m_len; i++) {
+					if (s.m_data[i] != '0' and s.m_data[i] != '1')
+						return false;
+				}
+				return true;
+			}
+			readonly inline sub contains(var c: u8) -> bool { return this->indexOf(c) >= 0; }
+			readonly inline sub contains(var s: string) -> bool { return this->indexOf(s) >= 0; }
+			readonly sub startsWith(var s: string) -> bool {
+				var n: u32 = strlen(s);
+				return n <= this->m_len and memcmp(this->c_str(), s, n) == 0;
+			}
+			readonly sub endsWith(var s: string) -> bool {
+				var n: u32 = strlen(s);
+				return n <= this->m_len and memcmp(this->c_str() + this->m_len - n, s, n) == 0;
+			}
+			// How many times s is in the text (not overlapping; "": 0).
+			readonly sub count(var s: string) -> u32 {
+				var n: u32 = strlen(s);
+				if (n == 0)
+					return 0;
+				var total: u32 = 0;
+				var pos: i32 = this->indexOf(s);
+				while (pos >= 0) {
+					total++;
+					pos = this->indexOf(s, cast<u32>(pos) + n);
+				}
+				return total;
+			}
+			// Where c / s first is, from byte start on (-1: not there; "" is at start).
+			readonly sub indexOf(var c: u8, var start: u32 = 0) -> i32 {
+				var text: string = this->c_str();
+				for (var i: u32 = start; i < this->m_len; i++) {
+					if (text[i] == c)
+						return cast<i32>(i);
+				}
+				return -1;
+			}
+			readonly sub indexOf(var s: string, var start: u32 = 0) -> i32 {
+				var n: u32 = strlen(s);
+				var text: string = this->c_str();
+				if (start > this->m_len or n > this->m_len - start)
+					return -1;
+				for (var i: u32 = start; i + n <= this->m_len; i++) {
+					if (memcmp(text + i, s, n) == 0)
+						return cast<i32>(i);
+				}
+				return -1;
+			}
+			// Where c / s last is (-1: not there; "" is at len()).
+			readonly sub lastIndexOf(var c: u8) -> i32 {
+				var i: u32 = this->m_len;
+				while (i > 0) {
+					i--;
+					if (this->c_str()[i] == c)
+						return cast<i32>(i);
+				}
+				return -1;
+			}
+			readonly sub lastIndexOf(var s: string) -> i32 {
+				var n: u32 = strlen(s);
+				if (n > this->m_len)
+					return -1;
+				var i: u32 = this->m_len - n + 1;
+				while (i > 0) {
+					i--;
+					if (memcmp(this->c_str() + i, s, n) == 0)
+						return cast<i32>(i);
+				}
+				return -1;
+			}
+			// The parts between the delimiters. trim_tokens: each trimmed, and empty ones left
+			// out; otherwise kept as they are, without the ones that are only spaces (the empty
+			// ones are kept with allow_white_space_only_tokens), as ostd::String::tokenize.
+			readonly sub tokenize(var delimiter: string = " ", var trim_tokens: bool = true, var allow_white_space_only_tokens: bool = false) -> Tokens {
+				var tokens: Tokens;
+				var dn: u32 = strlen(delimiter);
+				var start: u32 = 0;
+				var pos: i32 = dn == 0 ? -1 : this->indexOf(delimiter);
+				while (pos >= 0) {
+					var token: BasicString<A> = this->new_substr(start, pos);
+					keep_token(tokens, token, trim_tokens, allow_white_space_only_tokens, false);
+					start = cast<u32>(pos) + dn;
+					pos = this->indexOf(delimiter, start);
+				}
+				var last: BasicString<A> = this->new_substr(start);
+				keep_token(tokens, last, trim_tokens, allow_white_space_only_tokens, true);
+				return tokens;
+			}
+
+			// value's bytes (nbytes: 1..4, from the highest) as 2 hex digits each (capitals).
+			static sub getHexStr(var value: u32, var prefix: bool = true, var nbytes: u8 = 1) -> BasicString<A> {
+				const hex = "0123456789ABCDEF";
+				var out: BasicString<A>;
+				if (nbytes < 1 or nbytes > 4)
+					nbytes = 1;
+				if (prefix)
+					out.add("0x");
+				var b: u32 = nbytes;
+				while (b > 0) {
+					b--;
+					var byte: u32 = (value >> (b * 8)) & 0xFF;
+					out.addChar(hex[byte >> 4]);
+					out.addChar(hex[byte & 0xF]);
+				}
+				return out;
+			}
+			// value's bytes (nbytes: 1..4, from the highest) as 8 binary digits and a space each.
+			static sub getBinStr(var value: u32, var prefix: bool = true, var nbytes: u8 = 1) -> BasicString<A> {
+				var out: BasicString<A>;
+				if (nbytes < 1 or nbytes > 4)
+					nbytes = 1;
+				if (prefix)
+					out.add("0b ");
+				var b: u32 = nbytes;
+				while (b > 0) {
+					b--;
+					var byte: u32 = (value >> (b * 8)) & 0xFF;
+					for (var bit: u32 = 8; bit > 0; bit--)
+						out.addChar(((byte >> (bit - 1)) & 1) != 0 ? '1' : '0');
+					out.addChar(' ');
+				}
+				return out;
+			}
+			// c, count times.
+			static sub duplicateChar(var c: u8, var count: u16) -> BasicString<A> {
+				var out: BasicString<A>;
+				out.addRightPadding(count, c);
+				return out;
+			}
+
+			// ---- (inside) ----
+
+			priv static inline sub is_space(var c: u8) -> bool {
+				return c == ' ' or c == '\t' or c == '\n' or c == 11 or c == 12 or c == '\r';
+			}
 			// The first n bytes of s added (s may be part of this text). false: no memory.
-			sub append_n(var s: string, var n: u32) -> bool {
+			priv sub add_bytes(var s: string, var n: u32) -> bool {
 				if (n == 0)
 					return true;
 				if (this->m_len + n < this->m_len)
@@ -115,88 +874,86 @@ namespace std {
 				this->m_data[this->m_len] = 0;
 				return true;
 			}
-			inline sub append(var s: string) -> bool { return this->append_n(s, strlen(s)); }
-			sub append_char(var c: u8) -> bool {
-				var one: u8[2];
-				one[0] = c;
-				one[1] = 0;
-				return this->append_n(&one[0], 1);
-			}
-			sub append_int(var v: i32) -> bool {
-				var digits: u8[12];
-				return this->append(itoa(v, &digits[0]));
-			}
-			sub append_uint(var v: u32, var base: i32 = 10) -> bool {
-				var digits: u8[34];
-				return this->append(utoa(v, &digits[0], base));
-			}
-			// std::format's text added ({}, {:spec}, %spec: see va.ds).
-			sub appendf(var fmt: string, ...typed) -> bool {
-				var args: VaList(va_start(), va_count(), va_types());
-				var one: u8[1];
-				var n: u32 = vformat(&one[0], 1, fmt, &args);		// (its length)
-				if (not this->reserve(this->m_len + n))
-					return false;
-				vformat(this->m_data + this->m_len, n + 1, fmt, &args);
-				this->m_len += n;
-				return true;
-			}
-			inline sub operator+=(var s: string) { this->append(s); }
-			inline sub operator+=(var c: u8) { this->append_char(c); }
-
-			// The text cut to n bytes (n >= len(): nothing changes).
-			sub truncate(var n: u32) {
+			// Cut to n bytes (n >= len(): nothing changes).
+			priv sub truncate_to(var n: u32) {
 				if (n < this->m_len) {
 					this->m_len = n;
 					this->m_data[n] = 0;
 				}
 			}
-			inline sub clear() { this->truncate(0); }
-
-			// Where s first is, from byte `from` on (-1: not there; "" is at `from`).
-			readonly sub find(var s: string, var from: u32 = 0) -> i32 {
-				var n: u32 = strlen(s);
-				var text: string = this->c_str();
-				if (n > this->m_len)
-					return -1;
-				for (var i: u32 = from; i + n <= this->m_len; i++) {
-					if (memcmp(text + i, s, n) == 0)
-						return cast<i32>(i);
+			// n bytes from byte `from` removed (from + n <= len()).
+			priv sub erase(var from: u32, var n: u32) {
+				memmove(this->m_data + from, this->m_data + from + n, this->m_len - from - n + 1);
+				this->m_len -= n;
+			}
+			// o's text made this one's (o is left empty).
+			priv sub take(var o: ref BasicString<A>) {
+				if (this->m_data != null)
+					A.free(this->m_data);
+				this->m_data = o.m_data;
+				this->m_len = o.m_len;
+				this->m_capacity = o.m_capacity;
+				o.m_data = null;
+				o.m_len = 0;
+				o.m_capacity = 0;
+			}
+			// f as a C++ stream writes it by default (%g: 6 significant digits).
+			priv sub add_general(var f: f32) -> ref BasicString<A> {
+				var digits: u8[24];
+				if (f == 0.0)
+					return this->addChar('0');
+				if (f != f or f == 1.0 / 0.0 or f == -1.0 / 0.0)
+					return this->add(ftoa(f, &digits[0], 0));
+				var magnitude: f32 = f < 0.0 ? -f : f;
+				var exponent: i32 = 0;
+				var m: f32 = magnitude;
+				while (m >= 10.0) { m /= 10.0; exponent++; }
+				while (m < 1.0) { m *= 10.0; exponent--; }
+				// (rounding to 6 digits may carry into the next power of 10: 999999.5)
+				if (m + 0.000005 >= 10.0) { m /= 10.0; exponent++; }
+				var at: u32 = this->m_len;
+				if (exponent < -4 or exponent >= 6) {
+					if (f < 0.0)
+						this->addChar('-');
+					this->add(ftoa(m, &digits[0], 5));
+					this->strip_zeros(at);
+					this->addChar('e');
+					this->addChar(exponent < 0 ? '-' : '+');
+					var e: u32 = cast<u32>(exponent < 0 ? -exponent : exponent);
+					if (e < 10)
+						this->addChar('0');
+					return this->add(e);
 				}
-				return -1;
+				this->add(ftoa(f, &digits[0], cast<u32>(5 - exponent)));
+				this->strip_zeros(at);
+				return *this;
 			}
-			readonly sub find_char(var c: u8, var from: u32 = 0) -> i32 {
-				var text: string = this->c_str();
-				for (var i: u32 = from; i < this->m_len; i++) {
-					if (text[i] == c)
-						return cast<i32>(i);
+			// The trailing zeros after a point from byte `from` on cut off (and the point then).
+			priv sub strip_zeros(var from: u32) {
+				var dot: i32 = this->indexOf('.', from);
+				if (dot < 0)
+					return;
+				var n: u32 = this->m_len;
+				while (n > cast<u32>(dot) + 1 and this->m_data[n - 1] == '0')
+					n--;
+				if (n == cast<u32>(dot) + 1)
+					n--;
+				this->truncate_to(n);
+			}
+			priv static sub keep_token(var tokens: ref Tokens, var token: ref BasicString<A>, var trim_tokens: bool, var allow_white_space_only: bool, var last: bool) {
+				if (trim_tokens) {
+					token.trim();
+					if (not token.empty())
+						tokens.__add(token);
+					return;
 				}
-				return -1;
+				// (as ostd: with allow_white_space_only, an empty part is kept, but the last part
+				// only when it isn't empty)
+				if (allow_white_space_only and (last ? not token.empty() : token.empty()))
+					tokens.__add(token);
+				else if (not (allow_white_space_only and last) and not token.new_trim().empty())
+					tokens.__add(token);
 			}
-			readonly inline sub contains(var s: string) -> bool { return this->find(s) >= 0; }
-			readonly sub starts_with(var s: string) -> bool {
-				var n: u32 = strlen(s);
-				return n <= this->m_len and memcmp(this->c_str(), s, n) == 0;
-			}
-			readonly sub ends_with(var s: string) -> bool {
-				var n: u32 = strlen(s);
-				return n <= this->m_len and memcmp(this->c_str() + this->m_len - n, s, n) == 0;
-			}
-
-			// n bytes from byte `from` (fewer at the end of the text), as a new text.
-			readonly sub substr(var from: u32, var n: u32 = 0xFFFFFFFF) -> BasicString<A> {
-				var out: BasicString<A>;
-				if (from < this->m_len) {
-					if (n > this->m_len - from)
-						n = this->m_len - from;
-					out.append_n(this->c_str() + from, n);
-				}
-				return out;
-			}
-
-			readonly inline sub operator==(var s: string) -> bool { return strcmp(this->c_str(), s) == 0; }
-			readonly inline sub operator<(var s: string) -> bool { return strcmp(this->c_str(), s) < 0; }
-			readonly inline sub hash() -> u32 { return hash_text(this->c_str()); }
 		};
 	}
 }

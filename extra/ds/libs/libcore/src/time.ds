@@ -1,6 +1,6 @@
-// std::time: the calendar and DateTime (no clock: they work with the Unix times they are
+// std::time: the calendar and BasicDateTime<A> (no clock: they work with the Unix times they are
 // given; the clock is the SDK's dr::time_get_unix() in supervisor mode, std::time::unix_time()
-// from the libstd in a DragonOS program).
+// and std::time::now() from the libstd in a DragonOS program).
 
 namespace std::time {
 	// The calendar (proleptic Gregorian: today's rules for every year).
@@ -30,7 +30,7 @@ namespace std::time {
 	}
 
 	// The date of a day from 1970-01-01 (days_from_civil's opposite).
-	sub civil_from_days(var days: i32, var out_year: i32*, var out_month: u32*, var out_day: u32*) {
+	sub civil_from_days(var days: i32, var out_year: ref i32, var out_month: ref u32, var out_day: ref u32) {
 		var z: u32 = cast<u32>(days + 719468);
 		var era: u32 = z / 146097;
 		var doe: u32 = z - era * 146097;
@@ -38,25 +38,9 @@ namespace std::time {
 		var doy: u32 = doe - (365 * yoe + yoe / 4 - yoe / 100);
 		var mp: u32 = (5 * doy + 2) / 153;
 		var month: u32 = mp < 10 ? mp + 3 : mp - 9;
-		*out_day = doy - (153 * mp + 2) / 5 + 1;
-		*out_month = month;
-		*out_year = cast<i32>(yoe + era * 400) + (month <= 2 ? 1 : 0);
-	}
-
-	// value with at least width digits (0 padded) at out[pos], keeping room for the terminator;
-	// the position after it.
-	sub __put_number(var out: u8*, var size: u32, var pos: u32, var value: u32, var width: u32) -> u32 {
-		var digits: u8[10];
-		var n: u32 = 0;
-		do {
-			digits[n++] = cast<u8>('0' + value % 10);
-			value /= 10;
-		} while (value != 0);
-		while (n < width)
-			digits[n++] = '0';
-		while (n > 0 and pos + 1 < size)
-			out[pos++] = digits[--n];
-		return pos;
+		out_day = doy - (153 * mp + 2) / 5 + 1;
+		out_month = month;
+		out_year = cast<i32>(yoe + era * 400) + (month <= 2 ? 1 : 0);
 	}
 
 	// The digits at text[*pos] (min_digits..max_digits of them), *pos moved past them: false when
@@ -107,262 +91,472 @@ namespace std::time {
 		*length = 1;
 		return __TokNone;
 	}
+	// The finest field a format shows: 0 seconds, 1 minutes, 2 hours, 3 days, 4 months, 5 years
+	// (99: none).
+	sub __format_granularity(var fmt: string) -> u32 {
+		var best: u32 = 99;
+		while (*fmt != 0) {
+			var length: u32;
+			var token: u32 = __format_token(fmt, &length);
+			var rank: u32 = 99;
+			if (token == __TokSecond2 or token == __TokSecond) rank = 0;
+			else if (token == __TokMinute2 or token == __TokMinute) rank = 1;
+			else if (token == __TokHour2 or token == __TokHour) rank = 2;
+			else if (token == __TokDay) rank = 3;
+			else if (token == __TokMonth) rank = 4;
+			else if (token == __TokYear4 or token == __TokYear2) rank = 5;
+			if (rank < best)
+				best = rank;
+			fmt += length;
+		}
+		return best;
+	}
 
-	// A moment in time, like ostd::Date: seconds since 1970-01-01 00:00 UTC (what comparisons and
-	// the add* subs work on), shown with a format and a fixed UTC offset (no daylight saving).
-	// From 1970-01-01 00:00:00 to 2106-02-07 06:28:15 UTC (the timer's u32 Unix time); the add*
-	// subs wrap around beyond them.
+	// A moment in time, as ostd::Date (OmniaFramework), with the same subs and operators: seconds
+	// since 1970-01-01 00:00 UTC (what comparisons and arithmetic work on), shown with a format
+	// and a fixed UTC offset (no daylight saving). From 1970-01-01 00:00:00 to 2106-02-07 06:28:15
+	// UTC (the timer's u32 Unix time); arithmetic wraps around beyond them. A owns the format's
+	// text (libstd's std::time::DateTime is BasicDateTime<std::MallocAllocator>).
 	//
-	//     var now: std::time::DateTime(std::time::unix_time());   // now (or dr::time_get_unix())
-	//     var d: std::time::DateTime(1993, 12, 19, 18, 30);        // a date (UTC), time optional
-	//     var buff: u8[32];
-	//     d.setFormat("YYYY-MM-DD HH:Min:SS")->toString(buff, 32);   // "1993-12-19 18:30:00"
-	//     d.parse("01.02.2026");                                 // with a format (default DD.MM.YYYY)
+	//     var now = std::time::now();                              // (libstd) or DateTime(unix seconds)
+	//     var d: std::time::DateTime(1993, 12, 19, 18, 30);        // a date (UTC), the time optional
+	//     d.format("YYYY-MM-DD HH:Min:SS");
+	//     std::print(d.toString());                                // "1993-12-19 18:30:00"
+	//     var p: std::time::DateTime("01.02.2026");                // parsed (default format DD.MM.YYYY)
+	//     p = "02.02.2026";                                        // parsed with its format (isValid())
+	//     if (p > d and p - d > 30) ...                            // compared; - gives whole days
+	//     p += 7;                                                  // a week later
 	//
 	// Formats: YYYY year, YY 2 digit year (parsed: 00..69 2000s, 70..99 1900s), MM month, DD day,
 	// HH hour (0 padded, 24h), hh hour (not padded), Min minute, min minute (not padded), SS second,
 	// ss second (not padded). Anything else is literal text (written as it is, expected as it is).
-	// The fields (the get* subs, set, the format) are in the DateTime's time zone (setTimeZone).
-	struct DateTime {
-		priv var m_seconds: u32 = 0;
-		priv var m_utcOffset: i32 = 0;				// minutes
-		priv var m_valid: bool = true;
-		priv var m_format: string = "DD.MM.YYYY";
+	// The fields (the get* subs, the constructor's and set's, parsed text) are in the time zone
+	// (setTimeZone), so what is parsed is what toString gives back.
+	//
+	// Beyond ostd::Date: a constructor from Unix seconds, setEpochSeconds, set (the fields),
+	// parse (a text, telling whether it was one), getWeekDay and getDayOfYear. Unlike it, the
+	// constructor without arguments is 1970-01-01 00:00 (libcore has no clock: see now()).
+	template(A) {
+		struct BasicDateTime {
+			// Which ends range() includes: [min, max], (min, max), (min, max], [min, max) (each
+			// half open one has two names, one for each end).
+			enum eRangeType: u8 { Inclusive = 0, Exclusive = 1, RightInclusive = 2, LeftExclusive = 2, LeftInclusive = 3, RightExclusive = 3 };
 
-		// 1970-01-01 00:00 UTC (Unix time 0).
-		sub new() {
-			this->m_seconds = 0;
-		}
-		// A Unix time.
-		sub new(var unix_seconds: u32) {
-			this->m_seconds = unix_seconds;
-		}
-		// A date and time (UTC); not valid (and 1970-01-01) when it isn't one or out of range.
-		sub new(var year: i32, var month: u32, var day: u32, var hour: u32 = 0, var minute: u32 = 0, var second: u32 = 0) {
-			if (not this->set(year, month, day, hour, minute, second))
-				this->m_seconds = 0;
-		}
+			priv var m_seconds: u32;
+			priv var m_utcOffset: i32;			// minutes
+			priv var m_valid: bool;
+			priv var m_format: BasicString<A>;
 
-		inline sub isValid() -> bool { return this->m_valid; }
-
-		inline sub getUnixTime() -> u32 { return this->m_seconds; }
-		inline sub setUnixTime(var unix_seconds: u32) -> DateTime* {
-			this->m_seconds = unix_seconds;
-			this->m_valid = true;
-			return this;
-		}
-
-		// The fields, in the DateTime's time zone. False (the DateTime unchanged, not valid) when
-		// they aren't a date and time or the moment is out of range.
-		sub set(var year: i32, var month: u32, var day: u32, var hour: u32 = 0, var minute: u32 = 0, var second: u32 = 0) -> bool {
-			if (year < 1969 or year > 2106 or day < 1 or day > days_in_month(year, month) or hour > 23 or minute > 59 or second > 59) {
-				this->m_valid = false;
-				return false;
+			// 1970-01-01 00:00 UTC (Unix time 0), format DD.MM.YYYY.
+			sub new() { this->init(0); }
+			// A Unix time.
+			sub new(var unix_seconds: u32) { this->init(unix_seconds); }
+			// Parsed with fmt; not valid (and 1970-01-01) when it doesn't match.
+			sub new(var dateString: string, var fmt: string = "DD.MM.YYYY") {
+				this->init(0);
+				this->m_format = fmt;
+				this->parse(dateString);
 			}
-			var days: i32 = days_from_civil(year, month, day);
-			var sod: i32 = cast<i32>(hour * 3600 + minute * 60 + second) - this->m_utcOffset * 60;
-			while (sod < 0) {
-				sod += 86400;
-				days--;
+			// A date and time (UTC); not valid (and 1970-01-01) when it isn't one or out of range.
+			sub new(var year: i32, var month: u32, var day: u32, var hour: u32 = 0, var minute: u32 = 0, var second: u32 = 0) {
+				this->init(0);
+				this->set(year, month, day, hour, minute, second);
 			}
-			while (sod >= 86400) {
-				sod -= 86400;
-				days++;
-			}
-			// The last second a u32 holds: day 49710 at 23295 s.
-			if (days < 0 or days > 49710 or (days == 49710 and sod > 23295)) {
-				this->m_valid = false;
-				return false;
-			}
-			this->m_seconds = cast<u32>(days) * 86400 + cast<u32>(sod);
-			this->m_valid = true;
-			return true;
-		}
 
-		// A fixed offset from UTC, in minutes (e.g. 60 for UTC+1), for the fields only.
-		inline sub setTimeZone(var utc_offset_minutes: i32) -> DateTime* {
-			this->m_utcOffset = utc_offset_minutes;
-			return this;
-		}
-		inline sub getTimeZone() -> i32 { return this->m_utcOffset; }
-
-		// The day (from 1970-01-01, -1 for 1969-12-31 in a time zone behind UTC) and the second in
-		// it, in the time zone.
-		priv sub local(var out_days: i32*, var out_sod: u32*) {
-			var days: i32 = cast<i32>(this->m_seconds / 86400);
-			var sod: i32 = cast<i32>(this->m_seconds % 86400) + this->m_utcOffset * 60;
-			while (sod < 0) {
-				sod += 86400;
-				days--;
-			}
-			while (sod >= 86400) {
-				sod -= 86400;
-				days++;
-			}
-			*out_days = days;
-			*out_sod = cast<u32>(sod);
-		}
-
-		// All the fields at once (each pointer may be null).
-		sub getFields(var year: i32*, var month: u32*, var day: u32*, var hour: u32* = null, var minute: u32* = null, var second: u32* = null) {
-			var days: i32;
-			var sod: u32;
-			this->local(&days, &sod);
-			var y: i32;
-			var m: u32;
-			var d: u32;
-			civil_from_days(days, &y, &m, &d);
-			if (year) *year = y;
-			if (month) *month = m;
-			if (day) *day = d;
-			if (hour) *hour = sod / 3600;
-			if (minute) *minute = sod / 60 % 60;
-			if (second) *second = sod % 60;
-		}
-		sub getYear() -> i32 { var y: i32; this->getFields(&y, null, null); return y; }
-		sub getMonth() -> u32 { var m: u32; this->getFields(null, &m, null); return m; }
-		sub getDay() -> u32 { var d: u32; this->getFields(null, null, &d); return d; }
-		sub getHour() -> u32 { var days: i32; var sod: u32; this->local(&days, &sod); return sod / 3600; }
-		sub getMinute() -> u32 { var days: i32; var sod: u32; this->local(&days, &sod); return sod / 60 % 60; }
-		sub getSecond() -> u32 { var days: i32; var sod: u32; this->local(&days, &sod); return sod % 60; }
-		// 0 Sunday .. 6 Saturday (1970-01-01 was a Thursday).
-		sub getWeekDay() -> u32 {
-			var days: i32;
-			var sod: u32;
-			this->local(&days, &sod);
-			return cast<u32>(days + 4 + 7) % 7;
-		}
-		// 1..366.
-		sub getDayOfYear() -> u32 {
-			var days: i32;
-			var sod: u32;
-			this->local(&days, &sod);
-			var y: i32;
-			var m: u32;
-			var d: u32;
-			civil_from_days(days, &y, &m, &d);
-			return cast<u32>(days - days_from_civil(y, 1, 1)) + 1;
-		}
-
-		// Adding (negative: subtracting) time.
-		sub addSeconds(var seconds: i32) -> DateTime* {
-			this->m_seconds += cast<u32>(seconds);
-			return this;
-		}
-		priv sub addUnits(var count: i32, var unit: u32) -> DateTime* {
-			if (count >= 0)
-				this->m_seconds += cast<u32>(count) * unit;
-			else
-				this->m_seconds -= cast<u32>(0 - count) * unit;
-			return this;
-		}
-		inline sub addMinutes(var minutes: i32) -> DateTime* { return this->addUnits(minutes, 60); }
-		inline sub addHours(var hours: i32) -> DateTime* { return this->addUnits(hours, 3600); }
-		inline sub addDays(var days: i32) -> DateTime* { return this->addUnits(days, 86400); }
-
-		// -1, 0, 1: this is before, the same moment as, after other (whatever their time zones).
-		sub compare(var other: DateTime*) -> i32 {
-			if (this->m_seconds < other->m_seconds) return -1;
-			if (this->m_seconds > other->m_seconds) return 1;
-			return 0;
-		}
-		inline sub equals(var other: DateTime*) -> bool { return this->m_seconds == other->m_seconds; }
-		// Whole days from this to other (negative when other is before; truncated).
-		sub daysUntil(var other: DateTime*) -> i32 {
-			if (other->m_seconds >= this->m_seconds)
-				return cast<i32>((other->m_seconds - this->m_seconds) / 86400);
-			return 0 - cast<i32>((this->m_seconds - other->m_seconds) / 86400);
-		}
-
-		// The format toString and parse use (the text isn't copied: it must stay).
-		inline sub setFormat(var format: string) -> DateTime* {
-			this->m_format = format;
-			return this;
-		}
-		inline sub getFormat() -> string { return this->m_format; }
-
-		// The DateTime as text in its format, cut to fit out (size bytes, with the terminator).
-		sub toString(var out: u8*, var size: u32) -> u8* {
-			if (size == 0)
-				return out;
-			var year: i32;
-			var month: u32;
-			var day: u32;
-			var hour: u32;
-			var minute: u32;
-			var second: u32;
-			this->getFields(&year, &month, &day, &hour, &minute, &second);
-			var pos: u32 = 0;
-			var f: string = this->m_format;
-			while (*f != 0) {
-				var length: u32;
-				var token: u32 = __format_token(f, &length);
-				if (token == __TokYear4) pos = __put_number(out, size, pos, cast<u32>(year), 4);
-				else if (token == __TokYear2) pos = __put_number(out, size, pos, cast<u32>(year) % 100, 2);
-				else if (token == __TokMonth) pos = __put_number(out, size, pos, month, 2);
-				else if (token == __TokDay) pos = __put_number(out, size, pos, day, 2);
-				else if (token == __TokHour2) pos = __put_number(out, size, pos, hour, 2);
-				else if (token == __TokHour) pos = __put_number(out, size, pos, hour, 1);
-				else if (token == __TokMinute2) pos = __put_number(out, size, pos, minute, 2);
-				else if (token == __TokMinute) pos = __put_number(out, size, pos, minute, 1);
-				else if (token == __TokSecond2) pos = __put_number(out, size, pos, second, 2);
-				else if (token == __TokSecond) pos = __put_number(out, size, pos, second, 1);
-				else if (pos + 1 < size) out[pos++] = *f;
-				f += length;
-			}
-			out[pos] = 0;
-			return out;
-		}
-
-		// Text in the format (strictly: the same token widths and literal text); the fields the
-		// format hasn't are 1970, January, the 1st, 00:00:00. False (the DateTime unchanged, not
-		// valid) when it doesn't match or isn't a date and time.
-		sub parse(var text: string) -> bool {
-			var year: i32 = 1970;
-			var month: u32 = 1;
-			var day: u32 = 1;
-			var hour: u32 = 0;
-			var minute: u32 = 0;
-			var second: u32 = 0;
-			var pos: u32 = 0;
-			var ok: bool = true;
-			var f: string = this->m_format;
-			while (ok and *f != 0) {
-				var length: u32;
-				var token: u32 = __format_token(f, &length);
-				var v: u32 = 0;
-				if (token == __TokYear4) {
-					ok = __read_number(text, &pos, 4, 4, &v);
-					year = cast<i32>(v);
-				} else if (token == __TokYear2) {
-					ok = __read_number(text, &pos, 2, 2, &v);
-					year = cast<i32>(v < 70 ? 2000 + v : 1900 + v);
-				} else if (token == __TokMonth) {
-					ok = __read_number(text, &pos, 2, 2, &month);
-				} else if (token == __TokDay) {
-					ok = __read_number(text, &pos, 2, 2, &day);
-				} else if (token == __TokHour2 or token == __TokMinute2 or token == __TokSecond2 or token == __TokHour or token == __TokMinute or token == __TokSecond) {
-					var padded: bool = token == __TokHour2 or token == __TokMinute2 or token == __TokSecond2;
-					ok = __read_number(text, &pos, padded ? 2 : 1, 2, &v);
-					if (token == __TokHour2 or token == __TokHour) hour = v;
-					else if (token == __TokMinute2 or token == __TokMinute) minute = v;
-					else second = v;
-				} else {
-					ok = text[pos] == *f;
-					pos++;
+			// Every moment from min to max (swapped when max is before), one per step of the
+			// finest field dest_fmt shows (seconds .. days; months and years by the calendar: 28 to
+			// 31 days, 365 or 366), each truncated to that field and formatted with dest_fmt (a
+			// format without any field steps by days). type: which ends are included.
+			//
+			//     for (auto month in DateTime.range(start, end, "MM.YYYY"))   // every month, also empty ones
+			static sub range(var min: const ref BasicDateTime<A>, var max: const ref BasicDateTime<A>, var dest_fmt: string, var type: eRangeType = eRangeType.Inclusive) -> BasicVector<BasicDateTime<A>, A> {
+				var out: BasicVector<BasicDateTime<A>, A>;
+				var lo: BasicDateTime<A> = min;
+				var hi: BasicDateTime<A> = max;
+				if (hi < lo) {
+					lo = max;
+					hi = min;
 				}
-				f += length;
+				var rank: u32 = __format_granularity(dest_fmt);
+				if (rank == 99)
+					rank = 3;
+				var ly: i32;
+				var lmo: u32;
+				var ld: u32;
+				var lh: u32;
+				var lmi: u32;
+				var ls: u32;
+				var hy: i32;
+				var hmo: u32;
+				var hd: u32;
+				var hh: u32;
+				var hmi: u32;
+				var hs: u32;
+				lo.decompose(ly, lmo, ld, lh, lmi, ls);
+				hi.decompose(hy, hmo, hd, hh, hmi, hs);
+				truncate_fields(rank, lmo, ld, lh, lmi, ls);
+				truncate_fields(rank, hmo, hd, hh, hmi, hs);
+				const max_steps: u32 = 1000000;			// (a huge range at a fine step)
+				var steps: u32 = 0;
+				if (rank == 5) {
+					for (var y: i32 = ly; y <= hy and steps < max_steps; y++) {
+						steps++;
+						out.push(bucket(y, 1, 1, 0, 0, 0, dest_fmt));
+					}
+				}
+				else if (rank == 4) {
+					var end: i32 = hy * 12 + cast<i32>(hmo) - 1;
+					for (var v: i32 = ly * 12 + cast<i32>(lmo) - 1; v <= end and steps < max_steps; v++) {
+						steps++;
+						out.push(bucket(v / 12, cast<u32>(v % 12) + 1, 1, 0, 0, 0, dest_fmt));
+					}
+				}
+				else {
+					var step: u32 = rank == 0 ? 1 : (rank == 1 ? 60 : (rank == 2 ? 3600 : 86400));
+					var first: BasicDateTime<A> = bucket(ly, lmo, ld, lh, lmi, ls, dest_fmt);
+					var last: BasicDateTime<A> = bucket(hy, hmo, hd, hh, hmi, hs, dest_fmt);
+					var s: u32 = first.m_seconds;
+					while (s <= last.m_seconds and steps < max_steps) {
+						steps++;
+						var b: BasicDateTime<A> = first;
+						b.m_seconds = s;
+						out.push(b);
+						if (s + step < s)
+							break;					// (the end of the u32 range)
+						s += step;
+					}
+				}
+				if (not out.empty() and (type == eRangeType.Exclusive or type == eRangeType.RightInclusive))
+					out.remove(0);
+				if (not out.empty() and (type == eRangeType.Exclusive or type == eRangeType.LeftInclusive))
+					out.pop();
+				return out;
 			}
-			if (not ok or text[pos] != 0) {
-				this->m_valid = false;
-				return false;
+
+			// The text in its format.
+			readonly sub toString() -> BasicString<A> {
+				var out: BasicString<A>;
+				var year: i32;
+				var month: u32;
+				var day: u32;
+				var hour: u32;
+				var minute: u32;
+				var second: u32;
+				this->decompose(year, month, day, hour, minute, second);
+				var f: string = this->m_format.c_str();
+				while (*f != 0) {
+					var length: u32;
+					var token: u32 = __format_token(f, &length);
+					if (token == __TokYear4) add_number(out, cast<u32>(year), 4);
+					else if (token == __TokYear2) add_number(out, cast<u32>(((year % 100) + 100) % 100), 2);
+					else if (token == __TokMonth) add_number(out, month, 2);
+					else if (token == __TokDay) add_number(out, day, 2);
+					else if (token == __TokHour2) add_number(out, hour, 2);
+					else if (token == __TokHour) add_number(out, hour, 1);
+					else if (token == __TokMinute2) add_number(out, minute, 2);
+					else if (token == __TokMinute) add_number(out, minute, 1);
+					else if (token == __TokSecond2) add_number(out, second, 2);
+					else if (token == __TokSecond) add_number(out, second, 1);
+					else out.addChar(*f);
+					f += length;
+				}
+				return out;
 			}
-			return this->set(year, month, day, hour, minute, second);
-		}
-		// With a format (also kept for toString).
-		inline sub parse(var text: string, var format: string) -> bool {
-			this->m_format = format;
-			return this->parse(text);
-		}
-	};
+			readonly inline sub get() -> BasicString<A> { return this->toString(); }
+
+			// The format toString (and parsing) use; the moment stays the same.
+			inline sub format(var fmt: string) -> ref BasicDateTime<A> { this->m_format = fmt; return *this; }
+			readonly sub new_format(var fmt: string) -> BasicDateTime<A> {
+				var copy: BasicDateTime<A> = *this;
+				copy.m_format = fmt;
+				return copy;
+			}
+			readonly inline sub getFormat() -> const ref BasicString<A> { return this->m_format; }
+
+			// The fields its format doesn't show reset (day and month 1, year 1970, time 00:00:00),
+			// so that two moments that look the same are the same: e.g. a month, to group by.
+			sub truncateToFormat() -> ref BasicDateTime<A> {
+				var year: i32;
+				var month: u32;
+				var day: u32;
+				var hour: u32;
+				var minute: u32;
+				var second: u32;
+				this->decompose(year, month, day, hour, minute, second);
+				var has: u32 = 0;			// (bits: 1 year, 2 month, 4 day, 8 hour, 16 minute, 32 second)
+				var f: string = this->m_format.c_str();
+				while (*f != 0) {
+					var length: u32;
+					var token: u32 = __format_token(f, &length);
+					if (token == __TokYear4 or token == __TokYear2) has |= 1;
+					else if (token == __TokMonth) has |= 2;
+					else if (token == __TokDay) has |= 4;
+					else if (token == __TokHour2 or token == __TokHour) has |= 8;
+					else if (token == __TokMinute2 or token == __TokMinute) has |= 16;
+					else if (token == __TokSecond2 or token == __TokSecond) has |= 32;
+					f += length;
+				}
+				this->set((has & 1) != 0 ? year : 1970, (has & 2) != 0 ? month : 1, (has & 4) != 0 ? day : 1,
+					(has & 8) != 0 ? hour : 0, (has & 16) != 0 ? minute : 0, (has & 32) != 0 ? second : 0);
+				return *this;
+			}
+			readonly sub new_truncateToFormat() -> BasicDateTime<A> {
+				var copy: BasicDateTime<A> = *this;
+				copy.truncateToFormat();
+				return copy;
+			}
+
+			// d = "text": parsed with its format (see parse; isValid() tells whether it was one).
+			sub operator=(var dateString: string) { this->parse(dateString); }
+			sub operator=(var o: const ref BasicDateTime<A>) {
+				this->m_seconds = o.m_seconds;
+				this->m_utcOffset = o.m_utcOffset;
+				this->m_valid = o.m_valid;
+				this->m_format = o.m_format.c_str();
+			}
+			readonly inline sub isValid() -> bool { return this->m_valid; }
+
+			// The moments compared (whatever their formats and time zones).
+			readonly inline sub operator==(var o: const ref BasicDateTime<A>) -> bool { return this->m_seconds == o.m_seconds; }
+			readonly inline sub operator!=(var o: const ref BasicDateTime<A>) -> bool { return this->m_seconds != o.m_seconds; }
+			readonly inline sub operator<(var o: const ref BasicDateTime<A>) -> bool { return this->m_seconds < o.m_seconds; }
+			readonly inline sub operator<=(var o: const ref BasicDateTime<A>) -> bool { return this->m_seconds <= o.m_seconds; }
+			readonly inline sub operator>(var o: const ref BasicDateTime<A>) -> bool { return this->m_seconds > o.m_seconds; }
+			readonly inline sub operator>=(var o: const ref BasicDateTime<A>) -> bool { return this->m_seconds >= o.m_seconds; }
+			// With a text, parsed with its format (and time zone): false (!= true) when it isn't one.
+			readonly inline sub operator==(var s: string) -> bool { var c: i32; return this->compare_text(s, c) and c == 0; }
+			readonly inline sub operator!=(var s: string) -> bool { var c: i32; return not (this->compare_text(s, c) and c == 0); }
+			readonly inline sub operator<(var s: string) -> bool { var c: i32; return this->compare_text(s, c) and c < 0; }
+			readonly inline sub operator<=(var s: string) -> bool { var c: i32; return this->compare_text(s, c) and c <= 0; }
+			readonly inline sub operator>(var s: string) -> bool { var c: i32; return this->compare_text(s, c) and c > 0; }
+			readonly inline sub operator>=(var s: string) -> bool { var c: i32; return this->compare_text(s, c) and c >= 0; }
+
+			// Whole days; d - other: the whole days between them (truncated).
+			inline sub operator+=(var days: i32) -> ref BasicDateTime<A> { return this->addDays(days); }
+			inline sub operator-=(var days: i32) -> ref BasicDateTime<A> { return this->addDays(-days); }
+			readonly sub operator+(var days: i32) -> BasicDateTime<A> { var copy: BasicDateTime<A> = *this; copy.addDays(days); return copy; }
+			readonly sub operator-(var days: i32) -> BasicDateTime<A> { var copy: BasicDateTime<A> = *this; copy.addDays(-days); return copy; }
+			readonly sub operator-(var o: const ref BasicDateTime<A>) -> i32 {
+				if (this->m_seconds >= o.m_seconds)
+					return cast<i32>((this->m_seconds - o.m_seconds) / 86400);
+				return 0 - cast<i32>((o.m_seconds - this->m_seconds) / 86400);
+			}
+
+			// Adding (negative: subtracting) time.
+			inline sub addDays(var days: i32) -> ref BasicDateTime<A> { return this->add_units(days, 86400); }
+			inline sub addHours(var hours: i32) -> ref BasicDateTime<A> { return this->add_units(hours, 3600); }
+			inline sub addMinutes(var minutes: i32) -> ref BasicDateTime<A> { return this->add_units(minutes, 60); }
+			inline sub addSeconds(var seconds: i32) -> ref BasicDateTime<A> { this->m_seconds += cast<u32>(seconds); return *this; }
+
+			// The fields, in the time zone.
+			readonly sub getYear() -> i32 { var y: i32; var m: u32; var d: u32; this->date_of(y, m, d); return y; }
+			readonly sub getMonth() -> u32 { var y: i32; var m: u32; var d: u32; this->date_of(y, m, d); return m; }
+			readonly sub getDay() -> u32 { var y: i32; var m: u32; var d: u32; this->date_of(y, m, d); return d; }
+			readonly sub getHour() -> u32 { var days: i32; var sod: u32; this->local(days, sod); return sod / 3600; }
+			readonly sub getMinute() -> u32 { var days: i32; var sod: u32; this->local(days, sod); return sod / 60 % 60; }
+			readonly sub getSecond() -> u32 { var days: i32; var sod: u32; this->local(days, sod); return sod % 60; }
+			// 0 Sunday .. 6 Saturday (1970-01-01 was a Thursday).
+			readonly sub getWeekDay() -> u32 {
+				var days: i32;
+				var sod: u32;
+				this->local(days, sod);
+				return cast<u32>(days + 4 + 7) % 7;
+			}
+			// 1..366.
+			readonly sub getDayOfYear() -> u32 {
+				var days: i32;
+				var sod: u32;
+				this->local(days, sod);
+				var y: i32;
+				var m: u32;
+				var d: u32;
+				civil_from_days(days, y, m, d);
+				return cast<u32>(days - days_from_civil(y, 1, 1)) + 1;
+			}
+			// Seconds since 1970-01-01 00:00 UTC (whatever the time zone).
+			readonly inline sub getEpochSeconds() -> u32 { return this->m_seconds; }
+			inline sub setEpochSeconds(var unix_seconds: u32) -> ref BasicDateTime<A> {
+				this->m_seconds = unix_seconds;
+				this->m_valid = true;
+				return *this;
+			}
+
+			// A fixed offset from UTC in minutes (60: UTC+1), for the fields only.
+			inline sub setTimeZone(var utcOffsetMinutes: i32) -> ref BasicDateTime<A> { this->m_utcOffset = utcOffsetMinutes; return *this; }
+			readonly inline sub getTimeZoneOffsetMinutes() -> i32 { return this->m_utcOffset; }
+
+			// The fields, in the time zone. False (the moment unchanged, not valid) when they
+			// aren't a date and time or the moment is out of range.
+			sub set(var year: i32, var month: u32, var day: u32, var hour: u32 = 0, var minute: u32 = 0, var second: u32 = 0) -> bool {
+				var s: u32;
+				if (not to_seconds(year, month, day, hour, minute, second, this->m_utcOffset, s)) {
+					this->m_valid = false;
+					return false;
+				}
+				this->m_seconds = s;
+				this->m_valid = true;
+				return true;
+			}
+
+			// Text in the format (strictly: the same token widths and literal text); the fields the
+			// format hasn't are 1970, January, the 1st, 00:00:00. False (the moment unchanged, not
+			// valid) when it doesn't match or isn't a date and time.
+			sub parse(var text: string) -> bool {
+				var s: u32;
+				if (not this->read_text(text, s)) {
+					this->m_valid = false;
+					return false;
+				}
+				this->m_seconds = s;
+				this->m_valid = true;
+				return true;
+			}
+			// With a format (also kept, for toString).
+			inline sub parse(var text: string, var fmt: string) -> bool {
+				this->m_format = fmt;
+				return this->parse(text);
+			}
+
+			// ---- (inside) ----
+
+			priv sub init(var unix_seconds: u32) {
+				this->m_seconds = unix_seconds;
+				this->m_utcOffset = 0;
+				this->m_valid = true;
+				this->m_format = "DD.MM.YYYY";
+			}
+			priv sub add_units(var count: i32, var unit: u32) -> ref BasicDateTime<A> {
+				if (count >= 0)
+					this->m_seconds += cast<u32>(count) * unit;
+				else
+					this->m_seconds -= cast<u32>(0 - count) * unit;
+				return *this;
+			}
+			// The day (from 1970-01-01, -1 for 1969-12-31 in a time zone behind UTC) and the second
+			// in it, in the time zone.
+			priv readonly sub local(var out_days: ref i32, var out_sod: ref u32) {
+				var days: i32 = cast<i32>(this->m_seconds / 86400);
+				var sod: i32 = cast<i32>(this->m_seconds % 86400) + this->m_utcOffset * 60;
+				while (sod < 0) {
+					sod += 86400;
+					days--;
+				}
+				while (sod >= 86400) {
+					sod -= 86400;
+					days++;
+				}
+				out_days = days;
+				out_sod = cast<u32>(sod);
+			}
+			priv readonly sub date_of(var year: ref i32, var month: ref u32, var day: ref u32) {
+				var days: i32;
+				var sod: u32;
+				this->local(days, sod);
+				civil_from_days(days, year, month, day);
+			}
+			priv readonly sub decompose(var year: ref i32, var month: ref u32, var day: ref u32, var hour: ref u32, var minute: ref u32, var second: ref u32) {
+				var days: i32;
+				var sod: u32;
+				this->local(days, sod);
+				civil_from_days(days, year, month, day);
+				hour = sod / 3600;
+				minute = sod / 60 % 60;
+				second = sod % 60;
+			}
+			// The moment of the fields in a time zone: false when they aren't a date and time, or
+			// it is out of range.
+			priv static sub to_seconds(var year: i32, var month: u32, var day: u32, var hour: u32, var minute: u32, var second: u32, var utc_offset: i32, var out: ref u32) -> bool {
+				if (year < 1969 or year > 2106 or day < 1 or day > days_in_month(year, month) or hour > 23 or minute > 59 or second > 59)
+					return false;
+				var days: i32 = days_from_civil(year, month, day);
+				var sod: i32 = cast<i32>(hour * 3600 + minute * 60 + second) - utc_offset * 60;
+				while (sod < 0) {
+					sod += 86400;
+					days--;
+				}
+				while (sod >= 86400) {
+					sod -= 86400;
+					days++;
+				}
+				// The last second a u32 holds: day 49710 at 23295 s.
+				if (days < 0 or days > 49710 or (days == 49710 and sod > 23295))
+					return false;
+				out = cast<u32>(days) * 86400 + cast<u32>(sod);
+				return true;
+			}
+			// text read with the format and time zone into *out (false: it isn't one).
+			priv readonly sub read_text(var text: string, var out: ref u32) -> bool {
+				var year: i32 = 1970;
+				var month: u32 = 1;
+				var day: u32 = 1;
+				var hour: u32 = 0;
+				var minute: u32 = 0;
+				var second: u32 = 0;
+				var pos: u32 = 0;
+				var f: string = this->m_format.c_str();
+				while (*f != 0) {
+					var length: u32;
+					var token: u32 = __format_token(f, &length);
+					var v: u32 = 0;
+					var ok: bool = true;
+					if (token == __TokYear4) {
+						ok = __read_number(text, &pos, 4, 4, &v);
+						year = cast<i32>(v);
+					} else if (token == __TokYear2) {
+						ok = __read_number(text, &pos, 2, 2, &v);
+						year = cast<i32>(v < 70 ? 2000 + v : 1900 + v);
+					} else if (token == __TokMonth) {
+						ok = __read_number(text, &pos, 2, 2, &month);
+					} else if (token == __TokDay) {
+						ok = __read_number(text, &pos, 2, 2, &day);
+					} else if (token != __TokNone) {
+						var padded: bool = token == __TokHour2 or token == __TokMinute2 or token == __TokSecond2;
+						ok = __read_number(text, &pos, padded ? 2 : 1, 2, &v);
+						if (token == __TokHour2 or token == __TokHour) hour = v;
+						else if (token == __TokMinute2 or token == __TokMinute) minute = v;
+						else second = v;
+					} else {
+						ok = text[pos] == *f;
+						pos++;
+					}
+					if (not ok)
+						return false;
+					f += length;
+				}
+				if (text[pos] != 0)
+					return false;
+				return to_seconds(year, month, day, hour, minute, second, this->m_utcOffset, out);
+			}
+			// s compared with this moment (*out: -1, 0, 1), parsed with its format and time zone:
+			// false when it isn't a date and time.
+			priv readonly sub compare_text(var s: string, var out: ref i32) -> bool {
+				var other: u32;
+				if (not this->read_text(s, other))
+					return false;
+				out = this->m_seconds < other ? -1 : (this->m_seconds > other ? 1 : 0);
+				return true;
+			}
+			// The fields finer than rank (see __format_granularity) reset.
+			priv static sub truncate_fields(var rank: u32, var month: ref u32, var day: ref u32, var hour: ref u32, var minute: ref u32, var second: ref u32) {
+				if (rank > 4) month = 1;
+				if (rank > 3) day = 1;
+				if (rank > 2) hour = 0;
+				if (rank > 1) minute = 0;
+				if (rank > 0) second = 0;
+			}
+			// A range() step: the fields (UTC), formatted with fmt.
+			priv static sub bucket(var year: i32, var month: u32, var day: u32, var hour: u32, var minute: u32, var second: u32, var fmt: string) -> BasicDateTime<A> {
+				var b: BasicDateTime<A>(year, month, day, hour, minute, second);
+				b.m_format = fmt;
+				return b;
+			}
+			priv static sub add_number(var out: ref BasicString<A>, var value: u32, var width: u32) {
+				var digits: u8[12];
+				utoa(value, &digits[0]);
+				for (var n: u32 = strlen(&digits[0]); n < width; n++)
+					out.addChar('0');
+				out.add(&digits[0]);
+			}
+		};
+	}
 }

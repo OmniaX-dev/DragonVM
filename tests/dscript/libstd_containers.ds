@@ -13,7 +13,7 @@ sub main() -> i32 {
 		var v: std::Vector<std::String>;
 		v.push("a");
 		var s: std::String = v.pop();
-		s.appendf("{}", 1);
+		s.addf("{}", 1);
 		var st: std::Stack<u32>;
 		st.push(1);
 		st.pop();

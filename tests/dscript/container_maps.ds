@@ -91,7 +91,7 @@ sub main() -> i32 {
 		var buf: u8[16];
 		for (var i: i32 = 0; i < 50; i++) {
 			var k: Str = "key";
-			k.append_int(i);
+			k.add(i);
 			check(32, h.set(k, cast<u32>(i)));
 		}
 		check(33, *h.get("key42") == 42 and h.get("key50") == null and h.remove("key7") and h.size() == 49);

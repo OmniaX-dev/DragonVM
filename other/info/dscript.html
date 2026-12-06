@@ -653,7 +653,7 @@ Arrays are passed to subs as pointers: a parameter is written `var a: i32*` (wit
 :::
 
 ::: Looping over arrays
-`for (auto v in values)` goes through every element of an array, and `for (auto& v in values)` gives a pointer to each element so the loop can change them. See [for-in loops](#forin).
+`for (auto v in values)` goes through every element of an array, and `for (ref v in values)` makes `v` each element itself so the loop can change them. See [for-in loops](#forin).
 :::
 </script>
 
@@ -802,13 +802,14 @@ Braces make a block, and a block is also a scope: the locals declared in it exis
 for (auto i in 0..10) { }          // 0 to 9 (the end is excluded); i is an i32
 for (auto i in 0..count) { }       // i has count's type
 for (auto v in values) { }         // an array: v is a copy of each element
-for (auto& v in values) *v *= 2;   // v is a pointer to each element
+for (ref v in values) v *= 2;      // v is each element itself (a reference)
+for (const v in values) { }        // a copy the body can't change
 for (var p: Point in points) { }   // the element's type written out
 for (auto item in list) { }        // a struct that is a range
 ```
 
-::: Copies and pointers
-With `auto x`, the loop variable is a copy of each element, so changing it doesn't change the range. With `auto& x`, it is a pointer to the element, which lets the loop change elements in place (`*x = ...`, or `x->field` for structs). `for (var x: T in range)` and `for (var x: T* in range)` write the type explicitly instead.
+::: Copies and references
+The loop variable is declared the way a local is. With `auto x`, it is a copy of each element, so changing it doesn't change the range, and `const x` (or `const x: T`) is a copy the body can't change. With `ref x`, it is a reference to the element itself, which lets the loop change elements in place (`x = ...`, or `x.field` for structs); `const ref x` refers to it without allowing changes. `for (var x: T in range)`, `for (var x: ref T in range)` and `for (var x: T* in range)` (a pointer to the element: `*x = ...`) write the type explicitly. `auto& x`, the pointer form from before references, is an error that says to write `ref x`.
 :::
 
 ::: Number ranges
@@ -822,8 +823,10 @@ A struct is a range when it has these methods, where the cursor `C` is any integ
 sub begin() -> C            // the cursor of the first element
 sub end() -> C              // the cursor one past the last (compared with !=)
 sub next(var c: C) -> C     // the cursor after c
-sub get(var c: C) -> T*     // a pointer to the element at c
+sub get(var c: C) -> ref T  // the element at c (or T*: a pointer to it)
 ```
+
+The loop uses the `next` and `get` that take one cursor, so a struct can have other subs with these names (a map's `get(key)`, a token list's `next()`).
 
 For example, a linked list can be traversed with node pointers, ending at `null`:
 
@@ -2001,17 +2004,18 @@ libcore has growable containers written as templates over an allocator, so the s
 ```ds
 var v: std::Vector<u32>;
 v.push(5);                                  // false: no memory
-for (auto x in v) { ... }                   // auto& x: a pointer to the element
+for (ref x in v) { ... }                    // auto x: a copy; const x: one it can't change
 var last = v.pop();                         // moved out
 
 var ages: std::Map<std::String, u32>;
 ages.set("bob", 31);                        // a new entry, or its value replaced
 var a: u32* = ages.get("bob");              // null when it isn't there
-for (auto& e in ages) { ... e->key ... e->value ... }   // in key order
+for (ref e in ages) { ... e.key ... e.value ... }       // in key order
 
 var s: std::String = "Hello";
 s += ", ";
-s.appendf("{} times", 3);
+s.addf("{} times", 3).add('!');
+s.trim().toUpper();                         // ostd::String's subs: they change it, and chain
 std::print(s);                              // a String works where a string is expected
 ```
 
@@ -2031,7 +2035,7 @@ A `Map` orders its keys with `std::less`, and a `HashMap` uses `std::equals` and
 - `BasicVector`: `size`, `capacity`, `empty`, `[i]`, `at`, `front`, `back`, `data`, `push`, `pop`, `insert(i, v)`, `remove(i)` (moved out), `erase(i)` (destroyed), `swap_remove(i)`, `resize`, `reserve`, `shrink`, `clear`, `find(v)`, `contains(v)`, `copy_from`.
 - `BasicStack`: `push`, `pop`, `top`, `size`, `empty`, `clear`, `reserve`; a for-in goes from the bottom to the top.
 - `BasicMap` and `BasicHashMap`: `set(key, value)`, `get(key) -> V*`, `find(key) -> MapEntry<K, V>*`, `contains`, `remove`, `size`, `empty`, `clear`, `copy_from`; a `Map` also has `first()` and `last()`, a `HashMap` has `reserve(n)` and `capacity()`. A for-in gives `std::MapEntry<K, V>` elements with `key` and `value` (don't change the key). A `HashMap`'s entry pointers stay valid until a new key is added.
-- `BasicString`: built from a `string` (implicitly), copied, assigned `= "text"`; `c_str()` (never null) and the implicit conversion to `string`; `len`, `empty`, `[i]`, `append`, `append_n`, `append_char`, `append_int`, `append_uint(v, base)`, `appendf(fmt, ...)` (std::format's syntax), `+=` with a string or a `u8`, `truncate`, `clear`, `reserve`, `find`, `find_char`, `contains`, `starts_with`, `ends_with`, `substr(from, n)`, `==` and `<` with a string, `hash()`.
+- `BasicString`: `ostd::String`'s subs, with the same names and meanings. Built from a `string` (implicitly), copied, assigned `= "text"`; `c_str()` (never null) and the implicit conversion to `string`; `len`, `empty`, `at(i)` and `[i]`, `==` / `!=` / `<` with a string, `+` (a new String) and `+=` with a string or a `u8`, `set`, `clr`, `clear`, a for-in over its bytes. Modifiers, which change it and return it for chaining (`s.trim().toLower()`): `ltrim`, `rtrim`, `trim`, `toLower`, `toUpper`, `addPadding(len, c, ePaddingBehavior)`, `addLeftPadding`, `addRightPadding`, `reverse`, `replaceAll`, `replaceFirst`, `put(i, c)`, `substr(start, end)` (end excluded, -1: to the end), `fixedLength(len, fill, indicator)`, `addChar`, `addPtr`, `add` (a string, or a number: every integer type, `U64` / `I64`, `f32` with a precision; a `u8` is a number, `addChar` adds a character); each also as `new_...`, which returns a changed copy. `toInt`, `toFloat`, `toBool`, `isBool`, `isNumeric(decimal)`, `isInt`, `isHex`, `isBin`, `contains`, `startsWith`, `endsWith`, `count`, `indexOf`, `lastIndexOf` (a `u8` or a string; -1: not there), `tokenize(delimiter, trim, allow_whitespace_only)` (a `Tokens`: `next`, `previous`, `hasNext`, `count`, a for-in), the static `getHexStr`, `getBinStr`, `duplicateChar`, and `utf8` (code points: `decode`, `encode`, `count_codepoints`, `is_valid`, `truncate`, ...). Beyond ostd: `addf(fmt, ...)` (std::format's syntax), `reserve`, `capacity`, `data`, `hash()`. ostd's regex subs aren't there.
 :::
 </script>
 

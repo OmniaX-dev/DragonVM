@@ -1,0 +1,148 @@
+// expect-rv: 0
+// std::BasicString<A>'s ostd::String subs (libcore). The expected texts are what ostd::String
+// itself gives for the same calls (except count, which counts every occurrence).
+#import("libcore")
+#include(check.ds)
+#include(libs/test_alloc.ds)
+alias Str = std::BasicString<TestAlloc>;
+
+sub is(var s: const ref Str, var expected: string) -> bool {
+	if (s == expected)
+		return true;
+	debug_print("[");
+	debug_print(s);
+	debug_print("] != [");
+	debug_print(expected);
+	debug_print("]\n");
+	return false;
+}
+
+sub main() -> i32 {
+	{
+		// Modifiers, chained
+		var s: Str = "  Hello World \t\n";
+		check(1, is(s.trim(), "Hello World"));
+		check(2, is(s.toLower(), "hello world") and is(s.toUpper(), "HELLO WORLD"));
+		var l: Str = "  x ";
+		check(3, is(l.ltrim(), "x ") and is(l.rtrim(), "x"));
+		check(4, is(Str.new("abc").reverse(), "cba") and is(Str.new("").reverse(), "") and is(Str.new("a").reverse(), "a"));
+
+		// Padding (ostd's results)
+		check(10, is(Str.new("abc").addPadding(8, '*'), "***abc***"));
+		check(11, is(Str.new("abc").addPadding(8, '*', Str::ePaddingBehavior.ForceEvenNegative), "**abc**"));
+		check(12, is(Str.new("abc").addPadding(8, '*', Str::ePaddingBehavior.AllowOddExtraLeft), "***abc**"));
+		check(13, is(Str.new("abc").addPadding(8, '*', Str::ePaddingBehavior.AllowOddExtraRight), "**abc***"));
+		check(14, is(Str.new("ab").addPadding(6, '-'), "--ab--") and is(Str.new("abcdef").addPadding(3), "abcdef"));
+		check(15, is(Str.new("7").addLeftPadding(3, '0'), "007") and is(Str.new("7").addRightPadding(3), "7  "));
+
+		// Replacing, cutting
+		check(20, is(Str.new("a-b-c").replaceAll("-", "+-+"), "a+-+b+-+c") and is(Str.new("aaa").replaceAll("a", "aa"), "aaaaaa"));
+		check(21, is(Str.new("a-b-c").replaceFirst("-", "", 2), "a-bc") and is(Str.new("abc").replaceAll("", "x"), "abc"));
+		check(22, is(Str.new("Hello, world").substr(7, 12), "world") and is(Str.new("Hello, world").substr(7), "world"));
+		check(23, is(Str.new("Hello").substr(10), "") and is(Str.new("Hello").substr(1, 100), "ello") and is(Str.new("Hello").substr(3, 1), "lo"));
+		check(24, is(Str.new("abc").put(1, 'X'), "aXc") and is(Str.new("abc").put(5, 'X'), "abc"));
+		check(25, is(Str.new("Hello, world").fixedLength(8), "Hell... ") and is(Str.new("Hello, world").fixedLength(4), "... "));
+		check(26, is(Str.new("Hi").fixedLength(5, '.'), "Hi...") and is(Str.new("Hello").fixedLength(2), "Hello") and is(Str.new("Hello").fixedLength(4, ' ', "~"), "Hel~"));
+
+		// add
+		var n: Str;
+		n.add("n=").add(42).add(' ').add(-7).add(',').add(cast<u8>(200)).add(cast<i8>(-5)).add(cast<u16>(60000)).add(cast<i16>(-300)).addChar('!');
+		check(30, is(n, "n=4232-744200-560000-300!"));		// (a u8 is a number: ' ' is 32)
+		var big: Str;
+		big.add(std::U64.new(0x1, 0)).addChar(' ').add(std::I64.new(-1)).addChar(' ').add(std::I64.new(0x80000000, 0));
+		check(31, is(big, "4294967296 -1 -9223372036854775808"));
+		var f: Str;
+		f.add(3.5).addChar(' ').add(0.1).addChar(' ').add(1234567.0).addChar(' ').add(0.00001234).addChar(' ').add(100000.0).addChar(' ').add(-2.25, 3).addChar(' ').add(999999.5).addChar(' ').add(0.0);
+		check(32, is(f, "3.5 0.1 1.23457e+06 1.234e-05 100000 -2.250 1e+06 0"));
+		check(33, is(Str.new("").addPtr(cast<void*>(0xABC0)), "0xABC0") and is(Str.new("").addPtr(cast<void*>(255), "@"), "@FF"));
+		var fmt: Str = "x";
+		check(34, fmt.addf("{}-{:03}", 1, 2) and is(fmt, "x1-002"));
+		var cat: Str = "ab";
+		cat += "cd";
+		cat += 'e';
+		check(35, is(cat, "abcde") and is(cat + "fg", "abcdefg") and is(cat, "abcde") and cat != "x");
+		check(36, is(cat.set("reset"), "reset") and cat.clr().empty() and cat == "");
+
+		// new_*: changed copies
+		var orig: Str = " Mixed Case ";
+		check(40, is(orig.new_trim(), "Mixed Case") and is(orig.new_toUpper(), " MIXED CASE ") and is(orig.new_toLower(), " mixed case "));
+		check(41, is(orig.new_ltrim(), "Mixed Case ") and is(orig.new_rtrim(), " Mixed Case") and is(orig.new_reverse(), " esaC dexiM "));
+		check(42, is(orig.new_substr(1, 6), "Mixed") and is(orig.new_replaceAll(" ", "_"), "_Mixed_Case_") and is(orig.new_replaceFirst(" ", ""), "Mixed Case "));
+		check(43, is(orig.new_addPadding(14, '.'), ". Mixed Case .") and is(orig.new_addLeftPadding(13, '>'), "> Mixed Case ") and is(orig.new_addRightPadding(13, '<'), " Mixed Case <"));
+		check(44, is(orig.new_put(0, '['), "[Mixed Case ") and is(orig.new_fixedLength(6), " M... ") and is(orig.new_addChar('!'), " Mixed Case !"));
+		check(45, is(orig.new_add("+"), " Mixed Case +") and is(orig.new_add(5u), " Mixed Case 5") and is(orig.new_add(-5), " Mixed Case -5") and is(orig.new_add(1.5, 1), " Mixed Case 1.5"));
+		check(46, is(orig, " Mixed Case "));
+
+		// Utility
+		check(50, Str.new(" 0x1F ").toInt() == 31 and Str.new("0b101").toInt() == 5 and Str.new("42").toInt() == 42 and Str.new("-3").toInt() == 0 and Str.new("").toInt() == 0);
+		check(51, Str.new("-1.5").isNumeric(true) and Str.new("2e10").isNumeric(true) and Str.new(".5").isNumeric(true) and Str.new("1.").isNumeric(true));
+		check(52, not Str.new(" 1").isNumeric(true) and not Str.new("1e").isNumeric(true) and not Str.new(".").isNumeric(true) and Str.new("12").isNumeric() and not Str.new("1.5").isNumeric());
+		check(53, Str.new("-1.5").toFloat() == -1.5 and Str.new("x").toFloat() == 0.0);
+		check(54, Str.new(" TRUE ").toBool() and not Str.new("yes").toBool() and Str.new("False").isBool() and not Str.new("yes").isBool());
+		check(55, Str.new("0xbeEF").isHex() and not Str.new("0x").isHex() and not Str.new("0xg").isHex() and Str.new("0b10").isBin() and not Str.new("0b12").isBin());
+		check(56, Str.new(" 123 ").isInt() and Str.new("0XFF").isInt() and not Str.new("12a").isInt() and not Str.new("").isInt());
+		var t: Str = "hello world";
+		check(57, t.contains('w') and not t.contains('z') and t.contains("lo w") and not t.contains("low"));
+		check(58, t.startsWith("hell") and t.endsWith("world") and not t.endsWith("worl") and t.startsWith(""));
+		check(59, t.indexOf('l') == 2 and t.indexOf('l', 4) == 9 and t.indexOf("o") == 4 and t.indexOf("o", 5) == 7 and t.indexOf("x") == -1);
+		check(60, t.lastIndexOf('l') == 9 and t.lastIndexOf('z') == -1 and Str.new("abcabc").lastIndexOf("bc") == 4 and Str.new("abc").lastIndexOf("") == 3);
+		check(61, Str.new("abc").indexOf("c", 3) == -1 and Str.new("abc").indexOf("", 3) == 3 and Str.new("abc").indexOf("", 4) == -1);
+		check(62, Str.new("a b a").count("a") == 2 and Str.new("aaaa").count("aa") == 2 and Str.new("abc").count("") == 0);
+		check(63, t.at(1) == 'e' and t[4] == 'o');
+		t.at(0) = 'j';
+		check(64, is(t, "jello world"));
+
+		// Tokens (ostd's results)
+		var tok = Str.new(" a, b ,, c ").tokenize(",");
+		check(70, tok.count() == 3 and tok.hasNext() and not tok.hasPrevious());
+		check(71, is(tok.next(), "a") and is(tok.next(), "b") and is(tok.next(), "c") and not tok.hasNext() and is(tok.next(), ""));
+		check(72, is(tok.previous(), "c") and tok.getCurrentIndex() == 2);
+		tok.cycle();
+		check(73, tok.getCurrentIndex() == 0 and tok.getRawData().size() == 3 and is(tok.getRawData()[1], "b"));
+		var joined: Str;
+		for (const ref w in tok)
+			joined.add(w).addChar('|');
+		check(74, is(joined, "a|b|c|"));
+		var t2 = Str.new("a,, ,b").tokenize(",", false);
+		check(75, t2.count() == 2 and is(t2.getRawData()[0], "a") and is(t2.getRawData()[1], "b"));
+		var t3 = Str.new("a,, ,b,").tokenize(",", false, true);
+		check(76, t3.count() == 3 and is(t3.getRawData()[1], "") and is(t3.getRawData()[2], "b"));
+		var t4 = Str.new("a,, ,b, ").tokenize(",", false, true);
+		check(77, t4.count() == 4 and is(t4.getRawData()[3], " "));
+		var words: u32 = 0;
+		var sentence = Str.new("the quick  brown fox").tokenize();
+		for (auto w in sentence)
+			words += w.len();
+		check(78, words == 16 and Str.new("").tokenize().count() == 0 and Str.new("abc").tokenize("").count() == 1);
+
+		// Static subs
+		check(80, is(Str.getHexStr(0xBEEF, true, 2), "0xBEEF") and is(Str.getHexStr(0x0A, false), "0A") and is(Str.getHexStr(0x12345678, true, 9), "0x78"));
+		check(81, is(Str.getBinStr(5), "0b 00000101 ") and is(Str.getBinStr(0x0102, false, 2), "00000001 00000010 "));
+		check(82, is(Str.duplicateChar('=', 4), "====") and Str.duplicateChar('x', 0).empty());
+
+		// Its bytes as a range
+		var bytes: Str = "abc";
+		var sum: u32 = 0;
+		for (auto c in bytes)
+			sum += c;
+		for (ref c in bytes)
+			c = c - 32;
+		check(85, sum == 294 and is(bytes, "ABC"));
+
+		// UTF-8: "aé€😀" is 1 + 2 + 3 + 4 bytes
+		var u: Str = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
+		check(90, u.len() == 10 and Str::utf8::count_codepoints(u) == 4 and Str::utf8::is_valid(u));
+		var cps = u.getUTF8Codepoints();
+		check(91, cps.size() == 4 and cps[0] == 0x61 and cps[1] == 0xE9 and cps[2] == 0x20AC and cps[3] == 0x1F600);
+		check(92, is(Str::utf8::encode(cps), u) and is(Str::utf8::encode(0x20AC), "\xE2\x82\xAC") and Str::utf8::encode(0x110000).empty());
+		check(93, Str::utf8::next_codepoint_start(u, 1) == 3 and Str::utf8::prev_codepoint_start(u, 6) == 3 and Str::utf8::align_to_codepoint(u, 5) == 3);
+		check(94, Str::utf8::codepoint_length(u, 6) == 4 and Str::utf8::codepoint_length(u, 10) == 0 and Str::utf8::encode_length(0x7F) == 1 and Str::utf8::encode_length(0x10000) == 4);
+		check(95, is(Str::utf8::truncate(u, 2), "a\xC3\xA9") and is(Str::utf8::truncate(u, 9), u));
+		var bad: Str = "a\x80\xC3";
+		check(96, not Str::utf8::is_valid(bad) and not Str::utf8::is_valid(Str.new("\xC0\x80")) and not Str::utf8::is_valid(Str.new("\xED\xA0\x80")));
+		var badcps = bad.getUTF8Codepoints();
+		check(97, badcps.size() == 3 and badcps[1] == 0xFFFD and badcps[2] == 0xFFFD);
+	}
+	check(99, TestAlloc.live() == 0);
+	return result();
+}
