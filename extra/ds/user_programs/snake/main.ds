@@ -1,18 +1,103 @@
 #import("libstd")
 
+alias Gfx = std::video::Console;
 
-sub main() {
+sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
-	var console: std::video::Console(video_device);
+	var console: Gfx(video_device);
 	console.clear(std::video::Colors.Black);
 	var game: SnakeGame(console, std::video::Colors.DarkGreen);
-	game.mainLoop();
+	return game.main_loop();
 }
 
-struct SnakeGame {
-	priv enum Cell: u8 { Empty = 0, Snake, Food };
 
-	priv var m_console: std::video::Console* = null;
+struct SnakeGame {
+	priv struct Menu {
+		struct Entry {
+			var text: std::String;
+			var callback: MenuCallback = null;
+		};
+		priv var m_entries: std::Vector<Entry>;
+		priv var m_selected: u32 = 0;
+		priv var m_max_entry_width: u32 = 0;
+
+		sub new() {}
+		sub clear() {
+			m_entries.clear();
+			m_selected = 0;
+			m_max_entry_width = 0;
+		}
+		sub addEntry(var text: const ref std::String, var callback: MenuCallback) {
+			var entry: Entry = { text, callback };
+			if (entry.text.len() > m_max_entry_width)
+				m_max_entry_width = entry.text.len();
+				m_entries.push(entry);
+		}
+		sub render(var console: ref Gfx) {
+			if (m_entries.empty()) return;
+			console.clear(std::video::Colors.Black, false);
+			var screen_x: u32 = console.get_console_width();
+			var screen_y: u32 = console.get_console_height();
+			var y = 5;
+			const x = (screen_x / 2u) - (m_max_entry_width / 2u);
+			var i = 0u;
+			const pad = 5u;
+			for (const ref entry in m_entries) {
+				var bg: u8 = std::video::Colors.Black;
+				var fg: u8 = std::video::Colors.Green;
+				if (i++ == m_selected)
+				{
+					fg = bg;
+					bg = std::video::Colors.Green;
+				}
+				draw_centered_string(console, entry.text, m_max_entry_width + (pad * 2), x - pad, bg, fg, y++);
+			}
+		}
+		sub up() {
+			if (m_entries.empty()) return;
+			m_selected = (m_selected + m_entries.size() - 1) % m_entries.size();
+		}
+		sub down() {
+			if (m_entries.empty()) return;
+			m_selected = (m_selected + 1) % m_entries.size();
+		}
+		sub getSelectedEntry() -> Entry* {
+			if (m_entries.empty()) return null;
+			return &m_entries[m_selected];
+		}
+		// TODO: Add this functionality to std::video::Console?
+		static sub draw_centered_string(var console: ref Gfx, var str: const ref std::String, var width: u32, var offset_x: u32, var bg: u8, var fg: u8, var y: u32) {
+			var x = offset_x;
+			var len = str.len();
+			if (width < len) return;
+			console.store_xy();
+			var space: u32 = (width - len) / 2u;
+			console.xy(offset_x, y).fg(fg).bg(bg);
+			for (auto i in 0..space)
+				console.print(" ");
+			console.print(str);
+			for (auto i in 0..space)
+				console.print(" ");
+			console.restore_xy();
+		}
+	};
+	// One line of the scores file: score, level, length and when (see save_score).
+	priv struct ScoreLine {
+		var score: u32;
+		var level: u32;
+		var length: u32;
+		var date: std::time::DateTime;
+	};
+	// The scores file's dates (fixed: changing it makes the lines already saved unreadable).
+	constexpr SCORE_FILE_DATE_FORMAT = "YYYY-MM-DD HH:Min:SS";
+	// How the score board shows them (free to change).
+	constexpr SCORE_DISPLAY_DATE_FORMAT = "DD-MM-YYYY HH:Min:SS";
+	priv enum Cell: u8 { Empty = 0, Snake, Food };
+	priv enum State: u8 { Menu = 0, EscMenu, Game, GameOver, ScoreBoard, Quit };
+
+	priv alias MenuCallback = sub(ref SnakeGame, ref SnakeGame::State);
+
+	priv var m_console: Gfx* = null;
 	priv var m_board: u8* = null;
 	priv var m_body: i32* = null;
 	priv var m_board_w: u16 = 0;
@@ -24,7 +109,7 @@ struct SnakeGame {
 	priv var m_direction_x: i32 = 1;
 	priv var m_direction_y: i32 = 0;
 	priv var m_valid: bool = false;
-	priv var m_tick_delay: u32 = 150;
+	priv var m_tick_delay: u32 = 200;
 	priv var m_level: u32 = 1;
 	priv var m_level_length: u32 = 8;
 	priv var m_speedup: u32 = 12;
@@ -34,158 +119,375 @@ struct SnakeGame {
 	priv var m_offset_x: u16 = 1;
 	priv var m_offset_y: u16 = 2;
 	priv var m_horizontalLine: u8* = null;
+	priv var m_state: State = State.Menu;
+	priv var m_menu: Menu;
+	priv var m_running: bool = true;
+	priv var m_food_pos: i32 = 0;
+	priv var m_score_file_path: const u8* = "/home/snake/score.txt";
 
-	sub new(var console: ref std::video::Console, var bgcol: u8) {
-		this->m_console = &console;
-		this->m_board_w = (console.get_console_width() - this->m_offset_x - 1) / 2;
-		this->m_board_h = console.get_console_height() - this->m_offset_y - 1;
-		this->m_capacity = this->m_board_w * this->m_board_h;
-		this->m_board = std::malloc(this->m_capacity);
-		assert(this->m_board, "Failed to allocate m_board");
-		std::memset(this->m_board, Cell.Empty, this->m_capacity);
-		this->m_body = std::malloc(this->m_capacity * sizeof(i32));
-		assert(this->m_body, "Failed to allocate m_body");
-		this->m_console->clear(bgcol);
-		this->m_backgroundColor = bgcol;
+	// Setup
+	sub new(var console: ref Gfx, var bgcol: u8) {
+		m_console = &console;
+		m_board_w = (console.get_console_width() - m_offset_x - 1) / 2;
+		m_board_h = console.get_console_height() - m_offset_y - 1;
+		m_capacity = m_board_w * m_board_h;
+		m_board = std::malloc(m_capacity);
+		assert(m_board, "Failed to allocate m_board");
+		m_body = std::malloc(m_capacity * sizeof(i32));
+		assert(m_body, "Failed to allocate m_body");
+		m_backgroundColor = bgcol;
 
-		this->m_horizontalLine = std::malloc((this->m_board_w * 2) + 1);
-		assert(this->m_horizontalLine, "Failed to allocate m_horizontalLine");
-		for (var i: u16 = 0; i < this->m_board_w * 2; i++)
-			this->m_horizontalLine[i] = std::data::ASCII.BoxDoubleHorizontal;
-		this->m_horizontalLine[this->m_board_w * 2] = '\0';
-		this->draw_border();
-
-		this->m_head_index = 0;
-		this->m_tail_index = 0;
-		this->m_body[0] = (this->m_board_h / 2) * this->m_board_w + this->m_board_w / 2;
-		this->m_board[this->m_body[0]] = Cell.Snake;
-		this->draw_cell(this->m_body[0], std::data::ASCII.FullBlock, std::video::Colors.Yellow);
-		this->m_growth = 3;
-		this->place_food();
-
-		this->m_valid = true;
+		m_horizontalLine = std::malloc((m_board_w * 2) + 1);
+		assert(m_horizontalLine, "Failed to allocate m_horizontalLine");
+		for (var i: u16 = 0; i < m_board_w * 2; i++)
+			m_horizontalLine[i] = std::data::ASCII.BoxDoubleHorizontal;
+		m_horizontalLine[m_board_w * 2] = '\0';
+		create_main_menu();
+		m_valid = true;
 	}
-	sub mainLoop() {
-		while(true) {
-			if (std::time::millis() - this->m_lastTime < this->m_tick_delay)
+	priv sub new_game() {
+		m_state = State.Game;
+		std::memset(m_board, Cell.Empty, m_capacity);
+		m_console->clear(m_backgroundColor);
+		draw_border();
+		m_head_index = 0;
+		m_tail_index = 0;
+		m_direction_x = 1;
+		m_direction_y = 0;
+		m_tick_delay = 200;
+		m_level = 1;
+		m_score = 0;
+		m_lastTime = 0;
+		m_body[0] = (m_board_h / 2) * m_board_w + m_board_w / 2;
+		m_board[m_body[0]] = Cell.Snake;
+		draw_cell(m_body[0], std::data::ASCII.FullBlock, std::video::Colors.Yellow);
+		m_growth = 3;
+		place_food();
+		m_console->present();
+	}
+	priv sub create_main_menu() {
+		m_menu.clear();
+		m_menu.addEntry("New Game", sub(var game: ref SnakeGame, var state: ref State) {
+			game.new_game();
+		});
+		m_menu.addEntry("Score Board", sub(var game: ref SnakeGame, var state: ref State) {
+			state = State.ScoreBoard;
+		});
+		m_menu.addEntry("Quit Game", sub(var game: ref SnakeGame, var state: ref State) {
+			game.quit_game();
+		});
+	}
+	priv sub create_esc_menu() {
+		m_menu.clear();
+		m_menu.addEntry("Continue", sub(var game: ref SnakeGame, var state: ref State) {
+			game.continue_game();
+		});
+		m_menu.addEntry("New Game", sub(var game: ref SnakeGame, var state: ref State) {
+			game.new_game();
+		});
+		m_menu.addEntry("Quit Game", sub(var game: ref SnakeGame, var state: ref State) {
+			game.quit_game();
+		});
+	}
+
+	// Control
+	sub main_loop() -> i32 {
+		while(m_running) {
+			if (std::time::millis() - m_lastTime < m_tick_delay)
 				continue;
-			this->draw_top_bar();
-			this->m_lastTime = std::time::millis();
-			if (!this->read_input())
-				break;
-			if (!this->game_tick())
-				break;
-			this->m_console->present();
+			switch(m_state) {
+				is State.Game {
+					read_game_input();
+					draw_top_bar();
+					if (!game_tick())
+					{
+						m_state = State.GameOver;
+						continue;
+					}
+					m_console->present();
+				}
+				is State.Menu {
+					create_main_menu();
+					m_menu.render(*m_console);
+					m_console->present();
+					read_menu_input();
+				}
+				is State.EscMenu {
+					create_esc_menu();
+					m_menu.render(*m_console);
+					m_console->present();
+					read_menu_input();
+				}
+				is State.ScoreBoard {
+					score_board_screen();
+				}
+				is State.GameOver {
+					game_over_screen();
+				}
+				else { }
+			}
+			m_lastTime = std::time::millis();
 		}
-		while(true); //TODO: Temporary
+		m_console->clear(std::video::Colors.Black);
+		return 0;
+	}
+	priv sub quit_game() {
+		m_running = false;
+		m_state = State.Quit;
+	}
+	priv sub continue_game() {
+        m_console->clear(m_backgroundColor);
+        draw_border();
+        for (var i: i32 = m_tail_index; i != m_head_index; i = next_slot(i))
+            draw_cell(m_body[i], std::data::ASCII.FullBlock, std::video::Colors.Green);
+        draw_cell(m_body[m_head_index], std::data::ASCII.FullBlock, std::video::Colors.Yellow);
+        draw_cell(m_food_pos, std::data::ASCII.FullBlock, std::video::Colors.Lime);
+        m_state = State.Game;
+	}
+	priv sub game_over_screen() {
+		m_console->clear(m_backgroundColor, false);
+		draw_top_bar();
+        draw_border();
+        ref console = *m_console;
+        var screen_x: u32 = console.get_console_width();
+		var screen_y: u32 = console.get_console_height();
+		var x = 0u;
+		var i = 0u;
+		const pad = 5u;
+		var bg: u8 = std::video::Colors.Black;
+		var fg: u8 = std::video::Colors.Green;
+        var go_text: std::String = "Game Over!";
+        x = (screen_x / 2u) - (go_text.len() / 2u);
+		Menu::draw_centered_string(console, go_text, go_text.len() + (pad * 2), x - pad, bg, fg, 8);
+        go_text = "Press <ESC> to go back to the main menu";
+        x = (screen_x / 2u) - (go_text.len() / 2u);
+        Menu::draw_centered_string(console, go_text, go_text.len() + (pad * 2), x - pad, bg, fg, 9);
+        console.present();
+		var evt: std::KeyEvent;
+		while (std::read_key(evt, true, std::KeyKinds.Pressed) == 0) {
+            var key: u32 = evt.code;
+			if (key == std::data::KeyCodes.Escape)
+				break;
+		}
+		assert(save_score(), "failed to save the score");
+		m_state = State.Menu;
+	}
+	priv sub score_board_screen() {
+		m_console->clear(std::video::Colors.Black, false);
+		// draw_border();
+		var score_lines: std::Vector<ScoreLine>;
+		if (not load_top_scores(score_lines) or score_lines.size() == 0)
+		{
+			// TODO: Draw "No save scores"
+			return;
+		}
+		ref console = *m_console;
+		var i = 0u;
+		var date: u8[24];
+		score_lines[0].date.setFormat(SCORE_DISPLAY_DATE_FORMAT)->toString(&date[0], 24);
+		debug_print(date);
+		for (const ref line in score_lines) {
+			var when = line.date;
+			var date: u8[24];
+			console.fg(std::video::Colors.Green).xy(0, i++).print(line.score).print("  ").print(line.level).print("  ").print(line.length).print("  ")
+				.print(when.setFormat(SCORE_DISPLAY_DATE_FORMAT)->toString(&date[0], 24));
+		}
+		console.present();
+		var evt: std::KeyEvent;
+		while (std::read_key(evt, true, std::KeyKinds.Pressed) == 0) {
+            var key: u32 = evt.code;
+			if (key == std::data::KeyCodes.Escape)
+				break;
+		}
+		m_state = State.Menu;
+	}
+	priv sub save_score() -> bool {
+		var now: std::time::DateTime(std::time::unix_time());
+        var date: u8[24];
+        var line: std::String;
+        line.append_uint(m_score);
+        line.append_char('\t');
+        line.append_uint(m_level);
+        line.append_char('\t');
+        line.append_uint(cast<u32>(snake_len()));
+        line.append_char('\t');
+        line.append(now.setFormat(SCORE_FILE_DATE_FORMAT)->toString(&date[0], 24));
+        line.append_char('\n');
+        // AppendFile = Write | Create | Append: created if it isn't there, every write at the end.
+        var fd: i32 = std::fs::open(m_score_file_path, std::fs::OpenMode.AppendFile);
+        if (fd < 0)
+            return false;
+        var written: i32 = std::fs::write(fd, line);
+        std::fs::close(fd);
+        return written == cast<i32>(line.len());
+	}
+	priv sub load_top_scores(var top: ref std::Vector<ScoreLine>, var max: u32 = 10) -> bool {
+        top.clear();
+        var info: std::fs::FileInfo;
+        if (std::fs::stat(m_score_file_path, info) < 0)
+            return true;
+        var fd: i32 = std::fs::open(m_score_file_path);
+        if (fd < 0)
+            return false;
+        var data: u8* = std::malloc(info.size + 1);
+        var n: i32 = std::fs::read(fd, data, info.size);
+        std::fs::close(fd);
+        if (n < 0) { std::free(data); return false; }
+        var len: u32 = cast<u32>(n);
+        data[len] = 0;
+        var start: u32 = 0;
+        for (var i: u32 = 0; i <= len; i++) {
+            if (i < len and data[i] != '\n')
+                continue;
+            data[i] = 0;                            // (the line on its own, for parse_score_line)
+            var e: ScoreLine;
+            if (i > start and parse_score_line(&data[start], e)) {     // (a broken line: skipped)
+                var pos: u32 = top.size();          // its place (ties: the older one stays first)
+                while (pos > 0 and top[pos - 1].score < e.score)
+                    pos--;
+                if (pos < max) {
+                    top.insert(pos, e);
+                    if (top.size() > max)
+                        top.pop();
+                }
+            }
+            start = i + 1;
+        }
+        std::free(data);
+        return true;
+	}
+	priv static sub parse_score_line(var text: u8*, var out: ref ScoreLine) -> bool {
+		var fields: u8*[4];
+		var count: u32 = 1;
+		fields[0] = text;
+		for (var p: u8* = text; *p != 0; p++) {
+			if (*p != '\t')
+				continue;
+			if (count == 4)
+				return false;                       // one field too many
+			*p = 0;
+			fields[count++] = p + 1;
+		}
+		if (count != 4)
+			return false;
+		return std::atou(fields[0], &out.score) and std::atou(fields[1], &out.level)
+			and std::atou(fields[2], &out.length) and out.date.parse(fields[3], SCORE_FILE_DATE_FORMAT);
 	}
 
+	// Render
+	priv sub draw_cell(var pos: i32, var symbol: u8, var col: u8) {
+		var column: i32 = pos % m_board_w;
+		var row: i32    = pos / m_board_w;
+		m_console->store_colors().bg(m_backgroundColor).fg(col);
+		m_console->xy(m_offset_x + column * 2, m_offset_y + row).print(symbol).print(symbol);
+		m_console->restore_colors();
+	}
+	priv sub draw_top_bar() {
+		for (var i: i32 = 0; i < m_console->get_console_width(); i++)
+			m_console->xy(i, 0).bg(std::video::Colors.DarkGreen).fg(std::video::Colors.Yellow).print(' ');
+		m_console->xy(0, 0);
+		m_console->print("Score: ").print(m_score).x(20).print("Level: ").print(m_level).x(40).print("Length: ").print(snake_len());
+	}
+	priv sub draw_border() {
+		var left: u16 = m_offset_x - 1;
+		var right: u16 = m_offset_x + m_board_w * 2;
+		var top: u16 = m_offset_y - 1;
+		var bottom: u16 = m_offset_y + m_board_h;
+		m_console->store_colors().bg(std::video::Colors.DarkGreen).fg(std::video::Colors.Lime);
+		m_console->xy(left, top).print(std::data::ASCII.BoxDoubleDownRight).print(m_horizontalLine).print(std::data::ASCII.BoxDoubleDownLeft);
+		for (var y: u16 = top + 1; y < bottom; y++)
+		{
+			m_console->xy(left, y).print(std::data::ASCII.BoxDoubleVertical);
+			m_console->xy(right, y).print(std::data::ASCII.BoxDoubleVertical);
+		}
+		m_console->xy(left, bottom).print(std::data::ASCII.BoxDoubleUpRight).print(m_horizontalLine).print(std::data::ASCII.BoxDoubleUpLeft);
+		m_console->restore_colors();
+	}
+
+	// Gameplay
+	priv sub game_tick() -> i32 {
+		m_score += m_level * snake_len();
+		if (snake_len() / m_level_length == m_level)
+		{
+			if (m_tick_delay > m_speedup)
+			{
+				m_tick_delay -= m_speedup;
+				m_level++;
+			}
+		}
+		var head_position: i32 = m_body[m_head_index];
+		var new_column: i32 = head_position % m_board_w + m_direction_x;
+		var new_row: i32    = head_position / m_board_w + m_direction_y;
+		if (new_column < 0 || new_column >= m_board_w || new_row < 0 || new_row >= m_board_h)
+			return 0;
+		var new_head_position: i32 = new_row * m_board_w + new_column;
+		if (m_growth == 0) {
+			var tail_position: i32 = m_body[m_tail_index];
+			m_board[tail_position] = Cell.Empty;
+			draw_cell(tail_position, ' ', std::video::Colors.Green);
+			m_tail_index = next_slot(m_tail_index);
+		}
+		else
+		{
+			m_growth--;
+		}
+		if (m_board[new_head_position] == Cell.Snake)
+			return 0;
+		var ate_food: i32 = (m_board[new_head_position] == Cell.Food);
+		m_head_index = next_slot(m_head_index);
+		m_body[m_head_index] = new_head_position;
+		m_board[new_head_position] = Cell.Snake;
+		draw_cell(new_head_position, std::data::ASCII.FullBlock, std::video::Colors.Yellow);
+		if (snake_len() > 1)
+			draw_cell(m_body[prev_slot(m_head_index)], std::data::ASCII.FullBlock, std::video::Colors.Green);
+		if (ate_food)
+		{
+			m_growth += 1;
+			place_food();
+		}
+		return 1;
+	}
 	inline priv sub next_slot(var index: i32) -> i32 {
 		index++;
-		if (index == this->m_capacity)
+		if (index == m_capacity)
 			index = 0;
 		return index;
 	}
 	inline priv sub prev_slot(var index: i32) -> i32 {
 		if (index == 0)
-			return this->m_capacity - 1;
+			return m_capacity - 1;
 		return index - 1;
 	}
 	inline priv sub snake_len() -> i32 {
-		var distance: i32 = this->m_head_index - this->m_tail_index;
+		var distance: i32 = m_head_index - m_tail_index;
 		if (distance < 0)              // head has wrapped around past the end
-			distance += this->m_capacity;
+			distance += m_capacity;
 		return distance + 1;
-	}
-	priv sub draw_cell(var pos: i32, var symbol: u8, var col: u8) {
-		var column: i32 = pos % this->m_board_w;
-		var row: i32    = pos / this->m_board_w;
-		this->m_console->store_colors().bg(this->m_backgroundColor).fg(col);
-		this->m_console->xy(this->m_offset_x + column * 2, this->m_offset_y + row).print(symbol).print(symbol);
-		this->m_console->restore_colors();
-	}
-	priv sub draw_top_bar() {
-		for (var i: i32 = 0; i < this->m_console->get_console_width(); i++)
-			this->m_console->xy(i, 0).bg(std::video::Colors.DarkGreen).fg(std::video::Colors.Yellow).print(' ');
-		this->m_console->xy(0, 0);
-		this->m_console->print("Score: ").print(this->m_score).x(20).print("Level: ").print(this->m_level).x(40).print("Length: ").print(this->snake_len());
-	}
-	priv sub draw_border() {
-		var left: u16 = this->m_offset_x - 1;
-		var right: u16 = this->m_offset_x + this->m_board_w * 2;
-		var top: u16 = this->m_offset_y - 1;
-		var bottom: u16 = this->m_offset_y + this->m_board_h;
-		this->m_console->store_colors().bg(std::video::Colors.DarkGreen).fg(std::video::Colors.Lime);
-		this->m_console->xy(left, top).print(std::data::ASCII.BoxDoubleDownRight).print(this->m_horizontalLine).print(std::data::ASCII.BoxDoubleDownLeft);
-		for (var y: u16 = top + 1; y < bottom; y++)
-		{
-			this->m_console->xy(left, y).print(std::data::ASCII.BoxDoubleVertical);
-			this->m_console->xy(right, y).print(std::data::ASCII.BoxDoubleVertical);
-		}
-		this->m_console->xy(left, bottom).print(std::data::ASCII.BoxDoubleUpRight).print(this->m_horizontalLine).print(std::data::ASCII.BoxDoubleUpLeft);
-		this->m_console->restore_colors();
 	}
 	priv sub place_food() {
 		var position: i32 = 0;
 		do {
-			position = std::Random::get_i32(0, this->m_capacity - 1);
-		} while (this->m_board[position] != Cell.Empty);
-
-		this->m_board[position] = Cell.Food;
-		this->draw_cell(position, std::data::ASCII.FullBlock, std::video::Colors.Lime);
+			position = std::Random::get_i32(0, m_capacity - 1);
+		} while (m_board[position] != Cell.Empty);
+		m_food_pos = position;
+		m_board[position] = Cell.Food;
+		draw_cell(position, std::data::ASCII.FullBlock, std::video::Colors.Lime);
 	}
-	priv sub game_tick() -> i32 {
-		this->m_score += this->m_level * this->snake_len();
-		if (this->snake_len() / this->m_level_length == this->m_level)
-		{
-			if (this->m_tick_delay > this->m_speedup)
-			{
-				this->m_tick_delay -= this->m_speedup;
-				this->m_level++;
-			}
-		}
-		var head_position: i32 = this->m_body[this->m_head_index];
-		var new_column: i32 = head_position % this->m_board_w + this->m_direction_x;
-		var new_row: i32    = head_position / this->m_board_w + this->m_direction_y;
-		if (new_column < 0 || new_column >= this->m_board_w || new_row < 0 || new_row >= this->m_board_h)
-			return 0;
-		var new_head_position: i32 = new_row * this->m_board_w + new_column;
-		if (this->m_growth == 0) {
-			var tail_position: i32 = this->m_body[this->m_tail_index];
-			this->m_board[tail_position] = Cell.Empty;
-			this->draw_cell(tail_position, ' ', std::video::Colors.Green);
-			this->m_tail_index = this->next_slot(this->m_tail_index);
-		}
-		else
-		{
-			this->m_growth--;
-		}
-		if (this->m_board[new_head_position] == Cell.Snake)
-			return 0;
-		var ate_food: i32 = (this->m_board[new_head_position] == Cell.Food);
-		this->m_head_index = this->next_slot(this->m_head_index);
-		this->m_body[this->m_head_index] = new_head_position;
-		this->m_board[new_head_position] = Cell.Snake;
-		this->draw_cell(new_head_position, std::data::ASCII.FullBlock, std::video::Colors.Yellow);
-		if (this->snake_len() > 1)
-			this->draw_cell(this->m_body[this->prev_slot(this->m_head_index)], std::data::ASCII.FullBlock, std::video::Colors.Green);
-		if (ate_food)
-		{
-			this->m_growth += 1;
-			this->place_food();
-		}
-		return 1;
-	}
-	priv sub read_input() -> i32 {
-		var chosen_x: i32 = this->m_direction_x;
-		var chosen_y: i32 = this->m_direction_y;
 
-		var key: u32 = 0;
+	// Input
+	priv sub read_game_input() {
+		var chosen_x: i32 = m_direction_x;
+		var chosen_y: i32 = m_direction_y;
 		var evt: std::KeyEvent;
 		while (std::read_key(evt, false, std::KeyKinds.Pressed) == 0) {
         	var key: u32 = evt.code;
 			var key_x: i32 = 0;
 			var key_y: i32 = 0;
+			if (key == std::data::KeyCodes.Escape)
+			{
+				m_state = State.EscMenu;
+				return;
+			}
 			if (key == std::data::KeyCodes.UpArrow)
 				key_y = -1;
 			else if (key == std::data::KeyCodes.DownArrow)
@@ -194,17 +496,37 @@ struct SnakeGame {
 				key_x = -1;
 			else if (key == std::data::KeyCodes.RightArrow)
 				key_x = 1;
-			else if (key == std::data::KeyCodes.LowerCase_q or key == std::data::KeyCodes.UpperCase_Q)
-				return 0;
 			else continue;
-			var is_reversal: i32 = (key_x == -this->m_direction_x && key_y == -this->m_direction_y);
+			var is_reversal: i32 = (key_x == -m_direction_x && key_y == -m_direction_y);
 			if (!is_reversal) {
 				chosen_x = key_x;
 				chosen_y = key_y;
 			}
 		}
-		this->m_direction_x = chosen_x;
-		this->m_direction_y = chosen_y;
-		return 1;
+		m_direction_x = chosen_x;
+		m_direction_y = chosen_y;
+	}
+	priv sub read_menu_input() {
+		var evt: std::KeyEvent;
+		auto old_state = m_state;
+		while (std::read_key(evt, true, std::KeyKinds.Pressed) == 0) {
+        	var key: u32 = evt.code;
+			if (key == std::data::KeyCodes.UpArrow)
+				m_menu.up();
+			else if (key == std::data::KeyCodes.DownArrow)
+				m_menu.down();
+			else if (key == std::data::KeyCodes.Return or key == std::data::KeyCodes.KeyPadEnter)
+			{
+				auto entry = m_menu.getSelectedEntry();
+				if (not entry) continue;
+				if (not entry->callback) continue;
+				entry->callback(*this, m_state);
+				if (m_state != old_state)
+    				break;
+			}
+			else continue;
+			m_menu.render(*m_console);
+			m_console->present();
+		}
 	}
 };
