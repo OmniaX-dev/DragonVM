@@ -380,11 +380,11 @@ namespace dr::fs {
 		// ---- Directories and names ----
 
 		// Creates a directory (its parent must exist). Fails with Exists if there is already
-		// something with that name.
-		sub make_dir(var path: string) -> bool {
+		// something with that name. permissions: Unix style (0x1ED = 0755; stored, not enforced).
+		sub make_dir(var path: string, var permissions: u16 = 0x1ED) -> bool {
 			if (this->m_vol == null)
 				return this->fail(std::FileErrors.NotMounted);
-			return this->check(dr::dfs::mkdir(this->m_vol, path, 0x1ED));		// 0755
+			return this->check(dr::dfs::mkdir(this->m_vol, path, permissions & 0xFFF));
 		}
 
 		// Creates a directory and the missing ones above it ("mkdir -p"). True if it already
@@ -804,6 +804,8 @@ namespace dr::fs {
 		sub close() { this->reset(); }
 
 		inline sub is_open() -> bool { return this->m_fs != null; }
+		// Its inode's number (0 when closed): the same for every name and every File of it.
+		inline sub inode() -> u32 { return this->m_ino; }
 		inline sub last_error() -> i32 { return this->m_error; }
 		sub error_text() -> string { return std::error_name(this->m_error); }
 
@@ -905,9 +907,32 @@ namespace dr::fs {
 
 		// Back to the first entry.
 		sub rewind() { this->m_cursor = 0; }
+		// Where next() is: a position for seek (to go on later, from another Dir on the same
+		// directory).
+		inline sub tell() -> u32 { return this->m_cursor; }
+		inline sub seek(var position: u32) { this->m_cursor = position; }
+
+		// Everything about the directory itself (see FileSystem.info).
+		sub info(var out: Info*) -> bool {
+			if (this->m_fs == null or not this->m_fs->is_mounted() or this->m_fs->generation() != this->m_generation) {
+				this->m_error = std::FileErrors.NotOpen;
+				return false;
+			}
+			var node: dr::dfs::Inode;
+			var r: i32 = dr::dfs::read_inode(this->m_fs->volume(), this->m_ino, &node);
+			if (r < 0) {
+				this->m_error = r;
+				return false;
+			}
+			info_from_inode(this->m_ino, &node, out);
+			this->m_error = 0;
+			return true;
+		}
 
 		sub close() { this->reset(); }
 		inline sub is_open() -> bool { return this->m_fs != null; }
+		// Its inode's number (0 when closed).
+		inline sub inode() -> u32 { return this->m_ino; }
 		inline sub last_error() -> i32 { return this->m_error; }
 		sub error_text() -> string { return std::error_name(this->m_error); }
 

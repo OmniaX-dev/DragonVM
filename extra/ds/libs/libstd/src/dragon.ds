@@ -2,5 +2,6 @@
 #include(os/process.ds)
 #include(os/input.ds)
 #include(os/file.ds)
+#include(os/dir.ds)
 #include(os/video.ds)
 #include(os/console.ds)

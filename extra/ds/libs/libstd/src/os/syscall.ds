@@ -19,9 +19,6 @@ namespace std {
 		FreePages = 0x0201,
 
 		ReadKey = 0x0300,
-		ConsoleClear = 0x0301,
-		ConsoleSetColor = 0x0302,
-		ConsoleSetCursor = 0x0303,
 
 		Open = 0x0400,
 		Close = 0x0401,

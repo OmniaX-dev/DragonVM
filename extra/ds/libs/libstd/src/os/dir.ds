@@ -1,0 +1,129 @@
+// Directories and the file system: list, create, remove, rename, link (paths on the root file
+// system). The system calls, and what is built on them in user space (make_dirs, remove_all,
+// list_dir, exists, is_file, is_dir):
+//
+//     std::fs::make_dirs("/home/snake");          // and the missing directories above it
+//     var entries: std::Vector<std::fs::DirEntry>;
+//     if (std::fs::list_dir("/home", entries) >= 0)
+//         for (const ref e in entries)
+//             std::print(&e.name[0]);              // e.type: std::fs::FileTypes
+//     std::fs::rename("/home/a.txt", "/home/b.txt");
+//     std::fs::remove_all("/tmp");                // careful: nothing asks for confirmation
+//
+// Every call returns >= 0 for success or an error < 0 (std::error_name). A file or directory open
+// in any process can't be removed (FileErrors.Busy).
+#include(syscall.ds)
+#include(file.ds)
+#include(../containers.ds)
+
+namespace std::fs {
+	// A directory to read with read_dir (close it with close): the fd.
+	inline sub open_dir(var path: const ref std::String) -> i32 {
+		return syscall4(SystemCalls.OpenDir, cast<u32>(path.c_str()));
+	}
+	// The next entry ("." and ".." skipped): 1, or 0 at the end.
+	inline sub read_dir(var fd: i32, var out: ref DirEntry) -> i32 {
+		return syscall4(SystemCalls.ReadDir, cast<u32>(fd), cast<u32>(&out));
+	}
+	// One directory (its parent must exist; Exists if the name is taken). permissions: Unix style
+	// (0x1ED = 0755; stored, not enforced).
+	inline sub make_dir(var path: const ref std::String, var permissions: u16 = 0x1ED) -> i32 {
+		return syscall4(SystemCalls.MakeDir, cast<u32>(path.c_str()), permissions);
+	}
+	// A file, or an empty directory (NotEmpty otherwise: see remove_all).
+	inline sub remove(var path: const ref std::String) -> i32 {
+		return syscall4(SystemCalls.Remove, cast<u32>(path.c_str()));
+	}
+	// Renames or moves a file or directory (to must not exist). Its open fds stay open.
+	inline sub rename(var from: const ref std::String, var to: const ref std::String) -> i32 {
+		return syscall4(SystemCalls.Rename, cast<u32>(from.c_str()), cast<u32>(to.c_str()));
+	}
+	// A second name for a file (a hard link: removing one name keeps the other). Not for
+	// directories.
+	inline sub link(var existing: const ref std::String, var new_path: const ref std::String) -> i32 {
+		return syscall4(SystemCalls.Link, cast<u32>(existing.c_str()), cast<u32>(new_path.c_str()));
+	}
+	// The file system the path is on: label, block size, total / free bytes, free inodes.
+	inline sub stat_fs(var path: const ref std::String, var out: ref FsInfo) -> i32 {
+		return syscall4(SystemCalls.StatFs, cast<u32>(path.c_str()), cast<u32>(&out));
+	}
+
+	// ---- In user space ----
+
+	// What the path is (FileTypes.None: it doesn't exist).
+	sub type_of(var path: const ref std::String) -> FileTypes {
+		var info: FileInfo;
+		if (stat(path, info) < 0)
+			return FileTypes.None;
+		return cast<FileTypes>(info.type);
+	}
+	inline sub exists(var path: const ref std::String) -> bool { return type_of(path) != FileTypes.None; }
+	inline sub is_file(var path: const ref std::String) -> bool { return type_of(path) == FileTypes.File; }
+	inline sub is_dir(var path: const ref std::String) -> bool { return type_of(path) == FileTypes.Directory; }
+
+	// A directory's entries into out (replacing what it had): how many, or an error.
+	sub list_dir(var path: const ref std::String, var out: ref std::Vector<DirEntry>) -> i32 {
+		out.clear();
+		var fd: i32 = open_dir(path);
+		if (fd < 0)
+			return fd;
+		var entry: DirEntry;
+		var r: i32 = read_dir(fd, entry);
+		while (r > 0) {
+			if (not out.push(entry)) {
+				r = SystemErrors.NoMemory;
+				break;
+			}
+			r = read_dir(fd, entry);
+		}
+		close(fd);
+		return r < 0 ? r : cast<i32>(out.size());
+	}
+
+	// A directory and the missing ones above it ("mkdir -p"): 0 also when it is there already
+	// (NotDir when a part of the path is a file).
+	sub make_dirs(var path: const ref std::String, var permissions: u16 = 0x1ED) -> i32 {
+		var len: u32 = path.len();
+		if (len >= MaxPath)
+			return FileErrors.PathTooLong;
+		var prefix: std::String;
+		// Each prefix ending before a '/', then the whole path.
+		for (var i: u32 = 1; i <= len; i++) {
+			if (i < len and path[i] != '/')
+				continue;
+			if (path[i - 1] == '/')
+				continue;						// "//" or a trailing '/'
+			prefix = path.new_substr(0, cast<i32>(i));
+			var r: i32 = make_dir(prefix, permissions);
+			if (r == FsErrors.Exists) {
+				if (not is_dir(prefix))
+					return FsErrors.NotDir;
+			}
+			else if (r < 0)
+				return r;
+		}
+		return Ok;
+	}
+
+	// A file, or a directory with everything in it ("rm -r"). Careful: nothing asks for
+	// confirmation. Stops at the first error (what was removed until then stays removed).
+	sub remove_all(var path: const ref std::String) -> i32 {
+		if (not is_dir(path))
+			return remove(path);
+		// The names first, with the directory closed (an fd per level would run out of fds).
+		var entries: std::Vector<DirEntry>;
+		var r: i32 = list_dir(path, entries);
+		if (r < 0)
+			return r;
+		for (const ref e in entries) {
+			var child: std::String = path;
+			if (not child.endsWith("/"))
+				child.addChar('/');
+			child.add(&e.name[0]);
+			r = remove_all(child);
+			if (r < 0)
+				return r;
+		}
+		return remove(path);
+	}
+}

@@ -5,13 +5,14 @@
 namespace vfs {
 	const MAX_FILES: u32 = 16;
 
-	enum FileKind: u8 { None, Disk, Device }
+	enum FileKind: u8 { None, Disk, Device, Directory }
 	enum Devices: u8 { None, Video }			// /dev/<name>
 
 	struct OpenFile {
 		var kind: FileKind;
 		var device: Devices;					// Device: which one
-		var mode: u32;							// std::fs::OpenMode
+		var mode: u32;							// std::fs::OpenMode (Directory: where ReadDir is, a Dir.tell())
 		var file: dr::fs::File;					// Disk: the file on the root file system, and the position
+												// (Directory: attached to the directory, for its inode)
 	};
 }

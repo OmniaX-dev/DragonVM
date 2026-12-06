@@ -47,14 +47,14 @@ Starting a new program directly (like `posix_spawn`) is the natural fit.
 
 `AS_MAX_REGIONS` is 16: the user heap should ask for big chunks (e.g. 64 KiB), not single pages.
 
-## Console and input (0x03xx)
+## Input (0x03xx)
 
 | # | Call | Parameters → result | What it does |
 |---|---|---|---|
 | 0x0300 | **ReadKey** | `blocking: bool` → `key` | The next key from the kernel's keyboard buffer (filled by the keyboard interrupt). Blocking: the process waits (`Blocked`); otherwise `WouldBlock` when there is none. |
-| 0x0301 | **ConsoleClear** | → 0 | Clears the screen. *(optional)* |
-| 0x0302 | **ConsoleSetColor** | `fg: u8, bg: u8` → 0 | The colors of the output that follows. *(optional)* |
-| 0x0303 | **ConsoleSetCursor** | `x: u32, y: u32` → 0 | Moves the cursor (full screen programs). *(optional)* |
+
+The screen is `/dev/video`'s (`std::video::Console` through Ioctl: clear, colors, cursor, cells),
+so there are no console calls (0x0301 - 0x0303 were planned for them, and stay unused).
 
 Later, `Print` could become `Write` on a console fd.
 
@@ -113,13 +113,18 @@ Not on the disk: `vfs::device_of` maps the path to a kernel driver (`dev/video_d
 
 | # | Call | Parameters → result | What it does |
 |---|---|---|---|
-| 0x0500 | **OpenDir** | `path: string` → `fd` | Opens a directory to read its entries (the same fd table). |
-| 0x0501 | **ReadDir** | `fd: u32, out: Entry*` → 1 / 0 | The next entry ("." and ".." skipped); 0 at the end. |
+| 0x0500 | **OpenDir** | `path: string` → `fd` | Opens a directory to read its entries (the same fd table; Close closes it). Read, Write, Seek and Truncate on it: `IsDir`; FStat works. |
+| 0x0501 | **ReadDir** | `fd: u32, out: DirEntry*` → 1 / 0 | The next entry ("." and ".." skipped); 0 at the end. |
 | 0x0502 | **MakeDir** | `path: string, permissions: u16` → 0 | One directory (`make_dirs`: a user space loop ignoring `Exists`). |
-| 0x0503 | **Remove** | `path: string` → 0 | A file or an empty directory (`remove_all`: user space recursion). |
-| 0x0504 | **Rename** | `from: string, to: string` → 0 | Renames or moves. |
-| 0x0505 | **Link** | `existing: string, new_path: string` → 0 | A second name for a file. *(optional)* |
+| 0x0503 | **Remove** | `path: string` → 0 | A file or an empty directory (`remove_all`: user space recursion). `Busy` while a process has it open. |
+| 0x0504 | **Rename** | `from: string, to: string` → 0 | Renames or moves (the destination must not exist). |
+| 0x0505 | **Link** | `existing: string, new_path: string` → 0 | A second name for a file. |
 | 0x0506 | **StatFs** | `path: string, out: FsInfo*` → 0 | The file system the path is on: label, block size, total / free bytes, free inodes. |
+
+*(done: `fs/vfs.ds`; a directory fd keeps its inode in `OpenFile.file` and the ReadDir position in
+`.mode`, so the fd table didn't grow. `std::fs::*` in the libstd's `os/dir.ds`, with `list_dir`,
+`make_dirs`, `remove_all`, `exists`, `is_file`, `is_dir`; `DirEntry` / `FsInfo` in libcore's
+`system.ds`. The device names (`/dev/video`) can't be removed, renamed or linked.)*
 | later | **Chmod**, **Chown**, **Sync**, **Mount**, **Unmount**, **ChDir** / **GetCwd** | | With users, a cache, more partitions, relative paths (the cwd could also live in user space only). |
 
 Mounting is the kernel's: at boot it mounts its own partition as "/" (Drake can pass the
@@ -144,5 +149,5 @@ partition number as a third argument); other partitions later through a mount ta
 4. [ ] **`Spawn`, `Wait`, `ReadKey`**: enough for a shell. `Wait` and `ReadKey` are the first
    calls that block: the `Blocked` state and waking processes up.
 5. [ ] **`Sleep`**, then **`Write`, `Seek`, `Truncate`, `FStat`**.
-6. [ ] **Directories**: `OpenDir`, `ReadDir`, `MakeDir`, `Remove`, `Rename`, `StatFs`.
+6. [x] **Directories**: `OpenDir`, `ReadDir`, `MakeDir`, `Remove`, `Rename`, `Link`, `StatFs`.
 7. [ ] The optional ones, when they're needed.

@@ -24,9 +24,6 @@ const SYSCALL_ALLOC_PAGES: u32							= 0x02_00;
 const SYSCALL_FREE_PAGES: u32							= 0x02_01;
 
 const SYSCALL_READ_KEY: u32 							= 0x03_00;
-// const SYSCALL_CONSOLE_CLEAR: u32						= 0x03_01;
-// const SYSCALL_CONSOLE_SET_COLOR: u32					= 0x03_02;
-// const SYSCALL_CONSOLE_SET_CURSOR: u32					= 0x03_03;
 
 const SYSCALL_OPEN: u32 								= 0x04_00;
 const SYSCALL_CLOSE: u32 								= 0x04_01;
@@ -38,13 +35,13 @@ const SYSCALL_FSTAT: u32 								= 0x04_06;
 const SYSCALL_STAT: u32 								= 0x04_07;
 const SYSCALL_IOCTL: u32 								= 0x04_08;
 
-// const SYSCALL_OPEN_DIR: u32 							= 0x05_00;
-// const SYSCALL_READ_DIR: u32 							= 0x05_01;
-// const SYSCALL_MAKE_DIR: u32 							= 0x05_02;
-// const SYSCALL_REMOVE: u32 								= 0x05_03;
-// const SYSCALL_RENAME: u32 								= 0x05_04;
-// const SYSCALL_LINK: u32 								= 0x05_05;
-// const SYSCALL_STAT_FS: u32 								= 0x05_06;
+const SYSCALL_OPEN_DIR: u32 							= 0x05_00;
+const SYSCALL_READ_DIR: u32 							= 0x05_01;
+const SYSCALL_MAKE_DIR: u32 							= 0x05_02;
+const SYSCALL_REMOVE: u32 								= 0x05_03;
+const SYSCALL_RENAME: u32 								= 0x05_04;
+const SYSCALL_LINK: u32 								= 0x05_05;
+const SYSCALL_STAT_FS: u32 								= 0x05_06;
 
 const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
@@ -145,6 +142,14 @@ namespace __internal {
 			is SYSCALL_FSTAT 							{ rv = vfs::sys_fstat(f->regs.R(8), f->regs.R(7)); }						// fd, out
 			is SYSCALL_STAT 							{ rv = vfs::sys_stat(f->regs.R(8), f->regs.R(7)); }							// path, out
 			is SYSCALL_IOCTL 							{ rv = vfs::sys_ioctl(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// fd, command, arg
+// ===========================================================================
+			is SYSCALL_OPEN_DIR 						{ rv = vfs::sys_open_dir(f->regs.R(8)); }									// path
+			is SYSCALL_READ_DIR 						{ rv = vfs::sys_read_dir(f->regs.R(8), f->regs.R(7)); }						// fd, out
+			is SYSCALL_MAKE_DIR 						{ rv = vfs::sys_make_dir(f->regs.R(8), f->regs.R(7)); }						// path, permissions
+			is SYSCALL_REMOVE 							{ rv = vfs::sys_remove(f->regs.R(8)); }										// path
+			is SYSCALL_RENAME 							{ rv = vfs::sys_rename(f->regs.R(8), f->regs.R(7)); }						// from, to
+			is SYSCALL_LINK 							{ rv = vfs::sys_link(f->regs.R(8), f->regs.R(7)); }							// existing, new_path
+			is SYSCALL_STAT_FS 							{ rv = vfs::sys_stat_fs(f->regs.R(8), f->regs.R(7)); }						// path, out
 // ===========================================================================
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }

@@ -77,6 +77,28 @@ namespace std::fs {
 		var modified: u32;
 		var changed: u32;
 	};
+
+	const MaxName: u32 = 56;				// the longest name in a directory (DirEntry.name: and its 0)
+	const MaxPath: u32 = 256;				// the longest path a call takes, with its 0
+
+	// ReadDir(fd, out): a directory's entry (never "." or "..").
+	struct DirEntry {
+		var name: u8[57];					// 0 terminated
+		var type: u8;						// FileTypes
+		var inode: u32;
+		var size: u32;						// bytes (a directory: its entries' blocks)
+	};
+
+	// StatFs(path, out): the file system a path is on.
+	struct FsInfo {
+		var label: u8[17];					// 0 terminated (up to 16 bytes)
+		var read_only: u8;					// 1: mounted read only
+		var reserved: u8[2];
+		var block_size: u32;				// bytes
+		var total_bytes: u32;
+		var free_bytes: u32;
+		var free_inodes: u32;				// how many more files and directories fit
+	};
 }
 
 // /dev/video: the video card, through Ioctl(fd, command, arg).

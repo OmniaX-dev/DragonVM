@@ -1,8 +1,12 @@
-// The file system calls: Open, Close, Read, Write, Seek, Truncate, FStat, Stat, Ioctl.
+// The file system calls: Open, Close, Read, Write, Seek, Truncate, FStat, Stat, Ioctl, and the
+// directory ones: OpenDir, ReadDir, MakeDir, Remove, Rename, Link, StatFs.
 //
 // A path is a device (/dev/<name>: the kernel's drivers, not on the disk) or a file on the root
-// file system (g_root_fs, through dr::fs: its errors are passed on as they are). Each fd is the
-// process's own, closed when it ends (process_exit: close_all).
+// file system (g_root_fs, through dr::fs: its errors are passed on as they are). Each fd (a file,
+// a device or a directory) is the process's own, closed when it ends (process_exit: close_all).
+// A file or directory open in any process can't be removed (Busy: a File / Dir keeps its inode's
+// number, which the disk could give to a new file), and the device names can't be removed,
+// renamed or linked (NotPermitted).
 //
 // Disk files are read and written straight from / into the process's memory, once the whole
 // range has passed its check (user_writable / user_readable): the kernel isn't preempted, so the
@@ -14,6 +18,7 @@
 
 namespace vfs {
 	var g_path: u8[dr::fs::MaxPath];			// the path of the call being handled (one at a time)
+	var g_path2: u8[dr::fs::MaxPath];			// its second path (Rename, Link)
 
 	// The process's open file fd (null: not open).
 	sub get_file(var p: proc::Process*, var fd: u32) -> OpenFile* {
@@ -22,12 +27,42 @@ namespace vfs {
 		return &p->files[fd];
 	}
 
-	// The path from the process, into g_path: its length, or an error.
-	sub copy_path(var path: u32) -> i32 {
-		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, path, &g_path[0], dr::fs::MaxPath);
+	// The path from the process, into g_path (second: g_path2): its length, or an error.
+	sub copy_path(var path: u32, var second: bool = false) -> i32 {
+		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, path, second ? &g_path2[0] : &g_path[0], dr::fs::MaxPath);
 		if (r == std::SystemErrors.TooLong)
 			return std::FileErrors.PathTooLong;
 		return r;
+	}
+
+	// Whether a process has the inode open (a file or a directory fd).
+	sub is_open_anywhere(var inode: u32) -> bool {
+		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
+			var p: proc::Process* = &proc::g_processes[i];
+			if (p->state == proc::ProcessState.Free)
+				continue;
+			for (var fd: u32 = 0; fd < MAX_FILES; fd++) {
+				var f: OpenFile* = &p->files[fd];
+				if ((f->kind == FileKind.Disk or f->kind == FileKind.Directory) and f->file.inode() == inode)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	// A directory fd's directory, as a Dir at its ReadDir position (the fd keeps only the inode and
+	// the position: OpenFile.file and .mode).
+	sub dir_of(var f: OpenFile*, var out: dr::fs::Dir*) {
+		out->attach(&g_root_fs, f->file.inode());
+		out->seek(f->mode);
+	}
+
+	// A free fd of p (MAX_FILES: none).
+	sub free_fd(var p: proc::Process*) -> u32 {
+		var fd: u32 = 0;
+		while (fd < MAX_FILES and p->files[fd].kind != FileKind.None)
+			fd++;
+		return fd;
 	}
 
 	// /dev/<name>: its device (Devices.None: not a device).
@@ -52,7 +87,7 @@ namespace vfs {
 	}
 
 	sub close_file(var p: proc::Process*, var f: OpenFile*) {
-		if (f->kind == FileKind.Disk)
+		if (f->kind == FileKind.Disk or f->kind == FileKind.Directory)
 			f->file.close();
 		else if (f->kind == FileKind.Device and f->device == Devices.Video)
 			video::close(p, f->mode);
@@ -75,9 +110,7 @@ namespace vfs {
 		if (r < 0)
 			return r;
 		var p: proc::Process* = proc::g_current;
-		var fd: u32 = 0;
-		while (fd < MAX_FILES and p->files[fd].kind != FileKind.None)
-			fd++;
+		var fd: u32 = free_fd(p);
 		if (fd == MAX_FILES)
 			return std::SystemErrors.TooMany;
 		var f: OpenFile* = &p->files[fd];
@@ -116,6 +149,8 @@ namespace vfs {
 			return std::SystemErrors.BadAddress;
 		if (f->kind == FileKind.Device)
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
+		if (f->kind == FileKind.Directory)
+			return std::FsErrors.IsDir;				// (ReadDir)
 		var n: i32 = f->file.read(cast<void*>(buffer), size);
 		return n < 0 ? f->file.last_error() : n;
 	}
@@ -129,6 +164,8 @@ namespace vfs {
 			return std::SystemErrors.BadAddress;
 		if (f->kind == FileKind.Device)
 			return video::write(proc::g_current, f->mode, data, size);
+		if (f->kind == FileKind.Directory)
+			return std::FsErrors.IsDir;
 		var n: i32 = f->file.write(cast<const void*>(data), size);
 		return n < 0 ? f->file.last_error() : n;
 	}
@@ -140,6 +177,8 @@ namespace vfs {
 			return std::SystemErrors.BadHandle;
 		if (f->kind == FileKind.Device)
 			return std::FileErrors.NotSupported;
+		if (f->kind == FileKind.Directory)
+			return std::FsErrors.IsDir;
 		if (from > std::fs::SeekFrom.End)
 			return std::SystemErrors.InvalidArgument;
 		if (not f->file.seek(offset, cast<dr::fs::SeekFrom>(from)))
@@ -154,6 +193,8 @@ namespace vfs {
 			return std::SystemErrors.BadHandle;
 		if (f->kind == FileKind.Device)
 			return std::FileErrors.NotSupported;
+		if (f->kind == FileKind.Directory)
+			return std::FsErrors.IsDir;
 		if (not f->file.resize(size))
 			return f->file.last_error();
 		return std::Ok;
@@ -171,7 +212,13 @@ namespace vfs {
 			return std::Ok;
 		}
 		var info: dr::fs::Info;
-		if (not f->file.info(&info))
+		if (f->kind == FileKind.Directory) {
+			var dir: dr::fs::Dir;
+			dir_of(f, &dir);
+			if (not dir.info(&info))
+				return dir.last_error();
+		}
+		else if (not f->file.info(&info))
 			return f->file.last_error();
 		info_from(&info, cast<std::fs::FileInfo*>(out));
 		return std::Ok;
@@ -203,5 +250,129 @@ namespace vfs {
 		if (f->kind != FileKind.Device)
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
+	}
+
+	// OpenDir(path) -> fd: a directory, for ReadDir (Close closes it).
+	sub sys_open_dir(var path: u32) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::FsErrors.NotDir;
+		var p: proc::Process* = proc::g_current;
+		var fd: u32 = free_fd(p);
+		if (fd == MAX_FILES)
+			return std::SystemErrors.TooMany;
+		var f: OpenFile* = &p->files[fd];
+		var dir: dr::fs::Dir;
+		if (not g_root_fs.open_dir(&g_path[0], &dir))
+			return g_root_fs.last_error();
+		f->file.attach(&g_root_fs, dir.inode(), 0);
+		f->kind = FileKind.Directory;
+		f->mode = dir.tell();
+		return cast<i32>(fd);
+	}
+
+	// ReadDir(fd, out: DirEntry*) -> 1, or 0 at the end ("." and ".." skipped).
+	sub sys_read_dir(var fd: u32, var out: u32) -> i32 {
+		var f: OpenFile* = get_file(proc::g_current, fd);
+		if (f == null)
+			return std::SystemErrors.BadHandle;
+		if (f->kind != FileKind.Directory)
+			return std::FsErrors.NotDir;
+		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::fs::DirEntry)))
+			return std::SystemErrors.BadAddress;
+		var dir: dr::fs::Dir;
+		dir_of(f, &dir);
+		var entry: dr::fs::Entry;
+		var more: bool = dir.next(&entry);
+		f->mode = dir.tell();
+		if (not more)
+			return dir.last_error();			// (0 at the end)
+		var e: std::fs::DirEntry* = cast<std::fs::DirEntry*>(out);
+		std::memcpy(&e->name[0], &entry.name[0], 57);
+		e->type = cast<u8>(entry.type);			// (the same values: None, File, Directory, Other = Device)
+		e->inode = entry.inode;
+		e->size = entry.size;
+		return 1;
+	}
+
+	// MakeDir(path, permissions) -> 0: one directory (its parent must exist).
+	sub sys_make_dir(var path: u32, var permissions: u32) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::FsErrors.Exists;
+		if (not g_root_fs.make_dir(&g_path[0], cast<u16>(permissions & 0xFFF)))
+			return g_root_fs.last_error();
+		return std::Ok;
+	}
+
+	// Remove(path) -> 0: a file, or an empty directory (not one a process has open: Busy).
+	sub sys_remove(var path: u32) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::ProcessErrors.NotPermitted;
+		var info: dr::fs::Info;
+		if (not g_root_fs.info(&g_path[0], &info))
+			return g_root_fs.last_error();
+		if (is_open_anywhere(info.inode))
+			return std::FileErrors.Busy;
+		if (not g_root_fs.remove(&g_path[0]))
+			return g_root_fs.last_error();
+		return std::Ok;
+	}
+
+	// Rename(from, to) -> 0: renames or moves (to must not exist). Open files stay open.
+	sub sys_rename(var from: u32, var to: u32) -> i32 {
+		var r: i32 = copy_path(from);
+		if (r < 0)
+			return r;
+		r = copy_path(to, true);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None or device_of(&g_path2[0]) != Devices.None)
+			return std::ProcessErrors.NotPermitted;
+		if (not g_root_fs.rename(&g_path[0], &g_path2[0]))
+			return g_root_fs.last_error();
+		return std::Ok;
+	}
+
+	// Link(existing, new_path) -> 0: a second name for a file (not a directory).
+	sub sys_link(var existing: u32, var new_path: u32) -> i32 {
+		var r: i32 = copy_path(existing);
+		if (r < 0)
+			return r;
+		r = copy_path(new_path, true);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None or device_of(&g_path2[0]) != Devices.None)
+			return std::ProcessErrors.NotPermitted;
+		if (not g_root_fs.link(&g_path[0], &g_path2[0]))
+			return g_root_fs.last_error();
+		return std::Ok;
+	}
+
+	// StatFs(path, out: FsInfo*) -> 0: the file system the path is on (the root one, so far).
+	sub sys_stat_fs(var path: u32, var out: u32) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::fs::FsInfo)))
+			return std::SystemErrors.BadAddress;
+		if (device_of(&g_path[0]) == Devices.None and not g_root_fs.exists(&g_path[0]))
+			return g_root_fs.last_error() < 0 ? g_root_fs.last_error() : std::FsErrors.NotFound;
+		var info: std::fs::FsInfo* = cast<std::fs::FsInfo*>(out);
+		std::memset(info, 0, sizeof(std::fs::FsInfo));
+		g_root_fs.label(&info->label[0], 17);
+		info->read_only = g_root_fs.is_read_only() ? 1 : 0;
+		info->block_size = g_root_fs.block_size();
+		info->total_bytes = g_root_fs.total_bytes();
+		info->free_bytes = g_root_fs.free_bytes();
+		info->free_inodes = g_root_fs.free_inodes();
+		return std::Ok;
 	}
 }
