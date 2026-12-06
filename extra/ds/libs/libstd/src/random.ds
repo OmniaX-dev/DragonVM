@@ -1,11 +1,14 @@
 #include(os/syscall.ds)
 
 namespace std {
+	inline sub sys_random_entropy() -> u32 {
+		return cast<u32>(syscall4(SystemCalls.RandomEntropy));
+	}
 	struct Random {
-		priv static var m_rng: rand::RandomGenerator<std::rand::engine::Sfc32>(cast<i32>(std::random_entropy()));
+		priv static var m_rng: rand::RandomGenerator<std::rand::engine::Sfc32>(cast<i32>(sys_random_entropy()));
 
 		inline static sub seed(var seed: i32) { m_rng.seed(seed); }
-		inline static sub auto_seed() { m_rng.seed(std::random_entropy()); }
+		inline static sub auto_seed() { m_rng.seed(sys_random_entropy()); }
 		inline static sub get_seed() -> i32 { return m_rng.get_seed(); }
 
 		inline static sub get_f32(var min: f32 = 0.0f, var max: f32 = 1.0f) -> f32 { return m_rng.get_f32(min, max); }

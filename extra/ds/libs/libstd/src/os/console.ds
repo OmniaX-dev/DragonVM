@@ -30,6 +30,12 @@
 #include(video.ds)
 #include(../memory.ds)
 
+namespace std {
+	inline sub print(var path: const ref std::String, var nl: bool = true) -> i32 {
+  		return syscall4(SystemCalls.Print, cast<u32>(path.c_str()), (nl ? 1 : 0));
+	}
+}
+
 namespace std::video {
 	struct Console {
 		enum Errors: u8 {

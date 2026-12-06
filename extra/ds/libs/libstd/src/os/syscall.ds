@@ -98,12 +98,4 @@ namespace std {
 		else return false; // TODO: Add cases when new syscalls with more than 4 parameter exist
 		return true;
 	}
-
-	inline sub print(var path: const ref std::String, var nl: bool = true) -> i32 {
-    	return syscall4(SystemCalls.Print, cast<u32>(path.c_str()), (nl ? 1 : 0));
-	}
-
-	inline sub random_entropy() -> u32 {
-		return cast<u32>(syscall4(SystemCalls.RandomEntropy));
-	}
 }
