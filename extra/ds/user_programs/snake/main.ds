@@ -283,14 +283,10 @@ struct SnakeGame {
 		}
 		ref console = *m_console;
 		var i = 0u;
-		var date: u8[24];
-		score_lines[0].date.setFormat(SCORE_DISPLAY_DATE_FORMAT)->toString(&date[0], 24);
-		debug_print(date);
+		debug_print(score_lines[0].date.new_format(SCORE_DISPLAY_DATE_FORMAT).toString());
 		for (const ref line in score_lines) {
-			var when = line.date;
-			var date: u8[24];
 			console.fg(std::video::Colors.Green).xy(0, i++).print(line.score).print("  ").print(line.level).print("  ").print(line.length).print("  ")
-				.print(when.setFormat(SCORE_DISPLAY_DATE_FORMAT)->toString(&date[0], 24));
+				.print(line.date.new_format(SCORE_DISPLAY_DATE_FORMAT).toString());
 		}
 		console.present();
 		var evt: std::KeyEvent;
@@ -302,17 +298,10 @@ struct SnakeGame {
 		m_state = State.Menu;
 	}
 	priv sub save_score() -> bool {
-		var now: std::time::DateTime(std::time::unix_time());
-        var date: u8[24];
+        var now = std::time::now();
         var line: std::String;
-        line.append_uint(m_score);
-        line.append_char('\t');
-        line.append_uint(m_level);
-        line.append_char('\t');
-        line.append_uint(cast<u32>(snake_len()));
-        line.append_char('\t');
-        line.append(now.setFormat(SCORE_FILE_DATE_FORMAT)->toString(&date[0], 24));
-        line.append_char('\n');
+        line.add(m_score).addChar('\t').add(m_level).addChar('\t').add(cast<u32>(snake_len())).addChar('\t')
+            .add(now.format(SCORE_FILE_DATE_FORMAT).toString()).addChar('\n');
         // AppendFile = Write | Create | Append: created if it isn't there, every write at the end.
         var fd: i32 = std::fs::open(m_score_file_path, std::fs::OpenMode.AppendFile);
         if (fd < 0)
