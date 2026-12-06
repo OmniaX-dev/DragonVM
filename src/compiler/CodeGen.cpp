@@ -6028,19 +6028,21 @@ namespace dscript
 				Type* cursor = fBegin->type->base;
 				if (cursor == nullptr || !cursor->isScalar() || cursor->kind == Type::Kind::Void)
 					error(s->b->pos, who + "::begin() must return a cursor (an integer or a pointer), not " + (cursor ? cursor->name() : "void"));
-				if (fGet != nullptr)
-				{
-					// get(c): the overload taking the cursor (a map's get(key) is another).
-					for (FuncInfo* g : methodsOf(info, "get"))
+				// get(c) and next(c): the overloads taking the cursor (a map's get(key), a token
+				// list's next() are others).
+				auto l_cursorOverload = [&](FuncInfo* found, const std::string& method) -> FuncInfo* {
+					for (FuncInfo* g : methodsOf(info, method))
 					{
 						const size_t self = (g->decl->value & 8) != 0 ? 0 : 1;
 						if (g->type != nullptr && g->type->params.size() == self + 1 && g->type->params[self] == cursor)
-						{
-							fGet = g;
-							break;
-						}
+							return g;
 					}
-				}
+					return found;
+				};
+				if (fGet != nullptr)
+					fGet = l_cursorOverload(fGet, "get");
+				if (fNext != nullptr)
+					fNext = l_cursorOverload(fNext, "next");
 				if (fEnd->type->base != cursor)
 					error(s->b->pos, who + "::end() must return the cursor type of begin() (" + cursor->name() + "), not " + fEnd->type->base->name());
 				if ((fNext == nullptr || fGet == nullptr) && cursor->kind != Type::Kind::Pointer)
