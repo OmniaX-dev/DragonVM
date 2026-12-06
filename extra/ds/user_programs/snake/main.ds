@@ -143,6 +143,7 @@ struct SnakeGame {
 			m_horizontalLine[i] = std::data::ASCII.BoxDoubleHorizontal;
 		m_horizontalLine[m_board_w * 2] = '\0';
 		create_main_menu();
+		std::fs::make_dirs("/home/snake");
 		m_valid = true;
 	}
 	priv sub new_game() {
