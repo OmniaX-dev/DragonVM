@@ -22,6 +22,7 @@ namespace dragon
 			static i32 tool_new_dpt(int argc, char** argv);
 			static i32 tool_print_disassembly(int argc, char** argv);
 			static i32 tool_dfs(int argc, char** argv);
+			static i32 tool_midi_devices(void);
 			static void print_application_help(void);
 			static i32 get_tool(int argc, char** argv, String& outTool);
 
@@ -75,6 +76,7 @@ namespace dragon
 			inline static constexpr i32 ErrorLoadProgDiskOverflow = 25;
 			inline static constexpr i32 ErrorDfsTooFewArgs = 26;
 			inline static constexpr i32 ErrorDfsFailed = 27;
+			inline static constexpr i32 ErrorMidiDevicesFailed = 28;
 
 	};
 }

@@ -66,6 +66,11 @@ namespace dragon
 				lineEdit = tokens.next();
 				config.cmos_path = lineEdit;
 			}
+			else if (lineEdit == "serial")
+			{
+				lineEdit = tokens.next();
+				config.serial = lineEdit.trim();	// (checked when it is bound: hw::bindSerialBackend)
+			}
 			else if (lineEdit == "singlecolor_foreground")
 			{
 				lineEdit = tokens.next();

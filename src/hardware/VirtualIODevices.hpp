@@ -592,19 +592,6 @@ namespace dragon
 
 					ostd::BitField_32 m_tempFlags;
 			};
-			class SerialPort : public IMemoryDevice
-			{
-				public:
-					SerialPort(void);
-					i8 read8(u32 addr) override;
-					i32 read32(u32 addr) override;
-					i8 write8(u32 addr, i8 value) override;
-					i32 write32(u32 addr, i32 value) override;
-
-					ostd::ByteStream* getByteStream(void) override;
-
-				private:
-			};
 			class CMOS : public IMemoryDevice
 			{
 				public:

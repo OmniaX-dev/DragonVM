@@ -1264,39 +1264,6 @@ namespace dragon
 
 
 
-			SerialPort::SerialPort(void)
-			{
-			}
-
-			i8 SerialPort::read8(u32 addr)
-			{
-				return 0x00;
-			}
-
-			i32 SerialPort::read32(u32 addr)
-			{
-				return 0x0000;
-			}
-
-			i8 SerialPort::write8(u32 addr, i8 value)
-			{
-				return 0x00;
-			}
-
-			i32 SerialPort::write32(u32 addr, i32 value)
-			{
-				return 0x0000;
-			}
-
-			ostd::ByteStream* SerialPort::getByteStream(void)
-			{
-				return nullptr;
-			}
-
-
-
-
-
 			void CMOS::init(const String& cmosFilePath)
 			{
 				m_size = data::MemoryMapAddresses::CMOS_End - data::MemoryMapAddresses::CMOS_Start + 1;

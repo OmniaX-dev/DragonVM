@@ -6,6 +6,7 @@
 #include "../hardware/MemoryMapper.hpp"
 #include "../hardware/VirtualRAM.hpp"
 #include "../hardware/VirtualIODevices.hpp"
+#include "../hardware/SerialPort.hpp"
 #include "../hardware/VirtualHardDrive.hpp"
 #include "../hardware/VirtualDisplay.hpp"
 
@@ -40,6 +41,7 @@ namespace dragon
 			String configFilePath;
 			bool verboseLoad { false };
 			bool debugModeEnabled { false };
+			bool bindSerial { true };		// the machine config's "serial" (false: nothing on the serial port)
 		};
 		public:
 			static void processErrors(void);

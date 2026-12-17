@@ -1,4 +1,5 @@
 #include "DragonRuntime.hpp"
+#include "../hardware/SerialBackends.hpp"
 #include "../tools/DRX.hpp"
 #include <ostd/io/Memory.hpp>
 #include <ostd/utils/Time.hpp>
@@ -263,6 +264,14 @@ namespace dragon
 			out.p(" (remap=true)").nl();
 		}
 		memMap.mapDevice(vSerialInterface, dragon::data::MemoryMapAddresses::SerialInterface_Start, dragon::data::MemoryMapAddresses::SerialInterface_End, true, "serial");
+		if (info.bindSerial)
+		{
+			String error = "";
+			if (!hw::bindSerialBackend(vSerialInterface, machine_config.serial, error))
+				out.fg(ostd::ConsoleColors::Red).p("Serial port: ").p(error).p(" (see: dtools midi-devices)").reset().nl();
+			else if (info.verboseLoad && vSerialInterface.isBound())
+				out.fg(ostd::ConsoleColors::BrightYellow).p("      Bound to: ").p(machine_config.serial).nl();
+		}
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    RAM: ");
@@ -352,6 +361,7 @@ namespace dragon
 		vRandom.autoSeed();
 		vCPUControl.reset();
 		vDiskInterface.reset();
+		vSerialInterface.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
@@ -361,6 +371,7 @@ namespace dragon
 
 	void DragonRuntime::shutdownMachine(void)
 	{
+		vSerialInterface.unbind();
 		machine_config.destroy();
 	}
 

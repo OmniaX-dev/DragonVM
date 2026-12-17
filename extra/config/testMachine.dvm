@@ -13,6 +13,10 @@ ram_size_kb = 262144
 # Bytes the disk interface copies per cycle (default 1024)
 disk_block_size = 1024
 
+# What the serial port is bound to: "none", or "midi:<device>" (a MIDI input device of this
+# computer: "dtools midi-devices" lists them). A missing device is only a warning.
+serial = midi:UMC404HD 192k MIDI 1
+
 screen_redraw_rate_per_second = 30
 
 SingleColor_foreground = #009900FF

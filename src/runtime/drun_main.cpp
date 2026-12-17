@@ -280,6 +280,7 @@ int main(int argc, char** argv)
 	std::streambuf* coutBuffer = std::cout.rdbuf(discard.rdbuf());
 	DragonRuntime::tRuntimeInitInfo info;
 	info.configFilePath = config;
+	info.bindSerial = false;	// (runs don't depend on the host's devices)
 	const i32 init = DragonRuntime::initMachine(info);
 	std::cout.rdbuf(coutBuffer);
 	if (init != DragonRuntime::RETURN_VAL_EXIT_SUCCESS)

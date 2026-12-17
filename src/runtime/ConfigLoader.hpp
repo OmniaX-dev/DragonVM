@@ -23,6 +23,7 @@ namespace dragon
 		u8 screen_redraw_rate_per_second { 10 };
 		bool crt_effect { false };
 		bool bloom_effect { false };
+		String serial { "" };		// what the serial port is bound to (hw::bindSerialBackend); empty: nothing
 
 		// The debugger's clock: debug_clock_rate_sec when set, clock_rate_sec otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this

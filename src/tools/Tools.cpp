@@ -7,6 +7,7 @@
 #include "GlobalData.hpp"
 #include "../debugger/DisassemblyLoader.hpp"
 #include <ostd/io/Memory.hpp>
+#include <osnd/midi/MidiInput.hpp>
 #include "../tools/LegacyOstdSerial.hpp"
 
 namespace dragon
@@ -57,6 +58,12 @@ namespace dragon
 		else if (tool == "dfs")
 		{
 			rValue = tool_dfs(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
+		else if (tool == "midi-devices")
+		{
+			rValue = tool_midi_devices();
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
@@ -453,6 +460,30 @@ namespace dragon
 		return ErrorNoError;
 	}
 
+	i32 Tools::tool_midi_devices(void)
+	{
+		String error = "";
+		const auto devices = osnd::MidiInput::getDevices(&error);
+		if (!error.empty())
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: unable to list the MIDI devices: ").p(error).reset().nl();
+			return ErrorMidiDevicesFailed;
+		}
+		if (devices.empty())
+		{
+			out.fg(ostd::ConsoleColors::Yellow).p("No MIDI input devices found.").reset().nl();
+			return ErrorNoError;
+		}
+		out.nl().fg(ostd::ConsoleColors::Yellow).p("MIDI input devices (the line to put in the machine config file):").nl().nl();
+		for (const auto& device : devices)
+		{
+			out.fg(ostd::ConsoleColors::Blue).p("    serial = midi:").p(device.name).nl();
+			out.fg(ostd::ConsoleColors::Green).p("        System name: ").p(device.systemName).nl();
+		}
+		out.reset().nl();
+		return ErrorNoError;
+	}
+
 	void Tools::print_application_help(void)
 	{
 		out.nl().fg(ostd::ConsoleColors::Yellow).p("List of available tools:").nl().nl();
@@ -487,6 +518,10 @@ namespace dragon
 		out.p("    <disassembly_file>           Path to the disassembly file to parse. (Used only for -f option)").nl();
 		out.p("    -d                           Used to specify a directory path (mutually exclusive with -f).").nl();
 		out.p("    -f                           Used to specify a file path (mutually exclusive with -d).").nl().nl();
+
+		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
+		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
+		out.p("    (serial = midi:<device name>: the machine's serial port receives the device's messages).").nl().nl();
 
 		print_dfs_help();
 

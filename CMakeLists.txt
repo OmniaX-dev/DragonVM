@@ -38,6 +38,8 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualRAM.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/MemoryMapper.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualIODevices.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
@@ -67,6 +69,8 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualRAM.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/MemoryMapper.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualIODevices.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
@@ -132,6 +136,8 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualRAM.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/MemoryMapper.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualIODevices.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
@@ -288,12 +294,13 @@ endif (UNIX)
 target_link_libraries(${RUNTIME_TARGET} SDL3 SDL3_image)
 target_link_libraries(${DEBUGGER_TARGET} SDL3 SDL3_image)
 
-target_link_libraries(${RUNTIME_TARGET} ostd ogfx)
-target_link_libraries(${DEBUGGER_TARGET} ostd ogfx)
+# (osnd: the serial port's MIDI input, dtools midi-devices)
+target_link_libraries(${RUNTIME_TARGET} ostd ogfx osnd)
+target_link_libraries(${DEBUGGER_TARGET} ostd ogfx osnd)
 target_link_libraries(${ASSEMBLER_TARGET} ostd)
-target_link_libraries(${TOOLS_TARGET} ostd)
+target_link_libraries(${TOOLS_TARGET} ostd osnd)
 target_link_libraries(${COMPILER_TARGET} ostd)
-target_link_libraries(${HEADLESS_TARGET} SDL3 SDL3_image ostd ogfx)
+target_link_libraries(${HEADLESS_TARGET} SDL3 SDL3_image ostd ogfx osnd)
 #-----------------------------------------------------------------------------------------
 
 # The DScript projects (SDK, BIOS, Drake, kernel0): make ds_env / ds_env_debug / ds_env_debug_verbose

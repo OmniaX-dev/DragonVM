@@ -80,6 +80,8 @@ namespace dragon
 
 				inline static constexpr u64 CPUControl_InvalidAddress            =             0xB000000000000000;
 
+				inline static constexpr u64 Serial_InvalidAddress                =             0xC000000000000000;
+
 		};
 
 		class ErrorHandler
