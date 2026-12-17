@@ -201,7 +201,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE} ${DS_RUN_DIR}/ds/libs/libcore/lib/libcore.dlib
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDK} ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib/dragon-sdk.dlib
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBSTD} ${DS_RUN_DIR}/ds/libs/libstd/lib/libstd.dlib
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE} ${LIBS_EXTRA_DIR}/libs/libcore/lib/libcore.dlib
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE} ${LIBS_EXTRA_DIR}/libs/libcore/lib/libcore.dlib 
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDK} ${LIBS_EXTRA_DIR}/machine/dragon-sdk/lib/dragon-sdk.dlib
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBSTD} ${LIBS_EXTRA_DIR}/libs/libstd/lib/libstd.dlib
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE_DRL} ${DS_RUN_DIR}/ds/libs/libcore/lib/libcore.drl
