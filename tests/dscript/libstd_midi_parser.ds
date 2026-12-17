@@ -1,0 +1,26 @@
+// std::midi::Parser: a MIDI byte stream into events (running status, real time messages in the
+// middle of another, SysEx skipped, one and two data bytes).
+// expect-rv: 0
+#include(check.ds)
+#import("libstd")
+
+sub main() -> i32 {
+	var parser: std::midi::Parser;
+	var e: std::midi::Event;
+	var bytes: u8[] = { 0x40, 0x90, 60, 0xF8, 100, 62, 0, 0xF0, 1, 2, 0xF7, 5, 0xC3, 9, 10, 0xE1, 0, 0x40, 0xB0, 64, 127, 0x85, 60, 33 };
+	var n: i32 = 0;
+	for (var i: u32 = 0; i < sizeof(bytes); i++) {
+		if (not parser.feed(bytes[i], e))
+			continue;
+		n++;
+		if (n == 1) check(1, e.is_note_on() and not e.is_note_off() and e.note() == 60 and e.velocity() == 100 and e.channel == 0);
+		if (n == 2) check(2, e.is_note_off() and not e.is_note_on() and e.note() == 62);		// running status, velocity 0
+		if (n == 3) check(3, e.type == std::midi::EventTypes.ProgramChange and e.channel == 3 and e.data1 == 9);
+		if (n == 4) check(4, e.type == std::midi::EventTypes.ProgramChange and e.data1 == 10);
+		if (n == 5) check(5, e.type == std::midi::EventTypes.PitchBend and e.channel == 1 and e.pitch_bend() == 0);
+		if (n == 6) check(6, e.is_control(std::midi::Controllers.Sustain) and e.data2 == 127);
+		if (n == 7) check(7, e.is_note_off() and e.channel == 5 and e.velocity() == 33);
+	}
+	check(8, n == 7);
+	return result();
+}

@@ -35,6 +35,8 @@ namespace proc {
             g_sleepers--;
         else if (p->block == BlockReason.Key)
             input::g_reader = null;
+        else if (p->block == BlockReason.Serial)
+            serial::g_reader = null;
         p->rv = rv;
         p->block = BlockReason.None;
         p->state = ProcessState.Ready;
@@ -56,6 +58,7 @@ namespace proc {
         wake_sleepers();
         input::poll();                       // (the system keys: Ctrl+F1 / F2 act here, g_current's frame saved)
         input::wake_reader();
+        serial::wake_reader();
         g_slice_left = SLICE_TICKS;
         var next: Process* = pick_next();
         kernel_assert(next != null, "Nothing to run (Idle process missing?).");

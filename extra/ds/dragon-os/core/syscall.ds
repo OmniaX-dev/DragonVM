@@ -143,7 +143,7 @@ namespace __internal {
 // ===========================================================================
 			is SYSCALL_OPEN 							{ rv = vfs::sys_open(f->regs.R(8), f->regs.R(7)); }							// path, mode
 			is SYSCALL_CLOSE 							{ rv = vfs::sys_close(f->regs.R(8)); }										// fd
-			is SYSCALL_READ 							{ rv = vfs::sys_read(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// fd, buffer, size
+			is SYSCALL_READ 							{ rv = vfs::sys_read(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// fd, buffer, size, flags
 			is SYSCALL_WRITE 							{ rv = vfs::sys_write(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// fd, data, size
 			is SYSCALL_SEEK 							{ rv = vfs::sys_seek(f->regs.R(8), cast<i32>(f->regs.R(7)), f->regs.R(6)); }	// fd, offset, from
 			is SYSCALL_TRUNCATE 						{ rv = vfs::sys_truncate(f->regs.R(8), f->regs.R(7)); }						// fd, size

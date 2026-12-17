@@ -2,10 +2,13 @@
 
 struct Str { var data: u8[20]; };
 
+// What runs until there is a shell ("/bin/snake": the game).
+const PROGRAM: string = "/bin/midimon";
+
 sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Write);   // the card is dinit's now
 	std::video::set_mode(video_device, std::video::Modes.Text16);
-	var pid: i32 = std::spawn("/bin/snake", std::Vector<std::String>.new(), true);
+	var pid: i32 = std::spawn(PROGRAM, std::Vector<std::String>.new(), true);
 
 	while(true) {
 		var code: i32 = 0;
@@ -14,14 +17,14 @@ sub main() -> i32 {
 		if (r > 0 and stopped) {
 			// Ctrl+F1 (std::SystemKeys.Suspend): until there is a shell, any key brings it back.
 			std::video::clear(video_device);
-			std::print("Snake suspended: press any key to resume it.");
+			std::print("Suspended: press any key to resume.");
 			var e: std::KeyEvent;
 			std::read_key(e);
 			std::video::set_foreground(video_device, cast<u32>(pid));
 			std::resume(cast<u32>(pid));
 		}
 		else if (r != std::ProcessErrors.NoChild)
-			std::print("Snake game finished.");
+			std::print("Program finished.");
 	}
 
 

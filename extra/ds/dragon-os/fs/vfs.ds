@@ -20,6 +20,7 @@
 #include(../sched/sched.ds)
 #include(../dev/filesystem.ds)
 #include(../dev/video_dev.ds)
+#include(../dev/serial_dev.ds)
 
 namespace vfs {
 	var g_path: u8[dr::fs::MaxPath];			// the path of the call being handled (one at a time)
@@ -161,6 +162,8 @@ namespace vfs {
 	sub device_of(var path: string) -> Devices {
 		if (std::strcmp(path, "/dev/video") == 0)
 			return Devices.Video;
+		if (std::strcmp(path, "/dev/serial") == 0)
+			return Devices.Serial;
 		return Devices.None;
 	}
 
@@ -183,6 +186,8 @@ namespace vfs {
 			f->file.close();
 		else if (f->kind == FileKind.Device and f->device == Devices.Video)
 			video::close(p, f->mode);
+		else if (f->kind == FileKind.Device and f->device == Devices.Serial)
+			serial::close(p);
 		f->kind = FileKind.None;
 		f->device = Devices.None;
 		f->mode = 0;
@@ -208,7 +213,7 @@ namespace vfs {
 		var f: OpenFile* = &p->files[fd];
 		var device: Devices = device_of(&g_path[0]);
 		if (device != Devices.None) {
-			r = video::open(p, mode);				// (the only device so far)
+			r = device == Devices.Serial ? serial::open(p, mode) : video::open(p, mode);
 			if (r < 0)
 				return r;
 			f->kind = FileKind.Device;
@@ -232,15 +237,20 @@ namespace vfs {
 		return std::Ok;
 	}
 
-	// Read(fd, buffer, size) -> the bytes read (0: the end).
-	sub sys_read(var fd: u32, var buffer: u32, var size: u32) -> i32 {
+	// Read(fd, buffer, size, flags) -> the bytes read (0: the end). flags: std::fs::ReadFlags.
+	sub sys_read(var fd: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
 		var f: OpenFile* = get_file(proc::g_current, fd);
 		if (f == null)
 			return std::SystemErrors.BadHandle;
 		if (size > 0x7FFFFFFF or not proc::user_writable(&proc::g_current->as, buffer, size))
 			return std::SystemErrors.BadAddress;
-		if (f->kind == FileKind.Device)
+		if ((flags & ~std::fs::ReadFlags.NoWait) != 0)
+			return std::SystemErrors.InvalidArgument;
+		if (f->kind == FileKind.Device) {
+			if (f->device == Devices.Serial)
+				return serial::read(proc::g_current, f->mode, buffer, size, flags);
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
+		}
 		if (f->kind == FileKind.Directory)
 			return std::FsErrors.IsDir;				// (ReadDir)
 		var n: i32 = f->file.read(cast<void*>(buffer), size);
@@ -254,8 +264,11 @@ namespace vfs {
 			return std::SystemErrors.BadHandle;
 		if (size > 0x7FFFFFFF or not proc::user_readable(&proc::g_current->as, data, size))
 			return std::SystemErrors.BadAddress;
-		if (f->kind == FileKind.Device)
+		if (f->kind == FileKind.Device) {
+			if (f->device == Devices.Serial)
+				return serial::write(proc::g_current, f->mode, data, size);
 			return video::write(proc::g_current, f->mode, data, size);
+		}
 		if (f->kind == FileKind.Directory)
 			return std::FsErrors.IsDir;
 		var n: i32 = f->file.write(cast<const void*>(data), size);
@@ -341,6 +354,8 @@ namespace vfs {
 			return std::SystemErrors.BadHandle;
 		if (f->kind != FileKind.Device)
 			return std::FileErrors.NotSupported;
+		if (f->device == Devices.Serial)
+			return serial::ioctl(proc::g_current, command, arg);
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}
 

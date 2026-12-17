@@ -46,6 +46,7 @@ namespace dr {
 		var Timer: u32							= 0x01000680;
 		var Random: u32							= 0x010006A0;
 		var CPUControl: u32						= 0x010006B0;
+		var Serial: u32							= 0x01000A00;
 	};
 	const InterruptVectorData: struct {
 		var EntrySize: u32						= 0x5;
@@ -156,6 +157,37 @@ namespace dr {
 		var Pressed: u32						= 1;
 		var Released: u32						= 2;
 		var Text: u32							= 3;
+	};
+	// The serial port: a byte stream from (and to) what the machine config's "serial" binds to it
+	// (other/info/serial.md). Words; writable in supervisor mode only.
+	const SerialRegisters: struct {
+		var ID: u32								= MemoryLayout.Serial + 0x0000;	// read-only: SerialID
+		var Status: u32							= MemoryLayout.Serial + 0x0004;	// read-only: SerialStatus
+		var Control: u32						= MemoryLayout.Serial + 0x0008;	// SerialControl
+		var RxData: u32							= MemoryLayout.Serial + 0x000C;	// a word read: the oldest byte received, removed (none: SerialRxEmpty)
+		var RxCount: u32						= MemoryLayout.Serial + 0x0010;	// read-only: the bytes waiting (4096 at most)
+		var TxData: u32							= MemoryLayout.Serial + 0x0014;	// a word written: its low byte is sent
+		var Backend: u32						= MemoryLayout.Serial + 0x0018;	// read-only: SerialBackends
+		var Name: u32							= MemoryLayout.Serial + 0x0020;	// read-only: SerialNameSize bytes: the bound device's name, 0 terminated
+	};
+	const SerialID: u32							= 0x53455230;	// "SER0"
+	const SerialRxEmpty: u32					= 0x80000000;	// RxData's only bit when nothing was there
+	const SerialNameSize: u32					= 32;
+	const SerialStatus: struct {
+		var RxAvailable: u32					= 1 << 0;
+		var TxReady: u32						= 1 << 1;
+		var RxOverflow: u32						= 1 << 2;		// bytes were lost, the FIFO was full (until SerialControl.ClearOverflow)
+		var Bound: u32							= 1 << 3;		// something is bound to the port
+	};
+	const SerialControl: struct {
+		var Enable: u32							= 1 << 0;		// off (at power-on): what arrives is thrown away
+		var RxInterrupt: u32					= 1 << 1;		// reserved (no receive interrupt yet)
+		var FlushRx: u32						= 1 << 2;		// empties the FIFO (not kept)
+		var ClearOverflow: u32					= 1 << 3;		// (not kept)
+	};
+	const SerialBackends: struct {
+		var None: u32							= 0;
+		var MidiIn: u32							= 1;
 	};
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;

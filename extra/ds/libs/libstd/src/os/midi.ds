@@ -1,0 +1,162 @@
+// Live MIDI: the events of the MIDI device bound to the serial port (the machine config's
+// "serial = midi:<device>"; "dtools midi-devices" lists them).
+//
+//     var midi: std::midi::Input;
+//     var r: i32 = midi.open();                       // NotConnected: no device is bound
+//     var e: std::midi::Event;
+//     while (midi.read(e, false) == 0) {              // everything there is now (once per frame)
+//         if (e.is_note_on()) start(e.note(), e.velocity());
+//         else if (e.is_note_off()) stop(e.note());
+//     }
+//
+// Parser alone turns any MIDI byte stream into events, one byte at a time.
+#include(serial.ds)
+
+namespace std::midi {
+	enum EventTypes: u8 {
+		None = 0x00,
+		NoteOff = 0x80,					// data1: the note, data2: the velocity
+		NoteOn = 0x90,					// (velocity 0: a note off, see is_note_off)
+		PolyPressure = 0xA0,			// the note, the pressure
+		ControlChange = 0xB0,			// the controller (Controllers), the value
+		ProgramChange = 0xC0,			// the program
+		ChannelPressure = 0xD0,			// the pressure
+		PitchBend = 0xE0				// the low 7 bits, the high 7 bits (pitch_bend())
+	};
+
+	// ControlChange's data1: the most common ones.
+	const Controllers: struct {
+		var Modulation: u8 = 1;
+		var Volume: u8 = 7;
+		var Pan: u8 = 10;
+		var Expression: u8 = 11;
+		var Sustain: u8 = 64;			// the pedals: 0 up, 127 down (some give the positions between)
+		var Sostenuto: u8 = 66;
+		var Soft: u8 = 67;
+		var AllSoundOff: u8 = 120;
+		var AllNotesOff: u8 = 123;
+	};
+
+	struct Event {
+		var type: u8 = EventTypes.None;
+		var channel: u8 = 0;			// 0-15
+		var data1: u8 = 0;				// 0-127, both
+		var data2: u8 = 0;
+
+		// Many keyboards send a NoteOn with velocity 0 for a note off.
+		readonly inline sub is_note_on() -> bool { return this->type == EventTypes.NoteOn and this->data2 != 0; }
+		readonly inline sub is_note_off() -> bool { return this->type == EventTypes.NoteOff or (this->type == EventTypes.NoteOn and this->data2 == 0); }
+		readonly inline sub is_control(var controller: u8) -> bool { return this->type == EventTypes.ControlChange and this->data1 == controller; }
+		readonly inline sub note() -> u8 { return this->data1; }			// 60: middle C; a piano: 21-108
+		readonly inline sub velocity() -> u8 { return this->data2; }		// 0-127
+		// PitchBend: -8192 .. 8191 (0: the middle).
+		readonly inline sub pitch_bend() -> i32 { return cast<i32>((cast<u32>(this->data2) << 7) | this->data1) - 8192; }
+	};
+
+	// A MIDI byte stream into events. Handles running status (the same status not sent again) and
+	// skips the system messages (SysEx, clock, ...).
+	struct Parser {
+		priv var m_status: u8 = 0;		// the message being read (0: none, data bytes are skipped)
+		priv var m_data1: u8 = 0;
+		priv var m_have_data1: bool = false;
+
+		// The stream's next byte: true when it completes an event (into out).
+		sub feed(var byte: u8, var out: ref Event) -> bool {
+			if (byte >= 0xF8)
+				return false;				// real time messages: anywhere, even inside another message
+			if (byte >= 0x80) {
+				this->m_status = byte < 0xF0 ? byte : 0;
+				this->m_have_data1 = false;
+				return false;
+			}
+			if (this->m_status == 0)
+				return false;
+			var type: u8 = this->m_status & 0xF0;
+			var single: bool = type == EventTypes.ProgramChange or type == EventTypes.ChannelPressure;
+			if (not single and not this->m_have_data1) {
+				this->m_data1 = byte;
+				this->m_have_data1 = true;
+				return false;
+			}
+			out.type = type;
+			out.channel = this->m_status & 0x0F;
+			out.data1 = single ? byte : this->m_data1;
+			out.data2 = single ? 0 : byte;
+			this->m_have_data1 = false;		// (the status stays: running status)
+			return true;
+		}
+		sub reset() {
+			this->m_status = 0;
+			this->m_have_data1 = false;
+		}
+	};
+
+	// The MIDI device on the serial port. (Not to be copied: it owns the port's fd.)
+	struct Input {
+		priv var m_fd: i32 = -1;
+		priv var m_parser: Parser;
+		priv var m_buffer: u8[96];			// read from the port, not parsed yet: m_next .. m_count
+		priv var m_next: u32 = 0;
+		priv var m_count: u32 = 0;
+
+		sub new() {}
+		sub del() { this->close(); }
+
+		// 0, or an error: NotConnected (nothing on the serial port), Busy (another program has it),
+		// NotSupported (what is there isn't a MIDI device).
+		sub open() -> i32 {
+			this->close();
+			var fd: i32 = std::serial::open();
+			if (fd < 0)
+				return fd;
+			var info: std::serial::Info;
+			var r: i32 = std::serial::get_info(fd, info);
+			if (r == 0 and info.backend != std::serial::Backends.MidiIn)
+				r = FileErrors.NotSupported;
+			if (r < 0) {
+				std::fs::close(fd);
+				return r;
+			}
+			this->m_fd = fd;
+			return Ok;
+		}
+		sub close() {
+			if (this->m_fd >= 0)
+				std::fs::close(this->m_fd);
+			this->m_fd = -1;
+			this->m_next = 0;
+			this->m_count = 0;
+			this->m_parser.reset();
+		}
+		readonly inline sub is_open() -> bool { return this->m_fd >= 0; }
+		// For std::serial::get_info (the device's name, ...).
+		readonly inline sub get_fd() -> i32 { return this->m_fd; }
+
+		// The next event into out: 0, or an error. None there: waits for one, or WouldBlock (wait false).
+		sub read(var out: ref Event, var wait: bool = true) -> i32 {
+			while (true) {
+				while (this->m_next < this->m_count) {
+					var byte: u8 = this->m_buffer[this->m_next];
+					this->m_next++;
+					if (this->m_parser.feed(byte, out))
+						return Ok;
+				}
+				this->m_next = 0;
+				this->m_count = 0;
+				var n: i32 = std::fs::read(this->m_fd, &this->m_buffer[0], sizeof(this->m_buffer), wait ? 0 : std::fs::ReadFlags.NoWait);
+				if (n < 0)
+					return n;
+				this->m_count = cast<u32>(n);
+			}
+			return Ok;
+		}
+
+		// Forgets everything that arrived and wasn't read yet.
+		sub flush() -> i32 {
+			this->m_next = 0;
+			this->m_count = 0;
+			this->m_parser.reset();
+			return std::serial::flush(this->m_fd);
+		}
+	};
+}

@@ -18,7 +18,7 @@ namespace std {
     // A ProcessInfo's state (the kernel's proc::ProcessState: the same values).
     enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
     // What a Blocked process waits for (the kernel's proc::BlockReason).
-    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3 };
+    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4 };
 
 	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
 	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
@@ -68,6 +68,12 @@ namespace std::fs {
 		var ReadWrite: u32 = 0x03;			// an existing file, read and write
 		var NewFile: u32 = 0x0E;			// Write | Create | Truncate: a new, empty file (replaces one)
 		var AppendFile: u32 = 0x16;			// Write | Create | Append: add to the end (creates it)
+	};
+
+	// Read's flags (its 4th argument).
+	const ReadFlags: struct {
+		var NoWait: u32 = 0x01;				// a device with nothing to read yet (/dev/serial): WouldBlock, instead of
+											// waiting (a disk file never waits: no effect)
 	};
 
 	// Where Seek counts from.
@@ -217,5 +223,28 @@ namespace std::video {
 		var cells: u32;						// the address of the first cell
 		var size: u32;						// bytes
 		var y_offset: u32;
+	};
+}
+
+// /dev/serial: the serial port, a byte stream from (and to) what the machine config binds to it.
+// One fd at a time (Busy); NotConnected when nothing is bound. Read waits for at least one byte
+// (or WouldBlock: std::fs::ReadFlags.NoWait) and gives what there is. Ioctl(fd, command, arg):
+namespace std::serial {
+	const Commands: struct {
+		var GetInfo: u32 = 1;				// arg: Info*
+		var Flush: u32 = 2;					// the bytes waiting are thrown away, Info.overflow back to 0
+	};
+
+	// What is bound to the port (the SDK's dr::SerialBackends: the same values).
+	enum Backends: u32 {
+		None = 0,
+		MidiIn = 1							// a MIDI input: complete MIDI messages (std::midi reads them)
+	};
+
+	struct Info {
+		var backend: u32;					// Backends
+		var available: u32;					// bytes waiting to be read
+		var overflow: u32;					// 1: some were lost, the port's buffer (4096 bytes) was full
+		var name: u8[32];					// the device's name, 0 terminated
 	};
 }

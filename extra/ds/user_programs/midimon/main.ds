@@ -1,0 +1,76 @@
+// midimon: shows the events of the MIDI device on the serial port as they come (the machine
+// config's "serial = midi:<device>"). ESC quits.
+#import("libstd")
+
+alias Gfx = std::video::Console;
+
+// Who we are listening to, and how to leave.
+sub print_header(var console: ref Gfx, var midi: ref std::midi::Input) {
+	var info: std::serial::Info;
+	console.clear(std::video::Colors.Black, false).xy(0, 0);
+	console.fg(std::video::Colors.Yellow).print("MIDI monitor");
+	if (std::serial::get_info(midi.get_fd(), info) == 0)
+		console.fg(std::video::Colors.Gray).print(" - ").fg(std::video::Colors.White).print(&info.name[0]);
+	console.fg(std::video::Colors.Gray).println(" - ESC to quit").nl();
+}
+
+// One line for the events the monitor knows; false for the others.
+sub print_event(var console: ref Gfx, var e: const ref std::midi::Event) -> bool {
+	if (e.is_note_on())
+		console.fg(std::video::Colors.Lime).print("note on    ").print(cast<u32>(e.note())).print(" vel ").print(cast<u32>(e.velocity())).nl();
+	else if (e.is_note_off())
+		console.fg(std::video::Colors.Gray).print("note off   ").print(cast<u32>(e.note())).nl();
+	else if (e.is_control(std::midi::Controllers.Sustain))
+		console.fg(std::video::Colors.LightBlue).print("sustain    ").print(cast<u32>(e.data2)).nl();
+	else if (e.is_control(std::midi::Controllers.Sostenuto))
+		console.fg(std::video::Colors.LightBlue).print("sostenuto  ").print(cast<u32>(e.data2)).nl();
+	else if (e.is_control(std::midi::Controllers.Soft))
+		console.fg(std::video::Colors.LightBlue).print("soft       ").print(cast<u32>(e.data2)).nl();
+	else
+		return false;
+	return true;
+}
+
+sub main() -> i32 {
+	var video: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	var console: Gfx(video);
+	console.set_vertical_overflow_policy(std::video::Console::VOverflowPolicy.Scroll);
+
+	var midi: std::midi::Input;
+	var r: i32 = midi.open();
+	if (r < 0) {
+		console.clear(std::video::Colors.Black, false).xy(0, 0);
+		console.fg(std::video::Colors.Red).print("Can't open the MIDI device: ").println(std::error_name(r));
+		if (r == std::FileErrors.NotConnected)
+			console.fg(std::video::Colors.Gray).println("(set \"serial = midi:<device>\" in the machine config: see dtools midi-devices)");
+		console.fg(std::video::Colors.Gray).println("Press any key to quit.").present();
+		var key: std::KeyEvent;
+		std::read_key(key);
+		return r;
+	}
+	print_header(console, midi);
+	console.present();
+
+	while (true) {
+		// Everything that arrived since the last time, then one redraw.
+		var e: std::midi::Event;
+		var changed: bool = false;
+		r = midi.read(e, false);
+		while (r == 0) {
+			if (print_event(console, e))
+				changed = true;
+			r = midi.read(e, false);
+		}
+		if (r != std::SystemErrors.WouldBlock)
+			return r;
+		if (changed)
+			console.present();
+
+		var key: std::KeyEvent;
+		while (std::read_key(key, false, std::KeyKinds.Pressed) == 0) {
+			if (key.code == std::data::KeyCodes.Escape)
+				return 0;
+		}
+		std::time::sleep(5);
+	}
+}

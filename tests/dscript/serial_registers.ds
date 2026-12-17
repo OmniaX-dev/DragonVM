@@ -1,0 +1,20 @@
+// The serial port's registers with nothing bound to it (drun never binds a device).
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+
+inline sub reg(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+sub main() -> i32 {
+	check(1, reg(dr::SerialRegisters.ID) == dr::SerialID);
+	check(2, reg(dr::SerialRegisters.Status) == dr::SerialStatus.TxReady);
+	check(3, reg(dr::SerialRegisters.RxData) == dr::SerialRxEmpty and reg(dr::SerialRegisters.RxCount) == 0);
+	check(4, reg(dr::SerialRegisters.Backend) == dr::SerialBackends.None and reg(dr::SerialRegisters.Name) == 0);
+	*cast<u32*>(dr::SerialRegisters.Control) = dr::SerialControl.Enable | dr::SerialControl.FlushRx | dr::SerialControl.ClearOverflow;
+	check(5, reg(dr::SerialRegisters.Control) == dr::SerialControl.Enable);		// (the other two aren't kept)
+	*cast<u32*>(dr::SerialRegisters.TxData) = 0x55;								// (nobody there: ignored)
+	*cast<u32*>(dr::SerialRegisters.ID) = 0;									// (read-only)
+	check(6, reg(dr::SerialRegisters.ID) == dr::SerialID);
+	check(7, *cast<u8*>(dr::SerialRegisters.ID) == 'S' and *cast<u8*>(dr::SerialRegisters.ID + 3) == '0');
+	return result();
+}

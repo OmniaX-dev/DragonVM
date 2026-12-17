@@ -5,3 +5,5 @@
 #include(os/dir.ds)
 #include(os/video.ds)
 #include(os/console.ds)
+#include(os/serial.ds)
+#include(os/midi.ds)

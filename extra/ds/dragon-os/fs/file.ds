@@ -6,7 +6,7 @@ namespace vfs {
 	const MAX_FILES: u32 = 16;
 
 	enum FileKind: u8 { None, Disk, Device, Directory }
-	enum Devices: u8 { None, Video }			// /dev/<name>
+	enum Devices: u8 { None, Video, Serial }			// /dev/<name>
 
 	struct OpenFile {
 		var kind: FileKind;

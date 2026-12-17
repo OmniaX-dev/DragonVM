@@ -1,5 +1,5 @@
 // Files: open, read, write, ... a disk file (a path on the root file system), or a device
-// (/dev/video). An fd is a small number, the process's own (closed when it ends):
+// (/dev/video, /dev/serial). An fd is a small number, the process's own (closed when it ends):
 //
 //     var fd: i32 = std::fs::open("/home/notes.txt", std::fs::OpenMode.NewFile);
 //     if (fd < 0) return fd;                      // the error (std::error_name(fd))
@@ -23,8 +23,9 @@ namespace std::fs {
 		return syscall4(SystemCalls.Close, cast<u32>(fd));
 	}
 	// Up to size bytes at the position into buffer: the bytes read (0: the end of the file).
-	inline sub read(var fd: i32, var buffer: void*, var size: u32) -> i32 {
-		return syscall4(SystemCalls.Read, cast<u32>(fd), cast<u32>(buffer), size);
+	// flags: ReadFlags (NoWait: a device with nothing there yet returns WouldBlock).
+	inline sub read(var fd: i32, var buffer: void*, var size: u32, var flags: u32 = 0) -> i32 {
+		return syscall4(SystemCalls.Read, cast<u32>(fd), cast<u32>(buffer), size, flags);
 	}
 	// size bytes at the position (at the end with OpenMode.Append): the bytes written.
 	inline sub write(var fd: i32, var data: const void*, var size: u32) -> i32 {

@@ -1,0 +1,117 @@
+// /dev/serial: the serial port for processes (the commands: std::serial in libcore's system.ds;
+// the registers: dr::SerialRegisters). A byte stream from whatever the machine config binds to the
+// port ("serial = midi:<device>"): the bytes come out as they went in, whoever knows their meaning
+// is the program (std::midi in the libstd, for a MIDI device).
+//
+//   - One fd at a time (another open is Busy): a byte read is gone, so two readers would each get
+//     half of the messages. Nothing bound to the port: open fails with NotConnected.
+//   - The port is enabled by open (with its FIFO emptied: nothing older than the open is read) and
+//     disabled by close: in between, the hardware's FIFO (4096 bytes) is the only buffer.
+//   - Read gives what is there, up to size bytes. Nothing there: the process waits until there is
+//     (or WouldBlock, with ReadFlags.NoWait). Polled, from schedule(): no receive interrupt yet.
+//     Stopped (Ctrl+F1) while it waits, it stays blocked; what it gets is there when it resumes.
+//   - Any process may use it, in the foreground or not.
+#import("dragon-sdk")
+#include(../sched/process.ds)
+
+namespace serial {
+	var g_owner: u32 = 0;						// the pid that has it open (0: none)
+	var g_reader: proc::Process* = null;		// the process blocked in Read (null: none)
+	var g_read_buffer: u32 = 0;					// its buffer (checked when Read was called) ...
+	var g_read_size: u32 = 0;					// ... and size
+
+	inline sub register(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+	// Bytes out of the FIFO into buffer: how many.
+	sub take(var buffer: u8*, var size: u32) -> u32 {
+		var n: u32 = 0;
+		while (n < size) {
+			var data: u32 = register(dr::SerialRegisters.RxData);
+			if ((data & dr::SerialRxEmpty) != 0)
+				break;
+			buffer[n] = cast<u8>(data);
+			n++;
+		}
+		return n;
+	}
+
+	// Open's check (the fd is the vfs's): mode Read and / or Write, nothing else.
+	sub open(var p: proc::Process*, var mode: u32) -> i32 {
+		if ((mode & std::fs::OpenMode.ReadWrite) == 0 or (mode & ~std::fs::OpenMode.ReadWrite) != 0)
+			return std::FileErrors.BadMode;
+		if (register(dr::SerialRegisters.ID) != dr::SerialID or (register(dr::SerialRegisters.Status) & dr::SerialStatus.Bound) == 0)
+			return std::FileErrors.NotConnected;
+		if (g_owner != 0)
+			return std::FileErrors.Busy;
+		g_owner = p->pid;
+		*cast<u32*>(dr::SerialRegisters.Control) = dr::SerialControl.Enable | dr::SerialControl.FlushRx | dr::SerialControl.ClearOverflow;
+		return std::Ok;
+	}
+
+	sub close(var p: proc::Process*) {
+		if (g_owner != p->pid)
+			return;
+		g_owner = 0;
+		if (g_reader == p)
+			g_reader = null;					// (it ended while it waited: process_exit)
+		*cast<u32*>(dr::SerialRegisters.Control) = dr::SerialControl.FlushRx;
+	}
+
+	// Read(fd, buffer, size, flags): buffer is checked by the vfs.
+	sub read(var p: proc::Process*, var mode: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
+		if ((mode & std::fs::OpenMode.Read) == 0)
+			return std::FileErrors.NotReadable;
+		if (size == 0)
+			return 0;
+		var n: u32 = take(cast<u8*>(buffer), size);
+		if (n > 0)
+			return cast<i32>(n);
+		if ((flags & std::fs::ReadFlags.NoWait) != 0)
+			return std::SystemErrors.WouldBlock;
+		g_reader = p;
+		g_read_buffer = buffer;
+		g_read_size = size;
+		proc::block_current(proc::BlockReason.Serial);		// doesn't return: wake_reader sets its rv
+		return 0;
+	}
+
+	// From schedule(): the blocked reader gets what has arrived.
+	sub wake_reader() {
+		if (g_reader == null)
+			return;
+		var n: u32 = take(cast<u8*>(g_read_buffer), g_read_size);
+		if (n > 0)
+			proc::wake(g_reader, n);			// (wake clears g_reader)
+	}
+
+	// write(): sent one by one (a MIDI input ignores them).
+	sub write(var p: proc::Process*, var mode: u32, var data: u32, var size: u32) -> i32 {
+		if ((mode & std::fs::OpenMode.Write) == 0)
+			return std::FileErrors.NotWritable;
+		if (not proc::user_readable(&p->as, data, size))
+			return std::SystemErrors.BadAddress;
+		var bytes: const u8* = cast<const u8*>(data);
+		for (var i: u32 = 0; i < size; i++)
+			*cast<u32*>(dr::SerialRegisters.TxData) = bytes[i];
+		return cast<i32>(size);
+	}
+
+	sub ioctl(var p: proc::Process*, var command: u32, var arg: u32) -> i32 {
+		if (command == std::serial::Commands.GetInfo) {
+			if (not proc::user_writable(&p->as, arg, sizeof(std::serial::Info)))
+				return std::SystemErrors.BadAddress;
+			var info: std::serial::Info* = cast<std::serial::Info*>(arg);
+			std::memset(info, 0, sizeof(std::serial::Info));
+			info->backend = register(dr::SerialRegisters.Backend);
+			info->available = register(dr::SerialRegisters.RxCount);
+			info->overflow = (register(dr::SerialRegisters.Status) & dr::SerialStatus.RxOverflow) != 0 ? 1 : 0;
+			std::memcpy(&info->name[0], cast<void*>(dr::SerialRegisters.Name), dr::SerialNameSize);
+			return std::Ok;
+		}
+		if (command == std::serial::Commands.Flush) {
+			*cast<u32*>(dr::SerialRegisters.Control) = dr::SerialControl.Enable | dr::SerialControl.FlushRx | dr::SerialControl.ClearOverflow;
+			return std::Ok;
+		}
+		return std::FileErrors.NotSupported;
+	}
+}

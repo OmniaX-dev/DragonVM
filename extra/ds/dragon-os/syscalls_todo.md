@@ -89,7 +89,7 @@ The kernel keeps a table per process, e.g. `files: OpenFile[16]` with `{ used, i
 |---|---|---|---|
 | 0x0400 | **Open** | `path: string, mode: u32` (`OpenMode`) → `fd` | Opens (or creates) a file: the flags of `dr::fs::OpenMode`. |
 | 0x0401 | **Close** | `fd: u32` → 0 | Frees the fd (files and directories). |
-| 0x0402 | **Read** | `fd: u32, buffer: u8*, size: u32` → `bytes` | Reads at the position, moves it (0 at the end). |
+| 0x0402 | **Read** | `fd: u32, buffer: u8*, size: u32, flags: u32` (`ReadFlags`) → `bytes` | Reads at the position, moves it (0 at the end). A device with nothing there yet: waits, or `WouldBlock` with `NoWait`. |
 | 0x0403 | **Write** | `fd: u32, data: u8*, size: u32` → `bytes` | Writes at the position (the end with `Append`). |
 | 0x0404 | **Seek** | `fd: u32, offset: i32, from: u32` (`SeekFrom`) → `position` | Moves the position; `Seek(fd, 0, Current)` is `tell`. |
 | 0x0405 | **Truncate** | `fd: u32, size: u32` → 0 | Resizes the file (needs Write). |
@@ -117,6 +117,12 @@ Not on the disk: `vfs::device_of` maps the path to a kernel driver (`dev/video_d
   program it ran). It may draw from a read-only fd (not change the mode or palette), and only it
   gets keys from `ReadKey` (others: `NotPermitted`). Use the Spawn flag rather than
   SetForeground after Spawn: the child could run before it.
+- **/dev/serial** (`dev/serial_dev.ds`): the serial port, a byte stream from what the machine config
+  binds to it (`serial = midi:<device>`; `NotConnected` when nothing is). One fd at a time
+  (`Busy`): a byte read is gone. Open enables the port with its FIFO emptied, close disables it.
+  `Read` waits for at least one byte (`BlockReason.Serial`, polled in `schedule()`), or
+  `WouldBlock` with `ReadFlags.NoWait`. Commands: `GetInfo` (the backend, the device's name, bytes
+  waiting, overflow), `Flush`. libstd: `std::serial`, and `std::midi::Input` for MIDI events.
 - `Print` follows the card's mode (the kernel console in `dev/video.ds`: Text16 has a cursor,
   colors and scrolling).
 

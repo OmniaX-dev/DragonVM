@@ -1,0 +1,18 @@
+// /dev/serial: the machine's serial port, a byte stream from what the machine config binds to it
+// ("serial = midi:<device>"; see std::serial in libcore's system.ds). For a MIDI device, std::midi
+// (midi.ds) turns the bytes into events. The bytes themselves:
+//
+//     var port: i32 = std::serial::open();            // NotConnected: nothing is bound; Busy: in use
+//     var buffer: u8[64];
+//     var n: i32 = std::fs::read(port, buffer, 64);   // waits for at least one byte
+//     n = std::fs::read(port, buffer, 64, std::fs::ReadFlags.NoWait);     // or WouldBlock
+//     std::fs::close(port);
+#include(file.ds)
+
+namespace std::serial {
+	// The fd (one at a time in the whole system), or an error. Only what arrives from now on is read.
+	inline sub open(var mode: u32 = std::fs::OpenMode.Read) -> i32 { return std::fs::open("/dev/serial", mode); }
+	inline sub get_info(var fd: i32, var out: ref Info) -> i32 { return std::fs::ioctl(fd, Commands.GetInfo, cast<u32>(&out)); }
+	// Throws away what has arrived and wasn't read (and Info.overflow goes back to 0).
+	inline sub flush(var fd: i32) -> i32 { return std::fs::ioctl(fd, Commands.Flush); }
+}
