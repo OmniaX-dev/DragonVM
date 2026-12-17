@@ -20,6 +20,18 @@ namespace std {
     // What a Blocked process waits for (the kernel's proc::BlockReason).
     enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3 };
 
+	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
+	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
+	//   - Ctrl+Suspend: it stops (std::stop) and its parent is the foreground process again. A
+	//     parent waiting with std::wait(pid, code, stopped) wakes up with stopped true (a shell's
+	//     job control: later std::set_foreground + std::resume, "fg").
+	//   - Ctrl+Terminate: it ends, as std::kill(pid, ProcessErrors.Terminated).
+	// The F-keys, so that Ctrl+Z, Ctrl+C, ... stay the programs' (undo, copy, ...).
+	const SystemKeys: struct {
+		var Suspend: u32 = 0x0123;			// F1 (std::data::KeyCodes.F1)
+		var Terminate: u32 = 0x0124;		// F2
+	};
+
 	// Spawn's flags (its 4th argument).
 	const SpawnFlags: struct {
 		var Foreground: u32 = 0x01;			// the child starts as the foreground process (before it runs:
@@ -33,7 +45,8 @@ namespace std {
         var parent: u32;                                        // 0: none (init)
         var state: u8;                                          // ProcessStates
         var block: u8;                                          // BlockReasons (Blocked)
-        var reserved: u16;
+        var stopped: u8;                                        // 1: stopped (std::stop, Ctrl+SystemKeys.Suspend): it doesn't run until std::resume
+        var reserved: u8;
         var exit_code: i32;                                     // a Zombie's
         var pages: u32;                                         // the memory it holds: image, stack, heap, permission map, kernel stack
         var name: u8[PROCESS_NAME_MAX];         				// its program's file name
@@ -162,6 +175,8 @@ namespace std::video {
 	//     settings (SetMode, SetPalette, SelectPalette) stay the owner's.
 	//   - ReadKey: only the foreground process gets keys (the others: NotPermitted; one blocked in
 	//     ReadKey when the foreground changes wakes up with NotPermitted). No owner at all: anyone.
+	//   - Its last PresentFrame is remembered: when a process is the foreground one again (what it
+	//     ran ended or was suspended: std::SystemKeys), the kernel shows that frame again.
 
 	// GetVSyncCount: the card's VSync interrupt comes after each screen redraw (the machine's
 	// screen_redraw_rate times a second); the kernel counts them. A program that runs uncapped

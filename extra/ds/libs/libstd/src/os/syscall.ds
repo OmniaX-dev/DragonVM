@@ -14,6 +14,10 @@ namespace std {
 		Wait = 0x0104,
 		Sleep = 0x0105,
 		Kill = 0x0106,
+		Stop = 0x0107,
+		Resume = 0x0108,
+		GetCwd = 0x0109,
+		SetCwd = 0x010A,
 
 		AllocPages = 0x0200,
 		FreePages = 0x0201,

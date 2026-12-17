@@ -3,6 +3,12 @@
 // characters. Only the foreground process reads (std::video's SetForeground; anyone while no
 // process controls /dev/video), one at a time.
 //
+// The kernel moves the device's events into its own buffer (pump: at every schedule(), and in
+// ReadKey), taking out the system keys on the way (std::SystemKeys: Ctrl+F1 suspends the
+// foreground process, Ctrl+F2 ends it). They are only noted there, and act in poll() (from
+// schedule(), where stopping or ending g_current is safe): even a program that never reads the
+// keyboard can be suspended.
+//
 // An event (the device's word, positive as an i32): bits 0-15 the key code (a text event: the
 // character), 16-26 the modifiers, 27-28 the kind (dr::KeyboardEventKinds: 1 pressed,
 // 2 released, 3 text).
@@ -21,20 +27,96 @@ namespace input {
 
 	var g_reader: proc::Process* = null;			// the process blocked in ReadKey (null: none)
 
+	const BUFFER_EVENTS: u32 = 64;
+	var g_events: u32[BUFFER_EVENTS];				// the events for the processes (a ring: the oldest dropped when full)
+	var g_first: u32 = 0;
+	var g_count: u32 = 0;
+
+	const CTRL_MODIFIERS: u32 = (1 << 1) | (1 << 5);	// an event's modifiers: left / right Ctrl (std::KeyModifiers.Ctrl)
+	const ACTION_SUSPEND: u32 = 1;
+	const ACTION_TERMINATE: u32 = 2;
+	var g_actions: u32 = 0;							// system keys pressed, not acted on yet (poll)
+	var g_held: u32 = 0;							// the system keys down (bit: code - F1): their repeats and releases are dropped too
+
 	// At boot: what was typed before (the BIOS, the boot loader) isn't for the processes.
 	sub init_keyboard() {
 		*cast<u32*>(dr::KeyboardRegisters.BufferControl) = 1;
+		g_count = 0;
 	}
 
 	inline sub kind_of(var event: u32) -> u32 { return (event >> 27) & 3; }
 
-	// The oldest event of these kinds (those before it are dropped: they had no reader), or 0.
-	sub next_event(var kinds: u32) -> u32 {
+	// A system key's event: noted (a press with Ctrl: its action), and kept from the processes.
+	sub system_key(var e: u32) -> bool {
+		var code: u32 = e & 0xFFFF;
+		var kind: u32 = kind_of(e);
+		if (code != std::SystemKeys.Suspend and code != std::SystemKeys.Terminate)
+			return false;
+		var bit: u32 = 1u << (code - std::SystemKeys.Suspend);
+		if (kind == dr::KeyboardEventKinds.Released) {
+			if ((g_held & bit) == 0)
+				return false;						// (pressed without Ctrl: the program's)
+			g_held &= ~bit;
+			return true;
+		}
+		if (kind != dr::KeyboardEventKinds.Pressed)
+			return false;
+		if ((g_held & bit) != 0)
+			return true;							// held down: a repeat (one action per press)
+		if (((e >> 16) & CTRL_MODIFIERS) == 0)
+			return false;
+		g_held |= bit;
+		g_actions |= code == std::SystemKeys.Suspend ? ACTION_SUSPEND : ACTION_TERMINATE;
+		return true;
+	}
+
+	// The device's events into g_events (the system keys taken out).
+	sub pump() {
 		while (true) {
 			var e: u32 = *cast<u32*>(dr::KeyboardRegisters.BufferPop);
-			if (e == 0 or (kinds & (1u << kind_of(e))) != 0)
+			if (e == 0)
+				return;
+			if (system_key(e))
+				continue;
+			if (g_count == BUFFER_EVENTS) {
+				g_first = (g_first + 1) % BUFFER_EVENTS;		// full: the oldest goes
+				g_count--;
+			}
+			g_events[(g_first + g_count) % BUFFER_EVENTS] = e;
+			g_count++;
+		}
+	}
+
+	// The oldest event of these kinds (those before it are dropped: they had no reader), or 0.
+	sub next_event(var kinds: u32) -> u32 {
+		pump();
+		while (g_count > 0) {
+			var e: u32 = g_events[g_first];
+			g_first = (g_first + 1) % BUFFER_EVENTS;
+			g_count--;
+			if ((kinds & (1u << kind_of(e))) != 0)
 				return e;
 		}
+		return 0;
+	}
+
+	// From schedule(): the system keys act, on the foreground process (not /dev/video's owner:
+	// nobody named; not init). Ending g_current doesn't return (process_exit schedules).
+	sub poll() {
+		pump();
+		if (g_actions == 0)
+			return;
+		var actions: u32 = g_actions;
+		g_actions = 0;
+		if (video::g_foreground == 0)
+			return;
+		var p: proc::Process* = proc::find_process(video::g_foreground);
+		if (p == null or p->pid == 1 or p->state == proc::ProcessState.Zombie)
+			return;
+		if ((actions & ACTION_TERMINATE) != 0)
+			proc::process_exit(p, std::ProcessErrors.Terminated);
+		else
+			proc::stop_process(p);
 	}
 
 	// ReadKey(flags, kinds): the next event of these kinds. READ_WAIT: the process blocks until
@@ -62,7 +144,7 @@ namespace input {
 	// From schedule() (every tick while the idle process runs, at the end of each turn
 	// otherwise): the blocked reader gets the next event it wants.
 	sub wake_reader() {
-		if (g_reader == null or *cast<u32*>(dr::KeyboardRegisters.BufferCount) == 0)
+		if (g_reader == null or g_count == 0)
 			return;
 		var e: u32 = next_event(g_reader->key_kinds);
 		if (e != 0)

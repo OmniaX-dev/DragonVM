@@ -12,6 +12,9 @@
 //     reading, builds a std::video::Console, and presents it while it is in the foreground. The
 //     card's settings (SetMode, SetPalette, SelectPalette) and write() stay the owner's.
 //     The same foreground process is the one ReadKey serves (dev/keyboard.ds).
+//     Each process's last PresentFrame is remembered: when it is the foreground process again (a
+//     program it ran ended or was suspended), the kernel shows that frame again (it is still in
+//     the process's memory), so a shell, or a resumed program, is back on the screen at once.
 //   - The processes never touch the card's registers themselves (their permission maps don't
 //     have its page). That matters: the registers hold addresses the card reads and writes
 //     (frames, a palette, the Text16Console struct ConsolePrintString updates), so a process
@@ -37,15 +40,37 @@ namespace video {
 		return fg == 0 or fg == p->pid;
 	}
 
-	// The foreground changed: a blocked reader that isn't the foreground any more wakes with NotPermitted.
+	// Frame's cells onto the screen (Text16), checked against p's memory: 0, or an error.
+	sub present(var p: proc::Process*, var frame: std::video::Frame*) -> i32 {
+		var row_bytes: u32 = vga::columns() * 4;
+		if (frame->size == 0 or frame->size % row_bytes != 0 or frame->size > row_bytes * vga::rows() or frame->y_offset >= frame->size / row_bytes)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_readable(&p->as, frame->cells, frame->size))
+			return std::SystemErrors.BadAddress;
+		var device = dr::vga_get_device();
+		device->text16ColorFrameAddr = frame->cells;
+		device->text16ColorFrameSize = frame->size;
+		device->text16ColorFrameYOffset = frame->y_offset;
+		device->signal = dr::VGAText16ColorSignals.CopyFrame;	// (double buffering is off: onto the screen)
+		return std::Ok;
+	}
+
+	// The foreground changed: a blocked reader that isn't the foreground any more wakes with
+	// NotPermitted, and the new foreground process's last frame is shown again (if it has one).
 	sub foreground_changed() {
 		if (input::g_reader != null and not may_read_keys(input::g_reader))
 			proc::wake(input::g_reader, cast<u32>(std::ProcessErrors.NotPermitted));	// (wake clears g_reader)
+		var p: proc::Process* = proc::find_process(foreground());
+		if (p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie and dr::vga_is_text16())
+			present(p, &p->last_frame);		// (a frame that doesn't fit any more, or freed memory: nothing)
 	}
 
-	// p ended (process_exit): if it was the foreground process, its parent is now (a shell
-	// gets the screen back from the program it ran), or the owner when it has none left.
-	sub process_ended(var p: proc::Process*) {
+	// p ended (process_exit): see foreground_left.
+	inline sub process_ended(var p: proc::Process*) { foreground_left(p); }
+
+	// p ended or stopped: if it was the foreground process, its parent is now (a shell gets the
+	// screen back from the program it ran), or the owner when it has none left.
+	sub foreground_left(var p: proc::Process*) {
 		if (g_foreground == 0 or p->pid != g_foreground)
 			return;
 		var parent: proc::Process* = proc::find_process(p->parent);
@@ -199,16 +224,10 @@ namespace video {
 			if (not proc::user_readable(as, arg, sizeof(std::video::Frame)))
 				return std::SystemErrors.BadAddress;
 			var frame: std::video::Frame = *cast<std::video::Frame*>(arg);		// (a copy: checked as it is used)
-			var row_bytes: u32 = vga::columns() * 4;
-			if (frame.size == 0 or frame.size % row_bytes != 0 or frame.size > row_bytes * vga::rows() or frame.y_offset >= frame.size / row_bytes)
-				return std::SystemErrors.InvalidArgument;
-			if (not proc::user_readable(as, frame.cells, frame.size))
-				return std::SystemErrors.BadAddress;
-			device->text16ColorFrameAddr = frame.cells;
-			device->text16ColorFrameSize = frame.size;
-			device->text16ColorFrameYOffset = frame.y_offset;
-			device->signal = dr::VGAText16ColorSignals.CopyFrame;	// (double buffering is off: onto the screen)
-			return std::Ok;
+			var r: i32 = present(p, &frame);
+			if (r == std::Ok)
+				p->last_frame = frame;
+			return r;
 		}
 		if (command == std::video::Commands.SetPalette) {
 			if (not proc::user_readable(as, arg, sizeof(std::video::Palette)))

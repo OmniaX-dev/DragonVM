@@ -54,8 +54,11 @@ namespace std {
 	// The next key event of these kinds (KeyKinds; 0: Pressed and Text) into out. wait: blocks
 	// until one comes; otherwise SystemErrors.WouldBlock when there is none. 0, or an error
 	// (NotPermitted: the process isn't the foreground one, see std::video::set_foreground).
+	// (Interrupted: the process was suspended while it waited: it calls again, now it runs.)
 	sub read_key(var out: ref KeyEvent, var wait: bool = true, var kinds: u32 = 0) -> i32 {
 		var r: i32 = syscall4(SystemCalls.ReadKey, wait ? 1 : 0, kinds);
+		while (r == SystemErrors.Interrupted)
+			r = syscall4(SystemCalls.ReadKey, wait ? 1 : 0, kinds);
 		if (r < 0)
 			return r;
 		out.new(cast<u32>(r));
@@ -65,6 +68,8 @@ namespace std {
 	// The next character typed (waits for it; wait false: WouldBlock when there is none), or an error.
 	sub read_char(var wait: bool = true) -> i32 {
 		var r: i32 = syscall4(SystemCalls.ReadKey, wait ? 1 : 0, KeyKinds.Text);
+		while (r == SystemErrors.Interrupted)
+			r = syscall4(SystemCalls.ReadKey, wait ? 1 : 0, KeyKinds.Text);
 		return r < 0 ? r : r & 0xFFFF;
 	}
 }

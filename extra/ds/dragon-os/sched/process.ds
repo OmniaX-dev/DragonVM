@@ -88,6 +88,14 @@ namespace proc {
 		var files: vfs::OpenFile[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...)
 		var lib_table: u32;                     // its shared libraries' table (dynlink.ds; 0: a DRX1, none): table[slot] = its copy's bias
 		var libs: u32[MAX_LIBS / 32];           // the libraries it uses: a bit per slot
+
+		// Job control (sched.ds: stop_process, resume_process). A stopped process keeps its state
+		// (Ready, Blocked: its wakers still run) but pick_next skips it.
+		var stopped: bool;
+		var stop_pending: bool;                 // stopped, and its parent hasn't been told yet (Wait with out_stopped)
+		var wait_stopped: u32;                  // blocked in Wait: its out_stopped (0: stops not wanted)
+		var last_frame: std::video::Frame;      // its last PresentFrame: shown again when it is the foreground process again (size 0: none)
+		var cwd: u8[dr::fs::MaxPath];           // its working directory, absolute and normalized (vfs::resolve_path; "": "/")
 	};
 
 	var g_processes: Process[MAX_PROCESSES];

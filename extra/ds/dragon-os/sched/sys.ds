@@ -1,9 +1,13 @@
 #include(sched.ds)
 
 namespace proc {
-	// sys_wait(pid, out_code): pid -1 = any child. The child's pid; out_code (if not 0) gets its code.
-	sub sys_wait(var pid: i32, var out_code: u32) -> i32 {
+	// sys_wait(pid, out_code, out_stopped): pid -1 = any child. The child's pid; out_code (if not
+	// 0) gets its code. out_stopped (if not 0): a child that stopped (and its parent wasn't told
+	// yet) counts too: *out_stopped is 1 for it (out_code 0, the child stays), 0 for one that ended.
+	sub sys_wait(var pid: i32, var out_code: u32, var out_stopped: u32) -> i32 {
         if (out_code != 0 and not proc::user_writable(&proc::g_current->as, out_code, 4))
+            return std::SystemErrors.BadAddress;
+        if (out_stopped != 0 and not proc::user_writable(&proc::g_current->as, out_stopped, 4))
             return std::SystemErrors.BadAddress;
         var has_child: bool = false;
         for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
@@ -13,9 +17,18 @@ namespace proc {
             if (pid != -1 and c->pid != cast<u32>(pid))
                 continue;
             has_child = true;
+            if (out_stopped != 0 and c->stop_pending and c->state != proc::ProcessState.Zombie) {
+                if (out_code != 0)
+                    *cast<i32*>(out_code) = 0;
+                *cast<u32*>(out_stopped) = 1;
+                c->stop_pending = false;
+                return cast<i32>(c->pid);
+            }
             if (c->state == proc::ProcessState.Zombie) {          // already ended: no need to block
                 if (out_code != 0)
                     *cast<i32*>(out_code) = c->exit_code;
+                if (out_stopped != 0)
+                    *cast<u32*>(out_stopped) = 0;
                 c->state = proc::ProcessState.Dead;                // reap_dead frees it
                 g_reap_pending = true;
                 return cast<i32>(c->pid);
@@ -25,6 +38,7 @@ namespace proc {
             return std::ProcessErrors.NoChild;
         proc::g_current->wait_pid = pid;
         proc::g_current->wait_out = out_code;
+        proc::g_current->wait_stopped = out_stopped;
         proc::block_current(proc::BlockReason.Wait);                    // doesn't return: deliver() sets its rv
         return 0;
 	}
@@ -38,8 +52,11 @@ namespace proc {
         if (foreground and not video::may_give_foreground(g_current))
             return std::ProcessErrors.NotPermitted;			// (checked first: nothing is started)
         var as: AddressSpace* = &g_current->as;
-        var r: i32 = __internal::copy_user_string(as, path, g_spawn_path, MAX_PATH);
+        var r: i32 = __internal::copy_user_string(as, path, g_spawn_path, dr::fs::MaxPath);
         if (r == std::SystemErrors.TooLong) return std::FileErrors.PathTooLong;
+        if (r < 0)
+            return r;
+        r = vfs::resolve_path(g_current, g_spawn_path);         // (relative to its working directory)
         if (r < 0)
             return r;
         if (argc > MAX_ARGS)
@@ -58,6 +75,7 @@ namespace proc {
         var child: Process* = process_start(g_spawn_path, argc, g_spawn_argv, g_current->pid, &err);
         if (not child)
             return err;
+        std::memcpy(&child->cwd[0], &g_current->cwd[0], dr::fs::MaxPath);    // (inherited)
         if (foreground)
             video::give_foreground(child);
         return cast<i32>(child->pid);
@@ -192,6 +210,39 @@ namespace proc {
         return std::Ok;
     }
 
+    // The caller itself, or a process it started (directly or not); not init.
+    sub job_target(var pid: u32, var out: Process**) -> i32 {
+        var p: Process* = find_process(pid);
+        if (p == null or p->state == ProcessState.Zombie)
+            return std::ProcessErrors.NoProcess;
+        if (p->pid == 1 or (p != g_current and not descends_from(p, g_current->pid)))
+            return std::ProcessErrors.NotPermitted;
+        *out = p;
+        return std::Ok;
+    }
+
+    // Stop(pid): it stops (stop_process); the caller itself: on_syscall schedules, it runs again
+    // after a Resume (from another process).
+    sub sys_stop(var pid: u32) -> i32 {
+        var p: Process* = null;
+        var r: i32 = job_target(pid, &p);
+        if (r < 0)
+            return r;
+        stop_process(p);
+        return std::Ok;
+    }
+
+    // Resume(pid): a stopped process runs again (Ok also if it wasn't stopped). The foreground
+    // stays where it is: "fg" is SetForeground(pid), then Resume(pid), then Wait.
+    sub sys_resume(var pid: u32) -> i32 {
+        var p: Process* = null;
+        var r: i32 = job_target(pid, &p);
+        if (r < 0)
+            return r;
+        resume_process(p);
+        return std::Ok;
+    }
+
     // SysInfo(out: std::SysInfo*) -> 0.
     sub sys_sysinfo(var out: u32) -> i32 {
         if (not user_writable(&g_current->as, out, sizeof(std::SysInfo)))
@@ -232,6 +283,7 @@ namespace proc {
                 e->parent = p->parent;
                 e->state = cast<u8>(p->state);
                 e->block = p->state == ProcessState.Blocked ? cast<u8>(p->block) : 0;
+                e->stopped = p->stopped ? 1 : 0;
                 e->reserved = 0;
                 e->exit_code = p->state == ProcessState.Zombie ? p->exit_code : 0;
                 e->pages = process_pages(p);

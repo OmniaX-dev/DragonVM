@@ -23,7 +23,7 @@ namespace proc {
             start = g_current->slot + 1;
         for (var i: u32 = 0; i < MAX_PROCESSES; i++) {
             var p: Process* = &g_processes[(start + i) % MAX_PROCESSES];
-            if (p->state == ProcessState.Ready)
+            if (p->state == ProcessState.Ready and not p->stopped)
                 return p;
         }
         return g_idle;
@@ -54,6 +54,7 @@ namespace proc {
     sub schedule() {
     	reap_dead();
         wake_sleepers();
+        input::poll();                       // (the system keys: Ctrl+F1 / F2 act here, g_current's frame saved)
         input::wake_reader();
         g_slice_left = SLICE_TICKS;
         var next: Process* = pick_next();
@@ -90,6 +91,8 @@ namespace proc {
     sub deliver(var parent: Process*, var child: Process*) {
         if (parent->wait_out != 0)
             *cast<i32*>(parent->wait_out) = child->exit_code;     // checked when Wait was called
+        if (parent->wait_stopped != 0)
+            *cast<u32*>(parent->wait_stopped) = 0;                // (it ended: not a stop)
         child->state = ProcessState.Dead;
         g_reap_pending = true;
         wake(parent, child->pid);
@@ -133,6 +136,35 @@ namespace proc {
 
         if (p == g_current)
             schedule();
+    }
+
+    // Stops p (Stop, Ctrl+SystemKeys.Suspend): it doesn't run until resume_process. Blocked in
+    // ReadKey, it wakes with Interrupted (libstd's read_key calls again once it runs: in the
+    // foreground again, it waits again). The foreground process: its parent is again. Its parent
+    // learns of it from a Wait with out_stopped (now, if it waits). g_current may stop itself:
+    // the caller then schedules (on_syscall, or schedule() itself).
+    sub stop_process(var p: Process*) {
+        if (p->stopped or p == g_idle or p->state == ProcessState.Zombie or p->state == ProcessState.Dead or p->state == ProcessState.Free)
+            return;
+        p->stopped = true;
+        p->stop_pending = true;
+        if (p->state == ProcessState.Blocked and p->block == BlockReason.Key)
+            wake(p, cast<u32>(std::SystemErrors.Interrupted));      // (Ready, but stopped)
+        video::foreground_left(p);
+        var parent: Process* = find_process(p->parent);
+        if (parent and wait_matches(parent, p) and parent->wait_stopped != 0) {
+            if (parent->wait_out != 0)
+                *cast<i32*>(parent->wait_out) = 0;
+            *cast<u32*>(parent->wait_stopped) = 1;
+            p->stop_pending = false;
+            wake(parent, p->pid);
+        }
+    }
+
+    // Lets a stopped process run again (where it was: Ready, or still Blocked).
+    sub resume_process(var p: Process*) {
+        p->stopped = false;
+        p->stop_pending = false;
     }
 
     // Is p started by ancestor (its child, grandchild, ...)? Up the parent chain (an orphan's

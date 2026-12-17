@@ -8,6 +8,11 @@
 // number, which the disk could give to a new file), and the device names can't be removed,
 // renamed or linked (NotPermitted).
 //
+// Paths: each process has a working directory (Process.cwd: GetCwd, SetCwd; a spawned process
+// starts in its parent's). Every path a process gives (here and Spawn's) goes through
+// resolve_path: relative ones start from it, and ".", ".." and "//" are taken out (DFS has no
+// directory links, so this is the same as following the ".." entries).
+//
 // Disk files are read and written straight from / into the process's memory, once the whole
 // range has passed its check (user_writable / user_readable): the kernel isn't preempted, so the
 // memory can't change hands meanwhile.
@@ -19,6 +24,7 @@
 namespace vfs {
 	var g_path: u8[dr::fs::MaxPath];			// the path of the call being handled (one at a time)
 	var g_path2: u8[dr::fs::MaxPath];			// its second path (Rename, Link)
+	var g_resolved: u8[dr::fs::MaxPath];		// resolve_path's work buffer
 
 	// The process's open file fd (null: not open).
 	sub get_file(var p: proc::Process*, var fd: u32) -> OpenFile* {
@@ -27,12 +33,98 @@ namespace vfs {
 		return &p->files[fd];
 	}
 
-	// The path from the process, into g_path (second: g_path2): its length, or an error.
+	// path (dr::fs::MaxPath bytes of room) made absolute and normalized, in place: relative to p's
+	// working directory; ".", ".." (at the root: the root) and empty parts out; no '/' at the end
+	// ("/" alone for the root). Its length, or an error (FsErrors.NotFound: an empty path).
+	sub resolve_path(var p: proc::Process*, var path: u8*) -> i32 {
+		if (path[0] == 0)
+			return std::FsErrors.NotFound;
+		var out: u8* = &g_resolved[0];
+		var len: u32 = 0;
+		for (var pass: u32 = 0; pass < 2; pass++) {
+			var src: u8* = path;
+			if (pass == 0) {
+				if (path[0] == '/')
+					continue;						// absolute: the working directory doesn't count
+				src = &p->cwd[0];
+			}
+			var i: u32 = 0;
+			while (src[i] != 0) {
+				if (src[i] == '/') {
+					i++;
+					continue;
+				}
+				var start: u32 = i;
+				while (src[i] != 0 and src[i] != '/')
+					i++;
+				var n: u32 = i - start;
+				if (n == 1 and src[start] == '.')
+					continue;
+				if (n == 2 and src[start] == '.' and src[start + 1] == '.') {
+					while (len > 0 and out[len - 1] != '/')
+						len--;
+					if (len > 0)
+						len--;						// (and its '/')
+					continue;
+				}
+				if (len + 1 + n >= dr::fs::MaxPath)
+					return std::FileErrors.PathTooLong;
+				out[len] = '/';
+				std::memcpy(&out[len + 1], &src[start], n);
+				len += 1 + n;
+			}
+		}
+		if (len == 0) {
+			out[0] = '/';
+			len = 1;
+		}
+		out[len] = 0;
+		std::memcpy(path, out, len + 1);
+		return cast<i32>(len);
+	}
+
+	// The path from the process, into g_path (second: g_path2), resolved (resolve_path): its
+	// length, or an error.
 	sub copy_path(var path: u32, var second: bool = false) -> i32 {
-		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, path, second ? &g_path2[0] : &g_path[0], dr::fs::MaxPath);
+		var buffer: u8* = second ? &g_path2[0] : &g_path[0];
+		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, path, buffer, dr::fs::MaxPath);
 		if (r == std::SystemErrors.TooLong)
 			return std::FileErrors.PathTooLong;
-		return r;
+		if (r < 0)
+			return r;
+		return resolve_path(proc::g_current, buffer);
+	}
+
+	// GetCwd(out: u8*, capacity) -> its length: the working directory (0 terminated; TooLong if it
+	// doesn't fit: std::fs::MaxPath always does).
+	sub sys_get_cwd(var out: u32, var capacity: u32) -> i32 {
+		var cwd: u8* = &proc::g_current->cwd[0];
+		var n: u32 = cwd[0] == 0 ? 1 : std::strlen(cwd);
+		if (capacity < n + 1)
+			return std::SystemErrors.TooLong;
+		if (not proc::user_writable(&proc::g_current->as, out, n + 1))
+			return std::SystemErrors.BadAddress;
+		if (cwd[0] == 0)
+			std::memcpy(cast<void*>(out), "/", 2);
+		else
+			std::memcpy(cast<void*>(out), cwd, n + 1);
+		return cast<i32>(n);
+	}
+
+	// SetCwd(path) -> 0: the working directory (an existing directory; relative: from the old one).
+	sub sys_set_cwd(var path: u32) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::FsErrors.NotDir;
+		var info: dr::fs::Info;
+		if (not g_root_fs.info(&g_path[0], &info))
+			return g_root_fs.last_error();
+		if (info.type != dr::fs::Type.Directory)
+			return std::FsErrors.NotDir;
+		std::memcpy(&proc::g_current->cwd[0], &g_path[0], cast<u32>(r) + 1);
+		return std::Ok;
 	}
 
 	// Whether a process has the inode open (a file or a directory fd).

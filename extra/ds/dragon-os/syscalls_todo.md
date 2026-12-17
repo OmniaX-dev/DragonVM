@@ -30,9 +30,20 @@
 | 0x0101 | **GetParentPid** | → `pid` | The pid that spawned it (0 for the first process). |
 | 0x0102 | **Yield** | → 0 | Gives up the rest of its turn: `g_current->frame = frame; Ready; schedule()`. |
 | 0x0103 | **Spawn** | `path: string, argc: u32, argv: string*` → `pid` | Starts a DRX program as a new process (`process_start`); the caller keeps running. |
-| 0x0104 | **Wait** | `pid: i32` (-1: any child), `out_code: i32*` → `pid` | Blocks until that child ends, writes its exit code, frees its zombie slot. No children: an error. |
+| 0x0104 | **Wait** | `pid: i32` (-1: any child), `out_code: i32*`, `out_stopped: u32*` → `pid` | Blocks until that child ends, writes its exit code, frees its zombie slot. No children: an error. With `out_stopped`: a child that stopped counts too (`*out_stopped` 1, once per stop). |
 | 0x0105 | **Sleep** | `ms: u32` → 0 | Blocks that long (`Blocked` with a wake time, checked in `on_timer`). Replaces the busy loop of `std::time::sleep`. |
 | 0x0106 | **Kill** | `pid: u32, code: i32` → 0 | Ends another process (later: only its own children, or with permissions). |
+| 0x0107 | **Stop** | `pid: u32` → 0 | Stops a process (itself or a descendant; not init): skipped by the scheduler until Resume; blocked in ReadKey: wakes with `Interrupted` (libstd calls again). The foreground process: its parent is again. *(done)* |
+| 0x0108 | **Resume** | `pid: u32` → 0 | Lets it run again. "fg": SetForeground(pid), Resume(pid), Wait. *(done)* |
+| 0x0109 | **GetCwd** | `out: u8*, capacity: u32` → length | The working directory. *(done)* |
+| 0x010A | **SetCwd** | `path: string` → 0 | Changes it (an existing directory). Every path a process gives is resolved against it (`vfs::resolve_path`: ".", ".." and "//" taken out); Spawn inherits it. *(done)* |
+
+**System keys** (`std::SystemKeys`, kept by the kernel, never given to programs): Ctrl+F1 stops
+the foreground process (its parent's Wait with `out_stopped` returns), Ctrl+F2 ends it (exit code
+`ProcessErrors.Terminated`). F-keys rather than Ctrl+Z / Ctrl+C, which stay the programs' (undo,
+copy). The kernel pumps the keyboard into its own buffer at each `schedule()`, so even a program
+that never reads keys can be suspended. Each process's last PresentFrame is shown again when it
+is the foreground process again.
 
 Why `Spawn` and not `fork` + `exec`: `fork` copies a process *at the same addresses*, which
 needs address translation; with one shared address space, the copy would land on the original.
@@ -125,7 +136,7 @@ Not on the disk: `vfs::device_of` maps the path to a kernel driver (`dev/video_d
 `.mode`, so the fd table didn't grow. `std::fs::*` in the libstd's `os/dir.ds`, with `list_dir`,
 `make_dirs`, `remove_all`, `exists`, `is_file`, `is_dir`; `DirEntry` / `FsInfo` in libcore's
 `system.ds`. The device names (`/dev/video`) can't be removed, renamed or linked.)*
-| later | **Chmod**, **Chown**, **Sync**, **Mount**, **Unmount**, **ChDir** / **GetCwd** | | With users, a cache, more partitions, relative paths (the cwd could also live in user space only). |
+| later | **Chmod**, **Chown**, **Sync**, **Mount**, **Unmount** | | With users, a cache, more partitions. |
 
 Mounting is the kernel's: at boot it mounts its own partition as "/" (Drake can pass the
 partition number as a third argument); other partitions later through a mount table (`/mnt/3`).

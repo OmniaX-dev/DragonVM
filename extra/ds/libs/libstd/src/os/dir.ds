@@ -11,7 +11,8 @@
 //     std::fs::remove_all("/tmp");                // careful: nothing asks for confirmation
 //
 // Every call returns >= 0 for success or an error < 0 (std::error_name). A file or directory open
-// in any process can't be removed (FileErrors.Busy).
+// in any process can't be removed (FileErrors.Busy). Paths may be relative to the working
+// directory (get_cwd, set_cwd), here and in every other call that takes one (open, spawn, ...).
 #include(syscall.ds)
 #include(file.ds)
 #include(../containers.ds)
@@ -46,6 +47,20 @@ namespace std::fs {
 	// The file system the path is on: label, block size, total / free bytes, free inodes.
 	inline sub stat_fs(var path: const ref std::String, var out: ref FsInfo) -> i32 {
 		return syscall4(SystemCalls.StatFs, cast<u32>(path.c_str()), cast<u32>(&out));
+	}
+
+	// The working directory (where relative paths start; a spawned process starts in its
+	// parent's) into out: its length, or an error.
+	sub get_cwd(var out: ref std::String) -> i32 {
+		var buffer: u8[MaxPath];
+		var r: i32 = syscall4(SystemCalls.GetCwd, cast<u32>(&buffer[0]), MaxPath);
+		if (r >= 0)
+			out = cast<string>(&buffer[0]);
+		return r;
+	}
+	// Changes it ("cd"): an existing directory, absolute or relative to the current one ("..").
+	inline sub set_cwd(var path: const ref std::String) -> i32 {
+		return syscall4(SystemCalls.SetCwd, cast<u32>(path.c_str()));
 	}
 
 	// ---- In user space ----

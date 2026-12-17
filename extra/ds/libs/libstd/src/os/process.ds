@@ -14,6 +14,19 @@ namespace std {
 	inline sub wait(var pid: i32, var out_code: ref i32) -> i32 {
 		return syscall4(SystemCalls.Wait, cast<u32>(pid), cast<u32>(&out_code));
 	}
+	// The same, and a child that stopped (std::stop, Ctrl+SystemKeys.Suspend) counts too: stopped
+	// is true for it (out_code 0: it is still there, std::resume lets it go on), false for one
+	// that ended. A shell runs a program in the foreground with it:
+	//     var pid: i32 = std::spawn(path, args, true);
+	//     var code: i32; var stopped: bool;
+	//     std::wait(pid, code, stopped);          // back in the foreground either way
+	//     if (stopped) ...                        // a job: later std::set_foreground(video, pid), std::resume(pid), wait again
+	sub wait(var pid: i32, var out_code: ref i32, var stopped: ref bool) -> i32 {
+		var s: u32 = 0;
+		var r: i32 = syscall4(SystemCalls.Wait, cast<u32>(pid), cast<u32>(&out_code), cast<u32>(&s));
+		stopped = r >= 0 and s != 0;
+		return r;
+	}
 	// Starts the program at path as a new process (the caller goes on): its pid, or an error.
 	// foreground: it starts as the foreground process, on the screen and at the keyboard (the
 	// caller must be /dev/video's owner or the foreground process: NotPermitted otherwise); it
@@ -44,6 +57,17 @@ namespace std {
 	// Ends pid (the caller, or a process it started, directly or not) as if it called exit(code).
 	inline sub kill(var pid: u32, var code: i32 = -1) -> i32 {
 		return syscall4(SystemCalls.Kill, pid, cast<u32>(code));
+	}
+	// Stops pid (the caller, or a process it started, directly or not; not init): it doesn't run
+	// until resume(pid). Its parent learns of it from wait(pid, code, stopped); the foreground
+	// process: its parent is again. 0, or an error.
+	inline sub stop(var pid: u32) -> i32 {
+		return syscall4(SystemCalls.Stop, pid);
+	}
+	// Lets a stopped process go on (0 also if it wasn't stopped). The foreground doesn't change:
+	// "fg" is std::video::set_foreground(fd, pid), then resume(pid), then wait.
+	inline sub resume(var pid: u32) -> i32 {
+		return syscall4(SystemCalls.Resume, pid);
 	}
 	// The machine's memory, uptime, process count (std::SysInfo). 0, or an error.
 	inline sub sys_info(var out: ref SysInfo) -> i32 {

@@ -19,6 +19,10 @@ const SYSCALL_SPAWN: u32 								= 0x01_03;
 const SYSCALL_WAIT: u32 								= 0x01_04;
 const SYSCALL_SLEEP: u32 								= 0x01_05;
 const SYSCALL_KILL: u32 								= 0x01_06;
+const SYSCALL_STOP: u32 								= 0x01_07;
+const SYSCALL_RESUME: u32 								= 0x01_08;
+const SYSCALL_GET_CWD: u32 								= 0x01_09;
+const SYSCALL_SET_CWD: u32 								= 0x01_0A;
 
 const SYSCALL_ALLOC_PAGES: u32							= 0x02_00;
 const SYSCALL_FREE_PAGES: u32							= 0x02_01;
@@ -124,9 +128,13 @@ namespace __internal {
 			is SYSCALL_GET_PARENT_PID 					{ rv = proc::g_current->parent; }
 			is SYSCALL_YIELD 							{ rv = 0; }
 			is SYSCALL_SPAWN 							{ rv = proc::sys_spawn(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// path, argc, argv, flags
-			is SYSCALL_WAIT 							{ rv = proc::sys_wait(cast<i32>(f->regs.R(8)), f->regs.R(7)); }
+			is SYSCALL_WAIT 							{ rv = proc::sys_wait(cast<i32>(f->regs.R(8)), f->regs.R(7), f->regs.R(6)); }	// pid, out_code, out_stopped
 			is SYSCALL_SLEEP 							{ rv = proc::sys_sleep(f->regs.R(8)); }
 			is SYSCALL_KILL 							{ rv = proc::sys_kill(f->regs.R(8), cast<i32>(f->regs.R(7))); }
+			is SYSCALL_STOP 							{ rv = proc::sys_stop(f->regs.R(8)); }										// pid
+			is SYSCALL_RESUME 							{ rv = proc::sys_resume(f->regs.R(8)); }									// pid
+			is SYSCALL_GET_CWD 							{ rv = vfs::sys_get_cwd(f->regs.R(8), f->regs.R(7)); }						// out, capacity
+			is SYSCALL_SET_CWD 							{ rv = vfs::sys_set_cwd(f->regs.R(8)); }									// path
 // ===========================================================================
 			is SYSCALL_ALLOC_PAGES 						{ rv = proc::sys_alloc_pages(f->regs.R(8)); }
 			is SYSCALL_FREE_PAGES 						{ rv = proc::sys_free_pages(f->regs.R(8), f->regs.R(7)); }
@@ -165,7 +173,7 @@ namespace __internal {
 // ===========================================================================
 			else 										{ rv = std::SystemErrors.NoSuchCall; }
 		}
-		if (proc::g_slice_left == 0 or function == SYSCALL_YIELD) {
+		if (proc::g_slice_left == 0 or function == SYSCALL_YIELD or proc::g_current->stopped) {	// (stopped: Stop on itself)
 		    proc::g_current->rv = cast<u32>(rv);                 // switch_to puts it in RV when it runs again
 		    proc::g_current->state = proc::ProcessState.Ready;
 		    proc::schedule();                                    // doesn't return
