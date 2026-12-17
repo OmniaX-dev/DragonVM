@@ -1,0 +1,53 @@
+ ok, I'll start work on this tomorrow...one more (somewhat unrelated) question before I go to bed: ...I would like to implement a network device in the VM...mainly for one reason: while I am not planning to write an html/css renderer and a javascript engine anytime soon (if ever lol), one thing I would really like, as kind of a gimmick really, is setting up a repo infrastructure of some sort on my server, and then have a package manager on DragonOS, for updates and installing new programs (and I was also thinking of making it kindo of like Debian, where you can have multiple repo addresses ...just because if I ever post about this project somewhere online, I am not sure I want my server exposed like that ...even if this would run in it's own proxmox VM and with a Cloudflare proxied DNS) ...it's just for the fun of it really, it doesn't have much utility...anyways, how would that go, the network device? ..specifically on the host side (guest side I'd write a driver in DragonOS...Drake and the bios don't need it)
+
+Pick the level of abstraction first, because it decides almost everything else, including whether this takes a weekend or a year.
+
+Three levels a virtual network device can work at
+
+┌────────────────────┬─────────────────────────┬──────────────────────────────────────┬───────────────────────────┐
+│       Level        │     The guest sends     │            The host does             │      The guest needs      │
+├────────────────────┼─────────────────────────┼──────────────────────────────────────┼───────────────────────────┤
+│ Raw frames (like a │                         │ passes them to a TAP device, or NATs │ ARP, IP, TCP, DNS, and    │
+│  real network      │ Ethernet frames         │  them (libslirp, QEMU's user-mode    │ TLS, all in DScript       │
+│ card)              │                         │ network)                             │                           │
+├────────────────────┼─────────────────────────┼──────────────────────────────────────┼───────────────────────────┤
+│                    │ "connect to host:port,  │                                      │ a protocol on top, e.g.   │
+│ Sockets            │ send, receive, close"   │ real OS sockets (and DNS)            │ HTTP, but still TLS for   │
+│                    │                         │                                      │ HTTPS                     │
+├────────────────────┼─────────────────────────┼──────────────────────────────────────┼───────────────────────────┤
+│ Fetch              │ "GET https://…"         │ the whole request, TLS included      │ nothing: bytes arrive in  │
+│                    │                         │ (libcurl)                            │ RAM                       │
+└────────────────────┴─────────────────────────┴──────────────────────────────────────┴───────────────────────────┘
+
+TLS is the deciding factor. A Cloudflare-proxied domain will almost certainly be HTTPS, and TLS in DScript means big-number arithmetic, elliptic curves, AES or ChaCha and certificate checking on a 32-bit VM. That's months of work just to download a file. Raw frames add a full TCP/IP stack on top of that.
+
+My recommendation: a paravirtual device whose first command set is fetch. The host does the HTTPS, and a package manager only needs GETs. Design the registers around handles and commands, so a socket command set can be added later (for an IRC client, say) without a redesign. It's not cheating any more than a disk device that reads host files.
+
+Host side, in the style of your other devices
+
+- Registers: a small block in the unused range (0x010006F0–0x0100087F, the old MBR zone). They hold a command, a handle, a status, and the guest RAM address and sizdisk interface's pattern: the guest writesthe parameters, then a command, and the device copies the data straight into RAM.                                 Commands:
+  - OPEN url returns a handle, plus HTTP status and content length once known;                                      - READ handle, buffer, size returns bytes r
+  - CLOSE;                                                                                                          - later, CONNECT host port, SEND and RECV f
+                                                                                                                    A handful of handles, say 8, so the guest cr going.
+- Never block the VM's loop: do the network work in a worker thread, with a queue per handle.                       - Copying into RAM: do it from the VM's sid the way the Timer raises its interrupt. Thenthe worker thread never touches guest memory.                                                                   - Telling the guest: a busy/done status perinterrupt on completion, next to the Timer's0xC0. A driver can then block the calling process in a syscall and wake it on the interrupt, which is where       per-process kernel stacks pay off.
+- libcurl handles HTTPS, redirects, proxies and timeouts, and it exists on Linux and MinGW. cpp-httplib is a header-alternative, but it needs OpenSSL for HTTPS
+- Configured in the .dvm: for example Network = off | on, NetworkAllow = repo.example.org, other.mirror.net. Off by default. A guest program that can reach anyLAN, your router and your Proxmox UI, so thehost should decide what's reachable, not the guest.                                                                  fake backend for tests: Network = fake:<f files. That gives the DScript test suite anddrun deterministic, offline tests of the driver and the package manager.                                            db: a panel with the handles, their URLs, the disk view.
+                                                                                                                      os without exposing your server
+                                                                                                                       don't need your own server at all. A Debifiles:
+<repo>/index                   name, version, dependencies, size, SHA-256, file path for each package                 po>/index.sig               (later) a sign
+<repo>/packages/<name>-<version>.pkg                                                                                  t can be hosted on GitHub Pages or Release any static host. Your Proxmox VM then becomes just one mirror among several, or none.
+Multiple sources work the same way. A sources file on DragonOS lists repo URLs, the package manager merges their      exes, and it records which repo each packa
+                                                                                                                      sting mirrors you don't control:
+1. Start with SHA-256: the index lists each package's hash, and the package manager checks every download. SHA-256 in DScript is a few hundred lines and fine onst corrupted downloads, and against tamperedpackages as long as the index comes from a repo you trust.
+2. Later, add a signed index: Debian's model,iles because only your key can sign the index. Ed25519 verification in DScript is possible but heavy. In the spirit of the VM, a host-side crypto device ("hardware
+   SHA-256 / Ed25519") would be a fun shortcu
+
+Order, when you get to it
+
+1. The device with the fake backend: registerthe completion interrupt, and tests.
+2. libcurl behind it, with the allowlist in the .dvm.
+3. The DragonOS driver and a fetch syscall, program.
+4. The package format, the index, the SHA-256 check, and pkg update/install/remove with an installed-packages database.
+5. Later: signatures, sockets.
+
+Have fun with the memory protection tomorrow.device, I can start with step 1.

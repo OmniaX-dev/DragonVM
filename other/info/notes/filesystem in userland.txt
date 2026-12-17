@@ -1,0 +1,80 @@
+Moving file.ds into the stdlib as it is won't work. The file API makes sense in user space, but almost none of this code can run there. Here's why, and what I'd do instead.
+
+What file.ds is
+
+dr::fs is a convenience layer over dr::dfs. A FileSystem owns a mounted dr::dfs::Volume (about 28 KiB: the superblock, the bitmaps and block buffers), and File and Dir are a position plus an inode number pointing back at it. Every call goes straight to the disk through the BIOS service int 0x20.
+
+In a DragonOS process, both of those break:
+- The disk: int 0x20 is the BIOS service you'll make non-user-callable, and a user program shouldn't reach the raw partition at all.
+- The Volume: if two processes each mounted their own copy of the same partition, each would have its own copy of the bitmaps and superblock. They'd hand out the same free blocks and corrupt the disk. There must be one Volume per partition, owned by the kernel.
+
+So the split is: the kernel owns the volumes and the open files, and the process gets a handle (a file descriptor) plus system calls. file.ds is actually closer to what the kernel needs. Its File struct (inode, mode, position) is exactly one entry of a per-process open-file table. So rather than moving it to the stdlib, I'd keep it in the SDK for the kernel's system-call handlers (or trim it), and write a new thin std::fs in the stdlib with the same names, where each operation is a system call.
+
+The system calls
+
+┌───────────────────┬─────────────────────────────────┬─────────────────────────────────────────────────────────────────────────────┐
+│       Call        │       Arguments → result        │                            Covers in user space                             │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Open              │ path, mode (OpenMode) → fd      │ open, and with Read/Write: read_all, write_all, write_text, append, copy    │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Close             │ fd                              │ File.close, Dir.close                                                       │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Read              │ fd, buffer, size → bytes        │ File.read, read_line (buffered in user space), eof                          │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Write             │ fd, data, size → bytes          │ File.write, write_text                                                      │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Seek              │ fd, offset, from → new position │ seek, tell (= Seek(fd, 0, Current))                                         │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Stat              │ path, Info*                     │ info, type_of, exists, is_file, is_dir, size_of                             │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ FStat             │ fd, Info*                       │ File.info, File.size                                                        │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Truncate          │ fd, size                        │ resize (path version = open, truncate, close)                               │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ MakeDir           │ path                            │ make_dir; make_dirs = a loop that ignores Exists                            │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Remove            │ path                            │ remove (file, or empty directory); remove_all = recursion with the next two │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ OpenDir / ReadDir │ path → fd; fd, Entry* → bool    │ open_dir, Dir.next, list                                                    │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Rename            │ from, to                        │ rename                                                                      │
+├───────────────────┼─────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────┤
+│ Link              │ existing, new path              │ link (optional for now)                                                     │
+├───────────────────┼─────────────────────────────────┼────────────────────────────────────────────────────────
+│ StatFs            │ FsInfo*                         │ label, free_bytes, total_bytes (optional)                                   │
+└───────────────────┴─────────────────────────────────┴────────────────────────────────────────────────────────
+
+That's about 14. Chmod, Chown and Sync can wait until there are users or a cache. Everything else in file.ds ishese.
+
+Things that come with it
+
+1. A per-process fd table in Process, e.g. var files: OpenFile[16]; with { used, ino, mode, pos }. process_exitep in the end flow.
+2. Checking pointers: every path, buffer and Info* comes from the process. For paths, copy the string into a kernel buffer (at most MaxPath), checking each new page with proc::user_readable. For buffers, check the whole range with user_readable (Write)
+   or user_writable (Read). There's no address translation, so after the check the kernel can read or write the
+3. One ABI definition: the structs and constants that cross the boundary (Info, Entry, OpenMode, SeekFrom, the error codes, error_name) must have the same layout in the kernel and the stdlib. Define them once in libcore (say, std::fs types), and have
+   both sides use them.
+4. Results: RV ≥ 0 is the result (fd, byte count) and RV < 0 is the error, using the same codes as dr::dfs (-1..-14) and dr::fs (-20..). The user-side wrappers turn that back into the bool + last_error() style file.ds has now.
+5. A raw system call: std::syscall is already a long if/else of variadic branches, and 14 more won't fit well. unction, a, b, c, d) -> i32 (R9 function, R8..R5 arguments, RV result) and write small typed wrappers on top.Seek is the widest call here, at 3 arguments.
+6. Mounting moves into the kernel:
+   - At boot it mounts its own partition as "/". For that it needs to know which one it is: Drake can pass the partition number as a third argument.
+   - Other partitions later go through a mount table (e.g. /mnt/3), resolved by path prefix.
+   - FileSystem.mount and format disappear from the user API.
+7. load() needs a heap in the process: it allocates the buffer, which means a user-space allocator and a systempages (AllocPages / FreePages, mapped into its address space). That's another reason to leave load for after the memory system calls.
+8. Atomic for free: with the timer design from before (on_timer returns when the trap didn't come from user modpted. Each file-system call therefore runs on its own, and two processes can't interleave inside DFS. The costis that disk I/O blocks the whole system. That's fine for now; per-process kernel stacks make real blocking possible later.
+
+BIOS and Drake on dr::dfs directly
+
+They only use mount_partition (read-only), is_file / info, read_all and label. Drake's load_kernel0_dfs_fixed already does exactly this with dr::dfs, so it's the template. Since there are four places, one small SDK helper avoids repeating it, e.g. in
+dfs.ds:
+// Mounts a DPT partition read-only into vol (allocated by the caller: ~28 KiB).
+sub mount_partition(var vol: Volume*, var dev: Device*, var part: DiskPartition*, var entry: DPTPartitionBlock*
+        dpt_partition(part, entry);
+        disk_device(dev, part);
+        return mount(vol, dev, true);
+}
+Then each place does stat for the type and size, read_file (or inode_read), and unmount. The label comes from the mounted volume's superblock. dr::fs::FileSystem allocated the Volume internally, so the BIOS and Drake would now call
+dr::bios_alloc(sizeof(dr::dfs::Volume)) themselves, as load_kernel0_dfs_fixed already does.
+
+A side note: dfs.ds still has its own mem_copy, mem_set, mem_equal and str_len, which libcore now provides as s:memcmp and std::strlen. That's another duplication you can remove.
+
+I can switch the BIOS and Drake to dr::dfs if you'd like. That's SDK and boot-loader work, not DragonOS. I'd le, handlers, mounting) for you to write.

@@ -1,0 +1,27 @@
+This is more realistic than you think, because the hardest parts already exist on the host side:
+
+- The host already reads DFS. src/storage has a full C++ implementation (DFS, DfsVolume, PartitionTable), and it already passes the cross-check against the SDK's DScript version.
+- The VM already has a pattern for host devices. Hardware like the disk, timer and random generator are memory-mapped devices in VirtualIODevices that the kernel talks to through registers. A "host compiler" device would fit right in. I'd make it one of these rather than a new interrupt path.
+- dsc already compiles in about a second, so a build inside DragonOS would feel instant.
+
+The one real danger: two programs writing one filesystem. The guest kernel keeps DFS state in memory: the superblock, allocation information, and cached pointer blocks (buf_ind, buf_ind2 in dfs.ds). If the host writes the output DRX into the volume behind its back, the guest's view goes stale, and its next allocation can overwrite the host's blocks, or the other way round. So I'd split the roles:
+
+- The host only reads the volume. It reads the sources, the includes and the libraries straight from the disk image, so it follows #include/#import naturally and the guest never has to know which files are involved.
+- The guest does all the writing. The host puts the compiled bytes, or the full error text, into a buffer in guest memory, and the wrapper writes that out through the kernel's normal DFS code.
+
+This also means the guest must have flushed its writes to disk before the host reads, which matters if the disk device or the kernel buffers anything.
+
+How it could look:
+1. dsc wrapper (user program). It passes its arguments as-is through a new syscall, along with a buffer for the result, then writes the output file or prints the errors.
+2. Kernel. It flushes the disk, gives the device the arguments, the partition and the buffer address, and starts it.
+3. Host device. It runs the compile and reports done or failed, plus the length of the result. Two ways to run the compile:
+   - Simplest: extract the files from the partition into a temporary folder on the host, run bin/dsc there unchanged, and read back the output or the error text. No compiler changes at all.
+   - Cleaner: give the preprocessor a file-reader hook that reads from the DfsVolume directly. dsls already uses something like this (Preprocessor::setOverlay), but that needs the full file list up front, so it would need extending.
+4. Waiting. Simplest is to let the emulated CPU wait while dsc runs, for about a second at most. Later it could work like the disk does: start, then a status register or an interrupt when it's done.
+
+Some details to settle:
+- Paths in the arguments are guest paths, so the host has to map them to the volume, which is easy if they're absolute.
+- The output buffer needs a maximum size, or a two-step call where the first asks for the length.
+- Error positions should keep the guest's file paths, so the messages make sense inside DragonOS.
+
+It's honestly a weekend-sized feature rather than a pipe dream: roughly a device class, one syscall, a small wrapper program, and either the temporary-folder trick or the reader hook. The only part I'd be careful about is keeping the host read-only on the volume. Want me to sketch the device registers and the syscall interface next?

@@ -1,0 +1,2 @@
+- Constant arrays still decay to plain pointers.
+- A template's T* doesn't match a const u8* argument; you need to write const T*.

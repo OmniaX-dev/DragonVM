@@ -1,0 +1,54 @@
+1. Shell builtins
+
+A command must be a builtin if it changes the shell's own state, or needs information only the shell has:
+
+┌─────────────────────────┬───────────────────────────────────────────────────────────────────────────┐
+│         Builtin         │                         Why it can't be a program                         │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ cd, pwd                 │ They change or read the working directory (see the note below)            │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ exit                    │ It ends the shell itself                                                  │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ jobs, fg, bg            │ Only the shell knows its job table                                        │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ wait                    │ Only a parent can wait for its children                                   │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ kill                    │ Programs could do it, but %1 job numbers only mean something to the shell │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ set, unset, export      │ Shell variables                                                           │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ alias, unalias, history │ Shell state                                                               │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ source / .              │ Runs a script inside the shell                                            │
+├─────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ type / which            │ Needs to know about builtins and aliases                                  │
+└─────────────────────────┴───────────────────────────────────────────────────────────────────────────┘
+
+Commands that are builtins for convenience or speed: echo, clear, help, true / false.
+
+These should be programs in /bin, because each uses only syscalls:
+- ls (list_dir), cat, mkdir (make_dirs), rm (remove / remove_all), mv, ln, cp, touch, stat;
+- df (stat_fs), ps (ProcessList).
+
+Note on cd: the kernel has no working directory today, so every path is absolute. A shell-only cd would break programs opening relative paths like cat notes.txt. I'd add a per-process working directory to the kernel:
+- it's inherited at Spawn;
+- two new syscalls, GetCwd and SetCwd, read and change it;
+- the vfs turns relative paths into absolute ones before using them.
+
+cd then just calls SetCwd in the shell's own process.
+
+2. Ctrl+Z while another program is in the foreground
+
+The shell can't catch it, and that holds on Unix too, where the kernel's terminal driver catches Ctrl+Z, not the shell. In DragonOS:
+- The shell isn't reading keys. While a program runs, the shell is blocked in Wait.
+- Only the foreground process may read keys. ReadKey refuses anyone else (may_read_keys).
+- The keyboard is polled. Events only leave the device's 48-event buffer when ReadKey pops them. If the program never calls ReadKey, nobody sees the keys at all.
+
+So the kernel has to do it. It already runs code on every timer tick (on_timer calls schedule(), which calls input::wake_reader()):
+
+1. Kernel key buffer. Each tick, the kernel moves events from the device into its own ring buffer, and ReadKey reads from that. While moving them, it watches for Ctrl+Z (modifier bits 16–26 plus key Z). It drops that key, and its text event (0x1A), so the program never sees it. Ctrl+C works the same way.
+2. Stopping the program. Add a Stopped process state that the scheduler skips. If the program was blocked in ReadKey, clear g_reader.
+3. Giving the screen back. Foreground goes back to the parent, the same thing video::process_ended already does. Since the screen follows the foreground process, the shell's Console reappears without extra work.
+4. Waking the shell. The shell's Wait returns with a "stopped" result instead of an exit code, like Unix's WUNTRACED. Make that a Wait flag so other callers aren't surprised by it. The shell then adds the program to its job table: [1]+ Stopped  snake.
+5. fg. Resume the process, call SetForeground(pid), and Wait again. For resuming, I'd turn Kill into a general Signal(pid, Stop | Continue | Terminate).
+6. bg. Resume without giving it the foreground. Its ReadKey already fails with NotPermitted and it can't draw. On Unix, a background program that tries to read gets stopped instead (SIGTTIN), which is friendlier than an error.
