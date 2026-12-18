@@ -36,7 +36,7 @@
 #   - Drake: bin/dragon/drake.bin (a DRX, as /init/boot.img on partition 1 of bin/dragon/disk.drd)
 #   - DragonOS: bin/dragon/dragon-os.bin (installed as the kernel of partition 2)
 #   - the shared libraries of DragonOS programs (dsc --lib --shared: libcore.drl, libstd.drl, see
-#     other/info/dynamic-linking.md): next to the .dlib files, and on DragonOS's partition (2) as
+#     other/info/dragon.html#os-dynlink): next to the .dlib files, and on DragonOS's partition (2) as
 #     /lib/<name>.drl; their disassembly in bin/disassembly (ddb places it where they are loaded)
 #   - DragonOS's user programs (linking libstd and libcore dynamically: dsc --dynamic, a DRX2 that
 #     uses /lib/libstd.drl and /lib/libcore.drl, loaded once and shared by every process; the
@@ -108,7 +108,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	endif()
 
 	# libcore and libstd (what DragonOS programs use) are also shared libraries: --shared writes
-	# both the .dlib and the .drl (other/info/dynamic-linking.md).
+	# both the .dlib and the .drl (other/info/dragon.html#os-dynlink).
 	add_custom_command(
 		OUTPUT ${LIBCORE} ${LIBCORE_DRL} ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/lib ${OUT}/disassembly

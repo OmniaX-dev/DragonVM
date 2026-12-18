@@ -17,7 +17,7 @@
 #   // dsc-shared: <file.ds> ...  shared libraries to compile first (dsc --lib --shared: a .dlib and a
 #                              .drl each). A test using shared libraries (dsc-shared, or dsc-flags with
 #                              --dynamic / --dynamic=<names>; #import("name", dynamic) needs one of
-#                              them) runs as a DRX only, with drun -L (see other/info/dynamic-linking.md)
+#                              them) runs as a DRX only, with drun -L (see other/info/dragon.html#os-dynlink)
 # DSCRIPT_TEST_DSC_FLAGS=<options>: added to every dsc command (the libraries' too), e.g. -O.
 # DSCRIPT_TEST_TOOLS=<dir>: where dsc and drun are (default: bin; the machine still runs from bin).
 # Every test runs twice: as a DRX (relocatable, loaded at 0x01020000) and as a raw binary

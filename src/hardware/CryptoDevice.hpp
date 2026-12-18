@@ -16,7 +16,7 @@ namespace dragon
 		{
 			// The crypto device: SHA-256 and Ed25519 signature checks, done by the host (OpenSSL's
 			// libcrypto). Registers: big endian words, writable in supervisor mode only; see
-			// other/info/crypto.md. It holds no secrets: it only checks signatures.
+			// other/info/dragon.html#vm-crypto. It holds no secrets: it only checks signatures.
 			//
 			// Every command is done when the write to Command returns, with its result in Result.
 			class CryptoDevice : public IMemoryDevice

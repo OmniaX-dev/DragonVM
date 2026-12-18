@@ -640,7 +640,7 @@ namespace dscript
 		else if (name == "import")
 		{
 			// #import("name") or #import("name", static / dynamic): how the program links it
-			// (other/info/dynamic-linking.md).
+			// (other/info/dragon.html#os-dynlink).
 			std::string written = argument(tok, rest, name);
 			std::string mode;
 			const size_t comma = written.rfind(',');

@@ -1,6 +1,6 @@
 // Dynamic linking: a program (DRX2) using two shared libraries (DRL), one using the other. The
 // libraries' writable globals are the process's copies (the program and both libraries see the
-// same ones), their code is shared (other/info/dynamic-linking.md).
+// same ones), their code is shared (other/info/dragon.html#os-dynlink).
 // dsc-shared: libs/dyn_counter.ds libs/dyn_user.ds
 // dsc-flags: --dynamic
 // expect-rv: 0

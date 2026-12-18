@@ -10,7 +10,7 @@ namespace dragon
 	{
 		// ============================================================================
 		// DFS — the Dragon File System (the core is in dfs/DfsCore.hpp, the format in
-		// other/info/dfs.md). This class lets the Partition Manager detect it, and
+		// other/info/dragon.html#dfs-format). This class lets the Partition Manager detect it, and
 		// makes a DFS device out of a partition.
 		// ============================================================================
 		class DFS : public FileSystem

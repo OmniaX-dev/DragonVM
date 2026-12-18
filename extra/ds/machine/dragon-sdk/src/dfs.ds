@@ -2,7 +2,7 @@
 //
 // The port of the C++ core (src/storage/dfs/DfsCore.cpp, which dtools and the debugger use);
 // the two are kept function for function the same. The format is documented in
-// other/info/dfs.md.
+// other/info/dragon.html#dfs-format.
 //
 // A simplified ext2: superblock, inode bitmap, block bitmap, inode table, data blocks. Inodes
 // have 12 direct pointers, a single-indirect and a double-indirect one. Directories are files of

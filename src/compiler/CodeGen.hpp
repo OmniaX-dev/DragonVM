@@ -96,7 +96,7 @@ namespace dscript
 		//   movo R, *R, dword $__ds_slot      this library's bias (its slot: 4 * slot)
 		//   addip R, $__dsrw__<symbol>        + the global's offset in the library
 		// (another library's writable global: $__dsslot__<symbol> / $__dsoff__<symbol>). The
-		// linker (dsc) and the loader fill those in; see other/info/dynamic-linking.md.
+		// linker (dsc) and the loader fill those in; see other/info/dragon.html#os-dynlink.
 		bool shared { false };
 	};
 

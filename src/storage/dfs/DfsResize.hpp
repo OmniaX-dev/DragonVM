@@ -9,7 +9,7 @@ namespace dfs
 	// Resizing — grows or shrinks a file system to a new partition size (host
 	// side: uses the standard library, not part of the portable core).
 	//
-	// The layout is a function of the block count (other/info/dfs.md): the block
+	// The layout is a function of the block count (other/info/dragon.html#dfs-format): the block
 	// bitmap has one bit per block, then come the inode table and the data. So:
 	//   - while the bitmap keeps its length, only the block count changes (plus the
 	//     bitmap's bits past the end);

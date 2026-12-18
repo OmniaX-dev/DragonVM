@@ -191,7 +191,7 @@ static void usage(void)
 	std::cout << "Usage: drun <machine.dvm> [program.drx | program.bin --at <address>] [options] [-- arguments]\n"
 				 "  --at <address>         Load address (DRX: default 0x01020000; raw binaries: required)\n"
 				 "  -L <dir>               Where the shared libraries (<name>.drl) of a DRX2 (dsc --dynamic) are; they\n"
-				 "                         are loaded after the program and linked (see other/info/dynamic-linking.md)\n"
+				 "                         are loaded after the program and linked (see other/info/dragon.html#os-dynlink)\n"
 				 "  --link-log             Prints what the linker does (each library's slot and addresses), to stderr\n"
 				 "  --file <address>:<path>  Puts a file in memory before the program runs: its size (a word, big\n"
 				 "                         endian) at address, its bytes after it (e.g. for a test that reads a file)\n"

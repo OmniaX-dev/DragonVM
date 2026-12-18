@@ -28,7 +28,7 @@ struct Options
 	std::vector<std::string> libraryDirs;
 	bool library { false };
 	bool shared { false };				// --lib --shared: a shared library (.drl)
-	// How a program links each library it imports (other/info/dynamic-linking.md): static (copied
+	// How a program links each library it imports (other/info/dragon.html#os-dynlink): static (copied
 	// into it) unless --dynamic (all of them), --dynamic=<names> or #import("name", dynamic);
 	// --static=<names> and #import("name", static) keep one static.
 	bool dynamicAll { false };
@@ -65,7 +65,7 @@ static void printHelp(void)
 		"  --shared                  With --lib: also a shared library: <name>.dlib (what programs compile\n"
 		"                            against, and link statically) and <name>.drl (what their loader loads when\n"
 		"                            they link it dynamically: one copy of its code for every process, its\n"
-		"                            writable globals per process). See other/info/dynamic-linking.md\n"
+		"                            writable globals per process). See other/info/dragon.html#os-dynlink\n"
 		"  --dynamic                 Links every imported library dynamically (its .drl, loaded with the program:\n"
 		"                            a DRX2) instead of copying it into the program\n"
 		"  --dynamic=<name>[,...]    Links these libraries dynamically (the others: static)\n"
@@ -796,7 +796,7 @@ static bool compactLibrary(const dragon::dlib::Library& lib, const std::vector<c
 }
 
 // ================================== Dynamic linking ===================================
-// (other/info/dynamic-linking.md)
+// (other/info/dragon.html#os-dynlink)
 typedef std::map<std::string, std::pair<size_t, uint32_t>> SymbolMap;
 
 static std::string libraryName(const std::string& path) { return std::filesystem::path(path).stem().string(); }

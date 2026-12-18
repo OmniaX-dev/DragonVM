@@ -126,7 +126,7 @@ Not on the disk: `vfs::device_of` maps the path to a kernel driver (`dev/video_d
 - **The network** (`dev/net_dev.ds`): not a device file; `NetOpen` (0x0700) gives an fd per request.
   `Read` waits for bytes (`BlockReason.Net`, polled in `schedule()`), or `WouldBlock` with
   `ReadFlags.NoWait`; 0 at the end of the body. Commands: `GetInfo`, `WaitInfo` (waits for the
-  response). `Write`, `Seek`: `NotSupported`. libstd: `std::net` (other/info/network.md).
+  response). `Write`, `Seek`: `NotSupported`. libstd: `std::net` (other/info/dragon.html#std-net).
 - `Print` follows the card's mode (the kernel console in `dev/video.ds`: Text16 has a cursor,
   colors and scrolling).
 

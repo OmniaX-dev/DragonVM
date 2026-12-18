@@ -1,7 +1,7 @@
 #pragma once
 
 // Dynamic linking: programs that use shared libraries (DRX2) and the shared libraries (DRL).
-// The full description, for writing a loader (the DragonOS kernel's), is other/info/dynamic-linking.md.
+// The full description, for writing a loader (the DragonOS kernel's), is other/info/dragon.html#os-drl.
 //
 // DRL (dsc --lib --shared): a library compiled to be loaded once and used by every process.
 //   Its image (assembled at 0) is "text": code, string literals, constant arrays, and a template
@@ -396,7 +396,7 @@ namespace dragon
 
 		// ============================== A loader (drun's) ==============================
 		// Loads a DRX2 and the shared libraries it needs into a machine's memory, for one process.
-		// It does what a kernel's loader does (other/info/dynamic-linking.md), in one go:
+		// It does what a kernel's loader does (other/info/dragon.html#os-dynlink), in one go:
 		//   1. every library (dependencies first): its text placed (page aligned), relocated, its
 		//      text imports resolved, written; its slot is its index;
 		//   2. the process: the table (one bias per slot) and the LibTable word pointing at it;

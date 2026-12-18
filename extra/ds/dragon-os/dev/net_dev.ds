@@ -1,5 +1,5 @@
 // The network for processes: the network card's requests as fds (NetOpen; the structs: std::net in
-// libcore's system.ds, the registers: dr::NetworkRegisters, other/info/network.md). The host does
+// libcore's system.ds, the registers: dr::NetworkRegisters, other/info/dragon.html#vm-network). The host does
 // the request; here it is only who waits for what.
 //
 //   - An fd is one request on one of the card's channels (OpenFile.mode: which). 8 at once in the

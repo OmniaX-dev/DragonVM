@@ -1,6 +1,6 @@
 /**
  * Tree-sitter grammar for DScript, the C-like language of the Dragon machine.
- * The language reference is extra/info/dscript.md; the compiler's parser
+ * The language reference is other/info/dragon.html; the compiler's parser
  * (src/compiler/Parser.cpp) is the authority when they disagree.
  */
 

@@ -79,7 +79,7 @@ namespace std {
 	};
 
 	// Group 4: loading a program (a DRX file: dr::drx, the BIOS, Drake, the kernel's Spawn), and
-	// linking it with its shared libraries (DRX2 / DRL: dr::dyn, other/info/dynamic-linking.md).
+	// linking it with its shared libraries (DRX2 / DRL: dr::dyn, other/info/dragon.html#os-dynlink).
 	const ExecErrors: struct {
 		var NotAFile: i32 = -129;			// the path is a directory (or another non-file type)
 		var Empty: i32 = -130;

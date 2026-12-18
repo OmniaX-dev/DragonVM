@@ -6,7 +6,7 @@
 // The headers are checked against the file when they are read (every table inside the file, the
 // string table ending with a 0), the entries when they are taken (an offset inside the image, a
 // library index that exists). What to do with them (loading, slots, the per-process tables) is
-// the loader's: other/info/dynamic-linking.md describes all of it.
+// the loader's: other/info/dragon.html#os-dynlink describes all of it.
 //
 // Errors: std::ExecErrors (FileTooSmall, InvalidMagic, TruncatedFile, RelocationOutOfRange,
 // EntryOutOfRange, BadImport), std::SystemErrors.InvalidArgument (a null pointer, an index past

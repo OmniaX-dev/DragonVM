@@ -7,7 +7,7 @@
 // blocks. Inodes have 12 direct pointers, a single-indirect and a double-
 // indirect one. Directories are files of fixed size entries.
 //
-// The format is documented in other/info/dfs.md.
+// The format is documented in other/info/dragon.html#dfs-format.
 //
 // This file and DfsCore.cpp are written in the subset of C++ that ports to
 // DScript (the SDK's dfs.ds) almost line by line:

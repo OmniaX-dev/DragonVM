@@ -161,7 +161,7 @@ namespace dr {
 		var Text: u32							= 3;
 	};
 	// The serial port: a byte stream from (and to) what the machine config's "serial" binds to it
-	// (other/info/serial.md). Words; writable in supervisor mode only.
+	// (other/info/dragon.html#vm-serial). Words; writable in supervisor mode only.
 	const SerialRegisters: struct {
 		var ID: u32								= MemoryLayout.Serial + 0x0000;	// read-only: SerialID
 		var Status: u32							= MemoryLayout.Serial + 0x0004;	// read-only: SerialStatus
@@ -191,7 +191,7 @@ namespace dr {
 		var None: u32							= 0;
 		var MidiIn: u32							= 1;
 	};
-	// The network card: HTTP requests done by the host (other/info/network.md). Words; writable in
+	// The network card: HTTP requests done by the host (other/info/dragon.html#vm-network). Words; writable in
 	// supervisor mode only. A command is done when the write to Command returns. The structs it
 	// reads and writes are libcore's std::net::Request and Info, the errors std::NetErrors.
 	const NetworkRegisters: struct {
@@ -215,7 +215,7 @@ namespace dr {
 		var Read: u32							= 3;	// Channel, Address, Size -> the bytes (0: the end; WouldBlock: nothing yet)
 		var Close: u32							= 4;	// Channel -> 0
 	};
-	// The crypto device: hashes and signature checks done by the host (other/info/crypto.md).
+	// The crypto device: hashes and signature checks done by the host (other/info/dragon.html#vm-crypto).
 	// Words; writable in supervisor mode only. A command is done when the write to Command returns.
 	// The algorithms, the struct it reads and the sizes are libcore's std::crypto.
 	const CryptoRegisters: struct {

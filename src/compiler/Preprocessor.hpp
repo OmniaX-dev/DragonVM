@@ -19,7 +19,7 @@ namespace dscript
 	//                             then in the library dirs (-L) (also without quotes); <name> (the
 	//                             old form): the library dirs only. Its declarations are put there
 	//                             (once), its dependencies first. #import("name", static / dynamic):
-	//                             how the program links it (other/info/dynamic-linking.md).
+	//                             how the program links it (other/info/dragon.html#os-dynlink).
 	//   #multiple                 (first thing in the file) the file can be included many times;
 	//                             every other file is included only once
 	//   #once                     accepted, does nothing (it is the default)

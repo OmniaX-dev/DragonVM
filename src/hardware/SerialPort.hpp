@@ -33,7 +33,7 @@ namespace dragon
 			};
 
 			// The serial port: a byte stream from and to whatever is bound to it (a backend), with a
-			// receive FIFO. Registers: big endian words, see tRegisters (and other/info/serial.md).
+			// receive FIFO. Registers: big endian words, see tRegisters (and other/info/dragon.html#vm-serial).
 			// Writable in supervisor mode only.
 			class SerialPort : public IMemoryDevice
 			{

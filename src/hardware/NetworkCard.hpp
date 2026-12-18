@@ -117,7 +117,7 @@ namespace dragon
 
 			// The network card: the host does the requests (DNS, TLS, HTTP: an INetworkBackend), the
 			// guest gets the answers' bytes. Up to 8 requests at once, each on a channel. Registers:
-			// big endian words, writable in supervisor mode only; see other/info/network.md.
+			// big endian words, writable in supervisor mode only; see other/info/dragon.html#vm-network.
 			//
 			// Every command is done when the write to Command returns, with its result in Result:
 			// nothing writes into the guest's memory later.

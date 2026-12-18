@@ -1,6 +1,6 @@
 // dynlink.ds - the kernel's loader for programs that use shared libraries (DRX2, dsc --dynamic)
-// and the libraries themselves (DRL, /lib/<name>.drl). other/info/dynamic-linking.md has the file
-// formats and the memory model; this follows its "Writing the kernel's loader" (and drun's
+// and the libraries themselves (DRL, /lib/<name>.drl). other/info/dragon.html#os-drl has the file
+// formats and the memory model; #os-dynlink how it loads them (as drun's
 // dyn::Linker, src/tools/DynamicLinking.hpp, which does the same for one process).
 //
 // In short (one address space, no address translation):
@@ -244,7 +244,7 @@ namespace dynlink {
 		return std::Ok;
 	}
 
-	// What a text import of l (slot) gets (the import kinds' table in dynamic-linking.md).
+	// What a text import of l (slot) gets (the import kinds' table in other/info/dragon.html#os-drl).
 	sub text_import(var l: SharedLib*, var slot: u32, var imp: dr::dyn::Import*, var out: u32*) -> i32 {
 		if (imp->kind == dr::dyn::ImportKinds.SelfSlot) { *out = 4 * slot; return std::Ok; }
 		if (imp->kind == dr::dyn::ImportKinds.LibTable) { *out = cast<u32>(g_libtable_word); return std::Ok; }

@@ -1,5 +1,5 @@
 // Hashes and signature checks for processes (std::crypto in libcore's system.ds; the registers:
-// dr::CryptoRegisters, other/info/crypto.md). A hash is an fd on one of the device's 16 contexts
+// dr::CryptoRegisters, other/info/dragon.html#vm-crypto). A hash is an fd on one of the device's 16 contexts
 // (OpenFile.mode: which): Write feeds it, Read gives the digest, Close (or the process's end)
 // frees it. The device is done when its command is: nobody ever waits here.
 #import("dragon-sdk")
