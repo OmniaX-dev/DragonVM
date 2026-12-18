@@ -13541,8 +13541,10 @@ namespace dscript
 				more = true;
 			}
 		}
-		for (FuncInfo* f : m_funcList)
+		// (by index: checking one can add template instances to the list, and move it)
+		for (size_t i = 0, count = m_funcList.size(); i < count; i++)
 		{
+			FuncInfo* f = m_funcList[i];
 			// The inline subs nothing needs as code, and the consteval subs (never code): checked.
 			const bool onlyChecked = f->decl->constKind == 3 && !f->external && f->decl->a != nullptr;
 			if ((!f->isInline && !onlyChecked) || kept.count(f) || !f->defined || (f->instance && !(onlyChecked && f->used)))
