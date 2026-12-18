@@ -1812,7 +1812,7 @@ DragonVM's own libraries (`extra/ds/libs/<name>/src`, the SDK in `extra/ds/machi
   BIOS, Drake, the kernels). Imports libcore.
 - `libstd`: the runtime of DragonOS programs (user mode): `std::syscall`, `std::rand`, the clock
   (`std::time::millis`, ...), `__assert_fail`, the serial port and live MIDI (`std::serial`,
-  `std::midi::Input`: see `serial.md`). Imports libcore.
+  `std::midi::Input`: see `serial.md`), HTTP requests (`std::net`: see `network.md`). Imports libcore.
 
 
 ## Starting a program

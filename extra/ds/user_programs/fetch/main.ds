@@ -1,0 +1,120 @@
+// fetch: an HTTP(S) request, and what came back.
+//
+//     fetch <url>            the response's status and its text
+//     fetch <url> <file>     saves it in a file
+//     fetch                  asks for the URLs (ESC quits)
+//
+// Needs the network in the machine config ("network = on").
+#import("libstd")
+
+alias Gfx = std::video::Console;
+
+const MAX_SHOWN: u32 = 4096;			// of the body, on the screen
+
+// A typed line (Enter: true, ESC: false).
+sub read_line(var console: ref Gfx, var out: ref std::String) -> bool {
+	out.clear();
+	var x: u16 = console.get_cursor_x();
+	var y: u16 = console.get_cursor_y();
+	var room: u32 = cast<u32>(console.get_console_width() - x) - 2;
+	while (true) {
+		console.xy(x, y).print(out).print("_ ").present();
+		var key: std::KeyEvent;
+		if (std::read_key(key) < 0)
+			return false;
+		if (key.kind == std::KeyEventKinds.Text) {
+			if (key.code > ' ' and key.code < 127 and out.len() < room)
+				out += cast<u8>(key.code);
+		}
+		else if (key.code == std::data::KeyCodes.Escape)
+			return false;
+		else if (key.code == std::data::KeyCodes.Return and not out.empty()) {
+			console.xy(x, y).print(out).print(" ").nl();
+			return true;
+		}
+		else if (key.code == std::data::KeyCodes.Backspace and not out.empty())
+			out.substr(0, cast<i32>(out.len()) - 1);
+	}
+}
+
+sub print_error(var console: ref Gfx, var error: i32) {
+	console.fg(std::video::Colors.Red).print("Error: ").println(std::error_name(error));
+	if (error == std::NetErrors.Disabled)
+		console.fg(std::video::Colors.Gray).println("(set \"network = on\" in the machine config)");
+	else if (error == std::NetErrors.Blocked)
+		console.fg(std::video::Colors.Gray).println("(see \"network_allow\" in the machine config)");
+	console.fg(std::video::Colors.White).present();
+}
+
+// The response to a GET, on the screen.
+sub show(var console: ref Gfx, var url: const ref std::String) -> i32 {
+	var fd: i32 = std::net::open(url);
+	if (fd < 0) {
+		print_error(console, fd);
+		return fd;
+	}
+	console.fg(std::video::Colors.Gray).println("Waiting for the server...").present();
+	var info: std::net::Info;
+	var r: i32 = std::net::wait_info(fd, info);
+	if (r == 0 and info.status == 0)
+		r = info.error;
+	if (r == 0) {
+		console.fg(info.status < 400 ? std::video::Colors.Lime : std::video::Colors.Orange).print("HTTP ").print(info.status);
+		console.fg(std::video::Colors.Gray).print("  ").print(&info.type[0]);
+		if (info.length != std::net::UnknownLength)
+			console.print("  ").print(info.length).print(" bytes");
+		console.nl().nl().fg(std::video::Colors.White);
+
+		var buffer: u8[513];
+		var total: u32 = 0;
+		while ((r = std::fs::read(fd, &buffer[0], 512)) > 0) {
+			if (total < MAX_SHOWN) {
+				for (var i: i32 = 0; i < r; i++) {
+					if (buffer[i] == '\n')
+						console.nl();
+					else if (buffer[i] == '\t')
+						console.print("    ");
+					else if (buffer[i] >= ' ' and buffer[i] < 127)
+						console.print(buffer[i]);
+				}
+				console.present();
+			}
+			total += cast<u32>(r);
+		}
+		if (r == 0)
+			console.nl().fg(std::video::Colors.Gray).print(total).print(" bytes received").println(total > MAX_SHOWN ? " (only the start is shown)" : "").fg(std::video::Colors.White).present();
+	}
+	std::fs::close(fd);
+	if (r < 0)
+		print_error(console, r);
+	return r;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var video: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	var console: Gfx(video);
+	console.set_vertical_overflow_policy(std::video::Console::VOverflowPolicy.Scroll);
+	console.set_horizontal_overflow_policy(std::video::Console::HOverflowPolicy.Wrap);
+	console.clear(std::video::Colors.Black, false).xy(0, 0);
+
+	if (argc >= 2) {
+		var r: i32 = std::net::download(argv[0], argv[1]);
+		if (r < 0)
+			print_error(console, r);
+		else
+			console.fg(std::video::Colors.Lime).print("Saved ").print(r).print(" bytes in ").println(argv[1]).present();
+		return r < 0 ? r : 0;
+	}
+	if (argc == 1)
+		return show(console, argv[0]);
+
+	console.fg(std::video::Colors.Yellow).print("fetch").fg(std::video::Colors.Gray).println(" - type a URL, ESC to quit").nl();
+	var url: std::String;
+	while (true) {
+		console.fg(std::video::Colors.White).print("URL: ");
+		if (not read_line(console, url))
+			return 0;
+		show(console, url);
+		console.nl();
+	}
+}

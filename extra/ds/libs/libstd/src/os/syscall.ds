@@ -45,6 +45,8 @@ namespace std {
 		SysInfo = 0x0600,
 		ProcessList = 0x0601,
 
+		NetOpen = 0x0700,
+
 		Random = 0x1000,
 		RandomF32 = 0x1001,
 		SeedRandom = 0x1002,

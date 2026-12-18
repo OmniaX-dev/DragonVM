@@ -7,3 +7,4 @@
 #include(os/console.ds)
 #include(os/serial.ds)
 #include(os/midi.ds)
+#include(os/net.ds)

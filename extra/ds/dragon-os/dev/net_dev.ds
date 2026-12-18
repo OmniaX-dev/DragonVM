@@ -1,0 +1,117 @@
+// The network for processes: the network card's requests as fds (NetOpen; the structs: std::net in
+// libcore's system.ds, the registers: dr::NetworkRegisters, other/info/network.md). The host does
+// the request; here it is only who waits for what.
+//
+//   - An fd is one request on one of the card's channels (OpenFile.mode: which). 8 at once in the
+//     whole system (TooMany). Close, or the process's end, drops it, finished or not.
+//   - Read gives what has arrived, up to size bytes (0: the end of the body). Nothing yet: the
+//     process waits (or WouldBlock, with ReadFlags.NoWait). Polled from schedule(), like
+//     /dev/serial. A request that failed gives its error once what had arrived is read.
+//   - The card copies straight into the process's memory, but only during a command, with the
+//     addresses checked just before (or when the process called, and it has waited since: its
+//     memory can't go away meanwhile).
+#import("dragon-sdk")
+#include(../sched/process.ds)
+
+namespace net {
+	const CHANNELS: u32 = std::net::MaxRequests;
+
+	struct Waiter {
+		var process: proc::Process*;			// blocked on this channel (null: nobody)
+		var buffer: u32;						// Read's, or where WaitInfo's Info goes
+		var size: u32;							// Read's size (WaitInfo: 0)
+	};
+	var g_waiters: Waiter[CHANNELS];
+	var g_waiting: u32 = 0;						// how many of them wait
+
+	inline sub register(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+	// A command, with its result.
+	sub run(var command: u32, var channel: u32, var address: u32 = 0, var size: u32 = 0) -> i32 {
+		*cast<u32*>(dr::NetworkRegisters.Channel) = channel;
+		*cast<u32*>(dr::NetworkRegisters.Address) = address;
+		*cast<u32*>(dr::NetworkRegisters.Size) = size;
+		*cast<u32*>(dr::NetworkRegisters.Command) = command;
+		return cast<i32>(register(dr::NetworkRegisters.Result));
+	}
+
+	// The memory a Request points to: nothing, or readable by the process.
+	inline sub readable(var p: proc::Process*, var address: u32, var size: u32) -> bool {
+		return size == 0 or proc::user_readable(&p->as, address, size);
+	}
+
+	// NetOpen's work (the fd is the vfs's): the channel, or an error.
+	sub open(var p: proc::Process*, var request: u32) -> i32 {
+		if (register(dr::NetworkRegisters.ID) != dr::NetworkID)
+			return std::NetErrors.Disabled;
+		if (not proc::user_readable(&p->as, request, sizeof(std::net::Request)))
+			return std::SystemErrors.BadAddress;
+		var r: std::net::Request* = cast<std::net::Request*>(request);
+		if (r->url_size > std::net::MaxUrl or r->headers_size > std::net::MaxHeaders or r->body_size > std::net::MaxBody)
+			return std::SystemErrors.TooLong;
+		if (not readable(p, r->url, r->url_size) or not readable(p, r->headers, r->headers_size) or not readable(p, r->body, r->body_size))
+			return std::SystemErrors.BadAddress;
+		return run(dr::NetworkCommands.Open, 0, request);
+	}
+
+	sub close(var channel: u32) {
+		if (g_waiters[channel].process != null)
+			forget(g_waiters[channel].process);	// (it ended while it waited: process_exit)
+		run(dr::NetworkCommands.Close, channel);
+	}
+
+	// p doesn't wait any more (proc::wake).
+	sub forget(var p: proc::Process*) {
+		for (var i: u32 = 0; i < CHANNELS; i++) {
+			if (g_waiters[i].process == p) {
+				g_waiters[i].process = null;
+				g_waiting--;
+			}
+		}
+	}
+
+	// Doesn't return: wake_waiters sets its rv.
+	sub wait(var p: proc::Process*, var channel: u32, var buffer: u32, var size: u32) {
+		g_waiters[channel].process = p;
+		g_waiters[channel].buffer = buffer;
+		g_waiters[channel].size = size;
+		g_waiting++;
+		proc::block_current(proc::BlockReason.Net);
+	}
+
+	// Read(fd, buffer, size, flags): buffer is checked by the vfs.
+	sub read(var p: proc::Process*, var channel: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
+		if (size == 0)
+			return 0;
+		var n: i32 = run(dr::NetworkCommands.Read, channel, buffer, size);
+		if (n == std::SystemErrors.WouldBlock and (flags & std::fs::ReadFlags.NoWait) == 0)
+			wait(p, channel, buffer, size);
+		return n;
+	}
+
+	// From schedule(): the processes whose channel has something for them.
+	sub wake_waiters() {
+		if (g_waiting == 0)
+			return;
+		var ready: u32 = register(dr::NetworkRegisters.Ready);
+		for (var i: u32 = 0; i < CHANNELS; i++) {
+			var w: Waiter* = &g_waiters[i];
+			if (w->process == null or (ready & (1 << i)) == 0)
+				continue;
+			var r: i32 = w->size == 0 ? run(dr::NetworkCommands.Info, i, w->buffer)
+									  : run(dr::NetworkCommands.Read, i, w->buffer, w->size);
+			if (r != std::SystemErrors.WouldBlock)
+				proc::wake(w->process, cast<u32>(r));		// (wake calls forget)
+		}
+	}
+
+	sub ioctl(var p: proc::Process*, var channel: u32, var command: u32, var arg: u32) -> i32 {
+		if (command != std::net::Commands.GetInfo and command != std::net::Commands.WaitInfo)
+			return std::FileErrors.NotSupported;
+		if (not proc::user_writable(&p->as, arg, sizeof(std::net::Info)))
+			return std::SystemErrors.BadAddress;
+		if (command == std::net::Commands.WaitInfo and (register(dr::NetworkRegisters.Ready) & (1 << channel)) == 0)
+			wait(p, channel, arg, 0);
+		return run(dr::NetworkCommands.Info, channel, arg);
+	}
+}

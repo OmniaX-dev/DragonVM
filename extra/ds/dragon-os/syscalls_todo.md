@@ -123,6 +123,10 @@ Not on the disk: `vfs::device_of` maps the path to a kernel driver (`dev/video_d
   `Read` waits for at least one byte (`BlockReason.Serial`, polled in `schedule()`), or
   `WouldBlock` with `ReadFlags.NoWait`. Commands: `GetInfo` (the backend, the device's name, bytes
   waiting, overflow), `Flush`. libstd: `std::serial`, and `std::midi::Input` for MIDI events.
+- **The network** (`dev/net_dev.ds`): not a device file; `NetOpen` (0x0700) gives an fd per request.
+  `Read` waits for bytes (`BlockReason.Net`, polled in `schedule()`), or `WouldBlock` with
+  `ReadFlags.NoWait`; 0 at the end of the body. Commands: `GetInfo`, `WaitInfo` (waits for the
+  response). `Write`, `Seek`: `NotSupported`. libstd: `std::net` (other/info/network.md).
 - `Print` follows the card's mode (the kernel console in `dev/video.ds`: Text16 has a cursor,
   colors and scrolling).
 
@@ -153,6 +157,12 @@ partition number as a third argument); other partitions later through a mount ta
 |---|---|---|---|
 | 0x0600 | **SysInfo** | `out: SysInfo*` → 0 | Total / free pages, uptime, process count (for `free` / `top`). |
 | 0x0601 | **ProcessList** | `out: ProcInfo*, capacity: u32` → `count` | pid, name, state and pages of each process. |
+
+## Network (0x07xx)
+
+| # | Call | Parameters → result | What it does |
+|---|---|---|---|
+| 0x0700 | **NetOpen** | `request: std::net::Request*` → `fd` | Starts an HTTP request (it doesn't wait). Read gives the response's body, Close drops it. |
 
 ## Suggested order
 1. [ ] **Process basics:**

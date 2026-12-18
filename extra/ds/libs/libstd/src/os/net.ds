@@ -1,0 +1,118 @@
+// The network: HTTP and HTTPS requests. The host does them (names, TLS, redirects, compression);
+// what they may reach is up to the machine config ("network = on", "network_allow = ...").
+//
+//     std::net::download("https://repo.example.org/index", "/home/index");     // a file
+//     var text: std::String;
+//     std::net::get("https://repo.example.org/index", text);                   // in memory
+//
+// Or piece by piece: a request is an fd, its response's body is what it reads.
+//
+//     var fd: i32 = std::net::open("https://repo.example.org/index");
+//     var info: std::net::Info;
+//     std::net::wait_info(fd, info);               // waits for the response: info.status, info.length, ...
+//     while ((n = std::fs::read(fd, buffer, 4096)) > 0) ...      // (ReadFlags.NoWait: WouldBlock)
+//     std::fs::close(fd);                          // also before the end: the rest is dropped
+//
+// Errors: std::NetErrors (Disabled: the machine config has the network off), TooMany (8 requests at
+// once). A status such as 404 isn't an error for open and read (its body is the server's error
+// page); for get and download it is (BadStatus).
+#include(file.ds)
+#include(dir.ds)
+
+namespace std::net {
+	// Any request. headers: "Name: value" lines, each ended by a '\n' (Host and the ones about the
+	// message's size are the host's: InvalidArgument). The fd, or an error.
+	sub request(var method: Methods, var url: const ref std::String, var headers: const ref std::String,
+				var body: const void* = null, var body_size: u32 = 0) -> i32 {
+		var r: Request;
+		r.method = cast<u32>(method);
+		r.url = cast<u32>(url.c_str());
+		r.url_size = url.len();
+		r.headers = cast<u32>(headers.c_str());
+		r.headers_size = headers.len();
+		r.body = cast<u32>(body);
+		r.body_size = body_size;
+		return syscall4(SystemCalls.NetOpen, cast<u32>(&r));
+	}
+	// Starts a GET: it doesn't wait for the response.
+	inline sub open(var url: const ref std::String) -> i32 { return request(Methods.Get, url, ""); }
+	inline sub open(var url: const ref std::String, var headers: const ref std::String) -> i32 { return request(Methods.Get, url, headers); }
+
+	// What is known now, and the same once the server has answered (or the request failed:
+	// info.state, info.error).
+	inline sub get_info(var fd: i32, var out: ref Info) -> i32 { return std::fs::ioctl(fd, Commands.GetInfo, cast<u32>(&out)); }
+	inline sub wait_info(var fd: i32, var out: ref Info) -> i32 { return std::fs::ioctl(fd, Commands.WaitInfo, cast<u32>(&out)); }
+
+	// Waits for the response: 0 if it is a good one (a 2xx status), or why not.
+	sub wait_ok(var fd: i32, var out: ref Info) -> i32 {
+		var r: i32 = wait_info(fd, out);
+		if (r < 0)
+			return r;
+		if (out.status == 0 and out.state == States.Failed)
+			return out.error;
+		return out.status >= 200 and out.status < 300 ? std::Ok : std::NetErrors.BadStatus;
+	}
+
+	// The response's body in out (replaced), at most max_size bytes (more: TooLong). Its size, or an error.
+	sub get(var url: const ref std::String, var out: ref std::String, var max_size: u32 = 1048576) -> i32 {
+		out.clear();
+		var fd: i32 = open(url);
+		if (fd < 0)
+			return fd;
+		var info: Info;
+		var r: i32 = wait_ok(fd, info);
+		var buffer: u8[1025];
+		while (r == std::Ok) {
+			var n: i32 = std::fs::read(fd, &buffer[0], 1024);
+			if (n <= 0) {
+				r = n;
+				break;
+			}
+			if (out.len() + cast<u32>(n) > max_size)
+				r = std::SystemErrors.TooLong;
+			else {
+				buffer[n] = 0;
+				out += &buffer[0];				// (text: a 0 byte in it would cut the piece short)
+			}
+		}
+		std::fs::close(fd);
+		return r < 0 ? r : cast<i32>(out.len());
+	}
+
+	// The response's body in the file path (replaced, once the server has given a good answer; removed
+	// again if the rest doesn't arrive). Its size, or an error.
+	sub download(var url: const ref std::String, var path: const ref std::String) -> i32 {
+		var fd: i32 = open(url);
+		if (fd < 0)
+			return fd;
+		var info: Info;
+		var r: i32 = wait_ok(fd, info);
+		if (r == std::Ok) {
+			var file: i32 = std::fs::open(path, std::fs::OpenMode.NewFile);
+			if (file < 0)
+				r = file;
+			else {
+				var buffer: u8[4096];
+				var total: i32 = 0;
+				while (true) {
+					r = std::fs::read(fd, &buffer[0], 4096);
+					if (r <= 0)
+						break;
+					var written: i32 = std::fs::write(file, &buffer[0], cast<u32>(r));
+					if (written != r) {
+						r = written < 0 ? written : std::FsErrors.NoSpace;
+						break;
+					}
+					total += r;
+				}
+				std::fs::close(file);
+				if (r < 0)
+					std::fs::remove(path);
+				else
+					r = total;
+			}
+		}
+		std::fs::close(fd);
+		return r;
+	}
+}

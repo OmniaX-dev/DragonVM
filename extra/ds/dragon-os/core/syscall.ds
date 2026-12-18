@@ -50,6 +50,8 @@ const SYSCALL_STAT_FS: u32 								= 0x05_06;
 const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
 
+const SYSCALL_NET_OPEN: u32 							= 0x07_00;
+
 const SYSCALL_RANDOM: u32 								= 0x10_00;
 const SYSCALL_RANDOM_F32: u32 							= 0x10_01;
 const SYSCALL_SEED_RANDOM: u32 							= 0x10_02;
@@ -161,6 +163,8 @@ namespace __internal {
 // ===========================================================================
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }
+// ===========================================================================
+			is SYSCALL_NET_OPEN 						{ rv = vfs::sys_net_open(f->regs.R(8)); }									// request
 // ===========================================================================
 			is SYSCALL_RANDOM 							{ rv = proc::sys_random(); }				// (the caller's own generator)
 			is SYSCALL_RANDOM_F32 						{ rv = proc::sys_random_f32(); }
