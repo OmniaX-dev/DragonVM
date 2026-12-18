@@ -9217,7 +9217,8 @@ namespace dscript
 		collectDefaults(t, 0, defaults, &vptrs);
 		if (aggregate && (s->a == nullptr || s->a->kind == NodeKind::InitList))
 		{
-			if (s->a != nullptr || !defaults.empty() || t->kind == Type::Kind::Struct)
+			// (arrays: only if something counts on it: values, vtable pointers, destructors)
+			if (s->a != nullptr || !defaults.empty() || !vptrs.empty() || destructible(t) || t->kind == Type::Kind::Struct)
 			{
 				Reg a = alloc(s->pos);
 				varAddress(a, v);

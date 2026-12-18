@@ -1,0 +1,48 @@
+// A local array of structs with destructors, without a value: zeroed (its destructors run on it);
+// of classes with virtual subs: with their tables.
+// expect-rv: 0
+#include(check.ds)
+#import("libcore")
+
+var g_garbage: u32 = 0;
+var g_destroyed: u32 = 0;
+
+struct Owner {
+	var v: u32;
+	sub del() {
+		g_destroyed++;
+		if (this->v != 0)
+			g_garbage++;
+	}
+};
+struct Holder { var pad: u32; var owner: Owner; };
+class Animal {
+	var id: u32;
+	virt sub legs() -> u32 { return 4; }
+};
+
+// Leaves something on the stack where the next call's locals are.
+sub dirty() -> u32 {
+	var x: u32[64];
+	for (var i: u32 = 0; i < 64; i++)
+		x[i] = 0xDEADBEEF;
+	return x[5];
+}
+sub array() { var a: Owner[8]; }
+sub nested() { var a: Owner[2][3]; }
+sub in_struct() { var a: Holder[4]; }
+sub one() { var a: Owner; }
+sub legs() -> u32 {
+	var a: Animal[3];
+	var p: Animal* = &a[2];
+	return p->legs();
+}
+
+sub main() -> i32 {
+	dirty(); array();		check(1, g_garbage == 0 and g_destroyed == 8);
+	dirty(); nested();		check(2, g_garbage == 0 and g_destroyed == 14);
+	dirty(); in_struct();	check(3, g_garbage == 0 and g_destroyed == 18);
+	dirty(); one();			check(4, g_garbage == 0 and g_destroyed == 19);
+	dirty();				check(5, legs() == 4);
+	return result();
+}
