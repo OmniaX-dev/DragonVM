@@ -1170,7 +1170,7 @@ Not checked: low blocks (raw dasm), and writes through pointers to the program's
 
 ### Statements
 `var` declarations (locals: scalars are not initialized unless given a value; structs are zeroed
-and get their default values), `if` / `else`, `while`, `do ... while (...);`,
+and get their default values, and so are arrays of structs with defaults, destructors or virtual subs), `if` / `else`, `while`, `do ... while (...);`,
 `for (init; condition; step)`, `for (auto x in range)`, `if constexpr`, `break`, `continue`, `return`, blocks,
 expression statements, `low { ... }`, `assert(...)`, `debug_print(...)`, `defer ...`,
 `atomic { ... }`.
@@ -1812,7 +1812,8 @@ DragonVM's own libraries (`extra/ds/libs/<name>/src`, the SDK in `extra/ds/machi
   BIOS, Drake, the kernels). Imports libcore.
 - `libstd`: the runtime of DragonOS programs (user mode): `std::syscall`, `std::rand`, the clock
   (`std::time::millis`, ...), `__assert_fail`, the serial port and live MIDI (`std::serial`,
-  `std::midi::Input`: see `serial.md`), HTTP requests (`std::net`: see `network.md`). Imports libcore.
+  `std::midi::Input`: see `serial.md`), HTTP requests (`std::net`: see `network.md`),
+  SHA-256 and signature checks (`std::crypto`: see `crypto.md`). Imports libcore.
 
 
 ## Starting a program

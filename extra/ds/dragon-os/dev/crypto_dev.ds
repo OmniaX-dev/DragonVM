@@ -1,0 +1,50 @@
+// Hashes and signature checks for processes (std::crypto in libcore's system.ds; the registers:
+// dr::CryptoRegisters, other/info/crypto.md). A hash is an fd on one of the device's 16 contexts
+// (OpenFile.mode: which): Write feeds it, Read gives the digest, Close (or the process's end)
+// frees it. The device is done when its command is: nobody ever waits here.
+#import("dragon-sdk")
+#include(../sched/process.ds)
+
+namespace crypto {
+	// A command, with its result.
+	sub run(var command: u32, var context: u32, var address: u32 = 0, var size: u32 = 0) -> i32 {
+		*cast<u32*>(dr::CryptoRegisters.Context) = context;
+		*cast<u32*>(dr::CryptoRegisters.Address) = address;
+		*cast<u32*>(dr::CryptoRegisters.Size) = size;
+		*cast<u32*>(dr::CryptoRegisters.Command) = command;
+		return cast<i32>(*cast<u32*>(dr::CryptoRegisters.Result));
+	}
+	inline sub present() -> bool { return *cast<u32*>(dr::CryptoRegisters.ID) == dr::CryptoID; }
+
+	// HashOpen's work (the fd is the vfs's): the context, or an error.
+	sub open(var algorithm: u32) -> i32 {
+		return present() ? run(dr::CryptoCommands.HashOpen, 0, 0, algorithm) : std::FileErrors.NotConnected;
+	}
+	inline sub close(var context: u32) { run(dr::CryptoCommands.HashClose, context); }
+
+	// Write(fd, data, size): data is checked by the vfs. The bytes taken (1 MiB at most).
+	inline sub write(var context: u32, var data: u32, var size: u32) -> i32 { return run(dr::CryptoCommands.HashUpdate, context, data, size); }
+
+	// Read(fd, buffer, size): the digest (buffer is checked by the vfs; it has to have room for all of it).
+	sub read(var context: u32, var buffer: u32, var size: u32) -> i32 {
+		if (size < std::crypto::DigestSize)
+			return std::SystemErrors.InvalidArgument;
+		return run(dr::CryptoCommands.HashFinish, context, buffer);
+	}
+
+	// Verify(request: std::crypto::VerifyRequest*) -> 0 (the signature is good), or why not.
+	sub sys_verify(var request: u32) -> i32 {
+		if (not present())
+			return std::FileErrors.NotConnected;
+		var map: proc::AddressSpace* = &proc::g_current->as;
+		if (not proc::user_readable(map, request, sizeof(std::crypto::VerifyRequest)))
+			return std::SystemErrors.BadAddress;
+		var r: std::crypto::VerifyRequest* = cast<std::crypto::VerifyRequest*>(request);
+		if (r->data_size > std::crypto::MaxVerify)
+			return std::SystemErrors.TooLong;
+		if (not proc::user_readable(map, r->key, std::crypto::KeySize) or not proc::user_readable(map, r->signature, std::crypto::SignatureSize)
+			or (r->data_size > 0 and not proc::user_readable(map, r->data, r->data_size)))
+			return std::SystemErrors.BadAddress;
+		return run(dr::CryptoCommands.Verify, 0, request);
+	}
+}

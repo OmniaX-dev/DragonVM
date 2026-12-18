@@ -22,6 +22,7 @@
 #include(../dev/video_dev.ds)
 #include(../dev/serial_dev.ds)
 #include(../dev/net_dev.ds)
+#include(../dev/crypto_dev.ds)
 
 namespace vfs {
 	var g_path: u8[dr::fs::MaxPath];			// the path of the call being handled (one at a time)
@@ -191,6 +192,8 @@ namespace vfs {
 			serial::close(p);
 		else if (f->kind == FileKind.Device and f->device == Devices.Net)
 			net::close(f->mode);
+		else if (f->kind == FileKind.Device and f->device == Devices.Hash)
+			crypto::close(f->mode);
 		f->kind = FileKind.None;
 		f->device = Devices.None;
 		f->mode = 0;
@@ -247,6 +250,22 @@ namespace vfs {
 		return cast<i32>(fd);
 	}
 
+	// HashOpen(algorithm: std::crypto::Algorithms) -> fd (crypto_dev.ds).
+	sub sys_hash_open(var algorithm: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var fd: u32 = free_fd(p);
+		if (fd == MAX_FILES)
+			return std::SystemErrors.TooMany;
+		var context: i32 = crypto::open(algorithm);
+		if (context < 0)
+			return context;
+		var f: OpenFile* = &p->files[fd];
+		f->kind = FileKind.Device;
+		f->device = Devices.Hash;
+		f->mode = cast<u32>(context);
+		return cast<i32>(fd);
+	}
+
 	// Close(fd) -> 0.
 	sub sys_close(var fd: u32) -> i32 {
 		var f: OpenFile* = get_file(proc::g_current, fd);
@@ -270,6 +289,8 @@ namespace vfs {
 				return serial::read(proc::g_current, f->mode, buffer, size, flags);
 			if (f->device == Devices.Net)
 				return net::read(proc::g_current, f->mode, buffer, size, flags);
+			if (f->device == Devices.Hash)
+				return crypto::read(f->mode, buffer, size);
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
 		}
 		if (f->kind == FileKind.Directory)
@@ -290,6 +311,8 @@ namespace vfs {
 				return serial::write(proc::g_current, f->mode, data, size);
 			if (f->device == Devices.Net)
 				return std::FileErrors.NotSupported;	// (the body went with the request)
+			if (f->device == Devices.Hash)
+				return crypto::write(f->mode, data, size);
 			return video::write(proc::g_current, f->mode, data, size);
 		}
 		if (f->kind == FileKind.Directory)
@@ -381,6 +404,8 @@ namespace vfs {
 			return serial::ioctl(proc::g_current, command, arg);
 		if (f->device == Devices.Net)
 			return net::ioctl(proc::g_current, f->mode, command, arg);
+		if (f->device == Devices.Hash)
+			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}
 

@@ -82,6 +82,8 @@ Big endian words, writable in supervisor mode only. SDK: `dr::NetworkRegisters`,
 - There is no interrupt yet: the kernel looks at Ready when it schedules.
 - A reset drops every request.
 
+Downloads are checked with `std::crypto` (`crypto.md`).
+
 ## Tests
 
 `tests/dscript/network_registers.ds` (the card, on a folder), `network_off.ds`, and `net_policy_test`

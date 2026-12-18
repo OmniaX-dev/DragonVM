@@ -47,6 +47,9 @@ namespace std {
 
 		NetOpen = 0x0700,
 
+		HashOpen = 0x0800,
+		Verify = 0x0801,
+
 		Random = 0x1000,
 		RandomF32 = 0x1001,
 		SeedRandom = 0x1002,

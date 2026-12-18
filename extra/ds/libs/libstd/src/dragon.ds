@@ -8,3 +8,4 @@
 #include(os/serial.ds)
 #include(os/midi.ds)
 #include(os/net.ds)
+#include(os/crypto.ds)

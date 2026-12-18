@@ -275,6 +275,16 @@ namespace dragon
 		}
 		if (info.verboseLoad)
 		{
+			out.fg(ostd::ConsoleColors::Magenta).p("    vCryptoDevice: ");
+			out.fg(ostd::ConsoleColors::BrightYellow);
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::CryptoDevice_Start, true, 4).cpp_str());
+			out.p(" to ");
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::CryptoDevice_End, true, 4).cpp_str());
+			out.p(" (remap=true)").nl();
+		}
+		memMap.mapDevice(vCryptoDevice, dragon::data::MemoryMapAddresses::CryptoDevice_Start, dragon::data::MemoryMapAddresses::CryptoDevice_End, true, "Crypto");
+		if (info.verboseLoad)
+		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vNetworkCard: ");
 			out.fg(ostd::ConsoleColors::BrightYellow);
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::NetworkCard_Start, true, 4).cpp_str());
@@ -382,6 +392,7 @@ namespace dragon
 		vDiskInterface.reset();
 		vSerialInterface.reset();
 		vNetworkCard.reset();
+		vCryptoDevice.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)

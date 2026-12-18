@@ -1,0 +1,104 @@
+// The crypto device's registers and commands, with the published test vectors: SHA-256 (FIPS 180)
+// and Ed25519 (RFC 8032, 7.1).
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+
+var g_out: u8[64];
+var g_expected: u8[64];
+var g_key: u8[32];
+var g_signature: u8[64];
+var g_data: u8[1000];
+var g_request: std::crypto::VerifyRequest;
+
+inline sub reg(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+sub run(var command: u32, var context: u32, var address: u32 = 0, var size: u32 = 0) -> i32 {
+	*cast<u32*>(dr::CryptoRegisters.Context) = context;
+	*cast<u32*>(dr::CryptoRegisters.Address) = address;
+	*cast<u32*>(dr::CryptoRegisters.Size) = size;
+	*cast<u32*>(dr::CryptoRegisters.Command) = command;
+	return cast<i32>(reg(dr::CryptoRegisters.Result));
+}
+
+sub hex(var text: string, var out: u8*) {
+	for (var i: u32 = 0; text[i] != 0; i++) {
+		var digit: u8 = text[i] >= 'a' ? text[i] - 'a' + 10 : text[i] - '0';
+		out[i / 2] = (i & 1) == 0 ? digit << 4 : out[i / 2] | digit;
+	}
+}
+
+sub open() -> i32 { return run(dr::CryptoCommands.HashOpen, 0, 0, std::crypto::Algorithms.Sha256); }
+sub update(var c: i32, var data: const void*, var size: u32) -> i32 { return run(dr::CryptoCommands.HashUpdate, cast<u32>(c), cast<u32>(data), size); }
+sub finish_is(var c: i32, var expected: string) -> bool {
+	hex(expected, &g_expected[0]);
+	return run(dr::CryptoCommands.HashFinish, cast<u32>(c), cast<u32>(&g_out[0])) == 32 and std::memcmp(&g_out[0], &g_expected[0], 32) == 0;
+}
+sub close(var c: i32) -> i32 { return run(dr::CryptoCommands.HashClose, cast<u32>(c)); }
+
+sub verify(var key: string, var signature: string, var data: string, var data_size: u32) -> i32 {
+	hex(key, &g_key[0]);
+	hex(signature, &g_signature[0]);
+	hex(data, &g_data[0]);
+	g_request.key = cast<u32>(&g_key[0]);
+	g_request.signature = cast<u32>(&g_signature[0]);
+	g_request.data = cast<u32>(&g_data[0]);
+	g_request.data_size = data_size;
+	return run(dr::CryptoCommands.Verify, 0, cast<u32>(&g_request));
+}
+
+sub main() -> i32 {
+	check(1, reg(dr::CryptoRegisters.ID) == dr::CryptoID and reg(dr::CryptoRegisters.ContextCount) == 16);
+
+	// SHA-256: nothing, "abc", and two at once, in pieces (a million times 'a').
+	var a: i32 = open();
+	check(10, a == 0 and finish_is(a, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+	close(a);
+	a = open();
+	var b: i32 = open();
+	check(11, a == 0 and b == 1 and update(a, "a", 1) == 1);
+	std::memset(&g_data[0], 'a', 1000);
+	for (var i: u32 = 0; i < 1000; i++)
+		update(b, &g_data[0], 1000);
+	check(12, update(a, "bc", 2) == 2 and update(a, "x", 0) == 0);
+	check(13, finish_is(a, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+	check(14, finish_is(b, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+	check(15, finish_is(a, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));	// (again: the same)
+	check(16, update(a, "x", 1) == std::SystemErrors.InvalidArgument);								// (but no more data)
+	check(17, close(a) == 0 and close(a) == std::SystemErrors.BadHandle);
+	check(18, update(b, "x", 1) == std::SystemErrors.InvalidArgument and close(b) == 0);
+
+	// What it refuses.
+	check(20, run(dr::CryptoCommands.HashOpen, 0, 0, 99) == std::SystemErrors.InvalidArgument);
+	a = open();
+	check(21, run(dr::CryptoCommands.HashUpdate, cast<u32>(a), 0x0FFFFFFC, 100) == std::SystemErrors.BadAddress);
+	check(22, run(dr::CryptoCommands.HashFinish, cast<u32>(a), dr::MemoryLayout.CMOS) == std::SystemErrors.BadAddress);	// not RAM
+	check(23, update(a, "abc", 3) == 3 and finish_is(a, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));	// (it changed nothing)
+	for (var i: i32 = 1; i < 16; i++)
+		check(24, open() == i);
+	check(25, open() == std::SystemErrors.TooMany);
+	check(26, run(99, 0) == std::SystemErrors.InvalidArgument and close(16) == std::SystemErrors.BadHandle);
+
+	// Ed25519 (RFC 8032: tests 1, 2 and 3).
+	var key1: string = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+	var key2: string = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
+	var sig2: string = "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00";
+	check(30, verify(key1, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", "", 0) == 0);
+	check(31, verify(key2, sig2, "72", 1) == 0);
+	check(32, verify("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+		"6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a", "af82", 2) == 0);
+	check(33, verify(key2, sig2, "73", 1) == std::CryptoErrors.BadSignature);		// other data
+	check(34, verify(key2, sig2, "7200", 2) == std::CryptoErrors.BadSignature);		// more data
+	check(35, verify(key1, sig2, "72", 1) == std::CryptoErrors.BadSignature);		// another key
+	g_signature[63] = g_signature[63] ^ 1;
+	hex(key2, &g_key[0]);
+	check(36, run(dr::CryptoCommands.Verify, 0, cast<u32>(&g_request)) == std::CryptoErrors.BadSignature);	// a bit of the signature
+	std::memset(&g_signature[0], 0, 64);
+	check(37, run(dr::CryptoCommands.Verify, 0, cast<u32>(&g_request)) == std::CryptoErrors.BadSignature);
+	g_request.data_size = std::crypto::MaxVerify + 1;
+	check(38, run(dr::CryptoCommands.Verify, 0, cast<u32>(&g_request)) == std::SystemErrors.TooLong);
+	g_request.data_size = 0x1000;
+	g_request.data = 0x0FFFFFF0;
+	check(39, run(dr::CryptoCommands.Verify, 0, cast<u32>(&g_request)) == std::SystemErrors.BadAddress);
+	return result();
+}

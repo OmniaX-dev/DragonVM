@@ -84,6 +84,8 @@ namespace dragon
 
 				inline static constexpr u64 Network_InvalidAddress               =             0xD000000000000000;
 
+				inline static constexpr u64 Crypto_InvalidAddress                =             0xE000000000000000;
+
 		};
 
 		class ErrorHandler
@@ -154,7 +156,10 @@ namespace dragon
 				inline static constexpr u32 NetworkCard_Start = 0x01000700;
 				inline static constexpr u32 NetworkCard_End   = 0x0100073F;
 
-				// 0x010006F0 - 0x010006FF, 0x01000740 - 0x0100087F: unused (the old MBR zone; the
+				inline static constexpr u32 CryptoDevice_Start = 0x01000740;
+				inline static constexpr u32 CryptoDevice_End   = 0x0100075F;
+
+				// 0x010006F0 - 0x010006FF, 0x01000760 - 0x0100087F: unused (the old MBR zone; the
 				// BIOS loads the boot loader at Memory_Start).
 
 				inline static constexpr u32 DiskInterface_Start = 0x01000880;

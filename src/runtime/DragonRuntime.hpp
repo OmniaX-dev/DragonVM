@@ -8,6 +8,7 @@
 #include "../hardware/VirtualIODevices.hpp"
 #include "../hardware/SerialPort.hpp"
 #include "../hardware/NetworkCard.hpp"
+#include "../hardware/CryptoDevice.hpp"
 #include "../hardware/VirtualHardDrive.hpp"
 #include "../hardware/VirtualDisplay.hpp"
 
@@ -97,6 +98,7 @@ namespace dragon
 			inline static hw::interface::Graphics vGraphicsInterface;
 			inline static hw::interface::SerialPort vSerialInterface;
 			inline static hw::interface::NetworkCard vNetworkCard { memMap };
+			inline static hw::interface::CryptoDevice vCryptoDevice { memMap };
 
 			inline static std::unordered_map<i32, hw::VirtualHardDrive> vDisks;
 

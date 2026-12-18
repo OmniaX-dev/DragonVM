@@ -292,3 +292,26 @@ namespace std::net {
 		var type: u8[64];					// the Content-Type, 0 terminated
 	};
 }
+
+// Hashes and signatures, done by the crypto device.
+//   - HashOpen(algorithm) -> an fd: what is written to it is hashed (Write may take less than it is
+//     given, as for any fd), Read gives the digest (the buffer: at least its size), and then nothing
+//     more can be written.
+//   - Verify(request: VerifyRequest*) -> 0: the signature is good (CryptoErrors: it isn't).
+namespace std::crypto {
+	const Algorithms: struct {
+		var Sha256: u32 = 1;
+	};
+	const DigestSize: u32 = 32;				// a SHA-256
+	const KeySize: u32 = 32;				// an Ed25519 public key
+	const SignatureSize: u32 = 64;			// an Ed25519 signature
+	const MaxVerify: u32 = 4194304;			// the most data a signature is checked on
+
+	// (The device reads it as it is: src/hardware/CryptoDevice.hpp.)
+	struct VerifyRequest {
+		var key: u32;						// the address of the public key
+		var signature: u32;
+		var data: u32;						// what was signed
+		var data_size: u32;
+	};
+}

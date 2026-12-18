@@ -117,6 +117,14 @@ namespace std {
 		var BadStatus: i32 = -171;			// the server answered with an error (std::net::get / download: not a 2xx status)
 	};
 
+	// Group 6: hashes and signatures (std::crypto; the crypto device gives these codes itself:
+	// src/hardware/CryptoDevice.hpp).
+	const CryptoErrors: struct {
+		var BadSignature: i32 = -193;		// not that key's signature of that data
+		var BadKey: i32 = -194;				// not a public key
+		var Failed: i32 = -195;				// the device couldn't do it (the host's library)
+	};
+
 	// The error's description ("not found"); "ok" for Ok (and for the values >= 0 that some subs
 	// return on success).
 	sub error_name(var error: i32) -> string {
@@ -176,6 +184,10 @@ namespace std {
 			"too many redirects", "invalid response", "the server answered with an error"
 		};
 
+		const CryptoErrorNames: string[] = {
+			"wrong signature", "not a valid public key", "the crypto device failed"
+		};
+
 		// Group number → its names (and their count) and the group's own name. null: no such group.
 		sub error_group(var group: u32, var out_count: u32*, var out_group_name: string*) -> string* {
 			var names: string* = null;
@@ -187,6 +199,7 @@ namespace std {
 			else if (group == 3) { names = ProcessErrorNames; count = sizeof(ProcessErrorNames) / sizeof(string); group_name = "process"; }
 			else if (group == 4) { names = ExecErrorNames; count = sizeof(ExecErrorNames) / sizeof(string); group_name = "program loading"; }
 			else if (group == 5) { names = NetErrorNames; count = sizeof(NetErrorNames) / sizeof(string); group_name = "network"; }
+			else if (group == 6) { names = CryptoErrorNames; count = sizeof(CryptoErrorNames) / sizeof(string); group_name = "crypto"; }
 			if (out_count)
 				*out_count = count;
 			if (out_group_name)

@@ -41,6 +41,7 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CryptoDevice.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
@@ -75,6 +76,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CryptoDevice.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
@@ -145,6 +147,7 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CryptoDevice.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
@@ -322,6 +325,12 @@ find_package(CURL 7.85 REQUIRED)
 target_link_libraries(${RUNTIME_TARGET} CURL::libcurl)
 target_link_libraries(${DEBUGGER_TARGET} CURL::libcurl)
 target_link_libraries(${HEADLESS_TARGET} CURL::libcurl)
+
+# libcrypto: the crypto device (SHA-256, Ed25519).
+find_package(OpenSSL 1.1.1 REQUIRED)
+target_link_libraries(${RUNTIME_TARGET} OpenSSL::Crypto)
+target_link_libraries(${DEBUGGER_TARGET} OpenSSL::Crypto)
+target_link_libraries(${HEADLESS_TARGET} OpenSSL::Crypto)
 if (WIN32)
 	target_link_libraries(${RUNTIME_TARGET} ws2_32)
 	target_link_libraries(${DEBUGGER_TARGET} ws2_32)

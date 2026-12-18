@@ -164,6 +164,13 @@ partition number as a third argument); other partitions later through a mount ta
 |---|---|---|---|
 | 0x0700 | **NetOpen** | `request: std::net::Request*` → `fd` | Starts an HTTP request (it doesn't wait). Read gives the response's body, Close drops it. |
 
+## Hashes and signatures (0x08xx)
+
+| # | Call | Parameters → result | What it does |
+|---|---|---|---|
+| 0x0800 | **HashOpen** | `algorithm: u32` → `fd` | A SHA-256 being computed: Write feeds it (it may take less than given), Read gives the digest (32 bytes), Close drops it. |
+| 0x0801 | **Verify** | `request: std::crypto::VerifyRequest*` → 0 | An Ed25519 signature check: `BadSignature`, `BadKey`, ... when it isn't good. |
+
 ## Suggested order
 1. [ ] **Process basics:**
    - [ ] `Exit` in the kernel (the libstd already calls it, also from `__assert_fail`)

@@ -1,0 +1,156 @@
+// SHA-256 and Ed25519 signatures, done by the crypto device.
+//
+//     var digest: std::crypto::Digest;
+//     var r: i32 = std::crypto::sha256_file("/home/index", digest);       // 0, or an error
+//     if (r == 0 and digest == expected) ...                              // (expected.from_hex("ba78..."))
+//
+// Piece by piece (as it is downloaded, say):
+//
+//     var hash: std::crypto::Sha256;
+//     while ((n = std::fs::read(fd, buffer, 4096)) > 0) hash.update(buffer, n);
+//     r = hash.finish(digest);                        // an update's error comes out here too
+//
+// A signature: who has the private key signed exactly this data.
+//
+//     var key: std::crypto::PublicKey;  key.from_hex("d75a...");
+//     var signature: std::crypto::Signature;  signature.from_hex("e556...");
+//     if (std::crypto::verify(key, signature, data, size) == std::Ok) ... // (anything else: don't trust it)
+#include(file.ds)
+
+namespace std::crypto {
+	// size bytes as 2 * size lower case digits.
+	sub to_hex(var bytes: const u8*, var size: u32) -> std::String {
+		var digits: string = "0123456789abcdef";
+		var out: std::String;
+		out.reserve(size * 2);
+		for (var i: u32 = 0; i < size; i++) {
+			out += digits[bytes[i] >> 4];
+			out += digits[bytes[i] & 0xF];
+		}
+		return out;
+	}
+	// text: exactly 2 * size hex digits. False (out as it was) if it isn't.
+	sub from_hex(var text: const ref std::String, var out: u8*, var size: u32) -> bool {
+		if (text.len() != size * 2)
+			return false;
+		for (var pass: u32 = 0; pass < 2; pass++) {			// (checked, then written)
+			var value: u32 = 0;
+			for (var i: u32 = 0; i < text.len(); i++) {
+				var c: u8 = text[i];
+				if (c >= '0' and c <= '9') value = (value << 4) | (c - '0');
+				else if (c >= 'a' and c <= 'f') value = (value << 4) | (c - 'a' + 10);
+				else if (c >= 'A' and c <= 'F') value = (value << 4) | (c - 'A' + 10);
+				else return false;
+				if (pass == 1 and (i & 1) == 1)
+					out[i / 2] = cast<u8>(value);
+			}
+		}
+		return true;
+	}
+
+	struct Digest {
+		var bytes: u8[DigestSize];
+		readonly inline sub to_hex() -> std::String { return std::crypto::to_hex(&this->bytes[0], DigestSize); }
+		inline sub from_hex(var text: const ref std::String) -> bool { return std::crypto::from_hex(text, &this->bytes[0], DigestSize); }
+		readonly inline sub operator==(var o: const ref Digest) -> bool { return std::memcmp(&this->bytes[0], &o.bytes[0], DigestSize) == 0; }
+		readonly inline sub operator!=(var o: const ref Digest) -> bool { return std::memcmp(&this->bytes[0], &o.bytes[0], DigestSize) != 0; }
+	};
+	struct PublicKey {
+		var bytes: u8[KeySize];
+		readonly inline sub to_hex() -> std::String { return std::crypto::to_hex(&this->bytes[0], KeySize); }
+		inline sub from_hex(var text: const ref std::String) -> bool { return std::crypto::from_hex(text, &this->bytes[0], KeySize); }
+	};
+	struct Signature {
+		var bytes: u8[SignatureSize];
+		readonly inline sub to_hex() -> std::String { return std::crypto::to_hex(&this->bytes[0], SignatureSize); }
+		inline sub from_hex(var text: const ref std::String) -> bool { return std::crypto::from_hex(text, &this->bytes[0], SignatureSize); }
+	};
+
+	// A hash being computed (from the first update: an fd of the process's, at most 16 in the whole
+	// system). finish ends it: the next update starts another one.
+	struct Sha256 {
+		priv var m_state: i32;				// 0: not started (a zeroed one is fine); > 0: the fd + 1; < 0: the error that stopped it
+		sub new() { this->m_state = 0; }
+		priv sub new(var o: const ref Sha256) { this->m_state = 0; }	// (not copied: one fd, one owner)
+		sub del() { this->reset(); }
+
+		// 0, or the error (the same one from then on, until finish or reset).
+		sub update(var data: const void*, var size: u32) -> i32 {
+			var bytes: const u8* = cast<const u8*>(data);
+			this->start();
+			while (size > 0 and this->m_state > 0) {
+				var n: i32 = std::fs::write(this->m_state - 1, bytes, size);
+				if (n <= 0) {
+					this->reset();
+					this->m_state = n < 0 ? n : CryptoErrors.Failed;
+					break;
+				}
+				bytes += cast<u32>(n);
+				size -= cast<u32>(n);
+			}
+			return this->m_state < 0 ? this->m_state : std::Ok;
+		}
+		inline sub update(var text: const ref std::String) -> i32 { return this->update(text.c_str(), text.len()); }
+
+		// The digest of everything given to update: 0, or the first error there was.
+		sub finish(var out: ref Digest) -> i32 {
+			this->start();					// (nothing given: the hash of nothing)
+			var r: i32 = this->m_state;
+			if (r > 0)
+				r = std::fs::read(r - 1, &out.bytes[0], DigestSize);
+			this->reset();
+			return r < 0 ? r : std::Ok;
+		}
+
+		// Drops what it has.
+		sub reset() {
+			if (this->m_state > 0)
+				std::fs::close(this->m_state - 1);
+			this->m_state = 0;
+		}
+
+		priv sub start() {
+			if (this->m_state != 0)
+				return;
+			var fd: i32 = syscall4(SystemCalls.HashOpen, Algorithms.Sha256);
+			this->m_state = fd < 0 ? fd : fd + 1;
+		}
+	};
+
+	sub sha256(var data: const void*, var size: u32, var out: ref Digest) -> i32 {
+		var hash: Sha256;
+		hash.update(data, size);
+		return hash.finish(out);
+	}
+	inline sub sha256(var text: const ref std::String, var out: ref Digest) -> i32 { return sha256(text.c_str(), text.len(), out); }
+
+	// A whole file's.
+	sub sha256_file(var path: const ref std::String, var out: ref Digest) -> i32 {
+		var fd: i32 = std::fs::open(path);
+		if (fd < 0)
+			return fd;
+		var hash: Sha256;
+		var buffer: u8[4096];
+		var n: i32 = 0;
+		while ((n = std::fs::read(fd, &buffer[0], 4096)) > 0) {
+			if (hash.update(&buffer[0], cast<u32>(n)) < 0)
+				break;
+		}
+		std::fs::close(fd);
+		return n < 0 ? n : hash.finish(out);
+	}
+
+	// signature is key's signature of these bytes (MaxVerify at most): 0. CryptoErrors.BadSignature:
+	// it isn't; any other error: nobody knows.
+	sub verify(var key: const ref PublicKey, var signature: const ref Signature, var data: const void*, var size: u32) -> i32 {
+		var r: VerifyRequest;
+		r.key = cast<u32>(&key.bytes[0]);
+		r.signature = cast<u32>(&signature.bytes[0]);
+		r.data = cast<u32>(data);
+		r.data_size = size;
+		return syscall4(SystemCalls.Verify, cast<u32>(&r));
+	}
+	inline sub verify(var key: const ref PublicKey, var signature: const ref Signature, var text: const ref std::String) -> i32 {
+		return verify(key, signature, text.c_str(), text.len());
+	}
+}

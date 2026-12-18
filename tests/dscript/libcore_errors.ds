@@ -64,6 +64,10 @@ sub main() -> i32 {
 	check(58, same(std::error_group_name(std::NetErrors.Timeout), "network"));
 	check(59, all_named(std::NetErrors.Disabled, std::NetErrors.BadStatus));
 
+	// Hashes and signatures (group 6).
+	check(64, same(std::error_name(std::CryptoErrors.BadSignature), "wrong signature"));
+	check(65, same(std::error_group_name(std::CryptoErrors.BadKey), "crypto") and all_named(std::CryptoErrors.BadSignature, std::CryptoErrors.Failed));
+
 	// Every group starts at its own base (32 codes each), so no two codes are the same.
 	check(60, std::FileErrors.NotMounted == -33 and std::SystemErrors.NoMemory == -65);
 	check(61, std::ProcessErrors.NoChild == -97 and std::ExecErrors.NotAFile == -129);

@@ -48,6 +48,7 @@ namespace dr {
 		var CPUControl: u32						= 0x010006B0;
 		var Serial: u32							= 0x01000A00;
 		var Network: u32						= 0x01000700;
+		var Crypto: u32							= 0x01000740;
 	};
 	const InterruptVectorData: struct {
 		var EntrySize: u32						= 0x5;
@@ -213,6 +214,26 @@ namespace dr {
 		var Info: u32							= 2;	// Channel, Address: where the Info goes -> 0
 		var Read: u32							= 3;	// Channel, Address, Size -> the bytes (0: the end; WouldBlock: nothing yet)
 		var Close: u32							= 4;	// Channel -> 0
+	};
+	// The crypto device: hashes and signature checks done by the host (other/info/crypto.md).
+	// Words; writable in supervisor mode only. A command is done when the write to Command returns.
+	// The algorithms, the struct it reads and the sizes are libcore's std::crypto.
+	const CryptoRegisters: struct {
+		var ID: u32								= MemoryLayout.Crypto + 0x0000;	// read-only: CryptoID
+		var Command: u32						= MemoryLayout.Crypto + 0x0004;	// CryptoCommands: writing it runs the command
+		var Context: u32						= MemoryLayout.Crypto + 0x0008;
+		var Address: u32						= MemoryLayout.Crypto + 0x000C;
+		var Size: u32							= MemoryLayout.Crypto + 0x0010;
+		var Result: u32							= MemoryLayout.Crypto + 0x0014;	// read-only: an i32 (< 0: an error)
+		var ContextCount: u32					= MemoryLayout.Crypto + 0x0018;	// read-only
+	};
+	const CryptoID: u32							= 0x43525930;	// "CRY0"
+	const CryptoCommands: struct {
+		var HashOpen: u32						= 1;	// Size: the algorithm -> the context
+		var HashUpdate: u32						= 2;	// Context, Address, Size -> the bytes taken (1 MiB at most)
+		var HashFinish: u32						= 3;	// Context, Address: where the digest goes -> its size
+		var HashClose: u32						= 4;	// Context -> 0
+		var Verify: u32							= 5;	// Address: a VerifyRequest -> 0, or a CryptoErrors
 	};
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;
