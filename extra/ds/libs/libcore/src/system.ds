@@ -18,7 +18,7 @@ namespace std {
     // A ProcessInfo's state (the kernel's proc::ProcessState: the same values).
     enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
     // What a Blocked process waits for (the kernel's proc::BlockReason).
-    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4 };
+    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5 };
 
 	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
 	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
@@ -246,5 +246,49 @@ namespace std::serial {
 		var available: u32;					// bytes waiting to be read
 		var overflow: u32;					// 1: some were lost, the port's buffer (4096 bytes) was full
 		var name: u8[32];					// the device's name, 0 terminated
+	};
+}
+
+// The network: HTTP requests, done by the host (NetOpen). A request is an fd: Read gives the
+// response's body, Close ends it (also before it is finished). Ioctl(fd, command, arg):
+namespace std::net {
+	const Commands: struct {
+		var GetInfo: u32 = 1;				// arg: Info*, as it is now
+		var WaitInfo: u32 = 2;				// arg: Info*, once there is a response (State.Receiving or later)
+	};
+
+	enum Methods: u32 { Get = 0, Head = 1, Post = 2 };
+
+	// NetOpen's argument. (The card reads it as it is: src/hardware/NetworkCard.hpp.)
+	struct Request {
+		var method: u32;					// Methods
+		var url: u32;						// an address, and how many bytes (at most MaxUrl)
+		var url_size: u32;
+		var headers: u32;					// "Name: value\n" lines (at most MaxHeaders)
+		var headers_size: u32;
+		var body: u32;						// Post's (at most MaxBody)
+		var body_size: u32;
+	};
+	const MaxUrl: u32 = 2048;
+	const MaxHeaders: u32 = 8192;
+	const MaxBody: u32 = 1048576;
+	const MaxRequests: u32 = 8;				// at once, in the whole system
+
+	enum States: u32 {
+		Waiting = 1,						// no response yet
+		Receiving = 2,						// the body is arriving
+		Done = 3,							// all of it has arrived (some may still be unread)
+		Failed = 4							// Info.error: why
+	};
+
+	const UnknownLength: u32 = 0xFFFFFFFF;
+	struct Info {
+		var state: u32;						// States
+		var status: u32;					// the HTTP status: 200, 404, ... (0: no response)
+		var length: u32;					// the body's bytes (UnknownLength: the server didn't say, or sent it compressed)
+		var available: u32;					// bytes waiting to be read
+		var received: u32;					// bytes that have arrived so far
+		var error: i32;						// Failed: a NetErrors
+		var type: u8[64];					// the Content-Type, 0 terminated
 	};
 }

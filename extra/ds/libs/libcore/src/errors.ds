@@ -101,6 +101,22 @@ namespace std {
 		var NotShareable: i32 = -146;		// shared code would hold an address that differs per process
 	};
 
+	// Group 5: the network (std::net; the network card gives these codes itself:
+	// src/hardware/NetworkCard.hpp).
+	const NetErrors: struct {
+		var Disabled: i32 = -161;			// the machine config doesn't turn the network on
+		var BadUrl: i32 = -162;				// not an http(s) URL
+		var Blocked: i32 = -163;			// the machine config doesn't allow that host (network_allow), or it is a private address
+		var HostNotFound: i32 = -164;		// no such name (DNS)
+		var ConnectFailed: i32 = -165;		// nobody answers there
+		var TlsFailed: i32 = -166;			// https: no secure connection, or a certificate that isn't valid
+		var Timeout: i32 = -167;
+		var ConnectionLost: i32 = -168;		// it ended before the whole response had arrived
+		var TooManyRedirects: i32 = -169;
+		var BadResponse: i32 = -170;		// not HTTP, or something in it that can't be decoded
+		var BadStatus: i32 = -171;			// the server answered with an error (std::net::get / download: not a 2xx status)
+	};
+
 	// The error's description ("not found"); "ok" for Ok (and for the values >= 0 that some subs
 	// return on success).
 	sub error_name(var error: i32) -> string {
@@ -154,6 +170,12 @@ namespace std {
 			"address not shareable"
 		};
 
+		const NetErrorNames: string[] = {
+			"the network is off", "not a valid URL", "address not allowed", "host not found",
+			"unable to connect", "no secure connection (TLS)", "timed out", "connection lost",
+			"too many redirects", "invalid response", "the server answered with an error"
+		};
+
 		// Group number → its names (and their count) and the group's own name. null: no such group.
 		sub error_group(var group: u32, var out_count: u32*, var out_group_name: string*) -> string* {
 			var names: string* = null;
@@ -164,6 +186,7 @@ namespace std {
 			else if (group == 2) { names = SystemErrorNames; count = sizeof(SystemErrorNames) / sizeof(string); group_name = "system"; }
 			else if (group == 3) { names = ProcessErrorNames; count = sizeof(ProcessErrorNames) / sizeof(string); group_name = "process"; }
 			else if (group == 4) { names = ExecErrorNames; count = sizeof(ExecErrorNames) / sizeof(string); group_name = "program loading"; }
+			else if (group == 5) { names = NetErrorNames; count = sizeof(NetErrorNames) / sizeof(string); group_name = "network"; }
 			if (out_count)
 				*out_count = count;
 			if (out_group_name)

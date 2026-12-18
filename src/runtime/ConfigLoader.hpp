@@ -24,6 +24,8 @@ namespace dragon
 		bool crt_effect { false };
 		bool bloom_effect { false };
 		String serial { "" };		// what the serial port is bound to (hw::bindSerialBackend); empty: nothing
+		String network { "" };			// what the network card is connected to (hw::bindNetworkBackend); empty: off
+		String network_allow { "" };	// what it may reach (hw::NetworkPolicy); empty: every public address
 
 		// The debugger's clock: debug_clock_rate_sec when set, clock_rate_sec otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this

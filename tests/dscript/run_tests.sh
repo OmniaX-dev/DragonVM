@@ -60,8 +60,8 @@ for t in "${tests[@]}"; do
 	err="$(grep -m1 '^// expect-error:' "$t" | sed 's|^// expect-error: *||')"
 	romrv="$(grep -m1 '^// expect-rom-rv:' "$t" | sed 's|^// expect-rom-rv: *||')"
 	read -r -a flags <<< "$(grep -m1 '^// dsc-flags:' "$t" | sed 's|^// dsc-flags: *||')"
-	# (@LIBS@: the test's libraries' directory, @PROGRAM@: the compiled test, for drun --file)
-	read -r -a runflags <<< "$(grep -m1 '^// drun-flags:' "$t" | sed 's|^// drun-flags: *||' | sed "s|@LIBS@|$OUT/$name.libs|g; s|@PROGRAM@|$OUT/$name.drx|g")"
+	# (@LIBS@: the test's libraries' directory, @PROGRAM@: the compiled test, for drun --file; @ROOT@: the repository)
+	read -r -a runflags <<< "$(grep -m1 '^// drun-flags:' "$t" | sed 's|^// drun-flags: *||' | sed "s|@LIBS@|$OUT/$name.libs|g; s|@PROGRAM@|$OUT/$name.drx|g; s|@ROOT@|$ROOT|g")"
 	read -r -a libs <<< "$(grep -m1 '^// dsc-lib:' "$t" | sed 's|^// dsc-lib: *||')"
 	read -r -a shared <<< "$(grep -m1 '^// dsc-shared:' "$t" | sed 's|^// dsc-shared: *||')"
 	read -r -a sources <<< "$(grep -m1 '^// expect-sources:' "$t" | sed 's|^// expect-sources: *||')"

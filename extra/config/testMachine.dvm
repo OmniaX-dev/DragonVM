@@ -17,6 +17,15 @@ disk_block_size = 1024
 # computer: "dtools midi-devices" lists them). A missing device is only a warning.
 serial = midi:UMC404HD 192k MIDI 1
 
+# The network card: "off", "on" (HTTP and HTTPS requests, done by this computer), or
+# "folder:<path>" (no network: http://<host>/<file> is the file <path>/<host>/<file>).
+network = on
+# What programs may reach, separated by commas: host names ("*.example.org": all the hosts under
+# it), and addresses or ranges (192.168.1.10, 10.0.0.0/8). Without it: every public address.
+# Private ones (this computer, the local network) are only reachable when they are listed here as
+# addresses ("localhost" for this computer), also when a listed name leads to them.
+# network_allow = repo.example.org, *.github.io
+
 screen_redraw_rate_per_second = 30
 
 SingleColor_foreground = #009900FF

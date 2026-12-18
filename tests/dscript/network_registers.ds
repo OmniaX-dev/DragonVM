@@ -1,0 +1,88 @@
+// The network card's registers and commands, on files (drun --net: the folder network). The
+// folder: tests/dscript/net, http://repo.test/<file> is repo.test/<file> there.
+// expect-rv: 0
+// drun-flags: --net @ROOT@/tests/dscript/net
+#include(check.ds)
+#import("dragon-sdk")
+
+var g_request: std::net::Request;
+var g_info: std::net::Info;
+var g_buffer: u8[4096];
+
+inline sub reg(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+sub run(var command: u32, var channel: u32, var address: u32, var size: u32) -> i32 {
+	*cast<u32*>(dr::NetworkRegisters.Channel) = channel;
+	*cast<u32*>(dr::NetworkRegisters.Address) = address;
+	*cast<u32*>(dr::NetworkRegisters.Size) = size;
+	*cast<u32*>(dr::NetworkRegisters.Command) = command;
+	return cast<i32>(reg(dr::NetworkRegisters.Result));
+}
+
+sub open(var url: string, var method: u32 = 0, var headers: string = "") -> i32 {
+	std::memset(&g_request, 0, sizeof(std::net::Request));
+	g_request.method = method;
+	g_request.url = cast<u32>(url);
+	g_request.url_size = std::strlen(url);
+	g_request.headers = cast<u32>(headers);
+	g_request.headers_size = std::strlen(headers);
+	return run(dr::NetworkCommands.Open, 0, cast<u32>(&g_request), 0);
+}
+sub info(var channel: i32) -> i32 { return run(dr::NetworkCommands.Info, cast<u32>(channel), cast<u32>(&g_info), 0); }
+sub read(var channel: i32, var size: u32) -> i32 { return run(dr::NetworkCommands.Read, cast<u32>(channel), cast<u32>(&g_buffer[0]), size); }
+sub close(var channel: i32) -> i32 { return run(dr::NetworkCommands.Close, cast<u32>(channel), 0, 0); }
+
+sub main() -> i32 {
+	check(1, reg(dr::NetworkRegisters.ID) == dr::NetworkID);
+	check(2, reg(dr::NetworkRegisters.Status) == dr::NetworkStatus.On);
+	check(3, reg(dr::NetworkRegisters.ChannelCount) == std::net::MaxRequests);
+	check(4, reg(dr::NetworkRegisters.Ready) == 0);
+	*cast<u32*>(dr::NetworkRegisters.ID) = 0;									// (read-only)
+	check(5, reg(dr::NetworkRegisters.ID) == dr::NetworkID);
+
+	// A file, in two pieces.
+	var c: i32 = open("http://repo.test/hello.txt");
+	check(10, c == 0 and reg(dr::NetworkRegisters.Ready) == 1);
+	check(11, info(c) == 0 and g_info.state == std::net::States.Done and g_info.status == 200);
+	check(12, g_info.length == 14 and g_info.available == 14 and g_info.error == 0);
+	check(13, read(c, 5) == 5 and std::memcmp(&g_buffer[0], "Hello", 5) == 0);
+	check(14, read(c, 4096) == 9 and std::memcmp(&g_buffer[0], ", world!\n", 9) == 0);
+	check(15, read(c, 4096) == 0);
+	check(16, close(c) == 0 and close(c) == std::SystemErrors.BadHandle and reg(dr::NetworkRegisters.Ready) == 0);
+
+	// https and a path with an escape; Head has no body; a missing file; nothing outside the folder.
+	c = open("https://REPO.test/sub/a%20b.txt");
+	check(20, c == 0 and read(c, 4096) == 2 and g_buffer[0] == 'x');
+	close(c);
+	c = open("http://repo.test/hello.txt", std::net::Methods.Head);
+	check(21, info(c) == 0 and g_info.length == 14 and g_info.available == 0 and read(c, 10) == 0);
+	close(c);
+	c = open("http://repo.test/nothing");
+	check(22, info(c) == 0 and g_info.status == 404 and g_info.available > 0);
+	close(c);
+	c = open("http://repo.test/%2e%2e/%2e%2e/check.ds");
+	check(23, info(c) == 0 and g_info.status == 404);
+	close(c);
+
+	// Requests that aren't started.
+	check(30, open("ftp://repo.test/hello.txt") == std::NetErrors.BadUrl);
+	check(31, open("") == std::NetErrors.BadUrl);
+	check(32, open("http://repo.test/hello.txt", 9) == std::SystemErrors.InvalidArgument);
+	check(33, open("http://repo.test/hello.txt", 0, "Host: other.test\n") == std::SystemErrors.InvalidArgument);
+	check(34, open("http://repo.test/hello.txt", 0, "no colon\n") == std::SystemErrors.InvalidArgument);
+	check(35, run(dr::NetworkCommands.Open, 0, 0x0FFFFFFC, 0) == std::SystemErrors.BadAddress);
+	check(36, run(99, 0, 0, 0) == std::SystemErrors.BadHandle);
+	check(37, info(100) == std::SystemErrors.BadHandle);
+
+	// Every channel in use, then one free again.
+	for (var i: i32 = 0; i < 8; i++)
+		check(40 + cast<u32>(i), open("http://repo.test/hello.txt", 0, "Accept: */*\n") == i);
+	check(50, open("http://repo.test/hello.txt") == std::SystemErrors.TooMany);
+	check(51, reg(dr::NetworkRegisters.Ready) == 0xFF);
+	close(3);
+	check(52, reg(dr::NetworkRegisters.Ready) == 0xF7 and open("http://repo.test/hello.txt") == 3);
+	check(53, run(dr::NetworkCommands.Read, 3, 0x0FFFFFFC, 100) == std::SystemErrors.BadAddress);	// past the end of the memory
+	check(54, run(dr::NetworkCommands.Read, 3, dr::MemoryLayout.CMOS, 10) == std::SystemErrors.BadAddress);	// not RAM
+	check(55, read(3, 5) == 5);													// (nothing was lost)
+	return result();
+}

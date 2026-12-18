@@ -198,6 +198,8 @@ static void usage(void)
 				 "  --boot                 Runs the BIOS first (its interrupts then work)\n"
 				 "  --max-cycles <n>       Stops after n cycles (default 50000000)\n"
 				 "  --dump <address>[:n]   Prints n bytes (default 4) of memory at the end\n"
+				 "  --net <folder>         The network card on: http(s)://<host>/<file> is <folder>/<host>/<file>\n"
+				 "                         (default: off; a run never uses the real network)\n"
 				 "  --quiet                Only the program's output\n"
 				 "  --screen               Prints the 16 colors text mode's screen at the end (as text)\n"
 				 "  --drx-events           Prints the DRX programs loaded / unloaded (debug_drx_load / unload: what\n"
@@ -223,7 +225,7 @@ int main(int argc, char** argv)
 		usage();
 		return argc < 2 ? 2 : 0;
 	}
-	std::string config = argv[1], programPath;
+	std::string config = argv[1], programPath, netFolder;
 	i64 at = -1;
 	bool boot = false, quiet = false, screen = false, drxEvents = false, userMode = false, linkLog = false;
 	std::vector<std::string> libraryDirs;
@@ -254,6 +256,7 @@ int main(int argc, char** argv)
 			if (colon == std::string::npos) { usage(); return 2; }
 			files.push_back({ (u32)std::strtoul(f.substr(0, colon).c_str(), nullptr, 0), f.substr(colon + 1) });
 		}
+		else if (a == "--net") netFolder = l_value();
 		else if (a == "--quiet") quiet = true;
 		else if (a == "--screen") screen = true;
 		else if (a == "--drx-events") drxEvents = true;
@@ -280,7 +283,8 @@ int main(int argc, char** argv)
 	std::streambuf* coutBuffer = std::cout.rdbuf(discard.rdbuf());
 	DragonRuntime::tRuntimeInitInfo info;
 	info.configFilePath = config;
-	info.bindSerial = false;	// (runs don't depend on the host's devices)
+	info.bindSerial = false;	// (runs don't depend on the host's devices, nor on the network)
+	info.network = (netFolder.empty() ? String("off") : String("folder:").add(netFolder));
 	const i32 init = DragonRuntime::initMachine(info);
 	std::cout.rdbuf(coutBuffer);
 	if (init != DragonRuntime::RETURN_VAL_EXIT_SUCCESS)

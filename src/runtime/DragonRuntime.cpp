@@ -1,5 +1,6 @@
 #include "DragonRuntime.hpp"
 #include "../hardware/SerialBackends.hpp"
+#include "../hardware/NetworkBackends.hpp"
 #include "../tools/DRX.hpp"
 #include <ostd/io/Memory.hpp>
 #include <ostd/utils/Time.hpp>
@@ -274,6 +275,24 @@ namespace dragon
 		}
 		if (info.verboseLoad)
 		{
+			out.fg(ostd::ConsoleColors::Magenta).p("    vNetworkCard: ");
+			out.fg(ostd::ConsoleColors::BrightYellow);
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::NetworkCard_Start, true, 4).cpp_str());
+			out.p(" to ");
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::NetworkCard_End, true, 4).cpp_str());
+			out.p(" (remap=true)").nl();
+		}
+		memMap.mapDevice(vNetworkCard, dragon::data::MemoryMapAddresses::NetworkCard_Start, dragon::data::MemoryMapAddresses::NetworkCard_End, true, "Network");
+		{
+			const String& network = (info.network.empty() ? machine_config.network : info.network);
+			String error = "";
+			if (!hw::bindNetworkBackend(vNetworkCard, network, machine_config.network_allow, error))
+				out.fg(ostd::ConsoleColors::Red).p("Network card: ").p(error).p(". The network is off.").reset().nl();
+			else if (info.verboseLoad)
+				out.fg(ostd::ConsoleColors::BrightYellow).p("      Network: ").p(vNetworkCard.isBound() ? network : String("off")).nl();
+		}
+		if (info.verboseLoad)
+		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    RAM: ");
 			out.fg(ostd::ConsoleColors::BrightYellow);
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::Memory_Start, true, 4).cpp_str());
@@ -362,6 +381,7 @@ namespace dragon
 		vCPUControl.reset();
 		vDiskInterface.reset();
 		vSerialInterface.reset();
+		vNetworkCard.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
@@ -372,6 +392,7 @@ namespace dragon
 	void DragonRuntime::shutdownMachine(void)
 	{
 		vSerialInterface.unbind();
+		vNetworkCard.unbind();
 		machine_config.destroy();
 	}
 

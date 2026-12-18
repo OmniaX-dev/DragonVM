@@ -1,0 +1,15 @@
+// The network card when the machine config has it off (as in drun without --net).
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+
+sub main() -> i32 {
+	var request: std::net::Request;
+	std::memset(&request, 0, sizeof(std::net::Request));
+	check(1, *cast<u32*>(dr::NetworkRegisters.ID) == dr::NetworkID);
+	check(2, *cast<u32*>(dr::NetworkRegisters.Status) == 0);
+	*cast<u32*>(dr::NetworkRegisters.Address) = cast<u32>(&request);
+	*cast<u32*>(dr::NetworkRegisters.Command) = dr::NetworkCommands.Open;
+	check(3, *cast<i32*>(dr::NetworkRegisters.Result) == std::NetErrors.Disabled);
+	return result();
+}

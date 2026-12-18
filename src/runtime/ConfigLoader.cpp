@@ -71,6 +71,16 @@ namespace dragon
 				lineEdit = tokens.next();
 				config.serial = lineEdit.trim();	// (checked when it is bound: hw::bindSerialBackend)
 			}
+			else if (lineEdit == "network")
+			{
+				lineEdit = tokens.next();
+				config.network = lineEdit.trim();	// (checked when it is bound: hw::bindNetworkBackend)
+			}
+			else if (lineEdit == "network_allow")
+			{
+				lineEdit = tokens.next();
+				config.network_allow = lineEdit.trim();
+			}
 			else if (lineEdit == "singlecolor_foreground")
 			{
 				lineEdit = tokens.next();

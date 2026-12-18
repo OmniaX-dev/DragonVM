@@ -58,6 +58,12 @@ sub main() -> i32 {
 	check(54, all_named(std::ExecErrors.NotAFile, std::ExecErrors.NotShareable));
 	check(55, same(std::error_name(std::ExecErrors.AbiMismatch), "library version mismatch (ABI)"));
 
+	// The network (group 5).
+	check(56, same(std::error_name(std::NetErrors.Disabled), "the network is off"));
+	check(57, same(std::error_name(std::NetErrors.BadStatus), "the server answered with an error"));
+	check(58, same(std::error_group_name(std::NetErrors.Timeout), "network"));
+	check(59, all_named(std::NetErrors.Disabled, std::NetErrors.BadStatus));
+
 	// Every group starts at its own base (32 codes each), so no two codes are the same.
 	check(60, std::FileErrors.NotMounted == -33 and std::SystemErrors.NoMemory == -65);
 	check(61, std::ProcessErrors.NoChild == -97 and std::ExecErrors.NotAFile == -129);

@@ -47,6 +47,7 @@ namespace dr {
 		var Random: u32							= 0x010006A0;
 		var CPUControl: u32						= 0x010006B0;
 		var Serial: u32							= 0x01000A00;
+		var Network: u32						= 0x01000700;
 	};
 	const InterruptVectorData: struct {
 		var EntrySize: u32						= 0x5;
@@ -188,6 +189,30 @@ namespace dr {
 	const SerialBackends: struct {
 		var None: u32							= 0;
 		var MidiIn: u32							= 1;
+	};
+	// The network card: HTTP requests done by the host (other/info/network.md). Words; writable in
+	// supervisor mode only. A command is done when the write to Command returns. The structs it
+	// reads and writes are libcore's std::net::Request and Info, the errors std::NetErrors.
+	const NetworkRegisters: struct {
+		var ID: u32								= MemoryLayout.Network + 0x0000;	// read-only: NetworkID
+		var Status: u32							= MemoryLayout.Network + 0x0004;	// read-only: NetworkStatus
+		var Command: u32						= MemoryLayout.Network + 0x0008;	// NetworkCommands: writing it runs the command
+		var Channel: u32						= MemoryLayout.Network + 0x000C;
+		var Address: u32						= MemoryLayout.Network + 0x0010;
+		var Size: u32							= MemoryLayout.Network + 0x0014;
+		var Result: u32							= MemoryLayout.Network + 0x0018;	// read-only: an i32 (< 0: an error)
+		var Ready: u32							= MemoryLayout.Network + 0x001C;	// read-only: bit n: channel n has a response (or failed)
+		var ChannelCount: u32					= MemoryLayout.Network + 0x0020;	// read-only
+	};
+	const NetworkID: u32						= 0x4E455430;	// "NET0"
+	const NetworkStatus: struct {
+		var On: u32								= 1 << 0;		// the machine config turns the network on
+	};
+	const NetworkCommands: struct {
+		var Open: u32							= 1;	// Address: a Request -> the channel
+		var Info: u32							= 2;	// Channel, Address: where the Info goes -> 0
+		var Read: u32							= 3;	// Channel, Address, Size -> the bytes (0: the end; WouldBlock: nothing yet)
+		var Close: u32							= 4;	// Channel -> 0
 	};
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;

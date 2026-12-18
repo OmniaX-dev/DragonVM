@@ -40,6 +40,9 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualIODevices.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
@@ -71,6 +74,9 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualIODevices.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
@@ -138,6 +144,9 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualIODevices.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialPort.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
@@ -227,6 +236,12 @@ add_executable(dfs_test
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsResize.cpp
 )
 
+# net_policy_test: what the network card lets the guest reach (no ostd, no network).
+add_executable(net_policy_test
+	${CMAKE_CURRENT_LIST_DIR}/tests/net/net_policy_test.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
+)
+
 # The DFS core is the portable subset (it's ported to DScript): no exceptions, no RTTI.
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsCore.cpp PROPERTIES COMPILE_OPTIONS "-fno-exceptions;-fno-rtti;-Wall;-Wextra")
 
@@ -301,6 +316,18 @@ target_link_libraries(${ASSEMBLER_TARGET} ostd)
 target_link_libraries(${TOOLS_TARGET} ostd osnd)
 target_link_libraries(${COMPILER_TARGET} ostd)
 target_link_libraries(${HEADLESS_TARGET} SDL3 SDL3_image ostd ogfx osnd)
+
+# libcurl: the network card's requests.
+find_package(CURL 7.85 REQUIRED)
+target_link_libraries(${RUNTIME_TARGET} CURL::libcurl)
+target_link_libraries(${DEBUGGER_TARGET} CURL::libcurl)
+target_link_libraries(${HEADLESS_TARGET} CURL::libcurl)
+if (WIN32)
+	target_link_libraries(${RUNTIME_TARGET} ws2_32)
+	target_link_libraries(${DEBUGGER_TARGET} ws2_32)
+	target_link_libraries(${HEADLESS_TARGET} ws2_32)
+	target_link_libraries(net_policy_test ws2_32)
+endif()
 #-----------------------------------------------------------------------------------------
 
 # The DScript projects (SDK, BIOS, Drake, kernel0): make ds_env / ds_env_debug / ds_env_debug_verbose

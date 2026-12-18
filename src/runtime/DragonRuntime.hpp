@@ -7,6 +7,7 @@
 #include "../hardware/VirtualRAM.hpp"
 #include "../hardware/VirtualIODevices.hpp"
 #include "../hardware/SerialPort.hpp"
+#include "../hardware/NetworkCard.hpp"
 #include "../hardware/VirtualHardDrive.hpp"
 #include "../hardware/VirtualDisplay.hpp"
 
@@ -42,6 +43,7 @@ namespace dragon
 			bool verboseLoad { false };
 			bool debugModeEnabled { false };
 			bool bindSerial { true };		// the machine config's "serial" (false: nothing on the serial port)
+			String network { "" };			// instead of the machine config's "network" (empty: the config's)
 		};
 		public:
 			static void processErrors(void);
@@ -94,6 +96,7 @@ namespace dragon
 			inline static hw::interface::Disk vDiskInterface { memMap, cpu };
 			inline static hw::interface::Graphics vGraphicsInterface;
 			inline static hw::interface::SerialPort vSerialInterface;
+			inline static hw::interface::NetworkCard vNetworkCard { memMap };
 
 			inline static std::unordered_map<i32, hw::VirtualHardDrive> vDisks;
 
