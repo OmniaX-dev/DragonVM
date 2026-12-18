@@ -1,0 +1,56 @@
+#!/bin/bash
+# The machine file's reader (src/runtime/ConfigLoader.cpp): each case is a file and a text that drun
+# must print with it. Run from anywhere: tests/config/run_tests.sh   (CONFIG_TEST_BIN=<dir>: the
+# build directory, if it isn't bin.)
+cd "$(dirname "$0")"
+BIN="$(cd "${CONFIG_TEST_BIN:-../../bin}" && pwd)"
+OUT="$(mktemp -d)"
+trap 'rm -rf "$OUT"' EXIT
+pass=0; fail=0
+
+# test <name> <starts: yes / no> <expected text ("": no messages)> <the file>
+test_file() {
+	printf '%s' "$4" > "$OUT/m.dvm"
+	local log starts=yes
+	log="$(cd "$BIN" && ./drun "$OUT/m.dvm" --max-cycles 1000 2>&1)"
+	grep -qF "cannot start the machine" <<< "$log" && starts=no
+	if [ "$starts" != "$2" ] || ! grep -qF -- "$3" <<< "$log" || { [ -z "$3" ] && grep -qF "m.dvm:" <<< "$log"; }; then
+		echo "FAIL $1: starts: $starts, expected $2 and: $3"; echo "$log" | head -5; fail=$((fail + 1))
+	else
+		pass=$((pass + 1))
+	fi
+}
+
+BASE='"bios": "dragon/bios.bin", "cmos": "dragon/cmos.dr", "cpu": { "extensions": ["extmov", "extalu", "extfpu"] }'
+DISK='"disks": [ { "file": "dragon/disk.drd" } ]'
+bad() { test_file "$1" no "$2" "{ $BASE, $DISK, $3 }"; }
+
+test_file "the stock machine" yes "" "$(cat ../../extra/config/testMachine.dvm)"
+test_file "the smallest" yes "" "{ $BASE, $DISK }"
+test_file "comments" yes "" "// one
+{ $BASE, /* two */ $DISK }"
+test_file "unknown name" yes "cpuu: unknown name, ignored" "{ $BASE, $DISK, \"cpuu\": 1 }"
+test_file "unknown name inside" yes "display.effects.blom: unknown name" "{ $BASE, $DISK, \"display\": { \"effects\": { \"blom\": true } } }"
+test_file "no disks" no "disks: at least one is needed" "{ $BASE }"
+test_file "no bios" no "bios: is missing" "{ \"cmos\": \"dragon/cmos.dr\", $DISK }"
+test_file "old format" no "this is the old format" "# a machine
+Disks = dragon/disk.drd"
+test_file "empty" no "not valid JSON" ""
+test_file "broken JSON" no "line 1, column" "{ $BASE,, }"
+test_file "not an object" no "the machine file: must be an object" "[1]"
+bad "twice" '"cmos" is written twice' '"cmos": "x"'
+bad "not an object inside" 'memory: must be an object' '"memory": 5'
+bad "RAM too small" 'memory.size_kb: is 16384, must be from 20480' '"memory": { "size_kb": 16384 }'
+bad "huge number" 'memory.size_kb: is 18446744073709551615' '"memory": { "size_kb": 18446744073709551615 }'
+bad "not whole" 'disk_interface.block_size: must be a whole number' '"disk_interface": { "block_size": 1.5 }'
+bad "boolean" 'display.effects.crt: must be true or false' '"display": { "effects": { "crt": "yes" } }'
+bad "color" 'display.single_color.foreground: must be a color' '"display": { "single_color": { "foreground": "#00990" } }'
+bad "palette" 'display.palette: is 2' '"display": { "palette": 2 }'
+bad "serial" 'serial.backend: must be' '"serial": { "backend": "usb" }'
+bad "midi without device" 'serial.device: is missing' '"serial": { "backend": "midi" }'
+bad "network" 'network.mode: must be' '"network": { "mode": "maybe" }'
+bad "no folder" 'network.folder: is missing' '"network": { "mode": "folder" }'
+bad "allow" 'network.allow[1]: must be a host name' '"network": { "mode": "on", "allow": ["a.org", "b,c"] }'
+bad "empty allow" 'network.allow: is empty' '"network": { "mode": "on", "allow": [] }'
+echo "$pass passed, $fail failed"
+[ $fail -eq 0 ]

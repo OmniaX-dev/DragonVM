@@ -282,6 +282,14 @@ namespace proc {
 		std::memset(p, 0, sizeof(Process));         // state 0 = Free
 	}
 
+	// process_start's way out once p has an address space: the libraries counted for it, what is
+	// mapped in it, its slot. (Pages that aren't mapped yet are the caller's to free.)
+	sub start_failed(var p: Process*) {
+		dynlink::process_ended(p);
+		as_destroy(&p->as);
+		free_slot(p);
+	}
+
 	sub process_start(var path: string, var argc: u32, var argv: u8**, var parent: u32, var out_err: i32*) -> Process* {
 		// TODO: switch asserts/panics to undo
 		var __discardError: i32 = 0;
@@ -350,9 +358,7 @@ namespace proc {
 			*out_err = r;
 			if (not dynamic)
 				g_pages.free(cast<u32>(file), file_pages);		// (a DRX2's: freed already)
-			dynlink::process_ended(p);							// (the libraries counted for it)
-			proc::as_destroy(&p->as);
-			proc::free_slot(p);
+			start_failed(p);
 			return null;
 		}
 
@@ -364,10 +370,8 @@ namespace proc {
 		std::memset(image + image_size, 0, image_pages * PAGE_SIZE - image_size);
 		if (not proc::as_map(&p->as, cast<u32>(image), image_pages, dr::cpu::Permissions.ReadWrite, proc::RegionKind.Image, true)) {
 			*out_err = std::SystemErrors.NoMemory;
-			dynlink::process_ended(p);
-			proc::as_destroy(&p->as);
 			g_pages.free(cast<u32>(image), image_pages);
-			proc::free_slot(p);
+			start_failed(p);
 			return null;
 		}
 
@@ -376,8 +380,7 @@ namespace proc {
 		var stack: u32 = dynlink::alloc_pages(1 + proc::USTACK_PAGES);
 		if (stack == 0) {
 			*out_err = std::SystemErrors.NoMemory;
-			proc::as_destroy(&p->as);
-			proc::free_slot(p);
+			start_failed(p);
 			return null;
 		}
 
@@ -385,8 +388,7 @@ namespace proc {
 		if (not proc::as_map(&p->as, stack, 1 + proc::USTACK_PAGES, dr::cpu::Permissions.ReadWrite, proc::RegionKind.Stack, true)) {
 			*out_err = std::SystemErrors.NoMemory;
 			g_pages.free(stack, 1 + proc::USTACK_PAGES);
-			proc::as_destroy(&p->as);
-			proc::free_slot(p);
+			start_failed(p);
 			return null;
 		}
 		dr::cpu::set_page_permissions(p->as.map, stack, PAGE_SIZE, dr::cpu::Permissions.None);   // the guard
@@ -397,8 +399,7 @@ namespace proc {
 		p->kernel_stack = dynlink::alloc_pages(proc::KSTACK_PAGES);
 		if (p->kernel_stack == 0) {
 			*out_err = std::SystemErrors.NoMemory;
-			proc::as_destroy(&p->as);
-			proc::free_slot(p);
+			start_failed(p);
 			return null;
 		}
 
@@ -408,8 +409,7 @@ namespace proc {
 		if (not proc::as_map(&p->as, proc::g_trampoline, 1, dr::cpu::Permissions.Read, proc::RegionKind.Shared, false)) {
 			*out_err = std::SystemErrors.NoMemory;
 			g_pages.free(p->kernel_stack, proc::KSTACK_PAGES);
-			proc::as_destroy(&p->as);
-			proc::free_slot(p);
+			start_failed(p);
 			return null;
 		}
 

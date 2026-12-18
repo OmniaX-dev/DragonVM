@@ -429,6 +429,37 @@ namespace dfs
 		return dev_write(vol, SuperblockOffset, vol->buf_meta, SuperblockSize);
 	}
 
+	// How many of a bitmap's bits [0, count) are clear (buf_meta).
+	static i32 bitmap_count_free(Volume* vol, u32 bitmap_block, u32 bitmap_len, u32 count, u32* out)
+	{
+		const u32 bits = vol->layout.block_size * 8;
+		u32 free = 0;
+		for (u32 b = 0; b < bitmap_len; b++)
+		{
+			i32 r = read_block(vol, bitmap_block + b, vol->buf_meta);
+			if (r < 0)
+				return r;
+			for (u32 i = 0; i < bits && b * bits + i < count; i++)
+			{
+				if ((vol->buf_meta[i / 8] & (1 << (i % 8))) == 0)
+					free++;
+			}
+		}
+		*out = free;
+		return Ok;
+	}
+
+	// The free space counters, from the bitmaps: the superblock's may be old when the volume
+	// wasn't unmounted.
+	static i32 recount_free(Volume* vol)
+	{
+		const Layout* l = &vol->layout;
+		i32 r = bitmap_count_free(vol, l->block_bitmap_block, l->block_bitmap_len, l->total_blocks, &vol->sb.free_blocks);
+		if (r < 0)
+			return r;
+		return bitmap_count_free(vol, l->inode_bitmap_block, l->inode_bitmap_len, l->inode_count, &vol->sb.free_inodes);
+	}
+
 	i32 mount(Volume* vol, const Device* dev, bool read_only)
 	{
 		vol->dev = *dev;
@@ -459,6 +490,15 @@ namespace dfs
 		vol->mounted = true;
 		if (!vol->read_only)
 		{
+			if (sb->state != StateClean)
+			{
+				r = recount_free(vol);
+				if (r < 0)
+				{
+					vol->mounted = false;
+					return r;
+				}
+			}
 			sb->state = StateDirty;
 			sb->mount_count++;
 			sb->last_mount = now(vol);

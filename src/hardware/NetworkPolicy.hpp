@@ -9,7 +9,7 @@ namespace dragon
 {
 	namespace hw
 	{
-		// What the guest may reach (the machine config's "network_allow", a comma separated list):
+		// What the guest may reach (the machine config's "network.allow", here a comma separated list):
 		//     repo.example.org         that host
 		//     *.example.org            every host under it (not example.org itself)
 		//     *                        every host

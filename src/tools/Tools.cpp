@@ -229,7 +229,7 @@ namespace dragon
 		if (argc < 5)
 		{
 			out.fg(ostd::ConsoleColors::Red).p("Error: too few arguments.").nl();
-			out.fg(ostd::ConsoleColors::Red).p("  Usage: ./dtools new-dpt <virtual_disk_file> -p -s SIZE [-l LABEL] [-f FLAG1] [-f FLAG2] [-p SIZE ...]").reset().nl();
+			out.fg(ostd::ConsoleColors::Red).p("  Usage: ./dtools new-dpt <virtual_disk_file> -p SIZE [-l LABEL] [-f FLAG1] [-f FLAG2] [-p SIZE ...]").reset().nl();
 			return ErrorLoadProgTooFewArgs;
 		}
 		String vdisk_file = argv[2];
@@ -477,7 +477,7 @@ namespace dragon
 		out.nl().fg(ostd::ConsoleColors::Yellow).p("MIDI input devices (the line to put in the machine config file):").nl().nl();
 		for (const auto& device : devices)
 		{
-			out.fg(ostd::ConsoleColors::Blue).p("    serial = midi:").p(device.name).nl();
+			out.fg(ostd::ConsoleColors::Blue).p("    \"serial\": { \"backend\": \"midi\", \"device\": \"").p(device.name).p("\" }").nl();
 			out.fg(ostd::ConsoleColors::Green).p("        System name: ").p(device.systemName).nl();
 		}
 		out.reset().nl();
@@ -503,11 +503,10 @@ namespace dragon
 		out.fg(ostd::ConsoleColors::Green).p("The <read-dpt> tool is used to read the partition table of a Virtual Disk File.").nl();
 		out.p("    <virtual_disk_file>          Path to the Virtual Disk file.").nl().nl();
 
-		out.fg(ostd::ConsoleColors::Blue).p("new-dpt <virtual_disk_file> -p -s SIZE [-l LABEL] [-f FLAG1] [-f FLAG2] [-p SIZE ...]").nl();
+		out.fg(ostd::ConsoleColors::Blue).p("new-dpt <virtual_disk_file> -p SIZE [-l LABEL] [-f FLAG1] [-f FLAG2] [-p SIZE ...]").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <new-dpt> tool is used to create a new DPT-BLOCK on Virtual Disk File.").nl();
 		out.p("    <virtual_disk_file>          Path to the Virtual Disk file.").nl();
-		out.p("    -p                           Used to start creating a partition.").nl();
-		out.p("    -s                           Used to specify the partition's size.").nl();
+		out.p("    -p SIZE                      Starts a new partition of SIZE bytes; the -l and -f after it are its own.").nl();
 		out.p("    -l (optional)                Used to specify the partition's label.").nl();
 		out.p("    -f (optional)                Used to specify one single flag for the partition. Use multiple -f parameters for multiple flags.").nl();
 		out.p("                                 Flags: boot, init. The table is at the start of the disk (4096 bytes), at most 40 partitions.").nl().nl();
@@ -521,7 +520,7 @@ namespace dragon
 
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
-		out.p("    (serial = midi:<device name>: the machine's serial port receives the device's messages).").nl().nl();
+		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();
 
 		print_dfs_help();
 

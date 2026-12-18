@@ -449,7 +449,7 @@ namespace dragon
 			{
 				// The controller's registers. An operation copies DataSize bytes between the
 				// disk (from DiskAddress) and the memory (from MemoryAddress), one block (at most
-				// getBlockSize() bytes, machine config: disk_block_size) per cycle.
+				// getBlockSize() bytes, machine config: disk_interface.block_size) per cycle.
 				public: struct tRegisters
 				{
 					inline static constexpr u32 Signal = 0x00;                // 1 byte

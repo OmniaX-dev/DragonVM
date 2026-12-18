@@ -86,8 +86,8 @@ namespace dr {
 		return true;
 	}
 
+	// The BIOS looks for the boot loader in it (Boot isn't needed for that: it lists a partition in Drake).
 	inline sub dpt_is_partition_init(var part: DPTPartitionBlock*) -> bool {
-		var mask: u16 = DPTPartFlags.Boot | DPTPartFlags.Init;
-		return part and (part->flags & mask) == mask;
+		return part and (part->flags & DPTPartFlags.Init) != 0;
 	}
 }

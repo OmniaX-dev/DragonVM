@@ -42,7 +42,7 @@ sub print_error(var console: ref Gfx, var error: i32) {
 	if (error == std::NetErrors.Disabled)
 		console.fg(std::video::Colors.Gray).println("(set \"network = on\" in the machine config)");
 	else if (error == std::NetErrors.Blocked)
-		console.fg(std::video::Colors.Gray).println("(see \"network_allow\" in the machine config)");
+		console.fg(std::video::Colors.Gray).println("(see \"allow\" of \"network\" in the machine config)");
 	console.fg(std::video::Colors.White).present();
 }
 

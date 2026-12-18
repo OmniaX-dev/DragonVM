@@ -1,6 +1,6 @@
 // /dev/serial: the serial port for processes (the commands: std::serial in libcore's system.ds;
 // the registers: dr::SerialRegisters). A byte stream from whatever the machine config binds to the
-// port ("serial = midi:<device>"): the bytes come out as they went in, whoever knows their meaning
+// port (the machine config's "serial"): the bytes come out as they went in, whoever knows their meaning
 // is the program (std::midi in the libstd, for a MIDI device).
 //
 //   - One fd at a time (another open is Busy): a byte read is gone, so two readers would each get

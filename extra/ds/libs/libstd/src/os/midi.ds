@@ -1,5 +1,5 @@
 // Live MIDI: the events of the MIDI device bound to the serial port (the machine config's
-// "serial = midi:<device>"; "dtools midi-devices" lists them).
+// "serial": backend "midi" and its device; "dtools midi-devices" lists them).
 //
 //     var midi: std::midi::Input;
 //     var r: i32 = midi.open();                       // NotConnected: no device is bound

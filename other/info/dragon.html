@@ -372,13 +372,13 @@ To boot it, put it on a disk where the BIOS looks for the [boot loader](#vm-boot
 ```sh
 dsc myos.ds -L ds/libs/libcore/lib -L ds/machine/dragon-sdk/lib -o myos.drx
 dtools new-vdisk my.drd 8388608                         # 8 MiB
-dtools new-dpt my.drd -p 4194304 -l mine -f boot -f init     # one partition of 4 MiB
+dtools new-dpt my.drd -p 4194304 -l mine -f init     # one partition of 4 MiB
 dtools dfs my.drd 1 mkfs
 dtools dfs my.drd 1 mkdir /init
 dtools dfs my.drd 1 put myos.drx /init/boot.img
 ```
 
-Then make a copy of the [machine file](#vm-config) with `disks = my.drd`, and start `dvm` with it. From here it's up to you: [interrupts](#sdk-interrupts), [memory protection](#sdk-cpu), [files](#sdk-fs).
+Then make a copy of the [machine file](#vm-config) with `my.drd` in `disks`, and start `dvm` with it. From here it's up to you: [interrupts](#sdk-interrupts), [memory protection](#sdk-cpu), [files](#sdk-fs).
 
 ## Get a file in or out of the machine
 
@@ -397,11 +397,11 @@ While no machine is running with that disk. [Working with a disk image](#dfs-too
 
 ## Connect a MIDI keyboard
 
-`dtools midi-devices` prints the line for the machine file. Then start `/bin/midimon`. [Serial port](#vm-serial), [std::midi](#std-devices).
+`dtools midi-devices` prints the `serial` object for the machine file. Then start `/bin/midimon`. [Serial port](#vm-serial), [std::midi](#std-devices).
 
 ## Let the machine reach the network
 
-In the machine file: `network = on`, and perhaps `network_allow = example.org`. Then `/bin/fetch`. [Network card](#vm-network).
+In the machine file: `"network": { "mode": "on" }`, and perhaps `"allow": ["example.org"]` in it. Then `/bin/fetch`. [Network card](#vm-network).
 
 ## Add hardware
 
@@ -2480,7 +2480,7 @@ drun config/testMachine.dvm hello.drx --boot
 :::
 
 ::: Machines
-Every DragonVM tool that runs code takes a machine configuration file (`.dvm`) first: it describes the CPU (its clock and its extensions), the memory, the devices and the disks. DScript's generated code needs the CPU extensions `extmov` and `extalu`, and `extfpu` for programs using `f32` (`cpuext = extmov, extalu, extfpu` in the configuration).
+Every DragonVM tool that runs code takes a machine configuration file (`.dvm`) first: it describes the CPU (its clock and its extensions), the memory, the devices and the disks. DScript's generated code needs the CPU extensions `extmov` and `extalu`, and `extfpu` for programs using `f32` (`"extensions": ["extmov", "extalu", "extfpu"]` in the configuration).
 :::
 </script>
 
@@ -2933,7 +2933,7 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 0x01000900 – 0x010009FF | Video card | Its registers; the video memory isn't visible to the CPU. [Video](#vm-video)
 0x01000A00 – 0x01000A3F | Serial port | [Serial port](#vm-serial)
 - | 0x01000A40 – 0x0100FFFF: unmapped
-0x01010000 – … | RAM | Up to 0x0FFFFFFF at most. Its size is the machine file's `ram_size_kb`; CMOS `MemoryStart` and `MemorySize` tell the guest.
+0x01010000 – … | RAM | Up to 0x0FFFFFFF at most. Its size is the machine file's `memory.size_kb`; CMOS `MemoryStart` and `MemorySize` tell the guest.
 ```
 
 ## Rules that hold everywhere
@@ -2999,12 +2999,12 @@ A machine is started by `dvm`, `ddb` or `drun` from a [machine file](#vm-config)
 4. the timer advances, and raises its interrupt if it's due
 ```
 
-One instruction is one cycle, whatever the instruction does: a `nop`, a `fsin` and a `call` that pushes 25 words cost the same. So the clock rate of the machine file (`clock_rate_sec`) is the number of instructions per second.
+One instruction is one cycle, whatever the instruction does: a `nop`, a `fsin` and a `call` that pushes 25 words cost the same. So the clock rate of the machine file (`cpu.clock.rate`) is the number of instructions per second.
 
 This has practical consequences:
 
 - A video signal is always finished before the next instruction runs. There's never a need to wait for the card.
-- A disk transfer takes one cycle per block of `disk_block_size` bytes, and runs while the CPU does other things, or while it's halted.
+- A disk transfer takes one cycle per block of `disk_interface.block_size` bytes, and runs while the CPU does other things, or while it's halted.
 - The fastest code is the code with the fewest instructions. That's why a single signal that copies a whole screen, or a `memcpy` that moves words instead of bytes, matters so much.
 
 ## Start and reset
@@ -3029,10 +3029,10 @@ The two ways of running a machine treat time differently:
 
 | | Where the time comes from | Why |
 |---|---|---|
-| `dvm` | The host's clock | The timer is right at any clock speed, also with `fixed_clock = false` |
+| `dvm` | The host's clock | The timer is right at any clock speed, also with `"fixed": false` |
 | `drun`, `ddb` | Cycles divided by the clock rate | The same program always sees the same times, so tests are reproducible and the debugger can step backwards |
 
-`ddb` runs much slower than `dvm`, so a machine file can give it its own rate, `debug_clock_rate_sec`: with a rate ddb can actually keep up with, a second in the guest is again about a second.
+`ddb` runs much slower than `dvm`, so a machine file can give it its own rate, `cpu.clock.debug_rate`: with a rate ddb can actually keep up with, a second in the guest is again about a second.
 :::
 </script>
 
@@ -3249,7 +3249,7 @@ Anything else is an invalid instruction.
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-isa-ext" data-group="CPU" data-title="Extensions: extmov and extalu">
-A machine can have up to 16 CPU extensions, each with its own prefix byte (`0xE0` to `0xEF`) and up to 256 instructions behind it. Three exist. A machine only has the ones its file lists in [cpuext](#vm-config), and an instruction of a missing one is an invalid instruction ("Unsupported Extension").
+A machine can have up to 16 CPU extensions, each with its own prefix byte (`0xE0` to `0xEF`) and up to 256 instructions behind it. Three exist. A machine only has the ones its file lists in [cpu.extensions](#vm-config), and an instruction of a missing one is an invalid instruction ("Unsupported Extension").
 
 | Prefix | Name | What it adds |
 |---|---|---|
@@ -3850,7 +3850,7 @@ Transfers happen in the background: you describe one, start it, and either wait 
 | `0x14` | 4 | `CurrentDiskAddress` | R | the next byte on the disk, |
 | `0x18` | 4 | `RemainingDataSize` | R | the bytes left, |
 | `0x1C` | 4 | `CurrentMemoryAddress` | R | and the next byte in memory |
-| `0x50` | 4 | `BlockSize` | R | Bytes copied per cycle: the machine file's `disk_block_size` |
+| `0x50` | 4 | `BlockSize` | R | Bytes copied per cycle: the machine file's `disk_interface.block_size` |
 
 > `0` is **start**. Clearing the signal register by writing 0 starts a transfer; "do nothing" is `0xFF`.
 
@@ -3940,7 +3940,7 @@ A signal number that means nothing in the current mode is cleared without doing 
 | `dr::VGADevice` (`hardware.ds`) | The registers as a DScript struct |
 | `dr::TextSingle`, `dr::Text16`, `dr::Text16Console` (`print.ds`) | [The SDK's text output](#sdk-video) |
 
-A character is 11 × 26 pixels, so the screen is 990 × 546. The machine file's `crt_effect` and `bloom_effect` add the look of an old monitor.
+A character is 11 × 26 pixels, so the screen is 990 × 546. The machine file's `display.effects` (`crt` and `bloom`) add the look of an old monitor.
 :::
 </script>
 
@@ -4029,7 +4029,7 @@ dr::TextSingle::new_line();
 
 Printing a string with signal `0x07` is one instruction plus two register writes, whatever its length. Printing it character by character with `0x02` takes several instructions each.
 
-The two colors come from the machine file (`SingleColor_foreground`, `SingleColor_background`). The guest can't change them, only swap them per character with the `TextSingleInvert` register, which is looked at when a character is *added*. The BIOS uses it for its name in the logo.
+The two colors come from the machine file (`display.single_color`). The guest can't change them, only swap them per character with the `TextSingleInvert` register, which is looked at when a character is *added*. The BIOS uses it for its name in the logo.
 
 ::: The line buffer
 `StoreChar` collects characters in a separate buffer of 90, to build a line from pieces and decide later whether to print it (`0x04`, `0x06`) or to forget it (`0x05`). Two cases print by themselves:
@@ -4183,7 +4183,7 @@ What's in the card and what's in the window are two things. The window is update
 
 | What | When |
 |---|---|
-| The screen timer | `screen_redraw_rate_per_second` times a second (30 is usual) |
+| The screen timer | `display.redraw_rate` times a second (30 is usual) |
 | A signal that says *now*: `0x10`, `0x12`, `0x16`, `0xE2` | Immediately |
 | A signal that asks (`0x17`, `0x18`, `0xE1`), or a change of mode | With the window's next frame |
 
@@ -4269,13 +4269,13 @@ There's no interrupt, so the port must be polled. At MIDI speeds a look every fe
 DragonOS programs use [`/dev/serial`](#os-io/the-serial-port) and [`std::serial` and `std::midi`](#std-devices) instead of the registers.
 
 ::: Binding a device
-```conf
-serial = midi:Digital Piano MIDI 1
+```json
+"serial": { "backend": "midi", "device": "Digital Piano MIDI 1" }
 ```
 
-`dtools midi-devices` prints this line for every MIDI input of the computer, ready to paste. A part of the name is enough if only one device has it. On Linux the names leave out the numbers at the end ("28:0"), because those change between boots.
+`dtools midi-devices` prints this for every MIDI input of the computer, ready to paste. A part of the name is enough if only one device has it. On Linux the names leave out the numbers at the end ("28:0"), because those change between boots.
 
-`serial = none`, or no line at all, binds nothing. A device that isn't connected when the machine starts is only a warning, and the port stays empty until the next start: there's no hot plugging. `drun` never binds anything.
+`"backend": "none"`, or no `serial` at all, binds nothing. A device that isn't connected when the machine starts is only a warning, and the port stays empty until the next start: there's no hot plugging. `drun` never binds anything.
 :::
 
 ::: Details
@@ -4320,20 +4320,19 @@ A request is started with `Open`, which returns at once. Then look at `Ready` un
 DragonOS programs use [`std::net`](#std-net).
 
 ::: The machine file
-```conf
-network = on
-network_allow = repo.example.org, *.github.io
+```json
+"network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] }
 ```
 
-`network` is one of:
+`mode` is one of:
 
 | | |
 |---|---|
-| `off` (or no line) | Every request fails with `Disabled` |
+| `off` (or no `network`) | Every request fails with `Disabled` |
 | `on` | The real network |
-| `folder:<path>` | No network at all: `http(s)://<host>/<file>` is the file `<path>/<host>/<file>`, and 404 if there's none. Always the same and offline, so it's for tests. `drun` only has this one (`--net <path>`) |
+| `folder` | No network at all: with `"folder": "<path>"`, `http(s)://<host>/<file>` is the file `<path>/<host>/<file>`, and 404 if there's none. Always the same and offline, so it's for tests. `drun` only has this one (`--net <path>`) |
 
-`network_allow` is a list of what the guest may reach:
+`allow` is a list of what the guest may reach:
 
 | Entry | Allows |
 |---|---|
@@ -4433,7 +4432,7 @@ From power-on to the first program. Every step is guest code; the machine's only
 1. Switches the screen to the [teletype mode](#vm-text-single) and enables interrupts.
 2. Installs its services, `int 0x20` and `int 0x30`, callable from user mode too.
 3. Creates the **system heap**: 4 MiB right below the boot stack. Its address goes into the CMOS (`HeapStart`), so whatever runs later can use it (`dr::bios_alloc`).
-4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with both flags, *boot* and *init*, whose file system contains `/init/boot.img`.
+4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with the *init* flag whose file system contains `/init/boot.img`.
 5. Prints the logo, the clock speed and the memory, and waits 3 seconds.
 6. Loads the boot loader (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with two arguments: the address it was loaded at and its size, as decimal text.
 
@@ -4471,7 +4470,7 @@ Built with `dsc -D DRAKE_AUTOBOOT`, Drake starts the first entry by itself, whic
 :::
 
 ::: Writing another system
-Nothing ties the machine to DragonOS. A disk with a *boot* and *init* partition and your own program as `/init/boot.img` runs your program in supervisor mode, with the BIOS services available. The smallest "operating system" is in [How do I…](#howto/write-something-that-runs-without-an-os).
+Nothing ties the machine to DragonOS. A disk with an *init* partition and your own program as `/init/boot.img` runs your program in supervisor mode, with the BIOS services available. The smallest "operating system" is in [How do I…](#howto/write-something-that-runs-without-an-os).
 :::
 </script>
 
@@ -4492,7 +4491,7 @@ An entry:
 |---|---|---|
 | `0x00` | 4 | Where the partition starts, in bytes from the start of the disk |
 | `0x04` | 4 | Its size in bytes |
-| `0x08` | 2 | Flags: bit 0 *boot* (Drake lists it), bit 1 *init* (the BIOS looks for the boot loader in it, if *boot* is set as well) |
+| `0x08` | 2 | Flags: bit 0 *boot* (Drake lists it), bit 1 *init* (the BIOS looks for the boot loader in it) |
 | `0x0A` | 26 | Reserved |
 | `0x24` | 64 | The label, ending with a 0 |
 
@@ -4606,71 +4605,7 @@ What each of these does on the card is in [Registers and signals](#vm-video-regi
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-config" data-group="Configuration and tools" data-title="The machine file">
-A machine is described by a text file, by convention `<name>.dvm`. `dvm`, `ddb` and `drun` all take one as their first argument.
-
-```conf
-Disks = dragon/disk.drd
-Bios = dragon/bios.bin
-CMOS = dragon/cmos.dr
-
-cpuext = extmov, extalu, extfpu
-fixed_clock = true
-clock_rate_sec = 4500000
-debug_clock_rate_sec = 250000
-ram_size_kb = 262144
-disk_block_size = 1024
-
-serial = none
-network = off
-
-screen_redraw_rate_per_second = 30
-SingleColor_foreground = #009900FF
-SingleColor_background = #111111FF
-16Color_Palette = 1
-crt_effect = true
-bloom_effect = true
-```
-
-One setting per line, `name = value`. The names aren't case sensitive. Relative paths start from the directory the tool is run in, which `./build run` makes `bin/`.
-
-## The settings
-
-| Setting | Default | |
-|---|---|---|
-| `disks` | | The disk images, separated by commas: the first is disk 0. **At least one is needed** |
-| `bios` | | The BIOS image: exactly 16 MiB |
-| `cmos` | | The file with the [CMOS](#vm-cmos): 128 bytes |
-| `cpuext` | none | The [CPU extensions](#vm-isa-ext): `extmov`, `extalu`, `extfpu`. The stock BIOS needs `extmov` and `extalu` |
-| `clock_rate_sec` | 500 | Instructions per second. The default is for watching, not for using: a usable system wants a few million |
-| `fixed_clock` | `true` | `false`: as fast as the host can. The timer stays right |
-| `debug_clock_rate_sec` | 0 | The clock rate for `ddb`. 0: the same as `clock_rate_sec`. See [Real time and machine time](#vm-life/real-time-and-machine-time) |
-| `ram_size_kb` | 16384 | From 20480 to 245696. Other values are moved to the nearest limit |
-| `disk_block_size` | 1024 | Bytes the [disk interface](#vm-disk) copies per cycle, from 1 to 1048576 |
-| `serial` | none | `midi:<device>`: see [Serial port](#vm-serial/binding-a-device) |
-| `network` | `off` | `on`, or `folder:<path>`: see [Network card](#vm-network/the-machine-file) |
-| `network_allow` | every public address | What the guest may reach |
-| `screen_redraw_rate_per_second` | 10 | Redraws, and [VSync](#vm-redraw) interrupts, per second: up to 255 |
-| `singlecolor_foreground`, `singlecolor_background` | | The teletype mode's colors, `#RRGGBBAA` |
-| `16color_palette` | 0 | The palette the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
-| `crt_effect`, `bloom_effect` | `false` | The look of an old monitor. Needs shader support |
-
-> The reader is forgiving to a fault: an unknown name, a line with two `=`, or a value that isn't a number is skipped **without a message**, and the default is used. If a setting seems to have no effect, look for a typo, and start with `--verbose-load`, which prints what was loaded.
-
-::: Comments
-A line without `=`, or whose name isn't known, is ignored. So a line that starts with `#` works as a comment. A comment *after* a value doesn't: it becomes part of the value.
-:::
-
-::: What each tool uses
-| | `dvm` | `ddb` | `drun` |
-|---|---|---|---|
-| Clock | `clock_rate_sec`, real time | `debug_clock_rate_sec`, machine time | Runs at full speed; time is cycles / `clock_rate_sec` |
-| Serial port | yes | yes | never |
-| Network | yes | yes | only `--net <folder>` |
-| Screen settings | yes | yes | only the rate, for VSync |
-:::
-
-::: Planned: a JSON machine file
-**This doesn't exist yet.** The format above has grown one line at a time, and it shows: lists inside strings, two keys for one device, no place for settings that belong together. The plan is to move to JSON, where each device is an object of its own. A shape that covers everything the current file can say:
+A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` and `drun` all take one as their first argument. Comments (`//` and `/* */`) are fine.
 
 ```json
 {
@@ -4680,7 +4615,7 @@ A line without `=`, or whose name isn't known, is ignored. So a line that starts
         "extensions": ["extmov", "extalu", "extfpu"],
         "clock": { "rate": 4500000, "debug_rate": 250000, "fixed": true }
     },
-    "memory": { "size_kb": 262144 },
+    "memory": { "size_kb": 245696 },
     "disks": [
         { "file": "dragon/disk.drd" }
     ],
@@ -4696,18 +4631,63 @@ A line without `=`, or whose name isn't known, is ignored. So a line that starts
 }
 ```
 
-| Today | There |
+Only `bios`, `cmos` and one disk are required. Relative paths start from the directory the tool is run in, which `./build run` makes `bin/`.
+
+## The settings
+
+| Setting | Default | |
+|---|---|---|
+| `bios` | **required** | The BIOS image: exactly 16 MiB |
+| `cmos` | **required** | The file with the [CMOS](#vm-cmos): 128 bytes |
+| `disks` | **at least one** | The disk images, each `{ "file": "…" }`: the first is disk 0 |
+| `disk_interface.block_size` | 1024 | Bytes the [disk interface](#vm-disk) copies per cycle, from 1 to 1048576 |
+| `cpu.extensions` | none | The [CPU extensions](#vm-isa-ext): `extmov`, `extalu`, `extfpu`. The stock BIOS needs `extmov` and `extalu` |
+| `cpu.clock.rate` | 500 | Instructions per second. The default is for watching, not for using: a usable system wants a few million |
+| `cpu.clock.fixed` | `true` | `false`: as fast as the host can. The timer stays right |
+| `cpu.clock.debug_rate` | 0 | The clock rate for `ddb`. 0: the same as `rate`. See [Real time and machine time](#vm-life/real-time-and-machine-time) |
+| `memory.size_kb` | 65536 | From 20480 to 245696 |
+| `display.redraw_rate` | 10 | Redraws, and [VSync](#vm-redraw) interrupts, per second: from 1 to 255 |
+| `display.single_color` | green on dark gray | The teletype mode's `foreground` and `background`: `#RRGGBB` or `#RRGGBBAA` |
+| `display.palette` | 0 | The 16 color palette the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
+| `display.effects` | `false` | `crt` and `bloom`, the look of an old monitor. They need shader support |
+| `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
+| `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
+| `network.allow` | every public address | What the guest may reach |
+
+::: When something is wrong
+All problems are printed at once, each with its place:
+
+```text
+Error: my.dvm: cpu.clock.rate: is -3, must be from 1 to 2000000000
+Error: my.dvm: disks[0].file: is missing
+Warning: my.dvm: cpu.clok: unknown name, ignored (known here: extensions, clock)
+```
+
+A value that can't be used is an error, and the machine doesn't start. So are broken JSON, and a name written twice in the same object. A name that isn't known is only a warning. A missing MIDI device or a wrong entry in `network.allow` doesn't stop the machine either: that device just stays off.
+:::
+
+::: What each tool uses
+| | `dvm` | `ddb` | `drun` |
+|---|---|---|---|
+| Clock | `rate`, real time | `debug_rate`, machine time | Runs at full speed; time is cycles / `rate` |
+| Serial port | yes | yes | never |
+| Network | yes | yes | only `--net <folder>` |
+| Screen settings | yes | yes | only `redraw_rate`, for VSync |
+:::
+
+::: Files from before
+Machine files used to be lines of `name = value`. The tools recognize such a file and say so, but don't read it. This is where each setting went:
+
+| Then | Now |
 |---|---|
 | `disks`, `bios`, `cmos` | `disks[].file`, `bios`, `cmos` |
 | `cpuext` | `cpu.extensions` |
-| `clock_rate_sec`, `debug_clock_rate_sec`, `fixed_clock` | `cpu.clock.rate`, `.debug_rate`, `.fixed` |
+| `clock_rate_sec`, `debug_clock_rate_sec`, `fixed_clock` | `cpu.clock`: `rate`, `debug_rate`, `fixed` |
 | `ram_size_kb`, `disk_block_size` | `memory.size_kb`, `disk_interface.block_size` |
 | `serial = midi:X` | `serial.backend`, `serial.device` |
-| `network`, `network_allow` | `network.mode` (and `network.folder` for `folder:`), `network.allow` |
+| `network`, `network_allow` | `network.mode` (and `network.folder`), `network.allow` |
 | `screen_redraw_rate_per_second` | `display.redraw_rate` |
-| `singlecolor_*`, `16color_palette`, `*_effect` | `display.single_color`, `.palette`, `.effects` |
-
-Worth deciding with the change: reporting unknown names and bad values instead of skipping them, resolving paths relative to the file, and keeping the old reader for `.dvm` files during the move. When the format is final, this box becomes the page.
+| `singlecolor_*`, `16color_palette`, `*_effect` | `display`: `single_color`, `palette`, `effects` |
 :::
 </script>
 
@@ -4762,7 +4742,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `tests/dsls/run_tests.py` | The language server |
 | `bin/dfs_test` | The file system, on the host |
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
-| `bin/net_policy_test` | What `network_allow` lets through |
+| `bin/net_policy_test` | What `network.allow` lets through |
 :::
 </script>
 
@@ -4851,9 +4831,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `load-binary <disk> <file> <address>` | Writes a file to the disk at an address |
 | `dfs <disk> <partition> <command>` | The file system tool, below |
 | `print-disassembly -d <directory>` / `-f <file>` | Shows saved debug information |
-| `midi-devices` | The MIDI inputs of this computer, as lines for the [machine file](#vm-serial/binding-a-device) |
-
-> The help text writes `-p -s SIZE` for `new-dpt`, but the size goes directly after `-p`.
+| `midi-devices` | The MIDI inputs of this computer, ready to paste into the [machine file](#vm-serial/binding-a-device) |
 
 ## dtools dfs
 
@@ -5142,7 +5120,7 @@ When the machine stops because of an error, the host prints a 64-bit code and a 
 | `0x1000000000000001` | `MM_AtomicNotSupported` | |
 | `0x1000000000000002` | `RAM_InvalidAddress` | Past the end of the RAM |
 | `0x2000000000000000` | `CPU_UnknownInstruction` | The CPU runs something that isn't code: a bad jump, or an overwritten return address |
-| `0x2000000000000001` | `CPU_UnsupportedExtension` | `cpuext` in the machine file lacks an extension |
+| `0x2000000000000001` | `CPU_UnsupportedExtension` | `cpu.extensions` in the machine file lacks an extension |
 | `0x2000000000000002` | `CPU_StackOverflow` | Endless recursion, or `SP` outside of a known stack |
 | `0x2000000000000003` | `CPU_DivisionByZero` | |
 | `0x2000000000000004` | `CPU_PrivilegedInstruction` | |
@@ -5514,8 +5492,8 @@ A path that starts with `/` is absolute. Any other is relative to the process's 
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
 - Nothing is cached for writing. When `Write` returns, the data is on the disk, or rather in the host's file.
 - Permissions and owners are stored but not checked: there are no users yet.
-- The times of files written by the guest are 0: the file system isn't connected to the clock yet. Files put in by `dtools` have real ones.
-- The file system is marked as *in use* on the disk while it's mounted, and DragonOS never unmounts it, because the machine is just closed. `dtools dfs … fsck` can then report old free-space counters, which is harmless: see [What a crash can do](#dfs/what-a-crash-can-do).
+- File times come from the machine's clock, in seconds since 1970 (UTC).
+- The file system is marked as *in use* on the disk while it's mounted, and DragonOS never unmounts it, because the machine is just closed. The free-space counters are still right: after each call that changed them, the kernel writes them to the disk (`sync_root_filesystem`).
 :::
 
 ::: Adding a device
@@ -6266,7 +6244,7 @@ The order of the writes is chosen so that stopping at any point can waste space,
 - **Deleting**: the entry or pointer goes first, the bit last.
 - **Renaming and linking**: the number of links is raised before the second name exists.
 
-So a block can never belong to two files. What can remain are blocks that nobody uses but that count as used, or old free-space counters. `dtools dfs … fsck` finds them. The free counters are only written when the file system is unmounted, so after just closing the machine they can be old.
+So a block can never belong to two files. What can remain are blocks that nobody uses but that count as used, or old free-space counters. `dtools dfs … fsck` finds them. The counters are written by `sync` and `unmount`. If neither happened, the next mount that can write counts them again from the bitmaps.
 :::
 
 ::: What it doesn't have
@@ -6360,7 +6338,7 @@ Bit `n` of a bitmap is bit `n % 8` of byte `n / 8`, counted from the lowest. The
 | `0x34` | First data block | |
 | `0x38` | Root inode | 1 |
 | `0x3C` | First free-to-use inode | 8. (0 means "none", 2 to 7 are reserved) |
-| `0x40`, `0x44` | Free blocks, free inodes | Updated when unmounting |
+| `0x40`, `0x44` | Free blocks, free inodes | Updated by `sync` and `unmount`. Counted again by a mount that finds the state isn't 1 |
 | `0x48` | Features, compatible | Unknown bits may be ignored |
 | `0x4C` | Features, read-only compatible | Unknown bits: mount for reading only |
 | `0x50` | Features, incompatible | Unknown bits: don't mount |
@@ -6501,7 +6479,7 @@ if (disk.open_dir("/bin", &dir)) {
 - **Don't remove a file that's open.** Its inode number can be given to a new file, and the old `File` would then reach that one.
 - Don't copy a `FileSystem`, and don't use one from an interrupt handler.
 - Nothing is buffered. Reading byte by byte is slow: read larger pieces.
-- File times are 0, as the SDK's disk device doesn't pass a clock on. If you need them, set `Device.now` yourself, and use `mount_device`.
+- File times come from the [timer](#vm-timer)'s `UnixTime`. For another clock, set `Device.now` yourself, and use `mount_device`.
 - It adds about 65 KiB to a program, including `dr::dfs`.
 :::
 </script>
@@ -6875,7 +6853,7 @@ for (var i: u32 = 0; i < dpt.partitionCount; i++) {
 | `dpt_load_block(&block)` | Reads the table from the boot disk. False if there's none |
 | `dpt_read_partition_header(part, buffer)` | The first 32 bytes of a partition |
 | `dpt_is_partition_bootable(part)` | The flag and the header say so: Drake lists it |
-| `dpt_is_partition_init(part)` | It has both flags, *boot* and *init*: the BIOS looks for the boot loader in it |
+| `dpt_is_partition_init(part)` | It has the *init* flag: the BIOS looks for the boot loader in it |
 
 The fields and the header are described in [Partitions](#vm-dpt).
 </script>
@@ -7533,7 +7511,7 @@ That's allowed only for the process that opened `/dev/video` for writing.
 <script type="text/x-dsdoc" data-part="os" data-id="std-devices" data-group="libstd" data-title="Serial port and MIDI">
 ## MIDI
 
-With `serial = midi:<device>` in the [machine file](#vm-config), a program can listen to a keyboard:
+With a MIDI device in the [machine file](#vm-serial/binding-a-device), a program can listen to a keyboard:
 
 ```ds
 var midi: std::midi::Input;
@@ -7580,7 +7558,7 @@ if (r < 0)
 std::net::download("https://example.org/file.bin", "/home/file.bin");
 ```
 
-The machine file must allow it: [`network = on`](#vm-config).
+The machine file must allow it: [`"network": { "mode": "on" }`](#vm-network/the-machine-file).
 
 | | |
 |---|---|
@@ -7795,9 +7773,9 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 
 | Code | Name | |
 |---|---|---|
-| −161 | `Disabled` | `network` is off in the machine file |
+| −161 | `Disabled` | The network's `mode` is off in the machine file |
 | −162 | `BadUrl` | Only `http://` and `https://` |
-| −163 | `Blocked` | `network_allow` doesn't permit it |
+| −163 | `Blocked` | `network.allow` doesn't permit it |
 | −164 | `HostNotFound` | |
 | −165 | `ConnectFailed` | |
 | −166 | `TlsFailed` | No secure connection, for example a bad certificate |

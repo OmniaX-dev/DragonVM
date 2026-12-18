@@ -144,8 +144,8 @@ static void printScreen(void)
 		std::cout << r << "\n";
 }
 
-// Cycles between two VSync interrupts (as the debugger counts them: clock_rate_sec /
-// screen_redraw_rate_per_second); 0 = never.
+// Cycles between two VSync interrupts (as the debugger counts them: the config's
+// cpu.clock.rate / display.redraw_rate); 0 = never.
 static u64 s_vsyncCycles = 0;
 
 // --keys / --keys-at: typed into the keyboard's buffer (each character a press, its text and a
@@ -204,8 +204,8 @@ static void usage(void)
 				 "  --screen               Prints the 16 colors text mode's screen at the end (as text)\n"
 				 "  --drx-events           Prints the DRX programs loaded / unloaded (debug_drx_load / unload: what\n"
 				 "                         the debugger gets), to stderr\n"
-				 "  --vsync <cycles>       Cycles between VSync interrupts (default: clock_rate_sec /\n"
-				 "                         screen_redraw_rate_per_second from the .dvm; 0 = none)\n"
+				 "  --vsync <cycles>       Cycles between VSync interrupts (default: cpu.clock.rate /\n"
+				 "                         display.redraw_rate from the .dvm; 0 = none)\n"
 				 "  --user                 Runs the program in user mode (default: supervisor mode, like the BIOS,\n"
 				 "                         a boot loader or a kernel: privileged instructions work); a hlt in\n"
 				 "                         user mode (privileged) then ends the run, as a halt\n"
@@ -292,6 +292,8 @@ int main(int argc, char** argv)
 		std::cerr << "drun: cannot start the machine (" << config << ")\n";
 		return 1;
 	}
+	for (const auto& problem : DragonRuntime::machine_config.problems)		// (only warnings, here)
+		std::cerr << "drun: " << config << ": " << problem.message << "\n";
 	if (data::ErrorHandler::hasError())
 	{
 		DragonRuntime::processErrors();

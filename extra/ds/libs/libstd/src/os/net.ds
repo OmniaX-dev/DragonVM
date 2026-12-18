@@ -1,5 +1,5 @@
 // The network: HTTP and HTTPS requests. The host does them (names, TLS, redirects, compression);
-// what they may reach is up to the machine config ("network = on", "network_allow = ...").
+// what they may reach is up to the machine config ("network": its "mode" and "allow").
 //
 //     std::net::download("https://repo.example.org/index", "/home/index");     // a file
 //     var text: std::String;

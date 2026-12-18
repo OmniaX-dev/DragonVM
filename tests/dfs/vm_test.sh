@@ -6,7 +6,7 @@
 set -u
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
-BIN="$ROOT/bin"
+BIN="${DFS_TEST_BIN:-$ROOT/bin}"		# (the build directory)
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -19,7 +19,7 @@ DT="$BIN/dtools"
 "$DT" new-vdisk "$DISK" 8388608 > /dev/null || fail "new-vdisk"
 # Partition 3: the init partition the BIOS boots from (any DRX as /init/boot.img: drun takes over
 # when the BIOS jumps to it).
-"$DT" new-dpt "$DISK" -p 1048576 -l one -p 1048576 -l two -p 524288 -l init -f boot -f init > /dev/null || fail "new-dpt"
+"$DT" new-dpt "$DISK" -p 1048576 -l one -p 1048576 -l two -p 524288 -l init -f init > /dev/null || fail "new-dpt"
 "$DT" dfs "$DISK" 1 mkfs --block-size 1024 > /dev/null || fail "mkfs"
 printf 'Hello, DFS!\n\n' > "$OUT/hello.txt"
 pattern 20000 5 > "$OUT/big.bin"
@@ -34,7 +34,7 @@ mkdir -p "$OUT/sdk"
 "$DT" dfs "$DISK" 3 mkfs > /dev/null || fail "mkfs (init)"
 "$DT" dfs "$DISK" 3 mkdir -p /init > /dev/null || fail "mkdir /init"
 "$DT" dfs "$DISK" 3 put "$OUT/vm_test.drx" /init/boot.img > /dev/null || fail "put /init/boot.img"
-sed -e "s|^Disks = .*|Disks = $DISK|" "$BIN/config/testMachine.dvm" > "$OUT/machine.dvm"
+sed -e "s|\"file\": *\"[^\"]*\"|\"file\": \"$DISK\"|" "$BIN/config/testMachine.dvm" > "$OUT/machine.dvm"
 (cd "$BIN" && ./drun "$OUT/machine.dvm" "$OUT/vm_test.drx" --boot --max-cycles 400000000 > "$OUT/run.out" 2> "$OUT/run.err")
 rv="$(grep -o 'RV = 0x[0-9A-F]* (-\?[0-9]*)' "$OUT/run.err" | sed 's/.*(\(.*\))/\1/')"
 [ "$rv" = "0" ] || fail "vm_test.ds: RV = $rv (the failed check) $(cat "$OUT/run.out" "$OUT/run.err" | grep -v '^$' | tail -3)"

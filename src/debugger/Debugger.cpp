@@ -317,8 +317,8 @@ namespace dragon
 		}
 
 		// The machine's clock: the debugger counts cycles, so the screen is redrawn at the
-		// same cycles whatever the speed the machine runs at. The config's debug_clock_rate_sec
-		// (clock_rate_sec when not set) is the clock here: the programs see it too (the CMOS).
+		// same cycles whatever the speed the machine runs at. The config's cpu.clock.debug_rate
+		// (cpu.clock.rate when not set) is the clock here: the programs see it too (the CMOS).
 		auto& config = DragonRuntime::machine_config;
 		const i32 clockRate = std::max<i32>(1, config.debugClockRate());
 		m_clockRate = cast<f64>(clockRate);

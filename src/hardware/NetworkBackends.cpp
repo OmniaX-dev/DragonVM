@@ -498,7 +498,7 @@ namespace dragon
 				std::string entry;
 				if (!policy.parse(allow.cpp_str(), entry))
 				{
-					outError = String("network_allow: not a host name or an address: ").add(entry);
+					outError = String("network.allow: not a host name or an address: ").add(entry);
 					return false;
 				}
 				auto backend = std::make_unique<CurlBackend>(policy);

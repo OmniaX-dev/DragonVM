@@ -60,8 +60,9 @@ sub __get_init_part(var dpt_block: dr::DPTBlock*, var outPart: dr::DPTPartitionB
 			dr::dfs::dpt_partition(&disk, part);
 			if (fs.mount_partition(&disk, true))
 			{
-				if (not fs.is_file(BOOTLOADER_PATH)) continue;
+				var found: bool = fs.is_file(BOOTLOADER_PATH);
 				fs.unmount();
+				if (not found) continue;
 				*outPart = part;
 				return true;
 			}

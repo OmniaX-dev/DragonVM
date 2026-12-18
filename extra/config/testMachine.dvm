@@ -1,37 +1,47 @@
-Disks = dragon/disk.drd
-Bios = dragon/bios.bin
-CMOS = dragon/cmos.dr
+// The machine file: JSON, with comments. Everything it can say: other/info/dragon.html#vm-config
+{
+	"bios": "dragon/bios.bin",
+	"cmos": "dragon/cmos.dr",
 
-cpuext = extmov, extalu, extfpu
-fixed_clock = true
-clock_rate_sec = 4500000
-# The clock in the debugger (ddb), which runs far slower: its time is cycles / this rate,
-# so a rate it can reach keeps its milliseconds (time_sleep, the timer) close to real ones.
-# Leave it out to use clock_rate_sec.
-debug_clock_rate_sec = 250000
-ram_size_kb = 262144
-# Bytes the disk interface copies per cycle (default 1024)
-disk_block_size = 1024
+	"cpu": {
+		"extensions": ["extmov", "extalu", "extfpu"],
+		"clock": {
+			"rate": 4500000,
+			// The clock in the debugger (ddb), which runs far slower: its time is cycles / this rate,
+			// so a rate it can reach keeps its milliseconds (time_sleep, the timer) close to real ones.
+			// Leave it out to use "rate".
+			"debug_rate": 250000,
+			"fixed": true
+		}
+	},
 
-# What the serial port is bound to: "none", or "midi:<device>" (a MIDI input device of this
-# computer: "dtools midi-devices" lists them). A missing device is only a warning.
-serial = midi:UMC404HD 192k MIDI 1
+	// All that fits: from 20480 to 245696
+	"memory": { "size_kb": 245696 },
 
-# The network card: "off", "on" (HTTP and HTTPS requests, done by this computer), or
-# "folder:<path>" (no network: http://<host>/<file> is the file <path>/<host>/<file>).
-network = on
-# What programs may reach, separated by commas: host names ("*.example.org": all the hosts under
-# it), and addresses or ranges (192.168.1.10, 10.0.0.0/8). Without it: every public address.
-# Private ones (this computer, the local network) are only reachable when they are listed here as
-# addresses ("localhost" for this computer), also when a listed name leads to them.
-# network_allow = repo.example.org, *.github.io
+	"disks": [
+		{ "file": "dragon/disk.drd" }
+	],
+	// Bytes the disk interface copies per cycle (default 1024)
+	"disk_interface": { "block_size": 1024 },
 
-screen_redraw_rate_per_second = 30
+	"display": {
+		"redraw_rate": 30,
+		"single_color": { "foreground": "#009900FF", "background": "#111111FF" },
+		"palette": 1,
+		// The look of an old monitor (needs GPU shader support)
+		"effects": { "crt": true, "bloom": true }
+	},
 
-SingleColor_foreground = #009900FF
-SingleColor_background = #111111FF
-16Color_Palette = 1
+	// What the serial port is bound to: "none", or "midi" and the "device" (a MIDI input device of
+	// this computer: "dtools midi-devices" lists them). A missing device is only a warning.
+	"serial": { "backend": "midi", "device": "UMC404HD 192k MIDI 1" },
 
-# Screen look (needs GPU shader support)
-crt_effect = true
-bloom_effect = true
+	// The network card. "mode": "off", "on" (HTTP and HTTPS requests, done by this computer), or
+	// "folder" and the "folder" (no network: http://<host>/<file> is the file <folder>/<host>/<file>).
+	// "allow": what programs may reach. Host names ("*.example.org": all the hosts under it), and
+	// addresses or ranges ("192.168.1.10", "10.0.0.0/8"). Without it: every public address. Private
+	// ones (this computer, the local network) are only reachable when they are listed here as
+	// addresses ("localhost" for this computer), also when a listed name leads to them.
+	//     "allow": ["repo.example.org", "*.github.io"]
+	"network": { "mode": "on" }
+}

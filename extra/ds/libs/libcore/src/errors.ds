@@ -106,7 +106,7 @@ namespace std {
 	const NetErrors: struct {
 		var Disabled: i32 = -161;			// the machine config doesn't turn the network on
 		var BadUrl: i32 = -162;				// not an http(s) URL
-		var Blocked: i32 = -163;			// the machine config doesn't allow that host (network_allow), or it is a private address
+		var Blocked: i32 = -163;			// the machine config doesn't allow that host (network.allow), or it is a private address
 		var HostNotFound: i32 = -164;		// no such name (DNS)
 		var ConnectFailed: i32 = -165;		// nobody answers there
 		var TlsFailed: i32 = -166;			// https: no secure connection, or a certificate that isn't valid

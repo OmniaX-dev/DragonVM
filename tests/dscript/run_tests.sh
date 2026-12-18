@@ -19,13 +19,14 @@
 #                              --dynamic / --dynamic=<names>; #import("name", dynamic) needs one of
 #                              them) runs as a DRX only, with drun -L (see other/info/dragon.html#os-dynlink)
 # DSCRIPT_TEST_DSC_FLAGS=<options>: added to every dsc command (the libraries' too), e.g. -O.
+# DSCRIPT_TEST_BIN=<dir>: the build directory, if it isn't bin.
 # DSCRIPT_TEST_TOOLS=<dir>: where dsc and drun are (default: bin; the machine still runs from bin).
 # Every test runs twice: as a DRX (relocatable, loaded at 0x01020000) and as a raw binary
 # (--raw --load 0x01030000).
 
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
-BIN="$ROOT/bin"
+BIN="${DSCRIPT_TEST_BIN:-$ROOT/bin}"
 TOOLS="${DSCRIPT_TEST_TOOLS:-$BIN}"
 DSC="$TOOLS/dsc"
 DRUN="$TOOLS/drun"
@@ -105,7 +106,7 @@ for t in "${tests[@]}"; do
 		if ! dsc "$t" -L "$OUT/lib" "${flags[@]}" --rom --fixed 16777216,0xFF -o "$OUT/$name.rom" > "$OUT/$name.log" 2>&1; then
 			ok=0; msg="rom: compile error: $(cat "$OUT/$name.log")"
 		else
-			sed "s|^Bios = .*|Bios = $OUT/$name.rom|" "$cfg" > "$OUT/$name.dvm"
+			sed "s|\"bios\": *\"[^\"]*\"|\"bios\": \"$OUT/$name.rom\"|" "$cfg" > "$OUT/$name.dvm"
 			(cd "$BIN" && "$DRUN" "$OUT/$name.dvm" --boot --max-cycles 20000000 > "$OUT/$name.out" 2> "$OUT/$name.err")
 			code=$?
 			got_rv="$(grep -o 'RV = 0x[0-9A-F]* (-\?[0-9]*)' "$OUT/$name.err" | sed 's/.*(\(.*\))/\1/')"

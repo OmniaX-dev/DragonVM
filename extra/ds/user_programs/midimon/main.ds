@@ -1,5 +1,5 @@
 // midimon: shows the events of the MIDI device on the serial port as they come (the machine
-// config's "serial = midi:<device>"). ESC quits.
+// config's "serial": backend "midi"). ESC quits.
 #import("libstd")
 
 alias Gfx = std::video::Console;
@@ -42,7 +42,7 @@ sub main() -> i32 {
 		console.clear(std::video::Colors.Black, false).xy(0, 0);
 		console.fg(std::video::Colors.Red).print("Can't open the MIDI device: ").println(std::error_name(r));
 		if (r == std::FileErrors.NotConnected)
-			console.fg(std::video::Colors.Gray).println("(set \"serial = midi:<device>\" in the machine config: see dtools midi-devices)");
+			console.fg(std::video::Colors.Gray).println("(set \"serial\" in the machine config: see dtools midi-devices)");
 		console.fg(std::video::Colors.Gray).println("Press any key to quit.").present();
 		var key: std::KeyEvent;
 		std::read_key(key);

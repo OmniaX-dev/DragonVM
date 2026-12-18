@@ -1,3 +1,4 @@
+#include <iostream>
 #include "DragonRuntime.hpp"
 #include "../hardware/SerialBackends.hpp"
 #include "../hardware/NetworkBackends.hpp"
@@ -119,9 +120,18 @@ namespace dragon
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("Loading machine config: ").fg(ostd::ConsoleColors::BrightYellow).p(info.configFilePath.cpp_str()).nl();
 		machine_config = dragon::MachineConfigLoader::loadConfig(info.configFilePath);
-		if (!machine_config.isValid()) return RETURN_VAL_INVALID_MACHINE_CONFIG; //TODO: Error
+		const bool valid = machine_config.isValid();
+		for (const auto& problem : machine_config.problems)
+		{
+			// (an error ends the program: on the terminal, the debugger's console never shows up)
+			const String text = String(info.configFilePath).add(": ").add(problem.message);
+			if (!valid)
+				std::cerr << (problem.error ? "Error: " : "Warning: ") << text << "\n";
+			else
+				out.fg(ostd::ConsoleColors::Yellow).p("Warning: ").p(text).reset().nl();
+		}
+		if (!valid) return RETURN_VAL_INVALID_MACHINE_CONFIG;
 
-		if (machine_config.vdisk_paths.size() == 0) return RETURN_VAL_NO_DISK; //TODO: Error
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Initializing virtual disks:").nl();
 		vDiskInterface.setBlockSize(machine_config.disk_block_size);

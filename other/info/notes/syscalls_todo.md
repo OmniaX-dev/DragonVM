@@ -118,7 +118,7 @@ Not on the disk: `vfs::device_of` maps the path to a kernel driver (`dev/video_d
   gets keys from `ReadKey` (others: `NotPermitted`). Use the Spawn flag rather than
   SetForeground after Spawn: the child could run before it.
 - **/dev/serial** (`dev/serial_dev.ds`): the serial port, a byte stream from what the machine config
-  binds to it (`serial = midi:<device>`; `NotConnected` when nothing is). One fd at a time
+  binds to it (`serial.backend`, `serial.device`; `NotConnected` when nothing is). One fd at a time
   (`Busy`): a byte read is gone. Open enables the port with its FIFO emptied, close disables it.
   `Read` waits for at least one byte (`BlockReason.Serial`, polled in `schedule()`), or
   `WouldBlock` with `ReadFlags.NoWait`. Commands: `GetInfo` (the backend, the device's name, bytes

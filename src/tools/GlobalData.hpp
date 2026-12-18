@@ -172,7 +172,7 @@ namespace dragon
 				inline static constexpr u32 SerialInterface_End   = 0x01000A3F;
 
 				// RAM starts here and ends at Memory_Start + (RAM size) - 1 (the machine config's
-				// ram_size_kb), at most at Memory_Max.
+				// memory.size_kb), at most at Memory_Max.
 				inline static constexpr u32 Memory_Start = 0x01010000;
 				inline static constexpr u32 Memory_Max   = AddressMask;
 		};
@@ -359,7 +359,7 @@ namespace dragon
 				inline static constexpr u8 KeyReleased = 0xA1;
 				inline static constexpr u8 TextEntered = 0xA2;
 
-				// Raised at every tick of the screen timer (screen_redraw_rate_per_second), in every
+				// Raised at every tick of the screen timer (display.redraw_rate), in every
 				// video mode, unless its previous handler is still running (then that tick is skipped).
 				inline static constexpr u8 VSync = 0xE0;
 				// Every Timer InterruptInterval milliseconds (0: off), unless its previous handler
@@ -436,7 +436,7 @@ namespace dragon
 				};
 				inline static constexpr tRegisterInfo List[] = {
 					{ MemoryStart,        4, "MemoryStart",        true,    "First address of the RAM" },
-					{ MemorySize,        4, "MemorySize",        true,    "Last address of the RAM" },
+					{ MemorySize,        4, "MemorySize",        true,    "Size of the RAM, in bytes" },
 					{ ClockSpeed,        4, "ClockSpeed",        true,    "Clock rate (Hz)" },
 					{ ScreenWidth,        4, "ScreenWidth",        true,    "Text columns" },
 					{ ScreenHeight,        4, "ScreenHeight",        true,    "Text rows" },
@@ -666,14 +666,14 @@ namespace dragon
 		class DefaultValues
 		{
 			public:
-				// RAM size (machine config: ram_size_kb), in KiB. At least the boot loader's
+				// RAM size (machine config: memory.size_kb), in KiB. At least the boot loader's
 				// 4 MiB (the BIOS loads it at the RAM start) and a 64 KiB stack (at the end of the RAM).
-				inline static constexpr u32 DefaultRAMSizeKB = 16384;
+				inline static constexpr u32 DefaultRAMSizeKB = 65536;
 				inline static constexpr u32 BootLoaderSizeKB = 4096;
 				inline static constexpr u32 MinRAMSizeKB = BootLoaderSizeKB + 16384;
 				inline static constexpr u32 MaxRAMSizeKB = (MemoryMapAddresses::Memory_Max - MemoryMapAddresses::Memory_Start + 1) / 1024;
 				inline static constexpr u32 DefaultStackSize = 0x200000;
-				// Bytes the disk interface copies per cycle (machine config: disk_block_size).
+				// Bytes the disk interface copies per cycle (machine config: disk_interface.block_size).
 				inline static constexpr u32 DefaultDiskBlockSize = 1024;
 				inline static constexpr u32 MinDiskBlockSize = 1;
 				inline static constexpr u32 MaxDiskBlockSize = 1024 * 1024;

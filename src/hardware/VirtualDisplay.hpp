@@ -106,7 +106,7 @@ namespace dragon
 
 				// Handles the pending video signal, if any (once per CPU cycle).
 				void processSignal(void);
-				// The screen timer's tick (screen_redraw_rate_per_second): requests a redraw and the
+				// The screen timer's tick (display.redraw_rate): requests a redraw and the
 				// VSync interrupt (both done by the next update()).
 				inline void vsync(void) { m_redrawScreen = true; m_vsyncPending = true; }
 				// The machine side of the screen: applies the video mode, does the requested redraw

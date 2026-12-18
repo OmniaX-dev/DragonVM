@@ -460,6 +460,41 @@ namespace dr::dfs {
 		return dev_write(vol, SuperblockOffset, cast<u8*>(&vol->sb), SuperblockSize);
 	}
 
+	// How many of a bitmap's bits [0, count) are clear (buf_meta).
+	sub bitmap_count_free(var vol: Volume*, var bitmap_block: u32, var bitmap_len: u32, var count: u32, var out: u32*) -> i32 {
+		var free: u32 = 0;
+		var n: u32 = 0;							// the bit the next byte starts with
+		for (var b: u32 = 0; b < bitmap_len and n < count; b++) {
+			var r: i32 = read_block(vol, bitmap_block + b, vol->buf_meta);
+			if (r < 0) return r;
+			for (var i: u32 = 0; i < vol->layout.block_size and n < count; i++) {
+				var byte: u32 = vol->buf_meta[i];
+				if (count - n < 8)
+					byte = byte | (0xFF & ~((cast<u32>(1) << (count - n)) - 1));	// (past the end: not free)
+				if (byte == 0)
+					free += 8;
+				else if (byte != 0xFF) {
+					for (var bit: u32 = 0; bit < 8; bit++) {
+						if ((byte & (cast<u32>(1) << bit)) == 0)
+							free++;
+					}
+				}
+				n += 8;
+			}
+		}
+		*out = free;
+		return std::Ok;
+	}
+
+	// The free space counters, from the bitmaps: the superblock's may be old when the volume
+	// wasn't unmounted.
+	sub recount_free(var vol: Volume*) -> i32 {
+		var l: Layout* = &vol->layout;
+		var r: i32 = bitmap_count_free(vol, l->block_bitmap_block, l->block_bitmap_len, l->total_blocks, &vol->sb.free_blocks);
+		if (r < 0) return r;
+		return bitmap_count_free(vol, l->inode_bitmap_block, l->inode_bitmap_len, l->inode_count, &vol->sb.free_inodes);
+	}
+
 	sub mount(var vol: Volume*, var dev: Device*, var read_only: bool) -> i32 {
 		vol->dev = *dev;
 		vol->mounted = false;
@@ -485,6 +520,13 @@ namespace dr::dfs {
 		vol->read_only = (read_only or sb->feature_ro_compat != 0);
 		vol->mounted = true;
 		if (not vol->read_only) {
+			if (sb->state != StateClean) {
+				r = recount_free(vol);
+				if (r < 0) {
+					vol->mounted = false;
+					return r;
+				}
+			}
 			sb->state = StateDirty;
 			sb->mount_count++;
 			sb->last_mount = now(vol);
@@ -1503,13 +1545,15 @@ namespace dr::dfs {
 		return disk_transfer(cast<DiskPartition*>(user), DiskMode.Write, offset, cast<u8*>(buffer), size);	// (only read from: Write mode)
 	}
 
-	// Fills out with a device on part (which must live as long as the device is used). There is
-	// no real time clock yet: timestamps are 0.
+	sub disk_now(var user: void*) -> u32 { return *cast<u32*>(TimerRegisters.UnixTime); }
+
+	// Fills out with a device on part (which must live as long as the device is used). Its
+	// timestamps are the machine's date (the Timer's UnixTime).
 	sub disk_device(var out: Device*, var part: DiskPartition*) {
 		out->user = part;
 		out->read = disk_read;
 		out->write = disk_write;
-		out->now = null;
+		out->now = disk_now;
 	}
 
 	// The DiskPartition of a DPT entry on the boot disk.

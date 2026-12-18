@@ -1,11 +1,20 @@
 #pragma once
 
 #include <ostd/data/Color.hpp>
+#include <ostd/vendor/nlohmann/json_fwd.hpp>
 #include <map>
+#include <vector>
 #include "../tools/GlobalData.hpp"
 
 namespace dragon
 {
+	// Something wrong in a machine file. An error: the machine can't start with it.
+	struct tConfigProblem
+	{
+		bool error { false };
+		String message;
+	};
+
 	struct tMachineConfig
 	{
 		std::map<i32, String> vdisk_paths;
@@ -17,26 +26,27 @@ namespace dragon
 		bool fixed_clock { true };
 		String bios_path;
 		String cmos_path;
-		ostd::Color singleColor_background;
-		ostd::Color singleColor_foreground;
+		ostd::Color singleColor_background { 0x11, 0x11, 0x11, 0xFF };
+		ostd::Color singleColor_foreground { 0x00, 0x99, 0x00, 0xFF };
 		u8 text16_palette { 0 };
 		u8 screen_redraw_rate_per_second { 10 };
 		bool crt_effect { false };
 		bool bloom_effect { false };
+		std::vector<tConfigProblem> problems;		// found while reading the file
 		String serial { "" };		// what the serial port is bound to (hw::bindSerialBackend); empty: nothing
 		String network { "" };			// what the network card is connected to (hw::bindNetworkBackend); empty: off
-		String network_allow { "" };	// what it may reach (hw::NetworkPolicy); empty: every public address
+		String network_allow { "" };	// what it may reach (hw::NetworkPolicy); separated by commas; empty: every public address
 
-		// The debugger's clock: debug_clock_rate_sec when set, clock_rate_sec otherwise. The
+		// The debugger's clock: cpu.clock.debug_rate when set, cpu.clock.rate otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this
 		// rate), so a rate it can reach keeps its milliseconds close to real ones.
 		inline i32 debugClockRate(void) const { return debug_clock_rate_sec > 0 ? debug_clock_rate_sec : clock_rate_sec; }
 
-		inline bool isValid(void) const { return m_valid; }
+		bool isValid(void) const;		// read, and no errors among the problems
 		inline void destroy(void) { for (auto& ptr : cpuext_list) delete ptr.second; }
 
 		private:
-			bool m_valid { false };
+			bool m_loaded { false };
 
 			friend class MachineConfigLoader;
 	};
@@ -47,6 +57,6 @@ namespace dragon
 			static const tMachineConfig loadConfig(const String& configFilePath);
 
 		private:
-			static const tMachineConfig& validate_machine_config(tMachineConfig& config);
+			static void read_machine(const nlohmann::json& document, tMachineConfig& config);
 	};
 }
