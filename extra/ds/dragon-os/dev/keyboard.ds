@@ -113,6 +113,9 @@ namespace input {
 		var p: proc::Process* = proc::find_process(video::g_foreground);
 		if (p == null or p->pid == 1 or p->state == proc::ProcessState.Zombie)
 			return;
+		// What was typed before was for p, not for who gets the keyboard now (the Ctrl of this very
+		// Ctrl+F1 too, when p hadn't read it yet: dinit's "press any key" would take it).
+		g_count = 0;
 		if ((actions & ACTION_TERMINATE) != 0)
 			proc::process_exit(p, std::ProcessErrors.Terminated);
 		else

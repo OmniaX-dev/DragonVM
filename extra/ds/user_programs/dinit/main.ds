@@ -3,7 +3,7 @@
 struct Str { var data: u8[20]; };
 
 // What runs until there is a shell ("/bin/snake": the game).
-const PROGRAM: string = "/bin/fetch";
+const PROGRAM: string = "/bin/snake";
 
 sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Write);   // the card is dinit's now
