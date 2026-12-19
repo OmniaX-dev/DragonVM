@@ -1,0 +1,106 @@
+// ping: is a web server there, and how long does it take to answer?
+//
+//     ping <host or url>             4 times, once a second
+//     ping -c <count> <host>         this many (0: until Ctrl+F2)
+//     ping -i <ms> <host>            this long between one and the next
+//
+// The network card only does HTTP and HTTPS, so this isn't the ping of other systems (an ICMP
+// echo, which any computer answers): each one is a HEAD request, "the headers only, please". Any
+// answer counts, also an error such as 404: the server is there. The first one takes longer (the
+// name, the connection, TLS); the later ones use the same connection when the server keeps it
+// open. The times are exact to about 10 ms, the kernel's timer.
+//
+// The exit code: 0 if there was an answer, otherwise the last error.
+#import("libstd")
+
+sub usage() -> i32 {
+	std::err.println("ping [-c count] [-i milliseconds] <host or url>      (-c 0: until Ctrl+F2)");
+	return std::SystemErrors.InvalidArgument;
+}
+
+// One request: the HTTP status, or an error. ms: how long it took.
+sub ping(var url: const ref std::String, var ms: ref u32) -> i32 {
+	var start: u32 = std::time::millis();
+	var fd: i32 = std::net::request(std::net::Methods.Head, url, "");
+	if (fd < 0)
+		return fd;
+	var info: std::net::Info;
+	var r: i32 = std::net::wait_info(fd, info);
+	ms = std::time::millis() - start;
+	std::fs::close(fd);
+	if (r < 0)
+		return r;
+	return info.status != 0 ? cast<i32>(info.status) : info.error;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var count: u32 = 4;
+	var interval: u32 = 1000;
+	var host: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if ((arg == "-c" or arg == "-i") and i + 1 < argc) {
+			i++;
+			var value: std::String = argv[i];
+			if (not value.isInt() or value.toInt() < 0)
+				return usage();
+			if (arg == "-c")
+				count = cast<u32>(value.toInt());
+			else
+				interval = cast<u32>(value.toInt());
+		}
+		else if (arg.startsWith("-") or not host.empty())
+			return usage();
+		else
+			host = arg;
+	}
+	if (host.empty())
+		return usage();
+	var url: std::String = host;
+	if (not url.contains("://")) {
+		url = "https://";
+		url.add(host);
+	}
+	var title: std::String = "ping ";
+	title.add(url).add(" (HTTP requests)");
+	std::out.println(title);
+
+	var sent: u32 = 0;
+	var answers: u32 = 0;
+	var shortest: u32 = 0xFFFFFFFF;
+	var longest: u32 = 0;
+	var total: u32 = 0;
+	var error: i32 = 0;
+	while (count == 0 or sent < count) {
+		if (sent > 0)
+			std::sleep(interval);
+		sent++;
+		var ms: u32 = 0;
+		var r: i32 = ping(url, ms);
+		var line: std::String;
+		line.add(sent).add(": ");
+		if (r >= 0) {
+			answers++;
+			total += ms;
+			if (ms < shortest)
+				shortest = ms;
+			if (ms > longest)
+				longest = ms;
+			line.add("HTTP ").add(r).add(", ").add(ms).add(" ms");
+			std::out.println(line);
+			continue;
+		}
+		error = r;
+		line.add(std::error_name(r));
+		std::out.fg(std::video::Colors.Red).println(line).fg(std::video::Colors.White);
+		// It won't be any different the next time:
+		if (r == std::NetErrors.Disabled or r == std::NetErrors.Blocked or r == std::NetErrors.BadUrl)
+			return r;
+	}
+	var summary: std::String;
+	summary.add(sent).add(" sent, ").add(answers).add(answers == 1 ? " answer" : " answers");
+	if (answers > 0)
+		summary.add("; ms: ").add(shortest).add(" shortest, ").add(total / answers).add(" average, ").add(longest).add(" longest");
+	std::out.println(summary);
+	return answers > 0 ? 0 : error;
+}

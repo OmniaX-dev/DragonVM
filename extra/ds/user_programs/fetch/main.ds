@@ -1,120 +1,241 @@
-// fetch: an HTTP(S) request, and what came back.
+// fetch: downloads files from the web (as wget does).
 //
-//     fetch <url>            the response's status and its text
-//     fetch <url> <file>     saves it in a file
-//     fetch                  asks for the URLs (ESC quits)
+//     fetch <url>...             each into the working directory, named as in the URL
+//     fetch -O <file> <url>      into this file ("-": to stdout, for "fetch -q -O - <url>")
+//     fetch -P <dir> <url>...    into this directory
+//     fetch -q <url>...          says nothing, except errors
 //
-// Needs the network in the machine config ("network = on").
+// A name that is already there isn't replaced: the new file is <name>.1, .2, ... (with -O it is).
+// The messages go to stderr, so that stdout is only the file. The exit code: 0, or the last error.
+//
+// Needs the network in the machine config ("network": { "mode": "on" }).
 #import("libstd")
 
-alias Gfx = std::video::Console;
+const REDRAW_MS: u32 = 150;				// the progress line, at most this often
+const BAR_WIDTH: u32 = 24;
 
-const MAX_SHOWN: u32 = 4096;			// of the body, on the screen
+struct Options {
+	var output: std::String;			// -O
+	var directory: std::String;			// -P
+	var quiet: bool = false;			// -q
+};
 
-// A typed line (Enter: true, ESC: false).
-sub read_line(var console: ref Gfx, var out: ref std::String) -> bool {
-	out.clear();
-	var x: u16 = console.get_cursor_x();
-	var y: u16 = console.get_cursor_y();
-	var room: u32 = cast<u32>(console.get_console_width() - x) - 2;
-	while (true) {
-		console.xy(x, y).print(out).print("_ ").present();
-		var key: std::KeyEvent;
-		if (std::read_key(key) < 0)
-			return false;
-		if (key.kind == std::KeyEventKinds.Text) {
-			if (key.code > ' ' and key.code < 127 and out.len() < room)
-				out += cast<u8>(key.code);
-		}
-		else if (key.code == std::data::KeyCodes.Escape)
-			return false;
-		else if (key.code == std::data::KeyCodes.Return and not out.empty()) {
-			console.xy(x, y).print(out).print(" ").nl();
-			return true;
-		}
-		else if (key.code == std::data::KeyCodes.Backspace and not out.empty())
-			out.substr(0, cast<i32>(out.len()) - 1);
-	}
+sub usage() -> i32 {
+	std::err.println("fetch [-q] [-O file | -P directory] <url>...");
+	std::err.println("  -O file   saves it as file (-: to stdout)      -P dir   saves in the directory");
+	std::err.println("  -q        only says what goes wrong");
+	return std::SystemErrors.InvalidArgument;
 }
 
-sub print_error(var console: ref Gfx, var error: i32) {
-	console.fg(std::video::Colors.Red).print("Error: ").println(std::error_name(error));
+sub fail(var what: const ref std::String, var error: i32) -> i32 {
+	var line: std::String = "fetch: ";
+	line.add(what).add(": ").add(std::error_name(error));
+	std::err.fg(std::video::Colors.Red).println(line).fg(std::video::Colors.White);
 	if (error == std::NetErrors.Disabled)
-		console.fg(std::video::Colors.Gray).println("(set \"network = on\" in the machine config)");
+		std::err.println("  (the machine file needs \"network\": { \"mode\": \"on\" })");
 	else if (error == std::NetErrors.Blocked)
-		console.fg(std::video::Colors.Gray).println("(see \"allow\" of \"network\" in the machine config)");
-	console.fg(std::video::Colors.White).present();
+		std::err.println("  (\"allow\" of \"network\" in the machine file says what programs may reach)");
+	return error;
 }
 
-// The response to a GET, on the screen.
-sub show(var console: ref Gfx, var url: const ref std::String) -> i32 {
-	var fd: i32 = std::net::open(url);
-	if (fd < 0) {
-		print_error(console, fd);
-		return fd;
+// "12.3 MiB"
+sub add_size(var out: ref std::String, var bytes: u32) {
+	if (bytes < 1024) {
+		out.add(bytes).add(" B");
+		return;
 	}
-	console.fg(std::video::Colors.Gray).println("Waiting for the server...").present();
-	var info: std::net::Info;
-	var r: i32 = std::net::wait_info(fd, info);
-	if (r == 0 and info.status == 0)
-		r = info.error;
-	if (r == 0) {
-		console.fg(info.status < 400 ? std::video::Colors.Lime : std::video::Colors.Orange).print("HTTP ").print(info.status);
-		console.fg(std::video::Colors.Gray).print("  ").print(&info.type[0]);
-		if (info.length != std::net::UnknownLength)
-			console.print("  ").print(info.length).print(" bytes");
-		console.nl().nl().fg(std::video::Colors.White);
+	var unit: string = " KiB";
+	var tenths: u32 = bytes / 1024 * 10 + bytes % 1024 * 10 / 1024;
+	if (bytes >= 1024 * 1024) {
+		unit = " MiB";
+		tenths = bytes / 1048576 * 10 + bytes % 1048576 / 1024 * 10 / 1024;
+	}
+	out.add(tenths / 10).add(".").add(tenths % 10).add(unit);
+}
 
-		var buffer: u8[513];
-		var total: u32 = 0;
-		while ((r = std::fs::read(fd, &buffer[0], 512)) > 0) {
-			if (total < MAX_SHOWN) {
-				for (var i: i32 = 0; i < r; i++) {
-					if (buffer[i] == '\n')
-						console.nl();
-					else if (buffer[i] == '\t')
-						console.print("    ");
-					else if (buffer[i] >= ' ' and buffer[i] < 127)
-						console.print(buffer[i]);
-				}
-				console.present();
-			}
-			total += cast<u32>(r);
-		}
-		if (r == 0)
-			console.nl().fg(std::video::Colors.Gray).print(total).print(" bytes received").println(total > MAX_SHOWN ? " (only the start is shown)" : "").fg(std::video::Colors.White).present();
+// The URL's last part, without "?..." and "#...": "https://x.org/a/b.txt?c=1" -> "b.txt". One that
+// names no file ("https://x.org/a/"): "index.html".
+sub name_of(var url: const ref std::String) -> std::String {
+	var start: u32 = cast<u32>(url.indexOf("://") + 3);
+	var end: u32 = start;
+	var slash: u32 = 0;					// (the first one ends the host)
+	while (end < url.len() and url[end] != '?' and url[end] != '#') {
+		if (url[end] == '/')
+			slash = end;
+		end++;
 	}
-	std::fs::close(fd);
+	var name: std::String;
+	if (slash != 0 and slash + 1 < end)
+		name = url.new_substr(slash + 1, cast<i32>(end));
+	if (name.empty() or name == "." or name == "..")
+		name = "index.html";
+	return name;
+}
+
+// The path to save to: in the directory of -P, with a number if the name is taken.
+sub choose_path(var options: const ref Options, var url: const ref std::String) -> std::String {
+	var path: std::String = options.directory;
+	if (not path.empty() and not path.endsWith("/"))
+		path.add("/");
+	path.add(name_of(url));
+	var free: std::String = path;
+	for (var n: u32 = 1; std::fs::exists(free); n++) {
+		free = path;
+		free.add(".").add(n);
+	}
+	return free;
+}
+
+// What is there so far, over itself on one row:  45% [==========>             ]  1.2 MiB  310.4 KiB/s
+sub show_progress(var received: u32, var length: u32, var elapsed_ms: u32) {
+	var line: std::String = "\r";
+	if (length != std::net::UnknownLength and length != 0) {
+		// (The divisions first: received * 100 wouldn't fit in 32 bits for large files.)
+		var percent: u32 = length >= 100000 ? received / (length / 100) : received * 100 / length;
+		if (percent > 100)
+			percent = 100;
+		var done: u32 = percent * BAR_WIDTH / 100;
+		line.add(percent < 10 ? "  " : (percent < 100 ? " " : "")).add(percent).add("% [");
+		for (var i: u32 = 0; i < BAR_WIDTH; i++)
+			line.add(i < done ? "=" : (i == done ? ">" : " "));
+		line.add("]  ");
+	}
+	add_size(line, received);
+	if (elapsed_ms > 0) {
+		line.add("  ");
+		add_size(line, received >= 4000000 ? received / elapsed_ms * 1000 : received * 1000 / elapsed_ms);
+		line.add("/s");
+	}
+	line.add("        ");					// (over what is left of a longer one)
+	std::err.print(line);
+}
+
+// The response's body from fd into the file out: how many bytes, or an error.
+sub copy_body(var fd: i32, var out: i32, var length: u32, var progress: bool) -> i32 {
+	var buffer: u8[4096];
+	var received: u32 = 0;
+	var start: u32 = std::time::millis();
+	var shown: u32 = start - REDRAW_MS;
+	while (true) {
+		var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer));
+		if (n < 0)
+			return n;
+		if (n > 0) {
+			var written: i32 = std::fs::write(out, &buffer[0], cast<u32>(n));
+			if (written != n)
+				return written < 0 ? written : std::FsErrors.NoSpace;
+			received += cast<u32>(n);
+		}
+		var now: u32 = std::time::millis();
+		if (progress and (n == 0 or now - shown >= REDRAW_MS)) {
+			show_progress(received, length, now - start);
+			shown = now;
+		}
+		if (n == 0)
+			return cast<i32>(received);
+	}
+	return 0;
+}
+
+// One URL: 0, or the error (it was said already).
+sub fetch(var options: const ref Options, var address: const ref std::String) -> i32 {
+	var url: std::String = address;
+	if (not url.contains("://")) {				// "example.org/a.txt"
+		url = "https://";
+		url.add(address);
+	}
+	if (not options.quiet)
+		std::err.println(url);
+
+	var fd: i32 = std::net::open(url);
+	if (fd < 0)
+		return fail(url, fd);
+	defer std::fs::close(fd);
+	var info: std::net::Info;
+	var r: i32 = std::net::wait_ok(fd, info);
+	if (r == std::NetErrors.BadStatus) {		// 404, ...: the body is an error page, not the file
+		var what: std::String = url;
+		what.add(": HTTP ").add(info.status);
+		return fail(what, r);
+	}
 	if (r < 0)
-		print_error(console, r);
-	return r;
+		return fail(url, r);
+
+	// The file is only made now: a URL that doesn't work leaves nothing behind.
+	var to_stdout: bool = options.output == "-";
+	var path: std::String = options.output;
+	if (path.empty())
+		path = choose_path(options, url);
+	var file: i32 = to_stdout ? 1 : std::fs::open(path, std::fs::OpenMode.NewFile);
+	if (file < 0)
+		return fail(path, file);
+
+	if (not options.quiet) {
+		var line: std::String = "HTTP ";
+		line.add(info.status).add(", ");
+		if (info.length != std::net::UnknownLength)
+			add_size(line, info.length);
+		else
+			line.add("unknown size");
+		if (info.type[0] != 0)
+			line.add(", ").add(&info.type[0]);
+		std::err.fg(std::video::Colors.Gray).println(line).fg(std::video::Colors.White);
+	}
+	var progress: bool = not options.quiet and std::err.is_tty() and not (to_stdout and std::out.is_tty());
+	r = copy_body(fd, file, info.length, progress);
+	if (progress)
+		std::err.nl();
+	if (not to_stdout) {
+		std::fs::close(file);
+		if (r < 0)
+			std::fs::remove(path);				// (half a file would look like a whole one)
+	}
+	if (r < 0)
+		return fail(url, r);
+	if (not options.quiet) {
+		var line: std::String = "Saved ";
+		if (to_stdout)
+			line = "Received ";
+		line.add(r).add(" bytes");
+		if (not to_stdout)
+			line.add(" in ").add(path);
+		std::err.fg(std::video::Colors.Lime).println(line).fg(std::video::Colors.White);
+	}
+	return 0;
 }
 
 sub main(var argc: u32, var argv: u8**) -> i32 {
-	var video: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
-	var console: Gfx(video);
-	console.set_vertical_overflow_policy(std::video::Console::VOverflowPolicy.Scroll);
-	console.set_horizontal_overflow_policy(std::video::Console::HOverflowPolicy.Wrap);
-	console.clear(std::video::Colors.Black, false).xy(0, 0);
-
-	if (argc >= 2) {
-		var r: i32 = std::net::download(argv[0], argv[1]);
-		if (r < 0)
-			print_error(console, r);
+	var options: Options;
+	var urls: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-q")
+			options.quiet = true;
+		else if ((arg == "-O" or arg == "-P") and i + 1 < argc) {
+			i++;
+			if (arg == "-O")
+				options.output = argv[i];
+			else
+				options.directory = argv[i];
+		}
+		else if (arg.startsWith("-"))
+			return usage();
 		else
-			console.fg(std::video::Colors.Lime).print("Saved ").print(r).print(" bytes in ").println(argv[1]).present();
-		return r < 0 ? r : 0;
+			urls.push(arg);
 	}
-	if (argc == 1)
-		return show(console, argv[0]);
+	if (urls.empty() or (not options.output.empty() and (urls.size() > 1 or not options.directory.empty())))
+		return usage();
 
-	console.fg(std::video::Colors.Yellow).print("fetch").fg(std::video::Colors.Gray).println(" - type a URL, ESC to quit").nl();
-	var url: std::String;
-	while (true) {
-		console.fg(std::video::Colors.White).print("URL: ");
-		if (not read_line(console, url))
-			return 0;
-		show(console, url);
-		console.nl();
+	if (not options.directory.empty()) {
+		var r: i32 = std::fs::make_dirs(options.directory);
+		if (r < 0)
+			return fail(options.directory, r);
 	}
+	var result: i32 = 0;
+	for (const ref url in urls) {				// (one that fails doesn't stop the others)
+		var r: i32 = fetch(options, url);
+		if (r < 0)
+			result = r;
+	}
+	return result;
 }
