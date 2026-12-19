@@ -403,6 +403,14 @@ While no machine is running with that disk. [Working with a disk image](#dfs-too
 
 In the machine file: `"network": { "mode": "on" }`, and perhaps `"allow": ["example.org"]` in it. Then `/bin/fetch`. [Network card](#vm-network).
 
+## Print something, or ask for a line
+
+`std::print("Hello")`, and `std::in.read_line(text)`. [stdin, stdout and stderr](#std-stdio).
+
+## Publish a program
+
+Describe it in a small text file, then `dtools repo add`. [Making a repository](#arc-make).
+
 ## Add hardware
 
 1. A class in `src/hardware` that answers reads and writes, and its address in `GlobalData.hpp` and `MemoryMapper`. `CryptoDevice` is a small, complete example.
@@ -419,14 +427,14 @@ In the machine file: `"network": { "mode": "on" }`, and perhaps `"allow": ["exam
 | `src/debugger` | `ddb` |
 | `src/compiler`, `src/assembler`, `src/lsp` | `dsc`, `dasm`, `dsls` |
 | `src/storage` | DFS, for the host |
-| `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats |
+| `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats. `Arcane.hpp`: the files of a [package repository](#arc-repo) |
 | `extra/ds/machine` | `bios`, `drake`, `dragon-sdk` |
 | `extra/ds/libs` | `libcore`, `libstd` |
 | `extra/ds/dragon-os` | The kernel |
 | `extra/ds/user_programs` | Programs. Each folder is one |
 | `extra/dragon` | The disk image, BIOS and CMOS that are copied to `bin` when building |
 | `cmake/DScript.cmake` | How all the guest software is built |
-| `tests` | Tests for the language, libraries, devices, file system |
+| `tests` | Tests for the language, libraries, devices, file system, package repositories |
 | `editors` | Syntax for editors, and the Zed extension |
 | `other/info` | This file, and in `old/` the notes it was made from |
 
@@ -439,7 +447,7 @@ In the machine file: `"network": { "mode": "on" }`, and perhaps `"allow": ["exam
 | `/bin` | Programs |
 | `/lib` | [Shared libraries](#os-dynamic) |
 | `/home` | Files of programs |
-| `/dev/video`, `/dev/serial` | [Devices](#os-vfs/devices). Not on the disk |
+| `/dev/tty`, `/dev/video`, `/dev/serial` | [Devices](#os-vfs/devices). Not on the disk |
 
 The boot loader is on partition 1, as `/init/boot.img`. DragonOS is on partition 2.
 </script>
@@ -4830,6 +4838,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `read-dpt <disk>` | Shows the table |
 | `load-binary <disk> <file> <address>` | Writes a file to the disk at an address |
 | `dfs <disk> <partition> <command>` | The file system tool, below |
+| `repo <command> <folder>` | Package repositories, below |
 | `print-disassembly -d <directory>` / `-f <file>` | Shows saved debug information |
 | `midi-devices` | The MIDI inputs of this computer, ready to paste into the [machine file](#vm-serial/binding-a-device) |
 
@@ -4861,6 +4870,19 @@ Partitions count from 1. All paths are absolute.
 ```
 
 > Don't change the image of a machine that's running: both would write to the same file system without knowing about each other.
+
+## dtools repo
+
+Makes the [repositories](#arc-repo) of Arcane, DragonOS's package manager: folders of files for any web server. [Making a repository](#arc-make) goes through it step by step.
+
+| Command | |
+|---|---|
+| `new <folder> --key <file> [--name TEXT]` | A new repository. Makes the private key's file if it doesn't exist. The key can't be inside the folder |
+| `add <folder> <description> [--from DIR] [--key <file>]` | Packs what the [description](#arc-make/the-description) says, and adds it to the index |
+| `remove <folder> <name>[=<version>] [--source] [--binary] [--delete-files] [--key <file>]` | Takes it out of the index. The `.arc` files stay, unless you say `--delete-files` |
+| `sign <folder> --key <file>` | Signs the index. `add` and `remove` do it themselves when they get `--key` |
+| `check <folder>` | Checks everything against everything: signature, hashes, manifests, dependencies |
+| `show <file.arc>` | What's in a package |
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-dasm" data-group="Configuration and tools" data-title="The assembler">
@@ -5208,7 +5230,7 @@ All under `extra/ds/dragon-os`:
 Everything the kernel does afterwards is an answer to an interrupt.
 
 ::: dinit
-The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. It switches to the 16 color mode, starts one program in the foreground, and waits for it. If the program is [suspended](#os-jobs), any key brings it back.
+The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, starts one program in the foreground, and waits for it. If the program is [suspended](#os-jobs), any key brings it back.
 
 Which program that is is a constant in `extra/ds/user_programs/dinit/main.ds`, until there's a shell.
 
@@ -5419,6 +5441,7 @@ A system call that has to wait saves what it's waiting for in the process, sets 
 | `Key` | A key, for the foreground process |
 | `Serial` | Bytes in the port |
 | `Net` | Something happening on that request |
+| `Tty` | A complete line, for the foreground process |
 :::
 
 ::: The kernel isn't preempted
@@ -5467,12 +5490,15 @@ The addresses of a backtrace are in the running kernel, which is somewhere else 
 <script type="text/x-dsdoc" data-part="os" data-id="os-vfs" data-group="DragonOS" data-title="Files, paths and devices">
 The virtual file system (`fs/vfs.ds`) is what `Open` and its relatives are made of. It puts three things behind the same calls: files of the [DFS](#dfs) partition the kernel was started from, directories, and devices.
 
-Each process has 16 descriptors. A descriptor is a `proc::OpenFile`: what it refers to, the mode it was opened with, and the position. There are no shared descriptors, and a child doesn't inherit its parent's.
+Each process has 32 descriptors. A descriptor points to a `vfs::OpenFile` in a table for the whole system (512 at once): what it refers to, the mode it was opened with, and the position.
+
+Descriptors 0, 1 and 2 are always [stdin, stdout and stderr](#os-tty). `Open` never gives these numbers, so the first one it gives is 3. They're also the only ones a child gets from its parent: both then use the same `OpenFile`, with the same position, and it's closed when its last user is gone.
 
 | What | Opened with | Read | Write | Seek | Ioctl |
 |---|---|---|---|---|---|
 | A file | `Open` | ✓ | ✓ | ✓ | |
 | A directory | `OpenDir` | `ReadDir` | | | |
+| `/dev/tty` | `Open` | ✓ a line | ✓ text | | ✓ |
 | `/dev/video` | `Open` | | ✓ text | | ✓ |
 | `/dev/serial` | `Open` | ✓ | | | ✓ |
 | A web request | `NetOpen` | ✓ | | | ✓ |
@@ -5486,7 +5512,7 @@ A path that starts with `/` is absolute. Any other is relative to the process's 
 
 ## Devices
 
-`/dev/video` and `/dev/serial` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
+`/dev/tty`, `/dev/video` and `/dev/serial` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
@@ -5503,6 +5529,56 @@ A path that starts with `/` is absolute. Any other is relative to the process's 
 4. Its commands and structs in libcore's `system.ds`, so that the kernel and programs share them, and a wrapper in libstd.
 
 `dev/serial_dev.ds` is a short, complete example, with a reader that waits.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="os-tty" data-group="DragonOS" data-title="The terminal: stdin, stdout, stderr">
+Every process starts with three open descriptors:
+
+| | | `std::` |
+|---|---|---|
+| 0 | **stdin**: what it reads | `in` |
+| 1 | **stdout**: its results | `out` |
+| 2 | **stderr**: messages about problems | `err` |
+
+They're the kernel's business, not a shell's. A child gets its parent's three, so whatever starts a program decides where its text goes. If nobody changes anything, all three are `/dev/tty`, the terminal.
+
+```ds
+// program > list.txt
+var io: std::Stdio;
+io.out = std::fs::open("list.txt", std::fs::OpenMode.NewFile);
+var pid: i32 = std::spawn("/bin/program", args, io, true);
+std::fs::close(io.out);                     // the child has its own
+```
+
+The program doesn't notice. Its stderr still goes to the terminal, so that an error isn't hidden in the file.
+
+## /dev/tty
+
+The terminal (`dev/tty_dev.ds`) is the screen and the keyboard, for programs that don't want to know about either.
+
+**Writing** prints where the cursor is. `\n` starts a new row, `\r` goes to the start of this one, `\b` goes one character back, and `\t` goes to the next multiple of 8. A full row goes on in the next, and after the last one everything moves up. Any process may write, in the foreground or not.
+
+**Reading** waits for a whole line. Until Return is pressed, the kernel shows what's typed, and Backspace takes characters back. The program gets the line with its `\n`. If its buffer is too small, the rest comes with the next `Read`.
+
+Ctrl+D on an empty line means *the end*: `Read` returns 0, as it does at the end of a file.
+
+## The text has its own memory
+
+The text isn't kept in the card, but in the kernel (`dev/video.ds`). The screen shows it only as long as the foreground process has no frame of its own. So when `/bin/snake` ends, everything that was on the screen before is there again, and so is what others printed meanwhile.
+
+::: When it gets to the screen
+Writing only changes the kernel's copy. At the next `schedule()`, the whole text goes to the card as one frame. While a program computes without a pause, that's every 30 ms. After a panic there's no more scheduling, so each line is shown at once, even over a program's frame.
+:::
+
+::: Reading, and the foreground
+Lines are for the foreground process, as [keys](#os-jobs) are. Another process that reads just waits, and gets its line once it's in the foreground. When the foreground changes in the middle of a line, what was typed so far is dropped.
+
+A line holds up to 1023 characters. More are ignored.
+:::
+
+::: In the single color mode
+The terminal works there too, but the card keeps the text: there are no colors, Backspace isn't visible, and nothing is restored.
 :::
 </script>
 
@@ -5544,10 +5620,12 @@ The two-argument `std::wait(pid, code)` doesn't return when the child is suspend
 
 ::: The screen after a switch
 The kernel keeps the last frame each process presented. When a process comes back to the foreground, that frame is shown again at once, without the program having to do anything.
+
+A process that has never presented one, or whose `Console` is gone, shows the [terminal](#os-tty): the text that was there before a full-screen program covered it.
 :::
 
 ::: In the background
-A background process may compute, use files and the network. If it reads a key it gets `NotPermitted`, and so does drawing. A program that was waiting for a key when it lost the foreground wakes up with that error. (A suspended one doesn't notice: libstd simply asks again after the resume.)
+A background process may compute, use files and the network, and print to the terminal. If it reads a line from the terminal, it waits until it's in the foreground. If it reads a key it gets `NotPermitted`, and so does drawing. A program that was waiting for a key when it lost the foreground wakes up with that error. (A suspended one doesn't notice: libstd simply asks again after the resume.)
 :::
 
 ::: Stop, resume and kill from a program
@@ -5614,11 +5692,11 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | Number | Call | Arguments | Result | Wrapper |
 |---|---|---|---|---|
 | `0x0010` | `Exit` | code | doesn't return | `return` from `main` |
-| `0x0011` | `Print` | text, new line (0 or 1) | 0. `TooLong` from 512 characters | `print` |
+| `0x0011` | `Print` | text, new line (0 or 1) | 0. `TooLong` from 512 characters | none: `print` writes to descriptor 1. This one always goes to the terminal |
 | `0x0100` | `GetPid` | | the pid | `get_pid` |
 | `0x0101` | `GetParentPid` | | the parent's pid | `get_parent_pid` |
 | `0x0102` | `Yield` | | 0 | `yield` |
-| `0x0103` | `Spawn` | path, argument count, array of strings, flags (1: in the foreground) | the new pid | `spawn` |
+| `0x0103` | `Spawn` | path, argument count, array of strings, [flags](#os-calls/spawn-s-flags) | the new pid | `spawn` |
 | `0x0104` | `Wait` | pid (−1: any child), where to put the exit code, where to put whether it's only suspended (both may be null) | the child's pid | `wait` |
 | `0x0105` | `Sleep` | milliseconds | 0 | `sleep` |
 | `0x0106` | `Kill` | pid, exit code | 0 | `kill` |
@@ -5626,6 +5704,18 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x0108` | `Resume` | pid | 0 | `resume` |
 | `0x0109` | `GetCwd` | buffer, its size | the length | `fs::get_cwd` |
 | `0x010A` | `SetCwd` | path | 0 | `fs::set_cwd` |
+
+::: Spawn's flags
+| Bits | `std::SpawnFlags` | |
+|---|---|---|
+| 0 | `Foreground` | The child starts [in the foreground](#os-jobs) |
+| 1 | `Stdio` | The bits from 8 up say which of the caller's descriptors the child gets. Without it: the caller's own 0, 1 and 2 |
+| 8–15 | | The descriptor for the child's stdin |
+| 16–23 | | for its stdout |
+| 24–31 | | for its stderr |
+
+Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed descriptor `BadHandle`.
+:::
 
 ## Memory
 
@@ -5710,7 +5800,7 @@ struct SysInfo {                        // 36 bytes
 struct ProcessInfo {                    // 52 bytes
     var pid: u32;           var parent: u32;
     var state: u8;                      // ProcessStates: 1 New, 2 Ready, 3 Running, 4 Blocked, 5 Zombie
-    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net
+    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty
     var stopped: u8;        var reserved: u8;
     var exit_code: i32;                 // a zombie's
     var pages: u32;                     // the memory it holds
@@ -5763,7 +5853,7 @@ Only the foreground process can read, and only one at a time waits. The call say
 
 `/dev/video` (`dev/video_dev.ds`). Programs don't get the card's registers, because some signals make the card read and write memory at an address it's given, and the card ignores memory protection. The driver offers the safe part as [commands](#os-ioctl), and checks every address.
 
-Besides this, the kernel has its own small console (`dev/video.ds`), which `Print` and `kernel_log` use.
+With no frame on the screen, it shows the [terminal's](#os-tty) text. `Clear`, `SetColors`, `SetCursor` and `PutCell` are about that text.
 
 | | `SetMode`, palettes | Drawing | `GetInfo`, VSync count |
 |---|---|---|---|
@@ -5793,6 +5883,16 @@ The kernel looks at the card's `Ready` register at each `schedule()`, and wakes 
 <script type="text/x-dsdoc" data-part="os" data-id="os-ioctl" data-group="Drivers" data-title="Device commands">
 What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers of libstd, which have the same names.
 
+## /dev/tty
+
+| | `std::tty::Commands` | Argument | |
+|---|---|---|---|
+| 1 | `GetInfo` | `Info*` | Size, cursor, colors |
+| 2 | `Clear` | | With the colors. The cursor goes to 0, 0 |
+| 3 | `SetColors` | `foreground \| background << 8` | 255 leaves one as it is |
+| 4 | `SetCursor` | `x \| y << 16` | Where the text goes on |
+| 5 | `ShowCursor` | 0 or 1 | It's always shown while a line is typed |
+
 ## /dev/video
 
 | | `std::video::Commands` | Argument | |
@@ -5803,7 +5903,7 @@ What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers 
 | 4 | `SetColors` | `foreground \| background << 8` | For printing |
 | 5 | `SetCursor` | `x \| y << 16` | For printing |
 | 6 | `PutCell` | `Cell*`: character, foreground, background, x, y | |
-| 7 | `PresentFrame` | `Frame*`: address, size, first row | Shows a whole frame at once: the way to draw |
+| 7 | `PresentFrame` | `Frame*`: address, size, first row | Shows a whole frame at once: the way to draw. Size 0: the frame at that address is gone, and the terminal is back |
 | 8 | `SetPalette` | `Palette*`: 16 × (r, g, b) | Owner only |
 | 9 | `SelectPalette` | 0 the custom one, 1 the default | Owner only |
 | 10 | `GetVSyncCount` | | Returns how many redraws there have been |
@@ -5828,6 +5928,21 @@ The structs are in libcore's `system.ds`, with a comment for every field.
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-program" data-group="Programs" data-title="Writing a program">
 A DragonOS program is ordinary DScript with a `main`, that imports `libstd`:
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    std::out.print("What's your name? ");
+    var name: std::String;
+    if (std::in.read_line(name) < 0)
+        return 1;
+    std::out.print("Hello, ").print(name).println("!");
+    return 0;
+}
+```
+
+It prints to the [terminal](#std-stdio), or to wherever the program that started it pointed its output. One that draws the whole screen uses a [`Console`](#std-console) instead:
 
 ```ds
 #import("libstd")
@@ -6171,6 +6286,173 @@ A library that no process uses anymore stays in memory, so the next program star
 
 ::: Limits
 A program or a library can use up to 32 libraries, dependencies included, and dependencies can be 8 levels deep. The linker runs on the small kernel stack.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="arc-make" data-group="Packages: Arcane" data-title="Making a repository">
+Arcane is DragonOS's package manager. Its program, `arc`, **doesn't exist yet**: so far there are the repositories it will install from, and the tool that makes them, [`dtools repo`](#vm-dtools/dtools-repo).
+
+A repository is a folder of ordinary files. Any web server can publish it, and nothing has to run there.
+
+```sh
+dtools repo new myrepo --key arcane-key.pem --name "My packages"
+dtools repo add myrepo snake.txt --from dragon --key arcane-key.pem
+dtools repo check myrepo
+```
+
+`new` makes the private key if the file doesn't exist. It's what proves that packages are yours, so keep a copy of it, and never put it on the server. The tool refuses to use one that's inside the repository's folder.
+
+## The description
+
+What `add` packs is written in a text file, here `snake.txt`:
+
+```text
+package: snake
+version: 1.2.0-1
+summary: The classic
+depends: libstd >= 0.3
+install: snake.drx -> /bin/snake
+install: levels -> /share/snake/levels
+```
+
+| Field | |
+|---|---|
+| `package` | Its name: `a-z`, `0-9`, and `+ - . _`, up to 40 characters |
+| `version` | Always all four numbers: [see below](#arc-make/versions) |
+| `kind` | `binary` (if you leave it out), `source` or `group` |
+| `summary` | One line about it. Searching looks in here too |
+| `depends` | Other packages, separated by commas. Each may have a condition: `=`, `>=`, `>`, `<=` or `<` |
+| `install` | What's in it, as often as you like: a file or a folder here, `->`, and its place in DragonOS. The path here starts from `--from`, or else from the description's folder |
+| `build-depends`, `build` | Only for `source`: what's needed to build it, and the command |
+| `members` | Only for `group`: the packages it stands for |
+
+Which libraries the programs need isn't in there: `add` [reads it from them](#arc-repo/libraries-and-their-abi).
+
+A file can have several descriptions, with an empty line between them. Either all of them are added, or, if one has a mistake, none. Lines that start with `#` are comments.
+
+## Versions
+
+`1.2.0-1` is `major.minor.patch-build`. Raise the **build** number when the program is the same but the package isn't: you forgot a file, or a library it uses has changed and it had to be compiled again.
+
+**What's published never changes.** Browsers, proxies and other people's disks keep copies, and the index has the file's hash. `add` refuses a version that exists with other content.
+
+::: A source package and a group
+```text
+package: snake
+version: 1.2.0-1
+kind: source
+summary: The classic
+build-depends: libstd >= 0.3
+build: dsc main.ds --dynamic -O
+install: main.ds -> main.ds
+install: src -> src
+
+package: games
+kind: group
+summary: All the games
+members: snake, midimon
+```
+
+A source package's paths have no `/` in front: they're relative to wherever it's unpacked. A group has no version. Adding it again replaces it.
+:::
+
+::: What add leaves out, and refuses
+- In a folder, names that start with `.` are left out (it says which).
+- Links are refused. So are packages that put files in `/arc` or `/dev`.
+- Programs get the permissions 755, everything else 644.
+:::
+
+::: On the web server
+Copy the whole folder, **after** signing: an index that doesn't match its signature is refused by everyone.
+
+Files in `/arc` change, files in `/packages` never do. With a cache in front of the server, send `Cache-Control: no-cache` for the first ones, and `public, max-age=31536000, immutable` for the others.
+:::
+
+::: If the key is lost or stolen
+`sign` refuses a key other than the one in `arc/key.pub`. To change it for good, delete that file first. Everyone who uses the repository then has to accept the new key, and that's the intention: without the old key, nobody can tell whether it was really you.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="arc-repo" data-group="Packages: Arcane" data-title="The repository's format">
+| File | |
+|---|---|
+| `/arc/index` | Every package, version and group, as text |
+| `/arc/index.sig` | Ed25519 signature of the index's bytes: 64 bytes |
+| `/arc/key.pub` | The public key for it: 32 bytes |
+| `/packages/<name>/<name>-<version>.dvm32.arc` | A binary package |
+| `/packages/<name>/<name>-<version>.src.arc` | A source package |
+
+Only the index is signed. It has the SHA-256 of every package, so that covers them too.
+
+## The index
+
+```text
+arcane-index 1
+name: My packages
+serial: 12
+
+package: snake
+version: 1.2.0-1
+kind: binary
+arch: dvm32
+summary: The classic
+depends: libstd >= 0.3
+abi: libcore 0A1B2C3D, libstd 8F21C0DE
+file: packages/snake/snake-1.2.0-1.dvm32.arc
+size: 27880
+sha256: 5b0f…
+```
+
+Lines of `name: value`, in blocks with empty lines between them. The first block is about the repository, the others are one version of a package each, or a group. Only plain ASCII.
+
+- `serial` goes up by one with each change. Whoever has seen number 12 shouldn't accept 11 anymore: that's an old index, even though its signature is good.
+- The versions of a package are sorted, the newest last.
+- A reader skips fields and kinds it doesn't know.
+
+## Libraries and their ABI
+
+A program only starts with exactly the [library interface](#os-dynlink) it was compiled for. So for each binary package, `add` looks into the programs and libraries:
+
+| Field | |
+|---|---|
+| `abi` | The libraries its programs need, each with the number of its interface |
+| `provides` | The libraries that are in this package, with theirs |
+
+A package can be used if each entry of its `abi` is in the `provides` of another one. `add` and `check` tell you when the repository has none.
+
+A dependency like `libstd >= 0.3` compares only the numbers that are written: 0.3.7-2 counts as 0.3 there.
+
+## An .arc file
+
+All numbers are big-endian, like DragonOS's own, and every part starts at a multiple of 4. Nothing is compressed.
+
+| Offset | |
+|---|---|
+| `0x00` | `ARC1` |
+| `0x04` | The size of the file |
+| `0x08` | The size of the manifest |
+| `0x0C` | The number of files |
+| `0x10` | Where the file table is |
+| `0x14` | 12 bytes of 0 |
+| `0x20` | The manifest: the same block as in the index, without `file`, `size` and `sha256` |
+
+In the file table, each file has 16 bytes:
+
+| Offset | |
+|---|---|
+| `0x00` | Where its path is, from the start of the `.arc`. It ends with a 0 |
+| `0x04` | Its size |
+| `0x08` | Where its bytes are |
+| `0x0C` | Its permissions, as on Unix |
+
+Directories aren't listed. Whoever unpacks it makes the ones that are missing.
+
+::: The key's fingerprint
+What `dtools repo` shows, for comparing two keys by eye: the first 16 bytes of the SHA-256 of `key.pub`, as hexadecimal digits in groups of four.
+:::
+
+::: Reading one in a program
+`tests/arcane/read_repo.ds` does it on the bare machine: it gets the index, checks the signature, finds a package, checks its hash and lists its files. With DragonOS below it, [`std::net`](#std-net) and [`std::crypto`](#std-crypto) make that much shorter.
 :::
 </script>
 
@@ -7253,7 +7535,8 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [Files](#std-files), [directories](#std-dirs) | `std::fs` |
 | [Processes](#std-process) | `std::spawn`, `std::wait`… |
 | [The keyboard](#std-input) | `std::read_key` |
-| [The screen](#std-console) | `std::video::Console`, `std::print` |
+| [stdin, stdout, stderr](#std-stdio) | `std::print`, `std::out`, `std::err`, `std::in` |
+| [The screen](#std-console) | `std::video::Console` |
 | [Serial port, MIDI](#std-devices) | `std::serial`, `std::midi` |
 | [The network](#std-net) | `std::net` |
 | [Hashes and signatures](#std-crypto) | `std::crypto` |
@@ -7280,7 +7563,7 @@ defer std::fs::close(fd);
 :::
 
 ::: assert
-A failed [`assert`](#assert) prints the condition, the file and the line, and ends the program with exit code 134. With `-D NDEBUG` they're left out.
+A failed [`assert`](#assert) prints the condition, the file and the line on stderr, and ends the program with exit code 134. With `-D NDEBUG` they're left out.
 :::
 </script>
 
@@ -7396,6 +7679,51 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="std-stdio" data-group="libstd" data-title="stdin, stdout, stderr">
+```ds
+std::print("Hello");                                        // a line on stdout
+std::out.print("x = ").print(42).nl();
+std::err.fg(std::video::Colors.Red).println("No such file.").fg(std::video::Colors.White);
+
+std::out.print("Continue? [y/n] ");
+var answer: std::String;
+if (std::in.read_line(answer) < 0 or answer != "y")
+    return 1;
+```
+
+They're the [terminal](#os-tty), or what the program that started yours chose. Print results to `out` and problems to `err`: then `program > file` saves the results, and the problems stay visible.
+
+| `std::out`, `std::err` | |
+|---|---|
+| `print(x)`, `println(text)`, `nl()` | Text, a `u8` character, `u32`, `i32`, `U64`, `I64`, `f32` with decimals |
+| `write(data, size)` | Bytes |
+| `fg(color)`, `bg(color)` | `std::video::Colors`. Nothing happens if it isn't the terminal |
+| `is_tty()` | Is it the terminal? |
+| `error()`, `clear_error()` | The first write that failed, e.g. `NoSpace`. `print` can't return it, so that calls can be chained |
+| `fd()` | The descriptor |
+
+| `std::in` | |
+|---|---|
+| `read_line(text)` | Waits for the next line, without its `\n`. Returns its length, or an error: `EndOfFile` when there's no more |
+| `is_tty()`, `fd()` | |
+
+`std::print(text, new_line = true)` is short for `std::out`, and returns 0 or the error.
+
+For other descriptors, make your own: `var log: std::OutputStream(fd);`, `var file: std::InputStream(fd);`. They don't close it.
+
+::: Good to know
+- Colors stay when the program ends. Set them back.
+- Each `print` is one system call, and nothing is kept back, so nothing is lost if the program stops early. If you write very much, build a `std::String` first.
+- `println` writes the text and the new line together, so two programs that print at the same time don't mix their lines.
+- `read_line` reads ahead. Don't mix it with `std::fs::read` on the same descriptor.
+- For single keys, without waiting for Return, there's [`std::read_key`](#std-input).
+:::
+
+::: The terminal's commands
+`std::tty::clear(fd)`, `set_colors`, `set_cursor`, `show_cursor`, `get_info` and `is_tty` take a descriptor that is the terminal, usually 1. On anything else they return `NotSupported`.
+:::
+</script>
+
 <script type="text/x-dsdoc" data-part="os" data-id="std-process" data-group="libstd" data-title="Processes">
 ```ds
 var args: std::Vector<std::String>;
@@ -7410,6 +7738,7 @@ std::wait(pid, code);
 | | |
 |---|---|
 | `spawn(path, foreground)`, `spawn(path, args, foreground)` | Starts a program, and returns its pid at once |
+| `spawn(path, args, io, foreground)` | The same, with other descriptors for its [stdin, stdout and stderr](#os-tty): a `std::Stdio` with `in`, `out` and `err` |
 | `wait(pid)`, `wait(pid, code)` | Until it ends. −1: any child. Returns the pid |
 | `wait(pid, code, stopped)` | Also returns when it's [suspended](#os-jobs) |
 | `kill(pid, code)`, `stop(pid)`, `resume(pid)` | Itself and its descendants only |
@@ -7486,8 +7815,8 @@ The colors are in `std::video::Colors`: `Black`, `Gray`, `White`, `Red`, `Pink`,
 
 For frames and boxes, `std::data::ASCII` has the line characters by name.
 
-::: std::print
-`std::print(text, new_line = true)` writes on the kernel's console, directly and without a `Console`. It's for simple programs and messages. Don't mix them: `present()` overwrites everything.
+::: Together with std::print
+[`std::print`](#std-stdio) writes to the terminal, which a `Console` covers from its first `present()` on. What you print meanwhile isn't lost: it's on the screen when the `Console` is destroyed, at the latest at the end of the program.
 :::
 
 ::: The device itself
@@ -7722,6 +8051,7 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −41 | `Busy` | Somebody else has it open |
 | −42 | `NotSupported` | This kind of file can't do that |
 | −43 | `NotConnected` | Nothing is bound to the serial port, or there's no such device |
+| −44 | `EndOfFile` | `std::in.read_line`: there's no more. (A plain `Read` returns 0 for that) |
 
 ## SystemErrors: general
 
