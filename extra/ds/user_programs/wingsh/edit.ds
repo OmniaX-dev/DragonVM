@@ -1,0 +1,246 @@
+// edit.ds - typing a command: the line being edited, and the history.
+//
+//     Left, Right, Home, End      move in the line; with Ctrl, Left and Right go a word at a time
+//     Backspace, Delete           a character; with Ctrl, a word
+//     Up, Down                    the commands before this one, and back
+//     Escape                      an empty line
+//     Ctrl+D                      on an empty line: the end ("exit")
+//
+// The terminal has its own, simpler line editing (what std::in.read_line gives). The shell reads
+// the keys itself instead, and draws the line on the terminal where the cursor was: each key only
+// draws from the first character that changed.
+
+const HISTORY_FILE: string = ".wingsh_history";		// in $HOME
+const HISTORY_MAX: u32 = 500;				// commands in the file: with more, when the shell starts,
+const HISTORY_KEEP: u32 = 300;				// only the last ones stay
+const LINE_MAX: u32 = 1000;					// characters in a line (it has to fit on the screen)
+
+// The commands typed, the oldest first: in memory, and in a file that the next shell reads.
+struct History {
+	var lines: std::Vector<std::String>;
+	var path: std::fs::Path;
+
+	// What the file has. (There may be no file, or no way to read it: then it starts empty.)
+	sub load() {
+		this->path = std::fs::home_path() / HISTORY_FILE;
+		std::fs::read_lines(this->path, this->lines);
+		if (this->lines.size() <= HISTORY_MAX)
+			return;
+		var last: std::Vector<std::String>;
+		for (var i: u32 = this->lines.size() - HISTORY_KEEP; i < this->lines.size(); i++) {
+			var line: std::String = this->lines[i];
+			last.push(line);
+		}
+		this->lines = last;
+		// A new file takes the old one's place once it is complete: nothing is lost if it can't be written.
+		var temporary: std::fs::Path = this->path;
+		temporary += ".new";
+		if (std::fs::write_lines(temporary, this->lines) < 0 or std::fs::rename(temporary, this->path, true) < 0)
+			std::fs::remove(temporary);
+	}
+	// A command that was typed: also at the end of the file, at once (other shells add theirs).
+	// Not the same one twice in a row, and not one that starts with a space.
+	sub add(var line: const ref std::String) {
+		if (line.empty() or is_space(line[0]))
+			return;
+		if (not this->lines.empty() and this->lines.back() == line)
+			return;
+		var copy: std::String = line;
+		this->lines.push(copy);
+		copy = line;
+		copy.addChar('\n');
+		std::fs::write_text(this->path, copy, false);
+	}
+};
+
+class LineEditor {
+	priv var m_text: std::String;			// the line
+	priv var m_at: u32 = 0;					// the cursor: before this character (the length: at the end)
+
+	priv var m_history: History*;
+	priv var m_entry: u32 = 0;				// the history's command in the line (its size: the new one)
+	priv var m_draft: std::String;			// the new one, while another is in the line
+
+	// Where it is on the screen: character i is m_start_x + i cells after the start of row m_start_y
+	// (which can be above the screen: the rows scroll).
+	priv var m_start_x: i32 = 0;
+	priv var m_start_y: i32 = 0;
+	priv var m_columns: i32 = 80;
+	priv var m_rows: i32 = 25;
+	priv var m_drawn: u32 = 0;				// how many characters are on the screen
+
+	sub new(var history: ref History) { m_history = &history; }
+
+	// A line, typed where the cursor is now (after the prompt), into out: 0, or EndOfFile (Ctrl+D).
+	sub read(var out: ref std::String) -> i32 {
+		var fd: i32 = std::out.fd();
+		var info: std::tty::Info;
+		var r: i32 = std::tty::get_info(fd, info);
+		if (r < 0)
+			return r;
+		m_columns = cast<i32>(info.columns);
+		m_rows = cast<i32>(info.rows);
+		m_start_x = cast<i32>(info.cursor_x);
+		m_start_y = cast<i32>(info.cursor_y);
+		m_text.clear();
+		m_draft.clear();
+		m_at = 0;
+		m_drawn = 0;
+		m_entry = m_history->lines.size();
+		place_cursor();
+		std::tty::show_cursor(fd, true);
+
+		var key: std::KeyEvent;
+		while (true) {
+			r = std::read_key(key);
+			if (r == std::ProcessErrors.NotPermitted) {		// (not in the foreground any more: until it is again)
+				std::time::sleep(50);
+				continue;
+			}
+			if (r < 0)
+				break;
+			if (key.kind == std::KeyEventKinds.Pressed and (key.code == std::data::KeyCodes.Return or key.code == std::data::KeyCodes.KeyPadEnter))
+				break;
+			if (is_ctrl(key, std::data::KeyCodes.LowerCase_d) and m_text.empty()) {
+				r = std::FileErrors.EndOfFile;
+				break;
+			}
+			handle(key);
+		}
+		m_at = m_text.len();
+		place_cursor();
+		std::tty::show_cursor(fd, false);
+		std::out.nl();
+		out = m_text;
+		return r;
+	}
+
+	priv sub is_ctrl(var key: const ref std::KeyEvent, var code: u32) -> bool {
+		return key.kind == std::KeyEventKinds.Pressed and key.code == code and key.has(std::KeyModifiers.Ctrl);
+	}
+
+	priv sub handle(var key: const ref std::KeyEvent) {
+		if (key.kind == std::KeyEventKinds.Text) {
+			if (key.code >= 32 and key.code != 127 and key.code <= 255 and m_text.len() < LINE_MAX)
+				insert(cast<u8>(key.code));
+			return;
+		}
+		var word: bool = key.has(std::KeyModifiers.Ctrl);		// (a word at a time)
+		switch (key.code) {
+			is std::data::KeyCodes.LeftArrow { move_to(word ? word_start() : (m_at > 0 ? m_at - 1 : 0)); }
+			is std::data::KeyCodes.RightArrow { move_to(word ? word_end() : m_at + 1); }
+			is std::data::KeyCodes.Home { move_to(0); }
+			is std::data::KeyCodes.End { move_to(m_text.len()); }
+			is std::data::KeyCodes.Backspace { erase(word ? word_start() : (m_at > 0 ? m_at - 1 : 0), m_at); }
+			is std::data::KeyCodes.Delete { erase(m_at, word ? word_end() : m_at + 1); }
+			is std::data::KeyCodes.UpArrow { if (m_entry > 0) show_entry(m_entry - 1); }
+			is std::data::KeyCodes.DownArrow { if (m_entry < m_history->lines.size()) show_entry(m_entry + 1); }
+			is std::data::KeyCodes.Escape {
+				m_entry = m_history->lines.size();
+				replace("");
+			}
+		}
+	}
+
+	// ---- Changing the line ----
+	priv sub move_to(var at: u32) {
+		m_at = at < m_text.len() ? at : m_text.len();
+		place_cursor();
+	}
+	priv sub insert(var c: u8) {
+		var rest: std::String = m_text.new_substr(m_at);
+		m_text.substr(0, cast<i32>(m_at));
+		m_text.addChar(c);
+		m_text.add(rest);
+		m_at++;
+		draw(m_at - 1);
+	}
+	// The characters from..to - 1 go, and the cursor is where they were.
+	priv sub erase(var from: u32, var to: u32) {
+		if (to > m_text.len())
+			to = m_text.len();
+		if (from >= to)
+			return;
+		var rest: std::String = m_text.new_substr(to);
+		m_text.substr(0, cast<i32>(from));
+		m_text.add(rest);
+		m_at = from;
+		draw(from);
+	}
+	priv sub replace(var text: const ref std::String) {
+		m_text = text;
+		m_at = m_text.len();
+		draw(0);
+	}
+	// The history's command number i instead of the line (its size: what was being typed).
+	priv sub show_entry(var i: u32) {
+		var newest: u32 = m_history->lines.size();
+		if (m_entry == newest)
+			m_draft = m_text;
+		m_entry = i;
+		if (i == newest)
+			replace(m_draft);
+		else
+			replace(m_history->lines[i]);
+	}
+
+	// ---- Words: runs of letters, digits and _, or of symbols (as in hydra) ----
+	priv sub class_of(var c: u8) -> u32 {			// 0: a space, 1: part of a word, 2: a symbol
+		if (is_space(c))
+			return 0;
+		if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c >= 128)
+			return 1;
+		return 2;
+	}
+	// Where the word before the cursor starts, and where the one after it ends.
+	priv sub word_start() -> u32 {
+		var i: u32 = m_at;
+		while (i > 0 and class_of(m_text[i - 1]) == 0) i--;
+		if (i == 0)
+			return 0;
+		var kind: u32 = class_of(m_text[i - 1]);
+		while (i > 0 and class_of(m_text[i - 1]) == kind) i--;
+		return i;
+	}
+	priv sub word_end() -> u32 {
+		var i: u32 = m_at;
+		while (i < m_text.len() and class_of(m_text[i]) == 0) i++;
+		if (i == m_text.len())
+			return i;
+		var kind: u32 = class_of(m_text[i]);
+		while (i < m_text.len() and class_of(m_text[i]) == kind) i++;
+		return i;
+	}
+
+	// ---- On the screen ----
+	// The terminal's cursor to character i's cell. One past the last row: the rows go up first.
+	priv sub go_to(var i: u32) {
+		var cell: i32 = m_start_x + cast<i32>(i);
+		var y: i32 = m_start_y + cell / m_columns;
+		if (y >= m_rows) {
+			std::tty::set_cursor(std::out.fd(), 0, cast<u32>(m_rows - 1));
+			std::out.nl();
+			m_start_y--;
+			y--;
+		}
+		std::tty::set_cursor(std::out.fd(), cast<u32>(cell % m_columns), cast<u32>(y));
+	}
+	priv inline sub place_cursor() { go_to(m_at); }
+
+	// The line again, from character `from` on, and spaces over what is left of a longer one.
+	priv sub draw(var from: u32) {
+		var text: std::String = m_text.new_substr(from);
+		if (m_drawn > m_text.len())
+			text.addRightPadding(m_drawn - from);
+		if (not text.empty()) {
+			go_to(from);
+			std::out.print(text);
+			// Past the last row, the terminal has scrolled: the line starts higher now.
+			var last: i32 = m_start_y + (m_start_x + cast<i32>(from + text.len()) - 1) / m_columns;
+			if (last >= m_rows)
+				m_start_y -= last - (m_rows - 1);
+		}
+		m_drawn = m_text.len();
+		place_cursor();
+	}
+};
