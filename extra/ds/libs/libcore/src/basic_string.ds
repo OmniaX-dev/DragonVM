@@ -275,7 +275,8 @@ namespace std {
 
 			// s = "text" (and s = other: a copy, with the copy constructor)
 			sub operator=(var s: string) {
-				if (s >= this->c_str() and s <= this->c_str() + this->m_len) {
+				// (No memory: c_str() is the "" literal, which s may be too.)
+				if (this->m_data != null and s >= this->m_data and s <= this->m_data + this->m_len) {
 					// (its own text, or part of it: moved to the start)
 					var n: u32 = strlen(s);
 					memmove(this->m_data, s, n + 1);
@@ -515,6 +516,8 @@ namespace std {
 				return *this;
 			}
 			inline sub add(var s: string) -> ref BasicString<A> { this->add_bytes(s, strlen(s)); return *this; }
+			// n bytes, whatever they are (also 0s; they may be part of this text). false: no memory.
+			inline sub addBytes(var bytes: const void*, var n: u32) -> bool { return this->add_bytes(cast<string>(bytes), n); }
 			// The numbers in decimal.
 			inline sub add(var i: u8) -> ref BasicString<A> { return this->add(cast<u32>(i)); }
 			inline sub add(var i: i8) -> ref BasicString<A> { return this->add(cast<i32>(i)); }

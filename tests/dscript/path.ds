@@ -1,0 +1,253 @@
+// expect-rv: 0
+// std::BasicPath<A> (libcore's path.ds; libstd's std::fs::Path): its parts, joining, normalizing,
+// comparing. The expected results come from a C++ program with the same paths (libstdc++'s
+// std::filesystem::path, on Linux).
+#import("libcore")
+#include(check.ds)
+#include(libs/test_alloc.ds)
+alias Str = std::BasicString<TestAlloc>;
+alias Path = std::BasicPath<TestAlloc>;
+
+var g_case: i32 = 1;		// the line of the tables that fails
+sub same(var a: string, var b: string) -> bool { return std::strcmp(a, b) == 0; }
+sub text_length(var s: const ref Str) -> u32 { return s.len(); }
+
+sub parts(var text: string, var parent: string, var name: string, var stem: string, var extension: string, var normal: string,
+		var components: string, var new_extension: string, var no_name: string, var new_name: string, var root: string, var rest: string) {
+	var p: Path = text;
+	check(g_case, same(p.parent_path(), parent) and same(p.filename(), name) and same(p.stem(), stem) and same(p.extension(), extension));
+	check(g_case, same(p.lexically_normal(), normal) and same(p.root_path(), root) and same(p.relative_path(), rest));
+	check(g_case, p.has_parent_path() == (parent[0] != 0) and p.has_filename() == (name[0] != 0) and p.has_extension() == (extension[0] != 0)
+		and p.has_relative_path() == (rest[0] != 0) and p.is_absolute() == (root[0] != 0) and p.is_relative() != p.is_absolute());
+	var all: Str;
+	auto list = p.components();
+	for (const ref part in list)
+		all.add(part).add("|");
+	check(g_case, all == components);
+	var q = p;
+	check(g_case, same(q.replace_extension("md"), new_extension));
+	q = p;
+	check(g_case, same(q.remove_filename(), no_name));
+	q = p;
+	check(g_case, same(q.replace_filename("zz"), new_name) and same(p, text));
+	g_case++;
+}
+sub pair(var a: string, var b: string, var joined: string, var relative: string, var order: i32) {
+	var p: Path = a;
+	var q: Path = b;
+	var c: i32 = p.compare(q);
+	check(g_case, same(p / q, joined) and same(p.lexically_relative(q), relative));
+	check(g_case, (c < 0 ? -1 : (c > 0 ? 1 : 0)) == order and (p == q) == (order == 0) and (p < q) == (order < 0) and (p != b) == (order != 0));
+	g_case++;
+}
+
+sub tables() {
+	parts("", "", "", "", "", "", "", ".md", "", "zz", "", "");
+	parts("/", "/", "", "", "", "/", "/|", "/.md", "/", "/zz", "/", "");
+	parts("a", "", "a", "a", "", "a", "a|", "a.md", "", "zz", "", "a");
+	parts("/a", "/", "a", "a", "", "/a", "/|a|", "/a.md", "/", "/zz", "/", "a");
+	parts("a/", "a", "", "", "", "a/", "a||", "a/.md", "a/", "a/zz", "", "a/");
+	parts("/a/", "/a", "", "", "", "/a/", "/|a||", "/a/.md", "/a/", "/a/zz", "/", "a/");
+	parts("/a/b", "/a", "b", "b", "", "/a/b", "/|a|b|", "/a/b.md", "/a/", "/a/zz", "/", "a/b");
+	parts("a/b.txt", "a", "b.txt", "b", ".txt", "a/b.txt", "a|b.txt|", "a/b.md", "a/", "a/zz", "", "a/b.txt");
+	parts("/a/b.tar.gz", "/a", "b.tar.gz", "b.tar", ".gz", "/a/b.tar.gz", "/|a|b.tar.gz|", "/a/b.tar.md", "/a/", "/a/zz", "/", "a/b.tar.gz");
+	parts("a//b", "a", "b", "b", "", "a/b", "a|b|", "a//b.md", "a//", "a//zz", "", "a//b");
+	parts("/a//b//", "/a//b", "", "", "", "/a/b/", "/|a|b||", "/a//b//.md", "/a//b//", "/a//b//zz", "/", "a//b//");
+	parts("//a", "/", "a", "a", "", "/a", "/|a|", "//a.md", "//", "//zz", "/", "a");
+	parts(".", "", ".", ".", "", ".", ".|", "..md", "", "zz", "", ".");
+	parts("..", "", "..", "..", "", "..", "..|", "...md", "", "zz", "", "..");
+	parts("./a", ".", "a", "a", "", "a", ".|a|", "./a.md", "./", "./zz", "", "./a");
+	parts("a/.", "a", ".", ".", "", "a/", "a|.|", "a/..md", "a/", "a/zz", "", "a/.");
+	parts("a/..", "a", "..", "..", "", ".", "a|..|", "a/...md", "a/", "a/zz", "", "a/..");
+	parts("a/b/..", "a/b", "..", "..", "", "a/", "a|b|..|", "a/b/...md", "a/b/", "a/b/zz", "", "a/b/..");
+	parts("a/../..", "a/..", "..", "..", "", "..", "a|..|..|", "a/../...md", "a/../", "a/../zz", "", "a/../..");
+	parts("../a", "..", "a", "a", "", "../a", "..|a|", "../a.md", "../", "../zz", "", "../a");
+	parts("../../a/..", "../../a", "..", "..", "", "../..", "..|..|a|..|", "../../a/...md", "../../a/", "../../a/zz", "", "../../a/..");
+	parts("/..", "/", "..", "..", "", "/", "/|..|", "/...md", "/", "/zz", "/", "..");
+	parts("/../a", "/..", "a", "a", "", "/a", "/|..|a|", "/../a.md", "/../", "/../zz", "/", "../a");
+	parts("/a/./b/../c", "/a/./b/..", "c", "c", "", "/a/c", "/|a|.|b|..|c|", "/a/./b/../c.md", "/a/./b/../", "/a/./b/../zz", "/", "a/./b/../c");
+	parts("a/.profile", "a", ".profile", ".profile", "", "a/.profile", "a|.profile|", "a/.profile.md", "a/", "a/zz", "", "a/.profile");
+	parts("a.", "", "a.", "a", ".", "a.", "a.|", "a.md", "", "zz", "", "a.");
+	parts("..a", "", "..a", ".", ".a", "..a", "..a|", "..md", "", "zz", "", "..a");
+	parts("a..", "", "a..", "a.", ".", "a..", "a..|", "a..md", "", "zz", "", "a..");
+	parts("...", "", "...", "..", ".", "...", "...|", "...md", "", "zz", "", "...");
+	parts("/a.b/c", "/a.b", "c", "c", "", "/a.b/c", "/|a.b|c|", "/a.b/c.md", "/a.b/", "/a.b/zz", "/", "a.b/c");
+	parts("a/b/../..", "a/b/..", "..", "..", "", ".", "a|b|..|..|", "a/b/../...md", "a/b/../", "a/b/../zz", "", "a/b/../..");
+	parts("a/b/../../c/", "a/b/../../c", "", "", "", "c/", "a|b|..|..|c||", "a/b/../../c/.md", "a/b/../../c/", "a/b/../../c/zz", "", "a/b/../../c/");
+	parts("./.", ".", ".", ".", "", ".", ".|.|", "./..md", "./", "./zz", "", "./.");
+	parts("../", "..", "", "", "", "..", "..||", "../.md", "../", "../zz", "", "../");
+	parts(".//x/../y/", ".//x/../y", "", "", "", "y/", ".|x|..|y||", ".//x/../y/.md", ".//x/../y/", ".//x/../y/zz", "", ".//x/../y/");
+	pair("", "", "", ".", 0);
+	pair("", "/", "/", "", -1);
+	pair("", "a", "a", "..", -1);
+	pair("", "a/", "a/", "..", -1);
+	pair("", "/a", "/a", "", -1);
+	pair("", "/a/b/c", "/a/b/c", "", -1);
+	pair("", "/a/d", "/a/d", "", -1);
+	pair("", "a/b/c", "a/b/c", "../../..", -1);
+	pair("", "a/d/", "a/d/", "../..", -1);
+	pair("", "../x", "../x", ".", -1);
+	pair("", "..", "..", "", -1);
+	pair("", ".", ".", ".", -1);
+	pair("/", "", "/", "", 1);
+	pair("/", "/", "/", ".", 0);
+	pair("/", "a", "/a", "", 1);
+	pair("/", "a/", "/a/", "", 1);
+	pair("/", "/a", "/a", "..", -1);
+	pair("/", "/a/b/c", "/a/b/c", "../../..", -1);
+	pair("/", "/a/d", "/a/d", "../..", -1);
+	pair("/", "a/b/c", "/a/b/c", "", 1);
+	pair("/", "a/d/", "/a/d/", "", 1);
+	pair("/", "../x", "/../x", "", 1);
+	pair("/", "..", "/..", "", 1);
+	pair("/", ".", "/.", "", 1);
+	pair("a", "", "a/", "a", 1);
+	pair("a", "/", "/", "", -1);
+	pair("a", "a", "a/a", ".", 0);
+	pair("a", "a/", "a/a/", ".", -1);
+	pair("a", "/a", "/a", "", -1);
+	pair("a", "/a/b/c", "/a/b/c", "", -1);
+	pair("a", "/a/d", "/a/d", "", -1);
+	pair("a", "a/b/c", "a/a/b/c", "../..", -1);
+	pair("a", "a/d/", "a/a/d/", "..", -1);
+	pair("a", "../x", "a/../x", "a", 1);
+	pair("a", "..", "a/..", "", 1);
+	pair("a", ".", "a/.", "a", 1);
+	pair("a/", "", "a/", "a/", 1);
+	pair("a/", "/", "/", "", -1);
+	pair("a/", "a", "a/a", ".", 1);
+	pair("a/", "a/", "a/a/", ".", 0);
+	pair("a/", "/a", "/a", "", -1);
+	pair("a/", "/a/b/c", "/a/b/c", "", -1);
+	pair("a/", "/a/d", "/a/d", "", -1);
+	pair("a/", "a/b/c", "a/a/b/c", "../../", -1);
+	pair("a/", "a/d/", "a/a/d/", "../", -1);
+	pair("a/", "../x", "a/../x", "a/", 1);
+	pair("a/", "..", "a/..", "", 1);
+	pair("a/", ".", "a/.", "a/", 1);
+	pair("/a", "", "/a/", "", 1);
+	pair("/a", "/", "/", "a", 1);
+	pair("/a", "a", "/a/a", "", 1);
+	pair("/a", "a/", "/a/a/", "", 1);
+	pair("/a", "/a", "/a", ".", 0);
+	pair("/a", "/a/b/c", "/a/b/c", "../..", -1);
+	pair("/a", "/a/d", "/a/d", "..", -1);
+	pair("/a", "a/b/c", "/a/a/b/c", "", 1);
+	pair("/a", "a/d/", "/a/a/d/", "", 1);
+	pair("/a", "../x", "/a/../x", "", 1);
+	pair("/a", "..", "/a/..", "", 1);
+	pair("/a", ".", "/a/.", "", 1);
+	pair("/a/b/c", "", "/a/b/c/", "", 1);
+	pair("/a/b/c", "/", "/", "a/b/c", 1);
+	pair("/a/b/c", "a", "/a/b/c/a", "", 1);
+	pair("/a/b/c", "a/", "/a/b/c/a/", "", 1);
+	pair("/a/b/c", "/a", "/a", "b/c", 1);
+	pair("/a/b/c", "/a/b/c", "/a/b/c", ".", 0);
+	pair("/a/b/c", "/a/d", "/a/d", "../b/c", -1);
+	pair("/a/b/c", "a/b/c", "/a/b/c/a/b/c", "", 1);
+	pair("/a/b/c", "a/d/", "/a/b/c/a/d/", "", 1);
+	pair("/a/b/c", "../x", "/a/b/c/../x", "", 1);
+	pair("/a/b/c", "..", "/a/b/c/..", "", 1);
+	pair("/a/b/c", ".", "/a/b/c/.", "", 1);
+	pair("/a/d", "", "/a/d/", "", 1);
+	pair("/a/d", "/", "/", "a/d", 1);
+	pair("/a/d", "a", "/a/d/a", "", 1);
+	pair("/a/d", "a/", "/a/d/a/", "", 1);
+	pair("/a/d", "/a", "/a", "d", 1);
+	pair("/a/d", "/a/b/c", "/a/b/c", "../../d", 1);
+	pair("/a/d", "/a/d", "/a/d", ".", 0);
+	pair("/a/d", "a/b/c", "/a/d/a/b/c", "", 1);
+	pair("/a/d", "a/d/", "/a/d/a/d/", "", 1);
+	pair("/a/d", "../x", "/a/d/../x", "", 1);
+	pair("/a/d", "..", "/a/d/..", "", 1);
+	pair("/a/d", ".", "/a/d/.", "", 1);
+	pair("a/b/c", "", "a/b/c/", "a/b/c", 1);
+	pair("a/b/c", "/", "/", "", -1);
+	pair("a/b/c", "a", "a/b/c/a", "b/c", 1);
+	pair("a/b/c", "a/", "a/b/c/a/", "b/c", 1);
+	pair("a/b/c", "/a", "/a", "", -1);
+	pair("a/b/c", "/a/b/c", "/a/b/c", "", -1);
+	pair("a/b/c", "/a/d", "/a/d", "", -1);
+	pair("a/b/c", "a/b/c", "a/b/c/a/b/c", ".", 0);
+	pair("a/b/c", "a/d/", "a/b/c/a/d/", "../b/c", -1);
+	pair("a/b/c", "../x", "a/b/c/../x", "a/b/c", 1);
+	pair("a/b/c", "..", "a/b/c/..", "", 1);
+	pair("a/b/c", ".", "a/b/c/.", "a/b/c", 1);
+	pair("a/d/", "", "a/d/", "a/d/", 1);
+	pair("a/d/", "/", "/", "", -1);
+	pair("a/d/", "a", "a/d/a", "d/", 1);
+	pair("a/d/", "a/", "a/d/a/", "d/", 1);
+	pair("a/d/", "/a", "/a", "", -1);
+	pair("a/d/", "/a/b/c", "/a/b/c", "", -1);
+	pair("a/d/", "/a/d", "/a/d", "", -1);
+	pair("a/d/", "a/b/c", "a/d/a/b/c", "../../d/", 1);
+	pair("a/d/", "a/d/", "a/d/a/d/", ".", 0);
+	pair("a/d/", "../x", "a/d/../x", "a/d/", 1);
+	pair("a/d/", "..", "a/d/..", "", 1);
+	pair("a/d/", ".", "a/d/.", "a/d/", 1);
+	pair("../x", "", "../x/", "../x", 1);
+	pair("../x", "/", "/", "", -1);
+	pair("../x", "a", "../x/a", "../../x", -1);
+	pair("../x", "a/", "../x/a/", "../../x", -1);
+	pair("../x", "/a", "/a", "", -1);
+	pair("../x", "/a/b/c", "/a/b/c", "", -1);
+	pair("../x", "/a/d", "/a/d", "", -1);
+	pair("../x", "a/b/c", "../x/a/b/c", "../../../../x", -1);
+	pair("../x", "a/d/", "../x/a/d/", "../../../x", -1);
+	pair("../x", "../x", "../x/../x", ".", 0);
+	pair("../x", "..", "../x/..", "x", 1);
+	pair("../x", ".", "../x/.", "../x", 1);
+	pair("..", "", "../", "..", 1);
+	pair("..", "/", "/", "", -1);
+	pair("..", "a", "../a", "../..", -1);
+	pair("..", "a/", "../a/", "../..", -1);
+	pair("..", "/a", "/a", "", -1);
+	pair("..", "/a/b/c", "/a/b/c", "", -1);
+	pair("..", "/a/d", "/a/d", "", -1);
+	pair("..", "a/b/c", "../a/b/c", "../../../..", -1);
+	pair("..", "a/d/", "../a/d/", "../../..", -1);
+	pair("..", "../x", "../../x", "..", -1);
+	pair("..", "..", "../..", ".", 0);
+	pair("..", ".", "../.", "..", 1);
+	pair(".", "", "./", ".", 1);
+	pair(".", "/", "/", "", -1);
+	pair(".", "a", "./a", "../.", -1);
+	pair(".", "a/", "./a/", "../.", -1);
+	pair(".", "/a", "/a", "", -1);
+	pair(".", "/a/b/c", "/a/b/c", "", -1);
+	pair(".", "/a/d", "/a/d", "", -1);
+	pair(".", "a/b/c", "./a/b/c", "../../../.", -1);
+	pair(".", "a/d/", "./a/d/", "../../.", -1);
+	pair(".", "../x", "./../x", ".", -1);
+	pair(".", "..", "./..", "", -1);
+	pair(".", ".", "./.", ".", 0);
+}
+
+sub main() -> i32 {
+	tables();
+	{
+		var p: Path = "/home";
+		var s: Str = "notes";
+		var q = p / s / "a.txt";				// a String, a literal
+		check(500, q == "/home/notes/a.txt" and q == "/home//notes/a.txt" and q != "/home/notes/a.txt/");
+		check(501, text_length(q) == 17);		// a Path where a String is expected
+		check(502, q.hash() == Path.new("//home/notes//a.txt").hash());
+		q += ".bak";
+		check(503, same(q, "/home/notes/a.txt.bak") and q.stem() == "a.txt");
+		q /= q.filename();
+		check(504, same(q, "/home/notes/a.txt.bak/a.txt.bak"));
+		q.append(q.c_str() + 1);				// (its own text)
+		check(505, same(q, "/home/notes/a.txt.bak/a.txt.bak/home/notes/a.txt.bak/a.txt.bak"));
+		q.replace_extension();
+		check(506, q.filename() == "a.txt");
+		q = s;
+		check(507, q == "notes" and q.len() == 5);
+		q.clear();
+		check(508, q.empty() and q == "" and q.components().empty());
+		var bytes: Str = "ab";					// String.addBytes: zeros too, and its own text
+		check(509, bytes.addBytes("c\0d", 3) and bytes.len() == 5 and bytes[3] == 0 and bytes[4] == 'd');
+		check(510, bytes.addBytes(bytes.c_str(), 5) and bytes.len() == 10 and bytes[9] == 'd' and bytes.c_str()[10] == 0);
+	}
+	check(511, TestAlloc.live() == 0);
+	return result();
+}

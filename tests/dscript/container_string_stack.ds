@@ -12,6 +12,9 @@ sub main() -> i32 {
 	{
 		var e: Str;
 		check(1, e.empty() and e.len() == 0 and std::strcmp(e.c_str(), "") == 0 and e == "");
+		e = "";									// (what c_str() gives while it has no memory)
+		e = e.c_str();
+		check(1, e.empty() and e == "");
 		var s: Str = "Hello";
 		check(2, s.len() == 5 and s == "Hello" and takes_string(s) == 5);
 		s += ", ";

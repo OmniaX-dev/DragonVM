@@ -5,6 +5,7 @@
 #include(os/file.ds)
 #include(os/stdio.ds)
 #include(os/dir.ds)
+#include(os/filesystem.ds)
 #include(os/video.ds)
 #include(os/console.ds)
 #include(os/serial.ds)

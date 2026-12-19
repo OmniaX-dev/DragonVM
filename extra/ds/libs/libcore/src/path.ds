@@ -1,0 +1,341 @@
+// path.ds - std::BasicPath<A>: a file's path, and its parts (A: the allocator, as BasicString's).
+// libstd's std::fs::Path is BasicPath<std::MallocAllocator>.
+//
+//     var p: std::fs::Path = "/home/notes/todo.txt";
+//     p.parent_path();                     // "/home/notes"
+//     p.filename();                        // "todo.txt"
+//     p.stem();                            // "todo"
+//     p.extension();                       // ".txt"
+//     var q = p.parent_path() / "old" / p.filename();      // "/home/notes/old/todo.txt"
+//     q.replace_extension("bak");          // "/home/notes/old/todo.bak" (q itself changes)
+//
+// It is C++'s std::filesystem::path, with the same names and results (on Linux: '/' between the
+// parts, "/..." is absolute). It only works on the text: nothing here looks at the disk, and the
+// file doesn't have to exist (what does is in libstd: os/filesystem.ds).
+//
+// A Path is a string where one is expected, and a String too (a copy of it), so it can be given to
+// any sub that takes a path as text: std::fs::open(p), std::print(p), ...
+//
+// Two paths are equal when their parts are: "a//b" == "a/b". But "a/" != "a": the first has an
+// empty filename.
+namespace std {
+	template(A) {
+		struct BasicPath {
+			// Walks a text's parts, without copying them: "/a//b/" is "/", "a", "b", "".
+			priv struct Walker {
+				var text: string;
+				var at: u32;				// where the next part starts
+				var start: u32;				// the part next() found: text[start], len bytes
+				var len: u32;
+				var last_empty: bool;		// the text ends with a '/' after a name: one more part, ""
+
+				sub new(var text: string) { this->text = text; this->at = 0; this->start = 0; this->len = 0; this->last_empty = false; }
+				// false: there are no more.
+				sub next() -> bool {
+					this->start = this->at;
+					this->len = 0;
+					if (this->text[this->at] == 0) {
+						var more: bool = this->last_empty;
+						this->last_empty = false;
+						return more;
+					}
+					if (this->text[this->at] == '/') {		// (only at the start: the root)
+						this->len = 1;
+						this->skip_slashes();
+						return true;
+					}
+					while (this->text[this->at] != 0 and this->text[this->at] != '/')
+						this->at++;
+					this->len = this->at - this->start;
+					if (this->text[this->at] == '/') {
+						this->skip_slashes();
+						this->last_empty = this->text[this->at] == 0;
+					}
+					return true;
+				}
+				sub skip_slashes() {
+					while (this->text[this->at] == '/')
+						this->at++;
+				}
+				readonly sub is(var what: string) -> bool {
+					for (var i: u32 = 0; i < this->len; i++)
+						if (what[i] != this->text[this->start + i])		// (also where what ends)
+							return false;
+					return what[this->len] == 0;
+				}
+				readonly sub same(var o: const ref Walker) -> bool {
+					if (this->len != o.len)
+						return false;
+					for (var i: u32 = 0; i < this->len; i++)
+						if (this->text[this->start + i] != o.text[o.start + i])
+							return false;
+					return true;
+				}
+			};
+
+			priv var m_text: BasicString<A>;
+
+			sub new() { }
+			implicit sub new(var text: string) { this->m_text = text; }
+			implicit sub new(var text: const ref BasicString<A>) { this->m_text = text; }
+
+			// ---- The text ----
+			readonly inline sub c_str() -> string { return this->m_text.c_str(); }
+			readonly inline sub str() -> const ref BasicString<A> { return this->m_text; }
+			readonly inline sub len() -> u32 { return this->m_text.len(); }
+			readonly inline sub empty() -> bool { return this->m_text.empty(); }
+			inline sub clear() { this->m_text.clear(); }
+			implicit readonly inline sub operator cast() -> string { return this->m_text.c_str(); }
+			implicit readonly inline sub operator cast() -> BasicString<A> { return this->m_text; }
+
+			// ---- Putting paths together ----
+			// With a '/' between them, if there is none yet. An absolute other replaces all of it
+			// ("/home" / "/bin" is "/bin"): what it is, seen from this one.
+			sub append(var other: string) -> ref BasicPath<A> {
+				if (other[0] == '/') {
+					this->m_text = other;
+					return *this;
+				}
+				// (other may be this path's own text: it would move when the '/' is added)
+				var copy: BasicString<A> = other;
+				if (this->has_filename())
+					this->m_text.addChar('/');
+				this->m_text.add(copy);
+				return *this;
+			}
+			inline sub operator/=(var other: string) -> ref BasicPath<A> { return this->append(other); }
+			readonly sub operator/(var other: string) -> BasicPath<A> {
+				var p: BasicPath<A> = *this;
+				p.append(other);
+				return p;
+			}
+			// The text as it is, without a '/': path += ".bak".
+			sub operator+=(var text: string) -> ref BasicPath<A> {
+				this->m_text.add(text);
+				return *this;
+			}
+
+			// ---- Its parts (has_...: whether it's not empty) ----
+			// The last part: "" when the path ends with a '/'.
+			readonly sub filename() -> BasicPath<A> {
+				var p: BasicPath<A> = this->c_str() + this->name_start();
+				return p;
+			}
+			// The path without its last part: "/a/b" -> "/a", "/a" -> "/", "/a/b/" -> "/a/b", "a" -> "".
+			readonly sub parent_path() -> BasicPath<A> {
+				var end: u32 = this->name_start();
+				while (end > 1 and this->m_text[end - 1] == '/')
+					end--;							// (the root's '/' stays)
+				var p: BasicPath<A> = this->m_text.new_substr(0, cast<i32>(end));
+				return p;
+			}
+			// The filename's last '.' and what follows: "a.tar.gz" -> ".gz". None: "", also for
+			// ".", ".." and a name that only starts with one (".profile").
+			readonly sub extension() -> BasicPath<A> {
+				var p: BasicPath<A> = this->c_str() + this->extension_start();
+				return p;
+			}
+			// The filename without its extension: "a.tar.gz" -> "a.tar".
+			readonly sub stem() -> BasicPath<A> {
+				var p: BasicPath<A> = this->m_text.new_substr(this->name_start(), cast<i32>(this->extension_start()));
+				return p;
+			}
+			// "/" when it's absolute, otherwise "".
+			readonly sub root_path() -> BasicPath<A> {
+				var p: BasicPath<A> = this->is_absolute() ? "/" : "";
+				return p;
+			}
+			// The path without the root: "/a/b" -> "a/b".
+			readonly sub relative_path() -> BasicPath<A> {
+				var i: u32 = 0;
+				while (this->m_text[i] == '/')
+					i++;
+				var p: BasicPath<A> = this->c_str() + i;
+				return p;
+			}
+			// All of them, the root too: "/a/b" -> "/", "a", "b" (and "" if it ends with a '/').
+			readonly sub components() -> BasicVector<BasicPath<A>, A> {
+				var parts: BasicVector<BasicPath<A>, A>;
+				var w: Walker(this->c_str());
+				while (w.next()) {
+					var part: BasicPath<A> = this->m_text.new_substr(w.start, cast<i32>(w.start + w.len));
+					parts.push(part);
+				}
+				return parts;
+			}
+
+			readonly inline sub is_absolute() -> bool { return this->c_str()[0] == '/'; }
+			readonly inline sub is_relative() -> bool { return not this->is_absolute(); }
+			readonly inline sub has_root_path() -> bool { return this->is_absolute(); }
+			readonly inline sub has_filename() -> bool { return this->name_start() < this->len(); }
+			readonly inline sub has_stem() -> bool { return this->has_filename(); }
+			readonly inline sub has_extension() -> bool { return this->extension_start() < this->len(); }
+			readonly inline sub has_parent_path() -> bool { return this->is_absolute() or this->name_start() > 0; }
+			readonly inline sub has_relative_path() -> bool {
+				var i: u32 = 0;
+				while (this->m_text[i] == '/')
+					i++;
+				return i < this->len();
+			}
+
+			// ---- Changing it (they return the path, for chaining) ----
+			// "/a/b.txt" -> "/a/"
+			sub remove_filename() -> ref BasicPath<A> {
+				this->m_text.substr(0, cast<i32>(this->name_start()));
+				return *this;
+			}
+			// "/a/b.txt", "c" -> "/a/c"
+			sub replace_filename(var name: string) -> ref BasicPath<A> {
+				var copy: BasicString<A> = name;
+				this->remove_filename();
+				return this->append(copy);
+			}
+			// With or without its '.': "a.txt", "md" -> "a.md". "": the extension is removed.
+			sub replace_extension(var extension: string = "") -> ref BasicPath<A> {
+				var copy: BasicString<A> = extension;
+				this->m_text.substr(0, cast<i32>(this->extension_start()));
+				if (not copy.empty() and copy[0] != '.')
+					this->m_text.addChar('.');
+				this->m_text.add(copy);
+				return *this;
+			}
+
+			// ---- Only from the text ----
+			// Without ".", "a/.." and "//": "/a/./b/../c" -> "/a/c". Nothing left: ".". A '/' at the
+			// end stays ("a/b/.." -> "a/": it says that it's a directory).
+			readonly sub lexically_normal() -> BasicPath<A> {
+				var p: BasicPath<A>;
+				if (this->empty())
+					return p;
+				var names: u32 = 0;					// in p, that a ".." can take out
+				var directory: bool = false;		// p gets a '/' at the end
+				var w: Walker(this->c_str());
+				while (w.next()) {
+					if (w.is("/"))
+						p.m_text = "/";
+					else if (w.len == 0 or w.is("."))
+						directory = true;
+					else if (w.is("..") and (names > 0 or this->is_absolute())) {
+						if (names > 0) {
+							p = p.parent_path();
+							names--;
+						}							// (the root's ".." is the root)
+						directory = true;
+					}
+					else {
+						if (not w.is(".."))
+							names++;
+						directory = false;
+						p.append(this->m_text.new_substr(w.start, cast<i32>(w.start + w.len)));
+					}
+				}
+				if (p.empty())
+					p.m_text = ".";
+				else if (directory and names > 0)
+					p.append("");
+				return p;
+			}
+			// How to get from base to this path: "/a/d" from "/a/b/c" is "../../d"; "." when they
+			// are the same. "": there is no way to tell (one is absolute and the other isn't, or
+			// base goes up with a ".." that this one doesn't have).
+			readonly sub lexically_relative(var base: const ref BasicPath<A>) -> BasicPath<A> {
+				var p: BasicPath<A>;
+				if (this->is_absolute() != base.is_absolute())
+					return p;
+				var a: Walker(this->c_str());
+				var b: Walker(base.c_str());
+				var more_a: bool = a.next();
+				var more_b: bool = b.next();
+				while (more_a and more_b and a.same(b)) {		// what they have in common
+					more_a = a.next();
+					more_b = b.next();
+				}
+				if (not more_a and not more_b) {
+					p.m_text = ".";
+					return p;
+				}
+				var up: i32 = 0;
+				while (more_b) {
+					if (b.is(".."))
+						up--;
+					else if (b.len > 0 and not b.is("."))
+						up++;
+					more_b = b.next();
+				}
+				if (up < 0)
+					return p;
+				if (up == 0 and (not more_a or a.len == 0)) {
+					p.m_text = ".";
+					return p;
+				}
+				for (var i: i32 = 0; i < up; i++)
+					p.append("..");
+				while (more_a) {
+					p.append(this->m_text.new_substr(a.start, cast<i32>(a.start + a.len)));
+					more_a = a.next();
+				}
+				return p;
+			}
+
+			// ---- Comparing (by their parts) ----
+			// < 0, 0 or > 0: this one comes before the other, is the same, comes after.
+			// (Relative paths come before absolute ones.)
+			readonly sub compare(var other: string) -> i32 {
+				if (this->is_absolute() != (other[0] == '/'))
+					return this->is_absolute() ? 1 : -1;
+				var a: Walker(this->c_str());
+				var b: Walker(other);
+				while (true) {
+					var more_a: bool = a.next();
+					var more_b: bool = b.next();
+					if (not more_a or not more_b)
+						return cast<i32>(more_a) - cast<i32>(more_b);
+					for (var i: u32 = 0; i < a.len and i < b.len; i++) {
+						var d: i32 = cast<i32>(a.text[a.start + i]) - cast<i32>(b.text[b.start + i]);
+						if (d != 0)
+							return d;
+					}
+					if (a.len != b.len)
+						return a.len < b.len ? -1 : 1;
+				}
+				return 0;
+			}
+			readonly inline sub operator==(var other: string) -> bool { return this->compare(other) == 0; }
+			readonly inline sub operator!=(var other: string) -> bool { return this->compare(other) != 0; }
+			readonly inline sub operator<(var other: string) -> bool { return this->compare(other) < 0; }
+			// (A HashMap's key: equal paths have the same hash.)
+			readonly sub hash() -> u32 {
+				var h: u32 = 0;
+				var w: Walker(this->c_str());
+				while (w.next()) {
+					for (var i: u32 = 0; i < w.len; i++)
+						h = h * 31 + w.text[w.start + i];
+					h = h * 31 + '/';
+				}
+				return std::hash_u32(h);
+			}
+
+			// ---- (inside) ----
+			// Where the filename starts (len(): there is none).
+			priv readonly sub name_start() -> u32 {
+				var i: u32 = this->len();
+				while (i > 0 and this->m_text[i - 1] != '/')
+					i--;
+				return i;
+			}
+			// Where the extension starts, at its '.' (len(): there is none).
+			priv readonly sub extension_start() -> u32 {
+				var start: u32 = this->name_start();
+				var i: u32 = this->len();
+				if (i - start == 2 and this->m_text[start] == '.' and this->m_text[start + 1] == '.')
+					return i;
+				while (i > start + 1) {
+					i--;
+					if (this->m_text[i] == '.')
+						return i;
+				}
+				return this->len();
+			}
+		};
+	}
+}

@@ -1,0 +1,413 @@
+// The file system, with paths: what ostd::FileSystem and C++'s std::filesystem offer, on top of the
+// calls of file.ds and dir.ds (which are part of it: exists, is_file, is_dir, make_dirs, rename, ...).
+//
+//     var file: std::fs::Path = std::fs::home_path() / "notes" / "todo.txt";
+//     std::fs::make_dirs(file.parent_path());
+//     std::fs::write_text(file, "buy milk\n");
+//
+//     var lines: std::Vector<std::String>;
+//     var r: i32 = std::fs::read_lines(file, lines);
+//     if (r < 0) std::print(std::error_name(r));
+//
+//     var sources: std::Vector<std::fs::Path>;
+//     std::fs::list_files("/home", sources, true);             // also in the directories in it
+//     for (const ref p in sources)
+//         if (p.extension() == ".ds") std::print(p);
+//
+// Path (libcore's path.ds) is the path itself, and its parts. Every sub here takes a Path, a String
+// or a literal. Those that can fail return an i32: >= 0 for success, or an error < 0.
+#include(file.ds)
+#include(dir.ds)
+#include(env.ds)
+#include(../containers.ds)
+
+namespace std::fs {
+	alias Path = BasicPath<MallocAllocator>;
+
+	// ---- Where things are ----
+
+	// The working directory ("" when there is no memory).
+	sub current_path() -> Path {
+		var text: std::String;
+		get_cwd(text);
+		return Path.new(text);
+	}
+	// The user's directory: the variable HOME ("/" when it isn't set).
+	sub home_path() -> Path {
+		var text: std::String;
+		if (not std::env::get("HOME", text) or text.empty())
+			text = "/";
+		return Path.new(text);
+	}
+	// The path from the root, without ".", ".." and "//", and no '/' at the end: what the kernel
+	// makes of it. It doesn't have to exist ("" stays "").
+	sub absolute(var path: const ref std::String) -> Path {
+		var p: Path = path;
+		if (p.empty())
+			return p;
+		p = (current_path() / path).lexically_normal();
+		if (not p.has_filename())
+			p = p.parent_path();
+		return p;
+	}
+	// absolute(path) into out, when it exists: 0, or the error (NotFound, ...).
+	sub canonical(var path: const ref std::String, var out: ref Path) -> i32 {
+		var info: FileInfo;
+		var r: i32 = stat(path, info);
+		if (r >= 0)
+			out = absolute(path);
+		return r < 0 ? r : Ok;
+	}
+	// How to get to path from base (a directory): relative("/home/a/x", "/home/b") is "../a/x".
+	sub relative(var path: const ref std::String, var base: const ref std::String) -> Path {
+		return absolute(path).lexically_relative(absolute(base));
+	}
+	// From the working directory.
+	inline sub relative(var path: const ref std::String) -> Path { return relative(path, "."); }
+
+	// ---- What is there ----
+
+	// What a path can be used for (path_status).
+	enum PathStatus: u32 {
+		Invalid = 0,						// nothing can be there (its directory doesn't exist, a bad name)
+		ExistingDirectory = 1,
+		ExistingFile = 2,					// (or a device)
+		ValidNewPath = 3					// nothing there: a file or a directory can be made
+	};
+	namespace __internal {
+		// The directory it would be in exists, and its name isn't too long.
+		sub has_place(var path: const ref std::String) -> bool {
+			var p: Path = absolute(path);
+			return p.has_filename() and p.len() < MaxPath and p.filename().len() <= MaxName and is_dir(p.parent_path());
+		}
+	}
+	sub path_status(var path: const ref std::String) -> PathStatus {
+		var type: FileTypes = type_of(path);
+		if (type == FileTypes.Directory)
+			return PathStatus.ExistingDirectory;
+		if (type != FileTypes.None)
+			return PathStatus.ExistingFile;
+		return __internal::has_place(path) ? PathStatus.ValidNewPath : PathStatus.Invalid;
+	}
+	// Can a file be written there? (a new one, or one that exists)
+	sub is_valid_file_path(var path: const ref std::String) -> bool {
+		var type: FileTypes = type_of(path);
+		return type == FileTypes.File or (type == FileTypes.None and __internal::has_place(path));
+	}
+	// Can a directory be made there? (nothing has the name yet)
+	inline sub is_valid_dir_path(var path: const ref std::String) -> bool {
+		return path_status(path) == PathStatus.ValidNewPath;
+	}
+	// Both names are the same file or directory (also two hard links). false if one doesn't exist.
+	sub equivalent(var a: const ref std::String, var b: const ref std::String) -> bool {
+		var info_a: FileInfo;
+		var info_b: FileInfo;
+		if (stat(a, info_a) < 0 or stat(b, info_b) < 0)
+			return false;
+		if (info_a.inode == 0 or info_b.inode == 0)			// (devices have no inode: their names)
+			return info_a.inode == info_b.inode and absolute(a) == absolute(b);
+		return info_a.inode == info_b.inode;
+	}
+	// A file's bytes, or an error (IsDir, ...).
+	sub file_size(var path: const ref std::String) -> i32 {
+		var info: FileInfo;
+		var r: i32 = stat(path, info);
+		if (r < 0)
+			return r;
+		return info.type == FileTypes.Directory ? FsErrors.IsDir : cast<i32>(info.size);
+	}
+	// When it was last written, in seconds (Unix time, for std::time::DateTime), into out.
+	sub last_write_time(var path: const ref std::String, var out: ref u32) -> i32 {
+		var info: FileInfo;
+		var r: i32 = stat(path, info);
+		if (r >= 0)
+			out = info.modified;
+		return r < 0 ? r : Ok;
+	}
+	// A file of 0 bytes, or a directory with nothing in it. false also when it doesn't exist.
+	sub is_empty(var path: const ref std::String) -> bool {
+		if (not is_dir(path))
+			return file_size(path) == 0;
+		var fd: i32 = open_dir(path);
+		if (fd < 0)
+			return false;
+		var entry: DirEntry;
+		var r: i32 = read_dir(fd, entry);
+		close(fd);
+		return r == 0;
+	}
+
+	// ---- What is in a directory ----
+
+	namespace __internal {
+		// The entries of dir added to out: files (everything that isn't a directory), dirs, or both.
+		sub list_into(var dir: const ref Path, var out: ref std::Vector<Path>, var files: bool, var dirs: bool, var recursive: bool) -> i32 {
+			// (All the names first: the directory is closed while those in it are read.)
+			var entries: std::Vector<DirEntry>;
+			var r: i32 = list_dir(dir, entries);
+			if (r < 0)
+				return r;
+			for (const ref e in entries) {
+				var is_directory: bool = e.type == FileTypes.Directory;
+				var p: Path = dir / cast<string>(&e.name[0]);
+				if (is_directory ? dirs : files) {
+					var copy: Path = p;
+					if (not out.push(copy))
+						return SystemErrors.NoMemory;
+				}
+				if (recursive and is_directory) {
+					r = list_into(p, out, files, dirs, true);
+					if (r < 0)
+						return r;
+				}
+			}
+			return Ok;
+		}
+		sub list(var dir: const ref std::String, var out: ref std::Vector<Path>, var files: bool, var dirs: bool, var recursive: bool) -> i32 {
+			out.clear();
+			var r: i32 = list_into(Path.new(dir), out, files, dirs, recursive);
+			return r < 0 ? r : cast<i32>(out.size());
+		}
+	}
+	// The paths of what is in dir (dir / name) into out, replacing what it had: how many, or an
+	// error. recursive: also what is in the directories in it, each one right after its directory.
+	// (list_dir, in dir.ds, gives the names with their sizes.)
+	inline sub list_paths(var dir: const ref std::String, var out: ref std::Vector<Path>, var recursive: bool = false) -> i32 {
+		return __internal::list(dir, out, true, true, recursive);
+	}
+	// Only the files.
+	inline sub list_files(var dir: const ref std::String, var out: ref std::Vector<Path>, var recursive: bool = false) -> i32 {
+		return __internal::list(dir, out, true, false, recursive);
+	}
+	// Only the directories.
+	inline sub list_directories(var dir: const ref std::String, var out: ref std::Vector<Path>, var recursive: bool = false) -> i32 {
+		return __internal::list(dir, out, false, true, recursive);
+	}
+
+	// ---- Making, copying, deleting ----
+
+	// The file exists from now on: an empty one is made if there was none. truncate: one that was
+	// there is emptied. Its directory must exist (make_dirs). 0, or an error.
+	sub ensure_file(var path: const ref std::String, var truncate: bool = true) -> i32 {
+		var fd: i32 = open(path, OpenMode.Write | OpenMode.Create | (truncate ? OpenMode.Truncate : 0));
+		return fd < 0 ? fd : close(fd);
+	}
+	// A file (IsDir: it's a directory).
+	sub delete_file(var path: const ref std::String) -> i32 {
+		return is_dir(path) ? FsErrors.IsDir : remove(path);
+	}
+	// A directory with everything in it (NotDir: it isn't one). Careful: nothing asks.
+	sub delete_dir(var path: const ref std::String) -> i32 {
+		var type: FileTypes = type_of(path);
+		if (type != FileTypes.None and type != FileTypes.Directory)
+			return FsErrors.NotDir;
+		return remove_all(path);				// (NotFound, ...: its own error)
+	}
+	// Cuts or grows a file to size bytes (what is new is 0).
+	sub resize_file(var path: const ref std::String, var size: u32) -> i32 {
+		var fd: i32 = open(path, OpenMode.Write);
+		if (fd < 0)
+			return fd;
+		var r: i32 = truncate(fd, size);
+		close(fd);
+		return r;
+	}
+
+	namespace __internal {
+		const CHUNK: u32 = 16384;				// bytes a call when reading and writing whole files
+
+		// All of it (a write may take less than it was given): 0, or an error.
+		sub write_all(var fd: i32, var data: const u8*, var size: u32) -> i32 {
+			while (size > 0) {
+				var n: i32 = write(fd, data, size);
+				if (n < 0)
+					return n;
+				if (n == 0)
+					return FsErrors.NoSpace;
+				data += n;
+				size -= n;
+			}
+			return Ok;
+		}
+		// Closes fd: r, or the error of closing it.
+		sub finish(var fd: i32, var r: i32) -> i32 {
+			var closed: i32 = close(fd);
+			return r < 0 ? r : closed;
+		}
+		sub open_to_write(var path: const ref std::String, var truncate: bool) -> i32 {
+			return open(path, truncate ? OpenMode.NewFile : OpenMode.AppendFile);
+		}
+	}
+
+	// The file's contents to another file. to is the new file's path, not the directory to put it
+	// in. Exists if it's there, unless overwrite. A copy that fails halfway is removed.
+	sub copy_file(var from: const ref std::String, var to: const ref std::String, var overwrite: bool = false) -> i32 {
+		var type: FileTypes = type_of(from);
+		if (type == FileTypes.Directory)
+			return FsErrors.IsDir;
+		if (type == FileTypes.Device)
+			return FileErrors.NotSupported;
+		if (equivalent(from, to))
+			return FsErrors.Exists;				// (the same file: writing to it would empty it first)
+		var in: i32 = open(from);
+		if (in < 0)
+			return in;
+		defer close(in);
+		var buffer: u8* = cast<u8*>(std::malloc(__internal::CHUNK));
+		if (buffer == null)
+			return SystemErrors.NoMemory;
+		defer std::free(buffer);
+		var out: i32 = open(to, OpenMode.NewFile | (overwrite ? 0 : OpenMode.Exclusive));
+		if (out < 0)
+			return out;
+		var r: i32 = read(in, buffer, __internal::CHUNK);
+		while (r > 0) {
+			r = __internal::write_all(out, buffer, cast<u32>(r));
+			if (r >= 0)
+				r = read(in, buffer, __internal::CHUNK);
+		}
+		r = __internal::finish(out, r);
+		if (r < 0)
+			remove(to);
+		return r;
+	}
+	// A file, or a directory with everything in it ("cp -r"). to is the copy's path; a directory
+	// that is there already gets what is missing in it (the files that are there: Exists, unless
+	// overwrite). Stops at the first error (what was copied until then stays).
+	sub copy_all(var from: const ref std::String, var to: const ref std::String, var overwrite: bool = false) -> i32 {
+		if (not is_dir(from))
+			return copy_file(from, to, overwrite);
+		// Not into itself: it would never end.
+		var inside: Path = relative(to, from);
+		if (not inside.empty() and not (inside.components()[0] == ".."))
+			return SystemErrors.InvalidArgument;
+		var entries: std::Vector<DirEntry>;
+		var r: i32 = list_dir(from, entries);
+		if (r < 0)
+			return r;
+		r = make_dir(to);
+		if (r < 0 and not (r == FsErrors.Exists and is_dir(to)))
+			return r;
+		for (const ref e in entries) {
+			var name: string = &e.name[0];
+			r = copy_all(Path.new(from) / name, Path.new(to) / name, overwrite);
+			if (r < 0)
+				return r;
+		}
+		return Ok;
+	}
+
+	// ---- Whole files ----
+
+	// The file's bytes into out, replacing what it had: how many, or an error (out is empty then).
+	sub read_text(var path: const ref std::String, var out: ref std::String) -> i32 {
+		out.clear();
+		var size: i32 = file_size(path);
+		if (size < 0)
+			return size;
+		var fd: i32 = open(path);
+		if (fd < 0)
+			return fd;
+		defer close(fd);
+		var buffer: u8* = cast<u8*>(std::malloc(__internal::CHUNK));
+		if (buffer == null or not out.reserve(cast<u32>(size))) {
+			std::free(buffer);
+			return SystemErrors.NoMemory;
+		}
+		defer std::free(buffer);
+		var n: i32 = read(fd, buffer, __internal::CHUNK);
+		while (n > 0) {
+			if (not out.addBytes(buffer, cast<u32>(n)))
+				n = SystemErrors.NoMemory;
+			else
+				n = read(fd, buffer, __internal::CHUNK);
+		}
+		if (n < 0)
+			out.clear();
+		return n < 0 ? n : cast<i32>(out.len());
+	}
+	// The same into a Vector, for a file that isn't text.
+	sub read_bytes(var path: const ref std::String, var out: ref std::Vector<u8>) -> i32 {
+		out.clear();
+		var size: i32 = file_size(path);
+		if (size < 0)
+			return size;
+		var fd: i32 = open(path);
+		if (fd < 0)
+			return fd;
+		defer close(fd);
+		if (not out.resize(cast<u32>(size)))
+			return SystemErrors.NoMemory;
+		var done: u32 = 0;
+		while (done < cast<u32>(size)) {
+			var n: i32 = read(fd, out.data() + done, cast<u32>(size) - done);
+			if (n < 0) {
+				out.clear();
+				return n;
+			}
+			if (n == 0)
+				break;
+			done += n;
+		}
+		out.resize(done);
+		return cast<i32>(done);
+	}
+	// Its lines, without their '\n', into out: how many, or an error (out is empty then). A '\n' at
+	// the end of the file ends the last line, it doesn't start another: "a\nb\n" is "a", "b".
+	sub read_lines(var path: const ref std::String, var out: ref std::Vector<std::String>) -> i32 {
+		out.clear();
+		var text: std::String;
+		var r: i32 = read_text(path, text);
+		if (r < 0)
+			return r;
+		var start: u32 = 0;
+		while (start < text.len()) {
+			var end: i32 = text.indexOf(cast<u8>('\n'), start);
+			if (end < 0)
+				end = cast<i32>(text.len());
+			var line: std::String;
+			if (not line.addBytes(text.c_str() + start, cast<u32>(end) - start) or not out.push(line)) {
+				out.clear();
+				return SystemErrors.NoMemory;
+			}
+			start = cast<u32>(end) + 1;
+		}
+		return cast<i32>(out.size());
+	}
+
+	// size bytes as the file's contents: a new file, or instead of what it had (truncate false:
+	// after it). 0, or an error.
+	sub write_bytes(var path: const ref std::String, var data: const void*, var size: u32, var truncate: bool = true) -> i32 {
+		var fd: i32 = __internal::open_to_write(path, truncate);
+		if (fd < 0)
+			return fd;
+		return __internal::finish(fd, __internal::write_all(fd, cast<const u8*>(data), size));
+	}
+	inline sub write_text(var path: const ref std::String, var text: const ref std::String, var truncate: bool = true) -> i32 {
+		return write_bytes(path, text.c_str(), text.len(), truncate);
+	}
+	// The lines, each with a '\n' after it.
+	sub write_lines(var path: const ref std::String, var lines: const ref std::Vector<std::String>, var truncate: bool = true) -> i32 {
+		var fd: i32 = __internal::open_to_write(path, truncate);
+		if (fd < 0)
+			return fd;
+		// (Put together first: a call for each line would be slow.)
+		var chunk: std::String;
+		var r: i32 = Ok;
+		for (const ref line in lines) {
+			if (not chunk.addBytes(line.c_str(), line.len()) or not chunk.addBytes("\n", 1)) {
+				r = SystemErrors.NoMemory;
+				break;
+			}
+			if (chunk.len() >= __internal::CHUNK) {
+				r = __internal::write_all(fd, chunk.c_str(), chunk.len());
+				if (r < 0)
+					break;
+				chunk.clear();
+			}
+		}
+		if (r >= 0)
+			r = __internal::write_all(fd, chunk.c_str(), chunk.len());
+		return __internal::finish(fd, r);
+	}
+}
