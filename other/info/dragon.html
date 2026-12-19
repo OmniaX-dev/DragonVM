@@ -5756,7 +5756,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0501` | `ReadDir` | descriptor, `DirEntry*` | 1, or 0 when there are no more | `fs::read_dir` |
 | `0x0502` | `MakeDir` | path, permissions | 0 | `fs::make_dir` |
 | `0x0503` | `Remove` | path of a file or an empty directory | 0 | `fs::remove` |
-| `0x0504` | `Rename` | old path, new path (must not exist) | 0 | `fs::rename` |
+| `0x0504` | `Rename` | old path, new path, `RenameFlags` (0: the new path must not exist. `Replace`: a file there is replaced) | 0 | `fs::rename` |
 | `0x0505` | `Link` | existing file, new path | 0 | `fs::link` |
 | `0x0506` | `StatFs` | a path, `FsInfo*` | 0 | `fs::stat_fs` |
 
@@ -6025,12 +6025,30 @@ while (running) {
 |---|---|
 | `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs the shell |
 | `/bin/wingsh` | The [shell](#os-shell) |
+| `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
+| `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
+| `/bin/cp` | Copies files: `cp [-ri] <from>... <to>`. `-r`: directories too, with everything in them |
+| `/bin/mv` | Moves and renames files and directories: `mv [-i] <from>... <to>` |
+| `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
+| `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/fetch` | Downloads files: `fetch <url>...`. `-O file` chooses the name (`-`: stdout), `-P directory` the place, `-q` says nothing but errors. A good example of `std::net` and `std::err` |
 | `/bin/ping` | Whether a web server answers, and how fast: `ping [-c count] [-i milliseconds] <host>`. It sends HTTP requests, not ICMP echoes, because HTTP is all the [network card](#vm-network) does |
+| `/bin/hydra` | The text editor, in the making: it doesn't open or save files yet |
 | `/bin/snake` | The game. Menus, animation, `std::video::Console` |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
+
+`cp`, `mv` and `ln` put things in `<to>` when it's a directory. `cp` and `mv` replace a file that is there already, as on Linux: `-i` asks first (and with `rm`, before each removal). A directory is never replaced.
+
+## The keys of cat
+
+| | |
+|---|---|
+| Up, Down, Return | A row |
+| Page Up, Page Down, space, `b` | A page |
+| Home, End, `g`, `G` | The start, the end |
+| `q`, Escape | Back to the shell, which looks as it did before |
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-shell" data-group="Programs" data-title="The shell: wingsh">
@@ -6045,6 +6063,17 @@ Their sources are in `extra/ds/user_programs`, and they're the best examples of 
 
 It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line.
 
+## Typing a command
+
+| | |
+|---|---|
+| Left, Right, Home, End | Move in the line. Ctrl+Left and Ctrl+Right go a word at a time |
+| Backspace, Delete | Erase a character. With Ctrl: a word |
+| Up, Down | The commands before this one, and back |
+| Escape | An empty line |
+
+The commands are kept in `$HOME/.wingsh_history`, so they're still there the next time. The same command twice in a row is kept once, and one that starts with a space isn't kept. Once there are more than 500, the next shell that starts keeps the last 300.
+
 ## Its own commands
 
 | | |
@@ -6053,6 +6082,7 @@ It's a small one on purpose: something to build on. `wingsh <file>` runs the com
 | `echo …` | Shows the words |
 | `set`, `set NAME=value`, `unset NAME` | The [environment variables](#std-env). `NAME=value` alone works too. All of them are passed on to the programs |
 | `jobs`, `fg [number]` | The programs [suspended](#os-jobs) with Ctrl+F1, and going on with one |
+| `history` | The commands typed before |
 | `clear`, `help` | |
 | `exit [status]` | Or Ctrl+D. Ends the suspended programs too, after a warning |
 
@@ -6085,13 +6115,13 @@ Put addresses with `&` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 :::
 
 ::: How it's written
-`extra/ds/user_programs/wingsh`. A line goes through three files:
+`extra/ds/user_programs/wingsh`. `edit.ds` is where a command is typed: it reads the keys, draws the line, and has the history. Then the line goes through three files:
 
 1. `parse.ds` turns the text into a `Command`: its words, and the files.
 2. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`.
 3. `run.ds` finds a program, starts it in the foreground, and waits for it.
 
-`main.ds` has the loop, and at its top a list of what's missing (pipes, `&`, history, `*`, `;` and conditions) and where each would go.
+`main.ds` has the loop, and at its top a list of what's missing (pipes, `&`, Tab, `*`, `;` and conditions) and where each would go.
 :::
 </script>
 
@@ -6782,7 +6812,7 @@ Subs return `false`, `null` or −1 on failure. Then `last_error()` has the [cod
 | `write_all`, `write_text`, `append`, `append_text` | Create or replace, or add to the end |
 | `make_dir(path, permissions)`, `make_dirs(path)` | One directory, or all that are missing |
 | `remove(path)`, `remove_all(path)` | A file or an empty directory, or with everything in it |
-| `rename`, `copy`, `link`, `resize`, `set_permissions`, `set_owner` | |
+| `rename`, `copy`, `link`, `resize`, `set_permissions`, `set_owner` | `rename(from, to, true)` replaces a file that has the name `to` |
 | `list(path, visitor, context)` | Calls a sub for each entry |
 | `open(path, mode, &file)`, `open_dir(path, &dir)` | See below |
 
@@ -7728,13 +7758,23 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 | `exists(path)`, `is_file(path)`, `is_dir(path)`, `type_of(path)` | |
 | `make_dir(path, permissions)`, `make_dirs(path)` | One, or all that are missing |
 | `remove(path)`, `remove_all(path)` | A file or an empty directory. `remove_all` takes everything in it along, without asking |
-| `rename(from, to)` | Also moves. `to` must not exist |
+| `rename(from, to, replace)` | Also moves. `to` must not exist, unless `replace` is `true`: then a file there is [replaced](#std-dirs/saving-a-file-safely) |
 | `link(existing, new_path)` | A second name for a file |
 | `get_cwd(out)`, `set_cwd(path)` | The working directory, which relative paths start from |
 | `stat_fs(path, info)` | Size and free space of the file system |
 
+## Saving a file safely
+
+```ds
+var r: i32 = std::fs::write_text("/home/notes.txt.new", text);
+if (r >= 0)
+	r = std::fs::rename("/home/notes.txt.new", "/home/notes.txt", true);
+```
+
+Writing over a file directly loses it if the disk gets full, or if the machine stops halfway. This way `notes.txt` is always the old file or the new one, complete. Only a file can replace a file: `IsDir` or `NotDir` otherwise.
+
 ::: Which errors to expect
-`NotFound`, `Exists`, `NotDir`, `IsDir`, `NotEmpty`, `NoSpace`, `NameTooLong` (over 56 characters), `PathTooLong` (over 255). And `Busy` from `remove`, if a process has the file open.
+`NotFound`, `Exists`, `NotDir`, `IsDir`, `NotEmpty`, `NoSpace`, `NameTooLong` (over 56 characters), `PathTooLong` (over 255). And `Busy` from `remove`, and from `rename` with `replace`, if a process has open the file that would go.
 :::
 </script>
 
