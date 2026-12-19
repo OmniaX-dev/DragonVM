@@ -1,0 +1,89 @@
+// cat: shows files, as "less" does when they don't fit on the screen.
+//
+//     cat notes.txt          the file: just printed when it fits, otherwise a page at a time
+//     cat a.txt b.txt        one after the other, as one text
+//     cat -p notes.txt       always just printed (also when the output is a file: cat a b > c)
+//     cat < notes.txt        what comes from stdin
+//
+// The keys are in pager.ds.
+#import("libstd")
+#include(pager.ds)
+
+const CHUNK: u32 = 4096;
+
+var g_status: i32 = 0;					// 1: a file couldn't be read
+
+sub complain(var name: const ref std::String, var error: i32) {
+	var line: std::String = "cat: ";
+	line.add(name).add(": ").add(std::error_name(error));
+	std::err.fg(std::video::Colors.Red).println(line).fg(std::video::Colors.White);
+	g_status = 1;
+}
+
+// All that fd has, onto the end of text; or, when printing, straight to stdout (it doesn't have to
+// fit in memory, and the terminal's lines come back as they are typed). 0, or an error.
+sub read_all(var fd: i32, var text: ref std::String, var printing: bool) -> i32 {
+	var buffer: u8[CHUNK];
+	while (true) {
+		var n: i32 = std::fs::read(fd, &buffer[0], CHUNK);
+		if (n <= 0)
+			return n;
+		if (printing) {
+			std::out.write(&buffer[0], cast<u32>(n));
+			if (std::out.error() < 0)
+				return std::out.error();
+		}
+		else if (not text.addBytes(&buffer[0], cast<u32>(n)))
+			return std::SystemErrors.NoMemory;
+	}
+	return 0;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var plain: bool = false;
+	var names: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-p")
+			plain = true;
+		else if (arg.startsWith("-") and arg != "-") {
+			std::err.println("Usage: cat [-p] [file ...]").println("  -p   just print, without pages").println("  -    stdin (also when there is no file)");
+			return 2;
+		}
+		else
+			names.push(arg);
+	}
+	if (names.empty())
+		names.push("-");
+	if (not std::out.is_tty())
+		plain = true;
+
+	var text: std::String;
+	var title: std::String;
+	for (const ref name in names) {
+		var input: bool = name == "-";
+		// (What is typed is shown line by line, not at the end.)
+		var printing: bool = plain or (input and std::in.is_tty());
+		var fd: i32 = input ? 0 : std::fs::open(name);
+		var r: i32 = fd;
+		if (fd >= 0) {
+			r = read_all(fd, text, printing);
+			if (not input)
+				std::fs::close(fd);
+		}
+		if (r < 0) {
+			complain(name, r);
+			continue;
+		}
+		if (not title.empty())
+			title.add(", ");
+		title.add(input ? "stdin" : name.c_str());
+	}
+
+	if (not text.empty()) {
+		var pager: Pager(text, title);
+		if (not pager.run())
+			std::out.print(text);						// it fits (or there is no screen for pages)
+	}
+	return g_status;
+}

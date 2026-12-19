@@ -1,0 +1,145 @@
+// ls: what is in a directory.
+//
+//     ls                     the working directory
+//     ls /bin notes.txt      these
+//     ls -n                  only the names
+//
+// One entry a line, directories first: permissions, size, when it was last changed, name. Names
+// that start with a dot are like any other; "." and ".." aren't shown.
+#import("libstd")
+
+const NAME_COLOR: u8 = std::video::Colors.White;
+const DIR_COLOR: u8 = std::video::Colors.Sky;
+const INFO_COLOR: u8 = std::video::Colors.Gray;
+
+var g_names_only: bool = false;			// -n
+var g_status: i32 = 0;					// 1: something couldn't be shown
+
+sub complain(var path: const ref std::String, var error: i32) {
+	var line: std::String = "ls: ";
+	line.add(path).add(": ").add(std::error_name(error));
+	std::err.fg(std::video::Colors.Red).println(line).fg(NAME_COLOR);
+	g_status = 1;
+}
+
+// "drwxr-xr-x": the type (d: a directory, c: a device), then what the owner, the group and the
+// others may do: read, write, execute. (DragonOS keeps them, and doesn't enforce them yet.)
+sub add_permissions(var line: ref std::String, var info: const ref std::fs::FileInfo) {
+	line.addChar(info.type == std::fs::FileTypes.Directory ? 'd' : (info.type == std::fs::FileTypes.Device ? 'c' : '-'));
+	for (var bit: i32 = 8; bit >= 0; bit--) {
+		var allowed: bool = ((info.permissions >> bit) & 1) != 0;
+		line.addChar(allowed ? "xwr"[bit % 3] : '-');
+	}
+}
+
+// One line: name, and what info says of it.
+sub show(var name: const ref std::String, var info: const ref std::fs::FileInfo) {
+	var directory: bool = info.type == std::fs::FileTypes.Directory;
+	if (not g_names_only) {
+		var line: std::String;
+		add_permissions(line, info);
+
+		var size: u8[24];
+		std::format_size(info.size, &size[0]);
+		var column: std::String = directory ? "-" : cast<string>(&size[0]);		// (a directory's is only its list of names)
+		line.add(column.addLeftPadding(12)).add("  ");
+
+		var when: std::time::DateTime = std::time::DateTime.new(info.modified);
+		var date: std::String = "-";							// (0: not known)
+		if (info.modified != 0)
+			date = when.new_format("YYYY-MM-DD HH:Min").toString();
+		line.add(date.addRightPadding(16)).add("  ");
+		std::out.fg(INFO_COLOR).print(line);
+	}
+	std::out.fg(directory ? DIR_COLOR : NAME_COLOR).println(name);
+}
+
+// Does a come before b? Directories first, then by name, without looking at upper and lower case.
+sub before(var a: const ref std::fs::DirEntry, var b: const ref std::fs::DirEntry) -> bool {
+	var a_dir: bool = a.type == std::fs::FileTypes.Directory;
+	var b_dir: bool = b.type == std::fs::FileTypes.Directory;
+	if (a_dir != b_dir)
+		return a_dir;
+	for (var i: u32 = 0; ; i++) {
+		var x: u8 = a.name[i];
+		var y: u8 = b.name[i];
+		if (x >= 'A' and x <= 'Z') x += 32;
+		if (y >= 'A' and y <= 'Z') y += 32;
+		if (x != y)
+			return x < y;
+		if (x == 0)
+			return std::strcmp(&a.name[0], &b.name[0]) < 0;		// ("a" and "A")
+	}
+	return false;
+}
+
+sub list(var dir: const ref std::fs::Path) {
+	var entries: std::Vector<std::fs::DirEntry>;
+	var r: i32 = std::fs::list_dir(dir, entries);
+	if (r < 0) {
+		complain(dir, r);
+		return;
+	}
+	// The order they are shown in: each one's place among those before it (a binary search).
+	var order: std::Vector<u32>;
+	for (var i: u32 = 0; i < entries.size(); i++) {
+		var low_end: u32 = 0;
+		var high_end: u32 = order.size();
+		while (low_end < high_end) {
+			var middle: u32 = (low_end + high_end) / 2;
+			if (before(entries[i], entries[order[middle]]))
+				high_end = middle;
+			else
+				low_end = middle + 1;
+		}
+		order.insert(low_end, i);
+	}
+	for (auto i in order) {
+		var name: string = &entries[i].name[0];
+		var info: std::fs::FileInfo;
+		r = std::fs::stat(dir / name, info);
+		if (r < 0)
+			complain(name, r);
+		else
+			show(name, info);
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var paths: std::Vector<std::fs::Path>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-n")
+			g_names_only = true;
+		else if (arg.startsWith("-")) {
+			std::err.println("Usage: ls [-n] [path ...]").println("  -n   only the names");
+			return 2;
+		}
+		else
+			paths.push(std::fs::Path.new(arg));
+	}
+	if (paths.empty())
+		paths.push(std::fs::Path.new("."));
+
+	for (var i: u32 = 0; i < paths.size(); i++) {
+		const ref path = paths[i];
+		var info: std::fs::FileInfo;
+		var r: i32 = std::fs::stat(path, info);
+		if (r < 0) {
+			complain(path, r);
+			continue;
+		}
+		if (info.type != std::fs::FileTypes.Directory) {
+			show(path, info);
+			continue;
+		}
+		if (paths.size() > 1) {							// (whose entries these are)
+			if (i > 0)
+				std::out.nl();
+			std::out.fg(std::video::Colors.Yellow).print(path).println(":");
+		}
+		list(path);
+	}
+	std::out.fg(NAME_COLOR);
+	return g_status;
+}

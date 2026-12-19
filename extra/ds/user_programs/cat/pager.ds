@@ -1,0 +1,187 @@
+// pager.ds - a text on the whole screen, a page at a time:
+//
+//     Up, Down, Return            a row
+//     PageUp, PageDown, space     a page (b: up)
+//     Home, End (g, G)            the start, the end
+//     q, Escape                   back to the shell
+//
+// Lines that are too long go on in the next row. Where each row of the screen starts in the text is
+// only worked out as far as it has been looked at: a big file shows at once, and only End has to go
+// through all of it.
+
+const TAB: u32 = 8;
+
+class Pager {
+	priv var m_text: const std::String*;
+	priv var m_title: const std::String*;
+	priv var m_console: std::video::Console*;
+
+	priv var m_starts: std::Vector<u32>;	// where each row starts in the text (the rows found so far)
+	priv var m_next: u32 = 0;				// where the next one does
+	priv var m_top: u32 = 0;				// the first row on the screen
+	priv var m_drawn_top: i32 = -1;			// and what it was when it was drawn (-1: not yet)
+	priv var m_columns: u32 = 0;
+	priv var m_height: u32 = 0;				// rows of text on the screen (the last one is the bar)
+
+	sub new(var text: const ref std::String, var title: const ref std::String) {
+		m_text = &text;
+		m_title = &title;
+		m_console = null;
+	}
+
+	// Shows the text until the user leaves. false: it fits on the screen without pages (or this
+	// isn't a screen it can draw on), and nothing was shown.
+	sub run() -> bool {
+		var info: std::tty::Info;
+		if (std::tty::get_info(std::out.fd(), info) < 0 or info.rows < 3)
+			return false;
+		m_columns = info.columns;
+		m_height = info.rows - 1;
+		// (One row less than there are: the prompt comes after it.)
+		if (not find_rows(m_height))
+			return false;
+
+		var video: i32 = std::fs::open("/dev/video");
+		if (video < 0)
+			return false;
+		defer std::fs::close(video);
+		var console: std::video::Console(video);
+		if (not console.is_valid())
+			return false;
+		m_console = &console;
+		var running: bool = true;
+		while (running) {
+			draw();
+			if (console.has_error())
+				return false;
+			var key: std::KeyEvent;
+			if (std::read_key(key) < 0)
+				break;
+			running = handle(key);
+			while (running and std::read_key(key, false) == 0)		// (all there are, before drawing again)
+				running = handle(key);
+		}
+		return true;							// (the console goes, and the shell's text is back)
+	}
+
+	// A key: false to leave.
+	priv sub handle(var key: const ref std::KeyEvent) -> bool {
+		if (key.kind == std::KeyEventKinds.Text) {
+			switch (key.code) {
+				is 'q' or 'Q' { return false; }
+				is ' ' { move(cast<i32>(m_height)); }
+				is 'b' { move(-cast<i32>(m_height)); }
+				is 'g' { m_top = 0; }
+				is 'G' { to_end(); }
+			}
+			return true;
+		}
+		switch (key.code) {
+			is std::data::KeyCodes.Escape { return false; }
+			is std::data::KeyCodes.UpArrow { move(-1); }
+			is std::data::KeyCodes.DownArrow or std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter { move(1); }
+			is std::data::KeyCodes.PageUp { move(-cast<i32>(m_height)); }
+			is std::data::KeyCodes.PageDown { move(cast<i32>(m_height)); }
+			is std::data::KeyCodes.Home { m_top = 0; }
+			is std::data::KeyCodes.End { to_end(); }
+		}
+		return true;
+	}
+	// The view by rows, not past the start or the end.
+	priv sub move(var rows: i32) {
+		if (rows < 0) {
+			var up: u32 = cast<u32>(-rows);
+			m_top = up > m_top ? 0 : m_top - up;
+			return;
+		}
+		m_top += cast<u32>(rows);
+		find_rows(m_top + m_height);
+		if (m_top > last_top())
+			m_top = last_top();
+	}
+	priv sub to_end() {
+		find_rows(0xFFFFFFFF);
+		m_top = last_top();
+	}
+	// The furthest the view goes, with the rows found so far: the last one at the bottom.
+	priv sub last_top() -> u32 { return m_starts.size() > m_height ? m_starts.size() - m_height : 0; }
+
+	// Finds rows until there are more than count. false: the text has no more than that.
+	priv sub find_rows(var count: u32) -> bool {
+		var row: std::String;
+		while (m_starts.size() <= count and m_next < m_text->len()) {
+			m_starts.push(m_next);
+			m_next = read_row(m_next, row, false);
+		}
+		return m_starts.size() > count;
+	}
+
+	// The row that starts at byte `at` into row (fill; otherwise only its end is looked for), as it
+	// looks on the screen: where the next one starts.
+	priv sub read_row(var at: u32, var row: ref std::String, var fill: bool) -> u32 {
+		var text: string = m_text->c_str();
+		var end: u32 = m_text->len();
+		var x: u32 = 0;
+		for (var i: u32 = at; i < end; i++) {
+			var c: u8 = text[i];
+			if (c == '\n')
+				return i + 1;
+			if (c == '\r' or (c >= 0x80 and c < 0xC0))
+				continue;						// (takes no room; the rest of a UTF-8 character)
+			var width: u32 = c == '\t' ? TAB - x % TAB : 1;
+			if (x >= m_columns or (c != '\t' and x + width > m_columns))
+				return i;						// full: it goes on in the next row
+			if (fill) {
+				if (c == '\t')
+					row.addRightPadding(x + width);
+				else
+					row.addChar(c >= 0xC0 ? '?' : (c < 32 or c == 127 ? '.' : c));		// (what the screen has no character for)
+			}
+			x += width;
+		}
+		return end;
+	}
+
+	// ---- Drawing ----
+
+	priv sub draw_row(var y: u32) {
+		var row: std::String;
+		if (m_top + y < m_starts.size())
+			read_row(m_starts[m_top + y], row, true);
+		row.addRightPadding(m_columns);
+		m_console->fg(std::video::Colors.White).bg(std::video::Colors.Black).xy(0, y).print(row);
+	}
+	priv sub draw() {
+		var top: i32 = cast<i32>(m_top);
+		if (m_drawn_top >= 0 and top == m_drawn_top + 1) {
+			m_console->scroll(false);			// (one down, what a held arrow does: only the new row is drawn)
+			draw_row(m_height - 1);
+		}
+		else if (top != m_drawn_top) {
+			for (var y: u32 = 0; y < m_height; y++)
+				draw_row(y);
+		}
+		m_drawn_top = top;
+		draw_bar();
+		m_console->present();
+	}
+	// " notes.txt            Up Down PgUp PgDn Home End, q: quit    42% "
+	priv sub draw_bar() {
+		find_rows(m_top + m_height);			// (is there a row after the last one shown?)
+		var shown: u32 = m_text->len();
+		if (m_top + m_height < m_starts.size())
+			shown = m_starts[m_top + m_height];
+		// (in steps, so that a big text doesn't go past 32 bits)
+		var percent: u32 = m_text->len() < 0x1000000 ? shown * 100 / m_text->len() : shown / (m_text->len() / 100);
+
+		var right: std::String = "Up Down PgUp PgDn Home End  q: quit  ";
+		var number: std::String;
+		right.add(number.add(percent).addLeftPadding(3)).add("% ");
+		var bar: std::String = " ";
+		bar.add(*m_title);
+		if (bar.len() + right.len() + 1 > m_columns)
+			bar.fixedLength(m_columns - right.len() - 1);
+		bar.addRightPadding(m_columns - right.len()).add(right);
+		m_console->fg(std::video::Colors.Black).bg(std::video::Colors.Sky).xy(0, m_height).print(bar);
+	}
+};
