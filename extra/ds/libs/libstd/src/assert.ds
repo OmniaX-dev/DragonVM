@@ -1,6 +1,5 @@
 // assert(condition) / assert(condition, "message") in a DragonOS program: when the condition is
-// false, the program calls __assert_fail, which prints where it is and what failed (the Print
-// system call) and ends the process with exit code 134 (the Exit system call).
+// false, the program calls __assert_fail, which prints where it is and what failed (on stderr) and ends the process with exit code 134 (the Exit system call).
 // Define NDEBUG (dsc -D NDEBUG, or #define(NDEBUG)) to compile the asserts out.
 //
 // It is global (the compiler looks for ::__assert_fail) and only the libstd defines it: libcore
@@ -13,6 +12,7 @@
 //     }
 
 #include(os/syscall.ds)
+#include(os/file.ds)
 #import("libcore")
 
 namespace std {
@@ -20,19 +20,21 @@ namespace std {
 }
 
 sub __assert_fail(var file: string, var line: u32, var condition: string, var message: string) {
+	// (No std::String: the failed assert may be about the memory.)
+	var put = sub(var text: string) { std::fs::write(2, cast<const void*>(text), std::strlen(text)); };
 	var buff: u8[12];
-	std::syscall(std::SystemCalls.Print, null, "Assertion failed: ", false);
-	std::syscall(std::SystemCalls.Print, null, condition, false);
-	std::syscall(std::SystemCalls.Print, null, " (", false);
-	std::syscall(std::SystemCalls.Print, null, file, false);
-	std::syscall(std::SystemCalls.Print, null, ":", false);
-	std::syscall(std::SystemCalls.Print, null, std::utoa(line, buff), false);
-	std::syscall(std::SystemCalls.Print, null, ")", false);
+	put("Assertion failed: ");
+	put(condition);
+	put(" (");
+	put(file);
+	put(":");
+	put(std::utoa(line, buff));
+	put(")");
 	if (message[0] != 0) {
-		std::syscall(std::SystemCalls.Print, null, ": ", false);
-		std::syscall(std::SystemCalls.Print, null, message, false);
+		put(": ");
+		put(message);
 	}
-	std::syscall(std::SystemCalls.Print, null, "", true);
+	put("\n");
 	std::syscall(std::SystemCalls.Exit, null, std::ASSERT_EXIT_CODE);
 	while (true) {}		// (if the kernel lets the process go on anyway)
 }

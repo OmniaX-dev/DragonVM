@@ -39,6 +39,8 @@ namespace proc {
             serial::g_reader = null;
         else if (p->block == BlockReason.Net)
             net::forget(p);
+        else if (p->block == BlockReason.Tty)
+            tty::forget();
         p->rv = rv;
         p->block = BlockReason.None;
         p->state = ProcessState.Ready;
@@ -62,6 +64,8 @@ namespace proc {
         input::wake_reader();
         serial::wake_reader();
         net::wake_waiters();
+        tty::wake_reader();
+        tty::flush();                        // (the text changed: onto the screen)
         g_slice_left = SLICE_TICKS;
         var next: Process* = pick_next();
         kernel_assert(next != null, "Nothing to run (Idle process missing?).");
@@ -116,6 +120,8 @@ namespace proc {
             g_sleepers--;
         if (p->state == ProcessState.Blocked and p->block == BlockReason.Key)
             input::g_reader = null;
+        if (p->state == ProcessState.Blocked and p->block == BlockReason.Tty)
+            tty::forget();
         vfs::close_all(p);                  // (a controlling /dev/video fd gives the card back)
         video::process_ended(p);            // (the foreground process: its parent's again)
         dynlink::process_ended(p);          // (its shared libraries: one user less)

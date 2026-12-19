@@ -55,6 +55,7 @@ namespace std {
 		var Busy: i32 = -41;				// a device another process controls (/dev/video opened for writing)
 		var NotSupported: i32 = -42;		// not something this file does (Ioctl on a disk file, Seek on a device, a mode it isn't in)
 		var NotConnected: i32 = -43;		// a device with nothing behind it (/dev/serial: the machine config binds nothing to the port)
+		var EndOfFile: i32 = -44;			// nothing more to read (std::in.read_line; a Read itself returns 0 bytes)
 	};
 
 	// Group 2: general errors (any layer; the system calls' argument checks).
@@ -160,7 +161,7 @@ namespace std {
 		const FileErrorNames: string[] = {
 			"not mounted", "already mounted", "no such partition", "not open", "not open for reading",
 			"not open for writing", "path too long", "invalid open mode", "device busy", "not supported",
-			"no device connected"
+			"no device connected", "end of file"
 		};
 		const SystemErrorNames: string[] = {
 			"out of memory", "invalid argument", "bad address", "bad handle", "too many",

@@ -1,16 +1,21 @@
-// A process's open files: its fd table (Process.files), an fd is the index. A plain struct (Process
-// slots are cleared with memset: a cleared OpenFile is a free one).
+// Open files: the system's table (vfs::g_files), and each process's fd table (Process.files: an fd
+// is the index, each entry a pointer into it). A process that Spawn gives its stdin, stdout or
+// stderr to shares the OpenFile, and so its position: users counts the fds it has.
+// A plain struct (an unused one is all 0).
 #import("dragon-sdk")
 
 namespace vfs {
-	const MAX_FILES: u32 = 16;
+	const MAX_FILES: u32 = 32;					// a process's fds
+	const STDIO_FILES: u32 = 3;					// fd 0, 1, 2: stdin, stdout, stderr (Open never gives these numbers)
+	const MAX_OPEN_FILES: u32 = 512;			// in the whole system
 
 	enum FileKind: u8 { None, Disk, Device, Directory }
-	enum Devices: u8 { None, Video, Serial, Net, Hash }	// /dev/<name> (Net, Hash: no name, NetOpen / HashOpen; mode is the channel / context)
+	enum Devices: u8 { None, Video, Serial, Net, Hash, Tty }	// /dev/<name> (Net, Hash: no name, NetOpen / HashOpen; mode is the channel / context)
 
 	struct OpenFile {
 		var kind: FileKind;
 		var device: Devices;					// Device: which one
+		var users: u32;							// how many fds it is (0: an unused entry)
 		var mode: u32;							// std::fs::OpenMode (Directory: where ReadDir is, a Dir.tell())
 		var file: dr::fs::File;					// Disk: the file on the root file system, and the position
 												// (Directory: attached to the directory, for its inode)

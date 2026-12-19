@@ -1,0 +1,160 @@
+// stdin, stdout, stderr: fd 0, 1 and 2, open when a program starts. They are the terminal
+// (/dev/tty), or what the program that spawned it chose (std::Stdio: a file, for a shell's "> list.txt").
+//
+//     std::print("Hello");                                    // a line on stdout
+//     std::out.print("x = ").print(42).nl();
+//     std::err.fg(std::video::Colors.Red).println("It went wrong.").fg(std::video::Colors.White);
+//     std::out.print("Your name: ");
+//     var name: std::String;
+//     if (std::in.read_line(name) >= 0) ...                   // (EndOfFile: there is no more)
+//
+// Each print is written at once (a system call): nothing is lost when a program ends early. A
+// program that writes a lot builds its lines in a std::String first.
+#include(file.ds)
+
+namespace std::tty {
+	// On any fd that is /dev/tty (another: NotSupported). Commands: std::tty in libcore's system.ds.
+	inline sub get_info(var fd: i32, var out: ref Info) -> i32 { return std::fs::ioctl(fd, Commands.GetInfo, cast<u32>(&out)); }
+	inline sub clear(var fd: i32) -> i32 { return std::fs::ioctl(fd, Commands.Clear); }
+	// std::video::Colors (SameColor: that one doesn't change).
+	inline sub set_colors(var fd: i32, var fg: u8, var bg: u8 = SameColor) -> i32 {
+		return std::fs::ioctl(fd, Commands.SetColors, cast<u32>(fg) | (cast<u32>(bg) << 8));
+	}
+	inline sub set_cursor(var fd: i32, var x: u32, var y: u32) -> i32 {
+		return std::fs::ioctl(fd, Commands.SetCursor, (x & 0xFFFF) | (y << 16));
+	}
+	inline sub show_cursor(var fd: i32, var shown: bool) -> i32 { return std::fs::ioctl(fd, Commands.ShowCursor, shown ? 1 : 0); }
+	sub is_tty(var fd: i32) -> bool {
+		var info: Info;
+		return get_info(fd, info) >= 0;
+	}
+}
+
+namespace std {
+	// Text to an fd. print returns the stream, so calls chain; error() is the first write that
+	// failed (Ok: none), e.g. NoSpace when stdout is a file on a full disk.
+	struct OutputStream {
+		priv var m_fd: i32 = 1;
+		priv var m_error: i32 = 0;
+
+		sub new(var fd: i32) { this->m_fd = fd; this->m_error = 0; }
+
+		// All of the bytes.
+		sub write(var data: const void*, var size: u32) -> ref OutputStream {
+			var bytes: const u8* = cast<const u8*>(data);
+			while (size > 0) {
+				var n: i32 = std::fs::write(this->m_fd, bytes, size);
+				if (n <= 0) {
+					if (this->m_error == 0)
+						this->m_error = n < 0 ? n : std::FsErrors.NoSpace;
+					return *this;
+				}
+				bytes += n;
+				size -= cast<u32>(n);
+			}
+			return *this;
+		}
+		sub print(var text: const ref std::String) -> ref OutputStream { return this->write(text.c_str(), text.len()); }
+		sub print(var c: u8) -> ref OutputStream { return this->write(&c, 1); }
+		sub print(var n: u32) -> ref OutputStream {
+			var buff: u8[12];
+			return this->print_text(std::utoa(n, buff));
+		}
+		sub print(var n: i32) -> ref OutputStream {
+			var buff: u8[12];
+			return this->print_text(std::itoa(n, buff));
+		}
+		sub print(var n: const ref std::U64) -> ref OutputStream {
+			var buff: u8[24];
+			return this->print_text(n.str(buff));
+		}
+		sub print(var n: const ref std::I64) -> ref OutputStream {
+			var buff: u8[24];
+			return this->print_text(n.str(buff));
+		}
+		sub print(var f: f32, var decimals: u32 = 6) -> ref OutputStream {
+			var buff: u8[24];
+			std::ftoa(f, buff, decimals);
+			return this->print_text(buff);
+		}
+		// The text and a '\n', in one write (a line of another process can't come between them).
+		sub println(var text: const ref std::String) -> ref OutputStream {
+			var line: u8[256];
+			var n: u32 = text.len();
+			if (n >= sizeof(line))
+				return this->print(text).nl();
+			std::memcpy(&line[0], text.c_str(), n);
+			line[n] = '\n';
+			return this->write(&line[0], n + 1);
+		}
+		sub nl() -> ref OutputStream { return this->write("\n", 1); }
+
+		// The terminal's colors from here on (std::video::Colors); nothing when it isn't one. They
+		// stay after the program ends: set them back.
+		sub fg(var color: u8) -> ref OutputStream { std::tty::set_colors(this->m_fd, color, std::tty::SameColor); return *this; }
+		sub bg(var color: u8) -> ref OutputStream { std::tty::set_colors(this->m_fd, std::tty::SameColor, color); return *this; }
+
+		inline sub is_tty() -> bool { return std::tty::is_tty(this->m_fd); }
+		inline sub fd() -> i32 { return this->m_fd; }
+		inline sub error() -> i32 { return this->m_error; }
+		inline sub clear_error() { this->m_error = 0; }
+
+		priv inline sub print_text(var text: string) -> ref OutputStream { return this->write(text, std::strlen(text)); }
+	};
+
+	// Lines from an fd. It reads ahead: what it has taken isn't there for std::fs::read any more.
+	struct InputStream {
+		priv var m_fd: i32 = 0;
+		priv var m_pos: u32 = 0;
+		priv var m_size: u32 = 0;
+		priv var m_buffer: u8[256];
+
+		sub new(var fd: i32) { this->m_fd = fd; this->m_pos = 0; this->m_size = 0; }
+
+		// The next line into out (its old text replaced), without its '\n' ("\r\n" neither): its
+		// length, or an error. EndOfFile: there is no more (Ctrl+D on an empty line at the terminal).
+		sub read_line(var out: ref std::String) -> i32 {
+			out.clear();
+			while (true) {
+				if (this->m_pos == this->m_size) {
+					var n: i32 = std::fs::read(this->m_fd, &this->m_buffer[0], sizeof(this->m_buffer));
+					if (n < 0)
+						return n;
+					if (n == 0)
+						return out.len() > 0 ? cast<i32>(out.len()) : std::FileErrors.EndOfFile;	// (a last line without '\n')
+					this->m_pos = 0;
+					this->m_size = cast<u32>(n);
+				}
+				while (this->m_pos < this->m_size) {
+					var c: u8 = this->m_buffer[this->m_pos];
+					this->m_pos++;
+					if (c == '\n') {
+						var len: u32 = out.len();
+						if (len > 0 and out[len - 1] == '\r')
+							out.substr(0, cast<i32>(len - 1));
+						return cast<i32>(out.len());
+					}
+					out.addChar(c);
+				}
+			}
+			return 0;
+		}
+
+		inline sub is_tty() -> bool { return std::tty::is_tty(this->m_fd); }
+		inline sub fd() -> i32 { return this->m_fd; }
+	};
+
+	var in: InputStream(0);
+	var out: OutputStream(1);
+	var err: OutputStream(2);
+
+	// text on stdout, and a new line (nl): 0, or the error.
+	sub print(var text: const ref std::String, var nl: bool = true) -> i32 {
+		var stream: OutputStream(1);
+		if (nl)
+			stream.println(text);
+		else
+			stream.print(text);
+		return stream.error();
+	}
+}

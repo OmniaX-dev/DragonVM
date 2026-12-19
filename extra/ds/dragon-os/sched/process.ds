@@ -51,7 +51,7 @@ namespace proc {
 		var count: u32;
 	};
 
-	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net }
+	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty }
 	enum ProcessState: u8 {
 		Free,           // an unused slot
 		New,            // taken by process_start, being built: not runnable yet
@@ -85,7 +85,9 @@ namespace proc {
 		var wait_out: u32;
 		var key_kinds: u32;                     // blocked in ReadKey: the events it wants (input::WANT_*)
 		var random: ProcessRandom;              // Random / RandomF32 / SeedRandom: its own generator
-		var files: vfs::OpenFile[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...)
+		var files: vfs::OpenFile*[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...; null: a free fd)
+		var tty_buffer: u32;					// Blocked, Tty: where the line goes (checked when Read was called) ...
+		var tty_size: u32;						// ... and its size
 		var lib_table: u32;                     // its shared libraries' table (dynlink.ds; 0: a DRX1, none): table[slot] = its copy's bias
 		var libs: u32[MAX_LIBS / 32];           // the libraries it uses: a bit per slot
 

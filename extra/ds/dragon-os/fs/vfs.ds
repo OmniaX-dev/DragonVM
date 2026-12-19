@@ -3,7 +3,9 @@
 //
 // A path is a device (/dev/<name>: the kernel's drivers, not on the disk) or a file on the root
 // file system (g_root_fs, through dr::fs: its errors are passed on as they are). Each fd (a file,
-// a device or a directory) is the process's own, closed when it ends (process_exit: close_all).
+// a device or a directory) is the process's own, closed when it ends (process_exit: close_all);
+// the OpenFile behind it may have other users (file.ds): the last one to go closes it.
+// fd 0, 1 and 2 are stdin, stdout and stderr: the parent's, or the ones it gave Spawn (give_stdio).
 // A file or directory open in any process can't be removed (Busy: a File / Dir keeps its inode's
 // number, which the disk could give to a new file), and the device names can't be removed,
 // renamed or linked (NotPermitted).
@@ -23,17 +25,17 @@
 #include(../dev/serial_dev.ds)
 #include(../dev/net_dev.ds)
 #include(../dev/crypto_dev.ds)
+#include(../dev/tty_dev.ds)
 
 namespace vfs {
+	var g_files: OpenFile[MAX_OPEN_FILES];		// every open file of the system (file.ds)
 	var g_path: u8[dr::fs::MaxPath];			// the path of the call being handled (one at a time)
 	var g_path2: u8[dr::fs::MaxPath];			// its second path (Rename, Link)
 	var g_resolved: u8[dr::fs::MaxPath];		// resolve_path's work buffer
 
 	// The process's open file fd (null: not open).
 	sub get_file(var p: proc::Process*, var fd: u32) -> OpenFile* {
-		if (fd >= MAX_FILES or p->files[fd].kind == FileKind.None)
-			return null;
-		return &p->files[fd];
+		return fd < MAX_FILES ? p->files[fd] : null;
 	}
 
 	// path (dr::fs::MaxPath bytes of room) made absolute and normalized, in place: relative to p's
@@ -132,15 +134,10 @@ namespace vfs {
 
 	// Whether a process has the inode open (a file or a directory fd).
 	sub is_open_anywhere(var inode: u32) -> bool {
-		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
-			var p: proc::Process* = &proc::g_processes[i];
-			if (p->state == proc::ProcessState.Free)
-				continue;
-			for (var fd: u32 = 0; fd < MAX_FILES; fd++) {
-				var f: OpenFile* = &p->files[fd];
-				if ((f->kind == FileKind.Disk or f->kind == FileKind.Directory) and f->file.inode() == inode)
-					return true;
-			}
+		for (var i: u32 = 0; i < MAX_OPEN_FILES; i++) {
+			var f: OpenFile* = &g_files[i];
+			if (f->users > 0 and (f->kind == FileKind.Disk or f->kind == FileKind.Directory) and f->file.inode() == inode)
+				return true;
 		}
 		return false;
 	}
@@ -152,12 +149,73 @@ namespace vfs {
 		out->seek(f->mode);
 	}
 
-	// A free fd of p (MAX_FILES: none).
-	sub free_fd(var p: proc::Process*) -> u32 {
-		var fd: u32 = 0;
-		while (fd < MAX_FILES and p->files[fd].kind != FileKind.None)
+	// Room for a new open file of p: a free fd and an unused OpenFile (nothing is taken until
+	// set_file). 0, or TooMany.
+	sub find_room(var p: proc::Process*, var out_fd: u32*, var out_file: OpenFile**) -> i32 {
+		var fd: u32 = STDIO_FILES;
+		while (fd < MAX_FILES and p->files[fd] != null)
 			fd++;
-		return fd;
+		if (fd == MAX_FILES)
+			return std::SystemErrors.TooMany;
+		for (var i: u32 = 0; i < MAX_OPEN_FILES; i++) {
+			if (g_files[i].users == 0) {
+				*out_fd = fd;
+				*out_file = &g_files[i];
+				return std::Ok;
+			}
+		}
+		return std::SystemErrors.TooMany;
+	}
+
+	// find_room's entry is this open file now, p's fd: the fd.
+	sub set_file(var p: proc::Process*, var fd: u32, var f: OpenFile*, var kind: FileKind, var device: Devices, var mode: u32) -> i32 {
+		f->kind = kind;
+		f->device = device;
+		f->mode = mode;
+		f->users = 1;
+		p->files[fd] = f;
+		return cast<i32>(fd);
+	}
+
+	// May a child have f as its stdio? A disk file or the terminal: the other devices are one
+	// process's (its pid controls them).
+	inline sub may_share(var f: OpenFile*) -> bool {
+		return f->kind == FileKind.Disk or (f->kind == FileKind.Device and f->device == Devices.Tty);
+	}
+
+	// The fds a Spawn with SpawnFlags.Stdio gives its child (flags' bits 8-15: its stdin, 16-23:
+	// stdout, 24-31: stderr), checked before anything is started: 0, or an error.
+	sub check_stdio(var p: proc::Process*, var flags: u32) -> i32 {
+		for (var i: u32 = 0; i < STDIO_FILES; i++) {
+			var f: OpenFile* = get_file(p, (flags >> (8 + 8 * i)) & 0xFF);
+			if (f == null)
+				return std::SystemErrors.BadHandle;
+			if (not may_share(f))
+				return std::FileErrors.NotSupported;
+		}
+		return std::Ok;
+	}
+
+	// child's fd 0, 1, 2: parent's own, or the ones in flags (check_stdio). No parent (init): the terminal.
+	sub give_stdio(var parent: proc::Process*, var child: proc::Process*, var flags: u32) {
+		if (parent == null) {
+			var fd: u32 = 0;
+			var f: OpenFile* = null;
+			kernel_assert(find_room(child, &fd, &f) == std::Ok, "No room for init's stdio.");
+			set_file(child, 0, f, FileKind.Device, Devices.Tty, std::fs::OpenMode.ReadWrite);
+			child->files[1] = f;
+			child->files[2] = f;
+			f->users = STDIO_FILES;
+			return;
+		}
+		for (var i: u32 = 0; i < STDIO_FILES; i++) {
+			var from: u32 = (flags & std::SpawnFlags.Stdio) != 0 ? (flags >> (8 + 8 * i)) & 0xFF : i;
+			var f: OpenFile* = parent->files[from];
+			if (f == null)
+				continue;							// (the parent closed its own: the child has none)
+			child->files[i] = f;
+			f->users++;
+		}
 	}
 
 	// /dev/<name>: its device (Devices.None: not a device).
@@ -166,6 +224,8 @@ namespace vfs {
 			return Devices.Video;
 		if (std::strcmp(path, "/dev/serial") == 0)
 			return Devices.Serial;
+		if (std::strcmp(path, "/dev/tty") == 0)
+			return Devices.Tty;
 		return Devices.None;
 	}
 
@@ -183,16 +243,22 @@ namespace vfs {
 		out->changed = src->changed;
 	}
 
-	sub close_file(var p: proc::Process*, var f: OpenFile*) {
+	// p's fd closed: the open file too when it was the last one it had.
+	sub close_fd(var p: proc::Process*, var fd: u32) {
+		var f: OpenFile* = p->files[fd];
+		p->files[fd] = null;
+		f->users--;
+		if (f->users > 0)
+			return;
 		if (f->kind == FileKind.Disk or f->kind == FileKind.Directory)
 			f->file.close();
-		else if (f->kind == FileKind.Device and f->device == Devices.Video)
+		else if (f->device == Devices.Video)
 			video::close(p, f->mode);
-		else if (f->kind == FileKind.Device and f->device == Devices.Serial)
+		else if (f->device == Devices.Serial)
 			serial::close(p);
-		else if (f->kind == FileKind.Device and f->device == Devices.Net)
+		else if (f->device == Devices.Net)
 			net::close(f->mode);
-		else if (f->kind == FileKind.Device and f->device == Devices.Hash)
+		else if (f->device == Devices.Hash)
 			crypto::close(f->mode);
 		f->kind = FileKind.None;
 		f->device = Devices.None;
@@ -202,8 +268,8 @@ namespace vfs {
 	// Every file of p closed (process_exit).
 	sub close_all(var p: proc::Process*) {
 		for (var fd: u32 = 0; fd < MAX_FILES; fd++) {
-			if (p->files[fd].kind != FileKind.None)
-				close_file(p, &p->files[fd]);
+			if (p->files[fd] != null)
+				close_fd(p, fd);
 		}
 	}
 
@@ -213,65 +279,59 @@ namespace vfs {
 		if (r < 0)
 			return r;
 		var p: proc::Process* = proc::g_current;
-		var fd: u32 = free_fd(p);
-		if (fd == MAX_FILES)
-			return std::SystemErrors.TooMany;
-		var f: OpenFile* = &p->files[fd];
+		var fd: u32 = 0;
+		var f: OpenFile* = null;
+		r = find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
 		var device: Devices = device_of(&g_path[0]);
-		if (device != Devices.None) {
-			r = device == Devices.Serial ? serial::open(p, mode) : video::open(p, mode);
-			if (r < 0)
-				return r;
-			f->kind = FileKind.Device;
-			f->device = device;
-		}
-		else {
+		if (device == Devices.None) {
 			if (not g_root_fs.open(&g_path[0], mode, &f->file))
 				return g_root_fs.last_error();
-			f->kind = FileKind.Disk;
+			return set_file(p, fd, f, FileKind.Disk, device, mode);
 		}
-		f->mode = mode;
-		return cast<i32>(fd);
+		if (device == Devices.Serial)
+			r = serial::open(p, mode);
+		else if (device == Devices.Tty)
+			r = tty::open(mode);
+		else
+			r = video::open(p, mode);
+		return r < 0 ? r : set_file(p, fd, f, FileKind.Device, device, mode);
 	}
 
 	// NetOpen(request: std::net::Request*) -> fd: starts the request (net_dev.ds).
 	sub sys_net_open(var request: u32) -> i32 {
 		var p: proc::Process* = proc::g_current;
-		var fd: u32 = free_fd(p);
-		if (fd == MAX_FILES)
-			return std::SystemErrors.TooMany;
+		var fd: u32 = 0;
+		var f: OpenFile* = null;
+		var r: i32 = find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
 		var channel: i32 = net::open(p, request);
 		if (channel < 0)
 			return channel;
-		var f: OpenFile* = &p->files[fd];
-		f->kind = FileKind.Device;
-		f->device = Devices.Net;
-		f->mode = cast<u32>(channel);
-		return cast<i32>(fd);
+		return set_file(p, fd, f, FileKind.Device, Devices.Net, cast<u32>(channel));
 	}
 
 	// HashOpen(algorithm: std::crypto::Algorithms) -> fd (crypto_dev.ds).
 	sub sys_hash_open(var algorithm: u32) -> i32 {
 		var p: proc::Process* = proc::g_current;
-		var fd: u32 = free_fd(p);
-		if (fd == MAX_FILES)
-			return std::SystemErrors.TooMany;
+		var fd: u32 = 0;
+		var f: OpenFile* = null;
+		var r: i32 = find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
 		var context: i32 = crypto::open(algorithm);
 		if (context < 0)
 			return context;
-		var f: OpenFile* = &p->files[fd];
-		f->kind = FileKind.Device;
-		f->device = Devices.Hash;
-		f->mode = cast<u32>(context);
-		return cast<i32>(fd);
+		return set_file(p, fd, f, FileKind.Device, Devices.Hash, cast<u32>(context));
 	}
 
 	// Close(fd) -> 0.
 	sub sys_close(var fd: u32) -> i32 {
-		var f: OpenFile* = get_file(proc::g_current, fd);
-		if (f == null)
+		if (get_file(proc::g_current, fd) == null)
 			return std::SystemErrors.BadHandle;
-		close_file(proc::g_current, f);
+		close_fd(proc::g_current, fd);
 		return std::Ok;
 	}
 
@@ -291,6 +351,8 @@ namespace vfs {
 				return net::read(proc::g_current, f->mode, buffer, size, flags);
 			if (f->device == Devices.Hash)
 				return crypto::read(f->mode, buffer, size);
+			if (f->device == Devices.Tty)
+				return tty::read(proc::g_current, f->mode, buffer, size, flags);
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
 		}
 		if (f->kind == FileKind.Directory)
@@ -313,6 +375,8 @@ namespace vfs {
 				return std::FileErrors.NotSupported;	// (the body went with the request)
 			if (f->device == Devices.Hash)
 				return crypto::write(f->mode, data, size);
+			if (f->device == Devices.Tty)
+				return tty::write(f->mode, data, size);
 			return video::write(proc::g_current, f->mode, data, size);
 		}
 		if (f->kind == FileKind.Directory)
@@ -404,6 +468,8 @@ namespace vfs {
 			return serial::ioctl(proc::g_current, command, arg);
 		if (f->device == Devices.Net)
 			return net::ioctl(proc::g_current, f->mode, command, arg);
+		if (f->device == Devices.Tty)
+			return tty::ioctl(proc::g_current, command, arg);
 		if (f->device == Devices.Hash)
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
@@ -417,17 +483,16 @@ namespace vfs {
 		if (device_of(&g_path[0]) != Devices.None)
 			return std::FsErrors.NotDir;
 		var p: proc::Process* = proc::g_current;
-		var fd: u32 = free_fd(p);
-		if (fd == MAX_FILES)
-			return std::SystemErrors.TooMany;
-		var f: OpenFile* = &p->files[fd];
+		var fd: u32 = 0;
+		var f: OpenFile* = null;
+		r = find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
 		var dir: dr::fs::Dir;
 		if (not g_root_fs.open_dir(&g_path[0], &dir))
 			return g_root_fs.last_error();
 		f->file.attach(&g_root_fs, dir.inode(), 0);
-		f->kind = FileKind.Directory;
-		f->mode = dir.tell();
-		return cast<i32>(fd);
+		return set_file(p, fd, f, FileKind.Directory, Devices.None, dir.tell());
 	}
 
 	// ReadDir(fd, out: DirEntry*) -> 1, or 0 at the end ("." and ".." skipped).

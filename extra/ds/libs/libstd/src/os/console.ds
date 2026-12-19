@@ -20,6 +20,7 @@
 //   - The screen's size comes from the GetInfo command (the CMOS isn't readable from a
 //     process), and the mode is checked by the driver when presenting (WrongVideoMode).
 //   - clear(col, present) clears the buffer (and shows it); the card isn't asked to clear.
+//   - When it is destroyed, the text of the terminal (/dev/tty: std::print) is on the screen again.
 //   - One more error: DeviceError, when a command fails for another reason: device_result()
 //     says why (e.g. NotPermitted: the fd isn't the controlling one).
 //
@@ -29,12 +30,6 @@
 // y_offset is that same ring (the card copies from row y_offset to the end, then from the start).
 #include(video.ds)
 #include(../memory.ds)
-
-namespace std {
-	inline sub print(var path: const ref std::String, var nl: bool = true) -> i32 {
-  		return syscall4(SystemCalls.Print, cast<u32>(path.c_str()), (nl ? 1 : 0));
-	}
-}
 
 namespace std::video {
 	struct Console {
@@ -76,6 +71,7 @@ namespace std::video {
 		priv var m_y_offset: u32 = 0;				// the ring's top row
 		priv var m_scroll_offset: u32 = 0;			// rows scrolled so far
 		priv var m_initialized: bool = false;
+		priv var m_presented: bool = false;
 		priv var m_error: u8 = 0;
 		priv var m_overflow_h: u8 = 0;
 		priv var m_overflow_v: u8 = 0;
@@ -102,6 +98,11 @@ namespace std::video {
 		sub del() { this->destroy(); }
 
 		sub destroy() {
+			if (this->m_presented) {				// (the kernel keeps showing the last frame: not from freed memory)
+				var gone: Frame = { cast<u32>(this->m_buffer), 0, 0 };
+				present_frame(this->m_fd, gone);
+				this->m_presented = false;
+			}
 			if (this->m_buffer)
 				std::free(this->m_buffer);
 			this->m_buffer = null;
@@ -122,6 +123,7 @@ namespace std::video {
 				return *this;
 			var frame: Frame = { cast<u32>(this->m_buffer), this->m_buffer_size, this->m_y_offset };
 			this->device(present_frame(this->m_fd, frame));
+			this->m_presented = true;
 			return *this;
 		}
 

@@ -18,7 +18,7 @@ namespace std {
     // A ProcessInfo's state (the kernel's proc::ProcessState: the same values).
     enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
     // What a Blocked process waits for (the kernel's proc::BlockReason).
-    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5 };
+    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6 };
 
 	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
 	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
@@ -37,6 +37,9 @@ namespace std {
 		var Foreground: u32 = 0x01;			// the child starts as the foreground process (before it runs:
 											// no race with SetForeground); the caller must be the owner
 											// of /dev/video or the foreground process
+		var Stdio: u32 = 0x02;				// the child's fd 0, 1 and 2 are the caller's fds in the flags' upper
+											// bytes: bits 8-15 its stdin, 16-23 its stdout, 24-31 its stderr (disk
+											// files or /dev/tty). Without it: the caller's own 0, 1 and 2
 	};
 
     // ProcessList(out, capacity): one per process.
@@ -120,12 +123,45 @@ namespace std::fs {
 	};
 }
 
+// /dev/tty: the terminal: text on the screen, and lines typed at the keyboard. Every process
+// starts with it as fd 0, 1 and 2, unless it was spawned with others (SpawnFlags.Stdio).
+//   - Write prints at the cursor: '\n' a new row, '\r' the row's start, '\b' a cell back, '\t' to
+//     the next multiple of 8. Any process may, in the foreground or not.
+//   - Read waits for a line and gives it with its '\n' (the rest of it next time, if it is longer
+//     than the buffer); 0 bytes: Ctrl+D was pressed on an empty line, the end. Only the foreground
+//     process gets lines: another one waits until it is.
+//   - While the foreground process shows frames (std::video's PresentFrame) the text is covered;
+//     it is back when that process ends.
+// Ioctl(fd, command, arg):
+namespace std::tty {
+	enum Commands: u32 {
+		GetInfo = 0x01,						// arg: Info*
+		Clear = 0x02,						// with the colors; the cursor at 0, 0
+		SetColors = 0x03,					// arg: fg | (bg << 8), std::video::Colors (SameColor: as it is)
+		SetCursor = 0x04,					// arg: x | (y << 16): where the text goes on
+		ShowCursor = 0x05					// arg: 1 shown, 0 not (it always is while a line is typed)
+	};
+	const SameColor: u8 = 0xFF;
+
+	struct Info {
+		var columns: u32;
+		var rows: u32;
+		var cursor_x: u32;					// (columns: the next character starts a new row)
+		var cursor_y: u32;
+		var foreground: u8;
+		var background: u8;
+		var cursor_shown: u8;
+		var reserved: u8;
+	};
+}
+
 // /dev/video: the video card, through Ioctl(fd, command, arg).
 //
 // Opened for writing (OpenMode.Write), the fd controls the card: one at a time (another open for
 // writing is Busy until it is closed, or its process ends). dinit opens it first, so it has it
 // for as long as it runs. Opened for reading only, an fd can ask (GetInfo), not change anything
-// (NotPermitted). Writing to the controlling fd prints the bytes, as Print does.
+// (NotPermitted). Writing to the controlling fd prints the bytes, as /dev/tty does: Clear,
+// SetColors, SetCursor and PutCell are about that same text (a frame covers it).
 namespace std::video {
 	enum Modes: u8 { TextSingle = 0, Text16 = 1 };	// (dr::VGAVideoModes)
 
@@ -164,7 +200,8 @@ namespace std::video {
 		SetColors = 0x04,					// arg: fg | (bg << 8), Text16 palette indices: what Print uses
 		SetCursor = 0x05,					// arg: x | (y << 16): where Print goes on (Text16)
 		PutCell = 0x06,						// arg: Cell*: one character cell (Text16)
-		PresentFrame = 0x07,				// arg: Frame*: whole rows of cells copied to the screen (Text16)
+		PresentFrame = 0x07,				// arg: Frame*: whole rows of cells copied to the screen (Text16). Size 0: the
+											// frame at that address is going away, the text (/dev/tty) is back
 		SetPalette = 0x08,					// arg: Palette*: 16 colors; selects it (Text16)
 		SelectPalette = 0x09,				// arg: a built in palette's number (0: the custom one) (Text16)
 		GetVSyncCount = 0x0A,				// the screen redraws so far, 31 bits (any fd): see below

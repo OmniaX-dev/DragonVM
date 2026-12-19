@@ -2,6 +2,19 @@
 #include(../containers.ds)
 
 namespace std {
+	namespace __internal {
+		sub spawn_with(var path: const ref std::String, var args: const ref std::Vector<std::String>, var flags: u32) -> i32 {
+			const MAX_ARGS: u32 = 128;			// (the kernel's)
+			var n: u32 = args.size();
+			if (n > MAX_ARGS)
+				return std::SystemErrors.TooMany;
+			var argv: string[MAX_ARGS];			// (pointers to the Strings' texts: alive until the call returns)
+			for (var i: u32 = 0; i < n; i++)
+				argv[i] = args[i].c_str();
+			return syscall4(SystemCalls.Spawn, cast<u32>(path.c_str()), n, cast<u32>(&argv[0]), flags);
+		}
+	}
+
 	// Waits at least ms milliseconds (the process blocks: others run). 0 when it wakes.
 	inline sub sleep(var ms: u32) -> i32 {
 		return syscall4(SystemCalls.Sleep, ms);
@@ -36,14 +49,25 @@ namespace std {
 	}
 	// The same with arguments (its main's argv; the kernel copies them, at most 128).
 	sub spawn(var path: const ref std::String, var args: const ref std::Vector<std::String>, var foreground: bool = false) -> i32 {
-		const MAX_ARGS: u32 = 128;			// (the kernel's)
-		var n: u32 = args.size();
-		if (n > MAX_ARGS)
-			return std::SystemErrors.TooMany;
-		var argv: string[MAX_ARGS];			// (pointers to the Strings' texts: alive until the call returns)
-		for (var i: u32 = 0; i < n; i++)
-			argv[i] = args[i].c_str();
-		return syscall4(SystemCalls.Spawn, cast<u32>(path.c_str()), n, cast<u32>(&argv[0]), foreground ? SpawnFlags.Foreground : 0);
+		return __internal::spawn_with(path, args, foreground ? SpawnFlags.Foreground : 0);
+	}
+	// The fds a child gets as its stdin, stdout and stderr: the caller's own, unless changed. A
+	// disk file or /dev/tty (NotSupported: another device; BadHandle: not open). They stay open in
+	// the caller too, and share the position. "program > list.txt":
+	//     var io: std::Stdio;
+	//     io.out = std::fs::open("list.txt", std::fs::OpenMode.NewFile);
+	//     var pid: i32 = std::spawn("/bin/program", args, io, true);
+	//     std::fs::close(io.out);              // (the child has its own)
+	struct Stdio {
+		var in: i32 = 0;
+		var out: i32 = 1;
+		var err: i32 = 2;
+	};
+	sub spawn(var path: const ref std::String, var args: const ref std::Vector<std::String>, var io: const ref Stdio, var foreground: bool = false) -> i32 {
+		if (cast<u32>(io.in) > 255 or cast<u32>(io.out) > 255 or cast<u32>(io.err) > 255)
+			return std::SystemErrors.BadHandle;		// (a failed open's error: negative)
+		var flags: u32 = SpawnFlags.Stdio | (cast<u32>(io.in) << 8) | (cast<u32>(io.out) << 16) | (cast<u32>(io.err) << 24);
+		return __internal::spawn_with(path, args, flags | (foreground ? SpawnFlags.Foreground : 0));
 	}
 	inline sub yield() -> i32 {
 		return syscall4(SystemCalls.Yield);

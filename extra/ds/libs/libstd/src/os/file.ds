@@ -1,5 +1,6 @@
 // Files: open, read, write, ... a disk file (a path on the root file system), or a device
-// (/dev/video, /dev/serial). An fd is a small number, the process's own (closed when it ends):
+// (/dev/tty, /dev/video, /dev/serial). An fd is a small number, the process's own (closed when it
+// ends); 0, 1 and 2 are already open, see stdio.ds:
 //
 //     var fd: i32 = std::fs::open("/home/notes.txt", std::fs::OpenMode.NewFile);
 //     if (fd < 0) return fd;                      // the error (std::error_name(fd))
@@ -14,7 +15,7 @@
 #include(syscall.ds)
 
 namespace std::fs {
-	// The new fd (OpenMode: how). Errors: the file system's (NotFound, ...), TooMany (16 open),
+	// The new fd (OpenMode: how). Errors: the file system's (NotFound, ...), TooMany (32 open),
 	// Busy (a device someone else controls), BadMode.
 	inline sub open(var path: const ref std::String, var mode: u32 = OpenMode.Read) -> i32 {
 		return syscall4(SystemCalls.Open, cast<u32>(path.c_str()), mode);

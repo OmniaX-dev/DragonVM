@@ -21,11 +21,13 @@ sub kernel_main() {
 	var machine_flags: u8* = cast<u8*>(dr::CMOSRegisters.MachineFlags);
 	*machine_flags = *machine_flags & ~dr::MachineFlags.EscapeQuits;
 	kernel_log(" ** Starting init process...");
-	if (not proc::process_start("/boot/dinit", 0, null, 0, &err))
+	var init: proc::Process* = proc::process_start("/boot/dinit", 0, null, 0, &err);
+	if (not init)
 	{
 		kernel_log(std::error_group_name(err), false); kernel_log(": ", false); kernel_log(std::error_name(err));
 		panic("Unable to start init process");
 	}
+	vfs::give_stdio(null, init, 0);
 	dr::set_interrupt_interval(proc::TICK_MS);
 	proc::schedule();
 	panic("Reached the end of kernel_main().");

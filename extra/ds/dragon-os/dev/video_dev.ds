@@ -3,7 +3,7 @@
 // Who may do what:
 //   - Opened for writing, the fd controls the card. There is one such fd at a time: another
 //     open for writing is Busy until it is closed (or its process ends: process_exit closes its
-//     files). fds aren't inherited by Spawn, so control never leaks to a child. dinit opens it
+//     files). Spawn passes only stdio on (files, /dev/tty), so control never leaks to a child. dinit opens it
 //     first, so the card is dinit's for as long as it runs (later: it can close it and let a
 //     compositor open it).
 //   - Opened for reading only, an fd can GetInfo and GetVSyncCount.
@@ -15,6 +15,8 @@
 //     Each process's last PresentFrame is remembered: when it is the foreground process again (a
 //     program it ran ended or was suspended), the kernel shows that frame again (it is still in
 //     the process's memory), so a shell, or a resumed program, is back on the screen at once.
+//     With no frame, the screen shows the text (/dev/tty: vga's cells). Clear, SetColors,
+//     SetCursor, PutCell and write() are about that text: a frame covers it.
 //   - The processes never touch the card's registers themselves (their permission maps don't
 //     have its page). That matters: the registers hold addresses the card reads and writes
 //     (frames, a palette, the Text16Console struct ConsolePrintString updates), so a process
@@ -23,6 +25,7 @@
 //     signals that write memory (ConsolePrintString, a clear with a program buffer) aren't
 //     offered at all.
 #include(video.ds)
+#include(tty_dev.ds)
 #include(../sched/process.ds)
 
 namespace video {
@@ -55,14 +58,28 @@ namespace video {
 		return std::Ok;
 	}
 
+	// Is the screen the foreground process's last frame (and not the text)?
+	sub shows_frame() -> bool {
+		var p: proc::Process* = proc::find_process(foreground());
+		return p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie;
+	}
+
 	// The foreground changed: a blocked reader that isn't the foreground any more wakes with
-	// NotPermitted, and the new foreground process's last frame is shown again (if it has one).
+	// NotPermitted, and the new foreground process's last frame is shown again (if it has none,
+	// or it can't be shown any more: the text).
 	sub foreground_changed() {
 		if (input::g_reader != null and not may_read_keys(input::g_reader))
 			proc::wake(input::g_reader, cast<u32>(std::ProcessErrors.NotPermitted));	// (wake clears g_reader)
 		var p: proc::Process* = proc::find_process(foreground());
-		if (p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie and dr::vga_is_text16())
-			present(p, &p->last_frame);		// (a frame that doesn't fit any more, or freed memory: nothing)
+		tty::foreground_changed();
+		if (not dr::vga_is_text16())
+			return;
+		if (p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie) {
+			if (present(p, &p->last_frame) == std::Ok)
+				return;
+			p->last_frame.size = 0;
+		}
+		vga::g_changed = true;
 	}
 
 	// p ended (process_exit): see foreground_left.
@@ -165,6 +182,22 @@ namespace video {
 		if (command == std::video::Commands.GetVSyncCount)
 			return cast<i32>(g_vsync_count & 0x7FFFFFFF);	// (31 bits: never mistaken for an error)
 
+		// PresentFrame with no size: the frame at that address isn't there any more (its memory is
+		// about to be freed). The text is back on the screen. From any process, for its own frame.
+		if (command == std::video::Commands.PresentFrame) {
+			if (not proc::user_readable(as, arg, sizeof(std::video::Frame)))
+				return std::SystemErrors.BadAddress;
+			var gone: std::video::Frame* = cast<std::video::Frame*>(arg);
+			if (gone->size == 0) {
+				if (p->last_frame.size != 0 and p->last_frame.cells == gone->cells) {
+					p->last_frame.size = 0;
+					if (foreground() == p->pid)
+						vga::g_changed = true;
+				}
+				return std::Ok;
+			}
+		}
+
 		// Who is asking: the owner (its controlling fd), the foreground process (drawing only), or neither.
 		var owner: bool = (mode & std::fs::OpenMode.Write) != 0;
 		var drawer: bool = owner or (g_foreground != 0 and g_foreground == p->pid);
@@ -204,6 +237,7 @@ namespace video {
 				return std::SystemErrors.InvalidArgument;
 			vga::g_x = x;
 			vga::g_y = y;
+			vga::g_changed = true;					// (the cursor may be shown)
 			return std::Ok;
 		}
 		if (command == std::video::Commands.PutCell) {
@@ -212,12 +246,8 @@ namespace video {
 			var cell: std::video::Cell* = cast<std::video::Cell*>(arg);
 			if (cell->x >= vga::columns() or cell->y >= vga::rows())
 				return std::SystemErrors.InvalidArgument;
-			device->text16MemoryController.x = cell->x;
-			device->text16MemoryController.y = cell->y;
-			device->text16MemoryController.character = cell->character;
-			device->text16MemoryController.foreground = cell->foreground;
-			device->text16MemoryController.background = cell->background;
-			device->signal = dr::VGAText16ColorSignals.WriteVRAM;
+			*vga::cell_at(cell->x, cell->y) = vga::make_cell(cell->character, cell->foreground, cell->background);
+			vga::g_changed = true;
 			return std::Ok;
 		}
 		if (command == std::video::Commands.PresentFrame) {

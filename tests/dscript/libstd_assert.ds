@@ -1,6 +1,6 @@
 // The libstd's __assert_fail, in a user program: a false assert prints where it is and what
-// failed with the Print system call (int 0x40, R9 0x11: R8 the text, R7 1 for a new line) and
-// ends the process with the Exit system call (R9 0x10: R8 the exit code, 134). A tiny kernel
+// failed on stderr (the Write system call, int 0x40, R9 0x403: R8 the fd, 2, R7 the bytes, R6 how
+// many) and ends the process with the Exit system call (R9 0x10: R8 the exit code, 134). A tiny kernel
 // here (main, in supervisor mode) answers the system calls and runs user_main in user mode.
 // expect-output: Assertion failed: n * 2 == 7 (libstd_assert.ds:61): user maths\nexit 134\n
 #import("dragon-sdk")
@@ -13,9 +13,9 @@ var g_after_assert: bool = false;
 var g_out: u8[256];
 var g_out_length: u32 = 0;
 
-sub out(var text: string) {
+sub out(var text: string, var size: u32) {
 	var i: u32 = 0;
-	while (text[i] != 0 and g_out_length < 255) {
+	while (i < size and g_out_length < 255) {
 		g_out[g_out_length] = text[i];
 		g_out_length++;
 		i++;
@@ -27,15 +27,15 @@ interrupt sub on_syscall() {
 	var function: u32;
 	var a: u32;
 	var b: u32;
+	var c: u32;
 	low {
 		mov $function, R9
 		mov $a, R8
 		mov $b, R7
+		mov $c, R6
 	}
-	if (function == std::SystemCalls.Print) {
-		out(cast<string>(a));
-		if (b != 0)
-			out("\n");
+	if (function == std::SystemCalls.Write and a == 2) {
+		out(cast<string>(b), c);
 	} else if (function == std::SystemCalls.Exit) {
 		g_exit_code = cast<i32>(a);
 		// The process is over: show what it printed and stop (a kernel would run the next one).

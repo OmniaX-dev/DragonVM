@@ -3,7 +3,7 @@
 //
 //     var video: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Write);   // the card is dinit's
 //     std::video::set_mode(video, std::video::Modes.Text16);
-//     std::print("now in 16 colors");          // Print follows the mode
+//     std::print("now in 16 colors");          // (/dev/tty follows the mode)
 //
 // For drawing a whole screen, std::video::Console (console.ds) builds on these.
 #include(file.ds)
@@ -12,11 +12,11 @@ namespace std::video {
 	inline sub get_info(var fd: i32, var out: ref Info) -> i32 { return std::fs::ioctl(fd, Commands.GetInfo, cast<u32>(&out)); }
 	inline sub set_mode(var fd: i32, var mode: u8) -> i32 { return std::fs::ioctl(fd, Commands.SetMode, mode); }
 	inline sub clear(var fd: i32) -> i32 { return std::fs::ioctl(fd, Commands.Clear); }
-	// The colors Print uses (std::video::Colors).
+	// The text's colors (std::video::Colors): what std::print uses.
 	inline sub set_colors(var fd: i32, var fg: u8, var bg: u8) -> i32 {
 		return std::fs::ioctl(fd, Commands.SetColors, cast<u32>(fg) | (cast<u32>(bg) << 8));
 	}
-	// Where Print goes on.
+	// Where the text goes on.
 	inline sub set_cursor(var fd: i32, var x: u32, var y: u32) -> i32 {
 		return std::fs::ioctl(fd, Commands.SetCursor, (x & 0xFFFF) | (y << 16));
 	}
