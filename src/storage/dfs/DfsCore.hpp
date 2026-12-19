@@ -267,7 +267,7 @@ namespace dfs
 	i32 mkdir(Volume* vol, const u8* path, u16 perm, u32* out_ino);
 	i32 unlink(Volume* vol, const u8* path);
 	i32 rmdir(Volume* vol, const u8* path);
-	i32 rename(Volume* vol, const u8* from, const u8* to);
+	i32 rename(Volume* vol, const u8* from, const u8* to, bool replace = false);
 	i32 link(Volume* vol, const u8* existing, const u8* new_path);
 	i32 stat(Volume* vol, const u8* path, Inode* out, u32* out_ino);
 	i32 chmod(Volume* vol, const u8* path, u16 perm);

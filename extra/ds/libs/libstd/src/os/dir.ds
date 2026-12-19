@@ -35,9 +35,14 @@ namespace std::fs {
 	inline sub remove(var path: const ref std::String) -> i32 {
 		return syscall4(SystemCalls.Remove, cast<u32>(path.c_str()));
 	}
-	// Renames or moves a file or directory (to must not exist). Its open fds stay open.
-	inline sub rename(var from: const ref std::String, var to: const ref std::String) -> i32 {
-		return syscall4(SystemCalls.Rename, cast<u32>(from.c_str()), cast<u32>(to.c_str()));
+	// Renames or moves a file or directory. Its open fds stay open. to must not exist (Exists);
+	// replace: a file that is there is replaced by the file from, in one step: to is always the old
+	// file or the new one, even if the machine stops halfway. So this saves a file safely:
+	//     r = write_text("/home/a.txt.new", text);
+	//     if (r >= 0) r = rename("/home/a.txt.new", "/home/a.txt", true);
+	// (Busy: a process has the old one open. IsDir / NotDir: only files replace files.)
+	inline sub rename(var from: const ref std::String, var to: const ref std::String, var replace: bool = false) -> i32 {
+		return syscall4(SystemCalls.Rename, cast<u32>(from.c_str()), cast<u32>(to.c_str()), replace ? RenameFlags.Replace : 0);
 	}
 	// A second name for a file (a hard link: removing one name keeps the other). Not for
 	// directories.

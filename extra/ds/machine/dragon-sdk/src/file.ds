@@ -458,11 +458,12 @@ namespace dr::fs {
 			return this->check(dr::dfs::rmdir(this->m_vol, path));
 		}
 
-		// Renames or moves a file or directory. The destination must not exist.
-		sub rename(var from: string, var to: string) -> bool {
+		// Renames or moves a file or directory. The destination must not exist, unless replace: then a
+		// file that is there is replaced by the file from (there is always one or the other).
+		sub rename(var from: string, var to: string, var replace: bool = false) -> bool {
 			if (this->m_vol == null)
 				return this->fail(std::FileErrors.NotMounted);
-			return this->check(dr::dfs::rename(this->m_vol, from, to));
+			return this->check(dr::dfs::rename(this->m_vol, from, to, replace));
 		}
 
 		// Copies a file (the destination is created, or replaced).

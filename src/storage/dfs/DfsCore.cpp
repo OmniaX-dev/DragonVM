@@ -1360,7 +1360,65 @@ namespace dfs
 		return release_inode(vol, ino, &node);
 	}
 
-	i32 rename(Volume* vol, const u8* from, const u8* to)
+	// rename, when the destination is there (entry old_ino of dst) and is to be replaced. Only a file
+	// by a file. The entry changes inode in one write: there is the old file or the new one under
+	// that name at any moment, never none.
+	static i32 replace_file(Volume* vol, u32 src_parent, Inode* src_node, const u8* src_name, u32 src_len, u32 ino, Inode* node,
+			u32 dst_parent, Inode* dst, const u8* dst_name, u32 dst_len, u32 old_ino)
+	{
+		Inode old;
+		u32 other = 0;
+		i32 r = read_inode(vol, old_ino, &old);
+		if (r < 0)
+			return r;
+		if (is_dir(&old))
+			return IsDir;
+		if (is_dir(node))
+			return NotDir;
+		if (old_ino == ino)
+		{
+			bool same = src_parent == dst_parent && src_len == dst_len;
+			for (u32 i = 0; same && i < src_len; i++)
+				same = src_name[i] == dst_name[i];
+			if (same)
+				return Ok;				// to itself
+			// Two names of the same file: the first one goes.
+			if ((r = dir_remove(vol, src_parent, src_node, src_name, src_len, &other)) < 0)
+				return r;
+			node->links--;
+			node->ctime = now(vol);
+			return write_inode(vol, ino, node);
+		}
+		if (node->links == 0xFFFF)
+			return TooManyLinks;
+		// One more link while both entries exist, as in rename.
+		node->links++;
+		if ((r = write_inode(vol, ino, node)) < 0)
+			return r;
+		if ((r = dir_set(vol, dst, dst_name, dst_len, ino)) < 0)
+		{
+			node->links--;
+			write_inode(vol, ino, node);
+			return r;
+		}
+		if ((r = touch_dir(vol, dst_parent, dst)) < 0)
+			return r;
+		if ((r = dir_remove(vol, src_parent, src_node, src_name, src_len, &other)) < 0)
+			return r;
+		node->links--;
+		node->ctime = now(vol);
+		if ((r = write_inode(vol, ino, node)) < 0)
+			return r;
+		// The old file: gone, unless it has other names.
+		if (old.links > 0)
+			old.links--;
+		if (old.links == 0)
+			return release_inode(vol, old_ino, &old);
+		old.ctime = now(vol);
+		return write_inode(vol, old_ino, &old);
+	}
+
+	i32 rename(Volume* vol, const u8* from, const u8* to, bool replace)
 	{
 		if (vol->read_only)
 			return ReadOnly;
@@ -1384,7 +1442,11 @@ namespace dfs
 		}
 		r = dir_lookup(vol, dst, dst_name, dst_len, &other);
 		if (r == Ok)
-			return Exists;
+		{
+			if (!replace)
+				return Exists;
+			return replace_file(vol, src_parent, &src_node, src_name, src_len, ino, &node, dst_parent, dst, dst_name, dst_len, other);
+		}
 		if (r != NotFound)
 			return r;
 		const bool moving_dir = (is_dir(&node) && dst_parent != src_parent);

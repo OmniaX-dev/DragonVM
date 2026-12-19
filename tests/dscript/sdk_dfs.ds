@@ -107,6 +107,18 @@ sub main() -> i32 {
 	check(37, dr::dfs::stat(g_vol, "/", &node) == 0 and node.links == 4);
 	check(38, dr::dfs::read_file(g_vol, "/e2/b.txt", g_back, 16) == 16 and g_back[0] == g_data[0]);
 	check(39, dr::dfs::unlink(g_vol, "/a.txt") == 0 and dr::dfs::stat(g_vol, "/e2/b.txt", &node) == 0 and node.links == 1);
+	// Replacing: only a file by a file; the old one's blocks come back.
+	{
+		dr::dfs::write_file(g_vol, "/r1", g_data, 3000);
+		dr::dfs::write_file(g_vol, "/r2", g_data + 1, 5);
+		check(140, dr::dfs::rename(g_vol, "/r2", "/r1") == std::FsErrors.Exists);
+		check(141, dr::dfs::rename(g_vol, "/r2", "/e2", true) == std::FsErrors.IsDir and dr::dfs::rename(g_vol, "/e2", "/r1", true) == std::FsErrors.NotDir);
+		check(142, dr::dfs::link(g_vol, "/r1", "/e2/r1") == 0 and dr::dfs::rename(g_vol, "/r2", "/r1", true) == 0);
+		check(143, dr::dfs::read_file(g_vol, "/r1", g_back, 16) == 5 and g_back[0] == g_data[1] and dr::dfs::stat(g_vol, "/r2", &node) == std::FsErrors.NotFound);
+		check(144, dr::dfs::stat(g_vol, "/e2/r1", &node) == 0 and node.links == 1 and node.size == 3000);
+		check(145, dr::dfs::rename(g_vol, "/r1", "/e2/r1", true) == 0 and dr::dfs::stat(g_vol, "/e2/r1", &node) == 0 and node.links == 1 and node.size == 5);
+		check(146, dr::dfs::rename(g_vol, "/e2/r1", "/e2/r1", true) == 0 and dr::dfs::unlink(g_vol, "/e2/r1") == 0);
+	}
 	check(40, dr::dfs::rmdir(g_vol, "/d") == 0 and dr::dfs::stat(g_vol, "/", &node) == 0 and node.links == 3);
 
 	// Truncate to the middle, then away: the blocks come back.

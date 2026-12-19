@@ -485,6 +485,35 @@ static void test_links(void)
 	CHECK_EQ(f.links("/a/moved"), 1);
 	f.check_fsck();
 
+	// Replacing what is there: only a file by a file
+	f.write_file("/a/new", 9000, 5);
+	CHECK_EQ(rename(f.vol.get(), P("/a/new"), P("/a/moved")), Exists);
+	CHECK_EQ(rename(f.vol.get(), P("/a/new"), P("/c"), true), IsDir);
+	CHECK_EQ(rename(f.vol.get(), P("/c"), P("/a/new"), true), NotDir);
+	CHECK_EQ(rename(f.vol.get(), P("/a/nothing"), P("/a/moved"), true), NotFound);
+	CHECK(f.file_is("/a/moved", 5000, 3));
+	f.check_fsck();
+	CHECK_EQ(rename(f.vol.get(), P("/a/new"), P("/a/moved"), true), Ok);		// the same directory
+	CHECK(f.file_is("/a/moved", 9000, 5));
+	CHECK_EQ(f.links("/a/moved"), 1);
+	CHECK_EQ(resolve(f.vol.get(), P("/a/new"), &c), NotFound);
+	f.check_fsck();
+	f.write_file("/a/new", 700, 6);
+	CHECK_EQ(link(f.vol.get(), P("/a/moved"), P("/c/kept")), Ok);
+	CHECK_EQ(rename(f.vol.get(), P("/a/new"), P("/c/kept"), true), Ok);		// another one; the old file has another name
+	CHECK(f.file_is("/c/kept", 700, 6));
+	CHECK(f.file_is("/a/moved", 9000, 5));
+	CHECK_EQ(f.links("/a/moved"), 1);
+	CHECK_EQ(rename(f.vol.get(), P("/c/kept"), P("/c/kept"), true), Ok);		// to itself
+	CHECK(f.file_is("/c/kept", 700, 6));
+	CHECK_EQ(link(f.vol.get(), P("/c/kept"), P("/a/same")), Ok);
+	CHECK_EQ(rename(f.vol.get(), P("/a/same"), P("/c/kept"), true), Ok);		// to its other name
+	CHECK_EQ(f.links("/c/kept"), 1);
+	CHECK_EQ(resolve(f.vol.get(), P("/a/same"), &c), NotFound);
+	CHECK_EQ(rename(f.vol.get(), P("/c/kept"), P("/c/free"), true), Ok);		// nothing there: as without it
+	CHECK_EQ(unlink(f.vol.get(), P("/c/free")), Ok);
+	f.check_fsck();
+
 	// Hard links
 	f.write_file("/f", 100, 9);
 	CHECK_EQ(link(f.vol.get(), P("/f"), P("/a/g")), Ok);

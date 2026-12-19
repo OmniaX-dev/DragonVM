@@ -1336,8 +1336,61 @@ namespace dr::dfs {
 		return release_inode(vol, ino, &node);
 	}
 
-	// The destination must not exist; a directory can't move into itself.
-	sub rename(var vol: Volume*, var from: string, var to: string) -> i32 {
+	// rename, when the destination is there (entry old_ino of dst) and is to be replaced. Only a file
+	// by a file. The entry changes inode in one write: there is the old file or the new one under
+	// that name at any moment, never none.
+	sub replace_file(var vol: Volume*, var src_parent: u32, var src_node: Inode*, var src_name: string, var src_len: u32, var ino: u32, var node: Inode*,
+			var dst_parent: u32, var dst: Inode*, var dst_name: string, var dst_len: u32, var old_ino: u32) -> i32 {
+		var old: Inode;
+		var other: u32 = 0;
+		var r: i32 = read_inode(vol, old_ino, &old);
+		if (r < 0) return r;
+		if (is_dir(&old))
+			return std::FsErrors.IsDir;
+		if (is_dir(node))
+			return std::FsErrors.NotDir;
+		if (old_ino == ino) {
+			if (src_parent == dst_parent and src_len == dst_len and std::memcmp(src_name, dst_name, src_len) == 0)
+				return std::Ok;				// to itself
+			// Two names of the same file: the first one goes.
+			r = dir_remove(vol, src_parent, src_node, src_name, src_len, &other);
+			if (r < 0) return r;
+			node->links--;
+			node->ctime = now(vol);
+			return write_inode(vol, ino, node);
+		}
+		if (node->links == 0xFFFF)
+			return std::FsErrors.TooManyLinks;
+		// One more link while both entries exist, as in rename.
+		node->links++;
+		r = write_inode(vol, ino, node);
+		if (r < 0) return r;
+		r = dir_set(vol, dst, dst_name, dst_len, ino);
+		if (r < 0) {
+			node->links--;
+			write_inode(vol, ino, node);
+			return r;
+		}
+		r = touch_dir(vol, dst_parent, dst);
+		if (r < 0) return r;
+		r = dir_remove(vol, src_parent, src_node, src_name, src_len, &other);
+		if (r < 0) return r;
+		node->links--;
+		node->ctime = now(vol);
+		r = write_inode(vol, ino, node);
+		if (r < 0) return r;
+		// The old file: gone, unless it has other names.
+		if (old.links > 0)
+			old.links--;
+		if (old.links == 0)
+			return release_inode(vol, old_ino, &old);
+		old.ctime = now(vol);
+		return write_inode(vol, old_ino, &old);
+	}
+
+	// The destination must not exist (replace: a file there is replaced by the file from); a
+	// directory can't move into itself.
+	sub rename(var vol: Volume*, var from: string, var to: string, var replace: bool = false) -> i32 {
 		if (vol->read_only)
 			return std::FsErrors.ReadOnly;
 		var src_parent: u32 = 0;
@@ -1364,8 +1417,11 @@ namespace dr::dfs {
 			dst = &dst_node;
 		}
 		r = dir_lookup(vol, dst, dst_name, dst_len, &other);
-		if (r == std::Ok)
-			return std::FsErrors.Exists;
+		if (r == std::Ok) {
+			if (not replace)
+				return std::FsErrors.Exists;
+			return replace_file(vol, src_parent, &src_node, src_name, src_len, ino, &node, dst_parent, dst, dst_name, dst_len, other);
+		}
 		if (r != std::FsErrors.NotFound)
 			return r;
 		var moving_dir: bool = (is_dir(&node) and dst_parent != src_parent);

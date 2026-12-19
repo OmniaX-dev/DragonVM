@@ -548,8 +548,12 @@ namespace vfs {
 		return std::Ok;
 	}
 
-	// Rename(from, to) -> 0: renames or moves (to must not exist). Open files stay open.
-	sub sys_rename(var from: u32, var to: u32) -> i32 {
+	// Rename(from, to, flags) -> 0: renames or moves (to must not exist; RenameFlags.Replace: or it
+	// is a file, which from replaces: not one a process has open, Busy). Open files stay open.
+	sub sys_rename(var from: u32, var to: u32, var flags: u32) -> i32 {
+		if ((flags & ~std::fs::RenameFlags.Replace) != 0)
+			return std::SystemErrors.InvalidArgument;
+		var replace: bool = (flags & std::fs::RenameFlags.Replace) != 0;
 		var r: i32 = copy_path(from);
 		if (r < 0)
 			return r;
@@ -558,7 +562,15 @@ namespace vfs {
 			return r;
 		if (device_of(&g_path[0]) != Devices.None or device_of(&g_path2[0]) != Devices.None)
 			return std::ProcessErrors.NotPermitted;
-		if (not g_root_fs.rename(&g_path[0], &g_path2[0]))
+		if (replace) {
+			var old: dr::fs::Info;
+			var new_one: dr::fs::Info;
+			if (not g_root_fs.info(&g_path[0], &new_one))
+				return g_root_fs.last_error();
+			if (g_root_fs.info(&g_path2[0], &old) and old.type != dr::fs::Type.Directory and old.inode != new_one.inode and is_open_anywhere(old.inode))
+				return std::FileErrors.Busy;
+		}
+		if (not g_root_fs.rename(&g_path[0], &g_path2[0], replace))
 			return g_root_fs.last_error();
 		return std::Ok;
 	}

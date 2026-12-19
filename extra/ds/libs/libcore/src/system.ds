@@ -85,6 +85,11 @@ namespace std::fs {
 											// waiting (a disk file never waits: no effect)
 	};
 
+	// Rename's flags (its 3rd argument).
+	const RenameFlags: struct {
+		var Replace: u32 = 0x01;			// a file that has the new name already is replaced (without it: Exists)
+	};
+
 	// Where Seek counts from.
 	enum SeekFrom: u32 { Start = 0, Current = 1, End = 2 };
 
