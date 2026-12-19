@@ -1,0 +1,63 @@
+// rm: removes files. They are gone: there is no bin to take them out of.
+//
+//     rm notes.txt old.txt       files
+//     rm -r docs                 a directory, with everything in it
+//
+// -i asks before each one, -f says nothing about those that don't exist. It never removes "/", or
+// the directory you are in.
+#include(../common/file_args.ds)
+
+// What can't be removed is said, and the rest is removed anyway.
+sub remove_tree(var path: const ref std::fs::Path) {
+	if (std::fs::is_dir(path)) {
+		var before: i32 = g_status;
+		g_status = 0;
+		var entries: std::Vector<std::fs::DirEntry>;
+		var r: i32 = std::fs::list_dir(path, entries);
+		if (r < 0)
+			complain(path, r);
+		for (const ref e in entries) {
+			var name: string = &e.name[0];
+			remove_tree(path / name);
+		}
+		if (g_status != 0)
+			return;								// (something is still in it, and the user knows)
+		g_status = before;
+	}
+	var r: i32 = std::fs::remove(path);
+	if (r < 0)
+		complain(path, r);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "rm";
+	if (not g_args.read(argc, argv, "rif") or (g_args.names.empty() and not g_args.has('f'))) {
+		std::err.println("Usage: rm [-rif] <path> ...").println("  -r   directories too, with everything in them").println("  -i   asks before each one").println("  -f   says nothing about what doesn't exist");
+		return 2;
+	}
+	for (const ref path in g_args.names) {
+		var type: std::fs::FileTypes = std::fs::type_of(path);
+		if (type == std::fs::FileTypes.None) {
+			if (not g_args.has('f'))
+				complain(path, std::FsErrors.NotFound);
+			continue;
+		}
+		var directory: bool = type == std::fs::FileTypes.Directory;
+		if (directory and not g_args.has('r')) {
+			complain(path, "is a directory (rm -r removes it, with what is in it)");
+			continue;
+		}
+		if (directory and is_inside(std::fs::current_path(), std::fs::absolute(path))) {
+			complain(path, "is or has the working directory");		// ("/" always does)
+			continue;
+		}
+		if (g_args.has('i')) {
+			var question: std::String = "Remove ";
+			question.add(path).add(directory ? " and everything in it?" : "?");
+			if (not ask(question))
+				continue;
+		}
+		remove_tree(path);
+	}
+	return g_status;
+}

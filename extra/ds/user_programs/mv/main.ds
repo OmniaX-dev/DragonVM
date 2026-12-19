@@ -1,0 +1,65 @@
+// mv: moves files and directories, or gives them another name.
+//
+//     mv notes.txt old.txt       another name
+//     mv a.txt docs backup       into a directory
+//
+// A file that is there already is replaced (-i asks first), a directory never. The contents aren't
+// copied: only the names change, so it takes the same time for a big file as for a small one.
+#include(../common/file_args.ds)
+
+sub move(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
+	var source: std::fs::Path = std::fs::absolute(from);
+	if (source == target) {
+		complain(from, "is there already");
+		return;
+	}
+	if (std::fs::is_dir(source)) {
+		if (is_inside(target, source)) {
+			complain(from, "can't be moved into itself");
+			return;
+		}
+		// (The shell would be in a directory that isn't there any more.)
+		if (is_inside(std::fs::current_path(), source)) {
+			complain(from, "is or has the working directory");
+			return;
+		}
+		if (std::fs::exists(target)) {
+			complain(target, "is there already");
+			return;
+		}
+	}
+	else if (std::fs::is_dir(target)) {
+		complain(target, "is a directory, and can't be replaced by a file");
+		return;
+	}
+	if (not may_replace(target))
+		return;
+	var r: i32 = std::fs::rename(source, target, true);
+	if (r < 0)
+		complain(from, r);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "mv";
+	if (not g_args.read(argc, argv, "i") or g_args.names.size() < 2) {
+		std::err.println("Usage: mv [-i] <from> ... <to>").println("  -i   asks before replacing a file");
+		return 2;
+	}
+	const ref to = g_args.names.back();
+	var count: u32 = g_args.names.size() - 1;
+	if (count > 1 and not std::fs::is_dir(to)) {
+		complain(to, "is not a directory");
+		return g_status;
+	}
+	for (var i: u32 = 0; i < count; i++) {
+		const ref from = g_args.names[i];
+		var target: std::fs::Path;
+		if (not std::fs::exists(from))
+			complain(from, std::FsErrors.NotFound);
+		else if (find_target(from, to, target)) {
+			move(from, target);
+			remember(target);
+		}
+	}
+	return g_status;
+}

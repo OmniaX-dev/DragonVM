@@ -1,0 +1,119 @@
+// file_args.ds - what cp, mv, rm and ln have in common: the arguments, where each thing goes, the
+// questions and the errors. (common has no main.ds: it isn't a program.)
+#import("libstd")
+
+// What the command line says: the options' letters ("-ri" and "-r -i" are the same), and the names.
+// After "--" everything is a name, also what starts with a '-'.
+struct Arguments {
+	var program: string = "";
+	var options: std::String;
+	var names: std::Vector<std::fs::Path>;
+
+	// false: there is an option that isn't one of the letters in known.
+	sub read(var argc: u32, var argv: u8**, var known: string) -> bool {
+		var only_names: bool = false;
+		for (var i: u32 = 0; i < argc; i++) {
+			var arg: std::String = argv[i];
+			if (only_names or not arg.startsWith("-") or arg.len() == 1)
+				this->names.push(std::fs::Path.new(arg));
+			else if (arg == "--")
+				only_names = true;
+			else {
+				for (var k: u32 = 1; k < arg.len(); k++) {
+					if (not has_letter(known, arg[k]))
+						return false;
+					this->options.addChar(arg[k]);
+				}
+			}
+		}
+		return true;
+	}
+	readonly sub has(var option: u8) -> bool { return has_letter(this->options.c_str(), option); }
+};
+
+var g_args: Arguments;
+var g_status: i32 = 0;						// what main returns. 1: something couldn't be done
+
+sub has_letter(var letters: string, var c: u8) -> bool {
+	for (var i: u32 = 0; letters[i] != 0; i++) {
+		if (letters[i] == c)
+			return true;
+	}
+	return false;
+}
+
+// "cp: notes.txt: not found", in red, and main will return 1.
+sub complain(var path: const ref std::String, var text: const ref std::String) {
+	var line: std::String = g_args.program;
+	line.add(": ").add(path).add(": ").add(text);
+	std::err.fg(std::video::Colors.Red).println(line).fg(std::video::Colors.White);
+	g_status = 1;
+}
+sub complain(var path: const ref std::String, var error: i32) {
+	var text: std::String = std::error_name(error);
+	complain(path, text);
+}
+
+// The question, and whether the answer starts with a y.
+sub ask(var question: const ref std::String) -> bool {
+	std::err.print(question).print(" (y/n) ");
+	var answer: std::String;
+	if (std::in.read_line(answer) < 0) {
+		std::err.nl();
+		return false;
+	}
+	return answer[0] == 'y' or answer[0] == 'Y';
+}
+
+// Is path (absolute) dir, or something in it, at any depth?
+sub is_inside(var path: const ref std::fs::Path, var dir: const ref std::fs::Path) -> bool {
+	var text: std::String = path;
+	var start: std::String = dir;
+	if (text == start)
+		return true;
+	if (not start.endsWith("/"))
+		start.addChar('/');
+	return text.startsWith(start);
+}
+
+// The places things were put at: with "mv a/x b/x dir" the second x must not replace the first.
+var g_done: std::Vector<std::fs::Path>;
+
+// Where from (one of count things) goes: to itself, or a place in it when it is a directory. An
+// absolute path into target. false: it can't go there, and the user knows why.
+sub find_target(var from: const ref std::fs::Path, var to: const ref std::fs::Path, var target: ref std::fs::Path) -> bool {
+	target = std::fs::absolute(to);
+	if (std::fs::is_dir(target)) {
+		// ("cp -r . dir": what is in ., and not a directory with its name.)
+		if (not (from.filename() == "." or from.filename() == ".."))
+			target /= std::fs::absolute(from).filename();
+	}
+	else if (not to.has_filename() and not std::fs::is_dir(from)) {
+		complain(to, "there is no such directory");			// ("cp a b/": b isn't meant to be a file)
+		return false;
+	}
+	else if (not std::fs::is_dir(target.parent_path())) {
+		complain(target.parent_path(), "there is no such directory");
+		return false;
+	}
+	for (const ref other in g_done) {
+		if (other == target) {
+			complain(from, "another one with that name was just put there");
+			return false;
+		}
+	}
+	return true;
+}
+sub remember(var target: const ref std::fs::Path) {
+	var copy: std::fs::Path = target;
+	g_done.push(copy);
+}
+
+// -i: may the file at target go?
+sub may_replace(var target: const ref std::fs::Path) -> bool {
+	if (not g_args.has('i') or not std::fs::exists(target))
+		return true;
+	var question: std::String = "Replace ";
+	question.add(target).add("?");
+	return ask(question);
+}

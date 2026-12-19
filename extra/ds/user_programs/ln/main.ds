@@ -1,0 +1,37 @@
+// ln: gives a file a second name.
+//
+//     ln notes.txt todo.txt      another name for it
+//     ln a.txt b.txt docs        the same names, in a directory
+//
+// Both names are the same file from then on: what is written to one is in the other, and the file
+// is there until both are removed. (A "hard link". The file system has no symbolic ones, so there
+// is no -s, and a directory can only have one name.)
+#include(../common/file_args.ds)
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "ln";
+	if (not g_args.read(argc, argv, "") or g_args.names.size() < 2) {
+		std::err.println("Usage: ln <file> ... <new name, or directory>").println("  (hard links: there are no symbolic ones)");
+		return 2;
+	}
+	const ref to = g_args.names.back();
+	var count: u32 = g_args.names.size() - 1;
+	if (count > 1 and not std::fs::is_dir(to)) {
+		complain(to, "is not a directory");
+		return g_status;
+	}
+	for (var i: u32 = 0; i < count; i++) {
+		const ref from = g_args.names[i];
+		var target: std::fs::Path;
+		if (not std::fs::exists(from))
+			complain(from, std::FsErrors.NotFound);
+		else if (std::fs::is_dir(from))
+			complain(from, "is a directory: only files can have more names");
+		else if (find_target(from, to, target)) {
+			var r: i32 = std::fs::link(from, target);
+			if (r < 0)
+				complain(target, r);				// (Exists: nothing is replaced)
+		}
+	}
+	return g_status;
+}

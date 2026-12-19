@@ -1,0 +1,80 @@
+// cp: copies files.
+//
+//     cp notes.txt old.txt       a copy with another name
+//     cp a.txt b.txt docs        into a directory
+//     cp -r docs backup          a directory, with everything in it
+//
+// A file that is there already is replaced; -i asks first. A directory that is there already gets
+// what is missing in it.
+#include(../common/file_args.ds)
+
+sub copy_one(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
+	if (std::fs::equivalent(from, target)) {
+		complain(from, "is the same file as the copy");
+		return;
+	}
+	if (std::fs::is_dir(target)) {
+		complain(target, "is a directory, and can't be replaced by a file");
+		return;
+	}
+	if (not may_replace(target))
+		return;
+	var r: i32 = std::fs::copy_file(from, target, true);
+	if (r < 0)
+		complain(from, r);
+}
+
+// What can't be copied is said, and the rest is copied anyway.
+sub copy_directory(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
+	var entries: std::Vector<std::fs::DirEntry>;
+	var r: i32 = std::fs::list_dir(from, entries);
+	if (r < 0) {
+		complain(from, r);
+		return;
+	}
+	r = std::fs::make_dir(target);
+	if (r < 0 and not std::fs::is_dir(target)) {
+		complain(target, r);
+		return;
+	}
+	for (const ref e in entries) {
+		var name: string = &e.name[0];
+		if (e.type == std::fs::FileTypes.Directory)
+			copy_directory(from / name, target / name);
+		else
+			copy_one(from / name, target / name);
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "cp";
+	if (not g_args.read(argc, argv, "ri") or g_args.names.size() < 2) {
+		std::err.println("Usage: cp [-ri] <from> ... <to>").println("  -r   directories too, with everything in them").println("  -i   asks before replacing a file");
+		return 2;
+	}
+	const ref to = g_args.names.back();
+	var count: u32 = g_args.names.size() - 1;
+	if (count > 1 and not std::fs::is_dir(to)) {
+		complain(to, "is not a directory");
+		return g_status;
+	}
+	for (var i: u32 = 0; i < count; i++) {
+		const ref from = g_args.names[i];
+		var target: std::fs::Path;
+		var type: std::fs::FileTypes = std::fs::type_of(from);
+		if (type == std::fs::FileTypes.None)
+			complain(from, std::FsErrors.NotFound);
+		else if (type == std::fs::FileTypes.Directory and not g_args.has('r'))
+			complain(from, "is a directory (cp -r copies it, with what is in it)");
+		else if (find_target(from, to, target)) {
+			if (type != std::fs::FileTypes.Directory)
+				copy_one(from, target);
+			else if (is_inside(target, std::fs::absolute(from)))
+				complain(from, "can't be copied into itself");
+			else
+				copy_directory(from, target);
+			remember(target);
+		}
+	}
+	return g_status;
+}

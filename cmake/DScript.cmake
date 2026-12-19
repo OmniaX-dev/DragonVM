@@ -67,14 +67,15 @@ file(GLOB_RECURSE DS_DRAKE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/dr
 file(GLOB_RECURSE DS_DRAGON_OS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/dragon-os/*.ds)
 
 # The user programs: the folders of user_programs with a main.ds (DS_USER_PROGRAMS, their names),
-# and each one's sources (DS_USER_PROGRAM_SOURCES_<name>: every .ds in its folder, for the rebuilds).
+# and each one's sources (DS_USER_PROGRAM_SOURCES_<name>: every .ds in its folder, and in
+# user_programs/common, which has what several of them include, for the rebuilds).
 file(GLOB DS_USER_PROGRAM_MAINS CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/user_programs/*/main.ds)
 set(DS_USER_PROGRAMS "")
 foreach(MAIN ${DS_USER_PROGRAM_MAINS})
 	get_filename_component(DIR ${MAIN} DIRECTORY)
 	get_filename_component(NAME ${DIR} NAME)
 	list(APPEND DS_USER_PROGRAMS ${NAME})
-	file(GLOB_RECURSE DS_USER_PROGRAM_SOURCES_${NAME} CONFIGURE_DEPENDS ${DIR}/*.ds)
+	file(GLOB_RECURSE DS_USER_PROGRAM_SOURCES_${NAME} CONFIGURE_DEPENDS ${DIR}/*.ds ${DS_SOURCE_DIR}/user_programs/common/*.ds)
 endforeach()
 list(SORT DS_USER_PROGRAMS)
 if(NOT "dinit" IN_LIST DS_USER_PROGRAMS)
