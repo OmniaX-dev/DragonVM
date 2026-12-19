@@ -1,0 +1,313 @@
+// extract.ds - tar -x and tar -t: what is in an archive, as files or as a list.
+
+class Extractor {
+	priv var m_in: ArchiveInput*;
+	priv var m_only: const std::Vector<std::String>*;	// the names wanted (none: all)
+	priv var m_found: std::Vector<bool>;
+	priv var m_parent: std::String;			// the last directory that was made or looked at
+
+	sub new(var input: ref ArchiveInput, var only: const ref std::Vector<std::String>) {
+		m_in = &input;
+		m_only = &only;
+		for (var i: u32 = 0; i < only.size(); i++)
+			m_found.push(false);
+	}
+
+	// All entries, up to the end. list: only shows them. false: the archive can't be read further,
+	// and the user knows why.
+	sub run(var list: bool) -> bool {
+		var first: bool = true;
+		while (true) {
+			var e: TarEntry;
+			var r: i32 = read_entry(e, first);
+			if (r < 0)
+				return false;
+			if (r == 0)
+				break;
+			first = false;
+			var left: u32 = e.size;			// of its contents
+			if (is_wanted(e.name)) {
+				if (list)
+					show(e);
+				else if (not extract(e, left))
+					return false;
+			}
+			if (not m_in->skip(left + (RECORD - e.size % RECORD) % RECORD))
+				return cut_short();
+		}
+		// The rest, if any: only then is it known whether compressed data was as it should be.
+		while (m_in->available() > 0)
+			m_in->take(m_in->available());
+		if (m_in->error < 0)
+			return cut_short();
+		for (var i: u32 = 0; i < m_only->size(); i++) {
+			if (not m_found[i])
+				complain((*m_only)[i], "is not in the archive");
+		}
+		return true;
+	}
+
+	// ---- Reading ----
+
+	priv sub cut_short() -> bool {
+		if (m_in->error == 0)
+			complain(g_options.archive, "the archive ends too early");
+		else if (m_in->error == std::FsErrors.Corrupt)
+			complain(g_options.archive, "the compressed data is damaged");
+		else
+			complain(g_options.archive, m_in->error);
+		return false;
+	}
+	// The contents of an entry that says something about the next one.
+	priv sub read_text(var size: u32, var out: ref std::String) -> bool {
+		out.clear();
+		if (size > 0x10000) {
+			complain(g_options.archive, "a name in it is too long");
+			return false;
+		}
+		var part: u8[RECORD];
+		while (size > 0) {
+			if (m_in->read(&part[0], RECORD) != RECORD)
+				return cut_short();
+			var n: u32 = size < RECORD ? size : RECORD;
+			out.addBytes(&part[0], n);
+			size -= n;
+		}
+		return true;
+	}
+	// The next entry into e: 1, 0 at the end, or -1 (the user knows why).
+	priv sub read_entry(var e: ref TarEntry, var first: bool) -> i32 {
+		var long: TarEntry;					// what 'x', 'L' and 'K' said
+		var has_size: bool = false;
+		while (true) {
+			var h: u8[RECORD];
+			var n: u32 = m_in->read(&h[0], RECORD);
+			if (n != RECORD) {
+				if (first and m_in->error == 0)
+					complain(g_options.archive, "is not a tar archive");
+				else
+					cut_short();
+				return -1;
+			}
+			if (tar_format::is_zero(&h[0]))
+				return 0;
+			var sum: u32 = 0;
+			if (not tar_format::get_number(&h[148], 8, sum) or sum != tar_format::checksum(&h[0])) {
+				complain(g_options.archive, first ? "is not a tar archive" : "the archive is damaged");
+				return -1;
+			}
+			first = false;
+			e.type = h[156] == 0 or h[156] == '7' ? TarTypes.File : h[156];
+			if (not tar_format::get_number(&h[124], 12, e.size) or (has_size and long.size > 0xFFFFFC00) or (not has_size and e.size > 0xFFFFFC00)) {
+				complain(g_options.archive, "there is a file of more than 4 GiB in it");
+				return -1;
+			}
+			var text: std::String;
+			if (e.type == TarTypes.Pax or e.type == TarTypes.PaxGlobal or e.type == TarTypes.GnuName or e.type == TarTypes.GnuLink) {
+				if (not read_text(e.size, text))
+					return -1;
+				if (e.type == TarTypes.GnuName)
+					long.name = text.c_str();		// (up to its 0)
+				else if (e.type == TarTypes.GnuLink)
+					long.link = text.c_str();
+				else if (e.type == TarTypes.Pax and not tar_format::read_pax(text, long, has_size)) {
+					complain(g_options.archive, "the archive is damaged");
+					return -1;
+				}
+				continue;
+			}
+			if (has_size)
+				e.size = long.size;
+			tar_format::get_number(&h[100], 8, e.permissions);
+			e.permissions &= 0xFFF;
+			if (not tar_format::get_number(&h[136], 12, e.modified))
+				e.modified = 0;
+			e.name = long.name;
+			if (e.name.empty()) {
+				tar_format::get_text(&h[0], 100, e.name);
+				// (Only ustar has the prefix: GNU's own format, "ustar  ", has other things there.)
+				if (std::memcmp(&h[257], "ustar", 6) == 0 and h[345] != 0) {
+					tar_format::get_text(&h[345], 155, text);
+					text.add("/").add(e.name);
+					e.name = text;
+				}
+			}
+			e.link = long.link;
+			if (e.link.empty())
+				tar_format::get_text(&h[157], 100, e.link);
+			// (Before ustar, a directory was a file whose name ends with a '/'.)
+			if (e.type == TarTypes.File and e.name.endsWith("/"))
+				e.type = TarTypes.Directory;
+			if (e.type == TarTypes.HardLink or e.type == TarTypes.SymbolicLink or e.type == TarTypes.Directory)
+				e.size = 0;						// (these have no contents, whatever it says)
+			return 1;
+		}
+		return -1;
+	}
+
+	// Was it asked for: itself, or a directory it is in?
+	priv sub is_wanted(var name: const ref std::String) -> bool {
+		if (m_only->empty())
+			return true;
+		var path: std::String = clean(name);
+		var wanted: bool = false;
+		for (var i: u32 = 0; i < m_only->size(); i++) {
+			var one: std::String = clean((*m_only)[i]);
+			if (path == one or (path.startsWith(one) and path[one.len()] == '/')) {
+				m_found[i] = true;
+				wanted = true;
+			}
+		}
+		return wanted;
+	}
+	// A name without "." and "//", and without a '/' at the start or the end ("" for "./").
+	priv sub clean(var name: const ref std::String) -> std::String {
+		var start: u32 = 0;
+		while (name[start] == '/') start++;
+		var rest: std::String = name.new_substr(start);
+		var out: std::String = std::fs::Path.new(rest).lexically_normal();
+		while (out.endsWith("/"))
+			out.substr(0, cast<i32>(out.len() - 1));
+		if (out == ".")
+			out = "";
+		return out;
+	}
+
+	// ---- The list ----
+
+	priv sub show(var e: const ref TarEntry) {
+		if (not g_options.verbose) {
+			std::out.println(e.name);
+			return;
+		}
+		var type: u8 = '?';
+		switch (e.type) {
+			is TarTypes.File { type = '-'; }
+			is TarTypes.Directory { type = 'd'; }
+			is TarTypes.HardLink { type = 'h'; }
+			is TarTypes.SymbolicLink { type = 'l'; }
+		}
+		var line: std::String;
+		add_permissions(line, type, e.permissions);
+		var size: std::String;
+		line.add(size.add(e.size).addLeftPadding(11)).add("  ");
+		var when: std::time::DateTime = std::time::DateTime.new(e.modified);
+		line.add(when.new_format("YYYY-MM-DD HH:Min").toString()).add("  ").add(e.name);
+		if (e.type == TarTypes.HardLink)
+			line.add(" is also ").add(e.link);
+		else if (e.type == TarTypes.SymbolicLink)
+			line.add(" -> ").add(e.link);
+		std::out.println(line);
+	}
+
+	// ---- The files ----
+
+	// Where an entry goes: inside the working directory, always. false: it would be outside.
+	priv sub place(var name: const ref std::String, var out: ref std::String) -> bool {
+		// (Also "a/../b": it could be harmless, but an archive has no reason to have it.)
+		var start: u32 = 0;
+		for (var i: u32 = 0; i <= name.len(); i++) {
+			if (i < name.len() and name[i] != '/')
+				continue;
+			if (i - start == 2 and name[start] == '.' and name[start + 1] == '.') {
+				complain(name, "goes out of the directory: left out");
+				return false;
+			}
+			start = i + 1;
+		}
+		out = clean(name);
+		return true;
+	}
+	// The directories above path, if they aren't there.
+	priv sub make_parent(var path: const ref std::fs::Path) -> i32 {
+		var parent: std::String = path.parent_path();
+		if (parent.empty() or parent == m_parent)
+			return std::Ok;
+		var r: i32 = std::fs::make_dirs(parent);
+		if (r >= 0)
+			m_parent = parent;
+		return r;
+	}
+	// An entry as a file or a directory; left: what wasn't read of its contents. false: the archive
+	// can't be read further. What can't be made is said, and the others are made anyway.
+	priv sub extract(var e: const ref TarEntry, var left: ref u32) -> bool {
+		var target: std::String;
+		if (not place(e.name, target) or target.empty())
+			return true;
+		var path: std::fs::Path = target;
+		var r: i32 = make_parent(path);
+		if (r >= 0) {
+			switch (e.type) {
+				is TarTypes.Directory {
+					r = std::fs::make_dir(path, cast<u16>(e.permissions));
+					if (r == std::FsErrors.Exists and std::fs::is_dir(path))
+						r = std::Ok;
+				}
+				is TarTypes.File {
+					r = extract_file(path, left);
+					if (m_in->error < 0 or (r >= 0 and left > 0))
+						return cut_short();
+				}
+				is TarTypes.HardLink {
+					var existing: std::String;
+					if (not place(e.link, existing))
+						return true;
+					if (existing == target)
+						return true;
+					if (std::fs::is_file(existing) and std::fs::is_file(path))
+						std::fs::remove(path);
+					r = std::fs::link(existing, path);
+				}
+				is TarTypes.SymbolicLink {
+					complain(e.name, "is a symbolic link, which DragonOS doesn't have: left out");
+					return true;
+				}
+				else {
+					complain(e.name, "is something DragonOS doesn't have: left out");
+					return true;
+				}
+			}
+		}
+		if (r < 0)
+			complain(target, r);
+		else if (g_options.verbose)
+			g_options.names_out().println(e.name);
+		return true;
+	}
+	// A new file, also when there was one: its other names keep what it had.
+	priv sub extract_file(var path: const ref std::fs::Path, var left: ref u32) -> i32 {
+		var mode: u32 = std::fs::OpenMode.Write | std::fs::OpenMode.Create | std::fs::OpenMode.Exclusive;
+		var fd: i32 = std::fs::open(path, mode);
+		if (fd == std::FsErrors.Exists) {
+			if (std::fs::is_dir(path))
+				return std::FsErrors.IsDir;
+			var removed: i32 = std::fs::remove(path);
+			if (removed < 0)
+				return removed;
+			fd = std::fs::open(path, mode);
+		}
+		if (fd < 0)
+			return fd;
+		var r: i32 = std::Ok;
+		while (left > 0 and r >= 0) {
+			var n: u32 = m_in->available();
+			if (n == 0)
+				break;
+			if (n > left)
+				n = left;
+			r = std::fs::write(fd, m_in->next(), n);
+			if (r == 0)
+				r = std::FsErrors.NoSpace;
+			if (r > 0) {
+				m_in->take(cast<u32>(r));
+				left -= cast<u32>(r);
+			}
+		}
+		var closed: i32 = std::fs::close(fd);
+		if (r >= 0)
+			r = closed;
+		if (r < 0)
+			std::fs::remove(path);				// (half a file helps nobody)
+		return r < 0 ? r : std::Ok;
+	}
+};

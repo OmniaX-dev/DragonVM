@@ -1,0 +1,168 @@
+// create.ds - tar -c: files into an archive.
+
+// A file with more than one name: the others are only links to the first.
+struct LinkedFile {
+	var inode: u32 = 0;
+	var name: std::String;
+};
+
+class Creator {
+	priv var m_out: ArchiveOutput*;
+	priv var m_archive: u32 = 0;			// the archive's own inode: it doesn't go into itself
+	priv var m_linked: std::Vector<LinkedFile>;
+	priv var m_buffer: u8*;
+
+	sub new(var out: ref ArchiveOutput) {
+		m_out = &out;
+		m_buffer = cast<u8*>(std::malloc(COPY));
+		var info: std::fs::FileInfo;
+		if (std::fs::fstat(out.fd, info) >= 0)
+			m_archive = info.inode;
+	}
+
+	// What the user named, and everything in it when it is a directory.
+	sub add(var path: const ref std::fs::Path) {
+		var name: std::String = path.lexically_normal();
+		while (name.endsWith("/") and name.len() > 1)
+			name.substr(0, cast<i32>(name.len() - 1));
+		// In an archive, names start where it is unpacked: not at "/", and not above.
+		var cut: u32 = 0;
+		while (name[cut] == '/') cut++;
+		while (name[cut] == '.' and name[cut + 1] == '.' and (name[cut + 2] == '/' or name[cut + 2] == 0))
+			cut += name[cut + 2] == '/' ? 3 : 2;
+		if (cut > 0) {
+			var start: std::String = name.new_substr(0, cast<i32>(cut));
+			var text: std::String = "\"";
+			text.add(start).add("\" is left out at the start of its names");
+			note(path, text);
+			name.substr(cut);
+		}
+		if (name.empty())
+			name = ".";
+		add_tree(path, name);
+	}
+	// The two records of zeros at the end. 0, or the first error of writing.
+	sub finish() -> i32 {
+		var zeros: u8[RECORD];
+		std::memset(&zeros[0], 0, RECORD);
+		m_out->write(&zeros[0], RECORD);
+		m_out->write(&zeros[0], RECORD);
+		return m_out->finish();
+	}
+
+	priv sub add_tree(var path: const ref std::fs::Path, var name: const ref std::String) {
+		if (m_out->error < 0)
+			return;							// (said once, at the end)
+		var info: std::fs::FileInfo;
+		var r: i32 = std::fs::stat(path, info);
+		if (r < 0) {
+			complain(path, r);
+			return;
+		}
+		var e: TarEntry;
+		e.name = name;
+		e.permissions = info.permissions;
+		e.modified = info.modified;
+		if (info.type == std::fs::FileTypes.Directory) {
+			e.type = TarTypes.Directory;
+			e.name.addChar('/');
+			put_entry(e);
+			var entries: std::Vector<std::fs::DirEntry>;
+			r = std::fs::list_dir(path, entries);
+			if (r < 0)
+				complain(path, r);
+			for (const ref child in entries) {
+				var child_name: std::String = e.name;
+				child_name.add(&child.name[0]);
+				add_tree(path / cast<string>(&child.name[0]), child_name);
+			}
+			return;
+		}
+		if (info.type != std::fs::FileTypes.File) {
+			complain(path, "is a device, and isn't put in the archive");
+			return;
+		}
+		if (info.inode == m_archive) {
+			note(path, "is the archive itself: left out");
+			return;
+		}
+		if (info.links > 1) {
+			for (const ref other in m_linked) {
+				if (other.inode == info.inode) {
+					e.type = TarTypes.HardLink;
+					e.link = other.name;
+					put_entry(e);
+					return;
+				}
+			}
+			var linked: LinkedFile;
+			linked.inode = info.inode;
+			linked.name = name;
+			m_linked.push(linked);
+		}
+		add_file(path, e);
+	}
+	priv sub add_file(var path: const ref std::fs::Path, var e: ref TarEntry) {
+		var fd: i32 = std::fs::open(path);
+		if (fd < 0) {
+			complain(path, fd);
+			return;
+		}
+		defer std::fs::close(fd);
+		var info: std::fs::FileInfo;
+		var r: i32 = std::fs::fstat(fd, info);
+		if (r < 0) {
+			complain(path, r);
+			return;
+		}
+		e.type = TarTypes.File;
+		e.size = info.size;
+		put_entry(e);
+		// As many bytes as the header says, whatever happens to the file meanwhile.
+		var left: u32 = e.size;
+		while (left > 0 and m_out->error == 0) {
+			r = std::fs::read(fd, m_buffer, left < COPY ? left : COPY);
+			if (r <= 0) {
+				complain(path, r < 0 ? std::error_name(r) : "got shorter while it was read: zeros instead of the rest");
+				break;
+			}
+			m_out->write(m_buffer, cast<u32>(r));
+			left -= cast<u32>(r);
+		}
+		put_zeros(left);
+		put_zeros((RECORD - e.size % RECORD) % RECORD);
+	}
+
+	priv sub put_zeros(var n: u32) {
+		std::memset(m_buffer, 0, n < COPY ? n : COPY);
+		while (n > 0 and m_out->error == 0) {
+			var part: u32 = n < COPY ? n : COPY;
+			m_out->write(m_buffer, part);
+			n -= part;
+		}
+	}
+	priv sub put_entry(var e: const ref TarEntry) {
+		var h: u8[RECORD];
+		if (not tar_format::make_header(&h[0], e)) {
+			// Too long for a header: first an entry with the whole names.
+			var text: std::String;
+			if (e.name.len() > 100)
+				tar_format::add_pax(text, "path", e.name);
+			if (e.link.len() > 100)
+				tar_format::add_pax(text, "linkpath", e.link);
+			var pax: TarEntry;
+			pax.name = "PaxHeader";
+			pax.type = TarTypes.Pax;
+			pax.permissions = 0x1A4;
+			pax.size = text.len();
+			var p: u8[RECORD];
+			tar_format::make_header(&p[0], pax);
+			m_out->write(&p[0], RECORD);
+			m_out->write(text.c_str(), text.len());
+			put_zeros((RECORD - text.len() % RECORD) % RECORD);
+		}
+		m_out->write(&h[0], RECORD);
+		if (g_options.verbose)
+			g_options.names_out().println(e.name);
+	}
+};

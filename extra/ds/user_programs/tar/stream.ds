@@ -1,0 +1,490 @@
+// stream.ds - the archive's file: bytes that go into it or come out of it, compressed or not.
+#import("libstd")
+#include(lz4.ds)
+
+// Writes an archive: write() any number of times, then finish().
+struct ArchiveOutput {
+	var fd: i32 = -1;
+	var error: i32 = 0;							// the first one (then nothing is written any more)
+	priv var compressed: bool = false;
+	priv var buffer: u8*;						// a block, until it is full
+	priv var used: u32 = 0;
+	priv var packed: u8*;						// (compressed) and what it becomes
+	priv var table: u32*;
+	priv var hash: lz4::Hash;
+
+	// 0, or NoMemory.
+	sub start(var fd: i32, var compressed: bool) -> i32 {
+		this->fd = fd;
+		this->compressed = compressed;
+		this->buffer = cast<u8*>(std::malloc(lz4::BLOCK_SIZE));
+		if (this->buffer == null)
+			return std::SystemErrors.NoMemory;
+		if (not compressed)
+			return std::Ok;
+		this->packed = cast<u8*>(std::malloc(lz4::BLOCK_SIZE + 4));
+		this->table = cast<u32*>(std::malloc(lz4::TABLE_SIZE * 4));
+		if (this->packed == null or this->table == null)
+			return std::SystemErrors.NoMemory;
+		var header: u8[7];
+		lz4::put32(&header[0], lz4::MAGIC);
+		header[4] = 0x64;						// version 1, blocks on their own, a hash at the end
+		header[5] = 0x50;						// blocks of 256 KiB
+		var check: lz4::Hash;
+		check.add(&header[4], 2);
+		header[6] = cast<u8>(check.result() >> 8);
+		this->write_fd(&header[0], 7);
+		return std::Ok;
+	}
+	sub write(var data: const u8*, var size: u32) {
+		while (size > 0 and this->error == 0) {
+			var n: u32 = lz4::BLOCK_SIZE - this->used;
+			if (n > size)
+				n = size;
+			std::memcpy(this->buffer + this->used, data, n);
+			this->used += n;
+			data += n;
+			size -= n;
+			if (this->used == lz4::BLOCK_SIZE)
+				this->write_block();
+		}
+	}
+	// What is left in the buffer, and the end of the compressed data. 0, or the first error.
+	sub finish() -> i32 {
+		this->write_block();
+		if (this->compressed) {
+			var end: u8[8];
+			lz4::put32(&end[0], 0);
+			lz4::put32(&end[4], this->hash.result());
+			this->write_fd(&end[0], 8);
+		}
+		return this->error;
+	}
+
+	priv sub write_block() {
+		if (this->used == 0)
+			return;
+		if (this->compressed) {
+			this->hash.add(this->buffer, this->used);
+			var n: u32 = lz4::compress(this->buffer, this->used, this->packed + 4, this->used, this->table);
+			if (n > 0) {
+				lz4::put32(this->packed, n);
+				this->write_fd(this->packed, n + 4);
+			}
+			else {								// (no smaller: as it is, with the top bit saying so)
+				lz4::put32(this->packed, this->used | 0x80000000);
+				this->write_fd(this->packed, 4);
+				this->write_fd(this->buffer, this->used);
+			}
+		}
+		else
+			this->write_fd(this->buffer, this->used);
+		this->used = 0;
+	}
+	priv sub write_fd(var data: const u8*, var size: u32) {
+		while (size > 0 and this->error == 0) {
+			var n: i32 = std::fs::write(this->fd, data, size);
+			if (n <= 0)
+				this->error = n < 0 ? n : std::FsErrors.NoSpace;
+			else {
+				data += n;
+				size -= cast<u32>(n);
+			}
+		}
+	}
+};
+
+// What comes next in an LZ4 frame.
+enum Lz4Part: u32 { Frame, Block, Raw, Token, Literals, Offset, Match, End };
+
+// Reads an archive; whether it is compressed shows in its first bytes.
+//
+// Compressed data is unpacked a piece at a time, into a window of 128 KiB: the last 64 are always
+// there, because a match can go back that far. So the size of the blocks doesn't matter (other
+// programs make them up to 4 MiB), and a sequence can stop anywhere: part and left say where.
+struct ArchiveInput {
+	var fd: i32 = -1;
+	var error: i32 = 0;							// (Corrupt: not valid LZ4)
+	var compressed: bool = false;
+
+	priv var buffer: u8*;						// what was read from the file
+	priv var pos: u32 = 0;
+	priv var size: u32 = 0;
+
+	priv var window: u8*;
+	priv var taken: u32 = 0;					// of the window: read() has given this much
+	priv var made: u32 = 0;						// and this much is unpacked
+	priv var hashed: u32 = 0;
+	priv var hash: lz4::Hash;
+	priv var flags: u32 = 0;					// the frame's
+	priv var part: Lz4Part = Lz4Part.Frame;
+	priv var left: u32 = 0;						// bytes of this part still to copy
+	priv var block_left: u32 = 0;				// compressed bytes left in this block
+	priv var offset: u32 = 0;
+	priv var token: u32 = 0;
+
+	// 0, or an error.
+	sub start(var fd: i32) -> i32 {
+		this->fd = fd;
+		this->buffer = cast<u8*>(std::malloc(BUFFER));
+		if (this->buffer == null)
+			return std::SystemErrors.NoMemory;
+		while (this->size < 8 and this->fill()) { }		// (stdin may give a few bytes at a time)
+		if (this->size >= 4) {
+			var magic: u32 = lz4::get32(this->buffer);
+			this->compressed = magic == lz4::MAGIC or (magic & 0xFFFFFFF0) == SKIPPED;
+		}
+		if (this->compressed) {
+			this->window = cast<u8*>(std::malloc(WINDOW));
+			if (this->window == null)
+				return std::SystemErrors.NoMemory;
+		}
+		return this->error;
+	}
+	// The compression that this isn't able to undo, by its first bytes (null: none).
+	readonly sub other_format() -> string {
+		if (this->size < 4)
+			return null;
+		var first: u32 = *cast<const u32*>(this->buffer);
+		if ((first >> 16) == 0x1F8B) return "gzip";
+		if ((first >> 8) == 0x425A68) return "bzip2";
+		if (first == 0xFD377A58) return "xz";
+		if (first == 0x28B52FFD) return "zstd";
+		return null;
+	}
+
+	// Up to size bytes into out: how many (less only at the end, or with an error).
+	sub read(var out: u8*, var size: u32) -> u32 {
+		var done: u32 = 0;
+		while (done < size) {
+			var n: u32 = this->available();
+			if (n == 0)
+				break;
+			if (n > size - done)
+				n = size - done;
+			std::memcpy(out + done, this->next(), n);
+			this->take(n);
+			done += n;
+		}
+		return done;
+	}
+	// Past size bytes: false when there aren't as many.
+	sub skip(var size: u32) -> bool {
+		while (size > 0) {
+			var n: u32 = this->available();
+			if (n == 0)
+				return false;
+			if (n > size)
+				n = size;
+			this->take(n);
+			size -= n;
+			// Much more in a plain file: straight there. (Its last byte is read, to know it exists.)
+			if (not this->compressed and size > BUFFER and this->pos == this->size and std::fs::seek(this->fd, cast<i32>(size - 1), std::fs::SeekFrom.Current) >= 0)
+				size = 1;
+		}
+		return true;
+	}
+
+	// The bytes that are ready, without copying them: how many (0: the end), where, and "used".
+	sub available() -> u32 {
+		if (not this->compressed) {
+			if (this->pos == this->size)
+				this->refill();
+			return this->size - this->pos;
+		}
+		if (this->taken == this->made)
+			this->unpack();
+		return this->made - this->taken;
+	}
+	readonly sub next() -> const u8* {
+		return this->compressed ? this->window + this->taken : this->buffer + this->pos;
+	}
+	sub take(var n: u32) {
+		if (this->compressed)
+			this->taken += n;
+		else
+			this->pos += n;
+	}
+
+	// ---- The file ----
+
+	// More bytes after those in the buffer: false at the end, or with an error.
+	priv sub fill() -> bool {
+		var n: i32 = std::fs::read(this->fd, this->buffer + this->size, BUFFER - this->size);
+		if (n < 0)
+			this->error = n;
+		if (n <= 0)
+			return false;
+		this->size += cast<u32>(n);
+		return true;
+	}
+	priv sub refill() -> bool {
+		this->pos = 0;
+		this->size = 0;
+		return this->fill();
+	}
+	// One byte of the file, which must be there.
+	priv sub byte() -> u32 {
+		if (this->pos == this->size and not this->refill()) {
+			this->corrupt();
+			return 0;
+		}
+		var b: u32 = this->buffer[this->pos];
+		this->pos++;
+		return b;
+	}
+	priv sub word() -> u32 {
+		var n: u32 = this->byte();
+		n |= this->byte() << 8;
+		n |= this->byte() << 16;
+		return n | (this->byte() << 24);
+	}
+	priv sub corrupt() {
+		if (this->error == 0)
+			this->error = std::FsErrors.Corrupt;
+	}
+
+	// ---- LZ4 ----
+
+	// One compressed byte of the block.
+	priv sub block_byte() -> u32 {
+		if (this->block_left == 0) {
+			this->corrupt();
+			return 0;
+		}
+		this->block_left--;
+		return this->byte();
+	}
+	// A length's 4 bits in the token, and the bytes after it when they are 15.
+	priv sub length(var n: u32) -> u32 {
+		if (n < 15)
+			return n;
+		while (this->error == 0) {
+			var b: u32 = this->block_byte();
+			n += b;
+			if (b != 255)
+				break;
+		}
+		return n;
+	}
+	// `left` bytes of the file into the window, as many as fit and are there.
+	priv sub copy_literals() {
+		while (this->left > 0 and this->made < WINDOW and this->error == 0) {
+			if (this->pos == this->size and not this->refill()) {
+				this->corrupt();
+				return;
+			}
+			var n: u32 = this->left;
+			if (n > WINDOW - this->made)
+				n = WINDOW - this->made;
+			if (n > this->size - this->pos)
+				n = this->size - this->pos;
+			std::memcpy(this->window + this->made, this->buffer + this->pos, n);
+			this->made += n;
+			this->pos += n;
+			this->left -= n;
+			this->block_left -= n;
+		}
+	}
+	priv sub copy_match() {
+		var n: u32 = this->left;
+		if (n > WINDOW - this->made)
+			n = WINDOW - this->made;
+		var to: u8* = this->window + this->made;
+		// (A match may go on into what it makes itself: memcpy goes forward, so that works.)
+		if (this->offset == 1)
+			std::memset(to, *(to - 1), n);
+		else
+			std::memcpy(to, to - this->offset, n);
+		this->made += n;
+		this->left -= n;
+	}
+	priv sub hash_made() {
+		if ((this->flags & 0x04) != 0)
+			this->hash.add(this->window + this->hashed, this->made - this->hashed);
+		this->hashed = this->made;
+	}
+
+	// The start of a frame. At the end of the file, the end.
+	priv sub read_frame() {
+		if (this->pos == this->size and not this->refill()) {
+			this->part = Lz4Part.End;
+			return;
+		}
+		var magic: u32 = this->word();
+		if ((magic & 0xFFFFFFF0) == SKIPPED) {			// (something another program put there)
+			var n: u32 = this->word();
+			while (n > 0 and this->error == 0) {
+				this->byte();
+				n--;
+			}
+			return;
+		}
+		if (magic != lz4::MAGIC) {
+			this->corrupt();
+			return;
+		}
+		// Flags, the blocks' size, maybe the data's size (8 bytes), and a byte of their hash.
+		var header: u8[10];
+		header[0] = cast<u8>(this->byte());
+		header[1] = cast<u8>(this->byte());
+		this->flags = header[0];
+		var n: u32 = 2;
+		if ((this->flags & 0x08) != 0) {
+			while (n < 10) {
+				header[n] = cast<u8>(this->byte());
+				n++;
+			}
+		}
+		if ((this->flags & 0xC0) != 0x40 or (this->flags & 0x01) != 0) {	// another version, a dictionary
+			this->error = std::FileErrors.NotSupported;
+			return;
+		}
+		var check: lz4::Hash;
+		check.add(&header[0], n);
+		if (this->byte() != ((check.result() >> 8) & 0xFF))
+			this->corrupt();
+		var fresh: lz4::Hash;
+		this->hash = fresh;
+		this->part = Lz4Part.Block;
+	}
+	// The start of a block, or the frame's end.
+	priv sub read_block() {
+		var n: u32 = this->word();
+		if (n == 0) {
+			this->hash_made();
+			if ((this->flags & 0x04) != 0 and this->word() != this->hash.result())
+				this->corrupt();
+			this->part = Lz4Part.Frame;
+			return;
+		}
+		this->block_left = n & 0x7FFFFFFF;
+		if (this->block_left > 0x400000)
+			this->corrupt();
+		this->left = this->block_left;
+		this->part = (n & 0x80000000) != 0 ? Lz4Part.Raw : Lz4Part.Token;
+	}
+	priv sub end_block() {
+		if ((this->flags & 0x10) != 0)
+			this->word();						// (a hash of the block: the frame's is what is checked)
+		this->part = Lz4Part.Block;
+	}
+
+	// Sequences that are short and all in the buffer, which most are: the same as unpack's steps, in
+	// one go. Stops, at a Token, before the first one that isn't (or isn't right): that is for them.
+	priv sub unpack_short() {
+		var p: const u8* = this->buffer + this->pos;
+		var n: u32 = this->size - this->pos;
+		var end: const u8* = p + (n < this->block_left ? n : this->block_left);
+		var first: const u8* = p;
+		var to: u8* = this->window + this->made;
+		var full: u8* = this->window + WINDOW;
+		// (At most 14 literals and a match of 18. Both are copied in words, so up to 3 bytes too many.)
+		while (p + 20 <= end and to + 40 <= full) {
+			var token: u32 = *p;
+			var literals: u32 = token >> 4;
+			var length: u32 = token & 15;
+			if (literals == 15 or length == 15)
+				break;
+			var after: const u8* = p + 1 + literals;
+			var offset: u32 = cast<u32>(after[0]) | (cast<u32>(after[1]) << 8);
+			if (offset == 0 or offset > cast<u32>(to - this->window) + literals)
+				break;
+			p++;
+			if (literals > 0) {
+				*cast<u32*>(to) = *cast<const u32*>(p);
+				if (literals > 4) {
+					*cast<u32*>(to + 4) = *cast<const u32*>(p + 4);
+					if (literals > 8) {
+						*cast<u32*>(to + 8) = *cast<const u32*>(p + 8);
+						*cast<u32*>(to + 12) = *cast<const u32*>(p + 12);
+					}
+				}
+				to += literals;
+			}
+			p = after + 2;
+			length += lz4::MIN_MATCH;
+			var from: const u8* = to - offset;
+			var stop: u8* = to + length;
+			if (offset >= 4) {
+				while (to < stop) {
+					*cast<u32*>(to) = *cast<const u32*>(from);
+					to += 4;
+					from += 4;
+				}
+			}
+			else {
+				while (to < stop) {
+					*to = *from;
+					to++;
+					from++;
+				}
+			}
+			to = stop;
+		}
+		n = cast<u32>(p - first);
+		this->pos += n;
+		this->block_left -= n;
+		this->made = cast<u32>(to - this->window);
+	}
+
+	// The window full, or up to the end. (All that is in it has been taken.)
+	priv sub unpack() {
+		if (this->made == WINDOW) {
+			std::memcpy(this->window, this->window + WINDOW - HISTORY, HISTORY);
+			this->made = HISTORY;
+			this->taken = HISTORY;
+			this->hashed = HISTORY;
+		}
+		while (this->made < WINDOW and this->error == 0 and this->part != Lz4Part.End) {
+			switch (this->part) {
+				is Lz4Part.Token {
+					this->unpack_short();
+					if (this->made == WINDOW)
+						break;
+					this->token = this->block_byte();
+					this->left = this->length(this->token >> 4);
+					if (this->left > this->block_left)
+						this->corrupt();
+					this->part = Lz4Part.Literals;
+				}
+				is Lz4Part.Literals {
+					this->copy_literals();
+					if (this->left == 0) {
+						if (this->block_left == 0)			// (the last sequence has no match)
+							this->end_block();
+						else
+							this->part = Lz4Part.Offset;
+					}
+				}
+				is Lz4Part.Offset {
+					this->offset = this->block_byte();
+					this->offset |= this->block_byte() << 8;
+					this->left = this->length(this->token & 15) + lz4::MIN_MATCH;
+					if (this->offset == 0 or this->offset > this->made)
+						this->corrupt();
+					this->part = Lz4Part.Match;
+				}
+				is Lz4Part.Match {
+					this->copy_match();
+					if (this->left == 0)
+						this->part = Lz4Part.Token;
+				}
+				is Lz4Part.Raw {
+					this->copy_literals();
+					if (this->left == 0)
+						this->end_block();
+				}
+				is Lz4Part.Block { this->read_block(); }
+				else { this->read_frame(); }
+			}
+		}
+		if (this->error == 0)
+			this->hash_made();
+	}
+};
+
+const BUFFER: u32 = 0x10000;				// ArchiveInput's, for the file
+const HISTORY: u32 = 0x10000;
+const WINDOW: u32 = 0x20000;
+const SKIPPED: u32 = 0x184D2A50;			// an LZ4 frame to ignore (and the 15 numbers after it)

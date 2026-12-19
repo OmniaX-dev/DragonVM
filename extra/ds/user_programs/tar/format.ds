@@ -1,0 +1,186 @@
+// format.ds - the tar format: POSIX's "ustar", which every tar reads and writes.
+//
+// For each file a header of 512 bytes, then its contents, up to a multiple of 512. Two headers of
+// zeros are the end. The numbers are text, in octal. A name has room for 100 characters and 155
+// for the directories before it; what doesn't fit is in a "file" of its own before the real one
+// (type 'x', the "pax" format), as lines like "25 path=a/very/long/name".
+#import("libstd")
+
+const RECORD: u32 = 512;
+
+// An entry's type (its header's byte 156).
+const TarTypes: struct {
+	var File: u8 = '0';						// (also 0, and '7')
+	var HardLink: u8 = '1';					// another name of a file that is already in the archive
+	var SymbolicLink: u8 = '2';
+	var Directory: u8 = '5';
+	var Pax: u8 = 'x';						// more about the next entry
+	var PaxGlobal: u8 = 'g';				// and about all of them
+	var GnuName: u8 = 'L';					// the next entry's name (how GNU tar writes the long ones)
+	var GnuLink: u8 = 'K';					// and its link's
+};
+
+struct TarEntry {
+	var name: std::String;
+	var link: std::String;					// a link's file
+	var type: u8 = 0;
+	var permissions: u32 = 0;
+	var size: u32 = 0;
+	var modified: u32 = 0;
+};
+
+namespace tar_format {
+	// n in octal into a field of width bytes, the last one 0.
+	sub put_octal(var field: u8*, var width: u32, var n: u32) {
+		var i: u32 = width - 1;
+		field[i] = 0;
+		while (i > 0) {
+			i--;
+			field[i] = cast<u8>('0' + (n & 7));
+			n >>= 3;
+		}
+	}
+	// A field's number: false when it isn't one, or is too big for this machine.
+	sub get_number(var field: const u8*, var width: u32, var out: ref u32) -> bool {
+		var i: u32 = 0;
+		out = 0;
+		if ((field[0] & 0x80) != 0) {			// (GNU, for big ones: binary)
+			if (field[0] != 0x80)
+				return false;
+			for (i = 1; i < width; i++) {
+				if ((out >> 24) != 0)
+					return false;
+				out = (out << 8) | field[i];
+			}
+			return true;
+		}
+		while (i < width and field[i] == ' ') i++;
+		while (i < width and field[i] >= '0' and field[i] <= '7') {
+			if ((out >> 29) != 0)
+				return false;
+			out = (out << 3) | cast<u32>(field[i] - '0');
+			i++;
+		}
+		return i == width or field[i] == 0 or field[i] == ' ';
+	}
+	// A field's text, which has no 0 when it is full.
+	sub get_text(var field: const u8*, var width: u32, var out: ref std::String) {
+		var n: u32 = 0;
+		while (n < width and field[n] != 0) n++;
+		out.clear();
+		out.addBytes(field, n);
+	}
+
+	// The sum of the header's bytes, with its own field as spaces.
+	sub checksum(var h: const u8*) -> u32 {
+		var sum: u32 = 8 * ' ';
+		for (var i: u32 = 0; i < RECORD; i++) {
+			if (i < 148 or i >= 156)
+				sum += h[i];
+		}
+		return sum;
+	}
+
+	sub is_zero(var h: const u8*) -> bool {
+		for (var i: u32 = 0; i < RECORD; i++) {
+			if (h[i] != 0)
+				return false;
+		}
+		return true;
+	}
+
+	// e as a header. false: its name or its link doesn't fit (it is cut, and needs a pax entry).
+	sub make_header(var h: u8*, var e: const ref TarEntry) -> bool {
+		std::memset(h, 0, RECORD);
+		var fits: bool = true;
+		var length: u32 = e.name.len();
+		var start: u32 = 0;						// where the name starts, after the prefix and a '/'
+		if (length > 100) {
+			start = length - 101;				// (the first one that could be enough)
+			while (start < length - 1 and e.name[start] != '/') start++;
+			if (start == 0 or start > 155 or start >= length - 1) {
+				start = 0;
+				length = 100;
+				fits = false;
+			}
+			else {
+				std::memcpy(h + 345, e.name.c_str(), start);
+				start++;
+			}
+		}
+		std::memcpy(h, e.name.c_str() + start, length - start);
+		length = e.link.len();
+		if (length > 100) {
+			length = 100;
+			fits = false;
+		}
+		std::memcpy(h + 157, e.link.c_str(), length);
+		put_octal(h + 100, 8, e.permissions & 0xFFF);
+		put_octal(h + 108, 8, 0);				// (the owner and the group: DragonOS has no users)
+		put_octal(h + 116, 8, 0);
+		put_octal(h + 124, 12, e.size);
+		put_octal(h + 136, 12, e.modified);
+		h[156] = e.type;
+		std::memcpy(h + 257, "ustar", 6);
+		h[263] = '0';
+		h[264] = '0';
+		put_octal(h + 329, 8, 0);
+		put_octal(h + 337, 8, 0);
+		put_octal(h + 148, 7, checksum(h));		// (6 digits, a 0 and a space)
+		h[155] = ' ';
+		return fits;
+	}
+
+	// "25 path=a/very/long/name\n" at the end of out: the number is the whole line's length, itself too.
+	sub add_pax(var out: ref std::String, var key: string, var value: const ref std::String) {
+		var rest: std::String = " ";
+		rest.add(key).add("=").add(value).add("\n");
+		var length: u32 = rest.len() + 1;
+		var number: std::String;
+		number.add(length);
+		while (number.len() + rest.len() != length) {
+			length = number.len() + rest.len();
+			number.clear();
+			number.add(length);
+		}
+		out.add(number).add(rest);
+	}
+	// What such lines say of the next entry into e (the name, the link, the size; the rest doesn't
+	// matter here). has_size: the size is there. false: they can't be read.
+	sub read_pax(var text: const ref std::String, var e: ref TarEntry, var has_size: ref bool) -> bool {
+		var at: u32 = 0;
+		while (at < text.len()) {
+			var length: u32 = 0;
+			var i: u32 = at;
+			while (text[i] >= '0' and text[i] <= '9' and length < 0x1000000) {
+				length = length * 10 + cast<u32>(text[i] - '0');
+				i++;
+			}
+			if (text[i] != ' ' or length <= i - at or length > text.len() - at)
+				return false;
+			i++;
+			var end: u32 = at + length - 1;		// (its '\n')
+			var equals: u32 = i;
+			while (equals < end and text[equals] != '=') equals++;
+			if (equals == end)
+				return false;
+			var key: std::String = text.new_substr(i, cast<i32>(equals));
+			var value: std::String = text.new_substr(equals + 1, cast<i32>(end));
+			if (key == "path")
+				e.name = value;
+			else if (key == "linkpath")
+				e.link = value;
+			else if (key == "size") {
+				e.size = 0;
+				for (i = 0; i < value.len(); i++) {
+					if (value[i] < '0' or value[i] > '9' or e.size > 429496728)
+						return false;
+					e.size = e.size * 10 + cast<u32>(value[i] - '0');
+				}
+				has_size = true;
+			}
+			at += length;
+		}
+		return true;
+	}
+}

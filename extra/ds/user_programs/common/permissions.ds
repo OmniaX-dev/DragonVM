@@ -1,0 +1,13 @@
+// permissions.ds - Unix permissions as text (ls and tar show them).
+#import("libstd")
+
+// "drwxr-xr-x" at the end of line: the type (d: a directory, c: a device, -: a file), then what the
+// owner, the group and the others may do: read, write, execute. (DragonOS keeps them, and doesn't
+// enforce them yet.)
+sub add_permissions(var line: ref std::String, var type: u8, var permissions: u32) {
+	line.addChar(type);
+	for (var bit: i32 = 8; bit >= 0; bit--) {
+		var allowed: bool = ((permissions >> bit) & 1) != 0;
+		line.addChar(allowed ? "xwr"[bit % 3] : '-');
+	}
+}

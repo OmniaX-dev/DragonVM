@@ -7,6 +7,7 @@
 // One entry a line, directories first: permissions, size, when it was last changed, name. Names
 // that start with a dot are like any other; "." and ".." aren't shown.
 #import("libstd")
+#include(../common/permissions.ds)
 
 const NAME_COLOR: u8 = std::video::Colors.White;
 const DIR_COLOR: u8 = std::video::Colors.Sky;
@@ -22,22 +23,12 @@ sub complain(var path: const ref std::String, var error: i32) {
 	g_status = 1;
 }
 
-// "drwxr-xr-x": the type (d: a directory, c: a device), then what the owner, the group and the
-// others may do: read, write, execute. (DragonOS keeps them, and doesn't enforce them yet.)
-sub add_permissions(var line: ref std::String, var info: const ref std::fs::FileInfo) {
-	line.addChar(info.type == std::fs::FileTypes.Directory ? 'd' : (info.type == std::fs::FileTypes.Device ? 'c' : '-'));
-	for (var bit: i32 = 8; bit >= 0; bit--) {
-		var allowed: bool = ((info.permissions >> bit) & 1) != 0;
-		line.addChar(allowed ? "xwr"[bit % 3] : '-');
-	}
-}
-
 // One line: name, and what info says of it.
 sub show(var name: const ref std::String, var info: const ref std::fs::FileInfo) {
 	var directory: bool = info.type == std::fs::FileTypes.Directory;
 	if (not g_names_only) {
 		var line: std::String;
-		add_permissions(line, info);
+		add_permissions(line, directory ? 'd' : (info.type == std::fs::FileTypes.Device ? 'c' : '-'), info.permissions);
 
 		var size: u8[24];
 		std::format_size(info.size, &size[0]);

@@ -6033,6 +6033,7 @@ while (running) {
 | `/bin/mv` | Moves and renames files and directories: `mv [-i] <from>... <to>` |
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
+| `/bin/tar` | Puts many files in one, also compressed: [Archives](#os-list/archives) |
 | `/bin/fetch` | Downloads files: `fetch <url>...`. `-O file` chooses the name (`-`: stdout), `-P directory` the place, `-q` says nothing but errors. A good example of `std::net` and `std::err` |
 | `/bin/ping` | Whether a web server answers, and how fast: `ping [-c count] [-i milliseconds] <host>`. It sends HTTP requests, not ICMP echoes, because HTTP is all the [network card](#vm-network) does |
 | `/bin/hydra` | The text editor, in the making: it doesn't open or save files yet |
@@ -6042,6 +6043,36 @@ while (running) {
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
 
 `cp`, `mv` and `ln` put things in `<to>` when it's a directory. `cp` and `mv` replace a file that is there already, as on Linux: `-i` asks first (and with `rm`, before each removal). A directory is never replaced.
+
+## Archives
+
+```text
+tar -cf docs.tar.lz4 docs notes.txt      makes an archive
+tar -tf docs.tar.lz4                     what is in it
+tar -xf docs.tar.lz4                     unpacks it
+```
+
+| | |
+|---|---|
+| `-c`, `-x`, `-t` | Makes, unpacks, lists |
+| `-f archive` | `-`: stdin or stdout |
+| `-v` | The names while it works. With `-t`: also permissions, size and date |
+| `-C dir` | The directory to take the files from, or to unpack in |
+| `--lz4` | Compresses, whatever the name. A name that ends with `.lz4` is enough. Reading finds out by itself |
+
+After the archive, `-x` and `-t` take the names of the entries you want (a directory: with everything in it). Unpacking replaces the files that are there, and never writes outside the directory it unpacks in.
+
+The formats are the usual ones: `ustar` (with a `pax` entry for a name that's too long for it), in an [LZ4 frame](https://github.com/lz4/lz4). On the host, plain archives open with any `tar`. For compressed ones:
+
+```sh
+bsdtar -xf docs.tar.lz4                  # knows LZ4 by itself
+tar -I lz4 -xf docs.tar.lz4              # GNU tar, with the lz4 program
+tar -I lz4 -cf docs.tar.lz4 docs         # one for DragonOS
+```
+
+::: What gets lost
+Unpacked files get today's date, and new files always the permissions `rw-r--r--`: no system call sets them yet. Symbolic links, pipes and devices are left out, with a message. Hard links are kept.
+:::
 
 ## The keys of cat
 

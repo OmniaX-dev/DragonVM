@@ -1,0 +1,282 @@
+// lz4.ds - LZ4: a compression made to be quick rather than small.
+//
+// What is written is the standard format (an "LZ4 frame", .lz4), the one the lz4 program of other
+// systems reads and writes: https://github.com/lz4/lz4/tree/dev/doc
+//
+//     a frame      a header, blocks, a 0, and a hash of all the data (xxHash32)
+//     a block      its size, then sequences (or the data as it is, when it doesn't get smaller)
+//     a sequence   some bytes as they are ("literals"), then a "match": go back so many bytes
+//                  (its offset, up to 65535) in what is already there, and copy so many from it
+//
+// LZ4's numbers are little endian, and this machine is big endian: hence get32 and put32.
+#import("libstd")
+
+namespace lz4 {
+	const MAGIC: u32 = 0x184D2204;				// how a frame starts
+	const BLOCK_SIZE: u32 = 0x40000;			// 256 KiB: what we compress at a time
+	const MIN_MATCH: u32 = 4;
+	const MAX_OFFSET: u32 = 65535;
+
+	sub get32(var p: const u8*) -> u32 {
+		return cast<u32>(p[0]) | (cast<u32>(p[1]) << 8) | (cast<u32>(p[2]) << 16) | (cast<u32>(p[3]) << 24);
+	}
+	sub put32(var p: u8*, var n: u32) {
+		p[0] = cast<u8>(n);
+		p[1] = cast<u8>(n >> 8);
+		p[2] = cast<u8>(n >> 16);
+		p[3] = cast<u8>(n >> 24);
+	}
+
+	// ---- xxHash32: 4 numbers, each fed with every fourth word ----
+
+	const P1: u32 = 0x9E3779B1;
+	const P2: u32 = 0x85EBCA77;
+	const P3: u32 = 0xC2B2AE3D;
+	const P4: u32 = 0x27D4EB2F;
+	const P5: u32 = 0x165667B1;
+
+	inline sub rotl(var x: u32, var n: u32) -> u32 { return (x << n) | (x >> (32 - n)); }
+
+	struct Hash {
+		var a: u32 = 0x24234428;				// P1 + P2
+		var b: u32 = 0x85EBCA77;				// P2
+		var c: u32 = 0;
+		var d: u32 = 0x61C8864F;				// -P1
+		var total: u32 = 0;
+		var rest: u8[16];						// bytes that don't make a round of 16 yet
+		var have: u32 = 0;
+
+		priv sub rounds(var p: const u8*, var count: u32) {
+			var a: u32 = this->a;
+			var b: u32 = this->b;
+			var c: u32 = this->c;
+			var d: u32 = this->d;
+			if (count == 0)
+				return;
+			// In assembly, because all the data goes through here, and this is 3 times as fast. For each
+			// of the four: a = rotl(a + get32(p) * P2, 13) * P1 (rsh copies the sign bit: hence the mask).
+			low {
+				mov R1, $p
+				mov R2, $count
+				mov R4, $a
+				mov R5, $b
+				mov R6, $c
+				mov R7, $d
+			__lz4_hash_loop:
+				movbo R3, *R1, 0x03
+				lsh R3, 8
+				movbo R8, *R1, 0x02
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x01
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x00
+				orip R3, R8
+				mulip R3, 0x85EBCA77
+				addip R4, R3
+				mov R8, R4
+				lsh R4, 13
+				rsh R8, 19
+				andip R8, 0x00001FFF
+				orip R4, R8
+				mulip R4, 0x9E3779B1
+				movbo R3, *R1, 0x07
+				lsh R3, 8
+				movbo R8, *R1, 0x06
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x05
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x04
+				orip R3, R8
+				mulip R3, 0x85EBCA77
+				addip R5, R3
+				mov R8, R5
+				lsh R5, 13
+				rsh R8, 19
+				andip R8, 0x00001FFF
+				orip R5, R8
+				mulip R5, 0x9E3779B1
+				movbo R3, *R1, 0x0B
+				lsh R3, 8
+				movbo R8, *R1, 0x0A
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x09
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x08
+				orip R3, R8
+				mulip R3, 0x85EBCA77
+				addip R6, R3
+				mov R8, R6
+				lsh R6, 13
+				rsh R8, 19
+				andip R8, 0x00001FFF
+				orip R6, R8
+				mulip R6, 0x9E3779B1
+				movbo R3, *R1, 0x0F
+				lsh R3, 8
+				movbo R8, *R1, 0x0E
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x0D
+				orip R3, R8
+				lsh R3, 8
+				movbo R8, *R1, 0x0C
+				orip R3, R8
+				mulip R3, 0x85EBCA77
+				addip R7, R3
+				mov R8, R7
+				lsh R7, 13
+				rsh R8, 19
+				andip R8, 0x00001FFF
+				orip R7, R8
+				mulip R7, 0x9E3779B1
+				addip R1, 0x00000010
+				dec R2
+				mov ACC, R2
+				jne $__lz4_hash_loop, 0x00000000
+				mov $a, R4
+				mov $b, R5
+				mov $c, R6
+				mov $d, R7
+			}
+			this->a = a;
+			this->b = b;
+			this->c = c;
+			this->d = d;
+		}
+		sub add(var data: const u8*, var size: u32) {
+			this->total += size;
+			if (this->have > 0) {
+				var n: u32 = 16 - this->have;
+				if (n > size)
+					n = size;
+				std::memcpy(&this->rest[this->have], data, n);
+				this->have += n;
+				data += n;
+				size -= n;
+				if (this->have < 16)
+					return;
+				this->rounds(&this->rest[0], 1);
+				this->have = 0;
+			}
+			this->rounds(data, size / 16);
+			data += size & 0xFFFFFFF0;
+			this->have = size & 15;
+			std::memcpy(&this->rest[0], data, this->have);
+		}
+		readonly sub result() -> u32 {
+			var h: u32 = P5;
+			if (this->total >= 16)
+				h = rotl(this->a, 1) + rotl(this->b, 7) + rotl(this->c, 12) + rotl(this->d, 18);
+			h += this->total;
+			var i: u32 = 0;
+			while (i + 4 <= this->have) {
+				h = rotl(h + get32(&this->rest[i]) * P3, 17) * P4;
+				i += 4;
+			}
+			while (i < this->have) {
+				h = rotl(h + cast<u32>(this->rest[i]) * P5, 11) * P1;
+				i++;
+			}
+			h = (h ^ (h >> 15)) * P2;
+			h = (h ^ (h >> 13)) * P3;
+			return h ^ (h >> 16);
+		}
+	};
+
+	// ---- Compressing ----
+
+	const TABLE_SIZE: u32 = 4096;				// (a power of 2; the shift below is 32 - 12)
+
+	// A length that doesn't fit in the 4 bits it has in the token (15 there): the rest of it, in
+	// bytes of 255, and one that is less.
+	sub put_length(var out: u8*, var n: u32) -> u8* {
+		while (n >= 255) {
+			*out = 255;
+			out++;
+			n -= 255;
+		}
+		*out = cast<u8>(n);
+		return out + 1;
+	}
+
+	// size bytes compressed into out: how many that made, or 0 when there would be `room` or more.
+	// table: room for TABLE_SIZE numbers.
+	//
+	// The table remembers, for a hash of 4 bytes, where such 4 bytes were last. For each position,
+	// what is at the place the table says is compared: if it is the same, that is a match.
+	sub compress(var data: const u8*, var size: u32, var out: u8*, var room: u32, var table: u32*) -> u32 {
+		std::memset(table, 0, TABLE_SIZE * 4);
+		var op: u8* = out;
+		var limit: u8* = out + room;
+		var start: u32 = 0;						// the first byte not written yet
+		// (The format wants the last 5 bytes as literals, and no match in the last 12.)
+		var last_start: u32 = size > 12 ? size - 12 : 0;
+		var last_end: u32 = size > 5 ? size - 5 : 0;
+		var i: u32 = 1;
+		var misses: u32 = 0;
+		while (i < last_start) {
+			var four: u32 = *cast<const u32*>(data + i);
+			var slot: u32* = table + ((four * P1) >> 20);
+			var from: u32 = *slot;
+			*slot = i;
+			if (*cast<const u32*>(data + from) != four or i - from > MAX_OFFSET) {
+				// (Data that doesn't compress: bigger and bigger steps.)
+				i += 1 + (misses >> 6);
+				misses++;
+				continue;
+			}
+			misses = 0;
+			while (i > start and from > 0 and data[i - 1] == data[from - 1]) {
+				i--;
+				from--;
+			}
+			var end: u32 = i + MIN_MATCH;
+			var other: u32 = from + MIN_MATCH;
+			while (end + 4 <= last_end and *cast<const u32*>(data + end) == *cast<const u32*>(data + other)) {
+				end += 4;
+				other += 4;
+			}
+			while (end < last_end and data[end] == data[other]) {
+				end++;
+				other++;
+			}
+
+			var literals: u32 = i - start;
+			var length: u32 = end - i - MIN_MATCH;
+			if (literals + literals / 255 + length / 255 + 6 > cast<u32>(limit - op))
+				return 0;
+			var token: u8* = op;
+			op++;
+			*token = cast<u8>((literals < 15 ? literals : 15) << 4 | (length < 15 ? length : 15));
+			if (literals >= 15)
+				op = put_length(op, literals - 15);
+			std::memcpy(op, data + start, literals);
+			op += literals;
+			var offset: u32 = i - from;
+			op[0] = cast<u8>(offset);
+			op[1] = cast<u8>(offset >> 8);
+			op += 2;
+			if (length >= 15)
+				op = put_length(op, length - 15);
+			start = end;
+			i = end;
+		}
+		// What is left: a sequence of literals only.
+		var literals: u32 = size - start;
+		if (literals + literals / 255 + 3 > cast<u32>(limit - op))
+			return 0;
+		*op = cast<u8>((literals < 15 ? literals : 15) << 4);
+		op++;
+		if (literals >= 15)
+			op = put_length(op, literals - 15);
+		std::memcpy(op, data + start, literals);
+		op += literals;
+		return cast<u32>(op - out);
+	}
+}
