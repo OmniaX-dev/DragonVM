@@ -1,0 +1,47 @@
+// touch: makes empty files, or gives those that are there today's date.
+//
+//     touch notes.txt todo.txt
+//
+// What is in a file stays as it is.
+#include(../common/file_args.ds)
+
+// 0, or an error.
+sub touch(var path: const ref std::fs::Path) -> i32 {
+	var fd: i32 = std::fs::open(path, std::fs::OpenMode.Write | std::fs::OpenMode.Create);
+	if (fd < 0)
+		return fd;
+	defer std::fs::close(fd);
+	var info: std::fs::FileInfo;
+	var r: i32 = std::fs::fstat(fd, info);
+	if (r < 0)
+		return r;
+	// (Cut to the size it has: nothing changes but the date.)
+	return std::fs::truncate(fd, info.size);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "touch";
+	if (not g_args.read(argc, argv, "") or g_args.names.empty()) {
+		std::err.println("Usage: touch <file> ...");
+		return 2;
+	}
+	for (const ref path in g_args.names) {
+		var target: std::fs::Path = std::fs::absolute(path);
+		if (std::fs::is_dir(target)) {
+			complain(path, "is a directory: only a file's date can be changed");
+			continue;
+		}
+		// ("docs/" is a directory's name.)
+		var dir: std::fs::Path = target;
+		if (path.has_filename())
+			dir = target.parent_path();
+		if (not std::fs::is_dir(dir)) {
+			complain(dir, "there is no such directory");
+			continue;
+		}
+		var r: i32 = touch(target);
+		if (r < 0)
+			complain(path, r);
+	}
+	return g_status;
+}

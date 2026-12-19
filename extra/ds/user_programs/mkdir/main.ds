@@ -1,0 +1,22 @@
+// mkdir: makes directories.
+//
+//     mkdir docs photos          in the working directory
+//     mkdir -p docs/2026/may     and the missing ones above it (no error if it is there already)
+#include(../common/file_args.ds)
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "mkdir";
+	if (not g_args.read(argc, argv, "p") or g_args.names.empty()) {
+		std::err.println("Usage: mkdir [-p] <path> ...").println("  -p   also the missing directories above it");
+		return 2;
+	}
+	for (const ref path in g_args.names) {
+		var target: std::fs::Path = std::fs::absolute(path);
+		var r: i32 = g_args.has('p') ? std::fs::make_dirs(target) : std::fs::make_dir(target);
+		if (r == std::FsErrors.NotFound)
+			complain(target.parent_path(), "there is no such directory (mkdir -p makes it too)");
+		else if (r < 0)
+			complain(path, r);
+	}
+	return g_status;
+}

@@ -1,4 +1,4 @@
-// file_args.ds - what cp, mv, rm and ln have in common: the arguments, where each thing goes, the
+// file_args.ds - what cp, mv, rm, ln, mkdir and touch have in common: the arguments, where each thing goes, the
 // questions and the errors. (common has no main.ds: it isn't a program.)
 #import("libstd")
 
