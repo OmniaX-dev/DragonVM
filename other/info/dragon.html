@@ -334,7 +334,7 @@ Make a folder in `extra/ds/user_programs` with a `main.ds`, and build. It's then
 
 ## Choose what starts
 
-There's no shell yet. The program is the constant `PROGRAM` in `extra/ds/user_programs/dinit/main.ds`.
+The [shell](#os-shell), `wingsh`. To start something else, change the constant `PROGRAM` in `extra/ds/user_programs/dinit/main.ds`.
 
 ## Try a piece of DScript quickly
 
@@ -401,7 +401,7 @@ While no machine is running with that disk. [Working with a disk image](#dfs-too
 
 ## Let the machine reach the network
 
-In the machine file: `"network": { "mode": "on" }`, and perhaps `"allow": ["example.org"]` in it. Then `/bin/fetch`. [Network card](#vm-network).
+In the machine file: `"network": { "mode": "on" }`, and perhaps `"allow": ["example.org"]` in it. Then, in the [shell](#os-shell), `ping example.org` or `fetch example.org`. [Network card](#vm-network).
 
 ## Print something, or ask for a line
 
@@ -5231,9 +5231,9 @@ All under `extra/ds/dragon-os`:
 Everything the kernel does afterwards is an answer to an interrupt.
 
 ::: dinit
-The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, starts one program in the foreground, and waits for it. If the program is [suspended](#os-jobs), any key brings it back.
+The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH` and `HOME`), goes to `/home`, and starts the [shell](#os-shell) in the foreground. If the shell ends, it starts a new one. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to.
 
-Which program that is is a constant in `extra/ds/user_programs/dinit/main.ds`, until there's a shell.
+Which program it starts is the constant `PROGRAM` in `extra/ds/user_programs/dinit/main.ds`.
 
 dinit must not end: it's the parent of processes that lost theirs, and the kernel panics without it.
 :::
@@ -5313,6 +5313,7 @@ A process is an entry of `g_processes`, a table with 256 slots. The important fi
 | `block`, `wake_time`, `wait_pid`… | What it's waiting for |
 | `files` | 16 [file descriptors](#os-vfs) |
 | `cwd` | Its working directory |
+| `env`, `env_size` | Its [environment variables](#std-env): a page, if it has any |
 | `random` | Its own random number generator |
 | `lib_table`, `libs` | The [shared libraries](#os-dynlink) it uses |
 | `stopped` | It's suspended: the scheduler skips it |
@@ -5587,7 +5588,7 @@ The terminal works there too, but the card keeps the text: there are no colors, 
 There's one screen and one keyboard. They belong to the **foreground process**: only it gets keys, and only it can draw. Everybody else can run, but isn't seen.
 
 - The process that opened `/dev/video` for writing is its **owner**. That's dinit. It alone changes the mode and the palette.
-- The owner hands the foreground to another process when it spawns it (`std::spawn(path, args, true)`), or later with `std::video::set_foreground`. The foreground process can pass it on to its own descendants: that's how a shell will run a program.
+- The owner hands the foreground to another process when it spawns it (`std::spawn(path, args, true)`), or later with `std::video::set_foreground`. The foreground process can pass it on to its own descendants: that's how the [shell](#os-shell) runs a program.
 - When the foreground process ends or is suspended, its **parent** is in the foreground again.
 
 ## The system keys
@@ -5705,6 +5706,8 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x0108` | `Resume` | pid | 0 | `resume` |
 | `0x0109` | `GetCwd` | buffer, its size | the length | `fs::get_cwd` |
 | `0x010A` | `SetCwd` | path | 0 | `fs::set_cwd` |
+| `0x010B` | `GetEnv` | buffer, its size | the size of [all the variables](#std-env/in-the-kernel). They're copied only if all of them fit | `env::get`, `env::list` |
+| `0x010C` | `SetEnv` | all the variables, their size | 0. `TooLong` above 4096 bytes | `env::set`, `env::unset` |
 
 ::: Spawn's flags
 | Bits | `std::SpawnFlags` | |
@@ -5967,7 +5970,7 @@ sub main(var argc: i32, var argv: string*) -> i32 {
 
 1. Make a folder in `extra/ds/user_programs`, say `hello`, with a `main.ds` in it. More `.ds` files are fine: include them from `main.ds`.
 2. Build the project. CMake finds the folder by itself, compiles it, and puts it on the disk as `/bin/hello`.
-3. There's no shell yet, so change `PROGRAM` in `user_programs/dinit/main.ds` to `"/bin/hello"`, and build again.
+3. Start the machine, and type `hello` in the [shell](#os-shell).
 
 Deleting a folder doesn't delete the program from the disk image. Do that with `dtools dfs … rm`.
 
@@ -6020,13 +6023,76 @@ while (running) {
 <script type="text/x-dsdoc" data-part="os" data-id="os-list" data-group="Programs" data-title="The programs there are">
 | | |
 |---|---|
-| `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs one program |
-| `/bin/fetch` | Gets a web address and shows it, or saves it: `fetch <url> [file]`. Without arguments it asks. A good example of `std::net` |
+| `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs the shell |
+| `/bin/wingsh` | The [shell](#os-shell) |
+| `/bin/fetch` | Downloads files: `fetch <url>...`. `-O file` chooses the name (`-`: stdout), `-P directory` the place, `-q` says nothing but errors. A good example of `std::net` and `std::err` |
+| `/bin/ping` | Whether a web server answers, and how fast: `ping [-c count] [-i milliseconds] <host>`. It sends HTTP requests, not ICMP echoes, because HTTP is all the [network card](#vm-network) does |
 | `/bin/snake` | The game. Menus, animation, `std::video::Console` |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
-| `/bin/wingsh` | A test program for spawning. The name is reserved for a shell |
 
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="os-shell" data-group="Programs" data-title="The shell: wingsh">
+`wingsh` is what you see when DragonOS has started. It waits for a line, and does what it says:
+
+```text
+/home > fetch example.org
+/home > snake
+[1] suspended: snake   (fg goes on with it)
+/home > fg
+```
+
+It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line.
+
+## Its own commands
+
+| | |
+|---|---|
+| `cd [dir]`, `pwd` | Changes the working directory (without a directory: `$HOME`), and shows it |
+| `echo …` | Shows the words |
+| `set`, `set NAME=value`, `unset NAME` | The [environment variables](#std-env). `NAME=value` alone works too. All of them are passed on to the programs |
+| `jobs`, `fg [number]` | The programs [suspended](#os-jobs) with Ctrl+F1, and going on with one |
+| `clear`, `help` | |
+| `exit [status]` | Or Ctrl+D. Ends the suspended programs too, after a warning |
+
+Any other word is a program. A name with a `/` in it is a path. Any other is looked for in the directories of `$PATH`, which are separated by `:`.
+
+## What a line may contain
+
+| | |
+|---|---|
+| `"two words"` | One word. `$NAME` still works in it |
+| `'$5'` | One word, exactly as it is |
+| `\c` | The character `c` as it is |
+| `$NAME`, `${NAME}` | The variable's value. Nothing if there's no such variable |
+| `$?` | What the last program returned. 0: all went well |
+| `< file` | The program reads from the file |
+| `> file`, `>> file` | Its stdout goes to the file: a new one, or at the end |
+| `2> file`, `2>> file` | The same for its stderr |
+| `# …` | A comment |
+
+Put addresses with `&` in quotes: `fetch "https://example.org/?a=1&b=2"`.
+
+::: $? of the shell itself
+| | |
+|---|---|
+| 1 | One of its own commands failed, or a file couldn't be opened |
+| 2 | The line can't be understood |
+| 126 | The program is there, but doesn't start |
+| 127 | There's no such program |
+| 128 + n | It crashed: [fault](#os-processes/ending-one) n. (134: an assertion) |
+:::
+
+::: How it's written
+`extra/ds/user_programs/wingsh`. A line goes through three files:
+
+1. `parse.ds` turns the text into a `Command`: its words, and the files.
+2. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`.
+3. `run.ds` finds a program, starts it in the foreground, and waits for it.
+
+`main.ds` has the loop, and at its top a list of what's missing (pipes, `&`, history, `*`, `;` and conditions) and where each would go.
+:::
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-dynamic" data-group="Programs" data-title="Static and dynamic linking">
@@ -7535,6 +7601,7 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [Containers and strings](#containers) | `std::Vector`, `std::Map`, `std::HashMap`, `std::Stack`, [`std::String`](#core-string) |
 | [Files](#std-files), [directories](#std-dirs) | `std::fs` |
 | [Processes](#std-process) | `std::spawn`, `std::wait`… |
+| [Environment variables](#std-env) | `std::env` |
 | [The keyboard](#std-input) | `std::read_key` |
 | [stdin, stdout, stderr](#std-stdio) | `std::print`, `std::out`, `std::err`, `std::in` |
 | [The screen](#std-console) | `std::video::Console` |
@@ -7752,6 +7819,34 @@ std::wait(pid, code);
 
 ::: Exit codes
 They're what `main` returned. Below 0 and from 128 up there are [special ones](#os-processes/ending-one): −100 for Ctrl+F2, 134 for an assertion, 128 + the number of a fault.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="std-env" data-group="libstd" data-title="Environment variables">
+Texts with a name, that a program gets from the one that started it: `PATH`, `HOME`, or whatever you `set` in the [shell](#os-shell).
+
+```ds
+var home: std::String;
+if (std::env::get("HOME", home))
+    std::fs::set_cwd(home);
+
+std::env::set("LEVEL", "3");                // for this program, and the ones it starts from now on
+```
+
+| | |
+|---|---|
+| `get(name, out)` | The value into `out`. False if there's no such variable. One that's empty gives true |
+| `set(name, value)` | 0, or an error: `InvalidArgument` for a bad name, `TooLong` if there's no room |
+| `unset(name)` | Removes it |
+| `list(out)` | All of them, as `NAME=value`, in a `Vector` |
+| `is_name(text)` | Names have letters, digits and `_`, and don't start with a digit |
+
+**Each process has its own copy.** What a program changes is never seen by the one that started it, nor by programs that are already running.
+
+All the variables of a process together have at most 4096 bytes (`std::env::MaxSize`).
+
+::: In the kernel
+The kernel keeps them as one block: the texts `NAME=value` one after another, each with a 0 at its end, in a page of their own. `Spawn` copies it for the child. `GetEnv` and `SetEnv` ([system calls](#os-calls)) read and replace the whole block, and `std::env` does the rest. The kernel's part is `dragon-os/sched/env.ds`.
 :::
 </script>
 
