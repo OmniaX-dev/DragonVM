@@ -9493,6 +9493,15 @@ namespace dscript
 				call->a->name = "__assert_fail";
 				Node* file = l_node(NodeKind::StrLit);
 				file->text = s->pos.file;
+				if (!m_options.sourceRoot.empty())
+				{
+					// (A file outside of it stays as it is.)
+					std::error_code ec;
+					const std::filesystem::path root = std::filesystem::weakly_canonical(std::filesystem::absolute(m_options.sourceRoot, ec), ec);
+					const std::filesystem::path relative = std::filesystem::weakly_canonical(std::filesystem::absolute(file->text, ec), ec).lexically_relative(root);
+					if (!relative.empty() && *relative.begin() != "..")
+						file->text = relative.generic_string();
+				}
 				Node* line = l_node(NodeKind::IntLit);
 				line->value = s->pos.line;
 				Node* condition = l_node(NodeKind::StrLit);

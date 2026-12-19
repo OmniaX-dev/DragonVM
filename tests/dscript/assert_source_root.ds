@@ -1,0 +1,13 @@
+// --source-root: the file in an assert's message starts from that directory.
+// dsc-flags: --source-root ..
+// expect-output: Assertion failed: x == 4 (dscript/assert_source_root.ds:11)\n
+#import("dragon-sdk")
+
+sub __assert_fail(var file: string, var line: u32, var condition: string, var message: string) {
+	dr::assert_fail_halt(file, line, condition, message);
+}
+
+sub main() -> i32 {
+	var x: i32 = 3; assert(x == 4);
+	return 0;
+}

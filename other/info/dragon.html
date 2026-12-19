@@ -431,7 +431,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `extra/ds/machine` | `bios`, `drake`, `dragon-sdk` |
 | `extra/ds/libs` | `libcore`, `libstd` |
 | `extra/ds/dragon-os` | The kernel |
-| `extra/ds/user_programs` | Programs. Each folder is one |
+| `extra/ds/user_programs` | Programs. Each folder is one. `package.txt`, here and next to the libraries: its [package's description](#arc-make/the-description) |
 | `extra/dragon` | The disk image, BIOS and CMOS that are copied to `bin` when building |
 | `cmake/DScript.cmake` | How all the guest software is built |
 | `tests` | Tests for the language, libraries, devices, file system, package repositories |
@@ -2526,6 +2526,7 @@ The options of `dsc`, grouped by purpose. Output formats and libraries have thei
 | `-L <dir>` | adds a directory for `#import` (`name.dlib`), after the importing file's own |
 | `-D <NAME>[=<value>]` | defines a name, like `#define` (`-D NDEBUG` removes asserts) |
 | `-O` | optimizes (`-O0`, the default, doesn't) |
+| `--source-root <dir>` | asserts name their source files from this directory, so the program doesn't contain the full path of where it was compiled |
 | `--no-inline` | compiles inline subs as normal subs |
 | `--debug`, `-g` | keeps the debug instructions of low blocks (`debug_break`, ...) |
 | `--emit-dasm <file>` | also writes the generated assembly |

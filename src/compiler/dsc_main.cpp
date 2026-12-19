@@ -42,6 +42,7 @@ struct Options
 	std::string header;
 	bool debug { false };
 	bool noInline { false };
+	std::string sourceRoot;
 	bool optimize { false };
 	std::string disassemblyDir;
 	bool verbose { false };
@@ -77,6 +78,8 @@ static void printHelp(void)
 		"  -D <NAME>[=<value>]       Defines NAME (like #define)\n"
 		"  --emit-dasm <file>        Also writes the generated dasm source\n"
 		"  --debug, -g               Keeps debug_break / debug_* instructions of low blocks\n"
+		"  --source-root <dir>       The asserts' messages name the source files from this directory, instead of as\n"
+		"                            they were given: the program doesn't contain (and depend on) where it was compiled\n"
 		"  --no-inline               Compiles inline subs as normal subs (each call is a real call: easier to\n"
 		"                            follow in the disassembly and the debugger)\n"
 		"  -O                        Optimizes: scalar locals and parameters whose address is never taken are kept in\n"
@@ -149,6 +152,7 @@ static int parseArgs(int argc, char** argv, Options& o)
 		else if (a == "--emit-dasm") o.dasmOutput = l_value(a);
 		else if (a == "--debug" || a == "-g") o.debug = true;
 		else if (a == "--no-inline") o.noInline = true;
+		else if (a == "--source-root") o.sourceRoot = l_value(a);
 		else if (a == "-O" || a == "-O1" || a == "-O2") o.optimize = true;
 		else if (a == "-O0") o.optimize = false;
 		else if (a == "--verbose") o.verbose = true;
@@ -1012,6 +1016,7 @@ static int build(const Options& o)
 		cg.raw = o.raw;
 		cg.rom = o.rom;
 		cg.noInline = o.noInline;
+		cg.sourceRoot = o.sourceRoot;
 		cg.optimize = o.optimize;
 		cg.noAsserts = pp.isDefined("NDEBUG");
 		if (o.raw)

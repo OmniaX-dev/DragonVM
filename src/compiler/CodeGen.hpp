@@ -74,6 +74,7 @@ namespace dscript
 		bool rom { false };			// the program runs from ROM: everything stored in it is read-only
 		bool noInline { false };	// inline subs are compiled as normal subs (for debugging)
 		bool noAsserts { false };	// NDEBUG: assert(...) is only checked, no code
+		std::string sourceRoot;		// the files in the asserts are written from this folder ("": as they were given)
 		// -O: scalar locals and parameters whose address is never taken are kept in the registers
 		// a sub's expressions leave free, and a peephole pass removes the copies that leaves.
 		bool optimize { false };

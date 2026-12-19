@@ -48,6 +48,9 @@
 #     the program from the disk image.)
 #   - the disassembly: bin/disassembly, each file named after the md5 of its output path,
 #     so the debugger sees one copy of each program
+#
+# --source-root: the asserts name their files from extra/ds (user_programs/snake/main.ds), so the
+# programs are the same wherever the project is. The disassembly keeps the full paths, for ddb.
 # ============================================================================
 
 option(DS_UPDATE_EXTRA_LIBS "ds_env*: copy the built libraries to extra/ds/<group>/<name>/lib too (libcore, dragon-sdk, libstd)" ON)
@@ -112,7 +115,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	add_custom_command(
 		OUTPUT ${LIBCORE} ${LIBCORE_DRL} ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/lib ${OUT}/disassembly
-		COMMAND ${DSC} --lib --shared ${DS_LIBCORE_SOURCES} -o ${LIBCORE} -O --save-disassembly ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds ${WA}
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBCORE_SOURCES} -o ${LIBCORE} -O --save-disassembly ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds ${WA}
 		DEPENDS ${DS_LIBCORE_SOURCES} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): libcore"
@@ -120,7 +123,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 
 	add_custom_command(
 		OUTPUT ${SDK}
-		COMMAND ${DSC} --lib ${DS_SDK_SOURCES} -o ${SDK} -L ${OUT}/lib -O ${WA}
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib ${DS_SDK_SOURCES} -o ${SDK} -L ${OUT}/lib -O ${WA}
 		DEPENDS ${DS_SDK_SOURCES} ${LIBCORE} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): dragon-sdk"
@@ -128,7 +131,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 
 	add_custom_command(
 		OUTPUT ${LIBSTD} ${LIBSTD_DRL} ${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds
-		COMMAND ${DSC} --lib --shared ${DS_LIBSTD_SOURCES} -o ${LIBSTD} -L ${OUT}/lib -O --save-disassembly ${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds ${WA}
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBSTD_SOURCES} -o ${LIBSTD} -L ${OUT}/lib -O --save-disassembly ${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds ${WA}
 		DEPENDS ${DS_LIBSTD_SOURCES} ${LIBCORE} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): libstd"
@@ -137,7 +140,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 
 	add_custom_command(
 		OUTPUT ${OUT}/bios.bin
-		COMMAND ${DSC} ${DS_SOURCE_DIR}/machine/bios/entry.ds -L ${OUT}/lib -o ${OUT}/bios.bin
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/machine/bios/entry.ds -L ${OUT}/lib -o ${OUT}/bios.bin
 	 																								-O --verbose --save-disassembly ${OUT}/disassembly/${DS_BIOS_DDS}.dds
 																									--raw --load 0x0 --fixed 16777216,0xFF --rom ${WA}
 		DEPENDS ${DS_BIOS_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
@@ -148,7 +151,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	add_custom_command(
 		OUTPUT ${OUT}/drake.bin ${OUT}/disassembly/${DS_DRAKE_DDS}.dds
 		# A DRX: its disassembly is at offset 0, with its id; ddb moves it to where the BIOS loads it.
-		COMMAND ${DSC} ${DS_SOURCE_DIR}/machine/drake/entry.ds -L ${OUT}/lib -o ${OUT}/drake.bin
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/machine/drake/entry.ds -L ${OUT}/lib -o ${OUT}/drake.bin
 																									 -O --verbose --save-disassembly ${OUT}/disassembly/${DS_DRAKE_DDS}.dds ${WA}
 		DEPENDS ${DS_DRAKE_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
@@ -157,7 +160,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 
 	add_custom_command(
 		OUTPUT ${OUT}/dragon-os.bin ${OUT}/disassembly/${DS_DRAGON_OS_DDS}.dds
-		COMMAND ${DSC} ${DS_SOURCE_DIR}/dragon-os/main.ds -L ${OUT}/lib -o ${OUT}/dragon-os.bin
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/dragon-os/main.ds -L ${OUT}/lib -o ${OUT}/dragon-os.bin
 																																	  --verbose --save-disassembly ${OUT}/disassembly/${DS_DRAGON_OS_DDS}.dds ${WA}
 		DEPENDS ${DS_DRAGON_OS_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
@@ -180,7 +183,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		add_custom_command(
 			OUTPUT ${DRX} ${OUT}/disassembly/${DDS}.dds
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/programs ${OUT}/disassembly
-			COMMAND ${DSC} ${DS_SOURCE_DIR}/user_programs/${NAME}/main.ds -L ${OUT}/lib --dynamic -o ${DRX}
+			COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/user_programs/${NAME}/main.ds -L ${OUT}/lib --dynamic -o ${DRX}
 																									-O --verbose --save-disassembly ${OUT}/disassembly/${DDS}.dds ${WA}
 			DEPENDS ${DS_USER_PROGRAM_SOURCES_${NAME}} ${USER_LIBS} ${COMPILER_TARGET}
 			WORKING_DIRECTORY ${DS_RUN_DIR}
