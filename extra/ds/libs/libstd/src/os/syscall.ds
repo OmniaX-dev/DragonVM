@@ -18,6 +18,8 @@ namespace std {
 		Resume = 0x0108,
 		GetCwd = 0x0109,
 		SetCwd = 0x010A,
+		GetEnv = 0x010B,
+		SetEnv = 0x010C,
 
 		AllocPages = 0x0200,
 		FreePages = 0x0201,

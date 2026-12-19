@@ -56,6 +56,12 @@ namespace std {
     };
 }
 
+// Environment variables (GetEnv, SetEnv): a process's texts "NAME=value", one after another, each
+// with its 0. Spawn gives the child a copy.
+namespace std::env {
+	const MaxSize: u32 = 4096;				// all of a process's together, with their 0s
+}
+
 // Files (Open, Read, Write, Seek, ..., Stat): the same values as the SDK's dr::fs (the kernel opens
 // disk files with dr::fs::FileSystem, and passes the modes on unchanged).
 namespace std::fs {

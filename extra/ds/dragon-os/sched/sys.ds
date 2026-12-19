@@ -77,9 +77,17 @@ namespace proc {
             used += cast<u32>(r) + 1;
         }
         var err: i32 = 0;
+        var env: u32 = copy_env(g_current);                     // (before anything is started: it may fail)
+        if (env == 0 and g_current->env_size != 0)
+            return std::SystemErrors.NoMemory;
         var child: Process* = process_start(g_spawn_path, argc, g_spawn_argv, g_current->pid, &err);
-        if (not child)
+        if (not child) {
+            if (env != 0)
+                g_pages.free(env, 1);
             return err;
+        }
+        child->env = env;
+        child->env_size = g_current->env_size;
         vfs::give_stdio(g_current, child, flags);
         std::memcpy(&child->cwd[0], &g_current->cwd[0], dr::fs::MaxPath);    // (inherited)
         if (foreground)

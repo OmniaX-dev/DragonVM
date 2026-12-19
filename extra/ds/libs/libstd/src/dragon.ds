@@ -1,5 +1,6 @@
 #include(os/syscall.ds)
 #include(os/process.ds)
+#include(os/env.ds)
 #include(os/input.ds)
 #include(os/file.ds)
 #include(os/stdio.ds)

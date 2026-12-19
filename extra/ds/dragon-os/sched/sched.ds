@@ -1,5 +1,6 @@
 #include(../sched/process.ds)
 #include(dynlink.ds)
+#include(env.ds)
 
 namespace proc {
 	const TICK_MS: u32 = 10;                 		// dr::set_interrupt_interval(TICK_MS)
@@ -125,6 +126,7 @@ namespace proc {
         vfs::close_all(p);                  // (a controlling /dev/video fd gives the card back)
         video::process_ended(p);            // (the foreground process: its parent's again)
         dynlink::process_ended(p);          // (its shared libraries: one user less)
+        free_env(p);
         as_destroy(&p->as);                 // its pages and map (supervisor mode doesn't use the map)
         p->exit_code = code;
         p->state = ProcessState.Zombie;
@@ -217,7 +219,7 @@ namespace proc {
     sub process_pages(var p: Process*) -> u32 {
         if (p->state == ProcessState.Zombie or p->state == ProcessState.Dead)
             return KSTACK_PAGES;                                                            // (process_exit freed its address space)
-        var pages: u32 = dr::cpu::PermissionMapSize / PAGE_SIZE + KSTACK_PAGES;
+        var pages: u32 = dr::cpu::PermissionMapSize / PAGE_SIZE + KSTACK_PAGES + (p->env != 0 ? 1 : 0);
         for (var i: u32 = 0; i < p->as.count; i++) {
             if (p->as.regions[i].owned)
                 pages += p->as.regions[i].pages;

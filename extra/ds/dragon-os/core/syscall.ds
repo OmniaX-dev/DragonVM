@@ -23,6 +23,8 @@ const SYSCALL_STOP: u32 								= 0x01_07;
 const SYSCALL_RESUME: u32 								= 0x01_08;
 const SYSCALL_GET_CWD: u32 								= 0x01_09;
 const SYSCALL_SET_CWD: u32 								= 0x01_0A;
+const SYSCALL_GET_ENV: u32 								= 0x01_0B;
+const SYSCALL_SET_ENV: u32 								= 0x01_0C;
 
 const SYSCALL_ALLOC_PAGES: u32							= 0x02_00;
 const SYSCALL_FREE_PAGES: u32							= 0x02_01;
@@ -140,6 +142,8 @@ namespace __internal {
 			is SYSCALL_RESUME 							{ rv = proc::sys_resume(f->regs.R(8)); }									// pid
 			is SYSCALL_GET_CWD 							{ rv = vfs::sys_get_cwd(f->regs.R(8), f->regs.R(7)); }						// out, capacity
 			is SYSCALL_SET_CWD 							{ rv = vfs::sys_set_cwd(f->regs.R(8)); }									// path
+			is SYSCALL_GET_ENV 							{ rv = proc::sys_get_env(f->regs.R(8), f->regs.R(7)); }						// out, capacity
+			is SYSCALL_SET_ENV 							{ rv = proc::sys_set_env(f->regs.R(8), f->regs.R(7)); }						// block, size
 // ===========================================================================
 			is SYSCALL_ALLOC_PAGES 						{ rv = proc::sys_alloc_pages(f->regs.R(8)); }
 			is SYSCALL_FREE_PAGES 						{ rv = proc::sys_free_pages(f->regs.R(8), f->regs.R(7)); }
