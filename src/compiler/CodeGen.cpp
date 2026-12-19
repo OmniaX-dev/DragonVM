@@ -10567,6 +10567,7 @@ namespace dscript
 			{
 				const int passOneDepth = m_optMaxDepth;
 				const size_t passOneVars = m_optVars.size();
+				const int32_t passOneLocalMin = m_localMin;	// (pass 1's code needs pass 1's frame)
 				std::vector<std::string> optimized;
 				m_optPass = 2;
 				m_regLimit = passOneDepth;
@@ -10577,10 +10578,13 @@ namespace dscript
 					// pass 1's code is kept.)
 					if (m_optVars.size() == passOneVars)
 						body = std::move(optimized);
+					else
+						m_localMin = passOneLocalMin;
 				}
 				catch (const OptRetry&)
 				{
 					// (Keeps pass 1's code: the variables in memory.)
+					m_localMin = passOneLocalMin;
 					m_inline.clear();
 					m_stmtDepth = 0;
 					m_regLimit = TempRegisters;

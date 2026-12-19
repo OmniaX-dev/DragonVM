@@ -1,0 +1,39 @@
+// expect-rv: 102
+// dsc-flags: -O
+// -O: when its second pass is given up (it needs more registers than the first one used), the
+// first pass's code is kept, and it needs the first pass's frame: room for all of its locals, also
+// the ones after the point where the second pass stopped. (add's arguments overwrote draw's.)
+#import("libcore")
+var g_memory: u8[4096];
+var g_used: u32 = 0;
+struct Pool {
+	static sub alloc(var size: u32) -> void* { var p: u8* = &g_memory[g_used]; g_used += (size + 3) & ~3u; return p; }
+	static sub free(var p: void*) { }
+};
+alias Text = std::BasicString<Pool>;
+class Screen {
+	priv struct State {
+		var lines: std::BasicVector<Text, Pool>;
+		var row_off: u32 = 0;
+		var col_off: u32 = 1;
+	}
+	var s: State;
+	var sum: u32 = 0;
+	sub add(var a: u32) { var fill: u32[4]; for (var i: u32 = 0; i < 4; i++) fill[i] = a; sum += fill[3]; }
+	sub draw(var x: u32, var y: u32, var c: u8, var inverse: bool) {
+		var file_row: u32 = s.row_off + y;
+		const ref l = s.lines[file_row];
+		var col: u32 = s.col_off + x;
+		c = l.at(col);			// (the second pass stops here)
+		add(c);
+		add(col);
+		add(file_row);
+	}
+};
+sub main() -> i32 {
+	var e: Screen;
+	e.s.lines.push("");
+	e.s.lines.push("abcdef");
+	e.draw(1, 1, 'z', false);
+	return cast<i32>(e.sum);
+}
