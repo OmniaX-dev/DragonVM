@@ -61,6 +61,12 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "repo")
+		{
+			rValue = tool_repo(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
 		else if (tool == "midi-devices")
 		{
 			rValue = tool_midi_devices();
@@ -523,6 +529,7 @@ namespace dragon
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();
 
 		print_dfs_help();
+		print_repo_help();
 
 		out.fg(ostd::ConsoleColors::Magenta).p("Usage: ./dtools <tool_name> [...arguments...]").nl().nl().reset();
 	}

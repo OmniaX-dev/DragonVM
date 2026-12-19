@@ -23,6 +23,7 @@ namespace dragon
 			static i32 tool_print_disassembly(int argc, char** argv);
 			static i32 tool_dfs(int argc, char** argv);
 			static i32 tool_midi_devices(void);
+			static i32 tool_repo(int argc, char** argv);
 			static void print_application_help(void);
 			static i32 get_tool(int argc, char** argv, String& outTool);
 
@@ -43,6 +44,12 @@ namespace dragon
 			static i32 dfs_fsck(dfs::Volume* vol);
 			static i32 dfs_dump(dfs::Volume* vol, u32 number, bool inode);
 			static void print_dfs_help(void);
+
+			// dtools repo (ToolsRepo.cpp)
+			static i32 repo_fail(const String& what);
+			static i32 repo_check(const String& path);
+			static i32 repo_show(const String& path);
+			static void print_repo_help(void);
 
 		private:
 			inline static ostd::ConsoleOutputHandler out;
@@ -77,6 +84,8 @@ namespace dragon
 			inline static constexpr i32 ErrorDfsTooFewArgs = 26;
 			inline static constexpr i32 ErrorDfsFailed = 27;
 			inline static constexpr i32 ErrorMidiDevicesFailed = 28;
+			inline static constexpr i32 ErrorRepoTooFewArgs = 29;
+			inline static constexpr i32 ErrorRepoFailed = 30;
 
 	};
 }

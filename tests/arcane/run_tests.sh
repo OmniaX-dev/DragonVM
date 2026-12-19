@@ -1,0 +1,171 @@
+#!/bin/bash
+# dtools repo (src/tools/ToolsRepo.cpp, Arcane.cpp): a repository made, changed and broken in every
+# way, and one read by a guest program through the network card (read_repo.ds). Run from anywhere:
+# tests/arcane/run_tests.sh   (ARCANE_TEST_BIN=<dir>: the build directory, if it isn't bin.)
+cd "$(dirname "$0")"
+HERE="$PWD"
+CONFIG="$(cd ../../extra/config && pwd)/testMachine.dvm"
+BIN="$(cd "${ARCANE_TEST_BIN:-../../bin}" && pwd)"
+OUT="$(mktemp -d)"
+trap 'rm -rf "$OUT"' EXIT
+cd "$OUT"
+pass=0; fail=0
+ok() { pass=$((pass + 1)); }
+bad() { echo "FAIL $1"; fail=$((fail + 1)); }
+
+# t <name> <exit code> <expected text> <dtools repo arguments ...>
+t() {
+	local name="$1" code="$2" text="$3" log got; shift 3
+	log="$("$BIN/dtools" repo "$@" 2>&1)"; got=$?
+	if [ $got -eq "$code" ] && grep -qF -- "$text" <<< "$log"; then ok; else bad "$name: exit $got, expected $code and: $text"; echo "$log" | head -8; fi
+}
+# d <name> <expected error> <a description>: one that must be refused
+d() { printf '%s\n' "$3" > bad.txt; t "$1" 30 "$2" add repo bad.txt --key key.pem; }
+field() { sed -n "/^package: $1\$/,/^\$/p" repo/arc/index | sed -n "s/^$2: //p"; }
+
+# What to pack: a library, a program that uses it, and some files.
+LIBS="$BIN/ds/libs/libcore/lib"
+printf 'sub add(var a: i32, var b: i32) -> i32 { return a + b; }\n' > adder.ds
+printf '#import("adder")\nsub main() -> i32 { return add(2, 3); }\n' > hello.ds
+"$BIN/dsc" --lib --shared adder.ds -o adder.dlib -O > dsc.log 2>&1 && "$BIN/dsc" hello.ds -o hello.drx --dynamic -O -L . >> dsc.log 2>&1 || { cat dsc.log; echo "FAIL: dsc"; exit 1; }
+mkdir -p data/sub data/.git; echo one > data/b.txt; echo two > data/sub/a.txt; echo no > data/.git/x; printf '' > data/empty
+cat > adder.txt <<'X'
+# a comment
+package: adder
+version: 1.0.0-1
+summary: Adds numbers
+install: adder.drl -> /lib/
+
+package: basics
+kind: group
+summary: What everyone needs
+members: hello, adder
+X
+cat > hello.txt <<'X'
+package: hello
+version: 1.2.0-1
+summary: Says hello: twice
+depends: adder >= 1.0, adder < 2
+install: hello.drx -> /bin/hello
+install: data -> /share/hello
+
+package: hello
+version: 1.2.0-1
+kind: source
+summary: Says hello: twice
+build-depends: adder
+build: dsc hello.ds --dynamic -O
+install: hello.ds -> src/hello.ds
+X
+
+# A new repository
+t "no arguments" 29 "repo <command>"
+t "unknown command" 30 "unknown command" make repo
+t "new without a key" 30 "needs --key" new repo
+t "new, the key inside" 30 "can't be in the repository's folder" new repo --key repo/arc/key.pem
+[ -e repo ] && bad "something was written" || ok
+t "new" 0 "Signed." new repo --key key.pem --name "Test packages"
+[ "$(stat -c %a key.pem)" = 600 ] && ok || bad "the key's permissions"
+t "new again" 30 "already is a repository" new repo --key key.pem
+t "a second one, the same key" 0 "Signed." new other --key key.pem
+t "not a repository" 30 "isn't a repository" check nowhere
+t "check the new one" 0 "The repository is good." check repo
+
+# Adding
+t "add a program before its library" 0 "which isn't in this repository" add repo hello.txt
+t "check: not signed" 30 "arc/index.sig isn't the signature" check repo
+t "add the library and a group" 0 "Added basics (group)" add repo adder.txt --key key.pem
+t "check" 0 "The repository is good." check repo
+t "check: entries" 0 "4 entries" check repo
+t "the same again" 0 "Added hello 1.2.0-1" add repo hello.txt --key key.pem
+[ "$(sed -n 1p repo/arc/index)" = "arcane-index 1" ] && grep -q '^name: Test packages$' repo/arc/index && grep -q '^serial: 4$' repo/arc/index && ok || bad "the index's start"
+[ "$(stat -c %s repo/arc/key.pub repo/arc/index.sig | tr '\n' ' ')" = "32 64 " ] && ok || bad "the key and the signature"
+[ -n "$(field adder provides)" ] && [ "$(field hello abi | head -1)" = "$(field adder provides)" ] && ok || bad "abi and provides: $(field hello abi) / $(field adder provides)"
+F=repo/packages/hello/hello-1.2.0-1.dvm32.arc
+[ "$(field hello sha256 | head -1)" = "$(sha256sum $F | cut -d' ' -f1)" ] && [ "$(field hello size | head -1)" = "$(stat -c %s $F)" ] && ok || bad "size and sha256"
+t "show" 0 "0755 " show $F
+t "show: a folder's files" 0 "/share/hello/sub/a.txt" show $F
+t "show: the source" 0 "src/hello.ds" show repo/packages/hello/hello-1.2.0-1.src.arc
+"$BIN/dtools" repo show $F | grep -q '\.git' && bad ".git was packed" || ok
+
+# Published versions don't change; a new build is another one
+echo changed > data/b.txt
+t "changed, the same version" 30 "is already published" add repo hello.txt --key key.pem
+sed 's/1\.2\.0-1/1.2.0-2/' hello.txt > hello2.txt
+t "a new build" 0 "hello-1.2.0-2.dvm32.arc" add repo hello2.txt --key key.pem
+sed 's/1\.2\.0-1/1.10.0-1/' hello.txt > hello3.txt
+t "a new version" 0 "Added hello 1.10.0-1 (source)" add repo hello3.txt --key key.pem
+[ "$(field hello version | uniq | tr '\n' ' ')" = "1.2.0-1 1.2.0-2 1.10.0-1 " ] && ok || bad "the versions' order"
+
+# Descriptions that are wrong
+P=$'package: x\nversion: 1.0.0-1\nsummary: X\n'
+d "a name" "isn't a valid name" $'package: Bad Name\nversion: 1.0.0-1\nsummary: X\ninstall: hello.drx -> /bin/x'
+d "a name that is a path" "isn't a valid name" $'package: ../x\nversion: 1.0.0-1\nsummary: X\ninstall: hello.drx -> /bin/x'
+d "a version" "must be major.minor.patch-build" $'package: x\nversion: 1.0\nsummary: X\ninstall: hello.drx -> /bin/x'
+d "a version with a 0" "must be major.minor.patch-build" $'package: x\nversion: 1.00.0-1\nsummary: X\ninstall: hello.drx -> /bin/x'
+d "no summary" "summary: is missing" $'package: x\nversion: 1.0.0-1\ninstall: hello.drx -> /bin/x'
+d "nothing to install" "install: is missing" "$P"
+d "an unknown field" "line 4: sumary: unknown field" "${P}sumary: Y"
+d "a field twice" "is written twice" "${P}summary: Y"
+d "not a field" 'line 4: expected "name: value"' "${P}hello"
+d "not ASCII" "only plain ASCII" $'package: x\nsummary: caf\xc3\xa9'
+d "a dependency" "depends: 'a => 1' must be" "${P}depends: a => 1"$'\ninstall: hello.drx -> /bin/x'
+d "no target" "must be as" "${P}install: hello.drx"
+d "a relative target" "must start with '/'" "${P}install: hello.drx -> bin/x"
+d "out of the root" '".."' "${P}install: hello.drx -> /bin/../../x"
+d "Arcane's files" "packages can't put files in /arc" "${P}install: hello.drx -> /arc/repos"
+d "a target twice" "is written twice" "${P}install: hello.drx -> /bin/x"$'\ninstall: hello.ds -> /bin/x'
+d "a missing file" "unable to read" "${P}install: nothing -> /bin/x"
+d "an absolute source" "don't start with '/'" "${P}kind: source"$'\ninstall: hello.ds -> /hello.ds'
+d "build in a binary" "build: isn't for a binary package" "${P}build: make"$'\ninstall: hello.drx -> /bin/x'
+d "a group with a version" "version: isn't for a group" "${P}kind: group"$'\nmembers: hello'
+d "a group named as a package" "is already the name of a package" $'package: hello\nkind: group\nsummary: X\nmembers: adder'
+d "the second one is wrong" "line 6: " "${P}install: hello.drx -> /bin/x"$'\n\npackage: y'
+ln -s /etc/passwd data/link
+t "a link" 30 "is a link" add repo hello.txt
+rm data/link
+[ -e repo/packages/x ] && bad "a refused package was written" || ok
+t "still good" 0 "The repository is good." check repo
+
+# Keys
+"$BIN/dtools" repo new third --key key2.pem > /dev/null
+t "another key" 30 "this isn't the repository's key" sign repo --key key2.pem
+t "not a key" 30 "isn't an Ed25519 private key" sign repo --key hello.txt
+cp key.pem repo/key.pem; t "the key in the repository" 30 "move it out" sign repo --key repo/key.pem; rm repo/key.pem
+
+# The guest reads it
+mkdir -p web; ln -s "$OUT/repo" web/repo.test
+"$BIN/dsc" "$HERE/read_repo.ds" -o read.drx -O -L "$LIBS" -L "$BIN/ds/machine/dragon-sdk/lib" > dsc.log 2>&1 || { cat dsc.log; bad "dsc read_repo.ds"; }
+guest() { (cd "$BIN" && ./drun "$CONFIG" "$OUT/read.drx" --net "$OUT/web" --max-cycles 20000000 2>&1); }
+log="$(guest)"
+grep -q "/bin/hello" <<< "$log" && grep -q "/share/hello/sub/a.txt" <<< "$log" && ok || { bad "the guest reads the repository"; echo "$log" | tail -20; }
+cp repo/arc/index index.good
+sed -i 's/Says hello/Says jello/' repo/arc/index
+grep -q "wrong signature" <<< "$(guest)" && ok || bad "the guest takes a changed index"
+t "check: a changed index" 30 "don't say the same" check repo
+cp index.good repo/arc/index
+
+# Broken repositories
+cp $F arc.good
+printf 'X' | dd of=$F bs=1 seek=200 conv=notrunc 2> /dev/null
+t "check: a changed file" 30 "isn't the file in the index" check repo
+rm $F; t "check: a missing file" 30 "hello-1.2.0-1.dvm32.arc is missing" check repo
+cp arc.good $F
+echo x > repo/packages/hello/extra
+t "check: a file too many" 0 "packages/hello/extra isn't in the index" check repo
+head -c 100 arc.good > cut.arc; t "show: cut short" 30 "cut short" show cut.arc
+t "show: not one" 30 "isn't a .arc file" show hello.txt
+sed -i 's/^arcane-index 1/arcane-index 2/' repo/arc/index; t "another format" 30 "another version of the format" check repo
+cp index.good repo/arc/index
+
+# Removing
+t "remove what isn't there" 30 "the index has no nothing" remove repo nothing
+t "remove a version" 0 "Removed hello 1.2.0-2 (source)" remove repo hello=1.2.0-2 --delete-files --key key.pem
+[ -e repo/packages/hello/hello-1.2.0-2.dvm32.arc ] && bad "its file is still there" || ok
+t "remove the source" 0 "Removed hello 1.10.0-1 (source)" remove repo hello=1.10.0-1 --source --key key.pem
+t "the file stays" 0 "hello-1.10.0-1.src.arc isn't in the index" check repo
+t "remove all of it" 0 "Removed hello 1.2.0-1" remove repo hello --key key.pem
+t "a group without its member" 0 "basics (group) needs the member hello" check repo
+
+echo "$pass passed, $fail failed"
+[ $fail -eq 0 ]

@@ -96,6 +96,8 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/Disk.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/PartitionTable.cpp
@@ -164,6 +166,8 @@ list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
@@ -326,11 +330,12 @@ target_link_libraries(${RUNTIME_TARGET} CURL::libcurl)
 target_link_libraries(${DEBUGGER_TARGET} CURL::libcurl)
 target_link_libraries(${HEADLESS_TARGET} CURL::libcurl)
 
-# libcrypto: the crypto device (SHA-256, Ed25519).
+# libcrypto: the crypto device (SHA-256, Ed25519), and the package repositories (dtools repo).
 find_package(OpenSSL 1.1.1 REQUIRED)
 target_link_libraries(${RUNTIME_TARGET} OpenSSL::Crypto)
 target_link_libraries(${DEBUGGER_TARGET} OpenSSL::Crypto)
 target_link_libraries(${HEADLESS_TARGET} OpenSSL::Crypto)
+target_link_libraries(${TOOLS_TARGET} OpenSSL::Crypto)
 if (WIN32)
 	target_link_libraries(${RUNTIME_TARGET} ws2_32)
 	target_link_libraries(${DEBUGGER_TARGET} ws2_32)

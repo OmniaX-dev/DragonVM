@@ -1,0 +1,128 @@
+// The guest's side of a repository made by dtools repo (run by run_tests.sh, with drun --net): the
+// index, its signature and the key from http://repo.test, then the package "hello": its hash, and
+// its files.
+#import("dragon-sdk")
+
+var g_request: std::net::Request;
+var g_index: u8[65536];
+var g_signature: u8[128];
+var g_key: u8[128];
+var g_package: u8[262144];
+
+sub say(var text: string) { debug_print(text); }
+sub say(var name: string, var n: u32) {
+	var b: u8[12];
+	debug_print(name);
+	debug_print(std::utoa(n, b));
+}
+
+sub network(var command: u32, var channel: u32, var address: u32, var size: u32) -> i32 {
+	*cast<u32*>(dr::NetworkRegisters.Channel) = channel;
+	*cast<u32*>(dr::NetworkRegisters.Address) = address;
+	*cast<u32*>(dr::NetworkRegisters.Size) = size;
+	*cast<u32*>(dr::NetworkRegisters.Command) = command;
+	return *cast<i32*>(dr::NetworkRegisters.Result);
+}
+sub crypto(var command: u32, var context: u32, var address: u32, var size: u32) -> i32 {
+	*cast<u32*>(dr::CryptoRegisters.Context) = context;
+	*cast<u32*>(dr::CryptoRegisters.Address) = address;
+	*cast<u32*>(dr::CryptoRegisters.Size) = size;
+	*cast<u32*>(dr::CryptoRegisters.Command) = command;
+	return *cast<i32*>(dr::CryptoRegisters.Result);
+}
+
+// The file at url into out: its size, or an error.
+sub get(var url: string, var out: u8*, var capacity: u32) -> i32 {
+	std::memset(&g_request, 0, sizeof(std::net::Request));
+	g_request.url = cast<u32>(url);
+	g_request.url_size = std::strlen(url);
+	var c: i32 = network(dr::NetworkCommands.Open, 0, cast<u32>(&g_request), 0);
+	if (c < 0)
+		return c;
+	var total: u32 = 0;
+	while (true) {
+		var n: i32 = network(dr::NetworkCommands.Read, cast<u32>(c), cast<u32>(out + total), capacity - total);
+		if (n <= 0)
+			break;
+		total += cast<u32>(n);
+	}
+	network(dr::NetworkCommands.Close, cast<u32>(c), 0, 0);
+	return cast<i32>(total);
+}
+
+sub starts(var at: u32, var text: string) -> bool {
+	return std::memcmp(&g_index[at], text, std::strlen(text)) == 0;
+}
+
+// The value of "name: " in the block at `at` of the index (it is cut there with a 0).
+sub field(var at: u32, var name: string) -> u8* {
+	while (g_index[at] != 0 and g_index[at] != '\n') {
+		var end: u32 = at;
+		while (g_index[end] != '\n' and g_index[end] != 0)
+			end++;
+		if (starts(at, name)) {
+			g_index[end] = 0;
+			return &g_index[at + std::strlen(name)];
+		}
+		at = end + 1;
+	}
+	return null;
+}
+
+inline sub word(var offset: u32) -> u32 { return *cast<u32*>(&g_package[offset]); }
+
+sub main() -> i32 {
+	var size: i32 = get("http://repo.test/arc/index", &g_index[0], sizeof(g_index) - 1);
+	if (size <= 0 or not starts(0, "arcane-index 1\n"))
+		return 1;
+	if (get("http://repo.test/arc/index.sig", &g_signature[0], sizeof(g_signature)) != std::crypto::SignatureSize)
+		return 2;
+	if (get("http://repo.test/arc/key.pub", &g_key[0], sizeof(g_key)) != std::crypto::KeySize)
+		return 3;
+	var request: std::crypto::VerifyRequest = { cast<u32>(&g_key[0]), cast<u32>(&g_signature[0]), cast<u32>(&g_index[0]), cast<u32>(size) };
+	var r: i32 = crypto(dr::CryptoCommands.Verify, 0, cast<u32>(&request), 0);
+	if (r != 0) {
+		say("signature: ");
+		say(std::error_name(r));
+		return 4;
+	}
+
+	var at: u32 = 0;
+	while (at < cast<u32>(size) and not starts(at, "package: hello\n"))
+		at++;
+	if (at == cast<u32>(size))
+		return 5;
+	var sum: u8* = field(at, "sha256: ");		// (the last field: the others aren't cut off)
+	var file: u8* = field(at, "file: ");
+	if (sum == null or file == null)
+		return 6;
+	var url: u8[256];
+	std::strcpy(&url[0], "http://repo.test/");
+	std::strcpy(&url[std::strlen(&url[0])], file);
+	size = get(&url[0], &g_package[0], sizeof(g_package));
+	if (size <= 0)
+		return 7;
+
+	var digest: u8[32];
+	var h: i32 = crypto(dr::CryptoCommands.HashOpen, 0, 0, std::crypto::Algorithms.Sha256);
+	crypto(dr::CryptoCommands.HashUpdate, cast<u32>(h), cast<u32>(&g_package[0]), cast<u32>(size));
+	crypto(dr::CryptoCommands.HashFinish, cast<u32>(h), cast<u32>(&digest[0]), 0);
+	crypto(dr::CryptoCommands.HashClose, cast<u32>(h), 0, 0);
+	for (var i: u32 = 0; i < 32; i++) {
+		const DIGITS: string = "0123456789abcdef";
+		if (sum[i * 2] != DIGITS[digest[i] >> 4] or sum[i * 2 + 1] != DIGITS[digest[i] & 15])
+			return 8;
+	}
+
+	if (word(0) != 0x41524331 or word(4) != cast<u32>(size))
+		return 9;
+	for (var i: u32 = 0; i < word(0x0C); i++) {
+		var entry: u32 = word(0x10) + i * 16;
+		say("file ");
+		say(&g_package[word(entry)]);
+		say(" size ", word(entry + 4));
+		say(" first ", g_package[word(entry + 8)]);
+		say(" permissions ", word(entry + 12));
+	}
+	return 0;
+}
