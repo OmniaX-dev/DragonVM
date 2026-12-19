@@ -7300,6 +7300,7 @@ It converts to `string` by itself, so it can be given to anything that wants one
 | `add(x)`, `+=` | Text or a `u8` character with `+=`. `add` also takes all integers, `U64`, `I64`, and `f32` with a number of decimals. Careful: `add` with a `u8` adds the *number*; `addChar` adds the character |
 | `addf(format, …)` | [Formatted](#core-text/formatting) |
 | `addChar(c)`, `addPtr(p)` | |
+| `addBytes(data, n)` | Any bytes, also zeros. `false`: no memory |
 | `trim()`, `ltrim()`, `rtrim()` | Spaces at the ends |
 | `toLower()`, `toUpper()`, `reverse()` | |
 | `replaceAll(what, with)`, `replaceFirst(what, with, start)` | |
@@ -7600,6 +7601,7 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [Memory](#std-memory) | `std::malloc`, `std::Ptr`, `std::new` |
 | [Containers and strings](#containers) | `std::Vector`, `std::Map`, `std::HashMap`, `std::Stack`, [`std::String`](#core-string) |
 | [Files](#std-files), [directories](#std-dirs) | `std::fs` |
+| [Paths, whole files, copies](#std-paths) | `std::fs::Path`, `std::fs::read_lines`… |
 | [Processes](#std-process) | `std::spawn`, `std::wait`… |
 | [Environment variables](#std-env) | `std::env` |
 | [The keyboard](#std-input) | `std::read_key` |
@@ -7702,18 +7704,7 @@ std::fs::close(fd);
 | `AppendFile` | `Write \| Create \| Append` |
 
 ::: Reading a whole file
-```ds
-var info: std::fs::FileInfo;
-var r: i32 = std::fs::stat(path, info);
-if (r < 0)
-    return r;
-var fd: i32 = std::fs::open(path);
-var text: u8* = std::malloc(info.size + 1);
-defer std::free(text);
-r = std::fs::read(fd, text, info.size);
-std::fs::close(fd);
-text[r < 0 ? 0 : r] = 0;
-```
+`std::fs::read_text(path, text)` and `read_lines(path, lines)`: see [Paths and whole files](#std-paths).
 :::
 
 ::: ReadFlags.NoWait
@@ -7744,6 +7735,102 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 
 ::: Which errors to expect
 `NotFound`, `Exists`, `NotDir`, `IsDir`, `NotEmpty`, `NoSpace`, `NameTooLong` (over 56 characters), `PathTooLong` (over 255). And `Busy` from `remove`, if a process has the file open.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="std-paths" data-group="libstd" data-title="Paths and whole files">
+```ds
+var file: std::fs::Path = std::fs::home_path() / "notes" / "todo.txt";
+std::fs::make_dirs(file.parent_path());
+
+var lines: std::Vector<std::String>;
+var r: i32 = std::fs::read_lines(file, lines);
+if (r < 0 and r != std::FsErrors.NotFound)
+    return r;
+lines.push("buy milk");
+r = std::fs::write_lines(file, lines);
+```
+
+These work on top of [files](#std-files) and [directories](#std-dirs). They're modelled on OmniaFramework's `FileSystem` and C++'s `std::filesystem`. Every path parameter takes a `Path`, a `String` or a literal, and what can fail returns an `i32`: below 0, an [error](#err-codes).
+
+## Path
+
+`std::fs::Path` is C++'s `std::filesystem::path`, with the same names and results. It only works on the text: the file doesn't have to exist.
+
+| For `"/home/notes/a.tar.gz"` | |
+|---|---|
+| `parent_path()` | `/home/notes` |
+| `filename()` | `a.tar.gz` |
+| `stem()`, `extension()` | `a.tar`, `.gz` |
+| `root_path()`, `relative_path()` | `/`, `home/notes/a.tar.gz` |
+| `components()` | A vector: `/`, `home`, `notes`, `a.tar.gz` |
+| `is_absolute()`, `is_relative()`, `has_extension()`, `has_filename()`… | |
+
+| | |
+|---|---|
+| `p / "name"`, `p /= "name"`, `append` | Joined with a `/`. An absolute right side replaces everything |
+| `p += ".bak"` | Added as it is, without a `/` |
+| `replace_filename(name)`, `replace_extension("md")`, `remove_filename()` | They change the path itself |
+| `lexically_normal()` | Without `.`, `..` and `//` |
+| `lexically_relative(base)` | How to get there from `base` |
+| `==`, `<`, `compare` | By their parts: `a//b` equals `a/b`, but `a/` isn't `a` |
+| `c_str()`, `str()`, `len()`, `empty()` | The text |
+
+::: In the kernel, or with another allocator
+`Path` is `std::BasicPath<std::MallocAllocator>`, from libcore. `BasicPath` takes any allocator, as [`BasicString`](#core-string) does.
+:::
+
+## Whole files
+
+| | |
+|---|---|
+| `read_text(path, text)` | Everything into a `String`. Returns the number of bytes |
+| `read_lines(path, lines)` | A `Vector` of lines, without their `\n`. Returns how many |
+| `read_bytes(path, bytes)` | A `Vector<u8>` |
+| `write_text(path, text)`, `write_lines(path, lines)`, `write_bytes(path, data, size)` | A new file, or instead of what was there. With `false` as the last argument: added at the end |
+
+::: A write that fails
+The old contents are gone as soon as the file is opened for writing. If the disk is full, what fits is there, and the error is `NoSpace`.
+:::
+
+## What is where
+
+| | |
+|---|---|
+| `current_path()`, `home_path()` | The working directory, and `HOME` |
+| `absolute(path)` | From the root, without `.` and `..` |
+| `canonical(path, out)` | The same, but it must exist |
+| `relative(path, base)`, `relative(path)` | From `base`, or from the working directory |
+| `path_status(path)` | `PathStatus.ExistingDirectory`, `ExistingFile`, `ValidNewPath` (free, and its directory exists) or `Invalid` |
+| `is_valid_file_path(path)`, `is_valid_dir_path(path)` | Can one be made there? A file may exist already, a directory may not |
+| `file_size(path)`, `last_write_time(path, out)`, `is_empty(path)` | |
+| `equivalent(a, b)` | Both names are the same file |
+
+## Directories, copies, deleting
+
+| | |
+|---|---|
+| `list_paths(dir, paths)`, `list_files`, `list_directories` | Into a `Vector<Path>`. With `true` at the end: also everything further down |
+| `ensure_file(path, truncate)` | Makes it if it's missing. `truncate` (the default) empties one that's there |
+| `copy_file(from, to, overwrite)` | `Exists` if `to` is there, unless `overwrite` is `true` |
+| `copy_all(from, to, overwrite)` | A directory with everything in it |
+| `delete_file(path)`, `delete_dir(path)` | Only a file, only a directory. `delete_dir` takes everything in it along, without asking |
+| `resize_file(path, size)` | |
+
+::: Coming from OmniaFramework
+| `ostd::FileSystem` | `std::fs` |
+|---|---|
+| `fileExists`, `directoryExists`, `pathExists` | `is_file`, `is_dir`, `exists` |
+| `ensureDirectory`, `ensureFile` | `make_dirs`, `ensure_file` |
+| `deleteDirectory`, `deleteFile` | `delete_dir`, `delete_file` |
+| `listFilesInDirectory`, `listDirectoriesInDirectory`, `listDirectory` | `list_files`, `list_directories`, `list_paths` |
+| `...Recursive` | The same, with `true` at the end |
+| `getHomeDirPath`, `getWorkingDirPath` | `home_path`, `current_path` |
+| `getPathStatus`, `isValidFileCreationPath`, `isValidDirectoryCreationPath` | `path_status`, `is_valid_file_path`, `is_valid_dir_path` |
+| `readTextFile`, `readTextFileRaw` | `read_lines`, `read_text` |
+| `writeTextFile`, `writeTextFileRaw` | `write_lines`, `write_text` |
+
+`read_text` and `write_text` keep the text exactly as it is: the `Raw` ones end it with a `\n` if it has none. `loadFileFromHppResource` has no equivalent.
 :::
 </script>
 
