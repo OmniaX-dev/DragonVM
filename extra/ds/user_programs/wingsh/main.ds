@@ -1,13 +1,130 @@
+// wingsh: DragonOS's shell.
+//
+//     wingsh                 asks for commands ("help" lists the ones it has itself)
+//     wingsh <file>          runs the commands in a file, one a line
+//
+// A line goes through three steps, one file each:
+//     1. parse.ds      the text becomes a Command: its words (quotes and $VARIABLES done), and the
+//                      files for > and <
+//     2. builtins.ds   if the first word is a command of the shell itself (cd, set, ...), that is all
+//     3. run.ds        otherwise it is a program: found through $PATH, started, and waited for.
+//                      Ctrl+F1 suspends it: it becomes a job, "fg" goes on with it
+//
+// What it doesn't have yet:
+//     cmd | cmd              needs pipes in the kernel (and spawning several programs at once)
+//     cmd &                  a job that runs: spawn with foreground false, and look at the jobs that
+//                            ended before each prompt (std::process_list: Zombie, then std::wait)
+//     history, Tab           the terminal only gives whole lines: the shell would read the keys itself
+//     *.txt                  a word with a * becomes several (std::fs::list_dir), in parse_line
+//     cmd ; cmd, if, for     a real parser: parse_line's words would be its tokens
 #import("libstd")
 
+// What the shell remembers from one command to the next.
+struct Shell {
+	var interactive: bool = true;		// commands typed at the terminal (and not from a file)
+	var running: bool = true;			// false: "exit"
+	var status: i32 = 0;				// $?: what the last command returned (0: it went well)
+	var exit_warned: bool = false;		// "exit" has said that there are suspended jobs
+	var video: i32 = -1;				// /dev/video, opened when fg needs it
+	var jobs: std::Vector<Job>;			// the suspended programs
+};
+
+// Where complain writes: the shell's stderr, or the file of the command's 2>.
+var g_errors: i32 = 2;
+
+#include(parse.ds)
+#include(run.ds)
+#include(builtins.ds)
+
+// Something went wrong, in the shell itself: on stderr (g_errors), as "wingsh: <what>: <why>".
+sub complain(var what: const ref std::String, var why: const ref std::String) {
+	var line: std::String = "wingsh: ";
+	line.add(what);
+	if (not why.empty())
+		line.add(": ").add(why);
+	var err: std::OutputStream(g_errors);
+	err.fg(std::video::Colors.Red).println(line).fg(std::video::Colors.White);
+}
+
+// To the start of a row, if it isn't there: a program may have left half a line.
+sub fresh_row() {
+	var info: std::tty::Info;
+	if (std::tty::get_info(std::out.fd(), info) >= 0 and info.cursor_x != 0)
+		std::out.nl();
+}
+
+// "/home/snake > "
+sub show_prompt() {
+	fresh_row();
+	var cwd: std::String;
+	std::fs::get_cwd(cwd);
+	std::out.fg(std::video::Colors.Lime).print(cwd).fg(std::video::Colors.Yellow).print(" > ").fg(std::video::Colors.White);
+}
+
+// One line, from the text to its status.
+sub execute(var shell: ref Shell, var line: const ref std::String) {
+	var command: Command;
+	var problem: std::String;
+	if (not parse_line(line, shell.status, command, problem)) {
+		complain(problem, "");
+		shell.status = STATUS_BAD_LINE;
+		return;
+	}
+	if (command.words.empty() and not command.has_files())
+		return;									// an empty line, or only a comment
+
+	var io: std::Stdio;							// where its stdin, stdout and stderr go
+	if (not open_files(command, io)) {
+		shell.status = STATUS_FAILED;
+		return;
+	}
+	g_errors = io.err;
+	if (not command.words.empty() and not run_builtin(shell, command, io))
+		run_program(shell, command, io);
+	g_errors = 2;
+	close_files(io);
+	if (command.words.empty() or command.words[0] != "exit")
+		shell.exit_warned = false;
+}
+
+// The variables a shell needs, if who started it (dinit) didn't set them.
+sub default_variable(var name: const ref std::String, var value: const ref std::String) {
+	var old: std::String;
+	if (not std::env::get(name, old))
+		std::env::set(name, value);
+}
+
 sub main(var argc: u32, var argv: u8**) -> i32 {
-	std::Random::auto_seed();
-	var r: i32 = 0;
-    while (true) {
-    	r = std::Random::get_i32(0, 100);
-    	if (r > 50)
-     		break;
-    }
-    std::print(argv[0]);
-    return std::Random::get_i32(0, 42);
+	var shell: Shell;
+	default_variable("PATH", "/bin");
+	default_variable("HOME", "/home");
+
+	var source: i32 = 0;						// the fd the commands come from: stdin, or the file
+	if (argc > 0) {
+		source = std::fs::open(argv[0]);
+		if (source < 0) {
+			complain(argv[0], std::error_name(source));
+			return STATUS_NOT_FOUND;
+		}
+	}
+	var commands: std::InputStream(source);
+	shell.interactive = commands.is_tty();		// (false too for "wingsh < file")
+	if (shell.interactive) {
+		fresh_row();
+		std::out.fg(std::video::Colors.Gray).println("wingsh: type help for the commands.").fg(std::video::Colors.White);
+	}
+
+	var line: std::String;
+	while (shell.running) {
+		if (shell.interactive)
+			show_prompt();
+		if (commands.read_line(line) >= 0)
+			execute(shell, line);
+		else if (shell.interactive)
+			execute(shell, "exit");				// Ctrl+D: the end, as if it was typed
+		else
+			break;
+	}
+	end_jobs(shell);							// (nobody could go on with them any more)
+	return shell.status;
 }

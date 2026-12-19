@@ -1,0 +1,137 @@
+// run.ds - running programs: finding them, their stdin / stdout / stderr, and the suspended ones.
+
+// $? for what isn't a program's own result (the numbers other shells use).
+const STATUS_OK: i32 = 0;
+const STATUS_FAILED: i32 = 1;
+const STATUS_BAD_LINE: i32 = 2;
+const STATUS_CANT_START: i32 = 126;
+const STATUS_NOT_FOUND: i32 = 127;
+const STATUS_FAULT: i32 = 128;				// and from here on: 128 + the fault that ended it
+
+// A program that Ctrl+F1 suspended. It is still there, in memory, and doesn't run.
+struct Job {
+	var pid: u32 = 0;
+	var name: std::String;
+};
+
+// The command's files, opened, into io (the others stay the shell's own). false: one of them can't
+// be (it was said why), and nothing is left open.
+sub open_files(var command: ref Command, var io: ref std::Stdio) -> bool {
+	const APPEND: u32 = std::fs::OpenMode.AppendFile;
+	const NEW: u32 = std::fs::OpenMode.NewFile;
+	if (not command.in.empty())
+		io.in = std::fs::open(command.in);
+	if (io.in < 0) {
+		complain(command.in, std::error_name(io.in));
+		return false;
+	}
+	if (not command.out.empty())
+		io.out = std::fs::open(command.out, command.append_out ? APPEND : NEW);
+	if (io.out < 0) {
+		complain(command.out, std::error_name(io.out));
+		close_files(io);
+		return false;
+	}
+	if (not command.err.empty())
+		io.err = std::fs::open(command.err, command.append_err ? APPEND : NEW);
+	if (io.err < 0) {
+		complain(command.err, std::error_name(io.err));
+		close_files(io);
+		return false;
+	}
+	return true;
+}
+
+// The program has its own copies: the shell's are closed as soon as it runs.
+sub close_files(var io: ref std::Stdio) {
+	if (io.in > 2)
+		std::fs::close(io.in);
+	if (io.out > 2)
+		std::fs::close(io.out);
+	if (io.err > 2)
+		std::fs::close(io.err);
+}
+
+// The program's file: a name with a '/' is a path already; any other is looked for in the
+// directories of $PATH ("/bin:/home/bin"), in that order. false: it isn't there.
+sub find_program(var name: const ref std::String, var out: ref std::String) -> bool {
+	if (name.contains(cast<u8>('/'))) {
+		out = name;
+		return std::fs::exists(out);			// (a directory: spawn says what is wrong with it)
+	}
+	var path: std::String;
+	std::env::get("PATH", path);
+	var directories: std::String::Tokens = path.tokenize(":");
+	while (directories.hasNext()) {
+		out = directories.next();
+		out.add("/").add(name);
+		if (std::fs::is_file(out))
+			return true;
+	}
+	return false;
+}
+
+// Starts the program in the foreground (the keyboard and the screen are its), and waits for it.
+sub run_program(var shell: ref Shell, var command: ref Command, var io: ref std::Stdio) {
+	const ref name = command.words[0];
+	var path: std::String;
+	if (not find_program(name, path)) {
+		complain(name, "there is no such command");
+		shell.status = STATUS_NOT_FOUND;
+		return;
+	}
+	var args: std::Vector<std::String>;			// (a program's argv starts at its first argument)
+	for (var i: u32 = 1; i < command.words.size(); i++)
+		args.push(command.words[i]);
+
+	// It gets the shell's working directory and environment variables by itself (the kernel copies them).
+	var pid: i32 = std::spawn(path, args, io, true);
+	if (pid < 0) {
+		complain(name, std::error_name(pid));
+		shell.status = STATUS_CANT_START;
+		return;
+	}
+	var job: Job;
+	job.pid = cast<u32>(pid);
+	job.name = name;
+	wait_for(shell, job);
+}
+
+// Until the program ends (its result is the status), or Ctrl+F1 suspends it (then it is a job).
+// Either way the shell is in the foreground again: the kernel does that.
+sub wait_for(var shell: ref Shell, var job: const ref Job) {
+	var code: i32 = 0;
+	var stopped: bool = false;
+	var r: i32 = std::wait(cast<i32>(job.pid), code, stopped);
+	std::out.fg(std::video::Colors.White).bg(std::video::Colors.Black);		// (it may have left others)
+	if (r < 0) {
+		complain(job.name, std::error_name(r));
+		shell.status = STATUS_FAILED;
+		return;
+	}
+	if (stopped) {
+		shell.jobs.push(job);
+		shell.status = STATUS_OK;
+		var n: std::String;
+		n.add(shell.jobs.size());
+		fresh_row();
+		std::out.fg(std::video::Colors.Yellow).print("[").print(n).print("] suspended: ").print(job.name);
+		std::out.fg(std::video::Colors.Gray).print("   (fg goes on with it)").nl().fg(std::video::Colors.White);
+		return;
+	}
+	shell.status = code;
+	if (code > STATUS_FAULT) {
+		var why: std::String = "it crashed (fault ";
+		why.add(code - STATUS_FAULT).add(")");
+		complain(job.name, why);
+	}
+}
+
+// Suspended jobs can't outlive the shell: they would stay in memory for good.
+sub end_jobs(var shell: ref Shell) {
+	for (const ref job in shell.jobs) {
+		std::kill(job.pid);
+		std::wait(cast<i32>(job.pid));
+	}
+	shell.jobs.clear();
+}

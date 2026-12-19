@@ -1,0 +1,164 @@
+// parse.ds - a line of text into a Command.
+//
+// Words are separated by spaces. What is special in them:
+//     'text'            as it is, spaces too
+//     "text"            the same, but $NAME and \ still work in it
+//     \c                the character c as it is
+//     $NAME  ${NAME}    the variable's value (nothing when there is none); $? the last status. The
+//                       value is never cut into several words, even without the quotes
+//     # ...             at the start of a word: a comment, up to the end of the line
+//     < file            the program's stdin comes from the file
+//     > file  >> file   its stdout goes to the file (a new one, or added at the end)
+//     2> file  2>> file the same for its stderr
+
+struct Command {
+	var words: std::Vector<std::String>;		// the command and its arguments
+	var in: std::String;						// the files ("": the shell's own)
+	var out: std::String;
+	var err: std::String;
+	var append_out: bool = false;
+	var append_err: bool = false;
+
+	sub has_files() -> bool { return not this->in.empty() or not this->out.empty() or not this->err.empty(); }
+};
+
+inline sub is_space(var c: u8) -> bool { return c == ' ' or c == '\t'; }
+// The characters that end a word, when they aren't in quotes.
+sub is_special(var c: u8) -> bool {
+	return c == '<' or c == '>' or c == '|' or c == '&' or c == ';';
+}
+
+// The variable at line[i], which is just after the '$': its value is added to word, and i goes
+// past its name. A '$' without a name after it is just a '$'. false: a "${" without its "}".
+sub parse_variable(var line: const ref std::String, var i: ref u32, var status: i32, var word: ref std::String) -> bool {
+	if (i < line.len() and line[i] == '?') {
+		i++;
+		word.add(status);
+		return true;
+	}
+	var braces: bool = i < line.len() and line[i] == '{';
+	if (braces)
+		i++;
+	var name: std::String;
+	while (i < line.len()) {
+		name.addChar(line[i]);
+		if (not std::env::is_name(name)) {		// (this character isn't part of it any more)
+			name.substr(0, cast<i32>(name.len()) - 1);
+			break;
+		}
+		i++;
+	}
+	if (braces) {
+		if (i >= line.len() or line[i] != '}')
+			return false;
+		i++;
+	}
+	if (name.empty()) {
+		if (not braces)
+			word.addChar('$');
+		return true;
+	}
+	var value: std::String;
+	if (std::env::get(name, value))
+		word.add(value);
+	return true;
+}
+
+// The word that starts at line[i] into word; i goes past it. quoted: some of it was in quotes (so
+// it counts even when it is empty: ""). false: problem says why.
+sub parse_word(var line: const ref std::String, var i: ref u32, var status: i32, var word: ref std::String, var quoted: ref bool, var problem: ref std::String) -> bool {
+	word.clear();
+	quoted = false;
+	var quote: u8 = 0;							// the quote we are in (0: none)
+	while (i < line.len()) {
+		var c: u8 = line[i];
+		if (quote == 0 and (is_space(c) or is_special(c)))
+			break;
+		i++;
+		if (quote != 0 and c == quote)
+			quote = 0;
+		else if (quote == 0 and (c == '\'' or c == '"')) {
+			quote = c;
+			quoted = true;
+		}
+		else if (quote == '\'')
+			word.addChar(c);
+		else if (c == '\\' and i < line.len()) {
+			word.addChar(line[i]);
+			i++;
+		}
+		else if (c == '$') {
+			if (not parse_variable(line, i, status, word)) {
+				problem = "a ${ without its }";
+				return false;
+			}
+		}
+		else
+			word.addChar(c);
+	}
+	if (quote != 0) {
+		problem = "a quote isn't closed";
+		return false;
+	}
+	return true;
+}
+
+// The whole line. status: the last command's, for $?. false: it can't be understood, problem says why.
+sub parse_line(var line: const ref std::String, var status: i32, var command: ref Command, var problem: ref std::String) -> bool {
+	var i: u32 = 0;
+	while (true) {
+		while (i < line.len() and is_space(line[i]))
+			i++;
+		if (i >= line.len() or line[i] == '#')
+			return true;
+
+		// < > >> 2> 2>>: the next word is a file's name
+		var to_err: bool = line[i] == '2' and i + 1 < line.len() and line[i + 1] == '>';
+		if (to_err)
+			i++;
+		if (line[i] == '<' or line[i] == '>') {
+			var input: bool = line[i] == '<';
+			var append: bool = false;
+			i++;
+			if (not input and i < line.len() and line[i] == '>') {
+				append = true;
+				i++;
+			}
+			while (i < line.len() and is_space(line[i]))
+				i++;
+			var file: std::String;
+			var file_quoted: bool = false;
+			if (not parse_word(line, i, status, file, file_quoted, problem))
+				return false;
+			if (file.empty()) {
+				problem = "a file's name is missing after < or >";
+				return false;
+			}
+			if (input)
+				command.in = file;
+			else if (to_err) {
+				command.err = file;
+				command.append_err = append;
+			}
+			else {
+				command.out = file;
+				command.append_out = append;
+			}
+			continue;
+		}
+		if (is_special(line[i])) {
+			problem = "'";
+			problem.addChar(line[i]);
+			problem.add("' isn't supported yet (put it in quotes if it is part of a word)");
+			return false;
+		}
+
+		var word: std::String;
+		var quoted: bool = false;
+		if (not parse_word(line, i, status, word, quoted, problem))
+			return false;
+		if (not word.empty() or quoted)			// (a lone $NOTHING isn't a word)
+			command.words.push(word);
+	}
+	return true;
+}

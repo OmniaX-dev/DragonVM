@@ -1,0 +1,175 @@
+// builtins.ds - the shell's own commands: the ones that change the shell itself (a program could
+// only change its own working directory and variables), or that only the shell knows about (jobs).
+//
+// A new one: a sub like the others, and a line for it in run_builtin and in do_help.
+
+// What each gets: the words (words[0] is the command itself), and where its text goes. What it
+// returns is the status.
+alias Words = std::Vector<std::String>;
+
+// Runs the command if it is a builtin. false: it isn't, it must be a program.
+sub run_builtin(var shell: ref Shell, var command: ref Command, var io: ref std::Stdio) -> bool {
+	const ref words = command.words;
+	const ref name = words[0];
+	var out: std::OutputStream(io.out);			// ("help > help.txt" works too)
+
+	if (name == "cd")				shell.status = do_cd(words);
+	else if (name == "pwd")			shell.status = do_pwd(out);
+	else if (name == "echo")		shell.status = do_echo(words, out);
+	else if (name == "set")			shell.status = do_set(words, out);
+	else if (name == "unset")		shell.status = do_unset(words);
+	else if (name == "jobs")		shell.status = do_jobs(shell, out);
+	else if (name == "fg")			do_fg(shell, words);			// (the status is the program's)
+	else if (name == "clear")		shell.status = std::tty::clear(io.out) < 0 ? STATUS_FAILED : STATUS_OK;
+	else if (name == "help")		shell.status = do_help(out);
+	else if (name == "exit")		do_exit(shell, words);			// (the status is the shell's result)
+	else if (is_assignment(name)) {
+		if (words.size() > 1) {
+			complain(name, "put it on a line of its own");
+			shell.status = STATUS_BAD_LINE;
+		}
+		else
+			shell.status = assign(name);
+	}
+	else
+		return false;
+	return true;
+}
+
+sub do_help(var out: ref std::OutputStream) -> i32 {
+	out.println("cd [dir]             changes the working directory (no dir: $HOME)");
+	out.println("pwd                  shows it");
+	out.println("echo [words]         shows the words");
+	out.println("set                  lists the environment variables");
+	out.println("set NAME=value       sets one (just NAME=value works too); $NAME is its value");
+	out.println("unset NAME           removes it");
+	out.println("jobs                 the suspended programs (Ctrl+F1 suspends, Ctrl+F2 ends one)");
+	out.println("fg [number]          goes on with one (no number: the last one)");
+	out.println("clear                an empty screen");
+	out.println("exit [status]        ends the shell (Ctrl+D too)");
+	out.println("Any other command is a program: looked for in $PATH, or a path (./game).");
+	out.println("Files: < input  > output  >> added at the end  2> errors. Quotes: 'as it is'  \"with $NAME\"");
+	return STATUS_OK;
+}
+
+sub do_cd(var words: const ref Words) -> i32 {
+	var dir: std::String;
+	if (words.size() > 1)
+		dir = words[1];
+	else
+		std::env::get("HOME", dir);
+	var r: i32 = std::fs::set_cwd(dir);
+	if (r < 0) {
+		complain(dir, std::error_name(r));
+		return STATUS_FAILED;
+	}
+	return STATUS_OK;
+}
+
+sub do_pwd(var out: ref std::OutputStream) -> i32 {
+	var cwd: std::String;
+	std::fs::get_cwd(cwd);
+	out.println(cwd);
+	return out.error() < 0 ? STATUS_FAILED : STATUS_OK;
+}
+
+sub do_echo(var words: const ref Words, var out: ref std::OutputStream) -> i32 {
+	var line: std::String;
+	for (var i: u32 = 1; i < words.size(); i++) {
+		if (i > 1)
+			line.add(" ");
+		line.add(words[i]);
+	}
+	out.println(line);
+	return out.error() < 0 ? STATUS_FAILED : STATUS_OK;
+}
+
+// "NAME=..."?
+sub is_assignment(var word: const ref std::String) -> bool {
+	var at: i32 = word.indexOf(cast<u8>('='));
+	return at > 0 and std::env::is_name(word.new_substr(0, at));
+}
+
+// The variable is for the shell, and for every program it starts from now on.
+sub assign(var word: const ref std::String) -> i32 {
+	var at: i32 = word.indexOf(cast<u8>('='));
+	var r: i32 = std::env::set(word.new_substr(0, at), word.c_str() + at + 1);
+	if (r < 0) {
+		complain(word, std::error_name(r));
+		return STATUS_FAILED;
+	}
+	return STATUS_OK;
+}
+
+sub do_set(var words: const ref Words, var out: ref std::OutputStream) -> i32 {
+	if (words.size() == 1) {
+		var all: Words;
+		std::env::list(all);
+		for (const ref entry in all)
+			out.println(entry);
+		return out.error() < 0 ? STATUS_FAILED : STATUS_OK;
+	}
+	for (var i: u32 = 1; i < words.size(); i++) {
+		if (not is_assignment(words[i])) {
+			complain(words[i], "isn't NAME=value (a name has letters, digits and _)");
+			return STATUS_FAILED;
+		}
+		var status: i32 = assign(words[i]);
+		if (status != STATUS_OK)
+			return status;
+	}
+	return STATUS_OK;
+}
+
+sub do_unset(var words: const ref Words) -> i32 {
+	for (var i: u32 = 1; i < words.size(); i++)
+		std::env::unset(words[i]);
+	return STATUS_OK;
+}
+
+sub do_jobs(var shell: ref Shell, var out: ref std::OutputStream) -> i32 {
+	for (var i: u32 = 0; i < shell.jobs.size(); i++) {
+		var line: std::String = "[";
+		line.add(i + 1).add("] ").add(shell.jobs[i].name);
+		out.println(line);
+	}
+	return STATUS_OK;
+}
+
+// The foreground first, then it may run: it finds the keyboard and the screen already its.
+sub do_fg(var shell: ref Shell, var words: const ref Words) {
+	var n: u32 = shell.jobs.size();				// the job's number, from 1
+	if (words.size() > 1)
+		n = cast<u32>(words[1].toInt());
+	if (n == 0 or n > shell.jobs.size()) {
+		complain("fg", shell.jobs.empty() ? "nothing is suspended" : "there is no such job (jobs lists them)");
+		shell.status = STATUS_FAILED;
+		return;
+	}
+	if (shell.video < 0)
+		shell.video = std::fs::open("/dev/video");	// (reading is enough to name one of our own programs)
+	var job: Job = shell.jobs[n - 1];
+	shell.jobs.erase(n - 1);
+	std::out.println(job.name);
+	var r: i32 = std::video::set_foreground(shell.video, job.pid);
+	if (r >= 0)
+		r = std::resume(job.pid);
+	if (r < 0) {
+		complain(job.name, std::error_name(r));
+		shell.status = STATUS_FAILED;
+		return;
+	}
+	wait_for(shell, job);
+}
+
+sub do_exit(var shell: ref Shell, var words: const ref Words) {
+	if (not shell.jobs.empty() and shell.interactive and not shell.exit_warned) {
+		fresh_row();
+		std::out.println("There are suspended programs (jobs). exit again ends them too.");
+		shell.exit_warned = true;
+		return;
+	}
+	if (words.size() > 1)
+		shell.status = words[1].toInt();
+	shell.running = false;
+}

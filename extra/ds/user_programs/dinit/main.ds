@@ -1,29 +1,38 @@
 #import("libstd")
 
-struct Str { var data: u8[20]; };
-
-// What runs until there is a shell ("/bin/snake": the game).
-const PROGRAM: string = "/bin/snake";
+// What runs on the screen ("/bin/snake": only the game).
+const PROGRAM: string = "/bin/wingsh";
 
 sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Write);   // the card is dinit's now
 	std::video::set_mode(video_device, std::video::Modes.Text16);
-	var pid: i32 = std::spawn(PROGRAM, std::Vector<std::String>.new(), true);
+	// What every process starts with (each one gets a copy from the one that starts it).
+	std::env::set("PATH", "/bin");
+	std::env::set("HOME", "/home");
+	std::fs::set_cwd("/home");
 
-	while(true) {
-		var code: i32 = 0;
-		var stopped: bool = false;
-		var r: i32 = std::wait(pid, code, stopped);
-		if (r > 0 and stopped) {
-			// Ctrl+F1 (std::SystemKeys.Suspend): until there is a shell, any key brings it back.
-			std::print("Suspended: press any key to resume.");
-			var e: std::KeyEvent;
-			std::read_key(e);
-			std::video::set_foreground(video_device, cast<u32>(pid));
-			std::resume(cast<u32>(pid));
+	while (true) {
+		var pid: i32 = std::spawn(PROGRAM, std::Vector<std::String>.new(), true);
+		if (pid < 0) {
+			std::err.print("dinit: ").print(PROGRAM).print(": ").println(std::error_name(pid));
+			std::sleep(5000);
+			continue;
 		}
-		else if (r != std::ProcessErrors.NoChild)
-			std::print("Program finished.");
+		var ended: bool = false;
+		while (not ended) {
+			var code: i32 = 0;
+			var stopped: bool = false;
+			var r: i32 = std::wait(-1, code, stopped);		// (any child: the ones that lost their parent are dinit's too)
+			if (r != pid)
+				continue;
+			if (stopped) {
+				// Ctrl+F1 with no program running: there is nothing to go back to, so it goes on.
+				std::video::set_foreground(video_device, cast<u32>(pid));
+				std::resume(cast<u32>(pid));
+			}
+			else
+				ended = true;								// ("exit", Ctrl+F2, a crash: a new one)
+		}
 	}
 
 
