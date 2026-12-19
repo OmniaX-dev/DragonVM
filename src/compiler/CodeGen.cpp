@@ -4018,7 +4018,9 @@ namespace dscript
 					return;
 				}
 			}
-			error(pos, info->name + " has an operator=, but none takes a " + info->name + " (sub operator=(var o: const " + info->name + "*))");
+			// (Only for other types, as a String's operator=(string): then as without one, below.)
+			if (copyConstructorOf(info) == nullptr)
+				error(pos, info->name + " has an operator=, but none takes a " + info->name + " (sub operator=(var o: const " + info->name + "*))");
 		}
 		if (ownsResources(info))
 		{

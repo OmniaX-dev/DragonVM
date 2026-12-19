@@ -1,0 +1,38 @@
+// expect-rv: 0
+// Assigning a struct with a field whose operator= only takes other types (a String's takes a
+// string): the field's old value is destroyed, and it gets a copy (its copy constructor).
+#import("libcore")
+#include(check.ds)
+#include(libs/test_alloc.ds)
+alias Str = std::BasicString<TestAlloc>;
+struct Item { var name: Str; var n: u32; };
+struct Pair { var items: Item[2]; };
+sub make(var name: string, var n: u32) -> Item { var i: Item; i.name = name; i.n = n; return i; }
+
+sub main() -> i32 {
+	{
+		var a: Item = make("first", 1);
+		var b: Item = make("second", 2);
+		b = a;
+		check(1, b.name == "first" and b.n == 1 and b.name.c_str() != a.name.c_str());
+		a.name.add("!");
+		check(2, a.name == "first!" and b.name == "first");
+		a = make("third", 3);					// a call's result
+		check(3, a.name == "third" and a.n == 3);
+		a = a;
+		check(4, a.name == "third" and a.n == 3);
+		var p: Pair;
+		var q: Pair;
+		p.items[0] = a;
+		p.items[1] = b;
+		q = p;									// an array of them
+		p.items[1].name = "changed";
+		check(5, q.items[0].name == "third" and q.items[1].name == "first" and q.items[1].n == 1);
+		var v: std::BasicVector<Item, TestAlloc>;
+		v.push(make("x", 4));
+		v[0] = q.items[1];
+		check(6, v[0].name == "first");
+	}
+	check(7, TestAlloc.live() == 0);
+	return result();
+}
