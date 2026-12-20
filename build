@@ -11,7 +11,7 @@ cd "$REPO_ROOT"
 
 BUILD_DIR="bin"
 MACHINE="config/testMachine.dvm"		# (from bin/)
-BUILD_TARGETS="release debug run dbg dbgv gdb dependencies docs"
+BUILD_TARGETS="release debug client run dbg dbgv gdb dependencies docs"
 
 # ===================================================== HELPERS =====================================================
 info() { printf '\n\033[0;32m%s\n\n\033[0m' "$*"; }
@@ -35,6 +35,8 @@ With no build target, only what changed is rebuilt (needs an existing configurat
 Build targets:
   release        deletes bin/, then configures and builds the Release configuration
   debug          same, for the Debug configuration
+  client         incremental build of the tools, then starts the client (dragonvm), where machines are
+                 made, configured and started
   run            incremental build of the tools and of all the guest software (BIOS, Drake, DragonOS,
                  its libraries and programs), then starts the test machine in dvm
   dbg            same, in the debugger (ddb)
@@ -239,6 +241,11 @@ case "$BUILD_TARGET" in
 	docs)
 		[[ -f update_remote.sh ]] || die "update_remote.sh isn't here (it says where the documentation goes)"
 		bash ./update_remote.sh
+		;;
+	client)
+		incremental_build
+		info "Running dragonvm..."
+		"./$BUILD_DIR/dragonvm"
 		;;
 	run)
 		incremental_build

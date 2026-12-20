@@ -124,6 +124,38 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsCheck.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsResize.cpp
 )
+# The client without its windows (also in its test).
+list(APPEND CLIENT_MODEL_SOURCE_FILES
+	${CMAKE_CURRENT_LIST_DIR}/src/client/MachineFile.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/MachineLibrary.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/ChildProcess.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/Disk.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
+)
+list(APPEND CLIENT_SOURCE_FILES
+	${CMAKE_CURRENT_LIST_DIR}/src/client/client_main.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/ClientWidgets.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/ClientWindow.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/SettingsWindow.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/NewMachineWindow.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/client/RepositoryWindow.cpp
+	${CLIENT_MODEL_SOURCE_FILES}
+	${GUI_TOOLS_SOURCE_FILES}
+
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/PartitionTable.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/DPT.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/FileSystem.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/DFS.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/DfsVolume.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsCore.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsCheck.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsResize.cpp
+)
 list(APPEND ASSEMBLER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/assembler_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
@@ -223,6 +255,19 @@ endif()
 target_include_directories(${DEBUGGER_TARGET} PUBLIC ${INCLUDE_DIRS})
 
 
+# dragonvm: the client (the machines' list, their settings, the disk tools).
+set(CLIENT_TARGET dragonvm)
+add_executable(${CLIENT_TARGET} ${CLIENT_SOURCE_FILES})
+if(WIN32)
+	target_sources(${CLIENT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/other/dvm_appIcon.rc")
+endif()
+target_include_directories(${CLIENT_TARGET} PUBLIC ${INCLUDE_DIRS})
+
+# client_test: machine files, the machines' folder, the locks.
+add_executable(client_test ${CMAKE_CURRENT_LIST_DIR}/tests/client/client_test.cpp ${CLIENT_MODEL_SOURCE_FILES})
+target_include_directories(client_test PUBLIC ${INCLUDE_DIRS})
+
+
 set(ASSEMBLER_TARGET dasm)
 add_executable(${ASSEMBLER_TARGET} ${ASSEMBLER_SOURCE_FILES})
 if(WIN32)
@@ -282,6 +327,7 @@ target_compile_definitions(${COMPILER_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} M
 target_compile_definitions(${HEADLESS_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_V=${MAJOR_VER} MIN_V=${MINOR_VER} VERSION_STR="${MAJOR_VER}.${MINOR_VER}.${BUILD_NUMBER}")
 target_compile_definitions(${RUNTIME_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_V=${MAJOR_VER} MIN_V=${MINOR_VER} VERSION_STR="${MAJOR_VER}.${MINOR_VER}.${BUILD_NUMBER}")
 target_compile_definitions(${DEBUGGER_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_V=${MAJOR_VER} MIN_V=${MINOR_VER} VERSION_STR="${MAJOR_VER}.${MINOR_VER}.${BUILD_NUMBER}")
+target_compile_definitions(${CLIENT_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_V=${MAJOR_VER} MIN_V=${MINOR_VER} VERSION_STR="${MAJOR_VER}.${MINOR_VER}.${BUILD_NUMBER}")
 target_compile_definitions(${ASSEMBLER_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_V=${MAJOR_VER} MIN_V=${MINOR_VER} VERSION_STR="${MAJOR_VER}.${MINOR_VER}.${BUILD_NUMBER}")
 target_compile_definitions(${TOOLS_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_V=${MAJOR_VER} MIN_V=${MINOR_VER} VERSION_STR="${MAJOR_VER}.${MINOR_VER}.${BUILD_NUMBER}")
 
@@ -289,12 +335,14 @@ target_compile_definitions(${TOOLS_TARGET} PUBLIC  BUILD_NR=${BUILD_NUMBER} MAJ_
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	target_compile_definitions(${RUNTIME_TARGET} PUBLIC BUILD_CONFIG_DEBUG)
 	target_compile_definitions(${DEBUGGER_TARGET} PUBLIC BUILD_CONFIG_DEBUG)
+	target_compile_definitions(${CLIENT_TARGET} PUBLIC BUILD_CONFIG_DEBUG)
 	target_compile_definitions(${ASSEMBLER_TARGET} PUBLIC BUILD_CONFIG_DEBUG)
 	target_compile_definitions(${TOOLS_TARGET} PUBLIC BUILD_CONFIG_DEBUG)
 	add_compile_options(-O3 -MMD -MP -Wall -ggdb)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
 	target_compile_definitions(${RUNTIME_TARGET} PUBLIC BUILD_CONFIG_RELEASE)
 	target_compile_definitions(${DEBUGGER_TARGET} PUBLIC BUILD_CONFIG_RELEASE)
+	target_compile_definitions(${CLIENT_TARGET} PUBLIC BUILD_CONFIG_RELEASE)
 	target_compile_definitions(${ASSEMBLER_TARGET} PUBLIC BUILD_CONFIG_RELEASE)
 	target_compile_definitions(${TOOLS_TARGET} PUBLIC BUILD_CONFIG_RELEASE)
 	add_compile_options(-MMD -MP -Wall)
@@ -308,6 +356,9 @@ if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")
 	set_target_properties(${DEBUGGER_TARGET} PROPERTIES
 								WIN32_EXECUTABLE TRUE
 				)
+	set_target_properties(${CLIENT_TARGET} PROPERTIES
+								WIN32_EXECUTABLE TRUE
+				)
 endif()
 #-----------------------------------------------------------------------------------------
 
@@ -318,6 +369,8 @@ if (WIN32)
 	target_link_libraries(${ASSEMBLER_TARGET} mingw32)
 	target_link_libraries(${TOOLS_TARGET} mingw32)
 	target_link_libraries(${DEBUGGER_TARGET} mingw32)
+	target_link_libraries(${CLIENT_TARGET} mingw32)
+	target_link_libraries(client_test mingw32)
 endif (WIN32)
 
 if (APPLE)
@@ -329,24 +382,28 @@ if (APPLE)
 		message(FATAL_ERROR "Homebrew not found: run ./build dependencies")
 	endif()
 	set(OPENSSL_ROOT_DIR ${BREW_OPENSSL})		# (Homebrew doesn't link it: macOS has its own)
-	foreach(TARGET ${RUNTIME_TARGET} ${DEBUGGER_TARGET} ${ASSEMBLER_TARGET} ${TOOLS_TARGET} ${COMPILER_TARGET} ${LSP_TARGET} ${HEADLESS_TARGET})
+	foreach(TARGET ${RUNTIME_TARGET} ${DEBUGGER_TARGET} ${CLIENT_TARGET} client_test ${ASSEMBLER_TARGET} ${TOOLS_TARGET} ${COMPILER_TARGET} ${LSP_TARGET} ${HEADLESS_TARGET})
 		target_include_directories(${TARGET} PRIVATE /usr/local/include ${BREW_PREFIX}/include)
 		target_link_directories(${TARGET} PRIVATE ${BREW_PREFIX}/lib)
 	endforeach()
 	set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,@loader_path -Wl,-rpath,${BREW_PREFIX}/lib")
 elseif (UNIX)
 	set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,'$ORIGIN',-rpath,/usr/lib"					)
-	foreach(TARGET ${RUNTIME_TARGET} ${DEBUGGER_TARGET} ${ASSEMBLER_TARGET} ${TOOLS_TARGET} ${COMPILER_TARGET} ${HEADLESS_TARGET})
+	foreach(TARGET ${RUNTIME_TARGET} ${DEBUGGER_TARGET} ${CLIENT_TARGET} client_test ${ASSEMBLER_TARGET} ${TOOLS_TARGET} ${COMPILER_TARGET} ${HEADLESS_TARGET})
 		target_link_libraries(${TARGET} xcb xcb-randr boost_regex)
 	endforeach()
 endif ()
 
 target_link_libraries(${RUNTIME_TARGET} SDL3 SDL3_image)
 target_link_libraries(${DEBUGGER_TARGET} SDL3 SDL3_image)
+target_link_libraries(${CLIENT_TARGET} SDL3 SDL3_image)
+target_link_libraries(client_test SDL3)
 
 # (osnd: the serial port's MIDI input, dtools midi-devices)
 target_link_libraries(${RUNTIME_TARGET} ostd ogfx osnd)
 target_link_libraries(${DEBUGGER_TARGET} ostd ogfx osnd)
+target_link_libraries(${CLIENT_TARGET} ostd ogfx osnd)
+target_link_libraries(client_test ostd)
 target_link_libraries(${ASSEMBLER_TARGET} ostd)
 target_link_libraries(${TOOLS_TARGET} ostd osnd)
 target_link_libraries(${COMPILER_TARGET} ostd)
@@ -362,6 +419,7 @@ target_link_libraries(${HEADLESS_TARGET} CURL::libcurl)
 find_package(OpenSSL 1.1.1 REQUIRED)
 target_link_libraries(${RUNTIME_TARGET} OpenSSL::Crypto)
 target_link_libraries(${DEBUGGER_TARGET} OpenSSL::Crypto)
+target_link_libraries(${CLIENT_TARGET} OpenSSL::Crypto)
 target_link_libraries(${HEADLESS_TARGET} OpenSSL::Crypto)
 target_link_libraries(${TOOLS_TARGET} OpenSSL::Crypto)
 if (WIN32)

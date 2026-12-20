@@ -1,0 +1,133 @@
+% ================== client_theme.oss ==================
+% The client's (dragonvm) changes to debugger_theme.oss, loaded after it.
+
+const $clientText = #DDE4DEFF
+const $clientBack = rgba(25, 28, 26, 255)
+const $clientField = rgba(15, 17, 16, 255)
+const $clientLine = rgba(62, 70, 64, 255)
+const $clientGreen = rgba(86, 190, 96, 255)
+const $clientGreenDark = rgba(38, 92, 46, 255)
+
+(window) {
+	backgroundColor = $clientBack
+	(tooltip) {
+		backgroundColor = rgba(44, 50, 46, 255)
+		borderColor = $clientLine
+		textColor = $clientText
+		fontSize = 15
+	}
+}
+(menubar) {
+	fontSize = 15
+	height = 28.0
+	backgroundColor = $clientField
+	textColor = $clientText
+}
+(context) {
+	fontSize = 15
+	backgroundColor = rgba(32, 36, 33, 255)
+	textColor = $clientText
+	itemSpacing = 8.0
+	useSelectionGradient = false
+	selectionColor = $clientGreenDark
+	selectionTextColor = #FFFFFFFF
+	separatorLineColor = $clientLine
+	animationDelay = 60
+}
+(subwindow) {
+	backgroundColor = $clientBack
+	textColor = $clientText
+	borderColor = $clientLine
+	titlebarColor = $clientField
+	titlebarBorderColor = $clientLine
+	titleColor = rgba(150, 160, 152, 255)
+	titlebarFontSize = 15
+	titlebarHeight = 34.0
+}
+(subwindow:active) {
+	borderColor = rgba(80, 96, 84, 255)
+	titleColor = $clientText
+}
+(button) {
+	fontSize = 15
+	textColor = $clientText
+	borderColor = $clientLine
+	borderRadius = 4
+	showBackground = true
+	useBackgroundGradient = false
+	backgroundColor = rgba(40, 45, 41, 255)
+}
+(button:hover) {
+	borderColor = $clientGreen
+	backgroundColor = rgba(48, 56, 50, 255)
+}
+(button:pressed) {
+	borderColor = $clientGreen
+	backgroundColor = $clientGreenDark
+}
+% The button that does what the window is for.
+(@primary button) {
+	backgroundColor = $clientGreenDark
+	borderColor = $clientGreen
+	textColor = #FFFFFFFF
+}
+(@primary button:hover) {
+	backgroundColor = rgba(48, 116, 58, 255)
+}
+(@danger button) {
+	backgroundColor = rgba(110, 34, 36, 255)
+	borderColor = rgba(205, 80, 80, 255)
+	textColor = #FFFFFFFF
+}
+(@danger button:hover) {
+	backgroundColor = rgba(145, 44, 46, 255)
+	borderColor = rgba(240, 110, 110, 255)
+}
+(combo) {
+	fontSize = 15
+	backgroundColor = $clientField
+	borderColor = $clientLine
+	textColor = $clientText
+	triangleIndicatorColor = $clientGreen
+}
+(combo:hover) {
+	borderColor = $clientGreen
+}
+(textEdit) {
+	fontSize = 15
+	backgroundColor = $clientField
+	borderColor = $clientLine
+	textColor = $clientText
+	cursorColor = $clientGreen
+}
+(checkbox) {
+	fontSize = 15
+	textColor = $clientText
+}
+(checkbox:active) {
+	textColor = $clientText
+}
+% The fields that don't apply.
+(button:disabled) {
+	textColor = rgba(98, 106, 100, 255)
+	borderColor = rgba(42, 47, 43, 255)
+	backgroundColor = rgba(30, 33, 31, 255)
+}
+(textEdit:disabled) {
+	textColor = rgba(98, 106, 100, 255)
+	borderColor = rgba(42, 47, 43, 255)
+	backgroundColor = $clientBack
+}
+(combo:disabled) {
+	textColor = rgba(98, 106, 100, 255)
+	borderColor = rgba(42, 47, 43, 255)
+	backgroundColor = $clientBack
+	triangleIndicatorColor = rgba(60, 66, 61, 255)
+}
+(checkbox:disabled) {
+	textColor = rgba(98, 106, 100, 255)
+}
+(label) {
+	fontSize = 14
+	textColor = $clientText
+}
