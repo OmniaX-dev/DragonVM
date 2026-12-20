@@ -167,5 +167,16 @@ t "the file stays" 0 "hello-1.10.0-1.src.arc isn't in the index" check repo
 t "remove all of it" 0 "Removed hello 1.2.0-1" remove repo hello --key key.pem
 t "a group without its member" 0 "basics (group) needs the member hello" check repo
 
+# Without a repository: packages as arc leaves them on a disk
+t "unpack" 0 "2 packages in root" unpack root hello.txt adder.txt --from .
+cmp -s hello.drx root/bin/hello && [ -f root/share/hello/sub/a.txt ] && ok || bad "unpack: the files"
+grep -qx "reason: asked" root/arc/installed/hello && grep -qx "path: $(sha256sum hello.drx | cut -d' ' -f1) /bin/hello" root/arc/installed/hello && ok || bad "unpack: what arc knows"
+grep -q "^sha256: \|^file: " root/arc/installed/hello && bad "unpack: fields about the .arc" || ok
+[ -e root/arc/installed/basics ] && bad "unpack: a group" || ok
+printf 'package: other\nversion: 1.0.0-1\nsummary: The same file\ninstall: hello.drx -> /bin/hello\n' > same.txt
+t "unpack: a file in two packages" 30 "/bin/hello is in hello and in other" unpack root2 hello.txt same.txt --from .
+[ -e root2 ] && bad "unpack: something was written" || ok
+t "unpack: nothing to unpack" 30 "too few arguments" unpack root
+
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

@@ -414,12 +414,13 @@ namespace dragon
 			{ "remove", { 1, { "--key", "--source", "--binary", "--delete-files" } } },
 			{ "sign", { 0, { "--key" } } },
 			{ "check", { 0, {} } },
+			{ "unpack", { 1, { "--from" } } },
 			{ "show", { 0, {} } }
 		};
 		const auto it = commands.find(command);
 		if (it == commands.end())
 			return repo_fail("unknown command '" + command + "' (dtools --help lists them)");
-		if (args.size() != it->second.count)
+		if (args.size() != it->second.count && !(command == "unpack" && args.size() > 1))
 			return repo_fail("repo " + command + ": too " + (args.size() < it->second.count ? "few" : "many") + " arguments (dtools --help shows them)");
 		for (const auto& o : options)
 		{
@@ -430,6 +431,8 @@ namespace dragon
 		std::string error;
 		if (command == "show")
 			return repo_show(path);
+		if (command == "unpack")
+			return repo_unpack(path, args, options.count("--from") ? options["--from"] : "");
 		Repo repo;
 		const std::string key = options.count("--key") ? options["--key"] : "";
 		// After a change: signed at once with --key; otherwise the old signature is wrong now.
@@ -566,6 +569,58 @@ namespace dragon
 				out.fg(ConsoleColors::Yellow).p("  It needs the ").p(m).p(", which isn't in this repository.").reset().nl();
 		}
 		return finish();
+	}
+
+	// Packages as arc leaves them on a disk, without a repository: their files in folder, and for each one
+	// what arc keeps about it, in /arc/installed (the format: installed.ds). For making disk images.
+	i32 Tools::repo_unpack(const String& folder, const std::vector<std::string>& descriptions, const std::string& from)
+	{
+		std::string error;
+		Strings notes;
+		std::map<std::string, std::string> owners;
+		const fs::path root = folder.cpp_str();
+		std::vector<std::pair<fs::path, Bytes>> files;
+		u32 count = 0;
+		for (const auto& name : descriptions)
+		{
+			Bytes text;
+			std::vector<Block> blocks;
+			if (!readFile(name, text))
+				return repo_fail("unable to read '" + name + "'");
+			if (!parse(std::string(text.begin(), text.end()), blocks, error))
+				return repo_fail(name + ": " + error);
+			for (const auto& d : blocks)
+			{
+				Block entry;
+				Bytes bytes;
+				Archive arc;
+				if (!pack(d, from.empty() ? fs::path(name).parent_path() : fs::path(from), entry, bytes, notes, error))
+					return repo_fail(name + ": " + error);
+				if (entry.get("kind") != "binary")
+					continue;
+				if (!arc.read(bytes, error))
+					return repo_fail(name + ": " + error);
+				Block record = arc.manifest;
+				record.set("reason", "asked");
+				for (const auto& f : arc.files)
+				{
+					const auto owner = owners.insert({ f.path, entry.get("package") });
+					if (!owner.second)
+						return repo_fail(f.path + " is in " + owner.first->second + " and in " + entry.get("package"));
+					record.fields.push_back({ "path", sha256(f.data) + " " + f.path });
+					files.push_back({ root / f.path.substr(1), f.data });
+				}
+				files.push_back({ root / "arc" / "installed" / entry.get("package"), toBytes(write(record)) });
+				count++;
+			}
+		}
+		for (const auto& f : files)
+		{
+			if (!writeFile(f.first, f.second, error))
+				return repo_fail(error);
+		}
+		out.fg(ConsoleColors::Green).p(std::to_string(count)).p(count == 1 ? " package in " : " packages in ").p(folder).reset().nl();
+		return ErrorNoError;
 	}
 
 	// Everything in the repository against everything else. Problems: what arc would refuse.
@@ -720,6 +775,9 @@ namespace dragon
 		out.p("    sign <folder> --key <file>   Signs the index: after the changes, before publishing.").nl();
 		out.p("                                 (add and remove do it themselves with --key.)").nl();
 		out.p("    check <folder>               Checks everything: the signature, the files, the dependencies.").nl();
+		out.p("    unpack <folder> <description>... [--from DIR]").nl();
+		out.p("                                 The packages' files in <folder>, as arc would install them, and").nl();
+		out.p("                                 /arc/installed, so that arc knows them: for making a disk image.").nl();
 		out.p("    show <file.arc>              What is in a package.").nl().nl().reset();
 	}
 }
