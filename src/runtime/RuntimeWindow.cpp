@@ -1,6 +1,8 @@
 #include "RuntimeWindow.hpp"
 #include "DragonRuntime.hpp"
 #include <ostd/utils/Time.hpp>
+#include <chrono>
+#include <thread>
 
 namespace dragon
 {
@@ -61,13 +63,14 @@ namespace dragon
 		u8 screenRedrawRate = DragonRuntime::vCMOS.read8(data::CMOSRegisters::ScreenRedrawRate);
 		f64 cycleUPS = (DragonRuntime::machine_config.fixed_clock ? DragonRuntime::machine_config.clock_rate_sec : -1.0);
 		u64 speedCycles = 0;
-		ostd::StepTimer cycleTimer(cycleUPS, [&](f64 dt) {
+		auto step = [&](void) {
 			mainLoop();
 			running = cpu.execute() && isRunning();
 			disk.cycleStep();
 			timer.cycleStep();
 			speedCycles++;
-		});
+		};
+		ostd::StepTimer cycleTimer(cycleUPS, [&](f64 dt) { step(); });
 		// The measured speed in the title bar, twice a second: "DragonVM - 3.98 MHz (set: 4.00 MHz)",
 		// or "DragonVM - 25.3 MHz (uncapped)".
 		const String baseTitle = getTitle();
@@ -91,7 +94,15 @@ namespace dragon
 		});
 		while (running || disk.isBusy())
 		{
-			cycleTimer.update();
+			if (cpu.isHalted() && !disk.isBusy())
+			{
+				// Stopped for good (nothing wakes a halted CPU): only the window goes on, without
+				// keeping one of the host's cores busy.
+				step();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			else
+				cycleTimer.update();
 			screenTimer.update();
 			update_speed();
 			if (dragon::data::ErrorHandler::hasError())

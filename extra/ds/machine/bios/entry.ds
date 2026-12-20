@@ -27,26 +27,49 @@ sub main() {
 	// The system heap (dr::bios_alloc): a kernel can replace it (dr::set_system_heap).
 	dr::set_system_heap(dr::Heap::create(cast<u8*>(heap_addr), heap_size));
 
+	__print_machine_info(stack_size + heap_size);
+
+	var disk: u8 = dr::get_boot_disk();
+	if ((dr::disk_info(disk) & dr::DiskInfo.Present) == 0)
+		__boot_failed("this machine has no disk with that number.");
 	var dpt_block: dr::DPTBlock;
 	if (not dr::dpt_load_block(&dpt_block))
-	{ debug_print("Not a DPT block"); low { hlt } } //TODO: Error
+		__boot_failed("there are no partitions on it. It is new, or empty.");
 	var init_part: dr::DPTPartitionBlock*;
 	if (not __get_init_part(&dpt_block, &init_part))
-	{ debug_print("No INIT partition found"); low { hlt } } //TODO: Error
-
-	__print_machine_info(stack_size + heap_size);
+		__boot_failed("no partition has a boot loader (the init flag, and /init/boot.img).");
 
 	dr::time_sleep(3000); //This is just for show
 
-	var r: i32 = __boot_init_part(init_part);
-	if (r != 0)
-	{
-		debug_print("Failed to boot init partition: ");
-		debug_print(std::error_group_name(r));
-		debug_print(": ");
-		debug_print(std::error_name(r));
-		low { hlt }
-	} //TODO: Error
+	var r: i32 = __boot_init_part(init_part);		// (returns only if it can't)
+	__boot_failed(std::error_name(r), "/init/boot.img: ");
+}
+
+// Nothing can be started: the reason and what to do on the screen (and the reason to the host's
+// terminal), and the machine stops.
+sub __boot_failed(var reason: string, var what: string = "") {
+	debug_print("The machine can't start: ");
+	debug_print(what);
+	debug_print(reason);
+	debug_print("\n");
+	dr::TextSingle::clear_screen();				// (the logo leaves too little room)
+	dr::TextSingle::new_line();
+	dr::raise_interrupt(0x30, INT30_INVERT_COLORS_TEXT_SINGLE);
+	dr::TextSingle::print(" This machine can't start ");
+	dr::raise_interrupt(0x30, INT30_INVERT_COLORS_TEXT_SINGLE);
+	dr::TextSingle::new_line();
+	dr::TextSingle::new_line();
+	dr::TextSingle::print("Boot disk ");
+	dr::TextSingle::print(cast<u32>(dr::get_boot_disk()));
+	dr::TextSingle::print(": ");
+	dr::TextSingle::print(what);
+	dr::TextSingle::print(reason);
+	dr::TextSingle::new_line();
+	dr::TextSingle::new_line();
+	dr::TextSingle::print("Close the machine, then install a system on that disk, or choose another");
+	dr::TextSingle::new_line();
+	dr::TextSingle::print("boot disk in the machine's settings (in its CMOS). Disks count from 0.");
+	low { hlt }
 }
 
 sub __get_init_part(var dpt_block: dr::DPTBlock*, var outPart: dr::DPTPartitionBlock**) -> bool {
