@@ -49,6 +49,7 @@ namespace dr {
 		var Serial: u32							= 0x01000A00;
 		var Network: u32						= 0x01000700;
 		var Crypto: u32							= 0x01000740;
+		var Clipboard: u32						= 0x01000760;
 	};
 	const InterruptVectorData: struct {
 		var EntrySize: u32						= 0x5;
@@ -234,6 +235,26 @@ namespace dr {
 		var HashFinish: u32						= 3;	// Context, Address: where the digest goes -> its size
 		var HashClose: u32						= 4;	// Context -> 0
 		var Verify: u32							= 5;	// Address: a VerifyRequest -> 0, or a CryptoErrors
+	};
+	// The clipboard: the machine's own text, or the host's (other/info/dragon.html#vm-clipboard).
+	// Words; writable in supervisor mode only. A command is done when the write to Command returns.
+	const ClipboardRegisters: struct {
+		var ID: u32								= MemoryLayout.Clipboard + 0x0000;	// read-only: ClipboardID
+		var Status: u32							= MemoryLayout.Clipboard + 0x0004;	// read-only: ClipboardStatus
+		var Command: u32						= MemoryLayout.Clipboard + 0x0008;	// ClipboardCommands: writing it runs the command
+		var Address: u32						= MemoryLayout.Clipboard + 0x000C;
+		var Size: u32							= MemoryLayout.Clipboard + 0x0010;
+		var Offset: u32							= MemoryLayout.Clipboard + 0x0014;
+		var Result: u32							= MemoryLayout.Clipboard + 0x0018;	// read-only: an i32 (< 0: an error)
+	};
+	const ClipboardID: u32						= 0x434C5030;	// "CLP0"
+	const ClipboardStatus: struct {
+		var Shared: u32							= 1 << 0;		// it's the host's clipboard
+	};
+	const ClipboardCommands: struct {
+		var Copy: u32							= 1;	// Address, Size: the new text -> its size
+		var Fetch: u32							= 2;	// the text there is now (the host's, if shared) -> its size
+		var Paste: u32							= 3;	// Address, Size, Offset -> the bytes of that text
 	};
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;

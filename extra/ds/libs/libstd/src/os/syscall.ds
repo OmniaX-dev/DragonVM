@@ -53,6 +53,10 @@ namespace std {
 		HashOpen = 0x0800,
 		Verify = 0x0801,
 
+		ClipboardCopy = 0x0900,
+		ClipboardFetch = 0x0901,
+		ClipboardPaste = 0x0902,
+
 		Random = 0x1000,
 		RandomF32 = 0x1001,
 		SeedRandom = 0x1002,

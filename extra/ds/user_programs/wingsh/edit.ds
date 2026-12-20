@@ -4,6 +4,7 @@
 //     Backspace, Delete           a character; with Ctrl, a word
 //     Up, Down                    the commands before this one, and back
 //     Escape                      an empty line
+//     Ctrl+V                      what is in the clipboard (its lines become one: nothing runs by itself)
 //     Ctrl+D                      on an empty line: the end ("exit")
 //
 // The terminal has its own, simpler line editing (what std::in.read_line gives). The shell reads
@@ -126,6 +127,10 @@ class LineEditor {
 			return;
 		}
 		var word: bool = key.has(std::KeyModifiers.Ctrl);		// (a word at a time)
+		if (word and (key.code == std::data::KeyCodes.LowerCase_v or key.code == std::data::KeyCodes.UpperCase_V)) {
+			paste();
+			return;
+		}
 		switch (key.code) {
 			is std::data::KeyCodes.LeftArrow { move_to(word ? word_start() : (m_at > 0 ? m_at - 1 : 0)); }
 			is std::data::KeyCodes.RightArrow { move_to(word ? word_end() : m_at + 1); }
@@ -154,6 +159,28 @@ class LineEditor {
 		m_text.add(rest);
 		m_at++;
 		draw(m_at - 1);
+	}
+	// The clipboard, where the cursor is, as far as the line has room. The end of a line (and a tab)
+	// becomes a space, and those at the end of the text go.
+	priv sub paste() {
+		var text: std::String;
+		if (std::clipboard::get(text) <= 0)
+			return;
+		text.rtrim();
+		var room: u32 = LINE_MAX - m_text.len();
+		if (text.len() > room)
+			text.substr(0, cast<i32>(room));
+		for (var i: u32 = 0; i < text.len(); i++)
+			if (text[i] < 32 or text[i] == 127) text[i] = ' ';
+		if (text.empty())
+			return;
+		var from: u32 = m_at;
+		var rest: std::String = m_text.new_substr(m_at);
+		m_text.substr(0, cast<i32>(m_at));
+		m_text.add(text);
+		m_at = m_text.len();
+		m_text.add(rest);
+		draw(from);
 	}
 	// The characters from..to - 1 go, and the cursor is where they were.
 	priv sub erase(var from: u32, var to: u32) {

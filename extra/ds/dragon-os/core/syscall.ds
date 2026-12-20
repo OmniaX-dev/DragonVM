@@ -4,6 +4,7 @@
 #include(../sched/sched.ds)
 #include(../sched/sys.ds)
 #include(../dev/keyboard.ds)
+#include(../dev/clipboard_dev.ds)
 #include(../fs/vfs.ds)
 
 const MAX_PRINT_LEN = 512;
@@ -57,6 +58,10 @@ const SYSCALL_NET_OPEN: u32 							= 0x07_00;
 
 const SYSCALL_HASH_OPEN: u32 							= 0x08_00;
 const SYSCALL_VERIFY: u32 								= 0x08_01;
+
+const SYSCALL_CLIPBOARD_COPY: u32 						= 0x09_00;
+const SYSCALL_CLIPBOARD_FETCH: u32 						= 0x09_01;
+const SYSCALL_CLIPBOARD_PASTE: u32 						= 0x09_02;
 
 const SYSCALL_RANDOM: u32 								= 0x10_00;
 const SYSCALL_RANDOM_F32: u32 							= 0x10_01;
@@ -177,6 +182,10 @@ namespace __internal {
 // ===========================================================================
 			is SYSCALL_HASH_OPEN 						{ rv = vfs::sys_hash_open(f->regs.R(8)); }									// algorithm
 			is SYSCALL_VERIFY 							{ rv = crypto::sys_verify(f->regs.R(8)); }									// request
+// ===========================================================================
+			is SYSCALL_CLIPBOARD_COPY 					{ rv = clipboard::sys_copy(f->regs.R(8), f->regs.R(7)); }					// data, size
+			is SYSCALL_CLIPBOARD_FETCH 					{ rv = clipboard::sys_fetch(); }
+			is SYSCALL_CLIPBOARD_PASTE 					{ rv = clipboard::sys_paste(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// buffer, size, offset
 // ===========================================================================
 			is SYSCALL_RANDOM 							{ rv = proc::sys_random(); }				// (the caller's own generator)
 			is SYSCALL_RANDOM_F32 						{ rv = proc::sys_random_f32(); }

@@ -295,6 +295,19 @@ namespace dragon
 		memMap.mapDevice(vCryptoDevice, dragon::data::MemoryMapAddresses::CryptoDevice_Start, dragon::data::MemoryMapAddresses::CryptoDevice_End, true, "Crypto");
 		if (info.verboseLoad)
 		{
+			out.fg(ostd::ConsoleColors::Magenta).p("    vClipboardDevice: ");
+			out.fg(ostd::ConsoleColors::BrightYellow);
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::ClipboardDevice_Start, true, 4).cpp_str());
+			out.p(" to ");
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::ClipboardDevice_End, true, 4).cpp_str());
+			out.p(" (remap=true)").nl();
+		}
+		memMap.mapDevice(vClipboardDevice, dragon::data::MemoryMapAddresses::ClipboardDevice_Start, dragon::data::MemoryMapAddresses::ClipboardDevice_End, true, "Clipboard");
+		vClipboardDevice.setShared(info.shareClipboard && machine_config.clipboard_shared);
+		if (info.verboseLoad && vClipboardDevice.isShared())
+			out.fg(ostd::ConsoleColors::BrightYellow).p("      Shared with the host").nl();
+		if (info.verboseLoad)
+		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vNetworkCard: ");
 			out.fg(ostd::ConsoleColors::BrightYellow);
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::NetworkCard_Start, true, 4).cpp_str());
@@ -403,6 +416,7 @@ namespace dragon
 		vSerialInterface.reset();
 		vNetworkCard.reset();
 		vCryptoDevice.reset();
+		vClipboardDevice.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)

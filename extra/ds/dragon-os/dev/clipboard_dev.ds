@@ -1,0 +1,36 @@
+// The clipboard (std::clipboard; the registers: dr::ClipboardRegisters, other/info/dragon.html#vm-clipboard).
+// One for the whole system, and the device has the text: it stays when the program that copied it
+// ends. Any process may read it and change it.
+#import("dragon-sdk")
+#include(../sched/process.ds)
+
+namespace clipboard {
+	// A command, with its result.
+	sub run(var command: u32, var address: u32 = 0, var size: u32 = 0, var offset: u32 = 0) -> i32 {
+		if (*cast<u32*>(dr::ClipboardRegisters.ID) != dr::ClipboardID)
+			return std::FileErrors.NotConnected;
+		*cast<u32*>(dr::ClipboardRegisters.Address) = address;
+		*cast<u32*>(dr::ClipboardRegisters.Size) = size;
+		*cast<u32*>(dr::ClipboardRegisters.Offset) = offset;
+		*cast<u32*>(dr::ClipboardRegisters.Command) = command;
+		return cast<i32>(*cast<u32*>(dr::ClipboardRegisters.Result));
+	}
+
+	// ClipboardCopy(data, size): the new text -> its size.
+	sub sys_copy(var data: u32, var size: u32) -> i32 {
+		if (size > std::clipboard::MaxSize)
+			return std::SystemErrors.TooLong;
+		if (size > 0 and not proc::user_readable(&proc::g_current->as, data, size))
+			return std::SystemErrors.BadAddress;
+		return run(dr::ClipboardCommands.Copy, data, size);
+	}
+	// ClipboardFetch() -> the size of the text there is now, which is the one ClipboardPaste gives.
+	inline sub sys_fetch() -> i32 { return run(dr::ClipboardCommands.Fetch); }
+
+	// ClipboardPaste(buffer, size, offset) -> the bytes copied into buffer (0: past the end).
+	sub sys_paste(var buffer: u32, var size: u32, var offset: u32) -> i32 {
+		if (size > 0 and not proc::user_writable(&proc::g_current->as, buffer, size))
+			return std::SystemErrors.BadAddress;
+		return run(dr::ClipboardCommands.Paste, buffer, size, offset);
+	}
+}

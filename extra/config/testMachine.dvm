@@ -6,7 +6,7 @@
 	"cpu": {
 		"extensions": ["extmov", "extalu", "extfpu"],
 		"clock": {
-			"rate": 4500000,
+			"rate": 5800000,
 			// The clock in the debugger (ddb), which runs far slower: its time is cycles / this rate,
 			// so a rate it can reach keeps its milliseconds (time_sleep, the timer) close to real ones.
 			// Leave it out to use "rate".
@@ -43,5 +43,9 @@
 	// ones (this computer, the local network) are only reachable when they are listed here as
 	// addresses ("localhost" for this computer), also when a listed name leads to them.
 	//     "allow": ["repo.example.org", "*.github.io"]
-	"network": { "mode": "on" }
+	"network": { "mode": "on" },
+
+	// true: DragonOS's clipboard is this computer's, in both directions (every program in DragonOS
+	// can read it then). false: it has its own.
+	"clipboard": { "shared": true }
 }

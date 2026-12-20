@@ -42,6 +42,7 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CryptoDevice.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/ClipboardDevice.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
@@ -77,6 +78,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CryptoDevice.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/ClipboardDevice.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
@@ -150,6 +152,7 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/SerialBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkCard.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CryptoDevice.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/ClipboardDevice.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkPolicy.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/NetworkBackends.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp

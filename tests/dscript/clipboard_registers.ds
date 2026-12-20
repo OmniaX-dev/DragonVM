@@ -1,0 +1,45 @@
+// The clipboard's registers and commands (drun never shares it with the host).
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+
+var g_out: u8[64];
+
+inline sub reg(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+sub run(var command: u32, var address: u32 = 0, var size: u32 = 0, var offset: u32 = 0) -> i32 {
+	*cast<u32*>(dr::ClipboardRegisters.Address) = address;
+	*cast<u32*>(dr::ClipboardRegisters.Size) = size;
+	*cast<u32*>(dr::ClipboardRegisters.Offset) = offset;
+	*cast<u32*>(dr::ClipboardRegisters.Command) = command;
+	return cast<i32>(reg(dr::ClipboardRegisters.Result));
+}
+sub copy(var text: string) -> i32 { return run(dr::ClipboardCommands.Copy, cast<u32>(text), std::strlen(text)); }
+sub fetch() -> i32 { return run(dr::ClipboardCommands.Fetch); }
+sub paste(var size: u32, var offset: u32 = 0) -> i32 {
+	std::memset(&g_out[0], 0, 64);
+	return run(dr::ClipboardCommands.Paste, cast<u32>(&g_out[0]), size, offset);
+}
+
+sub main() -> i32 {
+	check(1, reg(dr::ClipboardRegisters.ID) == dr::ClipboardID and reg(dr::ClipboardRegisters.Status) == 0);
+	check(2, fetch() == 0 and paste(10) == 0);							// nothing at power-on
+
+	check(10, copy("hello world") == 11 and fetch() == 11);
+	check(11, paste(64) == 11 and std::strcmp(cast<string>(&g_out[0]), "hello world") == 0);
+	check(12, paste(5) == 5 and std::strcmp(cast<string>(&g_out[0]), "hello") == 0);	// in pieces
+	check(13, paste(64, 6) == 5 and std::strcmp(cast<string>(&g_out[0]), "world") == 0);
+	check(14, paste(64, 11) == 0 and paste(64, 0xFFFFFFFF) == 0);		// past the end
+	check(15, copy("new") == 3 and fetch() == 3);						// instead of the old one
+	check(16, paste(64) == 3 and std::strcmp(cast<string>(&g_out[0]), "new") == 0);
+
+	// What it refuses (and the text stays).
+	check(20, run(dr::ClipboardCommands.Copy, 0x0FFFFFFC, 100) == std::SystemErrors.BadAddress);
+	check(21, run(dr::ClipboardCommands.Copy, cast<u32>(&g_out[0]), std::clipboard::MaxSize + 1) == std::SystemErrors.TooLong);
+	check(22, run(dr::ClipboardCommands.Paste, dr::MemoryLayout.CMOS, 3) == std::SystemErrors.BadAddress);	// not RAM
+	check(23, run(99) == std::SystemErrors.InvalidArgument);
+	check(24, fetch() == 3);
+
+	check(30, run(dr::ClipboardCommands.Copy) == 0 and fetch() == 0);	// an empty one
+	return result();
+}

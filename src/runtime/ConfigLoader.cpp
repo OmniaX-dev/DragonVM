@@ -217,7 +217,7 @@ namespace dragon
 	void MachineConfigLoader::read_machine(const nlohmann::json& document, tMachineConfig& config)
 	{
 		using data::DefaultValues;
-		const Section machine(document, "", config.problems, { "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network" });
+		const Section machine(document, "", config.problems, { "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard" });
 
 		machine.text("bios", config.bios_path, true);
 		machine.text("cmos", config.cmos_path, true);
@@ -289,5 +289,7 @@ namespace dragon
 			allowed += (allowed.empty() ? "" : ",") + entry;
 		});
 		config.network_allow = allowed;
+
+		machine.section("clipboard", { "shared" }).boolean("shared", config.clipboard_shared);
 	}
 }

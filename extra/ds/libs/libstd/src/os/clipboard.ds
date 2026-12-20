@@ -1,0 +1,46 @@
+// The clipboard: a text that a program leaves, and any program can take (also after that one has
+// ended).
+//
+//     std::clipboard::set("some text");
+//
+//     var text: std::String;
+//     if (std::clipboard::get(text) > 0) std::print(text);
+//
+// When the machine file says "clipboard": { "shared": true }, it's also the host's: what is copied
+// in another window can be pasted here, and the other way round. Its lines end with '\n', whatever
+// they ended with on the host.
+#include(syscall.ds)
+#include(../containers.ds)
+
+namespace std::clipboard {
+	// The new text, instead of what was there ("" empties it): 0, or an error (TooLong: more than
+	// MaxSize bytes; then the old one stays).
+	sub set(var text: const ref std::String) -> i32 {
+		var r: i32 = syscall4(SystemCalls.ClipboardCopy, cast<u32>(text.c_str()), text.len());
+		return r < 0 ? r : Ok;
+	}
+
+	// The text into out, replacing what it had: how many bytes (0: there is none), or an error (out
+	// is empty then).
+	sub get(var out: ref std::String) -> i32 {
+		out.clear();
+		var left: i32 = syscall4(SystemCalls.ClipboardFetch);
+		if (left <= 0)
+			return left;
+		const CHUNK: u32 = 4096;
+		var buffer: u8* = cast<u8*>(std::malloc(CHUNK));
+		if (buffer == null or not out.reserve(cast<u32>(left))) {
+			std::free(buffer);
+			return SystemErrors.NoMemory;
+		}
+		defer std::free(buffer);
+		var n: i32 = syscall4(SystemCalls.ClipboardPaste, cast<u32>(buffer), CHUNK, 0);
+		while (n > 0) {
+			out.addBytes(buffer, cast<u32>(n));		// (there is room: reserved)
+			n = syscall4(SystemCalls.ClipboardPaste, cast<u32>(buffer), CHUNK, out.len());
+		}
+		if (n < 0)
+			out.clear();
+		return n < 0 ? n : cast<i32>(out.len());
+	}
+}

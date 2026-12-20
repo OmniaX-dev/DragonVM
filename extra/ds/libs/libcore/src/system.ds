@@ -369,3 +369,8 @@ namespace std::crypto {
 		var data_size: u32;
 	};
 }
+
+// The clipboard: one text for the whole system (or for the host too, see the machine file).
+namespace std::clipboard {
+	const MaxSize: u32 = 1048576;			// bytes
+}

@@ -36,6 +36,7 @@ namespace dragon
 		String serial { "" };		// what the serial port is bound to (hw::bindSerialBackend); empty: nothing
 		String network { "" };			// what the network card is connected to (hw::bindNetworkBackend); empty: off
 		String network_allow { "" };	// what it may reach (hw::NetworkPolicy); separated by commas; empty: every public address
+		bool clipboard_shared { false };	// the guest's clipboard is the host's
 
 		// The debugger's clock: cpu.clock.debug_rate when set, cpu.clock.rate otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this

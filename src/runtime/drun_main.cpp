@@ -284,6 +284,7 @@ int main(int argc, char** argv)
 	DragonRuntime::tRuntimeInitInfo info;
 	info.configFilePath = config;
 	info.bindSerial = false;	// (runs don't depend on the host's devices, nor on the network)
+	info.shareClipboard = false;
 	info.network = (netFolder.empty() ? String("off") : String("folder:").add(netFolder));
 	const i32 init = DragonRuntime::initMachine(info);
 	std::cout.rdbuf(coutBuffer);

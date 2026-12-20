@@ -9,6 +9,7 @@
 #include "../hardware/SerialPort.hpp"
 #include "../hardware/NetworkCard.hpp"
 #include "../hardware/CryptoDevice.hpp"
+#include "../hardware/ClipboardDevice.hpp"
 #include "../hardware/VirtualHardDrive.hpp"
 #include "../hardware/VirtualDisplay.hpp"
 
@@ -43,6 +44,7 @@ namespace dragon
 			String configFilePath;
 			bool verboseLoad { false };
 			bool debugModeEnabled { false };
+			bool shareClipboard { true };	// the machine config's "clipboard.shared" (false: never the host's)
 			bool bindSerial { true };		// the machine config's "serial" (false: nothing on the serial port)
 			String network { "" };			// instead of the machine config's "network" (empty: the config's)
 		};
@@ -99,6 +101,7 @@ namespace dragon
 			inline static hw::interface::SerialPort vSerialInterface;
 			inline static hw::interface::NetworkCard vNetworkCard { memMap };
 			inline static hw::interface::CryptoDevice vCryptoDevice { memMap };
+			inline static hw::interface::ClipboardDevice vClipboardDevice { memMap };
 
 			inline static std::unordered_map<i32, hw::VirtualHardDrive> vDisks;
 

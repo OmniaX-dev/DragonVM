@@ -52,5 +52,7 @@ bad "network" 'network.mode: must be' '"network": { "mode": "maybe" }'
 bad "no folder" 'network.folder: is missing' '"network": { "mode": "folder" }'
 bad "allow" 'network.allow[1]: must be a host name' '"network": { "mode": "on", "allow": ["a.org", "b,c"] }'
 bad "empty allow" 'network.allow: is empty' '"network": { "mode": "on", "allow": [] }'
+test_file "clipboard" yes "" "{ $BASE, $DISK, \"clipboard\": { \"shared\": true } }"
+bad "clipboard shared" 'clipboard.shared: must be true or false' '"clipboard": { "shared": "host" }'
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

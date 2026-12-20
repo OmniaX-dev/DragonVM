@@ -12,3 +12,4 @@
 #include(os/midi.ds)
 #include(os/net.ds)
 #include(os/crypto.ds)
+#include(os/clipboard.ds)
