@@ -6,6 +6,7 @@
 #include(../dev/keyboard.ds)
 #include(../dev/clipboard_dev.ds)
 #include(../fs/vfs.ds)
+#include(../fs/disks.ds)
 
 const MAX_PRINT_LEN = 512;
 const SYSCALL: u32 										= 0x40;
@@ -66,6 +67,11 @@ const SYSCALL_VERIFY: u32 								= 0x08_01;
 const SYSCALL_CLIPBOARD_COPY: u32 						= 0x09_00;
 const SYSCALL_CLIPBOARD_FETCH: u32 						= 0x09_01;
 const SYSCALL_CLIPBOARD_PASTE: u32 						= 0x09_02;
+
+const SYSCALL_DISK_INFO: u32 							= 0x0A_00;
+const SYSCALL_READ_TABLE: u32 							= 0x0A_01;
+const SYSCALL_WRITE_TABLE: u32 							= 0x0A_02;
+const SYSCALL_FORMAT: u32 								= 0x0A_03;
 
 const SYSCALL_RANDOM: u32 								= 0x10_00;
 const SYSCALL_RANDOM_F32: u32 							= 0x10_01;
@@ -194,6 +200,11 @@ namespace __internal {
 			is SYSCALL_CLIPBOARD_COPY 					{ rv = clipboard::sys_copy(f->regs.R(8), f->regs.R(7)); }					// data, size
 			is SYSCALL_CLIPBOARD_FETCH 					{ rv = clipboard::sys_fetch(); }
 			is SYSCALL_CLIPBOARD_PASTE 					{ rv = clipboard::sys_paste(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// buffer, size, offset
+// ===========================================================================
+			is SYSCALL_DISK_INFO 						{ rv = vfs::sys_disk_info(f->regs.R(8), f->regs.R(7)); }					// index, out
+			is SYSCALL_READ_TABLE 						{ rv = vfs::sys_read_table(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }		// disk, out, capacity
+			is SYSCALL_WRITE_TABLE 						{ rv = vfs::sys_write_table(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// disk, partitions, count
+			is SYSCALL_FORMAT 							{ rv = vfs::sys_format(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// source, label, block_size
 // ===========================================================================
 			is SYSCALL_RANDOM 							{ rv = proc::sys_random(); }				// (the caller's own generator)
 			is SYSCALL_RANDOM_F32 						{ rv = proc::sys_random_f32(); }

@@ -1,0 +1,182 @@
+// The machine's disks: partitions and file systems. (Files on them: mount.ds puts a partition at a
+// directory.) A new disk, ready to use:
+//
+//     var info: std::disk::Info;
+//     var parts: std::Vector<std::disk::Partition>;                // empty: a new table
+//     std::disk::get_info(1, info);                                // the machine's 2nd disk
+//     var n: i32 = std::disk::add_partition(info, parts, 0, "Files");  // all of it: partition 1
+//     if (n > 0 and std::disk::write_table(1, parts) >= 0)
+//         std::disk::format(std::disk::partition_name(1, n), "Files");   // "disk1p1"
+//
+// Writing a table or formatting loses what was there, without asking. Only what is mounted is safe:
+// Busy. Disks count from 0, partitions from 1.
+#include(syscall.ds)
+#include(mount.ds)
+#include(../containers.ds)
+
+namespace std::disk {
+	const ALIGNMENT: u32 = 4096;			// where add_partition puts them, and what their sizes are multiples of
+
+	// A part of a disk that no partition has.
+	struct Space {
+		var start: u32;
+		var size: u32;
+	};
+
+	// The machine's disks into out (replacing what it had): how many, or an error.
+	sub list(var out: ref std::Vector<Info>) -> i32 {
+		out.clear();
+		var info: Info;
+		var r: i32 = syscall4(SystemCalls.DiskInfo, 0, cast<u32>(&info));
+		while (r > 0) {
+			if (not out.push(info))
+				return SystemErrors.NoMemory;
+			r = syscall4(SystemCalls.DiskInfo, out.size(), cast<u32>(&info));
+		}
+		return r < 0 ? r : cast<i32>(out.size());
+	}
+	// One of them. NoDisk: there is no disk with that number.
+	sub get_info(var disk: u32, var out: ref Info) -> i32 {
+		var disks: std::Vector<Info>;
+		var r: i32 = list(disks);
+		if (r < 0)
+			return r;
+		for (const ref d in disks) {
+			if (d.number == disk) {
+				out = d;
+				return Ok;
+			}
+		}
+		return FileErrors.NoDisk;
+	}
+
+	// The disk's partitions into out (replacing what it had), partition 1 first: how many, or an error.
+	// NoPartition: the disk has no partition table. NoDisk: there is no such disk.
+	sub read_table(var disk: u32, var out: ref std::Vector<Partition>) -> i32 {
+		out.clear();
+		if (not out.resize(MaxPartitions))
+			return SystemErrors.NoMemory;
+		var r: i32 = syscall4(SystemCalls.ReadTable, disk, cast<u32>(out.data()), MaxPartitions);
+		out.resize(r < 0 ? 0 : cast<u32>(r));
+		return r;
+	}
+	// Gives the disk a new partition table (none: an empty one). It changes no more than the table: a
+	// partition that keeps its place keeps what is in it. Busy: one that is mounted isn't there any more
+	// with the same number, start and size. InvalidArgument: they overlap, or aren't all on the disk.
+	// ReadOnly: the disk is.
+	sub write_table(var disk: u32, var partitions: const ref std::Vector<Partition>) -> i32 {
+		return syscall4(SystemCalls.WriteTable, disk, cast<u32>(partitions.data()), partitions.size());
+	}
+
+	// A new, empty file system (DFS) in a partition ("disk1p2", or "label:<text>"), which loses everything it
+	// has. label: the file system's, up to 16 bytes. block_size: 512, 1024, 2048 or 4096 bytes (0: 4096);
+	// small ones waste less with many small files. Busy: it is mounted. Invalid: it is too small.
+	sub format(var source: const ref std::String, var label: const ref std::String, var block_size: u32 = 0) -> i32 {
+		var name: std::String;
+		var r: i32 = std::fs::find_source(source, name);
+		if (r < 0)
+			return r;
+		return syscall4(SystemCalls.Format, cast<u32>(name.c_str()), cast<u32>(label.c_str()), block_size);
+	}
+
+	// ---- Building a table ----
+
+	// The parts of a disk of size bytes that aren't in partitions, in their order on it, into out: how many.
+	// Those that are too small for a partition are left out.
+	sub free_spaces(var size: u32, var partitions: const ref std::Vector<Partition>, var out: ref std::Vector<Space>) -> i32 {
+		out.clear();
+		var at: u32 = FirstAddress;
+		while (at < size and size - at >= ALIGNMENT) {
+			// The next partition from here, and the one that at is in (if any).
+			var next: u32 = size;
+			var inside: bool = false;
+			for (const ref p in partitions) {
+				if (p.start <= at and at - p.start < p.size) {
+					at = p.start + p.size;
+					inside = true;
+					break;
+				}
+				if (p.start > at and p.start < next)
+					next = p.start;
+			}
+			if (inside)
+				continue;
+			var space: Space;
+			space.start = (at + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+			space.size = next > space.start ? (next - space.start) & ~(ALIGNMENT - 1) : 0;
+			if (space.size > 0 and not out.push(space))
+				return SystemErrors.NoMemory;
+			at = next;
+		}
+		return cast<i32>(out.size());
+	}
+
+	// Adds a partition to the table (not to the disk: write_table does) and returns its number. It goes to the
+	// first free part of the disk that it fits in; size 0: it takes all of the largest one. NoSpace: there
+	// is none. flags: PartitionFlags.
+	sub add_partition(var info: const ref Info, var partitions: ref std::Vector<Partition>, var size: u32, var label: const ref std::String, var flags: u16 = 0) -> i32 {
+		if (partitions.size() >= MaxPartitions)
+			return SystemErrors.TooMany;
+		if (label.len() >= MaxLabel)
+			return SystemErrors.TooLong;
+		var spaces: std::Vector<Space>;
+		var r: i32 = free_spaces(info.size, partitions, spaces);
+		if (r < 0)
+			return r;
+		var place: Space = { 0, 0 };
+		for (const ref s in spaces) {
+			if (size == 0 ? s.size > place.size : (place.size == 0 and s.size >= size))
+				place = s;
+		}
+		if (place.size == 0)
+			return FsErrors.NoSpace;
+		var part: Partition;
+		std::memset(&part, 0, sizeof(Partition));
+		part.start = place.start;
+		part.size = size == 0 ? place.size : (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);		// (place.size is a multiple too)
+		part.flags = flags;
+		std::strcpy(&part.label[0], label.c_str());
+		return partitions.push(part) ? cast<i32>(partitions.size()) : SystemErrors.NoMemory;
+	}
+
+	// ---- Names ----
+
+	// "disk1p2": what mount and format want.
+	sub partition_name(var disk: u32, var number: u32) -> std::String {
+		var name: std::String = "disk";
+		name.add(disk).add("p").add(number);
+		return name;
+	}
+	// "disk1" -> 1 and 0, "disk1p2" -> 1 and 2, also "label:Files" if there is one. NoPartition: it is none of
+	// these. (Whether there is such a disk is another question: get_info, read_table.)
+	sub parse_name(var name: const ref std::String, var disk: ref u32, var number: ref u32) -> i32 {
+		var source: std::String;
+		var r: i32 = std::fs::find_source(name, source);
+		if (r < 0)
+			return r;
+		disk = 0;
+		number = 0;
+		if (not source.startsWith("disk"))
+			return FileErrors.NoPartition;
+		var i: u32 = 4;
+		if (not parse_digits(source, i, disk))
+			return FileErrors.NoPartition;
+		if (i < source.len()) {
+			if (source[i] != 'p')
+				return FileErrors.NoPartition;
+			i++;
+			if (not parse_digits(source, i, number) or i != source.len() or number == 0)
+				return FileErrors.NoPartition;
+		}
+		return Ok;
+	}
+	sub parse_digits(var text: const ref std::String, var i: ref u32, var out: ref u32) -> bool {
+		var start: u32 = i;
+		out = 0;
+		while (i < text.len() and i - start < 3 and text[i] >= '0' and text[i] <= '9') {
+			out = out * 10 + (text[i] - '0');
+			i++;
+		}
+		return i > start;
+	}
+}

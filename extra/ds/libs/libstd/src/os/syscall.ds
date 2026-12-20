@@ -61,6 +61,11 @@ namespace std {
 		ClipboardFetch = 0x0901,
 		ClipboardPaste = 0x0902,
 
+		DiskInfo = 0x0A00,
+		ReadTable = 0x0A01,
+		WriteTable = 0x0A02,
+		Format = 0x0A03,
+
 		Random = 0x1000,
 		RandomF32 = 0x1001,
 		SeedRandom = 0x1002,

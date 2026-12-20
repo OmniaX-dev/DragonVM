@@ -29,6 +29,8 @@ namespace dr {
 		var EntryPartLabel: u32					= 0x0024;
 
 		var ID: u16								= 0xF1CA;
+		var VersionMaj: u8						= 0;
+		var VersionMin: u8						= 3;
 		var EntrySize: u32						= 100;
 		var MaxPartitions: u8					= 40;
 	};
@@ -71,6 +73,47 @@ namespace dr {
 			return false;
 		}
 		return true;
+	}
+
+	// Writes the table to the disk: its id, its version and the bytes that are always the same are set
+	// here, the count and the entries are the caller's (which looked at them: nothing is checked).
+	// false: no such disk, it is too small, or it is read-only.
+	sub dpt_save_block(var block: DPTBlock*, var disk: u8) -> bool {
+		if (not block or block->partitionCount > DPTStructure.MaxPartitions or disk_size(disk) < sizeof(DPTBlock))
+			return false;
+		block->ID = DPTStructure.ID;
+		block->versionMaj = DPTStructure.VersionMaj;
+		block->versionMin = DPTStructure.VersionMin;
+		std::memset(&block->reserved[0], 0xFF, 91);
+		for (var i: u32 = 0; i < DPTStructure.MaxPartitions; i++) {
+			if (i < block->partitionCount)
+				std::memset(&block->entries[i].reserved[0], 0xFF, 26);
+			else
+				std::memset(&block->entries[i], 0, sizeof(DPTPartitionBlock));
+		}
+		return dpt_write(disk, DPTStructure.DiskAddress, block, sizeof(DPTBlock));
+	}
+
+	// The header that makes a partition bootable, with the Boot flag (dpt_is_partition_bootable). DFS
+	// leaves these bytes alone, so it can be written before or after formatting.
+	sub dpt_write_partition_header(var part: DPTPartitionBlock*, var disk: u8) -> bool {
+		var header: u8[32];
+		std::memset(header, 0xFF, 32);
+		*cast<u16*>(header) = DPTBootPartStructure.ID;
+		return part->size >= DPTBootPartStructure.HeaderSize and dpt_write(disk, part->startAddress, header, DPTBootPartStructure.HeaderSize);
+	}
+
+	sub dpt_write(var disk: u8, var address: u32, var data: const void*, var size: u32) -> bool {
+		if ((disk_info(disk) & DiskInfo.ReadOnly) != 0)
+			return false;
+		var ddd: DiskDriverData;
+		ddd.mode = DiskMode.Write;
+		ddd.disk = disk;
+		ddd.address = address;
+		ddd.dataSize = size;
+		ddd.memoryAddress = cast<u32>(data);
+		raise_interrupt(0x20, INT20_LOAD_FROM_DDD_BLOCKING, cast<u32>(&ddd));
+		return *cast<u8*>(DiskRegisters.Error) != DiskErrors.ReadOnly;
 	}
 
 	sub dpt_read_partition_header(var part: DPTPartitionBlock*, var outHeader: u8*) {

@@ -164,6 +164,41 @@ namespace std::fs {
 	};
 }
 
+// The machine's disks and their partition tables (the DPT: other/info/dragon.html#vm-dpt). Disks
+// count from 0, partitions from 1.
+namespace std::disk {
+	const MaxPartitions: u32 = 40;			// on one disk
+	const FirstAddress: u32 = 0x1000;		// where the first partition can start: the table is before it
+	const MaxLabel: u32 = 64;				// a partition's label, with its 0
+
+	// DiskInfo(index, out): the disks there are.
+	struct Info {
+		var number: u32;					// as in "disk0p2"
+		var size: u32;						// bytes
+		var read_only: u8;
+		var boot: u8;						// 1: the machine starts from it
+		var has_table: u8;					// 0: a new disk, or one with something else on it
+		var partitions: u8;					// how many
+		var mounted: u8;					// how many of them are mounted
+		var reserved: u8[3];
+	};
+
+	const PartitionFlags: struct {
+		var Boot: u16 = 0x01;				// the boot loader lists it
+		var Init: u16 = 0x02;				// the boot loader is in it (/init/boot.img): the BIOS looks there
+	};
+
+	// ReadTable(disk, out, capacity), WriteTable(disk, partitions, count): the table's entries, in
+	// their order (the first is partition 1).
+	struct Partition {
+		var start: u32;						// bytes, from the start of the disk
+		var size: u32;						// bytes
+		var flags: u16;						// PartitionFlags
+		var reserved: u8[2];
+		var label: u8[64];					// 0 terminated
+	};
+}
+
 // /dev/tty: the terminal: text on the screen, and lines typed at the keyboard. Every process
 // starts with it as fd 0, 1 and 2, unless it was spawned with others (SpawnFlags.Stdio).
 //   - Write prints at the cursor: '\n' a new row, '\r' the row's start, '\b' a cell back, '\t' to

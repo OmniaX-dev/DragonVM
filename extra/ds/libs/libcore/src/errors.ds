@@ -58,6 +58,7 @@ namespace std {
 		var EndOfFile: i32 = -44;			// nothing more to read (std::in.read_line; a Read itself returns 0 bytes)
 		var CrossDevice: i32 = -45;			// Rename, Link: from one file system to another (copy it instead)
 		var Ambiguous: i32 = -46;			// mount: more than one partition has that label
+		var NoDisk: i32 = -47;				// the machine has no disk with that number
 	};
 
 	// Group 2: general errors (any layer; the system calls' argument checks).
@@ -164,7 +165,7 @@ namespace std {
 			"not mounted", "already mounted", "no such partition", "not open", "not open for reading",
 			"not open for writing", "path too long", "invalid open mode", "device busy", "not supported",
 			"no device connected", "end of file", "on another file system",
-			"more than one has that name"
+			"more than one has that name", "no such disk"
 		};
 		const SystemErrorNames: string[] = {
 			"out of memory", "invalid argument", "bad address", "bad handle", "too many",

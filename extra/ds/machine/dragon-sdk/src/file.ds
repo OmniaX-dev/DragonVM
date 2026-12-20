@@ -240,7 +240,12 @@ namespace dr::fs {
 			var vol: dr::dfs::Volume* = cast<dr::dfs::Volume*>(dr::bios_alloc(sizeof(dr::dfs::Volume)));
 			if (vol == null)
 				return this->fail(std::SystemErrors.NoMemory);
-			var params: dr::dfs::MkfsParams = { size, log2, 0, label, null };
+			var uuid: u32[4];
+			for (var i: u32 = 0; i < 4; i++)
+				uuid[i] = *cast<u32*>(RandomRegisters.Entropy);
+			uuid[1] = (uuid[1] & 0xFFFF0FFF) | 0x4000;		// (a random UUID says so: version 4, variant 1)
+			uuid[2] = (uuid[2] & 0x3FFFFFFF) | 0x80000000;
+			var params: dr::dfs::MkfsParams = { size, log2, 0, label, cast<u8*>(uuid) };
 			var r: i32 = dr::dfs::mkfs(vol, dev, &params);
 			dr::bios_free(vol);
 			return this->check(r);

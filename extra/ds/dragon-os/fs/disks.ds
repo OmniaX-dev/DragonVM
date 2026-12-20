@@ -1,0 +1,199 @@
+// The disk calls: DiskInfo, ReadTable, WriteTable and Format. What a program needs to prepare a disk
+// (the disk program, an installer).
+//
+// They never touch what is in use: a partition that is mounted can't be formatted, and a new table
+// must leave it as it is (the same number, start and size). Everything else on a disk is the caller's
+// to lose: there are no users yet, so any process may.
+//
+// The kernel keeps no copy of a table (the mounts remember where their partitions are), so there is
+// nothing to be told about a new one: the next call reads it.
+#import("dragon-sdk")
+#include(mounts.ds)
+#include(../sched/sched.ds)
+
+namespace vfs {
+	inline sub has_disk(var disk: u32) -> bool { return disk < MAX_DISKS and (dr::disk_info(cast<u8>(disk)) & dr::DiskInfo.Present) != 0; }
+	inline sub is_disk_read_only(var disk: u32) -> bool { return (dr::disk_info(cast<u8>(disk)) & dr::DiskInfo.ReadOnly) != 0; }
+
+	// Is something of the disk mounted: which partition (from 1), in the mount m?
+	sub mounted_partition(var m: Mount*, var disk: u32) -> u32 {
+		var of: u32 = 0;
+		var number: u32 = 0;
+		if (m->driver == null or not parse_partition(&m->source[0], &of, &number) or of != disk)
+			return 0;
+		return number;
+	}
+
+	// DiskInfo(index, out: std::disk::Info*) -> 1, or 0 past the last one.
+	sub sys_disk_info(var index: u32, var out: u32) -> i32 {
+		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::disk::Info)))
+			return std::SystemErrors.BadAddress;
+		for (var disk: u32 = 0; disk < MAX_DISKS; disk++) {
+			if (not has_disk(disk))
+				continue;
+			if (index > 0) {
+				index--;
+				continue;
+			}
+			var info: std::disk::Info* = cast<std::disk::Info*>(out);
+			std::memset(info, 0, sizeof(std::disk::Info));
+			info->number = disk;
+			info->size = dr::disk_size(cast<u8>(disk));
+			info->read_only = is_disk_read_only(disk) ? 1 : 0;
+			info->boot = disk == dr::get_boot_disk() ? 1 : 0;
+			if (dr::dpt_load_block(&g_table, cast<u8>(disk))) {
+				info->has_table = 1;
+				info->partitions = g_table.partitionCount;
+			}
+			for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+				if (mounted_partition(&g_mounts[i], disk) != 0)
+					info->mounted++;
+			}
+			return 1;
+		}
+		return 0;
+	}
+
+	// ReadTable(disk, out: std::disk::Partition[capacity], capacity) -> how many partitions there are (only
+	// the first capacity are copied). NoPartition: the disk has no table.
+	sub sys_read_table(var disk: u32, var out: u32, var capacity: u32) -> i32 {
+		if (capacity > std::disk::MaxPartitions)
+			capacity = std::disk::MaxPartitions;			// (there are never more)
+		if (capacity > 0 and not proc::user_writable(&proc::g_current->as, out, capacity * sizeof(std::disk::Partition)))
+			return std::SystemErrors.BadAddress;
+		if (not has_disk(disk))
+			return std::FileErrors.NoDisk;
+		if (not dr::dpt_load_block(&g_table, cast<u8>(disk)))
+			return std::FileErrors.NoPartition;
+		var to: std::disk::Partition* = cast<std::disk::Partition*>(out);
+		for (var i: u32 = 0; i < g_table.partitionCount and i < capacity; i++) {
+			var from: dr::DPTPartitionBlock* = &g_table.entries[i];
+			std::memset(&to[i], 0, sizeof(std::disk::Partition));
+			to[i].start = from->startAddress;
+			to[i].size = from->size;
+			to[i].flags = from->flags;
+			std::memcpy(&to[i].label[0], &from->label[0], std::disk::MaxLabel - 1);
+		}
+		return g_table.partitionCount;
+	}
+
+	// WriteTable(disk, partitions: std::disk::Partition[count], count) -> 0: the disk's new table, instead of
+	// the one it had. What is in the partitions stays where it is on the disk. Busy: a mounted partition
+	// would change. InvalidArgument: partitions that overlap, or aren't on the disk.
+	// One that wasn't marked as bootable before and now is gets the boot header, which the boot loader
+	// wants to see as well.
+	sub sys_write_table(var disk: u32, var partitions: u32, var count: u32) -> i32 {
+		if (count > std::disk::MaxPartitions)
+			return std::SystemErrors.TooMany;
+		if (count > 0 and not proc::user_readable(&proc::g_current->as, partitions, count * sizeof(std::disk::Partition)))
+			return std::SystemErrors.BadAddress;
+		if (not has_disk(disk))
+			return std::FileErrors.NoDisk;
+		if (is_disk_read_only(disk))
+			return std::FsErrors.ReadOnly;
+		var from: std::disk::Partition* = cast<std::disk::Partition*>(partitions);
+		var r: i32 = check_table(from, count, dr::disk_size(cast<u8>(disk)));
+		if (r < 0)
+			return r;
+
+		dr::dpt_load_block(&g_table, cast<u8>(disk));		// (no table: no partitions)
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			var number: u32 = mounted_partition(&g_mounts[i], disk);
+			if (number == 0)
+				continue;
+			var old: dr::DPTPartitionBlock* = &g_table.entries[number - 1];
+			if (number > count or from[number - 1].start != old->startAddress or from[number - 1].size != old->size)
+				return std::FileErrors.Busy;
+		}
+		var headers: u8[40];								// which get the header (MaxPartitions)
+		for (var i: u32 = 0; i < count; i++) {
+			headers[i] = (from[i].flags & std::disk::PartitionFlags.Boot) != 0 ? 1 : 0;
+			for (var k: u32 = 0; k < g_table.partitionCount; k++) {
+				if (g_table.entries[k].startAddress == from[i].start and (g_table.entries[k].flags & dr::DPTPartFlags.Boot) != 0)
+					headers[i] = 0;
+			}
+		}
+
+		g_table.partitionCount = cast<u8>(count);
+		for (var i: u32 = 0; i < count; i++) {
+			var to: dr::DPTPartitionBlock* = &g_table.entries[i];
+			to->startAddress = from[i].start;
+			to->size = from[i].size;
+			to->flags = from[i].flags;
+			std::memset(&to->label[0], 0, std::disk::MaxLabel);
+			std::strcpy(&to->label[0], &from[i].label[0]);
+		}
+		if (not dr::dpt_save_block(&g_table, cast<u8>(disk)))
+			return std::FsErrors.IOError;
+		for (var i: u32 = 0; i < count; i++) {
+			if (headers[i] != 0 and not dr::dpt_write_partition_header(&g_table.entries[i], cast<u8>(disk)))
+				return std::FsErrors.IOError;
+		}
+		return std::Ok;
+	}
+	// Does the table make sense on a disk of size bytes?
+	sub check_table(var partitions: std::disk::Partition*, var count: u32, var size: u32) -> i32 {
+		if (size < std::disk::FirstAddress)
+			return std::FsErrors.NoSpace;
+		for (var i: u32 = 0; i < count; i++) {
+			var p: std::disk::Partition* = &partitions[i];
+			if (p->start < std::disk::FirstAddress or p->start > size or p->size < dr::DPTBootPartStructure.HeaderSize or p->size > size - p->start)
+				return std::SystemErrors.InvalidArgument;
+			if ((p->flags & ~(std::disk::PartitionFlags.Boot | std::disk::PartitionFlags.Init)) != 0)
+				return std::SystemErrors.InvalidArgument;
+			var length: u32 = 0;
+			while (length < std::disk::MaxLabel and p->label[length] != 0)
+				length++;
+			if (length == std::disk::MaxLabel)
+				return std::SystemErrors.TooLong;
+			for (var k: u32 = 0; k < i; k++) {
+				var other: std::disk::Partition* = &partitions[k];
+				if (p->start < other->start + other->size and other->start < p->start + p->size)
+					return std::SystemErrors.InvalidArgument;
+			}
+		}
+		return std::Ok;
+	}
+
+	// Format(source, label, block_size) -> 0: an empty DFS file system in the partition "disk<n>p<m>", which
+	// loses what it has. The label may be null; block_size: 512, 1024, 2048 or 4096 (0: 4096). Busy: it
+	// is mounted. Invalid: it is too small, or no such block size.
+	sub sys_format(var source: u32, var label: u32, var block_size: u32) -> i32 {
+		var name: u8[16];
+		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, source, &name[0], 16);
+		if (r == std::SystemErrors.TooLong)
+			return std::FileErrors.NoPartition;
+		if (r < 0)
+			return r;
+		var text: u8[17];
+		text[0] = 0;
+		if (label != 0) {
+			r = proc::__internal::copy_user_string(&proc::g_current->as, label, &text[0], 17);
+			if (r < 0)
+				return r == std::SystemErrors.TooLong ? std::FsErrors.NameTooLong : r;
+		}
+		var disk: u32 = 0;
+		var number: u32 = 0;
+		if (not parse_partition(&name[0], &disk, &number))
+			return std::FileErrors.NoPartition;
+		if (not has_disk(disk))
+			return std::FileErrors.NoDisk;
+		if (not dr::dpt_load_block(&g_table, cast<u8>(disk)) or number > g_table.partitionCount)
+			return std::FileErrors.NoPartition;
+		if (is_disk_read_only(disk))
+			return std::FsErrors.ReadOnly;
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			if (mounted_partition(&g_mounts[i], disk) == number)
+				return std::FileErrors.Busy;
+		}
+		var place: dr::dfs::DiskPartition;
+		dr::dfs::dpt_partition(&place, &g_table.entries[number - 1], cast<u8>(disk));
+		var size: u32 = dr::disk_size(cast<u8>(disk));
+		if (place.start > size or place.size > size - place.start)
+			return std::FsErrors.Corrupt;					// (a table from another, bigger disk)
+		var dev: dr::dfs::Device;
+		dr::dfs::disk_device(&dev, &place);
+		var fs: dr::fs::FileSystem;
+		return fs.format_device(&dev, place.size, &text[0], block_size) ? std::Ok : fs.last_error();
+	}
+}
