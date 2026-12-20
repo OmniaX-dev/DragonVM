@@ -129,12 +129,9 @@ namespace std::fs {
 				continue;						// "//" or a trailing '/'
 			prefix = path.new_substr(0, cast<i32>(i));
 			var r: i32 = make_dir(prefix, permissions);
-			if (r == FsErrors.Exists) {
-				if (not is_dir(prefix))
-					return FsErrors.NotDir;
-			}
-			else if (r < 0)
-				return r;
+			// (One that is there is fine, whatever the error: on a read-only file system it's ReadOnly.)
+			if (r < 0 and not is_dir(prefix))
+				return r == FsErrors.Exists ? FsErrors.NotDir : r;
 		}
 		return Ok;
 	}

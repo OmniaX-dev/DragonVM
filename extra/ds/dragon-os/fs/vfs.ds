@@ -485,7 +485,8 @@ namespace vfs {
 		if (device_of(&g_path[0]) != Devices.None)
 			return std::FsErrors.Exists;
 		var rest: string = null;
-		return find_mount(&g_path[0], &rest)->driver->make_dir(rest, cast<u16>(permissions & 0xFFF));
+		var driver: FsDriver* = find_mount(&g_path[0], &rest)->driver;
+		return is_mount_point(rest) ? std::FsErrors.Exists : driver->make_dir(rest, cast<u16>(permissions & 0xFFF));
 	}
 
 	// Is the path (rest: its path on the mount) where something is mounted? (No: the root's "/" counts too.)
