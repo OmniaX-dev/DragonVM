@@ -328,6 +328,10 @@ Short answers, with a link to the long ones.
 
 More in [The tools](#vm-tools).
 
+## Make a machine of my own
+
+`./build client` (or `bin/dragonvm`), then New. [The client](#vm-client).
+
 ## Add a program to DragonOS
 
 Make a folder in `extra/ds/user_programs` with a `main.ds`, and build. It's then in `/bin`. [Writing a program](#os-program).
@@ -425,6 +429,8 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `src/hardware` | The machine: CPU, memory, every device |
 | `src/runtime` | `dvm` and `drun`: puts a machine together and runs it |
 | `src/debugger` | `ddb` |
+| `src/client` | `dragonvm`, the client |
+| `src/gui` | What both of them use: the disk, partition, file and CMOS windows |
 | `src/compiler`, `src/assembler`, `src/lsp` | `dsc`, `dasm`, `dsls` |
 | `src/storage` | DFS, for the host |
 | `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats. `Arcane.hpp`: the files of a [package repository](#arc-repo) |
@@ -4769,6 +4775,7 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
 
 ```json
 {
+    "name": "My machine",
     "cmos": "cmos.dr",
     "cpu": {
         "extensions": ["extmov", "extalu", "extfpu"],
@@ -4800,6 +4807,7 @@ Only `cmos` and one disk are required.
 
 | Setting | Default | |
 |---|---|---|
+| `name` | the file's name | What the [client](#vm-client) and the window's title call the machine |
 | `bios` | the one that comes with DragonVM | The BIOS image: exactly 16 MiB. Without it the machine uses `dragon/bios.bin` next to the program, and gets its updates |
 | `cmos` | **required** | The file with the [CMOS](#vm-cmos): 128 bytes |
 | `disks` | **at least one** | The disk images, each `{ "file": "…" }`: the first is disk 0. `"read_only": true`: [nothing can change it](#vm-disk/more-disks-and-read-only-ones) |
@@ -4830,6 +4838,10 @@ Warning: my.dvm: cpu.clok: unknown name, ignored (known here: extensions, clock)
 ```
 
 A value that can't be used is an error, and the machine doesn't start. So are broken JSON, and a name written twice in the same object. A name that isn't known is only a warning. A missing MIDI device, a missing shared folder or a wrong entry in `network.allow` doesn't stop the machine either: that device just stays off.
+:::
+
+::: One machine, one run
+While a machine runs, its machine file, its CMOS and the disks it can write are locked. A second `dvm` or `ddb` that needs any of them stops with an error (its exit code is 6), because two machines writing the same disk would ruin it. Read-only disks can be shared. `drun` doesn't lock anything.
 :::
 
 ::: What each tool uses
@@ -4864,6 +4876,7 @@ Machine files used to be lines of `name = value`. The tools recognize such a fil
 |---|---|
 | `dsc` | [The DScript compiler](#tc-dsc): `.ds` files into programs and libraries |
 | `dasm` | [The assembler](#vm-dasm) |
+| `dragonvm` | [The client](#vm-client): makes, configures and starts machines |
 | `dvm` | Runs a machine, with its window |
 | `ddb` | [The debugger](#vm-ddb) |
 | `drun` | [Runs a program or a machine without a window](#tc-run), for tests and scripts |
@@ -4877,6 +4890,7 @@ They're built into `bin/`. The one script to know is `./build`:
 | `./build dependencies` | Installs [what the build needs](#vm-tools/what-the-dependencies-are) |
 | `./build release`, `./build debug` | From nothing: configures CMake and builds the tools. Deletes `bin/` first |
 | `./build` | Builds what changed |
+| `./build client` | Builds what changed in the tools, and starts [the client](#vm-client) |
 | `./build run` | Builds the tools **and** all the guest software (BIOS, Drake, DragonOS, libraries, programs), installs it on the disk image, and starts `dvm` |
 | `./build dbg` | The same, in `ddb` |
 | `./build dbgv` | The same, with the assembler's full output |
@@ -4915,8 +4929,60 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `bin/dfs_test` | The file system, on the host |
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
+| `bin/client_test` | The client's machine files and its list of machines |
 | `bin/net_policy_test` | What `network.allow` lets through |
 :::
+</script>
+
+<script type="text/x-dsdoc" data-part="vm" data-id="vm-client" data-group="Configuration and tools" data-title="The client">
+`dragonvm` is the window to make machines, change every setting of them, start them, and work on their disks. Nothing in it is needed to run a machine: a machine is still a [machine file](#vm-config) that `dvm` can start alone.
+
+```sh
+./build client          # or bin/dragonvm, from anywhere
+dragonvm my.dvm         # also adds this machine to the list
+```
+
+## Machines
+
+**New** makes a folder in the machines' folder, with the machine file, a CMOS (a copy of `dragon/default_cmos.dr`) and a disk: an empty one, a copy of an image, or an image used where it is. An empty disk has nothing to start: for a machine with DragonOS, choose a copy of its image.
+
+The machines' folder is `~/DragonVM`; File > Machines' folder changes it. Every machine in it is in the list. **Open** adds a machine file that is somewhere else, and never moves it.
+
+| | |
+|---|---|
+| Start | Runs the machine in `dvm`, in its own window. The client can be closed: the machine goes on |
+| Debug | The same, in `ddb` |
+| Power off | Stops it at once, like pulling the plug: what programs haven't written to the disk is lost |
+| Clone | A copy with its own CMOS and disks. Read-only disks are shared |
+| Delete | Only the machine's own files, which are listed before. For a machine that was opened from somewhere else there is only Remove from the list, which deletes nothing |
+
+When a machine doesn't start, a window shows what it printed. It's also in a `.log` file next to the machine file.
+
+## Settings
+
+Everything the [machine file](#vm-config) can say, on eight pages, and the disk to boot from, which is in the [CMOS](#vm-cmos). They can be changed while the machine is off. Saving keeps the order of the file and the names that the client doesn't know, but not its comments: if there were any, the original is kept once as a `.bak` file.
+
+## Disks, CMOS, packages
+
+| | |
+|---|---|
+| Disks | The bytes of an image, new images, and the partitions: make, move, resize, format, check. Browse opens a partition's files: import, extract, view, rename, delete, mode, hard links, and Install kernel, which makes it start from the BIOS |
+| CMOS | The registers of a CMOS file |
+| Packages | A [repository](#arc-make) for `arc`: make one, add and remove packages, sign, check |
+
+They do what [dtools](#vm-dtools) does. The disk and CMOS of a machine that runs can only be looked at.
+
+## The keyboard
+
+| Key | |
+|---|---|
+| Tab, Shift+Tab | The next and the previous button, field or list of the window |
+| Space, Return | Presses the button. Space also switches a check box |
+| Up, Down | In a list, a drop-down box, and the pages of the settings |
+| Return | In the list of machines: starts the selected one. In a dialog's field: its main button |
+| Escape | Closes the window in front, like Cancel |
+
+They work in the same windows of `ddb` too.
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-ddb" data-group="Configuration and tools" data-title="The debugger">
