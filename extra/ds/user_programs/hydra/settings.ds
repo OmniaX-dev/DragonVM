@@ -1,0 +1,64 @@
+// settings.ds - what can be set: in the settings file when hydra starts, with :set while it runs.
+//
+//     # /home/config/hydra/settings.txt
+//     line_numbers = false
+//
+// A new setting: a field here with its default, and a case in set().
+#import("libstd")
+
+struct Settings {
+	var line_numbers: bool = true;
+
+	// "" when it's done, or what is wrong with it.
+	sub set(var name: const ref std::String, var value: const ref std::String) -> std::String {
+		if (name == "line_numbers")
+			return read_bool(name, value, this->line_numbers);
+		var problem: std::String = "unknown setting: ";
+		problem.add(name);
+		return problem;
+	}
+	// "name = value" (the spaces don't matter).
+	sub set_line(var line: const ref std::String) -> std::String {
+		var equals: i32 = line.indexOf(cast<u8>('='));
+		if (equals < 0)
+			return "a setting is written as name = value";
+		var name: std::String = line.new_substr(0, equals);
+		var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+		name.trim();
+		value.trim();
+		return this->set(name, value);
+	}
+	// The file's settings, one on each line. Empty lines and those that start with a # say nothing.
+	// What is wrong in it is skipped, and the first such thing is returned. No file: the defaults.
+	sub load(var path: const ref std::String) -> std::String {
+		if (not std::fs::exists(path))
+			return "";
+		var lines: std::Vector<std::String>;
+		var first: std::String;
+		var r: i32 = std::fs::read_lines(path, lines);
+		if (r < 0) {
+			first.add("The settings file: ").add(std::error_name(r)).add(".");
+			return first;
+		}
+		for (var i: u32 = 0; i < lines.size(); i++) {
+			var line: std::String = lines[i];
+			line.trim();
+			if (line.empty() or line.startsWith("#"))
+				continue;
+			var problem: std::String = this->set_line(line);
+			if (not problem.empty() and first.empty())
+				first.add("Settings, line ").add(i + 1).add(": ").add(problem).add(".");
+		}
+		return first;
+	}
+
+	priv static sub read_bool(var name: const ref std::String, var value: const ref std::String, var out: ref bool) -> std::String {
+		if (value == "true" or value == "false") {
+			out = value == "true";
+			return "";
+		}
+		var problem: std::String = name;
+		problem.add(" is true or false");
+		return problem;
+	}
+};

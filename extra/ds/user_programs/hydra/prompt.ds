@@ -1,0 +1,59 @@
+// prompt.ds - a line of text asked for in hydra's message bar ("Save as: /home/notes.txt", ":wq",
+// "/what to find").
+#import("libstd")
+
+// It only edits the text: the editor gives it the keys, and looks at what Enter and Esc do.
+struct Prompt {
+	var label: std::String;
+	var text: std::String;
+	var cursor: u32 = 0;
+
+	sub open(var label: const ref std::String, var text: const ref std::String) {
+		this->label = label;
+		this->text = text;
+		this->cursor = this->text.len();
+	}
+	sub type_char(var c: u8) {
+		auto r = this->text.new_substr(0, cast<i32>(this->cursor));
+		r.addChar(c);
+		r.add(this->text.new_substr(this->cursor));
+		this->text = r;
+		this->cursor++;
+	}
+	// The first line of a text (from the clipboard).
+	sub type_line(var text: const ref std::String) {
+		for (var i: u32 = 0; i < text.len() and text[i] != '\n'; i++)
+			if (std::isprint(text[i])) this->type_char(text[i]);
+	}
+	sub erase(var at: u32) {
+		if (at >= this->text.len()) return;
+		auto r = this->text.new_substr(0, cast<i32>(at));
+		r.add(this->text.new_substr(at + 1));
+		this->text = r;
+	}
+	// The keys that move in the text, or delete some of it.
+	sub key(var code: u32) {
+		switch (code) {
+			is std::data::KeyCodes.LeftArrow { if (this->cursor > 0) this->cursor--; }
+			is std::data::KeyCodes.RightArrow { if (this->cursor < this->text.len()) this->cursor++; }
+			is std::data::KeyCodes.Home { this->cursor = 0; }
+			is std::data::KeyCodes.End { this->cursor = this->text.len(); }
+			is std::data::KeyCodes.Delete { this->erase(this->cursor); }
+			is std::data::KeyCodes.Backspace {
+				if (this->cursor > 0) {
+					this->cursor--;
+					this->erase(this->cursor);
+				}
+			}
+		}
+	}
+	// What a row of width cells shows of it. cursor_x: the cell the cursor is in.
+	readonly sub visible(var width: u32, var cursor_x: ref u32) -> std::String {
+		var row: std::String = this->label;
+		var room: u32 = width - row.len();
+		var first: u32 = this->cursor >= room ? this->cursor - room + 1 : 0; // (a long path scrolls)
+		cursor_x = row.len() + this->cursor - first;
+		row.add(this->text.new_substr(first));
+		return row;
+	}
+};

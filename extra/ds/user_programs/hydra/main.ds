@@ -1,365 +1,49 @@
-#import("libstd")
+// hydra: a text editor, with modes as vim's.
+//
+//     hydra                     an empty text: the first save asks for its path
+//     hydra notes.txt           that file (if there is none, the first save makes it)
+//
+// It starts in command mode, where keys are commands: i to type, :w to save, :q to quit. The keys:
+// other/info/dragon.html#os-list/the-keys-of-hydra.
+//
+//     text.ds        the text: its lines, every way to change them, undo
+//     motions.ds     where w, b, e, n ... lead
+//     prompt.ds      the line asked for in the message bar
+//     settings.ds    the settings, and their file
+//     editor.ds      the keys, and the screen
+#include(../common/file_args.ds)
+#include(editor.ds)
 
-alias Gfx = std::video::Console;
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "hydra";
+	if (not g_args.read(argc, argv, "") or g_args.names.size() > 1) {
+		std::err.println("Usage: hydra [file]");
+		return 2;
+	}
+	// The file first: what is wrong with it is said in the shell, before taking the screen.
+	var lines: std::Vector<std::String>;
+	var path: std::String;
+	var is_new: bool = false;
+	if (not g_args.names.empty()) {
+		path = g_args.names[0];
+		var problem: std::String = path_problem(path);
+		if (problem.empty()) {
+			is_new = not std::fs::exists(path);
+			if (not is_new)
+				problem = load(path, lines);
+		}
+		if (not problem.empty()) {
+			complain(path, problem);
+			return g_status;
+		}
+	}
 
-sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
 	var console: Gfx(video_device);
 	console.clear(std::video::Colors.Black);
 	var editor: Editor(console);
+	if (not path.empty())
+		editor.set_file(path, lines, is_new);
+	editor.load_settings(std::fs::home_path() / "config/hydra/settings.txt");
 	return editor.run();
 }
-
-class Editor {
-	priv var m_console: Gfx* = null;
-	priv var m_running: bool = true;
-	priv var E: Editor;
-	priv var m_bgcol: u8 = std::video::Colors.Black;
-	priv var m_fgcol: u8 = std::video::Colors.Green;
-
-	// What render() has to draw again: the lines m_first_changed..m_last_changed (touch), or
-	// everything when the view scrolled since the last time (m_drawn_*: where it was).
-	priv const LAST_LINE: u32 = 0xFFFFFFFF;
-	priv var m_first_changed: u32 = 0;
-	priv var m_last_changed: u32 = 0xFFFFFFFF;
-	priv var m_drawn_row_off: u32 = 0;
-	priv var m_drawn_col_off: u32 = 0;
-
-	priv struct Editor {
-		var lines: std::Vector<std::String>;
-		var cx: u32 = 0;
-		var cy: u32 = 0;
-		var row_off: u32 = 0;
-		var col_off: u32 = 0;
-		var screen_w: u32 = 0;
-		var screen_h: u32 = 0;
-		var text_rows: u32 = 0;
-		var dirty: bool = false;
-		var quit_armed: bool = false;
-		var path: std::String;
-		var msg: std::String;
-	};
-
-	sub new(var console: ref Gfx) {
-		m_console = &console;
-		E.screen_w = console.get_console_width();
-		E.screen_h = console.get_console_height();
-		E.text_rows = E.screen_h - 2; // 2 for status + message rows
-		E.lines.push(""); // there is always at least one line (E.lines[E.cy] is valid)
-	}
-	sub run() -> i32 {
-		while(m_running) {
-			render();
-			read_input();
-		}
-		m_console->clear(std::video::Colors.Black);
-		return 0;
-	}
-	priv sub read_input() {
-		var evt: std::KeyEvent;
-		if (std::read_key(evt) != 0 or not process_key(evt)) {	// waits; Pressed and Text by default
-			m_running = false;
-			return;
-		}
-		// What else is already there, before drawing again (a letter is two events).
-		while (m_running and std::read_key(evt, false) == 0)
-			m_running = process_key(evt);
-	}
-	// A key that types something sends two events: Pressed (the key) and Text (the character).
-	// Characters are taken from Text; shortcuts and special keys from Pressed. false: quit.
-	priv sub process_key(var evt: const ref std::KeyEvent) -> bool {
-		// Ctrl, Shift, ... send a Pressed of their own: without this, the Ctrl of the second
-		// Ctrl+Q would already disarm it.
-		if (is_modifier_key(evt))
-			return true;
-
-		touch(E.cy); // the line the cursor leaves, and the one it ends up on
-		defer touch(E.cy);
-
-		E.msg.clear(); // any key clears the previous message
-
-		if (evt.kind == std::KeyEventKinds.Text) {
-			E.quit_armed = false;
-			if (std::isprint(evt.code))
-				insert_char(cast<u8>(evt.code));
-			return true;
-		}
-
-		if (evt.has(std::KeyModifiers.Ctrl)) {
-			if (evt.code == std::data::KeyCodes.LowerCase_q) {
-				if (E.dirty and not E.quit_armed) {
-					E.quit_armed = true;
-					E.msg = "Unsaved changes! Ctrl+Q again to quit, Ctrl+S to save.";
-					return true;
-				}
-				return false;
-			}
-			E.quit_armed = false;
-			switch (evt.code) {
-				is std::data::KeyCodes.LowerCase_s { save_file(); }
-				is std::data::KeyCodes.LowerCase_o { open_line(E.cy + 1); }
-				is std::data::KeyCodes.Home { E.cy = 0; E.cx = 0; }
-				is std::data::KeyCodes.End { E.cy = E.lines.size() - 1; E.cx = E.lines[E.cy].len(); }
-				is std::data::KeyCodes.LeftArrow { word_left(); }
-				is std::data::KeyCodes.RightArrow { word_right(); }
-				is std::data::KeyCodes.Backspace { backspace_word(); }
-				is std::data::KeyCodes.Delete { delete_word(); }
-			}
-			return true;
-		}
-		E.quit_armed = false;
-
-		switch (evt.code) {
-			is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter { insert_newline(); }
-			is std::data::KeyCodes.Backspace { backspace(); }
-			is std::data::KeyCodes.Delete { delete_char(); }
-			is std::data::KeyCodes.Tab {
-				for (var i: u32 = 0; i < 4; i++)
-					insert_char(' ');
-			}
-
-			is std::data::KeyCodes.UpArrow { if (E.cy > 0) E.cy--; }
-			is std::data::KeyCodes.DownArrow { if (E.cy + 1 < E.lines.size()) E.cy++; }
-			is std::data::KeyCodes.Home { E.cx = 0; }
-			is std::data::KeyCodes.End { E.cx = E.lines[E.cy].len(); }
-
-			is std::data::KeyCodes.LeftArrow { cursor_left(); }
-			is std::data::KeyCodes.RightArrow { cursor_right(); }
-		}
-
-		// After moving up/down onto a shorter line, pull the cursor back.
-		if (E.cx > E.lines[E.cy].len())
-			E.cx = E.lines[E.cy].len();
-		return true;
-	}
-	priv sub cursor_left() { // wraps to the end of the previous line
-		if (E.cx > 0)
-			E.cx--;
-		else if (E.cy > 0) {
-			E.cy--;
-			E.cx = E.lines[E.cy].len();
-		}
-	}
-	priv sub cursor_right() { // wraps to the start of the next line
-		if (E.cx < E.lines[E.cy].len())
-			E.cx++;
-		else if (E.cy + 1 < E.lines.size()) {
-			E.cy++;
-			E.cx = 0;
-		}
-	}
-
-	// ---- Words: a run of letters, digits and _, or a run of symbols; the spaces between are skipped ----
-	priv sub char_class(var c: u8) -> u32 { // 0: space, 1: word, 2: symbol
-		if (c == ' ' or c == '\t')
-			return 0;
-		if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_')
-			return 1;
-		return 2;
-	}
-	// Where the word before the cursor starts / the one after it ends, in the cursor's line.
-	priv sub word_start() -> u32 {
-		const ref l = E.lines[E.cy];
-		var x: u32 = E.cx;
-		while (x > 0 and char_class(l.at(x - 1)) == 0) x--;
-		if (x == 0)
-			return 0;
-		var kind: u32 = char_class(l.at(x - 1));
-		while (x > 0 and char_class(l.at(x - 1)) == kind) x--;
-		return x;
-	}
-	priv sub word_end() -> u32 {
-		const ref l = E.lines[E.cy];
-		var x: u32 = E.cx;
-		while (x < l.len() and char_class(l.at(x)) == 0) x++;
-		if (x == l.len())
-			return x;
-		var kind: u32 = char_class(l.at(x));
-		while (x < l.len() and char_class(l.at(x)) == kind) x++;
-		return x;
-	}
-	// At the start / end of a line these do what the key does without Ctrl: go on to the line
-	// before / after, or join it.
-	priv sub word_left() {
-		if (E.cx == 0) cursor_left();
-		else           E.cx = word_start();
-	}
-	priv sub word_right() {
-		if (E.cx == E.lines[E.cy].len()) cursor_right();
-		else                             E.cx = word_end();
-	}
-	priv sub backspace_word() {
-		if (E.cx == 0) {
-			backspace();
-			return;
-		}
-		var start: u32 = word_start();
-		str_erase(E.lines[E.cy], start, E.cx);
-		E.cx = start;
-		E.dirty = true;
-	}
-	priv sub delete_word() {
-		if (E.cx == E.lines[E.cy].len()) {
-			delete_char();
-			return;
-		}
-		str_erase(E.lines[E.cy], E.cx, word_end());
-		E.dirty = true;
-	}
-
-	// These lines changed (what is in them, or the cursor): the next render() draws them.
-	priv sub touch(var line: u32) { touch(line, line); }
-	priv sub touch(var first: u32, var last: u32) {
-		if (first < m_first_changed) m_first_changed = first;
-		if (last > m_last_changed)   m_last_changed = last;
-	}
-	priv sub is_modifier_key(var evt: const ref std::KeyEvent) -> bool {
-		if (evt.kind != std::KeyEventKinds.Pressed)
-			return false;
-		return (evt.code >= std::data::KeyCodes.LeftCTRL and evt.code <= std::data::KeyCodes.RightShift)
-			or (evt.code >= std::data::KeyCodes.CapsLock and evt.code <= std::data::KeyCodes.ScrollLock)
-			or evt.code == std::data::KeyCodes.LeftSuper or evt.code == std::data::KeyCodes.RightSuper;
-	}
-	priv sub save_file() {
-		// TODO: write E.lines to E.path, then E.dirty = false
-		E.msg = "Saving isn't implemented yet.";
-	}
-	sub str_insert_char(var s: ref std::String, var at: u32, var c: u8) {
-		auto r = s.new_substr(0, cast<i32>(at));
-		r.addChar(c);
-		r.add(s.new_substr(at));
-		s = r;
-	}
-	sub str_erase_char(var s: ref std::String, var at: u32) { str_erase(s, at, at + 1); }
-	sub str_erase(var s: ref std::String, var from: u32, var to: u32) { // from..to - 1
-		if (from >= s.len()) return;
-		auto r = s.new_substr(0, cast<i32>(from));
-		r.add(s.new_substr(to));
-		s = r;
-	}
-	sub insert_char(var c: u8) {
-		str_insert_char(E.lines[E.cy], E.cx, c);
-		E.cx++;
-		E.dirty = true;
-	}
-	sub insert_newline() {
-		auto tail = E.lines[E.cy].new_substr(E.cx);
-		E.lines[E.cy].substr(0, cast<i32>(E.cx));
-		E.lines.insert(E.lines.begin() + E.cy + 1, tail);
-		touch(E.cy, LAST_LINE); // every line below moved
-		E.cy++;
-		E.cx = 0;
-		E.dirty = true;
-	}
-	// A new empty line, which becomes line `at`, with the cursor on it (no line is split).
-	sub open_line(var at: u32) {
-		var empty: std::String = "";
-		E.lines.insert(E.lines.begin() + at, empty);
-		touch(at, LAST_LINE); // every line below moved
-		E.cy = at;
-		E.cx = 0;
-		E.dirty = true;
-	}
-	sub backspace() {
-		if (E.cx > 0)
-		{
-	        str_erase_char(E.lines[E.cy], E.cx - 1);
-	        E.cx--;
-	        E.dirty = true;
-	    }
-		else if (E.cy > 0)
-		{
-	        E.cx = E.lines[E.cy - 1].len();
-	        E.lines[E.cy - 1].add(E.lines[E.cy]);
-	        E.lines.erase(E.lines.begin() + E.cy);
-	        E.cy--;
-	        touch(E.cy, LAST_LINE);
-	        E.dirty = true;
-	    }
-	}
-	sub delete_char() {
-		if (E.cx < E.lines[E.cy].len())
-		{
-	        str_erase_char(E.lines[E.cy], E.cx);
-	        E.dirty = true;
-	    }
-		else if (E.cy + 1 < E.lines.size())
-		{
-	        E.lines[E.cy].add(E.lines[E.cy + 1]);
-	        E.lines.erase(E.lines.begin() + E.cy + 1);
-	        touch(E.cy, LAST_LINE);
-	        E.dirty = true;
-	    }
-	}
-	sub putc(var x: u32, var y: u32, var c: u8, var inverse: bool) {
-		m_console->fg(inverse ? m_bgcol : m_fgcol).bg(inverse ? m_fgcol : m_bgcol);
-		m_console->xy(x, y).print(c);
-	}
-	sub scroll() {
-		if (E.cy < E.row_off)                 E.row_off = E.cy;
-	    if (E.cy >= E.row_off + E.text_rows)  E.row_off = E.cy - E.text_rows + 1;
-	    if (E.cx < E.col_off)                 E.col_off = E.cx;
-	    if (E.cx >= E.col_off + E.screen_w)   E.col_off = E.cx - E.screen_w + 1;
-	}
-	// A whole row with one print: a call per cell (putc) is what costs.
-	sub draw_row(var y: u32, var s: const ref std::String, var inverse: bool) {
-		var row: std::String = s;
-		row.addRightPadding(E.screen_w); // up to the edge, over what was there (past it: not printed)
-		m_console->fg(inverse ? m_bgcol : m_fgcol).bg(inverse ? m_fgcol : m_bgcol);
-		m_console->xy(0, y).print(row);
-	}
-	// Row y of the text: its part of the line, and the cursor if it's there.
-	sub draw_text_row(var y: u32) {
-		var file_row: u32 = E.row_off + y;
-		if (file_row >= E.lines.size()) {
-			draw_row(y, "~", false); // past the end of the file
-			return;
-		}
-		auto row = E.lines[file_row].new_substr(E.col_off, cast<i32>(E.col_off + E.screen_w));
-		for (var x: u32 = 0; x < row.len(); x++)
-			if (not std::isprint(row.at(x))) row.at(x) = '?';
-		draw_row(y, row, false);
-
-		if (file_row == E.cy) { // the cursor: an inverse cell
-			var x: u32 = E.cx - E.col_off;
-			putc(x, y, x < row.len() ? row.at(x) : ' ', true);
-		}
-	}
-	sub draw_status_bar() {
-		var left: std::String = " ";
-		left.add(E.path);
-		if (E.dirty) left.add(" [modified]");
-
-		var right: std::String = "Ln ";
-		right.add(E.cy + 1).add(", Col ").add(E.cx + 1).add(" ");
-
-		if (left.len() + right.len() < E.screen_w)
-			left.addRightPadding(E.screen_w - right.len());
-		left.add(right);
-
-		draw_row(E.text_rows, left, true);
-	}
-	sub render() {
-		scroll();
-		if (E.row_off != m_drawn_row_off or E.col_off != m_drawn_col_off)
-			touch(0, LAST_LINE);
-		m_drawn_row_off = E.row_off;
-		m_drawn_col_off = E.col_off;
-
-		for (var y: u32 = 0; y < E.text_rows; y++) {
-			var file_row: u32 = E.row_off + y;
-			if (file_row >= m_first_changed and file_row <= m_last_changed)
-				draw_text_row(y);
-		}
-		m_first_changed = LAST_LINE; // nothing changed since
-		m_last_changed = 0;
-
-	    draw_status_bar();
-		if (E.msg.empty())
-	    	draw_row(E.text_rows + 1, "^S Save   ^Q Quit", false);
-		else
- 			draw_row(E.text_rows + 1, E.msg, false);
-
-	    m_console->present();
-	}
-};

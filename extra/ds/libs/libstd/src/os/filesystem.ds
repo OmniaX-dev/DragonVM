@@ -371,8 +371,8 @@ namespace std::fs {
 			var end: i32 = text.indexOf(cast<u8>('\n'), start);
 			if (end < 0)
 				end = cast<i32>(text.len());
-			var line: std::String;
-			if (not line.addBytes(text.c_str() + start, cast<u32>(end) - start) or not out.push(line)) {
+			// (Made where it stays: pushing a String that is there already copies it.)
+			if (not out.push("") or not out.back().addBytes(text.c_str() + start, cast<u32>(end) - start)) {
 				out.clear();
 				return SystemErrors.NoMemory;
 			}

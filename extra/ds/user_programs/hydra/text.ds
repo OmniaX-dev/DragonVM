@@ -1,0 +1,296 @@
+// text.ds - the text being edited: its lines, the ways to change them, and undo.
+#import("libstd")
+
+// (A lot of lines is moved, never copied: each copy is a malloc and a free.)
+sub move_lines(var from: ref std::Vector<std::String>, var to: ref std::Vector<std::String>) { // to: empty
+	var kept: u8[sizeof(std::Vector<std::String>)];
+	std::memcpy(&kept[0], &to, sizeof(kept));
+	std::memcpy(&to, &from, sizeof(kept));
+	std::memcpy(&from, &kept[0], sizeof(kept));
+}
+
+sub count_ends(var text: const ref std::String) -> u32 {
+	var n: u32 = 0;
+	var at: i32 = text.indexOf(cast<u8>('\n'));
+	while (at >= 0) {
+		n++;
+		at = text.indexOf(cast<u8>('\n'), cast<u32>(at) + 1);
+	}
+	return n;
+}
+
+struct Position {
+	var x: u32 = 0;							// before this character of the line (its length: at the end)
+	var y: u32 = 0;							// the line
+	sub new(var x: u32 = 0, var y: u32 = 0) { this->x = x; this->y = y; }
+	readonly sub is_before(var o: const ref Position) -> bool { return this->y < o.y or (this->y == o.y and this->x < o.x); }
+	readonly sub is(var o: const ref Position) -> bool { return this->y == o.y and this->x == o.x; }
+};
+
+// What undoes a change, or does it again: the count lines from line on go, and these take their
+// place. The ones that went are then what does the opposite.
+struct Change {
+	var step: u32 = 0;						// changes with the same number are undone together
+	var line: u32 = 0;
+	var count: u32 = 0;
+	var lines: std::Vector<std::String>;	// the last one first: they come from the end, and go there
+	var cursor: Position;					// where it was before the step
+};
+
+// Every change goes through replaced(), which keeps the old lines. So undo can't miss one.
+struct TextBuffer {
+	var lines: std::Vector<std::String>;	// at least one, always (from set on)
+	// What is to be drawn again: the lines first_changed..last_changed.
+	var first_changed: u32 = 0;
+	var last_changed: u32 = 0xFFFFFFFF;
+
+	var changes: std::Vector<Change>;		// the first `done` can be undone, the others done again
+	var done: u32 = 0;
+	var saved: i32 = 0;						// what `done` was when the text was saved (-1: it can't be that again)
+	var step: u32 = 0;
+	var cursor: Position;					// where it was when the step began
+	var is_open: bool = false;				// the last change can take more (the same step)
+
+	// Another text: nothing to undo, nothing to save. (The lines are moved: lines is empty then.)
+	sub set(var lines: ref std::Vector<std::String>) {
+		this->lines.clear();
+		move_lines(lines, this->lines);
+		if (this->lines.empty())
+			this->lines.push("");
+		this->changes.clear();
+		this->done = 0;
+		this->saved = 0;
+		this->is_open = false;
+		this->touch(0, 0xFFFFFFFF);
+	}
+	readonly sub is_modified() -> bool { return cast<i32>(this->done) != this->saved; }
+	sub mark_saved() {
+		this->saved = cast<i32>(this->done);
+		this->is_open = false;				// (what comes next has to count as a change)
+	}
+	sub touch(var first: u32, var last: u32) {
+		if (first < this->first_changed) this->first_changed = first;
+		if (last > this->last_changed)   this->last_changed = last;
+	}
+
+	// ---- Undo ----
+	// The changes from here on are undone together, and the cursor is here again then.
+	sub begin_step(var cursor: const ref Position) {
+		this->step++;
+		this->cursor = cursor;
+		this->is_open = false;
+	}
+	// To call before count lines from first on become new_count: keeps a copy of them.
+	sub replaced(var first: u32, var count: u32, var new_count: u32) {
+		this->touch(first, count == new_count ? first + count - 1 : 0xFFFFFFFF);	// (the others move)
+		this->forget_undone();
+		if (this->is_open) {
+			// Typing in a line: the last change already has what it was before.
+			ref last = this->changes.back();
+			if (first >= last.line and first + count <= last.line + last.count) {
+				last.count = last.count + new_count - count;
+				return;
+			}
+		}
+		this->add_change(first, new_count);
+		ref kept = this->changes.back().lines;
+		kept.reserve(count);
+		for (var i: u32 = count; i > 0; i--) {
+			kept.push("");
+			kept.back() = this->lines[first + i - 1];
+		}
+	}
+	// (What was undone can't be done again after another change.)
+	sub forget_undone() {
+		while (this->changes.size() > this->done)
+			this->changes.erase(this->changes.size() - 1);
+		if (this->saved > cast<i32>(this->done))
+			this->saved = -1;
+	}
+	sub add_change(var line: u32, var count: u32) {
+		var change: Change;
+		change.step = this->step;
+		change.line = line;
+		change.count = count;
+		change.cursor = this->cursor;
+		this->changes.push(change);
+		this->done++;
+		this->is_open = true;
+	}
+	// count lines out of the text, the last one first, into out.
+	sub take_lines(var first: u32, var count: u32, var out: ref std::Vector<std::String>) {
+		out.reserve(out.size() + count);
+		this->rotate(first, first + count);
+		for (var i: u32 = 0; i < count; i++)
+			out.push(this->lines.pop());
+	}
+	sub swap(var change: ref Change) {
+		this->touch(change.line, change.count == change.lines.size() ? change.line + change.count - 1 : 0xFFFFFFFF);
+		var taken: std::Vector<std::String>;
+		this->take_lines(change.line, change.count, taken);
+		change.count = change.lines.size();
+		var end: u32 = this->lines.size();
+		while (not change.lines.empty())
+			this->lines.push(change.lines.pop());
+		this->rotate(change.line, end);
+		move_lines(taken, change.lines);
+	}
+	// The last step undone / done again, and where the cursor goes. false: there is none.
+	sub undo(var cursor: ref Position) -> bool {
+		if (this->done == 0)
+			return false;
+		var step: u32 = this->changes[this->done - 1].step;
+		while (this->done > 0 and this->changes[this->done - 1].step == step) {
+			this->done--;
+			this->swap(this->changes[this->done]);
+			cursor = this->changes[this->done].cursor;
+		}
+		this->is_open = false;
+		return true;
+	}
+	sub redo(var cursor: ref Position) -> bool {
+		if (this->done == this->changes.size())
+			return false;
+		var step: u32 = this->changes[this->done].step;
+		cursor = this->changes[this->done].cursor;
+		while (this->done < this->changes.size() and this->changes[this->done].step == step) {
+			this->swap(this->changes[this->done]);
+			this->done++;
+		}
+		this->is_open = false;
+		return true;
+	}
+
+	// ---- Moving lines: many at once (one at a time, all those below would move each time) ----
+	// The lines first..mid - 1 go after the last one, so that line mid becomes line first.
+	sub rotate(var first: u32, var mid: u32) {
+		var end: u32 = this->lines.size();
+		if (first == mid or mid == end)
+			return;
+		const SIZE: u32 = sizeof(std::String);
+		var data: std::String* = this->lines.data();
+		var kept: void* = std::malloc((mid - first) * SIZE);
+		if (kept == null) {
+			for (var i: u32 = mid; i < end; i++)		// (no memory: the slow way)
+				this->lines.insert(first + i - mid, this->lines.remove(i));
+			return;
+		}
+		std::memcpy(kept, data + first, (mid - first) * SIZE);
+		std::memcpy(data + first, data + mid, (end - mid) * SIZE);
+		std::memcpy(data + first + (end - mid), kept, (mid - first) * SIZE);
+		std::free(kept);
+	}
+	sub remove_lines(var first: u32, var count: u32) {
+		this->rotate(first, first + count);
+		for (var i: u32 = 0; i < count; i++)
+			this->lines.pop();
+	}
+
+	// ---- Changes ----
+	sub insert_char(var at: const ref Position, var c: u8) {
+		this->replaced(at.y, 1, 1);
+		ref line = this->lines[at.y];
+		if (at.x >= line.len()) {
+			line.addChar(c);
+			return;
+		}
+		var changed: std::String = line.new_substr(0, cast<i32>(at.x));
+		changed.addChar(c);
+		changed.add(line.new_substr(at.x));
+		line = changed;
+	}
+	// text (which can have several lines) at a place. Where it ends.
+	sub insert(var at: const ref Position, var text: const ref std::String) -> Position {
+		var count: u32 = count_ends(text);
+		this->replaced(at.y, 1, count + 1);
+		var tail: std::String = this->lines[at.y].new_substr(at.x);
+		this->lines[at.y].substr(0, cast<i32>(at.x));
+		var first_end: i32 = text.indexOf(cast<u8>('\n'));
+		if (first_end < 0)
+			first_end = cast<i32>(text.len());
+		this->lines[at.y].addBytes(text.c_str(), cast<u32>(first_end));
+		if (count > 0)
+			this->put_lines(at.y + 1, text, cast<u32>(first_end) + 1, count);
+		var y: u32 = at.y + count;
+		var end: Position(this->lines[y].len(), y);
+		this->lines[y].add(tail);
+		return end;
+	}
+	// text's lines before line y (its size: at the end).
+	sub insert_lines(var y: u32, var text: const ref std::String) {
+		var count: u32 = count_ends(text) + 1;
+		this->replaced(y, 0, count);
+		this->put_lines(y, text, 0, count);
+	}
+	// The count lines of text from character start on, before line y.
+	sub put_lines(var y: u32, var text: const ref std::String, var start: u32, var count: u32) {
+		var old_end: u32 = this->lines.size();
+		this->lines.reserve(old_end + count);
+		for (var i: u32 = 0; i < count; i++) {
+			var found: i32 = text.indexOf(cast<u8>('\n'), start);
+			var end: u32 = found < 0 ? text.len() : cast<u32>(found);
+			this->lines.push("");
+			this->lines.back().addBytes(text.c_str() + start, end - start);
+			start = end + 1;
+		}
+		this->rotate(y, old_end);
+	}
+	// What is from a to b (not b's character): copied, or deleted.
+	readonly sub copy(var a: const ref Position, var b: const ref Position) -> std::String {
+		if (a.y == b.y)
+			return this->lines[a.y].new_substr(a.x, cast<i32>(b.x));
+		var text: std::String = this->lines[a.y].new_substr(a.x);
+		for (var y: u32 = a.y + 1; y <= b.y; y++) {
+			text.addChar('\n');
+			if (y < b.y) text.add(this->lines[y]);
+			else         text.add(this->lines[y].new_substr(0, cast<i32>(b.x)));
+		}
+		return text;
+	}
+	sub erase(var a: const ref Position, var b: const ref Position) {
+		this->replaced(a.y, b.y - a.y + 1, 1);
+		var line: std::String = this->lines[a.y].new_substr(0, cast<i32>(a.x));
+		line.add(this->lines[b.y].new_substr(b.x));
+		this->lines[a.y] = line;
+		this->remove_lines(a.y + 1, b.y - a.y);
+	}
+	// Whole lines, each with a '\n' after it.
+	readonly sub copy_lines(var y: u32, var count: u32) -> std::String {
+		var size: u32 = count;
+		for (var i: u32 = 0; i < count; i++)
+			size += this->lines[y + i].len();
+		var text: std::String;
+		text.reserve(size);
+		for (var i: u32 = 0; i < count; i++) {
+			const ref line = this->lines[y + i];
+			text.addBytes(line.c_str(), line.len());
+			text.addChar('\n');
+		}
+		return text;
+	}
+	// count lines go, and new_count will come there. What undo needs is those lines themselves.
+	sub cut_lines(var y: u32, var count: u32, var new_count: u32) {
+		if (this->is_open) {
+			this->replaced(y, count, new_count);
+			this->remove_lines(y, count);
+			return;
+		}
+		this->touch(y, 0xFFFFFFFF);
+		this->forget_undone();
+		this->add_change(y, new_count);
+		this->take_lines(y, count, this->changes.back().lines);
+	}
+	sub erase_lines(var y: u32, var count: u32) {
+		if (count == this->lines.size()) {
+			this->replace_lines(y, count, "");
+			return;
+		}
+		this->cut_lines(y, count, 0);
+	}
+	// count lines become one.
+	sub replace_lines(var y: u32, var count: u32, var line: const ref std::String) {
+		var copy: std::String = line; // (it may be one of them)
+		this->cut_lines(y, count, 1);
+		this->lines.insert(y, copy);
+	}
+};

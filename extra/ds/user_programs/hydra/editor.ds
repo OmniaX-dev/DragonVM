@@ -1,0 +1,1054 @@
+// editor.ds - the editor itself: what the keys do, and what the screen shows.
+#import("libstd")
+#include(files.ds)
+#include(text.ds)
+#include(motions.ds)
+#include(prompt.ds)
+#include(settings.ds)
+
+alias Gfx = std::video::Console;
+
+class Editor {
+	priv var m_console: Gfx* = null;
+	priv var m_running: bool = true;
+	priv var E: Editor;
+	priv var m_bgcol: u8 = std::video::Colors.Black;
+	priv var m_fgcol: u8 = std::video::Colors.Green;
+
+	priv var m_text: TextBuffer;
+	priv var m_settings: Settings;
+
+	// What render() draws again: the lines m_text says, or everything when the view scrolled since
+	// the last time, or the line numbers take another width (m_drawn_*: as it was).
+	priv const LAST_LINE: u32 = 0xFFFFFFFF;
+	priv var m_drawn_row_off: u32 = 0;
+	priv var m_drawn_col_off: u32 = 0;
+	priv var m_drawn_gutter: u32 = 0;
+
+	// What the keys do: run commands, type in the text, or answer what the message bar asks.
+	priv enum Modes: u32 { Command = 0, Insert = 1, AskPath = 2, AskReplace = 3, AskCommand = 4, AskSearch = 5 };
+	priv var m_mode: Modes = Modes.Command;
+	priv var m_mode_before: Modes = Modes.Command;	// (where an answer leads back)
+	priv var m_prompt: Prompt;
+
+	// The command being typed, as far as it goes: "2d" of "2d3w".
+	priv var m_count: u32 = 0;				// 0: none
+	priv var m_operator: u8 = 0;			// d, c or y, waiting for a movement
+	priv var m_operator_count: u32 = 0;
+	priv var m_prefix: u8 = 0;				// g or r, waiting for another character
+	priv var m_typed: std::String;
+
+	// Up and down go through shorter lines without losing the column: m_wanted_x, as long as the
+	// cursor is still where the last one left it.
+	priv var m_wanted_x: u32 = 0;
+	priv var m_wanted_at: Position;
+
+	priv var m_searched: std::String;		// for n and N
+
+	// The save that the message bar is asking about.
+	priv var m_save_path: std::String;
+	priv var m_save_moves: bool = true;		// the new path is the one being edited from then on
+	priv var m_quit_after: bool = false;
+
+	priv const TAB_WIDTH: u32 = 4;
+
+	priv struct Editor {
+		var cx: u32 = 0;
+		var cy: u32 = 0;
+		var row_off: u32 = 0;
+		var col_off: u32 = 0;
+		var screen_w: u32 = 0;
+		var screen_h: u32 = 0;
+		var text_rows: u32 = 0;
+		var quit_armed: bool = false;
+		var path: std::String;
+		var msg: std::String;
+	};
+
+	sub new(var console: ref Gfx) {
+		m_console = &console;
+		E.screen_w = console.get_console_width();
+		E.screen_h = console.get_console_height();
+		E.text_rows = E.screen_h - 2; // 2 for status + message rows
+		var nothing: std::Vector<std::String>;
+		m_text.set(nothing); // (an empty line: there is always one)
+	}
+	// The file to edit. lines: what is in it. is_new: there is none yet, the first save makes it.
+	sub set_file(var path: const ref std::String, var lines: ref std::Vector<std::String>, var is_new: bool) {
+		E.path = path;
+		m_text.set(lines);
+		E.cx = 0;
+		E.cy = 0;
+		E.msg = is_new ? "New file: the first save makes it." : "";
+	}
+	// The settings file's, for the whole session (:set changes them until hydra ends).
+	sub load_settings(var path: const ref std::String) {
+		var problem: std::String = m_settings.load(path);
+		if (not problem.empty())
+			E.msg = problem;
+	}
+	sub run() -> i32 {
+		while(m_running) {
+			render();
+			read_input();
+		}
+		m_console->clear(std::video::Colors.Black);
+		return 0;
+	}
+	priv sub read_input() {
+		var evt: std::KeyEvent;
+		if (std::read_key(evt) != 0 or not process_key(evt)) {	// waits; Pressed and Text by default
+			m_running = false;
+			return;
+		}
+		// What else is already there, before drawing again (a letter is two events).
+		while (m_running and std::read_key(evt, false) == 0)
+			m_running = process_key(evt);
+	}
+	// A key that types something sends two events: Pressed (the key) and Text (the character).
+	// Characters are taken from Text; shortcuts and special keys from Pressed. false: quit.
+	priv sub process_key(var evt: const ref std::KeyEvent) -> bool {
+		// Ctrl, Shift, ... send a Pressed of their own: without this, the Ctrl of the second
+		// Ctrl+Q would already disarm it.
+		if (is_modifier_key(evt))
+			return true;
+
+		m_text.touch(E.cy, E.cy); // the line the cursor leaves, and the one it ends up on
+		defer m_text.touch(E.cy, E.cy);
+
+		if (is_asking()) {
+			process_answer(evt);
+			return m_running;
+		}
+		E.msg.clear(); // any key clears the previous message
+
+		if (evt.kind == std::KeyEventKinds.Text) {
+			E.quit_armed = false;
+			if (not std::isprint(evt.code))
+				return true;
+			if (m_mode == Modes.Insert) {
+				m_text.insert_char(cursor(), cast<u8>(evt.code));
+				E.cx++;
+			}
+			else
+				command_char(cast<u8>(evt.code));
+			keep_cursor_in_text();
+			return m_running;
+		}
+
+		// (A command is undone at once. What is typed between two movements, too.)
+		if (m_mode == Modes.Command)
+			m_text.begin_step(cursor());
+		if (evt.has(std::KeyModifiers.Ctrl) and evt.code == std::data::KeyCodes.LowerCase_q) {
+			if (m_text.is_modified() and not E.quit_armed) {
+				E.quit_armed = true;
+				E.msg = "Unsaved changes! Ctrl+Q again to quit, Ctrl+S to save.";
+				return true;
+			}
+			return false;
+		}
+		E.quit_armed = false;
+		if (evt.has(std::KeyModifiers.Ctrl)) {
+			forget_command();
+			ctrl_key(evt);
+		}
+		else
+			special_key(evt.code);
+		keep_cursor_in_text();
+		return true;
+	}
+	// The same in both modes.
+	priv sub ctrl_key(var evt: const ref std::KeyEvent) {
+		switch (evt.code) {
+			is std::data::KeyCodes.LowerCase_s or std::data::KeyCodes.UpperCase_S {
+				if (E.path.empty() or evt.has(std::KeyModifiers.Shift))
+					ask_path("Save as: ", E.path);
+				else
+					save(E.path);
+			}
+			is std::data::KeyCodes.LowerCase_o { open_line(E.cy + 1); }
+			is std::data::KeyCodes.LowerCase_v { paste_at_cursor(); }
+			is std::data::KeyCodes.LowerCase_r { undo(1, true); }
+			is std::data::KeyCodes.Home { move_to(0, 0); }
+			is std::data::KeyCodes.End { move_to(LAST_LINE, m_text.lines.size() - 1); }
+			is std::data::KeyCodes.LeftArrow { // (at the start / end of a line: on to the next one)
+				if (E.cx == 0) cursor_left();
+				else           move_to(word_start(m_text.lines[E.cy], E.cx), E.cy);
+			}
+			is std::data::KeyCodes.RightArrow {
+				if (E.cx >= last_x()) cursor_right();
+				else                  move_to(word_end(m_text.lines[E.cy], E.cx), E.cy);
+			}
+			is std::data::KeyCodes.Backspace {
+				if (E.cx == 0) backspace();
+				else           erase(Position.new(word_start(m_text.lines[E.cy], E.cx), E.cy), cursor());
+			}
+			is std::data::KeyCodes.Delete {
+				if (E.cx == m_text.lines[E.cy].len()) delete_char();
+				else                                  erase(cursor(), Position.new(word_end(m_text.lines[E.cy], E.cx), E.cy));
+			}
+		}
+	}
+	priv sub special_key(var code: u32) {
+		var insert: bool = m_mode == Modes.Insert;
+		switch (code) {
+			is std::data::KeyCodes.Escape {
+				if (insert) {
+					m_mode = Modes.Command;
+					if (E.cx > 0) E.cx--; // (onto the last character typed)
+				}
+			}
+			is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+				if (insert)
+					set_cursor(m_text.insert(cursor(), "\n"));
+				else if (E.cy + 1 < m_text.lines.size())
+					move_to(first_nonblank(m_text.lines[E.cy + 1]), E.cy + 1);
+			}
+			is std::data::KeyCodes.Backspace {
+				if (insert) backspace();
+				else        cursor_left();
+			}
+			is std::data::KeyCodes.Delete { delete_char(); }
+			is std::data::KeyCodes.Tab {
+				if (insert)
+					set_cursor(m_text.insert(cursor(), "    "));
+			}
+			is std::data::KeyCodes.UpArrow { move_rows(-1); }
+			is std::data::KeyCodes.DownArrow { move_rows(1); }
+			is std::data::KeyCodes.PageUp { scroll_page(-1); }
+			is std::data::KeyCodes.PageDown { scroll_page(1); }
+			is std::data::KeyCodes.Home { move_to(0, E.cy); }
+			is std::data::KeyCodes.End { move_to(LAST_LINE, E.cy); }
+			is std::data::KeyCodes.LeftArrow { cursor_left(); }
+			is std::data::KeyCodes.RightArrow { cursor_right(); }
+			else { return; } // (a character: its Text comes next, maybe in the middle of a command)
+		}
+		forget_command();
+	}
+
+	// ---- The cursor ----
+	priv sub cursor() -> Position { return Position.new(E.cx, E.cy); }
+	priv sub set_cursor(var p: const ref Position) {
+		E.cx = p.x;
+		E.cy = p.y;
+	}
+	// The cursor somewhere else, with a key: what is typed next is undone apart.
+	priv sub move_to(var x: u32, var y: u32) {
+		E.cy = y;
+		E.cx = x;
+		keep_cursor_in_text();
+		m_text.begin_step(cursor());
+	}
+	// The last place for it in its line: on the last character, or after it when typing.
+	priv sub last_x() -> u32 {
+		var len: u32 = m_text.lines[E.cy].len();
+		return m_mode == Modes.Command and len > 0 ? len - 1 : len;
+	}
+	priv sub keep_cursor_in_text() {
+		if (E.cy >= m_text.lines.size())
+			E.cy = m_text.lines.size() - 1;
+		var last: u32 = last_x();
+		if (E.cx > last)
+			E.cx = last;
+	}
+	priv sub wanted_x() -> u32 { return m_wanted_at.is(cursor()) ? m_wanted_x : E.cx; }
+	priv sub move_wanting(var x: u32, var y: u32) {
+		move_to(x, y);
+		m_wanted_x = x;
+		m_wanted_at = cursor();
+	}
+	priv sub move_rows(var rows: i32) {
+		var y: i32 = cast<i32>(E.cy) + rows;
+		if (y < 0)
+			y = 0;
+		if (y >= cast<i32>(m_text.lines.size()))
+			y = cast<i32>(m_text.lines.size()) - 1;
+		move_wanting(wanted_x(), cast<u32>(y));
+	}
+	// A page up (-1) or down: the view moves, and the cursor stays in its row.
+	priv sub scroll_page(var direction: i32) {
+		var rows: i32 = direction * cast<i32>(E.text_rows - 1);
+		var top: i32 = cast<i32>(E.row_off) + rows;
+		if (top < 0)
+			top = 0;
+		if (top < cast<i32>(m_text.lines.size()))
+			E.row_off = cast<u32>(top);
+		move_rows(rows);
+	}
+	priv sub cursor_left() { // wraps to the end of the previous line
+		if (E.cx > 0)
+			move_to(E.cx - 1, E.cy);
+		else if (E.cy > 0)
+			move_to(LAST_LINE, E.cy - 1);
+	}
+	priv sub cursor_right() { // wraps to the start of the next line
+		if (E.cx < last_x())
+			move_to(E.cx + 1, E.cy);
+		else if (E.cy + 1 < m_text.lines.size())
+			move_to(0, E.cy + 1);
+	}
+
+	// ---- Commands: [count] command, or [count] operator [count] movement ----
+	priv sub forget_command() {
+		m_count = 0;
+		m_operator = 0;
+		m_operator_count = 0;
+		m_prefix = 0;
+		m_typed.clear();
+	}
+	// How many times: 2d3w is 6 words.
+	priv sub has_count() -> bool { return m_count > 0 or m_operator_count > 0; }
+	priv sub count() -> u32 { return (m_count > 0 ? m_count : 1) * (m_operator_count > 0 ? m_operator_count : 1); }
+
+	priv sub command_char(var c: u8) {
+		m_text.begin_step(cursor());
+		m_typed.addChar(c);
+		if (m_prefix == 0 and ((c >= '1' and c <= '9') or (c == '0' and m_count > 0))) {
+			if (m_count < 10000)
+				m_count = m_count * 10 + (c - '0');
+			return;
+		}
+		if (m_prefix == 0 and (c == 'g' or (c == 'r' and m_operator == 0))) {
+			m_prefix = c;
+			return;
+		}
+		if (m_prefix == 0 and m_operator == 0 and (c == 'd' or c == 'c' or c == 'y')) {
+			m_operator = c;
+			m_operator_count = m_count;
+			m_count = 0;
+			return;
+		}
+		if (m_prefix == 'r')
+			replace_chars(c);
+		else if (m_operator != 0)
+			run_operator(c);
+		else if (not run_movement(c) and m_prefix == 0)
+			run_command(c);
+		forget_command();
+	}
+	// Where a movement leads (lines: an operator takes whole lines with it; inclusive: also the
+	// character there). false: c isn't one, or it can't go there. (gg: after the prefix g.)
+	priv sub find_movement(var c: u8, var to: ref Position, var lines: ref bool, var inclusive: ref bool) -> bool {
+		const ref line = m_text.lines[E.cy];
+		var n: u32 = count();
+		var last: u32 = m_text.lines.size() - 1;
+		to = cursor();
+		lines = false;
+		inclusive = false;
+		if (m_prefix == 'g') {
+			if (c != 'g')
+				return false;
+			lines = true;
+			to.y = n - 1 < last ? n - 1 : last;
+			to.x = first_nonblank(m_text.lines[to.y]);
+			return true;
+		}
+		switch (c) {
+			is 'h' { to.x = E.cx > n ? E.cx - n : 0; }
+			is 'l' or ' ' { to.x = E.cx + n < line.len() ? E.cx + n : line.len(); }
+			is 'j' {
+				lines = true;
+				if (E.cy == last)
+					return false;
+				to.y = E.cy + n < last ? E.cy + n : last;
+				to.x = wanted_x();
+			}
+			is 'k' {
+				lines = true;
+				if (E.cy == 0)
+					return false;
+				to.y = E.cy > n ? E.cy - n : 0;
+				to.x = wanted_x();
+			}
+			is 'w' { for (var i: u32 = 0; i < n; i++) next_word(m_text, to); }
+			is 'b' {
+				for (var i: u32 = 0; i < n; i++) {
+					if (to.x == 0 and to.y == 0) {
+						if (i == 0 and m_operator != 0)
+							return false; // (already at the start: db and cb do nothing)
+						break;
+					}
+					previous_word(m_text, to);
+				}
+			}
+			is 'e' {
+				inclusive = true;
+				for (var i: u32 = 0; i < n; i++) end_of_word(m_text, to);
+			}
+			is '0' { to.x = 0; }
+			is '^' { to.x = first_nonblank(line); }
+			is '$' {
+				inclusive = true;
+				to.y = E.cy + n - 1 < last ? E.cy + n - 1 : last;
+				to.x = m_text.lines[to.y].len();
+			}
+			is 'G' {
+				lines = true;
+				to.y = has_count() and n - 1 < last ? n - 1 : last;
+				to.x = first_nonblank(m_text.lines[to.y]);
+			}
+			is 'n' or 'N' {
+				if (m_searched.empty()) {
+					E.msg = "Nothing searched yet: /text";
+					return false;
+				}
+				for (var i: u32 = 0; i < n; i++) {
+					if (not (c == 'n' ? find_next(m_text, m_searched, to) : find_previous(m_text, m_searched, to))) {
+						E.msg = "Not found: ";
+						E.msg.add(m_searched);
+						return false;
+					}
+				}
+			}
+			else { return false; }
+		}
+		return true;
+	}
+	priv sub run_movement(var c: u8) -> bool {
+		var to: Position;
+		var lines: bool = false;
+		var inclusive: bool = false;
+		if (not find_movement(c, to, lines, inclusive))
+			return false;
+		if (c == 'j' or c == 'k')
+			move_wanting(to.x, to.y);
+		else if (c == '$')
+			move_wanting(LAST_LINE, to.y); // (then j and k go to the ends, too)
+		else
+			move_to(to.x, to.y);
+		return true;
+	}
+
+	// d, c or y, with what c says: a movement, or the operator's own letter (lines: "dd").
+	priv sub run_operator(var c: u8) {
+		var from: Position = cursor();
+		var to: Position = from;
+		var lines: bool = false;
+		var inclusive: bool = false;
+		if (c == m_operator and m_prefix == 0) {
+			lines = true;
+			to.y = E.cy + count() - 1;
+			if (to.y >= m_text.lines.size())
+				to.y = m_text.lines.size() - 1;
+		}
+		else if (c == 'w' and m_operator == 'c' and from.x < m_text.lines[from.y].len() and char_class(m_text.lines[from.y].at(from.x)) != 0) {
+			// cw is the word without the spaces after it.
+			inclusive = true;
+			to.x = run_end(m_text.lines[to.y], to.x) - 1;
+			for (var i: u32 = 1; i < count(); i++)
+				end_of_word(m_text, to);
+		}
+		else if (not find_movement(c, to, lines, inclusive))
+			return;
+		if (to.is_before(from)) {
+			var other: Position = from;
+			from = to;
+			to = other;
+		}
+		if (lines) {
+			operate_on_lines(m_operator, from.y, to.y - from.y + 1);
+			return;
+		}
+		// The last word of a line: not the end of the line, too (unless the line is empty).
+		if (c == 'w' and to.y > from.y and to.x <= first_nonblank(m_text.lines[to.y])) {
+			to.x = 0;
+			if (not m_text.lines[to.y - 1].empty()) {
+				to.y--;
+				to.x = m_text.lines[to.y].len();
+			}
+		}
+		if (inclusive and to.x < m_text.lines[to.y].len())
+			to.x++;
+		// vim's rules for a movement to another line. At the start of a line: the end of the one
+		// before. And whole lines, if nothing but spaces would be left of them.
+		if (to.y > from.y) {
+			var at_start: bool = from.x <= first_nonblank(m_text.lines[from.y]);
+			var whole: bool = false;
+			if (to.x == 0 and not inclusive) {
+				to.y--;
+				to.x = m_text.lines[to.y].len();
+				whole = at_start;
+			}
+			const ref last = m_text.lines[to.y];
+			if (m_operator == 'd' and to.y > from.y and at_start and first_nonblank(last.new_substr(to.x)) == last.len() - to.x)
+				whole = true;
+			if (whole) {
+				operate_on_lines(m_operator, from.y, to.y - from.y + 1);
+				return;
+			}
+		}
+		operate(m_operator, from, to);
+	}
+	// What d and c take away is in the clipboard, as what y copies.
+	priv sub operate(var op: u8, var from: const ref Position, var to: const ref Position) {
+		if (from.is_before(to)) {
+			to_clipboard(m_text.copy(from, to));
+			if (op != 'y')
+				m_text.erase(from, to);
+		}
+		set_cursor(from);
+		if (op == 'c')
+			m_mode = Modes.Insert;
+	}
+	priv sub operate_on_lines(var op: u8, var y: u32, var count: u32) {
+		to_clipboard(m_text.copy_lines(y, count));
+		if (op == 'y')
+			E.cy = y;
+		else if (op == 'c') {
+			m_text.replace_lines(y, count, "");
+			set_cursor(Position.new(0, y));
+			m_mode = Modes.Insert;
+		}
+		else {
+			m_text.erase_lines(y, count);
+			E.cy = y < m_text.lines.size() ? y : m_text.lines.size() - 1;
+			E.cx = first_nonblank(m_text.lines[E.cy]);
+		}
+		if (count > 2 and E.msg.empty())
+			E.msg.add(count).add(op == 'y' ? " lines copied." : " lines deleted.");
+	}
+
+	priv sub run_command(var c: u8) {
+		const ref line = m_text.lines[E.cy];
+		var n: u32 = count();
+		var lines_left: u32 = m_text.lines.size() - E.cy;
+		switch (c) {
+			is 'i' { insert_at(E.cx); }
+			is 'a' { insert_at(E.cx + 1); }
+			is 'I' { insert_at(first_nonblank(line)); }
+			is 'A' { insert_at(line.len()); }
+			is 'o' { open_line(E.cy + 1); }
+			is 'O' { open_line(E.cy); }
+
+			is 'x' { erase(cursor(), Position.new(E.cx + n < line.len() ? E.cx + n : line.len(), E.cy)); }
+			is 'X' { erase(Position.new(E.cx > n ? E.cx - n : 0, E.cy), cursor()); }
+			is 's' {
+				erase(cursor(), Position.new(E.cx + n < line.len() ? E.cx + n : line.len(), E.cy));
+				m_mode = Modes.Insert;
+			}
+			is 'D' { operate('d', cursor(), Position.new(line.len(), E.cy)); }
+			is 'C' { operate('c', cursor(), Position.new(line.len(), E.cy)); }
+			is 'S' { operate_on_lines('c', E.cy, n < lines_left ? n : lines_left); }
+			is 'Y' { operate_on_lines('y', E.cy, n < lines_left ? n : lines_left); }
+			is 'J' { join_lines(n > 1 ? n : 2); }
+
+			is 'p' { paste(true, n); }
+			is 'P' { paste(false, n); }
+			is 'u' { undo(n, false); }
+
+			is ':' { ask(Modes.AskCommand, ":", ""); }
+			is '/' { ask(Modes.AskSearch, "/", ""); }
+			else {
+				E.msg = "Not a command: ";
+				E.msg.add(m_typed);
+			}
+		}
+	}
+
+	// ---- Changing the text ----
+	priv sub insert_at(var x: u32) {
+		m_mode = Modes.Insert;
+		move_to(x, E.cy);
+	}
+	priv sub erase(var from: const ref Position, var to: const ref Position) {
+		if (from.is_before(to))
+			m_text.erase(from, to);
+		set_cursor(from);
+	}
+	// The character before the cursor, or the end of the line before.
+	priv sub backspace() {
+		if (E.cx > 0)
+			erase(Position.new(E.cx - 1, E.cy), cursor());
+		else if (E.cy > 0)
+			erase(Position.new(m_text.lines[E.cy - 1].len(), E.cy - 1), cursor());
+	}
+	priv sub delete_char() {
+		if (E.cx < m_text.lines[E.cy].len())
+			erase(cursor(), Position.new(E.cx + 1, E.cy));
+		else if (E.cy + 1 < m_text.lines.size())
+			erase(cursor(), Position.new(0, E.cy + 1));
+	}
+	// A new empty line, which becomes line `at`, to type in (no line is split).
+	priv sub open_line(var at: u32) {
+		m_text.insert_lines(at, "");
+		set_cursor(Position.new(0, at));
+		m_mode = Modes.Insert;
+	}
+	priv sub replace_chars(var c: u8) {
+		var n: u32 = count();
+		if (E.cx + n > m_text.lines[E.cy].len())
+			return;
+		var line: std::String = m_text.lines[E.cy];
+		for (var i: u32 = 0; i < n; i++)
+			line.at(E.cx + i) = c;
+		m_text.replace_lines(E.cy, 1, line);
+		E.cx += n - 1;
+	}
+	// count lines in one, a space where each ended.
+	priv sub join_lines(var count: u32) {
+		if (E.cy + count > m_text.lines.size())
+			count = m_text.lines.size() - E.cy;
+		if (count < 2)
+			return;
+		var joined: std::String = m_text.lines[E.cy];
+		for (var i: u32 = 1; i < count; i++) {
+			joined.rtrim();
+			E.cx = joined.len();
+			const ref next = m_text.lines[E.cy + i];
+			var rest: std::String = next.new_substr(first_nonblank(next));
+			if (not joined.empty() and not rest.empty())
+				joined.addChar(' ');
+			joined.add(rest);
+		}
+		m_text.replace_lines(E.cy, count, joined);
+	}
+	priv sub undo(var count: u32, var again: bool) {
+		var to: Position = cursor();
+		for (var i: u32 = 0; i < count; i++) {
+			if (again ? m_text.redo(to) : m_text.undo(to))
+				continue;
+			if (i == 0)
+				E.msg = again ? "Nothing to do again." : "Nothing to undo.";
+			break;
+		}
+		set_cursor(to);
+	}
+
+	// ---- The clipboard: DragonOS's, so it's the same in every program ----
+	priv sub to_clipboard(var text: const ref std::String) {
+		var r: i32 = std::clipboard::set(text);
+		if (r >= 0)
+			return;
+		E.msg = "Not in the clipboard: ";
+		E.msg.add(std::error_name(r)).add(".");
+	}
+	priv sub from_clipboard(var out: ref std::String) -> bool {
+		var r: i32 = std::clipboard::get(out);
+		if (r < 0)
+			E.msg = std::error_name(r);
+		else if (r == 0)
+			E.msg = "There is no text in the clipboard.";
+		return r > 0;
+	}
+	// p, P: whole lines (a text that ends with a '\n') go after the cursor's line or before it, the
+	// rest after the cursor or before it.
+	priv sub paste(var after: bool, var count: u32) {
+		var text: std::String;
+		if (not from_clipboard(text))
+			return;
+		var lines: bool = text.endsWith("\n");
+		const MAX: u32 = 4194304;
+		if (count > MAX / text.len() + 1) {
+			E.msg = "That's too much.";
+			return;
+		}
+		var all: std::String;
+		all.reserve(text.len() * count);
+		for (var i: u32 = 0; i < count; i++)
+			all.add(text);
+		if (lines) {
+			all.substr(0, cast<i32>(all.len() - 1));
+			var y: u32 = after ? E.cy + 1 : E.cy;
+			m_text.insert_lines(y, all);
+			set_cursor(Position.new(first_nonblank(m_text.lines[y]), y));
+			return;
+		}
+		var from: Position = cursor();
+		if (after and from.x < m_text.lines[from.y].len())
+			from.x++;
+		var end: Position = m_text.insert(from, all);
+		if (end.y > from.y)
+			set_cursor(from);
+		else
+			set_cursor(Position.new(end.x - 1, end.y)); // (on its last character)
+	}
+	// Ctrl+V: as if it was typed.
+	priv sub paste_at_cursor() {
+		var text: std::String;
+		if (from_clipboard(text))
+			set_cursor(m_text.insert(cursor(), text));
+	}
+
+	// ---- What the message bar asks ----
+	priv sub is_asking() -> bool { return m_mode != Modes.Command and m_mode != Modes.Insert; }
+	priv sub ask(var what: Modes, var label: const ref std::String, var text: const ref std::String) {
+		if (not is_asking())
+			m_mode_before = m_mode;
+		m_prompt.open(label, text);
+		m_mode = what;
+	}
+	// A key while it asks.
+	priv sub process_answer(var evt: const ref std::KeyEvent) {
+		if (evt.kind == std::KeyEventKinds.Text) {
+			if (m_mode == Modes.AskReplace) {
+				if (evt.code == 'y' or evt.code == 'Y')
+					save(m_save_path);
+				else
+					ask(Modes.AskPath, "Save as: ", m_save_path); // another name, then
+			}
+			else if (std::isprint(evt.code))
+				m_prompt.type_char(cast<u8>(evt.code));
+			return;
+		}
+		var erased_all: bool = evt.code == std::data::KeyCodes.Backspace and m_prompt.text.empty()
+								and (m_mode == Modes.AskCommand or m_mode == Modes.AskSearch);
+		if (evt.code == std::data::KeyCodes.Escape or erased_all) {
+			if (m_mode == Modes.AskPath or m_mode == Modes.AskReplace)
+				E.msg = "Cancelled.";
+			m_mode = m_mode_before;
+			m_quit_after = false;
+			return;
+		}
+		if (m_mode == Modes.AskReplace)
+			return;
+		if (evt.has(std::KeyModifiers.Ctrl)) {
+			if (evt.code == std::data::KeyCodes.LowerCase_v) {
+				var text: std::String;
+				if (std::clipboard::get(text) > 0)
+					m_prompt.type_line(text);
+			}
+			return;
+		}
+		if (evt.code != std::data::KeyCodes.Return and evt.code != std::data::KeyCodes.KeyPadEnter) {
+			m_prompt.key(evt.code);
+			return;
+		}
+		if (m_mode == Modes.AskPath) {
+			if (not m_prompt.text.empty())
+				save_as(m_prompt.text, false);
+			return;
+		}
+		var asked: Modes = m_mode;
+		m_mode = m_mode_before;
+		if (asked == Modes.AskSearch) {
+			if (not m_prompt.text.empty())
+				m_searched = m_prompt.text;
+			forget_command();
+			run_movement('n');
+		}
+		else
+			run_line(m_prompt.text);
+	}
+
+	// ---- The commands after a ':' ----
+	priv sub run_line(var line: const ref std::String) {
+		var name: std::String = line;
+		name.trim();
+		var path: std::String;
+		var space: i32 = name.indexOf(cast<u8>(' '));
+		if (space >= 0) {
+			path = name.new_substr(cast<u32>(space));
+			path.trim();
+			name.substr(0, space);
+		}
+		if (name.empty())
+			return;
+		if (path.empty() and (name.isInt() or name == "$")) {
+			var y: u32 = m_text.lines.size();
+			if (name != "$" and name[0] != '-' and cast<u32>(name.toInt()) < y)
+				y = cast<u32>(name.toInt());
+			if (y > 0)
+				y--;
+			move_to(first_nonblank(m_text.lines[y]), y);
+			return;
+		}
+		var force: bool = name.endsWith("!");
+		if (force)
+			name.substr(0, cast<i32>(name.len() - 1));
+
+		if (name == "w" or name == "wq" or name == "x") {
+			m_quit_after = name != "w";
+			if (name == "x" and path.empty() and not m_text.is_modified())
+				m_running = false;
+			else if (path.empty() and E.path.empty())
+				ask_path("Save as: ", "");
+			else if (path.empty())
+				save(E.path);
+			else {
+				m_save_moves = E.path.empty(); // (":w other": a copy there, and still this file here)
+				save_to(path, force);
+			}
+		}
+		else if (name == "q" and path.empty()) {
+			if (m_text.is_modified() and not force)
+				E.msg = "Unsaved changes: :wq saves them, :q! drops them.";
+			else
+				m_running = false;
+		}
+		else if (name == "e") {
+			if (path.empty())
+				path = E.path;
+			open_file(path, force);
+		}
+		else if (name == "set" and not force) { // (what comes after it: "line_numbers=true")
+			var problem: std::String = m_settings.set_line(path);
+			if (not problem.empty())
+				E.msg.add(":set: ").add(problem).add(".");
+		}
+		else {
+			E.msg = "Not a command: :";
+			E.msg.add(line);
+		}
+	}
+	// Another file (or the same one again, as it is on the disk).
+	priv sub open_file(var new_path: const ref std::String, var force: bool) {
+		var path: std::String = new_path; // (it may be E.path itself)
+		if (path.empty()) {
+			E.msg = "Which file? :e path";
+			return;
+		}
+		if (m_text.is_modified() and not force) {
+			E.msg = "Unsaved changes: :w saves them, :e! drops them.";
+			return;
+		}
+		var lines: std::Vector<std::String>;
+		var problem: std::String = path_problem(path);
+		var is_new: bool = problem.empty() and not std::fs::exists(path);
+		if (problem.empty() and not is_new)
+			problem = load(path, lines);
+		if (problem.empty())
+			set_file(path, lines, is_new);
+		else {
+			E.msg = path;
+			E.msg.add(": ").add(problem).add(".");
+		}
+	}
+
+	// ---- Saving ----
+	// Ctrl+S, Ctrl+Shift+S, :w without a path.
+	priv sub ask_path(var label: const ref std::String, var path: const ref std::String) {
+		m_save_moves = true;
+		ask(Modes.AskPath, label, path);
+	}
+	// The path that was typed: asks again if it can't be.
+	priv sub save_as(var typed: const ref std::String, var replace: bool) {
+		var path: std::String = typed; // (it may be the prompt's own)
+		var problem: std::String = path_problem(path);
+		if (problem.empty()) {
+			save_to(path, replace);
+			return;
+		}
+		var label: std::String = "Save as (";
+		label.add(problem).add("): ");
+		ask(Modes.AskPath, label, path);
+	}
+	priv sub save_to(var path: const ref std::String, var replace: bool) {
+		var problem: std::String = path_problem(path);
+		if (not problem.empty()) {
+			m_quit_after = false;
+			E.msg = path;
+			E.msg.add(": ").add(problem).add(".");
+			return;
+		}
+		// Another file would be lost (the one being edited is meant to be replaced).
+		if (not replace and std::fs::exists(path) and (E.path.empty() or not std::fs::equivalent(path, E.path))) {
+			var copy: std::String = path;
+			m_save_path = copy;
+			ask(Modes.AskReplace, "", "");
+			return;
+		}
+		save(path);
+	}
+	// The text to the file at path. Then quits, if that was the command.
+	priv sub save(var path: const ref std::String) {
+		var copy: std::String = path; // (path may be E.path itself)
+		if (is_asking())
+			m_mode = m_mode_before;
+		var r: i32 = write_file(copy);
+		var quit: bool = m_quit_after;
+		m_quit_after = false;
+		if (r < 0) {
+			E.msg = "Not saved: ";
+			E.msg.add(std::error_name(r)).add(".");
+			return;
+		}
+		if (m_save_moves or E.path.empty() or std::fs::equivalent(copy, E.path)) {
+			E.path = copy;
+			m_text.mark_saved();
+			E.msg = "Saved.";
+		}
+		else {
+			E.msg = "Written to ";
+			E.msg.add(copy).add(".");
+		}
+		m_save_moves = true;
+		if (quit)
+			m_running = false;
+	}
+	// Into a file next to it first, which then takes its place: if the disk is full, or the machine
+	// stops halfway, the old one is still there.
+	priv sub write_file(var path: const ref std::String) -> i32 {
+		var info: std::fs::FileInfo;
+		var exists: bool = std::fs::stat(path, info) >= 0;
+		if (exists and info.links > 1) // its other names must stay the same file
+			return write_lines(path);
+
+		var temp: std::fs::Path = std::fs::absolute(path).parent_path() / ".hydra-save";
+		var r: i32 = write_lines(temp);
+		if (r >= 0 and exists)
+			r = std::fs::set_permissions(temp, info.permissions);
+		if (r >= 0)
+			r = std::fs::rename(temp, path, true);
+		if (r < 0)
+			std::fs::remove(temp);
+		return r;
+	}
+	priv sub write_lines(var path: const ref std::String) -> i32 {
+		if (m_text.lines.size() == 1 and m_text.lines[0].empty())
+			return std::fs::write_text(path, ""); // an empty text: not a file with an empty line
+		return std::fs::write_lines(path, m_text.lines);
+	}
+
+	priv sub is_modifier_key(var evt: const ref std::KeyEvent) -> bool {
+		if (evt.kind != std::KeyEventKinds.Pressed)
+			return false;
+		return (evt.code >= std::data::KeyCodes.LeftCTRL and evt.code <= std::data::KeyCodes.RightShift)
+			or (evt.code >= std::data::KeyCodes.CapsLock and evt.code <= std::data::KeyCodes.ScrollLock)
+			or evt.code == std::data::KeyCodes.LeftSuper or evt.code == std::data::KeyCodes.RightSuper;
+	}
+
+	// ---- The screen ----
+	sub putc(var x: u32, var y: u32, var c: u8, var inverse: bool) {
+		m_console->fg(inverse ? m_bgcol : m_fgcol).bg(inverse ? m_fgcol : m_bgcol);
+		m_console->xy(x, y).print(c);
+	}
+	// The cell (from the line's start) character x of the line is in: a tab goes on to the next
+	// multiple of TAB_WIDTH, the others take one cell.
+	sub column_of(var line: const ref std::String, var x: u32) -> u32 {
+		var col: u32 = 0;
+		for (var i: u32 = 0; i < x; i++)
+			col += line.at(i) == '\t' ? TAB_WIDTH - col % TAB_WIDTH : 1;
+		return col;
+	}
+	// The cells the line numbers take, with the space after them (0: they aren't shown).
+	sub gutter() -> u32 {
+		if (not m_settings.line_numbers)
+			return 0;
+		var digits: u32 = 3; // (at least: a short text doesn't move when it gets its 10th line)
+		for (var n: u32 = m_text.lines.size() / 1000; n > 0; n /= 10)
+			digits++;
+		return digits + 1;
+	}
+	sub scroll() {
+		var width: u32 = E.screen_w - gutter();
+		var col: u32 = column_of(m_text.lines[E.cy], E.cx);
+		if (E.cy < E.row_off)                 E.row_off = E.cy;
+	    if (E.cy >= E.row_off + E.text_rows)  E.row_off = E.cy - E.text_rows + 1;
+	    if (col < E.col_off)                  E.col_off = col;
+	    if (col >= E.col_off + width)         E.col_off = col - width + 1;
+	}
+	// A whole row with one print: a call per cell (putc) is what costs.
+	// first_x: where it starts, if something else is before it.
+	sub draw_row(var y: u32, var s: const ref std::String, var inverse: bool, var first_x: u32 = 0) {
+		var row: std::String = s;
+		row.addRightPadding(E.screen_w - first_x); // up to the edge, over what was there (past it: not printed)
+		m_console->fg(inverse ? m_bgcol : m_fgcol).bg(inverse ? m_fgcol : m_bgcol);
+		m_console->xy(first_x, y).print(row);
+	}
+	sub draw_line_number(var y: u32, var number: u32, var width: u32) {
+		var text: std::String;
+		text.add(number).addLeftPadding(width - 1);
+		text.addChar(' ');
+		m_console->fg(std::video::Colors.Gray).bg(m_bgcol);
+		m_console->xy(0, y).print(text);
+	}
+	// Row y of the text: its part of the line, and the cursor if it's there.
+	// (Green on black turned around in command mode; yellow when typing.)
+	sub draw_cursor(var x: u32, var y: u32, var c: u8) {
+		if (m_mode != Modes.Insert) {
+			putc(x, y, c, true);
+			return;
+		}
+		m_console->fg(m_bgcol).bg(std::video::Colors.Yellow);
+		m_console->xy(x, y).print(c);
+	}
+	sub draw_text_row(var y: u32) {
+		var file_row: u32 = E.row_off + y;
+		if (file_row >= m_text.lines.size()) {
+			draw_row(y, "~", false); // past the end of the file
+			return;
+		}
+		var left: u32 = gutter();
+		if (left > 0)
+			draw_line_number(y, file_row + 1, left);
+		var end: i32 = cast<i32>(E.col_off + E.screen_w - left);
+		const ref line = m_text.lines[file_row];
+		var row: std::String;
+		if (line.contains(cast<u8>('\t'))) {
+			var all: std::String;
+			for (var i: u32 = 0; i < line.len(); i++) {
+				if (line.at(i) == '\t') all.addRightPadding(all.len() + TAB_WIDTH - all.len() % TAB_WIDTH);
+				else                    all.addChar(line.at(i));
+			}
+			row = all.new_substr(E.col_off, end);
+		}
+		else
+			row = line.new_substr(E.col_off, end);
+		for (var x: u32 = 0; x < row.len(); x++)
+			if (not std::isprint(row.at(x))) row.at(x) = '?';
+		draw_row(y, row, false, left);
+
+		if (file_row == E.cy) { // the cursor: an inverse cell
+			var x: u32 = column_of(line, E.cx) - E.col_off;
+			draw_cursor(left + x, y, x < row.len() ? row.at(x) : ' ');
+		}
+	}
+	sub draw_status_bar() {
+		var right: std::String = m_typed; // (a command that isn't complete yet)
+		right.add("   Ln ").add(E.cy + 1).add(", Col ").add(E.cx + 1).add(" ");
+
+		var mode: Modes = is_asking() ? m_mode_before : m_mode;
+		var left: std::String = mode == Modes.Insert ? " INSERT   " : " COMMAND  ";
+		var room: u32 = E.screen_w - right.len() - 26; // (for the mode and " [modified]")
+		if (E.path.empty())
+			left.add("(no name)");
+		else if (E.path.len() > room) // the end of a long path says more than its start
+			left.add("...").add(E.path.new_substr(E.path.len() - room + 3));
+		else
+			left.add(E.path);
+		if (m_text.is_modified()) left.add(" [modified]");
+
+		if (left.len() + right.len() < E.screen_w)
+			left.addRightPadding(E.screen_w - right.len());
+		left.add(right);
+
+		draw_row(E.text_rows, left, true);
+	}
+	sub draw_message_bar() {
+		var y: u32 = E.text_rows + 1;
+		if (is_asking() and m_mode != Modes.AskReplace) {
+			var x: u32 = 0;
+			auto row = m_prompt.visible(E.screen_w, x);
+			draw_row(y, row, false);
+			putc(x, y, x < row.len() ? row.at(x) : ' ', true);
+		}
+		else if (m_mode == Modes.AskReplace)
+			draw_row(y, "There is a file with that name. Replace it? (y/n)", false);
+		else if (E.msg.empty())
+			draw_row(y, m_mode == Modes.Insert ? "Esc Command mode   ^S Save   ^V Paste   ^Q Quit" : "i Insert   u Undo   / Search   :w Save   :q Quit", false);
+		else
+			draw_row(y, E.msg, false);
+	}
+	sub render() {
+		scroll();
+		var left: u32 = gutter();
+		if (E.row_off != m_drawn_row_off or E.col_off != m_drawn_col_off or left != m_drawn_gutter)
+			m_text.touch(0, LAST_LINE);
+		m_drawn_row_off = E.row_off;
+		m_drawn_col_off = E.col_off;
+		m_drawn_gutter = left;
+
+		for (var y: u32 = 0; y < E.text_rows; y++) {
+			var file_row: u32 = E.row_off + y;
+			if (file_row >= m_text.first_changed and file_row <= m_text.last_changed)
+				draw_text_row(y);
+		}
+		m_text.first_changed = LAST_LINE; // nothing changed since
+		m_text.last_changed = 0;
+
+	    draw_status_bar();
+		draw_message_bar();
+
+	    m_console->present();
+	}
+};

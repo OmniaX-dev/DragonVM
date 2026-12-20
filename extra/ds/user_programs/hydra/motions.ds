@@ -1,0 +1,127 @@
+// motions.ds - where a movement leads, in a text. Nothing changes here.
+#include(text.ds)
+
+// A word: a run of letters, digits and _, or a run of symbols.
+sub char_class(var c: u8) -> u32 { // 0: space, 1: word, 2: symbol
+	if (c == ' ' or c == '\t')
+		return 0;
+	if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c >= 128)
+		return 1;
+	return 2;
+}
+
+// ---- In a line ----
+sub first_nonblank(var l: const ref std::String) -> u32 {
+	var x: u32 = 0;
+	while (x < l.len() and char_class(l.at(x)) == 0) x++;
+	return x;
+}
+// Where the word before x starts / the one after it ends.
+sub word_start(var l: const ref std::String, var x: u32) -> u32 {
+	while (x > 0 and char_class(l.at(x - 1)) == 0) x--;
+	if (x == 0)
+		return 0;
+	var kind: u32 = char_class(l.at(x - 1));
+	while (x > 0 and char_class(l.at(x - 1)) == kind) x--;
+	return x;
+}
+sub word_end(var l: const ref std::String, var x: u32) -> u32 {
+	while (x < l.len() and char_class(l.at(x)) == 0) x++;
+	return run_end(l, x);
+}
+// Where the run of the same kind of characters that x is in ends.
+sub run_end(var l: const ref std::String, var x: u32) -> u32 {
+	if (x >= l.len())
+		return l.len();
+	var kind: u32 = char_class(l.at(x));
+	while (x < l.len() and char_class(l.at(x)) == kind) x++;
+	return x;
+}
+
+// ---- In the text: w, b and e go on to the other lines ----
+sub next_word(var text: const ref TextBuffer, var p: ref Position) {
+	if (p.x < text.lines[p.y].len() and char_class(text.lines[p.y].at(p.x)) != 0)
+		p.x = run_end(text.lines[p.y], p.x);
+	while (true) {
+		const ref l = text.lines[p.y];
+		while (p.x < l.len() and char_class(l.at(p.x)) == 0) p.x++;
+		if (p.x < l.len() or p.y + 1 == text.lines.size())
+			return;
+		p.y++;
+		p.x = 0;
+		if (text.lines[p.y].empty()) // (an empty line is a word, too)
+			return;
+	}
+}
+sub previous_word(var text: const ref TextBuffer, var p: ref Position) {
+	while (true) {
+		const ref l = text.lines[p.y];
+		while (p.x > 0 and char_class(l.at(p.x - 1)) == 0) p.x--;
+		if (p.x > 0) {
+			p.x = word_start(l, p.x);
+			return;
+		}
+		if (p.y == 0)
+			return;
+		p.y--;
+		p.x = text.lines[p.y].len();
+		if (p.x == 0)
+			return;
+	}
+}
+// The last character of the word after p (p's own word, if it isn't at its end).
+sub end_of_word(var text: const ref TextBuffer, var p: ref Position) {
+	p.x++;
+	while (true) {
+		const ref l = text.lines[p.y];
+		while (p.x < l.len() and char_class(l.at(p.x)) == 0) p.x++;
+		if (p.x < l.len()) {
+			p.x = run_end(l, p.x) - 1;
+			return;
+		}
+		if (p.y + 1 == text.lines.size()) {
+			p.x = l.len() > 0 ? l.len() - 1 : 0;
+			return;
+		}
+		p.y++;
+		p.x = 0;
+	}
+}
+
+// ---- Searching ----
+// The next place (or the one before) with what in it, starting again at the other end of the text.
+// false: there is none.
+sub find_next(var text: const ref TextBuffer, var what: const ref std::String, var p: ref Position) -> bool {
+	var count: u32 = text.lines.size();
+	for (var i: u32 = 0; i <= count; i++) {
+		var y: u32 = (p.y + i) % count;
+		const ref l = text.lines[y];
+		var from: u32 = i == 0 ? p.x + 1 : 0;
+		if (from >= l.len())
+			continue;
+		var x: i32 = l.indexOf(what, from);
+		if (x >= 0) {
+			p = Position.new(cast<u32>(x), y);
+			return true;
+		}
+	}
+	return false;
+}
+sub find_previous(var text: const ref TextBuffer, var what: const ref std::String, var p: ref Position) -> bool {
+	var count: u32 = text.lines.size();
+	for (var i: u32 = 0; i <= count; i++) {
+		var y: u32 = (p.y + count - i % count) % count;
+		const ref l = text.lines[y];
+		var last: i32 = -1; // the last one in the line (in p's: before p)
+		var x: i32 = l.indexOf(what, 0);
+		while (x >= 0 and (i > 0 or cast<u32>(x) < p.x)) {
+			last = x;
+			x = cast<u32>(x) + 1 < l.len() ? l.indexOf(what, cast<u32>(x) + 1) : -1;
+		}
+		if (last >= 0) {
+			p = Position.new(cast<u32>(last), y);
+			return true;
+		}
+	}
+	return false;
+}

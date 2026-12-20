@@ -1,0 +1,32 @@
+// files.ds - which files a text can come from, and go to.
+#import("libstd")
+
+// Why a text can't be in a file at path ("": it can, in one that is there or a new one).
+sub path_problem(var path: const ref std::String) -> std::String {
+	var type: std::fs::FileTypes = std::fs::type_of(path);
+	if (type == std::fs::FileTypes.File)
+		return "";
+	if (type == std::fs::FileTypes.Directory)
+		return "it's a directory";
+	if (type == std::fs::FileTypes.Device)
+		return "it's a device";
+	if (path.endsWith("/"))
+		return "a file's name can't end with a /";
+	if (not std::fs::is_dir(std::fs::absolute(path).parent_path()))
+		return "there is no such directory";
+	if (not std::fs::is_valid_file_path(path))
+		return "the name is too long";
+	return "";
+}
+// The file's lines into out: "", or why not.
+sub load(var path: const ref std::String, var out: ref std::Vector<std::String>) -> std::String {
+	var r: i32 = std::fs::read_lines(path, out);
+	if (r < 0)
+		return std::error_name(r);
+	// A 0 in it: a program, an image, ... (and it would end the line for what edits it).
+	for (const ref line in out) {
+		if (std::strlen(line.c_str()) != line.len())
+			return "it isn't a text file";
+	}
+	return "";
+}
