@@ -119,10 +119,11 @@ namespace dynlink {
 
 	// ---- Once per library ----
 
-	// The loaded library name, or MAX_LIBS.
-	sub find(var name: string) -> u32 {
+	// The loaded library name with this ABI, or MAX_LIBS. (After an update of the one in /lib there can be
+	// two: the programs that were running go on with the old one, and new ones get the new one.)
+	sub find(var name: string, var abi: u32) -> u32 {
 		for (var s: u32 = 0; s < proc::MAX_LIBS; s++) {
-			if (g_libs[s].used and std::strcmp(&g_libs[s].name[0], name) == 0)
+			if (g_libs[s].used and g_libs[s].h.abi == abi and std::strcmp(&g_libs[s].name[0], name) == 0)
 				return s;
 		}
 		return proc::MAX_LIBS;
@@ -131,10 +132,8 @@ namespace dynlink {
 	// The library name (with the ABI a program or a library recorded) loaded: its slot in out_slot.
 	// (Not pinned: the caller counts it right away, as a dependency or a user.)
 	sub lib_load(var name: string, var abi: u32, var out_slot: u32*) -> i32 {
-		var found: u32 = find(name);
+		var found: u32 = find(name, abi);
 		if (found != proc::MAX_LIBS) {
-			if (g_libs[found].h.abi != abi)
-				return std::ExecErrors.AbiMismatch;
 			*out_slot = found;
 			return std::Ok;
 		}
