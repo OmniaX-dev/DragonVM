@@ -129,7 +129,7 @@ namespace dragon
 					return tErrors::BadAddress;
 				m_text.assign(m_size > 0 ? reinterpret_cast<const char*>(bytes) : "", m_size);
 				if (m_shared)
-					m_hostRefused = (SDL_SetClipboardText(toHost(m_text).c_str()) != 0);
+					m_hostRefused = !SDL_SetClipboardText(toHost(m_text).c_str());
 				return cast<i32>(m_size);
 			}
 

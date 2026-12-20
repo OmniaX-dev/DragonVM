@@ -46,6 +46,8 @@ namespace dragon
 		{
 			close();
 			m_file.open(path.cpp_str(), std::ios::in | std::ios::out | std::ios::binary);
+			if (!m_file)	// (a write protected file: the writes fail)
+				m_file.open(path.cpp_str(), std::ios::in | std::ios::binary);
 			if (!m_file)
 				return false;
 			m_file.seekg(0, std::ios::end);
