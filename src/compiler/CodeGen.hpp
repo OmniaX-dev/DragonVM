@@ -593,9 +593,10 @@ namespace dscript
 			// taken, how often they are used, in which loop depth, and when they are live) and the
 			// temporaries it needs; pass 2 generates it with the chosen variables in registers.
 			struct OptVar { bool eligible { true }; bool param { false }; double weight { 0 }; int start { 0 }; int end { 0x7FFFFFFF }; };
-			struct OptRetry {};			// pass 2 needed more temporaries than pass 1: no register variables
+			struct OptRetry {};			// pass 2 needed more temporaries than pass 1, or saw other variables: no register variables
 			int m_optPass { 0 };		// 0: off, 1: recording, 2: register variables
 			std::vector<OptVar> m_optVars;
+			std::vector<std::string> m_optNames;	// the variables of pass 1, by optId
 			std::vector<std::string> m_optRegs;	// pass 2: optId -> its register ("" if in memory)
 			int m_optTick { 0 };
 			int m_optMaxDepth { 0 };

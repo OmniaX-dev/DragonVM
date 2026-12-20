@@ -1,0 +1,26 @@
+// A local const ref stays constant when -O compiles the sub a second time: the second pass must
+// choose the same overloads (the readonly operator[] here) and see the same variables.
+// expect-rv: 23
+// dsc-flags: -O
+#import("libcore")
+
+struct Pair { var a: u32 = 0; var b: u32 = 0; var c: u32 = 0; };
+struct Table {
+	var n: u32 = 7;
+	sub operator[](var i: u32) -> ref u32 { this->n = 100; return this->n; }
+	readonly inline sub value() -> const ref u32 { return this->n; }
+	readonly inline sub operator[](var i: u32) -> const ref u32 { return this->value(); }
+};
+sub make(var n: u32) -> Pair { var p: Pair; p.a = n; return p; }
+
+sub main() -> i32 {
+	var total: u32 = 0;
+	var table: Table;
+	const ref t = table;
+	for (var i: u32 = 0; i < 3; i++) {
+		total += t[i];						// 7: the readonly one
+		var result: Pair = make(i);			// (in memory: never a register)
+		total += result.b;
+	}
+	return total + (table.n == 7 ? 2 : 0);
+}

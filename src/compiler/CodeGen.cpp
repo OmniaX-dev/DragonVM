@@ -4428,7 +4428,7 @@ namespace dscript
 			error(s->a->pos, what + " is a reference: it refers to a variable, not to { ... }");
 		check(s->a, declared != nullptr ? declared->base : nullptr);
 		if (boundReference(s->a) && s->a->type != nullptr && s->a->type->kind == Type::Kind::Pointer)
-			return declared != nullptr ? declared : m_types.pointer(s->a->type->base, s->a->type->constTarget, true);	// (bound by an earlier pass)
+			return declared != nullptr ? declared : m_types.pointer(s->a->type->base, s->refKind == 2 || s->a->type->constTarget, true);	// (bound by an earlier pass)
 		Type* to = declared;
 		if (to == nullptr)
 		{
@@ -10493,6 +10493,7 @@ namespace dscript
 				m_optVars.clear();
 			if (m_optPass == 1)
 			{
+				m_optNames.clear();
 				m_lowRegs.clear();
 				m_lowOpaque = false;
 			}
@@ -10631,6 +10632,11 @@ namespace dscript
 		if (m_optPass == 0)
 			return;
 		v->optId = (int)m_optVars.size();
+		// (Pass 2 gives a variable the register of pass 1's with the same number: they must be the same one.)
+		if (m_optPass == 2 && ((size_t)v->optId >= m_optNames.size() || m_optNames[v->optId] != v->name))
+			throw OptRetry {};
+		if (m_optPass == 1)
+			m_optNames.push_back(v->name);
 		OptVar o;
 		o.start = m_optTick++;
 		o.param = functionParam;
