@@ -2913,7 +2913,7 @@ sub start_clock() {
 | CMOS, interrupt vector, keyboard, timer, random, CPU control, the video card's memory, the disk interface | `src/hardware/VirtualIODevices.*` |
 | The disks themselves | `src/hardware/VirtualHardDrive.*` |
 | The video card's logic and the screen | `src/hardware/VirtualDisplay.*` |
-| Serial port, network card, crypto device | `src/hardware/SerialPort.*`, `NetworkCard.*`, `CryptoDevice.*` |
+| Serial port, network card, crypto device, clipboard | `src/hardware/SerialPort.*`, `NetworkCard.*`, `CryptoDevice.*`, `ClipboardDevice.*` |
 | Every address, opcode, register number, default value | `src/tools/GlobalData.hpp` (namespace `dragon::data`) |
 | Putting a machine together, the reset, the main loop | `src/runtime/DragonRuntime.*` |
 | The machine file | `src/runtime/ConfigLoader.*` |
@@ -2937,7 +2937,8 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 - | 0x010006F0 – 0x010006FF: unmapped
 0x01000700 – 0x0100073F | Network card | [Network card](#vm-network)
 0x01000740 – 0x0100075F | Crypto device | [Crypto device](#vm-crypto)
-- | 0x01000760 – 0x0100087F: unmapped
+0x01000760 – 0x0100077F | Clipboard | [Clipboard](#vm-clipboard)
+- | 0x01000780 – 0x0100087F: unmapped
 0x01000880 – 0x010008FF | Disk interface | [Disks](#vm-disk)
 0x01000900 – 0x010009FF | Video card | Its registers; the video memory isn't visible to the CPU. [Video](#vm-video)
 0x01000A00 – 0x01000A3F | Serial port | [Serial port](#vm-serial)
@@ -2954,7 +2955,7 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 - **Device registers have side effects**, some even on reads: a word read of the keyboard's `BufferPop` takes an event out. Read a register with the size its table says.
 
 ::: Who may write what
-Four ranges accept writes only in supervisor mode, whatever the permission map says: the CMOS, the keyboard controller, the CPU control registers, and the timer's `InterruptInterval` (the only timer register that can be written at all). The serial port, the network card and the crypto device check it too. A write from user mode is an access violation.
+Four ranges accept writes only in supervisor mode, whatever the permission map says: the CMOS, the keyboard controller, the CPU control registers, and the timer's `InterruptInterval` (the only timer register that can be written at all). The serial port, the network card, the crypto device and the clipboard check it too. A write from user mode is an access violation.
 
 The other devices (the interrupt vector, the disk interface, the video card, the random generator) have no check of their own. They're protected by the [permission map](#vm-protection): all the devices share one 4 KiB page, `0x01000000 – 0x01000FFF`, and a kernel that doesn't map it keeps programs away from every device at once. That's what DragonOS does.
 
@@ -4426,6 +4427,48 @@ DragonOS programs use [`std::crypto`](#std-crypto). The tests (`tests/dscript/cr
 > Compare the result with 0. A check that only looks for `BadSignature` would accept a signature whose check failed for another reason.
 </script>
 
+<script type="text/x-dsdoc" data-part="vm" data-id="vm-clipboard" data-group="Devices" data-title="Clipboard">
+One text that any program can leave, and any other can take. It's always present. The device holds the text itself, up to 1 MiB.
+
+## Sharing it with the host
+
+In the [machine file](#vm-config):
+
+```json
+"clipboard": { "shared": true }
+```
+
+Then it's the host's clipboard, in both directions: what you copy in another window can be pasted in the machine, and the other way round. The default is `false`, where the machine has its own and never sees the host's.
+
+> When it's shared, every program in the machine can read what you copy on the host, also a password. And with the [network](#vm-network) on, it could send it somewhere.
+
+Only text is shared. The host's lines arrive ending with `\n`. Text goes through as UTF-8, whose accented letters DragonOS shows as two characters or more, because its font has one byte per character. If the guest copies bytes that aren't UTF-8, they go to the host as the characters of the machine's font (code page 437).
+
+## Registers
+
+At `0x01000760`, words, writable in supervisor mode only:
+
+| Offset | `dr::ClipboardRegisters` | | |
+|---|---|---|---|
+| `0x00` | `ID` | R | `0x434C5030`, "CLP0" |
+| `0x04` | `Status` | R | Bit 0, `Shared`: it's the host's |
+| `0x08` | `Command` | RW | Writing it runs a command |
+| `0x0C` | `Address` | RW | Its parameters: |
+| `0x10` | `Size` | RW | |
+| `0x14` | `Offset` | RW | |
+| `0x18` | `Result` | R | What the last command returned. Negative: an [error code](#err-codes) |
+
+| Command | | Parameters | Result |
+|---|---|---|---|
+| 1 | Copy | `Address`, `Size`: the new text | Its size |
+| 2 | Fetch | | The size of the text there is now. If it's shared, this is when the host is asked |
+| 3 | Paste | `Address`, `Size`: where it goes. `Offset`: from where in the text | The bytes copied: 0 past the end |
+
+So a paste is one Fetch, then as many Pastes as it takes. The text doesn't change between them, even if the host's does. A reset empties the machine's own text, not the host's.
+
+DragonOS programs use [`std::clipboard`](#std-clipboard). The test is `tests/dscript/clipboard_registers.ds`.
+</script>
+
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-boot" data-group="Firmware and disks" data-title="The boot">
 From power-on to the first program. Every step is guest code; the machine's only part is to start the CPU at address 0.
 
@@ -4636,7 +4679,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
         "effects": { "crt": true, "bloom": true }
     },
     "serial": { "backend": "midi", "device": "Digital Piano MIDI 1" },
-    "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] }
+    "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] },
+    "clipboard": { "shared": true }
 }
 ```
 
@@ -4662,6 +4706,7 @@ Only `bios`, `cmos` and one disk are required. Relative paths start from the dir
 | `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
 | `network.allow` | every public address | What the guest may reach |
+| `clipboard.shared` | `false` | `true`: the guest's [clipboard](#vm-clipboard) is the host's, in both directions |
 
 ::: When something is wrong
 All problems are printed at once, each with its place:
@@ -4681,6 +4726,7 @@ A value that can't be used is an error, and the machine doesn't start. So are br
 | Clock | `rate`, real time | `debug_rate`, machine time | Runs at full speed; time is cycles / `rate` |
 | Serial port | yes | yes | never |
 | Network | yes | yes | only `--net <folder>` |
+| Host's clipboard | yes | yes | never |
 | Screen settings | yes | yes | only `redraw_rate`, for VSync |
 :::
 
@@ -5063,6 +5109,13 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x01000750` | Crypto: `Size` |
 | `0x01000754` | Crypto: `Result` |
 | `0x01000758` | Crypto: `ContextCount` |
+| `0x01000760` | Clipboard: `ID` |
+| `0x01000764` | Clipboard: `Status` |
+| `0x01000768` | Clipboard: `Command` |
+| `0x0100076C` | Clipboard: `Address` |
+| `0x01000770` | Clipboard: `Size` |
+| `0x01000774` | Clipboard: `Offset` |
+| `0x01000778` | Clipboard: `Result` |
 | `0x01000880` | Disk: `Signal` (1) |
 | `0x01000881` | Disk: `Mode` (1) |
 | `0x01000882` | Disk: `Disk` (1) |
@@ -5159,6 +5212,7 @@ When the machine stops because of an error, the host prints a 64-bit code and a 
 | `0xC000000000000000` | Serial: bad address | |
 | `0xD000000000000000` | Network: bad address | |
 | `0xE000000000000000` | Crypto: bad address | |
+| `0xF000000000000000` | Clipboard: bad address | |
 
 > Reading through a null pointer in supervisor mode gives the first bytes of the BIOS, not an error. In a DragonOS program it's an access violation.
 </script>
@@ -5759,6 +5813,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0504` | `Rename` | old path, new path, `RenameFlags` (0: the new path must not exist. `Replace`: a file there is replaced) | 0 | `fs::rename` |
 | `0x0505` | `Link` | existing file, new path | 0 | `fs::link` |
 | `0x0506` | `StatFs` | a path, `FsInfo*` | 0 | `fs::stat_fs` |
+| `0x0507` | `SetAttributes` | a path, which (1: permissions, 2: date, 3: both), permissions, date (Unix time) | 0 | `fs::set_permissions`, `fs::set_last_write_time`, `fs::set_attributes` |
 
 ## The system
 
@@ -5767,13 +5822,16 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0600` | `SysInfo` | `SysInfo*` | 0 | `sys_info` |
 | `0x0601` | `ProcessList` | array of `ProcessInfo`, how many fit | how many processes there are | `process_list` |
 
-## Network and crypto
+## Network, crypto, clipboard
 
 | Number | Call | Arguments | Result | Wrapper |
 |---|---|---|---|---|
 | `0x0700` | `NetOpen` | `net::Request*` | a descriptor | `net::open`, `net::request` |
 | `0x0800` | `HashOpen` | algorithm (1: SHA-256) | a descriptor | `crypto::Sha256` |
 | `0x0801` | `Verify` | `crypto::VerifyRequest*` | 0 if the signature is good | `crypto::verify` |
+| `0x0900` | `ClipboardCopy` | a text, its size | its size | `clipboard::set` |
+| `0x0901` | `ClipboardFetch` | | the size of the text that is there now | `clipboard::get` |
+| `0x0902` | `ClipboardPaste` | a buffer, its size, where to start in the text | the bytes copied | `clipboard::get` |
 
 ## Random numbers and time
 
@@ -5844,7 +5902,7 @@ struct FsInfo {                         // 36 bytes
 :::
 </script>
 
-<script type="text/x-dsdoc" data-part="os" data-id="os-io" data-group="Drivers" data-title="Keyboard, screen, serial, network, crypto">
+<script type="text/x-dsdoc" data-part="os" data-id="os-io" data-group="Drivers" data-title="Keyboard, screen, serial, network, crypto, clipboard">
 The drivers are in `dragon-os/dev`. All follow the same pattern: the hardware's registers are only touched by the kernel, every address that comes from a program is checked against the program's own permissions first, and a program that has to wait is blocked, not spinning.
 
 ## The keyboard
@@ -5881,6 +5939,10 @@ The kernel looks at the card's `Ready` register at each `schedule()`, and wakes 
 
 ::: The crypto device
 `dev/crypto_dev.ds`. A hash being computed is a descriptor: `Write` feeds it, `Read` gives the digest. `Verify` is a single call, with no descriptor. Nothing here ever waits.
+:::
+
+::: The clipboard
+`dev/clipboard_dev.ds`. There's one for the whole system. The [device](#vm-clipboard) holds the text, so it stays when the program that copied it ends. Any process can read and change it.
 :::
 </script>
 
@@ -6028,15 +6090,16 @@ while (running) {
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
-| `/bin/touch` | Makes empty files: `touch <file>...`. One that's there already keeps what's in it, and gets today's date |
-| `/bin/cp` | Copies files: `cp [-ri] <from>... <to>`. `-r`: directories too, with everything in them |
+| `/bin/touch` | Makes empty files: `touch <file>...`. A file or directory that's there already only gets the current date |
+| `/bin/cp` | Copies files: `cp [-ri] <from>... <to>`. `-r`: directories too, with everything in them. Copies keep the permissions and the date |
 | `/bin/mv` | Moves and renames files and directories: `mv [-i] <from>... <to>` |
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
+| `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
 | `/bin/tar` | Puts many files in one, also compressed: [Archives](#os-list/archives) |
 | `/bin/fetch` | Downloads files: `fetch <url>...`. `-O file` chooses the name (`-`: stdout), `-P directory` the place, `-q` says nothing but errors. A good example of `std::net` and `std::err` |
 | `/bin/ping` | Whether a web server answers, and how fast: `ping [-c count] [-i milliseconds] <host>`. It sends HTTP requests, not ICMP echoes, because HTTP is all the [network card](#vm-network) does |
-| `/bin/hydra` | The text editor, in the making: it doesn't open or save files yet |
+| `/bin/hydra` | The text editor, with vim's modes: `hydra [file]`. If the file doesn't exist, the first save makes it. [Its keys](#os-list/the-keys-of-hydra) |
 | `/bin/snake` | The game. Menus, animation, `std::video::Console` |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 
@@ -6071,7 +6134,7 @@ tar -I lz4 -cf docs.tar.lz4 docs         # one for DragonOS
 ```
 
 ::: What gets lost
-Unpacked files get today's date, and new files always the permissions `rw-r--r--`: no system call sets them yet. Symbolic links, pipes and devices are left out, with a message. Hard links are kept.
+Symbolic links, pipes and devices are left out, with a message, and so are the names of owners and groups. Permissions, dates and hard links are kept.
 :::
 
 ## The keys of cat
@@ -6082,6 +6145,88 @@ Unpacked files get today's date, and new files always the permissions `rw-r--r--
 | Page Up, Page Down, space, `b` | A page |
 | Home, End, `g`, `G` | The start, the end |
 | `q`, Escape | Back to the shell, which looks as it did before |
+
+## The keys of hydra
+
+It has vim's modes, and the most used of vim's commands. It starts in *command mode*, where keys are commands. `i` starts *insert mode*, where they're text, and Escape goes back. The status bar shows the mode, and the cursor is yellow in insert mode.
+
+| To type | |
+|---|---|
+| `i`, `a` | Before, after the cursor |
+| `I`, `A` | At the start, at the end of the line |
+| `o`, `O` | In a new line below, above |
+
+| To move | |
+|---|---|
+| `h` `j` `k` `l`, arrows | Left, down, up, right |
+| `w`, `b`, `e` | The next word, the one before, the end of the word |
+| `0`, `^`, `$` | The line's start, its first character that isn't a space, its end |
+| `gg`, `G`, `5G` | The first line, the last one, line 5 |
+| `/text`, `n`, `N` | Searches, then the next one, the one before. Upper and lower case are different |
+| Page Up, Page Down | |
+
+| To change | |
+|---|---|
+| `x`, `X` | Deletes the character there, the one before |
+| `d`, `c`, `y` with a movement | Deletes, changes (deletes, then insert mode), copies: `dw`, `c$`, `yG` |
+| `dd`, `cc`, `yy` | The same with whole lines |
+| `D`, `C`, `S`, `s`, `Y` | As `d$`, `c$`, `cc`, a character and insert mode, `yy` |
+| `p`, `P` | Pastes after, before the cursor. Whole lines go below, above |
+| `J`, `r` | Joins the next line, replaces a character |
+| `u`, Ctrl+R | Undoes, does it again |
+
+A number before a command repeats it: `3dd`, `d2w`, `5j`.
+
+| Commands | |
+|---|---|
+| `:w`, `:w path` | Saves. With a path: writes a copy there |
+| `:q`, `:q!` | Quits. With `!`, also when there are unsaved changes |
+| `:wq`, `:x` | Saves and quits. `:x` saves only if something changed |
+| `:e path`, `:e!` | Opens another file. Reads this one again, without the changes |
+| `:42`, `:$` | Goes to a line, to the last one |
+| `:set line_numbers=false` | Changes a [setting](#os-list/the-settings-of-hydra) until hydra ends |
+
+These keys work in both modes:
+
+| | |
+|---|---|
+| Ctrl+S, Ctrl+Shift+S | Saves. With Shift, or without a path yet, it asks for one, and that's the file being edited from then on |
+| Ctrl+V | Pastes at the cursor, as if it was typed |
+| Ctrl+Q | Quits (twice when there are unsaved changes) |
+| Ctrl+O | A new line below |
+| Ctrl+Left, Ctrl+Right, Ctrl+Backspace, Ctrl+Delete | A word at a time |
+| Home, End | The line's start and end. With Ctrl: the text's |
+
+What `d`, `c` and `y` take goes to the [clipboard](#std-clipboard), so other programs can paste it. `x`, `X` and `s` leave the clipboard alone.
+
+While hydra asks for a path, Return saves and Escape cancels. It asks before replacing another file.
+
+## The settings of hydra
+
+hydra reads them when it starts, from `config/hydra/settings.txt` in the `HOME` directory: `/home/config/hydra/settings.txt`. There's one on each line, and a line that starts with `#` is a comment. Without the file, or for what isn't in it, the defaults count.
+
+```
+# hydra's settings
+line_numbers = false
+```
+
+| Setting | Default | |
+|---|---|---|
+| `line_numbers` | `true` | The number of each line, before it |
+
+`:set name=value` changes one until hydra ends, and doesn't write to the file. If something in the file is wrong, hydra skips it and says which line it is.
+
+To add one to the program: a field and a case in `set()`, in `extra/ds/user_programs/hydra/settings.ds`.
+
+::: How it saves
+A save writes to `.hydra-save` in the same directory, which then takes the file's place. If the disk is full, the old file is still there. A file with several names (`ln`) is written directly, so they all stay the same file.
+
+The last line always gets a newline at its end. Files with a 0 byte in them aren't text, and hydra doesn't open them.
+:::
+
+::: What vim has and this doesn't
+Visual mode, registers, macros, `.`, `:s`, and settings.
+:::
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-shell" data-group="Programs" data-title="The shell: wingsh">
@@ -6104,6 +6249,7 @@ It's a small one on purpose: something to build on. `wingsh <file>` runs the com
 | Backspace, Delete | Erase a character. With Ctrl: a word |
 | Up, Down | The commands before this one, and back |
 | Escape | An empty line |
+| Ctrl+V | Pastes the [clipboard](#std-clipboard). Several lines become one, with spaces, so nothing runs until you press Return |
 
 The commands are kept in `$HOME/.wingsh_history`, so they're still there the next time. The same command twice in a row is kept once, and one that starts with a space isn't kept. Once there are more than 500, the next shell that starts keeps the last 300.
 
@@ -6845,7 +6991,7 @@ Subs return `false`, `null` or −1 on failure. Then `last_error()` has the [cod
 | `write_all`, `write_text`, `append`, `append_text` | Create or replace, or add to the end |
 | `make_dir(path, permissions)`, `make_dirs(path)` | One directory, or all that are missing |
 | `remove(path)`, `remove_all(path)` | A file or an empty directory, or with everything in it |
-| `rename`, `copy`, `link`, `resize`, `set_permissions`, `set_owner` | `rename(from, to, true)` replaces a file that has the name `to` |
+| `rename`, `copy`, `link`, `resize`, `set_permissions`, `set_attributes`, `set_owner` | `rename(from, to, true)` replaces a file that has the name `to` |
 | `list(path, visitor, context)` | Calls a sub for each entry |
 | `open(path, mode, &file)`, `open_dir(path, &dir)` | See below |
 
@@ -7057,6 +7203,7 @@ var ms: u32 = *cast<u32*>(dr::TimerRegisters.Milliseconds);
 | `SerialRegisters`, `SerialStatus`, `SerialControl`, `SerialBackends` | [Serial port](#vm-serial) |
 | `NetworkRegisters`, `NetworkCommands`, `NetworkStatus` | [Network card](#vm-network) |
 | `CryptoRegisters`, `CryptoCommands` | [Crypto device](#vm-crypto) |
+| `ClipboardRegisters`, `ClipboardCommands`, `ClipboardStatus` | [Clipboard](#vm-clipboard) |
 
 The structs a card reads directly from memory are in libcore's `system.ds` when programs use them too (`std::net::Request`, `std::crypto::VerifyRequest`).
 </script>
@@ -7673,6 +7820,7 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [Serial port, MIDI](#std-devices) | `std::serial`, `std::midi` |
 | [The network](#std-net) | `std::net` |
 | [Hashes and signatures](#std-crypto) | `std::crypto` |
+| [The clipboard](#std-clipboard) | `std::clipboard` |
 | [Time](#std-time) | `std::time` |
 | [Random numbers](#core-misc/random-numbers) | `std::Random` |
 
@@ -7793,6 +7941,9 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 | `remove(path)`, `remove_all(path)` | A file or an empty directory. `remove_all` takes everything in it along, without asking |
 | `rename(from, to, replace)` | Also moves. `to` must not exist, unless `replace` is `true`: then a file there is [replaced](#std-dirs/saving-a-file-safely) |
 | `link(existing, new_path)` | A second name for a file |
+| `set_permissions(path, permissions)` | Unix style, as in `FileInfo`. Kept, but not enforced |
+| `set_last_write_time(path, seconds)` | The date, in Unix time. `std::time::unix_time()` is now |
+| `set_attributes(path, permissions, seconds)` | Both at once |
 | `get_cwd(out)`, `set_cwd(path)` | The working directory, which relative paths start from |
 | `stat_fs(path, info)` | Size and free space of the file system |
 
@@ -7885,7 +8036,7 @@ The old contents are gone as soon as the file is opened for writing. If the disk
 |---|---|
 | `list_paths(dir, paths)`, `list_files`, `list_directories` | Into a `Vector<Path>`. With `true` at the end: also everything further down |
 | `ensure_file(path, truncate)` | Makes it if it's missing. `truncate` (the default) empties one that's there |
-| `copy_file(from, to, overwrite)` | `Exists` if `to` is there, unless `overwrite` is `true` |
+| `copy_file(from, to, overwrite)` | With its permissions. `Exists` if `to` is there, unless `overwrite` is `true` |
 | `copy_all(from, to, overwrite)` | A directory with everything in it |
 | `delete_file(path)`, `delete_dir(path)` | Only a file, only a directory. `delete_dir` takes everything in it along, without asking |
 | `resize_file(path, size)` | |
@@ -8230,6 +8381,30 @@ if (std::crypto::verify(key, signature, data, size) != std::Ok)
 ::: What it isn't for
 Not for passwords, and nothing can be encrypted or signed here. The private key belongs on the machine that publishes something, not on the one that checks it. The [device](#vm-crypto) does the calculation.
 :::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="std-clipboard" data-group="libstd" data-title="The clipboard">
+One text for the whole system. A program leaves it there, and any program can take it, also after the first one has ended.
+
+```ds
+std::clipboard::set("some text");
+
+var text: std::String;
+var r: i32 = std::clipboard::get(text);     // how many bytes
+if (r > 0)
+    std::print(text);
+```
+
+| | | Result |
+|---|---|---|
+| `set(text)` | The new text, instead of the old one. `""` empties it | 0, or an error |
+| `get(out)` | The text, into `out` | Its bytes (0: there is none), or an error |
+
+A text can be up to 1 MiB (`MaxSize`): a longer one is `TooLong`, and the old one stays.
+
+With `"clipboard": { "shared": true }` in the machine file, it's the [host's clipboard](#vm-clipboard/sharing-it-with-the-host) too.
+
+Ctrl+V pastes it in the [shell](#os-shell) and in [hydra](#os-list/the-keys-of-hydra). A text that ends with `\n` is whole lines: hydra's `yy` copies that, and `p` puts such a text between lines.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="std-time" data-group="libstd" data-title="Time">
@@ -8662,7 +8837,7 @@ Some are also in the machine's C++ code (the file system, network and crypto dev
 			// DragonOS / SDK
 			"DragonOS": "How the kernel is built, from the boot to the scheduler",
 			"System calls": "Every call, its parameters and what the kernel does",
-			"Drivers": "Video, keyboard, serial, network, crypto: the kernel's side",
+			"Drivers": "Video, keyboard, serial, network, crypto, clipboard: the kernel's side",
 			"Programs": "Writing, building and installing programs; the formats they come in",
 			"The file system": "DFS: the format on the disk, and how to use it",
 			"dragon-sdk": "The library for firmware and kernels",
