@@ -60,10 +60,13 @@ struct Source {
 	var is_live: bool = false;				// the system runs from a read-only disk
 
 	sub open() -> bool {
-		const DIRECTORIES: string[] = { "/boot", "/bin", "/lib" };
+		// (What packages have, and what arc knows about them.)
+		const DIRECTORIES: string[] = { "/boot", "/bin", "/lib", "/share", "/arc" };
 		for (var i: u32 = 0; i < sizeof(DIRECTORIES) / sizeof(string); i++) {
 			var all: std::Vector<std::fs::Path>;
 			var top: std::fs::Path = DIRECTORIES[i];
+			if (i > 2 and not std::fs::exists(top))
+				continue;
 			var r: i32 = std::fs::list_paths(top, all, true);
 			if (r < 0) {
 				complain(top, r);
@@ -71,6 +74,8 @@ struct Source {
 			}
 			this->files.push(top);
 			for (const ref path in all) {
+				if (path.str().startsWith("/arc/cache") or path.str().startsWith("/arc/stage") or path == "/arc/lock")
+					continue;
 				var copy: std::fs::Path = path;
 				this->files.push(copy);
 				var size: i32 = std::fs::is_dir(path) ? 0 : std::fs::file_size(path);

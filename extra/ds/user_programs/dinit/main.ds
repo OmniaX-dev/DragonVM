@@ -2,15 +2,14 @@
 
 // What runs on the screen ("/bin/snake": only the game).
 const PROGRAM: string = "/bin/wingsh";
-const MOUNT: string = "/bin/mount";
 
-// What /etc/fstab says ("mount -a"). Whatever goes wrong, mount says it and the start goes on.
-sub mount_all() {
+// A program with one argument, until it ends. Whatever goes wrong is said, and the start goes on.
+sub run(var program: const ref std::String, var argument: const ref std::String) {
 	var args: std::Vector<std::String>;
-	args.push("-a");
-	var pid: i32 = std::spawn(MOUNT, args);
+	args.push(argument);
+	var pid: i32 = std::spawn(program, args);
 	if (pid < 0) {
-		std::err.print("dinit: ").print(MOUNT).print(": ").println(std::error_name(pid));
+		std::err.print("dinit: ").print(program).print(": ").println(std::error_name(pid));
 		return;
 	}
 	var code: i32 = 0;
@@ -30,7 +29,11 @@ sub main() -> i32 {
 	// What every process starts with (each one gets a copy from the one that starts it).
 	std::env::set("PATH", "/bin");
 	std::env::set("HOME", "/home");
-	mount_all();
+	// The machine ended while arc was changing the installed packages: first that has to be finished. (The
+	// libraries may not fit the programs until then. arc and dinit have theirs built in.)
+	if (std::fs::exists("/arc/pending"))
+		run("/bin/arc", "--finish");
+	run("/bin/mount", "-a");			// what /etc/fstab says
 	std::fs::set_cwd("/home");			// (after it: /home may be one of them)
 	welcome();
 

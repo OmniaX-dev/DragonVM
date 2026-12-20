@@ -1,0 +1,6 @@
+# The repositories arc installs from: arc --add-url, arc --remove-url.
+# If two have the same package, the first one counts.
+
+repo: https://repo.dragonvm.org
+name: DragonOS
+key: 1481366a086cb3258a7a5aca41a7f67c2434a0b02a2e3bd61e9b81131526a6ac

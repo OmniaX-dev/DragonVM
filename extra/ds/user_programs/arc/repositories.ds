@@ -1,0 +1,349 @@
+// repositories.ds - where packages come from: /arc/repos has the repositories, and the key of each one:
+//
+//     repo: https://repo.example.org       (or a folder: /mnt/host/repo)
+//     name: My packages
+//     key: 3D40...                         accepted when it was added
+//
+// A repository is an index of its packages, signed with its key, and the packages (dragon.html#arc-repo).
+// The index has the SHA-256 of every package: who trusts the key can trust all of it, whatever is between
+// here and there. The last index that was good stays in /arc/cache.
+#include(installed.ds)
+
+const REPOSITORIES: string = "/arc/repos";
+const CACHE: string = "/arc/cache";
+const INDEX_HEADER: string = "arcane-index 1";
+const MAX_INDEX: u32 = 4194304;
+
+struct Repository {
+	var url: std::String;
+	var name: std::String;
+	var key: std::crypto::PublicKey;
+	var serial: u32 = 0;
+};
+
+var g_repositories: std::Vector<Repository>;
+var g_available: std::Vector<Package>;		// what all the indexes say
+
+// "example.org/repo/" -> "https://example.org/repo"
+sub clean_url(var text: const ref std::String) -> std::String {
+	var url: std::String = text;
+	if (not url.contains("://") and not url.startsWith("/")) {
+		url = "https://";
+		url.add(text);
+	}
+	while (url.len() > 1 and url.endsWith("/"))
+		url.substr(0, cast<i32>(url.len() - 1));
+	return url;
+}
+
+sub read_repositories() -> bool {
+	g_repositories.clear();
+	var lines: std::Vector<std::String>;
+	var r: i32 = std::fs::read_lines(REPOSITORIES, lines);
+	if (r < 0 and r != std::FsErrors.NotFound) {
+		complain(REPOSITORIES, r);
+		return false;
+	}
+	var name: std::String;
+	var value: std::String;
+	for (const ref line in lines) {
+		if (line[0] == '#' or not split_field(line, name, value))
+			continue;
+		if (name == "repo") {
+			var added: Repository;
+			added.url = clean_url(value);
+			added.name = added.url;
+			g_repositories.push(added);
+		}
+		else if (g_repositories.empty())
+			continue;
+		else if (name == "name")
+			g_repositories.back().name = value;
+		else if (name == "key" and not g_repositories.back().key.from_hex(value)) {
+			complain(REPOSITORIES, "a key isn't 64 hexadecimal digits");
+			return false;
+		}
+	}
+	return true;
+}
+// All of them to the file, in one step: the old list, or the new one.
+sub write_repositories() -> i32 {
+	var text: std::String = "# The repositories arc installs from: arc --add-url, arc --remove-url.\n# If two have the same package, the first one counts.\n";
+	for (const ref repository in g_repositories)
+		text.add("\nrepo: ").add(repository.url).add("\nname: ").add(repository.name).add("\nkey: ").add(repository.key.to_hex()).add("\n");
+	var r: i32 = std::fs::make_dirs("/arc");
+	if (r >= 0)
+		r = std::fs::write_text("/arc/repos.new", text);
+	return r < 0 ? r : std::fs::rename("/arc/repos.new", REPOSITORIES, true);
+}
+
+// What is at url, to read from the fd that it returns. (It waits for the server's answer.)
+sub open_source(var url: const ref std::String) -> i32 {
+	if (url.startsWith("/"))
+		return std::fs::open(url);
+	var fd: i32 = std::net::open(url);
+	if (fd < 0)
+		return fd;
+	var info: std::net::Info;
+	var r: i32 = std::net::wait_ok(fd, info);
+	if (r < 0) {
+		std::fs::close(fd);
+		return r;
+	}
+	return fd;
+}
+// All of it, in the memory. TooLong: more than most bytes.
+sub fetch(var url: const ref std::String, var out: ref std::String, var most: u32) -> i32 {
+	out.clear();
+	var fd: i32 = open_source(url);
+	if (fd < 0)
+		return fd;
+	defer std::fs::close(fd);
+	var buffer: u8[4096];
+	while (true) {
+		var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer));
+		if (n <= 0)
+			return n;
+		if (out.len() + cast<u32>(n) > most)
+			return std::SystemErrors.TooLong;
+		if (not out.addBytes(&buffer[0], cast<u32>(n)))
+			return std::SystemErrors.NoMemory;
+	}
+	return 0;
+}
+
+sub is_signed(var key: const ref std::crypto::PublicKey, var signature: const ref std::String, var index: const ref std::String) -> bool {
+	if (signature.len() != std::crypto::SignatureSize or index.empty())
+		return false;
+	var s: std::crypto::Signature;
+	std::memcpy(&s.bytes[0], signature.c_str(), std::crypto::SignatureSize);
+	return std::crypto::verify(key, s, index) == std::Ok;
+}
+
+// The index of a repository, with a good signature, or why not. While it's being published, there is a
+// moment when the index is the new one and the signature is still the old one: so it tries twice.
+sub fetch_index(var repository: const ref Repository, var signature: ref std::String, var index: ref std::String) -> i32 {
+	for (var i: u32 = 0; i < 2; i++) {
+		var url: std::String = repository.url;
+		var r: i32 = fetch(url.add("/arc/index.sig"), signature, 1024);
+		if (r >= 0) {
+			url = repository.url;
+			r = fetch(url.add("/arc/index"), index, MAX_INDEX);
+		}
+		if (r < 0)
+			return r;
+		if (is_signed(repository.key, signature, index))
+			return std::Ok;
+		if (i == 0)
+			std::sleep(700);
+	}
+	return std::CryptoErrors.BadSignature;
+}
+
+// The index's first lines, and its packages into g_available (number: the repository's). false: it isn't an
+// index that this arc can read.
+sub read_index(var index: const ref std::String, var repository: ref Repository, var number: u32) -> bool {
+	var at: u32 = 0;
+	var line: std::String;
+	var name: std::String;
+	var value: std::String;
+	if (not next_line(index, at, line) or not (line == INDEX_HEADER))
+		return false;
+	while (next_line(index, at, line) and not line.empty()) {
+		if (split_field(line, name, value)) {
+			if (name == "name" and not value.empty())
+				repository.name = value;
+			else if (name == "serial")
+				repository.serial = cast<u32>(value.toInt());
+		}
+	}
+	var p: Package;
+	while (read_package(index, at, p)) {
+		if (not is_valid_name(p.name))
+			continue;
+		p.repository = number;
+		g_available.push(p);
+	}
+	return true;
+}
+// Only the serial: it goes up by one with each change.
+sub serial_of(var index: const ref std::String) -> u32 {
+	var at: u32 = 0;
+	var line: std::String;
+	while (next_line(index, at, line) and not line.empty()) {
+		if (line.startsWith("serial: "))
+			return cast<u32>(line.new_substr(8).toInt());
+	}
+	return 0;
+}
+
+// Where a repository's index is kept: the URL, as a file name.
+sub cache_path(var repository: const ref Repository) -> std::String {
+	var path: std::String = CACHE;
+	path.add("/index-").add(repository.url.hash());
+	return path;
+}
+
+// All the indexes, as they are now. One that can't be reached: the one from the last time. What went wrong
+// is said. false: there is nothing to work with.
+sub update_indexes() -> bool {
+	g_available.clear();
+	if (g_repositories.empty()) {
+		complain("there are no repositories yet: arc --add-url <url> adds one");
+		return false;
+	}
+	var usable: u32 = 0;
+	for (var i: u32 = 0; i < g_repositories.size(); i++) {
+		ref repository = g_repositories[i];
+		var path: std::String = cache_path(repository);
+		var signature_path: std::String = path;
+		signature_path.add(".sig");
+		var old_signature: std::String;
+		var old: std::String;
+		std::fs::read_text(signature_path, old_signature);
+		std::fs::read_text(path, old);
+		if (not is_signed(repository.key, old_signature, old))
+			old.clear();							// (none yet, or the machine ended while it was written)
+
+		// The signature is 64 bytes: if it's the same, so is the index.
+		var signature: std::String;
+		var index: std::String;
+		var url: std::String = repository.url;
+		var r: i32 = old.empty() ? cast<i32>(1) : fetch(url.add("/arc/index.sig"), signature, 1024);
+		if (r == 0 and same_bytes(signature, old_signature))
+			index = old;
+		else if (r >= 0)
+			r = fetch_index(repository, signature, index);
+		if (r < 0 or (not old.empty() and serial_of(index) < serial_of(old))) {
+			if (r == std::CryptoErrors.BadSignature)
+				complain(repository.name, "its index isn't signed with the key that you accepted. Nothing from it is used");
+			else if (r < 0)
+				complain(repository.name, r);
+			else
+				complain(repository.name, "it has an older index than the last time. Somebody may be hiding its updates: nothing from it is used");
+			if (r == std::CryptoErrors.BadSignature or r >= 0 or old.empty())
+				continue;
+			warn("using what it had the last time");
+			index = old;
+		}
+		else if (not same_bytes(index, old) and std::fs::make_dirs(CACHE) >= 0) {
+			// (On a read-only system it isn't kept, and that's fine.)
+			std::fs::write_bytes(path, index.c_str(), index.len());
+			std::fs::write_bytes(signature_path, signature.c_str(), signature.len());
+		}
+		if (read_index(index, repository, i))
+			usable++;
+		else
+			complain(repository.name, "this arc can't read its index. A newer one may");
+	}
+	return usable > 0;
+}
+sub same_bytes(var a: const ref std::String, var b: const ref std::String) -> bool {
+	return a.len() == b.len() and std::memcmp(a.c_str(), b.c_str(), a.len()) == 0;
+}
+
+// What people compare by eye, as dtools repo shows it: the start of the key's SHA-256.
+sub fingerprint(var key: const ref std::crypto::PublicKey) -> std::String {
+	var digest: std::crypto::Digest;
+	std::crypto::sha256(&key.bytes[0], std::crypto::KeySize, digest);
+	var hex: std::String = digest.to_hex();
+	hex.toUpper();
+	var out: std::String;
+	for (var i: u32 = 0; i < 32; i++) {
+		if (i > 0 and i % 4 == 0)
+			out.add(" ");
+		out.addChar(hex[i]);
+	}
+	return out;
+}
+
+// --add-url
+sub add_repository(var text: const ref std::String) {
+	var added: Repository;
+	added.url = clean_url(text);
+	for (const ref repository in g_repositories) {
+		if (repository.url == added.url) {
+			complain(added.url, "is there already");
+			return;
+		}
+	}
+	var url: std::String = added.url;
+	var key: std::String;
+	var r: i32 = fetch(url.add("/arc/key.pub"), key, 1024);
+	if (r == std::NetErrors.BadStatus or r == std::FsErrors.NotFound or (r >= 0 and key.len() != std::crypto::KeySize)) {
+		complain(added.url, "there is no repository there");
+		return;
+	}
+	if (r < 0) {
+		complain(added.url, r);
+		return;
+	}
+	std::memcpy(&added.key.bytes[0], key.c_str(), std::crypto::KeySize);
+	var signature: std::String;
+	var index: std::String;
+	r = fetch_index(added, signature, index);
+	if (r < 0) {
+		complain(added.url, r);
+		return;
+	}
+	g_available.clear();
+	if (not read_index(index, added, 0)) {
+		complain(added.url, "this arc can't read its index. A newer one may");
+		return;
+	}
+	std::out.print("Name         ").println(added.name);
+	std::out.print("Packages     ").print(count_names()).nl();
+	std::out.print("Fingerprint  ").println(fingerprint(added.key));
+	std::out.fg(INFO).println("Programs from it can do anything on this system. Whoever has the key can change them.").fg(TEXT);
+	if (not ask("Trust this key, and add the repository?", false))
+		return;
+	var name: std::String = added.name;
+	g_repositories.push(added);
+	r = write_repositories();
+	if (r < 0)
+		complain(REPOSITORIES, r);
+	else
+		std::out.print(name).println(" added.");
+}
+// How many packages g_available has, without the older versions.
+sub count_names() -> u32 {
+	var count: u32 = 0;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		var seen: bool = g_available[i].kind == Kinds.Other;
+		for (var k: u32 = 0; k < i and not seen; k++)
+			seen = g_available[k].kind != Kinds.Other and g_available[k].name == g_available[i].name;
+		if (not seen)
+			count++;
+	}
+	return count;
+}
+
+// --remove-url. What was installed from it stays.
+sub remove_repository(var text: const ref std::String) {
+	var url: std::String = clean_url(text);
+	for (var i: u32 = 0; i < g_repositories.size(); i++) {
+		if (g_repositories[i].url == url or g_repositories[i].name == text) {
+			var path: std::String = cache_path(g_repositories[i]);
+			g_repositories.erase(i);
+			var r: i32 = write_repositories();
+			if (r < 0)
+				complain(REPOSITORIES, r);
+			else {
+				std::fs::remove(path);
+				std::fs::remove(path.add(".sig"));
+				std::out.print(url).println(" removed. What was installed from it stays.");
+			}
+			return;
+		}
+	}
+	complain(text, "isn't one of the repositories (arc --urls)");
+}
+// --urls
+sub show_repositories() {
+	for (const ref repository in g_repositories) {
+		std::out.fg(std::video::Colors.Green).print(repository.name).fg(TEXT).print("  ").println(repository.url);
+		std::out.fg(INFO).print("    ").println(fingerprint(repository.key)).fg(TEXT);
+	}
+	if (g_repositories.empty())
+		std::out.println("There are none yet: arc --add-url <url> adds one.");
+}

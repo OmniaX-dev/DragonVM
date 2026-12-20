@@ -1,0 +1,151 @@
+// arc: Arcane, DragonOS's package manager (other/info/dragon.html#arc).
+//
+//     arc -i snake midimon       installs packages, with everything they need (snake=1.2: that version)
+//     arc -r snake               removes them
+//     arc -u snake, arc -U       updates some, or all
+//     arc -s text                searches the repositories
+//
+// usage() has the rest. The files, each one including the one before:
+//     ui.ds              the terminal: headings, questions, bars
+//     package.ds         what a package is, and reading one from text
+//     installed.ds       /arc/installed
+//     repositories.ds    /arc/repos, and the indexes
+//     solve.ds           what has to change so that everything fits together
+//     journal.ds         changing files safely
+//     change.ds          installing, updating, removing
+//     show.ds            what only looks
+//
+// It's linked statically (cmake/DScript.cmake), like dinit: it has to work when an update of the libraries
+// was interrupted halfway.
+#include(show.ds)
+
+sub usage() -> i32 {
+	ref e = std::err;
+	e.println("Usage: arc <what to do> [-y | -n] [name ...]");
+	e.println("  -i, --install name...     installs packages or groups (name=1.2: that version)");
+	e.println("  -r, --remove name...      removes them");
+	e.println("  -u, --update name...      updates them");
+	e.println("  -U, --update-all          updates everything (-n: only shows what there is)");
+	e.println("  -s, --search [text...]    searches the repositories (no text: lists everything)");
+	e.println("  -l, --list [name...]      what is installed");
+	e.println("  -q, --info name...        all about a package");
+	e.println("  -d, --depends name...     what it needs, as a tree");
+	e.println("  -w, --needed-by name...   what needs it");
+	e.println("  -f, --files [name...]     its files");
+	e.println("  -o, --owner path...       the package that a file belongs to");
+	e.println("  -c, --check [name...]     whether the files are still what was installed");
+	e.println("  --orphans                 removes what was only needed by others, and isn't any more");
+	e.println("  --add-url url             adds a repository (or a folder that is one)");
+	e.println("  --remove-url url, --urls  removes one, lists them");
+	e.println("  -y, --yes   yes to every question      -n, --no   no to every question");
+	e.println("  --again     with -i: also if it's installed already");
+	return 2;
+}
+
+// The letter of a long option. 0: there is no such option.
+sub letter_of(var name: const ref std::String) -> u8 {
+	if (name == "--install") return 'i';
+	if (name == "--remove") return 'r';
+	if (name == "--update") return 'u';
+	if (name == "--update-all") return 'U';
+	if (name == "--search") return 's';
+	if (name == "--list") return 'l';
+	if (name == "--info") return 'q';
+	if (name == "--depends") return 'd';
+	if (name == "--needed-by") return 'w';
+	if (name == "--files") return 'f';
+	if (name == "--owner") return 'o';
+	if (name == "--check") return 'c';
+	if (name == "--yes") return 'y';
+	if (name == "--no") return 'n';
+	// (Without a letter for the user.)
+	if (name == "--again") return 'A';
+	if (name == "--orphans") return 'O';
+	if (name == "--add-url") return '+';
+	if (name == "--remove-url") return '-';
+	if (name == "--urls") return '/';
+	if (name == "--finish") return '!';
+	return 0;
+}
+
+var g_action: u8 = 0;
+
+// false: it isn't an option, or there are two things to do.
+sub take_option(var letter: u8, var is_long: bool) -> bool {
+	if (letter == 'y') g_yes = true;
+	else if (letter == 'n') g_no = true;
+	else if (letter == 'A' and is_long) g_again = true;
+	else {
+		var letters: std::String = is_long ? "iruUslqdwfocO+-/!" : "iruUslqdwfoc";
+		if (letter == 0 or not letters.contains(letter) or (g_action != 0 and g_action != letter))
+			return false;
+		g_action = letter;
+	}
+	return true;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var names: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		var valid: bool = true;
+		if (arg.startsWith("--"))
+			valid = take_option(letter_of(arg), true);
+		else if (arg.startsWith("-") and arg.len() > 1) {
+			for (var k: u32 = 1; k < arg.len() and valid; k++)
+				valid = take_option(arg[k], false);
+		}
+		else if (not arg.empty() and not names.contains(arg))
+			names.push(arg);
+		if (not valid)
+			return usage();
+	}
+	var a: u8 = g_action;
+	if (g_yes and g_no) {
+		complain("-y and -n: which one?");
+		return 2;
+	}
+	var takes_none: bool = a == 'U' or a == 'O' or a == '/' or a == '!';
+	var needs_some: bool = not (takes_none or a == 's' or a == 'l' or a == 'f' or a == 'c');
+	if (a == 0 or (takes_none and not names.empty()) or (needs_some and names.empty()) or (g_again and a != 'i'))
+		return usage();
+
+	if (a == '!') {									// (from dinit)
+		if (is_pending()) {
+			heading("Finishing a change of the installed packages, which was interrupted...");
+			var r: i32 = finish_pending();
+			if (r < 0)
+				complain(PENDING, r);
+		}
+		return g_status;
+	}
+	if (not read_installed() or not read_repositories())
+		return 1;
+	if (a == 's') search(names);
+	else if (a == 'l') list(names);
+	else if (a == 'q') show_info(names);
+	else if (a == 'd') show_depends(names);
+	else if (a == 'w') show_dependents(names);
+	else if (a == 'f') show_files(names);
+	else if (a == 'o') show_owners(names);
+	else if (a == 'c') check_installed(names);
+	else if (a == '/') show_repositories();
+	else if (a == '+' or a == '-') {
+		for (const ref name in names) {
+			if (a == '+')
+				add_repository(name);
+			else
+				remove_repository(name);
+		}
+	}
+	else {
+		if (a == 'i') install(names);
+		else if (a == 'u') update(names);
+		else if (a == 'U') update_all();
+		else {
+			remove(names);							// (--orphans has no names)
+		}
+		end_change();
+	}
+	return g_status;
+}

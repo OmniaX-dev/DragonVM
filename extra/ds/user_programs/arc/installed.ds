@@ -1,0 +1,130 @@
+// installed.ds - what is installed: /arc/installed has a file for each package, with what its index said
+// about it and then
+//
+//     reason: asked                  somebody wanted it (needed: it is only here for another one)
+//     repo: https://...              where it came from (not there: it came with the system)
+//     path: <sha256> /bin/snake      each of its files
+//
+// /arc/groups has a line for each group that was installed, with what was in it then: "games: snake, chess".
+// So -U can tell what is new in a group from what was removed here. dtools repo unpack (on the
+// host) writes these files too, for the images.
+#include(package.ds)
+
+const INSTALLED: string = "/arc/installed";
+const GROUPS: string = "/arc/groups";
+
+// The system doesn't start, or can't be repaired, without these (and what they need).
+const ESSENTIAL: string[] = { "dinit", "wingsh", "arc" };
+
+struct Group {
+	var name: std::String;
+	var members: std::Vector<std::String>;
+};
+
+var g_installed: std::Vector<Package>;
+var g_groups: std::Vector<Group>;
+
+sub read_installed() -> bool {
+	g_installed.clear();
+	g_groups.clear();
+	var entries: std::Vector<std::fs::DirEntry>;
+	var r: i32 = std::fs::list_dir(INSTALLED, entries);
+	if (r < 0 and r != std::FsErrors.NotFound) {
+		complain(INSTALLED, r);
+		return false;
+	}
+	var folder: std::fs::Path = INSTALLED;
+	for (const ref e in entries) {
+		var path: std::fs::Path = folder / cast<string>(&e.name[0]);
+		var text: std::String;
+		r = std::fs::read_text(path, text);
+		var p: Package;
+		var at: u32 = 0;
+		if (r < 0) {
+			complain(path, r);
+			return false;
+		}
+		if (read_package(text, at, p) and p.name == &e.name[0])
+			g_installed.push(p);
+		else {
+			complain(path, "isn't a description of that package");
+			return false;
+		}
+	}
+	// (By name: list_dir's order is the disk's.)
+	for (var i: u32 = 1; i < g_installed.size(); i++) {
+		for (var k: u32 = i; k > 0 and g_installed[k].name < g_installed[k - 1].name; k--) {
+			var moved: Package = g_installed.remove(k);
+			g_installed.insert(k - 1, moved);
+		}
+	}
+	var lines: std::Vector<std::String>;
+	std::fs::read_lines(GROUPS, lines);
+	for (const ref line in lines) {
+		var group: Group;
+		var members: std::String;
+		if (split_field(line, group.name, members)) {
+			split_list(members, group.members);
+			g_groups.push(group);
+		}
+	}
+	return true;
+}
+// Its place in g_groups, or -1.
+sub find_group(var name: const ref std::String) -> i32 {
+	for (var i: u32 = 0; i < g_groups.size(); i++) {
+		if (g_groups[i].name == name)
+			return cast<i32>(i);
+	}
+	return -1;
+}
+// What /arc/groups has to say.
+sub groups_text() -> std::String {
+	var text: std::String;
+	for (const ref group in g_groups) {
+		text.add(group.name).add(": ");
+		for (var i: u32 = 0; i < group.members.size(); i++)
+			text.add(i > 0 ? ", " : "").add(group.members[i]);
+		text.add("\n");
+	}
+	return text;
+}
+
+sub find_installed(var name: const ref std::String) -> const Package* {
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (g_installed[i].name == name)
+			return &g_installed[i];
+	}
+	return null;
+}
+sub is_essential(var name: const ref std::String) -> bool {
+	for (var i: u32 = 0; i < sizeof(ESSENTIAL) / sizeof(string); i++) {
+		if (name == ESSENTIAL[i])
+			return true;
+	}
+	return false;
+}
+// The installed package that path belongs to.
+sub owner_of(var path: const ref std::String) -> const Package* {
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		for (const ref f in g_installed[i].files) {
+			if (f.path == path)
+				return &g_installed[i];
+		}
+	}
+	return null;
+}
+// Does p need q: by its name, or for a library in it?
+sub needs(var p: const ref Package, var q: const ref Package) -> bool {
+	for (const ref d in p.depends) {
+		if (d.name == q.name)
+			return true;
+	}
+	for (const ref a in p.abi) {
+		for (const ref b in q.provides) {
+			if (a.library == b.library)
+				return true;
+		}
+	}
+	return false;
+}

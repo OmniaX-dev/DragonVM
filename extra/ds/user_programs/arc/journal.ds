@@ -1,0 +1,160 @@
+// journal.ds - changing the system's files so that an interruption at any moment does no harm.
+//
+// First everything new is written to /arc/stage, where it does nothing. Then /arc/pending gets the list of
+// what to do with it, in one step (a rename): that's the moment when the change is decided. After it, each
+// line is done:
+//
+//     move 12 /bin/snake           /arc/stage/12 goes there, instead of what was there
+//     remove /share/snake/old
+//
+// Each of them can be done again without harm. So if the machine ends in between, "arc --finish" (dinit
+// runs it at the start) does the whole list once more, and the system is as if nothing had happened. If it
+// ends before, there is no list, and the next arc throws away what is in /arc/stage.
+#include(installed.ds)
+
+const STAGE: string = "/arc/stage";
+const PENDING: string = "/arc/pending";
+const LOCK: string = "/arc/lock";
+
+struct Journal {
+	var lines: std::String;
+	var count: u32 = 0;
+
+	// The place in /arc/stage for something that will be at path.
+	sub stage(var path: const ref std::String) -> std::String {
+		this->count++;
+		this->lines.add("move ").add(this->count).add(" ").add(path).add("\n");
+		var out: std::String = STAGE;
+		out.add("/").add(this->count);
+		return out;
+	}
+	inline sub stage_text(var path: const ref std::String, var text: const ref std::String) -> i32 {
+		return std::fs::write_text(this->stage(path), text);
+	}
+	sub remove(var path: const ref std::String) { this->lines.add("remove ").add(path).add("\n"); }
+
+	// Decided: all of it happens, now or at the next start.
+	sub commit() -> i32 {
+		var fresh: std::String = PENDING;
+		fresh.add(".new");
+		var r: i32 = std::fs::write_text(fresh, this->lines);
+		if (r >= 0)
+			r = std::fs::rename(fresh, PENDING, true);
+		return r < 0 ? r : finish_pending();
+	}
+};
+
+// Is there a list that wasn't finished?
+inline sub is_pending() -> bool { return std::fs::exists(PENDING); }
+
+// What is in the list. An error: something couldn't be done. The list stays, for the next time.
+sub finish_pending() -> i32 {
+	var lines: std::Vector<std::String>;
+	var r: i32 = std::fs::read_lines(PENDING, lines);
+	if (r < 0)
+		return r;
+	var result: i32 = std::Ok;
+	for (const ref line in lines) {
+		if (line.startsWith("move ")) {
+			var i: u32 = 5;
+			var number: u32 = 0;
+			if (not read_number(line, i, number))
+				continue;
+			var from: std::String = STAGE;
+			from.add("/").add(number);
+			r = move_file(from, line.new_substr(i + 1));
+		}
+		else if (line.startsWith("remove "))
+			r = remove_file(line.new_substr(7));
+		if (r < 0) {
+			complain(line, r);
+			result = r;
+		}
+	}
+	if (result < 0)
+		return result;
+	clean_stage();
+	return std::fs::remove(PENDING);
+}
+
+sub move_file(var from: const ref std::String, var to: const ref std::fs::Path) -> i32 {
+	if (not std::fs::exists(from))
+		return std::Ok;								// (done the last time)
+	var r: i32 = std::fs::make_dirs(to.parent_path());
+	if (r >= 0)
+		r = std::fs::rename(from, to, true);
+	if (r == std::FileErrors.CrossDevice) {
+		// (Another disk is mounted there: copied next to it, then the same in one step.)
+		var near: std::String = to;
+		near.add(".arc-new");
+		var info: std::fs::FileInfo;
+		r = std::fs::copy_file(from, near, true);
+		if (r >= 0 and std::fs::stat(from, info) >= 0)
+			std::fs::set_attributes(near, info.permissions, info.modified);
+		if (r >= 0)
+			r = std::fs::rename(near, to, true);
+		if (r >= 0)
+			r = std::fs::remove(from);
+	}
+	return r;
+}
+// The file, and the directories above it that are empty now (not the ones in /).
+sub remove_file(var path: const ref std::fs::Path) -> i32 {
+	var r: i32 = std::fs::remove(path);
+	if (r < 0 and r != std::FsErrors.NotFound and r != std::FsErrors.NotDir)
+		return r;
+	if (path.str().startsWith("/arc/"))
+		return std::Ok;
+	var above: std::fs::Path = path.parent_path();
+	while (above.components().size() > 2 and std::fs::remove(above) >= 0)
+		above = above.parent_path();
+	return std::Ok;
+}
+sub clean_stage() {
+	if (std::fs::exists(STAGE))
+		std::fs::remove_all(STAGE);
+}
+
+var g_locked: bool = false;				// /arc/lock is this arc's
+
+// Before a change: no other arc, nothing left from the last one, and the directories. false: it can't be,
+// and the user knows why.
+sub begin_change() -> bool {
+	var r: i32 = std::fs::make_dirs("/arc/installed");
+	var text: std::String;
+	if (r >= 0 and std::fs::read_text(LOCK, text) > 0) {
+		var processes: std::Vector<std::ProcessInfo>;
+		std::process_list(processes);
+		for (const ref p in processes) {
+			if (p.pid == cast<u32>(text.toInt()) and p.pid != cast<u32>(std::get_pid()) and cast<string>(&p.name[0]) == "arc") {
+				complain("another arc is running (it may be suspended: fg)");
+				return false;
+			}
+		}
+	}
+	text.clear();
+	text.add(std::get_pid());
+	if (r >= 0)
+		r = std::fs::write_text(LOCK, text);
+	g_locked = r >= 0;
+	if (r >= 0 and is_pending()) {
+		warn("finishing the last change first, which was interrupted");
+		r = finish_pending();
+		if (r >= 0 and not read_installed())
+			return false;
+	}
+	if (r >= 0) {
+		clean_stage();
+		r = std::fs::make_dirs(STAGE);
+	}
+	if (r < 0)
+		complain("/arc", r);
+	return r >= 0;
+}
+sub end_change() {
+	if (not g_locked)
+		return;
+	if (not is_pending())
+		clean_stage();
+	std::fs::remove(LOCK);
+}

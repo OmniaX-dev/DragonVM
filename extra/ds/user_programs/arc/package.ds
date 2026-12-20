@@ -1,0 +1,298 @@
+// package.ds - packages, as the index of a repository and /arc/installed describe them: blocks of
+// "name: value" lines (other/info/dragon.html#arc-repo; on the host it's src/tools/Arcane.hpp).
+#include(ui.ds)
+
+const ARCHITECTURE: string = "dvm32";
+
+// The number at text[i]; i goes past it.
+sub read_number(var text: const ref std::String, var i: ref u32, var out: ref u32) -> bool {
+	out = 0;
+	var start: u32 = i;
+	while (text[i] >= '0' and text[i] <= '9') {
+		if (i - start == 9)
+			return false;
+		out = out * 10 + (text[i] - '0');
+		i++;
+	}
+	return i > start;
+}
+
+// major.minor.patch-build. The build is for the same program, packed again.
+struct Version {
+	var major: u32 = 0;
+	var minor: u32 = 0;
+	var patch: u32 = 0;
+	var build: u32 = 0;
+
+	// How many of the numbers text has (a dependency may have fewer: the others are 0). 0: it isn't a version.
+	sub read(var text: const ref std::String) -> u32 {
+		this->major = 0;
+		this->minor = 0;
+		this->patch = 0;
+		this->build = 0;
+		var i: u32 = 0;
+		var count: u32 = 1;
+		if (not read_number(text, i, this->major))
+			return 0;
+		if (text[i] == '.') {
+			i++;
+			count = 2;
+			if (not read_number(text, i, this->minor))
+				return 0;
+			if (text[i] == '.') {
+				i++;
+				count = 3;
+				if (not read_number(text, i, this->patch))
+					return 0;
+				if (text[i] == '-') {
+					i++;
+					count = 4;
+					if (not read_number(text, i, this->build))
+						return 0;
+				}
+			}
+		}
+		return i == text.len() ? count : 0;
+	}
+	// -1: older than o, 0: the same, 1: newer. count: only the first numbers.
+	readonly sub compare(var o: const ref Version, var count: u32 = 4) -> i32 {
+		if (this->major != o.major)
+			return this->major < o.major ? -1 : 1;
+		if (count > 1 and this->minor != o.minor)
+			return this->minor < o.minor ? -1 : 1;
+		if (count > 2 and this->patch != o.patch)
+			return this->patch < o.patch ? -1 : 1;
+		if (count > 3 and this->build != o.build)
+			return this->build < o.build ? -1 : 1;
+		return 0;
+	}
+	readonly sub text() -> std::String {
+		var out: std::String;
+		out.add(this->major).add(".").add(this->minor).add(".").add(this->patch).add("-").add(this->build);
+		return out;
+	}
+};
+
+// "scores", or "libstd >= 0.3": only the numbers that are written count.
+struct Dependency {
+	var name: std::String;
+	var operation: std::String;			// "": any version
+	var version: Version;
+	var count: u32 = 0;
+
+	sub read(var text: const ref std::String) -> bool {
+		var at: u32 = 0;
+		while (at < text.len() and text[at] != '<' and text[at] != '>' and text[at] != '=')
+			at++;
+		this->name = text.new_substr(0, cast<i32>(at));
+		this->name.trim();
+		this->operation = "";
+		this->count = 0;
+		if (this->name.empty())
+			return false;
+		if (at == text.len())
+			return true;
+		var end: u32 = at + 1;
+		if (text[at] != '=' and text[end] == '=')
+			end++;
+		this->operation = text.new_substr(at, cast<i32>(end));
+		var rest: std::String = text.new_substr(end);
+		this->count = this->version.read(rest.trim());
+		return this->count > 0;
+	}
+	readonly sub accepts(var v: const ref Version) -> bool {
+		if (this->operation.empty())
+			return true;
+		var c: i32 = v.compare(this->version, this->count);
+		if (this->operation == "=") return c == 0;
+		if (this->operation == ">=") return c >= 0;
+		if (this->operation == ">") return c > 0;
+		if (this->operation == "<=") return c <= 0;
+		return c < 0;
+	}
+	readonly sub text() -> std::String {
+		var out: std::String = this->name;
+		if (not this->operation.empty())
+			out.add(" ").add(this->operation).add(" ").add(this->version.major);
+		if (this->count > 1) out.add(".").add(this->version.minor);
+		if (this->count > 2) out.add(".").add(this->version.patch);
+		if (this->count > 3) out.add("-").add(this->version.build);
+		return out;
+	}
+};
+
+// A library's interface, "libstd 8F21C0DE": programs only start with exactly the one they were built with.
+struct Interface {
+	var library: std::String;
+	var number: std::String;
+};
+
+enum Kinds: u8 { Binary = 0, Group = 1, Other = 2 };		// (Other: source packages, and what may come later)
+
+struct InstalledFile {
+	var path: std::String;
+	var sha256: std::String;			// when it was installed
+};
+
+struct Package {
+	var name: std::String;
+	var version: Version;
+	var kind: Kinds = Kinds.Binary;
+	var runs_here: bool = true;			// its arch is this machine's
+	var summary: std::String;
+	var depends: std::Vector<Dependency>;
+	var members: std::Vector<std::String>;		// a group's
+	var abi: std::Vector<Interface>;	// the libraries its programs need
+	var provides: std::Vector<Interface>;		// the libraries in it
+	var text: std::String;				// what the index says about it (without file, size and sha256)
+
+	// From an index: where to get it.
+	var file: std::String;
+	var size: u32 = 0;
+	var sha256: std::String;
+	var repository: u32 = 0;			// in g_repositories
+
+	// From /arc/installed.
+	var asked: bool = true;				// false: only here because another one needs it
+	var source: std::String;			// the URL of its repository ("": it came with the system)
+	var files: std::Vector<InstalledFile>;
+
+	// The number of library in list, or "".
+	static sub number_of(var list: const ref std::Vector<Interface>, var library: const ref std::String) -> std::String {
+		for (const ref i in list) {
+			if (i.library == library)
+				return i.number;
+		}
+		return "";
+	}
+	readonly sub full_name() -> std::String {
+		var out: std::String = this->name;
+		if (this->kind != Kinds.Group)
+			out.add("-").add(this->version.text());
+		return out;
+	}
+	readonly sub title() -> std::String {
+		var out: std::String = this->name;
+		if (this->kind != Kinds.Group)
+			out.add(" ").add(this->version.text());
+		return out;
+	}
+};
+
+// The line at text[at], without its '\n'; at goes past it. false: there is none.
+sub next_line(var text: const ref std::String, var at: ref u32, var line: ref std::String) -> bool {
+	line.clear();
+	if (at >= text.len())
+		return false;
+	var end: u32 = at;
+	var bytes: string = text.c_str();
+	while (end < text.len() and bytes[end] != '\n')
+		end++;
+	line.addBytes(bytes + at, end - at);
+	at = end + 1;
+	return true;
+}
+// "name: value". false: the line isn't one.
+sub split_field(var line: const ref std::String, var name: ref std::String, var value: ref std::String) -> bool {
+	var colon: i32 = line.indexOf(cast<u8>(':'));
+	if (colon <= 0)
+		return false;
+	name = line.new_substr(0, colon);
+	value = line.new_substr(cast<u32>(colon) + 1);
+	value.trim();
+	return true;
+}
+// "a, b" -> a and b
+sub split_list(var list: const ref std::String, var out: ref std::Vector<std::String>) {
+	out.clear();
+	var start: u32 = 0;
+	for (var i: u32 = 0; i <= list.len(); i++) {
+		if (i < list.len() and list[i] != ',')
+			continue;
+		var item: std::String = list.new_substr(start, cast<i32>(i));
+		item.trim();
+		if (not item.empty())
+			out.push(item);
+		start = i + 1;
+	}
+}
+sub read_interfaces(var list: const ref std::String, var out: ref std::Vector<Interface>) {
+	var items: std::Vector<std::String>;
+	split_list(list, items);
+	for (const ref item in items) {
+		var space: i32 = item.indexOf(cast<u8>(' '));
+		var i: Interface;
+		if (space > 0) {
+			i.library = item.new_substr(0, space);
+			i.number = item.new_substr(cast<u32>(space) + 1);
+			out.push(i);
+		}
+	}
+}
+
+// The next block of text, from text[at]; at goes past it. false: there are no more. What it doesn't know
+// is skipped: a newer dtools may write more.
+sub read_package(var text: const ref std::String, var at: ref u32, var out: ref Package) -> bool {
+	var line: std::String;
+	var name: std::String;
+	var value: std::String;
+	var items: std::Vector<std::String>;
+	var started: bool = false;
+	out = Package.new();
+	while (next_line(text, at, line)) {
+		if (line.empty()) {
+			if (started)
+				break;
+			continue;
+		}
+		if (line[0] == '#' or not split_field(line, name, value))
+			continue;
+		started = true;
+		var about_file: bool = true;				// (not a part of out.text)
+		if (name == "file") out.file = value;
+		else if (name == "size") out.size = cast<u32>(value.toInt());
+		else if (name == "sha256") out.sha256 = value;
+		else if (name == "reason") out.asked = not (value == "needed");
+		else if (name == "repo") out.source = value;
+		else if (name == "path") {
+			var f: InstalledFile;
+			f.sha256 = value.new_substr(0, 64);
+			f.path = value.new_substr(65);
+			out.files.push(f);
+		}
+		else {
+			about_file = false;
+			if (name == "package") out.name = value;
+			else if (name == "version") out.version.read(value);
+			else if (name == "summary") out.summary = value;
+			else if (name == "arch") out.runs_here = value == ARCHITECTURE;
+			else if (name == "kind") out.kind = value == "binary" ? Kinds.Binary : (value == "group" ? Kinds.Group : Kinds.Other);
+			else if (name == "members") split_list(value, out.members);
+			else if (name == "abi") read_interfaces(value, out.abi);
+			else if (name == "provides") read_interfaces(value, out.provides);
+			else if (name == "depends") {
+				split_list(value, items);
+				for (const ref item in items) {
+					var d: Dependency;
+					if (d.read(item))
+						out.depends.push(d);
+				}
+			}
+		}
+		if (not about_file)
+			out.text.add(line).add("\n");
+	}
+	return started;
+}
+
+// a-z 0-9 + - . _ , as dtools wants them. (It becomes a file's name.)
+sub is_valid_name(var name: const ref std::String) -> bool {
+	if (name.empty() or name.len() > 40 or name[0] == '.')
+		return false;
+	for (var i: u32 = 0; i < name.len(); i++) {
+		var c: u8 = name[i];
+		if (not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '+' or c == '-' or c == '.' or c == '_'))
+			return false;
+	}
+	return true;
+}

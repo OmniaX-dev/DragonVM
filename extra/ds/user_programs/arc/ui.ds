@@ -1,0 +1,126 @@
+// ui.ds - what arc writes on the terminal: the headings, the questions, the bars, and the errors.
+#import("libstd")
+
+const TEXT: u8 = std::video::Colors.White;
+const INFO: u8 = std::video::Colors.Gray;
+
+var g_yes: bool = false;				// -y: every question gets a yes
+var g_no: bool = false;					// -n: every question gets a no
+var g_status: i32 = 0;					// what main returns. 1: something couldn't be done
+
+// ":: Getting the packages..."
+sub heading(var text: const ref std::String) {
+	std::out.fg(std::video::Colors.Sky).print(":: ").fg(TEXT).println(text);
+}
+sub complain(var text: const ref std::String) {
+	std::err.fg(std::video::Colors.Red).print("error: ").fg(TEXT).println(text);
+	g_status = 1;
+}
+sub complain(var what: const ref std::String, var why: const ref std::String) {
+	var line: std::String = what;
+	line.add(": ").add(why);
+	complain(line);
+}
+sub complain(var what: const ref std::String, var error: i32) {
+	var why: std::String = std::error_name(error);
+	if (error == std::NetErrors.Disabled)
+		why.add(" (the machine file needs \"network\": { \"mode\": \"on\" })");
+	else if (error == std::NetErrors.Blocked)
+		why.add(" (\"allow\" of \"network\" in the machine file says what programs may reach)");
+	else if (error == std::FsErrors.ReadOnly)
+		why.add(" (this system can't be changed: \"install\" puts it on a disk)");
+	complain(what, why);
+}
+sub warn(var text: const ref std::String) {
+	std::err.fg(std::video::Colors.Yellow).print("note: ").fg(TEXT).println(text);
+}
+
+// The question, and the answer. Enter alone: offered.
+sub ask(var question: const ref std::String, var offered: bool = true) -> bool {
+	std::out.fg(std::video::Colors.Sky).print(":: ").fg(TEXT).print(question).print(offered ? " [Y/n] " : " [y/N] ");
+	if (g_yes or g_no) {
+		std::out.println(g_yes ? "yes" : "no");
+		return g_yes;
+	}
+	var answer: std::String;
+	if (std::in.read_line(answer) < 0) {				// (Ctrl+D)
+		std::out.nl();
+		return false;
+	}
+	answer.trim();
+	if (answer.empty())
+		return offered;
+	return answer[0] == 'y' or answer[0] == 'Y';
+}
+
+sub size_text(var bytes: u32) -> std::String {
+	var text: u8[24];
+	std::format_size(bytes, &text[0]);
+	var out: std::String = cast<string>(&text[0]);
+	return out;
+}
+// "(2/10) "
+sub count_text(var i: u32, var count: u32) -> std::String {
+	var out: std::String = "(";
+	out.add(i).add("/").add(count).add(") ");
+	return out;
+}
+
+const REDRAW_MS: u32 = 120;
+
+// A line that fills up:  snake-1.2.0-1        27.3 KiB  310.4 KiB/s [########--------]  50%
+struct Bar {
+	var label: std::String;
+	var total: u32 = 0;
+	var start: u32 = 0;
+	var shown: u32 = 0;
+	var columns: u32 = 0;				// 0: not a terminal. Then only the last state is written, without a bar
+
+	sub begin(var label: const ref std::String, var total: u32) {
+		this->label = label;
+		this->total = total;
+		this->start = std::time::millis();
+		this->shown = this->start - REDRAW_MS;
+		var info: std::tty::Info;
+		this->columns = std::tty::get_info(std::out.fd(), info) >= 0 ? info.columns : 0;
+		this->show(0);
+	}
+	sub show(var done: u32) {
+		var now: u32 = std::time::millis();
+		if (this->columns == 0 or (now - this->shown < REDRAW_MS and done < this->total))
+			return;
+		this->shown = now;
+		std::out.print(this->line(done));
+	}
+	sub end() {
+		if (this->columns == 0)
+			std::out.println(this->label);
+		else
+			std::out.println(this->line(this->total));
+	}
+
+	priv sub line(var done: u32) -> std::String {
+		var percent: u32 = this->total == 0 ? 100 : (this->total >= 100000 ? done / (this->total / 100) : done * 100 / this->total);
+		if (percent > 100)
+			percent = 100;
+		var elapsed: u32 = std::time::millis() - this->start;
+		var speed: std::String;
+		if (elapsed > 0 and done > 0) {
+			speed = size_text(done >= 4000000 ? done / elapsed * 1000 : done * 1000 / elapsed);
+			speed.add("/s");
+		}
+		// The name gets what is left of half of the row, the bar the other half.
+		var name: std::String = this->label;
+		var half: u32 = this->columns / 2;
+		var width: u32 = half > 27 ? half - 27 : 0;
+		if (name.len() > width)
+			name.substr(0, cast<i32>(width));
+		var out: std::String = "\r ";
+		out.add(name.addRightPadding(width)).add(size_text(done).addLeftPadding(11)).add(speed.addLeftPadding(14)).add(" [");
+		var room: u32 = this->columns - half - 9;
+		for (var i: u32 = 0; i < room; i++)
+			out.addChar(i < percent * room / 100 ? '#' : '-');
+		out.add(percent < 10 ? "]   " : (percent < 100 ? "]  " : "] ")).add(percent).add("%");
+		return out;
+	}
+};

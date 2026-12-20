@@ -173,6 +173,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -181,16 +182,25 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		else()
 			set(DISK_PATH /bin/${NAME})
 		endif()
+		# These two start whatever is in /lib: they can finish an update that the machine's end interrupted.
+		if(NAME STREQUAL "dinit" OR NAME STREQUAL "arc")
+			set(LINKING "")
+		else()
+			set(LINKING --dynamic)
+		endif()
 		add_custom_command(
 			OUTPUT ${DRX} ${OUT}/disassembly/${DDS}.dds
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/programs ${OUT}/disassembly
-			COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/user_programs/${NAME}/main.ds -L ${OUT}/lib --dynamic -o ${DRX}
+			COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/user_programs/${NAME}/main.ds -L ${OUT}/lib ${LINKING} -o ${DRX}
 																									-O --verbose --save-disassembly ${OUT}/disassembly/${DDS}.dds ${WA}
 			DEPENDS ${DS_USER_PROGRAM_SOURCES_${NAME}} ${USER_LIBS} ${COMPILER_TARGET}
 			WORKING_DIRECTORY ${DS_RUN_DIR}
 			COMMENT "DScript (${MODE}): DragonOS program ${NAME} (${DISK_PATH})"
 			VERBATIM)
 		list(APPEND USER_PROGRAM_DRXS ${DRX})
+		if(EXISTS ${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt)
+			list(APPEND PACKAGES ${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt)
+		endif()
 		list(APPEND USER_PROGRAM_STEPS
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DRX} ${DS_RUN_DIR}/dragon/${NAME}.drx
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/disassembly/${DDS}.dds ${DS_RUN_DIR}/disassembly/
@@ -230,6 +240,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBSTD_DRL} /lib/libstd.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
+		# What arc (the package manager) knows about them.
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/packages
+		COMMAND ${DTOOLS} repo unpack ${OUT}/packages ${PACKAGES} --from ${OUT}
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/packages/arc /arc
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}

@@ -1,0 +1,359 @@
+// show.ds - everything that only looks: -s, -l, -q, -d, -w, -f, -o, -c.
+#include(change.ds)
+
+// ---- Searching ----
+
+// Are the letters of what in text, in that order? ("snk": snake)
+sub has_letters(var text: const ref std::String, var what: const ref std::String) -> bool {
+	var k: u32 = 0;
+	for (var i: u32 = 0; i < text.len() and k < what.len(); i++) {
+		if (text[i] == what[k])
+			k++;
+	}
+	return k == what.len();
+}
+// One typing mistake apart: a letter too many, missing, another one, or two that changed places.
+sub is_almost(var a: const ref std::String, var b: const ref std::String) -> bool {
+	if (a.len() < 3 or b.len() < 3 or a.len() > b.len() + 1 or b.len() > a.len() + 1)
+		return false;
+	var i: u32 = 0;
+	while (i < a.len() and i < b.len() and a[i] == b[i])
+		i++;
+	var x: string = a.c_str() + i;
+	var y: string = b.c_str() + i;
+	if (a.len() > b.len())
+		return std::strcmp(x + 1, y) == 0;
+	if (a.len() < b.len())
+		return std::strcmp(x, y + 1) == 0;
+	if (x[0] == 0)
+		return true;
+	return std::strcmp(x + 1, y + 1) == 0 or (x[0] == y[1] and x[1] == y[0] and std::strcmp(x + 2, y + 2) == 0);
+}
+// How well p matches what (in lower case): 0 is best, 99 not at all.
+sub score(var p: const ref Package, var what: const ref std::String) -> u32 {
+	if (p.name == what) return 0;
+	if (p.name.startsWith(what)) return 1;
+	if (p.name.contains(what)) return 2;
+	if (is_almost(p.name, what)) return 3;
+	if (p.summary.new_toLower().contains(what)) return 4;
+	if (what.len() > 1 and has_letters(p.name, what)) return 5;
+	return 99;
+}
+// The name that was probably meant, or "".
+sub find_similar(var name: const ref std::String) -> std::String {
+	var best: std::String;
+	var best_score: u32 = 4;
+	for (const ref p in g_available) {
+		var s: u32 = score(p, name);
+		if (p.kind != Kinds.Other and s < best_score) {
+			best_score = s;
+			best = p.name;
+		}
+	}
+	return best;
+}
+
+// " [installed]", or the version that is
+sub show_state(var p: const ref Package) {
+	var installed: const Package* = find_installed(p.name);
+	if (installed == null or p.kind == Kinds.Group) {
+		if (p.kind == Kinds.Group and find_group(p.name) >= 0)
+			std::out.fg(std::video::Colors.Sky).print(" [installed]").fg(TEXT);
+		return;
+	}
+	std::out.fg(std::video::Colors.Sky).print(" [installed");
+	if (installed->version.compare(p.version) != 0)
+		std::out.print(": ").print(installed->version.text());
+	std::out.print("]").fg(TEXT);
+}
+
+// -s. Several words: packages that match all of them. None: everything there is.
+sub search(var words: const ref std::Vector<std::String>) {
+	if (not update_indexes())
+		return;
+	var found: std::Vector<u32>;
+	var scores: std::Vector<u32>;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		const ref p = g_available[i];
+		if (p.kind == Kinds.Other or not p.runs_here or find_available(p.name) != &g_available[i])
+			continue;								// (only the newest version)
+		var total: u32 = 0;
+		for (const ref word in words) {
+			var s: u32 = score(p, word.new_toLower());
+			total = s == 99 or total >= 1000 ? 1000 : total + s;
+		}
+		if (total >= 1000)
+			continue;
+		var at: u32 = 0;
+		while (at < found.size() and (scores[at] < total or (scores[at] == total and g_available[found[at]].name < p.name)))
+			at++;
+		found.insert(at, i);
+		scores.insert(at, total);
+	}
+	for (const ref i in found) {
+		const ref p = g_available[i];
+		std::out.fg(INFO).print(g_repositories[p.repository].name).print("/").fg(TEXT).print(p.name).print(" ");
+		var version: std::String = "(group)";
+		if (p.kind != Kinds.Group)
+			version = p.version.text();
+		std::out.fg(std::video::Colors.Green).print(version).fg(TEXT);
+		show_state(p);
+		std::out.nl().print("    ").println(p.summary);
+	}
+	if (found.empty()) {
+		std::out.println("Nothing like that was found.");
+		g_status = 1;
+	}
+}
+
+// ---- About the installed ones ----
+
+// The packages with these names (none: all), to show. One that isn't installed is said.
+sub select_installed(var names: const ref std::Vector<std::String>, var out: ref std::Vector<u32>) {
+	for (const ref name in names) {
+		if (find_installed(name) == null)
+			complain(name, "isn't installed");
+	}
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (names.empty() or names.contains(g_installed[i].name))
+			out.push(i);
+	}
+}
+// -l
+sub list(var names: const ref std::Vector<std::String>) {
+	var selected: std::Vector<u32>;
+	select_installed(names, selected);
+	for (const ref i in selected) {
+		const ref p = g_installed[i];
+		std::out.print(p.name).print(" ").fg(std::video::Colors.Green).print(p.version.text()).fg(INFO).println(p.asked ? "" : "  (needed by others)").fg(TEXT);
+	}
+}
+// -f
+sub show_files(var names: const ref std::Vector<std::String>) {
+	var selected: std::Vector<u32>;
+	select_installed(names, selected);
+	for (const ref i in selected) {
+		for (const ref f in g_installed[i].files) {
+			if (selected.size() > 1)
+				std::out.fg(INFO).print(g_installed[i].name).print(" ").fg(TEXT);
+			std::out.println(f.path);
+		}
+	}
+}
+// -o
+sub show_owners(var paths: const ref std::Vector<std::String>) {
+	for (const ref path in paths) {
+		var whole: std::fs::Path = std::fs::absolute(path);
+		var p: const Package* = owner_of(whole);
+		if (p != null)
+			std::out.print(whole).print(" belongs to ").println(p->title());
+		else
+			complain(whole, std::fs::exists(whole) ? "belongs to no package" : "doesn't exist");
+	}
+}
+// -c: are the files still what was installed, and is everything there that they need?
+sub check_installed(var names: const ref std::Vector<std::String>) {
+	var selected: std::Vector<u32>;
+	select_installed(names, selected);
+	var problems: u32 = 0;
+	for (const ref i in selected) {
+		const ref p = g_installed[i];
+		for (const ref f in p.files) {
+			var missing: bool = not std::fs::is_file(f.path);
+			if (not missing and not is_changed(f.path, &p))
+				continue;
+			std::out.print(p.name).print(": ").print(f.path).println(missing ? " is missing" : " isn't what was installed");
+			// (Settings are there to be changed.)
+			if (missing or not f.path.startsWith("/etc/"))
+				problems++;
+		}
+		for (const ref d in p.depends) {
+			var other: const Package* = find_installed(d.name);
+			if (other != null and d.accepts(other->version))
+				continue;
+			std::out.print(p.name).print(" needs ").println(d.text());
+			problems++;
+		}
+		for (const ref a in p.abi) {
+			var other: const Package* = find_provider(a.library);
+			if (other != null and Package::number_of(other->provides, a.library) == a.number)
+				continue;
+			std::out.print(p.name).print(" was built with another ").println(a.library);
+			problems++;
+		}
+	}
+	std::out.print(selected.size()).print(selected.size() == 1 ? " package, " : " packages, ");
+	if (problems == 0)
+		std::out.println("all in order.");
+	else {
+		std::out.print(problems).println(problems == 1 ? " problem. arc -i --again <name> installs a package again." : " problems. arc -i --again <name> installs a package again.");
+		g_status = 1;
+	}
+}
+
+// ---- About any package ----
+
+// The installed one, or else the newest in the repositories (asking them only when it's needed).
+sub find_any(var name: const ref std::String) -> const Package* {
+	var p: const Package* = find_installed(name);
+	if (p != null)
+		return p;
+	if (g_available.empty() and not g_repositories.empty())
+		update_indexes();
+	return find_available(name);
+}
+sub complain_unknown(var name: const ref std::String) {
+	var why: std::String = "there is no such package";
+	var similar: std::String = find_similar(name);
+	if (not similar.empty())
+		why.add(". Did you mean ").add(similar).add("?");
+	complain(name, why);
+}
+
+sub show_field(var name: const ref std::String, var value: const ref std::String) {
+	if (not value.empty())
+		std::out.fg(INFO).print(name.new_addRightPadding(14)).fg(TEXT).println(value);
+}
+// -q
+sub show_info(var names: const ref std::Vector<std::String>) {
+	var first: bool = true;
+	if (not g_repositories.empty())
+		update_indexes();
+	for (const ref name in names) {
+		var installed: const Package* = find_installed(name);
+		var available: const Package* = find_available(name);
+		var p: const Package* = installed != null ? installed : available;
+		if (p == null) {
+			complain_unknown(name);
+			continue;
+		}
+		if (not first)
+			std::out.nl();
+		first = false;
+		show_field("Name", p->name);
+		if (p->kind == Kinds.Group) {
+			var members: std::String;
+			for (const ref member in p->members)
+				members.add(members.empty() ? "" : ", ").add(member);
+			show_field("Summary", p->summary);
+			show_field("Group of", members);
+			continue;
+		}
+		show_field("Version", p->version.text());
+		if (installed != null and available != null and available->version.compare(installed->version) > 0)
+			show_field("Newest", available->version.text());
+		show_field("Summary", p->summary);
+		var needed: std::String;
+		for (const ref d in p->depends)
+			needed.add(needed.empty() ? "" : ", ").add(d.text());
+		show_field("Needs", needed);
+		var by: std::String;
+		for (const ref other in g_installed) {
+			if (not (other.name == p->name) and needs(other, *p))
+				by.add(by.empty() ? "" : ", ").add(other.name);
+		}
+		show_field("Needed by", by);
+		var libraries: std::String;
+		for (const ref i in p->provides)
+			libraries.add(libraries.empty() ? "" : ", ").add(i.library).add(" ").add(i.number);
+		show_field("Libraries", libraries);
+		if (installed != null) {
+			var size: u32 = 0;
+			for (const ref f in p->files) {
+				var bytes: i32 = std::fs::file_size(f.path);
+				size += bytes < 0 ? 0 : cast<u32>(bytes);
+			}
+			var files: std::String;
+			files.add(p->files.size()).add(", ").add(size_text(size));
+			show_field("Files", files);
+			show_field("Installed", p->asked ? "yes" : "yes, because others need it");
+			show_field("From", p->source.empty() ? "the system's image" : p->source.c_str());
+		}
+		else {
+			show_field("Download", size_text(p->size));
+			show_field("Installed", "no");
+			show_field("From", g_repositories[p->repository].url);
+		}
+	}
+}
+
+var g_seen: std::Vector<std::String>;
+
+// A package in a tree, and below it what it needs. lines: what is in front of it.
+sub show_tree(var p: const Package*, var lines: const ref std::String) {
+	for (var i: u32 = 0; i < p->depends.size(); i++) {
+		const ref d = p->depends[i];
+		var last: bool = i + 1 == p->depends.size();
+		var other: const Package* = find_any(d.name);
+		std::out.fg(INFO).print(lines).print(last ? "`-- " : "|-- ").fg(TEXT).print(d.text());
+		if (other == null) {
+			std::out.fg(std::video::Colors.Red).println("  (there is none)").fg(TEXT);
+			continue;
+		}
+		std::out.print("  ").fg(std::video::Colors.Green).print(other->version.text()).fg(TEXT);
+		show_state(*other);
+		var known: bool = g_seen.contains(other->name) and not other->depends.empty();
+		std::out.println(known ? "  (see above)" : "");
+		if (known)
+			continue;
+		var name: std::String = other->name;
+		g_seen.push(name);
+		var more: std::String = lines;
+		show_tree(other, more.add(last ? "    " : "|   "));
+	}
+}
+// -d
+sub show_depends(var names: const ref std::Vector<std::String>) {
+	for (const ref name in names) {
+		var p: const Package* = find_any(name);
+		if (p == null) {
+			complain_unknown(name);
+			continue;
+		}
+		std::out.print(p->name).print(" ");
+		if (p->kind == Kinds.Group) {
+			std::out.println("(group)");
+			for (const ref member in p->members)
+				std::out.print("  ").println(member);
+			continue;
+		}
+		std::out.fg(std::video::Colors.Green).print(p->version.text()).fg(TEXT);
+		show_state(*p);
+		std::out.nl();
+		g_seen.clear();
+		show_tree(p, "");
+		if (p->depends.empty())
+			std::out.println("It needs nothing else.");
+	}
+}
+// -w: the other way round
+sub show_dependents(var names: const ref std::Vector<std::String>) {
+	if (not g_repositories.empty())
+		update_indexes();
+	for (const ref name in names) {
+		var p: const Package* = find_any(name);
+		if (p == null) {
+			complain_unknown(name);
+			continue;
+		}
+		std::out.print(p->name).println(" is needed by:");
+		var count: u32 = 0;
+		for (const ref other in g_installed) {
+			if (not (other.name == name) and needs(other, *p)) {
+				std::out.print("  ").print(other.title());
+				show_state(other);
+				std::out.nl();
+				count++;
+			}
+		}
+		for (var i: u32 = 0; i < g_available.size(); i++) {
+			const ref other = g_available[i];
+			if (find_installed(other.name) == null and not (other.name == name) and find_available(other.name) == &g_available[i] and needs(other, *p)) {
+				std::out.print("  ").println(other.title());
+				count++;
+			}
+		}
+		if (count == 0)
+			std::out.println("  nothing");
+	}
+}

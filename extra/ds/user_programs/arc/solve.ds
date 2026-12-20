@@ -1,0 +1,281 @@
+// solve.ds - which packages have to change so that everything fits together afterwards.
+//
+// The plan is what will be installed: the packages chosen from the repositories, and the installed ones
+// that stay. settle() looks for something in the plan that doesn't fit, and changes one package to fix it,
+// until nothing is left:
+//   - a package needs another one (depends), that isn't there or has the wrong version: the newest one that
+//     everybody accepts is chosen too.
+//   - a program needs a library with another interface (abi): the library is updated, or another build of
+//     the program is taken. So with a new libstd, every program that uses it is updated along with it.
+// If a package can't be made to fit, it's banned (g_reasons says why), and it starts again without it.
+#include(repositories.ds)
+
+struct Request {
+	var what: Dependency;				// a name, and maybe a version
+	var required: bool = true;			// false (-U): if it can't be updated, the old one stays
+};
+
+var g_requests: std::Vector<Request>;
+var g_chosen: std::Vector<u32>;			// in g_available
+var g_banned: std::Vector<bool>;		// for each of g_available
+var g_reasons: std::Vector<std::String>;
+var g_again: bool = false;				// --again: also what is installed already
+
+enum Results: u8 { Settled = 0, Changed = 1, Restart = 2 };
+
+sub was_requested(var name: const ref std::String) -> bool {
+	for (const ref r in g_requests) {
+		if (r.what.name == name)
+			return true;
+	}
+	return false;
+}
+// The one chosen with that name: its place in g_chosen, or -1.
+sub find_chosen(var name: const ref std::String) -> i32 {
+	for (var i: u32 = 0; i < g_chosen.size(); i++) {
+		if (g_available[g_chosen[i]].name == name)
+			return cast<i32>(i);
+	}
+	return -1;
+}
+sub find_planned(var name: const ref std::String) -> const Package* {
+	var i: i32 = find_chosen(name);
+	return i >= 0 ? &g_available[g_chosen[cast<u32>(i)]] : find_installed(name);
+}
+// The package in the plan that has a library.
+sub find_provider(var library: const ref std::String) -> const Package* {
+	for (const ref i in g_chosen) {
+		if (not Package::number_of(g_available[i].provides, library).empty())
+			return &g_available[i];
+	}
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (find_chosen(g_installed[i].name) < 0 and not Package::number_of(g_installed[i].provides, library).empty())
+			return &g_installed[i];
+	}
+	return null;
+}
+sub choose(var index: u32) {
+	var i: i32 = find_chosen(g_available[index].name);
+	if (i >= 0)
+		g_chosen[cast<u32>(i)] = index;
+	else
+		g_chosen.push(index);
+}
+
+// Does everybody in the plan who needs p (and who asked for it) accept its version?
+sub is_accepted(var p: const ref Package) -> bool {
+	for (const ref request in g_requests) {
+		if (request.what.name == p.name and not request.what.accepts(p.version))
+			return false;
+	}
+	for (const ref i in g_chosen) {
+		for (const ref d in g_available[i].depends) {
+			if (d.name == p.name and not d.accepts(p.version))
+				return false;
+		}
+	}
+	for (const ref other in g_installed) {
+		if (find_chosen(other.name) >= 0)
+			continue;
+		for (const ref d in other.depends) {
+			if (d.name == p.name and not d.accepts(p.version))
+				return false;
+		}
+	}
+	return true;
+}
+// Updates come from where the package came from, if that repository is still there.
+sub is_from_its_repository(var p: const ref Package) -> bool {
+	var installed: const Package* = find_installed(p.name);
+	if (installed == null or installed->source.empty() or g_repositories[p.repository].url == installed->source)
+		return true;
+	for (const ref repository in g_repositories) {
+		if (repository.url == installed->source)
+			return false;
+	}
+	return true;
+}
+// Is a a better choice than b? The first repository counts, then the version.
+sub is_better(var a: const ref Package, var b: const ref Package) -> bool {
+	return a.repository != b.repository ? a.repository < b.repository : a.version.compare(b.version) > 0;
+}
+// The best package with that name which fits: in g_available, or -1. library: only one whose programs
+// were built with the library's interface number.
+sub find_best(var name: const ref std::String, var library: const ref std::String, var number: const ref std::String) -> i32 {
+	var best: i32 = -1;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		const ref p = g_available[i];
+		if (g_banned[i] or p.kind != Kinds.Binary or not p.runs_here or not (p.name == name))
+			continue;
+		if (not library.empty()) {
+			var built_with: std::String = Package::number_of(p.abi, library);
+			if (not built_with.empty() and not (built_with == number))
+				continue;
+		}
+		if (is_accepted(p) and is_from_its_repository(p) and (best < 0 or is_better(p, g_available[cast<u32>(best)])))
+			best = cast<i32>(i);
+	}
+	return best;
+}
+sub find_best(var name: const ref std::String) -> i32 { return find_best(name, "", ""); }
+// The best package which has a library with that interface.
+sub find_best_provider(var a: const ref Interface) -> i32 {
+	var best: i32 = -1;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		const ref p = g_available[i];
+		if (g_banned[i] or p.kind != Kinds.Binary or not p.runs_here or not (Package::number_of(p.provides, a.library) == a.number))
+			continue;
+		if (is_accepted(p) and is_from_its_repository(p) and (best < 0 or is_better(p, g_available[cast<u32>(best)])))
+			best = cast<i32>(i);
+	}
+	return best;
+}
+
+// The one chosen with that name can't be: not this time either.
+sub ban(var name: const ref std::String, var why: const ref std::String) -> Results {
+	var i: i32 = find_chosen(name);
+	if (i >= 0) {
+		const ref p = g_available[g_chosen[cast<u32>(i)]];
+		var reason: std::String = p.title();
+		reason.add(" ").add(why);
+		g_reasons.push(reason);
+		g_banned[g_chosen[cast<u32>(i)]] = true;
+	}
+	return Results.Restart;
+}
+
+// Does p, a package in the plan, have what it needs? An installed one that wasn't right before isn't looked
+// at: only what the chosen ones change.
+sub check(var p: const Package*, var is_chosen: bool) -> Results {
+	for (const ref d in p->depends) {
+		var there: const Package* = find_planned(d.name);
+		if (there != null and d.accepts(there->version))
+			continue;
+		if (not is_chosen and find_chosen(d.name) < 0)
+			continue;
+		var best: i32 = find_best(d.name);
+		if (best >= 0) {
+			choose(cast<u32>(best));
+			return Results.Changed;
+		}
+		var why: std::String;
+		if (is_chosen) {
+			why.add("needs ").add(d.text()).add(", and ");
+			why.add(there == null ? "there is none that can be installed" : "no version of it fits everything else");
+			return ban(p->name, why);
+		}
+		why.add("doesn't fit: ").add(p->title()).add(" needs ").add(d.text());
+		return ban(d.name, why);
+	}
+	for (const ref a in p->abi) {
+		var provider: const Package* = find_provider(a.library);
+		var number: std::String;
+		if (provider != null)
+			number = Package::number_of(provider->provides, a.library);
+		if (number == a.number)
+			continue;
+		var fixed: bool = provider != null and find_chosen(provider->name) >= 0;
+		if (not is_chosen and not fixed)
+			continue;
+		var best: i32 = -1;
+		if (is_chosen and not fixed)
+			best = find_best_provider(a);
+		if (best < 0 and provider != null) {
+			best = find_best(p->name, a.library, number);
+			// (The best one may be p itself, if its other libraries are the problem.)
+			if (best >= 0 and &g_available[cast<u32>(best)] == p)
+				best = -1;
+		}
+		if (best >= 0) {
+			choose(cast<u32>(best));
+			return Results.Changed;
+		}
+		var why: std::String;
+		if (is_chosen and fixed and not was_requested(provider->name) and find_best_provider(a) >= 0) {
+			// (An older one was needed: without this one, that's what it will find.)
+			why.add("isn't the one that ").add(p->title()).add(" was built with");
+			return ban(provider->name, why);
+		}
+		if (is_chosen) {
+			why.add("was built with another ").add(a.library).add(" than the one there is");
+			return ban(p->name, why);
+		}
+		why.add("doesn't fit: there is no ").add(p->name).add(" built with it yet");
+		return ban(provider->name, why);
+	}
+	return Results.Settled;
+}
+
+sub settle() -> Results {
+	var changed: bool = false;
+	for (var i: u32 = 0; i < g_chosen.size(); i++) {
+		var r: Results = check(&g_available[g_chosen[i]], true);
+		if (r == Results.Restart)
+			return r;
+		changed = changed or r == Results.Changed;
+	}
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (find_chosen(g_installed[i].name) >= 0)
+			continue;
+		var r: Results = check(&g_installed[i], false);
+		if (r == Results.Restart)
+			return r;
+		changed = changed or r == Results.Changed;
+	}
+	return changed ? Results.Changed : Results.Settled;
+}
+
+// The requests as the first choices. false: one of them can't be had.
+sub choose_requested() -> bool {
+	for (const ref request in g_requests) {
+		var installed: const Package* = find_installed(request.what.name);
+		var best: i32 = find_best(request.what.name);
+		if (best < 0) {
+			if (installed != null and request.what.accepts(installed->version))
+				continue;
+			if (request.required) {
+				var known: bool = false;
+				for (const ref p in g_available)
+					known = known or (p.kind == Kinds.Binary and p.name == request.what.name);
+				complain(request.what.text(), known ? "can't be installed" : "there is no such package");
+				return false;
+			}
+			continue;
+		}
+		if (installed != null and not g_again) {
+			var c: i32 = g_available[cast<u32>(best)].version.compare(installed->version);
+			if (c == 0 or (c < 0 and request.what.accepts(installed->version)))
+				continue;							// (up to date)
+		}
+		choose(cast<u32>(best));
+	}
+	return true;
+}
+
+// g_chosen, from g_requests. false: it can't be done, and the user knows why.
+sub solve() -> bool {
+	g_reasons.clear();
+	g_banned.clear();
+	for (var i: u32 = 0; i < g_available.size(); i++)
+		g_banned.push(false);
+	while (true) {									// (each time with one more banned: it ends)
+		g_chosen.clear();
+		if (not choose_requested())
+			break;
+		var r: Results = Results.Changed;
+		for (var pass: u32 = 0; pass < 100 and r == Results.Changed; pass++)
+			r = settle();
+		if (r == Results.Settled) {
+			for (const ref reason in g_reasons)
+				warn(reason);
+			return true;
+		}
+		if (r == Results.Changed) {
+			complain("these packages don't fit together");
+			break;
+		}
+	}
+	for (const ref reason in g_reasons)
+		std::err.print("  ").println(reason);
+	return false;
+}

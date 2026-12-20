@@ -1,0 +1,637 @@
+// change.ds - -i, -u, -U and -r: what will be done, the question, and doing it.
+#include(solve.ds)
+#include(journal.ds)
+
+const ARCHIVE_MAGIC: u32 = 0x41524331;		// "ARC1"
+
+struct ArchivedFile {
+	var path: std::String;
+	var size: u32 = 0;
+	var offset: u32 = 0;
+	var permissions: u32 = 0;
+};
+
+// A package that is about to be installed.
+struct Arrival {
+	var index: u32 = 0;					// in g_available
+	var archive: std::String;			// the downloaded file
+	var files: std::Vector<ArchivedFile>;
+};
+
+var g_arrivals: std::Vector<Arrival>;
+var g_groups_changed: bool = false;		// g_groups isn't what /arc/groups says any more
+
+// ---- What to do ----
+
+// The newest version of name in the repositories, or the group. null: there is none.
+sub find_available(var name: const ref std::String) -> const Package* {
+	var best: const Package* = null;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		const ref p = g_available[i];
+		if (p.name == name and p.kind != Kinds.Other and (best == null or is_better(p, *best)))
+			best = &g_available[i];
+	}
+	return best;
+}
+sub request(var what: const ref Dependency, var required: bool) {
+	var r: Request;
+	r.what = what;
+	r.required = required;
+	g_requests.push(r);
+}
+sub request(var name: const ref std::String, var required: bool) {
+	var d: Dependency;
+	d.name = name;
+	request(d, required);
+}
+
+// -i. names: "snake", "snake=1.2", or a group's.
+sub install(var names: const ref std::Vector<std::String>) {
+	if (not begin_change() or not update_indexes())
+		return;
+	var valid: bool = true;
+	for (const ref name in names) {
+		var d: Dependency;
+		if (not d.read(name)) {
+			complain(name, "must be a name, or as snake=1.2");
+			valid = false;
+			continue;
+		}
+		var p: const Package* = find_available(d.name);
+		if (p == null and find_installed(d.name) == null) {
+			var why: std::String = "there is no such package";
+			var similar: std::String = find_similar(d.name);
+			if (not similar.empty())
+				why.add(". Did you mean ").add(similar).add("?");
+			complain(d.name, why);
+			valid = false;
+		}
+		else if (p != null and p->kind == Kinds.Group) {
+			for (const ref member in p->members)
+				request(member, true);
+			if (find_group(p->name) < 0) {
+				var group: Group;
+				group.name = p->name;
+				g_groups.push(group);
+			}
+			g_groups[cast<u32>(find_group(p->name))].members = p->members;
+			g_groups_changed = true;
+		}
+		else
+			request(d, true);
+	}
+	if (valid and solve())
+		apply(true);
+}
+// -u
+sub update(var names: const ref std::Vector<std::String>) {
+	if (not begin_change() or not update_indexes())
+		return;
+	for (const ref name in names) {
+		if (find_installed(name) != null)
+			request(name, true);
+		else if (find_group(name) >= 0) {
+			for (const ref member in g_groups[cast<u32>(find_group(name))].members)
+				request(member, false);
+		}
+		else {
+			complain(name, "isn't installed (arc -i installs it)");
+			return;
+		}
+	}
+	if (solve())
+		apply(false);
+}
+// -U. Also what is new in the groups that were installed.
+sub update_all() {
+	heading("Looking for updates...");
+	if (not begin_change() or not update_indexes())
+		return;
+	for (const ref p in g_installed)
+		request(p.name, false);
+	for (ref group in g_groups) {
+		var p: const Package* = find_available(group.name);
+		if (p == null or p->kind != Kinds.Group)
+			continue;
+		for (const ref member in p->members) {
+			if (group.members.contains(member))
+				continue;
+			request(member, false);
+			var added: std::String = member;
+			group.members.push(added);
+			g_groups_changed = true;
+		}
+	}
+	if (solve())
+		apply(false);
+}
+
+// The installed packages that were only needed, and that are asked for now. (They stay if nobody needs them.)
+sub list_wanted_now(var out: ref std::Vector<u32>) {
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (not g_installed[i].asked and was_requested(g_installed[i].name) and find_chosen(g_installed[i].name) < 0)
+			out.push(i);
+	}
+}
+
+// g_chosen installed. asked: the requested ones were asked for by name (and not by -u).
+sub apply(var asked: bool) {
+	var wanted: std::Vector<u32>;
+	if (asked)
+		list_wanted_now(wanted);
+	if (g_chosen.empty()) {
+		if (asked) {
+			for (const ref r in g_requests)
+				std::out.print(r.what.name).println(" is installed already, and up to date.");
+		}
+		else
+			std::out.println(g_reasons.empty() ? "Everything is up to date." : "There is nothing else to update.");
+		if (not wanted.empty() or (asked and g_groups_changed))
+			save_only_records(wanted);
+		return;
+	}
+	if (not show_plan() or not ask("Go on?"))
+		return;
+	if (not download() or not check_files() or not check_space())
+		return;
+
+	var journal: Journal;
+	heading("Installing...");
+	for (var i: u32 = 0; i < g_arrivals.size(); i++) {
+		const ref p = g_available[g_arrivals[i].index];
+		var line: std::String = count_text(i + 1, g_arrivals.size());
+		std::out.println(line.add(p.title()));
+		var old: const Package* = find_installed(p.name);
+		var is_asked: bool = old != null ? (old->asked or (asked and was_requested(p.name))) : was_requested(p.name);
+		var r: i32 = unpack(g_arrivals[i], old, is_asked, journal);
+		if (r < 0) {
+			complain(p.title(), r);
+			std::out.println("Nothing was changed.");
+			return;
+		}
+	}
+	record_wanted(wanted, journal);
+	record_groups(journal);
+	var r: i32 = journal.commit();
+	if (r < 0) {
+		complain(is_pending() ? "not all of it could be done. It will be tried again at the next start" : "nothing was changed");
+		return;
+	}
+	for (const ref a in g_arrivals)
+		std::fs::remove(a.archive);
+	std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
+}
+sub save_only_records(var wanted: const ref std::Vector<u32>) {
+	var journal: Journal;
+	record_wanted(wanted, journal);
+	record_groups(journal);
+	var r: i32 = journal.commit();
+	if (r < 0)
+		complain("/arc", r);
+}
+sub record_wanted(var wanted: const ref std::Vector<u32>, var journal: ref Journal) {
+	for (const ref i in wanted) {
+		g_installed[i].asked = true;
+		write_record(g_installed[i], g_installed[i].files, g_installed[i].source, true, journal);
+	}
+}
+sub record_groups(var journal: ref Journal) {
+	if (g_groups_changed)
+		journal.stage_text(GROUPS, groups_text());
+}
+
+// The list of what will change. false: there isn't enough to go on.
+sub show_plan() -> bool {
+	var longest: u32 = 7;
+	var size: u32 = 0;
+	for (const ref i in g_chosen) {
+		if (g_available[i].name.len() > longest)
+			longest = g_available[i].name.len();
+		size += g_available[i].size;
+	}
+	var title: std::String = "Package";
+	std::out.nl().fg(INFO).print(title.addRightPadding(longest + 2)).println("Installed     New           Download").fg(TEXT);
+	for (const ref i in g_chosen) {
+		const ref p = g_available[i];
+		var old: const Package* = find_installed(p.name);
+		var before: std::String;
+		if (old != null)
+			before = old->version.text();
+		var after: std::String = p.version.text();
+		std::out.print(p.name.new_addRightPadding(longest + 2)).fg(INFO).print(before.addRightPadding(14));
+		std::out.fg(old != null and p.version.compare(old->version) < 0 ? std::video::Colors.Yellow : std::video::Colors.Green);
+		std::out.print(after.addRightPadding(14)).fg(TEXT).println(size_text(p.size));
+	}
+	std::out.nl().print(g_chosen.size()).print(g_chosen.size() == 1 ? " package, " : " packages, ").print(size_text(size)).println(" to download").nl();
+	return true;
+}
+
+// ---- Getting them ----
+
+sub download() -> bool {
+	heading("Getting the packages...");
+	var r: i32 = std::fs::make_dirs(CACHE);
+	if (r < 0) {
+		complain(CACHE, r);
+		return false;
+	}
+	g_arrivals.clear();
+	for (const ref i in g_chosen) {
+		var arrival: Arrival;
+		arrival.index = i;
+		arrival.archive = CACHE;
+		arrival.archive.add("/").add(g_available[i].full_name()).add(".arc");
+		if (not get_archive(g_available[i], arrival.archive))
+			return false;
+		r = read_archive(arrival);
+		if (r < 0) {
+			complain(g_available[i].title(), "this arc can't read it");
+			return false;
+		}
+		g_arrivals.push(arrival);
+	}
+	return true;
+}
+// The .arc of p at path, with the SHA-256 that the (signed) index says. One that is there already, from a
+// time when it didn't come to the end, is used again.
+sub get_archive(var p: const ref Package, var path: const ref std::String) -> bool {
+	var expected: std::crypto::Digest;
+	var digest: std::crypto::Digest;
+	if (not expected.from_hex(p.sha256)) {
+		complain(p.title(), "the index has no hash for it");
+		return false;
+	}
+	if (std::fs::is_file(path) and std::crypto::sha256_file(path, digest) == std::Ok and digest == expected)
+		return true;
+	var url: std::String = g_repositories[p.repository].url;
+	var fd: i32 = open_source(url.add("/").add(p.file));
+	if (fd < 0) {
+		complain(url, fd);
+		return false;
+	}
+	defer std::fs::close(fd);
+	var out: i32 = std::fs::open(path, std::fs::OpenMode.NewFile);
+	if (out < 0) {
+		complain(path, out);
+		return false;
+	}
+	var bar: Bar;
+	bar.begin(p.full_name(), p.size);
+	var hash: std::crypto::Sha256;
+	var buffer: u8[4096];
+	var done: u32 = 0;
+	var r: i32 = 0;
+	while (done <= p.size) {						// (never more than the index says)
+		r = std::fs::read(fd, &buffer[0], sizeof(buffer));
+		if (r <= 0)
+			break;
+		hash.update(&buffer[0], cast<u32>(r));
+		var written: i32 = std::fs::write(out, &buffer[0], cast<u32>(r));
+		if (written != r) {
+			r = written < 0 ? written : std::FsErrors.NoSpace;
+			break;
+		}
+		done += cast<u32>(r);
+		bar.show(done);
+	}
+	std::fs::close(out);
+	if (r >= 0)
+		r = hash.finish(digest);
+	if (r >= 0 and done == p.size and digest == expected) {
+		bar.end();
+		return true;
+	}
+	if (bar.columns != 0)
+		std::out.nl();
+	std::fs::remove(path);
+	if (r < 0)
+		complain(url, r);
+	else
+		complain(url, "this isn't the file that the index describes. It isn't used");
+	return false;
+}
+
+// The list of files in the archive (the format: dragon.html#arc-repo).
+sub read_archive(var arrival: ref Arrival) -> i32 {
+	var fd: i32 = std::fs::open(arrival.archive);
+	if (fd < 0)
+		return fd;
+	defer std::fs::close(fd);
+	var header: u32[8];
+	if (std::fs::read(fd, &header[0], sizeof(header)) != sizeof(header) or header[0] != ARCHIVE_MAGIC)
+		return std::FsErrors.Unsupported;
+	for (var i: u32 = 0; i < header[3]; i++) {
+		var entry: u32[4];
+		var r: i32 = std::fs::seek(fd, cast<i32>(header[4] + i * sizeof(entry)));
+		if (r >= 0)
+			r = std::fs::read(fd, &entry[0], sizeof(entry));
+		if (r != sizeof(entry))
+			return std::FsErrors.Corrupt;
+		var path: u8[257];
+		r = std::fs::seek(fd, cast<i32>(entry[0]));
+		if (r >= 0)
+			r = std::fs::read(fd, &path[0], 256);
+		if (r <= 0)
+			return std::FsErrors.Corrupt;
+		path[r] = 0;
+		var f: ArchivedFile;
+		f.path = &path[0];
+		f.size = entry[1];
+		f.offset = entry[2];
+		f.permissions = entry[3];
+		if (not is_safe_path(f.path))
+			return std::FsErrors.Invalid;
+		arrival.files.push(f);
+	}
+	return std::Ok;
+}
+// Absolute, without detours, and not arc's own files.
+sub is_safe_path(var path: const ref std::fs::Path) -> bool {
+	return path.is_absolute() and path.has_filename() and path.str() == path.lexically_normal().str()
+		and not path.str().startsWith("/arc/") and not path.str().startsWith("/dev/") and path.str().indexOf(cast<u8>('\n')) < 0;
+}
+
+// ---- Before anything changes ----
+
+// Does one of the new packages have path? except: not this one.
+sub find_arrival_with(var path: const ref std::String, var except: u32) -> const Package* {
+	for (const ref a in g_arrivals) {
+		if (a.index == except)
+			continue;
+		for (const ref f in a.files) {
+			if (f.path == path)
+				return &g_available[a.index];
+		}
+	}
+	return null;
+}
+const NOBODY: u32 = 0xFFFFFFFF;
+
+// No file may belong to two packages. One that belongs to none is only replaced after a question.
+sub check_files() -> bool {
+	var strangers: std::Vector<std::String>;
+	var good: bool = true;
+	for (const ref a in g_arrivals) {
+		const ref p = g_available[a.index];
+		for (const ref f in a.files) {
+			var other: const Package* = find_arrival_with(f.path, a.index);
+			if (other == null) {
+				other = owner_of(f.path);
+				// (Its own old version, or another package's that gives it up now.)
+				if (other != null and (other->name == p.name or find_chosen(other->name) >= 0))
+					continue;
+			}
+			if (other != null) {
+				var why: std::String = "belongs to ";
+				complain(f.path, why.add(other->name).add(", and ").add(p.name).add(" has it too. They can't be installed together"));
+				good = false;
+			}
+			else if (std::fs::is_dir(f.path)) {
+				var why: std::String = "is a directory, and a file in ";
+				complain(f.path, why.add(p.name));
+				good = false;
+			}
+			else if (std::fs::exists(f.path)) {
+				var path: std::String = f.path;
+				strangers.push(path);
+			}
+		}
+	}
+	if (not good or strangers.empty())
+		return good;
+	std::out.println("These files are there already, and belong to no package:");
+	for (const ref path in strangers)
+		std::out.print("  ").println(path);
+	return ask("Replace them?");
+}
+sub check_space() -> bool {
+	var needed: u32 = 65536;
+	for (const ref a in g_arrivals) {
+		for (const ref f in a.files)
+			needed += (f.size + 8191) & ~4095;
+	}
+	var info: std::fs::FsInfo;
+	if (std::fs::stat_fs("/arc", info) >= 0 and info.free_bytes < needed) {
+		var why: std::String = "it takes ";
+		complain("the disk is too full", why.add(size_text(needed)).add(", and ").add(size_text(info.free_bytes)).add(" are free"));
+		return false;
+	}
+	return true;
+}
+
+// ---- Doing it ----
+
+// The files of a package to /arc/stage, and into the journal. old: what is installed of it now.
+sub unpack(var arrival: const ref Arrival, var old: const Package*, var asked: bool, var journal: ref Journal) -> i32 {
+	const ref p = g_available[arrival.index];
+	var fd: i32 = std::fs::open(arrival.archive);
+	if (fd < 0)
+		return fd;
+	defer std::fs::close(fd);
+	var files: std::Vector<InstalledFile>;
+	for (const ref f in arrival.files) {
+		var new_file: InstalledFile;
+		new_file.path = f.path;
+		// Settings that were changed here stay: the new ones are put next to them.
+		var target: std::String = f.path;
+		if (f.path.startsWith("/etc/") and is_changed(f.path, old)) {
+			target.add(".new");
+			var text: std::String = f.path;
+			warn(text.add(" was changed here, and stays. The new one is ").add(target));
+		}
+		var staged: std::String = journal.stage(target);
+		var r: i32 = std::fs::seek(fd, cast<i32>(f.offset));
+		if (r >= 0)
+			r = extract(fd, staged, f.size, new_file.sha256);
+		if (r >= 0)
+			r = std::fs::set_permissions(staged, cast<u16>(f.permissions));
+		if (r < 0)
+			return r;
+		files.push(new_file);
+	}
+	// What only the old version had.
+	if (old != null) {
+		for (const ref f in old->files) {
+			if (find_arrival_with(f.path, NOBODY) == null and not (f.path.startsWith("/etc/") and is_changed(f.path, old)))
+				journal.remove(f.path);
+		}
+	}
+	return write_record(p, files, g_repositories[p.repository].url, asked, journal);
+}
+sub extract(var fd: i32, var path: const ref std::String, var size: u32, var sha256: ref std::String) -> i32 {
+	var out: i32 = std::fs::open(path, std::fs::OpenMode.NewFile);
+	if (out < 0)
+		return out;
+	defer std::fs::close(out);
+	var hash: std::crypto::Sha256;
+	var buffer: u8[4096];
+	while (size > 0) {
+		var n: i32 = std::fs::read(fd, &buffer[0], size < sizeof(buffer) ? size : sizeof(buffer));
+		if (n <= 0)
+			return n < 0 ? n : std::FsErrors.Corrupt;
+		var written: i32 = std::fs::write(out, &buffer[0], cast<u32>(n));
+		if (written != n)
+			return written < 0 ? written : std::FsErrors.NoSpace;
+		hash.update(&buffer[0], cast<u32>(n));
+		size -= cast<u32>(n);
+	}
+	var digest: std::crypto::Digest;
+	var r: i32 = hash.finish(digest);
+	sha256 = digest.to_hex();
+	return r;
+}
+sub write_record(var p: const ref Package, var files: const ref std::Vector<InstalledFile>, var source: const ref std::String, var asked: bool, var journal: ref Journal) -> i32 {
+	var text: std::String = p.text;
+	text.add("reason: ").add(asked ? "asked" : "needed").add("\n");
+	if (not source.empty())
+		text.add("repo: ").add(source).add("\n");
+	for (const ref f in files)
+		text.add("path: ").add(f.sha256).add(" ").add(f.path).add("\n");
+	var path: std::String = INSTALLED;
+	return journal.stage_text(path.add("/").add(p.name), text);
+}
+// Is the file at path another one than p installed? (Not there at all: no.)
+sub is_changed(var path: const ref std::String, var p: const Package*) -> bool {
+	var digest: std::crypto::Digest;
+	if (not std::fs::is_file(path) or std::crypto::sha256_file(path, digest) < 0)
+		return false;
+	if (p != null) {
+		for (const ref f in p->files) {
+			if (f.path == path)
+				return not (digest.to_hex() == f.sha256);
+		}
+	}
+	return true;
+}
+
+// ---- -r ----
+
+// Does somebody who stays need package i? leaving: the ones that go.
+sub is_needed(var i: u32, var leaving: const ref std::Vector<bool>) -> bool {
+	for (var k: u32 = 0; k < g_installed.size(); k++) {
+		if (k != i and not leaving[k] and needs(g_installed[k], g_installed[i]))
+			return true;
+	}
+	return false;
+}
+// Everything that needs something that goes, goes too. What was added, as text.
+sub add_dependents(var leaving: ref std::Vector<bool>) -> std::String {
+	var added: std::String;
+	var changed: bool = true;
+	while (changed) {
+		changed = false;
+		for (var i: u32 = 0; i < g_installed.size(); i++) {
+			for (var k: u32 = 0; k < g_installed.size() and not leaving[i]; k++) {
+				if (leaving[k] and needs(g_installed[i], g_installed[k])) {
+					leaving[i] = true;
+					changed = true;
+					added.add(added.empty() ? "" : ", ").add(g_installed[i].name);
+				}
+			}
+		}
+	}
+	return added;
+}
+// What was only installed for others, and that nobody needs then.
+sub add_orphans(var leaving: ref std::Vector<bool>) -> std::String {
+	var added: std::String;
+	var changed: bool = true;
+	while (changed) {
+		changed = false;
+		for (var i: u32 = 0; i < g_installed.size(); i++) {
+			if (leaving[i] or g_installed[i].asked or is_needed(i, leaving))
+				continue;
+			leaving[i] = true;
+			changed = true;
+			added.add(added.empty() ? "" : ", ").add(g_installed[i].name);
+		}
+	}
+	return added;
+}
+
+// names: the packages that go. Empty (--orphans): only what nobody needs.
+sub remove(var names: const ref std::Vector<std::String>) {
+	if (not begin_change())
+		return;
+	var leaving: std::Vector<bool>;
+	for (var i: u32 = 0; i < g_installed.size(); i++)
+		leaving.push(false);
+	var all: std::Vector<std::String>;
+	for (const ref name in names) {
+		if (find_installed(name) != null) {
+			var copy: std::String = name;
+			all.push(copy);
+		}
+		else if (find_group(name) >= 0) {
+			for (const ref member in g_groups[cast<u32>(find_group(name))].members) {
+				var copy: std::String = member;
+				if (find_installed(member) != null)
+					all.push(copy);
+			}
+			g_groups.erase(cast<u32>(find_group(name)));
+			g_groups_changed = true;
+		}
+		else {
+			complain(name, "isn't installed");
+			return;
+		}
+	}
+	for (var i: u32 = 0; i < g_installed.size(); i++)
+		leaving[i] = all.contains(g_installed[i].name);
+
+	var others: std::String = add_dependents(leaving);
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (leaving[i] and is_essential(g_installed[i].name)) {
+			complain(g_installed[i].name, all.contains(g_installed[i].name) ? "the system doesn't work without it" : "needs it, and the system doesn't work without that");
+			return;
+		}
+	}
+	if (not others.empty()) {
+		std::out.print("These need it, and don't work without it: ").println(others);
+		if (not ask("Remove them too?", false))
+			return;
+	}
+	var with_orphans: std::Vector<bool> = leaving;
+	var orphans: std::String = add_orphans(with_orphans);
+	if (not orphans.empty()) {
+		std::out.print("Only installed for others, and not needed any more: ").println(orphans);
+		if (names.empty() or ask("Remove that too?"))
+			leaving = with_orphans;
+	}
+
+	var journal: Journal;
+	var count: u32 = 0;
+	std::out.nl();
+	for (var i: u32 = 0; i < g_installed.size(); i++) {
+		if (not leaving[i])
+			continue;
+		const ref p = g_installed[i];
+		count++;
+		std::out.print("  ").println(p.title());
+		for (const ref f in p.files) {
+			if (f.path.startsWith("/etc/") and is_changed(f.path, &p))
+				warn(f.path.new_add(" was changed here, and stays"));
+			else
+				journal.remove(f.path);
+		}
+		var record: std::String = INSTALLED;
+		journal.remove(record.add("/").add(p.name));
+	}
+	if (count == 0) {
+		std::out.println("There is nothing to remove.");
+		if (not g_groups_changed)
+			return;
+	}
+	else {
+		std::out.nl();
+		var question: std::String = "Remove ";
+		if (not ask(question.add(count).add(count == 1 ? " package?" : " packages?")))
+			return;
+	}
+	record_groups(journal);
+	var r: i32 = journal.commit();
+	if (r < 0)
+		complain(is_pending() ? "not all of it could be done. It will be tried again at the next start" : "nothing was changed");
+	else
+		std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
+}
