@@ -455,7 +455,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/home` | Files of programs |
 | `/etc/fstab` | [What is mounted at every start](#os-list/etc-fstab) |
 | `/mnt/host` | The [shared folder](#vm-shared), if the machine has one. Not on the disk |
-| `/dev/tty`, `/dev/video`, `/dev/serial` | [Devices](#os-vfs/devices). Not on the disk |
+| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version` | [Devices](#os-vfs/devices). Not on the disk |
 
 The boot loader is on partition 1, as `/init/boot.img`. DragonOS is on partition 2.
 </script>
@@ -3932,7 +3932,7 @@ The interface reads and writes any address in memory, whatever the [permission m
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-video" data-group="Devices" data-title="Video: how the card works">
-The screen is a grid of **90 × 21 characters**. The CPU never draws pixels, and it can't even see the video memory. What it has is 256 bytes of registers at `0x01000900`, and one of them, `Signal`, makes things happen: the program fills in the parameters, writes a signal number, and the card does the work before the next instruction runs.
+The screen is a grid of characters: **90 × 21** of them, unless the [machine file](#vm-config) says something else. The CPU never draws pixels, and it can't even see the video memory. What it has is 256 bytes of registers at `0x01000900`, and one of them, `Signal`, makes things happen: the program fills in the parameters, writes a signal number, and the card does the work before the next instruction runs.
 
 There are two text modes:
 
@@ -4057,7 +4057,7 @@ else: ignore it
 while there are more than 21 lines: delete the first one       (scrolling)
 ```
 
-So wrapping and scrolling need no work from the program. Nothing is ever *moved*: when a 22nd line starts, the oldest is dropped, and at the next redraw everything appears one row higher.
+So wrapping and scrolling need no work from the program. Nothing is ever *moved*: when the screen is full and another line starts, the oldest is dropped, and at the next redraw everything appears one row higher.
 
 ```ds
 dr::TextSingle::println("Booting...");
@@ -4089,7 +4089,7 @@ Control characters other than `'\n'` are ignored: a `'\t'` or a `'\r'` prints no
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-text16" data-group="Devices" data-title="Video: the 16 color mode">
-In mode 1 the screen is 90 × 21 cells, and each has a character, a foreground and a background color. The program decides where everything goes.
+In mode 1 the screen is a grid of cells (90 × 21 in the examples here), and each has a character, a foreground and a background color. The program decides where everything goes.
 
 ```ds
 vga->mode = dr::VGAVideoModes.Text16Color;
@@ -4116,7 +4116,7 @@ In a **frame**, the position is implied, and a cell is 4 bytes:
 7-0 | -
 ```
 
-Cell (x, y) is at `(y * 90 + x) * 4`, and a frame is 90 × 21 × 4 = 7560 bytes.
+Cell (x, y) is at `(y * columns + x) * 4`, and a frame is columns × rows × 4 bytes: 7560 with 90 × 21. A program for any machine reads the size from the [CMOS](#vm-cmos), `ScreenWidth` and `ScreenHeight`, and one on DragonOS gets it from `std::tty::get_info`.
 
 As a **parameter** (`dr::VGAText16Cell`) it carries its position and is 5 bytes: character, foreground, background, x, y.
 
@@ -4176,7 +4176,7 @@ Both frames now have the same content, so the next picture only needs the cells 
 | `SwapBuffers`, `CopyFrameAndSwap` | Both |
 | `Scroll` | The visible frame |
 
-Without double buffering, `SwapBuffers` is just a redraw. In the card's memory the frames are at offsets `0x100` and `0x1E88`; the CPU can't reach them.
+Without double buffering, `SwapBuffers` is just a redraw. In the card's memory the frames come one after the other, from offset `0x100`; the CPU can't reach them.
 :::
 
 ::: Strings
@@ -4213,7 +4213,7 @@ This signal *writes to memory* at an address it's given. That's why a kernel mus
 :::
 
 ::: Coordinates aren't checked
-`WriteVRAM` computes `y * 90 + x` and writes there. An x of 90 or more lands on a following row, and a y of 21 or more can land in the other frame. The BIOS function `0x21` does check them, and can wrap and scroll instead.
+`WriteVRAM` computes `y * columns + x` and writes there. An x that is too large lands on a following row, and a y that is too large can land in the other frame. The BIOS function `0x21` does check them, and can wrap and scroll instead.
 :::
 </script>
 
@@ -4790,6 +4790,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
     ],
     "disk_interface": { "block_size": 1024 },
     "display": {
+        "columns": 90,
+        "rows": 21,
         "redraw_rate": 30,
         "single_color": { "foreground": "#009900FF", "background": "#111111FF" },
         "palette": 1,
@@ -4820,6 +4822,8 @@ Only `cmos` and one disk are required.
 | `cpu.clock.fixed` | `true` | `false`: as fast as the host can. The timer stays right |
 | `cpu.clock.debug_rate` | 0 | The clock rate for `ddb`. 0: the same as `rate`. See [Real time and machine time](#vm-life/real-time-and-machine-time) |
 | `memory.size_kb` | 65536 | From 20480 to 245696 |
+| `display.columns` | 90 | The characters in a line of the [screen](#vm-video): from 80 to 240 |
+| `display.rows` | 21 | The lines of text: from 20 to 100. If the whole screen is larger than your monitor, the window shows it smaller |
 | `display.redraw_rate` | 10 | Redraws, and [VSync](#vm-redraw) interrupts, per second: from 1 to 255 |
 | `display.single_color` | green on dark gray | The teletype mode's `foreground` and `background`: `#RRGGBB` or `#RRGGBBAA` |
 | `display.palette` | 0 | The 16 color palette the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
@@ -5117,6 +5121,7 @@ Makes the [repositories](#arc-repo) of Arcane, DragonOS's package manager: folde
 | `remove <folder> <name>[=<version>] [--source] [--binary] [--delete-files] [--key <file>]` | Takes it out of the index. The `.arc` files stay, unless you say `--delete-files` |
 | `sign <folder> --key <file>` | Signs the index. `add` and `remove` do it themselves when they get `--key` |
 | `check <folder>` | Checks everything against everything: signature, hashes, manifests, dependencies |
+| `unpack <folder> <description>... [--from DIR]` | The packages' files in a folder, as [`arc`](#arc) would install them, with `/arc/installed`. For making disk images: it needs no repository |
 | `show <file.arc>` | What's in a package |
 </script>
 
@@ -5489,7 +5494,7 @@ All under `extra/ds/dragon-os`:
 Everything the kernel does afterwards is an answer to an interrupt.
 
 ::: dinit
-The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH` and `HOME`), mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), goes to `/home`, and starts the [shell](#os-shell) in the foreground. If the shell ends, it starts a new one. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to.
+The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH` and `HOME`), finishes an [interrupted update](#arc/if-the-machine-is-closed-in-the-middle) if there is one, mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), goes to `/home`, and starts the [shell](#os-shell) in the foreground. If the shell ends, it starts a new one. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to.
 
 Which program it starts is the constant `PROGRAM` in `extra/ds/user_programs/dinit/main.ds`.
 
@@ -5505,8 +5510,10 @@ The boot stack belongs to the machine: 2 MiB at the end of the RAM, whose size i
 The live image is a small disk with the whole system on it, which a machine starts from without changing it: to try DragonOS out, or to [install](#os-live/installing) it on another disk.
 
 ```sh
-./build live            # makes bin/dragonos-live.drd
+./build live            # makes bin/dragonos-live-0.1.0-20261220-193005.drd
 ```
+
+The name has the [kernel's version](#os-vfs/dev-version), the date and the time. `bin/dragonos-live.drd` is a link to the newest one. Older images stay until you delete them, or until `./build release` empties `bin/`.
 
 Add it to a machine as a read-only disk:
 
@@ -5531,7 +5538,7 @@ Then it shows what it's going to do. Nothing is changed before you type `yes`.
 
 The disk gets a partition of 1 MiB for the boot loader, and one with all the rest for the system. If the disk has a boot loader already, that one is used, and its menu shows both systems. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
 
-`install` works from an installed system too: it puts a copy of the system on another disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin` and `/lib`.
+`install` works from an installed system too: it puts a copy of the system on another disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin`, `/lib` and `/share`. The new system has the same repositories for [`arc`](#arc).
 
 For scripts, `install -y disk0 [name]` takes the whole disk without a question.
 
@@ -5543,7 +5550,7 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question.
 
 ## What's on it
 
-The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and every program in `extra/ds/user_programs`. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
+The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and every program in `extra/ds/user_programs`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
 
 | Partition | Label | |
 |---|---|---|
@@ -5552,6 +5559,8 @@ The script `other/make_live_image.sh` makes it from what the sources compile to:
 
 ::: Options
 `other/make_live_image.sh [--no-build] [output]`. `--no-build` takes what is already compiled in `bin/ds-out/release`.
+
+The repository in the image's `/arc/repos` is the one in `extra/ds/user_programs/arc/repos.txt`.
 
 Compiling also updates the test machine's disk, so don't do it while that machine runs.
 :::
@@ -5817,6 +5826,7 @@ Descriptors 0, 1 and 2 are always [stdin, stdout and stderr](#os-tty). `Open` ne
 | `/dev/tty` | `Open` | ✓ a line | ✓ text | | ✓ |
 | `/dev/video` | `Open` | | ✓ text | | ✓ |
 | `/dev/serial` | `Open` | ✓ | | | ✓ |
+| `/dev/version` | `Open` | ✓ | | | |
 | A web request | `NetOpen` | ✓ | | | ✓ |
 | A hash | `HashOpen` | ✓ digest | ✓ data | | |
 
@@ -5849,7 +5859,13 @@ What's different from a single file system:
 
 ## Devices
 
-`/dev/tty`, `/dev/video` and `/dev/serial` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
+`/dev/tty`, `/dev/video`, `/dev/serial` and `/dev/version` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
+
+### /dev/version
+
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.1.0`.
+
+The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes. The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
@@ -6431,6 +6447,7 @@ while (running) {
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
 | `/bin/disk` | The disks: their partitions, and new file systems: [Disks](#os-list/disks) |
+| `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
@@ -6963,6 +6980,8 @@ So a global variable costs three more instructions inside a shared library. Func
 5. Tells the debugger.
 
 The next program that needs it finds it in the cache.
+
+The cache looks for the name *and* the ABI. When [`arc`](#arc) replaces a library with one that has another ABI, both are loaded for a while: the programs that were running keep the old one.
 :::
 
 ::: Starting a program
@@ -6988,8 +7007,92 @@ A program or a library can use up to 32 libraries, dependencies included, and de
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="arc" data-group="Packages: Arcane" data-title="arc: installing programs">
+Arcane is DragonOS's package manager, and `arc` is its program. It gets programs and libraries from a [repository](#arc-make), with everything they need, and keeps all of it up to date.
+
+```sh
+arc -s game                 # what is there?
+arc -i snake midimon        # install
+arc -U                      # update everything
+```
+
+DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and you can [add others](#arc/repositories). The machine needs the [network](#vm-network). Without it, a repository can be a folder too, for example in the [shared folder](#vm-shared): `arc --add-url /mnt/host/myrepo`.
+
+## Changing what's installed
+
+| | |
+|---|---|
+| `-i`, `--install name...` | Installs packages, or [groups](#arc/groups). `snake=1.2` is the newest 1.2 |
+| `-r`, `--remove name...` | Removes them. If other packages need one of them, it asks whether those go too. Then it offers to remove what was only there for them |
+| `-u`, `--update name...` | Updates some |
+| `-U`, `--update-all` | Updates everything |
+| `--orphans` | Removes what was only needed by others, and isn't any more |
+| `-y`, `--yes` | Yes to every question |
+| `-n`, `--no` | No to every question. `arc -U -n` shows the updates there are, and changes nothing |
+| `--again` | With `-i`: also if it's installed already, to repair it |
+
+`arc` shows what will change before it asks. It doesn't remove `arc`, `dinit` and `wingsh`, or the libraries they need.
+
+## Looking
+
+| | |
+|---|---|
+| `-s`, `--search [text...]` | Searches names and summaries, also with a typing mistake or with letters left out. Without a text: everything there is |
+| `-l`, `--list [name...]` | What's installed |
+| `-q`, `--info name...` | Everything about a package |
+| `-d`, `--depends name...` | What it needs, as a tree |
+| `-w`, `--needed-by name...` | The other way round: what needs it |
+| `-f`, `--files [name...]` | Its files |
+| `-o`, `--owner path...` | Which package a file belongs to |
+| `-c`, `--check [name...]` | Whether the files are still what was installed, and whether everything they need is there |
+
+## Repositories
+
+| | |
+|---|---|
+| `--add-url url` | Adds one. It must be a repository, with a good signature |
+| `--remove-url url` | Forgets it. What was installed from it stays |
+| `--urls` | Lists them |
+
+`--add-url` shows the **fingerprint** of the repository's key. Compare it with the one its owner tells you: from then on, `arc` only accepts what is signed with this key. A server that was broken into, or somebody between you and the server, can't give you changed packages, or hide updates by showing you an old index.
+
+If two repositories have the same package, the first one counts. Updates come from the repository that a package was installed from.
+
+::: Groups
+A group is a name for several packages. `arc -i games` installs what's in it, `arc -r games` removes it. When a new package is added to the group later, `arc -U` installs it too. One that you removed doesn't come back.
+:::
+
+::: When something can't be updated
+A program only starts with exactly the [library interface](#os-dynamic/the-abi) it was built with. So when a library gets a new one, `arc` updates all the programs that use it along with it. If one of them hasn't been built again yet, the library and everything that needs the new one wait, and a note says for which program.
+
+Programs that are running during the update go on with the old library. New ones get the new library, without a restart.
+:::
+
+::: Settings
+A file in `/etc` that you changed is never replaced or removed. The package's new one is put next to it, with `.new` at the end of its name.
+:::
+
+::: If the machine is closed in the middle
+The system is either the old one or the new one, whatever the moment. `arc` first writes all the new files to `/arc/stage`, then in one step the list of what to do with them, `/arc/pending`. Only then it starts to replace files. If it's interrupted after that, [dinit](#os-boot/dinit) runs `arc --finish` at the next start, and the rest of the list is done.
+
+For this, `arc` and `dinit` are the two programs that have their libraries [built in](#os-dynamic).
+:::
+
+::: The files in /arc
+| | |
+|---|---|
+| `/arc/repos` | The repositories, with their names and keys. A new system has the one in `extra/ds/user_programs/arc/repos.txt` |
+| `/arc/installed/<name>` | A package: what the [index](#arc-repo/the-index) said about it, then `reason:` (`asked`, or `needed` by another one), `repo:`, and a `path:` for each file, with its SHA-256 |
+| `/arc/groups` | The groups, with what was in them when they were installed |
+| `/arc/cache` | The last good index of each repository, and downloads |
+| `/arc/stage`, `/arc/pending` | A change that's being made |
+
+On a system made from the sources, `/arc/installed` comes from [`dtools repo unpack`](#vm-dtools/dtools-repo).
+:::
+</script>
+
 <script type="text/x-dsdoc" data-part="os" data-id="arc-make" data-group="Packages: Arcane" data-title="Making a repository">
-Arcane is DragonOS's package manager. Its program, `arc`, **doesn't exist yet**: so far there are the repositories it will install from, and the tool that makes them, [`dtools repo`](#vm-dtools/dtools-repo).
+Arcane is DragonOS's package manager. [`arc`](#arc) installs from repositories, and this page is about making one, with [`dtools repo`](#vm-dtools/dtools-repo).
 
 A repository is a folder of ordinary files. Any web server can publish it, and nothing has to run there.
 
