@@ -746,6 +746,7 @@ namespace dragon
 		l_param("--max-speed", "Runs the machine as fast as possible, instead of at its clock speed.");
 		l_param("--exec \"<cmd>; <cmd>; ...\"", "Runs console commands at the start (each one once the machine stopped).");
 		l_param("--force-load <binary-file> <ram-offset>", "Injects the specified binary into RAM at the specified offset.");
+		l_param("--version", "Displays the version (alone, without a machine file).");
 		l_param("--help", "Displays this help message.");
 
 		out.nl().fg(ostd::ConsoleColors::Magenta).p("Usage: ./ddb <machine-config-file> [...options...]").reset().nl();

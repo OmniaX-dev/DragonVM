@@ -4,8 +4,8 @@
 # tests/arcane/run_tests.sh   (ARCANE_TEST_BIN=<dir>: the build directory, if it isn't bin.)
 cd "$(dirname "$0")"
 HERE="$PWD"
-CONFIG="$(cd ../../extra/config && pwd)/testMachine.dvm"
 BIN="$(cd "${ARCANE_TEST_BIN:-../../bin}" && pwd)"
+CONFIG="$BIN/config/testMachine.dvm"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 cd "$OUT"

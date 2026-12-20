@@ -4,8 +4,8 @@
 # directory, if it isn't bin.)
 cd "$(dirname "$0")"
 HERE="$PWD"
-CONFIG="$(cd ../../extra/config && pwd)/testMachine.dvm"
 BIN="$(cd "${SHARED_TEST_BIN:-../../bin}" && pwd)"
+CONFIG="$BIN/config/testMachine.dvm"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 pass=0; fail=0
@@ -46,8 +46,8 @@ dt dfs "$OUT/one.drd" 2 mkfs
 dt dfs "$OUT/one.drd" 2 put "$OUT/shared/a.txt" /a.txt
 cp "$OUT/one.drd" "$OUT/two.drd"; chmod 444 "$OUT/two.drd"; before="$(sha1sum < "$OUT/two.drd")"
 cat > "$OUT/m.dvm" <<END
-{ "bios": "dragon/bios.bin", "cmos": "dragon/cmos.dr", "cpu": { "extensions": ["extmov", "extalu", "extfpu"] },
-  "disks": [ { "file": "dragon/disk.drd" }, { "file": "$OUT/one.drd" }, { "file": "$OUT/two.drd", "read_only": true } ] }
+{ "bios": "$BIN/dragon/bios.bin", "cmos": "$BIN/dragon/cmos.dr", "cpu": { "extensions": ["extmov", "extalu", "extfpu"] },
+  "disks": [ { "file": "$BIN/dragon/disk.drd" }, { "file": "$OUT/one.drd" }, { "file": "$OUT/two.drd", "read_only": true } ] }
 END
 check "disks" "$(run "$OUT/m.dvm" disks --boot)" 0
 check "the read-only disk's file" "$(sha1sum < "$OUT/two.drd")" "$before"

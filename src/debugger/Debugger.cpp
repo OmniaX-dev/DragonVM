@@ -218,6 +218,11 @@ namespace dragon
 			return DragonRuntime::RETURN_VAL_TOO_FEW_ARGUMENTS;
 		}
 		m_data.args.machine_config_path = argv[1];
+		if (m_data.args.machine_config_path == "--version")
+		{
+			std::cout << "DragonVM Debugger " << VERSION_STR << "\n";
+			return DragonRuntime::RETURN_VAL_CLOSE_DEBUGGER;
+		}
 		if (m_data.args.machine_config_path == "--help")
 		{
 			Display::printApplicationHelp(out);

@@ -244,6 +244,9 @@ namespace dragon
 
 	void DisassemblyLoader::loadDirectory(const String& directoryPath)
 	{
+		std::error_code ignored;
+		if (!std::filesystem::is_directory(directoryPath.cpp_str(), ignored))
+			return;		// (the debugger works without: it says that there is none)
 		auto list = ostd::FileSystem::listFilesInDirectory(directoryPath);
 		// (Sorted: the same order every time.)
 		std::sort(list.begin(), list.end());

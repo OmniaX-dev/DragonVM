@@ -106,7 +106,7 @@ for t in "${tests[@]}"; do
 		if ! dsc "$t" -L "$OUT/lib" "${flags[@]}" --rom --fixed 16777216,0xFF -o "$OUT/$name.rom" > "$OUT/$name.log" 2>&1; then
 			ok=0; msg="rom: compile error: $(cat "$OUT/$name.log")"
 		else
-			sed "s|\"bios\": *\"[^\"]*\"|\"bios\": \"$OUT/$name.rom\"|" "$cfg" > "$OUT/$name.dvm"
+			sed "s|\"bios\": *\"[^\"]*\"|\"bios\": \"$OUT/$name.rom\"|; s|\"../dragon/|\"$BIN/dragon/|" "$cfg" > "$OUT/$name.dvm"
 			(cd "$BIN" && "$DRUN" "$OUT/$name.dvm" --boot --max-cycles 20000000 > "$OUT/$name.out" 2> "$OUT/$name.err")
 			code=$?
 			got_rv="$(grep -o 'RV = 0x[0-9A-F]* (-\?[0-9]*)' "$OUT/$name.err" | sed 's/.*(\(.*\))/\1/')"

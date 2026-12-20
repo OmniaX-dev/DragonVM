@@ -5,6 +5,7 @@
 #include <sstream>
 #include <stdexcept>
 #include "ConfigLoader.hpp"
+#include "AppPaths.hpp"
 #include <ostd/vendor/nlohmann/json.hpp>
 #include "../hardware/CPUExtensions.hpp"
 
@@ -99,6 +100,21 @@ namespace dragon
 					}
 					out = value->get<std::string>();
 					return true;
+				}
+
+				// A path; a relative one starts from folder. must_exist: it's the path of a file that is there.
+				bool path(const std::string& name, const std::filesystem::path& folder, String& out, bool must_exist) const
+				{
+					if (!text(name, out, true))
+						return false;
+					const std::filesystem::path given(out.cpp_str());
+					const std::filesystem::path full = (given.is_absolute() ? given : folder / given).lexically_normal();
+					out = full.generic_string();
+					std::error_code ignored;
+					if (!must_exist || std::filesystem::is_regular_file(full, ignored))
+						return true;
+					error(name, "there is no such file: " + full.generic_string() + (given.is_absolute() ? "" : " (paths start from the machine file's folder)"));
+					return false;
 				}
 
 				void color(const std::string& name, ostd::Color& out) const
@@ -209,18 +225,26 @@ namespace dragon
 			config.problems.push_back({ true, String("not valid JSON: ").add(String(message)) });
 			return config;
 		}
-		read_machine(document, config);
+		read_machine(document, std::filesystem::path(configFilePath.cpp_str()).parent_path(), config);
 		config.m_loaded = true;
 		return config;
 	}
 
-	void MachineConfigLoader::read_machine(const nlohmann::json& document, tMachineConfig& config)
+	void MachineConfigLoader::read_machine(const nlohmann::json& document, const std::filesystem::path& folder, tMachineConfig& config)
 	{
 		using data::DefaultValues;
 		const Section machine(document, "", config.problems, { "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder" });
 
-		machine.text("bios", config.bios_path, true);
-		machine.text("cmos", config.cmos_path, true);
+		if (machine.find("bios") != nullptr)
+			machine.path("bios", folder, config.bios_path, true);
+		else
+		{
+			config.bios_path = AppPaths::defaultBIOS();
+			std::error_code ignored;
+			if (!std::filesystem::is_regular_file(config.bios_path.cpp_str(), ignored))
+				machine.error("bios", "is missing, and there is none that comes with the program: " + config.bios_path.cpp_str());
+		}
+		machine.path("cmos", folder, config.cmos_path, true);
 
 		const Section cpu = machine.section("cpu", { "extensions", "clock" });
 		cpu.array("extensions", [&](const json& value, const std::string& name) {
@@ -240,7 +264,7 @@ namespace dragon
 		machine.array("disks", [&](const json& value, const std::string& name) {
 			const Section section(value, name, config.problems, { "file", "read_only" });
 			bool readOnly = false;
-			section.text("file", config.vdisk_paths[disk], true);
+			section.path("file", folder, config.vdisk_paths[disk], true);
 			section.boolean("read_only", readOnly);
 			if (readOnly)
 				config.vdisk_read_only.insert(disk);
@@ -274,12 +298,12 @@ namespace dragon
 			serial.error("backend", "must be \"none\" or \"midi\"");
 
 		const Section network = machine.section("network", { "mode", "folder", "allow" });
-		String mode = "off", folder;
+		String mode = "off", answers;
 		network.text("mode", mode);
 		if (mode == "folder")
 		{
-			if (network.text("folder", folder, true))
-				config.network = String("folder:").add(folder);
+			if (network.path("folder", folder, answers, false))
+				config.network = String("folder:").add(answers);
 		}
 		else if (mode == "on" || mode == "off")
 			config.network = mode;
@@ -301,7 +325,7 @@ namespace dragon
 		if (machine.find("shared_folder") != nullptr)
 		{
 			const Section shared = machine.section("shared_folder", { "path", "writable" });
-			shared.text("path", config.shared_folder, true);
+			shared.path("path", folder, config.shared_folder, false);
 			shared.boolean("writable", config.shared_folder_writable);
 		}
 	}

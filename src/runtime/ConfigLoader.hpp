@@ -2,6 +2,7 @@
 
 #include <ostd/data/Color.hpp>
 #include <ostd/vendor/nlohmann/json_fwd.hpp>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <vector>
@@ -26,7 +27,8 @@ namespace dragon
 		u32 ram_size_kb { data::DefaultValues::DefaultRAMSizeKB };
 		u32 disk_block_size { data::DefaultValues::DefaultDiskBlockSize };	// bytes per cycle
 		bool fixed_clock { true };
-		String bios_path;
+		// (Paths: as the program can open them. In the file they start from its own folder.)
+		String bios_path;				// without one in the file: the BIOS that comes with the program
 		String cmos_path;
 		ostd::Color singleColor_background { 0x11, 0x11, 0x11, 0xFF };
 		ostd::Color singleColor_foreground { 0x00, 0x99, 0x00, 0xFF };
@@ -62,6 +64,6 @@ namespace dragon
 			static const tMachineConfig loadConfig(const String& configFilePath);
 
 		private:
-			static void read_machine(const nlohmann::json& document, tMachineConfig& config);
+			static void read_machine(const nlohmann::json& document, const std::filesystem::path& folder, tMachineConfig& config);
 	};
 }

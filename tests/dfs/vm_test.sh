@@ -34,7 +34,7 @@ mkdir -p "$OUT/sdk"
 "$DT" dfs "$DISK" 3 mkfs > /dev/null || fail "mkfs (init)"
 "$DT" dfs "$DISK" 3 mkdir -p /init > /dev/null || fail "mkdir /init"
 "$DT" dfs "$DISK" 3 put "$OUT/vm_test.drx" /init/boot.img > /dev/null || fail "put /init/boot.img"
-sed -e "s|\"file\": *\"[^\"]*\"|\"file\": \"$DISK\"|" "$BIN/config/testMachine.dvm" > "$OUT/machine.dvm"
+sed -e "s|\"file\": *\"[^\"]*\"|\"file\": \"$DISK\"|" -e "s|\"../dragon/|\"$BIN/dragon/|" "$BIN/config/testMachine.dvm" > "$OUT/machine.dvm"
 (cd "$BIN" && ./drun "$OUT/machine.dvm" "$OUT/vm_test.drx" --boot --max-cycles 400000000 > "$OUT/run.out" 2> "$OUT/run.err")
 rv="$(grep -o 'RV = 0x[0-9A-F]* (-\?[0-9]*)' "$OUT/run.err" | sed 's/.*(\(.*\))/\1/')"
 [ "$rv" = "0" ] || fail "vm_test.ds: RV = $rv (the failed check) $(cat "$OUT/run.out" "$OUT/run.err" | grep -v '^$' | tail -3)"

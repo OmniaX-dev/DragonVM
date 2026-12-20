@@ -1,7 +1,8 @@
 // The machine file: JSON, with comments. Everything it can say: other/info/dragon.html#vm-config
+// Paths start from this file's folder.
 {
-	"bios": "dragon/bios.bin",
-	"cmos": "dragon/cmos.dr",
+	"bios": "../dragon/bios.bin",
+	"cmos": "../dragon/cmos.dr",
 
 	"cpu": {
 		"extensions": ["extmov", "extalu", "extfpu"],
@@ -19,7 +20,7 @@
 	"memory": { "size_kb": 245696 },
 
 	"disks": [
-		{ "file": "dragon/disk.drd" }
+		{ "file": "../dragon/disk.drd" }
 	],
 	// Bytes the disk interface copies per cycle (default 1024)
 	"disk_interface": { "block_size": 1024 },
@@ -50,6 +51,6 @@
 	"clipboard": { "shared": true }
 
 	// A folder of this computer that DragonOS sees as /mnt/host. Without "writable" it can only read.
-	// (The path starts from bin/; not a folder in bin/, "./build release" deletes that.)
-	// , "shared_folder": { "path": "../shared", "writable": true }
+	// (Not a folder in bin/: "./build release" deletes that. From bin/config, this is next to bin/.)
+	// , "shared_folder": { "path": "../../shared", "writable": true }
 }

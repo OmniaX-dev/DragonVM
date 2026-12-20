@@ -79,6 +79,11 @@ namespace dragon
 		else
 		{
 			args.machine_config_path = argv[1];
+			if (args.machine_config_path == "--version")
+			{
+				std::cout << "DragonVM " << VERSION_STR << "\n";
+				return RETURN_VAL_CLOSE_RUNTIME;
+			}
 			if (args.machine_config_path == "--help")
 			{
 				__print_application_help();
@@ -491,6 +496,9 @@ namespace dragon
 		tmpCommand = "--force-load <binary-file> <ram-offset>";
 		tmpCommand.addRightPadding(commandLength);
 		out.fg(ostd::ConsoleColors::Blue).p(tmpCommand).fg(ostd::ConsoleColors::Green).p("Injects the specified binary into RAM at the specified offset.").reset().nl();
+		tmpCommand = "--version";
+		tmpCommand.addRightPadding(commandLength);
+		out.fg(ostd::ConsoleColors::Blue).p(tmpCommand).fg(ostd::ConsoleColors::Green).p("Displays the version (alone, without a machine file).").reset().nl();
 		tmpCommand = "--help";
 		tmpCommand.addRightPadding(commandLength);
 		out.fg(ostd::ConsoleColors::Blue).p(tmpCommand).fg(ostd::ConsoleColors::Green).p("Displays this help message.").reset().nl();

@@ -1,5 +1,6 @@
 #include "DebuggerWindow.hpp"
 #include "../runtime/DragonRuntime.hpp"
+#include "../runtime/AppPaths.hpp"
 
 namespace dragon
 {
@@ -49,8 +50,8 @@ namespace dragon
 	//DebuggerWindow
 	void DebuggerWindow::onInitialize(void)
 	{
-		m_theme.loadFromFile("res/debugger_theme.oss", true, getDefaultStylesheetVariableList());
-		m_theme.loadFromFile("res/debugger_theme_detail.oss", false, getDefaultStylesheetVariableList());
+		m_theme.loadFromFile(AppPaths::resource("res/debugger_theme.oss"), true, getDefaultStylesheetVariableList());
+		m_theme.loadFromFile(AppPaths::resource("res/debugger_theme_detail.oss"), false, getDefaultStylesheetVariableList());
 		// m_theme.debugPrint();
 		setTheme(m_theme);
 		setClearColor({ 22, 24, 22 });
@@ -489,7 +490,7 @@ namespace dragon
 	void DebuggerWindow::start(void)
 	{
 		auto& config = DragonRuntime::machine_config;
-		m_display.initialize("font.bmp");
+		m_display.initialize(AppPaths::resource("font.bmp"));
 		m_display.enableCRTEffect(config.crt_effect);
 		m_display.enableBloomEffect(config.bloom_effect);
 		update_screen_effects_tooltip();

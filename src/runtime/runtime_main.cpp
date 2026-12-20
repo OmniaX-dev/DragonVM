@@ -1,6 +1,7 @@
 #include <ostd/utils/Defines.hpp>
 #include "DragonRuntime.hpp"
 #include "RuntimeWindow.hpp"
+#include "AppPaths.hpp"
 
 int main(int argc, char** argv)
 {
@@ -25,7 +26,7 @@ int main(int argc, char** argv)
 	if (initInfo.verboseLoad)
 		out.fg(ostd::ConsoleColors::Magenta).p("Initializing virtual display:").nl();
 	dragon::RuntimeWindow window;
-	window.create("DragonVM", "font.bmp");
+	window.create("DragonVM", dragon::AppPaths::resource("font.bmp"));
 	if (initInfo.verboseLoad)
 		out.fg(ostd::ConsoleColors::BrightYellow).p("    Done. (").p(window.getWindowWidth()).p("x").p(window.getWindowHeight()).p(")").reset().nl().nl();
 

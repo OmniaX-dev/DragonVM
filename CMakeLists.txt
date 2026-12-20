@@ -32,6 +32,7 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/runtime_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/RuntimeWindow.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualCPU.cpp
@@ -90,6 +91,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
@@ -145,6 +147,7 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/drun_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualCPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualRAM.cpp
@@ -197,7 +200,7 @@ list(APPEND TOOLS_SOURCE_FILES
 set(RUNTIME_TARGET dvm)
 add_executable(${RUNTIME_TARGET} ${RUNTIME_SOURCE_FILES})
 if(WIN32)
-	target_sources(${MAIN_EXECUTABLE} PUBLIC "${CMAKE_CURRENT_LIST_DIR}/other/dvm_appIcon.rc")
+	target_sources(${RUNTIME_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/other/dvm_appIcon.rc")
 endif()
 target_include_directories(${RUNTIME_TARGET} PUBLIC ${INCLUDE_DIRS})
 
@@ -205,7 +208,7 @@ target_include_directories(${RUNTIME_TARGET} PUBLIC ${INCLUDE_DIRS})
 set(DEBUGGER_TARGET ddb)
 add_executable(${DEBUGGER_TARGET} ${DEBUGGER_SOURCE_FILES})
 if(WIN32)
-	target_sources(${MAIN_EXECUTABLE} PUBLIC "${CMAKE_CURRENT_LIST_DIR}/other/ddb_appIcon.rc")
+	target_sources(${DEBUGGER_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/other/ddb_appIcon.rc")
 endif()
 target_include_directories(${DEBUGGER_TARGET} PUBLIC ${INCLUDE_DIRS})
 
@@ -213,7 +216,7 @@ target_include_directories(${DEBUGGER_TARGET} PUBLIC ${INCLUDE_DIRS})
 set(ASSEMBLER_TARGET dasm)
 add_executable(${ASSEMBLER_TARGET} ${ASSEMBLER_SOURCE_FILES})
 if(WIN32)
-	target_sources(${MAIN_EXECUTABLE} PUBLIC "${CMAKE_CURRENT_LIST_DIR}/other/dasm_appIcon.rc")
+	target_sources(${ASSEMBLER_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/other/dasm_appIcon.rc")
 endif()
 target_include_directories(${ASSEMBLER_TARGET} PUBLIC ${INCLUDE_DIRS})
 
@@ -221,7 +224,7 @@ target_include_directories(${ASSEMBLER_TARGET} PUBLIC ${INCLUDE_DIRS})
 set(TOOLS_TARGET dtools)
 add_executable(${TOOLS_TARGET} ${TOOLS_SOURCE_FILES})
 if(WIN32)
-	target_sources(${MAIN_EXECUTABLE} PUBLIC "${CMAKE_CURRENT_LIST_DIR}/other/dtools_appIcon.rc")
+	target_sources(${TOOLS_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/other/dtools_appIcon.rc")
 endif()
 target_include_directories(${TOOLS_TARGET} PUBLIC ${INCLUDE_DIRS})
 
@@ -230,16 +233,19 @@ add_executable(${COMPILER_TARGET} ${COMPILER_SOURCE_FILES})
 target_include_directories(${COMPILER_TARGET} PUBLIC ${INCLUDE_DIRS})
 
 # dsls: the DScript language server (the compiler without the assembler).
-set(LSP_TARGET dsls)
-add_executable(${LSP_TARGET}
-	${CMAKE_CURRENT_LIST_DIR}/src/lsp/dsls_main.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Lexer.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Preprocessor.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Parser.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Types.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
-)
-target_include_directories(${LSP_TARGET} PUBLIC ${INCLUDE_DIRS})
+# (Not on Windows: each check is a fork of it.)
+if(NOT WIN32)
+	set(LSP_TARGET dsls)
+	add_executable(${LSP_TARGET}
+		${CMAKE_CURRENT_LIST_DIR}/src/lsp/dsls_main.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Lexer.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Preprocessor.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Parser.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Types.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
+	)
+	target_include_directories(${LSP_TARGET} PUBLIC ${INCLUDE_DIRS})
+endif()
 
 # dfs_test: the DFS core's tests (on a disk in memory, no ostd).
 add_executable(dfs_test
@@ -284,17 +290,12 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
 	add_compile_options(-MMD -MP -Wall)
 endif()
 
+# (No console window with them. The others are command line tools: they need it.)
 if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")
 	set_target_properties(${RUNTIME_TARGET} PROPERTIES
 								WIN32_EXECUTABLE TRUE
 				)
 	set_target_properties(${DEBUGGER_TARGET} PROPERTIES
-								WIN32_EXECUTABLE TRUE
-				)
-	set_target_properties(${ASSEMBLER_TARGET} PROPERTIES
-								WIN32_EXECUTABLE TRUE
-				)
-	set_target_properties(${TOOLS_TARGET} PROPERTIES
 								WIN32_EXECUTABLE TRUE
 				)
 endif()
@@ -309,15 +310,26 @@ if (WIN32)
 	target_link_libraries(${DEBUGGER_TARGET} mingw32)
 endif (WIN32)
 
-if (UNIX)
+if (APPLE)
+	# Homebrew's libraries, and the Omnia framework (its ./build -i: the headers in /usr/local/include,
+	# the libraries in Homebrew's lib).
+	execute_process(COMMAND brew --prefix OUTPUT_VARIABLE BREW_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE)
+	execute_process(COMMAND brew --prefix openssl@3 OUTPUT_VARIABLE BREW_OPENSSL OUTPUT_STRIP_TRAILING_WHITESPACE)
+	if (NOT BREW_PREFIX)
+		message(FATAL_ERROR "Homebrew not found: run ./build dependencies")
+	endif()
+	set(OPENSSL_ROOT_DIR ${BREW_OPENSSL})		# (Homebrew doesn't link it: macOS has its own)
+	foreach(TARGET ${RUNTIME_TARGET} ${DEBUGGER_TARGET} ${ASSEMBLER_TARGET} ${TOOLS_TARGET} ${COMPILER_TARGET} ${LSP_TARGET} ${HEADLESS_TARGET})
+		target_include_directories(${TARGET} PRIVATE /usr/local/include ${BREW_PREFIX}/include)
+		target_link_directories(${TARGET} PRIVATE ${BREW_PREFIX}/lib)
+	endforeach()
+	set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,@loader_path -Wl,-rpath,${BREW_PREFIX}/lib")
+elseif (UNIX)
 	set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,'$ORIGIN',-rpath,/usr/lib"					)
-	target_link_libraries(${RUNTIME_TARGET} xcb xcb-randr boost_regex)
-	target_link_libraries(${ASSEMBLER_TARGET} xcb xcb-randr boost_regex)
-	target_link_libraries(${TOOLS_TARGET} xcb xcb-randr boost_regex)
-	target_link_libraries(${DEBUGGER_TARGET} xcb xcb-randr boost_regex)
-	target_link_libraries(${COMPILER_TARGET} xcb xcb-randr boost_regex)
-	target_link_libraries(${HEADLESS_TARGET} xcb xcb-randr boost_regex)
-endif (UNIX)
+	foreach(TARGET ${RUNTIME_TARGET} ${DEBUGGER_TARGET} ${ASSEMBLER_TARGET} ${TOOLS_TARGET} ${COMPILER_TARGET} ${HEADLESS_TARGET})
+		target_link_libraries(${TARGET} xcb xcb-randr boost_regex)
+	endforeach()
+endif ()
 
 target_link_libraries(${RUNTIME_TARGET} SDL3 SDL3_image)
 target_link_libraries(${DEBUGGER_TARGET} SDL3 SDL3_image)

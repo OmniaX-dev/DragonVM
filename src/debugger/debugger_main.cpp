@@ -2,6 +2,7 @@
 #include "Debugger.hpp"
 #include "DebuggerWindow.hpp"
 #include "../runtime/DragonRuntime.hpp"
+#include "../runtime/AppPaths.hpp"
 
 int main(int argc, char** argv)
 {
@@ -26,7 +27,7 @@ int main(int argc, char** argv)
 
 	//Running the debugger
 	window.setWindowState(ogfx::gui::Window::eWindowState::Maximized);
-	window.setIcon("icon.png");
+	window.setIcon(dragon::AppPaths::resource("icon.png"));
 	window.start();
 	window.mainLoop();
 	return dragon::DragonRuntime::RETURN_VAL_EXIT_SUCCESS;
