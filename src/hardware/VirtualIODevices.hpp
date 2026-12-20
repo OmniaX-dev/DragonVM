@@ -463,9 +463,13 @@ namespace dragon
 
 					inline static constexpr u32 Status = 0x10;                // 1 byte
 					inline static constexpr u32 CurrentDisk = 0x11;            // 1 byte
+					inline static constexpr u32 Error = 0x12;                // 1 byte: how the last operation ended (tErrorValues)
 					inline static constexpr u32 CurrentDiskAddress = 0x14;    // 4 bytes
 					inline static constexpr u32 RestDataSize = 0x18;        // 4 bytes
 					inline static constexpr u32 CurrentMemoryAddress = 0x1C;    // 4 bytes
+					// About the disk in DiskSelector, as soon as it's written:
+					inline static constexpr u32 SelectedInfo = 0x20;        // 4 bytes: tDiskInfo
+					inline static constexpr u32 SelectedSize = 0x24;        // 4 bytes: its bytes
 
 					inline static constexpr u32 BlockSize = 0x50;    // 4 bytes
 				};
@@ -482,6 +486,18 @@ namespace dragon
 				{
 					inline static constexpr u8 Read = 0x00;
 					inline static constexpr u8 Write = 0x01;
+				};
+
+				public: struct tErrorValues
+				{
+					inline static constexpr u8 None = 0x00;
+					inline static constexpr u8 ReadOnly = 0x01;        // nothing was written
+				};
+
+				public: struct tDiskInfo
+				{
+					inline static constexpr u32 Present = 1 << 0;
+					inline static constexpr u32 ReadOnly = 1 << 1;
 				};
 
 				public: struct tStatusValues
@@ -522,6 +538,9 @@ namespace dragon
 					VirtualCPU& m_cpu;
 					u32 m_blockSize { data::DefaultValues::DefaultDiskBlockSize };
 					stdvec<u8> m_block;    // the block being copied
+
+					// SelectedInfo, SelectedSize: of the disk in DiskSelector now.
+					void update_selected(void);
 
 					// inline static data::VDiskID s_nextDiskID = 0;
 

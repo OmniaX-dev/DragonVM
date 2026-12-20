@@ -7,9 +7,10 @@ namespace dragon
 {
 	namespace hw
 	{
-		void VirtualHardDrive::init(const String& dataFilePath)
+		void VirtualHardDrive::init(const String& dataFilePath, bool readOnly)
 		{
-			m_dataFile.open(dataFilePath.cpp_str(), std::ios::out | std::ios::in | std::ios::binary);
+			m_readOnly = readOnly;
+			m_dataFile.open(dataFilePath.cpp_str(), (readOnly ? std::ios::openmode {} : std::ios::out) | std::ios::in | std::ios::binary);
 			if(!m_dataFile)
 			{
 				data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_UnableToMount, String("Unable to mount virtual HardDrive: ").add(dataFilePath));
@@ -53,7 +54,7 @@ namespace dragon
 				data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_Uninitialized, "Attempt to read uninitialized drive.");
 				return false;
 			}
-			if (addr >= m_fileSize)
+			if (m_readOnly || addr >= m_fileSize)
 			{
 				data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_WriteOverflow, "Write Overflow on HardDrive.");
 				return false;
@@ -85,7 +86,7 @@ namespace dragon
 
 		bool VirtualHardDrive::writeBlock(u32 addr, u32 size, const u8* data)
 		{
-			if (!m_initialized || cast<u64>(addr) + size > m_fileSize)
+			if (!m_initialized || m_readOnly || cast<u64>(addr) + size > m_fileSize)
 				return false;
 			stdvec<u8> oldData;
 			if (s_writeListener)
@@ -110,7 +111,7 @@ namespace dragon
 
 		bool VirtualHardDrive::restoreByte(u32 addr, u8 value)
 		{
-			if (!m_initialized || addr >= m_fileSize)
+			if (!m_initialized || m_readOnly || addr >= m_fileSize)
 				return false;
 			m_dataFile.seekp(addr);
 			m_dataFile.write((char*)(&value), sizeof(value));
@@ -140,7 +141,7 @@ namespace dragon
 				data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_EmptyBuffer, "Buffered Write empty buffer on HardDrive.");
 				return false;
 			}
-			if (addr + m_writeBuffer.size() > m_fileSize)
+			if (m_readOnly || addr + m_writeBuffer.size() > m_fileSize)
 			{
 				data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_BuffWriteOverflow, "Buffered Write Overflow on HardDrive.");
 				return false;

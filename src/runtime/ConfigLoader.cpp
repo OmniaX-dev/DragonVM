@@ -217,7 +217,7 @@ namespace dragon
 	void MachineConfigLoader::read_machine(const nlohmann::json& document, tMachineConfig& config)
 	{
 		using data::DefaultValues;
-		const Section machine(document, "", config.problems, { "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard" });
+		const Section machine(document, "", config.problems, { "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder" });
 
 		machine.text("bios", config.bios_path, true);
 		machine.text("cmos", config.cmos_path, true);
@@ -238,7 +238,13 @@ namespace dragon
 
 		i32 disk = 0;
 		machine.array("disks", [&](const json& value, const std::string& name) {
-			Section(value, name, config.problems, { "file" }).text("file", config.vdisk_paths[disk++], true);
+			const Section section(value, name, config.problems, { "file", "read_only" });
+			bool readOnly = false;
+			section.text("file", config.vdisk_paths[disk], true);
+			section.boolean("read_only", readOnly);
+			if (readOnly)
+				config.vdisk_read_only.insert(disk);
+			disk++;
 		});
 		if (disk == 0)
 			machine.error("disks", "at least one is needed: [ { \"file\": \"...\" } ]");
@@ -291,5 +297,12 @@ namespace dragon
 		config.network_allow = allowed;
 
 		machine.section("clipboard", { "shared" }).boolean("shared", config.clipboard_shared);
+
+		if (machine.find("shared_folder") != nullptr)
+		{
+			const Section shared = machine.section("shared_folder", { "path", "writable" });
+			shared.text("path", config.shared_folder, true);
+			shared.boolean("writable", config.shared_folder_writable);
+		}
 	}
 }

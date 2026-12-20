@@ -48,4 +48,8 @@
 	// true: DragonOS's clipboard is this computer's, in both directions (every program in DragonOS
 	// can read it then). false: it has its own.
 	"clipboard": { "shared": true }
+
+	// A folder of this computer that DragonOS sees as /mnt/host. Without "writable" it can only read.
+	// (The path starts from bin/; not a folder in bin/, "./build release" deletes that.)
+	// , "shared_folder": { "path": "../shared", "writable": true }
 }

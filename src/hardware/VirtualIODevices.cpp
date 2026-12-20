@@ -769,6 +769,18 @@ namespace dragon
 				m_busy = false;
 				m_block.clear();
 				writeBlockSize();
+				update_selected();
+			}
+
+			void Disk::update_selected(void)
+			{
+				u8 id = 0;
+				m_data.r_Byte(tRegisters::DiskSelector, (i8&)id);
+				const auto disk = m_connectedDisks.find(cast<data::VDiskID>(id));
+				const bool present = (disk != m_connectedDisks.end() && disk->second->isInitialized());
+				const u32 info = (present ? tDiskInfo::Present | (disk->second->isReadOnly() ? tDiskInfo::ReadOnly : 0) : 0);
+				m_data.w_DWord(tRegisters::SelectedInfo, cast<i32>(info));
+				m_data.w_DWord(tRegisters::SelectedSize, cast<i32>(present ? cast<u32>(std::min<u64>(disk->second->getSize(), 0xFFFFFFFF)) : 0));
 			}
 
 			i8 Disk::read8(u32 addr)
@@ -805,6 +817,8 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_ControllerWriteFailed, "Failed to write byte to HardDrive Controller");
 					return 0;
 				}
+				if (addr == tRegisters::DiskSelector)
+					update_selected();
 				return value;
 			}
 
@@ -820,6 +834,8 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_ControllerWriteFailed, "Failed to write word to HardDrive Controller");
 					return 0;
 				}
+				if (addr <= tRegisters::DiskSelector)
+					update_selected();
 				return value;
 			}
 
@@ -947,7 +963,11 @@ namespace dragon
 				m_data.w_DWord(tRegisters::CurrentDiskAddress, cast<i32>(diskAddress));
 				m_data.w_DWord(tRegisters::RestDataSize, cast<i32>(size));
 				m_data.w_DWord(tRegisters::CurrentMemoryAddress, cast<i32>(memoryAddress));
-				if (size == 0)
+				// A read-only disk says so, and nothing is written. (Any other mistake stops the machine.)
+				const auto selected = m_connectedDisks.find(cast<data::VDiskID>(disk));
+				const bool refused = (mode == tModeValues::Write && selected != m_connectedDisks.end() && selected->second->isReadOnly());
+				m_data.w_Byte(tRegisters::Error, refused ? tErrorValues::ReadOnly : tErrorValues::None);
+				if (size == 0 || refused)
 				{
 					// Nothing to copy: done right away.
 					m_data.w_Byte(tRegisters::Status, tStatusValues::Free);
@@ -968,6 +988,7 @@ namespace dragon
 					}
 				}
 				m_connectedDisks[disk_id] = &hdd;
+				update_selected();
 				return true;
 			}
 
@@ -979,6 +1000,7 @@ namespace dragon
 					return false;
 				}
 				m_connectedDisks.erase(diskID);
+				update_selected();
 				return true;
 			}
 

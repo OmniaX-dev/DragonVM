@@ -3,6 +3,7 @@
 #include <ostd/data/Color.hpp>
 #include <ostd/vendor/nlohmann/json_fwd.hpp>
 #include <map>
+#include <set>
 #include <vector>
 #include "../tools/GlobalData.hpp"
 
@@ -18,6 +19,7 @@ namespace dragon
 	struct tMachineConfig
 	{
 		std::map<i32, String> vdisk_paths;
+		std::set<i32> vdisk_read_only;		// the disks that can't be written
 		std::map<i32, data::CPUExtension*> cpuext_list;
 		i32 clock_rate_sec { 500 };
 		i32 debug_clock_rate_sec { 0 };		// the clock in the debugger (ddb); 0: clock_rate_sec
@@ -37,6 +39,8 @@ namespace dragon
 		String network { "" };			// what the network card is connected to (hw::bindNetworkBackend); empty: off
 		String network_allow { "" };	// what it may reach (hw::NetworkPolicy); separated by commas; empty: every public address
 		bool clipboard_shared { false };	// the guest's clipboard is the host's
+		String shared_folder { "" };	// a folder of the host that the guest can use; empty: none
+		bool shared_folder_writable { false };
 
 		// The debugger's clock: cpu.clock.debug_rate when set, cpu.clock.rate otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this

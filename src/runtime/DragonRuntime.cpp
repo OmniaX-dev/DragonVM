@@ -137,10 +137,11 @@ namespace dragon
 		vDiskInterface.setBlockSize(machine_config.disk_block_size);
 		for (auto const& disk_path : machine_config.vdisk_paths)
 		{
-			vDisks[disk_path.first] = dragon::hw::VirtualHardDrive(disk_path.second);
+			const bool readOnly = machine_config.vdisk_read_only.count(disk_path.first) > 0;
+			vDisks[disk_path.first] = dragon::hw::VirtualHardDrive(disk_path.second, readOnly);
 			vDiskInterface.connectDisk(vDisks[disk_path.first], disk_path.first);
 			if (info.verboseLoad)
-				out.fg(ostd::ConsoleColors::BrightYellow).p("    Disk").p(disk_path.first).p(" connected: ").p(disk_path.second.cpp_str()).nl();
+				out.fg(ostd::ConsoleColors::BrightYellow).p("    Disk").p(disk_path.first).p(" connected: ").p(disk_path.second.cpp_str()).p(readOnly ? " (read only)" : "").nl();
 		}
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::BrightYellow).p("    Disk block size: ").p(vDiskInterface.getBlockSize()).p(" bytes per cycle").nl();
@@ -308,6 +309,23 @@ namespace dragon
 			out.fg(ostd::ConsoleColors::BrightYellow).p("      Shared with the host").nl();
 		if (info.verboseLoad)
 		{
+			out.fg(ostd::ConsoleColors::Magenta).p("    vSharedFolder: ");
+			out.fg(ostd::ConsoleColors::BrightYellow);
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::SharedFolder_Start, true, 4).cpp_str());
+			out.p(" to ");
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::SharedFolder_End, true, 4).cpp_str());
+			out.p(" (remap=true)").nl();
+		}
+		memMap.mapDevice(vSharedFolder, dragon::data::MemoryMapAddresses::SharedFolder_Start, dragon::data::MemoryMapAddresses::SharedFolder_End, true, "SharedFolder");
+		const bool ownFolder = (info.sharedFolder.len() > 0);
+		const String folder = (ownFolder ? info.sharedFolder : info.shareFolder ? machine_config.shared_folder : String(""));
+		vSharedFolder.unshare();
+		if (folder.len() > 0 && !vSharedFolder.share(folder.cpp_str(), ownFolder ? info.sharedFolderWritable : machine_config.shared_folder_writable))
+			out.fg(ostd::ConsoleColors::Yellow).p("Warning: the shared folder isn't there: ").p(folder).reset().nl();
+		if (info.verboseLoad && vSharedFolder.isConnected())
+			out.fg(ostd::ConsoleColors::BrightYellow).p("      ").p(vSharedFolder.getFolder().string().c_str()).p(vSharedFolder.isWritable() ? "" : " (read only)").nl();
+		if (info.verboseLoad)
+		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vNetworkCard: ");
 			out.fg(ostd::ConsoleColors::BrightYellow);
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::NetworkCard_Start, true, 4).cpp_str());
@@ -417,6 +435,7 @@ namespace dragon
 		vNetworkCard.reset();
 		vCryptoDevice.reset();
 		vClipboardDevice.reset();
+		vSharedFolder.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
@@ -428,6 +447,7 @@ namespace dragon
 	{
 		vSerialInterface.unbind();
 		vNetworkCard.unbind();
+		vSharedFolder.unshare();
 		machine_config.destroy();
 	}
 

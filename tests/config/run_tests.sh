@@ -54,5 +54,10 @@ bad "allow" 'network.allow[1]: must be a host name' '"network": { "mode": "on", 
 bad "empty allow" 'network.allow: is empty' '"network": { "mode": "on", "allow": [] }'
 test_file "clipboard" yes "" "{ $BASE, $DISK, \"clipboard\": { \"shared\": true } }"
 bad "clipboard shared" 'clipboard.shared: must be true or false' '"clipboard": { "shared": "host" }'
+test_file "read-only disk" yes "" "{ $BASE, \"disks\": [ { \"file\": \"dragon/disk.drd\", \"read_only\": true } ] }"
+test_file "read_only" no 'read_only: must be true or false' "{ $BASE, \"disks\": [ { \"file\": \"dragon/disk.drd\", \"read_only\": 1 } ] }"
+test_file "shared folder" yes "" "{ $BASE, $DISK, \"shared_folder\": { \"path\": \"/tmp\", \"writable\": true } }"
+bad "shared folder without path" 'shared_folder.path: is missing' '"shared_folder": { "writable": true }'
+bad "shared folder writable" 'shared_folder.writable: must be true or false' '"shared_folder": { "path": "/tmp", "writable": "yes" }'
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
