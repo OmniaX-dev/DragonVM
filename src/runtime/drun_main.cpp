@@ -294,6 +294,7 @@ int main(int argc, char** argv)
 	info.bindSerial = false;	// (runs don't depend on the host's devices, nor on the network)
 	info.shareClipboard = false;
 	info.shareFolder = false;
+	info.lockFiles = false;		// (tests run many at once)
 	info.sharedFolder = sharedFolder;
 	info.sharedFolderWritable = sharedWritable;
 	info.network = (netFolder.empty() ? String("off") : String("folder:").add(netFolder));

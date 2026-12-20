@@ -1,4 +1,5 @@
 #include <iostream>
+#include "../hardware/CPUExtensions.hpp"
 #include "DragonRuntime.hpp"
 #include "../hardware/SerialBackends.hpp"
 #include "../hardware/NetworkBackends.hpp"
@@ -136,6 +137,24 @@ namespace dragon
 				out.fg(ostd::ConsoleColors::Yellow).p("Warning: ").p(text).reset().nl();
 		}
 		if (!valid) return RETURN_VAL_INVALID_MACHINE_CONFIG;
+		if (info.lockFiles)
+		{
+			// The machine file, and what the machine writes to.
+			std::vector<String> files { info.configFilePath, machine_config.cmos_path };
+			for (const auto& [id, path] : machine_config.vdisk_paths)
+			{
+				if (machine_config.vdisk_read_only.count(id) == 0)
+					files.push_back(path);
+			}
+			for (const auto& file : files)
+			{
+				if (s_lock.acquire(file))
+					continue;
+				std::cerr << "Error: " << info.configFilePath << ": " << (file == info.configFilePath ? String("this machine is already running") : String("another machine that is running uses ").add(file)) << "\n";
+				s_lock.release();
+				return RETURN_VAL_ALREADY_RUNNING;
+			}
+		}
 
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Initializing virtual disks:").nl();
@@ -380,15 +399,22 @@ namespace dragon
 			out.fg(ostd::ConsoleColors::BrightYellow).p("    Supervisor mode").nl();
 		cpu.m_supervisor = true;
 
-		if (machine_config.cpuext_list.size() > 0)
+		s_extensions.clear();
+		for (const auto& name : machine_config.cpu_extensions)
+		{
+			if (name == "extmov") s_extensions.push_back(std::make_unique<hw::cpuext::ExtMov>());
+			else if (name == "extalu") s_extensions.push_back(std::make_unique<hw::cpuext::ExtAlu>());
+			else if (name == "extfpu") s_extensions.push_back(std::make_unique<hw::cpuext::ExtFpu>());
+		}
+		if (s_extensions.size() > 0)
 		{
 			if (info.verboseLoad)
 				out.fg(ostd::ConsoleColors::BrightYellow).p("    Loading CPU Extensions").nl();
-			for (auto& ext :  machine_config.cpuext_list)
+			for (i32 i = 0; i < cast<i32>(s_extensions.size()); i++)
 			{
-				cpu.m_extensions[ext.first] = ext.second;
+				cpu.m_extensions[i] = s_extensions[i].get();
 				if (info.verboseLoad)
-					out.fg(ostd::ConsoleColors::BrightYellow).p("        ").p(ext.first + 1).p(": ").p(ext.second->m_name).nl();
+					out.fg(ostd::ConsoleColors::BrightYellow).p("        ").p(i + 1).p(": ").p(s_extensions[i]->m_name).nl();
 			}
 		}
 
@@ -453,7 +479,7 @@ namespace dragon
 		vSerialInterface.unbind();
 		vNetworkCard.unbind();
 		vSharedFolder.unshare();
-		machine_config.destroy();
+		s_lock.release();
 	}
 
 	void DragonRuntime::forceLoad(const String& filePath, u32 loadAddress)

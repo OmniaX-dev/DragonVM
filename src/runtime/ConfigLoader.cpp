@@ -7,7 +7,6 @@
 #include "ConfigLoader.hpp"
 #include "AppPaths.hpp"
 #include <ostd/vendor/nlohmann/json.hpp>
-#include "../hardware/CPUExtensions.hpp"
 
 // The machine file: JSON (with // and /* */ comments), described in other/info/dragon.html#vm-config.
 // Every problem is collected (tMachineConfig::problems), so that one run shows all of them. A name
@@ -153,14 +152,6 @@ namespace dragon
 				std::vector<tConfigProblem>* m_problems;
 		};
 
-		data::CPUExtension* new_extension(const std::string& name)
-		{
-			if (name == "extmov") return new hw::cpuext::ExtMov;
-			if (name == "extalu") return new hw::cpuext::ExtAlu;
-			if (name == "extfpu") return new hw::cpuext::ExtFpu;
-			return nullptr;
-		}
-
 		// Parses text; a name written twice in the same object is an error (JSON would silently
 		// keep the last one). Throws std::exception with the place of the problem.
 		json parse(const std::string& text)
@@ -210,13 +201,19 @@ namespace dragon
 			config.problems.push_back({ true, "the file doesn't exist, or can't be read" });
 			return config;
 		}
-		if (is_old_format(content.str()))
+		return loadText(content.str(), std::filesystem::path(configFilePath.cpp_str()).parent_path());
+	}
+
+	tMachineConfig MachineConfigLoader::loadText(const std::string& text, const std::filesystem::path& folder)
+	{
+		tMachineConfig config;
+		if (is_old_format(text))
 		{
 			config.problems.push_back({ true, "this is the old format (name = value): machine files are JSON now, see other/info/dragon.html#vm-config" });
 			return config;
 		}
 		json document;
-		try { document = parse(content.str()); }
+		try { document = parse(text); }
 		catch (const std::exception& e)
 		{
 			std::string message = e.what();		// (without the library's "[json.exception...] ")
@@ -225,7 +222,7 @@ namespace dragon
 			config.problems.push_back({ true, String("not valid JSON: ").add(String(message)) });
 			return config;
 		}
-		read_machine(document, std::filesystem::path(configFilePath.cpp_str()).parent_path(), config);
+		read_machine(document, folder, config);
 		config.m_loaded = true;
 		return config;
 	}
@@ -233,8 +230,9 @@ namespace dragon
 	void MachineConfigLoader::read_machine(const nlohmann::json& document, const std::filesystem::path& folder, tMachineConfig& config)
 	{
 		using data::DefaultValues;
-		const Section machine(document, "", config.problems, { "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder" });
+		const Section machine(document, "", config.problems, { "name", "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder" });
 
+		machine.text("name", config.name);
 		if (machine.find("bios") != nullptr)
 			machine.path("bios", folder, config.bios_path, true);
 		else
@@ -248,10 +246,10 @@ namespace dragon
 
 		const Section cpu = machine.section("cpu", { "extensions", "clock" });
 		cpu.array("extensions", [&](const json& value, const std::string& name) {
-			data::CPUExtension* extension = (value.is_string() ? new_extension(value.get<std::string>()) : nullptr);
-			if (extension == nullptr)
+			const std::string extension = (value.is_string() ? value.get<std::string>() : "");
+			if (extension != "extmov" && extension != "extalu" && extension != "extfpu")
 				return cpu.error(name, "must be \"extmov\", \"extalu\" or \"extfpu\"");
-			config.cpuext_list[cast<i32>(config.cpuext_list.size())] = extension;
+			config.cpu_extensions.push_back(extension);
 		});
 		const Section clock = cpu.section("clock", { "rate", "debug_rate", "fixed" });
 		clock.integer("rate", 1, 2000000000, config.clock_rate_sec);

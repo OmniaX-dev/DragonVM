@@ -17,6 +17,7 @@
 #include "../tools/GlobalData.hpp"
 
 #include "ConfigLoader.hpp"
+#include "MachineLock.hpp"
 
 namespace dragon
 {
@@ -50,6 +51,7 @@ namespace dragon
 			String sharedFolder { "" };		// instead of the machine config's
 			bool sharedFolderWritable { false };
 			bool bindSerial { true };		// the machine config's "serial" (false: nothing on the serial port)
+			bool lockFiles { true };		// the machine can't run twice, the client sees that it runs (false: tests, many at once)
 			String network { "" };			// instead of the machine config's "network" (empty: the config's)
 		};
 		public:
@@ -84,6 +86,8 @@ namespace dragon
 		private:
 			static void __print_application_help(void);
 			inline static u32 s_resetCount { 0 };
+			inline static MachineLock s_lock;
+			inline static std::vector<std::unique_ptr<data::CPUExtension>> s_extensions;		// (the CPU points at them)
 
 		public:
 			inline static ostd::ConsoleOutputHandler out;
@@ -123,6 +127,7 @@ namespace dragon
 			inline static const i32 RETURN_VAL_TOO_FEW_ARGUMENTS = 3;
 			inline static const i32 RETURN_VAL_MISSING_PARAM = 4;
 			inline static const i32 RETURN_VAL_PARAMETER_NOT_NUMERIC = 5;
+			inline static const i32 RETURN_VAL_ALREADY_RUNNING = 6;
 			inline static const i32 RETURN_VAL_EXIT_SUCCESS = 0;
 
 		friend class SignalListener;

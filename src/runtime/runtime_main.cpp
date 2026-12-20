@@ -26,7 +26,8 @@ int main(int argc, char** argv)
 	if (initInfo.verboseLoad)
 		out.fg(ostd::ConsoleColors::Magenta).p("Initializing virtual display:").nl();
 	dragon::RuntimeWindow window;
-	window.create("DragonVM", dragon::AppPaths::resource("font.bmp"));
+	const String& name = dragon::DragonRuntime::machine_config.name;
+	window.create(name == "" ? String("DragonVM") : String(name).add(" - DragonVM"), dragon::AppPaths::resource("font.bmp"));
 	if (initInfo.verboseLoad)
 		out.fg(ostd::ConsoleColors::BrightYellow).p("    Done. (").p(window.getWindowWidth()).p("x").p(window.getWindowHeight()).p(")").reset().nl().nl();
 

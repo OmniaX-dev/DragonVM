@@ -33,6 +33,7 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/RuntimeWindow.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualCPU.cpp
@@ -92,6 +93,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
@@ -148,6 +150,7 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualCPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualRAM.cpp

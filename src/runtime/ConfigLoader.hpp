@@ -21,7 +21,8 @@ namespace dragon
 	{
 		std::map<i32, String> vdisk_paths;
 		std::set<i32> vdisk_read_only;		// the disks that can't be written
-		std::map<i32, data::CPUExtension*> cpuext_list;
+		String name { "" };			// what its windows are called; empty: the file's name
+		std::vector<String> cpu_extensions;	// "extmov", "extalu", "extfpu"
 		i32 clock_rate_sec { 500 };
 		i32 debug_clock_rate_sec { 0 };		// the clock in the debugger (ddb); 0: clock_rate_sec
 		u32 ram_size_kb { data::DefaultValues::DefaultRAMSizeKB };
@@ -50,7 +51,6 @@ namespace dragon
 		inline i32 debugClockRate(void) const { return debug_clock_rate_sec > 0 ? debug_clock_rate_sec : clock_rate_sec; }
 
 		bool isValid(void) const;		// read, and no errors among the problems
-		inline void destroy(void) { for (auto& ptr : cpuext_list) delete ptr.second; }
 
 		private:
 			bool m_loaded { false };
@@ -62,6 +62,8 @@ namespace dragon
 	{
 		public:
 			static const tMachineConfig loadConfig(const String& configFilePath);
+			// The same from a text; folder: where its paths start.
+			static tMachineConfig loadText(const std::string& text, const std::filesystem::path& folder);
 
 		private:
 			static void read_machine(const nlohmann::json& document, const std::filesystem::path& folder, tMachineConfig& config);
