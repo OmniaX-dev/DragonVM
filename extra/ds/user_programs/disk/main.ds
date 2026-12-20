@@ -1,0 +1,381 @@
+// disk: the machine's disks: what is on them, their partitions, and new file systems.
+//
+//     disk                              the disks, with their partitions and free space
+//     disk new disk1                    a new, empty partition table
+//     disk add disk1 [size] [label]     a partition (64M, 1.5G; no size: all of the largest free part)
+//     disk remove disk1p2               takes a partition out of the table
+//     disk label disk1p2 Files          its name in the table
+//     disk flags disk1p2 boot init      what the boot needs to know ("none": nothing)
+//     disk format disk1p2 [label]       a new, empty file system in it
+//
+// What loses something asks first; -y: it doesn't. A new disk, from nothing to a directory:
+//
+//     disk new disk1; disk add disk1; disk format disk1p1 Files
+//     mkdir /mnt/files; mount --save disk1p1 /mnt/files
+#include(../common/file_args.ds)
+
+const TEXT: u8 = std::video::Colors.White;
+const INFO: u8 = std::video::Colors.Gray;
+
+sub size_text(var bytes: u32) -> std::String {
+	var text: u8[24];
+	std::format_size(bytes, &text[0]);
+	var out: std::String = cast<string>(&text[0]);
+	return out;
+}
+
+// "64M", "1.5G", "512K", "1048576", also "64 MiB" in one word: bytes. false: not a size (or over 4 GiB).
+sub parse_size(var text: const ref std::String, var out: ref u32) -> bool {
+	var i: u32 = 0;
+	var whole: u32 = 0;
+	while (i < text.len() and text[i] >= '0' and text[i] <= '9') {
+		if (whole > 0x0FFFFFFF)
+			return false;
+		whole = whole * 10 + (text[i] - '0');
+		i++;
+	}
+	if (i == 0)
+		return false;
+	var tenths: u32 = 0;							// (one digit after the point is enough)
+	if (i + 1 < text.len() and text[i] == '.' and text[i + 1] >= '0' and text[i + 1] <= '9') {
+		tenths = text[i + 1] - '0';
+		i += 2;
+	}
+	var unit: std::String = text.new_substr(i);
+	unit.toLower();
+	var shift: u32 = 0;
+	if (unit == "k" or unit == "kb" or unit == "kib")
+		shift = 10;
+	else if (unit == "m" or unit == "mb" or unit == "mib")
+		shift = 20;
+	else if (unit == "g" or unit == "gb" or unit == "gib")
+		shift = 30;
+	else if (not unit.empty() and unit != "b")
+		return false;
+	if (shift == 0 and tenths != 0 or whole > (0xFFFFFFFF >> shift))
+		return false;
+	out = whole << shift;
+	var more: u32 = ((cast<u32>(1) << shift) / 10) * tenths;
+	if (more > 0xFFFFFFFF - out)
+		return false;
+	out += more;
+	return out > 0;
+}
+
+sub flags_text(var flags: u16) -> std::String {
+	var text: std::String;
+	if ((flags & std::disk::PartitionFlags.Boot) != 0)
+		text.add(", boot");
+	if ((flags & std::disk::PartitionFlags.Init) != 0)
+		text.add(", init");
+	return text;
+}
+
+// One line of a disk's list: "    disk1p1  Files            64.00 MiB  ..."
+sub show_line(var name: const ref std::String, var label: const ref std::String, var size: u32) {
+	std::out.print("  ").fg(TEXT).print(name.new_addRightPadding(10)).print(label.new_addRightPadding(20)).fg(INFO);
+	std::out.print(size_text(size).addRightPadding(12));
+}
+
+sub show_disks() {
+	var disks: std::Vector<std::disk::Info>;
+	var all: std::Vector<std::fs::PartitionInfo>;			// (they know what is in them)
+	var mounts: std::Vector<std::fs::MountInfo>;
+	var r: i32 = std::disk::list(disks);
+	if (r >= 0)
+		r = std::fs::list_partitions(all);
+	if (r >= 0)
+		r = std::fs::list_mounts(mounts);
+	if (r < 0) {
+		complain("disks", r);
+		return;
+	}
+	for (const ref d in disks) {
+		var name: std::String = "disk";
+		name.add(d.number);
+		std::out.fg(std::video::Colors.Sky).print(name.new_addRightPadding(8)).fg(TEXT).print(size_text(d.size)).fg(INFO);
+		std::out.print(d.boot != 0 ? ", the boot disk" : "").print(d.read_only != 0 ? ", read only" : "");
+		std::out.println(d.has_table != 0 ? "" : ", no partition table").fg(TEXT);
+		if (d.has_table == 0)
+			continue;
+
+		var parts: std::Vector<std::disk::Partition>;
+		var spaces: std::Vector<std::disk::Space>;
+		r = std::disk::read_table(d.number, parts);
+		if (r >= 0)
+			r = std::disk::free_spaces(d.size, parts, spaces);
+		if (r < 0) {
+			complain(name, r);
+			continue;
+		}
+		// In their order on the disk: each partition, and the free parts between them.
+		var at: u32 = 0;
+		while (true) {
+			var next: i32 = -1;						// a partition's index, or a free part's + 1000
+			var start: u32 = 0xFFFFFFFF;
+			for (var i: u32 = 0; i < parts.size(); i++) {
+				if (parts[i].start >= at and parts[i].start < start) {
+					next = cast<i32>(i);
+					start = parts[i].start;
+				}
+			}
+			for (var i: u32 = 0; i < spaces.size(); i++) {
+				if (spaces[i].start >= at and spaces[i].start < start) {
+					next = cast<i32>(i + 1000);
+					start = spaces[i].start;
+				}
+			}
+			if (next < 0)
+				break;
+			at = start + 1;
+			if (next >= 1000) {
+				show_line("", "(free)", spaces[cast<u32>(next) - 1000].size);
+				std::out.nl().fg(TEXT);
+				continue;
+			}
+			const ref p = parts[cast<u32>(next)];
+			var source: std::String = std::disk::partition_name(d.number, cast<u32>(next) + 1);
+			show_line(source, &p.label[0], p.size);
+			for (const ref info in all) {
+				if (source == &info.source[0])
+					std::out.print(info.has_files != 0 ? "DFS" : "no file system");
+			}
+			std::out.print(flags_text(p.flags));
+			for (const ref m in mounts) {
+				if (source == &m.source[0])
+					std::out.print(", at ").print(&m.path[0]);
+			}
+			std::out.nl().fg(TEXT);
+		}
+	}
+}
+
+// What went wrong with the disk or partition called name.
+sub complain_disk(var name: const ref std::String, var r: i32) {
+	if (r == std::FileErrors.NoPartition)
+		complain(name, "there is no such partition (\"disk\" shows them)");
+	else if (r == std::FileErrors.NoDisk)
+		complain(name, "there is no such disk (\"disk\" shows them)");
+	else if (r == std::FileErrors.Ambiguous)
+		complain(name, "more than one partition has that label");
+	else if (r == std::FileErrors.Busy)
+		complain(name, "it is in use: something of it is mounted (umount it first)");
+	else if (r == std::FsErrors.ReadOnly)
+		complain(name, "the disk is read only");
+	else
+		complain(name, r);
+}
+
+// "disk1" (partition: false) or "disk1p2" (true) -> its numbers. false: it isn't one, and the user knows.
+sub find_names(var name: const ref std::String, var partition: bool, var disk: ref u32, var number: ref u32) -> bool {
+	var r: i32 = std::disk::parse_name(name, disk, number);
+	if (r == std::FileErrors.Ambiguous)
+		complain_disk(name, r);
+	else if (r < 0 or (number != 0) != partition)
+		complain(name, partition ? "isn't a partition (disk1p2: the 2nd one of the 2nd disk)" : "isn't a disk (disk1: the 2nd one)");
+	else
+		return true;
+	return false;
+}
+
+// Asks before something is lost; -y doesn't.
+sub may_lose(var question: const ref std::String) -> bool { return g_args.has('y') or ask(question); }
+
+sub new_table(var name: const ref std::String) {
+	var disk: u32 = 0;
+	var none: u32 = 0;
+	if (not find_names(name, false, disk, none))
+		return;
+	var info: std::disk::Info;
+	var r: i32 = std::disk::get_info(disk, info);
+	if (r >= 0 and info.read_only != 0)
+		r = std::FsErrors.ReadOnly;
+	if (r >= 0 and info.mounted != 0)
+		r = std::FileErrors.Busy;
+	if (r >= 0 and info.partitions > 0) {
+		var question: std::String = "Everything in ";
+		question.add(name).add("'s ").add(info.partitions).add(info.partitions == 1 ? " partition" : " partitions").add(" will be lost. Go on?");
+		if (not may_lose(question))
+			return;
+	}
+	var parts: std::Vector<std::disk::Partition>;
+	if (r >= 0)
+		r = std::disk::write_table(disk, parts);
+	if (r < 0)
+		complain_disk(name, r);
+}
+
+// disk add <disk> [size] [label]
+sub add(var name: const ref std::String) {
+	var disk: u32 = 0;
+	var none: u32 = 0;
+	if (not find_names(name, false, disk, none))
+		return;
+	var size: u32 = 0;
+	var label: std::String;
+	var next: u32 = 2;
+	if (next < g_args.names.size() and parse_size(g_args.names[next].str(), size))
+		next++;
+	if (next < g_args.names.size()) {
+		label = g_args.names[next].str();
+		next++;
+	}
+	if (next < g_args.names.size()) {
+		complain(g_args.names[next].str(), "what is this? (disk add <disk> [size] [label]: 64M, 1.5G)");
+		return;
+	}
+	var info: std::disk::Info;
+	var parts: std::Vector<std::disk::Partition>;
+	var r: i32 = std::disk::get_info(disk, info);
+	if (r >= 0)
+		r = std::disk::read_table(disk, parts);
+	if (r == std::FileErrors.NoPartition) {
+		var text: std::String = "it has no partition table (disk new ";
+		complain(name, text.add(name).add(" makes one)"));
+		return;
+	}
+	if (r >= 0)
+		r = std::disk::add_partition(info, parts, size, label);
+	if (r == std::FsErrors.NoSpace) {
+		complain(name, "there is no free part of that size (\"disk\" shows them)");
+		return;
+	}
+	if (r == std::SystemErrors.TooLong) {
+		complain(label, "a label has up to 63 characters");
+		return;
+	}
+	var number: u32 = cast<u32>(r);
+	if (r >= 0)
+		r = std::disk::write_table(disk, parts);
+	if (r < 0) {
+		complain_disk(name, r);
+		return;
+	}
+	std::out.print(std::disk::partition_name(disk, number)).print(": ").println(size_text(parts[number - 1].size));
+}
+
+// remove, label and flags: they change one of a table's partitions.
+sub change(var command: const ref std::String, var name: const ref std::String) {
+	var disk: u32 = 0;
+	var number: u32 = 0;
+	if (not find_names(name, true, disk, number))
+		return;
+	var parts: std::Vector<std::disk::Partition>;
+	var r: i32 = std::disk::read_table(disk, parts);
+	if (r >= 0 and number > parts.size())
+		r = std::FileErrors.NoPartition;
+	if (r < 0) {
+		complain_disk(name, r);
+		return;
+	}
+	var i: u32 = number - 1;
+	if (command == "label") {
+		var label: std::String = g_args.names[2].str();
+		if (label.len() >= std::disk::MaxLabel) {
+			complain(label, "a label has up to 63 characters");
+			return;
+		}
+		std::memset(&parts[i].label[0], 0, std::disk::MaxLabel);
+		std::strcpy(&parts[i].label[0], label.c_str());
+	}
+	else if (command == "flags") {
+		var flags: u16 = 0;
+		for (var k: u32 = 2; k < g_args.names.size(); k++) {
+			var flag: std::String = g_args.names[k].str();
+			if (flag == "boot")
+				flags |= std::disk::PartitionFlags.Boot;
+			else if (flag == "init")
+				flags |= std::disk::PartitionFlags.Init;
+			else if (flag != "none") {
+				complain(flag, "there is no such flag (boot, init, none)");
+				return;
+			}
+		}
+		parts[i].flags = flags;
+	}
+	else {
+		var question: std::String = "Everything in ";
+		question.add(name).add(" will be lost. Go on?");
+		if (not may_lose(question))
+			return;
+		parts.erase(i);
+	}
+	r = std::disk::write_table(disk, parts);
+	if (r < 0)
+		complain_disk(name, r);
+	else if (command == "remove" and number <= parts.size())
+		std::out.println("The partitions after it have other numbers now.");
+}
+
+sub format(var name: const ref std::String) {
+	var disk: u32 = 0;
+	var number: u32 = 0;
+	if (not find_names(name, true, disk, number))
+		return;
+	var label: std::String;
+	if (g_args.names.size() > 2)
+		label = g_args.names[2].str();
+	var partitions: std::Vector<std::fs::PartitionInfo>;
+	var r: i32 = std::fs::list_partitions(partitions);
+	var source: std::String = std::disk::partition_name(disk, number);
+	for (const ref p in partitions) {
+		if (source != &p.source[0])
+			continue;
+		if (p.mounted != 0)
+			r = std::FileErrors.Busy;
+		else if (p.has_files != 0) {
+			var question: std::String = "All files in ";
+			question.add(name).add(" will be lost. Go on?");
+			if (not may_lose(question))
+				return;
+		}
+	}
+	if (r >= 0)
+		r = std::disk::format(source, label);
+	if (r == std::FsErrors.NameTooLong)
+		complain(label, "a file system's label has up to 16 characters");
+	else if (r == std::FsErrors.Invalid)
+		complain(name, "it is too small for a file system");
+	else if (r < 0)
+		complain_disk(name, r);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "disk";
+	var valid: bool = g_args.read(argc, argv, "y");
+	var count: u32 = g_args.names.size();
+	if (valid and count == 0 and not g_args.has('y')) {
+		show_disks();
+		return g_status;
+	}
+	if (valid and count >= 2) {
+		var command: std::String = g_args.names[0].str();
+		var name: std::String = g_args.names[1].str();
+		if (command == "new" and count == 2) {
+			new_table(name);
+			return g_status;
+		}
+		if (command == "add" and count >= 2) {
+			add(name);
+			return g_status;
+		}
+		if ((command == "remove" and count == 2) or (command == "label" and count == 3) or (command == "flags" and count >= 3)) {
+			change(command, name);
+			return g_status;
+		}
+		if (command == "format" and count <= 3) {
+			format(name);
+			return g_status;
+		}
+	}
+	std::err.println("Usage: disk                           the disks, their partitions and free space");
+	std::err.println("       disk new <disk>                a new, empty partition table");
+	std::err.println("       disk add <disk> [size] [label] a partition (64M; no size: all that is free)");
+	std::err.println("       disk remove <partition>        takes it out of the table");
+	std::err.println("       disk label <partition> <text>  its name in the table");
+	std::err.println("       disk flags <partition> boot|init|none ...");
+	std::err.println("       disk format <partition> [label]  a new, empty file system in it");
+	std::err.println("  -y   without asking before something is lost");
+	std::err.println("  Disks are disk0, disk1...; their partitions disk0p1, disk0p2...");
+	return 2;
+}
