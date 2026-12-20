@@ -106,7 +106,8 @@ namespace std::fs {
 	struct FileInfo {
 		var inode: u32;						// its number in the file system (0: a device)
 		var type: u8;						// FileTypes
-		var reserved: u8[3];
+		var file_system: u8;				// which one it is on: an inode's number is only its own there
+		var reserved: u8[2];
 		var size: u32;						// bytes
 		var links: u16;
 		var permissions: u16;				// Unix style, e.g. 0x1ED = 0755 (stored, not enforced)
@@ -137,6 +138,29 @@ namespace std::fs {
 		var total_bytes: u32;
 		var free_bytes: u32;
 		var free_inodes: u32;				// how many more files and directories fit
+	};
+
+	// Mount's 3rd argument.
+	const MountFlags: struct {
+		var ReadOnly: u32 = 0x01;			// nothing can change it (a read-only disk always is)
+	};
+
+	// MountInfo(index, out): the file systems there are, "/" first.
+	struct MountInfo {
+		var path: u8[256];					// the directory it is at
+		var source: u8[16];					// what Mount was given: "disk0p2", "host"
+		var read_only: u8;
+		var reserved: u8[3];
+	};
+
+	// PartitionInfo(index, out): the partitions of the machine's disks.
+	struct PartitionInfo {
+		var source: u8[16];					// what Mount wants: "disk0p2" (the first disk's 2nd partition)
+		var label: u8[65];					// its name in the partition table
+		var read_only: u8;					// its disk is
+		var has_files: u8;					// 1: there is a file system in it that Mount knows (DFS)
+		var mounted: u8;
+		var size: u32;						// bytes
 	};
 }
 

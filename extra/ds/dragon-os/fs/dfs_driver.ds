@@ -1,0 +1,143 @@
+// DFS on a partition of one of the machine's disks, through the SDK's dr::fs (its errors are passed on
+// as they are).
+#import("dragon-sdk")
+#include(file.ds)
+
+namespace vfs {
+	class DfsDriver impl FsDriver {
+		priv var m_fs: dr::fs::FileSystem;
+		priv var m_synced_bytes: u32 = 0;		// the free space counters, as the disk has them
+		priv var m_synced_inodes: u32 = 0;
+
+		sub mount(var disk: u8, var partition: u32, var read_only: bool) -> i32 {
+			if (not m_fs.mount_disk(disk, partition, read_only))
+				return m_fs.last_error();
+			m_synced_bytes = m_fs.free_bytes();		// (mount wrote the superblock)
+			m_synced_inodes = m_fs.free_inodes();
+			return std::Ok;
+		}
+		override sub unmount() -> i32 { return m_fs.unmount() ? std::Ok : m_fs.last_error(); }
+
+		// Nothing tells the kernel that the machine is about to be switched off, so the free space
+		// counters go to the disk as soon as they change.
+		override sub sync() -> void {
+			var bytes: u32 = m_fs.free_bytes();
+			var inodes: u32 = m_fs.free_inodes();
+			if (bytes == m_synced_bytes and inodes == m_synced_inodes)
+				return;
+			if (m_fs.sync()) {
+				m_synced_bytes = bytes;
+				m_synced_inodes = inodes;
+			}
+		}
+
+		override sub stat(var path: string, var out: std::fs::FileInfo*) -> i32 {
+			var info: dr::fs::Info;
+			if (not m_fs.info(path, &info))
+				return m_fs.last_error();
+			info_from(&info, out);
+			return std::Ok;
+		}
+		override sub stat_fs(var out: std::fs::FsInfo*) -> i32 {
+			std::memset(out, 0, sizeof(std::fs::FsInfo));
+			m_fs.label(&out->label[0], 17);
+			out->read_only = m_fs.is_read_only() ? 1 : 0;
+			out->block_size = m_fs.block_size();
+			out->total_bytes = m_fs.total_bytes();
+			out->free_bytes = m_fs.free_bytes();
+			out->free_inodes = m_fs.free_inodes();
+			return std::Ok;
+		}
+
+		override sub open(var path: string, var mode: u32, var f: OpenFile*) -> i32 {
+			if (not m_fs.open(path, mode, &f->file))
+				return m_fs.last_error();
+			f->inode = f->file.inode();
+			return std::Ok;
+		}
+		override sub open_dir(var path: string, var f: OpenFile*) -> i32 {
+			var dir: dr::fs::Dir;
+			if (not m_fs.open_dir(path, &dir))
+				return m_fs.last_error();
+			f->inode = dir.inode();
+			f->position = dir.tell();
+			return std::Ok;
+		}
+		override sub close(var f: OpenFile*) -> void { f->file.close(); }
+		override sub fstat(var f: OpenFile*, var out: std::fs::FileInfo*) -> i32 {
+			var info: dr::fs::Info;
+			if (f->kind == FileKind.Directory) {
+				var dir: dr::fs::Dir;
+				dir_of(f, &dir);
+				if (not dir.info(&info))
+					return dir.last_error();
+			}
+			else if (not f->file.info(&info))
+				return f->file.last_error();
+			info_from(&info, out);
+			return std::Ok;
+		}
+		override sub read(var f: OpenFile*, var buffer: u8*, var size: u32) -> i32 {
+			var n: i32 = f->file.read(buffer, size);
+			return n < 0 ? f->file.last_error() : n;
+		}
+		override sub write(var f: OpenFile*, var data: const u8*, var size: u32) -> i32 {
+			var n: i32 = f->file.write(data, size);
+			return n < 0 ? f->file.last_error() : n;
+		}
+		override sub seek(var f: OpenFile*, var offset: i32, var from: u32) -> i32 {
+			if (not f->file.seek(offset, cast<dr::fs::SeekFrom>(from)))
+				return f->file.last_error();
+			return cast<i32>(f->file.tell());
+		}
+		override sub truncate(var f: OpenFile*, var size: u32) -> i32 {
+			return f->file.resize(size) ? std::Ok : f->file.last_error();
+		}
+		override sub read_dir(var f: OpenFile*, var out: std::fs::DirEntry*) -> i32 {
+			var dir: dr::fs::Dir;
+			dir_of(f, &dir);
+			var entry: dr::fs::Entry;
+			var more: bool = dir.next(&entry);
+			f->position = dir.tell();
+			if (not more)
+				return dir.last_error();			// (0 at the end)
+			std::memcpy(&out->name[0], &entry.name[0], 57);
+			out->type = cast<u8>(entry.type);		// (the same values: None, File, Directory, Other = Device)
+			out->inode = entry.inode;
+			out->size = entry.size;
+			return 1;
+		}
+
+		override sub make_dir(var path: string, var permissions: u16) -> i32 { return result(m_fs.make_dir(path, permissions)); }
+		override sub remove(var path: string) -> i32 { return result(m_fs.remove(path)); }
+		override sub rename(var from: string, var to: string, var replace: bool) -> i32 { return result(m_fs.rename(from, to, replace)); }
+		override sub link(var existing: string, var new_path: string) -> i32 { return result(m_fs.link(existing, new_path)); }
+		override sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> i32 {
+			return result(m_fs.set_attributes(path, which, permissions, modified));
+		}
+		override sub read_all(var path: string, var buffer: u8*, var size: u32) -> i32 {
+			var n: i32 = m_fs.read_all(path, buffer, size);
+			return n < 0 ? m_fs.last_error() : n;
+		}
+
+		priv sub result(var done: bool) -> i32 { return done ? std::Ok : m_fs.last_error(); }
+		// A directory fd's directory, at its ReadDir position (the fd keeps only its inode and that).
+		priv sub dir_of(var f: OpenFile*, var out: dr::fs::Dir*) {
+			out->attach(&m_fs, f->inode);
+			out->seek(f->position);
+		}
+		priv sub info_from(var src: dr::fs::Info*, var out: std::fs::FileInfo*) {
+			std::memset(out, 0, sizeof(std::fs::FileInfo));
+			out->inode = src->inode;
+			out->type = cast<u8>(src->type);		// (the same values, as above)
+			out->size = src->size;
+			out->links = src->links;
+			out->permissions = src->permissions;
+			out->uid = src->uid;
+			out->gid = src->gid;
+			out->created = src->created;
+			out->modified = src->modified;
+			out->changed = src->changed;
+		}
+	}
+}

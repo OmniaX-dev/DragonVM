@@ -49,11 +49,18 @@ namespace dr {
 		var Init: u16 = 0b00000000_00000010;
 	};
 
-	sub dpt_load_block(var outBlock: DPTBlock*) -> bool {
+	// The boot disk's table.
+	inline sub dpt_load_block(var outBlock: DPTBlock*) -> bool { return dpt_load_block(outBlock, get_boot_disk()); }
+	// The table of one of the machine's disks. false: it has none (or there is no such disk).
+	sub dpt_load_block(var outBlock: DPTBlock*, var disk: u8) -> bool {
 		if (not outBlock) return false;
+		if ((disk_info(disk) & DiskInfo.Present) == 0 or disk_size(disk) < sizeof(DPTBlock)) {
+			std::memset(outBlock, 0, sizeof(DPTBlock));
+			return false;
+		}
 		var ddd: DiskDriverData;
 		ddd.mode = DiskMode.Read;
-		ddd.disk = get_boot_disk();
+		ddd.disk = disk;
 		ddd.address = DPTStructure.DiskAddress;
 		ddd.dataSize = sizeof(DPTBlock);
 		ddd.memoryAddress = cast<u32>(outBlock);

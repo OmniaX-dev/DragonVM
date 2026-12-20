@@ -153,9 +153,10 @@ namespace dynlink {
 		std::strcpy(&path[0], "/lib/");
 		std::strcpy(&path[5], name);
 		std::strcpy(&path[5 + n], ".drl");
-		var info: dr::fs::Info;
-		if (not g_root_fs.info(&path[0], &info))
-			return g_root_fs.last_error() == std::FsErrors.NotFound ? std::ExecErrors.LibraryNotFound : g_root_fs.last_error();
+		var info: std::fs::FileInfo;
+		var r: i32 = vfs::stat_path(&path[0], &info);
+		if (r < 0)
+			return r == std::FsErrors.NotFound ? std::ExecErrors.LibraryNotFound : r;
 		var file_pages: u32 = PageAllocator::pages_for(info.size);
 		if (file_pages == 0)
 			return std::ExecErrors.Empty;
@@ -164,7 +165,7 @@ namespace dynlink {
 			return std::SystemErrors.NoMemory;
 		var l: SharedLib;
 		std::memset(&l, 0, sizeof(SharedLib));
-		var r: i32 = g_root_fs.read_all(&path[0], file, info.size);
+		r = vfs::read_path(&path[0], file, info.size);
 		if (r >= 0)
 			r = dr::dyn::read_library_header(file, info.size, &l.h);
 		if (r >= 0 and l.h.abi != abi)

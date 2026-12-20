@@ -1,0 +1,39 @@
+// What every kind of file system can do for the kernel: one interface, and a class for each kind
+// (dfs_driver.ds: DFS on a disk's partition; host_driver.ds: the host's shared folder). vfs.ds and
+// mounts.ds only know this, so another kind of file system is another class, and a source for it in
+// mounts.ds (open_source).
+//
+// Paths are from the file system's own root ("/": the root itself), absolute and normalized
+// (vfs::resolve_path). Pointers were checked already. Everything returns an i32: an error < 0.
+#import("dragon-sdk")
+
+namespace vfs {
+	interface FsDriver {
+		sub stat(var path: string, var out: std::fs::FileInfo*) -> i32;
+		sub stat_fs(var out: std::fs::FsInfo*) -> i32;
+
+		// open, open_dir fill f's inode and the fields that are the driver's (file.ds).
+		sub open(var path: string, var mode: u32, var f: OpenFile*) -> i32;
+		sub open_dir(var path: string, var f: OpenFile*) -> i32;
+		sub close(var f: OpenFile*) -> void;
+		sub fstat(var f: OpenFile*, var out: std::fs::FileInfo*) -> i32;
+		sub read(var f: OpenFile*, var buffer: u8*, var size: u32) -> i32;				// the bytes read
+		sub write(var f: OpenFile*, var data: const u8*, var size: u32) -> i32;			// the bytes written
+		sub seek(var f: OpenFile*, var offset: i32, var from: u32) -> i32;				// the position
+		sub truncate(var f: OpenFile*, var size: u32) -> i32;
+		sub read_dir(var f: OpenFile*, var out: std::fs::DirEntry*) -> i32;				// 1, or 0 at the end
+
+		sub make_dir(var path: string, var permissions: u16) -> i32;
+		sub remove(var path: string) -> i32;
+		sub rename(var from: string, var to: string, var replace: bool) -> i32;
+		sub link(var existing: string, var new_path: string) -> i32;
+		sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> i32;
+
+		// A whole file (its first size bytes) into buffer: the bytes read.
+		sub read_all(var path: string, var buffer: u8*, var size: u32) -> i32;
+
+		// After each file system call, and when it is unmounted (nothing of it is open then).
+		sub sync() -> void;
+		sub unmount() -> i32;
+	}
+}

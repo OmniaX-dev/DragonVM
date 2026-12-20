@@ -2,7 +2,7 @@
 
 #include(../memory/memory.ds)
 #include(../sched/process.ds)
-#include(../dev/filesystem.ds)
+#include(../fs/mounts.ds)
 
 sub kernel_main() {
 	kernel_log(" ** Initializing Memory...");
@@ -12,8 +12,8 @@ sub kernel_main() {
 	dynlink::init();
 	kernel_log(" ** Initializing idle process...");
 	proc::init_idle();
-	kernel_log(" ** Initializing root filesystem...");
-	init_root_filesystem();
+	kernel_log(" ** Mounting the file systems...");
+	vfs::init_mounts();
 	kernel_log(" ** Initializing keyboard...");
 	input::init_keyboard();
 	var err: i32 = 0;

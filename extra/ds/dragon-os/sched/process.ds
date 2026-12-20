@@ -1,7 +1,7 @@
 #import("dragon-sdk")
 
 #include(../memory/memory.ds)
-#include(../fs/file.ds)
+#include(../fs/mounts.ds)
 
 namespace proc {
 	const AS_MAX_REGIONS: u32 = 256;               // heap regions merge when adjacent: this is for scattered ones
@@ -304,13 +304,14 @@ namespace proc {
 			return null;
 		}
 
-		var info: dr::fs::Info;
-		if (not g_root_fs.info(path, &info)) {
-			*out_err = g_root_fs.last_error();
+		var info: std::fs::FileInfo;
+		var r: i32 = vfs::stat_path(path, &info);
+		if (r < 0) {
+			*out_err = r;
 			proc::free_slot(p);
 			return null;
 		}
-		if (info.type != dr::fs::Type.File) {
+		if (info.type != std::fs::FileTypes.File) {
 			*out_err = std::ExecErrors.NotAFile;
 			proc::free_slot(p);
 			return null;
@@ -329,9 +330,9 @@ namespace proc {
 			proc::free_slot(p);
 			return null;
 		}
-		var r: i32 = g_root_fs.read_all(path, file, info.size);
+		r = vfs::read_path(path, file, info.size);
 		if (r < 0) {
-			*out_err = g_root_fs.last_error();
+			*out_err = r;
 			g_pages.free(cast<u32>(file), file_pages);
 			proc::free_slot(p);
 			return null;

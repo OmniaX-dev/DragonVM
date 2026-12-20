@@ -50,6 +50,10 @@ const SYSCALL_RENAME: u32 								= 0x05_04;
 const SYSCALL_LINK: u32 								= 0x05_05;
 const SYSCALL_STAT_FS: u32 								= 0x05_06;
 const SYSCALL_SET_ATTRIBUTES: u32 						= 0x05_07;
+const SYSCALL_MOUNT: u32 								= 0x05_08;
+const SYSCALL_UNMOUNT: u32 								= 0x05_09;
+const SYSCALL_MOUNT_INFO: u32 							= 0x05_0A;
+const SYSCALL_PARTITION_INFO: u32 						= 0x05_0B;
 
 const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
@@ -174,6 +178,10 @@ namespace __internal {
 			is SYSCALL_LINK 							{ rv = vfs::sys_link(f->regs.R(8), f->regs.R(7)); }							// existing, new_path
 			is SYSCALL_STAT_FS 							{ rv = vfs::sys_stat_fs(f->regs.R(8), f->regs.R(7)); }						// path, out
 			is SYSCALL_SET_ATTRIBUTES 					{ rv = vfs::sys_set_attributes(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// path, which, permissions, modified
+			is SYSCALL_MOUNT 							{ rv = vfs::sys_mount(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// source, path, flags
+			is SYSCALL_UNMOUNT 							{ rv = vfs::sys_unmount(f->regs.R(8)); }									// path
+			is SYSCALL_MOUNT_INFO 						{ rv = vfs::sys_mount_info(f->regs.R(8), f->regs.R(7)); }					// index, out
+			is SYSCALL_PARTITION_INFO 					{ rv = vfs::sys_partition_info(f->regs.R(8), f->regs.R(7)); }				// index, out
 // ===========================================================================
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }
@@ -199,7 +207,7 @@ namespace __internal {
 			else 										{ rv = std::SystemErrors.NoSuchCall; }
 		}
 		if ((function >> 8) == 0x04 or (function >> 8) == 0x05)	// (files, directories)
-			sync_root_filesystem();
+			vfs::sync_mounts();
 		if (proc::g_slice_left == 0 or function == SYSCALL_YIELD or proc::g_current->stopped) {	// (stopped: Stop on itself)
 		    proc::g_current->rv = cast<u32>(rv);                 // switch_to puts it in RV when it runs again
 		    proc::g_current->state = proc::ProcessState.Ready;

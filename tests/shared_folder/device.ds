@@ -1,0 +1,147 @@
+// The shared folder device (src/hardware/SharedFolder.cpp) at its registers, with the folder that
+// run_tests.sh made. The argument: "rw", "ro" (--share-read-only) or "none" (no folder).
+#include(../dscript/check.ds)
+#import("dragon-sdk")
+
+var g_buffer: u8[4096];
+var g_info: std::fs::FileInfo;
+var g_entry: std::fs::DirEntry;
+
+sub run(var command: u32, var path: string, var address: const void* = null, var size: u32 = 0, var offset: u32 = 0, var flags: u32 = 0, var path2: string = null) -> i32 {
+	*cast<u32*>(dr::SharedFolderRegisters.Path) = cast<u32>(path);
+	*cast<u32*>(dr::SharedFolderRegisters.Path2) = cast<u32>(path2);
+	*cast<u32*>(dr::SharedFolderRegisters.Address) = cast<u32>(address);
+	*cast<u32*>(dr::SharedFolderRegisters.Size) = size;
+	*cast<u32*>(dr::SharedFolderRegisters.Offset) = offset;
+	*cast<u32*>(dr::SharedFolderRegisters.Flags) = flags;
+	*cast<u32*>(dr::SharedFolderRegisters.Command) = command;
+	return cast<i32>(*cast<u32*>(dr::SharedFolderRegisters.Result));
+}
+sub on(var handle: i32, var command: u32, var address: const void* = null, var size: u32 = 0, var offset: u32 = 0) -> i32 {
+	*cast<u32*>(dr::SharedFolderRegisters.Handle) = cast<u32>(handle);
+	return run(command, null, address, size, offset);
+}
+sub stat(var path: string) -> i32 { return run(dr::SharedFolderCommands.Stat, path, &g_info); }
+sub open(var path: string, var mode: u32) -> i32 { return run(dr::SharedFolderCommands.Open, path, null, 0, 0, mode); }
+// The names in a directory, each with a '/' after it, in g_buffer.
+sub names(var path: string) -> i32 {
+	var dir: i32 = run(dr::SharedFolderCommands.OpenDir, path);
+	if (dir < 0)
+		return dir;
+	g_buffer[0] = 0;
+	var n: i32 = 0;
+	while (on(dir, dr::SharedFolderCommands.ReadDir, &g_entry, 0, cast<u32>(n)) == 1) {
+		std::strcpy(&g_buffer[std::strlen(&g_buffer[0])], &g_entry.name[0]);
+		std::strcpy(&g_buffer[std::strlen(&g_buffer[0])], "/");
+		n++;
+	}
+	on(dir, dr::SharedFolderCommands.Close);
+	return n;
+}
+
+sub reading() {
+	check(10, stat("/") == 0 and g_info.type == std::fs::FileTypes.Directory and g_info.inode != 0);
+	check(11, stat("/a.txt") == 0 and g_info.type == std::fs::FileTypes.File and g_info.size == 14 and g_info.modified == 1000000000 and g_info.permissions == 0x1A4);
+	var inode: u32 = g_info.inode;
+	check(12, stat("/good.txt") == 0 and g_info.inode == inode);				// (a link in the folder: the same file)
+	check(13, stat("/nope") == std::FsErrors.NotFound and stat("/a.txt/b") == std::FsErrors.NotDir);
+	// No way out.
+	check(14, stat("/leak.txt") < 0 and stat("/out/secret.txt") < 0 and stat("/out") < 0 and stat("/dangling") < 0);
+	check(15, stat("/../outside/secret.txt") == std::FsErrors.Invalid and stat("/sub/../../outside") == std::FsErrors.Invalid and stat("..") == std::FsErrors.Invalid);
+	check(16, stat("/inside") < 0 and stat("/inside/deep.txt") < 0);			// (a link to a directory)
+	check(17, names("/") == 5 and std::strcmp(&g_buffer[0], "a.txt/big.bin/good.txt/pipe/sub/") == 0);
+	// The device's structs are libcore's: nothing is written past them.
+	var place: u8[sizeof(std::fs::DirEntry) + 4];
+	std::memset(&place[0], 0xAA, sizeof(place));
+	var dir: i32 = run(dr::SharedFolderCommands.OpenDir, "/");
+	var e: std::fs::DirEntry* = cast<std::fs::DirEntry*>(&place[0]);
+	check(19, on(dir, dr::SharedFolderCommands.ReadDir, e) == 1 and e->type == std::fs::FileTypes.File and e->inode == inode and e->size == 14 and place[sizeof(std::fs::DirEntry)] == 0xAA);
+	std::memset(&place[0], 0xAA, sizeof(place));
+	check(19, run(dr::SharedFolderCommands.Stat, "/a.txt", &place[0]) == 0 and place[sizeof(std::fs::FileInfo) - 1] != 0xAA and place[sizeof(std::fs::FileInfo)] == 0xAA);
+	std::memset(&place[0], 0xAA, sizeof(place));
+	check(19, run(dr::SharedFolderCommands.StatFs, null, &place[0]) == 0 and place[sizeof(std::fs::FsInfo) - 1] == 0xFF and place[sizeof(std::fs::FsInfo)] == 0xAA);
+	on(dir, dr::SharedFolderCommands.Close);
+	check(18, names("/a.txt") == std::FsErrors.NotDir and names("/out") < 0);
+
+	var f: i32 = open("/a.txt", std::fs::OpenMode.Read);
+	check(20, f > 0 and on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 4096) == 14 and std::memcmp(&g_buffer[0], "from the host\n", 14) == 0);
+	check(21, on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 4, 9) == 4 and std::memcmp(&g_buffer[0], "host", 4) == 0);
+	check(22, on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 4, 14) == 0 and on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 4, 0xFFFFFFF0) == 0);
+	check(23, on(f, dr::SharedFolderCommands.Read, null, 4) == std::SystemErrors.BadAddress);
+	check(24, on(f, dr::SharedFolderCommands.Read, cast<void*>(dr::MemoryLayout.CMOS), 4) == std::SystemErrors.BadAddress);
+	// (RAM ends at 0x10000000 here)
+	check(25, on(f, dr::SharedFolderCommands.Read, cast<void*>(0x0FFFFFF8), 14) == std::SystemErrors.BadAddress);
+	check(26, on(f, dr::SharedFolderCommands.Write, &g_buffer[0], 4) < 0);		// (opened to read)
+	check(27, on(f, dr::SharedFolderCommands.ReadDir, &g_entry) == std::FsErrors.NotDir);
+	check(28, on(f, dr::SharedFolderCommands.StatHandle, &g_info) == 0 and g_info.size == 14 and g_info.inode == inode);
+	check(29, on(f, dr::SharedFolderCommands.Close) == 0 and on(f, dr::SharedFolderCommands.Close) == std::SystemErrors.BadHandle and on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 4) == std::SystemErrors.BadHandle);
+	check(30, open("/sub", std::fs::OpenMode.Read) == std::FsErrors.IsDir and open("/pipe", std::fs::OpenMode.Read) == std::FileErrors.NotSupported);
+	check(31, open("/a.txt", 0) == std::FileErrors.BadMode and open("/a.txt", std::fs::OpenMode.Read | std::fs::OpenMode.Create) == std::FileErrors.BadMode);
+	check(32, open("/leak.txt", std::fs::OpenMode.Read) < 0);
+	check(33, run(99, "/") == std::SystemErrors.InvalidArgument and run(0, "/") == std::SystemErrors.InvalidArgument);
+	check(34, run(dr::SharedFolderCommands.Stat, cast<string>(0x010007C0), &g_info) == std::SystemErrors.BadAddress);
+	// Too many at once, and all of them closed again.
+	var n: i32 = 0;
+	var first: i32 = 0;
+	f = open("/a.txt", std::fs::OpenMode.Read);
+	first = f;
+	while (f > 0) { n++; f = open("/a.txt", std::fs::OpenMode.Read); }
+	check(35, n == 256 and f == std::SystemErrors.TooMany);
+	for (var i: i32 = 0; i < n; i++)
+		check(36, on(first + i, dr::SharedFolderCommands.Close) == 0);
+	var fs: std::fs::FsInfo;
+	check(37, run(dr::SharedFolderCommands.StatFs, null, &fs) == 0 and fs.total_bytes > 0 and std::strcmp(&fs.label[0], "shared") == 0);
+}
+
+sub writing() {
+	const New: u32 = std::fs::OpenMode.Write | std::fs::OpenMode.Create;
+	var f: i32 = open("/new.txt", New | std::fs::OpenMode.Read);
+	check(50, f > 0 and on(f, dr::SharedFolderCommands.Write, "hello world", 11) == 11 and on(f, dr::SharedFolderCommands.Write, "W", 1, 6) == 1);
+	check(51, on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 100) == 11 and std::memcmp(&g_buffer[0], "hello World", 11) == 0);
+	check(52, on(f, dr::SharedFolderCommands.Truncate, null, 5) == 0 and on(f, dr::SharedFolderCommands.Read, &g_buffer[0], 100) == 5);
+	check(53, on(f, dr::SharedFolderCommands.Write, &g_buffer[0], 16, 0x7FFFFFFF) == std::FsErrors.TooBig);
+	check(54, on(f, dr::SharedFolderCommands.Write, cast<void*>(0x0FFFFFF8), 100) == std::SystemErrors.BadAddress);
+	check(55, on(f, dr::SharedFolderCommands.Close) == 0 and open("/new.txt", New | std::fs::OpenMode.Exclusive) == std::FsErrors.Exists);
+	// Writing through a link that leads nowhere, or out, makes nothing (run_tests.sh looks).
+	check(56, open("/dangling", New) < 0 and open("/leak.txt", New) < 0 and open("/out/x.txt", New) < 0 and open("/../x.txt", New) < 0);
+	check(57, run(dr::SharedFolderCommands.MakeDir, "/dir", null, 0, 0, 0x1C0) == 0 and stat("/dir") == 0 and g_info.permissions == 0x1C0);
+	check(58, run(dr::SharedFolderCommands.MakeDir, "/dir", null, 0, 0, 0x1C0) == std::FsErrors.Exists and run(dr::SharedFolderCommands.MakeDir, "/no/dir", null, 0, 0, 0x1C0) == std::FsErrors.NotFound);
+	check(59, run(dr::SharedFolderCommands.Rename, "/new.txt", null, 0, 0, 0, "/dir/moved.txt") == 0 and stat("/new.txt") == std::FsErrors.NotFound and stat("/dir/moved.txt") == 0);
+	check(60, run(dr::SharedFolderCommands.Rename, "/dir/moved.txt", null, 0, 0, 0, "/a.txt") == std::FsErrors.Exists);
+	check(61, run(dr::SharedFolderCommands.Rename, "/a.txt", null, 0, 0, 1, "/sub") == std::FsErrors.IsDir and run(dr::SharedFolderCommands.Rename, "/sub", null, 0, 0, 1, "/a.txt") == std::FsErrors.NotDir);
+	check(62, run(dr::SharedFolderCommands.Rename, "/a.txt", null, 0, 0, 0, "/out/a.txt") < 0 and run(dr::SharedFolderCommands.Rename, "/out/secret.txt", null, 0, 0, 0, "/s.txt") < 0);
+	check(63, run(dr::SharedFolderCommands.Remove, "/dir") == std::FsErrors.NotEmpty and run(dr::SharedFolderCommands.Remove, "/") == std::FileErrors.Busy);
+	check(64, run(dr::SharedFolderCommands.Link, "/dir/moved.txt", null, 0, 0, 0, "/second.txt") == 0 and stat("/second.txt") == 0 and g_info.links == 2);
+	check(65, run(dr::SharedFolderCommands.Link, "/leak.txt", null, 0, 0, 0, "/l.txt") < 0 and run(dr::SharedFolderCommands.Link, "/sub", null, 0, 0, 0, "/l") == std::FsErrors.IsDir);
+	// Only the 9 permission bits reach the host (0xFFF: set-user-id and the like too).
+	check(66, run(dr::SharedFolderCommands.SetAttributes, "/second.txt", null, 0xFFF, 1234567890, 3) == 0 and stat("/second.txt") == 0 and g_info.permissions == 0x1FF and g_info.modified == 1234567890);
+	check(67, run(dr::SharedFolderCommands.SetAttributes, "/leak.txt", null, 0, 0, 3) < 0);
+	check(68, run(dr::SharedFolderCommands.Remove, "/dir/moved.txt") == 0 and run(dr::SharedFolderCommands.Remove, "/dir") == 0 and run(dr::SharedFolderCommands.Remove, "/dir") == std::FsErrors.NotFound);
+	// Of a link, the link: what it leads to stays.
+	check(69, run(dr::SharedFolderCommands.Remove, "/leak.txt") == 0);
+}
+
+sub refused() {
+	check(80, open("/a.txt", std::fs::OpenMode.Write) == std::FsErrors.ReadOnly and open("/b.txt", std::fs::OpenMode.Write | std::fs::OpenMode.Create) == std::FsErrors.ReadOnly);
+	check(81, run(dr::SharedFolderCommands.Remove, "/a.txt") == std::FsErrors.ReadOnly and run(dr::SharedFolderCommands.MakeDir, "/d") == std::FsErrors.ReadOnly);
+	check(82, run(dr::SharedFolderCommands.Rename, "/a.txt", null, 0, 0, 0, "/b.txt") == std::FsErrors.ReadOnly and run(dr::SharedFolderCommands.Link, "/a.txt", null, 0, 0, 0, "/b.txt") == std::FsErrors.ReadOnly);
+	check(83, run(dr::SharedFolderCommands.SetAttributes, "/a.txt", null, 0, 0, 3) == std::FsErrors.ReadOnly);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var kind: string = argv[argc - 1];
+	check(1, *cast<u32*>(dr::SharedFolderRegisters.ID) == dr::SharedFolderID);
+	var status: u32 = *cast<u32*>(dr::SharedFolderRegisters.Status);
+	if (std::strcmp(kind, "none") == 0) {
+		check(2, status == 0 and stat("/") == std::FileErrors.NotConnected);
+		return result();
+	}
+	var writable: bool = std::strcmp(kind, "rw") == 0;
+	check(3, status == (writable ? 1 : 3));
+	reading();
+	if (writable)
+		writing();
+	else
+		refused();
+	return result();
+}

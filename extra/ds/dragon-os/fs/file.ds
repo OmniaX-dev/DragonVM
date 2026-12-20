@@ -3,21 +3,26 @@
 // stderr to shares the OpenFile, and so its position: users counts the fds it has.
 // A plain struct (an unused one is all 0).
 #import("dragon-sdk")
+#include(driver.ds)
 
 namespace vfs {
 	const MAX_FILES: u32 = 32;					// a process's fds
 	const STDIO_FILES: u32 = 3;					// fd 0, 1, 2: stdin, stdout, stderr (Open never gives these numbers)
 	const MAX_OPEN_FILES: u32 = 512;			// in the whole system
 
-	enum FileKind: u8 { None, Disk, Device, Directory }
+	enum FileKind: u8 { None, File, Device, Directory }
 	enum Devices: u8 { None, Video, Serial, Net, Hash, Tty }	// /dev/<name> (Net, Hash: no name, NetOpen / HashOpen; mode is the channel / context)
 
 	struct OpenFile {
 		var kind: FileKind;
 		var device: Devices;					// Device: which one
 		var users: u32;							// how many fds it is (0: an unused entry)
-		var mode: u32;							// std::fs::OpenMode (Directory: where ReadDir is, a Dir.tell())
-		var file: dr::fs::File;					// Disk: the file on the root file system, and the position
-												// (Directory: attached to the directory, for its inode)
+		var mode: u32;							// std::fs::OpenMode
+		// File, Directory:
+		var driver: FsDriver*;					// the file system it is on
+		var inode: u32;							// its number there
+		var position: u32;						// Directory: where ReadDir is. File, in a HostDriver: the position
+		var handle: u32;						// HostDriver: the device's
+		var file: dr::fs::File;					// DfsDriver: the file, and the position
 	};
 }

@@ -1,0 +1,184 @@
+// The mount table: which file system answers for which paths. "/" is always there (the partition
+// Drake started the kernel from); the others are at a directory, which shows them instead of what is
+// in it. A path belongs to the longest one that fits: with one at /mnt/host, "/mnt/host/a.txt" is that
+// one's "/a.txt", and "/mnt" is still the root's.
+//
+// What can be mounted (a "source"):
+//     disk0p2     the 2nd partition of the machine's first disk
+//     host        the host's shared folder
+#import("dragon-sdk")
+#include(dfs_driver.ds)
+#include(host_driver.ds)
+
+namespace vfs {
+	const MAX_MOUNTS: u32 = 16;
+	const MAX_DISKS: u32 = 16;					// the disks looked at (the machine's numbers, from 0)
+	const HOST_PATH: string = "/mnt/host";		// where the shared folder is after the start
+
+	struct Mount {
+		var driver: FsDriver*;					// null: unused
+		var path: u8[dr::fs::MaxPath];			// absolute and normalized
+		var length: u32;						// the path's ("/": 0, so that what follows always starts with a '/')
+		var source: u8[16];
+		var read_only: bool;
+	};
+	var g_mounts: Mount[MAX_MOUNTS];			// g_mounts[0]: "/"
+	var g_dfs: DfsDriver[MAX_MOUNTS];			// one for each of them
+	var g_host: HostDriver;						// (there is only one)
+	var g_table: dr::DPTBlock;					// a disk's partition table (PartitionInfo's work buffer)
+
+	// The mount the path (absolute and normalized) is on, and its path there.
+	sub find_mount(var path: string, var out_rest: string*) -> Mount* {
+		var best: Mount* = &g_mounts[0];
+		for (var i: u32 = 1; i < MAX_MOUNTS; i++) {
+			var m: Mount* = &g_mounts[i];
+			if (m->driver != null and m->length > best->length and is_inside(path, m))
+				best = m;
+		}
+		*out_rest = path[best->length] == 0 ? "/" : &path[best->length];
+		return best;
+	}
+	// Is path the mount's directory, or something in it?
+	sub is_inside(var path: string, var m: Mount*) -> bool {
+		for (var i: u32 = 0; i < m->length; i++) {
+			if (path[i] != m->path[i])
+				return false;
+		}
+		return path[m->length] == 0 or path[m->length] == '/';
+	}
+	// Is there a mount in the directory path (not at it)?
+	sub has_mounts_in(var path: string) -> bool {
+		var n: u32 = std::strlen(path);
+		for (var i: u32 = 1; i < MAX_MOUNTS; i++) {
+			var m: Mount* = &g_mounts[i];
+			if (m->driver != null and m->length > n and m->path[n] == '/' and std::memcmp(&m->path[0], path, n) == 0)
+				return true;
+		}
+		return false;
+	}
+	inline sub mount_number(var m: Mount*) -> u8 { return cast<u8>((cast<u32>(m) - cast<u32>(&g_mounts[0])) / sizeof(Mount)); }
+	sub number_of(var driver: FsDriver*) -> u8 {
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			if (g_mounts[i].driver == driver)
+				return cast<u8>(i);
+		}
+		return 0;
+	}
+
+	// What path is (a device isn't one of these: vfs.ds).
+	sub stat_path(var path: string, var out: std::fs::FileInfo*) -> i32 {
+		var rest: string = null;
+		var m: Mount* = find_mount(path, &rest);
+		var r: i32 = m->driver->stat(rest, out);
+		out->file_system = mount_number(m);
+		return r;
+	}
+	// All of the file at path, which is size bytes (stat_path said): 0, or an error.
+	sub read_path(var path: string, var buffer: u8*, var size: u32) -> i32 {
+		var rest: string = null;
+		var r: i32 = find_mount(path, &rest)->driver->read_all(rest, buffer, size);
+		if (r >= 0 and cast<u32>(r) != size)
+			return std::FsErrors.IOError;			// (the host made it shorter meanwhile)
+		return r < 0 ? r : std::Ok;
+	}
+
+	// ---- Mounting ----
+
+	// "disk<n>p<m>" -> n and m.
+	sub parse_partition(var source: string, var disk: u32*, var partition: u32*) -> bool {
+		if (std::memcmp(source, "disk", 4) != 0)
+			return false;
+		var i: u32 = 4;
+		if (not parse_number(source, &i, disk) or source[i] != 'p' or *disk >= MAX_DISKS)
+			return false;
+		i++;
+		return parse_number(source, &i, partition) and source[i] == 0 and *partition > 0;
+	}
+	sub parse_number(var text: string, var i: u32*, var out: u32*) -> bool {
+		var start: u32 = *i;
+		*out = 0;
+		while (text[*i] >= '0' and text[*i] <= '9' and *i - start < 3) {
+			*out = *out * 10 + (text[*i] - '0');
+			*i = *i + 1;
+		}
+		return *i > start;
+	}
+
+	// source at path (a directory, checked by the caller; "/" for the first): 0, or an error.
+	sub add_mount(var source: string, var path: string, var read_only: bool) -> i32 {
+		var slot: u32 = MAX_MOUNTS;
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			if (g_mounts[i].driver == null) {
+				if (slot == MAX_MOUNTS)
+					slot = i;
+			}
+			else if (std::strcmp(&g_mounts[i].source[0], source) == 0)
+				return std::FileErrors.AlreadyMounted;	// (two at once wouldn't know of each other's changes)
+		}
+		if (slot == MAX_MOUNTS)
+			return std::SystemErrors.TooMany;
+
+		var m: Mount* = &g_mounts[slot];
+		var driver: FsDriver* = null;
+		var r: i32 = std::Ok;
+		var disk: u32 = 0;
+		var partition: u32 = 0;
+		if (std::strcmp(source, "host") == 0) {
+			r = g_host.mount(read_only);
+			driver = &g_host;
+		}
+		else if (parse_partition(source, &disk, &partition)) {
+			r = g_dfs[slot].mount(cast<u8>(disk), partition, read_only);
+			driver = &g_dfs[slot];
+		}
+		else
+			return std::FileErrors.NoPartition;
+		if (r < 0)
+			return r;
+		std::strcpy(&m->source[0], source);
+		std::strcpy(&m->path[0], path);
+		m->length = slot == 0 ? 0 : std::strlen(path);
+		m->driver = driver;
+		var info: std::fs::FsInfo;
+		m->read_only = driver->stat_fs(&info) >= 0 and info.read_only != 0;
+		return std::Ok;
+	}
+
+	// "disk<n>p<m>" into out (16 bytes).
+	sub partition_name(var disk: u32, var partition: u32, var out: u8*) {
+		std::strcpy(out, "disk");
+		std::utoa(disk, &out[4]);
+		var n: u32 = std::strlen(out);
+		out[n] = 'p';
+		std::utoa(partition, &out[n + 1]);
+	}
+
+	// The root file system (the partition in the kernel's arguments), and the shared folder if there is one.
+	sub init_mounts() {
+		var partition: u32 = 0;
+		var source: u8[16];
+		kernel_assert(std::atou(g_argv[2], &partition), "Invalid partition number for root filesystem");
+		partition_name(dr::get_boot_disk(), partition, &source[0]);
+		kernel_assert(add_mount(&source[0], "/", false) == std::Ok, "Failed to mount root partition");
+		if (not HostDriver::is_connected())
+			return;
+		g_mounts[0].driver->make_dir("/mnt", 0x1ED);	// (they are there already, usually)
+		g_mounts[0].driver->make_dir(HOST_PATH, 0x1ED);
+		var info: std::fs::FileInfo;
+		var r: i32 = stat_path(HOST_PATH, &info);
+		if (r >= 0)
+			r = info.type == std::fs::FileTypes.Directory ? add_mount("host", HOST_PATH, false) : std::FsErrors.NotDir;
+		if (r < 0) {
+			kernel_log(" ** The shared folder isn't mounted: ", false);
+			kernel_log(std::error_name(r));
+		}
+	}
+
+	// After each file system call.
+	sub sync_mounts() {
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			if (g_mounts[i].driver != null)
+				g_mounts[i].driver->sync();
+		}
+	}
+}

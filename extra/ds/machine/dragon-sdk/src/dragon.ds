@@ -50,6 +50,7 @@ namespace dr {
 		var Network: u32						= 0x01000700;
 		var Crypto: u32							= 0x01000740;
 		var Clipboard: u32						= 0x01000760;
+		var SharedFolder: u32					= 0x01000780;
 	};
 	const InterruptVectorData: struct {
 		var EntrySize: u32						= 0x5;
@@ -256,6 +257,44 @@ namespace dr {
 		var Fetch: u32							= 2;	// the text there is now (the host's, if shared) -> its size
 		var Paste: u32							= 3;	// Address, Size, Offset -> the bytes of that text
 	};
+	// A folder of the host, as a file system (other/info/dragon.html#vm-shared). Words; writable in
+	// supervisor mode only. A command is done when the write to Command returns.
+	const SharedFolderRegisters: struct {
+		var ID: u32								= MemoryLayout.SharedFolder + 0x0000;	// read-only: SharedFolderID
+		var Status: u32							= MemoryLayout.SharedFolder + 0x0004;	// read-only: SharedFolderStatus
+		var Command: u32						= MemoryLayout.SharedFolder + 0x0008;	// SharedFolderCommands: writing it runs the command
+		var Path: u32							= MemoryLayout.SharedFolder + 0x000C;	// a 0 terminated text's address ("/": the folder)
+		var Path2: u32							= MemoryLayout.SharedFolder + 0x0010;
+		var Handle: u32							= MemoryLayout.SharedFolder + 0x0014;
+		var Address: u32						= MemoryLayout.SharedFolder + 0x0018;
+		var Size: u32							= MemoryLayout.SharedFolder + 0x001C;
+		var Offset: u32							= MemoryLayout.SharedFolder + 0x0020;
+		var Flags: u32							= MemoryLayout.SharedFolder + 0x0024;
+		var Result: u32							= MemoryLayout.SharedFolder + 0x0028;	// read-only: an i32 (< 0: an error)
+	};
+	const SharedFolderID: u32					= 0x53484630;	// "SHF0"
+	const SharedFolderStatus: struct {
+		var Connected: u32						= 1 << 0;		// there is a folder
+		var ReadOnly: u32						= 1 << 1;
+	};
+	// (FileInfo, DirEntry, FsInfo, OpenMode, RenameFlags, Attributes: libcore's std::fs)
+	const SharedFolderCommands: struct {
+		var Stat: u32							= 1;	// Path, Address: a FileInfo -> 0
+		var Open: u32							= 2;	// Path, Flags: OpenMode -> a handle
+		var OpenDir: u32						= 3;	// Path -> a handle
+		var Close: u32							= 4;	// Handle -> 0
+		var Read: u32							= 5;	// Handle, Address, Size, Offset -> the bytes read (0: the end)
+		var Write: u32							= 6;	// Handle, Address, Size, Offset -> the bytes written
+		var Truncate: u32						= 7;	// Handle, Size -> 0
+		var StatHandle: u32						= 8;	// Handle, Address: a FileInfo -> 0
+		var ReadDir: u32						= 9;	// Handle, Offset: which entry, Address: a DirEntry -> 1, or 0 past the last
+		var MakeDir: u32						= 10;	// Path, Flags: permissions -> 0
+		var Remove: u32							= 11;	// Path -> 0
+		var Rename: u32							= 12;	// Path, Path2, Flags: RenameFlags -> 0
+		var Link: u32							= 13;	// Path, Path2: the new name -> 0
+		var SetAttributes: u32					= 14;	// Path, Flags: Attributes, Size: permissions, Offset: Unix time -> 0
+		var StatFs: u32							= 15;	// Address: a FsInfo -> 0
+	};
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;
 		var Text16Color: u8						= 0x01;
@@ -314,10 +353,21 @@ namespace dr {
 		var MemoryAddress: u32					= MemoryLayout.DiskInterface + 0x000C;
 		var Status: u32							= MemoryLayout.DiskInterface + 0x0010;
 		var CurrentDisk: u32					= MemoryLayout.DiskInterface + 0x0011;
+		var Error: u32							= MemoryLayout.DiskInterface + 0x0012;	// DiskErrors: how the last operation ended
 		var CurrentDiskAddress: u32				= MemoryLayout.DiskInterface + 0x0014;
 		var RemainingDataSize: u32				= MemoryLayout.DiskInterface + 0x0018;
 		var CurrentMemoryAddress: u32			= MemoryLayout.DiskInterface + 0x001C;
+		var SelectedInfo: u32					= MemoryLayout.DiskInterface + 0x0020;	// DiskInfo of the disk in Disk (dr::disk_info)
+		var SelectedSize: u32					= MemoryLayout.DiskInterface + 0x0024;	// its bytes (dr::disk_size)
 		var BlockSize: u32						= MemoryLayout.DiskInterface + 0x0050;
+	};
+	const DiskErrors: struct {
+		var None: u8 							= 0x00;
+		var ReadOnly: u8 						= 0x01;		// a write to a read-only disk: nothing was written
+	};
+	const DiskInfo: struct {
+		var Present: u32						= 1 << 0;
+		var ReadOnly: u32						= 1 << 1;
 	};
 	// ===============================================================================================
 }

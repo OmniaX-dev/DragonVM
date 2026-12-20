@@ -223,8 +223,9 @@ namespace dr::dfs {
 	sub dev_write(var vol: Volume*, var offset: u32, var buffer: const u8*, var size: u32) -> i32 {
 		if (vol->read_only)
 			return std::FsErrors.ReadOnly;
-		if (vol->dev.write(vol->dev.user, offset, buffer, size) < 0)
-			return std::FsErrors.IOError;
+		var r: i32 = vol->dev.write(vol->dev.user, offset, buffer, size);
+		if (r < 0)
+			return r == std::FsErrors.ReadOnly ? r : std::FsErrors.IOError;
 		return std::Ok;
 	}
 
@@ -1597,7 +1598,7 @@ namespace dr::dfs {
 		ddd.dataSize = size;
 		ddd.memoryAddress = cast<u32>(buffer);
 		raise_interrupt(0x20, INT20_LOAD_FROM_DDD_BLOCKING, cast<u32>(&ddd));
-		return std::Ok;
+		return *cast<u8*>(DiskRegisters.Error) == DiskErrors.ReadOnly ? std::FsErrors.ReadOnly : std::Ok;
 	}
 
 	sub disk_read(var user: void*, var offset: u32, var buffer: u8*, var size: u32) -> i32 {
@@ -1619,9 +1620,10 @@ namespace dr::dfs {
 		out->now = disk_now;
 	}
 
-	// The DiskPartition of a DPT entry on the boot disk.
-	sub dpt_partition(var out: DiskPartition*, var entry: DPTPartitionBlock*) {
-		out->disk = get_boot_disk();
+	// The DiskPartition of a DPT entry of a disk's table (without disk: the boot disk's).
+	inline sub dpt_partition(var out: DiskPartition*, var entry: DPTPartitionBlock*) { dpt_partition(out, entry, get_boot_disk()); }
+	sub dpt_partition(var out: DiskPartition*, var entry: DPTPartitionBlock*, var disk: u8) {
+		out->disk = disk;
 		out->start = entry->startAddress;
 		out->size = entry->size;
 	}

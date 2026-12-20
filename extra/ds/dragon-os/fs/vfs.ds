@@ -1,26 +1,29 @@
-// The file system calls: Open, Close, Read, Write, Seek, Truncate, FStat, Stat, Ioctl, and the
-// directory ones: OpenDir, ReadDir, MakeDir, Remove, Rename, Link, StatFs, SetAttributes.
+// The file system calls: Open, Close, Read, Write, Seek, Truncate, FStat, Stat, Ioctl, the directory
+// ones (OpenDir, ReadDir, MakeDir, Remove, Rename, Link, StatFs, SetAttributes), and those of the mounts
+// (Mount, Unmount, MountInfo, PartitionInfo).
 //
-// A path is a device (/dev/<name>: the kernel's drivers, not on the disk) or a file on the root
-// file system (g_root_fs, through dr::fs: its errors are passed on as they are). Each fd (a file,
-// a device or a directory) is the process's own, closed when it ends (process_exit: close_all);
-// the OpenFile behind it may have other users (file.ds): the last one to go closes it.
+// A path is a device (/dev/<name>: the kernel's drivers, not on any disk) or is on one of the mounted
+// file systems (mounts.ds says which, and an FsDriver does the rest: its errors are passed on as they
+// are). Each fd (a file, a device or a directory) is the process's own, closed when it ends
+// (process_exit: close_all); the OpenFile behind it may have other users (file.ds): the last one to
+// go closes it.
 // fd 0, 1 and 2 are stdin, stdout and stderr: the parent's, or the ones it gave Spawn (give_stdio).
-// A file or directory open in any process can't be removed (Busy: a File / Dir keeps its inode's
-// number, which the disk could give to a new file), and the device names can't be removed,
-// renamed or linked (NotPermitted).
+// A file or directory open in any process can't be removed (Busy: DFS could give its inode to a new
+// file), and the device names can't be removed, renamed or linked (NotPermitted). Nothing can be
+// renamed or linked from one file system to another (CrossDevice).
 //
 // Paths: each process has a working directory (Process.cwd: GetCwd, SetCwd; a spawned process
 // starts in its parent's). Every path a process gives (here and Spawn's) goes through
 // resolve_path: relative ones start from it, and ".", ".." and "//" are taken out (DFS has no
-// directory links, so this is the same as following the ".." entries).
+// directory links, so this is the same as following the ".." entries; and the host's shared folder
+// never gets a ".." to leave it with).
 //
-// Disk files are read and written straight from / into the process's memory, once the whole
-// range has passed its check (user_writable / user_readable): the kernel isn't preempted, so the
-// memory can't change hands meanwhile.
+// Files are read and written straight from / into the process's memory, once the whole range has
+// passed its check (user_writable / user_readable): the kernel isn't preempted, so the memory can't
+// change hands meanwhile.
 #include(file.ds)
+#include(mounts.ds)
 #include(../sched/sched.ds)
-#include(../dev/filesystem.ds)
 #include(../dev/video_dev.ds)
 #include(../dev/serial_dev.ds)
 #include(../dev/net_dev.ds)
@@ -123,30 +126,24 @@ namespace vfs {
 			return r;
 		if (device_of(&g_path[0]) != Devices.None)
 			return std::FsErrors.NotDir;
-		var info: dr::fs::Info;
-		if (not g_root_fs.info(&g_path[0], &info))
-			return g_root_fs.last_error();
-		if (info.type != dr::fs::Type.Directory)
+		var info: std::fs::FileInfo;
+		var found: i32 = stat_path(&g_path[0], &info);
+		if (found < 0)
+			return found;
+		if (info.type != std::fs::FileTypes.Directory)
 			return std::FsErrors.NotDir;
 		std::memcpy(&proc::g_current->cwd[0], &g_path[0], cast<u32>(r) + 1);
 		return std::Ok;
 	}
 
-	// Whether a process has the inode open (a file or a directory fd).
-	sub is_open_anywhere(var inode: u32) -> bool {
+	// Whether a process has something of that file system open (inode: that file or directory; 0: any).
+	sub is_open_anywhere(var driver: FsDriver*, var inode: u32 = 0) -> bool {
 		for (var i: u32 = 0; i < MAX_OPEN_FILES; i++) {
 			var f: OpenFile* = &g_files[i];
-			if (f->users > 0 and (f->kind == FileKind.Disk or f->kind == FileKind.Directory) and f->file.inode() == inode)
+			if (f->users > 0 and f->kind != FileKind.Device and f->driver == driver and (inode == 0 or f->inode == inode))
 				return true;
 		}
 		return false;
-	}
-
-	// A directory fd's directory, as a Dir at its ReadDir position (the fd keeps only the inode and
-	// the position: OpenFile.file and .mode).
-	sub dir_of(var f: OpenFile*, var out: dr::fs::Dir*) {
-		out->attach(&g_root_fs, f->file.inode());
-		out->seek(f->mode);
 	}
 
 	// Room for a new open file of p: a free fd and an unused OpenFile (nothing is taken until
@@ -180,7 +177,7 @@ namespace vfs {
 	// May a child have f as its stdio? A disk file or the terminal: the other devices are one
 	// process's (its pid controls them).
 	inline sub may_share(var f: OpenFile*) -> bool {
-		return f->kind == FileKind.Disk or (f->kind == FileKind.Device and f->device == Devices.Tty);
+		return f->kind == FileKind.File or (f->kind == FileKind.Device and f->device == Devices.Tty);
 	}
 
 	// The fds a Spawn with SpawnFlags.Stdio gives its child (flags' bits 8-15: its stdin, 16-23:
@@ -229,20 +226,6 @@ namespace vfs {
 		return Devices.None;
 	}
 
-	sub info_from(var src: dr::fs::Info*, var out: std::fs::FileInfo*) {
-		std::memset(out, 0, sizeof(std::fs::FileInfo));
-		out->inode = src->inode;
-		out->type = cast<u8>(src->type);			// (the same values: None, File, Directory, Other = Device)
-		out->size = src->size;
-		out->links = src->links;
-		out->permissions = src->permissions;
-		out->uid = src->uid;
-		out->gid = src->gid;
-		out->created = src->created;
-		out->modified = src->modified;
-		out->changed = src->changed;
-	}
-
 	// p's fd closed: the open file too when it was the last one it had.
 	sub close_fd(var p: proc::Process*, var fd: u32) {
 		var f: OpenFile* = p->files[fd];
@@ -250,8 +233,8 @@ namespace vfs {
 		f->users--;
 		if (f->users > 0)
 			return;
-		if (f->kind == FileKind.Disk or f->kind == FileKind.Directory)
-			f->file.close();
+		if (f->kind == FileKind.File or f->kind == FileKind.Directory)
+			f->driver->close(f);
 		else if (f->device == Devices.Video)
 			video::close(p, f->mode);
 		else if (f->device == Devices.Serial)
@@ -263,6 +246,7 @@ namespace vfs {
 		f->kind = FileKind.None;
 		f->device = Devices.None;
 		f->mode = 0;
+		f->driver = null;
 	}
 
 	// Every file of p closed (process_exit).
@@ -286,9 +270,12 @@ namespace vfs {
 			return r;
 		var device: Devices = device_of(&g_path[0]);
 		if (device == Devices.None) {
-			if (not g_root_fs.open(&g_path[0], mode, &f->file))
-				return g_root_fs.last_error();
-			return set_file(p, fd, f, FileKind.Disk, device, mode);
+			var rest: string = null;
+			f->driver = find_mount(&g_path[0], &rest)->driver;
+			f->kind = FileKind.File;
+			f->mode = mode;
+			r = f->driver->open(rest, mode, f);
+			return r < 0 ? r : set_file(p, fd, f, FileKind.File, device, mode);
 		}
 		if (device == Devices.Serial)
 			r = serial::open(p, mode);
@@ -357,8 +344,7 @@ namespace vfs {
 		}
 		if (f->kind == FileKind.Directory)
 			return std::FsErrors.IsDir;				// (ReadDir)
-		var n: i32 = f->file.read(cast<void*>(buffer), size);
-		return n < 0 ? f->file.last_error() : n;
+		return f->driver->read(f, cast<u8*>(buffer), size);
 	}
 
 	// Write(fd, data, size) -> the bytes written.
@@ -381,8 +367,7 @@ namespace vfs {
 		}
 		if (f->kind == FileKind.Directory)
 			return std::FsErrors.IsDir;
-		var n: i32 = f->file.write(cast<const void*>(data), size);
-		return n < 0 ? f->file.last_error() : n;
+		return f->driver->write(f, cast<const u8*>(data), size);
 	}
 
 	// Seek(fd, offset, from) -> the new position.
@@ -396,9 +381,7 @@ namespace vfs {
 			return std::FsErrors.IsDir;
 		if (from > std::fs::SeekFrom.End)
 			return std::SystemErrors.InvalidArgument;
-		if (not f->file.seek(offset, cast<dr::fs::SeekFrom>(from)))
-			return f->file.last_error();
-		return cast<i32>(f->file.tell());
+		return f->driver->seek(f, offset, from);
 	}
 
 	// Truncate(fd, size) -> 0.
@@ -410,9 +393,7 @@ namespace vfs {
 			return std::FileErrors.NotSupported;
 		if (f->kind == FileKind.Directory)
 			return std::FsErrors.IsDir;
-		if (not f->file.resize(size))
-			return f->file.last_error();
-		return std::Ok;
+		return f->driver->truncate(f, size);
 	}
 
 	// FStat(fd, out: FileInfo*) -> 0.
@@ -426,17 +407,10 @@ namespace vfs {
 			video::info(cast<std::fs::FileInfo*>(out));
 			return std::Ok;
 		}
-		var info: dr::fs::Info;
-		if (f->kind == FileKind.Directory) {
-			var dir: dr::fs::Dir;
-			dir_of(f, &dir);
-			if (not dir.info(&info))
-				return dir.last_error();
-		}
-		else if (not f->file.info(&info))
-			return f->file.last_error();
-		info_from(&info, cast<std::fs::FileInfo*>(out));
-		return std::Ok;
+		var info: std::fs::FileInfo* = cast<std::fs::FileInfo*>(out);
+		var r: i32 = f->driver->fstat(f, info);
+		info->file_system = number_of(f->driver);
+		return r;
 	}
 
 	// Stat(path, out: FileInfo*) -> 0.
@@ -450,14 +424,10 @@ namespace vfs {
 			video::info(cast<std::fs::FileInfo*>(out));
 			return std::Ok;
 		}
-		var info: dr::fs::Info;
-		if (not g_root_fs.info(&g_path[0], &info))
-			return g_root_fs.last_error();
-		info_from(&info, cast<std::fs::FileInfo*>(out));
-		return std::Ok;
+		return stat_path(&g_path[0], cast<std::fs::FileInfo*>(out));
 	}
 
-	// Ioctl(fd, command, arg) -> the command's result (a device's; NotSupported for a disk file).
+	// Ioctl(fd, command, arg) -> the command's result (a device's; NotSupported for a file).
 	sub sys_ioctl(var fd: u32, var command: u32, var arg: u32) -> i32 {
 		var f: OpenFile* = get_file(proc::g_current, fd);
 		if (f == null)
@@ -488,11 +458,11 @@ namespace vfs {
 		r = find_room(p, &fd, &f);
 		if (r < 0)
 			return r;
-		var dir: dr::fs::Dir;
-		if (not g_root_fs.open_dir(&g_path[0], &dir))
-			return g_root_fs.last_error();
-		f->file.attach(&g_root_fs, dir.inode(), 0);
-		return set_file(p, fd, f, FileKind.Directory, Devices.None, dir.tell());
+		var rest: string = null;
+		f->driver = find_mount(&g_path[0], &rest)->driver;
+		f->kind = FileKind.Directory;
+		r = f->driver->open_dir(rest, f);
+		return r < 0 ? r : set_file(p, fd, f, FileKind.Directory, Devices.None, 0);
 	}
 
 	// ReadDir(fd, out: DirEntry*) -> 1, or 0 at the end ("." and ".." skipped).
@@ -504,19 +474,7 @@ namespace vfs {
 			return std::FsErrors.NotDir;
 		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::fs::DirEntry)))
 			return std::SystemErrors.BadAddress;
-		var dir: dr::fs::Dir;
-		dir_of(f, &dir);
-		var entry: dr::fs::Entry;
-		var more: bool = dir.next(&entry);
-		f->mode = dir.tell();
-		if (not more)
-			return dir.last_error();			// (0 at the end)
-		var e: std::fs::DirEntry* = cast<std::fs::DirEntry*>(out);
-		std::memcpy(&e->name[0], &entry.name[0], 57);
-		e->type = cast<u8>(entry.type);			// (the same values: None, File, Directory, Other = Device)
-		e->inode = entry.inode;
-		e->size = entry.size;
-		return 1;
+		return f->driver->read_dir(f, cast<std::fs::DirEntry*>(out));
 	}
 
 	// MakeDir(path, permissions) -> 0: one directory (its parent must exist).
@@ -526,26 +484,30 @@ namespace vfs {
 			return r;
 		if (device_of(&g_path[0]) != Devices.None)
 			return std::FsErrors.Exists;
-		if (not g_root_fs.make_dir(&g_path[0], cast<u16>(permissions & 0xFFF)))
-			return g_root_fs.last_error();
-		return std::Ok;
+		var rest: string = null;
+		return find_mount(&g_path[0], &rest)->driver->make_dir(rest, cast<u16>(permissions & 0xFFF));
 	}
 
-	// Remove(path) -> 0: a file, or an empty directory (not one a process has open: Busy).
+	// Is the path (rest: its path on the mount) where something is mounted? (No: the root's "/" counts too.)
+	inline sub is_mount_point(var rest: string) -> bool { return rest[0] == '/' and rest[1] == 0; }
+
+	// Remove(path) -> 0: a file, or an empty directory (not one a process has open, or where something
+	// is mounted: Busy).
 	sub sys_remove(var path: u32) -> i32 {
 		var r: i32 = copy_path(path);
 		if (r < 0)
 			return r;
 		if (device_of(&g_path[0]) != Devices.None)
 			return std::ProcessErrors.NotPermitted;
-		var info: dr::fs::Info;
-		if (not g_root_fs.info(&g_path[0], &info))
-			return g_root_fs.last_error();
-		if (is_open_anywhere(info.inode))
+		var rest: string = null;
+		var driver: FsDriver* = find_mount(&g_path[0], &rest)->driver;
+		if (is_mount_point(rest))
 			return std::FileErrors.Busy;
-		if (not g_root_fs.remove(&g_path[0]))
-			return g_root_fs.last_error();
-		return std::Ok;
+		var info: std::fs::FileInfo;
+		r = driver->stat(rest, &info);
+		if (r < 0)
+			return r;
+		return is_open_anywhere(driver, info.inode) ? std::FileErrors.Busy : driver->remove(rest);
 	}
 
 	// Rename(from, to, flags) -> 0: renames or moves (to must not exist; RenameFlags.Replace: or it
@@ -554,40 +516,50 @@ namespace vfs {
 		if ((flags & ~std::fs::RenameFlags.Replace) != 0)
 			return std::SystemErrors.InvalidArgument;
 		var replace: bool = (flags & std::fs::RenameFlags.Replace) != 0;
-		var r: i32 = copy_path(from);
+		var rest: string = null;
+		var rest2: string = null;
+		var driver: FsDriver* = null;
+		var r: i32 = copy_two_paths(from, to, &driver, &rest, &rest2);
+		// (A mount at or below it would lose the directory it is at. Said before CrossDevice: what is
+		// mounted isn't meant to be copied away either.)
+		if ((r >= 0 or r == std::FileErrors.CrossDevice) and (is_mount_point(rest) or is_mount_point(rest2) or has_mounts_in(&g_path[0])))
+			return std::FileErrors.Busy;
 		if (r < 0)
 			return r;
-		r = copy_path(to, true);
+		if (replace) {
+			var old: std::fs::FileInfo;
+			var new_one: std::fs::FileInfo;
+			r = driver->stat(rest, &new_one);
+			if (r < 0)
+				return r;
+			if (driver->stat(rest2, &old) >= 0 and old.type != std::fs::FileTypes.Directory and old.inode != new_one.inode and is_open_anywhere(driver, old.inode))
+				return std::FileErrors.Busy;
+		}
+		return driver->rename(rest, rest2, replace);
+	}
+	// The two paths of Rename and Link, and the file system both are on.
+	sub copy_two_paths(var path: u32, var path2: u32, var out_driver: FsDriver**, var out_rest: string*, var out_rest2: string*) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		r = copy_path(path2, true);
 		if (r < 0)
 			return r;
 		if (device_of(&g_path[0]) != Devices.None or device_of(&g_path2[0]) != Devices.None)
 			return std::ProcessErrors.NotPermitted;
-		if (replace) {
-			var old: dr::fs::Info;
-			var new_one: dr::fs::Info;
-			if (not g_root_fs.info(&g_path[0], &new_one))
-				return g_root_fs.last_error();
-			if (g_root_fs.info(&g_path2[0], &old) and old.type != dr::fs::Type.Directory and old.inode != new_one.inode and is_open_anywhere(old.inode))
-				return std::FileErrors.Busy;
-		}
-		if (not g_root_fs.rename(&g_path[0], &g_path2[0], replace))
-			return g_root_fs.last_error();
+		*out_driver = find_mount(&g_path[0], out_rest)->driver;
+		if (find_mount(&g_path2[0], out_rest2)->driver != *out_driver)
+			return std::FileErrors.CrossDevice;
 		return std::Ok;
 	}
 
 	// Link(existing, new_path) -> 0: a second name for a file (not a directory).
 	sub sys_link(var existing: u32, var new_path: u32) -> i32 {
-		var r: i32 = copy_path(existing);
-		if (r < 0)
-			return r;
-		r = copy_path(new_path, true);
-		if (r < 0)
-			return r;
-		if (device_of(&g_path[0]) != Devices.None or device_of(&g_path2[0]) != Devices.None)
-			return std::ProcessErrors.NotPermitted;
-		if (not g_root_fs.link(&g_path[0], &g_path2[0]))
-			return g_root_fs.last_error();
-		return std::Ok;
+		var rest: string = null;
+		var rest2: string = null;
+		var driver: FsDriver* = null;
+		var r: i32 = copy_two_paths(existing, new_path, &driver, &rest, &rest2);
+		return r < 0 ? r : driver->link(rest, rest2);
 	}
 
 	// SetAttributes(path, which: Attributes, permissions, modified) -> 0: of a file or a directory,
@@ -600,28 +572,134 @@ namespace vfs {
 			return r;
 		if (device_of(&g_path[0]) != Devices.None)
 			return std::ProcessErrors.NotPermitted;
-		if (not g_root_fs.set_attributes(&g_path[0], which, cast<u16>(permissions & 0xFFF), modified))
-			return g_root_fs.last_error();
-		return std::Ok;
+		var rest: string = null;
+		return find_mount(&g_path[0], &rest)->driver->set_attributes(rest, which, cast<u16>(permissions & 0xFFF), modified);
 	}
 
-	// StatFs(path, out: FsInfo*) -> 0: the file system the path is on (the root one, so far).
+	// StatFs(path, out: FsInfo*) -> 0: the file system the path is on (a device: the root one).
 	sub sys_stat_fs(var path: u32, var out: u32) -> i32 {
 		var r: i32 = copy_path(path);
 		if (r < 0)
 			return r;
 		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::fs::FsInfo)))
 			return std::SystemErrors.BadAddress;
-		if (device_of(&g_path[0]) == Devices.None and not g_root_fs.exists(&g_path[0]))
-			return g_root_fs.last_error() < 0 ? g_root_fs.last_error() : std::FsErrors.NotFound;
-		var info: std::fs::FsInfo* = cast<std::fs::FsInfo*>(out);
-		std::memset(info, 0, sizeof(std::fs::FsInfo));
-		g_root_fs.label(&info->label[0], 17);
-		info->read_only = g_root_fs.is_read_only() ? 1 : 0;
-		info->block_size = g_root_fs.block_size();
-		info->total_bytes = g_root_fs.total_bytes();
-		info->free_bytes = g_root_fs.free_bytes();
-		info->free_inodes = g_root_fs.free_inodes();
-		return std::Ok;
+		if (device_of(&g_path[0]) != Devices.None)
+			return g_mounts[0].driver->stat_fs(cast<std::fs::FsInfo*>(out));
+		var rest: string = null;
+		var driver: FsDriver* = find_mount(&g_path[0], &rest)->driver;
+		var info: std::fs::FileInfo;
+		r = driver->stat(rest, &info);
+		return r < 0 ? r : driver->stat_fs(cast<std::fs::FsInfo*>(out));
+	}
+
+	// Mount(source, path, flags: MountFlags) -> 0: the source (mounts.ds) at path, a directory.
+	sub sys_mount(var source: u32, var path: u32, var flags: u32) -> i32 {
+		if ((flags & ~std::fs::MountFlags.ReadOnly) != 0)
+			return std::SystemErrors.InvalidArgument;
+		var name: u8[16];
+		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, source, &name[0], 16);
+		if (r == std::SystemErrors.TooLong)
+			return std::FileErrors.NoPartition;
+		if (r < 0)
+			return r;
+		r = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::FsErrors.NotDir;
+		var rest: string = null;
+		find_mount(&g_path[0], &rest);
+		if (is_mount_point(rest))
+			return std::FileErrors.Busy;
+		var info: std::fs::FileInfo;
+		r = stat_path(&g_path[0], &info);
+		if (r < 0)
+			return r;
+		if (info.type != std::fs::FileTypes.Directory)
+			return std::FsErrors.NotDir;
+		return add_mount(&name[0], &g_path[0], (flags & std::fs::MountFlags.ReadOnly) != 0);
+	}
+
+	// Unmount(path) -> 0: what is mounted at path. Busy while something of it is open, is a process's
+	// working directory, or has another mount in it.
+	sub sys_unmount(var path: u32) -> i32 {
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		var rest: string = null;
+		var m: Mount* = find_mount(&g_path[0], &rest);
+		if (not is_mount_point(rest))
+			return std::FileErrors.NotMounted;
+		if (m == &g_mounts[0] or is_open_anywhere(m->driver) or has_mounts_in(&m->path[0]))
+			return std::FileErrors.Busy;
+		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
+			var p: proc::Process* = &proc::g_processes[i];
+			if (p->state != proc::ProcessState.Free and p->state != proc::ProcessState.Zombie and p->state != proc::ProcessState.Dead
+				and is_inside(&p->cwd[0], m))
+				return std::FileErrors.Busy;
+		}
+		r = m->driver->unmount();
+		m->driver = null;
+		return r;
+	}
+
+	// MountInfo(index, out: MountInfo*) -> 1, or 0 past the last one. "/" is the first.
+	sub sys_mount_info(var index: u32, var out: u32) -> i32 {
+		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::fs::MountInfo)))
+			return std::SystemErrors.BadAddress;
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			var m: Mount* = &g_mounts[i];
+			if (m->driver == null)
+				continue;
+			if (index == 0) {
+				var info: std::fs::MountInfo* = cast<std::fs::MountInfo*>(out);
+				std::memset(info, 0, sizeof(std::fs::MountInfo));
+				std::strcpy(&info->path[0], &m->path[0]);
+				std::strcpy(&info->source[0], &m->source[0]);
+				info->read_only = m->read_only ? 1 : 0;
+				return 1;
+			}
+			index--;
+		}
+		return 0;
+	}
+
+	// PartitionInfo(index, out: PartitionInfo*) -> 1, or 0 past the last one: the partitions of all the
+	// machine's disks, mounted or not.
+	sub sys_partition_info(var index: u32, var out: u32) -> i32 {
+		if (not proc::user_writable(&proc::g_current->as, out, sizeof(std::fs::PartitionInfo)))
+			return std::SystemErrors.BadAddress;
+		for (var disk: u8 = 0; disk < MAX_DISKS; disk++) {
+			if (not dr::dpt_load_block(&g_table, disk))
+				continue;							// (no such disk, or it has no table)
+			if (index >= g_table.partitionCount) {
+				index -= g_table.partitionCount;
+				continue;
+			}
+			var part: dr::DPTPartitionBlock* = &g_table.entries[index];
+			var info: std::fs::PartitionInfo* = cast<std::fs::PartitionInfo*>(out);
+			std::memset(info, 0, sizeof(std::fs::PartitionInfo));
+			partition_name(disk, index + 1, &info->source[0]);
+			std::memcpy(&info->label[0], &part->label[0], 64);
+			info->size = part->size;
+			info->read_only = (dr::disk_info(disk) & dr::DiskInfo.ReadOnly) != 0 ? 1 : 0;
+			info->has_files = has_dfs(part, disk) ? 1 : 0;
+			for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+				if (g_mounts[i].driver != null and std::strcmp(&g_mounts[i].source[0], &info->source[0]) == 0)
+					info->mounted = 1;
+			}
+			return 1;
+		}
+		return 0;
+	}
+	// Does the partition start as a DFS one does?
+	sub has_dfs(var part: dr::DPTPartitionBlock*, var disk: u8) -> bool {
+		var place: dr::dfs::DiskPartition;
+		dr::dfs::dpt_partition(&place, part, disk);
+		var size: u32 = dr::disk_size(disk);
+		if (place.start > size or place.size > size - place.start)
+			return false;
+		var magic: u32 = 0;
+		return dr::dfs::disk_read(&place, dr::dfs::SuperblockOffset, cast<u8*>(&magic), 4) == std::Ok and magic == dr::dfs::Magic;
 	}
 }

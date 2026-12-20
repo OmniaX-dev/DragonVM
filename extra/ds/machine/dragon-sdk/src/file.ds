@@ -156,10 +156,18 @@ namespace dr::fs {
 		// Mounts partition number (1 = the first, as dtools and read-dpt number them) of the
 		// boot disk. read_only: nothing can change it (and nothing is written, not even the
 		// superblock): use it when you only read.
-		sub mount(var number: u32, var read_only: bool = false) -> bool {
+		inline sub mount(var number: u32, var read_only: bool = false) -> bool {
+			return this->mount_disk(get_boot_disk(), number, read_only);
+		}
+
+		// The same of any of the machine's disks (0: the first of its machine file). A read-only
+		// disk is always mounted read_only.
+		sub mount_disk(var disk: u8, var number: u32, var read_only: bool = false) -> bool {
 			var part: dr::dfs::DiskPartition;
-			if (not this->find_partition(number, &part))
+			if (not this->find_partition(disk, number, &part))
 				return false;
+			if ((disk_info(disk) & DiskInfo.ReadOnly) != 0)
+				read_only = true;
 			if (not this->mount_partition(&part, read_only))
 				return false;
 			this->m_number = number;
@@ -210,7 +218,7 @@ namespace dr::fs {
 		// block_size: 512, 1024, 2048 or 4096 (0: 4096).
 		sub format(var number: u32, var label: string = null, var block_size: u32 = 0) -> bool {
 			var part: dr::dfs::DiskPartition;
-			if (not this->find_partition(number, &part))
+			if (not this->find_partition(get_boot_disk(), number, &part))
 				return false;
 			var dev: dr::dfs::Device;
 			dr::dfs::disk_device(&dev, &part);
@@ -252,7 +260,7 @@ namespace dr::fs {
 		sub block_size() -> u32 { return this->m_vol == null ? 0 : this->m_vol->layout.block_size; }
 		sub total_bytes() -> u32 { return this->m_vol == null ? 0 : this->m_vol->layout.total_blocks << this->m_vol->layout.block_size_log2; }
 		sub free_bytes() -> u32 { return this->m_vol == null ? 0 : this->m_vol->sb.free_blocks << this->m_vol->layout.block_size_log2; }
-		// The boot disk partition number given to mount (1 = the first): 0 when not mounted, or
+		// The partition number given to mount or mount_disk (1 = the first): 0 when not mounted, or
 		// mounted with mount_partition / mount_device.
 		inline sub partition_number() -> u32 { return this->m_vol == null ? 0 : this->m_number; }
 		// How many more files and directories fit.
@@ -615,13 +623,21 @@ namespace dr::fs {
 
 		// ---- Inside ----
 
-		priv sub find_partition(var number: u32, var out: dr::dfs::DiskPartition*) -> bool {
+		priv sub find_partition(var disk: u8, var number: u32, var out: dr::dfs::DiskPartition*) -> bool {
 			if (this->m_vol != null)
 				return this->fail(std::FileErrors.AlreadyMounted);
-			var dpt: dr::DPTBlock;
-			if (not dr::dpt_load_block(&dpt) or number < 1 or number > dpt.partitionCount or number > dr::DPTStructure.MaxPartitions)
+			// (the table is 4 KiB: too much for a kernel's stack)
+			var dpt: dr::DPTBlock* = cast<dr::DPTBlock*>(dr::bios_alloc(sizeof(dr::DPTBlock)));
+			if (dpt == null)
+				return this->fail(std::SystemErrors.NoMemory);
+			defer dr::bios_free(dpt);
+			if (not dr::dpt_load_block(dpt, disk) or number < 1 or number > dpt->partitionCount or number > dr::DPTStructure.MaxPartitions)
 				return this->fail(std::FileErrors.NoPartition);
-			dr::dfs::dpt_partition(out, &dpt.entries[number - 1]);
+			dr::dfs::dpt_partition(out, &dpt->entries[number - 1], disk);
+			// (reading past the end of a disk stops the machine)
+			var size: u32 = dr::disk_size(disk);
+			if (out->start > size or out->size > size - out->start)
+				return this->fail(std::FsErrors.Corrupt);
 			return true;
 		}
 

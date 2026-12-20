@@ -1,0 +1,152 @@
+// The host's shared folder (the registers: dr::SharedFolderRegisters, other/info/dragon.html#vm-shared). The
+// device does each call with the host's own files: this only passes them on, and keeps the positions.
+#import("dragon-sdk")
+#include(file.ds)
+
+namespace vfs {
+	class HostDriver impl FsDriver {
+		// read_only: also when the machine file allows writing.
+		priv var m_read_only: bool = false;
+
+		static sub is_connected() -> bool {
+			return *cast<u32*>(dr::SharedFolderRegisters.ID) == dr::SharedFolderID
+				and (*cast<u32*>(dr::SharedFolderRegisters.Status) & dr::SharedFolderStatus.Connected) != 0;
+		}
+		sub mount(var read_only: bool) -> i32 {
+			if (not is_connected())
+				return std::FileErrors.NotConnected;
+			m_read_only = read_only or (*cast<u32*>(dr::SharedFolderRegisters.Status) & dr::SharedFolderStatus.ReadOnly) != 0;
+			return std::Ok;
+		}
+		override sub unmount() -> i32 { return std::Ok; }
+		override sub sync() -> void {}
+
+		override sub stat(var path: string, var out: std::fs::FileInfo*) -> i32 {
+			return run(dr::SharedFolderCommands.Stat, path, cast<u32>(out));
+		}
+		override sub stat_fs(var out: std::fs::FsInfo*) -> i32 {
+			var r: i32 = run(dr::SharedFolderCommands.StatFs, null, cast<u32>(out));
+			if (r >= 0 and m_read_only)
+				out->read_only = 1;
+			return r;
+		}
+
+		override sub open(var path: string, var mode: u32, var f: OpenFile*) -> i32 {
+			if (m_read_only and (mode & std::fs::OpenMode.Write) != 0)
+				return std::FsErrors.ReadOnly;
+			return opened(run(dr::SharedFolderCommands.Open, path, 0, 0, 0, mode), f);
+		}
+		override sub open_dir(var path: string, var f: OpenFile*) -> i32 {
+			return opened(run(dr::SharedFolderCommands.OpenDir, path), f);
+		}
+		override sub close(var f: OpenFile*) -> void { run_on(f, dr::SharedFolderCommands.Close); }
+		override sub fstat(var f: OpenFile*, var out: std::fs::FileInfo*) -> i32 {
+			return run_on(f, dr::SharedFolderCommands.StatHandle, cast<u32>(out));
+		}
+		override sub read(var f: OpenFile*, var buffer: u8*, var size: u32) -> i32 {
+			if ((f->mode & std::fs::OpenMode.Read) == 0)
+				return std::FileErrors.NotReadable;
+			return moved(f, run_on(f, dr::SharedFolderCommands.Read, cast<u32>(buffer), size, f->position));
+		}
+		override sub write(var f: OpenFile*, var data: const u8*, var size: u32) -> i32 {
+			if ((f->mode & std::fs::OpenMode.Write) == 0)
+				return std::FileErrors.NotWritable;
+			if ((f->mode & std::fs::OpenMode.Append) != 0) {
+				var r: i32 = seek(f, 0, std::fs::SeekFrom.End);
+				if (r < 0)
+					return r;
+			}
+			return moved(f, run_on(f, dr::SharedFolderCommands.Write, cast<u32>(data), size, f->position));
+		}
+		override sub seek(var f: OpenFile*, var offset: i32, var from: u32) -> i32 {
+			var base: i32 = 0;
+			if (from == std::fs::SeekFrom.Current)
+				base = cast<i32>(f->position);
+			else if (from == std::fs::SeekFrom.End) {
+				var info: std::fs::FileInfo;
+				var r: i32 = fstat(f, &info);
+				if (r < 0)
+					return r;
+				base = cast<i32>(info.size);
+			}
+			if (base + offset < 0)
+				return std::FsErrors.Invalid;
+			f->position = cast<u32>(base + offset);
+			return base + offset;
+		}
+		override sub truncate(var f: OpenFile*, var size: u32) -> i32 {
+			if ((f->mode & std::fs::OpenMode.Write) == 0)
+				return std::FileErrors.NotWritable;
+			return run_on(f, dr::SharedFolderCommands.Truncate, 0, size);
+		}
+		override sub read_dir(var f: OpenFile*, var out: std::fs::DirEntry*) -> i32 {
+			var r: i32 = run_on(f, dr::SharedFolderCommands.ReadDir, cast<u32>(out), 0, f->position);
+			if (r > 0)
+				f->position++;
+			return r;
+		}
+
+		override sub make_dir(var path: string, var permissions: u16) -> i32 {
+			return change(dr::SharedFolderCommands.MakeDir, path, 0, 0, 0, permissions);
+		}
+		override sub remove(var path: string) -> i32 { return change(dr::SharedFolderCommands.Remove, path); }
+		override sub rename(var from: string, var to: string, var replace: bool) -> i32 {
+			return change(dr::SharedFolderCommands.Rename, from, 0, 0, 0, replace ? std::fs::RenameFlags.Replace : 0, to);
+		}
+		override sub link(var existing: string, var new_path: string) -> i32 {
+			return change(dr::SharedFolderCommands.Link, existing, 0, 0, 0, 0, new_path);
+		}
+		override sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> i32 {
+			return change(dr::SharedFolderCommands.SetAttributes, path, 0, permissions, modified, which);
+		}
+
+		override sub read_all(var path: string, var buffer: u8*, var size: u32) -> i32 {
+			var f: OpenFile;
+			var r: i32 = open(path, std::fs::OpenMode.Read, &f);
+			if (r < 0)
+				return r;
+			r = run_on(&f, dr::SharedFolderCommands.Read, cast<u32>(buffer), size, 0);
+			close(&f);
+			return r;
+		}
+
+		// ---- The device ----
+
+		// A command, with its result.
+		priv sub run(var command: u32, var path: string, var address: u32 = 0, var size: u32 = 0, var offset: u32 = 0, var flags: u32 = 0, var path2: string = null) -> i32 {
+			*cast<u32*>(dr::SharedFolderRegisters.Path) = cast<u32>(path);
+			*cast<u32*>(dr::SharedFolderRegisters.Path2) = cast<u32>(path2);
+			*cast<u32*>(dr::SharedFolderRegisters.Address) = address;
+			*cast<u32*>(dr::SharedFolderRegisters.Size) = size;
+			*cast<u32*>(dr::SharedFolderRegisters.Offset) = offset;
+			*cast<u32*>(dr::SharedFolderRegisters.Flags) = flags;
+			*cast<u32*>(dr::SharedFolderRegisters.Command) = command;
+			return cast<i32>(*cast<u32*>(dr::SharedFolderRegisters.Result));
+		}
+		priv sub run_on(var f: OpenFile*, var command: u32, var address: u32 = 0, var size: u32 = 0, var offset: u32 = 0) -> i32 {
+			*cast<u32*>(dr::SharedFolderRegisters.Handle) = f->handle;
+			return run(command, null, address, size, offset);
+		}
+		priv sub change(var command: u32, var path: string, var address: u32 = 0, var size: u32 = 0, var offset: u32 = 0, var flags: u32 = 0, var path2: string = null) -> i32 {
+			return m_read_only ? std::FsErrors.ReadOnly : run(command, path, address, size, offset, flags, path2);
+		}
+		// The new handle (or the error) to f.
+		priv sub opened(var r: i32, var f: OpenFile*) -> i32 {
+			if (r < 0)
+				return r;
+			f->handle = cast<u32>(r);
+			f->position = 0;
+			var info: std::fs::FileInfo;
+			r = fstat(f, &info);
+			if (r < 0)
+				close(f);
+			f->inode = info.inode;
+			return r;
+		}
+		priv sub moved(var f: OpenFile*, var r: i32) -> i32 {
+			if (r > 0)
+				f->position += cast<u32>(r);
+			return r;
+		}
+	}
+}

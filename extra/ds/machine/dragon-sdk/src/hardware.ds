@@ -36,6 +36,18 @@ namespace dr {
 		return *cast<u8*>(CMOSRegisters.BootDisk);
 	}
 
+	// What there is of the machine's disk number disk (DiskInfo; 0: there is no such disk), and its size in
+	// bytes. Supervisor mode only. Look before using a disk that may not be there: an access to a
+	// missing disk, or past its end, stops the machine.
+	sub disk_info(var disk: u8) -> u32 {
+		*cast<u8*>(DiskRegisters.Disk) = disk;
+		return *cast<u32*>(DiskRegisters.SelectedInfo);
+	}
+	sub disk_size(var disk: u8) -> u32 {
+		*cast<u8*>(DiskRegisters.Disk) = disk;
+		return *cast<u32*>(DiskRegisters.SelectedSize);
+	}
+
 	sub cpu_halt() {
 		low { hlt }
 	}
