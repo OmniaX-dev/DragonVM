@@ -2,6 +2,7 @@
 #include "Text16Console.hpp"
 #include "../runtime/DragonRuntime.hpp"
 #include "../tools/GlobalData.hpp"
+#include <ogfx/gui/Window.hpp>
 #include <cctype>
 #include <cstring>
 
@@ -11,7 +12,7 @@ namespace dragon
 	{
 		using ogfx::gui::TextConsoleCanvas;
 
-		VirtualDisplay::VirtualDisplay(ogfx::gui::Window& window) : TextConsoleCanvas(window, ScreenWidth, ScreenHeight)
+		VirtualDisplay::VirtualDisplay(ogfx::gui::Window& window) : TextConsoleCanvas(window, getScreenWidth(), getScreenHeight())
 		{
 			setTypeName("dragon::hw::VirtualDisplay");
 			setLetterboxColor({ 0, 0, 0 });
@@ -24,8 +25,13 @@ namespace dragon
 			m_text16_palettes.clear();
 		}
 
+		i32 VirtualDisplay::getColumns(void) { return DragonRuntime::vGraphicsInterface.getColumns(); }
+		i32 VirtualDisplay::getRows(void) { return DragonRuntime::vGraphicsInterface.getRows(); }
+
 		void VirtualDisplay::initialize(const String& fontPath)
 		{
+			// (The debugger's widget is made before the machine file is read.)
+			setResolution(getScreenWidth(), getScreenHeight());
 			auto& config = DragonRuntime::machine_config;
 			m_singlePalette.setColor(SingleForeground, config.singleColor_foreground);
 			m_singlePalette.setColor(SingleBackground, config.singleColor_background);
@@ -43,7 +49,7 @@ namespace dragon
 		{
 			if (m_textModeActive || !m_font.isLoaded())
 				return;
-			// Cells are always CharWidth x CharHeight, so the screen is Columns x Rows whatever
+			// Cells are always CharWidth x CharHeight, so the screen has the right size whatever
 			// the font's own cell size.
 			enterTextConsoleMode(m_cells, 0, m_singlePalette, CharWidth, CharHeight);
 			m_textModeActive = isTextConsoleMode();
@@ -73,6 +79,12 @@ namespace dragon
 		{
 			if (m_autoRedraw)
 				update();
+			// Shown smaller than it is (a window that has to fit on the monitor, a panel of the debugger),
+			// whole rows of pixels would be left out, and thin lines with them: smooth scaling keeps
+			// them. Otherwise the pixels stay sharp.
+			const bool smaller = getw() * getWindow().getScaleFactor() < getScreenWidth() || geth() * getWindow().getScaleFactor() < getScreenHeight();
+			if (smaller != isSmoothScaling())
+				setSmoothScaling(smaller);
 			TextConsoleCanvas::onUpdate();
 		}
 
@@ -116,43 +128,45 @@ namespace dragon
 
 		void VirtualDisplay::saveState(u8* outState) const
 		{
-			std::memset(outState, 0, StateSize);
+			const i32 columns = getColumns(), rows = getRows();
+			std::memset(outState, 0, getStateSize());
 			u8* p = outState;
-			*p++ = cast<u8>(std::min(m_singleTextLines.size(), cast<size_t>(Rows)));
-			for (i32 i = 0; i < Rows; i++, p += 1 + Columns * 4)
+			*p++ = cast<u8>(std::min(m_singleTextLines.size(), cast<size_t>(rows)));
+			for (i32 i = 0; i < rows; i++, p += 1 + columns * 4)
 			{
 				if (cast<size_t>(i) >= m_singleTextLines.size())
 					continue;
 				const auto& line = m_singleTextLines[i];
-				const size_t len = std::min(line.size(), cast<size_t>(Columns));
+				const size_t len = std::min(line.size(), cast<size_t>(columns));
 				p[0] = cast<u8>(len);
 				std::memcpy(p + 1, line.data(), len * 4);
 			}
 			const auto& buffer = m_singleTextBuffer.cpp_str();
-			const size_t bufferLen = std::min(buffer.size(), cast<size_t>(Columns));
+			const size_t bufferLen = std::min(buffer.size(), cast<size_t>(columns));
 			*p++ = cast<u8>(bufferLen);
 			std::memcpy(p, buffer.data(), bufferLen);
-			p += Columns;
+			p += columns;
 			*p = (m_redrawScreen ? 1 : 0) | (m_vsyncPending ? 2 : 0);
 		}
 
 		void VirtualDisplay::loadState(const u8* state)
 		{
+			const i32 columns = getColumns(), rows = getRows();
 			const u8* p = state;
-			const u8 lineCount = std::min<u8>(*p++, cast<u8>(Rows));
+			const u8 lineCount = std::min<u8>(*p++, cast<u8>(rows));
 			m_singleTextLines.clear();
-			for (i32 i = 0; i < Rows; i++, p += 1 + Columns * 4)
+			for (i32 i = 0; i < rows; i++, p += 1 + columns * 4)
 			{
 				if (i >= lineCount)
 					continue;
-				const u8 len = std::min<u8>(p[0], cast<u8>(Columns));
+				const u8 len = std::min<u8>(p[0], cast<u8>(columns));
 				stdvec<u32> line(len);
 				std::memcpy(line.data(), p + 1, cast<size_t>(len) * 4);
 				m_singleTextLines.push_back(std::move(line));
 			}
-			const u8 bufferLen = std::min<u8>(*p++, cast<u8>(Columns));
+			const u8 bufferLen = std::min<u8>(*p++, cast<u8>(columns));
 			m_singleTextBuffer = String(std::string(reinterpret_cast<const char*>(p), bufferLen));
-			p += Columns;
+			p += columns;
 			m_redrawScreen = (*p & 1) != 0;
 			m_vsyncPending = (*p & 2) != 0;
 		}
@@ -353,7 +367,7 @@ namespace dragon
 			}
 			else if (std::isprint(cast<u8>(c)))
 			{
-				if (m_singleTextLines.back().size() >= cast<size_t>(Columns))
+				if (m_singleTextLines.back().size() >= cast<size_t>(getColumns()))
 					m_singleTextLines.emplace_back();
 				const u8 fg = invert ? SingleBackground : SingleForeground;
 				const u8 bg = invert ? SingleForeground : SingleBackground;
@@ -363,13 +377,13 @@ namespace dragon
 			{
 				return;
 			}
-			while (m_singleTextLines.size() > cast<size_t>(Rows))
+			while (m_singleTextLines.size() > cast<size_t>(getRows()))
 				m_singleTextLines.pop_front();
 		}
 
 		void VirtualDisplay::single_text_add_char_to_buffer(char c)
 		{
-			if (c == '\n' || m_singleTextBuffer.len() == cast<u32>(Columns))
+			if (c == '\n' || m_singleTextBuffer.len() == cast<u32>(getColumns()))
 			{
 				single_text_print_buffer_and_flush();
 				single_text_add_char_to_line(c);
@@ -404,15 +418,16 @@ namespace dragon
 
 		void VirtualDisplay::single_text_to_cells(void)
 		{
+			const i32 columns = getColumns(), rows = getRows();
 			// The lines go to the first screen of the cell buffer (the canvas shows only that).
-			for (i32 row = 0; row < Rows; row++)
+			for (i32 row = 0; row < rows; row++)
 			{
-				u32* dst = m_cells.data() + cast<size_t>(row) * Columns;
+				u32* dst = m_cells.data() + cast<size_t>(row) * columns;
 				const stdvec<u32>* line = cast<size_t>(row) < m_singleTextLines.size() ? &m_singleTextLines[row] : nullptr;
-				const size_t used = line ? std::min(line->size(), cast<size_t>(Columns)) : 0;
+				const size_t used = line ? std::min(line->size(), cast<size_t>(columns)) : 0;
 				if (used > 0)
 					std::copy(line->begin(), line->begin() + used, dst);
-				std::fill(dst + used, dst + Columns, 0);
+				std::fill(dst + used, dst + columns, 0);
 			}
 		}
 		// ===================================================== SINGLE COLOR MODE =====================================================
@@ -422,14 +437,15 @@ namespace dragon
 		// ===================================================== TEXT 16 COLORS MODE =====================================================
 		void VirtualDisplay::text16_to_cells(void)
 		{
+			const i32 columns = getColumns(), rows = getRows();
 			hw::interface::Graphics::tText16_Cell cell;
-			for (i32 y = 0; y < Rows; y++)
+			for (i32 y = 0; y < rows; y++)
 			{
-				for (i32 x = 0; x < Columns; x++)
+				for (i32 x = 0; x < columns; x++)
 				{
 					if (!DragonRuntime::vGraphicsInterface.readVRAM_16Colors(cast<u8>(x), cast<u8>(y), cell))
 						continue;
-					m_cells[cast<size_t>(y) * Columns + x] = TextConsoleCanvas::makeCell(cell.character, cell.foregroundColor, cell.backgroundColor);
+					m_cells[cast<size_t>(y) * columns + x] = TextConsoleCanvas::makeCell(cell.character, cell.foregroundColor, cell.backgroundColor);
 				}
 			}
 		}

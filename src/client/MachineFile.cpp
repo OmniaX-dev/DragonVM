@@ -151,6 +151,8 @@ namespace dragon
 			}
 		}
 		get(document, "disk_interface.block_size", s.diskBlockSize);
+		get(document, "display.columns", s.columns);
+		get(document, "display.rows", s.rows);
 		get(document, "display.redraw_rate", s.redrawRate);
 		get(document, "display.palette", s.palette);
 		get(document, "display.single_color.foreground", s.foreground);
@@ -210,6 +212,8 @@ namespace dragon
 		}
 		put(document, "disks", disks, nullptr);
 		put(document, "disk_interface.block_size", s.diskBlockSize, standard.diskBlockSize);
+		put(document, "display.columns", s.columns, standard.columns);
+		put(document, "display.rows", s.rows, standard.rows);
 		put(document, "display.redraw_rate", s.redrawRate, standard.redrawRate);
 		put(document, "display.palette", s.palette, standard.palette);
 		put(document, "display.single_color.foreground", text(s.foreground), text(standard.foreground));

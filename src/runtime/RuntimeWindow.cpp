@@ -1,5 +1,6 @@
 #include "RuntimeWindow.hpp"
 #include "DragonRuntime.hpp"
+#include "../tools/SDLInclude.hpp"
 #include <ostd/utils/Time.hpp>
 #include <chrono>
 #include <thread>
@@ -9,7 +10,24 @@ namespace dragon
 	void RuntimeWindow::create(const String& title, const String& fontPath)
 	{
 		m_fontPath = fontPath;
-		initialize(hw::VirtualDisplay::ScreenWidth, hw::VirtualDisplay::ScreenHeight, title);
+		initialize(hw::VirtualDisplay::getScreenWidth(), hw::VirtualDisplay::getScreenHeight(), title);
+		fit_monitor();
+	}
+
+	// A screen with many characters can be larger than the monitor: the window is then made smaller, with
+	// the same proportions (the display scales what it shows).
+	void RuntimeWindow::fit_monitor(void)
+	{
+		SDL_Window* window = getSDLWindow();
+		SDL_Rect area;
+		if (!SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area))
+			return;
+		// (Not all of it: panels and the title bar, which not every system tells about.)
+		const f64 scale = std::min(area.w * 0.95 / getWindowWidth(false), area.h * 0.9 / getWindowHeight(false));
+		if (scale >= 1.0)
+			return;
+		setSize(cast<i32>(getWindowWidth() * scale), cast<i32>(getWindowHeight() * scale));
+		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 	}
 
 	void RuntimeWindow::onInitialize(void)

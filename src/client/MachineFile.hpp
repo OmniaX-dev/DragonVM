@@ -29,6 +29,8 @@ namespace dragon
 		i64 memoryKB { data::DefaultValues::DefaultRAMSizeKB };
 		stdvec<tDisk> disks;
 		i64 diskBlockSize { data::DefaultValues::DefaultDiskBlockSize };
+		i64 columns { data::DefaultValues::DefaultScreenColumns };		// of the screen, in characters
+		i64 rows { data::DefaultValues::DefaultScreenRows };
 		i64 redrawRate { 10 };
 		i64 palette { 0 };
 		ostd::Color foreground { 0x00, 0x99, 0x00, 0xFF };

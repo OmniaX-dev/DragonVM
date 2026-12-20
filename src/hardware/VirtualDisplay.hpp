@@ -9,7 +9,7 @@ namespace dragon
 	namespace data { class IBiosVideoPalette; }
 	namespace hw
 	{
-		// The machine's screen: a TextConsoleCanvas widget (Columns x Rows character cells), so it
+		// The machine's screen: a TextConsoleCanvas widget (a grid of character cells), so it
 		// can be placed in any ogfx::gui::Window (the runtime's window, the debugger, ...). The video
 		// card protocol (registers + signals in the VGA memory area) is:
 		//   - TextSingleColor: a teletype. Characters are appended to lines (directly, or through
@@ -88,14 +88,10 @@ namespace dragon
 			};
 
 			public:
-				// Text screen size, in characters, and the size of a character cell in pixels
-				// (the font's cell size).
-				inline static constexpr i32 Columns = 90;
-				inline static constexpr i32 Rows = 21;
+				// The size of a character cell in pixels (the font's cell size). How many there are is in
+				// the machine file: getColumns(), getRows().
 				inline static constexpr i32 CharWidth = 11;
 				inline static constexpr i32 CharHeight = 26;
-				inline static constexpr i32 ScreenWidth = Columns * CharWidth;
-				inline static constexpr i32 ScreenHeight = Rows * CharHeight;
 
 			public:
 				VirtualDisplay(ogfx::gui::Window& window);
@@ -103,6 +99,13 @@ namespace dragon
 				// Sets up the palettes from the machine config and loads the screen font (a 16 x 6
 				// grid of CharWidth x CharHeight glyphs). Call once the machine config is loaded.
 				void initialize(const String& fontPath);
+
+				// The text screen's size, in characters (the video card's).
+				static i32 getColumns(void);
+				static i32 getRows(void);
+				// And in pixels.
+				inline static i32 getScreenWidth(void) { return getColumns() * CharWidth; }
+				inline static i32 getScreenHeight(void) { return getRows() * CharHeight; }
 
 				// Handles the pending video signal, if any (once per CPU cycle).
 				void processSignal(void);
@@ -121,16 +124,16 @@ namespace dragon
 				void refresh(void) override;
 
 				// The display's own state (single color text and line buffer, pending redraw), as
-				// StateSize plain bytes (for the debugger). Unused bytes are zeroed.
+				// getStateSize() plain bytes (for the debugger). Unused bytes are zeroed.
 				void saveState(u8* outState) const;
 				void loadState(const u8* state);
 
 				void onUpdate(void) override;
 
 			public:
-				// lines (1) + Rows x (length (1) + Columns cells (4)) + buffer length (1) + Columns
+				// lines (1) + rows x (length (1) + columns cells (4)) + buffer length (1) + columns
 				// characters + pending redraw / VSync (1: bit 0 redraw, bit 1 VSync)
-				inline static constexpr size_t StateSize = 1 + Rows * (1 + Columns * 4) + 1 + Columns + 1;
+				inline static size_t getStateSize(void) { return 1 + cast<size_t>(getRows()) * (1 + getColumns() * 4) + 1 + getColumns() + 1; }
 
 			private:
 				void __redraw_screen(void);

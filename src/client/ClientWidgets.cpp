@@ -550,6 +550,7 @@ namespace dragon
 		}
 		m_cards.push_back(disks);
 		m_cards.push_back({ eSettingsPage::Display, "Display", {
+			{ "Size", String("").add(s.columns).add(" x ").add(s.rows).add(" characters") },
 			{ "Refresh", String("").add(s.redrawRate).add(" times a second") },
 			{ "Palette", s.palette == 0 ? "Custom" : "BIOS" },
 			{ "Effects", s.crt && s.bloom ? "CRT, bloom" : s.crt ? "CRT" : s.bloom ? "Bloom" : "none" } } });

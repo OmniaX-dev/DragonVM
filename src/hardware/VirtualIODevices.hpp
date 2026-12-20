@@ -584,6 +584,12 @@ namespace dragon
 					ostd::ByteStream* getByteStream(void) override;
 
 					inline u32 getVRAMStart(void) { return m_vramStart; }
+					// The size of the text screen, in characters: the video memory gets room for two
+					// frames of it. Before the machine starts (and before anything keeps a pointer to
+					// the video memory).
+					void setScreenSize(i32 columns, i32 rows);
+					inline i32 getColumns(void) const { return m_columns; }
+					inline i32 getRows(void) const { return m_rows; }
 					// Power-on state: registers and video memory cleared, the frame buffers back in place.
 					void reset(void);
 					bool readVRAM_16Colors(u8 x, u8 y, tText16_Cell& outTextCell);
@@ -603,6 +609,8 @@ namespace dragon
 					ostd::serial::SerialIO m_videoMemory;
 
 					u32 m_vramStart { 0 };
+					i32 m_columns { 0 };
+					i32 m_rows { 0 };
 					u8 m_16Color_cellSize { 4 };
 					u32 m_16Color_frameSize { 0 };
 					u32 m_16Color_secondFrameAddr { 0 };

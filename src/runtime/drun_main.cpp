@@ -125,10 +125,10 @@ static void processVideoSignal(void)
 static void printScreen(void)
 {
 	std::vector<std::string> rows;
-	for (i32 y = 0; y < hw::VirtualDisplay::Rows; y++)
+	for (i32 y = 0; y < DragonRuntime::vGraphicsInterface.getRows(); y++)
 	{
 		std::string row;
-		for (i32 x = 0; x < hw::VirtualDisplay::Columns; x++)
+		for (i32 x = 0; x < DragonRuntime::vGraphicsInterface.getColumns(); x++)
 		{
 			hw::interface::Graphics::tText16_Cell cell;
 			const bool ok = DragonRuntime::vGraphicsInterface.readVRAM_16Colors(cast<u8>(x), cast<u8>(y), cell);

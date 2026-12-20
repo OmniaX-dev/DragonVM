@@ -194,6 +194,7 @@ namespace dragon
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Initializing RAM: ").fg(ostd::ConsoleColors::BrightYellow).p(machine_config.ram_size_kb).p(" KiB").nl();
 		ram.init(ram_size);
+		vGraphicsInterface.setScreenSize(machine_config.screen_columns, machine_config.screen_rows);
 		memMap.clear();
 
 		if (info.verboseLoad)
@@ -434,6 +435,7 @@ namespace dragon
 			out.fg(ostd::ConsoleColors::BrightYellow).p("    Fixed clock enabled: ").p(STR_BOOL(machine_config.fixed_clock)).nl();
 			if (machine_config.fixed_clock)
 				out.fg(ostd::ConsoleColors::BrightYellow).p("    Clock speed: ").p(machine_config.clock_rate_sec).p(" Hz").nl();
+			out.fg(ostd::ConsoleColors::BrightYellow).p("    Screen: ").p(machine_config.screen_columns).p(" x ").p(machine_config.screen_rows).p(" characters").nl();
 			out.fg(ostd::ConsoleColors::BrightYellow).p("    Screen redraw rate: ").p((i32)machine_config.screen_redraw_rate_per_second).p(" Hz").nl();
 		}
 
@@ -441,8 +443,8 @@ namespace dragon
 		vCMOS.write32(data::CMOSRegisters::MemorySize, cast<i32>(ram_size));
 		vCMOS.write32(data::CMOSRegisters::ClockSpeed, machine_config.clock_rate_sec);
 		vCMOS.write8(data::CMOSRegisters::ScreenRedrawRate, machine_config.screen_redraw_rate_per_second);
-		vCMOS.write32(data::CMOSRegisters::ScreenWidth, static_cast<i32>(hw::VirtualDisplay::Columns));
-		vCMOS.write32(data::CMOSRegisters::ScreenHeight, static_cast<i32>(hw::VirtualDisplay::Rows));
+		vCMOS.write32(data::CMOSRegisters::ScreenWidth, vGraphicsInterface.getColumns());
+		vCMOS.write32(data::CMOSRegisters::ScreenHeight, vGraphicsInterface.getRows());
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);	// (2 bytes: HeapStart follows)
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);

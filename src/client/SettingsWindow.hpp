@@ -12,7 +12,9 @@ namespace dragon
 			FormPage(ogfx::gui::Window& window);
 			// width: 0 takes what is there.
 			void row(const String& title, ogfx::gui::Widget& field, f32 width = 0, const String& hint = "", ogfx::gui::Button* button = nullptr, ogfx::gui::Button* button2 = nullptr);
-			// The same, with the field as tall as given.
+			// Another field in the line of the last row(), at x from where its field starts.
+			void beside(ogfx::gui::Widget& field, f32 x, f32 width);
+			// A row with the field as tall as given.
 			void block(ogfx::gui::Widget& field, f32 height);
 			void text(const String& text, f32 height, const Color& color = client_ui::DimColor);
 			void heading(const String& title);
@@ -27,6 +29,7 @@ namespace dragon
 
 		private:
 			f32 m_y { 8 };
+			f32 m_rowY { 8 };		// where the last row() starts
 			stdvec<ogfx::gui::Widget*> m_fields;
 			stdvec<std::unique_ptr<ogfx::gui::Widget>> m_owned;
 
@@ -170,6 +173,8 @@ namespace dragon
 			ToolButton m_diskBoot { getWindow() };
 			FieldInput m_blockSize { getWindow() };
 			// Display
+			FieldInput m_columns { getWindow() };
+			FieldInput m_rows { getWindow() };
 			FieldInput m_redraw { getWindow() };
 			ToolCombo m_palette { getWindow() };
 			ToolColor m_foreground { getWindow() };

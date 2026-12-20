@@ -14,8 +14,8 @@ namespace dragon
 	class RuntimeWindow : public ogfx::gui::Window
 	{
 		public:
-			// Opens the window (ScreenWidth x ScreenHeight) and sets up the screen; the machine
-			// config must already be loaded.
+			// Opens the window (as large as the screen, or as fits on the monitor) and sets up the
+			// screen; the machine config must already be loaded.
 			void create(const String& title, const String& fontPath);
 			void runMachine(void);
 
@@ -29,6 +29,9 @@ namespace dragon
 			// One step per call: handles the video signal, while events and drawing run at the
 			// window's own frame rate.
 			void __main_loop(void) override;
+
+		private:
+			void fit_monitor(void);
 
 		private:
 			hw::VirtualDisplay m_display { *this };

@@ -61,6 +61,8 @@ static void test_machine_file(const fs::path& folder)
 	s.memoryKB = 245696;
 	s.disks.push_back({ "disk.drd", true });
 	s.diskBlockSize = 4096;
+	s.columns = 120;
+	s.rows = 40;
 	s.redrawRate = 60;
 	s.palette = 1;
 	s.foreground = ostd::Color(1, 2, 3, 4);
@@ -82,7 +84,7 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(r.name == wanted.name && r.bios == wanted.bios && r.cmos == wanted.cmos);
 	CHECK(r.extmov && !r.extalu && r.extfpu && r.clockRate == 5000000 && r.debugClockRate == 1000 && !r.fixedClock);
 	CHECK(r.memoryKB == 245696 && r.disks == wanted.disks && r.diskBlockSize == 4096);
-	CHECK(r.redrawRate == 60 && r.palette == 1 && r.crt && r.bloom);
+	CHECK(r.columns == 120 && r.rows == 40 && r.redrawRate == 60 && r.palette == 1 && r.crt && r.bloom);
 	CHECK(r.foreground.r == 1 && r.foreground.g == 2 && r.foreground.b == 3 && r.foreground.a == 4 && r.background.a == 253);
 	CHECK(r.serial == "midi" && r.serialDevice == "A device" && r.network == "folder" && r.networkFolder == "." && r.networkAllow == wanted.networkAllow);
 	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable);

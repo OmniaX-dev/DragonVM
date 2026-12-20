@@ -35,6 +35,8 @@ namespace dragon
 		ostd::Color singleColor_foreground { 0x00, 0x99, 0x00, 0xFF };
 		u8 text16_palette { 0 };
 		u8 screen_redraw_rate_per_second { 10 };
+		i32 screen_columns { data::DefaultValues::DefaultScreenColumns };	// in characters
+		i32 screen_rows { data::DefaultValues::DefaultScreenRows };
 		bool crt_effect { false };
 		bool bloom_effect { false };
 		std::vector<tConfigProblem> problems;		// found while reading the file

@@ -37,6 +37,7 @@ namespace dragon
 
 	void FormPage::row(const String& title, Widget& field, f32 width, const String& hint, Button* button, Button* button2)
 	{
+		m_rowY = m_y;
 		if (title != "")
 			label(title, m_y, 30);
 		addWidget(field);
@@ -77,6 +78,14 @@ namespace dragon
 			m_y += height;
 		}
 		m_y += 8;
+	}
+
+	void FormPage::beside(Widget& field, f32 x, f32 width)
+	{
+		addWidget(field);
+		field.setFontSize(15);
+		addField(field);
+		disk_ui::place(field, 0, 0, 0, 0, FieldX + x, m_rowY, FieldX + x + width, m_rowY + 30);
 	}
 
 	void FormPage::block(Widget& field, f32 height)
@@ -326,6 +335,8 @@ namespace dragon
 
 		auto& display = l_page(eSettingsPage::Display);
 		display.heading("Display");
+		display.row("Columns, rows", m_columns, 70, "The text screen: from 80 to 240 columns, from 20 to 100 rows.");
+		display.beside(m_rows, 80, 70);
 		display.row("Refresh rate", m_redraw, 150, "Redraws a second, from 1 to 255.");
 		m_palette.addMenuItem("Custom: programs can change it");
 		m_palette.addMenuItem("The BIOS's colors");
@@ -336,9 +347,9 @@ namespace dragon
 		display.row("Background", m_background, 60, "The two colors until a system sets another mode.");
 		display.heading("The look of an old monitor");
 		l_check(m_crt, "Curved screen with lines (CRT)");
-		display.row("", m_crt, 320);
 		l_check(m_bloom, "Glow (bloom)");
-		display.row("", m_bloom, 320, "They need a graphics card with shaders.");
+		display.row("", m_crt, 260, "They need a graphics card with shaders.");
+		display.beside(m_bloom, 270, 150);
 
 		auto& serial = l_page(eSettingsPage::Serial);
 		serial.heading("Serial port");
@@ -441,6 +452,8 @@ namespace dragon
 		m_bios.setText(s.bios);
 		m_cmos.setText(s.cmos);
 		m_blockSize.setText(String("").add(s.diskBlockSize));
+		m_columns.setText(String("").add(s.columns));
+		m_rows.setText(String("").add(s.rows));
 		m_redraw.setText(String("").add(s.redrawRate));
 		m_palette.setSelectedItem(s.palette == 1 ? 1 : 0);
 		m_foreground.setColor(s.foreground);
@@ -501,6 +514,10 @@ namespace dragon
 		s.cmos = m_cmos.getText().new_trim();
 		if (!l_number(m_blockSize, s.diskBlockSize))
 			return l_wrong(eSettingsPage::Disks, "The block size isn't a number.");
+		if (!l_number(m_columns, s.columns))
+			return l_wrong(eSettingsPage::Display, "The number of columns isn't a number.");
+		if (!l_number(m_rows, s.rows))
+			return l_wrong(eSettingsPage::Display, "The number of rows isn't a number.");
 		if (!l_number(m_redraw, s.redrawRate))
 			return l_wrong(eSettingsPage::Display, "The refresh rate isn't a number.");
 		s.palette = m_palette.getSelectedEntry().id == 1 ? 1 : 0;

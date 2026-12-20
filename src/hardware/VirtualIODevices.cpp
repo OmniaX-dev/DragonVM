@@ -1015,11 +1015,17 @@ namespace dragon
 
 			Graphics::Graphics(void)
 			{
-				m_videoMemory.init(0x10000);
 				m_vramStart = data::MemoryMapAddresses::VideoCardInterface_End - data::MemoryMapAddresses::VideoCardInterface_Start + 1;
-				m_16Color_frameSize = VirtualDisplay::Columns * VirtualDisplay::Rows * m_16Color_cellSize;
-				m_16Color_currentFrameAddr = m_vramStart;
-				m_16Color_secondFrameAddr = m_vramStart + m_16Color_frameSize;
+				setScreenSize(data::DefaultValues::DefaultScreenColumns, data::DefaultValues::DefaultScreenRows);
+			}
+
+			void Graphics::setScreenSize(i32 columns, i32 rows)
+			{
+				m_columns = columns;
+				m_rows = rows;
+				m_16Color_frameSize = cast<u32>(columns * rows) * m_16Color_cellSize;
+				m_videoMemory.init(std::max<u32>(0x10000, m_vramStart + m_16Color_frameSize * 2));
+				reset();
 			}
 
 			void Graphics::reset(void)
@@ -1102,7 +1108,7 @@ namespace dragon
 
 			bool Graphics::readVRAM_16Colors(u8 x, u8 y, Graphics::tText16_Cell& outTextCell)
 			{
-				u32 cellOffset = static_cast<u32>(CONVERT_2D_1D(x, y, VirtualDisplay::Columns)) * 4;
+				u32 cellOffset = static_cast<u32>(CONVERT_2D_1D(x, y, m_columns)) * 4;
 				cellOffset += m_16Color_currentFrameAddr;
 				i8 outVal = 0;
 				if (!m_videoMemory.r_Byte(cellOffset + tText16_CellStructure::character, outVal))
@@ -1119,7 +1125,7 @@ namespace dragon
 
 			bool Graphics::writeVRAM_16Colors(u8 x, u8 y, u8 character, u8 background, u8 foreground)
 			{
-				u32 cellOffset = static_cast<u32>(CONVERT_2D_1D(x, y, VirtualDisplay::Columns)) * 4;
+				u32 cellOffset = static_cast<u32>(CONVERT_2D_1D(x, y, m_columns)) * 4;
 				if (!readFlag(tFlags::DoubleBufferingEnabled))
 					cellOffset += m_16Color_currentFrameAddr;
 				else
@@ -1262,7 +1268,7 @@ namespace dragon
 
 			void Graphics::scroll_16Colors(void)
 			{
-				i32 line_len = (VirtualDisplay::Columns * 4);
+				i32 line_len = (m_columns * 4);
 				for (i32 i = m_16Color_currentFrameAddr + line_len; i < m_16Color_currentFrameAddr + m_16Color_frameSize; i += 4)
 				{
 					i32 k = i;

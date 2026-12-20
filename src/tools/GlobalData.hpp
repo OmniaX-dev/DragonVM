@@ -689,6 +689,14 @@ namespace dragon
 				inline static constexpr u32 DefaultDiskBlockSize = 1024;
 				inline static constexpr u32 MinDiskBlockSize = 1;
 				inline static constexpr u32 MaxDiskBlockSize = 1024 * 1024;
+				// The screen, in characters (machine config: display.columns, display.rows). The BIOS's and
+				// the boot loader's screens need the smallest one, coordinates have to fit in a byte.
+				inline static constexpr i32 DefaultScreenColumns = 90;
+				inline static constexpr i32 MinScreenColumns = 80;
+				inline static constexpr i32 MaxScreenColumns = 240;
+				inline static constexpr i32 DefaultScreenRows = 21;
+				inline static constexpr i32 MinScreenRows = 20;
+				inline static constexpr i32 MaxScreenRows = 100;
 		};
 	}
 }

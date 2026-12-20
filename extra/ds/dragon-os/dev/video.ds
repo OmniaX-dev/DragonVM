@@ -13,14 +13,13 @@
 // The card handles a signal on the next CPU cycle: still inside the system call, before the
 // process runs again, so the text, cells and frames it reads can't change under it.
 namespace vga {
-	const MAX_CELLS: u32 = 4096;				// (the screen: 90 x 21 = 1890)
 	const TAB: u32 = 8;							// '\t': to the next column that is a multiple of it
 
 	var g_x: u32 = 0;							// Text16: where the next character goes (g_x: up to columns(), it wraps then)
 	var g_y: u32 = 0;
 	var g_fg: u8 = std::video::Colors.White;
 	var g_bg: u8 = std::video::Colors.Black;
-	var g_cells: u32[MAX_CELLS];				// Text16: the text (a cell: the character, foreground, background, 0)
+	var g_cells: u32* = null;					// Text16: the text (a cell: the character, foreground, background, 0). Made by init_cells
 	var g_top: u32 = 0;							// its rows are a ring: the one at the top of the screen
 	var g_changed: bool = false;				// the screen may not show g_cells as they are: tty::flush
 
@@ -32,6 +31,13 @@ namespace vga {
 		dr::vga_set_video_mode(dr::VGAVideoModes.TextSingleColor);
 		var device = dr::vga_get_device();
 		device->signal = dr::VGATextSingleColorSignals.ClearScreen;
+	}
+
+	// Room for the text of Text16: columns() x rows() cells, as many as the machine file says. (Until
+	// then the kernel only uses TextSingle.)
+	sub init_cells() {
+		g_cells = cast<u32*>(g_pages.alloc((columns() * rows() * 4 + PAGE_SIZE - 1) / PAGE_SIZE));
+		kernel_assert(g_cells != null, "No memory for the screen's text.");
 	}
 
 	inline sub make_cell(var c: u8, var fg: u8, var bg: u8) -> u32 {

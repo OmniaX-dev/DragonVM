@@ -272,7 +272,9 @@ namespace dragon
 			machine.error("disks", "at least one is needed: [ { \"file\": \"...\" } ]");
 		machine.section("disk_interface", { "block_size" }).integer("block_size", DefaultValues::MinDiskBlockSize, DefaultValues::MaxDiskBlockSize, config.disk_block_size);
 
-		const Section display = machine.section("display", { "redraw_rate", "single_color", "palette", "effects" });
+		const Section display = machine.section("display", { "columns", "rows", "redraw_rate", "single_color", "palette", "effects" });
+		display.integer("columns", DefaultValues::MinScreenColumns, DefaultValues::MaxScreenColumns, config.screen_columns);
+		display.integer("rows", DefaultValues::MinScreenRows, DefaultValues::MaxScreenRows, config.screen_rows);
 		display.integer("redraw_rate", 1, 255, config.screen_redraw_rate_per_second);
 		display.integer("palette", 0, 1, config.text16_palette);
 		const Section colors = display.section("single_color", { "foreground", "background" });

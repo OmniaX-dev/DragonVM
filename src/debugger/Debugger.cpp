@@ -404,7 +404,7 @@ namespace dragon
 		m_history.addSegment("DiskController", &m_diskBusy, 1,
 			[this](void) { m_diskBusy = DragonRuntime::vDiskInterface.isBusy() ? 1 : 0; },
 			[this](void) { DragonRuntime::vDiskInterface.setBusy(m_diskBusy != 0); });
-		m_displayState.assign(hw::VirtualDisplay::StateSize, 0);
+		m_displayState.assign(m_display->getStateSize(), 0);
 		m_history.addSegment("Display", m_displayState.data(), cast<u32>(m_displayState.size()),
 			[this](void) { m_display->saveState(m_displayState.data()); },
 			[this](void) { m_display->loadState(m_displayState.data()); });

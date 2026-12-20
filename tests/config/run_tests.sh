@@ -49,6 +49,8 @@ bad "huge number" 'memory.size_kb: is 18446744073709551615' '"memory": { "size_k
 bad "not whole" 'disk_interface.block_size: must be a whole number' '"disk_interface": { "block_size": 1.5 }'
 bad "boolean" 'display.effects.crt: must be true or false' '"display": { "effects": { "crt": "yes" } }'
 bad "color" 'display.single_color.foreground: must be a color' '"display": { "single_color": { "foreground": "#00990" } }'
+bad "too few columns" 'display.columns: is 40' '"display": { "columns": 40 }'
+bad "too many rows" 'display.rows: is 101' '"display": { "rows": 101 }'
 bad "palette" 'display.palette: is 2' '"display": { "palette": 2 }'
 bad "serial" 'serial.backend: must be' '"serial": { "backend": "usb" }'
 bad "midi without device" 'serial.device: is missing' '"serial": { "backend": "midi" }'
