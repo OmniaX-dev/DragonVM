@@ -43,7 +43,9 @@ Build targets:
   dbgv           same, with the assembler's full output in the disassembly
   gdb            same as run, with dvm itself under gdb (lldb on macOS)
   live           incremental build of the tools and of all the guest software, then makes DragonOS's live
-                 image (bin/dragonos-live.drd): a read-only disk that starts the system by itself
+                 image: a read-only disk that starts the system by itself. It is called
+                 bin/dragonos-live-<kernel version>-<date>-<time>.drd, and bin/dragonos-live.drd is a link
+                 to the newest one
   dependencies   installs what the build needs (other/build_dependencies.sh)
   docs           uploads the documentation (update_remote.sh, which isn't in the repository)
 

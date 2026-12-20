@@ -1,6 +1,7 @@
 #import("dragon-sdk")
 
 #include(../dev/video.ds)
+#include(version.ds)
 
 var g_panicking: bool = false;
 
@@ -13,6 +14,7 @@ sub panic_begin(var title: string) {
 	kernel_log("", true);
 	kernel_log("*** KERNEL PANIC: ", false);
 	kernel_log(title, true);
+	kernel_log(KERNEL_RELEASE, true);
 }
 
 sub halt_forever() {

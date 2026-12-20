@@ -7,7 +7,8 @@
 #
 # Usage: other/make_live_image.sh [--no-build] [output]
 #   --no-build   uses what is already compiled in bin/ds-out/release
-#   output       default: bin/dragonos-live.drd
+#   output       default: bin/dragonos-live-<kernel version>-<date>-<time>.drd, and bin/dragonos-live.drd
+#                becomes a link to it, for machines that use the newest one
 # Normally run by ./build live. (Not while the test machine is running: compiling also updates its disk.)
 #
 # How it differs from an installed system: /home is in the memory (a line in /etc/fstab), and the rest
@@ -37,7 +38,6 @@ for arg in "$@"; do
 			;;
 	esac
 done
-OUTPUT="${OUTPUT:-$BIN/dragonos-live.drd}"
 
 
 # ---- 1. Compile what changed ----------------------------------------------------------------------
@@ -49,6 +49,15 @@ if [[ $BUILD == 1 ]]; then
 fi
 [[ -x "$DTOOLS" || -x "$DTOOLS.exe" ]] || die "$DTOOLS is missing: run ./build release first"
 [[ -f "$BUILT/dragon-os.bin" ]] || die "DragonOS isn't compiled yet: leave out --no-build"
+# The version that is in the compiled kernel (KERNEL_RELEASE in extra/ds/dragon-os/core/version.ds): with
+# --no-build, the one in the sources may be newer.
+VERSION="$(LC_ALL=C grep -aoE 'DragonOS [0-9]+\.[0-9]+\.[0-9]+' "$BUILT/dragon-os.bin" | sed -n '1s/^DragonOS //p')"
+[[ -n "$VERSION" ]] || die "$BUILT/dragon-os.bin has no version: leave out --no-build"
+LATEST=""
+if [[ -z "$OUTPUT" ]]; then
+	OUTPUT="$BIN/dragonos-live-$VERSION-$(date +%Y%m%d-%H%M%S).drd"
+	LATEST="$BIN/dragonos-live.drd"
+fi
 
 
 # ---- 2. The system's files, as they will be on the image ------------------------------------------
@@ -58,13 +67,17 @@ trap 'rm -rf "$WORK"' EXIT
 ROOT="$WORK/root"
 mkdir -p "$ROOT"/{boot,bin,lib,etc,home} "$ROOT"/mnt/{host,disk}
 
-cp "$BUILT/programs/dinit.drx" "$ROOT/boot/dinit"
-cp "$BUILT/lib/libcore.drl" "$BUILT/lib/libstd.drl" "$ROOT/lib/"
+# The libraries and the programs, as packages: arc then knows what is installed (/arc/installed).
 # (The folders in the sources, not all of ds-out: it may still have programs that were deleted.)
+PACKAGES=("$REPO_ROOT"/extra/ds/libs/{libcore,libstd}/package.txt)
 for main in "$PROGRAMS"/*/main.ds; do
-	name="$(basename "$(dirname "$main")")"
-	[[ "$name" == dinit ]] || cp "$BUILT/programs/$name.drx" "$ROOT/bin/$name"
+	description="$(dirname "$main")/package.txt"
+	[[ -f "$description" ]] || die "$description is missing: the live image is made of packages"
+	PACKAGES+=("$description")
 done
+"$DTOOLS" repo unpack "$ROOT" "${PACKAGES[@]}" --from "$BUILT" > "$WORK/log" || { cat "$WORK/log" >&2; die "packing failed"; }
+# The repository that arc knows from the start (install copies it to the new system).
+cp "$PROGRAMS/arc/repos.txt" "$ROOT/arc/repos"
 cat > "$ROOT/etc/fstab" <<'END'
 # What is mounted at every start: source, directory, options (ro: read only)
 # This system runs from a read-only disk, so /home is in the memory: what is in it is gone when the
@@ -96,7 +109,7 @@ disk dfs "$IMAGE" 1 mkfs --label "Live Boot"
 disk dfs "$IMAGE" 1 mkdir /init
 disk dfs "$IMAGE" 1 put "$BUILT/drake.bin" /init/boot.img
 disk dfs "$IMAGE" 2 mkfs --label "DragonOS Live"
-for dir in boot bin lib etc home mnt; do
+for dir in boot bin lib etc home mnt arc; do
 	disk dfs "$IMAGE" 2 put -r "$ROOT/$dir" "/$dir"
 done
 disk dfs "$IMAGE" 2 install-kernel "$BUILT/dragon-os.bin"
@@ -107,4 +120,8 @@ disk dfs "$IMAGE" 2 fsck
 chmod 444 "$IMAGE"
 mkdir -p "$(dirname "$OUTPUT")"
 mv -f "$IMAGE" "$OUTPUT"
+if [[ -n "$LATEST" ]]; then
+	# (Only the name: the link still works when the folder is moved. A copy where there are no links.)
+	ln -sf "$(basename "$OUTPUT")" "$LATEST" 2> /dev/null || cp -f "$OUTPUT" "$LATEST"
+fi
 echo "$OUTPUT ($(( (4096 + BOOT_SIZE + SYSTEM_SIZE) / 1024 )) KiB)"

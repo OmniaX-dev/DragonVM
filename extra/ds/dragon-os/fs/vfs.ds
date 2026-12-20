@@ -29,6 +29,7 @@
 #include(../dev/net_dev.ds)
 #include(../dev/crypto_dev.ds)
 #include(../dev/tty_dev.ds)
+#include(../dev/version_dev.ds)
 
 namespace vfs {
 	var g_files: OpenFile[MAX_OPEN_FILES];		// every open file of the system (file.ds)
@@ -177,7 +178,7 @@ namespace vfs {
 	// May a child have f as its stdio? A disk file or the terminal: the other devices are one
 	// process's (its pid controls them).
 	inline sub may_share(var f: OpenFile*) -> bool {
-		return f->kind == FileKind.File or (f->kind == FileKind.Device and f->device == Devices.Tty);
+		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or f->device == Devices.Version));
 	}
 
 	// The fds a Spawn with SpawnFlags.Stdio gives its child (flags' bits 8-15: its stdin, 16-23:
@@ -223,6 +224,8 @@ namespace vfs {
 			return Devices.Serial;
 		if (std::strcmp(path, "/dev/tty") == 0)
 			return Devices.Tty;
+		if (std::strcmp(path, "/dev/version") == 0)
+			return Devices.Version;
 		return Devices.None;
 	}
 
@@ -281,6 +284,10 @@ namespace vfs {
 			r = serial::open(p, mode);
 		else if (device == Devices.Tty)
 			r = tty::open(mode);
+		else if (device == Devices.Version) {
+			r = version::open(mode);
+			f->position = 0;
+		}
 		else
 			r = video::open(p, mode);
 		return r < 0 ? r : set_file(p, fd, f, FileKind.Device, device, mode);
@@ -340,6 +347,8 @@ namespace vfs {
 				return crypto::read(f->mode, buffer, size);
 			if (f->device == Devices.Tty)
 				return tty::read(proc::g_current, f->mode, buffer, size, flags);
+			if (f->device == Devices.Version)
+				return version::read(f, buffer, size);
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
 		}
 		if (f->kind == FileKind.Directory)
@@ -363,6 +372,8 @@ namespace vfs {
 				return crypto::write(f->mode, data, size);
 			if (f->device == Devices.Tty)
 				return tty::write(f->mode, data, size);
+			if (f->device == Devices.Version)
+				return std::FileErrors.NotSupported;
 			return video::write(proc::g_current, f->mode, data, size);
 		}
 		if (f->kind == FileKind.Directory)
@@ -440,7 +451,7 @@ namespace vfs {
 			return net::ioctl(proc::g_current, f->mode, command, arg);
 		if (f->device == Devices.Tty)
 			return tty::ioctl(proc::g_current, command, arg);
-		if (f->device == Devices.Hash)
+		if (f->device == Devices.Hash or f->device == Devices.Version)
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}

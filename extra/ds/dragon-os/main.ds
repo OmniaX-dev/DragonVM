@@ -3,6 +3,7 @@
 #include(core/syscall.ds)
 #include(core/kernel.ds)
 #include(core/panic.ds)
+#include(core/version.ds)
 #include(utils/logging.ds)
 #include(utils/args.ds)
 #include(dev/video.ds)
@@ -19,7 +20,7 @@ sub init_stack_and_switch(var __kernel_main: sub()) {
 }
 
 sub print_logo() {
-	const LOGO_LINES: u8 = 17;
+	const LOGO_LINES: u8 = 16;
 	var logo: string[LOGO_LINES] = {
 	"===============================================",
 	"              ______________",
@@ -36,11 +37,13 @@ sub print_logo() {
 	"     \\;'   /  ,' /  _  \\  /  _  \\   ,'/",
 	"           \\   `'  / \\  `'  / \\  `.' /",
 	"            `.___,'   `.__,'   `.__,'",
-	"===============================================",
-	"Welcome to DragonOS! :)"
+	"==============================================="
 	};
 	for (var i = 0; i < LOGO_LINES; i++)
 		kernel_log(logo[i]);
+	kernel_log("Welcome to ", false);
+	kernel_log(KERNEL_RELEASE, false);
+	kernel_log("! :)");
 }
 
 sub main(var argc: i32, var argv: string*) -> i32 {
