@@ -10,8 +10,11 @@
 //
 // What loses something asks first; -y: it doesn't. A new disk, from nothing to a directory:
 //
-//     disk new disk1; disk add disk1; disk format disk1p1 Files
-//     mkdir /mnt/files; mount --save disk1p1 /mnt/files
+//     disk new disk1
+//     disk add disk1
+//     disk format disk1p1 Files
+//     mkdir /mnt/files
+//     mount --save disk1p1 /mnt/files
 #include(../common/file_args.ds)
 
 const TEXT: u8 = std::video::Colors.White;

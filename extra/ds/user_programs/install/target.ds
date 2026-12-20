@@ -1,0 +1,231 @@
+// target.ds - what install does: the files to copy (Source), and the disk they go to (Target).
+//
+// The order matters: the new system is marked as bootable at the very end, when all of it is there. If
+// something goes wrong before, the machine doesn't start half a system.
+#include(../common/file_args.ds)
+
+const BOOT_SIZE: u32 = 0x100000;			// the boot loader's partition (it is much smaller)
+const MAX_NAME: u32 = 16;					// a file system's label
+const BOOT_LOADER: string = "init/boot.img";
+
+// One line for a step: "Copying the system... done".
+sub step(var text: const ref std::String) { std::out.print(text).print("... "); }
+// How it went. false: it didn't, and the user knows.
+sub step_done(var r: i32, var what: const ref std::String) -> bool {
+	if (r >= 0) {
+		std::out.println("done");
+		return true;
+	}
+	std::out.nl();
+	complain(what, r);
+	return false;
+}
+
+// A place to mount something at for a moment, in $HOME (on the live image nothing else can be written to).
+struct MountPoint {
+	var path: std::fs::Path;
+	var mounted: bool = false;
+
+	sub mount(var source: const ref std::String, var name: const ref std::String, var read_only: bool) -> i32 {
+		this->path = std::fs::home_path() / name;
+		var r: i32 = std::fs::make_dirs(this->path);
+		if (r >= 0)
+			r = std::fs::mount(source, this->path, read_only);
+		this->mounted = r >= 0;
+		return r;
+	}
+	// (Also by the destructor, whatever happened.)
+	sub unmount() -> i32 {
+		if (this->path.empty())
+			return std::Ok;
+		var r: i32 = std::Ok;
+		if (this->mounted) {
+			r = std::fs::unmount(this->path);
+			if (r < 0)
+				return r;
+			this->mounted = false;
+		}
+		std::fs::remove(this->path);
+		this->path = std::fs::Path.new("");
+		return r;
+	}
+	sub del() { this->unmount(); }
+};
+
+// The running system's files.
+struct Source {
+	var files: std::Vector<std::fs::Path>;	// also the directories, each before what is in it
+	var bytes: u32 = 0;						// of all of them, in whole blocks
+	var loader: std::Vector<u8>;			// the boot loader
+	var is_live: bool = false;				// the system runs from a read-only disk
+
+	sub open() -> bool {
+		const DIRECTORIES: string[] = { "/boot", "/bin", "/lib" };
+		for (var i: u32 = 0; i < sizeof(DIRECTORIES) / sizeof(string); i++) {
+			var all: std::Vector<std::fs::Path>;
+			var top: std::fs::Path = DIRECTORIES[i];
+			var r: i32 = std::fs::list_paths(top, all, true);
+			if (r < 0) {
+				complain(top, r);
+				return false;
+			}
+			this->files.push(top);
+			for (const ref path in all) {
+				var copy: std::fs::Path = path;
+				this->files.push(copy);
+				var size: i32 = std::fs::is_dir(path) ? 0 : std::fs::file_size(path);
+				this->bytes += (cast<u32>(size < 0 ? 0 : size) + 4095) & ~4095;
+			}
+		}
+		return this->read_loader();
+	}
+	// The disk the system needs: its files, a quarter more for the file system itself and a bit of room, and
+	// the boot loader's partition.
+	readonly sub needed() -> u32 { return this->bytes + this->bytes / 4 + 0x100000 + BOOT_SIZE; }
+
+	// The boot loader that started this system: on the same disk, in the partition with the Init flag.
+	priv sub read_loader() -> bool {
+		var disks: std::Vector<std::disk::Info>;
+		std::disk::list(disks);
+		for (const ref d in disks) {
+			if (d.boot == 0)
+				continue;
+			this->is_live = d.read_only != 0;
+			var parts: std::Vector<std::disk::Partition>;
+			std::disk::read_table(d.number, parts);
+			for (var i: u32 = 0; i < parts.size(); i++) {
+				if ((parts[i].flags & std::disk::PartitionFlags.Init) != 0 and this->read_loader_from(std::disk::partition_name(d.number, i + 1)))
+					return true;
+			}
+		}
+		complain("boot loader", "this system's disk has none (/init/boot.img)");
+		return false;
+	}
+	priv sub read_loader_from(var partition: const ref std::String) -> bool {
+		// (Somebody may have mounted it already, and it can't be in two places.)
+		var mounts: std::Vector<std::fs::MountInfo>;
+		std::fs::list_mounts(mounts);
+		for (const ref m in mounts) {
+			if (partition == &m.source[0]) {
+				var there: std::fs::Path = &m.path[0];
+				return std::fs::read_bytes(there / BOOT_LOADER, this->loader) > 0;
+			}
+		}
+		var place: MountPoint;
+		return place.mount(partition, ".install-loader", true) >= 0 and std::fs::read_bytes(place.path / BOOT_LOADER, this->loader) > 0;
+	}
+};
+
+struct Target {
+	var info: std::disk::Info;
+	var whole_disk: bool = true;			// false: only the free space
+	var name: std::String;					// the system's, in the boot menu
+	var partitions: std::Vector<std::disk::Partition>;
+	var boot: u32 = 0;						// the numbers of the new partitions. boot 0: the disk has a boot loader already
+	var system: u32 = 0;
+
+	readonly sub disk_name() -> std::String {
+		var text: std::String = "disk";
+		text.add(this->info.number);
+		return text;
+	}
+
+	sub install(var source: ref Source) -> bool {
+		return this->make_partitions() and this->copy_system(source) and this->make_bootable(source);
+	}
+
+	// The partitions, without the flags that make the machine start from them, and their file systems.
+	priv sub make_partitions() -> bool {
+		step("Making the partitions");
+		var r: i32 = std::Ok;
+		if (this->whole_disk)
+			this->partitions.clear();
+		else
+			r = std::disk::read_table(this->info.number, this->partitions);
+		this->boot = 0;
+		if (r >= 0 and not this->has_boot_loader()) {
+			r = std::disk::add_partition(this->info, this->partitions, BOOT_SIZE, "Boot");
+			this->boot = r < 0 ? 0 : cast<u32>(r);
+		}
+		if (r >= 0) {
+			r = std::disk::add_partition(this->info, this->partitions, 0, this->name);
+			this->system = r < 0 ? 0 : cast<u32>(r);
+		}
+		if (r >= 0)
+			r = std::disk::write_table(this->info.number, this->partitions);
+		if (r >= 0 and this->boot != 0)
+			r = std::disk::format(std::disk::partition_name(this->info.number, this->boot), "Boot");
+		if (r >= 0)
+			r = std::disk::format(std::disk::partition_name(this->info.number, this->system), this->name);
+		return step_done(r, this->disk_name());
+	}
+	// Does one of the partitions that stay start the machine already? Its menu will show the new system too.
+	priv sub has_boot_loader() -> bool {
+		for (var i: u32 = 0; i < this->partitions.size(); i++) {
+			if ((this->partitions[i].flags & std::disk::PartitionFlags.Init) == 0)
+				continue;
+			var place: MountPoint;
+			if (place.mount(std::disk::partition_name(this->info.number, i + 1), ".install-look", true) >= 0 and std::fs::is_file(place.path / BOOT_LOADER))
+				return true;
+		}
+		return false;
+	}
+
+	priv sub copy_system(var source: ref Source) -> bool {
+		var place: MountPoint;
+		var r: i32 = place.mount(std::disk::partition_name(this->info.number, this->system), ".install-system", false);
+		if (r < 0) {
+			complain(std::disk::partition_name(this->info.number, this->system), r);
+			return false;
+		}
+		const TITLE: string = "Copying the system... ";
+		var count: u32 = source.files.size();
+		for (var i: u32 = 0; i < count; i++) {
+			std::out.print('\r').print(TITLE).print(i * 100 / count).print("%");
+			const ref from = source.files[i];
+			var to: std::fs::Path = place.path / from.relative_path();
+			r = std::fs::is_dir(from) ? std::fs::make_dirs(to) : std::fs::copy_file(from, to);
+			var info: std::fs::FileInfo;
+			if (r >= 0)
+				r = std::fs::stat(from, info);
+			if (r >= 0)
+				r = std::fs::set_attributes(to, info.permissions, info.modified);
+			if (r < 0) {
+				std::out.nl();
+				complain(from, r);
+				return false;
+			}
+		}
+		// What a system has besides (its own /etc/fstab: the live image's says that /home is in the memory).
+		const EMPTY: string[] = { "home", "etc", "mnt", "mnt/host" };
+		for (var i: u32 = 0; i < sizeof(EMPTY) / sizeof(string) and r >= 0; i++)
+			r = std::fs::make_dirs(place.path / EMPTY[i]);
+		if (r >= 0)
+			r = std::fs::write_text(place.path / "etc/fstab", "# What is mounted at every start: source, directory, options (ro: read only)\n");
+		if (r >= 0)
+			r = place.unmount();
+		std::out.print('\r').print(TITLE);
+		return step_done(r, this->disk_name());
+	}
+
+	// The last step: from here on the machine starts from it.
+	priv sub make_bootable(var source: ref Source) -> bool {
+		step("Making it start");
+		var r: i32 = std::Ok;
+		if (this->boot != 0) {
+			var place: MountPoint;
+			r = place.mount(std::disk::partition_name(this->info.number, this->boot), ".install-boot", false);
+			if (r >= 0)
+				r = std::fs::make_dirs(place.path / "init");
+			if (r >= 0)
+				r = std::fs::write_bytes(place.path / BOOT_LOADER, source.loader.data(), source.loader.size());
+			if (r >= 0)
+				r = place.unmount();
+			this->partitions[this->boot - 1].flags = std::disk::PartitionFlags.Init;
+		}
+		this->partitions[this->system - 1].flags = std::disk::PartitionFlags.Boot;
+		if (r >= 0)
+			r = std::disk::write_table(this->info.number, this->partitions);
+		return step_done(r, this->disk_name());
+	}
+};

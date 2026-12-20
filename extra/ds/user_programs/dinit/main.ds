@@ -17,6 +17,13 @@ sub mount_all() {
 	std::wait(pid, code);
 }
 
+// A text for whoever sits there, if the system has one (the live image does).
+sub welcome() {
+	var text: std::String;
+	if (std::fs::read_text("/etc/welcome", text) > 0)
+		std::out.print(text);
+}
+
 sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Write);   // the card is dinit's now
 	std::video::set_mode(video_device, std::video::Modes.Text16);
@@ -25,6 +32,7 @@ sub main() -> i32 {
 	std::env::set("HOME", "/home");
 	mount_all();
 	std::fs::set_cwd("/home");			// (after it: /home may be one of them)
+	welcome();
 
 	while (true) {
 		var pid: i32 = std::spawn(PROGRAM, std::Vector<std::String>.new(), true);

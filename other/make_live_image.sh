@@ -71,6 +71,11 @@ cat > "$ROOT/etc/fstab" <<'END'
 # machine is closed.
 ram /home
 END
+cat > "$ROOT/etc/welcome" <<'END'
+This is DragonOS's live system: nothing you do here is kept when the machine is closed.
+To put DragonOS on a disk, type: install
+
+END
 
 
 # ---- 3. The image ---------------------------------------------------------------------------------

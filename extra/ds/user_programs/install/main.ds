@@ -1,0 +1,226 @@
+// install: puts DragonOS on a disk, from the system that is running: the live image, or an installed one.
+//
+//     install                    asks everything, and shows what it will do before it does it
+//     install -y disk0 [name]    all of disk0, without a question (for scripts)
+//
+// The disk gets two partitions: a small one with the boot loader, and the system. They can have the whole
+// disk, or only what is free on it: then the systems and files that are there stay, and the boot menu shows
+// them all. /home starts empty. target.ds does the work.
+#include(target.ds)
+
+const TEXT: u8 = std::video::Colors.White;
+const INFO: u8 = std::video::Colors.Gray;
+
+sub size_text(var bytes: u32) -> std::String {
+	var text: u8[24];
+	std::format_size(bytes, &text[0]);
+	var out: std::String = cast<string>(&text[0]);
+	return out;
+}
+
+// A question with an answer that is offered: Enter takes it. false: Ctrl+D (nothing more to read).
+sub ask_text(var question: const ref std::String, var offered: const ref std::String, var answer: ref std::String) -> bool {
+	std::out.fg(std::video::Colors.Sky).print(question).fg(TEXT);
+	if (not offered.empty())
+		std::out.print(" [").print(offered).print("]");
+	std::out.print(": ");
+	if (std::in.read_line(answer) < 0) {
+		std::out.nl();
+		return false;
+	}
+	answer.trim();
+	if (answer.empty())
+		answer = offered;
+	return true;
+}
+
+// Can the system go on the disk? Not while something of it is in use.
+sub is_usable(var info: const ref std::disk::Info, var needed: u32) -> bool {
+	return info.read_only == 0 and info.mounted == 0 and info.size > std::disk::FirstAddress and info.size - std::disk::FirstAddress >= needed;
+}
+
+// Which disk: the only one that can be used is offered.
+sub choose_disk(var needed: u32, var target: ref Target) -> bool {
+	var disks: std::Vector<std::disk::Info>;
+	var r: i32 = std::disk::list(disks);
+	if (r < 0) {
+		complain("disks", r);
+		return false;
+	}
+	var offered: std::String;
+	var usable: u32 = 0;
+	std::out.println("Disks:");
+	for (const ref d in disks) {
+		var name: std::String = "disk";
+		name.add(d.number);
+		std::out.print("  ").print(name.new_addRightPadding(8)).print(size_text(d.size).addRightPadding(12)).fg(INFO);
+		if (d.read_only != 0)
+			std::out.print("read only");
+		else if (d.mounted != 0)
+			std::out.print(d.boot != 0 ? "in use: this system runs from it" : "in use: umount it first");
+		else if (not is_usable(d, needed))
+			std::out.print("too small");
+		else {
+			usable++;
+			offered = "";						// (only offered if it is the only one)
+			if (usable == 1)
+				offered = name;
+			if (d.partitions == 0)
+				std::out.print("empty");
+			else
+				std::out.print(cast<u32>(d.partitions)).print(d.partitions == 1 ? " partition" : " partitions");
+		}
+		std::out.nl().fg(TEXT);
+	}
+	if (usable == 0) {
+		std::out.nl().print("None of them can be used. Add a disk of ").print(size_text(needed)).println(" or more to the machine, and start it again.");
+		return false;
+	}
+	std::out.nl();
+	while (true) {
+		var answer: std::String;
+		if (not ask_text("Which disk (q: none)", offered, answer) or answer == "q")
+			return false;
+		var number: u32 = 0;
+		var none: u32 = 0;
+		if (std::disk::parse_name(answer, number, none) < 0 or none != 0) {
+			std::out.println("Its name, please: disk0, disk1...");
+			continue;
+		}
+		for (const ref d in disks) {
+			if (d.number == number and is_usable(d, needed)) {
+				target.info = d;
+				return true;
+			}
+		}
+		std::out.print(answer).println(" can't be used.");
+	}
+	return false;
+}
+
+// Everything on it, or only what is free? Asked when there is something to keep, and room next to it.
+sub choose_space(var needed: u32, var target: ref Target) -> bool {
+	target.whole_disk = true;
+	if (target.info.partitions == 0)
+		return true;
+	var largest: u32 = 0;
+	var spaces: std::Vector<std::disk::Space>;
+	if (std::disk::read_table(target.info.number, target.partitions) >= 0 and std::disk::free_spaces(target.info.size, target.partitions, spaces) >= 0) {
+		for (const ref s in spaces) {
+			if (s.size > largest)
+				largest = s.size;
+		}
+	}
+	if (largest < needed or target.partitions.size() + 2 > std::disk::MaxPartitions) {
+		std::out.println("There isn't enough free space next to its partitions: it will use the whole disk.");
+		return true;
+	}
+	std::out.nl().print("  1  Only the free space (").print(size_text(largest)).println("): everything on the disk stays");
+	std::out.println("  2  The whole disk: everything on it is lost");
+	while (true) {
+		var answer: std::String;
+		if (not ask_text("Use", "1", answer) or answer == "q")
+			return false;
+		if (answer == "1" or answer == "2") {
+			target.whole_disk = answer == "2";
+			return true;
+		}
+	}
+	return false;
+}
+
+// The name of the system in the boot menu.
+sub choose_name(var target: ref Target) -> bool {
+	while (true) {
+		if (not ask_text("Its name in the boot menu", "DragonOS", target.name))
+			return false;
+		if (target.name.len() <= MAX_NAME)
+			return true;
+		std::out.println("Up to 16 characters, please.");
+	}
+	return false;
+}
+
+sub confirm(var target: ref Target) -> bool {
+	std::out.nl().print("DragonOS will be installed on ").print(target.disk_name()).print(" (").print(size_text(target.info.size)).print("), as \"").print(target.name).println("\".");
+	if (target.whole_disk and target.info.partitions > 0)
+		std::out.fg(std::video::Colors.Red).print("Everything on ").print(target.disk_name()).println(" will be lost.").fg(TEXT);
+	else if (target.info.partitions > 0)
+		std::out.println("What is on the disk now stays as it is.");
+	else if (target.info.has_table == 0)
+		std::out.println("It has no partitions. If something else is on it, that will be lost.");
+	var answer: std::String;
+	return ask_text("Type yes to go on", "", answer) and answer.toLower() == "yes";
+}
+
+// After it: will the machine start from the new system? And does it start again now?
+sub finish(var target: ref Target, var source: const ref Source, var asks: bool) {
+	std::out.nl().fg(std::video::Colors.Green).print("DragonOS is on ").print(target.disk_name()).println(" now.").fg(TEXT);
+	if (target.info.boot_first == 0) {
+		// The BIOS looks at another disk first, which may have a system too (the live image, usually).
+		var answer: std::String;
+		if (not asks or (ask_text("Start the machine from this disk from now on? (y/n)", "y", answer) and answer.startsWith("y"))) {
+			var r: i32 = std::disk::set_boot_disk(target.info.number);
+			if (r < 0)
+				complain(target.disk_name(), r);
+		}
+	}
+	if (source.is_live)
+		std::out.println("The live image isn't needed any more: you can take it out of the machine when it is off.");
+	var answer: std::String;
+	if (asks and ask_text("Restart now? (y/n)", "y", answer) and answer.startsWith("y"))
+		complain("restart", std::restart());
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "install";
+	var valid: bool = g_args.read(argc, argv, "y");
+	var count: u32 = g_args.names.size();
+	var asks: bool = not g_args.has('y');
+	if (not valid or (asks and count != 0) or (not asks and (count < 1 or count > 2))) {
+		std::err.println("Usage: install                    puts DragonOS on a disk (it asks which one)");
+		std::err.println("       install -y <disk> [name]   on all of that disk, without a question");
+		return 2;
+	}
+	var target: Target;
+	var source: Source;
+	if (not source.open())
+		return 1;
+	var needed: u32 = source.needed();
+
+	if (asks) {
+		std::out.fg(std::video::Colors.Green).println("Installing DragonOS").fg(TEXT).nl();
+		if (not choose_disk(needed, target) or not choose_space(needed, target) or not choose_name(target) or not confirm(target)) {
+			std::out.println("Nothing was changed.");
+			return 1;
+		}
+		std::out.nl();
+	}
+	else {
+		var name: std::String = g_args.names[0].str();
+		var number: u32 = 0;
+		var none: u32 = 0;
+		target.name = "DragonOS";
+		if (count > 1)
+			target.name = g_args.names[1].str();
+		if (std::disk::parse_name(name, number, none) < 0 or none != 0 or std::disk::get_info(number, target.info) < 0) {
+			complain(name, std::FileErrors.NoDisk);
+			return 1;
+		}
+		if (not is_usable(target.info, needed)) {
+			complain(name, "it is in use, read only, or too small");
+			return 1;
+		}
+		if (target.name.len() > MAX_NAME) {
+			complain(target.name, "a name has up to 16 characters");
+			return 1;
+		}
+		target.whole_disk = true;
+	}
+	if (not target.install(source)) {
+		std::out.println("The system on the disk isn't complete, and won't start. Run install again when the problem is solved.");
+		return 1;
+	}
+	finish(target, source, asks);
+	return g_status;
+}
