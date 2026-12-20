@@ -4602,7 +4602,7 @@ From power-on to the first program. Every step is guest code; the machine's only
 5. Prints the logo, the clock speed and the memory, and waits 3 seconds.
 6. Loads the boot loader (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with two arguments: the address it was loaded at and its size, as decimal text.
 
-If something is missing, the BIOS prints the reason to the host's terminal with `debug_print`, and halts.
+If nothing can be started, the screen says why: there's no disk with the CMOS's `BootDisk` number, it has no partitions, none of them has a boot loader, or the boot loader isn't a program. The reason is also printed to the host's terminal. Then the machine stops: give the disk a system, or choose another boot disk, and start it again.
 
 ## What Drake does
 
@@ -4675,6 +4675,8 @@ if (dr::dpt_load_block(&table)) {
 ```
 
 `dpt_load_block` reads the table of the CMOS's boot disk. `dpt_is_partition_bootable` looks at the flag, and at the header of older partitions.
+
+On DragonOS, programs read and change the tables with [`std::disk`](#std-disk), and you do it with [`disk`](#os-list/disks).
 
 ::: The disk of the test machine
 Partition 1 has the flags *boot* and *init* and holds Drake. Partition 2 is *boot*: DragonOS's root file system, with the kernel, the libraries in `/lib` and the programs in `/bin`.
@@ -5775,7 +5777,7 @@ All file systems are seen as one tree. `/` is the [DFS](#dfs) partition the kern
 | `label:Files` | The partition with that label, on any disk. libstd looks it up, the system call itself only takes the two others |
 | `host` | The host's [shared folder](#vm-shared). The kernel mounts it at `/mnt/host` by itself when the machine starts |
 
-On the command line it's [`mount` and `umount`](#os-list/mounting), in a program [`std::fs::mount`](#std-dirs/other-file-systems).
+On the command line it's [`mount` and `umount`](#os-list/mounting), in a program [`std::fs::mount`](#std-dirs/other-file-systems). New partitions and file systems are made with [`disk`](#os-list/disks), or in a program with [`std::disk`](#std-disk).
 
 What's different from a single file system:
 
@@ -6071,6 +6073,17 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0901` | `ClipboardFetch` | | the size of the text that is there now | `clipboard::get` |
 | `0x0902` | `ClipboardPaste` | a buffer, its size, where to start in the text | the bytes copied | `clipboard::get` |
 
+## Disks
+
+| Number | Call | Arguments | Result | Wrapper |
+|---|---|---|---|---|
+| `0x0A00` | `DiskInfo` | which one, `disk::Info*` | 1, or 0 when there are no more | `disk::list` |
+| `0x0A01` | `ReadTable` | disk, an array of `disk::Partition`, how many fit | how many partitions there are | `disk::read_table` |
+| `0x0A02` | `WriteTable` | disk, an array of `disk::Partition`, how many | 0 | `disk::write_table` |
+| `0x0A03` | `Format` | `"disk1p2"`, label (may be null), block size (0: 4096) | 0 | `disk::format` |
+
+They refuse to touch what's mounted: `Busy`. Any process may use them, because there are no users yet.
+
 ## Random numbers and time
 
 | Number | Call | Arguments | Result | Wrapper |
@@ -6132,6 +6145,18 @@ struct PartitionInfo {                  // 88 bytes
     var source: u8[16];     var label: u8[65];
     var read_only: u8;      var has_files: u8;      var mounted: u8;
     var size: u32;
+};
+// std::disk
+struct Info {                           // 16 bytes
+    var number: u32;        var size: u32;
+    var read_only: u8;      var boot: u8;           var has_table: u8;
+    var partitions: u8;     var mounted: u8;        // how many
+    var reserved: u8[3];
+};
+struct Partition {                      // 76 bytes
+    var start: u32;         var size: u32;          // bytes
+    var flags: u16;         var reserved: u8[2];    // PartitionFlags: 1 Boot, 2 Init
+    var label: u8[64];
 };
 ```
 :::
@@ -6343,6 +6368,7 @@ while (running) {
 | `/bin/mv` | Moves and renames files and directories: `mv [-i] <from>... <to>` |
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
+| `/bin/disk` | The disks: their partitions, and new file systems: [Disks](#os-list/disks) |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
 | `/bin/tar` | Puts many files in one, also compressed: [Archives](#os-list/archives) |
@@ -6391,9 +6417,49 @@ mount -a                           mounts everything in the file that isn't moun
 
 `-s` is the same as `--save`. A line for the same source or directory is replaced, and the rest of the file stays as it is. `--save` also works for something that's mounted already. [dinit](#os-boot/dinit) runs `mount -a` before the shell starts. What can't be mounted gives a message, and the start goes on.
 
-> `disk1p2` depends on the order of the disks in the machine file. If you add a disk before it, the line means another partition. A `label:` doesn't have that problem, but the label must be unique: `dtools new-dpt` sets it, and `mount` shows the labels of the partitions that aren't mounted.
+> `disk1p2` depends on the order of the disks in the machine file. If you add a disk before it, the line means another partition. A `label:` doesn't have that problem, but the label must be unique: `disk label` (or `dtools new-dpt`) sets it, and `mount` shows the labels of the partitions that aren't mounted.
 
 `host` can't be saved, because it's at `/mnt/host` at every start by itself.
+
+## Disks
+
+```text
+disk                             the disks, their partitions and free space
+disk new disk1                   a new, empty partition table
+disk add disk1 64M Files         a partition of 64 MiB. Without a size: all of the largest free part
+disk remove disk1p2              takes a partition out of the table
+disk label disk1p2 Music         its name in the table
+disk flags disk1p2 boot init     what the boot looks for ("none": nothing)
+disk format disk1p2 Music        a new, empty file system in it
+```
+
+Sizes are like `512K`, `64M` or `1.5G`. `disk` asks before something is lost, unless you give it `-y`. It can't change anything about a partition that's mounted, so the running system is safe. Everything else on the boot disk isn't.
+
+A new disk, from nothing to a directory that's there at every start:
+
+```sh
+disk new disk1
+disk add disk1 Files
+disk format disk1p1 Files
+mkdir -p /mnt/files
+mount --save label:Files /mnt/files
+```
+
+There are two labels: `disk add` and `disk label` set the one in the [partition table](#vm-dpt), which is what `label:` means. `disk format` sets the file system's, which the boot menu shows.
+
+> When a partition is removed, the ones after it move up: `disk1p3` is then called `disk1p2`. Check the `disk1p…` lines of [`/etc/fstab`](#os-list/etc-fstab) afterwards.
+
+::: A disk that starts
+An *init* partition with the boot loader, and a *boot* partition with the system:
+
+```sh
+disk new disk1; disk add disk1 4M Boot; disk add disk1 System
+disk flags disk1p1 init; disk flags disk1p2 boot
+disk format disk1p1 Boot; disk format disk1p2 DragonOS
+```
+
+The first one needs Drake as `/init/boot.img`. The second one needs `/boot/kernel0`, `/boot/dinit`, `/lib`, `/bin` and `/home`.
+:::
 
 ## Archives
 
@@ -7701,6 +7767,8 @@ for (var i: u32 = 0; i < dpt.partitionCount; i++) {
 |---|---|
 | `dpt_load_block(&block)`, `dpt_load_block(&block, disk)` | Reads the table from the boot disk, or from another one. False if there's none |
 | `dpt_read_partition_header(part, buffer)` | The first 32 bytes of a partition |
+| `dpt_save_block(&block, disk)` | Writes a table: you fill in the count and the entries, it does the rest. It doesn't check them |
+| `dpt_write_partition_header(part, disk)` | Writes the header that Drake wants to see in a *boot* partition |
 | `dpt_is_partition_bootable(part)` | The flag and the header say so: Drake lists it |
 | `dpt_is_partition_init(part)` | It has the *init* flag: the BIOS looks for the boot loader in it |
 
@@ -8275,6 +8343,55 @@ r = std::fs::unmount("/mnt/cd");
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="std-disk" data-group="libstd" data-title="Disks and partitions">
+```ds
+var info: std::disk::Info;
+var parts: std::Vector<std::disk::Partition>;                   // empty: a new table
+var r: i32 = std::disk::get_info(1, info);                      // the machine's 2nd disk
+if (r >= 0)
+    r = std::disk::add_partition(info, parts, 0, "Files");      // 0: all of the free space
+if (r >= 0)
+    r = std::disk::write_table(1, parts);                       // now it's on the disk
+if (r >= 0)
+    r = std::disk::format("disk1p1", "Files");
+```
+
+Disks count from 0, partitions from 1, as in [`mount`](#std-dirs/other-file-systems). On the command line it's [`disk`](#os-list/disks).
+
+> `write_table` and `format` don't ask. Only what is mounted is safe from them.
+
+| | |
+|---|---|
+| `list(out)` | A vector of [`Info`](#os-calls/the-structs): the size, whether it's read-only, how many partitions and how many of them are mounted |
+| `get_info(disk, info)` | One disk |
+| `read_table(disk, out)` | A vector of `Partition`: start, size, flags, label. `NoPartition` if the disk has no table |
+| `write_table(disk, partitions)` | The disk's new table. An empty vector: a table without partitions |
+| `format(source, label, block_size)` | An empty [DFS](#dfs) file system in `disk<n>p<m>` or `label:<text>` |
+
+These two help to build a table. They only work on the vector:
+
+| | |
+|---|---|
+| `add_partition(info, partitions, size, label, flags)` | Puts one in the first free part where it fits, and returns its number. Size 0: all of the largest free part. `flags`: `PartitionFlags.Boot`, `Init` |
+| `free_spaces(size, partitions, out)` | The parts of a disk that no partition has |
+
+And two for names: `partition_name(1, 2)` is `"disk1p2"`, and `parse_name(name, disk, number)` is the other way round (`disk1` gives the number 0).
+
+To change a table, read it, change the vector, and write it back. Partitions that keep their place keep their files. `write_table` gives:
+
+| | |
+|---|---|
+| `Busy` | A mounted partition wouldn't have the same number, start and size any more |
+| `InvalidArgument` | Partitions overlap, or aren't completely on the disk, or start before `FirstAddress` (4096) |
+| `ReadOnly`, `NoDisk`, `TooMany` | `TooMany`: over 40 partitions |
+
+`format` gives `Busy`, `ReadOnly`, `NoPartition`, `NoDisk`, `NameTooLong` (a label over 16 characters), or `Invalid` (a partition that's too small, or a wrong block size).
+
+::: Making a partition bootable
+The flag `Boot` is enough. The [boot header](#vm-boot/kernels-that-aren-t-a-drx), which the boot loader wants to see too, is written by `write_table` into partitions that have the flag and didn't have it before.
+:::
+</script>
+
 <script type="text/x-dsdoc" data-part="os" data-id="std-paths" data-group="libstd" data-title="Paths and whole files">
 ```ds
 var file: std::fs::Path = std::fs::home_path() / "notes" / "todo.txt";
@@ -8798,6 +8915,7 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −44 | `EndOfFile` | `std::in.read_line`: there's no more. (A plain `Read` returns 0 for that) |
 | −45 | `CrossDevice` | `rename` or `link` from one [file system](#os-vfs/mounts) to another. Copy it instead |
 | −46 | `Ambiguous` | `mount`: more than one partition has that label |
+| −47 | `NoDisk` | The machine has no disk with that number |
 
 ## SystemErrors: general
 
