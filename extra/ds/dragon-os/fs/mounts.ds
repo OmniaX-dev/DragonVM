@@ -200,6 +200,18 @@ namespace vfs {
 		}
 	}
 
+	// Restart(): the machine starts again, with the file systems unmounted. No program is asked: what one
+	// hasn't written yet is lost.
+	sub sys_restart() -> i32 {
+		for (var i: u32 = MAX_MOUNTS; i > 0; i--) {
+			if (g_mounts[i - 1].driver != null)
+				g_mounts[i - 1].driver->unmount();
+		}
+		cast<std::BitField16*>(dr::CMOSRegisters.SystemSignals)->set(dr::SystemSignals.Reboot);
+		while (true) {}								// (never gets here: the machine resets before the next instruction)
+		return std::Ok;
+	}
+
 	// After each file system call.
 	sub sync_mounts() {
 		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {

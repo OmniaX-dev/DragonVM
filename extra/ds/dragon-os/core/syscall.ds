@@ -59,6 +59,8 @@ const SYSCALL_PARTITION_INFO: u32 						= 0x05_0B;
 const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
 
+const SYSCALL_RESTART: u32 								= 0x06_02;
+
 const SYSCALL_NET_OPEN: u32 							= 0x07_00;
 
 const SYSCALL_HASH_OPEN: u32 							= 0x08_00;
@@ -72,6 +74,7 @@ const SYSCALL_DISK_INFO: u32 							= 0x0A_00;
 const SYSCALL_READ_TABLE: u32 							= 0x0A_01;
 const SYSCALL_WRITE_TABLE: u32 							= 0x0A_02;
 const SYSCALL_FORMAT: u32 								= 0x0A_03;
+const SYSCALL_SET_BOOT_DISK: u32 						= 0x0A_04;
 
 const SYSCALL_RANDOM: u32 								= 0x10_00;
 const SYSCALL_RANDOM_F32: u32 							= 0x10_01;
@@ -191,6 +194,7 @@ namespace __internal {
 // ===========================================================================
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }
+			is SYSCALL_RESTART 							{ rv = vfs::sys_restart(); }												// (doesn't return)
 // ===========================================================================
 			is SYSCALL_NET_OPEN 						{ rv = vfs::sys_net_open(f->regs.R(8)); }									// request
 // ===========================================================================
@@ -205,6 +209,7 @@ namespace __internal {
 			is SYSCALL_READ_TABLE 						{ rv = vfs::sys_read_table(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }		// disk, out, capacity
 			is SYSCALL_WRITE_TABLE 						{ rv = vfs::sys_write_table(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// disk, partitions, count
 			is SYSCALL_FORMAT 							{ rv = vfs::sys_format(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// source, label, block_size
+			is SYSCALL_SET_BOOT_DISK 					{ rv = vfs::sys_set_boot_disk(f->regs.R(8)); }								// disk
 // ===========================================================================
 			is SYSCALL_RANDOM 							{ rv = proc::sys_random(); }				// (the caller's own generator)
 			is SYSCALL_RANDOM_F32 						{ rv = proc::sys_random_f32(); }

@@ -79,6 +79,9 @@ namespace std::disk {
 		return syscall4(SystemCalls.Format, cast<u32>(name.c_str()), cast<u32>(label.c_str()), block_size);
 	}
 
+	// The disk the BIOS looks at first, from the next start on (Info.boot_first). NoDisk: there is no such disk.
+	inline sub set_boot_disk(var disk: u32) -> i32 { return syscall4(SystemCalls.SetBootDisk, disk); }
+
 	// ---- Building a table ----
 
 	// The parts of a disk of size bytes that aren't in partitions, in their order on it, into out: how many.

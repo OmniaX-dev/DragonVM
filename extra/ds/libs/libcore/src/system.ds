@@ -180,7 +180,8 @@ namespace std::disk {
 		var has_table: u8;					// 0: a new disk, or one with something else on it
 		var partitions: u8;					// how many
 		var mounted: u8;					// how many of them are mounted
-		var reserved: u8[3];
+		var boot_first: u8;					// 1: the BIOS looks here first (SetBootDisk). If there is no system on it, it takes another: boot
+		var reserved: u8[2];
 	};
 
 	const PartitionFlags: struct {

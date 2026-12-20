@@ -1,4 +1,4 @@
-// The disk calls: DiskInfo, ReadTable, WriteTable and Format. What a program needs to prepare a disk
+// The disk calls: DiskInfo, ReadTable, WriteTable, Format and SetBootDisk. What a program needs to prepare a disk
 // (the disk program, an installer).
 //
 // They never touch what is in use: a partition that is mounted can't be formatted, and a new table
@@ -41,6 +41,7 @@ namespace vfs {
 			info->size = dr::disk_size(cast<u8>(disk));
 			info->read_only = is_disk_read_only(disk) ? 1 : 0;
 			info->boot = disk == dr::get_boot_disk() ? 1 : 0;
+			info->boot_first = disk == *cast<u8*>(dr::CMOSRegisters.BootDisk) ? 1 : 0;
 			if (dr::dpt_load_block(&g_table, cast<u8>(disk))) {
 				info->has_table = 1;
 				info->partitions = g_table.partitionCount;
@@ -52,6 +53,14 @@ namespace vfs {
 			return 1;
 		}
 		return 0;
+	}
+
+	// SetBootDisk(disk) -> 0: the disk the BIOS looks at first, from the next start on.
+	sub sys_set_boot_disk(var disk: u32) -> i32 {
+		if (not has_disk(disk))
+			return std::FileErrors.NoDisk;
+		*cast<u8*>(dr::CMOSRegisters.BootDisk) = cast<u8>(disk);
+		return std::Ok;
 	}
 
 	// ReadTable(disk, out: std::disk::Partition[capacity], capacity) -> how many partitions there are (only

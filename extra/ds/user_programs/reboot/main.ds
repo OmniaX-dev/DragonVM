@@ -1,0 +1,13 @@
+// reboot: starts the machine again, at once. What programs haven't saved is lost (files that are written are
+// safe).
+#import("libstd")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc > 0) {
+		std::err.println("Usage: reboot");
+		return 2;
+	}
+	var r: i32 = std::restart();
+	std::err.print("reboot: ").println(std::error_name(r));
+	return 1;
+}

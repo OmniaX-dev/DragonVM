@@ -97,6 +97,11 @@ namespace std {
 	inline sub sys_info(var out: ref SysInfo) -> i32 {
 		return syscall4(SystemCalls.SysInfo, cast<u32>(&out));
 	}
+	// Starts the machine again, at once: the files are safe, but no program is asked whether it has something
+	// to save. Only returns if it can't.
+	inline sub restart() -> i32 {
+		return syscall4(SystemCalls.Restart);
+	}
 	// Every process (std::ProcessInfo) into out (its old contents replaced): how many, or an error.
 	sub process_list(var out: ref std::Vector<ProcessInfo>) -> i32 {
 		var n: i32 = syscall4(SystemCalls.ProcessList, 0, 0);		// (the count only)
