@@ -11,7 +11,7 @@ cd "$REPO_ROOT"
 
 BUILD_DIR="bin"
 MACHINE="config/testMachine.dvm"		# (from bin/)
-BUILD_TARGETS="release debug client run dbg dbgv gdb dependencies docs"
+BUILD_TARGETS="release debug client run dbg dbgv gdb live dependencies docs"
 
 # ===================================================== HELPERS =====================================================
 info() { printf '\n\033[0;32m%s\n\n\033[0m' "$*"; }
@@ -42,6 +42,8 @@ Build targets:
   dbg            same, in the debugger (ddb)
   dbgv           same, with the assembler's full output in the disassembly
   gdb            same as run, with dvm itself under gdb (lldb on macOS)
+  live           incremental build of the tools and of all the guest software, then makes DragonOS's live
+                 image (bin/dragonos-live.drd): a read-only disk that starts the system by itself
   dependencies   installs what the build needs (other/build_dependencies.sh)
   docs           uploads the documentation (update_remote.sh, which isn't in the repository)
 
@@ -266,6 +268,11 @@ case "$BUILD_TARGET" in
 		incremental_build
 		build_guest ds_env
 		run_under_debugger
+		;;
+	live)
+		incremental_build
+		info "Making the live image..."
+		bash other/make_live_image.sh
 		;;
 	"")
 		incremental_build

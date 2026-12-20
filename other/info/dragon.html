@@ -3670,8 +3670,9 @@ The registers marked *live* are written by the machine itself at every start and
 | `0x10` | 4 | `ScreenRows` | live | 21 |
 | `0x14` | 4 | `StackSize` | live | The size of the boot stack, below the end of the RAM: 2 MiB, or half the RAM if that's less. Read by the CPU's [stack checks](#vm-stack/the-limits-stack-checks) |
 | `0x18` | 1 | `ScreenRedrawRate` | live | Screen redraws (and VSync interrupts) per second |
-| `0x19` | 1 | `BootDisk` | kept | The disk the BIOS boots from. The debugger's CMOS manager can change it |
+| `0x19` | 1 | `BootDisk` | kept | The disk the BIOS boots from. If there's nothing to start on it, it takes the first other disk that has something. The [client](#vm-client) and the debugger's CMOS manager can change it |
 | `0x1A` | 1 | `MachineFlags` | live | Below |
+| `0x1B` | 1 | `StartedFrom` | live | The disk the BIOS really started from, plus 1. 0: it hasn't chosen yet |
 | `0x72` | 2 | `SystemSignals` | | Below |
 | `0x74` | 4 | `HeapStart` | | The system heap's address: the BIOS writes it. `dr::system_heap()` reads it, and the BIOS allocation services use it |
 | `0x78` | 4 | `HeapEnd` | | The end of that heap's first region |
@@ -3890,7 +3891,7 @@ while (*cast<u8*>(dr::DiskRegisters.Status) != dr::DiskStatus.Free) { }
 
 ## More disks, and read-only ones
 
-Each entry of the machine file's `disks` is one disk. With `"read_only": true` it's like a CD: the image is opened for reading only, so nothing in the machine can change it, and the file itself may be write-protected.
+Each entry of the machine file's `disks` is one disk. With `"read_only": true` it's like a CD: the image is opened for reading only, so nothing in the machine can change it. A file that is write-protected on the host is always used like this, with a warning if the machine file doesn't say so.
 
 ```json
 "disks": [
@@ -4598,11 +4599,11 @@ From power-on to the first program. Every step is guest code; the machine's only
 1. Switches the screen to the [teletype mode](#vm-text-single) and enables interrupts.
 2. Installs its services, `int 0x20` and `int 0x30`, callable from user mode too.
 3. Creates the **system heap**: 4 MiB right below the boot stack. Its address goes into the CMOS (`HeapStart`), so whatever runs later can use it (`dr::bios_alloc`).
-4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with the *init* flag whose file system contains `/init/boot.img`.
-5. Prints the logo, the clock speed and the memory, and waits 3 seconds.
+4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with the *init* flag whose file system contains `/init/boot.img`. If the CMOS's `BootDisk` has none, it takes the first other disk that has one, and says so. `StartedFrom` in the CMOS then has the disk it chose, which is the one `dr::get_boot_disk()` gives to whatever runs later.
+5. Waits 3 seconds, with the logo, the clock speed and the memory on the screen.
 6. Loads the boot loader (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with two arguments: the address it was loaded at and its size, as decimal text.
 
-If nothing can be started, the screen says why: there's no disk with the CMOS's `BootDisk` number, it has no partitions, none of them has a boot loader, or the boot loader isn't a program. The reason is also printed to the host's terminal. Then the machine stops: give the disk a system, or choose another boot disk, and start it again.
+If nothing can be started, the screen says why, about the boot disk: there's no disk with that number, it has no partitions, none of them has a boot loader, or the boot loader isn't a program. The reason is also printed to the host's terminal. Then the machine stops: give the disk a system, or choose another boot disk, and start it again.
 
 ## What Drake does
 
@@ -4893,6 +4894,7 @@ They're built into `bin/`. The one script to know is `./build`:
 | `./build release`, `./build debug` | From nothing: configures CMake and builds the tools. Deletes `bin/` first |
 | `./build` | Builds what changed |
 | `./build client` | Builds what changed in the tools, and starts [the client](#vm-client) |
+| `./build live` | Builds everything, and makes DragonOS's [live image](#os-live) |
 | `./build run` | Builds the tools **and** all the guest software (BIOS, Drake, DragonOS, libraries, programs), installs it on the disk image, and starts `dvm` |
 | `./build dbg` | The same, in `ddb` |
 | `./build dbgv` | The same, with the assembler's full output |
@@ -4946,7 +4948,7 @@ dragonvm my.dvm         # also adds this machine to the list
 
 ## Machines
 
-**New** makes a folder in the machines' folder, with the machine file, a CMOS (a copy of `dragon/default_cmos.dr`) and a disk: an empty one, a copy of an image, or an image used where it is. An empty disk has nothing to start: for a machine with DragonOS, choose a copy of its image.
+**New** makes a folder in the machines' folder, with the machine file, a CMOS (a copy of `dragon/default_cmos.dr`) and a disk: an empty one, a copy of an image, or an image used where it is. An empty disk has nothing to start: for a machine with DragonOS, choose a copy of its image, or add the [live image](#os-live) as a second disk.
 
 The machines' folder is `~/DragonVM`; File > Machines' folder changes it. Every machine in it is in the list. **Open** adds a machine file that is somewhere else, and never moves it.
 
@@ -5245,6 +5247,7 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x01000014` | CMOS: `StackSize` |
 | `0x01000018` | CMOS: `ScreenRedrawRate` (1) |
 | `0x01000019` | CMOS: `BootDisk` (1) |
+| `0x0100001B` | CMOS: `StartedFrom` (1) |
 | `0x0100001A` | CMOS: `MachineFlags` (1) |
 | `0x01000072` | CMOS: `SystemSignals` (2) |
 | `0x01000074` | CMOS: `HeapStart` |
@@ -5495,6 +5498,46 @@ dinit must not end: it's the parent of processes that lost theirs, and the kerne
 
 ::: Why the stack is changed
 The boot stack belongs to the machine: 2 MiB at the end of the RAM, whose size is in the CMOS. The kernel needs far less, and wants the memory. After the switch it sets `StackSize` to 0, so the CPU reports a stack overflow if anything ever pushes there again, and gives the pages to the allocator.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="os-live" data-group="DragonOS" data-title="The live image">
+The live image is a small disk with the whole system on it, which a machine starts from without changing it: to try DragonOS out, or to put it on another disk.
+
+```sh
+./build live            # makes bin/dragonos-live.drd
+```
+
+Add it to a machine as a read-only disk:
+
+```json
+"disks": [
+    { "file": "disk.drd" },
+    { "file": "dragonos-live.drd", "read_only": true }
+]
+```
+
+As long as `disk.drd` is empty, the machine starts from the live image: the [BIOS](#vm-boot) takes the next disk if there's no system on the first one. Once there is one, it starts that, and the live image can stay where it is or be taken out.
+
+## What's different from an installed system
+
+- Nothing on it can be changed, `/etc` and `/bin` included.
+- `/home` is in the memory ([`ram`](#os-vfs/mounts)). Programs can write there as always, but it's all gone when the machine is closed. To keep something, copy it to the [shared folder](#vm-shared), or to a disk.
+- `/mnt/disk` is there to [mount](#os-list/mounting) a disk at, because no directories can be made in `/mnt`. `/home` is a good place for more of them.
+
+## What's on it
+
+The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and every program in `extra/ds/user_programs`. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
+
+| Partition | Label | |
+|---|---|---|
+| 1 | `DragonOS Live Boot` | Drake, as `/init/boot.img` |
+| 2 | `DragonOS Live` | The system. `/etc/fstab` has the line `ram /home` |
+
+::: Options
+`other/make_live_image.sh [--no-build] [output]`. `--no-build` takes what is already compiled in `bin/ds-out/release`.
+
+Compiling also updates the test machine's disk, so don't do it while that machine runs.
 :::
 </script>
 
@@ -5776,6 +5819,7 @@ All file systems are seen as one tree. `/` is the [DFS](#dfs) partition the kern
 | `disk0p2` | Partition 2 of the machine's first [disk](#vm-disk). It needs a DFS file system |
 | `label:Files` | The partition with that label, on any disk. libstd looks it up, the system call itself only takes the two others |
 | `host` | The host's [shared folder](#vm-shared). The kernel mounts it at `/mnt/host` by itself when the machine starts |
+| `ram` | A new, empty file system in the memory. What's in it is gone after `umount`, or when the machine is closed. It only takes the memory its files need, up to a quarter of the machine's. `ram:64` can have 64 MiB. There can be several |
 
 On the command line it's [`mount` and `umount`](#os-list/mounting), in a program [`std::fs::mount`](#std-dirs/other-file-systems). New partitions and file systems are made with [`disk`](#os-list/disks), or in a program with [`std::disk`](#std-disk).
 
@@ -5804,14 +5848,14 @@ What's different from a single file system:
 
 | | |
 |---|---|
-| `DfsDriver` (`fs/dfs_driver.ds`) | DFS on a partition, with the SDK's [`dr::fs`](#sdk-fs) |
+| `DfsDriver` (`fs/dfs_driver.ds`) | DFS on a partition, or in the memory (`fs/ram_disk.ds`), with the SDK's [`dr::fs`](#sdk-fs) |
 | `HostDriver` (`fs/host_driver.ds`) | The shared folder: it passes each call to the [device](#vm-shared), and keeps the positions |
 
 For another kind of file system, write another class, and give it a source's name in `add_mount`.
 :::
 
 ::: A system that starts from a read-only disk
-It works: mark the boot disk `read_only` in the machine file, and `/` is read-only. Nothing can be saved in it, so the shell's history only lasts until the machine is closed. Other disks can still be mounted for writing. The kernel can't make `/mnt/host` on such a disk, so an image for this needs that directory in it already (`dtools dfs <image> 2 mkdir -p /mnt/host`).
+It works: mark the boot disk `read_only` in the machine file, and `/` is read-only. Nothing can be saved in it, so the shell's history only lasts until the machine is closed. Other disks can still be mounted for writing. The kernel can't make `/mnt/host` on such a disk, so an image for this needs that directory in it already (`dtools dfs <image> 2 mkdir -p /mnt/host`). The [live image](#os-live) is made like this, with its `/home` in the memory.
 :::
 
 ::: Adding a device
@@ -6390,6 +6434,7 @@ mount disk1p2 /mnt/cd      the machine's 2nd disk, its 2nd partition
 mount -r disk1p2 /mnt/cd   so that nothing can change it
 mount label:Files /mnt/a   the partition with that label
 mount host /mnt/host       the host's folder (it's there when the machine starts)
+mount ram /mnt/tmp         a new, empty one in the memory
 umount /mnt/cd
 ```
 
@@ -7575,7 +7620,7 @@ The structs a card reads directly from memory are in libcore's `system.ds` when 
 | `random_get_next_int()`, `random_get_next_float()` | 31 bits; an `f32` in [0, 1) |
 | `random_set_seed(seed)`, `random_get_entropy()` | The same numbers every time, or true randomness from the host |
 | `read_cmos(address)`, `write_cmos(address, value)` | With `dr::CMOSRegisters`. They're permanent: a machine keeps them between runs |
-| `get_boot_disk()` | |
+| `get_boot_disk()` | The disk the machine started from |
 | `vga_get_video_mode()`, `vga_set_video_mode(mode)`, `vga_is_text16()`, `vga_is_textSingle()` | `dr::VGAVideoModes` |
 | `vga_enable_double_buffering(enable)` | See [double buffering](#vm-redraw) |
 | `vga_get_device()` | The card's registers as a struct, `dr::VGADevice*` |
@@ -8328,7 +8373,7 @@ r = std::fs::unmount("/mnt/cd");
 
 | | |
 |---|---|
-| `mount(source, path, read_only)` | `source` is `disk<n>p<m>`, `label:<text>` or `host`. `path` is a directory |
+| `mount(source, path, read_only)` | `source` is `disk<n>p<m>`, `label:<text>`, `host` or `ram`. `path` is a directory |
 | `find_source(source, name)` | The partition a `label:` stands for, as `disk<n>p<m>` |
 | `unmount(path)` | `Busy` while it's in use |
 | `list_mounts(out)` | A vector of [`MountInfo`](#os-calls/the-structs), `/` first |
