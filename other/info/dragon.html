@@ -3888,7 +3888,7 @@ Each entry of the machine file's `disks` is one disk. With `"read_only": true` i
 
 ```json
 "disks": [
-    { "file": "dragon/disk.drd" },
+    { "file": "disk.drd" },
     { "file": "images/live.drd", "read_only": true }
 ]
 ```
@@ -4505,10 +4505,10 @@ cp /mnt/host/notes.txt .
 In the [machine file](#vm-config):
 
 ```json
-"shared_folder": { "path": "../shared", "writable": true }
+"shared_folder": { "path": "../../shared", "writable": true }
 ```
 
-Without `writable` the guest can only read. Without `shared_folder` there's none, which is the default. A relative path starts from the directory the tool is run in. Don't put the folder in `bin/`, because `./build release` deletes that.
+Without `writable` the guest can only read. Without `shared_folder` there's none, which is the default. A relative path starts from the machine file's folder. Don't put the folder in `bin/`, because `./build release` deletes that.
 
 Nothing is copied ahead or kept: each call of the guest is done at once with the host's own files. So a file that you save on the host is there for the guest immediately, and the other way round.
 
@@ -4769,15 +4769,14 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
 
 ```json
 {
-    "bios": "dragon/bios.bin",
-    "cmos": "dragon/cmos.dr",
+    "cmos": "cmos.dr",
     "cpu": {
         "extensions": ["extmov", "extalu", "extfpu"],
         "clock": { "rate": 4500000, "debug_rate": 250000, "fixed": true }
     },
     "memory": { "size_kb": 245696 },
     "disks": [
-        { "file": "dragon/disk.drd" }
+        { "file": "disk.drd" }
     ],
     "disk_interface": { "block_size": 1024 },
     "display": {
@@ -4793,13 +4792,15 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
 }
 ```
 
-Only `bios`, `cmos` and one disk are required. Relative paths start from the directory the tool is run in, which `./build run` makes `bin/`.
+Only `cmos` and one disk are required.
+
+**Paths** start from the machine file's own folder, wherever the tool is run from. So a machine can be one folder with everything in it, which can be moved or copied. A path can also be absolute.
 
 ## The settings
 
 | Setting | Default | |
 |---|---|---|
-| `bios` | **required** | The BIOS image: exactly 16 MiB |
+| `bios` | the one that comes with DragonVM | The BIOS image: exactly 16 MiB. Without it the machine uses `dragon/bios.bin` next to the program, and gets its updates |
 | `cmos` | **required** | The file with the [CMOS](#vm-cmos): 128 bytes |
 | `disks` | **at least one** | The disk images, each `{ "file": "…" }`: the first is disk 0. `"read_only": true`: [nothing can change it](#vm-disk/more-disks-and-read-only-ones) |
 | `disk_interface.block_size` | 1024 | Bytes the [disk interface](#vm-disk) copies per cycle, from 1 to 1048576 |
@@ -4824,7 +4825,7 @@ All problems are printed at once, each with its place:
 
 ```text
 Error: my.dvm: cpu.clock.rate: is -3, must be from 1 to 2000000000
-Error: my.dvm: disks[0].file: is missing
+Error: my.dvm: disks[0].file: there is no such file: /home/me/machines/disk.drd (paths start from the machine file's folder)
 Warning: my.dvm: cpu.clok: unknown name, ignored (known here: extensions, clock)
 ```
 
@@ -4873,12 +4874,14 @@ They're built into `bin/`. The one script to know is `./build`:
 
 | Command | What it does |
 |---|---|
+| `./build dependencies` | Installs [what the build needs](#vm-tools/what-the-dependencies-are) |
 | `./build release`, `./build debug` | From nothing: configures CMake and builds the tools. Deletes `bin/` first |
 | `./build` | Builds what changed |
 | `./build run` | Builds the tools **and** all the guest software (BIOS, Drake, DragonOS, libraries, programs), installs it on the disk image, and starts `dvm` |
 | `./build dbg` | The same, in `ddb` |
 | `./build dbgv` | The same, with the assembler's full output |
-| `./build gdb` | Runs `dvm` under gdb, to find a crash of the machine itself |
+| `./build gdb` | Runs `dvm` under gdb (lldb on macOS), to find a crash of the machine itself |
+| `./build --help` | The rest: building one tool, the number of jobs |
 
 After a run, the disk image, the CMOS and the BIOS are copied from `bin/dragon` back to `extra/dragon`, so files that programs wrote are kept.
 
@@ -4894,12 +4897,14 @@ After a run, the disk image, the CMOS and the BIOS are copied from `bin/dragon` 
 |---|---|
 | `--verbose-load` | Prints what is loaded and configured |
 | `--force-load <file> <offset>` | Puts a program at that offset of the RAM before the start (a DRX is relocated) |
-| `--help` | |
+| `--version`, `--help` | Alone, without a machine file |
 
-The window's title shows the speed the machine actually reaches. `font.bmp` must be in the current directory.
+The window's title shows the speed the machine actually reaches. The tools can be started from any directory: what comes with them (`font.bmp`, `icon.png`, `res/`, `dragon/bios.bin`) is next to them.
 
 ::: What the dependencies are
-A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd`, `ogfx`, `osnd`), libcurl 7.85 or later, OpenSSL 1.1.1 or later. `./build dependencies` helps with installing them.
+A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd`, `ogfx`, `osnd`), libcurl 7.85 or later, OpenSSL 1.1.1 or later. 
+
+`./build dependencies` installs them, on Linux (Arch, Debian, Ubuntu, Fedora and their relatives), macOS (with Homebrew) and Windows (in the UCRT64 shell of MSYS2). The Omnia framework is built from its sources, in `dependencies/`. `dsls` isn't built on Windows.
 :::
 
 ::: The tests
