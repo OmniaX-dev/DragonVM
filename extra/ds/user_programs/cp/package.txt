@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: cp
-version: 0.1.0-1
+version: 0.2.0-1
 summary: Copies files and directories
 depends: libcore, libstd
 install: programs/cp.drx -> /bin/cp

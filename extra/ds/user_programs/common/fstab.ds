@@ -1,0 +1,165 @@
+// fstab.ds - /etc/fstab: what is mounted at every start (dinit runs "mount -a" before the shell).
+// mount and umount use it. A mount is a line of it:
+//
+//     # source         directory      options
+//     disk1p2          /mnt/data
+//     "label:My CD"    "/mnt/my cd"   ro
+//
+// What has a space in it is in double quotes. Everything else in the file (comments, empty lines, lines
+// with mistakes) stays as it is when --save changes it.
+#include(file_args.ds)
+
+const FSTAB: string = "/etc/fstab";
+
+struct FstabLine {
+	var source: std::String;			// "": no mount in this line
+	var path: std::String;
+	var read_only: bool = false;
+	var problem: string = null;			// what is wrong with it
+};
+
+// The word that starts at line[i] (spaces before it: skipped) into word; i goes past it. false: there is
+// none, or a quote isn't closed (problem).
+sub next_word(var line: const ref std::String, var i: ref u32, var word: ref std::String, var out: ref FstabLine) -> bool {
+	word.clear();
+	while (line[i] == ' ' or line[i] == '\t' or line[i] == '\r') i++;
+	if (line[i] == 0 or line[i] == '#')
+		return false;
+	var quoted: bool = line[i] == '"';
+	if (quoted) i++;
+	while (line[i] != 0 and (quoted ? line[i] != '"' : (line[i] != ' ' and line[i] != '\t' and line[i] != '\r'))) {
+		word.addChar(line[i]);
+		i++;
+	}
+	if (quoted and line[i] == 0) {
+		out.problem = "a quote isn't closed";
+		return false;
+	}
+	if (quoted) i++;
+	return true;
+}
+
+sub parse_line(var line: const ref std::String, var out: ref FstabLine) {
+	out.source = "";
+	out.path = "";
+	out.read_only = false;
+	out.problem = null;
+	var i: u32 = 0;
+	var word: std::String;
+	if (not next_word(line, i, word, out))
+		return;
+	out.source = word;
+	if (next_word(line, i, word, out))
+		out.path = word;
+	if (out.problem == null and not out.path.startsWith("/"))
+		out.problem = "the directory is missing, or doesn't start with a /";
+	while (next_word(line, i, word, out)) {
+		if (word == "ro")
+			out.read_only = true;
+		else if (not (word == "rw"))
+			out.problem = "unknown option (ro: read only, rw)";
+	}
+}
+
+// The lines of the file. A file that isn't there is an empty one.
+sub read_fstab(var lines: ref std::Vector<std::String>) -> i32 {
+	var r: i32 = std::fs::read_lines(FSTAB, lines);
+	return r == std::FsErrors.NotFound ? std::Ok : r;
+}
+// Put in place complete: a machine switched off meanwhile has the old one.
+sub write_fstab(var lines: const ref std::Vector<std::String>) -> i32 {
+	const NEW: string = "/etc/fstab.new";
+	var r: i32 = std::fs::make_dirs("/etc");
+	if (r >= 0)
+		r = std::fs::write_lines(NEW, lines);
+	if (r >= 0) {
+		r = std::fs::rename(NEW, FSTAB, true);
+		if (r < 0)
+			std::fs::remove(NEW);
+	}
+	return r;
+}
+
+// Are these the same partition ("disk1p2" and its label)?
+sub same_source(var a: const ref std::String, var b: const ref std::String) -> bool {
+	if (a == b)
+		return true;
+	var name_a: std::String;
+	var name_b: std::String;
+	return std::fs::find_source(a, name_a) >= 0 and std::fs::find_source(b, name_b) >= 0 and name_a == name_b;
+}
+
+sub add_word(var line: ref std::String, var word: const ref std::String) {
+	if (word.indexOf(cast<u8>(' ')) >= 0 or word.indexOf(cast<u8>('\t')) >= 0 or word.startsWith("#"))
+		line.add("\"").add(word).add("\"");
+	else
+		line.add(word);
+}
+
+// source at path (absolute) from the next start on, instead of what the file says of either of them.
+sub save_mount(var source: const ref std::String, var path: const ref std::String, var read_only: bool) -> i32 {
+	if (source.indexOf(cast<u8>('"')) >= 0 or path.indexOf(cast<u8>('"')) >= 0 or path.indexOf(cast<u8>('\n')) >= 0)
+		return std::SystemErrors.InvalidArgument;		// (the file can't say it)
+	var lines: std::Vector<std::String>;
+	var r: i32 = read_fstab(lines);
+	if (r < 0)
+		return r;
+	if (lines.empty())
+		lines.push("# What is mounted at every start: source, directory, options (ro: read only)");
+	var text: std::String;
+	add_word(text, source);
+	text.addChar(' ');
+	add_word(text, path);
+	if (read_only)
+		text.add(" ro");
+
+	var kept: std::Vector<std::String>;
+	var placed: bool = false;
+	for (const ref line in lines) {
+		var entry: FstabLine;
+		parse_line(line, entry);
+		if (entry.problem == null and not entry.source.empty() and (entry.path == path or same_source(entry.source, source))) {
+			if (not placed)
+				kept.push(text);
+			placed = true;
+		}
+		else
+			kept.push(line);
+	}
+	if (not placed)
+		kept.push(text);
+	return write_fstab(kept);
+}
+// 1: there was a line for path (absolute), and it is gone. 0: there was none.
+sub forget_mount(var path: const ref std::String) -> i32 {
+	var lines: std::Vector<std::String>;
+	var r: i32 = read_fstab(lines);
+	if (r < 0)
+		return r;
+	var kept: std::Vector<std::String>;
+	for (const ref line in lines) {
+		var entry: FstabLine;
+		parse_line(line, entry);
+		if (entry.problem != null or entry.source.empty() or not (entry.path == path))
+			kept.push(line);
+	}
+	if (kept.size() == lines.size())
+		return 0;
+	r = write_fstab(kept);
+	return r < 0 ? r : 1;
+}
+
+// Is source mounted at path (absolute) now?
+sub is_mounted(var source: const ref std::String, var path: const ref std::String, var read_only: ref bool) -> bool {
+	var name: std::String;
+	var mounts: std::Vector<std::fs::MountInfo>;
+	if (std::fs::find_source(source, name) < 0 or std::fs::list_mounts(mounts) < 0)
+		return false;
+	for (const ref m in mounts) {
+		if (name == &m.source[0] and path == &m.path[0]) {
+			read_only = m.read_only != 0;
+			return true;
+		}
+	}
+	return false;
+}

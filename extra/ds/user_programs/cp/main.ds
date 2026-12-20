@@ -6,59 +6,7 @@
 //
 // A file that is there already is replaced; -i asks first. A directory that is there already gets
 // what is missing in it. Copies keep the permissions and the date of the last change.
-#include(../common/file_args.ds)
-
-sub copy_one(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
-	if (std::fs::equivalent(from, target)) {
-		complain(from, "is the same file as the copy");
-		return;
-	}
-	if (std::fs::is_dir(target)) {
-		complain(target, "is a directory, and can't be replaced by a file");
-		return;
-	}
-	if (not may_replace(target))
-		return;
-	var r: i32 = std::fs::copy_file(from, target, true);
-	if (r < 0)
-		complain(from, r);
-	else if (not std::fs::is_device(target))
-		copy_attributes(from, target);
-}
-// The permissions and the date of the last change.
-sub copy_attributes(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
-	var info: std::fs::FileInfo;
-	var r: i32 = std::fs::stat(from, info);
-	if (r >= 0)
-		r = std::fs::set_attributes(target, info.permissions, info.modified);
-	if (r < 0)
-		complain(target, r);
-}
-
-// What can't be copied is said, and the rest is copied anyway.
-sub copy_directory(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
-	var entries: std::Vector<std::fs::DirEntry>;
-	var r: i32 = std::fs::list_dir(from, entries);
-	if (r < 0) {
-		complain(from, r);
-		return;
-	}
-	r = std::fs::make_dir(target);
-	var is_new: bool = r >= 0;
-	if (r < 0 and not std::fs::is_dir(target)) {
-		complain(target, r);
-		return;
-	}
-	for (const ref e in entries) {
-		var name: string = &e.name[0];
-		if (e.type == std::fs::FileTypes.Directory)
-			copy_directory(from / name, target / name);
-		else
-			copy_one(from / name, target / name);
-	}
-	if (is_new)
-		copy_attributes(from, target);			// (now: what is put in it changes its date)
-}
+#include(../common/copy.ds)
 
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_args.program = "cp";

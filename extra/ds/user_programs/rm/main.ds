@@ -4,30 +4,8 @@
 //     rm -r docs                 a directory, with everything in it
 //
 // -i asks before each one, -f says nothing about those that don't exist. It never removes "/", or
-// the directory you are in.
+// the directory you are in, and never goes into what is mounted somewhere (mount).
 #include(../common/file_args.ds)
-
-// What can't be removed is said, and the rest is removed anyway.
-sub remove_tree(var path: const ref std::fs::Path) {
-	if (std::fs::is_dir(path)) {
-		var before: i32 = g_status;
-		g_status = 0;
-		var entries: std::Vector<std::fs::DirEntry>;
-		var r: i32 = std::fs::list_dir(path, entries);
-		if (r < 0)
-			complain(path, r);
-		for (const ref e in entries) {
-			var name: string = &e.name[0];
-			remove_tree(path / name);
-		}
-		if (g_status != 0)
-			return;								// (something is still in it, and the user knows)
-		g_status = before;
-	}
-	var r: i32 = std::fs::remove(path);
-	if (r < 0)
-		complain(path, r);
-}
 
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_args.program = "rm";

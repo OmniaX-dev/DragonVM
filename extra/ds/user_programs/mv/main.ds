@@ -4,8 +4,29 @@
 //     mv a.txt docs backup       into a directory
 //
 // A file that is there already is replaced (-i asks first), a directory never. The contents aren't
-// copied: only the names change, so it takes the same time for a big file as for a small one.
-#include(../common/file_args.ds)
+// copied: only the names change, so it takes the same time for a big file as for a small one. Only
+// to another file system (mount) it is a copy, and the old one is removed when all of it is there.
+#include(../common/copy.ds)
+
+sub move_by_copy(var source: const ref std::fs::Path, var target: const ref std::fs::Path) {
+	var fs: std::fs::FsInfo;
+	if (std::fs::stat_fs(source, fs) >= 0 and fs.read_only != 0) {
+		complain(source, "is on a read-only file system (cp copies it)");
+		return;
+	}
+	var before: i32 = g_status;
+	g_status = 0;
+	if (std::fs::is_dir(source))
+		copy_directory(source, target);
+	else
+		copy_one(source, target, true);
+	if (g_status != 0) {
+		complain(source, "wasn't copied completely, and is still there");
+		return;
+	}
+	g_status = before;
+	remove_tree(source);
+}
 
 sub move(var from: const ref std::fs::Path, var target: const ref std::fs::Path) {
 	var source: std::fs::Path = std::fs::absolute(from);
@@ -35,7 +56,11 @@ sub move(var from: const ref std::fs::Path, var target: const ref std::fs::Path)
 	if (not may_replace(target))
 		return;
 	var r: i32 = std::fs::rename(source, target, true);
-	if (r < 0)
+	if (r == std::FileErrors.CrossDevice)
+		move_by_copy(source, target);
+	else if (r == std::FileErrors.Busy and is_mount_point(source))
+		complain(from, "something is mounted there (umount it first)");
+	else if (r < 0)
 		complain(from, r);
 }
 

@@ -1,5 +1,4 @@
-// Directories and the file system: list, create, remove, rename, link (paths on the root file
-// system). The system calls, and what is built on them in user space (make_dirs, remove_all,
+// Directories and the file system: list, create, remove, rename, link. The system calls, and what is built on them in user space (make_dirs, remove_all,
 // list_dir, exists, is_file, is_dir):
 //
 //     std::fs::make_dirs("/home/snake");          // and the missing directories above it
@@ -40,12 +39,13 @@ namespace std::fs {
 	// file or the new one, even if the machine stops halfway. So this saves a file safely:
 	//     r = write_text("/home/a.txt.new", text);
 	//     if (r >= 0) r = rename("/home/a.txt.new", "/home/a.txt", true);
-	// (Busy: a process has the old one open. IsDir / NotDir: only files replace files.)
+	// (Busy: a process has the old one open. IsDir / NotDir: only files replace files. CrossDevice: to
+	// is on another file system, see mount.ds: copy it there, and remove the old one.)
 	inline sub rename(var from: const ref std::String, var to: const ref std::String, var replace: bool = false) -> i32 {
 		return syscall4(SystemCalls.Rename, cast<u32>(from.c_str()), cast<u32>(to.c_str()), replace ? RenameFlags.Replace : 0);
 	}
 	// A second name for a file (a hard link: removing one name keeps the other). Not for
-	// directories.
+	// directories, nor on another file system (CrossDevice).
 	inline sub link(var existing: const ref std::String, var new_path: const ref std::String) -> i32 {
 		return syscall4(SystemCalls.Link, cast<u32>(existing.c_str()), cast<u32>(new_path.c_str()));
 	}
@@ -140,24 +140,39 @@ namespace std::fs {
 	}
 
 	// A file, or a directory with everything in it ("rm -r"). Careful: nothing asks for
-	// confirmation. Stops at the first error (what was removed until then stays removed).
+	// confirmation. Stops at the first error (what was removed until then stays removed). It never goes
+	// into another file system that is mounted at or in it (Busy, with nothing of that one removed).
 	sub remove_all(var path: const ref std::String) -> i32 {
-		if (not is_dir(path))
+		var info: FileInfo;
+		var parent: std::String = path;
+		parent.add("/..");
+		if (stat(path, info) >= 0 and info.type != FileTypes.Directory)
 			return remove(path);
-		// The names first, with the directory closed (an fd per level would run out of fds).
-		var entries: std::Vector<DirEntry>;
-		var r: i32 = list_dir(path, entries);
-		if (r < 0)
-			return r;
-		for (const ref e in entries) {
-			var child: std::String = path;
-			if (not child.endsWith("/"))
-				child.addChar('/');
-			child.add(&e.name[0]);
-			r = remove_all(child);
+		var r: i32 = stat(parent, info);
+		return r < 0 ? r : __internal::remove_tree(path, info.file_system);
+	}
+	namespace __internal {
+		sub remove_tree(var path: const ref std::String, var file_system: u8) -> i32 {
+			var info: FileInfo;
+			if (stat(path, info) >= 0 and info.file_system != file_system)
+				return FileErrors.Busy;
+			if (not is_dir(path))
+				return remove(path);
+			// The names first, with the directory closed (an fd per level would run out of fds).
+			var entries: std::Vector<DirEntry>;
+			var r: i32 = list_dir(path, entries);
 			if (r < 0)
 				return r;
+			for (const ref e in entries) {
+				var child: std::String = path;
+				if (not child.endsWith("/"))
+					child.addChar('/');
+				child.add(&e.name[0]);
+				r = remove_tree(child, file_system);
+				if (r < 0)
+					return r;
+			}
+			return remove(path);
 		}
-		return remove(path);
 	}
 }

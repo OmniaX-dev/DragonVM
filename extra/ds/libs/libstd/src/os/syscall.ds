@@ -44,6 +44,10 @@ namespace std {
 		Link = 0x0505,
 		StatFs = 0x0506,
 		SetAttributes = 0x0507,
+		Mount = 0x0508,
+		Unmount = 0x0509,
+		MountInfo = 0x050A,
+		PartitionInfo = 0x050B,
 
 		SysInfo = 0x0600,
 		ProcessList = 0x0601,

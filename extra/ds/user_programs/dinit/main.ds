@@ -2,6 +2,20 @@
 
 // What runs on the screen ("/bin/snake": only the game).
 const PROGRAM: string = "/bin/wingsh";
+const MOUNT: string = "/bin/mount";
+
+// What /etc/fstab says ("mount -a"). Whatever goes wrong, mount says it and the start goes on.
+sub mount_all() {
+	var args: std::Vector<std::String>;
+	args.push("-a");
+	var pid: i32 = std::spawn(MOUNT, args);
+	if (pid < 0) {
+		std::err.print("dinit: ").print(MOUNT).print(": ").println(std::error_name(pid));
+		return;
+	}
+	var code: i32 = 0;
+	std::wait(pid, code);
+}
 
 sub main() -> i32 {
 	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Write);   // the card is dinit's now
@@ -9,7 +23,8 @@ sub main() -> i32 {
 	// What every process starts with (each one gets a copy from the one that starts it).
 	std::env::set("PATH", "/bin");
 	std::env::set("HOME", "/home");
-	std::fs::set_cwd("/home");
+	mount_all();
+	std::fs::set_cwd("/home");			// (after it: /home may be one of them)
 
 	while (true) {
 		var pid: i32 = std::spawn(PROGRAM, std::Vector<std::String>.new(), true);

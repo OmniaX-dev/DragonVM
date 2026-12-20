@@ -1,0 +1,78 @@
+// The file systems: which there are, and mounting others. A mounted one is seen at a directory, like
+// any other part of the tree:
+//
+//     std::fs::make_dirs("/mnt/cd");
+//     var r: i32 = std::fs::mount("disk1p2", "/mnt/cd");     // the machine's 2nd disk, its 2nd partition
+//     ...
+//     std::fs::unmount("/mnt/cd");
+//
+// Sources: "disk<n>p<m>" (disks from 0, partitions from 1; list_partitions has them all),
+// "label:<text>", the partition with that label (also when the disks are in another order), and
+// "host", the host's shared folder (the kernel puts it at /mnt/host when the machine starts).
+#include(syscall.ds)
+#include(../containers.ds)
+
+namespace std::fs {
+	// source at path: an existing directory, which shows what is in the source from then on (what was in
+	// it is back after unmount). read_only: nothing can change it (a read-only disk always is).
+	// NoPartition: there is no such source. Unsupported: it has no file system that DragonOS knows.
+	// AlreadyMounted: it is, somewhere else. Busy: something is mounted at path. Ambiguous: more than
+	// one partition has that label.
+	sub mount(var source: const ref std::String, var path: const ref std::String, var read_only: bool = false) -> i32 {
+		var name: std::String;
+		var r: i32 = find_source(source, name);
+		if (r < 0)
+			return r;
+		return syscall4(SystemCalls.Mount, cast<u32>(name.c_str()), cast<u32>(path.c_str()), read_only ? MountFlags.ReadOnly : 0);
+	}
+	// The name that the system has for a source, as in MountInfo: "label:Files" is "disk1p2", the others
+	// stay as they are (also wrong ones). NoPartition: none has that label. Ambiguous: several have it.
+	sub find_source(var source: const ref std::String, var name: ref std::String) -> i32 {
+		const LABEL: string = "label:";
+		name = source;
+		if (not source.startsWith(LABEL))
+			return Ok;
+		var label: std::String = source.new_substr(std::strlen(LABEL));
+		var partitions: std::Vector<PartitionInfo>;
+		var r: i32 = list_partitions(partitions);
+		if (r < 0)
+			return r;
+		var found: u32 = 0;
+		for (const ref p in partitions) {
+			if (not label.empty() and label == &p.label[0]) {
+				name = &p.source[0];
+				found++;
+			}
+		}
+		return found == 1 ? Ok : (found == 0 ? FileErrors.NoPartition : FileErrors.Ambiguous);
+	}
+	// What is mounted at path. Busy: something of it is open, or is a program's working directory.
+	inline sub unmount(var path: const ref std::String) -> i32 {
+		return syscall4(SystemCalls.Unmount, cast<u32>(path.c_str()));
+	}
+
+	// The file systems there are, "/" first, into out (replacing what it had): how many, or an error.
+	sub list_mounts(var out: ref std::Vector<MountInfo>) -> i32 {
+		out.clear();
+		var info: MountInfo;
+		var r: i32 = syscall4(SystemCalls.MountInfo, 0, cast<u32>(&info));
+		while (r > 0) {
+			if (not out.push(info))
+				return SystemErrors.NoMemory;
+			r = syscall4(SystemCalls.MountInfo, out.size(), cast<u32>(&info));
+		}
+		return r < 0 ? r : cast<i32>(out.size());
+	}
+	// The partitions of the machine's disks, mounted or not.
+	sub list_partitions(var out: ref std::Vector<PartitionInfo>) -> i32 {
+		out.clear();
+		var info: PartitionInfo;
+		var r: i32 = syscall4(SystemCalls.PartitionInfo, 0, cast<u32>(&info));
+		while (r > 0) {
+			if (not out.push(info))
+				return SystemErrors.NoMemory;
+			r = syscall4(SystemCalls.PartitionInfo, out.size(), cast<u32>(&info));
+		}
+		return r < 0 ? r : cast<i32>(out.size());
+	}
+}

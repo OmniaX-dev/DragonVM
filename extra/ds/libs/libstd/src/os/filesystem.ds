@@ -106,7 +106,7 @@ namespace std::fs {
 			return false;
 		if (info_a.inode == 0 or info_b.inode == 0)			// (devices have no inode: their names)
 			return info_a.inode == info_b.inode and absolute(a) == absolute(b);
-		return info_a.inode == info_b.inode;
+		return info_a.inode == info_b.inode and info_a.file_system == info_b.file_system;
 	}
 	// A file's bytes, or an error (IsDir, ...).
 	sub file_size(var path: const ref std::String) -> i32 {

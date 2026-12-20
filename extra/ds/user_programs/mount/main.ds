@@ -1,0 +1,152 @@
+// mount: shows the file systems there are, or puts another one at a directory.
+//
+//     mount                      what is mounted, and what could be
+//     mount disk1p2 /mnt/cd      the 2nd partition of the machine's 2nd disk
+//     mount -r disk1p2 /mnt/cd   so that nothing can change it
+//     mount label:Files /mnt/a   the partition with that label
+//     mount host /mnt/host       the host's shared folder (it is there when the machine starts)
+//     mount --save ...           also at every start from now on (a line in /etc/fstab: fstab.ds)
+//     mount -a                   everything in /etc/fstab (dinit does it at the start)
+//
+// The directory must exist; what is in it is hidden until umount.
+#include(../common/fstab.ds)
+
+const TEXT: u8 = std::video::Colors.White;
+const INFO: u8 = std::video::Colors.Gray;
+
+sub show_mounts() {
+	var mounts: std::Vector<std::fs::MountInfo>;
+	var r: i32 = std::fs::list_mounts(mounts);
+	if (r < 0)
+		complain("mounts", r);
+	for (const ref m in mounts) {
+		var source: std::String = &m.source[0];
+		var path: std::String = &m.path[0];
+		std::out.fg(std::video::Colors.Sky).print(path.addRightPadding(20)).fg(TEXT).print(source.addRightPadding(10)).fg(INFO);
+		var info: std::fs::FsInfo;
+		r = std::fs::stat_fs(&m.path[0], info);
+		if (r < 0)
+			std::out.print(std::error_name(r));
+		else {
+			// (The shared folder's disk may be bigger than what 32 bits can say.)
+			var most: u32 = 0xFFFFFFFF;
+			var size: u8[24];
+			std::format_size(info.free_bytes, &size[0]);
+			std::out.print(info.free_bytes == most ? "over 4 GiB" : cast<string>(&size[0])).print(" free");
+			if (info.total_bytes != most) {
+				std::format_size(info.total_bytes, &size[0]);
+				std::out.print(" of ").print(cast<string>(&size[0]));
+			}
+		}
+		std::out.println(m.read_only != 0 ? ", read only" : "").fg(TEXT);
+	}
+}
+// The partitions that aren't mounted.
+sub show_partitions() {
+	var partitions: std::Vector<std::fs::PartitionInfo>;
+	var r: i32 = std::fs::list_partitions(partitions);
+	if (r < 0)
+		complain("partitions", r);
+	var first: bool = true;
+	for (const ref p in partitions) {
+		if (p.mounted != 0)
+			continue;
+		if (first)
+			std::out.nl().println("Not mounted:");
+		first = false;
+		var source: std::String = &p.source[0];
+		var label: std::String = &p.label[0];
+		var size: u8[24];
+		std::format_size(p.size, &size[0]);
+		std::out.print(source.addRightPadding(10)).print(label.addRightPadding(20)).fg(INFO).print(cast<string>(&size[0]));
+		std::out.print(p.read_only != 0 ? ", read only" : "").println(p.has_files != 0 ? "" : ", no file system").fg(TEXT);
+	}
+}
+
+// What went wrong with mounting source at path.
+sub complain_mount(var source: const ref std::String, var path: const ref std::String, var r: i32) {
+	if (r == std::FileErrors.NoPartition)
+		complain(source, "there is no such partition (mount shows them)");
+	else if (r == std::FileErrors.Ambiguous)
+		complain(source, "more than one partition has that label");
+	else if (r == std::FsErrors.Unsupported)
+		complain(source, "has no file system that can be mounted");
+	else if (r == std::FileErrors.NotConnected)
+		complain(source, "the machine has no shared folder (shared_folder in its configuration)");
+	else if (r == std::FileErrors.AlreadyMounted)
+		complain(source, r);
+	else if (r == std::FileErrors.Busy)
+		complain(path, "something is mounted there already");
+	else
+		complain(path, r);
+}
+
+// -a. One that can't be mounted is said, and doesn't stop the others.
+sub mount_all() {
+	var lines: std::Vector<std::String>;
+	var r: i32 = read_fstab(lines);
+	if (r < 0)
+		complain(FSTAB, r);
+	for (var i: u32 = 0; i < lines.size(); i++) {
+		var entry: FstabLine;
+		parse_line(lines[i], entry);
+		if (entry.problem != null) {
+			var number: u8[12];
+			var place: std::String = FSTAB;
+			place.add(" line ").add(cast<string>(std::utoa(i + 1, &number[0])));
+			complain(place, entry.problem);
+			continue;
+		}
+		var read_only: bool = false;
+		if (entry.source.empty() or is_mounted(entry.source, entry.path, read_only))
+			continue;
+		r = std::fs::mount(entry.source, entry.path, entry.read_only);
+		if (r < 0)
+			complain_mount(entry.source, entry.path, r);
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "mount";
+	var valid: bool = g_args.read(argc, argv, "rsa");
+	var bare: bool = g_args.names.empty() and not g_args.has('r') and not g_args.has('s');
+	if (valid and bare) {
+		if (g_args.has('a'))
+			mount_all();
+		else {
+			show_mounts();
+			show_partitions();
+		}
+		return g_status;
+	}
+	if (not valid or g_args.has('a') or g_args.names.size() != 2) {
+		std::err.println("Usage: mount [-r] [--save] <source> <directory>").println("       mount      shows what is mounted, and the sources there are");
+		std::err.println("       mount -a   mounts what is in /etc/fstab").println("  -r          read only").println("  -s, --save  at every start from now on (in /etc/fstab)");
+		return 2;
+	}
+	const ref source = g_args.names[0];
+	var path: std::fs::Path = std::fs::absolute(g_args.names[1]);
+	var save: bool = g_args.has('s');
+	if (save and source == "host") {
+		complain(source, "can't be saved: it is at /mnt/host at every start, if the machine has one");
+		return g_status;
+	}
+	var read_only: bool = false;
+	var r: i32 = std::fs::mount(source, path, g_args.has('r'));
+	// (To save one that is there already.)
+	if (r == std::FileErrors.AlreadyMounted and save and is_mounted(source, path, read_only) and (read_only or not g_args.has('r')))
+		r = std::Ok;
+	if (r < 0) {
+		complain_mount(source, path, r);
+		return g_status;
+	}
+	if (save) {
+		r = save_mount(source, path, g_args.has('r'));
+		if (r < 0) {
+			var text: std::String = "mounted, but not saved: ";
+			text.add(std::error_name(r));
+			complain(FSTAB, text);
+		}
+	}
+	return g_status;
+}

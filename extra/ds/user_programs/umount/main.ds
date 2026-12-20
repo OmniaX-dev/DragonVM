@@ -1,0 +1,33 @@
+// umount: takes away what mount put at a directory.
+//
+//     umount /mnt/cd
+//     umount --save /mnt/cd     and not mounted at the next start either (its line in /etc/fstab goes)
+//
+// Not while a program has something of it open, or is in one of its directories (the shell too: cd out
+// of it first).
+#include(../common/fstab.ds)
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "umount";
+	if (not g_args.read(argc, argv, "s") or g_args.names.empty()) {
+		std::err.println("Usage: umount [--save] <directory> ...").println("  -s, --save  not at the next start either (out of /etc/fstab)");
+		return 2;
+	}
+	for (const ref path in g_args.names) {
+		var r: i32 = std::fs::unmount(path);
+		if (g_args.has('s') and (r >= 0 or r == std::FileErrors.NotMounted or r == std::FsErrors.NotFound)) {
+			var forgot: i32 = forget_mount(std::fs::absolute(path));
+			if (forgot < 0)
+				complain(FSTAB, forgot);
+			if (forgot != 0)
+				continue;						// (it was only in the file: that is fine too)
+		}
+		if (r == std::FileErrors.NotMounted)
+			complain(path, "nothing is mounted there");
+		else if (r == std::FileErrors.Busy)
+			complain(path, "is in use (an open file, a working directory, a mount in it)");
+		else if (r < 0)
+			complain(path, r);
+	}
+	return g_status;
+}

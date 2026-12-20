@@ -9,6 +9,7 @@ struct Arguments {
 	var options: std::String;
 	var names: std::Vector<std::fs::Path>;
 
+	// "--save" is the same as "-s", for the programs that know it.
 	// false: there is an option that isn't one of the letters in known.
 	sub read(var argc: u32, var argv: u8**, var known: string) -> bool {
 		var only_names: bool = false;
@@ -18,6 +19,8 @@ struct Arguments {
 				this->names.push(std::fs::Path.new(arg));
 			else if (arg == "--")
 				only_names = true;
+			else if (arg == "--save" and has_letter(known, 's'))
+				this->options.addChar('s');
 			else {
 				for (var k: u32 = 1; k < arg.len(); k++) {
 					if (not has_letter(known, arg[k]))
@@ -107,6 +110,41 @@ sub find_target(var from: const ref std::fs::Path, var to: const ref std::fs::Pa
 sub remember(var target: const ref std::fs::Path) {
 	var copy: std::fs::Path = target;
 	g_done.push(copy);
+}
+
+// Is something mounted at path (a directory)? Then it is on another file system than the one above it.
+sub is_mount_point(var path: const ref std::fs::Path) -> bool {
+	var here: std::fs::FileInfo;
+	var above: std::fs::FileInfo;
+	return std::fs::stat(path, here) >= 0 and here.type == std::fs::FileTypes.Directory
+		and std::fs::stat(path / "..", above) >= 0 and here.file_system != above.file_system;
+}
+
+// A file, or a directory with everything in it. What can't be removed is said, and the rest is removed
+// anyway; what is mounted in it is left alone.
+sub remove_tree(var path: const ref std::fs::Path) {
+	if (is_mount_point(path)) {
+		complain(path, "something is mounted there (umount it first)");
+		return;
+	}
+	if (std::fs::is_dir(path)) {
+		var before: i32 = g_status;
+		g_status = 0;
+		var entries: std::Vector<std::fs::DirEntry>;
+		var r: i32 = std::fs::list_dir(path, entries);
+		if (r < 0)
+			complain(path, r);
+		for (const ref e in entries) {
+			var name: string = &e.name[0];
+			remove_tree(path / name);
+		}
+		if (g_status != 0)
+			return;								// (something is still in it, and the user knows)
+		g_status = before;
+	}
+	var r: i32 = std::fs::remove(path);
+	if (r < 0)
+		complain(path, r);
 }
 
 // -i: may the file at target go?

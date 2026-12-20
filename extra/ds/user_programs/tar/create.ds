@@ -3,12 +3,14 @@
 // A file with more than one name: the others are only links to the first.
 struct LinkedFile {
 	var inode: u32 = 0;
+	var file_system: u8 = 0;
 	var name: std::String;
 };
 
 class Creator {
 	priv var m_out: ArchiveOutput*;
-	priv var m_archive: u32 = 0;			// the archive's own inode: it doesn't go into itself
+	priv var m_archive: u32 = 0;			// the archive's own inode: it doesn't go into itself ...
+	priv var m_archive_fs: u8 = 0;			// ... and the file system it is on
 	priv var m_linked: std::Vector<LinkedFile>;
 	priv var m_buffer: u8*;
 
@@ -16,8 +18,10 @@ class Creator {
 		m_out = &out;
 		m_buffer = cast<u8*>(std::malloc(COPY));
 		var info: std::fs::FileInfo;
-		if (std::fs::fstat(out.fd, info) >= 0)
+		if (std::fs::fstat(out.fd, info) >= 0) {
 			m_archive = info.inode;
+			m_archive_fs = info.file_system;
+		}
 	}
 
 	// What the user named, and everything in it when it is a directory.
@@ -82,13 +86,13 @@ class Creator {
 			complain(path, "is a device, and isn't put in the archive");
 			return;
 		}
-		if (info.inode == m_archive) {
+		if (info.inode == m_archive and info.file_system == m_archive_fs) {
 			note(path, "is the archive itself: left out");
 			return;
 		}
 		if (info.links > 1) {
 			for (const ref other in m_linked) {
-				if (other.inode == info.inode) {
+				if (other.inode == info.inode and other.file_system == info.file_system) {
 					e.type = TarTypes.HardLink;
 					e.link = other.name;
 					put_entry(e);
@@ -97,6 +101,7 @@ class Creator {
 			}
 			var linked: LinkedFile;
 			linked.inode = info.inode;
+			linked.file_system = info.file_system;
 			linked.name = name;
 			m_linked.push(linked);
 		}
