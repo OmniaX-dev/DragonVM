@@ -1,0 +1,11 @@
+{
+  "name": "dragonos-arc-repo",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dragon-repo"
+  },
+  "routes": [
+    { "pattern": "repo.dragonvm.org", "custom_domain": true }
+  ],
+  "workers_dev": false
+}
