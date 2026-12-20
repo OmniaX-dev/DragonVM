@@ -117,6 +117,7 @@ namespace std::fs {
 		return info.type == FileTypes.Directory ? FsErrors.IsDir : cast<i32>(info.size);
 	}
 	// When it was last written, in seconds (Unix time, for std::time::DateTime), into out.
+	// (set_last_write_time, in dir.ds, changes it.)
 	sub last_write_time(var path: const ref std::String, var out: ref u32) -> i32 {
 		var info: FileInfo;
 		var r: i32 = stat(path, info);
@@ -239,13 +240,16 @@ namespace std::fs {
 		}
 	}
 
-	// The file's contents to another file. to is the new file's path, not the directory to put it
+	// The file's contents to another file, with its permissions (the date is today's). to is the new file's path, not the directory to put it
 	// in. Exists if it's there, unless overwrite. A copy that fails halfway is removed.
 	sub copy_file(var from: const ref std::String, var to: const ref std::String, var overwrite: bool = false) -> i32 {
-		var type: FileTypes = type_of(from);
-		if (type == FileTypes.Directory)
+		var info: FileInfo;
+		var found: i32 = stat(from, info);
+		if (found < 0)
+			return found;
+		if (info.type == FileTypes.Directory)
 			return FsErrors.IsDir;
-		if (type == FileTypes.Device)
+		if (info.type == FileTypes.Device)
 			return FileErrors.NotSupported;
 		if (equivalent(from, to))
 			return FsErrors.Exists;				// (the same file: writing to it would empty it first)
@@ -269,6 +273,8 @@ namespace std::fs {
 		r = __internal::finish(out, r);
 		if (r < 0)
 			remove(to);
+		else if (not is_device(to))
+			r = set_permissions(to, info.permissions);
 		return r;
 	}
 	// A file, or a directory with everything in it ("cp -r"). to is the copy's path; a directory

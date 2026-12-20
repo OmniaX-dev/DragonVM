@@ -270,6 +270,10 @@ namespace dfs
 	i32 rename(Volume* vol, const u8* from, const u8* to, bool replace = false);
 	i32 link(Volume* vol, const u8* existing, const u8* new_path);
 	i32 stat(Volume* vol, const u8* path, Inode* out, u32* out_ino);
+	// Which ones set_attributes sets (the guest's std::fs::Attributes).
+	constexpr u32 AttributePermissions = 0x01;
+	constexpr u32 AttributeModified = 0x02;
+	i32 set_attributes(Volume* vol, const u8* path, u32 which, u16 perm, u32 mtime);
 	i32 chmod(Volume* vol, const u8* path, u16 perm);
 	i32 chown(Volume* vol, const u8* path, u16 uid, u16 gid);
 

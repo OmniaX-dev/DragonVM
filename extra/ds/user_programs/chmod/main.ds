@@ -1,0 +1,123 @@
+// chmod: changes the permissions of files and directories.
+//
+//     chmod 755 run.sh           rwxr-xr-x: a digit for the owner, the group and the others, each
+//                                the sum of 4 (read), 2 (write) and 1 (execute)
+//     chmod +x run.sh            adds one (-x takes it away, =rx sets exactly these)
+//     chmod u+w,go-w notes.txt   only for some: u the owner, g the group, o the others, a all
+//     chmod -R go-rwx docs       also everything in it
+//
+// X is x, but only for directories, and for files that somebody may execute already. (DragonOS
+// keeps the permissions, and doesn't enforce them yet.)
+#include(../common/file_args.ds)
+
+var g_mode: std::String;
+var g_recursive: bool = false;
+
+// The permissions that g_mode makes of old, into out. false: it makes no sense.
+sub new_permissions(var old: u32, var directory: bool, var out: ref u32) -> bool {
+	out = 0;
+	if (g_mode[0] >= '0' and g_mode[0] <= '7') {
+		if (g_mode.len() > 4)
+			return false;
+		for (var i: u32 = 0; i < g_mode.len(); i++) {
+			if (g_mode[i] < '0' or g_mode[i] > '7')
+				return false;
+			out = (out << 3) | cast<u32>(g_mode[i] - '0');
+		}
+		return true;
+	}
+	out = old;
+	var i: u32 = 0;
+	while (true) {
+		// Whose: u is the top 3 bits, o the last ones.
+		var who: u32 = 0;
+		while (g_mode[i] == 'u' or g_mode[i] == 'g' or g_mode[i] == 'o' or g_mode[i] == 'a') {
+			switch (g_mode[i]) {
+				is 'u' { who |= 0x1C0; }
+				is 'g' { who |= 0x038; }
+				is 'o' { who |= 0x007; }
+				else { who |= 0x1FF; }
+			}
+			i++;
+		}
+		if (who == 0)
+			who = 0x1FF;
+		// What: one or more of "+x", "-rw", "=r".
+		if (g_mode[i] != '+' and g_mode[i] != '-' and g_mode[i] != '=')
+			return false;
+		while (g_mode[i] == '+' or g_mode[i] == '-' or g_mode[i] == '=') {
+			var operation: u8 = g_mode[i];
+			i++;
+			var bits: u32 = 0;				// (for all three at once: 0x124 is r--r--r--)
+			while (g_mode[i] == 'r' or g_mode[i] == 'w' or g_mode[i] == 'x' or g_mode[i] == 'X') {
+				if (g_mode[i] == 'r')
+					bits |= 0x124;
+				else if (g_mode[i] == 'w')
+					bits |= 0x092;
+				else if (g_mode[i] == 'x' or directory or (old & 0x049) != 0)
+					bits |= 0x049;
+				i++;
+			}
+			bits &= who;
+			if (operation == '+')
+				out |= bits;
+			else if (operation == '-')
+				out &= ~bits;
+			else
+				out = (out & ~who) | bits;
+		}
+		if (g_mode[i] == 0)
+			return true;
+		if (g_mode[i] != ',')
+			return false;
+		i++;
+	}
+	return false;
+}
+
+sub change(var path: const ref std::fs::Path) {
+	var info: std::fs::FileInfo;
+	var r: i32 = std::fs::stat(path, info);
+	if (r < 0) {
+		complain(path, r);
+		return;
+	}
+	var directory: bool = info.type == std::fs::FileTypes.Directory;
+	var permissions: u32 = 0;
+	new_permissions(info.permissions, directory, permissions);
+	r = std::fs::set_permissions(path, cast<u16>(permissions));
+	if (r < 0)
+		complain(path, r);
+	if (not directory or not g_recursive)
+		return;
+	var entries: std::Vector<std::fs::DirEntry>;
+	r = std::fs::list_dir(path, entries);
+	if (r < 0)
+		complain(path, r);
+	for (const ref e in entries) {
+		var name: string = &e.name[0];
+		change(path / name);
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "chmod";
+	// (Not Arguments.read: "-x" is a mode here, not an option.)
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-R")
+			g_recursive = true;
+		else if (g_mode.empty())
+			g_mode = arg;
+		else
+			g_args.names.push(std::fs::Path.new(arg));
+	}
+	var unused: u32 = 0;
+	if (g_args.names.empty() or not new_permissions(0, false, unused)) {
+		std::err.println("Usage: chmod [-R] <mode> <path> ...").println("  mode   755, or +x, u=rw,go-w, ...").println("  -R     also everything in the directories");
+		return 2;
+	}
+	for (const ref path in g_args.names)
+		change(path);
+	return g_status;
+}

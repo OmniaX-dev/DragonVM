@@ -1546,7 +1546,7 @@ namespace dfs
 		return read_inode(vol, ino, out);
 	}
 
-	i32 chmod(Volume* vol, const u8* path, u16 perm)
+	i32 set_attributes(Volume* vol, const u8* path, u32 which, u16 perm, u32 mtime)
 	{
 		if (vol->read_only)
 			return ReadOnly;
@@ -1555,9 +1555,17 @@ namespace dfs
 		i32 r = stat(vol, path, &node, &ino);
 		if (r < 0)
 			return r;
-		node.mode = (u16)((node.mode & ModeTypeMask) | (perm & ModePermMask));
+		if (which & AttributePermissions)
+			node.mode = (u16)((node.mode & ModeTypeMask) | (perm & ModePermMask));
+		if (which & AttributeModified)
+			node.mtime = mtime;
 		node.ctime = now(vol);
 		return write_inode(vol, ino, &node);
+	}
+
+	i32 chmod(Volume* vol, const u8* path, u16 perm)
+	{
+		return set_attributes(vol, path, AttributePermissions, perm, 0);
 	}
 
 	i32 chown(Volume* vol, const u8* path, u16 uid, u16 gid)

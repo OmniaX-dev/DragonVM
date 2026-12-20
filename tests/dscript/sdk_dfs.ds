@@ -126,6 +126,8 @@ sub main() -> i32 {
 	check(42, dr::dfs::truncate(g_vol, ino, &node, 2000) == 0 and node.indirect == 0 and node.direct[2] == 0);
 	check(43, dr::dfs::inode_read(g_vol, &node, 0, g_back, 4000) == 2000 and (std::memcmp(g_back, g_data, 1000) == 0));
 	check(44, dr::dfs::unlink(g_vol, "/e2/b.txt") == 0);
+	check(147, dr::dfs::set_attributes(g_vol, "/e2", std::fs::Attributes.Modified, 0, 1234567) == 0 and dr::dfs::stat(g_vol, "/e2", &node) == 0 and node.mtime == 1234567 and (node.mode & 0xFFF) != 0);
+	check(148, dr::dfs::set_attributes(g_vol, "/e2", std::fs::Attributes.Permissions, 0x1FF, 5) == 0 and dr::dfs::stat(g_vol, "/e2", &node) == 0 and node.mtime == 1234567 and (node.mode & 0xFFF) == 0x1FF);
 	check(45, dr::dfs::chmod(g_vol, "/e2", 0x1C0) == 0 and dr::dfs::chown(g_vol, "/e2", 7, 9) == 0);
 	check(46, dr::dfs::stat(g_vol, "/e2", &node) == 0 and node.mode == 0x41C0 and node.uid == 7 and node.gid == 9);
 	check(47, dr::dfs::rmdir(g_vol, "/e2") == 0);

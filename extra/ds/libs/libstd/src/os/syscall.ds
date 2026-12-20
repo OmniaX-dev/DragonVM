@@ -43,6 +43,7 @@ namespace std {
 		Rename = 0x0504,
 		Link = 0x0505,
 		StatFs = 0x0506,
+		SetAttributes = 0x0507,
 
 		SysInfo = 0x0600,
 		ProcessList = 0x0601,

@@ -1515,16 +1515,23 @@ namespace dr::dfs {
 		return read_inode(vol, ino, out);
 	}
 
-	sub chmod(var vol: Volume*, var path: string, var perm: u16) -> i32 {
+	// The permissions and / or the time of the last change (which: std::fs::Attributes).
+	sub set_attributes(var vol: Volume*, var path: string, var which: u32, var perm: u16, var mtime: u32) -> i32 {
 		if (vol->read_only)
 			return std::FsErrors.ReadOnly;
 		var ino: u32 = 0;
 		var node: Inode;
 		var r: i32 = stat(vol, path, &node, &ino);
 		if (r < 0) return r;
-		node.mode = cast<u16>((node.mode & ModeTypeMask) | (perm & ModePermMask));
+		if ((which & std::fs::Attributes.Permissions) != 0)
+			node.mode = cast<u16>((node.mode & ModeTypeMask) | (perm & ModePermMask));
+		if ((which & std::fs::Attributes.Modified) != 0)
+			node.mtime = mtime;
 		node.ctime = now(vol);
 		return write_inode(vol, ino, &node);
+	}
+	inline sub chmod(var vol: Volume*, var path: string, var perm: u16) -> i32 {
+		return set_attributes(vol, path, std::fs::Attributes.Permissions, perm, 0);
 	}
 
 	sub chown(var vol: Volume*, var path: string, var uid: u16, var gid: u16) -> i32 {

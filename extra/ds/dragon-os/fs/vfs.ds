@@ -1,5 +1,5 @@
 // The file system calls: Open, Close, Read, Write, Seek, Truncate, FStat, Stat, Ioctl, and the
-// directory ones: OpenDir, ReadDir, MakeDir, Remove, Rename, Link, StatFs.
+// directory ones: OpenDir, ReadDir, MakeDir, Remove, Rename, Link, StatFs, SetAttributes.
 //
 // A path is a device (/dev/<name>: the kernel's drivers, not on the disk) or a file on the root
 // file system (g_root_fs, through dr::fs: its errors are passed on as they are). Each fd (a file,
@@ -586,6 +586,21 @@ namespace vfs {
 		if (device_of(&g_path[0]) != Devices.None or device_of(&g_path2[0]) != Devices.None)
 			return std::ProcessErrors.NotPermitted;
 		if (not g_root_fs.link(&g_path[0], &g_path2[0]))
+			return g_root_fs.last_error();
+		return std::Ok;
+	}
+
+	// SetAttributes(path, which: Attributes, permissions, modified) -> 0: of a file or a directory,
+	// open or not.
+	sub sys_set_attributes(var path: u32, var which: u32, var permissions: u32, var modified: u32) -> i32 {
+		if ((which & ~(std::fs::Attributes.Permissions | std::fs::Attributes.Modified)) != 0)
+			return std::SystemErrors.InvalidArgument;
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::ProcessErrors.NotPermitted;
+		if (not g_root_fs.set_attributes(&g_path[0], which, cast<u16>(permissions & 0xFFF), modified))
 			return g_root_fs.last_error();
 		return std::Ok;
 	}

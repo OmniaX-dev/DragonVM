@@ -49,6 +49,19 @@ namespace std::fs {
 	inline sub link(var existing: const ref std::String, var new_path: const ref std::String) -> i32 {
 		return syscall4(SystemCalls.Link, cast<u32>(existing.c_str()), cast<u32>(new_path.c_str()));
 	}
+	// A file's or a directory's permissions (Unix style; stored, not enforced).
+	inline sub set_permissions(var path: const ref std::String, var permissions: u16) -> i32 {
+		return syscall4(SystemCalls.SetAttributes, cast<u32>(path.c_str()), Attributes.Permissions, permissions);
+	}
+	// When it was last written, in seconds (Unix time: std::time::unix_time() is now). The next
+	// write changes it again, and for a directory, the next entry made or removed in it.
+	inline sub set_last_write_time(var path: const ref std::String, var seconds: u32) -> i32 {
+		return syscall4(SystemCalls.SetAttributes, cast<u32>(path.c_str()), Attributes.Modified, 0, seconds);
+	}
+	// Both at once, as a FileInfo has them.
+	inline sub set_attributes(var path: const ref std::String, var permissions: u16, var modified: u32) -> i32 {
+		return syscall4(SystemCalls.SetAttributes, cast<u32>(path.c_str()), Attributes.Permissions | Attributes.Modified, permissions, modified);
+	}
 	// The file system the path is on: label, block size, total / free bytes, free inodes.
 	inline sub stat_fs(var path: const ref std::String, var out: ref FsInfo) -> i32 {
 		return syscall4(SystemCalls.StatFs, cast<u32>(path.c_str()), cast<u32>(&out));
@@ -79,6 +92,7 @@ namespace std::fs {
 	}
 	inline sub exists(var path: const ref std::String) -> bool { return type_of(path) != FileTypes.None; }
 	inline sub is_file(var path: const ref std::String) -> bool { return type_of(path) == FileTypes.File; }
+	inline sub is_device(var path: const ref std::String) -> bool { return type_of(path) == FileTypes.Device; }
 	inline sub is_dir(var path: const ref std::String) -> bool { return type_of(path) == FileTypes.Directory; }
 
 	// A directory's entries into out (replacing what it had): how many, or an error.

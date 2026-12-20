@@ -531,6 +531,19 @@ static void test_links(void)
 	Inode node;
 	CHECK_EQ(chmod(f.vol.get(), P("/a/moved"), 0600), Ok);
 	CHECK_EQ(chown(f.vol.get(), P("/a/moved"), 12, 34), Ok);
+	{
+		Inode before, after;
+		CHECK_EQ(stat(f.vol.get(), P("/a/moved"), &before, nullptr), Ok);
+		CHECK_EQ(set_attributes(f.vol.get(), P("/a/moved"), AttributeModified, 0777, 1234567), Ok);
+		CHECK_EQ(stat(f.vol.get(), P("/a/moved"), &after, nullptr), Ok);
+		CHECK_EQ(after.mtime, 1234567u);
+		CHECK_EQ(after.mode, before.mode);
+		CHECK_EQ(set_attributes(f.vol.get(), P("/a/moved"), AttributePermissions | AttributeModified, 0600, before.mtime), Ok);
+		CHECK_EQ(stat(f.vol.get(), P("/a/moved"), &after, nullptr), Ok);
+		CHECK_EQ(after.mtime, before.mtime);
+		CHECK_EQ(after.mode, before.mode);
+		CHECK_EQ(set_attributes(f.vol.get(), P("/nothing"), AttributeModified, 0, 1), NotFound);
+	}
 	CHECK_EQ(stat(f.vol.get(), P("/a/moved"), &node, nullptr), Ok);
 	CHECK_EQ(node.mode, ModeFile | 0600);
 	CHECK_EQ(node.uid, 12);

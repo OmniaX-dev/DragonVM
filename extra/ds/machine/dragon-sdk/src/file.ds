@@ -528,6 +528,13 @@ namespace dr::fs {
 				return this->fail(std::FileErrors.NotMounted);
 			return this->check(dr::dfs::chmod(this->m_vol, path, permissions));
 		}
+		// The permissions and / or the time of the last change (Unix time) at once (which:
+		// std::fs::Attributes).
+		sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> bool {
+			if (this->m_vol == null)
+				return this->fail(std::FileErrors.NotMounted);
+			return this->check(dr::dfs::set_attributes(this->m_vol, path, which, permissions, modified));
+		}
 		sub set_owner(var path: string, var uid: u16, var gid: u16) -> bool {
 			if (this->m_vol == null)
 				return this->fail(std::FileErrors.NotMounted);

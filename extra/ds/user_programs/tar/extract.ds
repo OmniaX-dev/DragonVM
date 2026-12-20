@@ -1,9 +1,17 @@
 // extract.ds - tar -x and tar -t: what is in an archive, as files or as a list.
 
+// A directory that was made: its date is set at the end, because what is put in it changes it.
+struct MadeDirectory {
+	var path: std::String;
+	var permissions: u16 = 0;
+	var modified: u32 = 0;
+};
+
 class Extractor {
 	priv var m_in: ArchiveInput*;
 	priv var m_only: const std::Vector<std::String>*;	// the names wanted (none: all)
 	priv var m_found: std::Vector<bool>;
+	priv var m_made: std::Vector<MadeDirectory>;
 	priv var m_parent: std::String;			// the last directory that was made or looked at
 
 	sub new(var input: ref ArchiveInput, var only: const ref std::Vector<std::String>) {
@@ -16,6 +24,13 @@ class Extractor {
 	// All entries, up to the end. list: only shows them. false: the archive can't be read further,
 	// and the user knows why.
 	sub run(var list: bool) -> bool {
+		var r: bool = read_all(list);
+		for (const ref d in m_made)
+			std::fs::set_attributes(d.path, d.permissions, d.modified);
+		return r;
+	}
+
+	priv sub read_all(var list: bool) -> bool {
 		var first: bool = true;
 		while (true) {
 			var e: TarEntry;
@@ -242,9 +257,18 @@ class Extractor {
 					r = std::fs::make_dir(path, cast<u16>(e.permissions));
 					if (r == std::FsErrors.Exists and std::fs::is_dir(path))
 						r = std::Ok;
+					if (r >= 0) {
+						var made: MadeDirectory;
+						made.path = target;
+						made.permissions = cast<u16>(e.permissions);
+						made.modified = e.modified;
+						m_made.push(made);
+					}
 				}
 				is TarTypes.File {
 					r = extract_file(path, left);
+					if (r >= 0 and left == 0)
+						r = std::fs::set_attributes(path, cast<u16>(e.permissions), e.modified);
 					if (m_in->error < 0 or (r >= 0 and left > 0))
 						return cut_short();
 				}

@@ -48,6 +48,7 @@ const SYSCALL_REMOVE: u32 								= 0x05_03;
 const SYSCALL_RENAME: u32 								= 0x05_04;
 const SYSCALL_LINK: u32 								= 0x05_05;
 const SYSCALL_STAT_FS: u32 								= 0x05_06;
+const SYSCALL_SET_ATTRIBUTES: u32 						= 0x05_07;
 
 const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
@@ -167,6 +168,7 @@ namespace __internal {
 			is SYSCALL_RENAME 							{ rv = vfs::sys_rename(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// from, to, flags
 			is SYSCALL_LINK 							{ rv = vfs::sys_link(f->regs.R(8), f->regs.R(7)); }							// existing, new_path
 			is SYSCALL_STAT_FS 							{ rv = vfs::sys_stat_fs(f->regs.R(8), f->regs.R(7)); }						// path, out
+			is SYSCALL_SET_ATTRIBUTES 					{ rv = vfs::sys_set_attributes(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// path, which, permissions, modified
 // ===========================================================================
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }
