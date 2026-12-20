@@ -82,6 +82,12 @@ namespace dragon
 				static String typeName(u16 mode);
 				static String errorText(dfs::i32 error);
 
+				// A kernel0 from a host file, as Drake loads it from /boot/kernel0: without the header
+				// of the raw ones (--header KERNEL0_BOOT), and at most as big as Drake takes.
+				static bool loadKernel(const String& hostPath, stdvec<u8>& outData, String& outError);
+				// The header at the start of the partition that tells Drake it can boot from it.
+				static dfs::i32 writeBootHeader(dfs::Volume* vol);
+
 			private:
 				dfs::i32 remove_tree(const String& path, u32 depth);
 				dfs::i32 export_tree(const String& path, const String& hostPath, CopyResult& result, u32 depth);

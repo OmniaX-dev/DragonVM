@@ -45,6 +45,7 @@ namespace dragon
 
 		void fitSubWindow(SubWindow& subWindow, f32 width, f32 height, bool& placed)
 		{
+			focusFirst(subWindow);
 			const Rectangle area = subWindow.getWindow().getRootWidget().getGlobalBounds();
 			const Rectangle current = subWindow.getGlobalBounds();
 			if (placed && current.w <= area.w && current.h <= area.h)
@@ -98,7 +99,7 @@ namespace dragon
 			event.handle();
 			return;
 		}
-		TextEdit::onKeyPressed(event);
+		Guarded::onKeyPressed(event);
 	}
 
 	void FieldInput::onFocusLost(const Event& event)

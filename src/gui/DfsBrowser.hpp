@@ -25,6 +25,27 @@ namespace dragon
 			TargetFunction m_target { nullptr };
 	};
 
+	// A file's content: as text, or its bytes. To look at only.
+	class FileViewWindow : public ogfx::gui::SubWindow
+	{
+		public:
+			FileViewWindow(ogfx::gui::Window& window);
+			void build(void);
+			void show(const String& title, stdvec<u8> data);
+
+		private:
+			void set_hex(bool hex);
+
+		private:
+			bool m_placed { false };
+			bool m_hexShown { false };
+			stdvec<u8> m_data;
+			ToolButton m_modeButton { getWindow() };
+			MessageLine m_info { getWindow() };
+			TextListView m_text { getWindow() };
+			ogfx::gui::HexEditor m_hex { getWindow() };
+	};
+
 	// ============================================================================
 	// DfsBrowserWindow — the files of a DFS partition (of a Disk Manager disk).
 	//
@@ -71,6 +92,12 @@ namespace dragon
 			void new_folder(void);
 			void rename(void);
 			void remove(void);
+			void view(void);
+			void set_mode(void);
+			void make_link(void);
+			// As "dtools dfs install-kernel": /boot/kernel0 and the partition's boot header.
+			void install_kernel(void);
+			void select_path(const String& path);
 			void import_files(void);
 			void import_folder(void);
 			void import_paths(const stdvec<String>& hostPaths, const String& dir);
@@ -94,20 +121,26 @@ namespace dragon
 			String m_dropDir { "" };
 			bool m_placed { false };
 
-			ogfx::gui::Button m_refreshButton { getWindow() };
-			ogfx::gui::Button m_importButton { getWindow() };
-			ogfx::gui::Button m_importFolderButton { getWindow() };
-			ogfx::gui::Button m_extractButton { getWindow() };
-			ogfx::gui::Button m_deleteButton { getWindow() };
+			ToolButton m_refreshButton { getWindow() };
+			ToolButton m_importButton { getWindow() };
+			ToolButton m_importFolderButton { getWindow() };
+			ToolButton m_extractButton { getWindow() };
+			ToolButton m_deleteButton { getWindow() };
+			ToolButton m_viewButton { getWindow() };
+			ToolButton m_kernelButton { getWindow() };
 			MessageLine m_pathLine { getWindow() };
 			FileTreeView m_tree { getWindow() };
 			GroupFrame m_detailsFrame { getWindow() };
 			InfoTable m_details { getWindow() };
+			FieldLabel m_modeTitle { getWindow() };
+			FieldInput m_modeInput { getWindow() };
+			ToolButton m_modeButton { getWindow() };
 			FieldLabel m_nameTitle { getWindow() };
 			FieldInput m_nameInput { getWindow() };
-			ogfx::gui::Button m_newFolderButton { getWindow() };
-			ogfx::gui::Button m_renameButton { getWindow() };
+			ToolButton m_newFolderButton { getWindow() };
+			ToolButton m_renameButton { getWindow() };
 			MessageLine m_statusLine { getWindow() };
+			FileViewWindow m_viewer { getWindow() };
 
 		public:
 			inline static constexpr u64 ConfirmMs { 4000 };

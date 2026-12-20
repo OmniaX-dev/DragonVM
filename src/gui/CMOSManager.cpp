@@ -1,6 +1,5 @@
 #include "CMOSManager.hpp"
-#include "Debugger.hpp"
-#include "../runtime/DragonRuntime.hpp"
+#include "../tools/GlobalData.hpp"
 
 namespace dragon
 {
@@ -28,7 +27,7 @@ namespace dragon
 	CMOSRegisterView::CMOSRegisterView(Window& window) : DebugListView(window)
 	{
 		setTypeName("dragon::CMOSRegisterView");
-		setColumns({ { "Address", 9 }, { "Register", 18 }, { "Size", 5 }, { "Value", 24 }, { "Kind", 9 }, { "Description", 30 } });
+		setColumns({ { "Address", 11 }, { "Register", 18 }, { "Size", 5 }, { "Value", 24 }, { "Kind", 9 }, { "Description", 30 } });
 	}
 
 	i32 CMOSRegisterView::getRowCount(void) const
@@ -89,7 +88,7 @@ namespace dragon
 
 
 	//CMOSManagerWindow
-	CMOSManagerWindow::CMOSManagerWindow(Window& window, Debugger& debugger) : SubWindow(window, "CMOS Manager"), m_debugger(debugger)
+	CMOSManagerWindow::CMOSManagerWindow(Window& window, ToolHost& host) : SubWindow(window, "CMOS Manager"), m_host(host)
 	{
 		setBounds({ 240, 150, 900, 620 });
 		setButtons(SubWindow::Buttons::Close | SubWindow::Buttons::Minimize | SubWindow::Buttons::Maximize | SubWindow::Buttons::AlwaysOnTop);
@@ -104,8 +103,14 @@ namespace dragon
 		m_liveCheck.setTooltipText("Off: edit the cmos.dr file. On: edit the running machine's chip (through the memory map, in supervisor mode)");
 		m_liveCheck.enableTooltip();
 		m_liveCheck.setStateChangedCallback([this](CheckBox&, bool checked) { set_live(checked); });
+		m_liveCheck.setVisible(m_host.hasLiveCMOS());
+		addWidget(m_openButton);
+		disk_ui::place(m_openButton, 0, 0, 0, 0, 8, 6, 92, 34);
+		disk_ui::setupButton(m_openButton, "Open...", "Opens a CMOS file");
+		m_openButton.setCallback(Widget::eCallback::ActionPerformed, [this](const Event&) { open_dialog(); });
+		m_openButton.setVisible(!m_host.hasLiveCMOS());
 		addWidget(m_infoLine);
-		place(m_infoLine, 0, 0, 1, 0, 140, 10, -180, 34);
+		place(m_infoLine, 0, 0, 1, 0, m_host.hasLiveCMOS() ? 140 : 104, 10, -180, 34);
 		addWidget(m_saveButton);
 		place(m_saveButton, 1, 0, 1, 0, -172, 6, -92, 34);
 		m_saveButton.setText("Save");
@@ -172,6 +177,7 @@ namespace dragon
 		m_setButton.setTooltipText("Writes the value to the selected register");
 		m_setButton.enableTooltip();
 		m_setButton.setCallback(Widget::eCallback::ActionPerformed, [this](const Event&) { set_value(); });
+		disk_ui::setTabOrder({ &m_registers, &m_valueInput, &m_setButton, &m_liveCheck, &m_openButton, &m_saveButton, &m_reloadButton, &m_hex });
 		addWidget(m_hintLine);
 		place(m_hintLine, 0, 1, 1, 1, 320, -32, -8, -8);
 
@@ -182,18 +188,35 @@ namespace dragon
 
 	void CMOSManagerWindow::start(void)
 	{
+		openFile(m_host.getCMOSPath());
+	}
+
+	void CMOSManagerWindow::openFile(const String& path)
+	{
+		m_path = path;
+		set_status("", DimColor);
 		load_file();
 		show_data(false);
 		select_register(-1);
 	}
 
+	void CMOSManagerWindow::open_dialog(void)
+	{
+		const String path = getWindow().showOpenFileDialog({ { "CMOS files", { "dr", "cmos" } }, { "All files", { "*" } } });
+		if (path != "")
+			openFile(path);
+	}
+
 	void CMOSManagerWindow::load_file(void)
 	{
-		const String path = DragonRuntime::machine_config.cmos_path;
 		String error = "";
-		m_file = DiskDocument::openFile(path, error);
-		if (m_file == nullptr)
+		m_file = (m_path == "" ? nullptr : DiskDocument::openFile(m_path, error));
+		if (m_file != nullptr)
+			m_file->setLockedFunction([this](void) { return m_host.whyLocked(m_path); });
+		if (m_file == nullptr && m_path != "")
 			set_status(error, ErrorColor);
+		else if (m_file == nullptr)
+			return;
 		else if (m_file->getSize() != CMOSSize)
 			set_status(String("The file has ").add(m_file->getSize()).add(" bytes, the chip ").add(CMOSSize).add("."), WarningColor);
 	}
@@ -214,9 +237,7 @@ namespace dragon
 	{
 		if (m_live)
 		{
-			const ostd::ByteStream* stream = DragonRuntime::vCMOS.getByteStream();
-			if (stream != nullptr)
-				std::copy_n(reinterpret_cast<const u8*>(stream->data()), std::min<size_t>(stream->size(), m_liveData.size()), m_liveData.begin());
+			m_host.readLiveCMOS(m_liveData);
 			const std::span<const i8> data(reinterpret_cast<const i8*>(m_liveData.data()), m_liveData.size());
 			if (keepView)
 				m_hex.updateData(data);
@@ -257,7 +278,7 @@ namespace dragon
 		}
 		if (m_file == nullptr)
 		{
-			m_infoLine.setMessage(String("No CMOS file (").add(DragonRuntime::machine_config.cmos_path).add(")"), ErrorColor);
+			m_infoLine.setMessage(m_path == "" ? String("No CMOS file: open one.") : String("No CMOS file (").add(m_path).add(")"), m_path == "" ? DimColor : ErrorColor);
 			return;
 		}
 		String info = String("File: ").add(m_file->getPath()).add("  (").add(m_file->getSize()).add(" bytes)");
@@ -326,29 +347,11 @@ namespace dragon
 
 	bool CMOSManagerWindow::write_live(u32 offset, std::span<const u8> bytes)
 	{
-		auto& cpu = DragonRuntime::cpu;
-		const bool supervisor = cpu.isSupervisor();
-		bool ok = true;
-		for (size_t i = 0; i < bytes.size(); i++)
-		{
-			const u32 address = cast<u32>(data::MemoryMapAddresses::CMOS_Start) + offset + cast<u32>(i);
-			if (address > data::MemoryMapAddresses::CMOS_End)
-			{
-				ok = false;
-				break;
-			}
-			// The chip only takes writes in supervisor mode.
-			cpu.setSupervisor(true);
-			DragonRuntime::memMap.write8(cast<u32>(address), cast<i8>(bytes[i]));
-		}
-		cpu.setSupervisor(supervisor);
-		while (data::ErrorHandler::hasError())
-		{
-			ok = false;
-			auto error = data::ErrorHandler::popError();
-			set_status(String("CMOS write failed: ").add(error.text), ErrorColor);
-		}
-		m_debugger.commitEdit();
+		String error = "";
+		const bool ok = m_host.writeLiveCMOS(offset, bytes, error);
+		if (!ok)
+			set_status(String("CMOS write failed: ").add(error), ErrorColor);
+		m_host.commitEdit();
 		show_data(true);
 		return ok;
 	}
@@ -388,13 +391,14 @@ namespace dragon
 	{
 		m_statusLine.setMessage(text, color);
 		if (color.r == ErrorColor.r && color.g == ErrorColor.g && color.b == ErrorColor.b)
-			m_debugger.console().fg(ostd::ConsoleColors::Red).p("CMOS Manager: ").p(text).reset().nl();
+			m_host.reportError("CMOS Manager", text);
 	}
 
 	void CMOSManagerWindow::syncWithMachine(void)
 	{
-		if (!m_built || !isVisible() || !m_live)
+		if (!m_built || !isVisible())
 			return;
-		show_data(true);
+		if (m_live || (m_file != nullptr && m_file->sync()))
+			show_data(true);
 	}
 }

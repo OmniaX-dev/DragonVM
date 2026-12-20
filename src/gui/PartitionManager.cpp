@@ -303,6 +303,7 @@ namespace dragon
 		place(m_formatButton, 1, 1, 1, 1, -128, -40, -16, -12);
 		setupButton(m_formatButton, "Format", "Writes a new, empty file system (click twice)");
 		m_formatButton.setCallback(Widget::eCallback::ActionPerformed, [this](const Event&) { format(); });
+		setTabOrder({ &m_labelInput, &m_blockCombo, &m_inodeCombo, &m_formatButton, &m_cancelButton });
 	}
 
 	void DfsFormatWindow::openFor(DiskDocument* document, i32 partition, const storage::tPartition& part, const PartitionContent& content)
@@ -1011,7 +1012,7 @@ namespace dragon
 				m_fsInfo.addRow("Pending", "Moves with the partition", WarningColor);
 		}
 		if (c->hasKernel)
-			m_fsInfo.addRow("Boot", String("/boot/kernel0 (").add(storage::formatSize(c->kernelSize)).add(")").add(part.hasFlag(0) && c->bootHeader ? ": Drake can boot it" : (c->bootHeader ? ": set the boot flag" : ": no boot header (dtools install-kernel)")),
+			m_fsInfo.addRow("Boot", String("/boot/kernel0 (").add(storage::formatSize(c->kernelSize)).add(")").add(part.hasFlag(0) && c->bootHeader ? ": Drake can boot it" : (c->bootHeader ? ": set the boot flag" : ": no boot header (Files: Install kernel)")),
 							part.hasFlag(0) && c->bootHeader ? SuccessColor : WarningColor);
 		else if (part.hasFlag(data::DPTStructure::tFlags::Boot))
 			m_fsInfo.addRow("Boot", "No /boot/kernel0", DimColor);
@@ -1044,6 +1045,16 @@ namespace dragon
 		refresh_view();
 	}
 
+	void PartitionManagerWindow::set_tab_order(void)
+	{
+		stdvec<Widget*> order { &m_schemeCombo, &m_newTableButton, &m_list, &m_labelInput, &m_startInput, &m_sizeInput, &m_growButton };
+		for (ToolCheck& check : m_flagChecks)
+			order.push_back(&check);
+		for (Widget* widget : std::initializer_list<Widget*> { &m_newButton, &m_deleteButton, &m_formatButton, &m_checkButton, &m_browseButton, &m_opsList, &m_contentsCheck, &m_revertButton, &m_applyButton })
+			order.push_back(widget);
+		setTabOrder(order);
+	}
+
 	void PartitionManagerWindow::fill_fields(void)
 	{
 		m_fillingFields = true;
@@ -1051,10 +1062,11 @@ namespace dragon
 		const stdvec<storage::tPartitionFlag> flags = (m_scheme != nullptr ? m_scheme->getFlags() : stdvec<storage::tPartitionFlag>());
 		while (m_flagChecks.size() < flags.size())
 		{
-			CheckBox& check = m_flagChecks.emplace_back(getWindow());
+			ToolCheck& check = m_flagChecks.emplace_back(getWindow());
 			addWidget(check);
 			const f32 x = 338 + 100 * cast<f32>(m_flagChecks.size() - 1);
 			place(check, 0, 1, 0, 1, x, GroupTop + 74, x + 96, GroupTop + 100);
+			set_tab_order();
 		}
 		for (size_t i = 0; i < m_flagChecks.size(); i++)
 		{
@@ -1394,7 +1406,6 @@ namespace dragon
 		dfs::FsckResult result;
 		if (r == dfs::Ok)
 			r = dfs::fsck(vol.get(), result);
-		auto& console = m_diskManager.getDebugger().console();
 		const String name = String("Partition ").add(m_selected + 1);
 		if (r < 0)
 		{
@@ -1402,13 +1413,15 @@ namespace dragon
 			refresh_view();
 			return;
 		}
-		console.fg(ostd::ConsoleColors::Blue).p("fsck ").p(name).p(": ").reset().p(result.directories).p(" directories, ").p(result.files).p(" files").nl();
+		stdvec<String> lines;
+		lines.push_back(String("").add(result.directories).add(" directories, ").add(result.files).add(" files"));
 		for (const auto& message : result.messages)
-			console.fg(ostd::ConsoleColors::Yellow).p("  ").p(message).reset().nl();
+			lines.push_back(message);
+		m_diskManager.getHost().reportResult(String("Check of ").add(name), lines);
 		if (result.clean())
 			set_message(String(name).add(": the file system is clean (").add(result.directories).add(" directories, ").add(result.files).add(" files)."), SuccessColor);
 		else
-			set_message(String(name).add(": ").add(result.errors).add(" errors, ").add(result.leaked_blocks).add(" leaked blocks, ").add(result.leaked_inodes).add(" leaked inodes (see the console)."), ErrorColor);
+			set_message(String(name).add(": ").add(result.errors).add(" errors, ").add(result.leaked_blocks).add(" leaked blocks, ").add(result.leaked_inodes).add(" leaked inodes."), ErrorColor);
 		refresh_view();
 	}
 

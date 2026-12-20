@@ -2,8 +2,10 @@
 
 #include <ogfx/gui/Window.hpp>
 #include <ogfx/gui/Widgets.hpp>
+#include <ogfx/utils/Keycodes.hpp>
 #include "../storage/Disk.hpp"
-#include "DebuggerWidgets.hpp"
+#include "ListView.hpp"
+#include "KeyboardNavigation.hpp"
 
 // The widgets and helpers the disk tools share (Disk Manager, Partition Manager,
 // DFS browser).
@@ -14,6 +16,15 @@ namespace dragon
 
 	namespace disk_ui
 	{
+		// The framework measures a menu's entries by their text: with the empty one of its own
+		// separators the menu is too short, and its last entries are cut off.
+		inline ogfx::gui::ContextMenu::Entry menuSeparator(void)
+		{
+			ogfx::gui::ContextMenu::Entry entry = ogfx::gui::ContextMenu::Entry::separator();
+			entry.text = " ";
+			return entry;
+		}
+
 		inline const Color ErrorColor { 240, 100, 100 };
 		inline const Color SuccessColor { 120, 215, 120 };
 		inline const Color WarningColor { 235, 200, 90 };
@@ -30,7 +41,7 @@ namespace dragon
 		bool isError(const Color& color);
 		// The first time (placed is false): sizes a SubWindow to its preferred size (at most
 		// the area between the window's bars, less a margin) and centers it. Afterwards
-		// only when it doesn't fit anymore. Call it after open().
+		// only when it doesn't fit anymore. Call it after open(). The focus goes inside.
 		void fitSubWindow(ogfx::gui::SubWindow& subWindow, f32 width, f32 height, bool& placed);
 	}
 
@@ -56,14 +67,39 @@ namespace dragon
 			stdvec<std::pair<u64, u64>> m_ranges;
 	};
 
+	// The framework's widgets take the mouse and the keys also when they're disabled: these don't.
+	template <typename T>
+	class Guarded : public T
+	{
+		public:
+			using T::T;
+			void onMousePressed(const ogfx::gui::Event& event) override { if (this->isEnabled()) T::onMousePressed(event); }
+			void onMouseReleased(const ogfx::gui::Event& event) override { if (this->isEnabled()) T::onMouseReleased(event); }
+			void onKeyPressed(const ogfx::gui::Event& event) override { if (this->isEnabled()) T::onKeyPressed(event); }
+	};
+	using ToolButton = Guarded<ogfx::gui::Button>;
+	class ToolCheck : public Guarded<ogfx::gui::CheckBox>
+	{
+		public:
+			using Guarded::Guarded;
+			inline void onKeyReleased(const ogfx::gui::Event& event) override
+			{
+				if (isEnabled() && event.keyboard->keyCode == ogfx::KeyCode::Space)
+					setChecked(!isChecked());
+			}
+	};
+	// (With the focus: Up and Down choose.)
+	using ToolCombo = Guarded<ogfx::gui::ComboBox>;
+
 	// A text field that reports its value on Return and when it loses the focus.
-	class FieldInput : public ogfx::gui::TextEdit
+	class FieldInput : public Guarded<ogfx::gui::TextEdit>
 	{
 		public: using CommitCallback = std::function<void(FieldInput& field)>;
 		public:
-			inline FieldInput(ogfx::gui::Window& window) : TextEdit(window) { setTypeName("dragon::FieldInput"); }
+			inline FieldInput(ogfx::gui::Window& window) : Guarded(window) { setTypeName("dragon::FieldInput"); }
 			inline void setCommitCallback(CommitCallback callback) { m_onCommit = std::move(callback); }
 			void onKeyPressed(const ogfx::gui::Event& event) override;
+			inline void onTextEntered(const ogfx::gui::Event& event) override { if (isEnabled()) TextEdit::onTextEntered(event); }
 			void onFocusLost(const ogfx::gui::Event& event) override;
 
 		private:

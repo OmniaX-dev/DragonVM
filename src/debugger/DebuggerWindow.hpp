@@ -5,8 +5,8 @@
 #include "../hardware/VirtualDisplay.hpp"
 #include "DisassemblyView.hpp"
 #include "DebuggerWidgets.hpp"
-#include "DiskManager.hpp"
-#include "CMOSManager.hpp"
+#include "../gui/DiskManager.hpp"
+#include "../gui/CMOSManager.hpp"
 #include "Debugger.hpp"
 
 namespace dragon
@@ -71,6 +71,25 @@ namespace dragon
 	// window is driven by its own loop (__main_loop()): it runs the machine in
 	// slices between the frames, and waits for events while it's paused.
 	// ============================================================================
+	// The debugged machine, for the disk and CMOS tools: its drives and its chip are edited live, each
+	// write is an edit in the history.
+	class DebuggerToolHost : public ToolHost
+	{
+		public:
+			inline DebuggerToolHost(Debugger& debugger) : m_debugger(debugger) {  }
+			stdvec<tDrive> getDrives(void) override;
+			void commitEdit(void) override;
+			String getCMOSPath(void) override;
+			inline bool hasLiveCMOS(void) const override { return true; }
+			void readLiveCMOS(std::span<u8> out) override;
+			bool writeLiveCMOS(u32 offset, std::span<const u8> bytes, String& outError) override;
+			void reportError(const String& tool, const String& text) override;
+			void reportResult(const String& title, const stdvec<String>& lines) override;
+
+		private:
+			Debugger& m_debugger;
+	};
+
 	class DebuggerWindow : public ogfx::gui::Window
 	{
 		public:
@@ -170,8 +189,10 @@ namespace dragon
 			// Detached views
 			ogfx::gui::SubWindow m_screenWindow { *this, "Screen" };
 			ogfx::gui::SubWindow m_consoleWindow { *this, "Console" };
-			DiskManagerWindow m_diskManagerWindow { *this, m_debugger };
-			CMOSManagerWindow m_cmosManagerWindow { *this, m_debugger };
+			DebuggerToolHost m_toolHost { m_debugger };
+			KeyboardNavigation m_keyboard;
+			DiskManagerWindow m_diskManagerWindow { *this, m_toolHost };
+			CMOSManagerWindow m_cmosManagerWindow { *this, m_toolHost };
 			bool m_screenDetached { false };
 			bool m_consoleDetached { false };
 

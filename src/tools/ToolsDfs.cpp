@@ -1,4 +1,5 @@
 #include "Tools.hpp"
+#include "../storage/DfsVolume.hpp"
 
 #include "../storage/DPT.hpp"
 #include "../storage/DFS.hpp"
@@ -550,20 +551,10 @@ namespace dragon
 	// CodeSize).
 	i32 Tools::dfs_install_kernel(dfs::Volume* vol, const String& hostPath, const String& path, bool bootFlag)
 	{
-		const u32 HeaderSize = 32;
-		const u32 MaxDrxKernelSize = 10 * 1048576;
-		const u32 MaxRawKernelSize = 1048576;
 		stdvec<u8> data;
 		String error = "";
-		if (!storage::readFile(hostPath, data, error))
+		if (!storage::DfsVolume::loadKernel(hostPath, data, error))
 			return dfs_fail(error);
-		// Built with --header KERNEL0_BOOT: the file has the header, Drake only wants the code.
-		if (data.size() >= HeaderSize && data[0] == 0xF1 && data[1] == 0xC4)
-			data.erase(data.begin(), data.begin() + HeaderSize);
-		const bool drx = data.size() >= 4 && data[0] == 'D' && data[1] == 'R' && data[2] == 'X' && data[3] == '1';
-		const u32 MaxKernelSize = drx ? MaxDrxKernelSize : MaxRawKernelSize;
-		if (data.empty() || data.size() > MaxKernelSize)
-			return dfs_fail(String("the kernel must be 1 to ").add(MaxKernelSize).add(" bytes (it is ").add(cast<u64>(data.size())).add(")"));
 		const std::string target = path.cpp_str();
 		if (target.size() < 2 || target.front() != '/' || target.back() == '/')
 			return dfs_fail(String("invalid kernel path '").add(path).add("'"));
@@ -579,11 +570,7 @@ namespace dragon
 		const i32 result = dfs_write_data(vol, data, path);
 		if (result != ErrorNoError)
 			return result;
-		dfs::u8 header[HeaderSize];
-		std::fill(header, header + HeaderSize, cast<dfs::u8>(0xFF));
-		header[0] = 0xF1;
-		header[1] = 0xC4;
-		if (vol->dev.write(vol->dev.user, 0, header, HeaderSize) < 0)
+		if (storage::DfsVolume::writeBootHeader(vol) < 0)
 			return dfs_fail("unable to write the boot header", dfs::IOError);
 		out.fg(ConsoleColors::Green).p("Boot header written").reset().nl();
 		if (!bootFlag)

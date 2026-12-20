@@ -1,6 +1,7 @@
 #include "DebuggerWindow.hpp"
 #include "../runtime/DragonRuntime.hpp"
 #include "../runtime/AppPaths.hpp"
+#include "../gui/Theme.hpp"
 
 namespace dragon
 {
@@ -47,11 +48,84 @@ namespace dragon
 
 
 
+	//DebuggerToolHost
+	stdvec<ToolHost::tDrive> DebuggerToolHost::getDrives(void)
+	{
+		std::map<i32, hw::VirtualHardDrive*> drives;
+		for (auto& [id, drive] : DragonRuntime::vDisks)
+			drives[id] = &drive;
+		stdvec<tDrive> list;
+		const auto& paths = DragonRuntime::machine_config.vdisk_paths;
+		for (auto& [id, drive] : drives)
+			list.push_back({ id, drive, paths.count(id) > 0 ? paths.at(id) : String("disk ").add(id) });
+		return list;
+	}
+
+	void DebuggerToolHost::commitEdit(void)
+	{
+		m_debugger.commitEdit();
+	}
+
+	String DebuggerToolHost::getCMOSPath(void)
+	{
+		return DragonRuntime::machine_config.cmos_path;
+	}
+
+	void DebuggerToolHost::readLiveCMOS(std::span<u8> out)
+	{
+		const ostd::ByteStream* stream = DragonRuntime::vCMOS.getByteStream();
+		if (stream != nullptr)
+			std::copy_n(reinterpret_cast<const u8*>(stream->data()), std::min<size_t>(stream->size(), out.size()), out.begin());
+	}
+
+	bool DebuggerToolHost::writeLiveCMOS(u32 offset, std::span<const u8> bytes, String& outError)
+	{
+		// Through the memory map. The chip only takes writes in supervisor mode.
+		auto& cpu = DragonRuntime::cpu;
+		const bool supervisor = cpu.isSupervisor();
+		bool ok = true;
+		for (size_t i = 0; i < bytes.size(); i++)
+		{
+			const u32 address = cast<u32>(data::MemoryMapAddresses::CMOS_Start) + offset + cast<u32>(i);
+			if (address > data::MemoryMapAddresses::CMOS_End)
+			{
+				outError = "outside of the chip";
+				ok = false;
+				break;
+			}
+			cpu.setSupervisor(true);
+			DragonRuntime::memMap.write8(address, cast<i8>(bytes[i]));
+		}
+		cpu.setSupervisor(supervisor);
+		while (data::ErrorHandler::hasError())
+		{
+			outError = data::ErrorHandler::popError().text;
+			ok = false;
+		}
+		return ok;
+	}
+
+	void DebuggerToolHost::reportError(const String& tool, const String& text)
+	{
+		m_debugger.console().fg(ostd::ConsoleColors::Red).p(tool).p(": ").p(text).reset().nl();
+	}
+
+	void DebuggerToolHost::reportResult(const String& title, const stdvec<String>& lines)
+	{
+		auto& console = m_debugger.console();
+		console.fg(ostd::ConsoleColors::Blue).p(title).p(":").reset().nl();
+		for (const auto& line : lines)
+			console.p("  ").p(line).nl();
+	}
+
+
+
+
 	//DebuggerWindow
 	void DebuggerWindow::onInitialize(void)
 	{
-		m_theme.loadFromFile(AppPaths::resource("res/debugger_theme.oss"), true, getDefaultStylesheetVariableList());
-		m_theme.loadFromFile(AppPaths::resource("res/debugger_theme_detail.oss"), false, getDefaultStylesheetVariableList());
+		loadTheme(m_theme, "res/debugger_theme.oss", true, getDefaultStylesheetVariableList());
+		loadTheme(m_theme, "res/debugger_theme_detail.oss", false, getDefaultStylesheetVariableList());
 		// m_theme.debugPrint();
 		setTheme(m_theme);
 		setClearColor({ 22, 24, 22 });
@@ -349,8 +423,8 @@ namespace dragon
 		l_button("Step line", "toolbar_step_line", "Step line (F7): to the next source line, into called subs", [this](void) { m_debugger.stepLine(true); });
 		l_button("Next line", "toolbar_next_line", "Next line (F8): to the next source line; calls, ints and inlined subs run whole", [this](void) { m_debugger.stepLine(false); });
 		l_separator();
-		l_button("Disk Manager", "toolbar_disks", "Disk Manager: the machine's disks and image files, their partitions", [this](void) { m_diskManagerWindow.open(); m_diskManagerWindow.syncWithMachine(); });
-		l_button("CMOS Manager", "toolbar_cmos", "CMOS Manager: the CMOS chip's settings (the cmos.dr file or the live chip)", [this](void) { m_cmosManagerWindow.open(); m_cmosManagerWindow.syncWithMachine(); });
+		l_button("Disk Manager", "toolbar_disks", "Disk Manager: the machine's disks and image files, their partitions", [this](void) { m_diskManagerWindow.open(); m_diskManagerWindow.syncWithMachine(); disk_ui::focusFirst(m_diskManagerWindow); });
+		l_button("CMOS Manager", "toolbar_cmos", "CMOS Manager: the CMOS chip's settings (the cmos.dr file or the live chip)", [this](void) { m_cmosManagerWindow.open(); m_cmosManagerWindow.syncWithMachine(); disk_ui::focusFirst(m_cmosManagerWindow); });
 		tb.addWidget(m_recordCheck);
 		m_recordCheck.setText("Record history");
 		m_recordCheck.setTooltipText("Records every instruction (step back, reverse run); uses up to 512 MiB");
@@ -586,6 +660,8 @@ namespace dragon
 
 	void DebuggerWindow::handleSignal(ostd::Signal& signal)
 	{
+		if (m_keyboard.filter(*this, signal))
+			return;
 		if (signal.ID == ostd::BuiltinSignals::KeyReleased && signal.userData != nullptr && getModalSubWindow() == nullptr && !DragonRuntime::escapeQuits())
 		{
 			if (cast<ogfx::KeyEventData*>(signal.userData)->keyCode == ogfx::KeyCode::Escape)

@@ -1,8 +1,6 @@
 #include "DiskManager.hpp"
-#include "Debugger.hpp"
-#include "../runtime/DragonRuntime.hpp"
+#include "../hardware/VirtualHardDrive.hpp"
 #include "../storage/FileSystem.hpp"
-#include <chrono>
 #include <filesystem>
 
 namespace dragon
@@ -78,15 +76,26 @@ namespace dragon
 		m_changedMin = m_changedMax = 0;
 		if (m_drive != nullptr)
 			m_seenWriteCount = m_drive->getWriteCount();
+		m_seenFileTime = file_time();
 		init_buffer_disk();
 		return true;
 	}
 
 	bool DiskDocument::sync(void)
 	{
-		if (m_drive == nullptr || m_drive->getWriteCount() == m_seenWriteCount)
-			return false;
-		m_seenWriteCount = m_drive->getWriteCount();
+		if (m_drive != nullptr)
+		{
+			if (m_drive->getWriteCount() == m_seenWriteCount)
+				return false;
+			m_seenWriteCount = m_drive->getWriteCount();
+		}
+		else
+		{
+			const i64 time = file_time();
+			if (time == m_seenFileTime)
+				return false;
+			m_seenFileTime = time;
+		}
 		stdvec<u8> data(m_buffer.size(), 0);
 		if (data.empty() || !m_disk->read(0, data))
 			return false;
@@ -130,6 +139,11 @@ namespace dragon
 		}
 		if (size == 0)
 			return true;
+		if (const String locked = (m_whyLocked ? m_whyLocked() : String("")); locked != "")
+		{
+			outError = locked;
+			return false;
+		}
 		if (!m_disk->write(address, std::span<const u8>(m_buffer.data() + address, size)))
 		{
 			outError = String("Unable to write to the disk at ").add(String::getHexStr(address, true, 4)).add(".");
@@ -138,7 +152,17 @@ namespace dragon
 		clear_changes(address, address + size);
 		if (m_drive != nullptr)
 			m_seenWriteCount = m_drive->getWriteCount();
+		m_seenFileTime = file_time();
 		return true;
+	}
+
+	i64 DiskDocument::file_time(void) const
+	{
+		if (m_drive != nullptr)
+			return 0;
+		std::error_code ec;
+		const auto time = std::filesystem::last_write_time(m_path.cpp_str(), ec);
+		return ec ? 0 : cast<i64>(time.time_since_epoch().count());
 	}
 
 	void DiskDocument::markChanged(u64 address, u64 size)
@@ -181,7 +205,7 @@ namespace dragon
 
 
 	//DiskManagerWindow
-	DiskManagerWindow::DiskManagerWindow(Window& window, Debugger& debugger) : SubWindow(window, "Disk Manager"), m_debugger(debugger), m_partitionManager(window, *this)
+	DiskManagerWindow::DiskManagerWindow(Window& window, ToolHost& host) : SubWindow(window, "Disk Manager"), m_host(host), m_partitionManager(window, *this)
 	{
 		setBounds({ 220, 140, 980, 640 });
 		setButtons(SubWindow::Buttons::Close | SubWindow::Buttons::Minimize | SubWindow::Buttons::Maximize | SubWindow::Buttons::AlwaysOnTop);
@@ -263,6 +287,7 @@ namespace dragon
 			return true;
 		});
 
+		setTabOrder({ &m_diskCombo, &m_openButton, &m_closeButton, &m_newSizeInput, &m_newButton, &m_saveButton, &m_reloadButton, &m_loadAddressInput, &m_loadButton, &m_partitionsButton, &m_hex });
 		m_partitionManager.build();
 		m_built = true;
 		select(-1);
@@ -276,13 +301,8 @@ namespace dragon
 
 	void DiskManagerWindow::add_machine_drives(void)
 	{
-		std::map<i32, hw::VirtualHardDrive*> drives;
-		for (auto& [id, drive] : DragonRuntime::vDisks)
-			drives[id] = &drive;
-		for (auto& [id, drive] : drives)
+		for (const auto& [id, drive, path] : m_host.getDrives())
 		{
-			const auto it = DragonRuntime::machine_config.vdisk_paths.find(id);
-			const String path = (it != DragonRuntime::machine_config.vdisk_paths.end() ? it->second : String("disk ").add(id));
 			String error = "";
 			auto document = DiskDocument::openDrive(id, *drive, path, error);
 			if (document == nullptr)
@@ -400,20 +420,18 @@ namespace dragon
 	{
 		m_statusLine.setMessage(text, color);
 		if (isError(color))
-			m_debugger.console().fg(ostd::ConsoleColors::Red).p("Disk Manager: ").p(text).reset().nl();
-	}
-
-	String DiskManagerWindow::default_folder(void) const
-	{
-		std::error_code ec;
-		return String(std::filesystem::current_path(ec).string());
+			m_host.reportError("Disk Manager", text);
 	}
 
 	void DiskManagerWindow::open_file(void)
 	{
 		const String path = getWindow().showOpenFileDialog({ { "Dragon disk images", { "drd", "dr" } }, { "All files", { "*" } } });
-		if (path == "")
-			return;
+		if (path != "")
+			openImage(path);
+	}
+
+	bool DiskManagerWindow::openImage(const String& path)
+	{
 		// Already open (one of the machine's disks too)?
 		std::error_code ec;
 		const auto canonical = std::filesystem::weakly_canonical(path.cpp_str(), ec);
@@ -424,7 +442,7 @@ namespace dragon
 			{
 				select(cast<i32>(i));
 				set_status(String(m_documents[i]->isMachineDrive() ? "It's one of the machine's disks: " : "Already open: ").add(path), DebugListView::TextColor);
-				return;
+				return true;
 			}
 		}
 		String error = "";
@@ -432,11 +450,37 @@ namespace dragon
 		if (document == nullptr)
 		{
 			set_status(error, ErrorColor);
+			return false;
+		}
+		add_document(std::move(document));
+		const String locked = m_host.whyLocked(path);
+		if (locked != "")
+			set_status(String("Opened to look at only: ").add(locked), WarningColor);
+		else
+			set_status(String("Opened ").add(path), SuccessColor);
+		return true;
+	}
+
+	void DiskManagerWindow::closeImage(const String& path)
+	{
+		for (size_t i = 0; i < m_documents.size(); i++)
+		{
+			std::error_code ec;
+			if (m_documents[i]->isMachineDrive() || !std::filesystem::equivalent(m_documents[i]->getPath().cpp_str(), path.cpp_str(), ec))
+				continue;
+			m_partitionManager.documentChanged(nullptr);
+			m_documents.erase(m_documents.begin() + i);
+			select(std::min(cast<i32>(i), cast<i32>(m_documents.size()) - 1));
 			return;
 		}
+	}
+
+	void DiskManagerWindow::add_document(std::unique_ptr<DiskDocument> document)
+	{
+		const String path = document->getPath();
+		document->setLockedFunction([this, path](void) { return m_host.whyLocked(path); });
 		m_documents.push_back(std::move(document));
 		select(cast<i32>(m_documents.size()) - 1);
-		set_status(String("Opened ").add(path), SuccessColor);
 	}
 
 	void DiskManagerWindow::new_disk(void)
@@ -467,8 +511,7 @@ namespace dragon
 			set_status(error, ErrorColor);
 			return;
 		}
-		m_documents.push_back(std::move(document));
-		select(cast<i32>(m_documents.size()) - 1);
+		add_document(std::move(document));
 		set_status(String("Created ").add(path).add(" (").add(storage::formatSize(size)).add("): use Partitions to give it a table."), SuccessColor);
 	}
 
@@ -493,7 +536,7 @@ namespace dragon
 		String error = "";
 		const bool ok = document->save(error);
 		if (document->isMachineDrive())
-			m_debugger.commitEdit();
+			m_host.commitEdit();
 		if (!ok)
 			set_status(String("Save failed: ").add(error), ErrorColor);
 		else
@@ -556,7 +599,7 @@ namespace dragon
 	void DiskManagerWindow::diskWritten(DiskDocument& document, const String& what)
 	{
 		if (document.isMachineDrive())
-			m_debugger.commitEdit();
+			m_host.commitEdit();
 		if (&document == current())
 			show_document(true);
 		update_combo();
@@ -569,7 +612,10 @@ namespace dragon
 		if (!m_built || !isVisible())
 			return;
 		DiskDocument* document = current();
-		if (document != nullptr && document->sync())
-			show_document(true);
+		if (document == nullptr || !document->sync())
+			return;
+		show_document(true);
+		if (!document->isMachineDrive())
+			m_partitionManager.contentChanged(*document);
 	}
 }

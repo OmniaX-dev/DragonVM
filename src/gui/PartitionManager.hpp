@@ -108,6 +108,7 @@ namespace dragon
 			i32 getRowCount(void) const override;
 			void drawCell(ogfx::BasicRenderer2D& gfx, i32 row, i32 column, const Rectangle& bounds) override;
 			void onRowClicked(i32 row, i32 column, ogfx::MouseEventData::eButton button, bool doubleClick) override;
+			inline bool selectsWithKeys(void) const override { return true; }
 			String getEmptyText(void) const override;
 
 		private:
@@ -151,13 +152,13 @@ namespace dragon
 			FieldLabel m_labelTitle { getWindow() };
 			FieldInput m_labelInput { getWindow() };
 			FieldLabel m_blockTitle { getWindow() };
-			ogfx::gui::ComboBox m_blockCombo { getWindow() };
+			ToolCombo m_blockCombo { getWindow() };
 			FieldLabel m_inodeTitle { getWindow() };
-			ogfx::gui::ComboBox m_inodeCombo { getWindow() };
+			ToolCombo m_inodeCombo { getWindow() };
 			InfoTable m_preview { getWindow() };
 			MessageLine m_warningLine { getWindow() };
-			ogfx::gui::Button m_cancelButton { getWindow() };
-			ogfx::gui::Button m_formatButton { getWindow() };
+			ToolButton m_cancelButton { getWindow() };
+			ToolButton m_formatButton { getWindow() };
 
 		public:
 			inline static constexpr u64 ConfirmMs { 4000 };
@@ -209,6 +210,7 @@ namespace dragon
 			void refresh_view(void);
 			void select_partition(i32 index);
 			void fill_fields(void);
+			void set_tab_order(void);
 			void commit_field(FieldInput& field);
 			void new_partition(void);
 			void delete_partition(void);
@@ -254,8 +256,8 @@ namespace dragon
 
 			// Header
 			MessageLine m_infoLine { getWindow() };
-			ogfx::gui::ComboBox m_schemeCombo { getWindow() };
-			ogfx::gui::Button m_newTableButton { getWindow() };
+			ToolCombo m_schemeCombo { getWindow() };
+			ToolButton m_newTableButton { getWindow() };
 			DiskMapView m_map { getWindow() };
 			PartitionListView m_list { getWindow() };
 			// Partition group
@@ -266,26 +268,26 @@ namespace dragon
 			FieldInput m_startInput { getWindow() };
 			FieldLabel m_sizeTitle { getWindow() };
 			FieldInput m_sizeInput { getWindow() };
-			ogfx::gui::Button m_growButton { getWindow() };
+			ToolButton m_growButton { getWindow() };
 			FieldLabel m_flagsTitle { getWindow() };
-			std::deque<ogfx::gui::CheckBox> m_flagChecks;
+			std::deque<ToolCheck> m_flagChecks;
 			MessageLine m_partInfo { getWindow() };
-			ogfx::gui::Button m_newButton { getWindow() };
-			ogfx::gui::Button m_deleteButton { getWindow() };
+			ToolButton m_newButton { getWindow() };
+			ToolButton m_deleteButton { getWindow() };
 			// File system group
 			GroupFrame m_fsFrame { getWindow() };
 			UsageBar m_usageBar { getWindow() };
 			InfoTable m_fsInfo { getWindow() };
-			ogfx::gui::Button m_formatButton { getWindow() };
-			ogfx::gui::Button m_checkButton { getWindow() };
-			ogfx::gui::Button m_browseButton { getWindow() };
+			ToolButton m_formatButton { getWindow() };
+			ToolButton m_checkButton { getWindow() };
+			ToolButton m_browseButton { getWindow() };
 			// Pending operations
 			GroupFrame m_opsFrame { getWindow() };
 			MessageLine m_messageLine { getWindow() };
 			InfoTable m_opsList { getWindow() };
-			ogfx::gui::CheckBox m_contentsCheck { getWindow() };
-			ogfx::gui::Button m_revertButton { getWindow() };
-			ogfx::gui::Button m_applyButton { getWindow() };
+			ToolCheck m_contentsCheck { getWindow() };
+			ToolButton m_revertButton { getWindow() };
+			ToolButton m_applyButton { getWindow() };
 
 			DfsFormatWindow m_formatWindow;
 			DfsBrowserWindow m_browser;

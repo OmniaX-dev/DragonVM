@@ -19,6 +19,7 @@ namespace dragon
 			i32 getRowCount(void) const override;
 			void drawCell(ogfx::BasicRenderer2D& gfx, i32 row, i32 column, const Rectangle& bounds) override;
 			void onRowClicked(i32 row, i32 column, ogfx::MouseEventData::eButton button, bool doubleClick) override;
+			inline bool selectsWithKeys(void) const override { return true; }
 
 		private:
 			std::span<const u8> m_data;
@@ -41,16 +42,19 @@ namespace dragon
 	class CMOSManagerWindow : public ogfx::gui::SubWindow
 	{
 		public:
-			CMOSManagerWindow(ogfx::gui::Window& window, Debugger& debugger);
+			CMOSManagerWindow(ogfx::gui::Window& window, ToolHost& host);
 			void build(void);
 			// Once the machine is loaded: reads its cmos.dr file.
 			void start(void);
-			// While open: the live chip's content.
+			// Another CMOS file.
+			void openFile(const String& path);
+			// While open: the live chip's content, or what others wrote to the file.
 			void syncWithMachine(void);
 
 		private:
 			void set_live(bool live);
 			void load_file(void);
+			void open_dialog(void);
 			void show_data(bool keepView);
 			void update_info(void);
 			void select_register(i32 row);
@@ -63,23 +67,25 @@ namespace dragon
 			void set_status(const String& text, const Color& color);
 
 		private:
-			Debugger& m_debugger;
+			ToolHost& m_host;
+			String m_path { "" };
 			bool m_live { false };
 			bool m_built { false };
 			std::unique_ptr<DiskDocument> m_file;
 			stdvec<u8> m_liveData;
 			i32 m_selected { -1 };
 
-			ogfx::gui::CheckBox m_liveCheck { getWindow() };
+			ToolCheck m_liveCheck { getWindow() };
 			MessageLine m_infoLine { getWindow() };
-			ogfx::gui::Button m_saveButton { getWindow() };
-			ogfx::gui::Button m_reloadButton { getWindow() };
+			ToolButton m_openButton { getWindow() };
+			ToolButton m_saveButton { getWindow() };
+			ToolButton m_reloadButton { getWindow() };
 			MessageLine m_statusLine { getWindow() };
 			ogfx::gui::HexEditor m_hex { getWindow() };
 			CMOSRegisterView m_registers { getWindow() };
 			ogfx::gui::Label m_valueTitle { getWindow() };
 			FieldInput m_valueInput { getWindow() };
-			ogfx::gui::Button m_setButton { getWindow() };
+			ToolButton m_setButton { getWindow() };
 			MessageLine m_hintLine { getWindow() };
 	};
 }

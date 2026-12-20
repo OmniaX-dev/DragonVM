@@ -28,6 +28,17 @@ endif()
 list(APPEND INCLUDE_DIRS
 	${CMAKE_CURRENT_LIST_DIR}/src
 )
+# The windows that the debugger and the client share (disks, partitions, files, CMOS), and what they need.
+list(APPEND GUI_TOOLS_SOURCE_FILES
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/Theme.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/ListView.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/DiskWidgets.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/KeyboardNavigation.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/DiskManager.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/PartitionManager.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/DfsBrowser.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/gui/CMOSManager.cpp
+)
 list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/runtime_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
@@ -67,11 +78,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/debugger/DisassemblyView.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/debugger/DebuggerWidgets.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/debugger/DebuggerWindow.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/debugger/DiskManager.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/debugger/DiskWidgets.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/debugger/PartitionManager.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/debugger/DfsBrowser.cpp
-	${CMAKE_CURRENT_LIST_DIR}/src/debugger/CMOSManager.cpp
+	${GUI_TOOLS_SOURCE_FILES}
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualCPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualRAM.cpp

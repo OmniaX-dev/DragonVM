@@ -223,6 +223,34 @@ namespace dragon
 			return blocks;
 		}
 
+		inline static constexpr u32 BootHeaderSize { 32 };
+
+		bool DfsVolume::loadKernel(const String& hostPath, stdvec<u8>& outData, String& outError)
+		{
+			const u32 MaxDrxKernelSize = 10 * 1048576;
+			const u32 MaxRawKernelSize = 1048576;
+			if (!storage::readFile(hostPath, outData, outError))
+				return false;
+			// Built with --header KERNEL0_BOOT: the file has the header, Drake only wants the code.
+			if (outData.size() >= BootHeaderSize && outData[0] == 0xF1 && outData[1] == 0xC4)
+				outData.erase(outData.begin(), outData.begin() + BootHeaderSize);
+			const bool drx = outData.size() >= 4 && outData[0] == 'D' && outData[1] == 'R' && outData[2] == 'X' && outData[3] == '1';
+			const u32 max = drx ? MaxDrxKernelSize : MaxRawKernelSize;
+			if (!outData.empty() && outData.size() <= max)
+				return true;
+			outError = String("the kernel must be 1 to ").add(max).add(" bytes (it is ").add(cast<u64>(outData.size())).add(")");
+			return false;
+		}
+
+		dfs::i32 DfsVolume::writeBootHeader(dfs::Volume* vol)
+		{
+			dfs::u8 header[BootHeaderSize];
+			std::fill(header, header + BootHeaderSize, cast<dfs::u8>(0xFF));
+			header[0] = 0xF1;
+			header[1] = 0xC4;
+			return vol->dev.write(vol->dev.user, 0, header, BootHeaderSize) < 0 ? dfs::IOError : dfs::Ok;
+		}
+
 		dfs::i32 DfsVolume::importHost(const String& hostPath, const String& dir, CopyResult& result)
 		{
 			const String name = String(fs::path(hostPath.cpp_str()).filename().string());

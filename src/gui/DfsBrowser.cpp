@@ -48,8 +48,70 @@ namespace dragon
 		setButtons(SubWindow::Buttons::Close | SubWindow::Buttons::Minimize | SubWindow::Buttons::Maximize | SubWindow::Buttons::AlwaysOnTop);
 	}
 
+	//FileViewWindow
+	FileViewWindow::FileViewWindow(Window& window) : SubWindow(window, "")
+	{
+		setBounds({ 200, 120, 780, 520 });
+		setButtons(SubWindow::Buttons::Close | SubWindow::Buttons::Maximize);
+	}
+
+	void FileViewWindow::build(void)
+	{
+		addWidget(m_modeButton);
+		place(m_modeButton, 1, 0, 1, 0, -110, 4, -6, 32);
+		setupButton(m_modeButton, "Bytes", "Shows the file as text, or its bytes");
+		m_modeButton.setCallback(Widget::eCallback::ActionPerformed, [this](const Event&) { set_hex(!m_hexShown); });
+		addWidget(m_info);
+		place(m_info, 0, 0, 1, 0, 8, 8, -120, 32);
+		addWidget(m_text);
+		place(m_text, 0, 0, 1, 1, 6, 38, -6, -6);
+		m_text.setEmptyText("An empty file.");
+		addWidget(m_hex);
+		place(m_hex, 0, 0, 1, 1, 6, 38, -6, -6);
+		m_hex.setBigEndian(true);
+		m_hex.setWriteCallback([](ogfx::gui::StreamIndex, u64, u8) { return false; });
+		setTabOrder({ &m_text, &m_hex, &m_modeButton });
+	}
+
+	void FileViewWindow::show(const String& title, stdvec<u8> data)
+	{
+		m_data = std::move(data);
+		setTitle(title);
+		m_info.setMessage(storage::formatSize(m_data.size()), DimColor);
+		m_text.setText(m_data.empty() ? String("") : String(std::string(reinterpret_cast<const char*>(m_data.data()), m_data.size())));
+		m_hex.setData(std::span<const i8>(reinterpret_cast<const i8*>(m_data.data()), m_data.size()), 0, 16, 0, -1, 1, title);
+		// Text has no control characters (but tabs and ends of lines).
+		const auto end = m_data.begin() + std::min<size_t>(m_data.size(), 4096);
+		set_hex(std::any_of(m_data.begin(), end, [](u8 c) { return c < 32 && c != 9 && c != 10 && c != 13 && c != 27; }));
+		open();
+		fitSubWindow(*this, 780, 520, m_placed);
+		m_text.ensureRowVisible(0);
+	}
+
+	void FileViewWindow::set_hex(bool hex)
+	{
+		m_hexShown = hex;
+		m_hex.setVisible(hex);
+		m_text.setVisible(!hex);
+		m_modeButton.setText(hex ? "Text" : "Bytes");
+	}
+
+	// The permission bits of a mode: "755".
+	static String octal(u16 mode)
+	{
+		String text = "";
+		for (i32 shift = 6; shift >= 0; shift -= 3)
+			text.add((mode >> shift) & 7);
+		return text;
+	}
+
+
+
+
+	//DfsBrowserWindow
 	void DfsBrowserWindow::build(void)
 	{
+		m_viewer.build();
 		// Toolbar
 		f32 x = 10;
 		auto l_button = [&](Button& button, const String& text, const String& tooltip, f32 width, std::function<void(void)> action) {
@@ -64,6 +126,8 @@ namespace dragon
 		l_button(m_importButton, "Import files...", "Copies host files into the selected directory (or drop them on the tree)", 124, [this](void) { import_files(); });
 		l_button(m_importFolderButton, "Import folder...", "Copies a host folder (with everything in it) into the selected directory", 134, [this](void) { import_folder(); });
 		l_button(m_extractButton, "Extract...", "Copies the selected file, or directory with everything in it, to the host", 96, [this](void) { extract(); });
+		l_button(m_viewButton, "View", "Shows what is in the selected file (as a double click)", 64, [this](void) { view(); });
+		l_button(m_kernelButton, "Install kernel...", "Copies a kernel to /boot/kernel0, and writes the header that lets Drake boot this partition", 128, [this](void) { install_kernel(); });
 		x += 8;
 		l_button(m_deleteButton, "Delete", "Deletes the selected file, or directory with everything in it (click twice)", 84, [this](void) { remove(); });
 		addWidget(m_pathLine);
@@ -79,6 +143,8 @@ namespace dragon
 		m_tree.setItemActivatedCallback([this](TreeView::Item& item) {
 			if (item.hasChildren())
 				item.toggleExpanded();
+			else
+				view();
 		});
 		m_tree.setItemContextCallback([this](TreeView::Item*, const Vec2& position) { show_context_menu(position); });
 		m_tree.setCallback(Widget::eCallback::DragAndDrop, [this](const Event& event) { on_drop(event, true); });
@@ -100,8 +166,21 @@ namespace dragon
 		place(m_detailsFrame, 0.56f, 0, 1, 1, 5, 44, -10, -40);
 		m_detailsFrame.setTitle("Properties");
 		addWidget(m_details);
-		place(m_details, 0.56f, 0, 1, 1, 17, 78, -22, -84);
+		place(m_details, 0.56f, 0, 1, 1, 17, 78, -22, -118);
 		m_details.setNameWidth(96);
+		addWidget(m_modeTitle);
+		setupTitle(m_modeTitle, "Mode");
+		place(m_modeTitle, 0.56f, 1, 0.56f, 1, 17, -110, 77, -82);
+		addWidget(m_modeInput);
+		m_modeInput.setFontSize(14);
+		m_modeInput.setTooltipText("The permissions in octal, as chmod's: 755, 644, 600...");
+		m_modeInput.enableTooltip();
+		m_modeInput.setCommitCallback([](FieldInput&) {  });
+		place(m_modeInput, 0.56f, 1, 1, 1, 80, -110, -220, -82);
+		addWidget(m_modeButton);
+		setupButton(m_modeButton, "Set mode", "Changes the permissions of the selected file or directory");
+		place(m_modeButton, 1, 1, 1, 1, -214, -110, -118, -82);
+		m_modeButton.setCallback(Widget::eCallback::ActionPerformed, [this](const Event&) { set_mode(); });
 		addWidget(m_nameTitle);
 		setupTitle(m_nameTitle, "Name");
 		place(m_nameTitle, 0.56f, 1, 0.56f, 1, 17, -76, 77, -48);
@@ -120,6 +199,8 @@ namespace dragon
 		place(m_renameButton, 1, 1, 1, 1, -112, -76, -22, -48);
 		m_renameButton.setCallback(Widget::eCallback::ActionPerformed, [this](const Event&) { rename(); });
 
+		setTabOrder({ &m_tree, &m_modeInput, &m_modeButton, &m_nameInput, &m_newFolderButton, &m_renameButton,
+					  &m_refreshButton, &m_importButton, &m_importFolderButton, &m_extractButton, &m_viewButton, &m_kernelButton, &m_deleteButton });
 		addWidget(m_statusLine);
 		place(m_statusLine, 0, 1, 1, 1, 12, -34, -10, -8);
 	}
@@ -364,6 +445,11 @@ namespace dragon
 		m_extractButton.enable(node != nullptr);
 		m_deleteButton.enable(node != nullptr && node->path != "/");
 		m_renameButton.enable(node != nullptr && node->path != "/");
+		m_viewButton.enable(node != nullptr && !node->entry.isDir());
+		m_kernelButton.enable(m_document != nullptr && !m_nodes.empty());
+		m_modeButton.enable(node != nullptr);
+		m_modeInput.enable(node != nullptr);
+		m_modeInput.setText(node == nullptr ? String("") : octal(node->entry.node.mode));
 		m_newFolderButton.enable(m_document != nullptr && !m_nodes.empty());
 		m_importButton.enable(m_document != nullptr && !m_nodes.empty());
 		m_importFolderButton.enable(m_document != nullptr && !m_nodes.empty());
@@ -430,7 +516,7 @@ namespace dragon
 	{
 		m_statusLine.setMessage(text, color);
 		if (isError(color))
-			m_manager.getDiskManager().getDebugger().console().fg(ostd::ConsoleColors::Red).p("DFS Browser: ").p(text).reset().nl();
+			m_manager.getDiskManager().getHost().reportError("DFS Browser", text);
 	}
 
 	void DfsBrowserWindow::new_folder(void)
@@ -490,6 +576,106 @@ namespace dragon
 			show_details();
 		}
 		set_status(String("Renamed ").add(from).add(" to ").add(to), SuccessColor);
+	}
+
+	void DfsBrowserWindow::select_path(const String& path)
+	{
+		if (TreeView::Item* item = item_for_path(path))
+		{
+			m_tree.selectItem(*item);
+			m_tree.ensureItemVisible(*item);
+			show_details();
+		}
+	}
+
+	void DfsBrowserWindow::view(void)
+	{
+		const Node* node = selected_node();
+		if (node == nullptr || node->entry.isDir())
+			return;
+		const String path = node->path;
+		stdvec<u8> data;
+		String error = "";
+		if (read_op([&](storage::DfsVolume& vol) { return vol.readFile(path, data); }, error) < 0)
+			set_status(String("View ").add(path).add(": ").add(error), ErrorColor);
+		else
+			m_viewer.show(path, std::move(data));
+	}
+
+	void DfsBrowserWindow::set_mode(void)
+	{
+		const Node* node = selected_node();
+		const std::string digits = m_modeInput.getText().new_trim().cpp_str();
+		if (node == nullptr)
+			return;
+		if (digits.empty() || digits.size() > 4 || digits.find_first_not_of("01234567") != std::string::npos || std::stoi(digits, nullptr, 8) > 0777)
+		{
+			set_status("The mode is three octal digits: 755, 644, 600...", ErrorColor);
+			return;
+		}
+		const String path = node->path;
+		const u16 mode = cast<u16>(std::stoi(digits, nullptr, 8));
+		String error = "";
+		if (write_op([&](storage::DfsVolume& vol) { return dfs::chmod(vol.get(), reinterpret_cast<const dfs::u8*>(path.c_str()), mode); }, error) < 0)
+		{
+			set_status(String("Set mode: ").add(path).add(": ").add(error), ErrorColor);
+			return;
+		}
+		reloadTree();
+		select_path(path);
+		set_status(String("The mode of ").add(path).add(" is ").add(octal(mode)), SuccessColor);
+	}
+
+	void DfsBrowserWindow::make_link(void)
+	{
+		const Node* node = selected_node();
+		if (node == nullptr || node->entry.isDir())
+			return;
+		const String from = node->path, name = m_nameInput.getText().new_trim();
+		const String to = (name.startsWith("/") ? name : storage::DfsVolume::joinPath(storage::DfsVolume::parentPath(from), name));
+		if (name == "" || to == from)
+		{
+			set_status("Type the link's name (or its whole path) in the name field.", ErrorColor);
+			return;
+		}
+		String error = "";
+		if (write_op([&](storage::DfsVolume& vol) { return dfs::link(vol.get(), reinterpret_cast<const dfs::u8*>(from.c_str()), reinterpret_cast<const dfs::u8*>(to.c_str())); }, error) < 0)
+		{
+			set_status(String("Link ").add(to).add(": ").add(error), ErrorColor);
+			return;
+		}
+		reloadTree();
+		select_path(to);
+		set_status(String(to).add(" is the same file as ").add(from), SuccessColor);
+	}
+
+	void DfsBrowserWindow::install_kernel(void)
+	{
+		const String file = getWindow().showOpenFileDialog({ { "Kernels", { "bin", "drx" } }, { "All files", { "*" } } });
+		if (file == "")
+			return;
+		stdvec<u8> data;
+		String error = "";
+		if (!storage::DfsVolume::loadKernel(file, data, error))
+		{
+			set_status(String("Install kernel: ").add(error), ErrorColor);
+			return;
+		}
+		const String path = "/boot/kernel0";
+		const dfs::i32 r = write_op([&](storage::DfsVolume& vol) {
+			dfs::i32 result = vol.makeDirs("/boot");
+			if (result >= 0 || result == dfs::Exists)
+				result = vol.writeFile(path, data);
+			return result < 0 ? result : storage::DfsVolume::writeBootHeader(vol.get());
+		}, error);
+		if (r < 0)
+		{
+			set_status(String("Install kernel: ").add(error), ErrorColor);
+			return;
+		}
+		reloadTree();
+		select_path(path);
+		set_status(String("Installed ").add(path).add(" (").add(storage::formatSize(data.size())).add("). Drake lists the partition when it also has the boot flag (Partitions)."), SuccessColor);
 	}
 
 	void DfsBrowserWindow::remove(void)
@@ -646,9 +832,13 @@ namespace dragon
 		const Node* node = selected_node();
 		ContextMenu::Instance menu;
 		const bool root = (node == nullptr || node->path == "/");
+		ContextMenu::Entry viewEntry { "View", 7 };
+		viewEntry.enabled = (node != nullptr && !node->entry.isDir());
+		menu.entries.push_back(viewEntry);
+		menu.entries.push_back(disk_ui::menuSeparator());
 		menu.entries.push_back({ "Import files here...", 0 });
 		menu.entries.push_back({ "Import folder here...", 1 });
-		menu.entries.push_back(ContextMenu::Entry::separator());
+		menu.entries.push_back(disk_ui::menuSeparator());
 		ContextMenu::Entry extractEntry { node != nullptr && node->entry.isDir() ? "Extract folder..." : "Extract...", 2 };
 		extractEntry.enabled = (node != nullptr);
 		menu.entries.push_back(extractEntry);
@@ -656,11 +846,14 @@ namespace dragon
 		ContextMenu::Entry renameEntry { "Rename (name field)", 4 };
 		renameEntry.enabled = !root;
 		menu.entries.push_back(renameEntry);
-		menu.entries.push_back(ContextMenu::Entry::separator());
+		ContextMenu::Entry linkEntry { "Hard link (name field)", 8 };
+		linkEntry.enabled = (node != nullptr && !node->entry.isDir());
+		menu.entries.push_back(linkEntry);
+		menu.entries.push_back(disk_ui::menuSeparator());
 		ContextMenu::Entry deleteEntry { "Delete", 5 };
 		deleteEntry.enabled = !root;
 		menu.entries.push_back(deleteEntry);
-		menu.entries.push_back(ContextMenu::Entry::separator());
+		menu.entries.push_back(disk_ui::menuSeparator());
 		menu.entries.push_back({ "Refresh", 6 });
 		menu.onActivate = [this](const ContextMenu::Entry& entry) {
 			switch (entry.id)
@@ -672,6 +865,8 @@ namespace dragon
 				case 4: rename(); break;
 				case 5: remove(); break;
 				case 6: reloadTree(); break;
+				case 7: view(); break;
+				case 8: make_link(); break;
 				default: break;
 			}
 		};
