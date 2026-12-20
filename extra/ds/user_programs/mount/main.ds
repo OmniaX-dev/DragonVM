@@ -5,6 +5,7 @@
 //     mount -r disk1p2 /mnt/cd   so that nothing can change it
 //     mount label:Files /mnt/a   the partition with that label
 //     mount host /mnt/host       the host's shared folder (it is there when the machine starts)
+//     mount ram /mnt/tmp         a new, empty one in the memory, gone with umount (ram:64: of 64 MiB)
 //     mount --save ...           also at every start from now on (a line in /etc/fstab: fstab.ds)
 //     mount -a                   everything in /etc/fstab (dinit does it at the start)
 //

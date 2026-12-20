@@ -225,7 +225,7 @@ namespace dr::dfs {
 			return std::FsErrors.ReadOnly;
 		var r: i32 = vol->dev.write(vol->dev.user, offset, buffer, size);
 		if (r < 0)
-			return r == std::FsErrors.ReadOnly ? r : std::FsErrors.IOError;
+			return r == std::FsErrors.ReadOnly or r == std::FsErrors.NoSpace ? r : std::FsErrors.IOError;	// (NoSpace: a disk in the memory, which is full)
 		return std::Ok;
 	}
 

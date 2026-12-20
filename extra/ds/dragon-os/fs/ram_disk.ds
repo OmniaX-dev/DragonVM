@@ -1,0 +1,117 @@
+// A disk in the memory, for a file system that is gone when the machine is (the source "ram" of mounts.ds):
+// a place to write to on a system that started from a read-only disk.
+//
+// Its memory is taken in chunks, when something is written there for the first time: a big empty one
+// costs next to nothing. What was never written reads as zeros, and writing zeros there doesn't count.
+// A chunk stays until the disk is destroyed (DFS doesn't say which blocks it doesn't need any more),
+// and DfsDriver has the freed ones used again first. When the memory is full, writing says NoSpace, as on a full disk.
+#import("dragon-sdk")
+#include(../memory/memory.ds)
+
+namespace vfs {
+	const RAM_CHUNK: u32 = 0x10000;			// 64 KiB: programs need whole runs of pages, so the disk shouldn't scatter single ones
+
+	struct RamDisk {
+		priv var m_chunks: u32* = null;		// each one's address (0: never written)
+		priv var m_count: u32 = 0;
+
+		// size: a multiple of RAM_CHUNK.
+		sub create(var size: u32) -> i32 {
+			this->destroy();
+			if (size < RAM_CHUNK)
+				return std::SystemErrors.InvalidArgument;
+			var count: u32 = size / RAM_CHUNK;
+			this->m_chunks = cast<u32*>(g_pages.alloc_bytes(count * 4));
+			if (this->m_chunks == null)
+				return std::SystemErrors.NoMemory;
+			std::memset(this->m_chunks, 0, count * 4);
+			this->m_count = count;
+			return std::Ok;
+		}
+		// Gives all its memory back (nothing to do if there is none).
+		sub destroy() {
+			if (this->m_chunks == null)
+				return;
+			for (var i: u32 = 0; i < this->m_count; i++) {
+				if (this->m_chunks[i] != 0)
+					g_pages.free_bytes(this->m_chunks[i], RAM_CHUNK);
+			}
+			g_pages.free_bytes(cast<u32>(this->m_chunks), this->m_count * 4);
+			this->m_chunks = null;
+			this->m_count = 0;
+		}
+
+		readonly inline sub is_used() -> bool { return this->m_chunks != null; }
+
+		// For DFS. The disk must stay where it is as long as the device is used.
+		sub device(var out: dr::dfs::Device*) {
+			out->user = this;
+			out->read = ram_read;
+			out->write = ram_write;
+			out->now = dr::dfs::disk_now;
+		}
+
+		sub read(var offset: u32, var buffer: u8*, var size: u32) -> i32 {
+			if (not this->fits(offset, size))
+				return std::FsErrors.IOError;
+			while (size > 0) {
+				var at: u32 = offset % RAM_CHUNK;
+				var n: u32 = RAM_CHUNK - at < size ? RAM_CHUNK - at : size;
+				var chunk: u32 = this->m_chunks[offset / RAM_CHUNK];
+				if (chunk == 0)
+					std::memset(buffer, 0, n);
+				else
+					std::memcpy(buffer, cast<u8*>(chunk + at), n);
+				offset += n;
+				buffer = cast<u8*>(cast<u32>(buffer) + n);
+				size -= n;
+			}
+			return std::Ok;
+		}
+		sub write(var offset: u32, var data: const u8*, var size: u32) -> i32 {
+			if (not this->fits(offset, size))
+				return std::FsErrors.IOError;
+			while (size > 0) {
+				var at: u32 = offset % RAM_CHUNK;
+				var n: u32 = RAM_CHUNK - at < size ? RAM_CHUNK - at : size;
+				var chunk: u32 = this->m_chunks[offset / RAM_CHUNK];
+				if (chunk == 0 and not is_zero(data, n)) {
+					// (the last 16th of the memory is left to the programs: to remove something, say)
+					chunk = g_pages.free_pages() > g_pages.total_pages() / 16 ? g_pages.alloc_bytes(RAM_CHUNK) : 0;
+					if (chunk == 0)
+						return std::FsErrors.NoSpace;
+					std::memset(cast<u8*>(chunk), 0, RAM_CHUNK);
+					this->m_chunks[offset / RAM_CHUNK] = chunk;
+				}
+				if (chunk != 0)
+					std::memcpy(cast<u8*>(chunk + at), data, n);
+				offset += n;
+				data = cast<const u8*>(cast<u32>(data) + n);
+				size -= n;
+			}
+			return std::Ok;
+		}
+
+		priv inline sub fits(var offset: u32, var size: u32) -> bool {
+			var all: u32 = this->m_count * RAM_CHUNK;
+			return offset <= all and size <= all - offset;
+		}
+	};
+
+	sub is_zero(var data: const u8*, var size: u32) -> bool {
+		var i: u32 = 0;
+		while (i + 4 <= size) {
+			if (*cast<const u32*>(cast<u32>(data) + i) != 0)
+				return false;
+			i += 4;
+		}
+		while (i < size) {
+			if (data[i] != 0)
+				return false;
+			i++;
+		}
+		return true;
+	}
+	sub ram_read(var user: void*, var offset: u32, var buffer: u8*, var size: u32) -> i32 { return cast<RamDisk*>(user)->read(offset, buffer, size); }
+	sub ram_write(var user: void*, var offset: u32, var buffer: const u8*, var size: u32) -> i32 { return cast<RamDisk*>(user)->write(offset, buffer, size); }
+}

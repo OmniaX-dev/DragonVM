@@ -6,6 +6,9 @@
 // What can be mounted (a "source"):
 //     disk0p2     the 2nd partition of the machine's first disk
 //     host        the host's shared folder
+//     ram         an empty file system in the memory, gone with umount or the machine (ram_disk.ds). Each
+//                 one is another, so there can be several. ram:64 is one of 64 MiB; without a size it
+//                 can grow to a quarter of the memory
 #import("dragon-sdk")
 #include(dfs_driver.ds)
 #include(host_driver.ds)
@@ -104,15 +107,34 @@ namespace vfs {
 		return *i > start;
 	}
 
+	// "ram" or "ram:<MiB>" -> its size in bytes.
+	sub parse_ram(var source: string, var out_size: u32*) -> bool {
+		if (std::memcmp(source, "ram", 3) != 0)
+			return false;
+		var all: u32 = g_pages.total_pages() * PAGE_SIZE;
+		*out_size = (all / 4) & ~(RAM_CHUNK - 1);
+		if (source[3] == 0)
+			return true;
+		var i: u32 = 4;
+		var size: u32 = 0;
+		if (source[3] != ':' or not parse_number(source, &i, &size) or source[i] != 0)
+			return false;
+		// (never more than the memory there is: it would break when it is full, instead of saying so)
+		*out_size = size > all / 0x100000 ? all & ~(RAM_CHUNK - 1) : size * 0x100000;
+		return size > 0;
+	}
+
 	// source at path (a directory, checked by the caller; "/" for the first): 0, or an error.
 	sub add_mount(var source: string, var path: string, var read_only: bool) -> i32 {
 		var slot: u32 = MAX_MOUNTS;
+		var ram_size: u32 = 0;
+		var is_ram: bool = parse_ram(source, &ram_size);
 		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
 			if (g_mounts[i].driver == null) {
 				if (slot == MAX_MOUNTS)
 					slot = i;
 			}
-			else if (std::strcmp(&g_mounts[i].source[0], source) == 0)
+			else if (not is_ram and std::strcmp(&g_mounts[i].source[0], source) == 0)
 				return std::FileErrors.AlreadyMounted;	// (two at once wouldn't know of each other's changes)
 		}
 		if (slot == MAX_MOUNTS)
@@ -126,6 +148,10 @@ namespace vfs {
 		if (std::strcmp(source, "host") == 0) {
 			r = g_host.mount(read_only);
 			driver = &g_host;
+		}
+		else if (is_ram) {
+			r = g_dfs[slot].mount_ram(ram_size, read_only);
+			driver = &g_dfs[slot];
 		}
 		else if (parse_partition(source, &disk, &partition)) {
 			r = g_dfs[slot].mount(cast<u8>(disk), partition, read_only);

@@ -7,8 +7,10 @@
 //     std::fs::unmount("/mnt/cd");
 //
 // Sources: "disk<n>p<m>" (disks from 0, partitions from 1; list_partitions has them all),
-// "label:<text>", the partition with that label (also when the disks are in another order), and
-// "host", the host's shared folder (the kernel puts it at /mnt/host when the machine starts).
+// "label:<text>", the partition with that label (also when the disks are in another order),
+// "host", the host's shared folder (the kernel puts it at /mnt/host when the machine starts), and
+// "ram", a new, empty file system in the memory, which is gone after unmount. It only takes the
+// memory that its files need, up to a quarter of the machine's, or the size given: "ram:64" (MiB).
 #include(syscall.ds)
 #include(../containers.ds)
 

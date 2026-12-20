@@ -82,6 +82,8 @@ sub write_fstab(var lines: const ref std::Vector<std::String>) -> i32 {
 
 // Are these the same partition ("disk1p2" and its label)?
 sub same_source(var a: const ref std::String, var b: const ref std::String) -> bool {
+	if (a == "ram" or a.startsWith("ram:"))
+		return false;								// (each one is another)
 	if (a == b)
 		return true;
 	var name_a: std::String;

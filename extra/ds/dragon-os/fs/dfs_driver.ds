@@ -1,11 +1,13 @@
-// DFS on a partition of one of the machine's disks, through the SDK's dr::fs (its errors are passed on
+// DFS on a partition of one of the machine's disks, or in the memory (ram_disk.ds), through the SDK's dr::fs (its errors are passed on
 // as they are).
 #import("dragon-sdk")
 #include(file.ds)
+#include(ram_disk.ds)
 
 namespace vfs {
 	class DfsDriver impl FsDriver {
 		priv var m_fs: dr::fs::FileSystem;
+		priv var m_ram: RamDisk;				// where it is, if it isn't on a disk
 		priv var m_synced_bytes: u32 = 0;		// the free space counters, as the disk has them
 		priv var m_synced_inodes: u32 = 0;
 
@@ -16,7 +18,27 @@ namespace vfs {
 			m_synced_inodes = m_fs.free_inodes();
 			return std::Ok;
 		}
-		override sub unmount() -> i32 { return m_fs.unmount() ? std::Ok : m_fs.last_error(); }
+		// A new, empty one in the memory, for size bytes.
+		sub mount_ram(var size: u32, var read_only: bool) -> i32 {
+			var r: i32 = m_ram.create(size);
+			if (r < 0)
+				return r;
+			var dev: dr::dfs::Device;
+			m_ram.device(&dev);
+			if (not m_fs.format_device(&dev, size, "RAM") or not m_fs.mount_device(&dev, read_only)) {
+				r = m_fs.last_error();
+				m_ram.destroy();
+				return r;
+			}
+			m_synced_bytes = m_fs.free_bytes();
+			m_synced_inodes = m_fs.free_inodes();
+			return std::Ok;
+		}
+		override sub unmount() -> i32 {
+			var r: i32 = m_fs.unmount() ? std::Ok : m_fs.last_error();
+			m_ram.destroy();
+			return r;
+		}
 
 		// Nothing tells the kernel that the machine is about to be switched off, so the free space
 		// counters go to the disk as soon as they change.
@@ -25,6 +47,9 @@ namespace vfs {
 			var inodes: u32 = m_fs.free_inodes();
 			if (bytes == m_synced_bytes and inodes == m_synced_inodes)
 				return;
+			// (in the memory: what was just freed is used again before parts that still need memory)
+			if (bytes > m_synced_bytes and m_ram.is_used())
+				m_fs.volume()->block_hint = 0;
 			if (m_fs.sync()) {
 				m_synced_bytes = bytes;
 				m_synced_inodes = inodes;
