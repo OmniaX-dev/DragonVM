@@ -447,6 +447,8 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/bin` | Programs |
 | `/lib` | [Shared libraries](#os-dynamic) |
 | `/home` | Files of programs |
+| `/etc/fstab` | [What is mounted at every start](#os-list/etc-fstab) |
+| `/mnt/host` | The [shared folder](#vm-shared), if the machine has one. Not on the disk |
 | `/dev/tty`, `/dev/video`, `/dev/serial` | [Devices](#os-vfs/devices). Not on the disk |
 
 The boot loader is on partition 1, as `/init/boot.img`. DragonOS is on partition 2.
@@ -2687,6 +2689,7 @@ drun config/testMachine.dvm kernel.bin --at 0x01012000   // a raw binary needs i
 | `-- <arguments>` | the program's arguments; `argv[0]` is the program's path |
 | `--user` | runs the program in user mode instead of supervisor mode |
 | `--net <folder>` | gives the machine a network card whose web requests are answered from a folder |
+| `--share <folder>`, `--share-read-only <folder>` | gives the machine a [shared folder](#vm-shared) |
 | `--keys <text>`, `--keys-at <cycles>` | types a text, once that many cycles have passed |
 | `--vsync <cycles>` | raises the VSync interrupt every so many cycles |
 | `--unix-time <seconds>` | the date the machine's clock starts with |
@@ -2913,7 +2916,7 @@ sub start_clock() {
 | CMOS, interrupt vector, keyboard, timer, random, CPU control, the video card's memory, the disk interface | `src/hardware/VirtualIODevices.*` |
 | The disks themselves | `src/hardware/VirtualHardDrive.*` |
 | The video card's logic and the screen | `src/hardware/VirtualDisplay.*` |
-| Serial port, network card, crypto device, clipboard | `src/hardware/SerialPort.*`, `NetworkCard.*`, `CryptoDevice.*`, `ClipboardDevice.*` |
+| Serial port, network card, crypto device, clipboard, shared folder | `src/hardware/SerialPort.*`, `NetworkCard.*`, `CryptoDevice.*`, `ClipboardDevice.*`, `SharedFolder.*` |
 | Every address, opcode, register number, default value | `src/tools/GlobalData.hpp` (namespace `dragon::data`) |
 | Putting a machine together, the reset, the main loop | `src/runtime/DragonRuntime.*` |
 | The machine file | `src/runtime/ConfigLoader.*` |
@@ -2938,7 +2941,8 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 0x01000700 – 0x0100073F | Network card | [Network card](#vm-network)
 0x01000740 – 0x0100075F | Crypto device | [Crypto device](#vm-crypto)
 0x01000760 – 0x0100077F | Clipboard | [Clipboard](#vm-clipboard)
-- | 0x01000780 – 0x0100087F: unmapped
+0x01000780 – 0x010007BF | Shared folder | [Shared folder](#vm-shared)
+- | 0x010007C0 – 0x0100087F: unmapped
 0x01000880 – 0x010008FF | Disk interface | [Disks](#vm-disk)
 0x01000900 – 0x010009FF | Video card | Its registers; the video memory isn't visible to the CPU. [Video](#vm-video)
 0x01000A00 – 0x01000A3F | Serial port | [Serial port](#vm-serial)
@@ -2955,7 +2959,7 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 - **Device registers have side effects**, some even on reads: a word read of the keyboard's `BufferPop` takes an event out. Read a register with the size its table says.
 
 ::: Who may write what
-Four ranges accept writes only in supervisor mode, whatever the permission map says: the CMOS, the keyboard controller, the CPU control registers, and the timer's `InterruptInterval` (the only timer register that can be written at all). The serial port, the network card, the crypto device and the clipboard check it too. A write from user mode is an access violation.
+Four ranges accept writes only in supervisor mode, whatever the permission map says: the CMOS, the keyboard controller, the CPU control registers, and the timer's `InterruptInterval` (the only timer register that can be written at all). The serial port, the network card, the crypto device, the clipboard and the shared folder check it too. A write from user mode is an access violation.
 
 The other devices (the interrupt vector, the disk interface, the video card, the random generator) have no check of their own. They're protected by the [permission map](#vm-protection): all the devices share one 4 KiB page, `0x01000000 – 0x01000FFF`, and a kernel that doesn't map it keeps programs away from every device at once. That's what DragonOS does.
 
@@ -3857,9 +3861,12 @@ Transfers happen in the background: you describe one, start it, and either wait 
 | `0x0C` | 4 | `MemoryAddress` | RW | The first byte in memory |
 | `0x10` | 1 | `Status` | R | `0` free, `1` writing, `2` reading |
 | `0x11` | 1 | `CurrentDisk` | R | The transfer that's running: its disk, |
+| `0x12` | 1 | `Error` | R | How the last transfer ended: `0` fine, `1` the disk is read-only and nothing was written |
 | `0x14` | 4 | `CurrentDiskAddress` | R | the next byte on the disk, |
 | `0x18` | 4 | `RemainingDataSize` | R | the bytes left, |
 | `0x1C` | 4 | `CurrentMemoryAddress` | R | and the next byte in memory |
+| `0x20` | 4 | `SelectedInfo` | R | About the disk in `Disk`, as soon as you write its number: bit 0 it exists, bit 1 it's read-only |
+| `0x24` | 4 | `SelectedSize` | R | and its size in bytes |
 | `0x50` | 4 | `BlockSize` | R | Bytes copied per cycle: the machine file's `disk_interface.block_size` |
 
 > `0` is **start**. Clearing the signal register by writing 0 starts a transfer; "do nothing" is `0xFF`.
@@ -3874,6 +3881,21 @@ Transfers happen in the background: you describe one, start it, and either wait 
 *cast<u8*>(dr::DiskRegisters.Signal) = dr::DiskSignals.Start;
 while (*cast<u8*>(dr::DiskRegisters.Status) != dr::DiskStatus.Free) { }
 ```
+
+## More disks, and read-only ones
+
+Each entry of the machine file's `disks` is one disk. With `"read_only": true` it's like a CD: the image is opened for reading only, so nothing in the machine can change it, and the file itself may be write-protected.
+
+```json
+"disks": [
+    { "file": "dragon/disk.drd" },
+    { "file": "images/live.drd", "read_only": true }
+]
+```
+
+A write to such a disk does nothing. It ends at once, with the usual interrupt, and `Error` says `1`. `dr::disk_info(n)` and `dr::disk_size(n)` read the two `Selected` registers. Look at them before you use a disk that may not be there, because reading a missing disk stops the machine.
+
+In DragonOS, [`mount`](#os-list/mounting) shows the partitions of all of them.
 
 ## Speed
 
@@ -4469,6 +4491,92 @@ So a paste is one Fetch, then as many Pastes as it takes. The text doesn't chang
 DragonOS programs use [`std::clipboard`](#std-clipboard). The test is `tests/dscript/clipboard_registers.ds`.
 </script>
 
+<script type="text/x-dsdoc" data-part="vm" data-id="vm-shared" data-group="Devices" data-title="Shared folder">
+A folder of the host that the guest can use as if it were one of its own disks. In DragonOS it's at `/mnt/host`:
+
+```text
+ls /mnt/host
+cp /mnt/host/notes.txt .
+/mnt/host/test.drx
+```
+
+## Turning it on
+
+In the [machine file](#vm-config):
+
+```json
+"shared_folder": { "path": "../shared", "writable": true }
+```
+
+Without `writable` the guest can only read. Without `shared_folder` there's none, which is the default. A relative path starts from the directory the tool is run in. Don't put the folder in `bin/`, because `./build release` deletes that.
+
+Nothing is copied ahead or kept: each call of the guest is done at once with the host's own files. So a file that you save on the host is there for the guest immediately, and the other way round.
+
+> With `writable`, programs in the machine can change and delete everything in that folder. Give them one of their own, not your home directory.
+
+## What the guest can reach
+
+Only what's in the folder. The device never goes above it, whatever path it gets, and it only opens ordinary files.
+
+| On the host | In the guest |
+|---|---|
+| A symbolic link to a file in the folder | Is that file. Removing it removes the link |
+| A link that leads out of the folder, to a directory, or to nothing | Isn't listed, and can't be opened: `NotPermitted`, or `NotFound` |
+| A name longer than 56 bytes | Isn't listed. DragonOS can't hold it |
+| A file of 2 GiB or more | Is listed as 2 GiB, and can't be opened: `TooBig` |
+| A pipe, a device | Is listed, and can't be opened |
+
+Links to directories are left out because DragonOS doesn't know links: its `rm -r` would empty the real directory. A directory with something in it that isn't listed can't be removed: `NotEmpty`.
+
+Names are bytes, so accented letters look wrong in the guest, as they do in the [clipboard](#vm-clipboard). Permissions are the host's: the guest sees and changes the usual nine bits, and can't do what the user running the machine can't.
+
+## Registers
+
+At `0x01000780`, words, writable in supervisor mode only:
+
+| Offset | `dr::SharedFolderRegisters` | | |
+|---|---|---|---|
+| `0x00` | `ID` | R | `0x53484630`, "SHF0" |
+| `0x04` | `Status` | R | Bit 0, `Connected`: there's a folder. Bit 1, `ReadOnly` |
+| `0x08` | `Command` | RW | Writing it runs a command |
+| `0x0C` | `Path` | RW | Its parameters. The address of a text with a 0 at the end: `/` is the folder |
+| `0x10` | `Path2` | RW | |
+| `0x14` | `Handle` | RW | What `Open` or `OpenDir` returned |
+| `0x18` | `Address` | RW | |
+| `0x1C` | `Size` | RW | |
+| `0x20` | `Offset` | RW | |
+| `0x24` | `Flags` | RW | |
+| `0x28` | `Result` | R | What the last command returned. Negative: an [error code](#err-codes) |
+
+A command is done when the write to `Command` returns. The structs and the flags are the ones of the [system calls](#os-calls/the-structs).
+
+| Command | | Parameters | Result |
+|---|---|---|---|
+| 1 | Stat | `Path`, `Address`: a `FileInfo` | 0 |
+| 2 | Open | `Path`, `Flags`: `OpenMode` | A handle |
+| 3 | OpenDir | `Path` | A handle, for the names as they are now |
+| 4 | Close | `Handle` | 0 |
+| 5 | Read | `Handle`, `Address`, `Size`, `Offset` | The bytes read: 0 at the end |
+| 6 | Write | `Handle`, `Address`, `Size`, `Offset` | The bytes written |
+| 7 | Truncate | `Handle`, `Size` | 0 |
+| 8 | StatHandle | `Handle`, `Address`: a `FileInfo` | 0 |
+| 9 | ReadDir | `Handle`, `Offset`: which one, `Address`: a `DirEntry` | 1, or 0 when there are no more |
+| 10 | MakeDir | `Path`, `Flags`: permissions | 0 |
+| 11 | Remove | `Path` | 0 |
+| 12 | Rename | `Path`, `Path2`, `Flags`: `RenameFlags` | 0 |
+| 13 | Link | `Path`, `Path2`: the new name | 0 |
+| 14 | SetAttributes | `Path`, `Flags`: which, `Size`: permissions, `Offset`: the date | 0 |
+| 15 | StatFs | `Address`: a `FsInfo` | 0 |
+
+The device has no positions: each Read and Write says where. At most 256 handles are open at once, and a reset closes them all. A path with `.` or `..` in it is `Invalid`: the kernel takes them out before.
+
+::: Why the device doesn't make up a DFS disk
+It could show the folder as a partition, so that the kernel wouldn't notice a difference. But then the device would have to invent inodes and block tables, guess from raw block writes what the guest means, and rebuild everything when a file changes on the host. Asking for "this file, from here, so many bytes" is far simpler, and always up to date. In the kernel it only takes [another driver](#os-vfs/the-mount-table) behind the same calls.
+:::
+
+The test is `tests/shared_folder/run_tests.sh`.
+</script>
+
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-boot" data-group="Firmware and disks" data-title="The boot">
 From power-on to the first program. Every step is guest code; the machine's only part is to start the CPU at address 0.
 
@@ -4680,7 +4788,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
     },
     "serial": { "backend": "midi", "device": "Digital Piano MIDI 1" },
     "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] },
-    "clipboard": { "shared": true }
+    "clipboard": { "shared": true },
+    "shared_folder": { "path": "../shared", "writable": true }
 }
 ```
 
@@ -4692,7 +4801,7 @@ Only `bios`, `cmos` and one disk are required. Relative paths start from the dir
 |---|---|---|
 | `bios` | **required** | The BIOS image: exactly 16 MiB |
 | `cmos` | **required** | The file with the [CMOS](#vm-cmos): 128 bytes |
-| `disks` | **at least one** | The disk images, each `{ "file": "…" }`: the first is disk 0 |
+| `disks` | **at least one** | The disk images, each `{ "file": "…" }`: the first is disk 0. `"read_only": true`: [nothing can change it](#vm-disk/more-disks-and-read-only-ones) |
 | `disk_interface.block_size` | 1024 | Bytes the [disk interface](#vm-disk) copies per cycle, from 1 to 1048576 |
 | `cpu.extensions` | none | The [CPU extensions](#vm-isa-ext): `extmov`, `extalu`, `extfpu`. The stock BIOS needs `extmov` and `extalu` |
 | `cpu.clock.rate` | 500 | Instructions per second. The default is for watching, not for using: a usable system wants a few million |
@@ -4707,6 +4816,8 @@ Only `bios`, `cmos` and one disk are required. Relative paths start from the dir
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
 | `network.allow` | every public address | What the guest may reach |
 | `clipboard.shared` | `false` | `true`: the guest's [clipboard](#vm-clipboard) is the host's, in both directions |
+| `shared_folder.path` | no folder | A folder of the host that the guest can use: [Shared folder](#vm-shared) |
+| `shared_folder.writable` | `false` | `true`: the guest can also change what's in it |
 
 ::: When something is wrong
 All problems are printed at once, each with its place:
@@ -4717,7 +4828,7 @@ Error: my.dvm: disks[0].file: is missing
 Warning: my.dvm: cpu.clok: unknown name, ignored (known here: extensions, clock)
 ```
 
-A value that can't be used is an error, and the machine doesn't start. So are broken JSON, and a name written twice in the same object. A name that isn't known is only a warning. A missing MIDI device or a wrong entry in `network.allow` doesn't stop the machine either: that device just stays off.
+A value that can't be used is an error, and the machine doesn't start. So are broken JSON, and a name written twice in the same object. A name that isn't known is only a warning. A missing MIDI device, a missing shared folder or a wrong entry in `network.allow` doesn't stop the machine either: that device just stays off.
 :::
 
 ::: What each tool uses
@@ -4727,6 +4838,7 @@ A value that can't be used is an error, and the machine doesn't start. So are br
 | Serial port | yes | yes | never |
 | Network | yes | yes | only `--net <folder>` |
 | Host's clipboard | yes | yes | never |
+| Shared folder | yes | yes | only `--share <folder>`, `--share-read-only <folder>` |
 | Screen settings | yes | yes | only `redraw_rate`, for VSync |
 :::
 
@@ -4797,6 +4909,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `tests/dsls/run_tests.py` | The language server |
 | `bin/dfs_test` | The file system, on the host |
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
+| `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
 | `bin/net_policy_test` | What `network.allow` lets through |
 :::
 </script>
@@ -5116,6 +5229,17 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x01000770` | Clipboard: `Size` |
 | `0x01000774` | Clipboard: `Offset` |
 | `0x01000778` | Clipboard: `Result` |
+| `0x01000780` | Shared folder: `ID` |
+| `0x01000784` | Shared folder: `Status` |
+| `0x01000788` | Shared folder: `Command` |
+| `0x0100078C` | Shared folder: `Path` |
+| `0x01000790` | Shared folder: `Path2` |
+| `0x01000794` | Shared folder: `Handle` |
+| `0x01000798` | Shared folder: `Address` |
+| `0x0100079C` | Shared folder: `Size` |
+| `0x010007A0` | Shared folder: `Offset` |
+| `0x010007A4` | Shared folder: `Flags` |
+| `0x010007A8` | Shared folder: `Result` |
 | `0x01000880` | Disk: `Signal` (1) |
 | `0x01000881` | Disk: `Mode` (1) |
 | `0x01000882` | Disk: `Disk` (1) |
@@ -5124,9 +5248,12 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x0100088C` | Disk: `MemoryAddress` |
 | `0x01000890` | Disk: `Status` (1) |
 | `0x01000891` | Disk: `CurrentDisk` (1) |
+| `0x01000892` | Disk: `Error` (1) |
 | `0x01000894` | Disk: `CurrentDiskAddress` |
 | `0x01000898` | Disk: `RemainingDataSize` |
 | `0x0100089C` | Disk: `CurrentMemoryAddress` |
+| `0x010008A0` | Disk: `SelectedInfo` |
+| `0x010008A4` | Disk: `SelectedSize` |
 | `0x010008D0` | Disk: `BlockSize` |
 | `0x01000900` | Video: `VideoMode` (1) |
 | `0x01000901` | Video: `ClearColor` (1) |
@@ -5213,6 +5340,7 @@ When the machine stops because of an error, the host prints a 64-bit code and a 
 | `0xD000000000000000` | Network: bad address | |
 | `0xE000000000000000` | Crypto: bad address | |
 | `0xF000000000000000` | Clipboard: bad address | |
+| `0xF100000000000000` | Shared folder: bad address | |
 
 > Reading through a null pointer in supervisor mode gives the first bytes of the BIOS, not an error. In a DragonOS program it's an access violation.
 </script>
@@ -5277,7 +5405,7 @@ All under `extra/ds/dragon-os`:
 6. **The heap**: a region of 1 MiB for `new` objects, and the old boot stack and BIOS heap go to the page allocator. `dr::bios_alloc` now uses the kernel's heap too.
 7. **The trampoline page**: a page every process can read, with the code that [starts and ends programs](#os-processes/the-trampoline).
 8. **The dynamic linker**, and the idle process.
-9. **The root file system**: the partition from the third argument, mounted for reading and writing as `/`.
+9. **The file systems**: the partition from the third argument, mounted as `/` (for reading only if its disk is read-only). If the machine has a [shared folder](#vm-shared), it's mounted at `/mnt/host`.
 10. **The keyboard**: the events typed during the boot are thrown away, and ESC no longer closes the window.
 11. **dinit**: `/boot/dinit` becomes process 1.
 12. **The clock**: a timer interrupt every 10 ms. Then the scheduler starts dinit, and the kernel's first stack is never used again.
@@ -5285,7 +5413,7 @@ All under `extra/ds/dragon-os`:
 Everything the kernel does afterwards is an answer to an interrupt.
 
 ::: dinit
-The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH` and `HOME`), goes to `/home`, and starts the [shell](#os-shell) in the foreground. If the shell ends, it starts a new one. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to.
+The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH` and `HOME`), mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), goes to `/home`, and starts the [shell](#os-shell) in the foreground. If the shell ends, it starts a new one. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to.
 
 Which program it starts is the constant `PROGRAM` in `extra/ds/user_programs/dinit/main.ds`.
 
@@ -5544,7 +5672,7 @@ The addresses of a backtrace are in the running kernel, which is somewhere else 
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-vfs" data-group="DragonOS" data-title="Files, paths and devices">
-The virtual file system (`fs/vfs.ds`) is what `Open` and its relatives are made of. It puts three things behind the same calls: files of the [DFS](#dfs) partition the kernel was started from, directories, and devices.
+The virtual file system (`fs/vfs.ds`) is what `Open` and its relatives are made of. It puts three things behind the same calls: files, directories and devices. The files and directories can be on several [file systems](#os-vfs/mounts) at once.
 
 Each process has 32 descriptors. A descriptor points to a `vfs::OpenFile` in a table for the whole system (512 at once): what it refers to, the mode it was opened with, and the position.
 
@@ -5566,6 +5694,26 @@ The combinations without a mark give `NotSupported`, or `IsDir` on a directory.
 
 A path that starts with `/` is absolute. Any other is relative to the process's **working directory**, which it inherits from its parent and changes with `std::fs::set_cwd`. The kernel resolves `.`, `..` and repeated slashes itself, as text, before it looks anything up, so `..` at the root stays at the root.
 
+## Mounts
+
+All file systems are seen as one tree. `/` is the [DFS](#dfs) partition the kernel was started from. Any other file system is *mounted* at a directory, and shows up there instead of what the directory has in it. The [mount table](#os-vfs/the-mount-table) (`fs/mounts.ds`, at most 16) says which path belongs to which: the longest one that fits wins. With something mounted at `/mnt/host`, the path `/mnt/host/docs/a.txt` is that file system's `/docs/a.txt`.
+
+| What can be mounted | |
+|---|---|
+| `disk0p2` | Partition 2 of the machine's first [disk](#vm-disk). It needs a DFS file system |
+| `label:Files` | The partition with that label, on any disk. libstd looks it up, the system call itself only takes the two others |
+| `host` | The host's [shared folder](#vm-shared). The kernel mounts it at `/mnt/host` by itself when the machine starts |
+
+On the command line it's [`mount` and `umount`](#os-list/mounting), in a program [`std::fs::mount`](#std-dirs/other-file-systems).
+
+What's different from a single file system:
+
+- Nothing can be renamed or linked from one to another: `CrossDevice`. `mv` then copies and removes the original.
+- An inode number is only unique in its own file system. Two files are the same if `FileInfo`'s `file_system` is the same too.
+- A mount point can't be removed or renamed, nor can a directory that has one in it be renamed: `Busy`.
+- It can't be unmounted while something of it is open, or is a process's working directory: `Busy`.
+- Shared libraries only come from `/lib`. Programs run from anywhere, also from the shared folder.
+
 ## Devices
 
 `/dev/tty`, `/dev/video` and `/dev/serial` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
@@ -5575,7 +5723,22 @@ A path that starts with `/` is absolute. Any other is relative to the process's 
 - Nothing is cached for writing. When `Write` returns, the data is on the disk, or rather in the host's file.
 - Permissions and owners are stored but not checked: there are no users yet.
 - File times come from the machine's clock, in seconds since 1970 (UTC).
-- The file system is marked as *in use* on the disk while it's mounted, and DragonOS never unmounts it, because the machine is just closed. The free-space counters are still right: after each call that changed them, the kernel writes them to the disk (`sync_root_filesystem`).
+- The file system is marked as *in use* on the disk while it's mounted, and DragonOS never unmounts it, because the machine is just closed. The free-space counters are still right: after each call that changed them, the kernel writes them to the disk (`vfs::sync_mounts`). Disks you mounted yourself are marked as clean by `umount`.
+:::
+
+::: The mount table
+`vfs.ds` checks a call's pointers, makes the path absolute and asks `find_mount` whose it is. The rest is done by that mount's driver: a class that implements the interface `FsDriver` (`fs/driver.ds`), with a sub for each thing a file system can do.
+
+| | |
+|---|---|
+| `DfsDriver` (`fs/dfs_driver.ds`) | DFS on a partition, with the SDK's [`dr::fs`](#sdk-fs) |
+| `HostDriver` (`fs/host_driver.ds`) | The shared folder: it passes each call to the [device](#vm-shared), and keeps the positions |
+
+For another kind of file system, write another class, and give it a source's name in `add_mount`.
+:::
+
+::: A system that starts from a read-only disk
+It works: mark the boot disk `read_only` in the machine file, and `/` is read-only. Nothing can be saved in it, so the shell's history only lasts until the machine is closed. Other disks can still be mounted for writing. The kernel can't make `/mnt/host` on such a disk, so an image for this needs that directory in it already (`dtools dfs <image> 2 mkdir -p /mnt/host`).
 :::
 
 ::: Adding a device
@@ -5814,6 +5977,10 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0505` | `Link` | existing file, new path | 0 | `fs::link` |
 | `0x0506` | `StatFs` | a path, `FsInfo*` | 0 | `fs::stat_fs` |
 | `0x0507` | `SetAttributes` | a path, which (1: permissions, 2: date, 3: both), permissions, date (Unix time) | 0 | `fs::set_permissions`, `fs::set_last_write_time`, `fs::set_attributes` |
+| `0x0508` | `Mount` | [source](#os-vfs/mounts), a directory, flags (1: read-only) | 0 | `fs::mount` |
+| `0x0509` | `Unmount` | the directory | 0 | `fs::unmount` |
+| `0x050A` | `MountInfo` | which one (0: `/`), `MountInfo*` | 1, or 0 when there are no more | `fs::list_mounts` |
+| `0x050B` | `PartitionInfo` | which one, `PartitionInfo*` | 1, or 0 when there are no more | `fs::list_partitions` |
 
 ## The system
 
@@ -5871,7 +6038,8 @@ struct ProcessInfo {                    // 52 bytes
 struct FileInfo {                       // 32 bytes
     var inode: u32;
     var type: u8;                       // FileTypes: 1 file, 2 directory, 3 device
-    var reserved: u8[3];
+    var file_system: u8;                // which one it's on: 0 is "/"
+    var reserved: u8[2];
     var size: u32;
     var links: u16;         var permissions: u16;
     var uid: u16;           var gid: u16;
@@ -5884,6 +6052,15 @@ struct DirEntry {                       // 66 bytes
 struct FsInfo {                         // 36 bytes
     var label: u8[17];      var read_only: u8;      var reserved: u8[2];
     var block_size: u32;    var total_bytes: u32;   var free_bytes: u32;   var free_inodes: u32;
+};
+struct MountInfo {                      // 276 bytes
+    var path: u8[256];      var source: u8[16];
+    var read_only: u8;      var reserved: u8[3];
+};
+struct PartitionInfo {                  // 88 bytes
+    var source: u8[16];     var label: u8[65];
+    var read_only: u8;      var has_files: u8;      var mounted: u8;
+    var size: u32;
 };
 ```
 :::
@@ -6094,6 +6271,7 @@ while (running) {
 | `/bin/cp` | Copies files: `cp [-ri] <from>... <to>`. `-r`: directories too, with everything in them. Copies keep the permissions and the date |
 | `/bin/mv` | Moves and renames files and directories: `mv [-i] <from>... <to>` |
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
+| `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
 | `/bin/tar` | Puts many files in one, also compressed: [Archives](#os-list/archives) |
@@ -6105,7 +6283,46 @@ while (running) {
 
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
 
-`cp`, `mv` and `ln` put things in `<to>` when it's a directory. `cp` and `mv` replace a file that is there already, as on Linux: `-i` asks first (and with `rm`, before each removal). A directory is never replaced.
+`cp`, `mv` and `ln` put things in `<to>` when it's a directory. `cp` and `mv` replace a file that is there already, as on Linux: `-i` asks first (and with `rm`, before each removal). A directory is never replaced. From one [file system](#os-vfs/mounts) to another, `mv` copies, and removes the original when all of it is there. `rm -r` never goes into something that is mounted.
+
+## Mounting
+
+```text
+mount                      what is mounted, and the partitions that aren't
+mount disk1p2 /mnt/cd      the machine's 2nd disk, its 2nd partition
+mount -r disk1p2 /mnt/cd   so that nothing can change it
+mount label:Files /mnt/a   the partition with that label
+mount host /mnt/host       the host's folder (it's there when the machine starts)
+umount /mnt/cd
+```
+
+The directory must exist (`mkdir -p /mnt/cd`), and what's in it is hidden until `umount`. A read-only disk is mounted read-only by itself. At the next start there are only `/`, `/mnt/host`, and what's in [`/etc/fstab`](#os-list/etc-fstab).
+
+`umount` says that something is *in use* while a program has a file of it open or is in one of its directories. That includes the shell, so `cd` out of it first.
+
+## /etc/fstab
+
+What is mounted at every start, one mount per line:
+
+```text
+# source         directory      options
+disk1p2          /mnt/data
+"label:My CD"    "/mnt/my cd"   ro
+```
+
+You can edit it, or let the programs do it:
+
+```text
+mount --save disk1p2 /mnt/data     mounts it, and adds the line
+umount --save /mnt/data            unmounts it, and removes the line
+mount -a                           mounts everything in the file that isn't mounted yet
+```
+
+`-s` is the same as `--save`. A line for the same source or directory is replaced, and the rest of the file stays as it is. `--save` also works for something that's mounted already. [dinit](#os-boot/dinit) runs `mount -a` before the shell starts. What can't be mounted gives a message, and the start goes on.
+
+> `disk1p2` depends on the order of the disks in the machine file. If you add a disk before it, the line means another partition. A `label:` doesn't have that problem, but the label must be unique: `dtools new-dpt` sets it, and `mount` shows the labels of the partitions that aren't mounted.
+
+`host` can't be saved, because it's at `/mnt/host` at every start by itself.
 
 ## Archives
 
@@ -6982,6 +7199,7 @@ Subs return `false`, `null` or −1 on failure. Then `last_error()` has the [cod
 | | |
 |---|---|
 | `mount(n, read_only = false)` | Partition `n` of the boot disk, starting with 1 |
+| `mount_disk(disk, n, read_only = false)` | The same on any of the machine's disks, starting with 0. A [read-only disk](#vm-disk/more-disks-and-read-only-ones) is always mounted read-only |
 | `mount_partition`, `mount_device` | Any partition, or anything that [behaves like one](#dfs-sdk/the-device) |
 | `unmount()`, `sync()` | Write what's pending. Unmounting closes everything that was open |
 | `format(n, label, block_size)`, `format_device` | Makes a new file system |
@@ -7198,12 +7416,13 @@ var ms: u32 = *cast<u32*>(dr::TimerRegisters.Milliseconds);
 | `HardwareInterrupts`, `InterruptVectorData` | [Interrupts](#vm-interrupts) |
 | `TimerRegisters`, `RandomRegisters` | [Timer](#vm-timer), [random numbers](#vm-random) |
 | `KeyboardRegisters`, `KeyboardEventKinds` | [Keyboard](#vm-keyboard) |
-| `DiskRegisters`, `DiskSignals`, `DiskMode`, `DiskStatus` | [Disks](#vm-disk) |
+| `DiskRegisters`, `DiskSignals`, `DiskMode`, `DiskStatus`, `DiskErrors`, `DiskInfo` | [Disks](#vm-disk) |
 | `VGARegisters`, `VGAVideoModes`, `VGAFlags`, `VGATextSingleColorSignals`, `VGAText16ColorSignals` | [Screen](#vm-video-registers) |
 | `SerialRegisters`, `SerialStatus`, `SerialControl`, `SerialBackends` | [Serial port](#vm-serial) |
 | `NetworkRegisters`, `NetworkCommands`, `NetworkStatus` | [Network card](#vm-network) |
 | `CryptoRegisters`, `CryptoCommands` | [Crypto device](#vm-crypto) |
 | `ClipboardRegisters`, `ClipboardCommands`, `ClipboardStatus` | [Clipboard](#vm-clipboard) |
+| `SharedFolderRegisters`, `SharedFolderCommands`, `SharedFolderStatus` | [Shared folder](#vm-shared) |
 
 The structs a card reads directly from memory are in libcore's `system.ds` when programs use them too (`std::net::Request`, `std::crypto::VerifyRequest`).
 </script>
@@ -7409,7 +7628,7 @@ for (var i: u32 = 0; i < dpt.partitionCount; i++) {
 
 | | |
 |---|---|
-| `dpt_load_block(&block)` | Reads the table from the boot disk. False if there's none |
+| `dpt_load_block(&block)`, `dpt_load_block(&block, disk)` | Reads the table from the boot disk, or from another one. False if there's none |
 | `dpt_read_partition_header(part, buffer)` | The first 32 bytes of a partition |
 | `dpt_is_partition_bootable(part)` | The flag and the header say so: Drake lists it |
 | `dpt_is_partition_init(part)` | It has the *init* flag: the BIOS looks for the boot loader in it |
@@ -7939,7 +8158,7 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 | `exists(path)`, `is_file(path)`, `is_dir(path)`, `type_of(path)` | |
 | `make_dir(path, permissions)`, `make_dirs(path)` | One, or all that are missing |
 | `remove(path)`, `remove_all(path)` | A file or an empty directory. `remove_all` takes everything in it along, without asking |
-| `rename(from, to, replace)` | Also moves. `to` must not exist, unless `replace` is `true`: then a file there is [replaced](#std-dirs/saving-a-file-safely) |
+| `rename(from, to, replace)` | Also moves, but not to [another file system](#std-dirs/other-file-systems) (`CrossDevice`). `to` must not exist, unless `replace` is `true`: then a file there is [replaced](#std-dirs/saving-a-file-safely) |
 | `link(existing, new_path)` | A second name for a file |
 | `set_permissions(path, permissions)` | Unix style, as in `FileInfo`. Kept, but not enforced |
 | `set_last_write_time(path, seconds)` | The date, in Unix time. `std::time::unix_time()` is now |
@@ -7956,6 +8175,29 @@ if (r >= 0)
 ```
 
 Writing over a file directly loses it if the disk gets full, or if the machine stops halfway. This way `notes.txt` is always the old file or the new one, complete. Only a file can replace a file: `IsDir` or `NotDir` otherwise.
+
+## Other file systems
+
+A program sees [what is mounted](#os-vfs/mounts) as ordinary directories. It can also mount things itself:
+
+```ds
+std::fs::make_dirs("/mnt/cd");
+var r: i32 = std::fs::mount("disk1p2", "/mnt/cd", true);       // true: read-only
+...
+r = std::fs::unmount("/mnt/cd");
+```
+
+| | |
+|---|---|
+| `mount(source, path, read_only)` | `source` is `disk<n>p<m>`, `label:<text>` or `host`. `path` is a directory |
+| `find_source(source, name)` | The partition a `label:` stands for, as `disk<n>p<m>` |
+| `unmount(path)` | `Busy` while it's in use |
+| `list_mounts(out)` | A vector of [`MountInfo`](#os-calls/the-structs), `/` first |
+| `list_partitions(out)` | A vector of `PartitionInfo`: the partitions of all disks, mounted or not |
+
+`mount` gives `NoPartition` if there's no such source, `Ambiguous` if several partitions have that label, `Unsupported` if it has no file system DragonOS knows, `AlreadyMounted` if it's mounted somewhere else, `Busy` if something is mounted at `path`, and `NotConnected` for `host` on a machine without a shared folder.
+
+`remove_all` never goes into something that's mounted: it stops there with `Busy`.
 
 ::: Which errors to expect
 `NotFound`, `Exists`, `NotDir`, `IsDir`, `NotEmpty`, `NoSpace`, `NameTooLong` (over 56 characters), `PathTooLong` (over 255). And `Busy` from `remove`, and from `rename` with `replace`, if a process has open the file that would go.
@@ -8483,6 +8725,8 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −42 | `NotSupported` | This kind of file can't do that |
 | −43 | `NotConnected` | Nothing is bound to the serial port, or there's no such device |
 | −44 | `EndOfFile` | `std::in.read_line`: there's no more. (A plain `Read` returns 0 for that) |
+| −45 | `CrossDevice` | `rename` or `link` from one [file system](#os-vfs/mounts) to another. Copy it instead |
+| −46 | `Ambiguous` | `mount`: more than one partition has that label |
 
 ## SystemErrors: general
 
