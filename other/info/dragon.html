@@ -5502,7 +5502,7 @@ The boot stack belongs to the machine: 2 MiB at the end of the RAM, whose size i
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-live" data-group="DragonOS" data-title="The live image">
-The live image is a small disk with the whole system on it, which a machine starts from without changing it: to try DragonOS out, or to put it on another disk.
+The live image is a small disk with the whole system on it, which a machine starts from without changing it: to try DragonOS out, or to [install](#os-live/installing) it on another disk.
 
 ```sh
 ./build live            # makes bin/dragonos-live.drd
@@ -5519,6 +5519,22 @@ Add it to a machine as a read-only disk:
 
 As long as `disk.drd` is empty, the machine starts from the live image: the [BIOS](#vm-boot) takes the next disk if there's no system on the first one. Once there is one, it starts that, and the live image can stay where it is or be taken out.
 
+## Installing
+
+Start the machine from the live image, with the disk for the system as another one, and type `install`. It asks for:
+
+1. The disk. One that is read-only, too small, or has something mounted can't be used.
+2. If there's something on it and enough room next to it: only the free space, or the whole disk.
+3. The name of the system in the boot menu.
+
+Then it shows what it's going to do. Nothing is changed before you type `yes`.
+
+The disk gets a partition of 1 MiB for the boot loader, and one with all the rest for the system. If the disk has a boot loader already, that one is used, and its menu shows both systems. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
+
+`install` works from an installed system too: it puts a copy of the system on another disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin` and `/lib`.
+
+For scripts, `install -y disk0 [name]` takes the whole disk without a question.
+
 ## What's different from an installed system
 
 - Nothing on it can be changed, `/etc` and `/bin` included.
@@ -5532,7 +5548,7 @@ The script `other/make_live_image.sh` makes it from what the sources compile to:
 | Partition | Label | |
 |---|---|---|
 | 1 | `DragonOS Live Boot` | Drake, as `/init/boot.img` |
-| 2 | `DragonOS Live` | The system. `/etc/fstab` has the line `ram /home` |
+| 2 | `DragonOS Live` | The system. `/etc/fstab` has the line `ram /home`, and `/etc/welcome` the text that dinit shows at the start |
 
 ::: Options
 `other/make_live_image.sh [--no-build] [output]`. `--no-build` takes what is already compiled in `bin/ds-out/release`.
@@ -5840,7 +5856,7 @@ What's different from a single file system:
 - Nothing is cached for writing. When `Write` returns, the data is on the disk, or rather in the host's file.
 - Permissions and owners are stored but not checked: there are no users yet.
 - File times come from the machine's clock, in seconds since 1970 (UTC).
-- The file system is marked as *in use* on the disk while it's mounted, and DragonOS never unmounts it, because the machine is just closed. The free-space counters are still right: after each call that changed them, the kernel writes them to the disk (`vfs::sync_mounts`). Disks you mounted yourself are marked as clean by `umount`.
+- The file system is marked as *in use* on the disk while it's mounted, and DragonOS only unmounts it for [`reboot`](#os-list), because otherwise the machine is just closed. The free-space counters are still right: after each call that changed them, the kernel writes them to the disk (`vfs::sync_mounts`). Disks you mounted yourself are marked as clean by `umount`.
 :::
 
 ::: The mount table
@@ -6105,6 +6121,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 |---|---|---|---|---|
 | `0x0600` | `SysInfo` | `SysInfo*` | 0 | `sys_info` |
 | `0x0601` | `ProcessList` | array of `ProcessInfo`, how many fit | how many processes there are | `process_list` |
+| `0x0602` | `Restart` | | only returns if it can't | `restart` |
 
 ## Network, crypto, clipboard
 
@@ -6125,6 +6142,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0A01` | `ReadTable` | disk, an array of `disk::Partition`, how many fit | how many partitions there are | `disk::read_table` |
 | `0x0A02` | `WriteTable` | disk, an array of `disk::Partition`, how many | 0 | `disk::write_table` |
 | `0x0A03` | `Format` | `"disk1p2"`, label (may be null), block size (0: 4096) | 0 | `disk::format` |
+| `0x0A04` | `SetBootDisk` | disk | 0 | `disk::set_boot_disk` |
 
 They refuse to touch what's mounted: `Busy`. Any process may use them, because there are no users yet.
 
@@ -6413,6 +6431,8 @@ while (running) {
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
 | `/bin/disk` | The disks: their partitions, and new file systems: [Disks](#os-list/disks) |
+| `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
+| `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
 | `/bin/tar` | Puts many files in one, also compressed: [Archives](#os-list/archives) |
@@ -6495,12 +6515,16 @@ There are two labels: `disk add` and `disk label` set the one in the [partition 
 > When a partition is removed, the ones after it move up: `disk1p3` is then called `disk1p2`. Check the `disk1p…` lines of [`/etc/fstab`](#os-list/etc-fstab) afterwards.
 
 ::: A disk that starts
-An *init* partition with the boot loader, and a *boot* partition with the system:
+[`install`](#os-live/installing) does all of this. By hand, it's an *init* partition with the boot loader, and a *boot* partition with the system:
 
 ```sh
-disk new disk1; disk add disk1 4M Boot; disk add disk1 System
-disk flags disk1p1 init; disk flags disk1p2 boot
-disk format disk1p1 Boot; disk format disk1p2 DragonOS
+disk new disk1
+disk add disk1 4M Boot
+disk add disk1 System
+disk flags disk1p1 init
+disk flags disk1p2 boot
+disk format disk1p1 Boot
+disk format disk1p2 DragonOS
 ```
 
 The first one needs Drake as `/init/boot.img`. The second one needs `/boot/kernel0`, `/boot/dinit`, `/lib`, `/bin` and `/home`.
@@ -8409,6 +8433,7 @@ Disks count from 0, partitions from 1, as in [`mount`](#std-dirs/other-file-syst
 |---|---|
 | `list(out)` | A vector of [`Info`](#os-calls/the-structs): the size, whether it's read-only, how many partitions and how many of them are mounted |
 | `get_info(disk, info)` | One disk |
+| `set_boot_disk(disk)` | The disk the [BIOS](#vm-boot) looks at first, from the next start on. `info.boot_first` says which one that is, `info.boot` which one this system started from |
 | `read_table(disk, out)` | A vector of `Partition`: start, size, flags, label. `NoPartition` if the disk has no table |
 | `write_table(disk, partitions)` | The disk's new table. An empty vector: a table without partitions |
 | `format(source, label, block_size)` | An empty [DFS](#dfs) file system in `disk<n>p<m>` or `label:<text>` |
@@ -8600,6 +8625,7 @@ std::wait(pid, code);
 | `sleep(ms)`, `yield()` | Let the others run |
 | `sys_info(info)` | Memory, uptime, number of processes |
 | `process_list(list)` | A vector with a `ProcessInfo` each |
+| `restart()` | Unmounts the file systems and starts the machine again. No program is asked |
 
 **A child that ended has to be waited for**, or it remains as a zombie until its parent ends.
 
