@@ -32,8 +32,11 @@ namespace dr {
 	    var __padding3: u8[117];
 	};
 
-	inline sub get_boot_disk() -> u8 {
-		return *cast<u8*>(CMOSRegisters.BootDisk);
+	// The disk the machine started from: the CMOS's BootDisk, or another one if that had nothing to start
+	// (the BIOS then takes the first disk that has). Before the BIOS has chosen: BootDisk.
+	sub get_boot_disk() -> u8 {
+		var started: u8 = *cast<u8*>(CMOSRegisters.StartedFrom);
+		return started != 0 ? cast<u8>(started - 1) : *cast<u8*>(CMOSRegisters.BootDisk);
 	}
 
 	// What there is of the machine's disk number disk (DiskInfo; 0: there is no such disk), and its size in

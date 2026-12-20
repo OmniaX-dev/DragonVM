@@ -1,3 +1,4 @@
+#include <fstream>
 #include <iostream>
 #include "../hardware/CPUExtensions.hpp"
 #include "DragonRuntime.hpp"
@@ -137,6 +138,16 @@ namespace dragon
 				out.fg(ostd::ConsoleColors::Yellow).p("Warning: ").p(text).reset().nl();
 		}
 		if (!valid) return RETURN_VAL_INVALID_MACHINE_CONFIG;
+		// A disk whose file can't be written is a read-only one, also when the machine file doesn't say so.
+		for (const auto& [id, path] : machine_config.vdisk_paths)
+		{
+			if (machine_config.vdisk_read_only.count(id) > 0 || std::fstream(path.cpp_str(), std::ios::in | std::ios::out | std::ios::binary))
+				continue;
+			if (!std::ifstream(path.cpp_str(), std::ios::binary))
+				continue;							// (it can't be read either: an error, below)
+			machine_config.vdisk_read_only.insert(id);
+			std::cerr << "Warning: " << path << " can't be written: it is used as a read-only disk\n";
+		}
 		if (info.lockFiles)
 		{
 			// The machine file, and what the machine writes to.
@@ -434,6 +445,7 @@ namespace dragon
 		vCMOS.write32(data::CMOSRegisters::ScreenHeight, static_cast<i32>(hw::VirtualDisplay::Rows));
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);	// (2 bytes: HeapStart follows)
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
+		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
 		vCMOS.write32(data::CMOSRegisters::StackSize, cast<i32>(std::min<u32>(data::DefaultValues::DefaultStackSize, ram_size / 2)));
 		vDiskInterface.writeBlockSize();
 		ostd::BitField_32 disk_list_bitfield;
@@ -469,6 +481,7 @@ namespace dragon
 		vSharedFolder.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
+		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
 		vCMOS.write32(data::CMOSRegisters::StackSize, cast<i32>(std::min<u32>(data::DefaultValues::DefaultStackSize, cast<u32>(ram.getSize()) / 2)));
 		s_resetCount++;

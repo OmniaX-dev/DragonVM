@@ -427,6 +427,7 @@ namespace dragon
 				inline static constexpr u8 ScreenRedrawRate       = 0x18;
 				inline static constexpr u8 BootDisk               = 0x19;
 				inline static constexpr u8 MachineFlags           = 0x1A;
+				inline static constexpr u8 StartedFrom            = 0x1B;
 				inline static constexpr u8 SystemSignals          = 0x72;
 				inline static constexpr u8 HeapStart              = 0x74;
 				inline static constexpr u8 HeapEnd                = 0x78;
@@ -452,8 +453,9 @@ namespace dragon
 					{ ScreenHeight,        4, "ScreenHeight",        true,    "Text rows" },
 					{ StackSize,        4, "StackSize",            true,    "Stack size (bytes)" },
 					{ ScreenRedrawRate,    1, "ScreenRedrawRate",    true,    "Screen redraws per second" },
-					{ BootDisk,            1, "BootDisk",            false,    "Disk the BIOS boots from" },
+					{ BootDisk,            1, "BootDisk",            false,    "Disk the BIOS boots from (if it has no system: the first other one that has)" },
 					{ MachineFlags,        1, "MachineFlags",        true,    "Machine properties (bit 0: ESC closes the VM)" },
+					{ StartedFrom,        1, "StartedFrom",        true,    "Disk the BIOS really started from, + 1 (0: none yet)" },
 					{ SystemSignals,            2, "SystemSignals",            false,    "Bitfield for system-wide signals" },
 					{ HeapStart,            4, "HeapStart",            false,    "BIOS Heap start address" },
 					{ HeapEnd,            4, "HeapEnd",            false,    "BIOS Heap end address" },
