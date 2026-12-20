@@ -1,93 +1,267 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# DragonVM's build script. Run ./build --help for usage.
+#
+# Must stay compatible with bash 3.2 (macOS's /bin/bash): no associative arrays,
+# no ${var,,}, no mapfile.
 
-PROJ_DIR="$(pwd)"
+set -euo pipefail
 
-backtrack_changes() {
-	cp dragon/disk.drd ../extra/dragon/disk.drd
-	cp dragon/cmos.dr ../extra/dragon/cmos.dr
-	cp dragon/bios.bin ../extra/dragon/bios.bin
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$REPO_ROOT"
+
+BUILD_DIR="bin"
+MACHINE="config/testMachine.dvm"		# (from bin/)
+BUILD_TARGETS="release debug run dbg dbgv gdb dependencies docs"
+
+# ===================================================== HELPERS =====================================================
+info() { printf '\n\033[0;32m%s\n\n\033[0m' "$*"; }
+note() { printf '\033[1;33mnote: %s\033[0m\n' "$*" >&2; }
+die()  { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
+
+contains() { # contains <word> <space separated list>
+	local word
+	for word in $2; do
+		[[ "$word" == "$1" ]] && return 0
+	done
+	return 1
 }
 
-update_remote() {
-	if [[ -f "$PROJ_DIR/update_remote.sh" ]]; then
-		DIR="$(pwd)"
-		cd $PROJ_DIR
-		./update_remote.sh &
-		cd $DIR
+usage() {
+	cat <<'END'
+Usage: ./build [-c cmake-target] [-j jobs] [build-target]
+
+With no build target, only what changed is rebuilt (needs an existing configuration in bin/).
+
+Build targets:
+  release        deletes bin/, then configures and builds the Release configuration
+  debug          same, for the Debug configuration
+  run            incremental build of the tools and of all the guest software (BIOS, Drake, DragonOS,
+                 its libraries and programs), then starts the test machine in dvm
+  dbg            same, in the debugger (ddb)
+  dbgv           same, with the assembler's full output in the disassembly
+  gdb            same as run, with dvm itself under gdb (lldb on macOS)
+  dependencies   installs what the build needs (other/build_dependencies.sh)
+  docs           uploads the documentation (update_remote.sh, which isn't in the repository)
+
+Options:
+  -c, --cmake-target <target>   builds only this CMake target instead of all of them
+  -j, --jobs <n>                how many compilers at once (default: one per CPU)
+  -h, --help                    shows this help
+
+Every build copies extra/ into bin/. After run, dbg and dbgv the test machine's disk, CMOS and BIOS are
+copied back from bin/dragon/ to extra/dragon/.
+END
+}
+# ===================================================== HELPERS =====================================================
+
+
+
+
+
+# ===================================================== PLATFORM =====================================================
+MAKE_COMMAND="make"
+MAKEFILE_TYPE="Unix Makefiles"
+case "$(uname -s)" in
+	Darwin)
+		PLATFORM="macos"
+		JOBS="$(sysctl -n hw.ncpu)"
+		;;
+	Linux*)
+		PLATFORM="linux"
+		JOBS="$(nproc)"
+		;;
+	MINGW64_NT*)
+		PLATFORM="windows"
+		JOBS="$(nproc)"
+		MAKE_COMMAND="mingw32-make.exe"
+		MAKEFILE_TYPE="MinGW Makefiles"
+		;;
+	*)
+		die "unsupported platform: $(uname -s) (on Windows: use MSYS2's UCRT64 shell)"
+		;;
+esac
+# ===================================================== PLATFORM =====================================================
+
+
+
+
+
+# ===================================================== ARGUMENTS =====================================================
+CMAKE_TARGET=""
+BUILD_TARGET=""
+while (($#)); do
+	case "$1" in
+		-h|--help)
+			usage
+			exit 0
+			;;
+		-c|--cmake-target)
+			[[ $# -ge 2 && "$2" != -* ]] || die "$1 needs a CMake target name"
+			CMAKE_TARGET="$2"
+			shift 2
+			;;
+		-j|--jobs)
+			[[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || die "$1 needs a number"
+			JOBS="$2"
+			shift 2
+			;;
+		-*)
+			die "unknown option '$1' (see ./build --help)"
+			;;
+		*)
+			contains "$1" "$BUILD_TARGETS" || die "unknown build target '$1' (valid: $BUILD_TARGETS)"
+			[[ -z "$BUILD_TARGET" ]] || die "more than one build target given ('$BUILD_TARGET' and '$1')"
+			BUILD_TARGET="$1"
+			shift
+			;;
+	esac
+done
+if [[ -n "$CMAKE_TARGET" ]] && ! contains "${BUILD_TARGET:-none}" "none release debug"; then
+	die "-c only works with no build target, 'release' or 'debug'"
+fi
+# ===================================================== ARGUMENTS =====================================================
+
+
+
+
+
+# ===================================================== STEPS =====================================================
+run_make() { # run_make <directory> [target]
+	local directory="$1"
+	shift
+	"$MAKE_COMMAND" -C "$directory" "-j$JOBS" --no-print-directory "$@"
+}
+
+compile() {
+	if [[ -n "$CMAKE_TARGET" ]]; then
+		run_make "$BUILD_DIR" "$CMAKE_TARGET"
+	else
+		run_make "$BUILD_DIR"
 	fi
 }
 
-set -e
+copy_extra() { cp -R extra/* "$BUILD_DIR"/; }
 
-MAKE_COMMAND=make
-MAKEFILE_TYPE="Unix Makefiles"
+bump_build_number() {
+	local build_number
+	build_number="$(tr -d '[:space:]' < other/build.nr)"
+	[[ "$build_number" =~ ^[0-9]+$ ]] || die "other/build.nr doesn't contain a number"
+	echo $((build_number + 1)) > other/build.nr
+}
 
-if [ "$(expr substr $(uname -s) 1 10)" == "MINGW64_NT" ]; then
-    MAKE_COMMAND=mingw32-make.exe
-    MAKEFILE_TYPE="MinGW Makefiles"
-fi
+full_build() { # full_build <Release|Debug>
+	rm -rf "$BUILD_DIR"
+	cmake -B "$BUILD_DIR" -S ./ -G "$MAKEFILE_TYPE" -DCMAKE_BUILD_TYPE="$1"
+	compile
+	copy_extra
+	bump_build_number
+}
 
-if [[ "$1" == "debug" || "$1" == "release" ]]; then
-	update_remote
-    BUILD_TYPE="$(tr '[:lower:]' '[:upper:]' <<< ${1:0:1})${1:1}"
-    rm -rf bin
-    cmake -B bin -S ./ -G "$MAKEFILE_TYPE" -DCMAKE_BUILD_TYPE=$BUILD_TYPE
-    $MAKE_COMMAND -C bin -j$(nproc) --no-print-directory
-    cp -r extra/* bin/
-    typeset -i build_number=$(cat other/build.nr)
-    ((build_number++))
-    truncate -s 0 other/build.nr
-    echo $build_number >> other/build.nr
-elif [[ "$1" == "dependencies" ]]; then
-	update_remote
-    cd other
-    chmod +x build_dependencies.sh
-    ./build_dependencies.sh
-    cd ..
-else
-	update_remote
-    cp -r extra/* bin/
-    printf "\n\033[0;32mBuilding Changes...\n\n\033[0m"
-    $MAKE_COMMAND -C bin -j$(nproc) --no-print-directory
-    mkdir -p bin/disassembly
-    if [[ "$1" == "run" ]]; then
-    	printf "\n\033[0;32mRunning DragonVM runtime...\n\n\033[0m"
-     	cd bin
-      	$MAKE_COMMAND --no-print-directory ds_env
-        ./dvm config/testMachine.dvm
-        backtrack_changes
-        cd ..
-    elif [[ "$1" == "dbg" ]]; then
-	    printf "\n\033[0;32mRunning DragonVM debug...\n\n\033[0m"
-	    cd bin
-		$MAKE_COMMAND --no-print-directory ds_env_debug
-	    ./ddb config/testMachine.dvm --verbose-load
-		backtrack_changes
-	    cd ..
-    elif [[ "$1" == "dbgv" ]]; then
-	    printf "\n\033[0;32mRunning DragonVM debug...\n\n\033[0m"
-	    cd bin
-		$MAKE_COMMAND --no-print-directory ds_env_debug_verbose
-	    ./ddb config/testMachine.dvm --verbose-load
-		backtrack_changes
-	    cd ..
-	elif [[ "$1" == "gdb" ]]; then
-	    printf "\n\033[0;32mDebugging Test Application...\n\n\033[0m"
-	    cd bin
-		$MAKE_COMMAND --no-print-directory ds_env
-  		gdb -batch \
-		    -ex 'set pagination off' \
-		    -ex 'set print pretty on' \
-		    -ex 'set logging file gdb-last.log' \
-		    -ex 'set logging overwrite on' \
-		    -ex 'set logging on' \
-		    -ex 'handle SIGPIPE nostop noprint pass' \
-		    -ex run \
-		    -ex 'bt full' \
-		    -ex 'info locals' \
-		    -ex 'info args' \
-		    -ex quit \
-	        --args ./dvm config/testMachine.dvm
-	    cd ..
-    fi
-fi
+incremental_build() {
+	[[ -f "$BUILD_DIR/CMakeCache.txt" && -f "$BUILD_DIR/Makefile" ]] \
+		|| die "nothing is configured in $BUILD_DIR/ yet: run ./build release or ./build debug first"
+	copy_extra
+	info "Building Changes..."
+	compile
+	mkdir -p "$BUILD_DIR/disassembly"
+}
+
+# The guest's software: compiled, and put on the test machine's disk.
+build_guest() { # build_guest <ds_env target>
+	run_make "$BUILD_DIR" "$1"
+}
+
+# The test machine as it is after running it: the next build starts from this.
+keep_machine() {
+	local file
+	for file in disk.drd cmos.dr bios.bin; do
+		cp "$BUILD_DIR/dragon/$file" "extra/dragon/$file"
+	done
+}
+
+start() { # start <dvm|ddb> [arguments ...]
+	local program="$1"
+	shift
+	info "Running $program..."
+	local result=0
+	(cd "$BUILD_DIR" && "./$program" "$MACHINE" "$@") || result=$?
+	keep_machine		# (after a crash too: what the guest wrote is on the disk)
+	return $result
+}
+
+run_under_debugger() {
+	info "Running dvm in the host's debugger..."
+	cd "$BUILD_DIR"
+	if [[ "$PLATFORM" == "macos" ]]; then
+		command -v lldb >/dev/null 2>&1 || die "lldb not found (install the Xcode command line tools)"
+		lldb --batch \
+			-o 'settings set auto-confirm true' \
+			-o run \
+			-k 'bt all' \
+			-k 'frame variable' \
+			-k quit \
+			-- ./dvm "$MACHINE" 2>&1 | tee lldb-last.log
+	else
+		command -v gdb >/dev/null 2>&1 || die "gdb not found (./build dependencies installs it)"
+		gdb -batch \
+			-ex 'set pagination off' \
+			-ex 'set print pretty on' \
+			-ex 'set logging file gdb-last.log' \
+			-ex 'set logging overwrite on' \
+			-ex 'set logging on' \
+			-ex 'handle SIGPIPE nostop noprint pass' \
+			-ex run \
+			-ex 'bt full' \
+			-ex 'info locals' \
+			-ex 'info args' \
+			-ex quit \
+			--args ./dvm "$MACHINE"
+	fi
+	cd "$REPO_ROOT"
+}
+# ===================================================== STEPS =====================================================
+
+
+
+
+
+# ===================================================== MAIN =====================================================
+case "$BUILD_TARGET" in
+	release)
+		full_build Release
+		;;
+	debug)
+		full_build Debug
+		;;
+	dependencies)
+		bash other/build_dependencies.sh
+		;;
+	docs)
+		[[ -f update_remote.sh ]] || die "update_remote.sh isn't here (it says where the documentation goes)"
+		bash ./update_remote.sh
+		;;
+	run)
+		incremental_build
+		build_guest ds_env
+		start dvm
+		;;
+	dbg)
+		incremental_build
+		build_guest ds_env_debug
+		start ddb --verbose-load
+		;;
+	dbgv)
+		incremental_build
+		build_guest ds_env_debug_verbose
+		start ddb --verbose-load
+		;;
+	gdb)
+		incremental_build
+		build_guest ds_env
+		run_under_debugger
+		;;
+	"")
+		incremental_build
+		;;
+esac
+# ===================================================== MAIN =====================================================

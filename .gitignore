@@ -3,3 +3,4 @@ bin
 update_remote.sh
 update_repo.sh
 dragon-repo/
+dependencies/
