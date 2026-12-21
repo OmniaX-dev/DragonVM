@@ -1,0 +1,239 @@
+// bootcfg.ds - the boot configuration files: /init/boot.cfg (the boot loaders, for the BIOS) and Drake's
+// config.cfg, menu.cfg and custom.cfg. One format for all of them:
+//
+//     # a comment, to the end of the line (not inside "...")
+//     TIMEOUT=5                          a setting: a name, =, and a value (to the end of the line)
+//     @entry [                           an item: @kind, and fields separated by commas in [ ]
+//         DRX, 3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24, "DragonOS", /boot/kernels/0.2.0, "--quiet"
+//     ]
+//
+// A field is a word (spaces around it don't count) or a text in quotes, which may have commas, # and
+// spaces, and \" and \\ for " and \. An item may span lines. What isn't understood is skipped, and the
+// line of the first mistake is kept: one wrong line doesn't make the rest useless.
+//
+// parse() works in the text itself (it writes 0s into it, also one after the size bytes: leave room for
+// it): the names, values and fields point into it.
+#include(dragon.ds)
+
+namespace dr::bootcfg {
+	const MAX_SETTINGS: u32 = 32;
+	const MAX_ITEMS: u32 = 64;
+	const MAX_FIELDS: u32 = 8;
+
+	struct Item {
+		var kind: string;					// "entry", without the @
+		var fields: string[MAX_FIELDS];
+		var field_count: u32;
+		var line: u32;						// where it starts, from 1
+	};
+
+	struct Config {
+		var names: string[MAX_SETTINGS];
+		var values: string[MAX_SETTINGS];
+		var setting_count: u32;
+		var items: Item[MAX_ITEMS];
+		var item_count: u32;
+		var error_line: u32;				// the first line that wasn't understood (0: none)
+
+		// A setting's value (the last one, if it's there twice). null: it isn't there.
+		sub get(var name: string) -> string {
+			var found: string = null;
+			for (var i: u32 = 0; i < this->setting_count; i++) {
+				if (std::strcmp(this->names[i], name) == 0)
+					found = this->values[i];
+			}
+			return found;
+		}
+		// true/false, yes/no, on/off, 1/0. otherwise: when it isn't there, or is none of these.
+		sub get_bool(var name: string, var otherwise: bool) -> bool {
+			var value: string = this->get(name);
+			if (value == null)
+				return otherwise;
+			if (std::strcmp(value, "true") == 0 or std::strcmp(value, "yes") == 0 or std::strcmp(value, "on") == 0 or std::strcmp(value, "1") == 0)
+				return true;
+			if (std::strcmp(value, "false") == 0 or std::strcmp(value, "no") == 0 or std::strcmp(value, "off") == 0 or std::strcmp(value, "0") == 0)
+				return false;
+			return otherwise;
+		}
+		sub get_u32(var name: string, var otherwise: u32) -> u32 {
+			var value: string = this->get(name);
+			var n: u32 = 0;
+			return value != null and std::atou(value, &n) ? n : otherwise;
+		}
+	};
+
+	inline sub is_space(var c: u8) -> bool { return c == ' ' or c == '\t' or c == '\r'; }
+	inline sub is_name(var c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c == '-'; }
+
+	// The reader: where it is in the text.
+	struct Reader {
+		var text: u8*;
+		var size: u32;
+		var at: u32;
+		var line: u32;
+		var after_line_end: bool;			// the last one read was a '\n'
+
+		inline sub more() -> bool { return this->at < this->size and this->text[this->at] != 0; }
+		inline sub peek() -> u8 { return this->more() ? this->text[this->at] : cast<u8>(0); }
+		sub next() -> u8 {
+			var c: u8 = this->peek();
+			if (c != 0)
+				this->at++;
+			if (c == '\n')
+				this->line++;
+			this->after_line_end = c == '\n';
+			return c;
+		}
+		// Spaces and comments; also line ends when lines is true.
+		sub skip(var lines: bool) {
+			while (this->more()) {
+				var c: u8 = this->peek();
+				if (c == '#') {
+					while (this->more() and this->peek() != '\n')
+						this->next();
+				}
+				else if (is_space(c) or (lines and c == '\n'))
+					this->next();
+				else
+					return;
+			}
+		}
+		// To the start of the next line.
+		sub skip_line() {
+			while (this->more() and this->next() != '\n') {}
+		}
+	};
+
+	// Reads the text (size bytes, or up to a 0) into out.
+	sub parse(var text: u8*, var size: u32, var out: Config*) {
+		std::memset(out, 0, sizeof(Config));
+		var r: Reader;
+		r.text = text;
+		r.size = size;
+		r.at = 0;
+		r.line = 1;
+		r.after_line_end = false;
+		while (true) {
+			r.skip(true);
+			if (not r.more())
+				return;
+			var line: u32 = r.line;
+			var ok: bool = r.peek() == '@' ? read_item(&r, out) : read_setting(&r, out);
+			if (not ok) {
+				if (out->error_line == 0)
+					out->error_line = line;
+				if (not r.after_line_end)		// (the mistake may have been the line's end)
+					r.skip_line();
+			}
+		}
+	}
+
+	// NAME=value
+	sub read_setting(var r: Reader*, var out: Config*) -> bool {
+		var name: u8* = &r->text[r->at];
+		while (is_name(r->peek()))
+			r->next();
+		var name_end: u32 = r->at;
+		r->skip(false);
+		if (name_end == cast<u32>(name - r->text) or r->peek() != '=' or out->setting_count == MAX_SETTINGS)
+			return false;
+		r->next();
+		r->text[name_end] = 0;
+		r->skip(false);
+		var value: u8* = &r->text[r->at];
+		var end: u32 = r->at;
+		while (r->more() and r->peek() != '\n' and r->peek() != '#') {
+			if (not is_space(r->peek()))
+				end = r->at + 1;
+			r->next();
+		}
+		var c: u8 = r->peek();
+		if (c == '#')
+			r->skip_line();
+		else if (c != 0)
+			r->next();
+		r->text[end] = 0;					// (after the line end was read: it may be the 0)
+		out->names[out->setting_count] = name;
+		out->values[out->setting_count] = value;
+		out->setting_count++;
+		return true;
+	}
+
+	// @kind [ field, field, ... ]
+	sub read_item(var r: Reader*, var out: Config*) -> bool {
+		if (out->item_count == MAX_ITEMS)
+			return false;
+		var item: Item* = &out->items[out->item_count];
+		item->line = r->line;
+		item->field_count = 0;
+		r->next();
+		item->kind = &r->text[r->at];
+		while (is_name(r->peek()))
+			r->next();
+		var kind_end: u32 = r->at;
+		r->skip(true);
+		if (r->peek() != '[')
+			return false;
+		r->next();
+		r->text[kind_end] = 0;
+		while (true) {
+			r->skip(true);
+			if (r->peek() == ']' and item->field_count == 0) {
+				r->next();
+				break;
+			}
+			if (item->field_count == MAX_FIELDS)
+				return false;
+			var end: u32 = 0;
+			var field: u8* = read_field(r, &end);
+			if (field == null)
+				return false;
+			item->fields[item->field_count++] = field;
+			r->skip(true);
+			var c: u8 = r->next();
+			r->text[end] = 0;				// (only now: it may be where the , or ] was)
+			if (c == ']')
+				break;
+			if (c != ',')
+				return false;
+		}
+		out->item_count++;
+		return true;
+	}
+
+	// A word or a text in quotes: where it starts, and in *out_end where its 0 goes (the caller writes it,
+	// after reading what follows). null: neither (or no end quote).
+	sub read_field(var r: Reader*, var out_end: u32*) -> u8* {
+		var start: u8* = &r->text[r->at];
+		if (r->peek() == '"') {
+			r->next();
+			var to: u32 = r->at;
+			start = &r->text[to];
+			while (true) {
+				var c: u8 = r->next();
+				if (c == 0 or c == '\n')
+					return null;
+				if (c == '"')
+					break;
+				if (c == '\\' and (r->peek() == '"' or r->peek() == '\\'))
+					c = r->next();
+				r->text[to++] = c;
+			}
+			*out_end = to;					// (before the end quote, or where it was)
+			return start;
+		}
+		var end: u32 = r->at;
+		while (r->more()) {
+			var c: u8 = r->peek();
+			if (c == ',' or c == ']' or c == '\n' or c == '#' or c == '"')
+				break;
+			if (not is_space(c))
+				end = r->at + 1;
+			r->next();
+		}
+		if (end == cast<u32>(start - r->text))
+			return null;
+		*out_end = end;
+		return start;
+	}
+}
