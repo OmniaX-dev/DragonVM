@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: disk
-version: 0.1.0-1
+version: 0.2.0-1
 summary: Shows the disks, divides them into partitions and formats them
 depends: libcore, libstd
 install: programs/disk.drx -> /bin/disk

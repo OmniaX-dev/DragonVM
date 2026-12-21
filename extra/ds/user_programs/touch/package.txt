@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: touch
-version: 0.1.0-2
+version: 0.1.0-3
 summary: Makes empty files, or updates the date of files
 depends: libcore, libstd
 install: programs/touch.drx -> /bin/touch

@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: cat
-version: 0.1.0-2
+version: 0.1.0-3
 summary: Shows files, a page at a time
 depends: libcore, libstd
 install: programs/cat.drx -> /bin/cat
