@@ -14,7 +14,8 @@ namespace dr {
 		var startAddress: u32;
 		var size: u32;
 		var flags: u16;
-		var reserved: u8[26];
+		var uid: u8[16];						// the partition's own id (0.4): all 0xFF on older tables
+		var reserved: u8[10];
 		var label: u8[64];
 	};
 
@@ -26,11 +27,12 @@ namespace dr {
 		var EntryStart: u32  					= 0x0000;
 		var EntryPartitionSize: u32 			= 0x0004;
 		var EntryFlags: u32						= 0x0008;
+		var EntryUid: u32						= 0x000A;
 		var EntryPartLabel: u32					= 0x0024;
 
 		var ID: u16								= 0xF1CA;
 		var VersionMaj: u8						= 0;
-		var VersionMin: u8						= 3;
+		var VersionMin: u8						= 4;
 		var EntrySize: u32						= 100;
 		var MaxPartitions: u8					= 40;
 	};
@@ -76,7 +78,8 @@ namespace dr {
 	}
 
 	// Writes the table to the disk: its id, its version and the bytes that are always the same are set
-	// here, the count and the entries are the caller's (which looked at them: nothing is checked).
+	// here, the count and the entries are the caller's (which looked at them: nothing is checked). An
+	// entry without a uid gets a new one.
 	// false: no such disk, it is too small, or it is read-only.
 	sub dpt_save_block(var block: DPTBlock*, var disk: u8) -> bool {
 		if (not block or block->partitionCount > DPTStructure.MaxPartitions or disk_size(disk) < sizeof(DPTBlock))
@@ -86,8 +89,11 @@ namespace dr {
 		block->versionMin = DPTStructure.VersionMin;
 		std::memset(&block->reserved[0], 0xFF, 91);
 		for (var i: u32 = 0; i < DPTStructure.MaxPartitions; i++) {
-			if (i < block->partitionCount)
-				std::memset(&block->entries[i].reserved[0], 0xFF, 26);
+			if (i < block->partitionCount) {
+				std::memset(&block->entries[i].reserved[0], 0xFF, 10);
+				if (not dpt_has_uid(&block->entries[i]))
+					dpt_new_uid(&block->entries[i]);
+			}
 			else
 				std::memset(&block->entries[i], 0, sizeof(DPTPartitionBlock));
 		}
@@ -116,21 +122,23 @@ namespace dr {
 		return *cast<u8*>(DiskRegisters.Error) != DiskErrors.ReadOnly;
 	}
 
-	sub dpt_read_partition_header(var part: DPTPartitionBlock*, var outHeader: u8*) {
+	inline sub dpt_read_partition_header(var part: DPTPartitionBlock*, var outHeader: u8*) { dpt_read_partition_header(part, outHeader, get_boot_disk()); }
+	sub dpt_read_partition_header(var part: DPTPartitionBlock*, var outHeader: u8*, var disk: u8) {
 		var ddd: DiskDriverData;
 		ddd.mode = DiskMode.Read;
-		ddd.disk = get_boot_disk();
+		ddd.disk = disk;
 		ddd.address = part->startAddress;
 		ddd.dataSize = DPTBootPartStructure.HeaderSize;
 		ddd.memoryAddress = cast<u32>(outHeader);
 		raise_interrupt(0x20, INT20_LOAD_FROM_DDD_BLOCKING, cast<u32>(&ddd));
 	}
 
-	sub dpt_is_partition_bootable(var part: DPTPartitionBlock*) -> bool {
+	inline sub dpt_is_partition_bootable(var part: DPTPartitionBlock*) -> bool { return dpt_is_partition_bootable(part, get_boot_disk()); }
+	sub dpt_is_partition_bootable(var part: DPTPartitionBlock*, var disk: u8) -> bool {
 		if (!part) return false;
 		if (!(part->flags & DPTPartFlags.Boot)) return false;
 		var header: u8[32];
-		dpt_read_partition_header(part, header);
+		dpt_read_partition_header(part, header, disk);
 		if (*cast<u16*>(header) != DPTBootPartStructure.ID)
 			return false;
 		return true;
@@ -139,5 +147,83 @@ namespace dr {
 	// The BIOS looks for the boot loader in it (Boot isn't needed for that: it lists a partition in Drake).
 	inline sub dpt_is_partition_init(var part: DPTPartitionBlock*) -> bool {
 		return part and (part->flags & DPTPartFlags.Init) != 0;
+	}
+
+	// ---- Partition ids (DPT 0.4) ----
+	// 16 random bytes, made with the partition: boot entries name partitions by them, so they still
+	// find them when disks are added or come in another order. As text: 3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24.
+
+	const UID_SIZE: u32 = 16;
+	const UID_TEXT_SIZE: u32 = 37;				// with the 0
+
+	// All 0xFF (a table from before) or all 0: none.
+	sub uid_is_set(var uid: const u8*) -> bool {
+		var zeros: bool = true;
+		var ones: bool = true;
+		for (var i: u32 = 0; i < UID_SIZE; i++) {
+			zeros = zeros and uid[i] == 0;
+			ones = ones and uid[i] == 0xFF;
+		}
+		return not zeros and not ones;
+	}
+	inline sub dpt_has_uid(var part: DPTPartitionBlock*) -> bool { return uid_is_set(&part->uid[0]); }
+	sub dpt_new_uid(var part: DPTPartitionBlock*) {
+		while (not dpt_has_uid(part)) {
+			for (var i: u32 = 0; i < UID_SIZE; i += 4)
+				*cast<u32*>(&part->uid[i]) = cast<u32>(random_get_next_int());
+		}
+	}
+	// The text into out (UID_TEXT_SIZE bytes). "" without one.
+	sub uid_to_text(var uid: const u8*, var out: u8*) {
+		const DIGITS: string = "0123456789abcdef";
+		var at: u32 = 0;
+		if (uid_is_set(uid)) {
+			for (var i: u32 = 0; i < UID_SIZE; i++) {
+				if (i == 4 or i == 6 or i == 8 or i == 10)
+					out[at++] = '-';
+				out[at++] = DIGITS[uid[i] >> 4];
+				out[at++] = DIGITS[uid[i] & 15];
+			}
+		}
+		out[at] = 0;
+	}
+	sub hex_digit(var c: u8) -> i32 {
+		if (c >= '0' and c <= '9') return c - '0';
+		if (c >= 'a' and c <= 'f') return c - 'a' + 10;
+		if (c >= 'A' and c <= 'F') return c - 'A' + 10;
+		return -1;
+	}
+	// From the text (the dashes may be left out, letters in either case), length bytes of it. false: it isn't one.
+	sub uid_from_text(var text: const u8*, var length: u32, var out: u8*) -> bool {
+		var n: u32 = 0;
+		for (var i: u32 = 0; i < length; i++) {
+			if (text[i] == '-')
+				continue;
+			var d: i32 = hex_digit(text[i]);
+			if (d < 0 or n == UID_SIZE * 2)
+				return false;
+			if (n % 2 == 0)
+				out[n / 2] = cast<u8>(d << 4);
+			else
+				out[n / 2] = out[n / 2] | cast<u8>(d);
+			n++;
+		}
+		return n == UID_SIZE * 2 and uid_is_set(out);
+	}
+	// The partition with that uid, on any of the machine's disks: its disk, and its table in *block
+	// (*out_index: its entry, from 0). false: none has it.
+	sub dpt_find_uid(var uid: const u8*, var block: DPTBlock*, var out_disk: u8*, var out_index: u32*) -> bool {
+		for (var disk: u32 = 0; disk < 256; disk++) {
+			if ((disk_info(cast<u8>(disk)) & DiskInfo.Present) == 0 or not dpt_load_block(block, cast<u8>(disk)))
+				continue;
+			for (var i: u32 = 0; i < block->partitionCount; i++) {
+				if (std::memcmp(&block->entries[i].uid[0], uid, UID_SIZE) == 0) {
+					*out_disk = cast<u8>(disk);
+					*out_index = i;
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 }

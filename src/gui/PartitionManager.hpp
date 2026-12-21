@@ -82,7 +82,8 @@ namespace dragon
 		bool bootHeader { false };	// the partition starts with the DPT boot header (F1 C4)
 		String kernel { "" };		// DFS: the kernel that Drake starts; empty: none
 		u32 kernelSize { 0 };
-		bool hasInitImage { false };	// DFS: /init/boot.img is a file
+		bool hasInitImage { false };	// DFS: /init/boot.cfg (or the older /init/boot.img) is a file
+		String initImage;				// which of them
 		u32 initImageSize { 0 };
 
 		inline f32 usedFraction(void) const { return fsSize == 0 ? -1.0f : cast<f32>(cast<f64>(usedBytes) / cast<f64>(fsSize)); }
@@ -218,6 +219,7 @@ namespace dragon
 			void new_table(void);
 			void apply(void);
 			bool is_pending(void) const;
+			bool lacks_uids(void) const;
 			// The selected partition is on the disk as it is in the table (formatting and
 			// browsing need that).
 			bool is_on_disk(i32 index) const;

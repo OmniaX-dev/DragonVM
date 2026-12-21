@@ -81,6 +81,8 @@ namespace vfs {
 			to[i].start = from->startAddress;
 			to[i].size = from->size;
 			to[i].flags = from->flags;
+			if (dr::dpt_has_uid(from))
+				std::memcpy(&to[i].uid.bytes[0], &from->uid[0], dr::UID_SIZE);
 			std::memcpy(&to[i].label[0], &from->label[0], std::disk::MaxLabel - 1);
 		}
 		return g_table.partitionCount;
@@ -123,12 +125,15 @@ namespace vfs {
 			}
 		}
 
+		// (The uids of the old table: a partition that is still where it was keeps its own.)
+		std::memcpy(&g_old_table, &g_table, sizeof(dr::DPTBlock));
 		g_table.partitionCount = cast<u8>(count);
 		for (var i: u32 = 0; i < count; i++) {
 			var to: dr::DPTPartitionBlock* = &g_table.entries[i];
 			to->startAddress = from[i].start;
 			to->size = from[i].size;
 			to->flags = from[i].flags;
+			set_uid(to, &from[i]);
 			std::memset(&to->label[0], 0, std::disk::MaxLabel);
 			std::strcpy(&to->label[0], &from[i].label[0]);
 		}
@@ -140,6 +145,20 @@ namespace vfs {
 		}
 		return std::Ok;
 	}
+	// The new entry to's uid: the one the program gave, or else the old table's for a partition at that
+	// place, or else none (dpt_save_block makes a new one).
+	sub set_uid(var to: dr::DPTPartitionBlock*, var from: std::disk::Partition*) {
+		std::memset(&to->uid[0], 0, dr::UID_SIZE);
+		if (from->uid.is_set()) {
+			std::memcpy(&to->uid[0], &from->uid.bytes[0], dr::UID_SIZE);
+			return;
+		}
+		for (var k: u32 = 0; k < g_old_table.partitionCount; k++) {
+			if (g_old_table.entries[k].startAddress == from->start and dr::dpt_has_uid(&g_old_table.entries[k]))
+				std::memcpy(&to->uid[0], &g_old_table.entries[k].uid[0], dr::UID_SIZE);
+		}
+	}
+
 	// Does the table make sense on a disk of size bytes?
 	sub check_table(var partitions: std::disk::Partition*, var count: u32, var size: u32) -> i32 {
 		if (size < std::disk::FirstAddress)

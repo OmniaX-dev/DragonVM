@@ -51,6 +51,8 @@ namespace dragon
 				part.start = l_u32(entry + DPT::EntryStartAddress);
 				part.size = l_u32(entry + DPT::EntryPartitionSize);
 				part.flags = l_u16(entry + DPT::EntryFlags);
+				for (u32 j = 0; j < DPT::EntryUidSizeBytes; j++)
+					part.uid[j] = block[entry + DPT::EntryUid + j];
 				String label = "";
 				for (u32 j = 0; j < DPT::EntryLabelSizeBytes && block[entry + DPT::EntryPartitionLabel + j] != 0; j++)
 					label += cast<char>(block[entry + DPT::EntryPartitionLabel + j]);
@@ -63,7 +65,7 @@ namespace dragon
 		stdvec<u8> DPTScheme::encode(const tPartitionTable& table) const
 		{
 			// Same bytes as dtools always wrote: reserved fields 0xFF, unused entries and
-			// the label's tail 0x00.
+			// the label's tail 0x00. A partition without a uid gets a new one.
 			stdvec<u8> block(DPT::DPTBlockSizeBytes, 0);
 			auto l_u16 = [&block](u32 at, u16 value) { block[at] = cast<u8>(value >> 8); block[at + 1] = cast<u8>(value); };
 			auto l_u32 = [&block](u32 at, u32 value) { for (u32 i = 0; i < 4; i++) block[at + i] = cast<u8>(value >> (24 - 8 * i)); };
@@ -81,8 +83,14 @@ namespace dragon
 				l_u32(entry + DPT::EntryStartAddress, cast<u32>(part.start));
 				l_u32(entry + DPT::EntryPartitionSize, cast<u32>(part.size));
 				l_u16(entry + DPT::EntryFlags, cast<u16>(part.flags));
+				// (A partition without an id gets one: so every table that is written has them.)
+				tPartition withUid = part;
+				if (!withUid.hasUid())
+					withUid.newUid();
+				for (u32 j = 0; j < DPT::EntryUidSizeBytes; j++)
+					block[entry + DPT::EntryUid + j] = withUid.uid[j];
 				for (u32 j = 0; j < DPT::EntryReservedSizeBytes; j++)
-					block[entry + DPT::EntryFlags + 2 + j] = 0xFF;
+					block[entry + DPT::EntryUid + DPT::EntryUidSizeBytes + j] = 0xFF;
 				const ostd::cpp_string& label = part.label.cpp_str();
 				for (u32 j = 0; j < label.size() && j < getMaxLabelLength(); j++)
 					block[entry + DPT::EntryPartitionLabel + j] = cast<u8>(label[j]);

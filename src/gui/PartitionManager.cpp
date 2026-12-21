@@ -679,11 +679,15 @@ namespace dragon
 					c.kernel = vol.defaultKernel();
 					if (c.kernel != "" && vol.stat(c.kernel, kernel) == dfs::Ok)
 						c.kernelSize = kernel.size;
-					dfs::Inode image;
-					if (vol.stat(data::DPTStructure::InitImagePath, image) == dfs::Ok && (image.mode & dfs::ModeTypeMask) == dfs::ModeFile)
+					for (const char* path : { data::DPTStructure::InitListPath, data::DPTStructure::InitImagePath })
 					{
-						c.hasInitImage = true;
-						c.initImageSize = image.size;
+						dfs::Inode image;
+						if (!c.hasInitImage && vol.stat(path, image) == dfs::Ok && (image.mode & dfs::ModeTypeMask) == dfs::ModeFile)
+						{
+							c.hasInitImage = true;
+							c.initImage = path;
+							c.initImageSize = image.size;
+						}
 					}
 				}
 			}
@@ -723,7 +727,20 @@ namespace dragon
 	{
 		if (!m_hasOriginal)
 			return m_scheme != nullptr;
-		return !(m_table == m_original);
+		return !(m_table == m_original) || lacks_uids();
+	}
+
+	// A table from before DPT 0.4: its partitions get uids when it is written (Apply).
+	bool PartitionManagerWindow::lacks_uids(void) const
+	{
+		if (!m_hasOriginal || m_document == nullptr)
+			return false;
+		for (const auto& part : m_original.partitions)
+		{
+			if (!part.hasUid())
+				return true;
+		}
+		return false;
 	}
 
 	void PartitionManagerWindow::set_message(const String& text, const Color& color)
@@ -742,6 +759,8 @@ namespace dragon
 			ops.push_back({ String("Write a new ").add(m_scheme->getName()).add(" table (the old partitions' data stays on the disk)"), WarningColor, false });
 			return ops;
 		}
+		if (lacks_uids())
+			ops.push_back({ String("Give the partitions UIDs (the table is from before DPT 0.4)"), DebugListView::TextColor, false });
 		// Partitions removed from the table.
 		for (size_t o = 0; o < m_original.partitions.size(); o++)
 		{
@@ -766,7 +785,7 @@ namespace dragon
 			if (part.label != old.label || part.flags != old.flags)
 				ops.push_back({ String("Change ").add(name).add("'s ").add(part.label != old.label ? "label" : "flags").add(part.label != old.label && part.flags != old.flags ? " and flags" : ""), DebugListView::TextColor, false });
 			if (part.hasFlag(data::DPTStructure::tFlags::Init) && !old.hasFlag(data::DPTStructure::tFlags::Init) && !(c.dfs && c.readable && c.hasInitImage))
-				ops.push_back({ String("  ").add(name).add(c.dfs ? String(" has no ").add(data::DPTStructure::InitImagePath) : String(" isn't DFS")).add(": the BIOS can't load a boot loader from it"), WarningColor, false });
+				ops.push_back({ String("  ").add(name).add(c.dfs ? String(" has no ").add(data::DPTStructure::InitListPath) : String(" isn't DFS")).add(": the BIOS can't load a boot loader from it"), WarningColor, false });
 			if (part.hasFlag(data::DPTStructure::tFlags::Init) && !part.hasFlag(data::DPTStructure::tFlags::Boot) && part.flags != old.flags)
 				ops.push_back({ String("  ").add(name).add(" has the init flag without the boot flag: the BIOS needs both"), WarningColor, false });
 			const bool moved = part.start != old.start;
@@ -921,6 +940,7 @@ namespace dragon
 			const auto& part = m_table.partitions[m_selected];
 			m_partFrame.setSubtitle(String("#").add(m_selected + 1).add(part.label == "" ? String("") : String("  ").add(part.label)));
 			String info = String("Ends at ").add(String::getHexStr(part.end(), true, 4)).add("  -  ").add(storage::formatSize(part.size));
+			info.add("\nUID ").add(part.hasUid() ? part.uidText() : String("none yet: Apply gives it one"));
 			const i32 origin = m_origin[m_selected];
 			if (origin < 0)
 				info.add("\nNew: Apply writes it, then Format it.");
@@ -1014,24 +1034,24 @@ namespace dragon
 							part.hasFlag(data::DPTStructure::tFlags::Boot) ? SuccessColor : WarningColor);
 		else if (part.hasFlag(data::DPTStructure::tFlags::Boot))
 			m_fsInfo.addRow("Boot", "No kernel in /boot/kernels", DimColor);
-		// The init partition: the boot and init flags, /init/boot.img.
+		// The init partition: the boot and init flags, /init/boot.cfg (or /init/boot.img).
 		const bool init = part.hasFlag(data::DPTStructure::tFlags::Init);
 		const bool boot = part.hasFlag(data::DPTStructure::tFlags::Boot);
-		const String image = data::DPTStructure::InitImagePath;
+		const String image = (c->hasInitImage ? c->initImage : String(data::DPTStructure::InitListPath));
 		if (init)
 		{
 			String text = (c->hasInitImage ? String(image).add(" (").add(storage::formatSize(c->initImageSize)).add(")") : String("No ").add(image));
 			if (c->hasInitImage && boot)
 				text.add(": the BIOS can load it");
 			else if (!c->hasInitImage)
-				text.add(boot ? String(": put the boot loader there") : String(", and set the boot flag too"));
+				text.add(boot ? String(": drake -i in a system writes it") : String(", and set the boot flag too"));
 			else
 				text.add(": set the boot flag too");
 			m_fsInfo.addRow("Init", text, c->hasInitImage && boot ? SuccessColor : WarningColor);
 		}
 		else if (c->hasInitImage)
 			m_fsInfo.addRow("Init", String(image).add(" (").add(storage::formatSize(c->initImageSize)).add("): set the init flag"), DimColor);
-		m_fsInfo.addRow("UUID", c->uuid, DimColor);
+		m_fsInfo.addRow("FS UUID", c->uuid, DimColor);
 	}
 
 	void PartitionManagerWindow::select_partition(i32 index)

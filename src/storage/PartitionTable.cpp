@@ -2,11 +2,54 @@
 #include "DPT.hpp"
 
 #include <algorithm>
+#include <random>
 
 namespace dragon
 {
 	namespace storage
 	{
+		//tPartition
+		bool tPartition::hasUid(void) const
+		{
+			bool zeros = true, ones = true;
+			for (u8 b : uid)
+			{
+				zeros = zeros && b == 0x00;
+				ones = ones && b == 0xFF;
+			}
+			return !zeros && !ones;
+		}
+
+		String tPartition::uidText(void) const
+		{
+			if (!hasUid())
+				return "";
+			static const char* digits = "0123456789abcdef";
+			std::string text;
+			for (u32 i = 0; i < 16; i++)
+			{
+				if (i == 4 || i == 6 || i == 8 || i == 10)
+					text += '-';
+				text += digits[uid[i] >> 4];
+				text += digits[uid[i] & 15];
+			}
+			return String(text);
+		}
+
+		void tPartition::newUid(void)
+		{
+			static std::random_device device;
+			do
+			{
+				for (u32 i = 0; i < 16; i += 4)
+				{
+					const u32 r = device();
+					for (u32 k = 0; k < 4; k++)
+						uid[i + k] = cast<u8>(r >> (8 * k));
+				}
+			} while (!hasUid());
+		}
+
 		//PartitionScheme
 		String PartitionScheme::flagsToString(u32 flags) const
 		{

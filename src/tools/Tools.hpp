@@ -19,6 +19,7 @@ namespace dragon
 			static i32 tool_new_virtual_disk(int argc, char** argv);
 			static i32 tool_load_binary(int argc, char** argv);
 			static i32 tool_read_dpt(int argc, char** argv);
+			static i32 tool_part_uid(int argc, char** argv);
 			static i32 tool_new_dpt(int argc, char** argv);
 			static i32 tool_print_disassembly(int argc, char** argv);
 			static i32 tool_dfs(int argc, char** argv);

@@ -428,6 +428,7 @@ namespace dragon
 				inline static constexpr u8 BootDisk               = 0x19;
 				inline static constexpr u8 MachineFlags           = 0x1A;
 				inline static constexpr u8 StartedFrom            = 0x1B;
+				inline static constexpr u8 BootEntry              = 0x1C;
 				inline static constexpr u8 SystemSignals          = 0x72;
 				inline static constexpr u8 HeapStart              = 0x74;
 				inline static constexpr u8 HeapEnd                = 0x78;
@@ -456,6 +457,7 @@ namespace dragon
 					{ BootDisk,            1, "BootDisk",            false,    "Disk the BIOS boots from (if it has no system: the first other one that has)" },
 					{ MachineFlags,        1, "MachineFlags",        true,    "Machine properties (bit 0: ESC closes the VM)" },
 					{ StartedFrom,        1, "StartedFrom",        true,    "Disk the BIOS really started from, + 1 (0: none yet)" },
+					{ BootEntry,        1, "BootEntry",            false,    "Boot loader of /init/boot.cfg the BIOS tries first (from 0)" },
 					{ SystemSignals,            2, "SystemSignals",            false,    "Bitfield for system-wide signals" },
 					{ HeapStart,            4, "HeapStart",            false,    "BIOS Heap start address" },
 					{ HeapEnd,            4, "HeapEnd",            false,    "BIOS Heap end address" },
@@ -481,6 +483,7 @@ namespace dragon
 				inline static constexpr u16 EntryStartAddress                    = 0x000;
 				inline static constexpr u16 EntryPartitionSize                    = 0x004;
 				inline static constexpr u16 EntryFlags                            = 0x008;
+				inline static constexpr u16 EntryUid                            = 0x00A;	// 16 bytes (0.4; before: reserved, 0xFF)
 				inline static constexpr u16 EntryPartitionLabel                = 0x024;
 
 
@@ -493,11 +496,12 @@ namespace dragon
 				inline static constexpr u16 HeaderReservedSizeBytes            = HeaderSizeBytes - PartitionCount - 1;    // 91
 				inline static constexpr u16 EntrySizeBytes                        = 100;
 				inline static constexpr u16 EntryLabelSizeBytes                = 64;
-				inline static constexpr u16 EntryReservedSizeBytes                = 26;
+				inline static constexpr u16 EntryUidSizeBytes                    = 16;
+				inline static constexpr u16 EntryReservedSizeBytes                = 10;	// after the uid
 				inline static constexpr u8 MaxPartCount                        = 40;
 				inline static constexpr u16 DPTBlockSizeBytes                    = HeaderSizeBytes + EntrySizeBytes * MaxPartCount;    // 4096
 				inline static constexpr u8 CurrentDPTVersionMaj                 = 0x00;
-				inline static constexpr u8 CurrentDPTVersionMin                 = 0x03;
+				inline static constexpr u8 CurrentDPTVersionMin                 = 0x04;
 				inline static constexpr u32 DiskStartAddr                         = DiskAddress + DPTBlockSizeBytes;
 
 
@@ -507,8 +511,10 @@ namespace dragon
 				inline static constexpr u16 BootPart_ID_CODE                    = 0xF1C4;
 				inline static constexpr u32 BootPart_CodeSizeBytes                = 1048576;
 				inline static constexpr u8 BootPart_HeaderSizeBytes            = 32;
-				// The init partition (flags Boot and Init): a DFS partition, the boot loader in
-				// InitImagePath.
+				// The init partition (flags Boot and Init): a DFS partition, with InitListPath, the boot
+				// loaders the BIOS can start (each a DRX in a partition, named by its uid), or (before)
+				// the boot loader itself in InitImagePath.
+				inline static constexpr const char* InitListPath             = "/init/boot.cfg";
 				inline static constexpr const char* InitImagePath            = "/init/boot.img";
 		};
 

@@ -701,6 +701,10 @@ namespace vfs {
 			info->size = part->size;
 			info->read_only = (dr::disk_info(disk) & dr::DiskInfo.ReadOnly) != 0 ? 1 : 0;
 			info->has_files = has_dfs(part, disk) ? 1 : 0;
+			info->flags = part->flags;
+			info->boot_header = dr::dpt_is_partition_bootable(part, disk) ? 1 : 0;
+			if (dr::dpt_has_uid(part))
+				std::memcpy(&info->uid.bytes[0], &part->uid[0], dr::UID_SIZE);
 			for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
 				if (g_mounts[i].driver != null and std::strcmp(&g_mounts[i].source[0], &info->source[0]) == 0)
 					info->mounted = 1;

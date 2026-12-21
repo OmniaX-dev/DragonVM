@@ -7,6 +7,8 @@
 //     disk label disk1p2 Files          its name in the table
 //     disk flags disk1p2 boot init      what the boot needs to know ("none": nothing)
 //     disk format disk1p2 [label]       a new, empty file system in it
+//     disk uid disk1p2                  its uid, which names it everywhere (mount uid:..., Drake's menus);
+//                                       "disk uid disk1": all of the disk's
 //
 // What loses something asks first; -y: it doesn't. A new disk, from nothing to a directory:
 //
@@ -179,6 +181,39 @@ sub find_names(var name: const ref std::String, var partition: bool, var disk: r
 	else
 		return true;
 	return false;
+}
+
+// disk uid <disk or partition>: the uids. A table from before DPT 0.4 has none: written again, it gets them.
+sub show_uids(var name: const ref std::String) {
+	var disk: u32 = 0;
+	var number: u32 = 0;
+	var r: i32 = std::disk::parse_name(name, disk, number);
+	if (r < 0) {
+		complain_disk(name, r);
+		return;
+	}
+	var parts: std::Vector<std::disk::Partition>;
+	r = std::disk::read_table(disk, parts);
+	if (r >= 0 and number > parts.size())
+		r = std::FileErrors.NoPartition;
+	var missing: bool = false;
+	for (const ref p in parts)
+		missing = missing or not p.uid.is_set();
+	if (r >= 0 and missing) {
+		r = std::disk::write_table(disk, parts);			// (the kernel gives them)
+		if (r >= 0)
+			r = std::disk::read_table(disk, parts);
+	}
+	if (r < 0) {
+		complain_disk(name, r);
+		return;
+	}
+	for (var i: u32 = 0; i < parts.size(); i++) {
+		if (number == 0)
+			std::out.fg(TEXT).print(std::disk::partition_name(disk, i + 1).new_addRightPadding(10)).fg(INFO);
+		if (number == 0 or number == i + 1)
+			std::out.println(std::disk::uid_text(parts[i].uid)).fg(TEXT);
+	}
 }
 
 // Asks before something is lost; -y doesn't.
@@ -366,6 +401,10 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			change(command, name);
 			return g_status;
 		}
+		if (command == "uid" and count == 2) {
+			show_uids(name);
+			return g_status;
+		}
 		if (command == "format" and count <= 3) {
 			format(name);
 			return g_status;
@@ -378,6 +417,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	std::err.println("       disk label <partition> <text>  its name in the table");
 	std::err.println("       disk flags <partition> boot|init|none ...");
 	std::err.println("       disk format <partition> [label]  a new, empty file system in it");
+	std::err.println("       disk uid <disk or partition>   the uids, which name partitions everywhere");
 	std::err.println("  -y   without asking before something is lost");
 	std::err.println("  Disks are disk0, disk1...; their partitions disk0p1, disk0p2...");
 	return 2;

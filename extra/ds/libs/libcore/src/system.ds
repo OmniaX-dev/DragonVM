@@ -62,6 +62,26 @@ namespace std::env {
 	const MaxSize: u32 = 4096;				// all of a process's together, with their 0s
 }
 
+namespace std::disk {
+	// A partition's own id: 16 random bytes, made with it. It stays when disks come in another order, so
+	// boot entries name partitions by it. All 0 or all 0xFF: none (a table from before DPT 0.4). As text
+	// (std::disk::uid_text): 3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24.
+	struct Uid {
+		var bytes: u8[16];
+
+		readonly sub is_set() -> bool {
+			var zeros: bool = true;
+			var ones: bool = true;
+			for (var i: u32 = 0; i < 16; i++) {
+				zeros = zeros and this->bytes[i] == 0;
+				ones = ones and this->bytes[i] == 0xFF;
+			}
+			return not zeros and not ones;
+		}
+		readonly sub equals(var other: const ref Uid) -> bool { return std::memcmp(&this->bytes[0], &other.bytes[0], 16) == 0; }
+	};
+}
+
 // Files (Open, Read, Write, Seek, ..., Stat): the same values as the SDK's dr::fs (the kernel opens
 // disk files with dr::fs::FileSystem, and passes the modes on unchanged).
 namespace std::fs {
@@ -161,6 +181,10 @@ namespace std::fs {
 		var has_files: u8;					// 1: there is a file system in it that Mount knows (DFS)
 		var mounted: u8;
 		var size: u32;						// bytes
+		var flags: u16;						// std::disk::PartitionFlags
+		var boot_header: u8;				// 1: it starts with the boot header (a raw kernel's partition has it)
+		var reserved: u8;
+		var uid: std::disk::Uid;			// its own id (none on a disk from before)
 	};
 }
 
@@ -186,7 +210,7 @@ namespace std::disk {
 
 	const PartitionFlags: struct {
 		var Boot: u16 = 0x01;				// the boot loader lists it
-		var Init: u16 = 0x02;				// the boot loader is in it (/init/boot.img): the BIOS looks there
+		var Init: u16 = 0x02;				// the boot loaders' list is in it (/init/boot.cfg): the BIOS looks there
 	};
 
 	// ReadTable(disk, out, capacity), WriteTable(disk, partitions, count): the table's entries, in
@@ -196,6 +220,7 @@ namespace std::disk {
 		var size: u32;						// bytes
 		var flags: u16;						// PartitionFlags
 		var reserved: u8[2];
+		var uid: Uid;						// its own id, which boot entries name it by. 0: none yet (WriteTable makes one)
 		var label: u8[64];					// 0 terminated
 	};
 }

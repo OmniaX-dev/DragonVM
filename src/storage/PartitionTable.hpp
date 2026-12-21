@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Disk.hpp"
+#include <array>
 #include <memory>
 
 namespace dragon
@@ -13,8 +14,16 @@ namespace dragon
 			u64 size { 0 };
 			u32 flags { 0 };	// bits, see PartitionScheme::getFlags()
 			String label { "" };
+			// The partition's own id, made when it's created: what boot entries name it by (DPT 0.4).
+			// All 0xFF (or 0): none yet, a table from before. Writing the table gives it one.
+			std::array<u8, 16> uid { };
 
 			inline u64 end(void) const { return start + size; }
+			bool hasUid(void) const;
+			// "3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24"; "" without one.
+			String uidText(void) const;
+			// A new random one.
+			void newUid(void);
 			inline bool hasFlag(u8 bit) const { return (flags >> bit) & 1; }
 			inline void setFlag(u8 bit, bool set) { if (set) flags |= (1u << bit); else flags &= ~(1u << bit); }
 			inline bool operator==(const tPartition& other) const { return start == other.start && size == other.size && flags == other.flags && label == other.label; }

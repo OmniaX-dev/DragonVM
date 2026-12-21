@@ -43,6 +43,12 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "part-uid")
+		{
+			rValue = tool_part_uid(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
 		else if (tool == "new-dpt")
 		{
 			rValue = tool_new_dpt(argc, argv);
@@ -158,6 +164,47 @@ namespace dragon
 		return ErrorNoError;
 	}
 
+	// part-uid <disk> <n>: partition n's uid, alone on a line (for scripts). Partitions without one (a
+	// table from before DPT 0.4) get one first: the table is written again.
+	i32 Tools::tool_part_uid(int argc, char** argv)
+	{
+		if (argc < 4)
+		{
+			out.fg(ostd::ConsoleColors::Red).p("  Usage: ./dtools part-uid <virtual_disk_file> <partition, from 1>").reset().nl();
+			return ErrorReadDPTTooFewArgs;
+		}
+		storage::FileDisk disk { String(argv[2]) };
+		if (!disk.isOpen())
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: Unable to load virtual disk.").reset().nl();
+			return ErrorReadDPTUnableToLoadVDisk;
+		}
+		const storage::DPTScheme dpt;
+		storage::tPartitionTable table;
+		String error;
+		if (!dpt.read(disk, table, error))
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: ").p(error).reset().nl();
+			return ErrorReadDPTNoPartitionTable;
+		}
+		const String number = argv[3];
+		if (!number.isNumeric() || number.toInt() < 1 || number.toInt() > cast<i64>(table.partitions.size()))
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: the disk has no partition ").p(number).reset().nl();
+			return ErrorReadDPTNoPartitionTable;
+		}
+		bool missing = false;
+		for (const auto& part : table.partitions)
+			missing = missing || !part.hasUid();
+		if (missing && (!dpt.write(disk, table, error) || !dpt.read(disk, table, error)))
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: ").p(error).reset().nl();
+			return ErrorReadDPTUnableToRead;
+		}
+		out.p(table.partitions[number.toInt() - 1].uidText()).nl();
+		return ErrorNoError;
+	}
+
 	i32 Tools::tool_read_dpt(int argc, char** argv)
 	{
 		if (argc < 3)
@@ -209,6 +256,7 @@ namespace dragon
 		out.p(String("START").new_fixedLength(len));
 		out.p(String("END").new_fixedLength(len));
 		out.p(String("FLAGS").new_fixedLength(len));
+		out.p("UID");
 		out.nl().fg(ostd::ConsoleColors::BrightGray);
 		out.p(String("=").new_fixedLength(5 * len, '=')).nl();
 		for (i32 i = 0; i < partitionList.size(); i++)
@@ -222,7 +270,7 @@ namespace dragon
 			out.p(String::getHexStr(part.start, true, 4).new_fixedLength(len));
 			out.p(String::getHexStr(part.end(), true, 4).new_fixedLength(len));
 			const String flags_str = dpt.flagsToString(part.flags);
-			out.fg(ostd::ConsoleColors::Yellow).p(flags_str).fg(ostd::ConsoleColors::Cyan).nl();
+			out.fg(ostd::ConsoleColors::Yellow).p(flags_str.new_fixedLength(len)).fg(ostd::ConsoleColors::BrightGray).p(part.hasUid() ? part.uidText() : String("(no uid: part-uid gives one)")).fg(ostd::ConsoleColors::Cyan).nl();
 		}
 		out.fg(ostd::ConsoleColors::BrightGray);
 		out.p(String("=").new_fixedLength(5 * len, '=')).nl();
@@ -508,6 +556,9 @@ namespace dragon
 		out.fg(ostd::ConsoleColors::Blue).p("read-dpt <virtual_disk_file>").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <read-dpt> tool is used to read the partition table of a Virtual Disk File.").nl();
 		out.p("    <virtual_disk_file>          Path to the Virtual Disk file.").nl().nl();
+
+		out.fg(ostd::ConsoleColors::Blue).p("part-uid <virtual_disk_file> <partition>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Shows a partition's uid (from 1), which boot entries name it by. A table from before DPT 0.4 gets uids first.").nl().nl();
 
 		out.fg(ostd::ConsoleColors::Blue).p("new-dpt <virtual_disk_file> -p SIZE [-l LABEL] [-f FLAG1] [-f FLAG2] [-p SIZE ...]").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <new-dpt> tool is used to create a new DPT-BLOCK on Virtual Disk File.").nl();

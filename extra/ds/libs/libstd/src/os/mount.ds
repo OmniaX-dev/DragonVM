@@ -8,11 +8,53 @@
 //
 // Sources: "disk<n>p<m>" (disks from 0, partitions from 1; list_partitions has them all),
 // "label:<text>", the partition with that label (also when the disks are in another order),
+// "uid:<uid>", the partition with that id (std::disk::Uid: every partition has its own),
 // "host", the host's shared folder (the kernel puts it at /mnt/host when the machine starts), and
 // "ram", a new, empty file system in the memory, which is gone after unmount. It only takes the
 // memory that its files need, up to a quarter of the machine's, or the size given: "ram:64" (MiB).
 #include(syscall.ds)
 #include(../containers.ds)
+
+namespace std::disk {
+	// "3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24"; "" for none.
+	sub uid_text(var uid: const ref Uid) -> std::String {
+		const DIGITS: string = "0123456789abcdef";
+		var text: std::String;
+		if (not uid.is_set())
+			return text;
+		for (var i: u32 = 0; i < 16; i++) {
+			if (i == 4 or i == 6 or i == 8 or i == 10)
+				text.addChar('-');
+			text.addChar(DIGITS[uid.bytes[i] >> 4]);
+			text.addChar(DIGITS[uid.bytes[i] & 15]);
+		}
+		return text;
+	}
+	// The uid in text (the dashes may be left out, letters in either case). false: it isn't one.
+	sub parse_uid(var text: const ref std::String, var out: ref Uid) -> bool {
+		var n: u32 = 0;
+		for (var i: u32 = 0; i < text.len(); i++) {
+			var c: u8 = text[i];
+			if (c == '-')
+				continue;
+			var d: u32 = 16;
+			if (c >= '0' and c <= '9')
+				d = c - '0';
+			else if (c >= 'a' and c <= 'f')
+				d = c - 'a' + 10;
+			else if (c >= 'A' and c <= 'F')
+				d = c - 'A' + 10;
+			if (d == 16 or n == 32)
+				return false;
+			if (n % 2 == 0)
+				out.bytes[n / 2] = cast<u8>(d << 4);
+			else
+				out.bytes[n / 2] = out.bytes[n / 2] | cast<u8>(d);
+			n++;
+		}
+		return n == 32 and out.is_set();
+	}
+}
 
 namespace std::fs {
 	// source at path: an existing directory, which shows what is in the source from then on (what was in
@@ -27,21 +69,27 @@ namespace std::fs {
 			return r;
 		return syscall4(SystemCalls.Mount, cast<u32>(name.c_str()), cast<u32>(path.c_str()), read_only ? MountFlags.ReadOnly : 0);
 	}
-	// The name that the system has for a source, as in MountInfo: "label:Files" is "disk1p2", the others
-	// stay as they are (also wrong ones). NoPartition: none has that label. Ambiguous: several have it.
+	// The name that the system has for a source, as in MountInfo: "label:Files" and "uid:..." are
+	// "disk1p2", the others stay as they are (also wrong ones). NoPartition: none has that label or uid.
+	// Ambiguous: several have the label. InvalidArgument: that isn't a uid.
 	sub find_source(var source: const ref std::String, var name: ref std::String) -> i32 {
 		const LABEL: string = "label:";
+		const UID: string = "uid:";
 		name = source;
-		if (not source.startsWith(LABEL))
+		var by_uid: bool = source.startsWith(UID);
+		if (not source.startsWith(LABEL) and not by_uid)
 			return Ok;
-		var label: std::String = source.new_substr(std::strlen(LABEL));
+		var label: std::String = source.new_substr(std::strlen(by_uid ? UID : LABEL));
+		var uid: std::disk::Uid;
+		if (by_uid and not std::disk::parse_uid(label, uid))
+			return SystemErrors.InvalidArgument;
 		var partitions: std::Vector<PartitionInfo>;
 		var r: i32 = list_partitions(partitions);
 		if (r < 0)
 			return r;
 		var found: u32 = 0;
 		for (const ref p in partitions) {
-			if (not label.empty() and label == &p.label[0]) {
+			if (by_uid ? uid.equals(p.uid) : (not label.empty() and label == &p.label[0])) {
 				name = &p.source[0];
 				found++;
 			}
