@@ -1,0 +1,8 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: palette
+version: 0.1.0-1
+summary: Shows the 256 colors, and changes them
+depends: libcore, libstd, kernel >= 0.6
+install: programs/palette.drx -> /bin/palette

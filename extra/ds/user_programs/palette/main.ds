@@ -1,0 +1,163 @@
+// palette: the 256 colors of the screen, and what a program can do with a palette of its own.
+//
+//     The arrows choose a color: its number is what goes in Console.fg() and bg(), std::out.fg() ...
+//     r, g, b    more red, green or blue in it (R, G, B: less)
+//     a          moves all the colors of the cube, until the next a
+//     d          the default colors again
+//     q, Escape  the end
+//
+// The changes are only this program's: when it ends, or is suspended (Ctrl+F1), the screen has the colors
+// that it had before (the kernel does that: see std::video in libcore's system.ds).
+#import("libstd")
+
+const ROWS: u32 = 8;						// of colors: the first 16, the cube's 6, the grays
+const STEP: i32 = 15;						// of r, g and b
+
+struct Picker {
+	priv var m_console: std::video::Console*;
+	priv var m_fd: i32;
+	priv var m_colors: std::Vector<std::video::Rgb>;	// as they are now
+	priv var m_x: u32 = 0;
+	priv var m_row: u32 = 0;
+	priv var m_error: i32 = 0;
+	var moving: bool = false;
+
+	sub new(var fd: i32, var console: ref std::video::Console) {
+		m_fd = fd;
+		m_console = &console;
+		load_defaults();
+	}
+
+	sub load_defaults() {
+		m_colors.clear();
+		for (var i: u32 = 0; i < 256; i++)
+			m_colors.push(std::video::default_color(cast<u8>(i)));
+		m_error = std::video::reset_palette(m_fd);
+	}
+
+	// The row's colors: how many, and the number of the one at x.
+	priv sub row_size(var row: u32) -> u32 { return row == 0 ? 16 : (row == ROWS - 1 ? 24 : 36); }
+	priv sub color_at(var row: u32, var x: u32) -> u8 {
+		if (row == 0)
+			return cast<u8>(x);
+		if (row == ROWS - 1)
+			return cast<u8>(std::video::FIRST_GRAY + x);
+		return cast<u8>(std::video::FIRST_CUBE_COLOR + x / 6 * 36 + (row - 1) * 6 + x % 6);		// (a block for each step of red)
+	}
+	inline sub chosen() -> u8 { return color_at(m_row, m_x); }
+
+	sub move_x(var by: i32) {
+		var n: i32 = cast<i32>(row_size(m_row));
+		m_x = cast<u32>((cast<i32>(m_x) + by + n) % n);
+	}
+	sub move_y(var by: i32) {
+		var old: u32 = row_size(m_row);
+		m_row = cast<u32>((cast<i32>(m_row) + by + cast<i32>(ROWS)) % cast<i32>(ROWS));
+		m_x = m_x * row_size(m_row) / old;				// (about the same place)
+	}
+
+	priv static sub add(var level: ref u8, var by: i32) {
+		var n: i32 = cast<i32>(level) + by;
+		level = cast<u8>(n < 0 ? 0 : (n > 255 ? 255 : n));
+	}
+	sub change(var r: i32, var g: i32, var b: i32) {
+		ref color = m_colors[chosen()];
+		add(color.r, r);
+		add(color.g, g);
+		add(color.b, b);
+		m_error = std::video::set_palette_color(m_fd, chosen(), color);
+	}
+	// Each color of the cube takes the one of the next.
+	sub shift() {
+		var first: std::video::Rgb = m_colors[std::video::FIRST_CUBE_COLOR];
+		for (var i: u32 = std::video::FIRST_CUBE_COLOR; i + 1 < std::video::FIRST_GRAY; i++)
+			m_colors[i] = m_colors[i + 1];
+		m_colors[std::video::FIRST_GRAY - 1] = first;
+		m_error = std::video::set_palette(m_fd, m_colors);
+	}
+
+	priv sub draw_row(var row: u32, var y: u32) {
+		ref con = *m_console;
+		var width: u32 = row == 0 ? 4 : (row == ROWS - 1 ? 3 : 2);
+		for (var x: u32 = 0; x < row_size(row); x++) {
+			var color: u8 = color_at(row, x);
+			var gap: u32 = row > 0 and row < ROWS - 1 ? x / 6 : 0;		// (between the cube's blocks)
+			const ref c = m_colors[color];
+			var bright: bool = cast<u32>(c.r) * 3 + cast<u32>(c.g) * 6 + c.b > 1280;
+			con.xy(cast<u16>(1 + x * width + gap), cast<u16>(y)).bg(color).fg(bright ? std::video::Colors.Black : std::video::Colors.White);
+			var here: bool = row == m_row and x == m_x;
+			con.print(here ? "<" : " ");
+			for (var i: u32 = 2; i < width; i++)
+				con.print(' ');
+			con.print(here ? ">" : " ");
+		}
+	}
+	sub draw() {
+		ref con = *m_console;
+		con.clear(std::video::Colors.Black, false);
+		con.xy(1, 0).fg(std::video::Colors.White).bg(std::video::Colors.Black).print("The 256 colors");
+		draw_row(0, 2);
+		for (var g: u32 = 0; g < 6; g++)
+			draw_row(1 + g, 4 + g);
+		draw_row(ROWS - 1, 11);
+		var color: u8 = chosen();
+		const ref c = m_colors[color];
+		con.xy(1, 13).fg(std::video::Colors.White).bg(std::video::Colors.Black).print("Color ").print(cast<u32>(color));
+		con.print("   red ").print(cast<u32>(c.r)).print(", green ").print(cast<u32>(c.g)).print(", blue ").print(cast<u32>(c.b));
+		con.xy(1, 15).fg(color).print("As text on black").xy(20, 15).bg(std::video::Colors.White).print(" on white ");
+		con.xy(33, 15).bg(color).fg(std::video::Colors.Black).print(" behind black ").fg(std::video::Colors.White).print(" and white ").bg(std::video::Colors.Black);
+		if (m_error < 0)
+			con.xy(1, 17).fg(std::video::Colors.Red).print("The palette: ").print(std::error_name(m_error));
+		con.xy(1, cast<u16>(con.get_console_height() - 1)).fg(std::video::Colors.Gray).print("arrows choose   r g b more, R G B less   a moves them   d default   q quit");
+		con.present();
+	}
+};
+
+sub main() -> i32 {
+	var fd: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	var console: std::video::Console(fd);
+	if (not console.is_valid()) {
+		std::err.println("palette: no screen to draw on");
+		return 1;
+	}
+	var picker: Picker(fd, console);
+	picker.draw();
+	while (true) {
+		var draw: bool = false;
+		var key: std::KeyEvent;
+		while (std::read_key(key, not picker.moving and not draw) >= 0) {
+			draw = true;
+			if (key.kind == std::KeyEventKinds.Text) {
+				switch (key.code) {
+					is 'q' or 'Q' { return 0; }
+					is 'r' { picker.change(STEP, 0, 0); }
+					is 'R' { picker.change(-STEP, 0, 0); }
+					is 'g' { picker.change(0, STEP, 0); }
+					is 'G' { picker.change(0, -STEP, 0); }
+					is 'b' { picker.change(0, 0, STEP); }
+					is 'B' { picker.change(0, 0, -STEP); }
+					is 'a' { picker.moving = not picker.moving; }
+					is 'd' {
+						picker.moving = false;
+						picker.load_defaults();
+					}
+				}
+			}
+			else if (key.kind == std::KeyEventKinds.Pressed) {
+				switch (key.code) {
+					is std::data::KeyCodes.Escape { return 0; }
+					is std::data::KeyCodes.LeftArrow { picker.move_x(-1); }
+					is std::data::KeyCodes.RightArrow { picker.move_x(1); }
+					is std::data::KeyCodes.UpArrow { picker.move_y(-1); }
+					is std::data::KeyCodes.DownArrow { picker.move_y(1); }
+				}
+			}
+		}
+		if (picker.moving) {
+			picker.shift();
+			std::time::sleep(40);
+		}
+		picker.draw();
+	}
+	return 0;
+}
