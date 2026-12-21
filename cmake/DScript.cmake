@@ -215,12 +215,21 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 			set(LINKING --dynamic)
 		endif()
 		ds_arch_of(${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt PROGRAM_ARCH)
+		# (A program that has something of the SDK in it is made again with it: disk, DFS.)
+		set(PROGRAM_LIBS ${USER_LIBS})
+		foreach(SOURCE ${DS_USER_PROGRAM_SOURCES_${NAME}})
+			file(STRINGS ${SOURCE} USES_SDK REGEX "^#import\\(\"dragon-sdk\"")
+			if(USES_SDK)
+				list(APPEND PROGRAM_LIBS ${SDK})
+				break()
+			endif()
+		endforeach()
 		add_custom_command(
 			OUTPUT ${DRX} ${OUT}/disassembly/${DDS}.dds
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/programs ${OUT}/disassembly
 			COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/user_programs/${NAME}/main.ds -L ${OUT}/lib ${LINKING} -o ${DRX}
 																									-O --verbose --save-disassembly ${OUT}/disassembly/${DDS}.dds ${PROGRAM_ARCH} ${WA}
-			DEPENDS ${DS_USER_PROGRAM_SOURCES_${NAME}} ${USER_LIBS} ${COMPILER_TARGET}
+			DEPENDS ${DS_USER_PROGRAM_SOURCES_${NAME}} ${PROGRAM_LIBS} ${COMPILER_TARGET}
 			WORKING_DIRECTORY ${DS_RUN_DIR}
 			COMMENT "DScript (${MODE}): DragonOS program ${NAME} (${DISK_PATH})"
 			VERBATIM)

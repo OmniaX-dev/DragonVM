@@ -1,0 +1,356 @@
+// DFS's fsck: checks a mounted volume, changing nothing. The port of src/storage/dfs/DfsCheck.cpp (which says what it
+// looks at): the two find the same things.
+//
+// It needs a heap (std::malloc), which the SDK has not: one bit for each block and inode, twice, and 8 bytes for
+// each inode. The kernel doesn't have it: a program does it, through a Device of its own (DragonOS's disk).
+#import("libstd")
+#import("dragon-sdk", static)
+
+namespace dr::dfs {
+	const MaxCheckMessages: u32 = 50;
+
+	struct CheckResult {
+		var errors: u32 = 0;
+		var leaked_blocks: u32 = 0;				// marked as used, but nobody has them
+		var leaked_inodes: u32 = 0;
+		var files: u32 = 0;
+		var directories: u32 = 0;
+		var messages: std::Vector<std::String>;	// one for each problem (the first MaxCheckMessages)
+
+		readonly inline sub is_clean() -> bool { return this->errors == 0 and this->leaked_blocks == 0 and this->leaked_inodes == 0; }
+	};
+
+	// Bits, in the order that DFS's bitmaps have them on the disk.
+	struct BitMap {
+		var bytes: std::Vector<u8>;
+
+		// count bits, all 0. false: no memory.
+		sub create(var count: u32) -> bool {
+			this->bytes.clear();
+			if (not this->bytes.resize((count + 7) / 8))
+				return false;
+			std::memset(this->bytes.data(), 0, this->bytes.size());
+			return true;
+		}
+		readonly inline sub get(var n: u32) -> bool { return (this->bytes[n / 8] >> (n % 8) & 1) != 0; }
+		inline sub set(var n: u32) { this->bytes[n / 8] = this->bytes[n / 8] | cast<u8>(cast<u32>(1) << (n % 8)); }
+		inline sub unset(var n: u32) { this->bytes[n / 8] = this->bytes[n / 8] & cast<u8>(~(cast<u32>(1) << (n % 8))); }
+		// One of the volume's bitmaps, with its first count bits (and whatever is in the rest of the last block).
+		sub load(var vol: Volume*, var first: u32, var len: u32) -> i32 {
+			var size: u32 = vol->layout.block_size;
+			if (not this->create(len * size * 8))
+				return std::SystemErrors.NoMemory;
+			for (var i: u32 = 0; i < len; i++) {
+				var r: i32 = dev_read(vol, (first + i) << vol->layout.block_size_log2, &this->bytes[i * size], size);
+				if (r < 0) return r;
+			}
+			return std::Ok;
+		}
+	};
+
+	struct Checker {
+		priv var m_vol: Volume*;
+		priv var m_out: CheckResult*;
+		priv var m_l: Layout*;
+		priv var m_used_blocks: BitMap;			// what the volume says ...
+		priv var m_used_inodes: BitMap;
+		priv var m_seen_blocks: BitMap;			// ... and what there is
+		priv var m_seen_inodes: BitMap;
+		priv var m_links: std::Vector<u32>;		// how many each inode should have
+		priv var m_parent: std::Vector<u32>;	// of each directory
+		priv var m_waiting: std::Vector<u32>;	// directories to look into
+		priv var m_inodes: std::Vector<u8>;		// a block of the inode table, and which one
+		priv var m_inodes_block: u32 = 0;
+
+		sub new(var vol: Volume*, var out: ref CheckResult) {
+			this->m_vol = vol;
+			this->m_out = &out;
+			this->m_l = &vol->layout;
+		}
+
+		priv sub add_message(var what: string, var number: u32, var text: const ref std::String) {
+			if (this->m_out->messages.size() >= MaxCheckMessages)
+				return;
+			var message: std::String = what;
+			message.add(" ").add(number).add(": ").add(text);
+			this->m_out->messages.push(message);
+		}
+		priv sub error(var what: string, var number: u32, var text: const ref std::String) {
+			this->m_out->errors++;
+			this->add_message(what, number, text);
+		}
+
+		priv inline sub read_raw(var block: u32, var out: ref std::Vector<u8>) -> i32 {
+			return dev_read(this->m_vol, block << this->m_l->block_size_log2, out.data(), this->m_l->block_size);
+		}
+		// (Inodes come in rows: their block is read once for all of them.)
+		priv sub load_inode(var ino: u32, var out: Inode*) -> i32 {
+			var block: u32 = 0;
+			var offset: u32 = 0;
+			var r: i32 = inode_location(this->m_vol, ino, &block, &offset);
+			if (r >= 0 and block != this->m_inodes_block) {
+				this->m_inodes_block = 0;
+				r = this->read_raw(block, this->m_inodes);
+				if (r >= 0)
+					this->m_inodes_block = block;
+			}
+			if (r >= 0)
+				std::memcpy(out, &this->m_inodes[offset], InodeSize);
+			return r;
+		}
+
+		// A block is an inode's. false: it can't be, so there is nothing to read in it.
+		priv sub claim(var block: u32, var ino: u32) -> bool {
+			var text: std::String;
+			if (block < this->m_l->first_data_block or block >= this->m_l->total_blocks) {
+				this->error("inode", ino, text.add("block ").add(block).add(" is out of the data area"));
+				return false;
+			}
+			if (this->m_seen_blocks.get(block)) {
+				this->error("block", block, text.add("it has more than one owner (inode ").add(ino).add(")"));
+				return false;
+			}
+			this->m_seen_blocks.set(block);
+			if (not this->m_used_blocks.get(block))
+				this->error("block", block, text.add("inode ").add(ino).add(" has it, but it is marked as free"));
+			return true;
+		}
+		// One that has the file's block number index. list: gets it (null: nobody wants to know).
+		priv sub claim_data(var block: u32, var index: u32, var ino: u32, var end: u32, var list: std::Vector<u32>*) {
+			if (block == 0 or not this->claim(block, ino))
+				return;
+			if (index >= end) {
+				var text: std::String = "there is a block after the end of the file, number ";
+				this->error("inode", ino, text.add(index));
+			}
+			else if (list != null)
+				(*list)[index] = block;
+		}
+		priv sub claim_blocks(var ino: u32, var node: Inode*, var list: std::Vector<u32>*) -> i32 {
+			var in_block: u32 = this->m_l->pointers_per_block;
+			var end: u32 = (node->size >> this->m_l->block_size_log2) + ((node->size & this->m_l->block_mask) != 0 ? 1 : 0);
+			if (list != null) {
+				list->clear();
+				if (not list->resize(end))
+					return std::SystemErrors.NoMemory;
+				for (var i: u32 = 0; i < end; i++)
+					(*list)[i] = 0;
+			}
+			for (var i: u32 = 0; i < DirectPointers; i++)
+				this->claim_data(node->direct[i], i, ino, end, list);
+			if (node->indirect == 0 and node->dindirect == 0)
+				return std::Ok;
+			var pointers: std::Vector<u8>;
+			var outer: std::Vector<u8>;
+			if (not pointers.resize(this->m_l->block_size) or not outer.resize(this->m_l->block_size))
+				return std::SystemErrors.NoMemory;
+			if (node->indirect != 0 and this->claim(node->indirect, ino)) {
+				var r: i32 = this->read_raw(node->indirect, pointers);
+				if (r < 0) return r;
+				for (var i: u32 = 0; i < in_block; i++)
+					this->claim_data(get32(&pointers[i * 4]), DirectPointers + i, ino, end, list);
+			}
+			if (node->dindirect != 0 and this->claim(node->dindirect, ino)) {
+				var r: i32 = this->read_raw(node->dindirect, outer);
+				if (r < 0) return r;
+				for (var k: u32 = 0; k < in_block; k++) {
+					var child: u32 = get32(&outer[k * 4]);
+					if (child == 0 or not this->claim(child, ino))
+						continue;
+					r = this->read_raw(child, pointers);
+					if (r < 0) return r;
+					for (var i: u32 = 0; i < in_block; i++)
+						this->claim_data(get32(&pointers[i * 4]), DirectPointers + in_block + k * in_block + i, ino, end, list);
+				}
+			}
+			return std::Ok;
+		}
+
+		// An inode that is reached for the first time.
+		priv sub visit(var ino: u32, var node: Inode*, var list: std::Vector<u32>*) -> i32 {
+			this->m_seen_inodes.set(ino);
+			if (not this->m_used_inodes.get(ino))
+				this->error("inode", ino, "it is used, but marked as free");
+			var type: u16 = node->mode & ModeTypeMask;
+			if (type != ModeFile and type != ModeDir and type != ModeCharDevice)
+				this->error("inode", ino, "its type is unknown");
+			if (type == ModeDir)
+				this->m_out->directories++;
+			else
+				this->m_out->files++;
+			return type == ModeCharDevice ? std::Ok : this->claim_blocks(ino, node, list);		// (a device's direct[0] is its number)
+		}
+
+		priv sub check_dir(var ino: u32, var node: Inode*, var blocks: const ref std::Vector<u32>) -> i32 {
+			if (node->size == 0 or (node->size & this->m_l->block_mask) != 0)
+				this->error("directory", ino, "its size isn't a whole number of blocks");
+			var dots: u32 = 0;
+			var data: std::Vector<u8>;
+			if (not data.resize(this->m_l->block_size))
+				return std::SystemErrors.NoMemory;
+			for (var b: u32 = 0; b < blocks.size(); b++) {
+				if (blocks[b] == 0) {
+					this->error("directory", ino, "a block of it is missing");
+					continue;
+				}
+				var r: i32 = this->read_raw(blocks[b], data);
+				if (r < 0) return r;
+				for (var e: u32 = 0; e < this->m_l->dirents_per_block; e++) {
+					var entry: u8* = &data[e * this->m_l->dirent_size];
+					if (get32(entry + DirEntInode) == 0)
+						continue;
+					r = this->check_entry(ino, entry, &dots);
+					if (r < 0) return r;
+				}
+			}
+			if ((dots & 1) == 0)
+				this->error("directory", ino, "it has no . entry");
+			if ((dots & 2) == 0)
+				this->error("directory", ino, "it has no .. entry");
+			return std::Ok;
+		}
+		priv sub check_entry(var ino: u32, var entry: u8*, var dots: u32*) -> i32 {
+			var child: u32 = get32(entry + DirEntInode);
+			var len: u32 = entry[DirEntNameLen];
+			var name: u8[57];
+			std::memset(&name[0], 0, 57);
+			std::memcpy(&name[0], entry + DirEntName, len <= MaxNameLength ? len : MaxNameLength);
+			var valid: bool = len > 0 and len <= MaxNameLength and std::strlen(&name[0]) == len;
+			for (var i: u32 = 0; valid and i < len; i++)
+				valid = name[i] != '/';
+			var text: std::String = "entry \"";
+			text.add(cast<string>(&name[0])).add("\": ");
+			if (not valid) {
+				this->error("directory", ino, text.add("no valid name"));
+				return std::Ok;
+			}
+			if (child >= this->m_l->inode_count) {
+				this->error("directory", ino, text.add("there is no inode ").add(child));
+				return std::Ok;
+			}
+			if (is_dot_name(&name[0], len)) {
+				var bit: u32 = len;							// (. is 1, .. is 2)
+				if ((*dots & bit) != 0)
+					this->error("directory", ino, text.add("it is there twice"));
+				*dots = *dots | bit;
+				if (child != (len == 1 ? ino : this->m_parent[ino]))
+					this->error("directory", ino, text.add("it leads to the wrong one, ").add(child));
+				return std::Ok;
+			}
+			var node: Inode;
+			var r: i32 = this->load_inode(child, &node);
+			if (r < 0) return r;
+			if (entry[DirEntType] != node.mode >> 12)
+				this->error("directory", ino, text.add("its type isn't the inode's"));
+			if ((node.mode & ModeTypeMask) != ModeDir) {
+				this->m_links[child] = this->m_links[child] + 1;
+				return this->m_seen_inodes.get(child) ? std::Ok : this->visit(child, &node, null);
+			}
+			if (this->m_seen_inodes.get(child)) {
+				this->error("directory", child, "it is in more than one directory");
+				return std::Ok;
+			}
+			this->m_parent[child] = ino;
+			this->m_links[child] = 2;
+			this->m_links[ino] = this->m_links[ino] + 1;	// (its .. entry)
+			this->m_seen_inodes.set(child);
+			return this->m_waiting.push(child) ? std::Ok : std::SystemErrors.NoMemory;
+		}
+
+		sub run() -> i32 {
+			var l: Layout* = this->m_l;
+			var r: i32 = this->m_used_blocks.load(this->m_vol, l->block_bitmap_block, l->block_bitmap_len);
+			if (r < 0) return r;
+			r = this->m_used_inodes.load(this->m_vol, l->inode_bitmap_block, l->inode_bitmap_len);
+			if (r < 0) return r;
+			if (not this->m_seen_blocks.create(l->total_blocks) or not this->m_seen_inodes.create(l->inode_count)
+					or not this->m_links.resize(l->inode_count) or not this->m_parent.resize(l->inode_count) or not this->m_inodes.resize(l->block_size))
+				return std::SystemErrors.NoMemory;
+			std::memset(this->m_links.data(), 0, l->inode_count * 4);
+			std::memset(this->m_parent.data(), 0, l->inode_count * 4);
+			for (var b: u32 = 0; b < l->first_data_block; b++) {
+				this->m_seen_blocks.set(b);
+				if (not this->m_used_blocks.get(b))
+					this->error("block", b, "it has the file system's own data, but is marked as free");
+			}
+			for (var i: u32 = 0; i < FirstInode; i++) {
+				if (not this->m_used_inodes.get(i))
+					this->error("inode", i, "it is reserved, but marked as free");
+			}
+
+			// The tree, a directory at a time.
+			this->m_parent[RootInode] = RootInode;
+			this->m_links[RootInode] = 2;
+			this->m_waiting.push(RootInode);
+			var node: Inode;
+			var blocks: std::Vector<u32>;
+			while (not this->m_waiting.empty()) {
+				var ino: u32 = this->m_waiting[this->m_waiting.size() - 1];
+				this->m_waiting.erase(this->m_waiting.size() - 1);
+				r = this->load_inode(ino, &node);
+				if (r < 0) return r;
+				if ((node.mode & ModeTypeMask) != ModeDir) {
+					this->error("inode", ino, "it should be a directory");
+					continue;
+				}
+				r = this->visit(ino, &node, &blocks);
+				if (r >= 0)
+					r = this->check_dir(ino, &node, blocks);
+				if (r < 0) return r;
+			}
+
+			// The links, and what is marked as used without being so.
+			var free_inodes: u32 = 0;
+			for (var ino: u32 = 1; ino < l->inode_count; ino++) {
+				var used: bool = this->m_used_inodes.get(ino);
+				if (ino >= FirstInode and not used)
+					free_inodes++;
+				if (this->m_seen_inodes.get(ino)) {
+					r = this->load_inode(ino, &node);
+					if (r < 0) return r;
+					var text: std::String;
+					if (node.links != this->m_links[ino])
+						this->error("inode", ino, text.add("it says ").add(cast<u32>(node.links)).add(" links, and has ").add(this->m_links[ino]));
+				}
+				else if (used and ino >= FirstInode) {
+					this->m_out->leaked_inodes++;
+					this->add_message("inode", ino, "marked as used, but no directory has it");
+				}
+			}
+			var free_blocks: u32 = 0;
+			for (var b: u32 = l->first_data_block; b < l->total_blocks; b++) {
+				// (8 at a time where there is nothing to say: most of a disk)
+				if (b % 8 == 0 and b + 8 <= l->total_blocks and this->m_used_blocks.bytes[b / 8] == this->m_seen_blocks.bytes[b / 8]
+						and (this->m_used_blocks.bytes[b / 8] == 0 or this->m_used_blocks.bytes[b / 8] == 0xFF)) {
+					if (this->m_used_blocks.bytes[b / 8] == 0)
+						free_blocks += 8;
+					b += 7;
+					continue;
+				}
+				if (not this->m_used_blocks.get(b))
+					free_blocks++;
+				else if (not this->m_seen_blocks.get(b)) {
+					this->m_out->leaked_blocks++;
+					this->add_message("block", b, "marked as used, but nobody has it");
+				}
+			}
+			var text: std::String;
+			if (free_blocks != this->m_vol->sb.free_blocks)
+				this->error("free blocks", free_blocks, text.add("the file system says ").add(this->m_vol->sb.free_blocks));
+			text.clear();
+			if (free_inodes != this->m_vol->sb.free_inodes)
+				this->error("free inodes", free_inodes, text.add("the file system says ").add(this->m_vol->sb.free_inodes));
+			return std::Ok;
+		}
+	};
+
+	// Ok, whatever it found (out has it), or what stopped it: IOError, NoMemory.
+	sub check(var vol: Volume*, var out: ref CheckResult) -> i32 {
+		var empty: CheckResult;
+		out = empty;
+		if (not vol->mounted)
+			return std::FsErrors.Invalid;
+		var checker: Checker(vol, out);
+		return checker.run();
+	}
+}

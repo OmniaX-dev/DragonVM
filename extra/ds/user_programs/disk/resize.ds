@@ -1,0 +1,255 @@
+// DFS in a partition of another size: the port of src/storage/dfs/DfsResize.cpp, which explains how it works (the block
+// bitmap has a bit for each block, so what comes after it may have to move; the inodes stay as many as
+// they were). As check.ds, it needs a heap.
+//
+// Not safe if the machine stops in the middle: the file system is broken then.
+#import("libstd")
+#import("dragon-sdk", static)
+#include(check.ds)
+
+namespace dr::dfs {
+	struct ResizeInfo {
+		var old_blocks: u32 = 0;
+		var new_blocks: u32 = 0;
+		var used_blocks: u32 = 0;			// by files and directories
+		var min_size: u32 = 0;				// bytes: the smallest partition that everything fits in
+	};
+
+	// The layout for another number of blocks: what mkfs would make, with as many inodes as l has.
+	sub layout_with_blocks(var l: Layout*, var total_blocks: u32, var out: Layout*) -> i32 {
+		*out = *l;
+		out->total_blocks = total_blocks;
+		out->block_bitmap_len = div_up(total_blocks, l->bits_per_block);
+		out->inode_table_block = out->block_bitmap_block + out->block_bitmap_len;
+		out->first_data_block = out->inode_table_block + out->inode_table_len;
+		return total_blocks == 0 or out->first_data_block >= total_blocks ? std::FsErrors.Invalid : std::Ok;
+	}
+
+	// What it would take to give the mounted volume a partition of new_size bytes. NoSpace: it is smaller than
+	// out.min_size (which is set in any case).
+	sub resize_plan(var vol: Volume*, var new_size: u32, var out: ref ResizeInfo) -> i32 {
+		var l: Layout* = &vol->layout;
+		out.old_blocks = l->total_blocks;
+		out.new_blocks = new_size >> l->block_size_log2;
+		out.used_blocks = l->total_blocks - l->first_data_block - vol->sb.free_blocks;
+		var need: u32 = out.used_blocks > 0 ? out.used_blocks : 1;
+		var total: u32 = need + l->block_bitmap_block + 1 + l->inode_table_len;
+		var probe: Layout;
+		while (layout_with_blocks(l, total, &probe) < 0 or total - probe.first_data_block < need)
+			total++;
+		out.min_size = total << l->block_size_log2;
+		return out.new_blocks < total ? std::FsErrors.NoSpace : std::Ok;
+	}
+
+	struct Resizer {
+		priv var m_vol: Volume*;
+		priv var m_old: Layout;
+		priv var m_new: Layout;
+		priv var m_used: BitMap;				// the blocks, up to the larger of both
+		priv var m_next: u32 = 0;				// where to look for a free one
+		priv var m_data: std::Vector<u8>;		// a block that is moved
+
+		sub new(var vol: Volume*) {
+			this->m_vol = vol;
+			this->m_old = vol->layout;
+		}
+
+		// (Without the volume's idea of where the last block is.)
+		priv inline sub read_raw(var block: u32, var out: ref std::Vector<u8>) -> i32 {
+			return dev_read(this->m_vol, block << this->m_old.block_size_log2, out.data(), this->m_old.block_size);
+		}
+		priv inline sub write_raw(var block: u32, var data: const ref std::Vector<u8>) -> i32 {
+			return dev_write(this->m_vol, block << this->m_old.block_size_log2, data.data(), this->m_old.block_size);
+		}
+
+		// Does a block have to go, because it is after the new end, or where the inode table will be?
+		priv inline sub is_out(var block: u32) -> bool { return block < this->m_new.first_data_block or block >= this->m_new.total_blocks; }
+
+		// To a free block; *pointer is its new number.
+		priv sub relocate(var pointer: u32*) -> i32 {
+			while (this->m_next < this->m_new.total_blocks and this->m_used.get(this->m_next))
+				this->m_next++;
+			if (this->m_next >= this->m_new.total_blocks)
+				return std::FsErrors.NoSpace;
+			var r: i32 = this->read_raw(*pointer, this->m_data);
+			if (r >= 0)
+				r = this->write_raw(this->m_next, this->m_data);
+			if (r < 0) return r;
+			this->m_used.set(this->m_next);
+			this->m_used.unset(*pointer);
+			*pointer = this->m_next++;
+			return std::Ok;
+		}
+		// What a block of pointers leads to (depth 2: to more of them).
+		priv sub walk_pointers(var block: u32, var depth: u32) -> i32 {
+			var pointers: std::Vector<u8>;
+			if (not pointers.resize(this->m_old.block_size))
+				return std::SystemErrors.NoMemory;
+			var r: i32 = this->read_raw(block, pointers);
+			if (r < 0) return r;
+			var changed: bool = false;
+			for (var i: u32 = 0; i < this->m_old.pointers_per_block; i++) {
+				var p: u32 = get32(&pointers[i * 4]);
+				if (p == 0)
+					continue;
+				if (this->is_out(p)) {
+					r = this->relocate(&p);
+					if (r < 0) return r;
+					put32(&pointers[i * 4], p);
+					changed = true;
+				}
+				if (depth == 2) {
+					r = this->walk_pointers(p, 1);
+					if (r < 0) return r;
+				}
+			}
+			return changed ? this->write_raw(block, pointers) : std::Ok;
+		}
+		priv sub relocate_all() -> i32 {
+			var inodes: BitMap;
+			var r: i32 = inodes.load(this->m_vol, this->m_old.inode_bitmap_block, this->m_old.inode_bitmap_len);
+			if (r < 0) return r;
+			for (var ino: u32 = RootInode; ino < this->m_old.inode_count; ino++) {
+				if (not inodes.get(ino))
+					continue;
+				var node: Inode;
+				r = read_inode(this->m_vol, ino, &node);
+				if (r < 0) return r;
+				if (node.mode == 0 or (node.mode & ModeTypeMask) == ModeCharDevice)
+					continue;
+				var changed: bool = false;
+				for (var i: u32 = 0; i < DirectPointers + 2; i++) {
+					var p: u32* = i < DirectPointers ? &node.direct[i] : (i == DirectPointers ? &node.indirect : &node.dindirect);
+					if (*p == 0)
+						continue;
+					if (this->is_out(*p)) {
+						r = this->relocate(p);
+						if (r < 0) return r;
+						changed = true;
+					}
+					if (i >= DirectPointers) {
+						r = this->walk_pointers(*p, i - DirectPointers + 1);
+						if (r < 0) return r;
+					}
+				}
+				if (changed) {
+					r = write_inode(this->m_vol, ino, &node);
+					if (r < 0) return r;
+				}
+			}
+			return std::Ok;
+		}
+
+		// (The old and the new place may overlap: the order of the blocks takes care of it.)
+		priv sub move_inode_table() -> i32 {
+			var len: u32 = this->m_old.inode_table_len;
+			for (var k: u32 = 0; k < len; k++) {
+				var i: u32 = this->m_new.inode_table_block > this->m_old.inode_table_block ? len - 1 - k : k;
+				var r: i32 = this->read_raw(this->m_old.inode_table_block + i, this->m_data);
+				if (r >= 0)
+					r = this->write_raw(this->m_new.inode_table_block + i, this->m_data);
+				if (r < 0) return r;
+			}
+			this->m_vol->layout.inode_table_block = this->m_new.inode_table_block;
+			return std::Ok;
+		}
+
+		priv sub write_block_bitmap(var out_free: ref u32) -> i32 {
+			var bits: BitMap;
+			if (not bits.create(this->m_new.block_bitmap_len * this->m_new.bits_per_block))
+				return std::SystemErrors.NoMemory;
+			out_free = 0;
+			std::memset(bits.bytes.data(), 0xFF, bits.bytes.size());		// (its own blocks, and those after the end)
+			for (var n: u32 = this->m_new.first_data_block; n < this->m_new.total_blocks; n++) {
+				if (not this->m_used.get(n)) {
+					bits.unset(n);
+					out_free++;
+				}
+			}
+			for (var b: u32 = 0; b < this->m_new.block_bitmap_len; b++) {
+				var r: i32 = dev_write(this->m_vol, (this->m_new.block_bitmap_block + b) << this->m_new.block_size_log2, &bits.bytes[b * this->m_new.block_size], this->m_new.block_size);
+				if (r < 0) return r;
+			}
+			return std::Ok;
+		}
+
+		sub run(var total_blocks: u32) -> i32 {
+			if (layout_with_blocks(&this->m_old, total_blocks, &this->m_new) < 0)
+				return std::FsErrors.NoSpace;
+			if (not this->m_data.resize(this->m_old.block_size))
+				return std::SystemErrors.NoMemory;
+			// The partition must have the new end, before anything is written.
+			var r: i32 = std::Ok;
+			if (total_blocks > this->m_old.total_blocks)
+				r = this->read_raw(total_blocks - 1, this->m_data);
+			var bits: BitMap;
+			if (r >= 0)
+				r = bits.load(this->m_vol, this->m_old.block_bitmap_block, this->m_old.block_bitmap_len);
+			if (r < 0) return r;
+			if (not this->m_used.create(total_blocks > this->m_old.total_blocks ? total_blocks : this->m_old.total_blocks))
+				return std::SystemErrors.NoMemory;
+			for (var b: u32 = 0; b < this->m_old.total_blocks; b++) {
+				if (bits.get(b))
+					this->m_used.set(b);
+			}
+			// A shorter bitmap: the table moves first, and where its end was there is room for files.
+			if (this->m_new.inode_table_block < this->m_old.inode_table_block) {
+				r = this->move_inode_table();
+				if (r < 0) return r;
+				for (var b: u32 = this->m_new.first_data_block; b < this->m_old.first_data_block; b++)
+					this->m_used.unset(b);
+			}
+			this->m_next = this->m_new.first_data_block;
+			r = this->relocate_all();
+			// A longer one: what was in its way has just left.
+			if (r >= 0 and this->m_new.inode_table_block > this->m_old.inode_table_block)
+				r = this->move_inode_table();
+			var free: u32 = 0;
+			if (r >= 0)
+				r = this->write_block_bitmap(free);
+			if (r < 0) return r;
+			var sb: Superblock* = &this->m_vol->sb;
+			sb->total_blocks = this->m_new.total_blocks;
+			sb->block_bitmap_len = this->m_new.block_bitmap_len;
+			sb->inode_table_block = this->m_new.inode_table_block;
+			sb->first_data_block = this->m_new.first_data_block;
+			sb->free_blocks = free;
+			this->m_vol->layout = this->m_new;
+			this->m_vol->block_hint = this->m_new.first_data_block;
+			this->m_vol->ind_block = 0;
+			this->m_vol->ind2_block = 0;
+			return std::Ok;
+		}
+	};
+
+	// The file system on dev for a partition of new_size bytes. dev must reach the end of both sizes: it shrinks
+	// before its partition does, and grows after it. vol: room to work in, not mounted afterwards. It is
+	// checked before and after. Corrupt: that found something (out_check says what; nothing was changed if
+	// it was before). NoSpace: the files need more.
+	sub resize(var vol: Volume*, var dev: Device*, var new_size: u32, var out_check: ref CheckResult) -> i32 {
+		var r: i32 = mount(vol, dev, false);
+		if (r < 0) return r;
+		var info: ResizeInfo;
+		if (vol->read_only)
+			r = std::FsErrors.ReadOnly;
+		if (r >= 0)
+			r = check(vol, out_check);
+		if (r >= 0 and not out_check.is_clean())
+			r = std::FsErrors.Corrupt;
+		if (r >= 0)
+			r = resize_plan(vol, new_size, info);
+		if (r >= 0 and info.new_blocks != info.old_blocks) {
+			var resizer: Resizer(vol);
+			r = resizer.run(info.new_blocks);
+		}
+		var r2: i32 = unmount(vol);
+		if (r < 0 or r2 < 0)
+			return r < 0 ? r : r2;
+		r = mount(vol, dev, true);
+		if (r < 0) return r;
+		r = check(vol, out_check);
+		unmount(vol);
+		if (r < 0) return r;
+		return out_check.is_clean() ? std::Ok : std::FsErrors.Corrupt;
+	}
+}

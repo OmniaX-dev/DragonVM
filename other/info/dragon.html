@@ -6750,7 +6750,7 @@ while (running) {
 | `/bin/mv` | Moves and renames files and directories: `mv [-i] <from>... <to>` |
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
-| `/bin/disk` | The disks: their partitions, and new file systems: [Disks](#os-list/disks) |
+| `/bin/disk` | The disks: their partitions and file systems. `disk edit` shows them on the screen, and moves and resizes them: [Disks](#os-list/disks) |
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
@@ -6816,16 +6816,48 @@ mount -a                           mounts everything in the file that isn't moun
 
 ```text
 disk                             the disks, their partitions and free space
+disk edit disk1                  all of this on the screen
 disk new disk1                   a new, empty partition table
 disk add disk1 64M Files         a partition of 64 MiB. Without a size: all of the largest free part
 disk remove disk1p2              takes a partition out of the table
 disk label disk1p2 Music         its name in the table
 disk flags disk1p2 boot init     what the boot looks for ("none": nothing)
+disk resize disk1p2 32M          with its files. Without a size: all the room after it
+disk move disk1p2 64M            to another place, with its files. Without one: right after the one before it
 disk format disk1p2 Music        a new, empty file system in it
+disk check disk1p2               is its file system all right?
 disk uid disk1p2                 its [uid](#vm-dpt/uids). disk uid disk1: all of the disk's
 ```
 
 Sizes are like `512K`, `64M` or `1.5G`. `disk` asks before something is lost, unless you give it `-y`. It can't change anything about a partition that's mounted, so the running system is safe. Everything else on the boot disk isn't.
+
+After the label, `disk format` takes the size of a block (512, 1024, 2048 or 4096 bytes: small ones waste less with many small files), and for how many bytes there is room for one file (16384): `disk format disk1p2 Music 1024 4096`.
+
+`disk check` changes nothing, and also works on what's mounted. If a program writes there meanwhile, that can look like an error.
+
+### On the screen
+
+`disk edit` does what the [partition editor](#vm-client/disks-cmos-packages) of the host's GUI does. At the top is the disk with its partitions, and how much of each has files. Everything is a plan at first: the list below the partitions says what is going to happen, with a `!` in front of what can't be. Only `w` writes it, after you type `yes`.
+
+| | |
+|---|---|
+| Up, Down | Chooses a partition, or free space |
+| `n` | A new partition in the free space. It gets an empty file system, unless you change that with `f` |
+| `d` | Removes the partition |
+| `s`, `m` | Its size, and where it starts. Enter alone: all the room there is, and right after the partition before it |
+| `l`, `b`, `i` | Its label, and the flags boot and init |
+| `f` | A new file system in it: label, size of the blocks, room for how many files |
+| `c` | Checks its file system, as it is on the disk now |
+| `t` | A new, empty table |
+| `k` | Only the table: what's in the partitions isn't moved or resized with them. Again: it is |
+| `u` | Forgets all the changes |
+| `w` | Writes them |
+| Tab | The next disk |
+| `q` | The end. It asks first if something isn't written |
+
+Partitions can go anywhere, also where another one is that moves away. If they're in each other's way, one of them goes to free space for a while. File systems shrink as far as their files allow.
+
+> The machine must stay on until it's done: a file system that's half moved is lost. Copy what you can't lose first.
 
 A new disk, from nothing to a directory that's there at every start:
 
@@ -7738,7 +7770,7 @@ The order of the writes is chosen so that stopping at any point can waste space,
 - **Deleting**: the entry or pointer goes first, the bit last.
 - **Renaming and linking**: the number of links is raised before the second name exists.
 
-So a block can never belong to two files. What can remain are blocks that nobody uses but that count as used, or old free-space counters. `dtools dfs … fsck` finds them. The counters are written by `sync` and `unmount`. If neither happened, the next mount that can write counts them again from the bitmaps.
+So a block can never belong to two files. What can remain are blocks that nobody uses but that count as used, or old free-space counters. `dtools dfs … fsck` finds them, and so does [`disk check`](#os-list/disks). The counters are written by `sync` and `unmount`. If neither happened, the next mount that can write counts them again from the bitmaps.
 :::
 
 ::: What it doesn't have
@@ -7753,7 +7785,8 @@ The room for a journal, checksums and symbolic links is reserved in the format.
 | `extra/ds/machine/dragon-sdk/src/dfs.ds` | `dr::dfs`: the file system in DScript |
 | `extra/ds/machine/dragon-sdk/src/file.ds` | [`dr::fs`](#sdk-fs): the comfortable layer on top |
 | `src/storage/dfs/DfsCore.cpp` | The same in C++, sub by sub. A change in one belongs in the other |
-| `src/storage/dfs/DfsCheck.cpp`, `DfsResize.cpp` | fsck and resizing, only on the host |
+| `src/storage/dfs/DfsCheck.cpp`, `DfsResize.cpp` | fsck and resizing on the host |
+| `extra/ds/user_programs/disk/check.ds`, `resize.ds` | The same in DScript, for [`disk`](#os-list/disks). They need a heap, so they aren't in the SDK |
 | `tests/dfs` | Tests, including one where both versions work on one disk |
 :::
 </script>

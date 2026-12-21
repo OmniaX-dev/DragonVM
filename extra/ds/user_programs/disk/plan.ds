@@ -1,0 +1,616 @@
+// plan.ds - a disk's partition table with changes that aren't on the disk yet: what they would do (describe),
+// and doing it (apply), with the files that are in the partitions.
+//
+// The order of apply is made so that the table on the disk is right at any moment, and no partition is ever written
+// over: removed ones go first, then file systems shrink, partitions move (each to a place that is free by
+// then, or to another free one first), and at the end new ones come and file systems grow. If a step fails, the ones before it stay done.
+// The machine must not be switched off meanwhile: a file system that is half moved is lost.
+#include(text.ds)
+#include(resize.ds)
+
+// ---- The file system of a partition ----
+
+// Where it is, for DFS (dr::dfs::Device): the kernel's calls do the work.
+struct Place {
+	var disk: u32;
+	var start: u32;
+	var size: u32;
+};
+sub place_read(var user: void*, var offset: u32, var buffer: u8*, var size: u32) -> i32 {
+	var p: Place* = cast<Place*>(user);
+	if (offset > p->size or size > p->size - offset)
+		return std::FsErrors.IOError;
+	var r: i32 = std::disk::read(p->disk, p->start + offset, buffer, size);
+	return r < 0 ? r : std::Ok;
+}
+sub place_write(var user: void*, var offset: u32, var data: const u8*, var size: u32) -> i32 {
+	var p: Place* = cast<Place*>(user);
+	if (offset > p->size or size > p->size - offset)
+		return std::FsErrors.IOError;
+	var r: i32 = std::disk::write(p->disk, p->start + offset, data, size);
+	return r < 0 ? r : std::Ok;
+}
+sub place_now(var user: void*) -> u32 { return std::time::unix_time(); }
+
+// Room for DFS to work in (28 KiB: not on the stack), and the device.
+struct Volume {
+	var vol: dr::dfs::Volume* = null;
+	var place: Place;
+	var device: dr::dfs::Device;
+
+	sub new(var disk: u32, var start: u32, var size: u32) {
+		this->vol = cast<dr::dfs::Volume*>(std::malloc(sizeof(dr::dfs::Volume)));
+		this->place.disk = disk;
+		this->place.start = start;
+		this->place.size = size;
+		this->device.user = &this->place;
+		this->device.read = place_read;
+		this->device.write = place_write;
+		this->device.now = place_now;
+		if (this->vol != null)
+			this->vol->mounted = false;
+	}
+	sub del() {
+		if (this->vol != null)
+			std::free(this->vol);
+		this->vol = null;
+	}
+	// To look at it only.
+	sub open() -> i32 { return this->vol == null ? std::SystemErrors.NoMemory : dr::dfs::mount(this->vol, &this->device, true); }
+	sub check(var out: ref dr::dfs::CheckResult) -> i32 {
+		var r: i32 = this->open();
+		return r < 0 ? r : dr::dfs::check(this->vol, out);
+	}
+	sub resize(var size: u32, var out: ref dr::dfs::CheckResult) -> i32 {
+		return this->vol == null ? std::SystemErrors.NoMemory : dr::dfs::resize(this->vol, &this->device, size, out);
+	}
+};
+
+// What is in a partition.
+struct Content {
+	var is_dfs: bool = false;
+	var error: i32 = 0;						// it is DFS, but can't be read
+	var label: std::String;
+	var block_size: u32 = 0;
+	var size: u32 = 0;						// the file system's: the partition may have more
+	var used: u32 = 0;
+	var least: u32 = 0;						// how small it can get
+	var free_files: u32 = 0;
+	var path: std::String;					// where it is mounted ("": nowhere)
+
+	readonly inline sub is_readable() -> bool { return this->is_dfs and this->error >= 0; }
+
+	sub load(var disk: u32, var part: const ref std::disk::Partition) {
+		var volume: Volume(disk, part.start, part.size);
+		var r: i32 = volume.open();
+		this->is_dfs = r != std::FsErrors.Unsupported;
+		this->error = r;
+		if (r < 0)
+			return;
+		var vol: dr::dfs::Volume* = volume.vol;
+		var text: u8[17];
+		std::memset(&text[0], 0, 17);
+		std::memcpy(&text[0], &vol->sb.label[0], 16);
+		this->label = cast<string>(&text[0]);
+		this->block_size = vol->layout.block_size;
+		this->size = vol->layout.total_blocks * this->block_size;
+		this->used = this->size - vol->sb.free_blocks * this->block_size;
+		this->free_files = vol->sb.free_inodes;
+		var info: dr::dfs::ResizeInfo;
+		dr::dfs::resize_plan(vol, part.size, info);
+		this->least = info.min_size;
+	}
+};
+
+// ---- The changes ----
+
+// A partition as it is going to be.
+struct Item {
+	var part: std::disk::Partition;
+	var origin: i32 = -1;					// which one of the old table it is (-1: a new one)
+	var format: bool = false;				// with a new, empty file system:
+	var label: std::String;
+	var block_size: u32 = 0;
+	var bytes_per_file: u32 = 0;
+};
+
+// A line of describe.
+struct Step {
+	enum Kinds: u8 { Normal, Warning, Problem }		// (a Problem: it can't be done)
+	var kind: Kinds = Kinds.Normal;
+	var text: std::String;
+};
+
+struct Plan {
+	var info: std::disk::Info;
+	var old: std::Vector<std::disk::Partition>;
+	var contents: std::Vector<Content>;		// of the old ones
+	var items: std::Vector<Item>;
+	var new_table: bool = false;			// nothing of the old one stays
+	var with_contents: bool = true;			// what is in the partitions moves and is resized with them
+	var show: sub(const ref std::String, u32) = null;	// how it is going: a text and the percent of it (100: done)
+	var failed: std::String;				// after apply: what it was doing when it failed
+
+	readonly sub name(var number: u32) -> std::String { return std::disk::partition_name(this->info.number, number); }
+	readonly sub disk_name() -> std::String {
+		var out: std::String = "disk";
+		return out.add(this->info.number);
+	}
+
+	// The disk as it is.
+	sub load(var disk: u32) -> i32 {
+		this->old.clear();
+		this->contents.clear();
+		this->items.clear();
+		this->new_table = false;
+		var r: i32 = std::disk::get_info(disk, this->info);
+		if (r < 0) return r;
+		if (this->info.has_table != 0) {
+			r = std::disk::read_table(disk, this->old);
+			if (r < 0) return r;
+		}
+		var mounts: std::Vector<std::fs::MountInfo>;
+		r = std::fs::list_mounts(mounts);
+		if (r < 0) return r;
+		for (var i: u32 = 0; i < this->old.size(); i++) {
+			var content: Content;
+			content.load(disk, this->old[i]);
+			var source: std::String = this->name(i + 1);
+			for (const ref m in mounts) {
+				if (source == &m.source[0])
+					content.path = &m.path[0];
+			}
+			this->contents.push(content);
+		}
+		this->undo();
+		return std::Ok;
+	}
+	sub undo() {
+		this->items.clear();
+		this->new_table = false;
+		for (var i: u32 = 0; i < this->old.size(); i++) {
+			var item: Item;
+			item.part = this->old[i];
+			item.origin = cast<i32>(i);
+			this->items.push(item);
+		}
+	}
+	sub make_new_table() {
+		this->items.clear();
+		this->new_table = true;
+	}
+
+	readonly inline sub has_table() -> bool { return this->info.has_table != 0 or this->new_table; }
+	readonly sub is_moved(var i: u32) -> bool { return this->items[i].origin >= 0 and this->items[i].part.start != this->old[cast<u32>(this->items[i].origin)].start; }
+	readonly sub is_resized(var i: u32) -> bool { return this->items[i].origin >= 0 and this->items[i].part.size != this->old[cast<u32>(this->items[i].origin)].size; }
+	readonly sub is_changed(var i: u32) -> bool {
+		const ref item = this->items[i];
+		if (item.origin < 0 or item.format)
+			return true;
+		return not same_entry(item.part, this->old[cast<u32>(item.origin)]);
+	}
+	readonly sub is_changed() -> bool {
+		if (this->new_table or this->items.size() != this->old.size())
+			return true;
+		for (var i: u32 = 0; i < this->items.size(); i++) {
+			if (this->is_changed(i))
+				return true;
+		}
+		return false;
+	}
+	// The files in it, that stay: null if there are none (or nobody can read them).
+	readonly sub kept(var i: u32) -> const Content* {
+		const ref item = this->items[i];
+		if (item.origin < 0 or item.format or not this->contents[cast<u32>(item.origin)].is_readable())
+			return null;
+		return &this->contents[cast<u32>(item.origin)];
+	}
+
+	readonly sub table(var out: ref std::Vector<std::disk::Partition>) {
+		out.clear();
+		for (const ref item in this->items) {
+			var part: std::disk::Partition = item.part;
+			out.push(part);
+		}
+	}
+	readonly sub free_spaces(var out: ref std::Vector<std::disk::Space>) -> i32 {
+		if (not this->has_table()) {
+			out.clear();
+			return 0;
+		}
+		var parts: std::Vector<std::disk::Partition>;
+		this->table(parts);
+		return std::disk::free_spaces(this->info.size, parts, out);
+	}
+	// How large partition i can be where it starts.
+	readonly sub room(var i: u32) -> u32 {
+		var start: u32 = this->items[i].part.start;
+		var end: u32 = this->info.size;
+		for (var k: u32 = 0; k < this->items.size(); k++) {
+			var other: u32 = this->items[k].part.start;
+			if (k != i and other > start and other < end)
+				end = other;
+		}
+		return end > start ? (end - start) & ~(std::disk::ALIGNMENT - 1) : 0;
+	}
+
+	// ---- What it would do ----
+
+	priv static sub add(var out: ref std::Vector<Step>, var text: const ref std::String, var kind: Step::Kinds = Step::Kinds.Normal) {
+		var step: Step;
+		step.text = text;
+		step.kind = kind;
+		out.push(step);
+	}
+	// All of it, in lines. false: there is a problem, so apply wouldn't start.
+	readonly sub describe(var out: ref std::Vector<Step>) -> bool {
+		out.clear();
+		var text: std::String;
+		if (this->info.read_only != 0)
+			add(out, "The disk is read only", Step::Kinds.Problem);
+		if (this->new_table)
+			add(out, text.add("A new partition table").add(this->old.empty() ? "" : ": everything on the disk is lost"), this->old.empty() ? Step::Kinds.Normal : Step::Kinds.Warning);
+		this->check_table(out);
+		// The old ones that aren't there any more.
+		for (var o: u32 = 0; o < this->old.size() and not this->new_table; o++) {
+			var there: bool = false;
+			for (const ref item in this->items)
+				there = there or item.origin == cast<i32>(o);
+			if (there)
+				continue;
+			text = "Remove ";
+			text.add(this->name(o + 1));
+			if (this->old[o].label[0] != 0)
+				text.add(" (").add(&this->old[o].label[0]).add(")");
+			add(out, text.add(this->contents[o].is_dfs ? ": its files are lost" : ""), Step::Kinds.Warning);
+		}
+		for (var i: u32 = 0; i < this->items.size(); i++)
+			this->describe_item(i, out);
+		for (const ref step in out) {
+			if (step.kind == Step::Kinds.Problem)
+				return false;
+		}
+		// Is there an order for the moves?
+		if (this->with_contents) {
+			var now: std::Vector<std::disk::Partition>;
+			this->shrunk_table(now);
+			var parked: std::Vector<bool>;
+			var to: u32 = 0;
+			var done: i32 = this->next_move(now, parked, to);
+			while (done >= 0) {
+				now[cast<u32>(done)].start = to;
+				done = this->next_move(now, parked, to);
+			}
+			for (var i: u32 = 0; i < now.size(); i++) {
+				if (now[i].start != this->items[i].part.start) {
+					add(out, "They are in each other's way: leave more free space, or move them one by one", Step::Kinds.Problem);
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+	// Overlaps, and what is mounted.
+	priv readonly sub check_table(var out: ref std::Vector<Step>) {
+		var text: std::String;
+		for (var i: u32 = 0; i < this->items.size(); i++) {
+			const ref p = this->items[i].part;
+			if (p.size < std::disk::ALIGNMENT or p.start < std::disk::FirstAddress or p.start > this->info.size or p.size > this->info.size - p.start) {
+				text = this->name(i + 1);
+				add(out, text.add(" isn't inside the disk"), Step::Kinds.Problem);
+				continue;
+			}
+			for (var k: u32 = 0; k < i; k++) {
+				const ref other = this->items[k].part;
+				if (p.start < other.start + other.size and other.start < p.start + p.size) {
+					text = this->name(k + 1);
+					add(out, text.add(" and ").add(this->name(i + 1)).add(" overlap"), Step::Kinds.Problem);
+				}
+			}
+		}
+		for (var o: u32 = 0; o < this->old.size(); o++) {
+			if (this->contents[o].path.empty())
+				continue;
+			var same: bool = o < this->items.size() and this->items[o].origin == cast<i32>(o) and not this->is_moved(o) and not this->is_resized(o) and not this->items[o].format;
+			if (same)
+				continue;
+			text = this->name(o + 1);
+			text.add(" is mounted at ").add(this->contents[o].path);
+			var renumbered: bool = false;
+			for (var i: u32 = 0; i < this->items.size(); i++)
+				renumbered = renumbered or (this->items[i].origin == cast<i32>(o) and i != o);
+			add(out, text.add(renumbered ? ", and would get another number" : ": umount it first"), Step::Kinds.Problem);
+		}
+	}
+	priv readonly sub describe_item(var i: u32, var out: ref std::Vector<Step>) {
+		const ref item = this->items[i];
+		var name: std::String = this->name(i + 1);
+		var text: std::String;
+		if (item.origin < 0)
+			add(out, text.add("Create ").add(name).add(", ").add(size_text(item.part.size)).add(item.format ? "" : ", without a file system"));
+		else {
+			const ref old = this->old[cast<u32>(item.origin)];
+			const ref content = this->contents[cast<u32>(item.origin)];
+			if (std::strcmp(&item.part.label[0], &old.label[0]) != 0)
+				add(out, text.add("Label ").add(name).add(" \"").add(&item.part.label[0]).add("\""));
+			if (item.part.flags != old.flags) {
+				text = "Flags of ";
+				var flags: std::String = flags_text(item.part.flags);
+				add(out, text.add(name).add(": ").add(flags.empty() ? "none" : &flags.c_str()[2]));
+			}
+			if (not item.format)
+				this->describe_change(i, old, content, out);
+			else if (content.is_dfs) {
+				text = "Format ";
+				add(out, text.add(name).add(": its files are lost"), Step::Kinds.Warning);
+				return;
+			}
+		}
+		if (item.format) {
+			text = "Format ";
+			add(out, text.add(name).add(item.label.empty() ? "" : " as \"").add(item.label).add(item.label.empty() ? "" : "\""));
+		}
+	}
+	// Another place or size.
+	priv readonly sub describe_change(var i: u32, var old: const ref std::disk::Partition, var content: const ref Content, var out: ref std::Vector<Step>) {
+		const ref part = this->items[i].part;
+		var name: std::String = this->name(i + 1);
+		var text: std::String;
+		if (this->is_moved(i)) {
+			text.add("Move ").add(name).add(" from ").add(size_text(old.start)).add(" to ").add(size_text(part.start));
+			if (this->with_contents)
+				add(out, text);
+			else
+				add(out, text.add(", without what is in it"), Step::Kinds.Warning);
+		}
+		if (not this->is_resized(i))
+			return;
+		text = part.size < old.size ? "Shrink " : "Grow ";
+		text.add(name).add(" from ").add(size_text(old.size)).add(" to ").add(size_text(part.size));
+		if (not content.is_dfs or not this->with_contents) {
+			if (part.size < old.size)
+				add(out, text.add(content.is_dfs ? ", but not its file system: that breaks it" : ": what is at its end is lost"), Step::Kinds.Warning);
+			else
+				add(out, text.add(content.is_dfs ? ", but not its file system" : ""));
+		}
+		else if (content.error < 0)
+			add(out, text.add(". Its file system can't be read (").add(std::error_name(content.error)).add("): it stays as it is"), Step::Kinds.Warning);
+		else if (part.size < content.least) {
+			text = name;
+			add(out, text.add(" can't be smaller than ").add(least_text(content.least)).add(": it has ").add(size_text(content.used)).add(" of files"), Step::Kinds.Problem);
+		}
+		else
+			add(out, text.add(", with its file system"));
+	}
+
+	// ---- Doing it ----
+
+	// The partitions that stay, where they are now, with the smaller one of the old and the new size.
+	priv readonly sub shrunk_table(var out: ref std::Vector<std::disk::Partition>) {
+		out.clear();
+		for (const ref item in this->items) {
+			if (item.origin < 0)
+				continue;								// (new ones are always the last)
+			var part: std::disk::Partition = item.part;
+			const ref old = this->old[cast<u32>(item.origin)];
+			part.start = old.start;
+			part.size = part.size < old.size ? part.size : old.size;
+			out.push(part);
+		}
+	}
+	// A partition that can go to its new place now, because nothing else is there. -1: none.
+	priv readonly sub free_to_move(var now: const ref std::Vector<std::disk::Partition>) -> i32 {
+		for (var i: u32 = 0; i < now.size(); i++) {
+			var to: u32 = this->items[i].part.start;
+			if (now[i].start == to)
+				continue;
+			var free: bool = true;
+			for (var k: u32 = 0; k < now.size(); k++)
+				free = free and (k == i or to >= now[k].start + now[k].size or now[k].start >= to + now[i].size);
+			if (free)
+				return cast<i32>(i);
+		}
+		return -1;
+	}
+	// Can all the others go to their places when partition i is at address at?
+	priv readonly sub is_solved_by(var now: const ref std::Vector<std::disk::Partition>, var i: u32, var at: u32) -> bool {
+		var then: std::Vector<std::disk::Partition> = now;
+		then[i].start = at;
+		var next: i32 = this->free_to_move(then);
+		while (next >= 0) {
+			then[cast<u32>(next)].start = this->items[cast<u32>(next)].part.start;
+			next = this->free_to_move(then);
+		}
+		for (var k: u32 = 0; k < then.size(); k++) {
+			if (then[k].start != this->items[k].part.start)
+				return false;
+		}
+		return true;
+	}
+	// The partition to move next, and where to. If they are all in each other's way (two that change places),
+	// one of them goes to a free part of the disk for a while: best one that is enough to have all the
+	// others move. parked remembers which ones did (each only once, so this comes to an end). -1: none.
+	priv readonly sub next_move(var now: const ref std::Vector<std::disk::Partition>, var parked: ref std::Vector<bool>, var to: ref u32) -> i32 {
+		while (parked.size() < now.size())
+			parked.push(false);
+		var direct: i32 = this->free_to_move(now);
+		if (direct >= 0) {
+			to = this->items[cast<u32>(direct)].part.start;
+			return direct;
+		}
+		var spaces: std::Vector<std::disk::Space>;
+		if (std::disk::free_spaces(this->info.size, now, spaces) <= 0)
+			return -1;
+		var best: i32 = -1;
+		var solved: bool = false;
+		for (var i: u32 = 0; i < now.size() and not solved; i++) {
+			if (parked[i] or now[i].start == this->items[i].part.start)
+				continue;
+			for (const ref space in spaces) {
+				if (space.size < now[i].size or solved)
+					continue;
+				solved = this->is_solved_by(now, i, space.start);
+				if (not solved and best >= 0)
+					continue;
+				best = cast<i32>(i);
+				to = space.start;
+			}
+		}
+		if (best >= 0)
+			parked[cast<u32>(best)] = true;
+		return best;
+	}
+	priv readonly sub tell(var text: const ref std::String, var percent: u32) {
+		if (this->show != null)
+			this->show(text, percent);
+	}
+	// size bytes, also when the two places overlap.
+	priv sub move_bytes(var from: u32, var to: u32, var size: u32, var text: const ref std::String) -> i32 {
+		const BUFFER: u32 = 0x20000;
+		var buffer: u8* = cast<u8*>(std::malloc(BUFFER));
+		if (buffer == null)
+			return std::SystemErrors.NoMemory;
+		var done: u32 = 0;
+		var r: i32 = std::Ok;
+		var shown: u32 = 0;
+		while (done < size and r >= 0) {
+			var n: u32 = size - done < BUFFER ? size - done : BUFFER;
+			var at: u32 = to < from ? done : size - done - n;		// (to a later place: from the end on)
+			r = std::disk::read(this->info.number, from + at, buffer, n);
+			if (r >= 0)
+				r = std::disk::write(this->info.number, to + at, buffer, n);
+			done += n;
+			var percent: u32 = done / (size / 100 + 1);
+			if (percent != shown and percent < 100)
+				this->tell(text, percent);
+			shown = percent;
+		}
+		std::free(buffer);
+		if (r >= 0)
+			this->tell(text, 100);
+		return r;
+	}
+	priv sub resize_content(var number: u32, var start: u32, var size: u32, var new_size: u32) -> i32 {
+		var text: std::String = "Resizing the file system of ";
+		this->failed = text.add(this->name(number));
+		this->tell(text, 0);
+		var volume: Volume(this->info.number, start, size);
+		var found: dr::dfs::CheckResult;
+		var r: i32 = volume.resize(new_size, found);
+		if (r == std::FsErrors.Corrupt and not found.messages.empty())
+			this->failed.add(" (").add(found.messages[0]).add(")");
+		if (r >= 0)
+			this->tell(text, 100);
+		return r;
+	}
+	priv sub write_table(var table: const ref std::Vector<std::disk::Partition>) -> i32 {
+		this->failed = "Writing the partition table";
+		return std::disk::write_table(this->info.number, table);
+	}
+
+	// Does everything that describe says (which has to be true). An error: failed says at what; the disk is
+	// as the steps before left it, and has to be loaded again.
+	sub apply() -> i32 {
+		var disk: u32 = this->info.number;
+		var wanted: std::Vector<std::disk::Partition>;
+		this->table(wanted);
+		var r: i32 = std::Ok;
+
+		if (this->with_contents or this->new_table or this->items.size() < this->old.size()) {
+			// Without the removed ones (their uids don't go to new ones at the same place then).
+			var now: std::Vector<std::disk::Partition>;
+			this->shrunk_table(now);
+			for (var i: u32 = 0; i < now.size(); i++)
+				now[i].size = this->old[cast<u32>(this->items[i].origin)].size;
+			r = this->write_table(now);
+			if (r < 0) return r;
+			// Shrink.
+			for (var i: u32 = 0; i < now.size() and this->with_contents; i++) {
+				var size: u32 = this->items[i].part.size;
+				if (size >= now[i].size)
+					continue;
+				const ref content = this->contents[cast<u32>(this->items[i].origin)];
+				if (this->kept(i) != null and size < content.size) {
+					r = this->resize_content(i + 1, now[i].start, now[i].size, size);
+					if (r < 0) return r;
+				}
+				now[i].size = size;
+				r = this->write_table(now);
+				if (r < 0) return r;
+			}
+			// Move.
+			var parked: std::Vector<bool>;
+			var to: u32 = 0;
+			var next: i32 = this->with_contents ? this->next_move(now, parked, to) : -1;
+			while (next >= 0) {
+				var i: u32 = cast<u32>(next);
+				if (not this->items[i].format) {
+					var text: std::String = "Moving ";
+					text.add(this->name(i + 1));
+					this->failed = text;
+					r = this->move_bytes(now[i].start, to, now[i].size, text);
+					if (r < 0) return r;
+				}
+				now[i].start = to;
+				r = this->write_table(now);
+				if (r < 0) return r;
+				next = this->next_move(now, parked, to);
+			}
+		}
+		r = this->write_table(wanted);
+		if (r < 0) return r;
+		// Grow, and format.
+		for (var i: u32 = 0; i < this->items.size(); i++) {
+			const ref item = this->items[i];
+			var content: const Content* = this->kept(i);
+			if (this->with_contents and this->is_resized(i) and content != null and item.part.size > content->size) {
+				r = this->resize_content(i + 1, item.part.start, item.part.size, item.part.size);
+				if (r < 0) return r;
+			}
+			if (item.format) {
+				var text: std::String = "Formatting ";
+				this->failed = text.add(this->name(i + 1));
+				this->tell(text, 0);
+				r = std::disk::format(this->name(i + 1), item.label, item.block_size, item.bytes_per_file);
+				if (r < 0) return r;
+				this->tell(text, 100);
+			}
+		}
+		this->failed.clear();
+		return std::Ok;
+	}
+};
+
+sub same_entry(var a: const ref std::disk::Partition, var b: const ref std::disk::Partition) -> bool {
+	return a.start == b.start and a.size == b.size and a.flags == b.flags and std::strcmp(&a.label[0], &b.label[0]) == 0;
+}
+sub set_label(var part: ref std::disk::Partition, var label: const ref std::String) -> bool {
+	if (label.len() >= std::disk::MaxLabel)
+		return false;
+	std::memset(&part.label[0], 0, std::disk::MaxLabel);
+	std::strcpy(&part.label[0], label.c_str());
+	return true;
+}
+// Addresses and sizes that aren't exact are made so.
+sub aligned(var n: u32) -> u32 { return n > 0xFFFFFFFF - std::disk::ALIGNMENT ? n & ~(std::disk::ALIGNMENT - 1) : (n + std::disk::ALIGNMENT - 1) & ~(std::disk::ALIGNMENT - 1); }
+// Right after the partition before it (or at the start of the disk): the first place for partition i.
+sub first_place(var plan: const ref Plan, var i: u32) -> u32 {
+	var start: u32 = plan.items[i].part.start;
+	var out: u32 = std::disk::FirstAddress;
+	for (var k: u32 = 0; k < plan.items.size(); k++) {
+		const ref other = plan.items[k].part;
+		if (k != i and other.start < start and other.start + other.size > out)
+			out = other.start + other.size;
+	}
+	return aligned(out);
+}
+sub is_block_size(var text: const ref std::String, var out: ref u32) -> bool {
+	return parse_size(text, out) and (out == 512 or out == 1024 or out == 2048 or out == 4096);
+}
+// "Clean: 12 directories, 40 files", or how much is wrong.
+sub check_text(var found: const ref dr::dfs::CheckResult) -> std::String {
+	var out: std::String;
+	if (found.is_clean())
+		return out.add("Clean: ").add(found.directories).add(" directories, ").add(found.files).add(" files");
+	return out.add(found.errors).add(" errors, ").add(found.leaked_blocks).add(" blocks and ").add(found.leaked_inodes).add(" files marked as used that nobody has");
+}
