@@ -174,6 +174,18 @@ sub apply(var asked: bool) {
 	}
 	record_wanted(wanted, journal);
 	record_groups(journal);
+	// The packages' commands, after all files are in place (each once).
+	var commands: std::Vector<std::String>;
+	for (const ref a in g_arrivals) {
+		const ref after = g_available[a.index].after;
+		var seen: bool = after.empty();
+		for (const ref c in commands)
+			seen = seen or c == after;
+		if (not seen) {
+			commands.push(after);
+			journal.run(after);
+		}
+	}
 	var r: i32 = journal.commit();
 	if (r < 0) {
 		complain(is_pending() ? "not all of it could be done. It will be tried again at the next start" : "nothing was changed");
@@ -444,7 +456,7 @@ sub unpack(var arrival: const ref Arrival, var old: const Package*, var asked: b
 		new_file.path = f.path;
 		// Settings that were changed here stay: the new ones are put next to them.
 		var target: std::String = f.path;
-		if (f.path.startsWith("/etc/") and is_changed(f.path, old)) {
+		if (p.is_setting(f.path) and is_changed(f.path, old)) {
 			target.add(".new");
 			var text: std::String = f.path;
 			warn(text.add(" was changed here, and stays. The new one is ").add(target));
@@ -472,7 +484,7 @@ sub unpack(var arrival: const ref Arrival, var old: const Package*, var asked: b
 				g_kernel_kept = true;
 				files.push(older);
 			}
-			else if (find_arrival_with(f.path, NOBODY) == null and not (f.path.startsWith("/etc/") and is_changed(f.path, old)))
+			else if (find_arrival_with(f.path, NOBODY) == null and not (old->is_setting(f.path) and is_changed(f.path, old)))
 				journal.remove(f.path);
 		}
 	}
@@ -629,7 +641,7 @@ sub remove(var names: const ref std::Vector<std::String>) {
 		count++;
 		std::out.print("  ").println(p.title());
 		for (const ref f in p.files) {
-			if (f.path.startsWith("/etc/") and is_changed(f.path, &p))
+			if (p.is_setting(f.path) and is_changed(f.path, &p))
 				warn(f.path.new_add(" was changed here, and stays"));
 			else
 				journal.remove(f.path);

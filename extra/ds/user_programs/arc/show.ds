@@ -164,7 +164,7 @@ sub check_installed(var names: const ref std::Vector<std::String>) {
 				continue;
 			std::out.print(p.name).print(": ").print(f.path).println(missing ? " is missing" : " isn't what was installed");
 			// (Settings are there to be changed.)
-			if (missing or not f.path.startsWith("/etc/"))
+			if (missing or not p.is_setting(f.path))
 				problems++;
 		}
 		for (const ref d in p.depends) {

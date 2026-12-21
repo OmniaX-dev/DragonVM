@@ -33,7 +33,8 @@
 # the runtime and the debugger look for them:
 #   - the libraries: bin/ds/<group>/<name>/lib and extra/ds/<group>/<name>/lib
 #   - the BIOS: bin/dragon/bios.bin
-#   - Drake: bin/dragon/drake.bin (a DRX, as /init/boot.img on partition 1 of bin/dragon/disk.drd)
+#   - Drake: bin/dragon/drake.bin (a DRX, as /boot/drake/drake.drx on partition 2 of bin/dragon/disk.drd, which
+#     partition 1's /init/boot.cfg names)
 #   - DragonOS: bin/dragon/dragon-os.bin (on partition 2 as /boot/kernels/<version>)
 #   - the shared libraries of DragonOS programs (dsc --lib --shared: libcore.drl, libstd.drl, see
 #     other/info/dragon.html#os-dynlink): next to the .dlib files, and on DragonOS's partition (2) as
@@ -231,8 +232,14 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 																									${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds
 																									${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds
 																									${DS_RUN_DIR}/disassembly/
-		COMMAND ${DTOOLS} dfs dragon/disk.drd 1 mkdir -p /init
-		COMMAND ${DTOOLS} dfs dragon/disk.drd 1 put dragon/drake.bin /init/boot.img
+		# Drake's package files (drake/), and Drake on the system's partition, which the init partition names.
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/drake
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/drake.bin ${OUT}/drake/drake.drx
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/machine/drake/config.cfg ${OUT}/drake/config.cfg
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /boot/drake
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/drake/drake.drx /boot/drake/drake.drx
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/drake/config.cfg -DTARGET=/boot/drake/config.cfg -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DINIT=1 -DSYSTEM=2 -DNAME=DragonOS -DWORK=${OUT} -P ${CMAKE_SOURCE_DIR}/cmake/InitBootCfg.cmake
 		COMMAND ${CMAKE_COMMAND} -DKERNEL=${OUT}/dragon-os.bin -DSOURCE=${DS_SOURCE_DIR}/dragon-os -DOUT=${OUT}/kernel -P ${CMAKE_SOURCE_DIR}/cmake/KernelPackage.cmake
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DKERNELS=${OUT}/kernel/kernels -P ${CMAKE_SOURCE_DIR}/cmake/PutKernel.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /lib

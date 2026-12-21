@@ -18,3 +18,24 @@ sub copy_args(var heap: dr::Heap*, var argc: i32, var argv: string*) {
 sub kernel_cmdline() -> string {
 	return g_argc > 3 ? g_argv[3] : "";
 }
+
+// The value of the argument "name=value" (the last one, if it's there twice): where it starts in the
+// command line, and its length in *out_length. null: there is none.
+sub kernel_arg(var name: string, var out_length: u32*) -> string {
+	var line: string = kernel_cmdline();
+	var n: u32 = std::strlen(name);
+	var found: string = null;
+	var i: u32 = 0;
+	while (line[i] != 0) {
+		var start: u32 = i;
+		while (line[i] != 0 and line[i] != ' ')
+			i++;
+		if (i - start > n and line[start + n] == '=' and std::memcmp(&line[start], name, n) == 0) {
+			found = &line[start + n + 1];
+			*out_length = i - start - n - 1;
+		}
+		while (line[i] == ' ')
+			i++;
+	}
+	return found;
+}

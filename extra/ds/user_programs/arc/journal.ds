@@ -6,6 +6,7 @@
 //
 //     move 12 /bin/snake           /arc/stage/12 goes there, instead of what was there
 //     remove /share/snake/old
+//     run drake -u                 a package's "after:" command, when all files are in place
 //
 // Each of them can be done again without harm. So if the machine ends in between, "arc --finish" (dinit
 // runs it at the start) does the whole list once more, and the system is as if nothing had happened. If it
@@ -32,6 +33,7 @@ struct Journal {
 		return std::fs::write_text(this->stage(path), text);
 	}
 	sub remove(var path: const ref std::String) { this->lines.add("remove ").add(path).add("\n"); }
+	sub run(var command: const ref std::String) { this->lines.add("run ").add(command).add("\n"); }
 
 	// Decided: all of it happens, now or at the next start.
 	sub commit() -> i32 {
@@ -66,6 +68,10 @@ sub finish_pending() -> i32 {
 		}
 		else if (line.startsWith("remove "))
 			r = remove_file(line.new_substr(7));
+		else if (line.startsWith("run ")) {
+			run_command(line.new_substr(4));		// (if it fails, it says so: the files are in place)
+			r = std::Ok;
+		}
 		if (r < 0) {
 			complain(line, r);
 			result = r;
@@ -75,6 +81,40 @@ sub finish_pending() -> i32 {
 		return result;
 	clean_stage();
 	return std::fs::remove(PENDING);
+}
+
+// A package's command: the program (in /bin, unless it's a path) with its arguments, separated by
+// spaces. Waits for it.
+sub run_command(var command: const ref std::String) {
+	var args: std::Vector<std::String>;
+	var word: std::String;
+	for (var i: u32 = 0; i <= command.len(); i++) {
+		if (i == command.len() or command[i] == ' ') {
+			if (not word.empty())
+				args.push(word);
+			word.clear();
+		}
+		else
+			word.addChar(command[i]);
+	}
+	if (args.empty())
+		return;
+	var program: std::String = args[0];
+	if (not program.startsWith("/")) {
+		program = "/bin/";
+		program.add(args[0]);
+	}
+	args.remove(0);
+	var pid: i32 = std::spawn(program, args);
+	var code: i32 = 0;
+	if (pid >= 0)
+		std::wait(pid, code);
+	if (pid < 0)
+		complain(command, pid);
+	else if (code != 0) {
+		var text: std::String = command;
+		warn(text.add(": it ended with ").add(code));
+	}
 }
 
 sub move_file(var from: const ref std::String, var to: const ref std::fs::Path) -> i32 {

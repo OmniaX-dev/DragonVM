@@ -96,6 +96,10 @@ t "a new build" 0 "hello-1.2.0-2.dvm32.arc" add repo hello2.txt --key key.pem
 sed 's/1\.2\.0-1/1.10.0-1/' hello.txt > hello3.txt
 t "a new version" 0 "Added hello 1.10.0-1 (source)" add repo hello3.txt --key key.pem
 [ "$(field hello version | uniq | tr '\n' ' ')" = "1.2.0-1 1.2.0-2 1.10.0-1 " ] && ok || bad "the versions' order"
+# A command after the install, and a setting outside /etc: in the index, as they were written
+printf 'package: hook\nversion: 1.0.0-1\nsummary: H\ndepends: adder\nafter: hello -q\nconfig: /share/hook/a.cfg, /share/hook/b.cfg\ninstall: hello.drx -> /bin/hook\n' > hook.txt
+t "after and config" 0 "Added hook 1.0.0-1" add repo hook.txt --key key.pem
+[ "$(field hook after)" = "hello -q" ] && [ "$(field hook config)" = "/share/hook/a.cfg, /share/hook/b.cfg" ] && ok || bad "after and config in the index"
 
 # Descriptions that are wrong
 P=$'package: x\nversion: 1.0.0-1\nsummary: X\n'
@@ -119,6 +123,8 @@ d "a missing file" "unable to read" "${P}install: nothing -> /bin/x"
 d "an absolute source" "don't start with '/'" "${P}kind: source"$'\ninstall: hello.ds -> /hello.ds'
 d "build in a binary" "build: isn't for a binary package" "${P}build: make"$'\ninstall: hello.drx -> /bin/x'
 d "a group with a version" "version: isn't for a group" "${P}kind: group"$'\nmembers: hello'
+d "after in a source package" "after: isn't for a source package" "${P}kind: source"$'\nafter: drake -u\ninstall: hello.ds -> hello.ds'
+d "a setting that isn't a path" "config: 'x.cfg' must be a path" "${P}config: x.cfg"$'\ninstall: hello.drx -> /bin/x'
 d "a group named as a package" "is already the name of a package" $'package: hello\nkind: group\nsummary: X\nmembers: adder'
 d "the second one is wrong" "line 6: " "${P}install: hello.drx -> /bin/x"$'\n\npackage: y'
 ln -s /etc/passwd data/link

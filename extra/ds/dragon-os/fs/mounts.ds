@@ -29,6 +29,7 @@ namespace vfs {
 	var g_dfs: DfsDriver[MAX_MOUNTS];			// one for each of them
 	var g_host: HostDriver;						// (there is only one)
 	var g_table: dr::DPTBlock;					// a disk's partition table (PartitionInfo's work buffer)
+	var g_old_table: dr::DPTBlock;				// the one before, while WriteTable makes a new one
 
 	// The mount the path (absolute and normalized) is on, and its path there.
 	sub find_mount(var path: string, var out_rest: string*) -> Mount* {
@@ -179,12 +180,25 @@ namespace vfs {
 		std::utoa(partition, &out[n + 1]);
 	}
 
-	// The root file system (the partition in the kernel's arguments), and the shared folder if there is one.
+	// The root file system, and the shared folder if there is one. The root is the partition with the uid of
+	// the argument root= (Drake 0.5 gives it: on any disk), or else partition argv[2] of the boot disk.
 	sub init_mounts() {
 		var partition: u32 = 0;
 		var source: u8[16];
-		kernel_assert(std::atou(g_argv[2], &partition), "Invalid partition number for root filesystem");
-		partition_name(dr::get_boot_disk(), partition, &source[0]);
+		var length: u32 = 0;
+		var root: string = kernel_arg("root", &length);
+		var uid: u8[16];
+		var disk: u8 = 0;
+		var index: u32 = 0;
+		if (root != null) {
+			kernel_assert(dr::uid_from_text(root, length, uid), "root= isn't a partition's uid");
+			kernel_assert(dr::dpt_find_uid(uid, &g_table, &disk, &index), "No disk has the partition of root=");
+			partition_name(disk, index + 1, &source[0]);
+		}
+		else {
+			kernel_assert(std::atou(g_argv[2], &partition), "Invalid partition number for root filesystem");
+			partition_name(dr::get_boot_disk(), partition, &source[0]);
+		}
 		kernel_assert(add_mount(&source[0], "/", false) == std::Ok, "Failed to mount root partition");
 		if (not HostDriver::is_connected())
 			return;

@@ -15,7 +15,7 @@ const INSTALLED: string = "/arc/installed";
 const GROUPS: string = "/arc/groups";
 
 // The system doesn't start, or can't be repaired, without these (and what they need).
-const ESSENTIAL: string[] = { "kernel", "dinit", "wingsh", "arc" };
+const ESSENTIAL: string[] = { "kernel", "drake", "dinit", "wingsh", "arc" };
 
 struct Group {
 	var name: std::String;

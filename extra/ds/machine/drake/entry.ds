@@ -1,3 +1,17 @@
+// Drake: DragonOS's boot loader. The BIOS starts it from /init/boot.cfg's list, from the partition of the
+// system it belongs to ("home"), where its files are, in /boot/drake:
+//
+//     config.cfg    its settings: TIMEOUT, SHOW_REBOOT_ENTRY
+//     custom.cfg    menu entries of your own (they come first, and stay when the menu is made again)
+//     menu.cfg      the menu, made by the program drake -u, which looks at all disks
+//
+// An entry: @entry [ type, partition's uid, "name", kernel's path, "arguments" ]
+//     DRX       a DRX kernel on a DFS partition: loaded at a random address (KASLR), and given arguments
+//     RAW_DFS   a raw kernel file on a DFS partition, loaded at 0x01410000 and jumped to
+//     RAW       a partition that isn't DFS: the 1 MiB after its boot header (no path: write -)
+// Entries whose partition isn't there (a disk that was taken out) aren't shown. Without menu.cfg, or with
+// nothing in it that can be started, Drake looks at the disks itself, like the program does. So does an
+// older BIOS, which starts it as /init/boot.img without telling it where its home is.
 #import("dragon-sdk")
 #import("libcore")
 
@@ -8,36 +22,54 @@ sub __assert_fail(var file: string, var line: u32, var condition: string, var me
 	dr::assert_fail_halt(file, line, condition, message);
 }
 
+const VERSION: string = "0.5";
+
+const EntryTypes: struct {
+	var Drx: u8 = 0;
+	var RawDfs: u8 = 1;
+	var Raw: u8 = 2;
+};
+
 // A line of the menu.
 struct BootEntry {
-	var part: dr::DPTPartitionBlock*;
-	var path: u8[128];				// the kernel's file (not used on a partition that isn't DFS)
+	var type: u8;
+	var disk: u8;
+	var part_number: u32;				// from 1
+	var part: dr::DPTPartitionBlock;	// (a copy: the table of its disk isn't kept)
+	var path: u8[128];					// the kernel's file (DRX, RAW_DFS)
 	var label: u8[128];
+	var args: u8[256];					// the entry's own arguments, before /etc/cmdline's
 };
 
 var keyBuff: u32[KEY_BUFF_SIZE];
 var keyRingBuff: std::RingBuffer;
 var console: dr::Text16Console;
 var entries: BootEntry[MAX_ENTRIES];
-var entry_count: u32 = 0;				// (the menu has one more: Reboot)
-var dpt_block: dr::DPTBlock;
+var entry_count: u32 = 0;				// (the menu may have one more: Reboot)
+var show_reboot: bool = true;
 var selected_index: u32 = 0;
 var horizontalLine: u8* = null;
 var pressedKey: u32 = 0;
 var boot_error: string = null;
 var failed_path: string = null;
+var warning: u8[96];					// a line of a .cfg that wasn't understood ("" none)
+var probed: bool = false;				// the entries weren't in menu.cfg: Drake found them
+var countdown_end: u32 = 0;				// when the first entry starts by itself (ms); 0: it doesn't
 var drake_load_addr: u32 = 0;
 var drake_size: u32 = 0;
 var kernel_size: u32 = 0;
 var kernel_load_addr: u32 = 0;
-var kernel_partition_n: u32 = 0;
-var kernel_cmdline: u8* = null;			// its arguments, from the partition's /etc/cmdline: one line
+var kernel_cmdline: u8* = null;			// its arguments: one line
 
 // A DFS partition's kernels are the files in /boot/kernels, each with its version as the name (0.1.0), and
 // the file "default" has the name of the one that comes first in the menu. /boot/kernel0 works too, for
 // a kernel without a version.
 const KERNELS_PATH = "/boot/kernels";
 const KERNEL0_PATH = "/boot/kernel0";
+const CONFIG_PATH = "/boot/drake/config.cfg";
+const CUSTOM_PATH = "/boot/drake/custom.cfg";
+const MENU_PATH = "/boot/drake/menu.cfg";
+const MAX_CFG_SIZE: u32 = 16384;
 const MAX_ENTRIES: u32 = 64;
 const MAX_KERNELS: u32 = 16;				// on a partition
 const MAX_NAME: u32 = 56;					// DFS's
@@ -45,18 +77,26 @@ const LIST_ROWS: u32 = 10;					// the menu's, in its box
 const CMDLINE_PATH = "/etc/cmdline";
 const MAX_CMDLINE: u32 = 1024;
 const MAX_KERNEL_SIZE: u32 = 1024*1024*10; // 10 MiB
+const MAX_DISKS: u32 = 16;					// the ones it looks at (as the BIOS and DragonOS)
 
-// argv[0] = Load address for Drake
-// argv[1] = Drake size
+// argv[0], argv[1]: Drake's load address and size. argv[2], argv[3] (BIOS 0.7 and later): the disk and
+// the number of the partition it was started from, where its files are.
 sub main(var argc: i32, var argv: u8**) {
 	dr::TextSingle::clear_screen();
 	dr::vga_set_video_mode(dr::VGAVideoModes.Text16Color);
+	warning[0] = 0;
 
-	halt_on_condition(argc != 2 or not std::atou(argv[0], &drake_load_addr) or not std::atou(argv[1], &drake_size),
+	halt_on_condition((argc != 2 and argc != 4) or not std::atou(argv[0], &drake_load_addr) or not std::atou(argv[1], &drake_size),
 		"Invalid arguments from the BIOS (Drake's load address and size).");
-
-	halt_on_condition(not dr::dpt_load_block(&dpt_block), "No valid DPT block found.");
-	find_kernels();
+	var home_disk: u32 = 0;
+	var home_part: u32 = 0;
+	var timeout: u32 = 0xFFFFFFFF;			// (none: wait for a key)
+	if (argc == 4 and std::atou(argv[2], &home_disk) and std::atou(argv[3], &home_part))
+		read_home(cast<u8>(home_disk), home_part, &timeout);
+	if (entry_count == 0) {
+		probed = true;
+		find_kernels();
+	}
 	halt_on_condition(entry_count == 0, "No bootable partition found.");
 
 	console.new();
@@ -76,10 +116,20 @@ sub main(var argc: i32, var argv: u8**) {
 	#ifdef(DRAKE_AUTOBOOT)
 		execute_selected_entry();	// boots the first entry without a key (dsc -D DRAKE_AUTOBOOT: headless tests)
 	#endif
+	if (timeout == 0)
+		execute_selected_entry();
+	if (timeout != 0xFFFFFFFF)
+		countdown_end = dr::time_get_millis() + timeout * 1000 + 1;		// (+1: never 0)
 	while(true) {
 		var key: u32 = 0;
 		if (keyRingBuff.pop(&key)) {
+			countdown_end = 0;				// (any key: you choose)
 			on_key_pressed(key);
+		}
+		if (countdown_end != 0 and cast<i32>(dr::time_get_millis() - countdown_end) >= 0) {
+			countdown_end = 0;
+			selected_index = 0;
+			execute_selected_entry();		// (back here if it can't: the menu waits)
 		}
 	}
 
@@ -97,12 +147,14 @@ sub on_key_pressed(var key: u32) {
 		execute_selected_entry();
 }
 
+inline sub menu_size() -> u32 { return entry_count + (show_reboot ? 1 : 0); }
+
 interrupt sub on_draw() {
 	static var b: bool = false;
 	b = !b;
 	if (b) return;
 	console.clear(dr::DefaultPaletteText16.Black)->xy(0, 0);
-	print_system_info(dpt_block.versionMaj, dpt_block.versionMin);
+	print_title();
 	print_top_line();
 	print_box_sides();
 	print_bottom_line();
@@ -111,6 +163,12 @@ interrupt sub on_draw() {
 		console.xy(2, 13)->fg(dr::DefaultPaletteText16.Red)->print("Boot failed: ")->print(failed_path)->print(": ")->print(boot_error);
 		console.fg(dr::DefaultPaletteText16.Green);
 	}
+	else if (countdown_end != 0) {
+		var left: u32 = cast<i32>(countdown_end - dr::time_get_millis()) > 0 ? (countdown_end - dr::time_get_millis() + 999) / 1000 : 0;
+		console.xy(2, 13)->print("Starting ")->print(cast<string>(&entries[0].label[0]))->print(" in ")->print(left)->print(" s. A key stops it.");
+	}
+	if (warning[0] != 0)
+		console.xy(2, 14)->fg(dr::DefaultPaletteText16.Yellow)->print(cast<string>(&warning[0]))->fg(dr::DefaultPaletteText16.Green);
 	console.present();
 }
 
@@ -142,7 +200,7 @@ inline sub print_box_sides() {
 sub print_list() {
 	// (More than fit: the list moves with the selected one.)
 	var first: u32 = selected_index < LIST_ROWS ? 0 : selected_index - LIST_ROWS + 1;
-	for (var i: u32 = first; i <= entry_count and i < first + LIST_ROWS; i++) {
+	for (var i: u32 = first; i < menu_size() and i < first + LIST_ROWS; i++) {
 		console.xy(2, cast<u16>(2 + i - first))->store_colors();
 		if (i == selected_index)
 			console.fg(dr::DefaultPaletteText16.Black)->bg(dr::DefaultPaletteText16.Green)->print(" >");
@@ -159,7 +217,7 @@ interrupt sub key_pressed_handler() {
 }
 
 inline sub update_list_index(var forward: bool) {
-	var count: u32 = entry_count + 1;
+	var count: u32 = menu_size();
 	selected_index = (selected_index + (forward ? 1 : count - 1)) % count;
 }
 
@@ -169,8 +227,9 @@ sub execute_selected_entry() {
 	else
 	{
 		var load_addr: u32 = 0;
-		failed_path = &entries[selected_index].path[0];
-		if (not load_kernel(&entries[selected_index], &load_addr))
+		var entry: BootEntry* = &entries[selected_index];
+		failed_path = entry->type == EntryTypes.Raw ? cast<string>(&entry->label[0]) : cast<string>(&entry->path[0]);
+		if (not load_kernel(entry, &load_addr))
 			return;
 		cleanup();
 		if (load_addr == 0)
@@ -184,7 +243,7 @@ sub execute_selected_entry() {
 		var argv: string[argc];
 		argv[0] = std::utoa(cast<u32>(kernel_load_addr), cast<u8*>(dr::bios_alloc(11)));
 		argv[1] = std::utoa(cast<u32>(kernel_size), cast<u8*>(dr::bios_alloc(11)));
-		argv[2] = std::utoa(cast<u32>(kernel_partition_n), cast<u8*>(dr::bios_alloc(3)));
+		argv[2] = std::utoa(entry->part_number, cast<u8*>(dr::bios_alloc(3)));
 		argv[3] = kernel_cmdline;
 		dr::drx::run(load_addr, argc, argv);
 		low { hlt }
@@ -197,25 +256,30 @@ inline sub cleanup() {
 	console.clear(dr::DefaultPaletteText16.Black)->xy(0, 0)->present()->destroy();
 }
 
-// Loads the entry's kernel: as a DRX (at a random address after Drake), or, only /boot/kernel0, as a raw
-// one (at CodeLoadAddr). On a partition that isn't DFS: the raw block after the boot header (at CodeLoadAddr).
-// *out_load_addr: the DRX's entry, 0 for a raw kernel. False (with boot_error set) when it can't.
+// ---- Starting a kernel ----
+
+// Loads the entry's kernel: a DRX at a random address after Drake, a RAW_DFS file or a RAW partition's
+// block at CodeLoadAddr. *out_load_addr: the DRX's entry, 0 for a raw kernel. False (with boot_error
+// set) when it can't.
 sub load_kernel(var entry: BootEntry*, var out_load_addr: u32*) -> bool {
-	var part: dr::DPTPartitionBlock* = entry->part;
+	var part: dr::DPTPartitionBlock* = &entry->part;
 	var path: string = &entry->path[0];
 	boot_error = null;
 	*out_load_addr = 0;
+	if (entry->type == EntryTypes.Raw)
+	{
+		if (not dr::dpt_is_partition_bootable(part, entry->disk)) {
+			boot_error = "the partition has no boot header";
+			return false;
+		}
+		load_kernel_block(entry->disk, part);
+		return true;
+	}
 	var fs: dr::fs::FileSystem;
 	var disk: dr::dfs::DiskPartition;
-	dr::dfs::dpt_partition(&disk, part);
+	dr::dfs::dpt_partition(&disk, part, entry->disk);
 	if (not fs.mount_partition(&disk, true))
 	{
-		if (fs.last_error() == std::FsErrors.Unsupported)
-		{
-			// Not DFS: the raw kernel block after the boot header, at its fixed address.
-			load_kernel_block(part);
-			return true;
-		}
 		boot_error = fs.error_text();
 		return false;
 	}
@@ -235,6 +299,13 @@ sub load_kernel(var entry: BootEntry*, var out_load_addr: u32*) -> bool {
 	{
 		boot_error = std::error_name(std::ExecErrors.Empty);
 		return false;
+	}
+	if (entry->type == EntryTypes.RawDfs)
+	{
+		var r: i32 = load_raw_kernel(&fs, path, info.size);
+		if (r < 0)
+			boot_error = std::error_name(r);
+		return r >= 0;
 	}
 	if (info.size > MAX_KERNEL_SIZE)
 	{
@@ -260,18 +331,6 @@ sub load_kernel(var entry: BootEntry*, var out_load_addr: u32*) -> bool {
 	}
 	var entry_addr: u32 = 0;
 	r = dr::drx::load(load_addr, info.size, load_addr, heap_start - cast<u32>(load_addr), &entry_addr);
-	if ((r == std::ExecErrors.InvalidMagic or r == std::ExecErrors.FileTooSmall) and std::strcmp(path, KERNEL0_PATH) == 0)
-	{
-		// Not a DRX: a raw kernel, at its fixed address.
-		r = load_raw_kernel(part, path);
-		if (r < 0)
-		{
-			boot_error = std::error_name(r);
-			return false;
-		}
-		*out_load_addr = 0;
-		return true;
-	}
 	if (r != std::Ok)
 	{
 		boot_error = std::error_name(r);
@@ -280,116 +339,267 @@ sub load_kernel(var entry: BootEntry*, var out_load_addr: u32*) -> bool {
 	*out_load_addr = entry_addr;
 	kernel_size = info.size;
 	kernel_load_addr = cast<u32>(load_addr);
-	kernel_partition_n = (cast<u32>(part) - cast<u32>(&dpt_block.entries[0])) / sizeof(dr::DPTPartitionBlock) + 1;
-	read_cmdline(&fs);
+	make_cmdline(&fs, entry);
 	return true;
 }
 
-// The kernel's arguments: /etc/cmdline as one line. Words separated by spaces, tabs or line ends, and a
-// # at the start of a word makes the rest of the line a comment. ("" without the file; longer: cut.)
-sub read_cmdline(var fs: dr::fs::FileSystem*) {
-	if (kernel_cmdline == null)
-		kernel_cmdline = cast<u8*>(dr::bios_alloc(MAX_CMDLINE));
-	kernel_cmdline[0] = 0;
-	var text: u8* = cast<u8*>(dr::bios_alloc(MAX_CMDLINE));
-	var size: i32 = text != null and fs->is_file(CMDLINE_PATH) ? fs->read_all(CMDLINE_PATH, text, MAX_CMDLINE - 1) : 0;
-	var out: u32 = 0;
-	var comment: bool = false;
-	var word_start: bool = true;
-	for (var i: u32 = 0; size > 0 and i < cast<u32>(size); i++) {
-		var c: u8 = text[i];
-		if (c == '\n') {
-			comment = false;
-			word_start = true;
-		}
-		else if (comment)
-			continue;
-		else if (c == ' ' or c == '\t' or c == '\r')
-			word_start = true;
-		else if (c == '#' and word_start)
-			comment = true;
-		else if (c >= ' ' and out + 2 < MAX_CMDLINE) {
-			if (word_start and out > 0)
-				kernel_cmdline[out++] = ' ';
-			kernel_cmdline[out++] = c;
-			word_start = false;
-		}
-	}
-	kernel_cmdline[out] = 0;
-	if (text != null)
-		dr::bios_free(text);
-}
-
-sub load_raw_kernel(var part: dr::DPTPartitionBlock*, var path: string) -> i32 {
-	var vol: dr::dfs::Volume* = cast<dr::dfs::Volume*>(dr::bios_alloc(sizeof(dr::dfs::Volume)));
-	if (not vol)
-		return std::SystemErrors.NoMemory;
-	defer dr::bios_free(vol);
-	var disk: dr::dfs::DiskPartition;
-	var dev: dr::dfs::Device;
-	dr::dfs::dpt_partition(&disk, part);
-	dr::dfs::disk_device(&dev, &disk);
-	var r: i32 = dr::dfs::mount(vol, &dev, true);
-	if (r < 0)
-		return r;
-	defer dr::dfs::unmount(vol);
-	var node: dr::dfs::Inode;
-	r = dr::dfs::stat(vol, path, &node);
-	if (r < 0)
-		return r;
-	if ((node.mode & dr::dfs::ModeTypeMask) != dr::dfs::ModeFile)
-		return std::ExecErrors.NotAFile;
-	if (node.size == 0)
-		return std::ExecErrors.Empty;
-	if (node.size > dr::DPTBootPartStructure.CodeSize)
+// A raw kernel file: at its fixed address (1 MiB at most there).
+sub load_raw_kernel(var fs: dr::fs::FileSystem*, var path: string, var size: u32) -> i32 {
+	if (size > dr::DPTBootPartStructure.CodeSize)
 		return std::ExecErrors.TooBig;
-	r = dr::dfs::inode_read(vol, &node, 0, cast<u8*>(dr::DPTBootPartStructure.CodeLoadAddr), node.size);
-	if (r < 0)
-		return r;
-	return std::Ok;
+	var r: i32 = fs->read_all(path, cast<u8*>(dr::DPTBootPartStructure.CodeLoadAddr), size);
+	return r < 0 ? fs->last_error() : std::Ok;
 }
 
 // The kernel of a partition that isn't DFS: the raw block after its boot header.
-sub load_kernel_block(var part: dr::DPTPartitionBlock*) {
+sub load_kernel_block(var disk: u8, var part: dr::DPTPartitionBlock*) {
 	var ddd: dr::DiskDriverData;
 	ddd.mode = dr::DiskMode.Read;
-	ddd.disk = dr::get_boot_disk();
+	ddd.disk = disk;
 	ddd.address = part->startAddress + dr::DPTBootPartStructure.CodeStart;
 	ddd.dataSize = dr::DPTBootPartStructure.CodeSize;
 	ddd.memoryAddress = dr::DPTBootPartStructure.CodeLoadAddr;
 	dr::raise_interrupt(0x20, INT20_LOAD_FROM_DDD_BLOCKING, cast<u32>(&ddd));
 }
 
-// ---- What can be started ----
+// ---- The kernel's arguments ----
+// The kernel's partition's /etc/cmdline, then the entry's own: an argument of the entry replaces the one
+// of /etc/cmdline with the same name (what comes before the =, or the whole word). Then root=<uid>, unless
+// one of them has root= already: the kernel finds its partition with it, on any disk.
 
-// The menu's entries: each kernel of each partition with the Boot flag. (The boot header is for
-// partitions that aren't DFS. On the others a kernel is enough.)
-sub find_kernels() {
-	entry_count = 0;
-	for (var i: u32 = 0; i < dpt_block.partitionCount; i++)
-	{
-		var part: dr::DPTPartitionBlock* = &dpt_block.entries[i];
-		if ((part->flags & dr::DPTPartFlags.Boot) == 0)
+// The words of text (# starts a comment, to the end of the line) added to out (at *at), leaving out
+// those whose name is one of skip's words.
+sub add_words(var out: u8*, var at: u32*, var text: string, var skip: string) {
+	var comment: bool = false;
+	var i: u32 = 0;
+	while (text[i] != 0) {
+		var c: u8 = text[i];
+		if (c == '\n') {
+			comment = false;
+			i++;
 			continue;
-		var fs: dr::fs::FileSystem;
-		var disk: dr::dfs::DiskPartition;
-		dr::dfs::dpt_partition(&disk, part);
-		var label: u8[65];
-		label[0] = 0;
-		if (fs.mount_partition(&disk, true))
-		{
-			fs.label(label, 64);
-			if (label[0] == 0)
-				copy_label(label, part);
-			find_kernels_in(&fs, part, label);
-			fs.unmount();
 		}
-		else if (fs.last_error() != std::FsErrors.Unsupported or dr::dpt_is_partition_bootable(part))
-		{
-			// Not DFS: the boot header says that there is a raw kernel. Or DFS, but damaged.
+		if (comment or c == ' ' or c == '\t' or c == '\r' or c < ' ') {
+			i++;
+			continue;
+		}
+		if (c == '#') {
+			comment = true;
+			continue;
+		}
+		var start: u32 = i;
+		while (text[i] > ' ')
+			i++;
+		if (skip != null and has_name(skip, &text[start], i - start))
+			continue;
+		if (*at + (i - start) + 2 >= MAX_CMDLINE)
+			continue;
+		if (*at > 0)
+			out[(*at)++] = ' ';
+		std::memcpy(&out[*at], &text[start], i - start);
+		*at = *at + (i - start);
+		out[*at] = 0;
+	}
+}
+// The length of a word's name: up to the '='.
+sub name_length(var word: string, var length: u32) -> u32 {
+	for (var i: u32 = 0; i < length; i++) {
+		if (word[i] == '=')
+			return i;
+	}
+	return length;
+}
+// Does a word of words (separated by spaces) have the name of word?
+sub has_name(var words: string, var word: string, var length: u32) -> bool {
+	var n: u32 = name_length(word, length);
+	var i: u32 = 0;
+	while (words[i] != 0) {
+		while (words[i] == ' ')
+			i++;
+		var start: u32 = i;
+		while (words[i] > ' ')
+			i++;
+		if (i > start and name_length(&words[start], i - start) == n and std::memcmp(&words[start], word, n) == 0)
+			return true;
+	}
+	return false;
+}
+
+sub make_cmdline(var fs: dr::fs::FileSystem*, var entry: BootEntry*) {
+	if (kernel_cmdline == null)
+		kernel_cmdline = cast<u8*>(dr::bios_alloc(MAX_CMDLINE));
+	kernel_cmdline[0] = 0;
+	var at: u32 = 0;
+	var file: u8* = read_file(fs, CMDLINE_PATH, MAX_CMDLINE);
+	if (file != null) {
+		add_words(kernel_cmdline, &at, file, &entry->args[0]);
+		dr::bios_free(file);
+	}
+	add_words(kernel_cmdline, &at, &entry->args[0], null);
+	var root: u8[48];
+	std::strcpy(root, "root=");
+	dr::uid_to_text(&entry->part.uid[0], &root[5]);
+	if (root[5] != 0 and not has_name(kernel_cmdline, "root", 4))
+		add_words(kernel_cmdline, &at, root, null);
+}
+
+// ---- Drake's files ----
+
+// A file of the file system, 0 terminated (on the system heap: bios_free it). null: it isn't there, or
+// is bigger than max bytes.
+sub read_file(var fs: dr::fs::FileSystem*, var path: string, var max: u32) -> u8* {
+	if (not fs->is_file(path) or fs->size_of(path) > max)
+		return null;
+	var size: u32 = fs->size_of(path);
+	var text: u8* = cast<u8*>(dr::bios_alloc(size + 1));
+	if (text == null)
+		return null;
+	var r: i32 = fs->read_all(path, text, size);
+	if (r < 0) {
+		dr::bios_free(text);
+		return null;
+	}
+	text[r] = 0;
+	return text;
+}
+
+// /boot/drake on the partition Drake came from: the settings, then the entries of custom.cfg and menu.cfg.
+sub read_home(var disk: u8, var number: u32, var timeout: u32*) {
+	var block: dr::DPTBlock* = cast<dr::DPTBlock*>(dr::bios_alloc(sizeof(dr::DPTBlock)));
+	if (block == null or not dr::dpt_load_block(block, disk) or number == 0 or number > block->partitionCount)
+		return;
+	var fs: dr::fs::FileSystem;
+	var dev: dr::dfs::DiskPartition;
+	dr::dfs::dpt_partition(&dev, &block->entries[number - 1], disk);
+	if (not fs.mount_partition(&dev, true))
+		return;
+	defer fs.unmount();
+	var cfg: dr::bootcfg::Config* = cast<dr::bootcfg::Config*>(dr::bios_alloc(sizeof(dr::bootcfg::Config)));
+	if (cfg == null)
+		return;
+	var text: u8* = read_file(&fs, CONFIG_PATH, MAX_CFG_SIZE);
+	if (text != null) {
+		dr::bootcfg::parse(text, std::strlen(text), cfg);
+		note_mistake(cfg, "config.cfg");
+		*timeout = cfg->get_u32("TIMEOUT", 0xFFFFFFFF);
+		show_reboot = cfg->get_bool("SHOW_REBOOT_ENTRY", true);
+	}
+	read_entries(&fs, CUSTOM_PATH, "custom.cfg", cfg);
+	read_entries(&fs, MENU_PATH, "menu.cfg", cfg);
+}
+
+sub read_entries(var fs: dr::fs::FileSystem*, var path: string, var name: string, var cfg: dr::bootcfg::Config*) {
+	var text: u8* = read_file(fs, path, MAX_CFG_SIZE);
+	if (text == null)
+		return;
+	dr::bootcfg::parse(text, std::strlen(text), cfg);
+	note_mistake(cfg, name);
+	var block: dr::DPTBlock* = cast<dr::DPTBlock*>(dr::bios_alloc(sizeof(dr::DPTBlock)));
+	for (var i: u32 = 0; block != null and i < cfg->item_count; i++) {
+		var item: dr::bootcfg::Item* = &cfg->items[i];
+		if (std::strcmp(item->kind, "entry") != 0)
+			continue;
+		if (not add_cfg_entry(item, block))
+			note_line(name, item->line);
+	}
+	if (block != null)
+		dr::bios_free(block);
+	// (text stays: nothing points into it any more, but it's small, and Drake doesn't live long.)
+}
+
+// @entry [ type, uid, "name", path, "arguments" ]. false: it doesn't make sense. (A partition that isn't
+// there is no mistake: the entry isn't shown.)
+sub add_cfg_entry(var item: dr::bootcfg::Item*, var block: dr::DPTBlock*) -> bool {
+	if (item->field_count < 3)
+		return false;
+	var type: u8 = 0;
+	if (std::strcmp(item->fields[0], "DRX") == 0)
+		type = EntryTypes.Drx;
+	else if (std::strcmp(item->fields[0], "RAW_DFS") == 0)
+		type = EntryTypes.RawDfs;
+	else if (std::strcmp(item->fields[0], "RAW") == 0)
+		type = EntryTypes.Raw;
+	else
+		return false;
+	if (type != EntryTypes.Raw and (item->field_count < 4 or item->fields[3][0] != '/'))
+		return false;
+	var uid: u8[16];
+	if (not dr::uid_from_text(item->fields[1], std::strlen(item->fields[1]), uid))
+		return false;
+	var disk: u8 = 0;
+	var index: u32 = 0;
+	if (not dr::dpt_find_uid(uid, block, &disk, &index))
+		return true;
+	var entry: BootEntry* = add_entry(type, disk, &block->entries[index], index + 1, type == EntryTypes.Raw ? "" : item->fields[3], item->fields[2], null);
+	if (entry != null and item->field_count >= 5)
+		copy_text(&entry->args[0], item->fields[4], sizeof(entry->args));
+	return true;
+}
+
+sub note_mistake(var cfg: dr::bootcfg::Config*, var name: string) {
+	if (cfg->error_line != 0)
+		note_line(name, cfg->error_line);
+}
+// "menu.cfg: line 12 isn't understood" (only the first one).
+sub note_line(var name: string, var line: u32) {
+	if (warning[0] != 0)
+		return;
+	std::strcpy(warning, name);
+	std::strcpy(&warning[std::strlen(warning)], ": line ");
+	std::utoa(line, &warning[std::strlen(warning)]);
+	std::strcpy(&warning[std::strlen(warning)], " isn't understood (it's left out)");
+}
+
+// At most capacity bytes of text, with the 0.
+sub copy_text(var out: u8*, var text: string, var capacity: u32) {
+	var n: u32 = std::strlen(text);
+	if (n >= capacity)
+		n = capacity - 1;
+	std::memcpy(out, text, n);
+	out[n] = 0;
+}
+
+// ---- What can be started, without menu.cfg ----
+
+// The menu's entries: each kernel of each partition with the Boot flag, on each disk. (The boot header is
+// for partitions that aren't DFS. On the others a kernel is enough.) The same as drake -u writes.
+sub find_kernels() {
+	var block: dr::DPTBlock* = cast<dr::DPTBlock*>(dr::bios_alloc(sizeof(dr::DPTBlock)));
+	if (block == null)
+		return;
+	var boot: u8 = dr::get_boot_disk();
+	for (var k: u32 = 0; k < MAX_DISKS; k++) {
+		// (The disk the machine started from first.)
+		var disk: u8 = cast<u8>(k == 0 ? boot : (k <= boot ? k - 1 : k));
+		if ((dr::disk_info(disk) & dr::DiskInfo.Present) == 0 or not dr::dpt_load_block(block, disk))
+			continue;
+		for (var i: u32 = 0; i < block->partitionCount; i++)
+			find_kernels_of(disk, &block->entries[i], i + 1);
+	}
+	dr::bios_free(block);
+}
+
+sub find_kernels_of(var disk_number: u8, var part: dr::DPTPartitionBlock*, var number: u32) {
+	if ((part->flags & dr::DPTPartFlags.Boot) == 0)
+		return;
+	var fs: dr::fs::FileSystem;
+	var disk: dr::dfs::DiskPartition;
+	dr::dfs::dpt_partition(&disk, part, disk_number);
+	var label: u8[65];
+	label[0] = 0;
+	if (fs.mount_partition(&disk, true))
+	{
+		fs.label(label, 64);
+		if (label[0] == 0)
 			copy_label(label, part);
-			add_entry(part, KERNEL0_PATH, label, null);
-		}
+		find_kernels_in(&fs, disk_number, part, number, label);
+		fs.unmount();
+	}
+	else if (fs.last_error() == std::FsErrors.Unsupported and dr::dpt_is_partition_bootable(part, disk_number))
+	{
+		// Not DFS: the boot header says that there is a raw kernel.
+		copy_label(label, part);
+		add_entry(EntryTypes.Raw, disk_number, part, number, "", label, null);
 	}
 }
 sub copy_label(var out: u8*, var part: dr::DPTPartitionBlock*) {
@@ -398,7 +608,7 @@ sub copy_label(var out: u8*, var part: dr::DPTPartitionBlock*) {
 }
 
 // The default kernel first (with only the system's name), then the others from the newest to the oldest.
-sub find_kernels_in(var fs: dr::fs::FileSystem*, var part: dr::DPTPartitionBlock*, var label: string) {
+sub find_kernels_in(var fs: dr::fs::FileSystem*, var disk: u8, var part: dr::DPTPartitionBlock*, var number: u32, var label: string) {
 	var names: u8[MAX_NAME + 1][MAX_KERNELS];
 	var count: u32 = list_kernels(fs, names);
 	var first: u8[MAX_NAME + 1];
@@ -410,11 +620,16 @@ sub find_kernels_in(var fs: dr::fs::FileSystem*, var part: dr::DPTPartitionBlock
 	for (var i: u32 = 0; i < count; i++) {
 		var path: u8[128];
 		dr::fs::join_path(path, 128, KERNELS_PATH, names[i]);
-		add_entry(part, path, label, i == 0 ? null : cast<string>(names[i]));
+		add_entry(EntryTypes.Drx, disk, part, number, path, label, i == 0 ? null : cast<string>(names[i]));
 	}
-	// (With the boot header but without any kernel there is an entry too: choosing it says what is missing.)
-	if (fs->is_file(KERNEL0_PATH) or (count == 0 and dr::dpt_is_partition_bootable(part)))
-		add_entry(part, KERNEL0_PATH, label, count == 0 ? null : cast<string>("kernel0"));
+	if (fs->is_file(KERNEL0_PATH))
+		add_entry(is_drx(fs, KERNEL0_PATH) ? EntryTypes.Drx : EntryTypes.RawDfs, disk, part, number, KERNEL0_PATH, label, count == 0 ? null : cast<string>("kernel0"));
+}
+// Does the file start as a DRX does?
+sub is_drx(var fs: dr::fs::FileSystem*, var path: string) -> bool {
+	var head: u8[4];
+	var r: i32 = fs->read_all(path, head, 4);
+	return r == 4 and head[0] == 'D' and head[1] == 'R' and head[2] == 'X';
 }
 // The names of the files in /boot/kernels, the newest version first. How many.
 sub list_kernels(var fs: dr::fs::FileSystem*, var names: u8[MAX_NAME + 1]*) -> u32 {
@@ -479,25 +694,34 @@ sub compare_versions(var a: string, var b: string) -> i32 {
 	return 0;
 }
 
-sub add_entry(var part: dr::DPTPartitionBlock*, var path: string, var label: string, var kernel: string) {
+// A new entry ("label (kernel)" when kernel isn't null). null: there are too many.
+sub add_entry(var type: u8, var disk: u8, var part: dr::DPTPartitionBlock*, var number: u32, var path: string, var label: string, var kernel: string) -> BootEntry* {
 	if (entry_count == MAX_ENTRIES)
-		return;
+		return null;
 	var entry: BootEntry* = &entries[entry_count++];
-	entry->part = part;
-	std::strcpy(entry->path, path);
-	std::strcpy(entry->label, label);
+	entry->type = type;
+	entry->disk = disk;
+	entry->part_number = number;
+	std::memcpy(&entry->part, part, sizeof(dr::DPTPartitionBlock));
+	copy_text(&entry->path[0], path, sizeof(entry->path));
+	copy_text(&entry->label[0], label, sizeof(entry->label) - 64);
+	entry->args[0] = 0;
 	if (kernel != null) {
 		var end: u8* = &entry->label[std::strlen(entry->label)];
 		std::strcpy(end, " (");
-		std::strcpy(end + 2, kernel);
-		std::strcpy(end + 2 + std::strlen(kernel), ")");
+		copy_text(end + 2, kernel, MAX_NAME + 1);
+		std::strcpy(end + 2 + std::strlen(end + 2), ")");
 	}
+	return entry;
 }
 
-sub print_system_info(var dpt_ver_maj: u8, var dpt_ver_min: u8) {
+sub print_title() {
 	console.bg(dr::DefaultPaletteText16.Green)->fg(dr::DefaultPaletteText16.Black);
-	console.print(" Drake 0.4 -- DPT Version ")->print(cast<u32>(dpt_ver_maj))->print('.')->print(cast<u32>(dpt_ver_min))->print(' ');
-	console.bg(dr::DefaultPaletteText16.Black)->fg(dr::DefaultPaletteText16.Green)->nl();
+	console.print(" Drake ")->print(VERSION)->print(' ');
+	console.bg(dr::DefaultPaletteText16.Black)->fg(dr::DefaultPaletteText16.Green);
+	if (probed)
+		console.fg(dr::DefaultPaletteText16.Gray)->print("  (no menu.cfg: these were found on the disks)")->fg(dr::DefaultPaletteText16.Green);
+	console.nl();
 }
 
 sub halt_on_condition(var condition: bool, var err_msg: string) {

@@ -296,7 +296,7 @@ namespace dragon
 		// A description's block: the index entry, and for a package its .arc.
 		bool pack(const Block& description, const fs::path& base, Block& entry, Bytes& bytes, Strings& notes, std::string& error)
 		{
-			static const std::set<std::string> known { "package", "version", "kind", "arch", "summary", "depends", "build-depends", "build", "members", "install" };
+			static const std::set<std::string> known { "package", "version", "kind", "arch", "summary", "depends", "build-depends", "build", "members", "install", "after", "config" };
 			auto at = [](const Field& f) { return "line " + std::to_string(f.line) + ": " + f.name + ": "; };
 			std::set<std::string> seen;
 			for (const auto& f : description.fields)
@@ -318,7 +318,7 @@ namespace dragon
 			entry.set("kind", kind);
 			if (binary)
 				entry.set("arch", description.find("arch") == nullptr ? Arch : description.get("arch"));
-			for (const char* name : { "summary", "members", "depends", "build-depends", "build" })
+			for (const char* name : { "summary", "members", "depends", "build-depends", "build", "after", "config" })
 				entry.set(name, description.get(name));
 			auto onlyFor = [&](const char* name, bool allowed) {
 				if (error.empty() && !allowed && description.find(name) != nullptr)
@@ -329,6 +329,13 @@ namespace dragon
 			onlyFor("install", !group);
 			onlyFor("depends", !group);
 			onlyFor("arch", binary);
+			onlyFor("after", binary);
+			onlyFor("config", binary);
+			for (const auto& c : split(description.get("config")))
+			{
+				if (error.empty() && (c.empty() || c[0] != '/'))
+					error = "config: '" + c + "' must be a path in DragonOS, as /boot/drake/config.cfg";
+			}
 			onlyFor("build", kind == "source");
 			onlyFor("build-depends", kind == "source");
 			if (error.empty())

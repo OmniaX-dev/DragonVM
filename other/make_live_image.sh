@@ -104,12 +104,16 @@ SYSTEM_SIZE=$(( ((BYTES + BYTES / 4) / MIB + 1) * MIB ))
 disk new-vdisk "$IMAGE" $((4096 + BOOT_SIZE + SYSTEM_SIZE))
 disk new-dpt "$IMAGE" -p $BOOT_SIZE -l "DragonOS Live Boot" -f init -p $SYSTEM_SIZE -l "DragonOS Live" -f boot
 disk dfs "$IMAGE" 1 mkfs --label "Live Boot"
-disk dfs "$IMAGE" 1 mkdir /init
-disk dfs "$IMAGE" 1 put "$BUILT/drake.bin" /init/boot.img
 disk dfs "$IMAGE" 2 mkfs --label "DragonOS Live"
 for dir in boot bin lib etc home mnt arc; do
 	disk dfs "$IMAGE" 2 put -r "$ROOT/$dir" "/$dir"
 done
+# The BIOS starts the Drake of partition 2 (the package drake put it in /boot/drake), named by the partition's
+# uid. Without a menu.cfg Drake finds the systems on the disks by itself.
+SYSTEM_UID="$("$DTOOLS" part-uid "$IMAGE" 2)"
+printf '# The boot loaders the BIOS can start: @loader [ "name", the partition'"'"'s uid, the path of a DRX on it ]\n@loader [ "DragonOS Live", %s, /boot/drake/drake.drx ]\n' "$SYSTEM_UID" > "$WORK/boot.cfg"
+disk dfs "$IMAGE" 1 mkdir /init
+disk dfs "$IMAGE" 1 put "$WORK/boot.cfg" /init/boot.cfg
 disk dfs "$IMAGE" 1 fsck
 disk dfs "$IMAGE" 2 fsck
 

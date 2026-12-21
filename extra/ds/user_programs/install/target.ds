@@ -6,7 +6,10 @@
 
 const BOOT_SIZE: u32 = 0x100000;			// the boot loader's partition (it is much smaller)
 const MAX_NAME: u32 = 16;					// a file system's label
-const BOOT_LOADER: string = "init/boot.img";
+const BOOT_LIST: string = "init/boot.cfg";			// on the init partition: the boot loaders (drake -i writes it)
+const OLD_BOOT_LOADER: string = "init/boot.img";		// (before)
+const LOADER: string = "/boot/drake/drake.drx";
+const DRAKE: string = "/bin/drake";
 
 // One line for a step: "Copying the system... done".
 sub step(var text: const ref std::String) { std::out.print(text).print("... "); }
@@ -56,7 +59,6 @@ struct MountPoint {
 struct Source {
 	var files: std::Vector<std::fs::Path>;	// also the directories, each before what is in it
 	var bytes: u32 = 0;						// of all of them, in whole blocks
-	var loader: std::Vector<u8>;			// the boot loader
 	var is_live: bool = false;				// the system runs from a read-only disk
 
 	sub open() -> bool {
@@ -82,44 +84,45 @@ struct Source {
 				this->bytes += (cast<u32>(size < 0 ? 0 : size) + 4095) & ~4095;
 			}
 		}
-		return this->read_loader();
+		return this->check_loader();
 	}
 	// The disk the system needs: its files, a quarter more for the file system itself and a bit of room, and
 	// the boot loader's partition.
 	readonly sub needed() -> u32 { return this->bytes + this->bytes / 4 + 0x100000 + BOOT_SIZE; }
 
-	// The boot loader that started this system: on the same disk, in the partition with the Init flag.
-	priv sub read_loader() -> bool {
+	// The new system's boot loader is Drake, which this one has in /boot/drake (the package drake): it gets
+	// a copy, and the init partition names it.
+	priv sub check_loader() -> bool {
 		var disks: std::Vector<std::disk::Info>;
 		std::disk::list(disks);
 		for (const ref d in disks) {
-			if (d.boot == 0)
-				continue;
-			this->is_live = d.read_only != 0;
-			var parts: std::Vector<std::disk::Partition>;
-			std::disk::read_table(d.number, parts);
-			for (var i: u32 = 0; i < parts.size(); i++) {
-				if ((parts[i].flags & std::disk::PartitionFlags.Init) != 0 and this->read_loader_from(std::disk::partition_name(d.number, i + 1)))
-					return true;
-			}
+			if (d.boot != 0)
+				this->is_live = d.read_only != 0;
 		}
-		complain("boot loader", "this system's disk has none (/init/boot.img)");
+		if (std::fs::is_file(LOADER) and std::fs::is_file(DRAKE))
+			return true;
+		complain("boot loader", "this system has no Drake (/boot/drake/drake.drx and /bin/drake: arc -i drake)");
 		return false;
 	}
-	priv sub read_loader_from(var partition: const ref std::String) -> bool {
-		// (Somebody may have mounted it already, and it can't be in two places.)
-		var mounts: std::Vector<std::fs::MountInfo>;
-		std::fs::list_mounts(mounts);
-		for (const ref m in mounts) {
-			if (partition == &m.source[0]) {
-				var there: std::fs::Path = &m.path[0];
-				return std::fs::read_bytes(there / BOOT_LOADER, this->loader) > 0;
-			}
-		}
-		var place: MountPoint;
-		return place.mount(partition, ".install-loader", true) >= 0 and std::fs::read_bytes(place.path / BOOT_LOADER, this->loader) > 0;
-	}
 };
+
+// drake -q with these arguments ("": none). Its code, as an error (Invalid) if it isn't 0.
+sub run_drake(var a: const ref std::String, var b: const ref std::String, var c: const ref std::String) -> i32 {
+	var args: std::Vector<std::String>;
+	args.push(std::String.new("-q"));
+	args.push(a);
+	args.push(b);
+	if (not c.empty())
+		args.push(c);
+	var pid: i32 = std::spawn(DRAKE, args);
+	if (pid < 0)
+		return pid;
+	var code: i32 = 0;
+	var r: i32 = std::wait(pid, code);
+	if (r < 0)
+		return r;
+	return code == 0 ? std::Ok : std::SystemErrors.InvalidArgument;
+}
 
 struct Target {
 	var info: std::disk::Info;
@@ -170,7 +173,7 @@ struct Target {
 			if ((this->partitions[i].flags & std::disk::PartitionFlags.Init) == 0)
 				continue;
 			var place: MountPoint;
-			if (place.mount(std::disk::partition_name(this->info.number, i + 1), ".install-look", true) >= 0 and std::fs::is_file(place.path / BOOT_LOADER))
+			if (place.mount(std::disk::partition_name(this->info.number, i + 1), ".install-look", true) >= 0 and (std::fs::is_file(place.path / BOOT_LIST) or std::fs::is_file(place.path / OLD_BOOT_LOADER)))
 				return true;
 		}
 		return false;
@@ -220,20 +223,23 @@ struct Target {
 	priv sub make_bootable(var source: ref Source) -> bool {
 		step("Making it start");
 		var r: i32 = std::Ok;
-		if (this->boot != 0) {
+		if (this->boot != 0)
+			this->partitions[this->boot - 1].flags = std::disk::PartitionFlags.Init;
+		this->partitions[this->system - 1].flags = std::disk::PartitionFlags.Boot;
+		r = std::disk::write_table(this->info.number, this->partitions);
+		// Drake's menu, made on the new system (it has drake from the copy), then its Drake into the
+		// init partition's list.
+		var system: std::String = std::disk::partition_name(this->info.number, this->system);
+		if (r >= 0) {
 			var place: MountPoint;
-			r = place.mount(std::disk::partition_name(this->info.number, this->boot), ".install-boot", false);
+			r = place.mount(system, ".install-menu", false);
 			if (r >= 0)
-				r = std::fs::make_dirs(place.path / "init");
-			if (r >= 0)
-				r = std::fs::write_bytes(place.path / BOOT_LOADER, source.loader.data(), source.loader.size());
+				r = run_drake("-u", "-r", place.path);
 			if (r >= 0)
 				r = place.unmount();
-			this->partitions[this->boot - 1].flags = std::disk::PartitionFlags.Init;
 		}
-		this->partitions[this->system - 1].flags = std::disk::PartitionFlags.Boot;
 		if (r >= 0)
-			r = std::disk::write_table(this->info.number, this->partitions);
+			r = run_drake("-i", system, "");
 		return step_done(r, this->disk_name());
 	}
 };

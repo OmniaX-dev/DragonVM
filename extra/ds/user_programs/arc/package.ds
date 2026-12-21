@@ -145,6 +145,8 @@ struct Package {
 	var members: std::Vector<std::String>;		// a group's
 	var abi: std::Vector<Interface>;	// the libraries its programs need
 	var provides: std::Vector<Interface>;		// the libraries in it
+	var after: std::String;				// a command to run after it was installed or updated ("drake -u")
+	var config: std::Vector<std::String>;		// its settings outside /etc: kept when they were changed
 	var text: std::String;				// what the index says about it (without file, size and sha256)
 
 	// From an index: where to get it.
@@ -165,6 +167,16 @@ struct Package {
 				return i.number;
 		}
 		return "";
+	}
+	// A setting: in /etc, or one of config. One that was changed is never replaced or removed.
+	readonly sub is_setting(var path: const ref std::String) -> bool {
+		if (path.startsWith("/etc/"))
+			return true;
+		for (const ref c in this->config) {
+			if (c == path)
+				return true;
+		}
+		return false;
 	}
 	readonly sub full_name() -> std::String {
 		var out: std::String = this->name;
@@ -272,6 +284,8 @@ sub read_package(var text: const ref std::String, var at: ref u32, var out: ref 
 			else if (name == "members") split_list(value, out.members);
 			else if (name == "abi") read_interfaces(value, out.abi);
 			else if (name == "provides") read_interfaces(value, out.provides);
+			else if (name == "after") out.after = value;
+			else if (name == "config") split_list(value, out.config);
 			else if (name == "depends") {
 				split_list(value, items);
 				for (const ref item in items) {
