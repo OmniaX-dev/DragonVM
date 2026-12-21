@@ -448,7 +448,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 
 | | |
 |---|---|
-| `/boot/kernel0` | The kernel |
+| `/boot/kernels` | [The kernels](#arc/the-kernel), each with its version as the name |
 | `/boot/dinit` | [The first process](#os-boot/dinit) |
 | `/bin` | Programs |
 | `/lib` | [Shared libraries](#os-dynamic) |
@@ -4590,7 +4590,7 @@ From power-on to the first program. Every step is guest code; the machine's only
 ```map
 1. BIOS | `extra/ds/machine/bios`, in ROM at 0x00000000 | Sets up interrupts, a stack and a heap. Finds the *init partition* and loads the boot loader from it.
 2. Drake | `/init/boot.img` on the init partition, loaded at the start of the RAM | Shows the menu of bootable partitions. Loads a kernel.
-3. Kernel | `/boot/kernel0` on the chosen partition, loaded at a random address | [DragonOS](#os-boot) sets itself up and starts the first process.
+3. Kernel | A file in `/boot/kernels` on the chosen partition, loaded at a random address | [DragonOS](#os-boot) sets itself up and starts the first process.
 4. dinit | `/boot/dinit` on the same partition | The first program in user mode. It starts the others.
 ```
 
@@ -4607,11 +4607,26 @@ If nothing can be started, the screen says why, about the boot disk: there's no 
 
 ## What Drake does
 
-1. Switches to the 16 color mode and shows the partitions with the *boot* flag, by the label of their file system (or of the partition). Up, Down and Enter choose; the last entry reboots.
-2. Mounts the chosen partition, read-only, and reads `/boot/kernel0` (10 MiB at most) to a **random 64 KiB boundary** between its own end and the system heap. The kernel is a [DRX](#os-drx), so it can be relocated anywhere.
+1. Switches to the 16 color mode and shows the kernels of the partitions with the *boot* flag, by the label of the file system (or of the partition). Up, Down and Enter choose; the last entry reboots.
+2. Mounts the chosen partition, read-only, and reads the kernel (10 MiB at most) to a **random 64 KiB boundary** between its own end and the system heap. The kernel is a [DRX](#os-drx), so it can be relocated anywhere.
 3. Takes its interrupt handlers out, clears the screen, and calls the kernel's `main` with three arguments: the address, the size, and the number of the partition, counting from 1.
 
 If the kernel can't be loaded, the reason is shown in red below the menu, and another entry can be chosen.
+
+::: Several kernels on a partition
+The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of one of them. That one comes first, with only the system's name. The others follow, from the newest to the oldest, with their version in brackets. If `default` is missing, or names a kernel that isn't there, the newest comes first.
+
+A kernel at `/boot/kernel0` is in the menu too, after the others. That's the place for one you are trying out: [`dtools dfs <disk> <n> install-kernel`](#vm-dtools) puts it there, and neither `arc` nor the build touches it.
+
+```text
+ > DragonOS
+   DragonOS (0.1.0)
+   DragonOS (kernel0)
+   Reboot
+```
+
+Drake itself isn't a package: `arc` doesn't update it. A disk gets the Drake of the live image it was installed from.
+:::
 
 ::: Why a random address
 A kernel that's always at the same address is easier to attack, and, more useful here, code that only works at one address is found quickly. Any kernel that wrongly contains an absolute address breaks at once instead of after a year. (The technique is called KASLR.) The kernel learns its own address from its first argument.
@@ -4629,7 +4644,7 @@ Drake still starts two older kinds:
 0x20 | The code | 1 MiB, raw
 ```
 
-`dtools dfs <disk> <n> install-kernel` writes the header even on a DFS partition, whose first bytes are free for it.
+On a DFS partition the header isn't needed. `dtools dfs <disk> <n> install-kernel` writes it there too, in the first bytes, which DFS leaves free.
 :::
 
 ::: Booting without a key
@@ -5439,7 +5454,7 @@ DragonOS is the operating system of the machine: a kernel written from scratch i
 Programs | /bin, /boot/dinit | snake, fetch, midimon… Run in user mode, in their own memory.
 libstd, libcore | /lib/*.drl | The libraries programs use. One copy of their code is shared by everybody.
 int 0x40 | The system calls | The only way from a program into the kernel.
-The kernel | /boot/kernel0 | Processes, memory, files, drivers. Runs in supervisor mode, and is linked with libcore and the dragon-sdk.
+The kernel | /boot/kernels | Processes, memory, files, drivers. Runs in supervisor mode, and is linked with libcore and the dragon-sdk.
 The hardware | [DragonVM](#vm-overview)
 ```
 
@@ -5471,7 +5486,7 @@ All under `extra/ds/dragon-os`:
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-boot" data-group="DragonOS" data-title="From Drake to the first process">
-[Drake](#vm-boot) loads `/boot/kernel0` at a random address and calls its `main`, in supervisor mode, with interrupts enabled, on the boot stack, with three arguments as text: where the kernel was loaded, its size, and the number of the partition it came from.
+[Drake](#vm-boot) loads [a kernel](#vm-boot/what-drake-does) from `/boot/kernels` at a random address and calls its `main`, in supervisor mode, with interrupts enabled, on the boot stack, with three arguments as text: where the kernel was loaded, its size, and the number of the partition it came from.
 
 `main` (in `main.ds`) does what must happen before the kernel has memory of its own:
 
@@ -5865,7 +5880,7 @@ What's different from a single file system:
 
 One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.1.0`.
 
-The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes. The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
+The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
@@ -6544,7 +6559,7 @@ disk format disk1p1 Boot
 disk format disk1p2 DragonOS
 ```
 
-The first one needs Drake as `/init/boot.img`. The second one needs `/boot/kernel0`, `/boot/dinit`, `/lib`, `/bin` and `/home`.
+The first one needs Drake as `/init/boot.img`. The second one needs `/boot/kernels`, `/boot/dinit`, `/lib`, `/bin` and `/home`.
 :::
 
 ## Archives
@@ -7031,7 +7046,17 @@ DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and y
 | `-n`, `--no` | No to every question. `arc -U -n` shows the updates there are, and changes nothing |
 | `--again` | With `-i`: also if it's installed already, to repair it |
 
-`arc` shows what will change before it asks. It doesn't remove `arc`, `dinit` and `wingsh`, or the libraries they need.
+`arc` shows what will change before it asks. It doesn't remove `kernel`, `arc`, `dinit` and `wingsh`, or the libraries they need.
+
+## The kernel
+
+The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. The old one isn't removed, so if the new one doesn't work, choose the old one in [Drake's menu](#vm-boot/what-drake-does).
+
+Besides the new kernel, two stay: the one that it replaces, and the one that is running. Older ones are removed. `arc -f kernel` shows which there are.
+
+```sh
+arc -i kernel=0.1.0         # back to an older one, also as the first in the menu
+```
 
 ## Looking
 
@@ -7082,7 +7107,7 @@ For this, `arc` and `dinit` are the two programs that have their libraries [buil
 | | |
 |---|---|
 | `/arc/repos` | The repositories, with their names and keys. A new system has the one in `extra/ds/user_programs/arc/repos.txt` |
-| `/arc/installed/<name>` | A package: what the [index](#arc-repo/the-index) said about it, then `reason:` (`asked`, or `needed` by another one), `repo:`, and a `path:` for each file, with its SHA-256 |
+| `/arc/installed/<name>` | A package: what the [index](#arc-repo/the-index) said about it, then `reason:` (`asked`, or `needed` by another one), `repo:`, and a `path:` for each file, with its SHA-256 (`kept:` for an older kernel that stays) |
 | `/arc/groups` | The groups, with what was in them when they were installed |
 | `/arc/cache` | The last good index of each repository, and downloads |
 | `/arc/stage`, `/arc/pending` | A change that's being made |
