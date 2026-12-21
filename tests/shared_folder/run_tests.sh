@@ -12,7 +12,7 @@ pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else echo "FAIL $1: $2, expected $3"; fail=$((fail + 1)); fi; }
 
 for t in device disks; do
-	"$BIN/dsc" "$HERE/$t.ds" -L "$BIN/ds/machine/dragon-sdk/lib" -o "$OUT/$t.drx" > "$OUT/log" 2>&1 || { cat "$OUT/log"; exit 1; }
+	"$BIN/dsc" "$HERE/$t.ds" -L "$BIN/ds/libs/libcore/lib" -L "$BIN/ds/machine/dragon-sdk/lib" -o "$OUT/$t.drx" > "$OUT/log" 2>&1 || { cat "$OUT/log"; exit 1; }
 done
 
 make_folder() {
