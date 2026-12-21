@@ -422,7 +422,8 @@ namespace dragon
 		dfs::DirEntry entry;
 		while ((r = dfs::dir_next(vol, &node, &cursor, &entry)) == dfs::Ok)
 		{
-			dfs::Inode child;
+			dfs::Inode child {};
+			child.mode = cast<u16>(entry.type << 12);		// (all that the short format shows)
 			if (longFormat && (r = dfs::read_inode(vol, entry.inode, &child)) < 0)
 				return dfs_fail(String("inode ").add(entry.inode), r);
 			print(reinterpret_cast<const char*>(entry.name), entry.inode, child);
