@@ -1,0 +1,35 @@
+// kernels.ds - the kernel is a package like the others, with one difference: its file has the version as the
+// name (/boot/kernels/0.2.0), and an update doesn't take the old one away. If the new kernel doesn't start,
+// the old one is in the boot menu.
+//
+// Two stay besides the new one: the one it replaces, and the one that is running (which is another one if
+// somebody updates twice without a restart: it's the last that is known to work). /boot/kernels/default, also a
+// file of the package, says which one the menu has first.
+#include(installed.ds)
+
+const KERNELS: string = "/boot/kernels/";
+const DEFAULT_KERNEL: string = "/boot/kernels/default";
+
+sub is_kernel(var path: const ref std::String) -> bool { return path.startsWith(KERNELS) and not (path == DEFAULT_KERNEL); }
+
+// The running kernel's file: /dev/version says "DragonOS 0.1.0". "" if it doesn't.
+sub running_kernel() -> std::String {
+	var path: std::String;
+	var fd: i32 = std::fs::open("/dev/version");
+	if (fd < 0)
+		return path;
+	defer std::fs::close(fd);
+	var buffer: u8[64];
+	var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer) - 1);
+	buffer[n < 0 ? 0 : n] = 0;
+	var text: std::String = &buffer[0];
+	var space: i32 = text.indexOf(cast<u8>(' '));
+	if (space > 0)
+		path.add(KERNELS).add(text.new_substr(cast<u32>(space) + 1).trim());
+	return path;
+}
+// f, a file of the installed kernel package that the new one doesn't have: does it stay? same_version: the new
+// one is the same kernel, only compiled again. Then it doesn't replace another one, and all of them stay.
+sub stays(var f: const ref InstalledFile, var running: const ref std::String, var same_version: bool) -> bool {
+	return is_kernel(f.path) and (not f.kept or same_version or f.path == running) and std::fs::is_file(f.path);
+}

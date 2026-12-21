@@ -4,6 +4,7 @@
 //     reason: asked                  somebody wanted it (needed: it is only here for another one)
 //     repo: https://...              where it came from (not there: it came with the system)
 //     path: <sha256> /bin/snake      each of its files
+//     kept: <sha256> /boot/kernels/0.1.0     an older kernel that stays (kernels.ds)
 //
 // /arc/groups has a line for each group that was installed, with what was in it then: "games: snake, chess".
 // So -U can tell what is new in a group from what was removed here. dtools repo unpack (on the
@@ -14,7 +15,7 @@ const INSTALLED: string = "/arc/installed";
 const GROUPS: string = "/arc/groups";
 
 // The system doesn't start, or can't be repaired, without these (and what they need).
-const ESSENTIAL: string[] = { "dinit", "wingsh", "arc" };
+const ESSENTIAL: string[] = { "kernel", "dinit", "wingsh", "arc" };
 
 struct Group {
 	var name: std::String;

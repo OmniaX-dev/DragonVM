@@ -132,6 +132,7 @@ enum Kinds: u8 { Binary = 0, Group = 1, Other = 2 };		// (Other: source packages
 struct InstalledFile {
 	var path: std::String;
 	var sha256: std::String;			// when it was installed
+	var kept: bool = false;				// an older version's, that stays: a kernel (kernels.ds)
 };
 
 struct Package {
@@ -254,10 +255,11 @@ sub read_package(var text: const ref std::String, var at: ref u32, var out: ref 
 		else if (name == "sha256") out.sha256 = value;
 		else if (name == "reason") out.asked = not (value == "needed");
 		else if (name == "repo") out.source = value;
-		else if (name == "path") {
+		else if (name == "path" or name == "kept") {
 			var f: InstalledFile;
 			f.sha256 = value.new_substr(0, 64);
 			f.path = value.new_substr(65);
+			f.kept = name == "kept";
 			out.files.push(f);
 		}
 		else {

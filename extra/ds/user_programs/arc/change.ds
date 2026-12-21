@@ -1,5 +1,6 @@
 // change.ds - -i, -u, -U and -r: what will be done, the question, and doing it.
 #include(solve.ds)
+#include(kernels.ds)
 #include(journal.ds)
 
 const ARCHIVE_MAGIC: u32 = 0x41524331;		// "ARC1"
@@ -19,6 +20,7 @@ struct Arrival {
 };
 
 var g_arrivals: std::Vector<Arrival>;
+var g_kernel_kept: bool = false;			// an older kernel stays next to the new one
 var g_groups_changed: bool = false;		// g_groups isn't what /arc/groups says any more
 
 // ---- What to do ----
@@ -177,9 +179,17 @@ sub apply(var asked: bool) {
 		complain(is_pending() ? "not all of it could be done. It will be tried again at the next start" : "nothing was changed");
 		return;
 	}
-	for (const ref a in g_arrivals)
+	var new_kernel: bool = false;
+	for (const ref a in g_arrivals) {
 		std::fs::remove(a.archive);
+		for (const ref f in a.files)
+			new_kernel = new_kernel or is_kernel(f.path);
+	}
 	std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
+	if (new_kernel)
+		std::out.println("The new kernel is used from the next start on (type reboot).");
+	if (new_kernel and g_kernel_kept)
+		std::out.println("If it doesn't work, the one before it is still in the boot menu.");
 }
 sub save_only_records(var wanted: const ref std::Vector<u32>) {
 	var journal: Journal;
@@ -451,8 +461,18 @@ sub unpack(var arrival: const ref Arrival, var old: const Package*, var asked: b
 	}
 	// What only the old version had.
 	if (old != null) {
+		var running: std::String = running_kernel();
+		var same_version: bool = false;
+		for (const ref f in old->files)
+			same_version = same_version or (is_kernel(f.path) and not f.kept and find_arrival_with(f.path, NOBODY) != null);
 		for (const ref f in old->files) {
-			if (find_arrival_with(f.path, NOBODY) == null and not (f.path.startsWith("/etc/") and is_changed(f.path, old)))
+			if (find_arrival_with(f.path, NOBODY) == null and stays(f, running, same_version)) {
+				var older: InstalledFile = f;
+				older.kept = true;
+				g_kernel_kept = true;
+				files.push(older);
+			}
+			else if (find_arrival_with(f.path, NOBODY) == null and not (f.path.startsWith("/etc/") and is_changed(f.path, old)))
 				journal.remove(f.path);
 		}
 	}
@@ -486,7 +506,7 @@ sub write_record(var p: const ref Package, var files: const ref std::Vector<Inst
 	if (not source.empty())
 		text.add("repo: ").add(source).add("\n");
 	for (const ref f in files)
-		text.add("path: ").add(f.sha256).add(" ").add(f.path).add("\n");
+		text.add(f.kept ? "kept: " : "path: ").add(f.sha256).add(" ").add(f.path).add("\n");
 	var path: std::String = INSTALLED;
 	return journal.stage_text(path.add("/").add(p.name), text);
 }

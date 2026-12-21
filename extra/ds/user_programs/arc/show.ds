@@ -136,7 +136,7 @@ sub show_files(var names: const ref std::Vector<std::String>) {
 		for (const ref f in g_installed[i].files) {
 			if (selected.size() > 1)
 				std::out.fg(INFO).print(g_installed[i].name).print(" ").fg(TEXT);
-			std::out.println(f.path);
+			std::out.print(f.path).fg(INFO).println(f.kept ? "  (an older version, kept)" : "").fg(TEXT);
 		}
 	}
 }
