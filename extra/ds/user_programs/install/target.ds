@@ -205,6 +205,9 @@ struct Target {
 		const EMPTY: string[] = { "home", "etc", "mnt", "mnt/host" };
 		for (var i: u32 = 0; i < sizeof(EMPTY) / sizeof(string) and r >= 0; i++)
 			r = std::fs::make_dirs(place.path / EMPTY[i]);
+		// (/etc/cmdline is the kernel package's: /arc/installed has it.)
+		if (r >= 0 and std::fs::is_file("/etc/cmdline"))
+			r = std::fs::copy_file("/etc/cmdline", place.path / "etc/cmdline");
 		if (r >= 0)
 			r = std::fs::write_text(place.path / "etc/fstab", "# What is mounted at every start: source, directory, options (ro: read only)\n");
 		if (r >= 0)

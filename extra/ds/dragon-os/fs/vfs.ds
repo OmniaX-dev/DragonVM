@@ -178,7 +178,7 @@ namespace vfs {
 	// May a child have f as its stdio? A disk file or the terminal: the other devices are one
 	// process's (its pid controls them).
 	inline sub may_share(var f: OpenFile*) -> bool {
-		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or f->device == Devices.Version));
+		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or is_text_device(f->device)));
 	}
 
 	// The fds a Spawn with SpawnFlags.Stdio gives its child (flags' bits 8-15: its stdin, 16-23:
@@ -216,6 +216,9 @@ namespace vfs {
 		}
 	}
 
+	// /dev/version and /dev/cmdline: a line of text, that anybody may read (version_dev.ds).
+	inline sub is_text_device(var device: Devices) -> bool { return device == Devices.Version or device == Devices.Cmdline; }
+
 	// /dev/<name>: its device (Devices.None: not a device).
 	sub device_of(var path: string) -> Devices {
 		if (std::strcmp(path, "/dev/video") == 0)
@@ -226,6 +229,8 @@ namespace vfs {
 			return Devices.Tty;
 		if (std::strcmp(path, "/dev/version") == 0)
 			return Devices.Version;
+		if (std::strcmp(path, "/dev/cmdline") == 0)
+			return Devices.Cmdline;
 		return Devices.None;
 	}
 
@@ -284,7 +289,7 @@ namespace vfs {
 			r = serial::open(p, mode);
 		else if (device == Devices.Tty)
 			r = tty::open(mode);
-		else if (device == Devices.Version) {
+		else if (is_text_device(device)) {
 			r = version::open(mode);
 			f->position = 0;
 		}
@@ -347,7 +352,7 @@ namespace vfs {
 				return crypto::read(f->mode, buffer, size);
 			if (f->device == Devices.Tty)
 				return tty::read(proc::g_current, f->mode, buffer, size, flags);
-			if (f->device == Devices.Version)
+			if (is_text_device(f->device))
 				return version::read(f, buffer, size);
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
 		}
@@ -372,7 +377,7 @@ namespace vfs {
 				return crypto::write(f->mode, data, size);
 			if (f->device == Devices.Tty)
 				return tty::write(f->mode, data, size);
-			if (f->device == Devices.Version)
+			if (is_text_device(f->device))
 				return std::FileErrors.NotSupported;
 			return video::write(proc::g_current, f->mode, data, size);
 		}
@@ -451,7 +456,7 @@ namespace vfs {
 			return net::ioctl(proc::g_current, f->mode, command, arg);
 		if (f->device == Devices.Tty)
 			return tty::ioctl(proc::g_current, command, arg);
-		if (f->device == Devices.Hash or f->device == Devices.Version)
+		if (f->device == Devices.Hash or is_text_device(f->device))
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}

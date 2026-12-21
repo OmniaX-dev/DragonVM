@@ -1,9 +1,11 @@
 # The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
-# bin/ds-out/release. kernel/ is made by cmake/KernelPackage.cmake: the kernel, with its version as the
-# name, and "default", which says which one Drake starts. arc keeps the older kernels too.
+# bin/ds-out/release. kernel/ is made by cmake/KernelPackage.cmake: in kernels/ the kernel, with its
+# version as the name, and "default", which says which one Drake starts (arc keeps the older kernels
+# too); and cmdline, the kernel's arguments (a setting: arc never replaces one that was changed).
 # The version is the one in core/version.ds (the build checks it); when the kernel was only compiled
 # again (a library changed), raise the number after the "-".
 package: kernel
-version: 0.1.0-1
+version: 0.2.0-1
 summary: DragonOS's kernel
-install: kernel -> /boot/kernels
+install: kernel/kernels -> /boot/kernels
+install: kernel/cmdline -> /etc/cmdline

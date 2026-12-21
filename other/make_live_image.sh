@@ -48,9 +48,9 @@ if [[ $BUILD == 1 ]]; then
 	cmake --build "$BIN" --target ds_env -j "$JOBS"
 fi
 [[ -x "$DTOOLS" || -x "$DTOOLS.exe" ]] || die "$DTOOLS is missing: run ./build release first"
-[[ -f "$BUILT/kernel/default" ]] || die "DragonOS isn't compiled yet: leave out --no-build"
+[[ -f "$BUILT/kernel/kernels/default" ]] || die "DragonOS isn't compiled yet: leave out --no-build"
 # (The compiled kernel's: with --no-build, the one in the sources may be newer.)
-VERSION="$(cat "$BUILT/kernel/default")"
+VERSION="$(cat "$BUILT/kernel/kernels/default")"
 LATEST=""
 if [[ -z "$OUTPUT" ]]; then
 	OUTPUT="$BIN/dragonos-live-$VERSION-$(date +%Y%m%d-%H%M%S).drd"

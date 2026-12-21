@@ -1,20 +1,23 @@
-// /dev/version: a file with one line, the kernel's name and version ("DragonOS 0.1.0"). Read only.
+// /dev/version: a file with one line, the kernel's name and version ("DragonOS 0.1.0"). /dev/cmdline: the
+// arguments that Drake gave the kernel, from /etc/cmdline, as one line (an empty one without any). Read only.
 #import("dragon-sdk")
 #include(../core/version.ds)
 #include(../fs/file.ds)
+#include(../utils/args.ds)
 
 namespace version {
 	sub open(var mode: u32) -> i32 {
 		return mode == std::fs::OpenMode.Read ? std::Ok : std::FileErrors.BadMode;
 	}
 
-	// The next bytes of the line (0: the end).
+	// The next bytes of the device's line (0: the end).
 	sub read(var f: vfs::OpenFile*, var buffer: u32, var size: u32) -> i32 {
+		var text: string = f->device == vfs::Devices.Cmdline ? kernel_cmdline() : KERNEL_RELEASE;
 		var out: u8* = cast<u8*>(buffer);
-		var length: u32 = std::strlen(KERNEL_RELEASE);
+		var length: u32 = std::strlen(text);
 		var count: u32 = 0;
 		while (count < size and f->position <= length) {
-			out[count] = f->position == length ? cast<u8>('\n') : cast<u8>(KERNEL_RELEASE[f->position]);
+			out[count] = f->position == length ? cast<u8>('\n') : cast<u8>(text[f->position]);
 			f->position++;
 			count++;
 		}

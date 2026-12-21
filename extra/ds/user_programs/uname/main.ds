@@ -1,0 +1,141 @@
+// uname: about the running kernel and the machine.
+//
+//     uname           DragonOS
+//     uname -a        DragonOS 0.2.0 dvm32
+//     uname -i        everything, one thing per line: memory, uptime, processes, the kernel's arguments...
+//
+// The kernel says its name and version in /dev/version ("DragonOS 0.2.0"), and its arguments, from
+// /etc/cmdline, in /dev/cmdline. The rest comes from the SysInfo system call.
+#import("libstd")
+
+const MACHINE: string = "dvm32";			// what the kernel runs on (and the packages' arch:)
+
+// The first line of a device of the kernel, without the line end. "" if it can't be read.
+sub read_line(var path: string) -> std::String {
+	var line: std::String;
+	var fd: i32 = std::fs::open(path);
+	if (fd < 0)
+		return line;
+	defer std::fs::close(fd);
+	var buffer: u8[1100];
+	var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer) - 1);
+	buffer[n < 0 ? 0 : n] = 0;
+	for (var i: u32 = 0; buffer[i] != 0 and buffer[i] != '\n'; i++)
+		line.addChar(buffer[i]);
+	return line;
+}
+
+// "12.5 MiB"
+sub size_text(var bytes: u32) -> std::String {
+	var text: std::String;
+	if (bytes >= 1048576)
+		text.add(cast<f32>(bytes) / 1048576.0, 1).add(" MiB");
+	else
+		text.add(bytes / 1024).add(" KiB");
+	return text;
+}
+
+// "1 h 02 min", "3 min 12 s"
+sub uptime_text(var ms: u32) -> std::String {
+	var s: u32 = ms / 1000;
+	var text: std::String;
+	if (s >= 3600)
+		text.add(s / 3600).add(" h ").add(s / 60 % 60 < 10 ? "0" : "").add(s / 60 % 60).add(" min");
+	else if (s >= 60)
+		text.add(s / 60).add(" min ").add(s % 60).add(" s");
+	else
+		text.add(s).add(" s");
+	return text;
+}
+
+sub row(var name: string, var value: const ref std::String) {
+	std::out.fg(std::video::Colors.Sky).print(name).fg(std::video::Colors.White).println(value);
+}
+
+sub info(var name: const ref std::String, var release: const ref std::String) -> i32 {
+	var sys: std::SysInfo;
+	var r: i32 = std::sys_info(sys);
+	if (r < 0) {
+		std::err.print("uname: ").println(std::error_name(r));
+		return 1;
+	}
+	var text: std::String;
+	row("Kernel     ", text.add(name).add(" ").add(release));
+	text.clear();
+	row("Machine    ", text.add(MACHINE).add(", ").add(cast<f32>(sys.clock_speed) / 1000000.0, 1).add(" MHz"));
+	text = size_text(sys.free_pages * sys.page_size);
+	row("Memory     ", text.add(" free of ").add(size_text(sys.total_pages * sys.page_size)));
+	row("Up         ", uptime_text(sys.uptime_ms));
+	text.clear();
+	row("Processes  ", text.add(sys.processes).add(" of at most ").add(sys.max_processes));
+	text.clear();
+	row("Libraries  ", text.add(sys.libraries).add(" loaded, ").add(sys.libraries_in_use).add(" in use"));
+	var args: std::String = read_line("/dev/cmdline");
+	if (args.len() == 0)
+		args = "(none: /etc/cmdline)";
+	row("Arguments  ", args);
+	return 0;
+}
+
+sub usage() -> i32 {
+	std::err.println("Usage: uname [-a] [-s] [-r] [-m] [-c] [-i]");
+	std::err.println("  -s  the kernel's name (also without options)   -r  its version");
+	std::err.println("  -m  the machine   -a  all three   -c  the kernel's arguments");
+	std::err.println("  -i  everything, with the memory and the uptime");
+	return 2;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var show_name: bool = argc == 0;
+	var show_release: bool = false;
+	var show_machine: bool = false;
+	var show_args: bool = false;
+	var show_info: bool = false;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (not arg.startsWith("-") or arg.len() == 1)
+			return usage();
+		for (var k: u32 = 1; k < arg.len(); k++) {
+			var c: u8 = arg[k];
+			if (c == 'a') {
+				show_name = true;
+				show_release = true;
+				show_machine = true;
+			}
+			else if (c == 's')
+				show_name = true;
+			else if (c == 'r')
+				show_release = true;
+			else if (c == 'm')
+				show_machine = true;
+			else if (c == 'c')
+				show_args = true;
+			else if (c == 'i')
+				show_info = true;
+			else
+				return usage();
+		}
+	}
+	// "DragonOS 0.2.0": the name, and the rest is the version.
+	var version: std::String = read_line("/dev/version");
+	var space: i32 = version.indexOf(cast<u8>(' '));
+	var name: std::String = version;
+	var release: std::String;
+	if (space >= 0) {
+		name = version.new_substr(0, cast<u32>(space));
+		release = version.new_substr(cast<u32>(space) + 1);
+	}
+	if (show_info)
+		return info(name, release);
+	var line: std::String;
+	if (show_name)
+		line.add(name);
+	if (show_release)
+		line.add(line.len() > 0 ? " " : "").add(release);
+	if (show_machine)
+		line.add(line.len() > 0 ? " " : "").add(MACHINE);
+	if (show_args)
+		line.add(line.len() > 0 ? " " : "").add(read_line("/dev/cmdline"));
+	std::out.println(line);
+	return 0;
+}

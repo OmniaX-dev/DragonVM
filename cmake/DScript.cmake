@@ -234,7 +234,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 1 mkdir -p /init
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 1 put dragon/drake.bin /init/boot.img
 		COMMAND ${CMAKE_COMMAND} -DKERNEL=${OUT}/dragon-os.bin -DSOURCE=${DS_SOURCE_DIR}/dragon-os -DOUT=${OUT}/kernel -P ${CMAKE_SOURCE_DIR}/cmake/KernelPackage.cmake
-		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DKERNELS=${OUT}/kernel -P ${CMAKE_SOURCE_DIR}/cmake/PutKernel.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DKERNELS=${OUT}/kernel/kernels -P ${CMAKE_SOURCE_DIR}/cmake/PutKernel.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /lib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBCORE_DRL} /lib/libcore.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBSTD_DRL} /lib/libstd.drl
@@ -245,6 +245,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} repo unpack ${OUT}/packages ${PACKAGES} --from ${OUT}
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/packages/arc /arc
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /etc
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/cmdline -DTARGET=/etc/cmdline -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}

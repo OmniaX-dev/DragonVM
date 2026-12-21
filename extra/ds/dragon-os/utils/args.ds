@@ -13,3 +13,8 @@ sub copy_args(var heap: dr::Heap*, var argc: i32, var argv: string*) {
 	}
 	g_argc = argc;
 }
+
+// The kernel's arguments (/etc/cmdline, given by Drake): "" without any.
+sub kernel_cmdline() -> string {
+	return g_argc > 3 ? g_argv[3] : "";
+}

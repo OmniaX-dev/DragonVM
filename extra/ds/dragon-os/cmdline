@@ -1,0 +1,3 @@
+# The kernel's arguments: Drake gives them to it when it starts it. Read them in /dev/cmdline.
+# Words separated by spaces, also on several lines. What follows a # is a comment.
+# (None of them does anything yet.)

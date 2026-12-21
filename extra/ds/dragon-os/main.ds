@@ -44,6 +44,10 @@ sub print_logo() {
 	kernel_log("Welcome to ", false);
 	kernel_log(KERNEL_RELEASE, false);
 	kernel_log("! :)");
+	if (kernel_cmdline()[0] != 0) {
+		kernel_log("Arguments: ", false);
+		kernel_log(kernel_cmdline());
+	}
 }
 
 sub main(var argc: i32, var argv: string*) -> i32 {
