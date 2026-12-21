@@ -1,0 +1,11 @@
+// --arch dragon1: the dragon2 instructions (extsys) are refused in low blocks.
+// dsc-flags: --arch dragon1
+// expect-error: it needs --arch dragon2
+sub main() -> i32 {
+	var x: u32 = 0;
+	low {
+		mov R1, 5
+		coreid R2
+	}
+	return 0;
+}

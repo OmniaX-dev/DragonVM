@@ -1,0 +1,23 @@
+// dr::smp on a dragon1 (the test machine): one core, no starting cores or IPIs, and the spin
+// locks still work (without the dragon2 atomics).
+// expect-rv: 7
+#import("dragon-sdk")
+
+sub worker() {
+}
+
+sub main() -> i32 {
+	if (dr::smp::is_multicore_cpu() or dr::smp::core_count() != 1 or dr::smp::core_id() != 0)
+		return 1;
+	if (dr::smp::start_core(1, &worker, 0x01100000, 1024))
+		return 2;
+	dr::smp::send_ipi_others(dr::smp::IpiVector);
+	var lock: u32 = 0;
+	dr::smp::spin_lock(&lock);
+	if (lock == 0 or dr::smp::try_spin_lock(&lock))
+		return 3;
+	dr::smp::spin_unlock(&lock);
+	if (lock != 0 or not dr::smp::try_spin_lock(&lock))
+		return 4;
+	return 7;
+}

@@ -1,0 +1,91 @@
+// dragon2 with 4 cores (drun --cpu): core 0 starts the other three (dr::smp::start_core), each on
+// its own stack; they add to shared counters with the atomics (fetch_add, cas, a spin lock), see
+// their own core-local page and CPU control registers, sleep in wfi until core 0's IPI wakes
+// them, and halt. Core 0 checks the totals.
+// drun-flags: --cpu dragon2:4
+// expect-rv: 7
+#import("dragon-sdk")
+
+const Loops: u32 = 300;
+var g_counter: u32 = 0;			// fetch_add
+var g_cas_counter: u32 = 0;		// a cas loop
+var g_locked_counter: u32 = 0;	// a plain add inside the spin lock
+var g_lock: u32 = 0;
+var g_ready: u32 = 0;			// cores that reached wfi
+var g_woken: u32 = 0;			// cores the IPI woke
+var g_done: u32 = 0;
+var g_ids: u32 = 0;				// a bit for each core that ran (its CoreID)
+var g_local_ok: u32 = 0;		// cores whose core-local page was their own
+var g_stacks: u8[3 * 1024];
+
+interrupt sub on_ipi() {
+	dr::smp::fetch_add(&g_woken, 1);
+}
+
+sub worker() {
+	var id: u32 = dr::smp::core_id();
+	dr::smp::fetch_add(&g_ids, 0);
+	var bit: u32 = 1 << id;
+	var old: u32 = g_ids;
+	while (dr::smp::cas(&g_ids, old, old | bit) != old)
+		old = g_ids;
+	// The core-local page: each core writes its id, then reads it back after the others did too.
+	var local: u32* = cast<u32*>(dr::smp::core_local());
+	*local = id * 0x1111;
+	var i: u32 = 0;
+	while (i < Loops) {
+		dr::smp::fetch_add(&g_counter, 1);
+		var seen: u32 = g_cas_counter;
+		while (dr::smp::cas(&g_cas_counter, seen, seen + 2) != seen)
+			seen = g_cas_counter;
+		dr::smp::spin_lock(&g_lock);
+		var v: u32 = g_locked_counter;
+		dr::smp::pause();
+		g_locked_counter = v + 3;
+		dr::smp::spin_unlock(&g_lock);
+		i += 1;
+	}
+	if (*local == id * 0x1111)
+		dr::smp::fetch_add(&g_local_ok, 1);
+	// Sleep until core 0's IPI (interrupts on: wfi wakes for it).
+	dr::smp::fetch_add(&g_ready, 1);
+	dr::enable_interrupts();
+	dr::smp::wait_for_interrupt();
+	dr::disable_interrupts();
+	dr::smp::fetch_add(&g_done, 1);
+	dr::smp::halt_core();
+}
+
+sub main() -> i32 {
+	if (not dr::smp::is_multicore_cpu() or dr::smp::core_count() != 4 or dr::smp::core_id() != 0)
+		return 1;
+	dr::set_interrupt_vector_entry(dr::smp::IpiVector, &on_ipi);
+	var c: u32 = 1;
+	while (c < 4) {
+		var top: u32 = cast<u32>(&g_stacks[0]) + c * 1024 - 4;
+		if (not dr::smp::start_core(c, &worker, top, 1024 - 4))
+			return 2;
+		c += 1;
+	}
+	if (dr::smp::start_core(0, &worker, 0, 0))
+		return 3;
+	var timeout: u32 = 0;
+	while (g_ready < 3) {
+		dr::smp::pause();
+		timeout += 1;
+		if (timeout > 2000000)
+			return 4;
+	}
+	dr::smp::send_ipi_others(dr::smp::IpiVector);
+	while (g_done < 3) {
+		dr::smp::pause();
+		timeout += 1;
+		if (timeout > 4000000)
+			return 5;
+	}
+	if (g_counter != 3 * Loops or g_cas_counter != 6 * Loops or g_locked_counter != 9 * Loops)
+		return 6;
+	if (g_ids != 0x0E or g_local_ok != 3 or g_woken != 3)
+		return 8;
+	return 7;
+}
