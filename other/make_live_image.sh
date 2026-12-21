@@ -48,11 +48,9 @@ if [[ $BUILD == 1 ]]; then
 	cmake --build "$BIN" --target ds_env -j "$JOBS"
 fi
 [[ -x "$DTOOLS" || -x "$DTOOLS.exe" ]] || die "$DTOOLS is missing: run ./build release first"
-[[ -f "$BUILT/dragon-os.bin" ]] || die "DragonOS isn't compiled yet: leave out --no-build"
-# The version that is in the compiled kernel (KERNEL_RELEASE in extra/ds/dragon-os/core/version.ds): with
-# --no-build, the one in the sources may be newer.
-VERSION="$(LC_ALL=C grep -aoE 'DragonOS [0-9]+\.[0-9]+\.[0-9]+' "$BUILT/dragon-os.bin" | sed -n '1s/^DragonOS //p')"
-[[ -n "$VERSION" ]] || die "$BUILT/dragon-os.bin has no version: leave out --no-build"
+[[ -f "$BUILT/kernel/default" ]] || die "DragonOS isn't compiled yet: leave out --no-build"
+# (The compiled kernel's: with --no-build, the one in the sources may be newer.)
+VERSION="$(cat "$BUILT/kernel/default")"
 LATEST=""
 if [[ -z "$OUTPUT" ]]; then
 	OUTPUT="$BIN/dragonos-live-$VERSION-$(date +%Y%m%d-%H%M%S).drd"
@@ -67,9 +65,9 @@ trap 'rm -rf "$WORK"' EXIT
 ROOT="$WORK/root"
 mkdir -p "$ROOT"/{boot,bin,lib,etc,home} "$ROOT"/mnt/{host,disk}
 
-# The libraries and the programs, as packages: arc then knows what is installed (/arc/installed).
+# The libraries, the kernel and the programs, as packages: arc then knows what is installed (/arc/installed).
 # (The folders in the sources, not all of ds-out: it may still have programs that were deleted.)
-PACKAGES=("$REPO_ROOT"/extra/ds/libs/{libcore,libstd}/package.txt)
+PACKAGES=("$REPO_ROOT"/extra/ds/{libs/libcore,libs/libstd,dragon-os}/package.txt)
 for main in "$PROGRAMS"/*/main.ds; do
 	description="$(dirname "$main")/package.txt"
 	[[ -f "$description" ]] || die "$description is missing: the live image is made of packages"
@@ -100,7 +98,7 @@ IMAGE="$WORK/live.drd"
 MIB=1048576
 BOOT_SIZE=$MIB
 # The system: its files, a quarter more for the file system's own needs, in whole MiB.
-BYTES=$(cat "$BUILT/dragon-os.bin" $(find "$ROOT" -type f) | wc -c)
+BYTES=$(cat $(find "$ROOT" -type f) | wc -c)
 SYSTEM_SIZE=$(( ((BYTES + BYTES / 4) / MIB + 1) * MIB ))
 
 disk new-vdisk "$IMAGE" $((4096 + BOOT_SIZE + SYSTEM_SIZE))
@@ -112,7 +110,6 @@ disk dfs "$IMAGE" 2 mkfs --label "DragonOS Live"
 for dir in boot bin lib etc home mnt arc; do
 	disk dfs "$IMAGE" 2 put -r "$ROOT/$dir" "/$dir"
 done
-disk dfs "$IMAGE" 2 install-kernel "$BUILT/dragon-os.bin"
 disk dfs "$IMAGE" 1 fsck
 disk dfs "$IMAGE" 2 fsck
 

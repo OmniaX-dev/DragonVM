@@ -34,7 +34,7 @@
 #   - the libraries: bin/ds/<group>/<name>/lib and extra/ds/<group>/<name>/lib
 #   - the BIOS: bin/dragon/bios.bin
 #   - Drake: bin/dragon/drake.bin (a DRX, as /init/boot.img on partition 1 of bin/dragon/disk.drd)
-#   - DragonOS: bin/dragon/dragon-os.bin (installed as the kernel of partition 2)
+#   - DragonOS: bin/dragon/dragon-os.bin (on partition 2 as /boot/kernels/<version>)
 #   - the shared libraries of DragonOS programs (dsc --lib --shared: libcore.drl, libstd.drl, see
 #     other/info/dragon.html#os-dynlink): next to the .dlib files, and on DragonOS's partition (2) as
 #     /lib/<name>.drl; their disassembly in bin/disassembly (ddb places it where they are loaded)
@@ -173,7 +173,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -233,8 +233,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 																									${DS_RUN_DIR}/disassembly/
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 1 mkdir -p /init
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 1 put dragon/drake.bin /init/boot.img
-		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 install-kernel dragon/dragon-os.bin
-		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /boot
+		COMMAND ${CMAKE_COMMAND} -DKERNEL=${OUT}/dragon-os.bin -DSOURCE=${DS_SOURCE_DIR}/dragon-os -DOUT=${OUT}/kernel -P ${CMAKE_SOURCE_DIR}/cmake/KernelPackage.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DKERNELS=${OUT}/kernel -P ${CMAKE_SOURCE_DIR}/cmake/PutKernel.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /lib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBCORE_DRL} /lib/libcore.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBSTD_DRL} /lib/libstd.drl

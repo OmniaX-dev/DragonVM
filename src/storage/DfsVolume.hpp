@@ -82,6 +82,9 @@ namespace dragon
 				static String typeName(u16 mode);
 				static String errorText(dfs::i32 error);
 
+				// The kernel that Drake has first in its menu: the one that /boot/kernels/default names, or
+				// the newest one there, or /boot/kernel0. Empty: none.
+				String defaultKernel(void);
 				// A kernel0 from a host file, as Drake loads it from /boot/kernel0: without the header
 				// of the raw ones (--header KERNEL0_BOOT), and at most as big as Drake takes.
 				static bool loadKernel(const String& hostPath, stdvec<u8>& outData, String& outError);

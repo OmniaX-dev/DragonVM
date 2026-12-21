@@ -1,7 +1,8 @@
 // The kernel's name and version: major.minor.patch. Raise it when the kernel changes: patch for a fix,
-// minor for something new, major when programs that were made for the older one stop working.
+// minor for something new, major when programs that were made for the older one stop working. Then raise
+// it in package.txt too: the build checks that they are the same.
 //
-// Shown when it starts and on the panic screen, and programs read it from /dev/version. The live
-// image's file name has it too: other/make_live_image.sh finds it in the compiled kernel, so it has to
-// stay one string, like this.
+// Shown when it starts and on the panic screen, and programs read it from /dev/version. The build reads
+// it from here (cmake/KernelPackage.cmake): it's the kernel's file name in /boot/kernels, so this line has to
+// stay as it is.
 const KERNEL_RELEASE: string = "DragonOS 0.1.0";

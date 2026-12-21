@@ -676,11 +676,9 @@ namespace dragon
 					dfs::resize_plan(vol.get(), cast<u32>(std::min<u64>(part.size, max_dfs_size())), info);
 					c.minSize = info.min_size;
 					dfs::Inode kernel;
-					if (vol.stat("/boot/kernel0", kernel) == dfs::Ok && (kernel.mode & dfs::ModeTypeMask) == dfs::ModeFile)
-					{
-						c.hasKernel = true;
+					c.kernel = vol.defaultKernel();
+					if (c.kernel != "" && vol.stat(c.kernel, kernel) == dfs::Ok)
 						c.kernelSize = kernel.size;
-					}
 					dfs::Inode image;
 					if (vol.stat(data::DPTStructure::InitImagePath, image) == dfs::Ok && (image.mode & dfs::ModeTypeMask) == dfs::ModeFile)
 					{
@@ -1011,11 +1009,11 @@ namespace dragon
 			else
 				m_fsInfo.addRow("Pending", "Moves with the partition", WarningColor);
 		}
-		if (c->hasKernel)
-			m_fsInfo.addRow("Boot", String("/boot/kernel0 (").add(storage::formatSize(c->kernelSize)).add(")").add(part.hasFlag(0) && c->bootHeader ? ": Drake can boot it" : (c->bootHeader ? ": set the boot flag" : ": no boot header (Files: Install kernel)")),
-							part.hasFlag(0) && c->bootHeader ? SuccessColor : WarningColor);
+		if (c->kernel != "")
+			m_fsInfo.addRow("Boot", String(c->kernel).add(" (").add(storage::formatSize(c->kernelSize)).add(")").add(part.hasFlag(data::DPTStructure::tFlags::Boot) ? ": Drake can boot it" : ": set the boot flag"),
+							part.hasFlag(data::DPTStructure::tFlags::Boot) ? SuccessColor : WarningColor);
 		else if (part.hasFlag(data::DPTStructure::tFlags::Boot))
-			m_fsInfo.addRow("Boot", "No /boot/kernel0", DimColor);
+			m_fsInfo.addRow("Boot", "No kernel in /boot/kernels", DimColor);
 		// The init partition: the boot and init flags, /init/boot.img.
 		const bool init = part.hasFlag(data::DPTStructure::tFlags::Init);
 		const bool boot = part.hasFlag(data::DPTStructure::tFlags::Boot);

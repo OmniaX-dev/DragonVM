@@ -225,6 +225,48 @@ namespace dragon
 
 		inline static constexpr u32 BootHeaderSize { 32 };
 
+		String DfsVolume::defaultKernel(void)
+		{
+			const String folder = "/boot/kernels";
+			auto l_isFile = [this](const String& path) {
+				dfs::Inode node;
+				return stat(path, node) == dfs::Ok && (node.mode & dfs::ModeTypeMask) == dfs::ModeFile;
+			};
+			stdvec<u8> text;
+			if (readFile(joinPath(folder, "default"), text) >= 0)
+			{
+				const String name = String(std::string(text.begin(), text.end())).trim();
+				if (name != "" && l_isFile(joinPath(folder, name)))
+					return joinPath(folder, name);
+			}
+			// (The versions are the names: 0.10.0 is newer than 0.9.0.)
+			auto l_numbers = [](const std::string& version) {
+				stdvec<u32> numbers(1, 0);
+				for (const char c : version)
+				{
+					if (c >= '0' && c <= '9')
+						numbers.back() = numbers.back() * 10 + (c - '0');
+					else
+						numbers.push_back(0);
+				}
+				return numbers;
+			};
+			stdvec<Entry> entries;
+			std::string newest = "";
+			if (list(folder, entries) >= 0)
+			{
+				for (const auto& entry : entries)
+				{
+					const std::string name = entry.name.cpp_str();
+					if (!entry.isDir() && !name.empty() && name[0] >= '0' && name[0] <= '9' && (newest.empty() || l_numbers(name) > l_numbers(newest)))
+						newest = name;
+				}
+			}
+			if (!newest.empty())
+				return joinPath(folder, newest);
+			return l_isFile("/boot/kernel0") ? String("/boot/kernel0") : String("");
+		}
+
 		bool DfsVolume::loadKernel(const String& hostPath, stdvec<u8>& outData, String& outError)
 		{
 			const u32 MaxDrxKernelSize = 10 * 1048576;

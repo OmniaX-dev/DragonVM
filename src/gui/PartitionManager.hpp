@@ -80,7 +80,7 @@ namespace dragon
 		u64 freeBytes { 0 };
 		u32 minSize { 0 };			// the smallest size it can shrink to
 		bool bootHeader { false };	// the partition starts with the DPT boot header (F1 C4)
-		bool hasKernel { false };	// DFS: /boot/kernel0 is a file
+		String kernel { "" };		// DFS: the kernel that Drake starts; empty: none
 		u32 kernelSize { 0 };
 		bool hasInitImage { false };	// DFS: /init/boot.img is a file
 		u32 initImageSize { 0 };

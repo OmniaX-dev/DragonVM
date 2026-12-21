@@ -127,7 +127,7 @@ namespace dragon
 		l_button(m_importFolderButton, "Import folder...", "Copies a host folder (with everything in it) into the selected directory", 134, [this](void) { import_folder(); });
 		l_button(m_extractButton, "Extract...", "Copies the selected file, or directory with everything in it, to the host", 96, [this](void) { extract(); });
 		l_button(m_viewButton, "View", "Shows what is in the selected file (as a double click)", 64, [this](void) { view(); });
-		l_button(m_kernelButton, "Install kernel...", "Copies a kernel to /boot/kernel0, and writes the header that lets Drake boot this partition", 128, [this](void) { install_kernel(); });
+		l_button(m_kernelButton, "Install kernel...", "Copies a kernel to /boot/kernel0: Drake's menu has it next to the ones in /boot/kernels", 128, [this](void) { install_kernel(); });
 		x += 8;
 		l_button(m_deleteButton, "Delete", "Deletes the selected file, or directory with everything in it (click twice)", 84, [this](void) { remove(); });
 		addWidget(m_pathLine);
@@ -507,8 +507,8 @@ namespace dragon
 			return dfs::Ok;
 		}, error);
 		m_details.addRow("Blocks", blocks, DimColor);
-		if (node->path == "/boot/kernel0")
-			m_details.addRow("Boot", "Drake loads this file at 0x01410000", SuccessColor);
+		if (node->path == "/boot/kernel0" || (!node->entry.isDir() && storage::DfsVolume::parentPath(node->path) == "/boot/kernels" && storage::DfsVolume::baseName(node->path) != "default"))
+			m_details.addRow("Boot", "A kernel: Drake's menu has it", SuccessColor);
 		m_nameInput.setText(node->path == "/" ? String("") : storage::DfsVolume::baseName(node->path));
 	}
 
