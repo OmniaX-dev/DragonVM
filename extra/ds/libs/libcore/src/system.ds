@@ -269,7 +269,8 @@ namespace std::video {
 
 	// Text16's colors in the default palette (the SDK's dr::DefaultPaletteText16): a cell's
 	// foreground / background, SetColors, std::video::Console's fg / bg. With a custom palette
-	// (SetPalette) the numbers are the custom palette's 16 colors instead.
+	// (SetPalette) the numbers are the custom palette's colors instead. These are the first 16 of 256:
+	// the others are in palette.ds (std::video::rgb(r, g, b) has the number of the nearest one).
 	const Colors: struct {
 		var Black: u8					= 0x00;
 		var Gray: u8					= 0x01;
@@ -293,6 +294,7 @@ namespace std::video {
 	const Palettes: struct {
 		var Custom: u8					= 0x00;		// the one SetPalette set
 		var Default: u8					= 0x01;		// the card's own (the colors above)
+		var Inherited: u8				= 0xFF;		// none of its own: see SetPalette
 	};
 
 	enum Commands: u32 {
@@ -304,11 +306,20 @@ namespace std::video {
 		PutCell = 0x06,						// arg: Cell*: one character cell (Text16)
 		PresentFrame = 0x07,				// arg: Frame*: whole rows of cells copied to the screen (Text16). Size 0: the
 											// frame at that address is going away, the text (/dev/tty) is back
-		SetPalette = 0x08,					// arg: Palette*: 16 colors; selects it (Text16)
-		SelectPalette = 0x09,				// arg: a built in palette's number (0: the custom one) (Text16)
+		SetPalette = 0x08,					// arg: Palette*: the first 16 colors of the caller's palette (see below)
+		SelectPalette = 0x09,				// arg: Palettes: which one the caller uses (see below)
 		GetVSyncCount = 0x0A,				// the screen redraws so far, 31 bits (any fd): see below
-		SetForeground = 0x0B				// arg: a pid (0: back to the owner): see below
+		SetForeground = 0x0B,				// arg: a pid (0: back to the owner): see below
+		SetPaletteColors = 0x0C				// arg: PaletteColors*: any of the 256 colors of the caller's palette (see below)
 	};
+
+	// Palettes. Each process may have one of its own (SetPalette, SetPaletteColors: it starts as the
+	// default one, and the colors not set stay), from any fd and at any time. The screen has it while the
+	// process is the foreground one: when it ends, or is suspended, the colors are what they were. A process
+	// without one has its parent's, and so on (a shell's palette is there for what it runs too). With none
+	// of them: the system's, which the owner sets, with the same commands from its controlling fd.
+	// SelectPalette: Default (the card's, whatever the parent has), Custom (its own again; InvalidArgument
+	// if it never set one) or Inherited (its own is gone).
 
 	// The foreground process: the one on the screen and at the keyboard. The owner names it with
 	// SetForeground(pid) (any process); the foreground process may pass it to one of its own
@@ -316,8 +327,8 @@ namespace std::video {
 	// is the foreground again (the shell gets the screen back), or the owner when there is none.
 	// SetForeground(0): the owner only. Nobody named: the owner is the foreground process.
 	//   - It may draw from any /dev/video fd (a read only one: it can't open the card for writing,
-	//     the owner has that): Clear, SetColors, SetCursor, PutCell, PresentFrame. The card's
-	//     settings (SetMode, SetPalette, SelectPalette) stay the owner's.
+	//     the owner has that): Clear, SetColors, SetCursor, PutCell, PresentFrame. The mode
+	//     (SetMode) stays the owner's.
 	//   - ReadKey: only the foreground process gets keys (the others: NotPermitted; one blocked in
 	//     ReadKey when the foreground changes wakes up with NotPermitted). No owner at all: anyone.
 	//   - Its last PresentFrame is remembered: when a process is the foreground one again (what it
@@ -330,8 +341,14 @@ namespace std::video {
 	// (31 bits: it wraps to 0 after 2^31 redraws, about a year at 60 a second; compare with !=.)
 
 	struct Rgb { var r: u8; var g: u8; var b: u8; };
-	// SetPalette's argument: the 16 colors of the custom palette (48 bytes, as the card reads them).
+	// SetPalette's argument: the first 16 colors of the palette (48 bytes, as the card reads them).
 	struct Palette { var colors: Rgb[16]; };
+	// SetPaletteColors' argument: colors first, first + 1, ... (at most up to 255).
+	struct PaletteColors {
+		var first: u32;
+		var count: u32;
+		var colors: u32;					// the address of count Rgbs
+	};
 
 	struct Info {
 		var mode: u8;						// Modes

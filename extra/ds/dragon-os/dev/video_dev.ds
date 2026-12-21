@@ -10,13 +10,16 @@
 //   - The foreground process (see std::video in system.ds) may also draw, from any fd: Clear,
 //     SetColors, SetCursor, PutCell, PresentFrame. So a program the shell runs opens the card for
 //     reading, builds a std::video::Console, and presents it while it is in the foreground. The
-//     card's settings (SetMode, SetPalette, SelectPalette) and write() stay the owner's.
+//     mode (SetMode) and write() stay the owner's.
 //     The same foreground process is the one ReadKey serves (dev/keyboard.ds).
 //     Each process's last PresentFrame is remembered: when it is the foreground process again (a
 //     program it ran ended or was suspended), the kernel shows that frame again (it is still in
 //     the process's memory), so a shell, or a resumed program, is back on the screen at once.
 //     With no frame, the screen shows the text (/dev/tty: vga's cells). Clear, SetColors,
 //     SetCursor, PutCell and write() are about that text: a frame covers it.
+//   - Any process may have a palette of its own (SetPalette, SetPaletteColors, SelectPalette): it's
+//     kept with the process, and on the card while the process is the foreground one, or a program
+//     that it runs and that has none (palette_owner). The owner sets the system's instead.
 //   - The processes never touch the card's registers themselves (their permission maps don't
 //     have its page). That matters: the registers hold addresses the card reads and writes
 //     (frames, a palette, the Text16Console struct ConsolePrintString updates), so a process
@@ -30,7 +33,9 @@
 
 namespace video {
 	var g_owner: u32 = 0;						// the pid whose fd controls the card (0: none)
-	var g_palette: std::video::Palette;			// SetPalette's colors (copied: the card reads them here)
+	var g_palette: std::video::Rgb[256];		// the system's own colors (copied: the card reads them here) ...
+	var g_palette_id: u8 = std::video::Palettes.Default;	// ... and whether it uses them, or the default ones
+	var g_shows_own: bool = false;				// the card has a process's palette
 	var g_vsync_count: u32 = 0;					// VSync interrupts so far (on_vsync)
 	var g_foreground: u32 = 0;					// named by SetForeground (0: nobody named: the owner is)
 
@@ -64,6 +69,100 @@ namespace video {
 		return p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie;
 	}
 
+	// ---- Palettes ----
+	inline sub default_colors(var out: std::video::Rgb*) {
+		for (var i: u32 = 0; i < 256; i++)
+			out[i] = std::video::default_color(cast<u8>(i));
+	}
+	sub init_palette() { default_colors(&g_palette[0]); }
+
+	// The process whose palette the screen has to have: the foreground one, or the nearest of those
+	// that started it that has one. null: the system's.
+	sub palette_owner() -> proc::Process* {
+		var p: proc::Process* = proc::find_process(foreground());
+		while (p != null) {
+			if (p->palette_choice != 0)
+				return p;
+			if (p->pid <= 1 or p->parent == 0)
+				return null;
+			p = proc::find_process(p->parent);
+		}
+		return null;
+	}
+	// That palette on the card. (Not always: from the system's to the system's is nothing to do.)
+	sub apply_palette(var always: bool) {
+		if (not dr::vga_is_text16())
+			return;
+		var p: proc::Process* = palette_owner();
+		if (p == null and not g_shows_own and not always)
+			return;
+		g_shows_own = p != null;
+		var id: u8 = p != null ? cast<u8>(p->palette_choice - 1) : g_palette_id;
+		var device = dr::vga_get_device();
+		if (id == std::video::Palettes.Custom) {
+			device->text16ColorCustomPaletteAddr = p != null ? p->palette : cast<u32>(&g_palette[0]);
+			device->text16ColorPaletteFirst = 0;
+			device->text16ColorPaletteCount = 256;
+			device->signal = dr::VGAText16ColorSignals.SetPaletteColors;
+			return;
+		}
+		device->palette = id;
+		device->signal = dr::VGAText16ColorSignals.SelectPalette;
+	}
+	// count colors (checked: at address in p's memory) from number first on: p's, or the system's.
+	sub set_colors(var p: proc::Process*, var system: bool, var first: u32, var count: u32, var address: u32) -> i32 {
+		if (first >= 256 or count == 0 or count > 256 - first)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_readable(&p->as, address, count * sizeof(std::video::Rgb)))
+			return std::SystemErrors.BadAddress;
+		var colors: std::video::Rgb* = &g_palette[0];
+		if (not system) {
+			if (p->palette == 0) {
+				p->palette = g_pages.alloc(1);
+				if (p->palette == 0)
+					return std::SystemErrors.NoMemory;
+				default_colors(cast<std::video::Rgb*>(p->palette));
+			}
+			colors = cast<std::video::Rgb*>(p->palette);
+		}
+		std::memcpy(&colors[first], cast<void*>(address), count * sizeof(std::video::Rgb));
+		if (system)
+			g_palette_id = std::video::Palettes.Custom;
+		else
+			p->palette_choice = std::video::Palettes.Custom + 1;
+		if (palette_owner() == (system ? null : p))
+			apply_palette(true);
+		return std::Ok;
+	}
+	sub select_palette(var p: proc::Process*, var system: bool, var id: u32) -> i32 {
+		if (system) {
+			g_palette_id = id == std::video::Palettes.Custom ? std::video::Palettes.Custom : std::video::Palettes.Default;
+			if (palette_owner() == null)
+				apply_palette(true);
+			return std::Ok;
+		}
+		if (id == std::video::Palettes.Inherited) {
+			free_palette(p);
+			return std::Ok;
+		}
+		if (id > std::video::Palettes.Default or (id == std::video::Palettes.Custom and p->palette == 0))
+			return std::SystemErrors.InvalidArgument;
+		p->palette_choice = cast<u8>(id + 1);
+		if (palette_owner() == p)
+			apply_palette(true);
+		return std::Ok;
+	}
+	// p has none any more (and the screen gets the one that is left, if it was on it).
+	sub free_palette(var p: proc::Process*) {
+		var shown: bool = palette_owner() == p;
+		p->palette_choice = 0;
+		if (p->palette != 0)
+			g_pages.free(p->palette, 1);
+		p->palette = 0;
+		if (shown)
+			apply_palette(true);
+	}
+
 	// The foreground changed: a blocked reader that isn't the foreground any more wakes with
 	// NotPermitted, and the new foreground process's last frame is shown again (if it has none,
 	// or it can't be shown any more: the text).
@@ -74,6 +173,7 @@ namespace video {
 		tty::foreground_changed();
 		if (not dr::vga_is_text16())
 			return;
+		apply_palette(false);
 		if (p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie) {
 			if (present(p, &p->last_frame) == std::Ok)
 				return;
@@ -83,7 +183,10 @@ namespace video {
 	}
 
 	// p ended (process_exit): see foreground_left.
-	inline sub process_ended(var p: proc::Process*) { foreground_left(p); }
+	inline sub process_ended(var p: proc::Process*) {
+		foreground_left(p);
+		free_palette(p);
+	}
 
 	// p ended or stopped: if it was the foreground process, its parent is now (a shell gets the
 	// screen back from the program it ran), or the owner when it has none left.
@@ -198,16 +301,26 @@ namespace video {
 			}
 		}
 
-		// Who is asking: the owner (its controlling fd), the foreground process (drawing only), or neither.
+		// Its own palette, whoever asks (the system's: from the controlling fd).
 		var owner: bool = (mode & std::fs::OpenMode.Write) != 0;
+		if (command == std::video::Commands.SetPalette)
+			return set_colors(p, owner, 0, 16, arg);
+		if (command == std::video::Commands.SetPaletteColors) {
+			if (not proc::user_readable(as, arg, sizeof(std::video::PaletteColors)))
+				return std::SystemErrors.BadAddress;
+			var range: std::video::PaletteColors = *cast<std::video::PaletteColors*>(arg);
+			return set_colors(p, owner, range.first, range.count, range.colors);
+		}
+		if (command == std::video::Commands.SelectPalette)
+			return select_palette(p, owner, arg);
+
+		// Who is asking: the owner (its controlling fd), the foreground process (drawing only), or neither.
 		var drawer: bool = owner or (g_foreground != 0 and g_foreground == p->pid);
 		if (command == std::video::Commands.SetForeground)
 			return set_foreground(p, owner, arg);
-		var settings: bool = command == std::video::Commands.SetMode or command == std::video::Commands.SetPalette or command == std::video::Commands.SelectPalette;
-		if (not (settings ? owner : drawer))
+		if (not (command == std::video::Commands.SetMode ? owner : drawer))
 			return std::ProcessErrors.NotPermitted;
 
-		var device = dr::vga_get_device();
 		var text16: bool = dr::vga_is_text16();
 		if (command == std::video::Commands.SetMode) {
 			if (arg != std::video::Modes.TextSingle and arg != std::video::Modes.Text16)
@@ -220,12 +333,12 @@ namespace video {
 			return std::Ok;
 		}
 		if (command == std::video::Commands.SetColors) {
-			vga::g_fg = cast<u8>(arg);					// (any index: the card's palettes have 256)
+			vga::g_fg = cast<u8>(arg);					// (any number: a palette has 256 colors)
 			vga::g_bg = cast<u8>(arg >> 8);
 			return std::Ok;
 		}
 		// The rest are Text16's.
-		if (command < std::video::Commands.SetCursor or command > std::video::Commands.SelectPalette)
+		if (command < std::video::Commands.SetCursor or command > std::video::Commands.PresentFrame)
 			return std::FileErrors.NotSupported;
 		if (not text16)
 			return std::FileErrors.NotSupported;
@@ -250,26 +363,13 @@ namespace video {
 			vga::g_changed = true;
 			return std::Ok;
 		}
-		if (command == std::video::Commands.PresentFrame) {
-			if (not proc::user_readable(as, arg, sizeof(std::video::Frame)))
-				return std::SystemErrors.BadAddress;
-			var frame: std::video::Frame = *cast<std::video::Frame*>(arg);		// (a copy: checked as it is used)
-			var r: i32 = present(p, &frame);
-			if (r == std::Ok)
-				p->last_frame = frame;
-			return r;
-		}
-		if (command == std::video::Commands.SetPalette) {
-			if (not proc::user_readable(as, arg, sizeof(std::video::Palette)))
-				return std::SystemErrors.BadAddress;
-			std::memcpy(&g_palette, cast<void*>(arg), sizeof(std::video::Palette));
-			device->text16ColorCustomPaletteAddr = cast<u32>(&g_palette);
-			device->signal = dr::VGAText16ColorSignals.SetCustomPalette;
-			return std::Ok;
-		}
-		// SelectPalette
-		device->palette = cast<u8>(arg);
-		device->signal = dr::VGAText16ColorSignals.SelectPalette;
-		return std::Ok;
+		// PresentFrame
+		if (not proc::user_readable(as, arg, sizeof(std::video::Frame)))
+			return std::SystemErrors.BadAddress;
+		var frame: std::video::Frame = *cast<std::video::Frame*>(arg);		// (a copy: checked as it is used)
+		var r: i32 = present(p, &frame);
+		if (r == std::Ok)
+			p->last_frame = frame;
+		return r;
 	}
 }

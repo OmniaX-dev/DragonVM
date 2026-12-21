@@ -232,7 +232,7 @@ namespace proc {
     sub process_pages(var p: Process*) -> u32 {
         if (p->state == ProcessState.Zombie or p->state == ProcessState.Dead)
             return KSTACK_PAGES;                                                            // (process_exit freed its address space)
-        var pages: u32 = dr::cpu::PermissionMapSize / PAGE_SIZE + KSTACK_PAGES + (p->env != 0 ? 1 : 0);
+        var pages: u32 = dr::cpu::PermissionMapSize / PAGE_SIZE + KSTACK_PAGES + (p->env != 0 ? 1 : 0) + (p->palette != 0 ? 1 : 0);
         for (var i: u32 = 0; i < p->as.count; i++) {
             if (p->as.regions[i].owned)
                 pages += p->as.regions[i].pages;

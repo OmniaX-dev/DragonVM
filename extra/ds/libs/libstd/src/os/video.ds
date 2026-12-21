@@ -22,8 +22,23 @@ namespace std::video {
 	}
 	inline sub put_cell(var fd: i32, var cell: const ref Cell) -> i32 { return std::fs::ioctl(fd, Commands.PutCell, cast<u32>(&cell)); }
 	inline sub present_frame(var fd: i32, var frame: const ref Frame) -> i32 { return std::fs::ioctl(fd, Commands.PresentFrame, cast<u32>(&frame)); }
+	// The program's own palette, on the screen while it is in the foreground (see system.ds). The colors
+	// of the default one, and how to find one by its red, green and blue: libcore's palette.ds.
 	inline sub set_palette(var fd: i32, var palette: const ref Palette) -> i32 { return std::fs::ioctl(fd, Commands.SetPalette, cast<u32>(&palette)); }
+	// Any of the 256: colors[0] is color number first, and so on.
+	inline sub set_palette(var fd: i32, var colors: const ref std::Vector<Rgb>, var first: u8 = 0) -> i32 {
+		if (colors.empty())
+			return std::Ok;
+		var range: PaletteColors = { first, colors.size(), cast<u32>(&colors[0]) };
+		return std::fs::ioctl(fd, Commands.SetPaletteColors, cast<u32>(&range));
+	}
+	inline sub set_palette_color(var fd: i32, var index: u8, var color: const ref Rgb) -> i32 {
+		var range: PaletteColors = { index, 1, cast<u32>(&color) };
+		return std::fs::ioctl(fd, Commands.SetPaletteColors, cast<u32>(&range));
+	}
 	inline sub select_palette(var fd: i32, var id: u8) -> i32 { return std::fs::ioctl(fd, Commands.SelectPalette, id); }
+	// No palette of its own any more.
+	inline sub reset_palette(var fd: i32) -> i32 { return select_palette(fd, Palettes.Inherited); }
 
 	// The process on the screen and at the keyboard (see system.ds): the owner names any process
 	// (0: itself again), the foreground process one of its own descendants. A shell, before

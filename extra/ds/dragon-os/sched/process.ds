@@ -97,6 +97,8 @@ namespace proc {
 		var stop_pending: bool;                 // stopped, and its parent hasn't been told yet (Wait with out_stopped)
 		var wait_stopped: u32;                  // blocked in Wait: its out_stopped (0: stops not wanted)
 		var last_frame: std::video::Frame;      // its last PresentFrame: shown again when it is the foreground process again (size 0: none)
+		var palette: u32;                       // its own palette: a page with 256 std::video::Rgbs (0: none; video_dev.ds)
+		var palette_choice: u8;                 // 0: none of its own, or the std::video::Palettes value + 1
 		var cwd: u8[dr::fs::MaxPath];           // its working directory, absolute and normalized (vfs::resolve_path; "": "/")
 		var env: u32;                           // its environment variables: a page of "NAME=value" texts, each with its 0 (env.ds; 0: none)
 		var env_size: u32;                      // the bytes used in it

@@ -1,0 +1,65 @@
+#include(system.ds)
+
+// The 256 colors of the card's default palette (Text16's colors are numbers from 0 to 255):
+//      0 - 15    std::video::Colors
+//     16 - 231   a cube: 16 + 36 * red + 6 * green + blue, each from 0 to 5 (0, 95, 135, 175, 215, 255)
+//    232 - 255   grays, from 8, 8, 8 to 238, 238, 238
+// (The same places as in the 256 color terminals.)
+//     con.fg(std::video::rgb(255, 120, 0))      the color nearest to it
+namespace std::video {
+	const FIRST_CUBE_COLOR: u32 = 16;
+	const FIRST_GRAY: u32 = 232;
+
+	// What color number index looks like in the default palette.
+	sub default_color(var index: u8) -> Rgb {
+		const NAMED: u8[] = {
+			0, 0, 0,		157, 157, 157,	255, 255, 255,	190, 38, 51,
+			224, 111, 139,	73, 60, 43,		164, 100, 34,	235, 137, 49,
+			247, 226, 107,	47, 80, 42,		68, 137, 26,	163, 206, 39,
+			27, 38, 50,		0, 87, 132,		49, 162, 242,	178, 220, 239
+		};
+		var i: u32 = index;
+		var out: Rgb = { 0, 0, 0 };
+		if (i < FIRST_CUBE_COLOR) {
+			out.r = NAMED[i * 3];
+			out.g = NAMED[i * 3 + 1];
+			out.b = NAMED[i * 3 + 2];
+		}
+		else if (i < FIRST_GRAY) {
+			i -= FIRST_CUBE_COLOR;
+			out.r = cube_level(i / 36);
+			out.g = cube_level(i / 6 % 6);
+			out.b = cube_level(i % 6);
+		}
+		else {
+			out.r = cast<u8>(8 + (i - FIRST_GRAY) * 10);
+			out.g = out.r;
+			out.b = out.r;
+		}
+		return out;
+	}
+	// A step of the cube (0 to 5) as the card shows it.
+	inline sub cube_level(var step: u32) -> u8 { return cast<u8>(step == 0 ? 0 : 55 + step * 40); }
+	inline sub cube_step(var level: u32) -> u32 { return level < 48 ? 0 : (level < 115 ? 1 : (level - 35) / 40); }
+
+	// The number of the color in the default palette that is nearest to this one: from the cube or the
+	// grays, never one of the first 16. (Nor 255, which means "as it is" where text is printed.)
+	sub rgb(var r: u8, var g: u8, var b: u8) -> u8 {
+		var red: u32 = cube_step(r);
+		var green: u32 = cube_step(g);
+		var blue: u32 = cube_step(b);
+		var average: u32 = (cast<u32>(r) + g + b) / 3;
+		var gray_step: u32 = average < 8 ? 0 : (average - 3) / 10;
+		if (gray_step > 22)
+			gray_step = 22;
+		var gray_level: u8 = cast<u8>(8 + gray_step * 10);
+		var from_cube: u32 = distance(r, cube_level(red)) + distance(g, cube_level(green)) + distance(b, cube_level(blue));
+		var from_gray: u32 = distance(r, gray_level) + distance(g, gray_level) + distance(b, gray_level);
+		if (from_gray < from_cube)
+			return cast<u8>(FIRST_GRAY + gray_step);
+		return cast<u8>(FIRST_CUBE_COLOR + red * 36 + green * 6 + blue);
+	}
+	inline sub distance(var a: u32, var b: u32) -> u32 { return a > b ? (a - b) * (a - b) : (b - a) * (b - a); }
+	// The gray nearest to a brightness: 0 black, 255 white.
+	inline sub gray(var level: u8) -> u8 { return rgb(level, level, level); }
+}

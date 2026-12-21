@@ -220,14 +220,13 @@ namespace std::video {
 				this->m_cursor_y = new_y;
 			return *this;
 		}
+		// A std::video::Colors value, or any of the 256 (std::video::rgb).
 		sub fg(var col: u8) -> ref Console {
-			if (col < 16)
-				this->m_fg_col = col;
+			this->m_fg_col = col;
 			return *this;
 		}
 		sub bg(var col: u8) -> ref Console {
-			if (col < 16)
-				this->m_bg_col = col;
+			this->m_bg_col = col;
 			return *this;
 		}
 		sub store_fg() -> ref Console { this->m_stored_fg_col = this->m_fg_col; return *this; }

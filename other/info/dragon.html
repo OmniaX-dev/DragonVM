@@ -4124,7 +4124,7 @@ The card's registers, from `0x01000900`. Words are big endian, as everywhere.
 | `0x04` | 1 | `TextSingleChar` | single | The character for signals `0x02` and `0x03` |
 | `0x05` | 1 | `TextSingleInvert` | single | Not 0: characters are added with their two colors swapped |
 | `0x08` | 4 | `TextSingleStr` | single | The string for signal `0x07` |
-| `0x24` | 4 | `Text16CustomPaletteAddr` | 16 | 48 bytes for signal `0x17` |
+| `0x24` | 4 | `Text16CustomPaletteAddr` | 16 | The colors for signals `0x17` and `0x19`: 3 bytes each |
 | `0x28` | 4 | `Text16ConsoleAddr` | 16 | A `Text16Console` for signal `0x15` |
 | `0x2C` | 4 | `ClearSoftwareBufferAddr` | 16 | A frame in RAM that signal `0xE1` clears too. 0: none |
 | `0x30` | 4 | `Text16Str` | 16 | The string for signals `0x13` and `0x15` |
@@ -4132,6 +4132,8 @@ The card's registers, from `0x01000900`. Words are big endian, as everywhere.
 | `0x38` | 4 | `Text16FrameAddr` | 16 | A frame in RAM for signals `0x14` and `0x16` |
 | `0x3C` | 4 | `Text16FrameSize` | 16 | Its size in bytes: whole rows |
 | `0x40` | 4 | `Text16FrameYOffset` | 16 | The row of it that goes to the top of the screen |
+| `0x44` | 4 | `Text16PaletteFirst` | 16 | For signal `0x19`: the first color's number |
+| `0x48` | 4 | `Text16PaletteCount` | 16 | For signal `0x19`: how many colors |
 | `0x7C` | 4 | `Flags` | | bit 0 double buffering, bit 1 [redraws disabled](#vm-redraw/holding-the-redraws-back) |
 | `0x80` | 4 | `MemoryControllerX` | 16 | The cell for signal `0x11`: column, |
 | `0x84` | 4 | `MemoryControllerY` | 16 | row, |
@@ -4163,8 +4165,9 @@ The card's registers, from `0x01000900`. Words are big endian, as everywhere.
 | `0x14` | `CopyFrame` | | Copies a frame from RAM |
 | `0x15` | `ConsolePrintString` | | Prints `Text16Str` in a [console](#vm-text16/consoles) |
 | `0x16` | `CopyFrameAndSwap` | now | `0x14`, then `0x10` |
-| `0x17` | `SetCustomPalette` | asks | Loads 16 colors and selects them |
+| `0x17` | `SetCustomPalette` | asks | Loads the first 16 colors of the custom [palette](#vm-text16), and selects it |
 | `0x18` | `SelectPalette` | asks | Selects the palette whose ID is in `Palette` |
+| `0x19` | `SetPaletteColors` | asks | Loads `Text16PaletteCount` colors of the custom palette, from number `Text16PaletteFirst` on, and selects it. More than 256: nothing happens |
 | `0xE1` | `ForceClearScreen` | asks | Fills the screen with one cell |
 | `0xE2` | `ForceRedrawScreen` | now | Only a redraw |
 
@@ -4265,14 +4268,14 @@ Changing three quarters of the screen now costs the stores, plus four instructio
 `Text16FrameYOffset` treats the frame as a ring: that row of the frame is shown at the top, and after its last row comes its first. Scrolling a text screen is then adding 1 to a number and clearing one row, instead of moving 7 KiB. `Text16Console` is built on this.
 
 ::: The palettes
-Colors are indexes from 0 to 15 into the current palette.
+Colors are indexes from 0 to 255 into the current palette. (The mode is called *16 colors* because that's what it started with, and the first 16 are the ones with names.)
 
 | ID | Palette |
 |---|---|
 | 0 | The custom one. It starts as a copy of the default |
 | 1 | The default |
 
-The default palette (`dr::DefaultPaletteText16`, `std::video::Colors`):
+The first 16 of the default palette (`dr::DefaultPaletteText16`, `std::video::Colors`):
 
 | | Name | Red, green, blue | | Name | Red, green, blue |
 |---|---|---|---|---|---|
@@ -4285,9 +4288,18 @@ The default palette (`dr::DefaultPaletteText16`, `std::video::Colors`):
 | 6 | `DarkOrange` | 164, 100, 34 | 14 | `LightBlue` | 49, 162, 242 |
 | 7 | `Orange` | 235, 137, 49 | 15 | `Sky` | 178, 220, 239 |
 
-To use other colors, put 16 × 3 bytes (red, green, blue) in memory, write their address to `Text16CustomPaletteAddr`, and signal `0x17`: they're copied into palette 0, which becomes the current one. To go back, write 1 to `Palette` and signal `0x18`. An ID that doesn't exist selects the default, and `Palette` always reads as the one in use.
+The others are where the 256 color terminals have them:
 
-Cells keep their indexes, so a new palette recolors what's already on the screen. Which palette a machine starts with is `16Color_Palette` in its file.
+| | |
+|---|---|
+| 16 – 231 | A cube: `16 + 36 × red + 6 × green + blue`, each from 0 to 5, which are the levels 0, 95, 135, 175, 215 and 255 |
+| 232 – 255 | 24 grays, from 8, 8, 8 to 238, 238, 238, in steps of 10 |
+
+`std::video::rgb(r, g, b)` has the number of the color nearest to one, `std::video::gray(level)` that of a gray, and `std::video::default_color(number)` the other way around. They are in libcore, so the kernel has them too.
+
+To use other colors, put 16 × 3 bytes (red, green, blue) in memory, write their address to `Text16CustomPaletteAddr`, and signal `0x17`: they're copied into the first 16 colors of palette 0, which becomes the current one. For any of the 256, write the first one's number to `Text16PaletteFirst`, how many to `Text16PaletteCount`, and signal `0x19`. To go back, write 1 to `Palette` and signal `0x18`. An ID that doesn't exist selects the default, and `Palette` always reads as the one in use.
+
+Cells keep their indexes, so a new palette recolors what's already on the screen. Which palette a machine starts with is [`display.palette`](#vm-config) in its file.
 :::
 
 ::: Double buffering
@@ -5054,7 +5066,7 @@ Only `cmos` and one disk are required.
 | `display.rows` | 21 | The lines of text: from 20 to 100. If the whole screen is larger than your monitor, the window shows it smaller |
 | `display.redraw_rate` | 10 | Redraws, and [VSync](#vm-redraw) interrupts, per second: from 1 to 255 |
 | `display.single_color` | green on dark gray | The teletype mode's `foreground` and `background`: `#RRGGBB` or `#RRGGBBAA` |
-| `display.palette` | 0 | The 16 color palette the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
+| `display.palette` | 0 | The [palette](#vm-text16) the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
 | `display.effects` | `false` | `crt` and `bloom`, the look of an old monitor. They need shader support |
 | `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
@@ -5584,6 +5596,8 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x01000938` | Video: `Text16FrameAddr` |
 | `0x0100093C` | Video: `Text16FrameSize` |
 | `0x01000940` | Video: `Text16FrameYOffset` |
+| `0x01000944` | Video: `Text16PaletteFirst` |
+| `0x01000948` | Video: `Text16PaletteCount` |
 | `0x0100097C` | Video: `Flags` |
 | `0x01000980` | Video: `MemoryControllerX` |
 | `0x01000984` | Video: `MemoryControllerY` |
@@ -5786,7 +5800,7 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question.
 
 The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and the programs in the list `other/live_image_packages.txt`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
 
-The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake` and `midimon`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
+The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon` and `palette`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
 
 | Partition | Label | |
 |---|---|---|
@@ -6116,7 +6130,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.5.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.6.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6237,9 +6251,10 @@ The terminal works there too, but the card keeps the text: there are no colors, 
 <script type="text/x-dsdoc" data-part="os" data-id="os-jobs" data-group="DragonOS" data-title="The foreground, Ctrl+F1 and Ctrl+F2">
 There's one screen and one keyboard. They belong to the **foreground process**: only it gets keys, and only it can draw. Everybody else can run, but isn't seen.
 
-- The process that opened `/dev/video` for writing is its **owner**. That's dinit. It alone changes the mode and the palette.
+- The process that opened `/dev/video` for writing is its **owner**. That's dinit. It alone changes the mode.
 - The owner hands the foreground to another process when it spawns it (`std::spawn(path, args, true)`), or later with `std::video::set_foreground`. The foreground process can pass it on to its own descendants: that's how the [shell](#os-shell) runs a program.
 - When the foreground process ends or is suspended, its **parent** is in the foreground again.
+- A program can have a [palette](#std-console) of its own. The screen has it while the program is in the foreground, so its colors never stay behind.
 
 ## The system keys
 
@@ -6552,11 +6567,13 @@ Only the foreground process can read, and only one at a time waits. The call say
 
 With no frame on the screen, it shows the [terminal's](#os-tty) text. `Clear`, `SetColors`, `SetCursor` and `PutCell` are about that text.
 
-| | `SetMode`, palettes | Drawing | `GetInfo`, VSync count |
+| | `SetMode` | Drawing | `GetInfo`, VSync count, its own palette |
 |---|---|---|---|
-| The owner (dinit) | ✓ | only in the foreground | ✓ |
+| The owner (dinit) | ✓ | ✓ | ✓ (the palette: the system's) |
 | The foreground process | | ✓ | ✓ |
 | Everybody else | | | ✓ |
+
+**Palettes** are kept with the process (a page, if it has one). When the foreground changes, the kernel gives the card the new process's, or, if it has none, the nearest one of its parent, that one's parent, and so on. So what a shell sets is there for the programs it runs too. With none, it's the system's: the default one, unless the owner sets another. A process that ends, or crashes, takes its palette with it.
 
 ::: The serial port
 `/dev/serial` (`dev/serial_dev.ds`): the [port](#vm-serial) as a stream of bytes. One descriptor at a time (`Busy`), because a byte that's read is gone. Opening enables the port and empties it, closing disables it. If the machine file binds nothing, `Open` gives `NotConnected`.
@@ -6605,10 +6622,11 @@ What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers 
 | 5 | `SetCursor` | `x \| y << 16` | For printing |
 | 6 | `PutCell` | `Cell*`: character, foreground, background, x, y | |
 | 7 | `PresentFrame` | `Frame*`: address, size, first row | Shows a whole frame at once: the way to draw. Size 0: the frame at that address is gone, and the terminal is back |
-| 8 | `SetPalette` | `Palette*`: 16 × (r, g, b) | Owner only |
-| 9 | `SelectPalette` | 0 the custom one, 1 the default | Owner only |
+| 8 | `SetPalette` | `Palette*`: 16 × (r, g, b) | The first 16 colors of the process's own [palette](#os-io/the-screen). From the owner: the system's |
+| 9 | `SelectPalette` | 0 its own, 1 the default, 255 none of its own | `InvalidArgument`: it never set one |
 | 10 | `GetVSyncCount` | | Returns how many redraws there have been |
 | 11 | `SetForeground` | A pid, or 0 for the owner | See [The foreground](#os-jobs) |
+| 12 | `SetPaletteColors` | `PaletteColors*`: first number, how many, address | As 8, any of the 256. Since kernel 0.6.0 |
 
 ## /dev/serial
 
@@ -6744,6 +6762,7 @@ while (running) {
 | `/bin/ping` | Whether a web server answers, and how fast: `ping [-c count] [-i milliseconds] <host>`. It sends HTTP requests, not ICMP echoes, because HTTP is all the [network card](#vm-network) does |
 | `/bin/hydra` | The text editor, with vim's modes: `hydra [file]`. If the file doesn't exist, the first save makes it. [Its keys](#os-list/the-keys-of-hydra) |
 | `/bin/snake` | The game. Menus, animation, `std::video::Console` |
+| `/bin/palette` | The 256 colors with their numbers. `r`, `g`, `b` change one, `a` moves them all: an example of a program with its own [palette](#std-console) |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
@@ -9213,7 +9232,7 @@ A `std::video::Console` draws into memory. **Nothing is visible until `present()
 | `get_console_width()`, `get_console_height()`, `get_cursor_x()`, `get_cursor_y()` | |
 | `has_error()`, `get_error()`, `device_result()`, `clear_error()` | What went wrong: subs don't return errors, so that they can be chained |
 
-The colors are in `std::video::Colors`: `Black`, `Gray`, `White`, `Red`, `Pink`, `Brown`, `DarkOrange`, `Orange`, `Yellow`, `DarkGreen`, `Green`, `Lime`, `DarkBlue`, `Blue`, `LightBlue`, `Sky`.
+The colors are in `std::video::Colors`: `Black`, `Gray`, `White`, `Red`, `Pink`, `Brown`, `DarkOrange`, `Orange`, `Yellow`, `DarkGreen`, `Green`, `Lime`, `DarkBlue`, `Blue`, `LightBlue`, `Sky`. There are 240 more: `fg(std::video::rgb(255, 120, 0))` takes the one nearest to that orange, and `std::video::gray(90)` a gray. `/bin/palette` shows [all of them](#vm-text16). With `std::out.fg` they work too, except 255, which leaves the color as it is.
 
 For frames and boxes, `std::data::ASCII` has the line characters by name.
 
@@ -9222,20 +9241,24 @@ For frames and boxes, `std::data::ASCII` has the line characters by name.
 :::
 
 ::: The device itself
-`std::video` also has a sub for each [command of /dev/video](#os-ioctl): `get_info`, `set_mode`, `clear`, `set_colors`, `set_cursor`, `put_cell`, `present_frame`, `set_palette`, `select_palette`, `set_foreground`, `vsync_count`.
+`std::video` also has a sub for each [command of /dev/video](#os-ioctl): `get_info`, `set_mode`, `clear`, `set_colors`, `set_cursor`, `put_cell`, `present_frame`, `set_palette`, `set_palette_color`, `select_palette`, `reset_palette`, `set_foreground`, `vsync_count`.
 :::
 
 ::: Own colors
-The screen's owner can change all 16:
+A program can change what the 256 numbers look like, for as long as it's on the screen:
 
 ```ds
-var palette: std::video::Palette;
-palette.colors[0].r = 20;   palette.colors[0].g = 20;   palette.colors[0].b = 30;
+var orange: std::video::Rgb = { 255, 140, 20 };
+std::video::set_palette_color(video, 3, orange);          // color 3 (Red) is orange now
+
+var colors: std::Vector<std::video::Rgb>;                 // or many at once: 16, 17, 18 ...
 …
-std::video::set_palette(video, palette);
+std::video::set_palette(video, colors, 16);
+
+std::video::reset_palette(video);                         // none of its own any more
 ```
 
-That's allowed only for the process that opened `/dev/video` for writing.
+What's on the screen already changes too, so a palette can fade or move without drawing again. Any descriptor of `/dev/video` will do, also one that's only for reading. The palette starts as the default one, and is only the program's own: when it ends or is suspended, the others see their colors again, and programs that it starts have it too, unless they set one. `std::video::set_palette(video, palette)` with a `std::video::Palette` sets the first 16.
 :::
 </script>
 

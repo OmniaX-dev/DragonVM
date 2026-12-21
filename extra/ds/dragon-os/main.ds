@@ -53,6 +53,7 @@ sub print_logo() {
 sub main(var argc: i32, var argv: string*) -> i32 {
 	init_interrupt_vector();
 	vga::init_video();
+	video::init_palette();
 	kernel_assert(argc > 2, "Missing arguments to load the kernel.");
 	print_logo();
 	init_allocator(argc, argv);

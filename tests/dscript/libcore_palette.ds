@@ -1,0 +1,24 @@
+// The 256 colors of the default palette (libcore's palette.ds): what each looks like, and the number of
+// the one nearest to a color.
+// expect-rv: 0
+#import("libcore")
+
+sub is(var index: u8, var r: u32, var g: u32, var b: u32) -> bool {
+	var c: std::video::Rgb = std::video::default_color(index);
+	return c.r == r and c.g == g and c.b == b;
+}
+
+sub main() -> i32 {
+	if (not is(std::video::Colors.Black, 0, 0, 0) or not is(std::video::Colors.Red, 190, 38, 51) or not is(std::video::Colors.Sky, 178, 220, 239)) return 1;
+	if (not is(16, 0, 0, 0) or not is(17, 0, 0, 95) or not is(22, 0, 95, 0) or not is(52, 95, 0, 0) or not is(231, 255, 255, 255)) return 2;
+	if (not is(232, 8, 8, 8) or not is(255, 238, 238, 238)) return 3;
+	// Each color's own number, or one that looks the same.
+	for (var i: u32 = 16; i < 255; i++) {
+		var c: std::video::Rgb = std::video::default_color(cast<u8>(i));
+		var n: u8 = std::video::rgb(c.r, c.g, c.b);
+		if (n < 16 or n == 255 or not is(n, c.r, c.g, c.b)) return cast<i32>(i);
+	}
+	if (std::video::rgb(255, 120, 0) != 208 or std::video::rgb(250, 5, 10) != 196) return 4;
+	if (std::video::gray(0) != 16 or std::video::gray(255) != 231 or std::video::gray(128) != 244 or std::video::gray(238) == 255) return 5;
+	return 0;
+}

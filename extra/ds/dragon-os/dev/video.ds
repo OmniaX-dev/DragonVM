@@ -68,6 +68,7 @@ namespace vga {
 	sub set_mode(var mode: u8) {
 		dr::vga_set_video_mode(mode);
 		dr::vga_enable_double_buffering(false);					// (Text16 only: nothing in TextSingle)
+		video::apply_palette(true);
 		clear();
 	}
 
