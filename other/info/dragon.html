@@ -6994,9 +6994,28 @@ For now each line is only a command: there's no `if` or anything like it yet. As
 | Backspace, Delete | Erase a character. With Ctrl: a word |
 | Up, Down | The commands before this one, and back |
 | Escape | An empty line |
+| Tab | [Completes](#os-shell/tab) the word |
 | Ctrl+V | Pastes the [clipboard](#std-clipboard). Several lines become one, with spaces, so nothing runs until you press Return |
 
 The commands are kept in `$HOME/.wingsh_history`, so they're still there the next time. The same command twice in a row is kept once, and one that starts with a space isn't kept. Once there are more than 500, the next shell that starts keeps the last 300.
+
+## Tab
+
+Tab completes the word at the cursor: the shell's own commands and the programs in `$PATH` for the first word, then files and directories. After `cd` it's only directories. A word that starts with `$`, or comes after `unset`, is a variable. Names that start with a `.` are only offered once you typed the `.`.
+
+If only one thing fits, it's put in the line. If there are several, the line goes on as far as they are the same, and a list of them appears below it:
+
+| In the list | |
+|---|---|
+| Tab, Shift+Tab | The next one, and the one before. It's put in the line as you go |
+| The arrows | The same, also up and down (Down goes into the list) |
+| Return | Takes the chosen one. Another Return runs the command |
+| Escape | The line as it was before the list |
+| Any other key | Goes on typing after the chosen one |
+
+The list uses the rows that are free below the line. If there aren't enough, the screen scrolls up to make room for a third of it, and a longer list scrolls in there: the last row then says where you are.
+
+Spaces and other special characters in a name get a `\`, or none if you started the word with a quote. If nothing starts with what you typed, small and capital letters count as the same: `cat read` finds `README.md`.
 
 ## Its own commands
 
@@ -7039,13 +7058,13 @@ Put addresses with `&` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 :::
 
 ::: How it's written
-`extra/ds/user_programs/wingsh`. `edit.ds` is where a command is typed: it reads the keys, draws the line, and has the history. Then the line goes through three files:
+`extra/ds/user_programs/wingsh`. `edit.ds` is where a command is typed: it reads the keys, draws the line and Tab's list, and has the history. `complete.ds` finds what Tab offers. Then the line goes through three files:
 
 1. `parse.ds` turns the text into a `Command`: its words, and the files.
-2. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`.
+2. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`, and its name to `BUILTINS`.
 3. `run.ds` finds a program, starts it in the foreground, and waits for it.
 
-`main.ds` has the loop, and at its top a list of what's missing (pipes, `&`, Tab, `*`, `;` and conditions) and where each would go.
+`main.ds` has the loop, and at its top a list of what's missing (pipes, `&`, `*`, `;` and conditions) and where each would go.
 :::
 </script>
 

@@ -1,7 +1,12 @@
 // builtins.ds - the shell's own commands: the ones that change the shell itself (a program could
 // only change its own working directory and variables), or that only the shell knows about (jobs).
 //
-// A new one: a sub like the others, and a line for it in run_builtin and in do_help.
+// A new one: a sub like the others, a line for it in run_builtin and in do_help, and its name in
+// BUILTINS.
+
+// Their names (what Tab offers for the first word: complete.ds).
+const BUILTINS: string[] = { "cd", "pwd", "echo", "set", "unset", "jobs", "fg", "history", "clear", "help", "exit" };
+const BUILTINS_COUNT: u32 = 11;
 
 // What each gets: the words (words[0] is the command itself), and where its text goes. What it
 // returns is the status.
@@ -50,6 +55,7 @@ sub do_help(var out: ref std::OutputStream) -> i32 {
 	out.println("clear                an empty screen");
 	out.println("exit [status]        ends the shell (Ctrl+D too)");
 	out.println("Any other command is a program: looked for in $PATH, or a path (./game).");
+	out.println("Tab completes commands, files and $NAMEs: again to go through the list, Return takes one.");
 	out.println("Files: < input  > output  >> added at the end  2> errors. Quotes: 'as it is'  \"with $NAME\"");
 	return STATUS_OK;
 }

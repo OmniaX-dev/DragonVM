@@ -6,6 +6,9 @@
 //     Escape                      an empty line
 //     Ctrl+V                      what is in the clipboard (its lines become one: nothing runs by itself)
 //     Ctrl+D                      on an empty line: the end ("exit")
+//     Tab                         completes the word: as far as there is only one way to go on, and a
+//                                 list of what fits under the line. In the list: Tab, Shift+Tab and the
+//                                 arrows choose, Return takes the chosen one, Escape goes back
 //
 // The terminal has its own, simpler line editing (what std::in.read_line gives). The shell reads
 // the keys itself instead, and draws the line on the terminal where the cursor was: each key only
@@ -15,6 +18,7 @@ const HISTORY_FILE: string = ".wingsh_history";		// in $HOME
 const HISTORY_MAX: u32 = 500;				// commands in the file: with more, when the shell starts,
 const HISTORY_KEEP: u32 = 300;				// only the last ones stay
 const LINE_MAX: u32 = 1000;					// characters in a line (it has to fit on the screen)
+const LIST_GAP: u32 = 2;					// between two names of Tab's list
 
 // The commands typed, the oldest first: in memory, and in a file that the next shell reads.
 struct History {
@@ -70,6 +74,19 @@ class LineEditor {
 	priv var m_rows: i32 = 25;
 	priv var m_drawn: u32 = 0;				// how many characters are on the screen
 
+	// Tab's list, under the line: rows of names, m_list_columns in each.
+	priv var m_list: Completion;
+	priv var m_open: bool = false;			// it is on the screen
+	priv var m_selected: i32 = -1;			// the one in the line (-1: none yet)
+	priv var m_before: std::String;			// the line without it ...
+	priv var m_before_at: u32 = 0;			// ... and its cursor
+	priv var m_list_width: u32 = 0;			// a name's cells
+	priv var m_list_columns: u32 = 1;
+	priv var m_list_y: i32 = 0;				// the screen's row where it starts
+	priv var m_list_height: u32 = 0;		// its rows on the screen
+	priv var m_list_shown: u32 = 0;			// how many of them have names (the last may say where we are)
+	priv var m_list_first: u32 = 0;			// the first row of names shown
+
 	sub new(var history: ref History) { m_history = &history; }
 
 	// A line, typed where the cursor is now (after the prompt), into out: 0, or EndOfFile (Ctrl+D).
@@ -100,14 +117,19 @@ class LineEditor {
 			}
 			if (r < 0)
 				break;
-			if (key.kind == std::KeyEventKinds.Pressed and (key.code == std::data::KeyCodes.Return or key.code == std::data::KeyCodes.KeyPadEnter))
-				break;
+			if (key.kind == std::KeyEventKinds.Pressed and (key.code == std::data::KeyCodes.Return or key.code == std::data::KeyCodes.KeyPadEnter)) {
+				if (not m_open or m_selected < 0)
+					break;
+				close_list();									// (the chosen one is in the line: another Return runs it)
+				continue;
+			}
 			if (is_ctrl(key, std::data::KeyCodes.LowerCase_d) and m_text.empty()) {
 				r = std::FileErrors.EndOfFile;
 				break;
 			}
 			handle(key);
 		}
+		close_list();
 		m_at = m_text.len();
 		place_cursor();
 		std::tty::show_cursor(fd, false);
@@ -121,6 +143,8 @@ class LineEditor {
 	}
 
 	priv sub handle(var key: const ref std::KeyEvent) {
+		if (m_open and handle_list(key))
+			return;
 		if (key.kind == std::KeyEventKinds.Text) {
 			if (key.code >= 32 and key.code != 127 and key.code <= 255 and m_text.len() < LINE_MAX)
 				insert(cast<u8>(key.code));
@@ -132,6 +156,7 @@ class LineEditor {
 			return;
 		}
 		switch (key.code) {
+			is std::data::KeyCodes.Tab { complete_word(); }
 			is std::data::KeyCodes.LeftArrow { move_to(word ? word_start() : (m_at > 0 ? m_at - 1 : 0)); }
 			is std::data::KeyCodes.RightArrow { move_to(word ? word_end() : m_at + 1); }
 			is std::data::KeyCodes.Home { move_to(0); }
@@ -209,6 +234,243 @@ class LineEditor {
 			replace(m_draft);
 		else
 			replace(m_history->lines[i]);
+	}
+
+	// ---- Tab ----
+	priv sub complete_word() {
+		var found: Completion;
+		if (not complete(m_text, m_at, found))
+			return;
+		m_before = m_text;
+		m_before_at = m_at;
+		m_list = found;
+		if (m_list.items.size() == 1) {
+			put(m_list.text_of(m_list.items[0]), m_list.to);
+			return;
+		}
+		// As far as they are all the same.
+		var common: std::String = m_list.common();
+		if (common.len() >= m_list.typed and not common.empty()) {
+			var quote_after: u32 = m_list.to - m_at;
+			put(m_list.text_of(common, m_list.items[0].kind, false), m_at);
+			m_list.to = m_at + quote_after;
+			m_before = m_text;
+			m_before_at = m_at;
+		}
+		m_selected = -1;
+		m_list_first = 0;
+		m_list_width = 0;
+		for (const ref item in m_list.items) {
+			if (item.name.len() > m_list_width)
+				m_list_width = item.name.len();
+		}
+		m_list_width += LIST_GAP;
+		if (m_list_width > cast<u32>(m_columns) - 1)
+			m_list_width = cast<u32>(m_columns) - 1;
+		m_list_columns = (cast<u32>(m_columns) - 1) / m_list_width;
+		show_list();
+	}
+	// A key while the list is there. false: it's for the line too (without the list then).
+	priv sub handle_list(var key: const ref std::KeyEvent) -> bool {
+		var count: i32 = cast<i32>(m_list.items.size());
+		var columns: i32 = cast<i32>(m_list_columns);
+		var chosen: bool = m_selected >= 0;
+		if (key.kind == std::KeyEventKinds.Text) {
+			// (A '/' after a directory: it has one already.)
+			var again: bool = chosen and key.code == '/' and m_at > 0 and m_text[m_at - 1] == '/';
+			close_list();
+			return again;
+		}
+		switch (key.code) {
+			is std::data::KeyCodes.Tab {
+				if (key.has(std::KeyModifiers.Shift))
+					choose(m_selected <= 0 ? count - 1 : m_selected - 1);
+				else
+					choose((m_selected + 1) % count);
+				return true;
+			}
+			is std::data::KeyCodes.DownArrow {
+				if (not chosen)
+					choose(0);
+				else if (m_selected + columns < count)
+					choose(m_selected + columns);
+				else if (m_selected / columns < (count - 1) / columns)
+					choose(count - 1);								// (the last row is shorter)
+				return true;
+			}
+			is std::data::KeyCodes.UpArrow {
+				if (chosen) {
+					if (m_selected >= columns)
+						choose(m_selected - columns);
+					return true;
+				}
+			}
+			is std::data::KeyCodes.RightArrow {
+				if (chosen) {
+					choose((m_selected + 1) % count);
+					return true;
+				}
+			}
+			is std::data::KeyCodes.LeftArrow {
+				if (chosen) {
+					choose(m_selected == 0 ? count - 1 : m_selected - 1);
+					return true;
+				}
+			}
+			is std::data::KeyCodes.Escape {
+				close_list();
+				set_line(m_before, m_before_at);
+				return true;
+			}
+			is std::data::KeyCodes.Home or std::data::KeyCodes.End or std::data::KeyCodes.Backspace or std::data::KeyCodes.Delete {}
+			else {
+				if (not key.has(std::KeyModifiers.Ctrl) or (key.code != std::data::KeyCodes.LowerCase_v and key.code != std::data::KeyCodes.UpperCase_V))
+					return false;									// (Shift alone, or a letter: its text comes next)
+			}
+		}
+		close_list();
+		return false;
+	}
+
+	// Item i of the list into the line.
+	priv sub choose(var i: i32) {
+		var old: i32 = m_selected;
+		m_selected = i;
+		var end: i32 = end_row();
+		var to: u32 = m_list.to;
+		put(m_list.text_of(m_list.items[cast<u32>(i)]), to);
+		if (not m_open or end_row() != end) {					// (the line has more rows now, or less)
+			show_list();
+			return;
+		}
+		var row: u32 = cast<u32>(i) / m_list_columns;
+		if (row < m_list_first or row >= m_list_first + m_list_shown)
+			draw_list();
+		else {
+			if (old >= 0)
+				draw_item(cast<u32>(old));
+			draw_item(cast<u32>(i));
+		}
+		end_list_drawing();
+	}
+	// m_before, with text instead of what is between m_list.from and to.
+	priv sub put(var text: const ref std::String, var to: u32) {
+		var line: std::String = m_before.new_substr(0, cast<i32>(m_list.from));
+		line.add(text);
+		var at: u32 = line.len();
+		if (text.endsWith(" ") and to < m_before.len() and m_before[to] == ' ')
+			to++;												// (one space is enough)
+		line.add(m_before.new_substr(to));
+		if (line.len() <= LINE_MAX)
+			set_line(line, at);
+	}
+	// Another line: only what isn't the same is drawn.
+	priv sub set_line(var text: const ref std::String, var at: u32) {
+		var from: u32 = 0;
+		while (from < text.len() and from < m_text.len() and text[from] == m_text[from])
+			from++;
+		if (m_open and end_row(text.len()) != end_row())
+			clear_list();										// (it would be in the way)
+		m_text = text;
+		m_at = at;
+		draw(from);
+	}
+
+	// The row where a line of that length ends.
+	priv sub end_row(var length: u32) -> i32 { return m_start_y + (m_start_x + cast<i32>(length)) / m_columns; }
+	priv sub end_row() -> i32 { return end_row(m_text.len()); }
+
+	// Under the line, in the rows that are left there. If those are too few, the screen goes up to make
+	// room for a third of it, or for the whole list when that is less.
+	priv sub show_list() {
+		var end: i32 = end_row();
+		if (end > m_rows - 1)
+			end = m_rows - 1;
+		var below: i32 = m_rows - 1 - end;
+		var most: i32 = m_rows - (end - m_start_y + 1);			// (all of the line stays on the screen)
+		var height: i32 = m_rows / 3 < most ? m_rows / 3 : most;
+		if (height < below)
+			height = below;
+		var rows: i32 = cast<i32>((m_list.items.size() + m_list_columns - 1) / m_list_columns);
+		if (height > rows)
+			height = rows;
+		if (height <= 0)
+			return;
+		if (height > below) {
+			std::tty::set_cursor(std::out.fd(), 0, cast<u32>(m_rows - 1));
+			for (var i: i32 = below; i < height; i++)
+				std::out.nl();
+			m_start_y -= height - below;
+			end -= height - below;
+		}
+		m_open = true;
+		m_list_y = end + 1;
+		m_list_height = cast<u32>(height);
+		m_list_shown = height < rows and height > 1 ? m_list_height - 1 : m_list_height;
+		draw_list();
+		end_list_drawing();
+	}
+	priv sub draw_list() {
+		if (m_selected >= 0) {
+			var row: u32 = cast<u32>(m_selected) / m_list_columns;
+			if (row < m_list_first)
+				m_list_first = row;
+			else if (row >= m_list_first + m_list_shown)
+				m_list_first = row - m_list_shown + 1;
+		}
+		var first: u32 = m_list_first * m_list_columns;
+		for (var i: u32 = first; i < first + m_list_shown * m_list_columns; i++)
+			draw_item(i);
+		if (m_list_shown == m_list_height)
+			return;
+		var rows: u32 = (m_list.items.size() + m_list_columns - 1) / m_list_columns;
+		var text: std::String = "rows ";
+		text.add(m_list_first + 1).add(" to ").add(m_list_first + m_list_shown).add(" of ").add(rows);
+		std::tty::set_cursor(std::out.fd(), 0, cast<u32>(m_list_y) + m_list_shown);
+		std::out.fg(std::video::Colors.Gray).print(text.addRightPadding(cast<u32>(m_columns) - 1));
+	}
+	// (Past the last one: spaces.)
+	priv sub draw_item(var i: u32) {
+		var row: u32 = i / m_list_columns - m_list_first;
+		std::tty::set_cursor(std::out.fd(), (i % m_list_columns) * m_list_width, cast<u32>(m_list_y) + row);
+		var text: std::String;
+		if (i < m_list.items.size()) {
+			const ref item = m_list.items[i];
+			text = item.name;
+			if (text.len() > m_list_width - LIST_GAP)
+				text.substr(0, cast<i32>(m_list_width - LIST_GAP));
+			var color: u8 = std::video::Colors.White;
+			if (item.kind == CompletionKinds.Directory) color = std::video::Colors.Sky;
+			else if (item.kind == CompletionKinds.Program) color = std::video::Colors.Lime;
+			else if (item.kind == CompletionKinds.Builtin) color = std::video::Colors.Yellow;
+			else if (item.kind == CompletionKinds.Variable) color = std::video::Colors.Orange;
+			if (cast<i32>(i) == m_selected) {
+				std::out.fg(std::video::Colors.Black).bg(color).print(text).bg(std::video::Colors.Black);
+				text = std::String::duplicateChar(' ', cast<u16>(m_list_width - text.len()));
+			}
+			else
+				std::out.fg(color);
+		}
+		std::out.print(text.addRightPadding(cast<i32>(i) == m_selected ? text.len() : m_list_width));
+	}
+	priv sub end_list_drawing() {
+		std::out.fg(std::video::Colors.White);
+		place_cursor();
+	}
+	// The screen without it.
+	priv sub clear_list() {
+		if (not m_open)
+			return;
+		m_open = false;
+		var blank: std::String = std::String::duplicateChar(' ', cast<u16>(m_columns - 1));
+		for (var i: u32 = 0; i < m_list_height; i++) {
+			std::tty::set_cursor(std::out.fd(), 0, cast<u32>(m_list_y) + i);
+			std::out.print(blank);
+		}
+	}
+	priv sub close_list() {
+		clear_list();
+		place_cursor();
 	}
 
 	// ---- Words: runs of letters, digits and _, or of symbols (as in hydra) ----

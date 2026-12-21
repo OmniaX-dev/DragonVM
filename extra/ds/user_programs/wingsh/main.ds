@@ -7,7 +7,8 @@
 // empty when it isn't there: commands, one a line, as if they were typed (set, cd, ...). With
 // WINGSH_DISABLE_WELCOME set (to anything), it doesn't say "type help" when it starts.
 //
-// edit.ds is where a command is typed: the keys, and the history (~/.wingsh_history).
+// edit.ds is where a command is typed: the keys, and the history (~/.wingsh_history). complete.ds
+// finds what Tab offers.
 // Then the line goes through three steps, one file each:
 //     1. parse.ds      the text becomes a Command: its words (quotes and $VARIABLES done), and the
 //                      files for > and <
@@ -19,7 +20,6 @@
 //     cmd | cmd              needs pipes in the kernel (and spawning several programs at once)
 //     cmd &                  a job that runs: spawn with foreground false, and look at the jobs that
 //                            ended before each prompt (std::process_list: Zombie, then std::wait)
-//     Tab                    completing names: a key in edit.ds's handle (std::fs::list_dir, $PATH)
 //     *.txt                  a word with a * becomes several (std::fs::list_dir), in parse_line
 //     cmd ; cmd, if, for     a real parser: parse_line's words would be its tokens
 #import("libstd")
@@ -41,6 +41,7 @@ var g_errors: i32 = 2;
 var g_where: std::String;
 
 #include(parse.ds)
+#include(complete.ds)
 #include(edit.ds)
 #include(run.ds)
 #include(builtins.ds)

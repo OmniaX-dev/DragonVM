@@ -1,0 +1,274 @@
+// complete.ds - what Tab can put in the line: which part of the line it is about, and what fits there.
+// (edit.ds shows it, and the user takes one.)
+//
+//     the first word          the shell's own commands, and the programs in $PATH's directories
+//     $NA                     variables
+//     after unset             variables, without the $
+//     after cd                directories
+//     any other, or a /       files and directories (those that start with a '.' only if asked for)
+//
+// Only the last part of a path is replaced ("$HOME/pro" becomes "$HOME/projects/"): what is before
+// it stays as it was typed. What was typed counts as it is, or, if nothing starts with it, with
+// capitals and small letters taken as the same.
+
+enum CompletionKinds: u8 { File = 0, Directory = 1, Program = 2, Builtin = 3, Variable = 4 }
+
+struct CompletionItem {
+	var name: std::String;					// what is shown (a directory: with a '/' at the end)
+	var kind: CompletionKinds = CompletionKinds.File;
+};
+
+struct Completion {
+	var items: std::Vector<CompletionItem>;	// sorted
+	var from: u32 = 0;						// the characters from..to - 1 of the line are replaced
+	var to: u32 = 0;
+	var quote: u8 = 0;						// the quote that is open at from (0: none)
+	var brace: bool = false;				// a ${NAME
+	var typed: u32 = 0;						// how much of the name was there (without quotes and \)
+
+	// The name as the line needs it. whole: it's the item, and not only how it starts: with what
+	// comes after it (a space, or the end of the quote or the braces).
+	sub text_of(var name: const ref std::String, var kind: CompletionKinds, var whole: bool) -> std::String {
+		var out: std::String;
+		if (kind == CompletionKinds.Variable) {
+			out = name;
+			if (whole and this->brace)
+				out.addChar('}');
+			return out;
+		}
+		for (var i: u32 = 0; i < name.len(); i++) {
+			var c: u8 = name[i];
+			if (this->quote == '\'') {
+				if (c == '\'')
+					out.add("'\\'");			// (the quote ends, a \', and it goes on)
+			}
+			else if (c == '\\' or c == '"' or c == '$' or (this->quote == 0 and (is_space(c) or is_special(c) or c == '\'' or (c == '#' and i == 0))))
+				out.addChar('\\');
+			out.addChar(c);
+		}
+		if (whole and kind != CompletionKinds.Directory) {
+			if (this->quote != 0)
+				out.addChar(this->quote);
+			out.addChar(' ');
+		}
+		return out;
+	}
+	sub text_of(var item: const ref CompletionItem) -> std::String { return this->text_of(item.name, item.kind, true); }
+
+	// What all the names start with.
+	sub common() -> std::String {
+		var out: std::String;
+		if (this->items.empty())
+			return out;
+		out = this->items[0].name;
+		for (const ref item in this->items) {
+			var n: u32 = 0;
+			while (n < out.len() and item.name[n] == out[n])
+				n++;
+			out.substr(0, cast<i32>(n));
+		}
+		return out;
+	}
+};
+
+sub to_lower(var c: u8) -> u8 { return c >= 'A' and c <= 'Z' ? c + 32 : c; }
+
+sub starts_with(var name: string, var start: const ref std::String, var any_case: bool) -> bool {
+	for (var i: u32 = 0; i < start.len(); i++) {
+		if (name[i] != start[i] and not (any_case and to_lower(name[i]) == to_lower(start[i])))
+			return false;							// (the name's 0 is never the same)
+	}
+	return true;
+}
+
+// Sorted, and without the ones that are there twice (a program in two directories of $PATH).
+sub add_item(var out: ref Completion, var name: const ref std::String, var kind: CompletionKinds) {
+	var first: u32 = 0;
+	var last: u32 = out.items.size();
+	while (first < last) {
+		var middle: u32 = (first + last) / 2;
+		if (out.items[middle].name < name)
+			first = middle + 1;
+		else
+			last = middle;
+	}
+	if (first < out.items.size() and out.items[first].name == name)
+		return;
+	var item: CompletionItem;
+	item.name = name;
+	item.kind = kind;
+	out.items.insert(first, item);
+}
+
+sub find_commands(var start: const ref std::String, var any_case: bool, var out: ref Completion) {
+	for (var i: u32 = 0; i < BUILTINS_COUNT; i++) {
+		if (starts_with(BUILTINS[i], start, any_case))
+			add_item(out, BUILTINS[i], CompletionKinds.Builtin);
+	}
+	var path: std::String;
+	std::env::get("PATH", path);
+	var directories: std::String::Tokens = path.tokenize(":");
+	while (directories.hasNext()) {
+		var entries: std::Vector<std::fs::DirEntry>;
+		std::fs::list_dir(directories.next(), entries);
+		for (const ref e in entries) {
+			if (e.type == std::fs::FileTypes.File and starts_with(&e.name[0], start, any_case))
+				add_item(out, &e.name[0], CompletionKinds.Program);
+		}
+	}
+}
+
+sub find_variables(var start: const ref std::String, var any_case: bool, var out: ref Completion) {
+	var all: std::Vector<std::String>;
+	std::env::list(all);
+	for (const ref entry in all) {
+		var name: std::String = entry.new_substr(0, entry.indexOf(cast<u8>('=')));
+		if (starts_with(name, start, any_case))
+			add_item(out, name, CompletionKinds.Variable);
+	}
+}
+
+sub find_files(var entries: const ref std::Vector<std::fs::DirEntry>, var start: const ref std::String, var any_case: bool, var only_directories: bool, var out: ref Completion) {
+	for (const ref e in entries) {
+		var name: std::String = &e.name[0];
+		if (name == "." or (name[0] == '.' and start[0] != '.') or (name == ".." and start != ".."))
+			continue;
+		var is_directory: bool = e.type == std::fs::FileTypes.Directory;
+		if ((only_directories and not is_directory) or not starts_with(name, start, any_case))
+			continue;
+		if (is_directory)
+			name.addChar('/');
+		add_item(out, name, is_directory ? CompletionKinds.Directory : CompletionKinds.File);
+	}
+}
+
+// What fits at the character `at` of the line, into out. false: nothing.
+sub complete(var line: const ref std::String, var at: u32, var out: ref Completion) -> bool {
+	// 1. The word it is in (or a new one), as parse_line sees the words.
+	var i: u32 = 0;
+	var start: u32 = 0;						// where the word starts
+	var words: u32 = 0;						// the words before it (without the files of > and <)
+	var first: std::String;					// the first of them
+	var is_file: bool = false;				// it is after a > or <
+	var slash: u32 = 0;						// just after its last '/' (or its start) ...
+	var quote: u8 = 0;
+	var slash_quote: u8 = 0;				// ... and the quote that is open there
+	var dollar: i32 = -1;					// its last $ that is a variable's
+	while (true) {
+		while (i < at and is_space(line[i]))
+			i++;
+		if (i < at and line[i] == '#')
+			return false;
+		if (i + 1 < at and line[i] == '2' and line[i + 1] == '>')
+			i++;
+		if (i < at and is_special(line[i])) {
+			is_file = line[i] == '<' or line[i] == '>';
+			if (not is_file)
+				words = 0;					// (cmd | cmd, one day)
+			i++;
+			continue;
+		}
+		start = i;
+		slash = i;
+		quote = 0;
+		slash_quote = 0;
+		dollar = -1;
+		while (i < at) {
+			var c: u8 = line[i];
+			if (quote == 0 and (is_space(c) or is_special(c)))
+				break;
+			i++;
+			if (quote != 0 and c == quote)
+				quote = 0;
+			else if (quote == 0 and (c == '\'' or c == '"'))
+				quote = c;
+			else if (c == '\\' and quote != '\'' and i < at)
+				i++;
+			else if (c == '$' and quote != '\'')
+				dollar = cast<i32>(i) - 1;
+			else if (c == '/') {
+				slash = i;
+				slash_quote = quote;
+			}
+		}
+		if (i >= at)
+			break;
+		if (not is_file) {
+			if (words == 0)
+				first = line.new_substr(start, cast<i32>(i));
+			words++;
+		}
+		is_file = false;
+	}
+	out.to = at;
+
+	// 2. A variable: the cursor is still in its name.
+	if (dollar >= 0) {
+		var name_at: u32 = cast<u32>(dollar) + 1;
+		var brace: bool = name_at < at and line[name_at] == '{';
+		if (brace)
+			name_at++;
+		var name: std::String = line.new_substr(name_at, cast<i32>(at));
+		if (name.empty() or std::env::is_name(name)) {
+			out.from = name_at;
+			out.brace = brace and line[at] != '}';
+			out.typed = name.len();
+			find_variables(name, false, out);
+			if (out.items.empty())
+				find_variables(name, true, out);
+			return not out.items.empty();
+		}
+	}
+
+	// 3. The last part of the word, and the path before it, without their quotes and variables.
+	var is_path: bool = slash != start;
+	if (slash_quote == 0 and quote != 0 and line[slash] == quote) {
+		slash++;							// (it starts with the quote that is open: that one stays)
+		slash_quote = quote;
+	}
+	out.from = slash;
+	out.quote = slash_quote;
+	var typed: std::String;
+	if (slash_quote != 0)
+		typed.addChar(slash_quote);
+	typed.add(line.new_substr(slash, cast<i32>(at)));
+	if (quote != 0)
+		typed.addChar(quote);
+	var directory: std::String = line.new_substr(start, cast<i32>(slash));
+	if (slash_quote != 0)
+		directory.addChar(slash_quote);
+	var name: std::String;
+	var path: std::String;
+	var problem: std::String;
+	var quoted: bool = false;
+	i = 0;
+	if (not parse_word(typed, i, 0, name, quoted, problem))
+		return false;
+	i = 0;
+	if (not parse_word(directory, i, 0, path, quoted, problem))
+		return false;
+	out.typed = name.len();
+	// (The quote's end may be there already, after the cursor: the item brings its own.)
+	if (out.quote != 0 and quote != 0 and at < line.len() and line[at] == out.quote)
+		out.to = at + 1;
+
+	if (words == 0 and not is_file and not is_path) {
+		find_commands(name, false, out);
+		if (out.items.empty())
+			find_commands(name, true, out);
+		return not out.items.empty();
+	}
+	if (first == "unset" and not is_file) {
+		find_variables(name, false, out);
+		return not out.items.empty();
+	}
+	var entries: std::Vector<std::fs::DirEntry>;
+	if (path.empty())
+		path = ".";
+	std::fs::list_dir(path, entries);
+	var only_directories: bool = first == "cd" and words > 0 and not is_file;
+	find_files(entries, name, false, only_directories, out);
+	if (out.items.empty())
+		find_files(entries, name, true, only_directories, out);
+	return not out.items.empty();
+}
