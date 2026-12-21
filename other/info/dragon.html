@@ -5778,17 +5778,19 @@ As long as `disk.drd` is empty, the machine starts from the live image: the [BIO
 
 Start the machine from the live image, with the disk for the system as another one, and type `install`. It asks for:
 
-1. The disk. One that is read-only, too small, or has something mounted can't be used.
-2. If there's something on it and enough room next to it: only the free space, or the whole disk.
+1. The disk. It can't be read-only.
+2. If there's something on it: what the system gets. That's the free space, one of the partitions (what's in it is lost), or the whole disk. Only what's large enough and not mounted is in the list. `e` opens [`disk edit`](#os-list/on-the-screen) first, to make room.
 3. The name of the system in the boot menu.
 
 Then it shows what it's going to do. Nothing is changed before you type `yes`.
 
-The disk gets a partition of 1 MiB for the list of boot loaders (`/init/boot.cfg`), and one with all the rest for the system. If the disk has an init partition already, that one is used. Then `install` makes the new system's [Drake menu](#vm-boot/what-drake-does) (`drake -u`), which has all the systems on the disks, and puts the new system's Drake first in `/init/boot.cfg` (`drake -i`), before the boot loaders that were there. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
+The disk gets a partition of 1 MiB for the list of boot loaders (`/init/boot.cfg`), and one with all the rest for the system. If the disk has an init partition already, that one is used. If you choose a partition and there's no room for another one, the system's own is the init partition too. Then `install` makes the new system's [Drake menu](#vm-boot/what-drake-does) (`drake -u`), which has all the systems on the disks, and puts the new system's Drake first in `/init/boot.cfg` (`drake -i`), before the boot loaders that were there. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
 
-`install` works from an installed system too: it puts a copy of the system on another disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin`, `/lib` and `/share`. The new system has the same repositories for [`arc`](#arc).
+`install` works from an installed system too: it puts a copy of the system on another disk, or next to the running one on the same disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin`, `/lib` and `/share`. The new system has the same repositories for [`arc`](#arc).
 
-For scripts, `install -y disk0 [name]` takes the whole disk without a question.
+The new system doesn't have `install` itself. `arc -i install` gets it.
+
+For scripts, `install -y disk0 [name]` takes the whole disk without a question, and `install -y disk0p2 [name]` that partition.
 
 ## What's different from an installed system
 

@@ -59,6 +59,7 @@ struct MountPoint {
 struct Source {
 	var files: std::Vector<std::fs::Path>;	// also the directories, each before what is in it
 	var bytes: u32 = 0;						// of all of them, in whole blocks
+	// (not install itself: an installed system doesn't need it, and arc -i install gets it back)
 	var is_live: bool = false;				// the system runs from a read-only disk
 
 	sub open() -> bool {
@@ -78,6 +79,8 @@ struct Source {
 			for (const ref path in all) {
 				if (path.str().startsWith("/arc/cache") or path.str().startsWith("/arc/stage") or path == "/arc/lock")
 					continue;
+				if (path == "/bin/install" or path == "/arc/installed/install")
+					continue;
 				var copy: std::fs::Path = path;
 				this->files.push(copy);
 				var size: i32 = std::fs::is_dir(path) ? 0 : std::fs::file_size(path);
@@ -86,9 +89,8 @@ struct Source {
 		}
 		return this->check_loader();
 	}
-	// The disk the system needs: its files, a quarter more for the file system itself and a bit of room, and
-	// the boot loader's partition.
-	readonly sub needed() -> u32 { return this->bytes + this->bytes / 4 + 0x100000 + BOOT_SIZE; }
+	// The partition the system needs: its files, a quarter more for the file system itself, and a bit of room.
+	readonly sub needed() -> u32 { return this->bytes + this->bytes / 4 + 0x100000; }
 
 	// The new system's boot loader is Drake, which this one has in /boot/drake (the package drake): it gets
 	// a copy, and the init partition names it.
@@ -124,18 +126,30 @@ sub run_drake(var a: const ref std::String, var b: const ref std::String, var c:
 	return code == 0 ? std::Ok : std::SystemErrors.InvalidArgument;
 }
 
+// What of the disk the system gets.
+enum Spaces: u8 { WholeDisk, FreeSpace, Partition };
+
 struct Target {
 	var info: std::disk::Info;
-	var whole_disk: bool = true;			// false: only the free space
+	var space: Spaces = Spaces.WholeDisk;
+	var partition: u32 = 0;					// Spaces.Partition: its number
 	var name: std::String;					// the system's, in the boot menu
 	var partitions: std::Vector<std::disk::Partition>;
-	var boot: u32 = 0;						// the numbers of the new partitions. boot 0: the disk has a boot loader already
-	var system: u32 = 0;
+	var boot: u32 = 0;						// the number of the new boot loader's partition. 0: the disk has one already,
+	var is_init: bool = false;				// or (true) there is no room for one: the system's own partition is it
+	var system: u32 = 0;					// the number of the system's
 
 	readonly sub disk_name() -> std::String {
 		var text: std::String = "disk";
 		text.add(this->info.number);
 		return text;
+	}
+
+	// What the system gets, for the user: "disk1", or "disk1p2".
+	readonly sub place_name() -> std::String {
+		if (this->space == Spaces.Partition)
+			return std::disk::partition_name(this->info.number, this->partition);
+		return this->disk_name();
 	}
 
 	sub install(var source: ref Source) -> bool {
@@ -146,16 +160,29 @@ struct Target {
 	priv sub make_partitions() -> bool {
 		step("Making the partitions");
 		var r: i32 = std::Ok;
-		if (this->whole_disk)
+		if (this->space == Spaces.WholeDisk)
 			this->partitions.clear();
 		else
 			r = std::disk::read_table(this->info.number, this->partitions);
 		this->boot = 0;
+		this->is_init = false;
 		if (r >= 0 and not this->has_boot_loader()) {
 			r = std::disk::add_partition(this->info, this->partitions, BOOT_SIZE, "Boot");
 			this->boot = r < 0 ? 0 : cast<u32>(r);
+			if (this->space == Spaces.Partition and (r == std::FsErrors.NoSpace or r == std::SystemErrors.TooMany)) {
+				this->is_init = true;
+				r = std::Ok;
+			}
 		}
-		if (r >= 0) {
+		if (r >= 0 and this->space == Spaces.Partition) {
+			// (Not one that starts, until the system is in it.)
+			this->system = this->partition;
+			ref part = this->partitions[this->system - 1];
+			part.flags = 0;
+			std::memset(&part.label[0], 0, std::disk::MaxLabel);
+			std::strcpy(&part.label[0], this->name.c_str());
+		}
+		else if (r >= 0) {
 			r = std::disk::add_partition(this->info, this->partitions, 0, this->name);
 			this->system = r < 0 ? 0 : cast<u32>(r);
 		}
@@ -172,6 +199,16 @@ struct Target {
 		for (var i: u32 = 0; i < this->partitions.size(); i++) {
 			if ((this->partitions[i].flags & std::disk::PartitionFlags.Init) == 0)
 				continue;
+			if (this->space == Spaces.Partition and this->partition == i + 1)
+				continue;						// (it is about to go)
+			// (Somebody may have it mounted: the running system, if that is its own init partition.)
+			var mounts: std::Vector<std::fs::MountInfo>;
+			std::fs::list_mounts(mounts);
+			for (const ref m in mounts) {
+				var at: std::fs::Path = cast<string>(&m.path[0]);
+				if (std::disk::partition_name(this->info.number, i + 1) == &m.source[0] and std::fs::is_file(at / BOOT_LIST))
+					return true;
+			}
 			var place: MountPoint;
 			if (place.mount(std::disk::partition_name(this->info.number, i + 1), ".install-look", true) >= 0 and (std::fs::is_file(place.path / BOOT_LIST) or std::fs::is_file(place.path / OLD_BOOT_LOADER)))
 				return true;
@@ -225,7 +262,7 @@ struct Target {
 		var r: i32 = std::Ok;
 		if (this->boot != 0)
 			this->partitions[this->boot - 1].flags = std::disk::PartitionFlags.Init;
-		this->partitions[this->system - 1].flags = std::disk::PartitionFlags.Boot;
+		this->partitions[this->system - 1].flags = std::disk::PartitionFlags.Boot | (this->is_init ? std::disk::PartitionFlags.Init : 0);
 		r = std::disk::write_table(this->info.number, this->partitions);
 		// Drake's menu, made on the new system (it has drake from the copy), then its Drake into the
 		// init partition's list.
