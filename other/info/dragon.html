@@ -454,8 +454,9 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/lib` | [Shared libraries](#os-dynamic) |
 | `/home` | Files of programs |
 | `/etc/fstab` | [What is mounted at every start](#os-list/etc-fstab) |
+| `/etc/cmdline` | [The kernel's arguments](#os-vfs/dev-cmdline) |
 | `/mnt/host` | The [shared folder](#vm-shared), if the machine has one. Not on the disk |
-| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version` | [Devices](#os-vfs/devices). Not on the disk |
+| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline` | [Devices](#os-vfs/devices). Not on the disk |
 
 The boot loader is on partition 1, as `/init/boot.img`. DragonOS is on partition 2.
 </script>
@@ -4609,7 +4610,7 @@ If nothing can be started, the screen says why, about the boot disk: there's no 
 
 1. Switches to the 16 color mode and shows the kernels of the partitions with the *boot* flag, by the label of the file system (or of the partition). Up, Down and Enter choose; the last entry reboots.
 2. Mounts the chosen partition, read-only, and reads the kernel (10 MiB at most) to a **random 64 KiB boundary** between its own end and the system heap. The kernel is a [DRX](#os-drx), so it can be relocated anywhere.
-3. Takes its interrupt handlers out, clears the screen, and calls the kernel's `main` with three arguments: the address, the size, and the number of the partition, counting from 1.
+3. Takes its interrupt handlers out, clears the screen, and calls the kernel's `main` with four arguments: the address, the size, the number of the partition, counting from 1, and the kernel's arguments from the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline).
 
 If the kernel can't be loaded, the reason is shown in red below the menu, and another entry can be chosen.
 
@@ -5486,7 +5487,7 @@ All under `extra/ds/dragon-os`:
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-boot" data-group="DragonOS" data-title="From Drake to the first process">
-[Drake](#vm-boot) loads [a kernel](#vm-boot/what-drake-does) from `/boot/kernels` at a random address and calls its `main`, in supervisor mode, with interrupts enabled, on the boot stack, with three arguments as text: where the kernel was loaded, its size, and the number of the partition it came from.
+[Drake](#vm-boot) loads [a kernel](#vm-boot/what-drake-does) from `/boot/kernels` at a random address and calls its `main`, in supervisor mode, with interrupts enabled, on the boot stack, with four arguments as text: where the kernel was loaded, its size, the number of the partition it came from, and [its arguments](#os-vfs/dev-cmdline) (from `/etc/cmdline`, perhaps empty).
 
 `main` (in `main.ds`) does what must happen before the kernel has memory of its own:
 
@@ -5841,7 +5842,7 @@ Descriptors 0, 1 and 2 are always [stdin, stdout and stderr](#os-tty). `Open` ne
 | `/dev/tty` | `Open` | ✓ a line | ✓ text | | ✓ |
 | `/dev/video` | `Open` | | ✓ text | | ✓ |
 | `/dev/serial` | `Open` | ✓ | | | ✓ |
-| `/dev/version` | `Open` | ✓ | | | |
+| `/dev/version`, `/dev/cmdline` | `Open` | ✓ | | | |
 | A web request | `NetOpen` | ✓ | | | ✓ |
 | A hash | `HashOpen` | ✓ digest | ✓ data | | |
 
@@ -5874,13 +5875,25 @@ What's different from a single file system:
 
 ## Devices
 
-`/dev/tty`, `/dev/video`, `/dev/serial` and `/dev/version` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
+`/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version` and `/dev/cmdline` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.1.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.2.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
+
+### /dev/cmdline
+
+One line of text: the kernel's arguments, as [Drake](#vm-boot/what-drake-does) gave them to it. They come from `/etc/cmdline` on the partition it was started from: words separated by spaces, also on several lines, and a `#` at the start of a word makes the rest of the line a comment. Without the file, the line is empty. The kernel shows them when it starts, after its version.
+
+```text
+# /etc/cmdline
+--quiet  level=3    # a comment
+log=serial
+```
+
+gives `--quiet level=3 log=serial`. None of them does anything yet. `/etc/cmdline` belongs to the package `kernel`, which never replaces one that was changed. `uname -c` shows them too.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
@@ -6464,6 +6477,7 @@ while (running) {
 | `/bin/disk` | The disks: their partitions, and new file systems: [Disks](#os-list/disks) |
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
+| `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
