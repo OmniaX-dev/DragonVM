@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: uname
-version: 0.2.0-2
+version: 0.2.0-3
 summary: Shows the kernel's name, version and arguments, and the machine
 depends: libcore, libstd
 install: programs/uname.drx -> /bin/uname

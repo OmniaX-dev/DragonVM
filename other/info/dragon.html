@@ -6130,7 +6130,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.6.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.7.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6456,10 +6456,12 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0A00` | `DiskInfo` | which one, `disk::Info*` | 1, or 0 when there are no more | `disk::list` |
 | `0x0A01` | `ReadTable` | disk, an array of `disk::Partition`, how many fit | how many partitions there are | `disk::read_table` |
 | `0x0A02` | `WriteTable` | disk, an array of `disk::Partition`, how many | 0 | `disk::write_table` |
-| `0x0A03` | `Format` | `"disk1p2"`, label (may be null), block size (0: 4096) | 0 | `disk::format` |
+| `0x0A03` | `Format` | `"disk1p2"`, label (may be null), block size (0: 4096), bytes for each inode (0: 16384) | 0 | `disk::format` |
 | `0x0A04` | `SetBootDisk` | disk | 0 | `disk::set_boot_disk` |
+| `0x0A05` | `DiskRead` | disk, address, buffer, size | size | `disk::read` |
+| `0x0A06` | `DiskWrite` | disk, address, data, size | size | `disk::write` |
 
-They refuse to touch what's mounted: `Busy`. Any process may use them, because there are no users yet.
+They refuse to change what's mounted: `Busy`. `DiskWrite` doesn't write to the partition table either (`InvalidArgument`): that's `WriteTable`'s. The last two are there since kernel 0.7.0. Any process may use them, because there are no users yet.
 
 ## Random numbers and time
 
@@ -8938,7 +8940,7 @@ if (r >= 0)
 
 Disks count from 0, partitions from 1, as in [`mount`](#std-dirs/other-file-systems). On the command line it's [`disk`](#os-list/disks).
 
-> `write_table` and `format` don't ask. Only what is mounted is safe from them.
+> `write_table`, `format` and `write` don't ask. Only what is mounted is safe from them.
 
 | | |
 |---|---|
@@ -8947,7 +8949,8 @@ Disks count from 0, partitions from 1, as in [`mount`](#std-dirs/other-file-syst
 | `set_boot_disk(disk)` | The disk the [BIOS](#vm-boot) looks at first, from the next start on. `info.boot_first` says which one that is, `info.boot` which one this system started from |
 | `read_table(disk, out)` | A vector of `Partition`: start, size, flags, uid, label. `NoPartition` if the disk has no table |
 | `write_table(disk, partitions)` | The disk's new table. An empty vector: a table without partitions. A partition without a uid gets the one it had at the same start, or a new one |
-| `format(source, label, block_size)` | An empty [DFS](#dfs) file system in `disk<n>p<m>` or `label:<text>` |
+| `format(source, label, block_size, bytes_per_inode)` | An empty [DFS](#dfs) file system in `disk<n>p<m>` or `label:<text>`. There will be room for one file or directory for each `bytes_per_inode` (0: 16384) |
+| `read(disk, address, buffer, size)`, `write(…)` | The disk's bytes, below the partitions and files: for programs that check a file system, or move one. The address is from the start of the disk |
 
 These two help to build a table. They only work on the vector:
 

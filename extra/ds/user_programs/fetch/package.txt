@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: fetch
-version: 0.2.0-4
+version: 0.2.0-5
 summary: Downloads files from the web
 depends: libcore, libstd
 install: programs/fetch.drx -> /bin/fetch

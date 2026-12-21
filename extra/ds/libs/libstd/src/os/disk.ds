@@ -70,13 +70,25 @@ namespace std::disk {
 
 	// A new, empty file system (DFS) in a partition ("disk1p2", or "label:<text>"), which loses everything it
 	// has. label: the file system's, up to 16 bytes. block_size: 512, 1024, 2048 or 4096 bytes (0: 4096);
-	// small ones waste less with many small files. Busy: it is mounted. Invalid: it is too small.
-	sub format(var source: const ref std::String, var label: const ref std::String, var block_size: u32 = 0) -> i32 {
+	// small ones waste less with many small files. bytes_per_inode: there will be room for one file or
+	// directory for each so many bytes, from 128 on (0: 16384). Busy: it is mounted. Invalid: it is too small.
+	sub format(var source: const ref std::String, var label: const ref std::String, var block_size: u32 = 0, var bytes_per_inode: u32 = 0) -> i32 {
 		var name: std::String;
 		var r: i32 = std::fs::find_source(source, name);
 		if (r < 0)
 			return r;
-		return syscall4(SystemCalls.Format, cast<u32>(name.c_str()), cast<u32>(label.c_str()), block_size);
+		return syscall4(SystemCalls.Format, cast<u32>(name.c_str()), cast<u32>(label.c_str()), block_size, bytes_per_inode);
+	}
+
+	// size bytes of the disk, from address (from its start) on, into buffer: size, or an error. This is the
+	// disk below the partitions and files. InvalidArgument: it hasn't got all of them.
+	inline sub read(var disk: u32, var address: u32, var buffer: void*, var size: u32) -> i32 {
+		return syscall4(SystemCalls.DiskRead, disk, address, cast<u32>(buffer), size);
+	}
+	// The other way around. What was there is lost, without asking. Busy: a mounted partition has some of these
+	// bytes. InvalidArgument: also the partition table (write_table writes it).
+	inline sub write(var disk: u32, var address: u32, var data: const void*, var size: u32) -> i32 {
+		return syscall4(SystemCalls.DiskWrite, disk, address, cast<u32>(data), size);
 	}
 
 	// The disk the BIOS looks at first, from the next start on (Info.boot_first). NoDisk: there is no such disk.

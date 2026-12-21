@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: mv
-version: 0.2.0-3
+version: 0.2.0-4
 summary: Moves and renames files and directories
 depends: libcore, libstd
 install: programs/mv.drx -> /bin/mv

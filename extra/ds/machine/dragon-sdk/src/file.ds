@@ -226,7 +226,7 @@ namespace dr::fs {
 		}
 
 		// Formats a device (size bytes) with DFS.
-		sub format_device(var dev: dr::dfs::Device*, var size: u32, var label: string = null, var block_size: u32 = 0) -> bool {
+		sub format_device(var dev: dr::dfs::Device*, var size: u32, var label: string = null, var block_size: u32 = 0, var bytes_per_inode: u32 = 0) -> bool {
 			if (this->m_vol != null)
 				return this->fail(std::FileErrors.AlreadyMounted);
 			var log2: u32 = 0;
@@ -245,7 +245,7 @@ namespace dr::fs {
 				uuid[i] = *cast<u32*>(RandomRegisters.Entropy);
 			uuid[1] = (uuid[1] & 0xFFFF0FFF) | 0x4000;		// (a random UUID says so: version 4, variant 1)
 			uuid[2] = (uuid[2] & 0x3FFFFFFF) | 0x80000000;
-			var params: dr::dfs::MkfsParams = { size, log2, 0, label, cast<u8*>(uuid) };
+			var params: dr::dfs::MkfsParams = { size, log2, bytes_per_inode, label, cast<u8*>(uuid) };
 			var r: i32 = dr::dfs::mkfs(vol, dev, &params);
 			dr::bios_free(vol);
 			return this->check(r);

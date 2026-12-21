@@ -30,11 +30,17 @@ BIN="${DSCRIPT_TEST_BIN:-$ROOT/bin}"
 TOOLS="${DSCRIPT_TEST_TOOLS:-$BIN}"
 DSC="$TOOLS/dsc"
 DRUN="$TOOLS/drun"
-CONFIG="${DSCRIPT_TEST_CONFIG:-config/testMachine.dvm}"	# another machine: DSCRIPT_TEST_CONFIG=<file.dvm>
+CONFIG="${DSCRIPT_TEST_CONFIG:-}"						# another machine: DSCRIPT_TEST_CONFIG=<file.dvm>
 read -r -a EXTRA_FLAGS <<< "${DSCRIPT_TEST_DSC_FLAGS:-}"
 dsc() { "$DSC" "$@" "${EXTRA_FLAGS[@]}"; }
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
+# The default machine, with the CPU and the screen that the tests expect, whatever it has at the moment.
+if [ -z "$CONFIG" ]; then
+	CONFIG="$OUT/machine.dvm"
+	sed -E -e "s|\"\.\./dragon/|\"$BIN/dragon/|g" -e 's|("model": *")[^"]*"|\1dragon1"|; s|("cores": *)[0-9]+|\11|; s|("columns": *)[0-9]+|\190|; s|("rows": *)[0-9]+|\121|' \
+		"$BIN/config/testMachine.dvm" > "$CONFIG"
+fi
 
 # The libraries, built from their sources into one directory (the tests use them with
 # #import("libcore"), #import("dragon-sdk"), #import("libstd")): libcore first, the others import it.

@@ -67,6 +67,8 @@ namespace std {
 		WriteTable = 0x0A02,
 		Format = 0x0A03,
 		SetBootDisk = 0x0A04,
+		DiskRead = 0x0A05,
+		DiskWrite = 0x0A06,
 
 		Random = 0x1000,
 		RandomF32 = 0x1001,

@@ -1,8 +1,8 @@
-// The disk calls: DiskInfo, ReadTable, WriteTable, Format and SetBootDisk. What a program needs to prepare a disk
-// (the disk program, an installer).
+// The disk calls: DiskInfo, ReadTable, WriteTable, Format, SetBootDisk, DiskRead and DiskWrite. What a program
+// needs to prepare a disk (the disk program, an installer).
 //
 // They never touch what is in use: a partition that is mounted can't be formatted, and a new table
-// must leave it as it is (the same number, start and size). Everything else on a disk is the caller's
+// must leave it as it is (the same number, start and size), and DiskWrite doesn't write there. Everything else on a disk is the caller's
 // to lose: there are no users yet, so any process may.
 //
 // The kernel keeps no copy of a table (the mounts remember where their partitions are), so there is
@@ -183,10 +183,63 @@ namespace vfs {
 		return std::Ok;
 	}
 
-	// Format(source, label, block_size) -> 0: an empty DFS file system in the partition "disk<n>p<m>", which
-	// loses what it has. The label may be null; block_size: 512, 1024, 2048 or 4096 (0: 4096). Busy: it
-	// is mounted. Invalid: it is too small, or no such block size.
-	sub sys_format(var source: u32, var label: u32, var block_size: u32) -> i32 {
+	// DiskRead(disk, address, buffer, size) -> size: the disk's bytes, wherever they are: for programs that look
+	// at a file system, or move one (disk). Also of what is mounted: the files in it may change meanwhile.
+	sub sys_disk_read(var disk: u32, var address: u32, var buffer: u32, var size: u32) -> i32 {
+		var r: i32 = check_transfer(disk, address, size);
+		if (r < 0)
+			return r;
+		if (not proc::user_writable(&proc::g_current->as, buffer, size))
+			return std::SystemErrors.BadAddress;
+		return transfer(disk, address, buffer, size, dr::DiskMode.Read);
+	}
+	// DiskWrite(disk, address, data, size) -> size. Not to the partition table (WriteTable's: InvalidArgument),
+	// nor to a partition that is mounted (Busy).
+	sub sys_disk_write(var disk: u32, var address: u32, var data: u32, var size: u32) -> i32 {
+		var r: i32 = check_transfer(disk, address, size);
+		if (r < 0)
+			return r;
+		if (not proc::user_readable(&proc::g_current->as, data, size))
+			return std::SystemErrors.BadAddress;
+		if (is_disk_read_only(disk))
+			return std::FsErrors.ReadOnly;
+		if (address < std::disk::FirstAddress)
+			return std::SystemErrors.InvalidArgument;
+		var loaded: bool = false;
+		for (var i: u32 = 0; i < MAX_MOUNTS; i++) {
+			var number: u32 = mounted_partition(&g_mounts[i], disk);
+			if (number == 0)
+				continue;
+			if (not loaded and not dr::dpt_load_block(&g_table, cast<u8>(disk)))
+				return std::FsErrors.IOError;
+			loaded = true;
+			var p: dr::DPTPartitionBlock* = &g_table.entries[number - 1];
+			if (address < p->startAddress + p->size and p->startAddress < address + size)
+				return std::FileErrors.Busy;
+		}
+		return transfer(disk, address, data, size, dr::DiskMode.Write);
+	}
+	sub check_transfer(var disk: u32, var address: u32, var size: u32) -> i32 {
+		if (not has_disk(disk))
+			return std::FileErrors.NoDisk;
+		var end: u32 = dr::disk_size(cast<u8>(disk));
+		if (size == 0 or size > 0x7FFFFFFF or address > end or size > end - address)
+			return std::SystemErrors.InvalidArgument;
+		return std::Ok;
+	}
+	sub transfer(var disk: u32, var address: u32, var buffer: u32, var size: u32, var mode: u8) -> i32 {
+		var all: dr::dfs::DiskPartition;
+		all.disk = cast<u8>(disk);
+		all.start = 0;
+		all.size = dr::disk_size(cast<u8>(disk));
+		var r: i32 = dr::dfs::disk_transfer(&all, mode, address, cast<u8*>(buffer), size);
+		return r < 0 ? r : cast<i32>(size);
+	}
+
+	// Format(source, label, block_size, bytes_per_inode) -> 0: an empty DFS file system in the partition "disk<n>p<m>", which
+	// loses what it has. The label may be null; block_size: 512, 1024, 2048 or 4096 (0: 4096).
+	// bytes_per_inode: room for a file or directory for each so many bytes (0: 16384). Busy: it is mounted. Invalid: it is too small, or no such block size.
+	sub sys_format(var source: u32, var label: u32, var block_size: u32, var bytes_per_inode: u32) -> i32 {
 		var name: u8[16];
 		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, source, &name[0], 16);
 		if (r == std::SystemErrors.TooLong)
@@ -222,6 +275,6 @@ namespace vfs {
 		var dev: dr::dfs::Device;
 		dr::dfs::disk_device(&dev, &place);
 		var fs: dr::fs::FileSystem;
-		return fs.format_device(&dev, place.size, &text[0], block_size) ? std::Ok : fs.last_error();
+		return fs.format_device(&dev, place.size, &text[0], block_size, bytes_per_inode) ? std::Ok : fs.last_error();
 	}
 }

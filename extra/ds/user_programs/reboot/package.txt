@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: reboot
-version: 0.1.0-3
+version: 0.1.0-4
 summary: Starts the machine again
 depends: libcore, libstd
 install: programs/reboot.drx -> /bin/reboot

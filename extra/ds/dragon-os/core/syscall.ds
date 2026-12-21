@@ -75,6 +75,8 @@ const SYSCALL_READ_TABLE: u32 							= 0x0A_01;
 const SYSCALL_WRITE_TABLE: u32 							= 0x0A_02;
 const SYSCALL_FORMAT: u32 								= 0x0A_03;
 const SYSCALL_SET_BOOT_DISK: u32 						= 0x0A_04;
+const SYSCALL_DISK_READ: u32 							= 0x0A_05;
+const SYSCALL_DISK_WRITE: u32 							= 0x0A_06;
 
 const SYSCALL_RANDOM: u32 								= 0x10_00;
 const SYSCALL_RANDOM_F32: u32 							= 0x10_01;
@@ -218,8 +220,10 @@ namespace __internal {
 			is SYSCALL_DISK_INFO 						{ rv = vfs::sys_disk_info(f->regs.R(8), f->regs.R(7)); }					// index, out
 			is SYSCALL_READ_TABLE 						{ rv = vfs::sys_read_table(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }		// disk, out, capacity
 			is SYSCALL_WRITE_TABLE 						{ rv = vfs::sys_write_table(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// disk, partitions, count
-			is SYSCALL_FORMAT 							{ rv = vfs::sys_format(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// source, label, block_size
+			is SYSCALL_FORMAT 							{ rv = vfs::sys_format(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// source, label, block_size, bytes_per_inode
 			is SYSCALL_SET_BOOT_DISK 					{ rv = vfs::sys_set_boot_disk(f->regs.R(8)); }								// disk
+			is SYSCALL_DISK_READ 						{ rv = vfs::sys_disk_read(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// disk, address, buffer, size
+			is SYSCALL_DISK_WRITE 						{ rv = vfs::sys_disk_write(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// disk, address, data, size
 // ===========================================================================
 			is SYSCALL_RANDOM 							{ rv = proc::sys_random(); }				// (the caller's own generator)
 			is SYSCALL_RANDOM_F32 						{ rv = proc::sys_random_f32(); }
