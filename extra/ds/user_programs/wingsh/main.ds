@@ -3,6 +3,10 @@
 //     wingsh                 asks for commands ("help" lists the ones it has itself)
 //     wingsh <file>          runs the commands in a file, one a line
 //
+// An interactive shell first runs ~/config/wingsh/config.w (/home/config/wingsh/config.w), made
+// empty when it isn't there: commands, one a line, as if they were typed (set, cd, ...). With
+// WINGSH_DISABLE_WELCOME set (to anything), it doesn't say "type help" when it starts.
+//
 // edit.ds is where a command is typed: the keys, and the history (~/.wingsh_history).
 // Then the line goes through three steps, one file each:
 //     1. parse.ds      the text becomes a Command: its words (quotes and $VARIABLES done), and the
@@ -33,6 +37,8 @@ struct Shell {
 
 // Where complain writes: the shell's stderr, or the file of the command's 2>.
 var g_errors: i32 = 2;
+// The line that runs, when it comes from a file ("config.w:3"; "" for a typed one): complain says it.
+var g_where: std::String;
 
 #include(parse.ds)
 #include(edit.ds)
@@ -42,6 +48,8 @@ var g_errors: i32 = 2;
 // Something went wrong, in the shell itself: on stderr (g_errors), as "wingsh: <what>: <why>".
 sub complain(var what: const ref std::String, var why: const ref std::String) {
 	var line: std::String = "wingsh: ";
+	if (not g_where.empty())
+		line.add(g_where).add(": ");
 	line.add(what);
 	if (not why.empty())
 		line.add(": ").add(why);
@@ -97,6 +105,40 @@ sub default_variable(var name: const ref std::String, var value: const ref std::
 		std::env::set(name, value);
 }
 
+// The commands of a file, one a line ("" and "# ..." lines too: parse_line skips them), with
+// g_where = "<name>:<line>". Up to an "exit".
+sub execute_lines(var shell: ref Shell, var name: const ref std::String, var commands: ref std::InputStream) {
+	var line: std::String;
+	var number: u32 = 0;
+	while (shell.running and commands.read_line(line) >= 0) {
+		number++;
+		g_where = name;
+		g_where.add(":").add(number);
+		execute(shell, line);
+	}
+	g_where.clear();
+}
+
+// ~/config/wingsh/config.w: what an interactive shell runs first. Made (empty) when it isn't there.
+const CONFIG_FILE: string = "config/wingsh/config.w";
+sub load_config_file(var shell: ref Shell) {
+	var path: std::fs::Path = std::fs::home_path() / CONFIG_FILE;
+	if (not std::fs::exists(path)) {
+		std::fs::make_dirs(path.parent_path());
+		std::fs::write_text(path, "");		// (if it can't be made, there is nothing to run anyway)
+		return;
+	}
+	var fd: i32 = std::fs::open(path);
+	if (fd < 0) {
+		complain(path, std::error_name(fd));
+		return;
+	}
+	var commands: std::InputStream(fd);
+	execute_lines(shell, "config.w", commands);
+	std::fs::close(fd);
+	shell.status = 0;						// ($? of the first typed command starts fresh)
+}
+
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	var shell: Shell;
 	default_variable("PATH", "/bin");
@@ -113,8 +155,15 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var commands: std::InputStream(source);
 	shell.interactive = commands.is_tty();		// (false too for "wingsh < file")
 	if (shell.interactive) {
+		load_config_file(shell);
+		if (not shell.running) {				// (an "exit" in it)
+			end_jobs(shell);
+			return shell.status;
+		}
 		fresh_row();
-		std::out.fg(std::video::Colors.Gray).println("wingsh: type help for the commands.").fg(std::video::Colors.White);
+		var unused: std::String;
+		if (not std::env::get("WINGSH_DISABLE_WELCOME", unused))
+			std::out.fg(std::video::Colors.Gray).println("wingsh: type help for the commands.").fg(std::video::Colors.White);
 		shell.history.load();
 	}
 
@@ -122,10 +171,11 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var line: std::String;
 	while (shell.running) {
 		if (not shell.interactive) {
-			if (commands.read_line(line) < 0)
-				break;
-			execute(shell, line);
-			continue;
+			var name: std::String = "stdin";
+			if (argc > 0)
+				name = argv[0];
+			execute_lines(shell, name, commands);
+			break;
 		}
 		show_prompt();
 		if (editor.read(line) >= 0) {

@@ -6956,7 +6956,20 @@ Visual mode, registers, macros, `.`, `:s`, and settings.
 /home > fg
 ```
 
-It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line.
+It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line. When one goes wrong, the message says where: `wingsh: t.sh:2: nosuch: there is no such command`.
+
+## The config file
+
+Before its first prompt, a shell that you type into runs `$HOME/config/wingsh/config.w` (`/home/config/wingsh/config.w`): commands, one a line, as if you had typed them. If it isn't there, the shell makes it, empty, with its folders. `wingsh <file>` doesn't run it.
+
+```text
+# /home/config/wingsh/config.w
+set PATH=/bin:/home/bin
+set WINGSH_DISABLE_WELCOME=1      # no "type help for the commands."
+cd /home/projects
+```
+
+For now each line is only a command: there's no `if` or anything like it yet. As on the command line, `#` at the start of a word begins a comment. With `WINGSH_DISABLE_WELCOME` set, to anything, the shell doesn't say *type help for the commands.* when it starts. An `exit` in the file ends the shell.
 
 ## Typing a command
 
