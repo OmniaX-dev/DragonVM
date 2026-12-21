@@ -105,6 +105,8 @@ namespace proc {
 		var core: u32;
 		var kill_pending: bool;
 		var kill_code: i32;
+
+		var cpu_units: u32;                     // its work, until the last switch away from it (smp::account)
 	};
 
 	var g_processes: Process[MAX_PROCESSES];
@@ -194,6 +196,7 @@ namespace proc {
 
 	sub switch_to(var p: Process*) { // never returns
 		dr::disable_interrupts();
+		smp::account();
 		g_current = p;
 		p->state = ProcessState.Running;
 		p->core = smp::core();

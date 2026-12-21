@@ -1,0 +1,73 @@
+// /dev/stat: what the cores and the processes have done since the machine started, as text (the
+// program top shows it). Read only, a thing per line, the words separated by spaces:
+//
+//     time <ms> <units>                 now: since the machine started, and the CPU's cycles in units of 1024
+//     cpu <core> <units> <idle ms>      a core: its work, and how long it had nothing to run
+//     io <read> <written>               the bytes of files read and written, by every program
+//     proc <pid> <core> <units>         a process: the core it runs on (or did), and its work
+//
+// The numbers are u32 and wrap around: what is of interest is how much they grew since the last look.
+//
+// It is made while it is read: with a buffer that is big enough (16 KiB always is), one Read gives all of it as
+// it was at one moment.
+#import("dragon-sdk")
+#include(../fs/file.ds)
+#include(../sched/smp.ds)
+
+namespace stat {
+	// The part of the text that a Read wants: what comes before it is only counted.
+	struct Writer {
+		var out: u8*;
+		var size: u32;
+		var skip: u32;
+		var count: u32;
+
+		sub add(var text: string) {
+			for (var i: u32 = 0; text[i] != 0; i++) {
+				if (this->skip > 0)
+					this->skip--;
+				else if (this->count < this->size) {
+					this->out[this->count] = text[i];
+					this->count++;
+				}
+			}
+		}
+		sub add(var n: u32) {
+			var text: u8[12];
+			this->add(" ");
+			this->add(std::utoa(n, text));
+		}
+	};
+
+	sub read(var f: vfs::OpenFile*, var buffer: u32, var size: u32) -> i32 {
+		var w: Writer;
+		w.out = cast<u8*>(buffer);
+		w.size = size;
+		w.skip = f->position;
+		w.count = 0;
+		var units: u32 = smp::now_units();
+		var ms: u32 = dr::time_get_millis();
+		w.add("time"); w.add(ms); w.add(units); w.add("\n");
+		for (var c: u32 = 0; c < smp::g_count; c++) {
+			var s: smp::CoreState* = &smp::g_cores[c];
+			var is_idle: bool = smp::current_of(c) == smp::idle_of(c);
+			// (and what it is doing now, which isn't in its counters yet)
+			w.add("cpu"); w.add(c);
+			w.add(s->busy_units + (is_idle ? 0 : units - s->mark_units));
+			w.add(s->idle_ms + (is_idle ? ms - s->mark_ms : 0));
+			w.add("\n");
+		}
+		w.add("io"); w.add(vfs::g_bytes_read); w.add(vfs::g_bytes_written); w.add("\n");
+		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
+			var p: proc::Process* = &proc::g_processes[i];
+			if (not proc::is_listed(p))
+				continue;
+			var used: u32 = p->cpu_units;
+			if (p->core < smp::g_count and smp::current_of(p->core) == p)
+				used += units - smp::g_cores[p->core].mark_units;
+			w.add("proc"); w.add(p->pid); w.add(p->core); w.add(used); w.add("\n");
+		}
+		f->position += w.count;
+		return cast<i32>(w.count);
+	}
+}

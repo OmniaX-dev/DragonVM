@@ -456,7 +456,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/etc/fstab` | [What is mounted at every start](#os-list/etc-fstab) |
 | `/etc/cmdline` | [The kernel's arguments](#os-vfs/dev-cmdline) |
 | `/mnt/host` | The [shared folder](#vm-shared), if the machine has one. Not on the disk |
-| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline`, `/dev/cpu` | [Devices](#os-vfs/devices). Not on the disk |
+| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline`, `/dev/cpu`, `/dev/stat` | [Devices](#os-vfs/devices). Not on the disk |
 
 Partition 1 has `/init/boot.cfg`, which tells the BIOS to start the Drake of partition 2, in `/boot/drake`. DragonOS is on partition 2.
 </script>
@@ -6066,7 +6066,7 @@ Descriptors 0, 1 and 2 are always [stdin, stdout and stderr](#os-tty). `Open` ne
 | `/dev/tty` | `Open` | ✓ a line | ✓ text | | ✓ |
 | `/dev/video` | `Open` | | ✓ text | | ✓ |
 | `/dev/serial` | `Open` | ✓ | | | ✓ |
-| `/dev/version`, `/dev/cmdline`, `/dev/cpu` | `Open` | ✓ | | | |
+| `/dev/version`, `/dev/cmdline`, `/dev/cpu`, `/dev/stat` | `Open` | ✓ | | | |
 | A web request | `NetOpen` | ✓ | | | ✓ |
 | A hash | `HashOpen` | ✓ digest | ✓ data | | |
 
@@ -6099,11 +6099,11 @@ What's different from a single file system:
 
 ## Devices
 
-`/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline` and `/dev/cpu` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
+`/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline`, `/dev/cpu` and `/dev/stat` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.4.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.5.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6122,6 +6122,21 @@ gives `--quiet level=3 log=serial`. None of them does anything yet. `/etc/cmdlin
 ### /dev/cpu
 
 One line of text: the machine's [CPU](#vm-smp) and how many cores it has, `dragon2 4` or `dragon1 1`. `uname -p` shows the model, `uname -i` both. [`arc`](#arc-make/the-cpu) reads it to know which packages run here. Kernels before 0.4.0 don't have it: a program that can't open it can take the CPU for a `dragon1`.
+
+### /dev/stat
+
+What the cores and the processes have done since the machine started, one thing per line. [`top`](#os-list/top) shows it. Since kernel 0.5.0.
+
+| Line | |
+|---|---|
+| `time <ms> <units>` | Now: milliseconds since the start, and the CPU's cycles in units of 1024 |
+| `cpu <core> <units> <idle ms>` | A core: how much it worked, and how long it had nothing to run |
+| `io <read> <written>` | Bytes of files read and written, by all programs |
+| `proc <pid> <core> <units>` | A process: the core it runs on, or did last, and how much it worked |
+
+Everything only grows, and wraps around at 2³². So a percentage needs two looks: a core's idle time between them, against the milliseconds between them. Work is counted in cycles because a turn is often shorter than a millisecond. Idle time isn't, because a machine whose cores all sleep has no cycles.
+
+The text is made while it's read. Read it with one `std::fs::read` into a big buffer (16 KiB is always enough), and all of it is from the same moment.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)

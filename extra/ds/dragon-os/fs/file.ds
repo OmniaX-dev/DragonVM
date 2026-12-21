@@ -11,7 +11,7 @@ namespace vfs {
 	const MAX_OPEN_FILES: u32 = 512;			// in the whole system
 
 	enum FileKind: u8 { None, File, Device, Directory }
-	enum Devices: u8 { None, Video, Serial, Net, Hash, Tty, Version, Cmdline, Cpu }	// /dev/<name> (Net, Hash: no name, NetOpen / HashOpen; mode is the channel / context)
+	enum Devices: u8 { None, Video, Serial, Net, Hash, Tty, Version, Cmdline, Cpu, Stat }	// /dev/<name> (Net, Hash: no name, NetOpen / HashOpen; mode is the channel / context)
 
 	struct OpenFile {
 		var kind: FileKind;

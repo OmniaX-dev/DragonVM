@@ -24,6 +24,11 @@ namespace smp {
 		var idle: proc::Process*;
 		var slice_left: u32;
 		var running: bool;          // started (start_cores) and reached the scheduler
+		// Its time (account; /dev/stat shows it):
+		var mark_units: u32;        // when it switched to what it runs now (now_units) ...
+		var mark_ms: u32;           // ... and the same in milliseconds
+		var busy_units: u32;        // its work until then
+		var idle_ms: u32;           // how long its idle process ran until then
 	};
 
 	var g_lock: u32 = 0;
@@ -63,6 +68,40 @@ namespace smp {
 		c->idle = proc::g_idle;
 		c->slice_left = proc::g_slice_left;
 	}
+
+	// The CPU's cycles since the machine started, in units of 1024 (u32: at 15 MHz it wraps after 3 days).
+	sub now_units() -> u32 {
+		var high: u32 = *cast<u32*>(dr::TimerRegisters.CyclesHigh);
+		var word: u32 = *cast<u32*>(dr::TimerRegisters.CyclesLow);
+		var again: u32 = *cast<u32*>(dr::TimerRegisters.CyclesHigh);
+		if (high != again) {                 // (the low word wrapped in between)
+			high = again;
+			word = *cast<u32*>(dr::TimerRegisters.CyclesLow);
+		}
+		return (high << 22) | (word >> 10);
+	}
+
+	// From switch_to, before g_current changes: the time since the last switch was g_current's.
+	// Idle time is counted in milliseconds: when every core sleeps (wfi) there are no cycles.
+	sub account() {
+		var c: CoreState* = &g_cores[core()];
+		var units: u32 = now_units();
+		var ms: u32 = dr::time_get_millis();
+		var p: proc::Process* = proc::g_current;
+		if (p != null and p == proc::g_idle)
+			c->idle_ms += ms - c->mark_ms;
+		else {
+			c->busy_units += units - c->mark_units;     // (null: the kernel's own start)
+			if (p != null)
+				p->cpu_units += units - c->mark_units;
+		}
+		c->mark_units = units;
+		c->mark_ms = ms;
+	}
+
+	// What core c runs, and its idle process (this core's are in the globals while it is in the kernel).
+	inline sub current_of(var c: u32) -> proc::Process* { return c == core() ? proc::g_current : g_cores[c].current; }
+	inline sub idle_of(var c: u32) -> proc::Process* { return c == core() ? proc::g_idle : g_cores[c].idle; }
 
 	// The start of a handler of a trap from user mode (interrupts are disabled): takes the
 	// kernel, then ends or stops g_current if another core asked for it (frame: the trap's, for
