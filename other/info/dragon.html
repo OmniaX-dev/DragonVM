@@ -4786,15 +4786,24 @@ An entry: its kind, the partition's [uid](#vm-dpt/uids), the name in the menu, t
 **The kernel's arguments** are those of the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline), then those of the entry. An argument of the entry replaces one of `/etc/cmdline` with the same name (before the `=`): with `level=3 quiet` in `/etc/cmdline` and `level=5` in the entry, the kernel gets `quiet level=5`. Last, Drake adds `root=<uid>` (unless there's one already), so the kernel knows which partition is its root, on any disk.
 
 ::: Several kernels on a partition
-The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of one of them. That one comes first in the menu, and the others follow, from the newest to the oldest. If `default` is missing, or names a kernel that isn't there, the newest comes first.
+The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of the one to start. If it's missing, or names a kernel that isn't there, the newest one is started.
 
-In a `.cfg`, the path `/boot/kernels/default` (kind `DRX`) means the kernel that `default` names when the machine starts, and Drake adds its version to the entry's name. `drake -u` writes the first entry of each system like this, so the current kernel starts even if the menu is older than it. After it come all the versions by name, and Drake leaves out the one the first entry already is. To go back to an older kernel for good, write its name in `default`: `echo 0.4.0 > /boot/kernels/default`. This needs Drake 0.6.
+The menu has one entry for them, with the system's name. In a `.cfg`, the path `/boot/kernels/default` (kind `DRX`) means the kernel that `default` names when the machine starts, so a new kernel starts even if the menu is older than it. This needs Drake 0.6.
 
-A kernel at `/boot/kernel0` is in the menu too, after the others. That's the place for one you are trying out: [`dtools dfs <disk> <n> install-kernel`](#vm-dtools) puts it there, and neither `arc` nor the build touches it. Run `drake -u` after putting it there, or write its entry in `custom.cfg`.
+The other kernels are only in the menu if you put them there, in `custom.cfg`. The first entry of the menu is the one that the countdown starts, and those of `custom.cfg` come first, so give `default` a line there too:
 
 ```text
- > DragonOS (0.2.0)
-   DragonOS (0.1.0)
+# /boot/drake/custom.cfg
+@entry [ DRX, 4df43a30-1a73-e0b6-1d60-27f273dc3a92, "DragonOS", /boot/kernels/default ]
+@entry [ DRX, 4df43a30-1a73-e0b6-1d60-27f273dc3a92, "DragonOS (0.1.0)", /boot/kernels/0.1.0 ]
+```
+
+`drake -l` shows the uid. An entry that is in both files with the same name, path and arguments is only shown once. To go back to an older kernel without an entry, write its name in `default`: `echo 0.1.0 > /boot/kernels/default`. If the new kernel doesn't start at all, do it from the host, with [`dtools dfs <disk> <n> put`](#vm-dtools).
+
+A kernel at `/boot/kernel0` is in the menu too, after the system's. That's the place for one you are trying out: [`dtools dfs <disk> <n> install-kernel`](#vm-dtools) puts it there, and neither `arc` nor the build touches it. Run `drake -u` after putting it there, or write its entry in `custom.cfg`.
+
+```text
+ > DragonOS
    DragonOS (kernel0)
    Reboot
 ```
@@ -6838,7 +6847,7 @@ drake -l              shows both lists, and custom.cfg
 drake -q ...          says nothing unless something goes wrong
 ```
 
-The [menu](#vm-boot/what-drake-does) has the system's own kernels first, then those of the other partitions with the *boot* flag, in the order of the disks: each kernel in `/boot/kernels` (the one in `default` first, then from the newest), `/boot/kernel0`, and partitions that aren't DFS but have the boot header. [`arc`](#arc) runs `drake -u` after it installed a new kernel or Drake, and so does `install`. Entries of your own go in `/boot/drake/custom.cfg`, which `drake -u` never changes, and the settings (the countdown) in `/boot/drake/config.cfg`.
+The [menu](#vm-boot/what-drake-does) has the system's own kernels first, then those of the other partitions with the *boot* flag, in the order of the disks: the kernel in `/boot/kernels` that [`default`](#vm-boot/what-drake-does) names, `/boot/kernel0`, and partitions that aren't DFS but have the boot header. [`arc`](#arc) runs `drake -u` after it installed a new kernel or Drake, and so does `install`. Entries of your own go in `/boot/drake/custom.cfg`, which `drake -u` never changes, and the settings (the countdown) in `/boot/drake/config.cfg`.
 
 `drake -i` changes the [init partition](#vm-boot/what-the-bios-does) of the system's disk: the line of this system comes first, and the other boot loaders stay after it. The partition must have a uid (`disk uid`) and Drake in `/boot/drake` (`arc -i drake`). The BIOS starts the first loader, unless the CMOS's `BootEntry` says another.
 
@@ -7378,14 +7387,14 @@ DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and y
 
 ## The kernel
 
-The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. The old one isn't removed, so if the new one doesn't work, choose the old one in [Drake's menu](#vm-boot/what-drake-does).
+The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. The old one isn't removed, so if the new one doesn't work, you can [go back to it](#vm-boot/what-drake-does).
 
-Besides the new kernel, two stay: the one that it replaces, and the one that is running. Older ones are removed. `arc -f kernel` shows which there are. After the update, `arc` runs [`drake -u`](#os-list/drake), so the menu has the kernels that are there now.
+Besides the new kernel, two stay: the one that it replaces, and the one that is running. Older ones are removed. `arc -f kernel` shows which there are. After the update, `arc` runs [`drake -u`](#os-list/drake), so the menu has the systems that are there now. It has one entry for the kernel, which starts the new one; an older one only has an entry if you [give it one](#vm-boot/what-drake-does).
 
 Drake itself is the package `drake`, and is updated the same way.
 
 ```sh
-arc -i kernel=0.1.0         # back to an older one, also as the first in the menu
+arc -i kernel=0.1.0         # back to an older one, also as the one Drake starts
 ```
 
 ## Looking

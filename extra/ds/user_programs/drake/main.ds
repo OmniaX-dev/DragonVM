@@ -9,10 +9,10 @@
 //     drake -q ...          says nothing unless something goes wrong
 //
 // What it finds, as the menu shows it (the system's own partition first, then the disks in their order):
-// each partition with the Boot flag that has DFS, with its kernels in /boot/kernels (the one in "default"
-// first, then from the newest down) and /boot/kernel0 (a DRX, or a raw one: RAW_DFS); and each with the
-// Boot flag and the boot header that isn't DFS (RAW). Entries of your own go in custom.cfg, which this
-// never changes. The format: other/info/dragon.html#vm-boot.
+// each partition with the Boot flag that has DFS, with its current kernel (/boot/kernels/default: the one
+// that this file names when the machine starts) and /boot/kernel0 (a DRX, or a raw one: RAW_DFS); and each
+// with the Boot flag and the boot header that isn't DFS (RAW). Older kernels, and entries of your own, go in
+// custom.cfg, which this never changes. The format: other/info/dragon.html#vm-boot.
 #import("libstd")
 
 const TEXT: u8 = std::video::Colors.White;
@@ -112,31 +112,7 @@ sub disk_of(var source: const ref std::String) -> u32 {
 	return n;
 }
 
-// ---- Versions ----
-
 inline sub is_digit(var c: u8) -> bool { return c >= '0' and c <= '9'; }
-// > 0: a is newer. Number by number: 0.10.0 is newer than 0.9.0.
-sub compare_versions(var a: const ref std::String, var b: const ref std::String) -> i32 {
-	var i: u32 = 0;
-	var k: u32 = 0;
-	while (i < a.len() or k < b.len()) {
-		var x: u32 = 0;
-		var y: u32 = 0;
-		for (; i < a.len() and is_digit(a[i]); i++)
-			x = x * 10 + (a[i] - '0');
-		for (; k < b.len() and is_digit(b[k]); k++)
-			y = y * 10 + (b[k] - '0');
-		if (x != y)
-			return x > y ? 1 : -1;
-		var c: u8 = i < a.len() ? a[i] : cast<u8>(0);
-		var d: u8 = k < b.len() ? b[k] : cast<u8>(0);
-		if (c != d)
-			return c > d ? 1 : -1;
-		i++;
-		k++;
-	}
-	return 0;
-}
 
 // ---- drake -u ----
 
@@ -182,46 +158,15 @@ sub entries_of(var p: const ref std::fs::PartitionInfo, var menu: ref std::Strin
 	var info: std::fs::FsInfo;
 	if (std::fs::stat_fs(place.path, info) >= 0 and info.label[0] != 0)
 		name = &info.label[0];
-	// The kernels, the newest first, and the default one before them.
-	var kernels: std::Vector<std::String>;
-	var dir: std::fs::Path = place.path / "boot/kernels";
-	var found: std::Vector<std::fs::DirEntry>;
-	if (std::fs::list_dir(dir, found) >= 0) {
-		for (const ref e in found) {
-			var file: std::String = &e.name[0];
-			if (e.type != std::fs::FileTypes.File or not is_digit(file[0]))
-				continue;
-			var at: u32 = 0;
-			while (at < kernels.size() and compare_versions(kernels[at], file) > 0)
-				at++;
-			kernels.insert(at, file);
-		}
-	}
-	var first: std::String;
-	if (std::fs::read_text(dir / "default", first) >= 0) {
-		first = first.trim();
-		for (var i: u32 = 0; i < kernels.size(); i++) {
-			if (kernels[i] == first and i > 0) {
-				var k: std::String = kernels[i];
-				kernels.remove(i);
-				kernels.insert(0, k);
-			}
-		}
-	}
+	// Its kernels in /boot/kernels: one entry, for the one that "default" names when the machine starts.
 	var count: u32 = 0;
-	// First the one that "default" names, whichever that is when the machine starts (Drake adds its
-	// version to the name). Then all of them: Drake leaves out the one that it has already.
-	if (kernels.size() > 0) {
-		menu.add(entry_line("DRX", p, name, "/boot/kernels/default"));
-		count++;
-	}
-	for (var i: u32 = 0; i < kernels.size(); i++) {
-		var label: std::String = name;
-		label.add(" (").add(kernels[i]).add(")");
-		var path: std::String = "/boot/kernels/";
-		menu.add(entry_line("DRX", p, label, path.add(kernels[i])));
-		if (i > 0)
+	var found: std::Vector<std::fs::DirEntry>;
+	std::fs::list_dir(place.path / "boot/kernels", found);
+	for (const ref e in found) {
+		if (count == 0 and e.type == std::fs::FileTypes.File and is_digit(e.name[0])) {
+			menu.add(entry_line("DRX", p, name, "/boot/kernels/default"));
 			count++;
+		}
 	}
 	var kernel0: std::fs::Path = place.path / "boot/kernel0";
 	if (std::fs::is_file(kernel0)) {

@@ -1,10 +1,10 @@
 // kernels.ds - the kernel is a package like the others, with one difference: its file has the version as the
 // name (/boot/kernels/0.2.0), and an update doesn't take the old one away. If the new kernel doesn't start,
-// the old one is in the boot menu.
+// the old one can be started again: its name in /boot/kernels/default, or an entry in Drake's custom.cfg.
 //
 // Two stay besides the new one: the one it replaces, and the one that is running (which is another one if
 // somebody updates twice without a restart: it's the last that is known to work). /boot/kernels/default, also a
-// file of the package, says which one the menu has first.
+// file of the package, says which one Drake starts.
 #include(installed.ds)
 
 const KERNELS: string = "/boot/kernels/";
