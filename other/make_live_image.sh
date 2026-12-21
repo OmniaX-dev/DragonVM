@@ -3,7 +3,8 @@
 #
 # Makes DragonOS's live image: a disk that starts the system by itself, from a read-only file, to try it
 # out or to install it on another disk. It has what the sources here compile to: the boot loader, the
-# kernel, the libraries and all user programs, and nothing of the test machine's disk.
+# kernel, the libraries and the programs, as listed in other/live_image_packages.txt, and nothing of the
+# test machine's disk.
 #
 # Usage: other/make_live_image.sh [--no-build] [output]
 #   --no-build   uses what is already compiled in bin/ds-out/release
@@ -23,6 +24,7 @@ BIN="${DRAGON_BIN:-$REPO_ROOT/bin}"			# (another build folder: for tests)
 BUILT="$BIN/ds-out/release"
 DTOOLS="$BIN/dtools"
 PROGRAMS="$REPO_ROOT/extra/ds/user_programs"
+LIST="${LIVE_PACKAGES:-$REPO_ROOT/other/live_image_packages.txt}"		# (another list: for tests)
 
 die() { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 
@@ -66,12 +68,27 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT"/{boot,bin,lib,etc,home} "$ROOT"/mnt/{host,disk}
 
 # The libraries, the kernel and the programs, as packages: arc then knows what is installed (/arc/installed).
-# (The folders in the sources, not all of ds-out: it may still have programs that were deleted.)
-PACKAGES=("$REPO_ROOT"/extra/ds/{libs/libcore,libs/libstd,dragon-os}/package.txt)
-for main in "$PROGRAMS"/*/main.ds; do
-	description="$(dirname "$main")/package.txt"
-	[[ -f "$description" ]] || die "$description is missing: the live image is made of packages"
+# Which ones: the names in the list.
+[[ -f "$LIST" ]] || die "$LIST is missing"
+NAMES=" $(sed 's/#.*//' "$LIST" | tr -s ' \t\r\n' ' ') "
+field() { sed -n "s/^$1:[[:space:]]*//p" "$2" | tr -d '\r'; }
+PACKAGES=()
+FOUND=" "
+for description in "$REPO_ROOT"/extra/ds/{libs/libcore,libs/libstd,dragon-os}/package.txt "$PROGRAMS"/*/package.txt; do
+	name="$(field package "$description")"
+	[[ "$NAMES" == *" $name "* ]] || continue
 	PACKAGES+=("$description")
+	FOUND+="$name "
+	# ("libcore, kernel >= 0.5": the names are the first words.)
+	for needed in $(field depends "$description" | tr ',' '\n' | awk '{ print $1 }'); do
+		[[ "$NAMES" == *" $needed "* ]] || die "$LIST: $name depends on $needed, which isn't in the list"
+	done
+done
+for name in $NAMES; do
+	[[ "$FOUND" == *" $name "* ]] || die "$LIST: there is no package '$name' in extra/ds"
+done
+for name in kernel drake dinit wingsh; do
+	[[ "$FOUND" == *" $name "* ]] || die "$LIST: the system doesn't start without $name"
 done
 "$DTOOLS" repo unpack "$ROOT" "${PACKAGES[@]}" --from "$BUILT" > "$WORK/log" || { cat "$WORK/log" >&2; die "packing failed"; }
 # The repository that arc knows from the start (install copies it to the new system).

@@ -5784,7 +5784,9 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question.
 
 ## What's on it
 
-The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and every program in `extra/ds/user_programs`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
+The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and the programs in the list `other/live_image_packages.txt`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
+
+The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake` and `midimon`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
 
 | Partition | Label | |
 |---|---|---|

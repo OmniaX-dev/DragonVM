@@ -1,0 +1,40 @@
+# The packages on DragonOS's live image (other/make_live_image.sh, ./build live), one name a line: only what
+# makes sense for somebody who tries the system out or installs it (an installed system starts with these too).
+# The other programs in extra/ds/user_programs are still built, put on the test machine's disk by ./build run,
+# and published in the repository, where arc finds them.
+# A package that one of these depends on has to be here too: the script says so if it isn't.
+
+# The system
+kernel
+drake
+dinit
+libcore
+libstd
+
+# The shell, and tools for the system
+wingsh
+arc
+install
+disk
+mount
+umount
+top
+uname
+reboot
+
+# Files
+ls
+cat
+cp
+mv
+rm
+ln
+mkdir
+touch
+chmod
+tar
+hydra
+
+# The network
+fetch
+ping
