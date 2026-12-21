@@ -127,9 +127,10 @@ sub main() -> i32 {
 	var c3: u32 = cell(&con, 3, 0);
 	expect(32, ch(c3) == 'd' and fgOf(c3) == dr::DefaultPaletteText16.Red and bgOf(c3) == dr::DefaultPaletteText16.Yellow);
 	expect(33, fgOf(cell(&con, 2, 0)) == dr::DefaultPaletteText16.Green);	// earlier cells keep theirs
-	con.fg(16)->bg(200)->print("e");										// not colors: ignored
+	con.fg(16)->bg(200)->print("e");										// (any of the 256)
 	var c4: u32 = cell(&con, 4, 0);
-	expect(34, fgOf(c4) == dr::DefaultPaletteText16.Red and bgOf(c4) == dr::DefaultPaletteText16.Yellow);
+	expect(34, fgOf(c4) == 16 and bgOf(c4) == 200);
+	con.fg(dr::DefaultPaletteText16.Red)->bg(dr::DefaultPaletteText16.Yellow);
 
 	// The other print overloads.
 	reset(&con);

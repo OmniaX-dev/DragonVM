@@ -266,31 +266,11 @@ namespace dragon
 						break;
 					}
 					case tSignalValues::Text16Color_SetCustomPalette:
-					{
-						u32 palette_addr = cast<u32>(mem.read32(vga_addr + tRegisters::Text16CustomPaletteAddr));
-						const u8* palette_data = mem.directSpan(palette_addr, 16 * 3); // 16 colors * 3 u8 components (r, g, b)
-						if (palette_data == nullptr)
-						{
-							data::ErrorHandler::pushError(data::ErrorCodes::Graphics_MemoryReadFailed, String("SetCustomPalette: cannot read 48 bytes (16 colors, r g b) at ").add(String::getHexStr(palette_addr, true, 4)));
-							break;
-						}
-						stdvec<ostd::Color> colors;
-						colors.reserve(16);
-						for (i32 i = 0, j = 0; i < 16 * 3; i += 3, j++)
-						{
-							ostd::Color col;
-							col.r = palette_data[i + 0];
-							col.g = palette_data[i + 1];
-							col.b = palette_data[i + 2];
-							col.a = 255;
-							colors.push_back(col);
-						}
-						auto& pal = cast<data::CustomText16Palette&>(*m_text16_palettes[0]);
-						pal.setColors(colors);
-						m_currentText16PaletteID = 0; // Custom palette index
-						text16_apply_palette();
+						text16_set_colors(0, 16);
 						break;
-					}
+					case tSignalValues::Text16Color_SetPaletteColors:
+						text16_set_colors(cast<u32>(mem.read32(vga_addr + tRegisters::Text16PaletteFirst)), cast<u32>(mem.read32(vga_addr + tRegisters::Text16PaletteCount)));
+						break;
 					case tSignalValues::Text16Color_SelectPalette:
 					{
 						// An unknown ID selects the default palette (the register then says which).
@@ -455,6 +435,23 @@ namespace dragon
 				m_text16_palettes.push_back(new data::CustomText16Palette);
 				m_text16_palettes.push_back(new data::BiosVideoDefaultPalette);
 			}
+		}
+
+		void VirtualDisplay::text16_set_colors(u32 first, u32 count)
+		{
+			if (first >= 256 || count == 0 || count > 256 - first)
+				return;
+			auto& mem = DragonRuntime::memMap;
+			const u32 addr = cast<u32>(mem.read32(data::MemoryMapAddresses::VideoCardInterface_Start + tRegisters::Text16CustomPaletteAddr));
+			const u8* colors = mem.directSpan(addr, count * 3);        // r, g, b: a u8 each
+			if (colors == nullptr)
+			{
+				data::ErrorHandler::pushError(data::ErrorCodes::Graphics_MemoryReadFailed, String("Custom palette: cannot read ").add(count).add(" colors (r g b) at ").add(String::getHexStr(addr, true, 4)));
+				return;
+			}
+			cast<data::CustomText16Palette&>(*m_text16_palettes[0]).setColors(colors, first, count);
+			m_currentText16PaletteID = 0; // Custom palette index
+			text16_apply_palette();
 		}
 
 		void VirtualDisplay::text16_apply_palette(void)

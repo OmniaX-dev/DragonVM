@@ -108,6 +108,8 @@ namespace dr {
 		var Text16FrameAddr: u32				= MemoryLayout.VGA + 0x0038;
 		var Text16FrameSize: u32				= MemoryLayout.VGA + 0x003C;
 		var Text16FrameYOffset: u32				= MemoryLayout.VGA + 0x0040;
+		var Text16PaletteFirst: u32				= MemoryLayout.VGA + 0x0044;
+		var Text16PaletteCount: u32				= MemoryLayout.VGA + 0x0048;
 		var Flags: u32							= MemoryLayout.VGA + 0x007C;
 		var MemoryControllerX: u32				= MemoryLayout.VGA + 0x0080;
 		var MemoryControllerXByte: u32			= MemoryLayout.VGA + 0x0080 + 3;
@@ -331,8 +333,9 @@ namespace dr {
 		var CopyFrame: u8						= 0x14;
 		var ConsolePrintString: u8				= 0x15;
 		var CopyFrameAndSwap: u8				= 0x16;
-		var SetCustomPalette: u8				= 0x17;
+		var SetCustomPalette: u8				= 0x17;		// colors 0 - 15 of the custom palette, and selects it
 		var SelectPalette: u8					= 0x18;		// the palette whose ID is in VGADevice.palette
+		var SetPaletteColors: u8				= 0x19;		// text16ColorPaletteCount colors of the custom palette, from text16ColorPaletteFirst on, and selects it
 		var ForceRefreshScreen: u8				= 0xE0;
 		var ForceClearScreen: u8				= 0xE1;
 		var ForceRedrawScreen: u8				= 0xE2;

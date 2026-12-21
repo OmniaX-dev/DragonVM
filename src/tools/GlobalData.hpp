@@ -223,6 +223,16 @@ namespace dragon
 					m_colors.push_back({ 0, 87, 132 });                // Blue
 					m_colors.push_back({ 49, 162, 242 });            // Light Blue
 					m_colors.push_back({ 178, 220, 239 });            // Sky
+					// 16 - 231: a cube, 6 steps of red, green and blue. 232 - 255: grays. (As in the 256
+					// color terminals. DScript has the same in libcore's palette.ds.)
+					auto level = [](i32 step) { return cast<u8>(step == 0 ? 0 : 55 + step * 40); };
+					for (i32 i = 0; i < 216; i++)
+						m_colors.push_back({ level(i / 36), level(i / 6 % 6), level(i % 6) });
+					for (i32 i = 0; i < 24; i++)
+					{
+						const u8 gray = cast<u8>(8 + i * 10);
+						m_colors.push_back({ gray, gray, gray });
+					}
 				}
 
 				inline ostd::Color getColor(u8 col) override
@@ -246,16 +256,15 @@ namespace dragon
 				inline void loadDefaults(void)
 				{
 					m_colors.clear();
-					for (u8 i = 0; i < 16; i++)
-						m_colors.push_back(m_defaults.getColor(i));
+					for (i32 i = 0; i < 256; i++)
+						m_colors.push_back(m_defaults.getColor(cast<u8>(i)));
 				}
 
-				inline void setColors(const stdvec<ostd::Color>& colors)
+				// Colors first, first + 1, ...: r, g, b each. The others stay as they are.
+				inline void setColors(const u8* rgb, u32 first, u32 count)
 				{
-					if (colors.size() != 16) return;
-					m_colors.clear();
-					for (auto& col: colors)
-						m_colors.push_back(col);
+					for (u32 i = 0; i < count && first + i < m_colors.size(); i++, rgb += 3)
+						m_colors[first + i] = ostd::Color(rgb[0], rgb[1], rgb[2]);
 				}
 
 				inline ostd::Color getColor(u8 col) override

@@ -350,13 +350,11 @@ namespace dr {
 			return this;
 		}
 		sub fg(var col: u8) -> Text16Console* {
-			if (this->check_color(col))
-				this->m_fg_col = col;
+			this->m_fg_col = col;
 			return this;
 		}
 		sub bg(var col: u8) -> Text16Console* {
-			if (this->check_color(col))
-				this->m_bg_col = col;
+			this->m_bg_col = col;
 			return this;
 		}
 		sub store_fg() -> Text16Console* {
@@ -522,9 +520,6 @@ namespace dr {
 			if (this->m_cursor_y < this->m_screen_y - 1)
 				return true;
 			return false;
-		}
-		priv inline sub check_color(var col: u8) -> bool {
-			return col < 16;
 		}
 		priv inline sub set_error(var err: u8, var passthrough: bool = true) -> bool {
 			this->m_error = err;

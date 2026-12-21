@@ -38,7 +38,7 @@ namespace dragon
 				inline static constexpr u8 TextSingleInvertColors = 0x05;
 				inline static constexpr u8 TextSingleString = 0x08;        // 4 bytes (address)
 
-				inline static constexpr u8 Text16CustomPaletteAddr = 0x24;        // 4 bytes (address pointing to u8[16*(r,g,b)])
+				inline static constexpr u8 Text16CustomPaletteAddr = 0x24;        // 4 bytes (address pointing to u8[n*(r,g,b)])
 				inline static constexpr u8 Text16ConsoleAddr = 0x28;        // 4 bytes (address of a dr::Text16Console)
 				inline static constexpr u8 Text16ClearSoftwareBufferAddr = 0x2C;        // 4 bytes (address)
 				inline static constexpr u8 Text16String = 0x30;        // 4 bytes (address)
@@ -47,6 +47,8 @@ namespace dragon
 				inline static constexpr u8 Text16FrameAddr = 0x38;        // 4 bytes (address)
 				inline static constexpr u8 Text16FrameSize = 0x3C;        // 4 bytes (address)
 				inline static constexpr u8 Text16FrameYOffset = 0x40;        // 4 bytes
+				inline static constexpr u8 Text16PaletteFirst = 0x44;        // 4 bytes: Text16Color_SetPaletteColors' first color ...
+				inline static constexpr u8 Text16PaletteCount = 0x48;        // 4 bytes: ... and how many
 
 				inline static constexpr u8 Flags = 0x7C;                    // 4 bytes
 
@@ -79,8 +81,9 @@ namespace dragon
 				inline static constexpr u8 Text16Color_CopyFrame = 0x14;
 				inline static constexpr u8 Text16Color_ConsolePrintString = 0x15;    // Text16Console::print(Text16String), see Text16Console.hpp
 				inline static constexpr u8 Text16Color_CopyFrameAndSwap = 0x16;
-				inline static constexpr u8 Text16Color_SetCustomPalette = 0x17;
+				inline static constexpr u8 Text16Color_SetCustomPalette = 0x17;     // colors 0 - 15 of the custom palette, and selects it
 				inline static constexpr u8 Text16Color_SelectPalette = 0x18;     // the palette whose ID is in the Palette register (0: the custom one)
+				inline static constexpr u8 Text16Color_SetPaletteColors = 0x19;  // colors Text16PaletteFirst.. of the custom palette, and selects it
 
 				inline static constexpr u8 RefreshScreen = 0xE0;
 				inline static constexpr u8 ClearSCreen = 0xE1;
@@ -151,6 +154,8 @@ namespace dragon
 
 				void text16_to_cells(void);
 				void text16_load_palettes(void);
+				// Colors of the custom palette, from the address in Text16CustomPaletteAddr. Selects it.
+				void text16_set_colors(u32 first, u32 count);
 				// Makes palette m_currentText16PaletteID (clamped) the one the screen draws with,
 				// and writes its ID to the Palette register.
 				void text16_apply_palette(void);
