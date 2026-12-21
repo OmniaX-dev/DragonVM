@@ -55,6 +55,7 @@ sub do_help(var out: ref std::OutputStream) -> i32 {
 	out.println("clear                an empty screen");
 	out.println("exit [status]        ends the shell (Ctrl+D too)");
 	out.println("Any other command is a program: looked for in $PATH, or a path (./game).");
+	out.println("Up and Down look for commands with what you typed in them. Right takes the one shown in gray.");
 	out.println("Tab completes commands, files and $NAMEs: again to go through the list, Return takes one.");
 	out.println("Files: < input  > output  >> added at the end  2> errors. Quotes: 'as it is'  \"with $NAME\"");
 	return STATUS_OK;

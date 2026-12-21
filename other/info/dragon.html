@@ -7022,12 +7022,19 @@ For now each line is only a command: there's no `if` or anything like it yet. As
 |---|---|
 | Left, Right, Home, End | Move in the line. Ctrl+Left and Ctrl+Right go a word at a time |
 | Backspace, Delete | Erase a character. With Ctrl: a word |
-| Up, Down | The commands before this one, and back |
+| Up, Down | The commands before this one, and back. If you typed something, only those with it in them: `log` and Up finds `cat /home/log.txt` |
+| Right, End | At the end of the line: takes the [hint](#os-shell/hints). Ctrl+Right takes a word of it |
 | Escape | An empty line |
 | Tab | [Completes](#os-shell/tab) the word |
 | Ctrl+V | Pastes the [clipboard](#std-clipboard). Several lines become one, with spaces, so nothing runs until you press Return |
 
 The commands are kept in `$HOME/.wingsh_history`, so they're still there the next time. The same command twice in a row is kept once, and one that starts with a space isn't kept. Once there are more than 500, the next shell that starts keeps the last 300.
+
+## Hints
+
+While you type, the rest of the last command that started like this is there in gray, as in fish. Right or End takes it, Ctrl+Right only its next word. If you don't want it, go on typing: Return runs only what is in white. A hint that is too long for the row ends in `...`, but Right takes all of it.
+
+Up and Down only look for what you typed yourself. Once you change a command that they found, that is what the next Up looks for. Each command comes up once, however often you ran it.
 
 ## Tab
 

@@ -2,7 +2,10 @@
 //
 //     Left, Right, Home, End      move in the line; with Ctrl, Left and Right go a word at a time
 //     Backspace, Delete           a character; with Ctrl, a word
-//     Up, Down                    the commands before this one, and back
+//     Up, Down                    the commands before this one, and back: only those with what was typed
+//                                 in them
+//     Right, End                  at the end of the line: takes the hint, the gray text after it, which is
+//                                 the rest of the last command that starts like this. Ctrl+Right: a word of it
 //     Escape                      an empty line
 //     Ctrl+V                      what is in the clipboard (its lines become one: nothing runs by itself)
 //     Ctrl+D                      on an empty line: the end ("exit")
@@ -64,7 +67,10 @@ class LineEditor {
 
 	priv var m_history: History*;
 	priv var m_entry: u32 = 0;				// the history's command in the line (its size: the new one)
-	priv var m_draft: std::String;			// the new one, while another is in the line
+	priv var m_draft: std::String;			// the new one, while another is in the line: what Up looks for
+	priv var m_hint: i32 = -1;				// the history's command that goes on like the line (-1: none)
+	priv var m_hint_length: u32 = 0;		// how long the line was when it was found
+	priv var m_quiet: bool = false;			// no hints now
 
 	// Where it is on the screen: character i is m_start_x + i cells after the start of row m_start_y
 	// (which can be above the screen: the rows scroll).
@@ -72,7 +78,7 @@ class LineEditor {
 	priv var m_start_y: i32 = 0;
 	priv var m_columns: i32 = 80;
 	priv var m_rows: i32 = 25;
-	priv var m_drawn: u32 = 0;				// how many characters are on the screen
+	priv var m_drawn: u32 = 0;				// how many characters are on the screen (with the hint)
 
 	// Tab's list, under the line: rows of names, m_list_columns in each.
 	priv var m_list: Completion;
@@ -104,6 +110,8 @@ class LineEditor {
 		m_draft.clear();
 		m_at = 0;
 		m_drawn = 0;
+		m_hint = -1;
+		m_quiet = false;
 		m_entry = m_history->lines.size();
 		place_cursor();
 		std::tty::show_cursor(fd, true);
@@ -131,7 +139,7 @@ class LineEditor {
 		}
 		close_list();
 		m_at = m_text.len();
-		place_cursor();
+		hide_hint();
 		std::tty::show_cursor(fd, false);
 		std::out.nl();
 		out = m_text;
@@ -158,13 +166,23 @@ class LineEditor {
 		switch (key.code) {
 			is std::data::KeyCodes.Tab { complete_word(); }
 			is std::data::KeyCodes.LeftArrow { move_to(word ? word_start() : (m_at > 0 ? m_at - 1 : 0)); }
-			is std::data::KeyCodes.RightArrow { move_to(word ? word_end() : m_at + 1); }
+			is std::data::KeyCodes.RightArrow {
+				if (m_at == m_text.len() and m_hint >= 0)
+					take_hint(word);
+				else
+					move_to(word ? word_end() : m_at + 1);
+			}
 			is std::data::KeyCodes.Home { move_to(0); }
-			is std::data::KeyCodes.End { move_to(m_text.len()); }
+			is std::data::KeyCodes.End {
+				if (m_at == m_text.len() and m_hint >= 0)
+					take_hint(false);
+				else
+					move_to(m_text.len());
+			}
 			is std::data::KeyCodes.Backspace { erase(word ? word_start() : (m_at > 0 ? m_at - 1 : 0), m_at); }
 			is std::data::KeyCodes.Delete { erase(m_at, word ? word_end() : m_at + 1); }
-			is std::data::KeyCodes.UpArrow { if (m_entry > 0) show_entry(m_entry - 1); }
-			is std::data::KeyCodes.DownArrow { if (m_entry < m_history->lines.size()) show_entry(m_entry + 1); }
+			is std::data::KeyCodes.UpArrow { search(true); }
+			is std::data::KeyCodes.DownArrow { search(false); }
 			is std::data::KeyCodes.Escape {
 				m_entry = m_history->lines.size();
 				replace("");
@@ -183,6 +201,7 @@ class LineEditor {
 		m_text.addChar(c);
 		m_text.add(rest);
 		m_at++;
+		m_entry = m_history->lines.size();						// (a new command now: Up looks for this one)
 		draw(m_at - 1);
 	}
 	// The clipboard, where the cursor is, as far as the line has room. The end of a line (and a tab)
@@ -205,6 +224,7 @@ class LineEditor {
 		m_text.add(text);
 		m_at = m_text.len();
 		m_text.add(rest);
+		m_entry = m_history->lines.size();
 		draw(from);
 	}
 	// The characters from..to - 1 go, and the cursor is where they were.
@@ -217,6 +237,7 @@ class LineEditor {
 		m_text.substr(0, cast<i32>(from));
 		m_text.add(rest);
 		m_at = from;
+		m_entry = m_history->lines.size();
 		draw(from);
 	}
 	priv sub replace(var text: const ref std::String) {
@@ -235,6 +256,72 @@ class LineEditor {
 		else
 			replace(m_history->lines[i]);
 	}
+	// The next command of the history, older or newer, that has what was typed in it (all have, if nothing
+	// was). After the newest one: what was typed.
+	priv sub search(var older: bool) {
+		var newest: u32 = m_history->lines.size();
+		if (m_entry == newest) {
+			if (not older)
+				return;
+			m_draft = m_text;
+		}
+		var i: u32 = m_entry;
+		while (older ? i > 0 : i < newest) {
+			if (older) i--;
+			else i++;
+			if (i == newest or is_found(i)) {
+				show_entry(i);
+				return;
+			}
+		}
+	}
+	// (Each command once, the last time that it was typed, and not the very text that is there already.)
+	priv sub is_found(var i: u32) -> bool {
+		const ref line = m_history->lines[i];
+		if (line == m_draft or (not m_draft.empty() and not line.contains(m_draft)))
+			return false;
+		for (var k: u32 = i + 1; k < m_history->lines.size(); k++) {
+			if (m_history->lines[k] == line)
+				return false;
+		}
+		return true;
+	}
+
+	// ---- The hint ----
+	priv sub find_hint() {
+		var length: u32 = m_text.len();
+		if (m_quiet or length == 0 or m_entry != m_history->lines.size()) {
+			m_hint = -1;
+			return;
+		}
+		// (Typing on: if the one from before still fits, no later one does.)
+		if (m_hint < 0 or length < m_hint_length or not goes_on(cast<u32>(m_hint))) {
+			m_hint = cast<i32>(m_history->lines.size()) - 1;
+			while (m_hint >= 0 and not goes_on(cast<u32>(m_hint)))
+				m_hint--;
+		}
+		m_hint_length = length;
+	}
+	// Does the history's command i start with the line, and have more?
+	priv sub goes_on(var i: u32) -> bool {
+		const ref line = m_history->lines[i];
+		var length: u32 = m_text.len();
+		return line.len() > length and line.len() <= LINE_MAX and std::memcmp(&line[0], &m_text[0], length) == 0;
+	}
+	// All of the hint into the line, or only its next word.
+	priv sub take_hint(var word: bool) {
+		var from: u32 = m_text.len();
+		m_text = m_history->lines[cast<u32>(m_hint)];
+		if (word)
+			m_text.substr(0, cast<i32>(word_end()));
+		m_at = m_text.len();
+		draw(from);
+	}
+	// None until m_quiet is false again.
+	priv sub hide_hint() {
+		m_quiet = true;
+		draw(m_text.len());
+	}
 
 	// ---- Tab ----
 	priv sub complete_word() {
@@ -248,6 +335,7 @@ class LineEditor {
 			put(m_list.text_of(m_list.items[0]), m_list.to);
 			return;
 		}
+		m_quiet = true;												// (the list is for the choice now)
 		// As far as they are all the same.
 		var common: std::String = m_list.common();
 		if (common.len() >= m_list.typed and not common.empty()) {
@@ -373,6 +461,7 @@ class LineEditor {
 			clear_list();										// (it would be in the way)
 		m_text = text;
 		m_at = at;
+		m_entry = m_history->lines.size();
 		draw(from);
 	}
 
@@ -383,6 +472,7 @@ class LineEditor {
 	// Under the line, in the rows that are left there. If those are too few, the screen goes up to make
 	// room for a third of it, or for the whole list when that is less.
 	priv sub show_list() {
+		hide_hint();
 		var end: i32 = end_row();
 		if (end > m_rows - 1)
 			end = m_rows - 1;
@@ -470,7 +560,8 @@ class LineEditor {
 	}
 	priv sub close_list() {
 		clear_list();
-		place_cursor();
+		m_quiet = false;
+		draw(m_text.len());										// (the hint again)
 	}
 
 	// ---- Words: runs of letters, digits and _, or of symbols (as in hydra) ----
@@ -516,20 +607,44 @@ class LineEditor {
 	}
 	priv inline sub place_cursor() { go_to(m_at); }
 
-	// The line again, from character `from` on, and spaces over what is left of a longer one.
+	// The line again, from character `from` on, then the hint, and spaces over what is left of a longer one.
 	priv sub draw(var from: u32) {
-		var text: std::String = m_text.new_substr(from);
-		if (m_drawn > m_text.len())
-			text.addRightPadding(m_drawn - from);
-		if (not text.empty()) {
-			go_to(from);
-			std::out.print(text);
-			// Past the last row, the terminal has scrolled: the line starts higher now.
-			var last: i32 = m_start_y + (m_start_x + cast<i32>(from + text.len()) - 1) / m_columns;
-			if (last >= m_rows)
-				m_start_y -= last - (m_rows - 1);
+		find_hint();
+		var length: u32 = m_text.len();
+		var hint: std::String;
+		if (m_hint >= 0) {
+			hint = m_history->lines[cast<u32>(m_hint)].new_substr(length);
+			// Only as much as this row has room for: the screen never moves for a hint.
+			var room: u32 = cast<u32>(m_columns - (m_start_x + cast<i32>(length)) % m_columns) - 1;
+			if (hint.len() > room) {
+				hint.substr(0, cast<i32>(room > 3 ? room - 3 : 0));
+				if (room > 3)
+					hint.add("...");
+			}
 		}
-		m_drawn = m_text.len();
+		var end: u32 = length + hint.len();
+		var text: std::String = m_text.new_substr(from);
+		if (hint.empty() and m_drawn > length)
+			text.addRightPadding(m_drawn - from);
+		print_at(from, text);
+		if (not hint.empty()) {
+			if (m_drawn > end)
+				hint.addRightPadding(m_drawn - length);
+			std::out.fg(std::video::Colors.Gray);
+			print_at(length, hint);
+			std::out.fg(std::video::Colors.White);
+		}
+		m_drawn = end;
 		place_cursor();
+	}
+	// From character i's cell on. Past the last row, the terminal scrolls: the line starts higher then.
+	priv sub print_at(var i: u32, var text: const ref std::String) {
+		if (text.empty())
+			return;
+		go_to(i);
+		std::out.print(text);
+		var last: i32 = m_start_y + (m_start_x + cast<i32>(i + text.len()) - 1) / m_columns;
+		if (last >= m_rows)
+			m_start_y -= last - (m_rows - 1);
 	}
 };
