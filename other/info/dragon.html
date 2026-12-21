@@ -2537,6 +2537,7 @@ The options of `dsc`, grouped by purpose. Output formats and libraries have thei
 | `-O` | optimizes (`-O0`, the default, doesn't) |
 | `--source-root <dir>` | asserts name their source files from this directory, so the program doesn't contain the full path of where it was compiled |
 | `--no-inline` | compiles inline subs as normal subs |
+| `--arch <dragon1\|dragon2>` | the CPU the program is for (default `dragon2`). The generated code is the same; `dragon1` refuses the [extsys](#vm-smp/extsys) instructions in low blocks |
 | `--debug`, `-g` | keeps the debug instructions of low blocks (`debug_break`, ...) |
 | `--emit-dasm <file>` | also writes the generated assembly |
 | `--save-disassembly <dir or file>` | saves the debugger's disassembly, with the source lines |
@@ -2702,6 +2703,7 @@ drun config/testMachine.dvm kernel.bin --at 0x01012000   // a raw binary needs i
 | `--unix-time <seconds>` | the date the machine's clock starts with |
 | `--link-log`, `--drx-events` | shows how libraries are linked, and which programs are loaded |
 | `--max-cycles <n>` | stops after n cycles (default 50 million) |
+| `--cpu <model>[:<cores>]` | another CPU than the machine file's, such as `dragon2:4` |
 | `--file <address>:<path>` | puts a file in memory before the program runs |
 | `--dump <address>[:n]` | prints n bytes of memory at the end |
 | `--screen` | prints the text screen at the end |
@@ -2943,7 +2945,7 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 0x01000660 – 0x0100067F | Mouse | Reserved: reads give 0, writes are ignored.
 0x01000680 – 0x0100069F | Timer | [Timer](#vm-timer)
 0x010006A0 – 0x010006AF | Random | [Random numbers](#vm-random)
-0x010006B0 – 0x010006EF | CPU control | Stacks, faults, the permission map. [CPU control](#vm-cpuctl)
+0x010006B0 – 0x010006EF | CPU control | Stacks, faults, the permission map, the cores. Each core has its own. [CPU control](#vm-cpuctl)
 - | 0x010006F0 – 0x010006FF: unmapped
 0x01000700 – 0x0100073F | Network card | [Network card](#vm-network)
 0x01000740 – 0x0100075F | Crypto device | [Crypto device](#vm-crypto)
@@ -2953,7 +2955,9 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 0x01000880 – 0x010008FF | Disk interface | [Disks](#vm-disk)
 0x01000900 – 0x010009FF | Video card | Its registers; the video memory isn't visible to the CPU. [Video](#vm-video)
 0x01000A00 – 0x01000A3F | Serial port | [Serial port](#vm-serial)
-- | 0x01000A40 – 0x0100FFFF: unmapped
+- | 0x01000A40 – 0x01000FFF: unmapped
+0x01001000 – 0x01001FFF | Core-local page | A dragon2 only: 4 KiB of memory that each core has its own copy of. [Several cores](#vm-smp/the-core-local-page)
+- | 0x01002000 – 0x0100FFFF: unmapped
 0x01010000 – … | RAM | Up to 0x0FFFFFFF at most. Its size is the machine file's `memory.size_kb`; CMOS `MemoryStart` and `MemorySize` tell the guest.
 ```
 
@@ -3270,13 +3274,14 @@ Anything else is an invalid instruction.
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-isa-ext" data-group="CPU" data-title="Extensions: extmov and extalu">
-A machine can have up to 16 CPU extensions, each with its own prefix byte (`0xE0` to `0xEF`) and up to 256 instructions behind it. Three exist. A machine only has the ones its file lists in [cpu.extensions](#vm-config), and an instruction of a missing one is an invalid instruction ("Unsupported Extension").
+A machine can have up to 16 CPU extensions, each with its own prefix byte (`0xE0` to `0xEF`) and up to 256 instructions behind it. Three can be chosen, and a fourth comes with the dragon2 CPU. A machine only has the ones its file lists in [cpu.extensions](#vm-config), and an instruction of a missing one is an invalid instruction ("Unsupported Extension").
 
 | Prefix | Name | What it adds |
 |---|---|---|
 | `0xE0` | `extmov` | Loads and stores at an address **plus an offset** |
 | `0xE1` | `extalu` | Arithmetic **in place**, and unsigned |
 | `0xE2` | `extfpu` | [Floating point](#vm-fpu) |
+| `0xE3` | `extsys` | Atomics, `wfi`, `coreid`: built into a [dragon2](#vm-smp), not listed in `cpu.extensions` |
 
 In practice every machine wants all three: `dsc` generates code for them by default, and the BIOS and DragonOS are built with them. The options `--disable-extmov`, `--disable-extalu` and `--disable-extfpu` of `dsc` and `dasm` are for machines without.
 
@@ -3626,7 +3631,7 @@ If `KernelStackTop` is 0 the CPU stays on the current stack. That's only useful 
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-cpuctl" data-group="CPU" data-title="CPU control registers">
-Sixteen words at `0x010006B0` that configure the CPU and tell what went wrong. Anybody may read them; only supervisor mode may write.
+Sixteen words at `0x010006B0` that configure the CPU and tell what went wrong. Anybody may read them; only supervisor mode may write. On a machine with [several cores](#vm-smp) each core has its own set: a core that reads or writes them gets its own.
 
 | Offset | Address | Name | | |
 |---|---|---|---|---|
@@ -3639,9 +3644,17 @@ Sixteen words at `0x010006B0` that configure the CPU and tell what went wrong. A
 | `0x18` | `0x010006C8` | `FaultAddress` | RW | The address it tried to access, for memory faults (otherwise the instruction's) |
 | `0x1C` | `0x010006CC` | `Mode` | R | 1 supervisor, 0 user |
 | `0x20` | `0x010006D0` | `PermissionMap` | RW | The address of the [permission map](#vm-protection/the-permission-map). 0: user mode may access everything |
-| `0x24` – `0x3F` | | | | Reserved |
+| `0x24` | `0x010006D4` | `CoreID` | R | dragon2: the number of the core that reads it |
+| `0x28` | `0x010006D8` | `CoreCount` | R | dragon2: how many cores the machine has. 0 on a dragon1: how a program tells them apart |
+| `0x2C` | `0x010006DC` | `StartIP` | RW | dragon2: where `StartCore` starts a core |
+| `0x30` | `0x010006E0` | `StartSP` | RW | dragon2: its stack's top word |
+| `0x34` | `0x010006E4` | `StartStackSize` | RW | dragon2: the size of that stack |
+| `0x38` | `0x010006E8` | `StartCore` | W | dragon2: a core's number. [It starts](#vm-smp/starting-the-other-cores) |
+| `0x3C` | `0x010006EC` | `SendIPI` | W | dragon2: `(core << 8) \| vector`. [An interrupt on another core](#vm-smp/interrupts-between-cores) |
 
-The SDK has them as `dr::CPUControlRegisters`, with typed subs on top in `dr::cpu`: `set_kernel_stack`, `set_user_stack`, `set_permission_map`, `fault_vector`, `fault_ip`, `fault_address`, `is_supervisor`.
+On a dragon1, `0x24` – `0x3F` read 0 and ignore writes.
+
+The SDK has them as `dr::CPUControlRegisters`, with typed subs on top in `dr::cpu`: `set_kernel_stack`, `set_user_stack`, `set_permission_map`, `fault_vector`, `fault_ip`, `fault_address`, `is_supervisor`. The ones for the cores are in `dr::smp`.
 
 ```ds
 interrupt sub on_access_violation() {
@@ -3655,6 +3668,120 @@ interrupt sub on_access_violation() {
 ```
 
 The fault registers hold the *last* fault, so a handler reads them before doing anything that could cause another one.
+</script>
+
+<script type="text/x-dsdoc" data-part="vm" data-id="vm-smp" data-group="CPU" data-title="Several cores: dragon2">
+A machine has one of two CPUs, chosen in its file with [cpu.model](#vm-config):
+
+- **dragon1**, the default: one core, the instruction set as the other pages describe it.
+- **dragon2**: the same instruction set, plus the `extsys` instructions (atomics, `wfi`, `coreid`), the [core-local page](#vm-smp/the-core-local-page), and up to 16 cores (`cpu.cores`).
+
+Everything made for a dragon1 runs on a dragon2 unchanged: the BIOS, Drake, DragonOS, and any program. Core 0 starts at the BIOS, as a dragon1 does, and the other cores stay **parked** until a program starts them. So on a dragon2 with 4 cores, software that knows nothing about cores simply runs on core 0.
+
+```json
+"cpu": { "model": "dragon2", "cores": 4, "extensions": ["extmov", "extalu", "extfpu"] }
+```
+
+## How the cores run
+
+All the cores share the memory and the devices. Each has its own registers, flags, mode (supervisor or user), interrupts in service, and its own set of [CPU control registers](#vm-cpuctl): its kernel stack, its permission map, its fault registers.
+
+In one cycle, every core that isn't parked, halted or waiting runs **one instruction**, from core 0 up. So the cores take turns, always in the same order, and a run is the same every time: a machine with 4 busy cores does 4 instructions a cycle. The clock rate (`cpu.clock.rate`) is cycles per second, so 4 busy cores need a host 4 times as fast to keep the set speed. Each instruction is done whole before the next core's begins, so an instruction never sees another core's half done.
+
+The machine stops (as a halted dragon1 does) when no core can run anymore: each one is halted, parked, or waiting with interrupts disabled.
+
+## Starting the other cores
+
+A core starts with the `StartCore` register of the [CPU control](#vm-cpuctl): write `StartIP`, `StartSP` and `StartStackSize` first, then the core's number to `StartCore`. The new core then:
+
+- starts in supervisor mode, with interrupts disabled and its registers 0;
+- gets `StartSP` as its stack, and as its `KernelStackTop` / `KernelStackSize`, so the [stack check](#vm-stack/the-limits-stack-checks) allows it;
+- is **called** at `StartIP` like a sub with no arguments, with `FP` 0 (a backtrace stops there). The sub must never return.
+
+Only cores 1 and up can be started, and not by themselves. A core that already runs starts again. A number the machine doesn't have is the host error `CPU_NoSuchCore`.
+
+In DScript, `dr::smp::start_core` does it:
+
+```ds
+var g_stacks: u8[3 * 4096];
+
+sub worker() {
+    var id: u32 = dr::smp::core_id();          // 1, 2 or 3
+    // ...
+    dr::smp::halt_core();                     // (never return)
+}
+
+sub main() -> i32 {
+    for (var c: u32 = 1; c < dr::smp::core_count(); c++)
+        dr::smp::start_core(c, &worker, cast<u32>(&g_stacks[0]) + c * 4096 - 4, 4096 - 4);
+    // ...
+}
+```
+
+## Interrupts between cores
+
+The devices' interrupts (keyboard, disk, VSync) go to **core 0**. The timer's go to **every core** that runs: each one gets its tick. A core takes an interrupt between two of its instructions, as on a dragon1.
+
+A core interrupts another one with `SendIPI`: write `(core << 8) | vector`, or core `0xFF` for every other core that runs. The vector's handler (the [interrupt vector](#vm-interrupts) is the same for all the cores) runs on that core, before its next instruction. While that core has interrupts disabled, the interrupt waits, and it comes as soon as they are enabled again: an IPI is never lost. In DScript: `dr::smp::send_ipi(core, vector)` and `dr::smp::send_ipi_others(vector)`.
+
+## extsys
+
+The dragon2's instructions, behind the prefix `0xE3`. The machine file doesn't list them: they are part of the model. On a dragon1 they are an "Unsupported Extension".
+
+| Mnemonic | Operands | |
+|---|---|---|
+| `cas` | `*ra, rb, rc` | If the word at `ra` is `rb`, `rc` is written there. `ACC` = what was there. Success: `ACC` = `rb` |
+| `xchg` | `*ra, rb` | Writes `rb` at `ra`. `ACC` = what was there |
+| `xadd` | `*ra, rb` | Adds `rb` to the word at `ra`. `ACC` = what was there |
+| `fence` | | The memory accesses before it are seen by the other cores before the ones after it |
+| `pause` | | In a loop that waits for another core |
+| `wfi` | | The core sleeps until an interrupt comes. Also in user mode |
+| `coreid` | `rd` | This core's number |
+
+Each of `cas`, `xchg` and `xadd` reads and writes the word as one step: no other core comes in between. The address goes through the [permission map](#vm-protection) as any other access does. With the cores taking turns one instruction at a time, `fence` and `pause` change nothing today; programs should still use them where they belong, because they will matter when the cores run at the same time on the host.
+
+A core in `wfi` with interrupts enabled wakes up for the next interrupt; with interrupts disabled, it never wakes. When every core waits, the machine doesn't use the host's CPU until an interrupt comes, so an idle system costs almost nothing.
+
+```dasm
+## a spin lock: the word at R1, 0 when free
+retry:
+    mov  R2, 0x00000000
+    mov  R3, 0x00000001
+    cas  *R1, R2, R3       ## ACC = the old value: 0 if we took it
+    jeq  $taken, 0
+    pause
+    jmp  $retry
+taken:
+```
+
+`dasm` and `dsc` accept these instructions with `--arch dragon2`, the default. `--arch dragon1` refuses them, for programs that must run on both CPUs. The generated code is the same for both: only low blocks use them.
+
+::: The encoding
+`0xE3`, the instruction's number, then the registers, one byte each: `cas` `10`, `xchg` `11`, `xadd` `12`, `fence` `20`, `pause` `21`, `wfi` `22`, `coreid` `30`.
+:::
+
+## The core-local page
+
+`0x01001000` – `0x01001FFF`, on a dragon2 only: 4 KiB of plain memory, the same address for every core, but each core has its own copy. A core can keep there what is its own (DragonOS keeps the shared libraries' table of the process the core runs). Writing it doesn't need supervisor mode; a kernel protects it with the permission map, like any page. It starts at 0 and is cleared by a reset. `dr::smp::core_local()` is its address.
+
+## The SDK: dr::smp
+
+| | |
+|---|---|
+| `is_multicore_cpu()` | A dragon2 (`CoreCount` isn't 0) |
+| `core_count()`, `core_id()` | How many cores, this one's number (1 and 0 on a dragon1) |
+| `start_core(core, entry, stack_top, stack_size)` | [Starts a core](#vm-smp/starting-the-other-cores). False on a dragon1, or without that core |
+| `send_ipi(core, vector)`, `send_ipi_others(vector)` | [An interrupt on other cores](#vm-smp/interrupts-between-cores). Nothing on a dragon1 |
+| `cas(address, expected, desired)`, `exchange(address, value)`, `fetch_add(address, value)` | The atomics. Each returns the old value |
+| `fence()`, `pause()`, `wait_for_interrupt()`, `halt_core()` | |
+| `spin_lock(lock)`, `try_spin_lock(lock)`, `spin_unlock(lock)` | A spin lock: a `u32`, 0 when free. They work on a dragon1 too, with one core |
+| `core_local()` | The [core-local page](#vm-smp/the-core-local-page) |
+
+The atomics, `fence`, `pause`, `wait_for_interrupt` and `halt_core` are dragon2 instructions: on a dragon1 they stop the machine. Test `is_multicore_cpu()` first in code for both CPUs.
+
+## In the debugger
+
+`ddb` runs all the cores; one step is one cycle (an instruction of each core that runs). The views show one core at a time, core 0 at first: the status bar says which (`core 1/4`), and the registers view shows whether it is parked or waiting. The `core` command lists what each core does, and `core <n>` shows core `n`. A breakpoint stops whichever core reaches it, and the views switch to that core.
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-cmos" data-group="Devices" data-title="CMOS">
@@ -4602,7 +4729,7 @@ From power-on to the first program. Every step is guest code; the machine's only
 2. Installs its services, `int 0x20` and `int 0x30`, callable from user mode too.
 3. Creates the **system heap**: 4 MiB right below the boot stack. Its address goes into the CMOS (`HeapStart`), so whatever runs later can use it (`dr::bios_alloc`).
 4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with the *init* flag whose file system contains `/init/boot.cfg` (or the older `/init/boot.img`). If the CMOS's `BootDisk` has none, it takes the first other disk that has one, and says so. `StartedFrom` in the CMOS then has the disk it chose, which is the one `dr::get_boot_disk()` gives to whatever runs later.
-5. Waits 3 seconds, with the logo, the clock speed and the memory on the screen.
+5. Waits 3 seconds, with the logo, the clock speed, the memory and the CPU (since BIOS 0.8: `dragon1`, or `dragon2` and its cores) on the screen.
 6. Reads the list of boot loaders in `/init/boot.cfg`, and starts the one whose number (from 0) is in the CMOS's `BootEntry`. If that one can't be started, it tries the others in their order. Each is a [DRX](#os-drx) in a partition, on any disk, named by the partition's [uid](#vm-dpt/uids).
 7. Loads it (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with four arguments, as decimal text: the address it was loaded at, its size, the disk and the number of the partition it came from (counting from 1).
 
@@ -4867,6 +4994,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
     "name": "My machine",
     "cmos": "cmos.dr",
     "cpu": {
+        "model": "dragon2",
+        "cores": 4,
         "extensions": ["extmov", "extalu", "extfpu"],
         "clock": { "rate": 4500000, "debug_rate": 250000, "fixed": true }
     },
@@ -4903,6 +5032,8 @@ Only `cmos` and one disk are required.
 | `cmos` | **required** | The file with the [CMOS](#vm-cmos): 128 bytes |
 | `disks` | **at least one** | The disk images, each `{ "file": "…" }`: the first is disk 0. `"read_only": true`: [nothing can change it](#vm-disk/more-disks-and-read-only-ones) |
 | `disk_interface.block_size` | 1024 | Bytes the [disk interface](#vm-disk) copies per cycle, from 1 to 1048576 |
+| `cpu.model` | `"dragon1"` | The CPU: `"dragon1"`, or `"dragon2"`, which also has [several cores](#vm-smp), the `extsys` instructions and the core-local page. Code for a dragon1 runs on both |
+| `cpu.cores` | 1 | How many cores, from 1 to 16. More than 1 needs a dragon2 |
 | `cpu.extensions` | none | The [CPU extensions](#vm-isa-ext): `extmov`, `extalu`, `extfpu`. The stock BIOS needs `extmov` and `extalu` |
 | `cpu.clock.rate` | 500 | Instructions per second. The default is for watching, not for using: a usable system wants a few million |
 | `cpu.clock.fixed` | `true` | `false`: as fast as the host can. The timer stays right |
@@ -5112,6 +5243,7 @@ Addresses can be numbers or symbols. The letters in parentheses are the short fo
 | `bc` / `clear` | Removes all |
 | `until <addr>` | Runs to an address |
 | `where`, `(l)ist [file:line]` | The current source line, the source around it |
+| `core [n]` | [Several cores](#vm-smp): what each one does, or shows core `n` |
 | `(p)rint [byte/word/dword/qword/string] <addr>` | Memory, as one value |
 | `x <addr>` / `mem` | Memory, as a table |
 | `(t)rack <addr[bytes]>` | Shows a place in memory at every step |
@@ -5318,6 +5450,7 @@ A single number is one **byte**. For a 32-bit number, write its four bytes or re
 | `--save-disassembly <file>` | The debug information for ddb |
 | `--save-final-stage <file>` | The code after all the preprocessing |
 | `--disable-extmov`, `--disable-extalu`, `--disable-extfpu` | For machines without that extension |
+| `--arch <dragon1\|dragon2>` | The CPU (default `dragon2`): `dragon1` refuses the [extsys](#vm-smp/extsys) instructions |
 | `--disable-exports` | |
 | `--verbose`, `--verbose-2`, `--verbose-full` | |
 
@@ -5374,6 +5507,8 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x010006C8` | CPU control: `FaultAddress` |
 | `0x010006CC` | CPU control: `Mode` |
 | `0x010006D0` | CPU control: `PermissionMap` |
+| `0x010006D4` – `0x010006EC` | CPU control, dragon2: `CoreID`, `CoreCount`, `StartIP`, `StartSP`, `StartStackSize`, `StartCore`, `SendIPI` |
+| `0x01001000` | The core-local page (dragon2): 4 KiB |
 | `0x01000700` | Network: `ID` |
 | `0x01000704` | Network: `Status` |
 | `0x01000708` | Network: `Command` |
@@ -5495,6 +5630,7 @@ When the machine stops because of an error, the host prints a 64-bit code and a 
 | `0x2000000000000002` | `CPU_StackOverflow` | Endless recursion, or `SP` outside of a known stack |
 | `0x2000000000000003` | `CPU_DivisionByZero` | |
 | `0x2000000000000004` | `CPU_PrivilegedInstruction` | |
+| `0x2000000000000010` | `CPU_NoSuchCore` | [StartCore or SendIPI](#vm-smp) named a core the machine doesn't have (or `StartCore` core 0 or itself) |
 | `0x3000000000000000` – `…03` | BIOS: failed to load, wrong size, write attempt, bad address | A null pointer **write** shows up as "write attempt", since the BIOS is at address 0 |
 | `0x4000000000000000` – `…0F` | Disks: can't open, not initialized, read or write overflow, invalid configuration, read or write failed, past the end of memory, no such disk, past the end of the disk, controller errors, connecting twice | |
 | `0x5000000000000000` – `…03` | CMOS: bad address, can't open, wrong size, not initialized | The file `cmos` names is missing or isn't 128 bytes |
@@ -5836,7 +5972,7 @@ Each time, it
 ```ds
 dr::cpu::set_permission_map(p->as.map);          // its memory
 dr::cpu::set_user_stack(/* its stack */);        // for the stack checks
-*dynlink::g_libtable_word = p->lib_table;           // its library data
+*dynlink::g_libtable_word = p->lib_table;           // its library data (in the core-local page on a dragon2)
 dr::cpu::set_kernel_stack(/* its own */);
 // then: FP = p->frame, rti
 ```
@@ -5867,6 +6003,21 @@ The price is that a long system call delays everybody. Writing a megabyte to dis
 
 It's round robin over the table, so every ready process gets the same share. A process that waits a lot gives its time away, and gets the CPU soon after it wakes up.
 :::
+
+## Several cores
+
+On a [dragon2](#vm-smp) with more than one core (since kernel 0.4.0), `kernel_main` starts the other cores at its end. Each core gets its own idle process and runs `schedule()` for itself: a `Ready` process goes to whichever core looks first, and runs there for its slice.
+
+The kernel stays as simple as it was on one core, because it is still entered by **one core at a time**: a lock, `smp::g_lock`, is taken at the start of every interrupt handler that comes from user mode, and given back where the core leaves the kernel. Inside, the code works as it always did, and the rule above (the kernel isn't preempted) still holds. The globals `g_current`, `g_idle` and the slice are swapped in for the core that holds the lock: each core has its own.
+
+What changes:
+
+- **Ending or stopping a process that runs on another core.** That core is using the process's stacks, so it can't be done in place. The process gets marked (`kill_pending`, or `stopped`), and an interrupt between the cores (IPI) makes its own core do it at once.
+- **Idle cores sleep.** The idle loop is `wfi`, so a core with nothing to do stops until an interrupt. A process that becomes `Ready` wakes an idle core with an IPI. Only core 0 keeps looking at every tick, because it reads the keyboard. A machine with nothing to do uses almost none of the host's time.
+- **The library table** of the running process is kept in the [core-local page](#vm-smp/the-core-local-page), which every process may read, instead of the trampoline page: each core has the table of its own process.
+- **A panic** stops the other cores too.
+
+On a dragon1, or with one core, none of this costs anything: the lock and the swaps are skipped.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-traps" data-group="DragonOS" data-title="Interrupts, faults and panics">
@@ -5878,6 +6029,8 @@ The kernel handles these vectors:
 | `0x40` | [System calls](#os-syscalls). The only one a program can raise itself |
 | `0xC0` | The timer: counts the slice, and calls the scheduler when it's over |
 | `0xE0` | VSync: adds 1 to the counter that `std::video::vsync_count` reads |
+| `0xF0` | [Several cores](#os-scheduler/several-cores): another core asks this one to look at its process again |
+| `0xF1` | Several cores: a panic on another core: stop |
 
 The keyboard, the disk, the serial port and the network have no handlers. They're looked at when the scheduler runs, at least every 10 ms.
 
@@ -5950,7 +6103,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.2.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.4.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
