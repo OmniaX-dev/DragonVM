@@ -1,0 +1,123 @@
+// top: what the machine is doing, live: its cores, memory, disks and processes.
+//
+//     top            the whole screen, new every second. The keys are in the last row
+//     top -1         once, as text ("top -1 > processes.txt" works too)
+//
+//     sample.ds      the numbers
+//     view.ds        the screen
+//     main.ds        the keys, and -1
+#include(sample.ds)
+#include(view.ds)
+
+const INTERVALS: u32[] = { 250, 500, 1000, 2000, 5000, 10000 };
+const INTERVALS_COUNT: u32 = 6;
+const DISKS_EVERY_MS: u32 = 5000;
+
+sub complain(var r: i32) -> i32 {
+	std::err.fg(std::video::Colors.Red).print("top: ");
+	if (r == std::FsErrors.NotFound)
+		std::err.println("this kernel has no /dev/stat (it has to be 0.5.0 or newer)");
+	else
+		std::err.println(std::error_name(r));
+	std::err.fg(std::video::Colors.White);
+	return 1;
+}
+
+// -1. Half a second is looked at.
+sub show_once(var sample: ref Sample) -> i32 {
+	std::time::sleep(500);
+	var r: i32 = sample.update();
+	if (r < 0)
+		return complain(r);
+	sample.update_disks();
+	for (var i: u32 = 0; i < sample.cores.size(); i++) {
+		var line: std::String = "Core ";
+		std::out.println(line.add(i).addRightPadding(10).add(percent_text(sample.cores[i].percent)));
+	}
+	std::out.print("Memory    ").println(memory_text(sample));
+	for (const ref m in sample.mounts) {
+		var line: std::String = &m.mount.path[0];
+		std::out.println(line.addRightPadding(20).add(" ").add(mount_text(m)));
+	}
+	std::out.nl().println(PROCESS_HEADER);
+	var order: std::Vector<u32>;
+	sort_processes(sample, SortKeys.Cpu, false, order);
+	for (const ref i in order)
+		std::out.println(process_text(sample, sample.processes[i]));
+	return std::out.error() < 0 ? 1 : 0;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var once: bool = argc == 1 and std::strcmp(cast<string>(argv[0]), "-1") == 0;
+	if (argc > 0 and not once) {
+		std::err.println("Usage: top [-1]").println("  -1  once, as text");
+		return 2;
+	}
+	var sample: Sample;
+	var r: i32 = sample.update();
+	if (r < 0)
+		return complain(r);
+	if (once)
+		return show_once(sample);
+
+	var video_device: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	var console: std::video::Console(video_device);
+	if (not console.is_valid())
+		return complain(std::SystemErrors.NoMemory);
+	var view: View(console);
+	sample.update_disks();
+	var interval: u32 = 2;
+	var last: u32 = std::time::millis();
+	var last_disks: u32 = last;
+	// (The first numbers come quickly: until then there is nothing to compare with.)
+	var wait: u32 = 200;
+	var draw: bool = true;
+	while (true) {
+		var key: std::KeyEvent;
+		while (std::read_key(key, false) >= 0) {
+			if (key.kind == std::KeyEventKinds.Text) {
+				var c: u32 = key.code;
+				if (c == 'q' or c == 'Q') return 0;
+				else if (c == 'c') view.sort_by(SortKeys.Cpu);
+				else if (c == 'm') view.sort_by(SortKeys.Memory);
+				else if (c == 't') view.sort_by(SortKeys.Time);
+				else if (c == 'p') view.sort_by(SortKeys.Pid);
+				else if (c == 'n') view.sort_by(SortKeys.Name);
+				else if (c == ' ') view.paused = not view.paused;
+				else if (c == '+' and interval > 0) wait = INTERVALS[--interval];
+				else if (c == '-' and interval + 1 < INTERVALS_COUNT) wait = INTERVALS[++interval];
+				else continue;
+			}
+			else if (key.code == std::data::KeyCodes.Escape) return 0;
+			else if (key.code == std::data::KeyCodes.UpArrow) view.scroll(-1);
+			else if (key.code == std::data::KeyCodes.DownArrow) view.scroll(1);
+			else if (key.code == std::data::KeyCodes.PageUp) view.scroll(-10);
+			else if (key.code == std::data::KeyCodes.PageDown) view.scroll(10);
+			else if (key.code == std::data::KeyCodes.Home) view.scroll(-10000);
+			else if (key.code == std::data::KeyCodes.End) view.scroll(10000);
+			else continue;
+			draw = true;
+		}
+		var now: u32 = std::time::millis();
+		if (not view.paused and now - last >= wait) {
+			last = now;
+			wait = INTERVALS[interval];
+			r = sample.update();
+			if (r < 0) {
+				console.destroy();
+				return complain(r);
+			}
+			if (now - last_disks >= DISKS_EVERY_MS) {
+				last_disks = now;
+				sample.update_disks();
+			}
+			draw = true;
+		}
+		view.interval = INTERVALS[interval];
+		if (draw)
+			view.draw(sample);
+		draw = false;
+		std::time::sleep(30);
+	}
+	return 0;
+}

@@ -1,0 +1,189 @@
+// sample.ds - the numbers: what the system says now, and what changed since the last look.
+//
+// The kernel's /dev/stat (its text: extra/ds/dragon-os/dev/stat_dev.ds) counts since the start, so
+// a percentage always needs two looks.
+#import("libstd")
+
+struct CoreUse {
+	var units: u32 = 0;					// its work, in 1024 cycles
+	var idle_ms: u32 = 0;
+	var percent: f32 = 0;				// since the last look
+};
+
+struct ProcessUse {
+	var info: std::ProcessInfo;
+	var core: u32 = 0;
+	var units: u32 = 0;
+	var percent: f32 = 0;				// of one core
+};
+
+struct Mounted {
+	var mount: std::fs::MountInfo;
+	var info: std::fs::FsInfo;
+	var known: bool = false;			// info is there
+};
+
+// The next number in the text, from `at` on.
+sub next_number(var text: string, var at: ref u32) -> u32 {
+	while (text[at] == ' ')
+		at++;
+	var n: u32 = 0;
+	while (text[at] >= '0' and text[at] <= '9') {
+		n = n * 10 + (text[at] - '0');
+		at++;
+	}
+	return n;
+}
+
+struct Sample {
+	const TEXT_SIZE: u32 = 16 * 1024;
+
+	var ms: u32 = 0;
+	var elapsed: u32 = 0;				// since the last look, in ms (0: this is the first)
+	var cores: std::Vector<CoreUse>;
+	var processes: std::Vector<ProcessUse>;
+	var bytes_read: u32 = 0;			// of files, by every program
+	var bytes_written: u32 = 0;
+	var read_rate: u32 = 0;				// a second
+	var write_rate: u32 = 0;
+	var system: std::SysInfo;
+	var mounts: std::Vector<Mounted>;
+	var unmounted: std::Vector<std::fs::PartitionInfo>;
+
+	// Looks again. 0, or an error (NotFound: the kernel is older than 0.5.0).
+	sub update() -> i32 {
+		var infos: std::Vector<std::ProcessInfo>;
+		var r: i32 = std::process_list(infos);
+		if (r >= 0)
+			r = std::sys_info(this->system);
+		if (r < 0)
+			return r;
+		var fd: i32 = std::fs::open("/dev/stat");
+		if (fd < 0)
+			return fd;
+		var text: u8* = cast<u8*>(std::malloc(TEXT_SIZE));
+		if (text == null) {
+			std::fs::close(fd);
+			return std::SystemErrors.NoMemory;
+		}
+		r = std::fs::read(fd, text, TEXT_SIZE - 1);
+		std::fs::close(fd);
+		if (r >= 0) {
+			text[r] = 0;
+			this->read_text(cast<string>(text), infos);
+		}
+		std::free(text);
+		return r < 0 ? r : std::Ok;
+	}
+
+	priv sub read_text(var text: string, var infos: const ref std::Vector<std::ProcessInfo>) {
+		var old_cores: std::Vector<CoreUse> = this->cores;
+		var old_processes: std::Vector<ProcessUse> = this->processes;
+		var old_ms: u32 = this->ms;
+		var old_read: u32 = this->bytes_read;
+		var old_written: u32 = this->bytes_written;
+		this->cores.clear();
+		this->processes.clear();
+		for (const ref info in infos) {
+			var p: ProcessUse;
+			p.info = info;
+			this->processes.push(p);
+		}
+		var at: u32 = 0;
+		while (text[at] != 0) {
+			var kind: string = &text[at];
+			while (text[at] != 0 and text[at] != ' ' and text[at] != '\n')
+				at++;
+			if (std::memcmp(kind, "time ", 5) == 0)
+				this->ms = next_number(text, at);
+			else if (std::memcmp(kind, "cpu ", 4) == 0) {
+				var core: CoreUse;
+				next_number(text, at);
+				core.units = next_number(text, at);
+				core.idle_ms = next_number(text, at);
+				this->cores.push(core);
+			}
+			else if (std::memcmp(kind, "io ", 3) == 0) {
+				this->bytes_read = next_number(text, at);
+				this->bytes_written = next_number(text, at);
+			}
+			else if (std::memcmp(kind, "proc ", 5) == 0) {
+				var pid: u32 = next_number(text, at);
+				for (ref p in this->processes) {
+					if (p.info.pid == pid) {
+						p.core = next_number(text, at);
+						p.units = next_number(text, at);
+						break;
+					}
+				}
+			}
+			while (text[at] != 0 and text[at] != '\n')
+				at++;
+			if (text[at] == '\n')
+				at++;
+		}
+		if (old_cores.size() != this->cores.size())
+			return;									// (the first look)
+		this->elapsed = this->ms - old_ms;
+		if (this->elapsed == 0)
+			this->elapsed = 1;
+		this->read_rate = this->rate(this->bytes_read - old_read);
+		this->write_rate = this->rate(this->bytes_written - old_written);
+
+		// A core's work: the time its idle process didn't run. The kernel counts that in whole
+		// milliseconds, which misses a lot of short turns: their cycles say how long they took at least.
+		var time: f32 = cast<f32>(this->elapsed);
+		var busy_ms: f32 = 0;
+		var busy_units: f32 = 0;
+		for (var i: u32 = 0; i < this->cores.size(); i++) {
+			ref core = this->cores[i];
+			var units: f32 = cast<f32>(core.units - old_cores[i].units);
+			var busy: f32 = time - cast<f32>(core.idle_ms - old_cores[i].idle_ms);
+			var at_least: f32 = this->units_to_ms(units);
+			if (busy < at_least) busy = at_least;
+			if (busy > time) busy = time;
+			core.percent = busy * 100.0 / time;
+			busy_ms += busy;
+			busy_units += units;
+		}
+		// A process has its part of all the work.
+		for (ref p in this->processes) {
+			var units: u32 = p.units;
+			for (const ref old in old_processes) {
+				if (old.info.pid == p.info.pid) {
+					units -= old.units;
+					break;
+				}
+			}
+			p.percent = busy_units > 0.0 ? cast<f32>(units) / busy_units * busy_ms * 100.0 / time : 0.0;
+			if (p.percent > 100.0)
+				p.percent = 100.0;
+		}
+	}
+	readonly sub units_to_ms(var units: f32) -> f32 {
+		return this->system.clock_speed == 0 ? 0.0 : units * 1024.0 * 1000.0 / cast<f32>(this->system.clock_speed);
+	}
+	priv sub rate(var bytes: u32) -> u32 {
+		return cast<u32>(cast<f32>(bytes) * 1000.0 / cast<f32>(this->elapsed));
+	}
+
+	// The file systems, and the partitions that aren't mounted (not every time: it reads the disks).
+	sub update_disks() {
+		this->mounts.clear();
+		this->unmounted.clear();
+		var all: std::Vector<std::fs::MountInfo>;
+		std::fs::list_mounts(all);
+		for (const ref m in all) {
+			var mounted: Mounted;
+			mounted.mount = m;
+			mounted.known = std::fs::stat_fs(&m.path[0], mounted.info) >= 0;
+			this->mounts.push(mounted);
+		}
+		var partitions: std::Vector<std::fs::PartitionInfo>;
+		std::fs::list_partitions(partitions);
+		for (const ref p in partitions) {
+			if (p.mounted == 0)
+				this->unmounted.push(p);
+		}
+	}
+};

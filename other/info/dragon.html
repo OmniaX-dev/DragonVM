@@ -6721,6 +6721,7 @@ while (running) {
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
+| `/bin/top` | The cores, memory, disks and processes, live: [top](#os-list/top) |
 | `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-p` the [CPU](#os-vfs/dev-cpu), `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
@@ -6838,6 +6839,22 @@ drake -q ...          says nothing unless something goes wrong
 The [menu](#vm-boot/what-drake-does) has the system's own kernels first, then those of the other partitions with the *boot* flag, in the order of the disks: each kernel in `/boot/kernels` (the one in `default` first, then from the newest), `/boot/kernel0`, and partitions that aren't DFS but have the boot header. [`arc`](#arc) runs `drake -u` after it installed a new kernel or Drake, and so does `install`. Entries of your own go in `/boot/drake/custom.cfg`, which `drake -u` never changes, and the settings (the countdown) in `/boot/drake/config.cfg`.
 
 `drake -i` changes the [init partition](#vm-boot/what-the-bios-does) of the system's disk: the line of this system comes first, and the other boot loaders stay after it. The partition must have a uid (`disk uid`) and Drake in `/boot/drake` (`arc -i drake`). The BIOS starts the first loader, unless the CMOS's `BootEntry` says another.
+
+## top
+
+What the machine is doing, on the whole screen: a bar for each core, for the memory and for each mounted file system, then what is read from and written to files per second, and the processes. It looks again every second, at the file systems every 5.
+
+| Key | |
+|---|---|
+| `c`, `m`, `t`, `p`, `n` | Sorts the processes by CPU, memory, CPU time, pid or name. The same key again turns the order around |
+| Up, Down, Page Up, Page Down, Home, End | Scroll the processes |
+| `+`, `-` | Looks more often, or less: from every 250 ms to every 10 s |
+| Space | Pauses |
+| `q`, Escape | The end |
+
+A process's `CPU%` is of one core, so all of them together can reach 100% for each core. `CORE` is the one it runs on, or did last. `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does.
+
+`top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
 
 ## Archives
 

@@ -1,0 +1,317 @@
+// view.ds - the screen: bars for the cores, the memory and the file systems, then the processes.
+#include(sample.ds)
+
+const PROCESS_HEADER: string = "   PID PARENT CORE  STATE       CPU%        MEM       TIME  NAME";
+const LABEL_WIDTH: u32 = 8;			// before a bar
+const MOUNTS_MAX: u32 = 6;			// file systems shown (fewer on a small screen)
+
+enum SortKeys: u8 { Cpu, Memory, Time, Pid, Name }
+
+// ---- Texts ----
+sub size_text(var bytes: u32) -> std::String {
+	var text: u8[24];
+	std::format_size(bytes, &text[0]);
+	var out: std::String = cast<string>(&text[0]);
+	return out;
+}
+sub percent_text(var percent: f32) -> std::String {
+	var out: std::String;
+	return out.add(percent, 1).add("%").addLeftPadding(6);
+}
+sub two_digits(var n: u32, var out: ref std::String) {
+	if (n < 10)
+		out.addChar('0');
+	out.add(n);
+}
+// "1:02:03", or "2d 01:02:03"
+sub time_text(var seconds: u32) -> std::String {
+	var out: std::String;
+	if (seconds >= 86400)
+		out.add(seconds / 86400).add("d ");
+	out.add(seconds / 3600 % 24).add(":");
+	two_digits(seconds / 60 % 60, out);
+	out.add(":");
+	two_digits(seconds % 60, out);
+	return out;
+}
+sub state_text(var info: const ref std::ProcessInfo) -> string {
+	if (info.state == std::ProcessStates.Zombie) return "ended";
+	if (info.stopped != 0) return "suspended";
+	if (info.state == std::ProcessStates.Running) return "running";
+	if (info.state != std::ProcessStates.Blocked) return "ready";
+	if (info.block == std::BlockReasons.Sleep) return "sleeping";
+	if (info.block == std::BlockReasons.Wait) return "child";
+	if (info.block == std::BlockReasons.Key) return "keyboard";
+	if (info.block == std::BlockReasons.Serial) return "serial";
+	if (info.block == std::BlockReasons.Net) return "network";
+	if (info.block == std::BlockReasons.Tty) return "terminal";
+	return "waiting";
+}
+sub memory_text(var sample: const ref Sample) -> std::String {
+	const ref s = sample.system;
+	var out: std::String = size_text((s.total_pages - s.free_pages) * s.page_size);
+	return out.add(" of ").add(size_text(s.total_pages * s.page_size));
+}
+sub mount_text(var m: const ref Mounted) -> std::String {
+	var out: std::String;
+	const most: u32 = 0xFFFFFFFF;				// (4 GiB or more: the host's folder)
+	if (not m.known)
+		out.add("?");
+	else if (m.info.free_bytes == most)
+		out.add("over 4 GiB free");
+	else if (m.info.total_bytes == most)
+		out.add(size_text(m.info.free_bytes)).add(" free");
+	else
+		out.add(size_text(m.info.total_bytes - m.info.free_bytes)).add(" of ").add(size_text(m.info.total_bytes));
+	out.add("  ").add(&m.mount.source[0]);
+	if (m.mount.read_only != 0)
+		out.add(", read only");
+	return out;
+}
+// A row under PROCESS_HEADER.
+sub process_text(var sample: const ref Sample, var p: const ref ProcessUse) -> std::String {
+	var out: std::String;
+	var part: std::String;
+	out.add(p.info.pid).addLeftPadding(6);
+	out.add(part.add(p.info.parent).addLeftPadding(7));
+	part.clear();
+	out.add(part.add(p.core).addLeftPadding(5)).add("  ");
+	part = state_text(p.info);
+	out.add(part.addRightPadding(10));
+	out.add(percent_text(p.percent));
+	part = size_text(p.info.pages * sample.system.page_size);
+	out.add(part.addLeftPadding(11));
+	part = time_text(cast<u32>(sample.units_to_ms(cast<f32>(p.units)) / 1000.0));
+	out.add(part.addLeftPadding(11)).add("  ");
+	return out.add(&p.info.name[0]);
+}
+
+// ---- The order ----
+// Does a come before b? The big ones first; by pid and name, the small ones.
+sub comes_before(var a: const ref ProcessUse, var b: const ref ProcessUse, var key: SortKeys) -> bool {
+	if (key == SortKeys.Cpu and a.percent != b.percent)
+		return a.percent > b.percent;
+	if (key == SortKeys.Memory and a.info.pages != b.info.pages)
+		return a.info.pages > b.info.pages;
+	if (key == SortKeys.Time and a.units != b.units)
+		return a.units > b.units;
+	if (key == SortKeys.Name) {
+		var c: i32 = std::strcmp(cast<string>(&a.info.name[0]), cast<string>(&b.info.name[0]));
+		if (c != 0)
+			return c < 0;
+	}
+	return a.info.pid < b.info.pid;
+}
+// The processes' indexes, into out.
+sub sort_processes(var sample: const ref Sample, var key: SortKeys, var reversed: bool, var out: ref std::Vector<u32>) {
+	out.clear();
+	for (var i: u32 = 0; i < sample.processes.size(); i++) {
+		var at: u32 = out.size();
+		while (at > 0 and comes_before(sample.processes[i], sample.processes[out[at - 1]], key) != reversed)
+			at--;
+		out.insert(at, i);
+	}
+}
+
+class View {
+	var paused: bool = false;
+	var interval: u32 = 1000;
+
+	priv var m_console: std::video::Console*;
+	priv var m_width: u32 = 0;
+	priv var m_height: u32 = 0;
+	priv var m_y: u32 = 0;					// the next row
+	priv var m_key: SortKeys = SortKeys.Cpu;
+	priv var m_reversed: bool = false;
+	priv var m_first: i32 = 0;				// the first process shown
+	priv var m_kernel: std::String;			// "DragonOS 0.5.0"
+	priv var m_cpu: std::String;			// "dragon2"
+
+	sub new(var console: ref std::video::Console) {
+		m_console = &console;
+		m_width = m_console->get_console_width();
+		m_height = m_console->get_console_height();
+		m_kernel = read_line("/dev/version");
+		m_cpu = read_line("/dev/cpu");
+		var space: i32 = m_cpu.indexOf(cast<u8>(' '));
+		if (space > 0)
+			m_cpu.substr(0, space);
+	}
+
+	priv sub read_line(var path: string) -> std::String {
+		var lines: std::Vector<std::String>;
+		std::fs::read_lines(path, lines);
+		var out: std::String;
+		if (not lines.empty())
+			out = lines[0];
+		return out;
+	}
+
+	// The same key again: the other way round.
+	sub sort_by(var key: SortKeys) {
+		m_reversed = key == m_key and not m_reversed;
+		m_key = key;
+		m_first = 0;
+	}
+	sub scroll(var rows: i32) { m_first += rows; }		// (draw keeps it in the list)
+
+	// ---- Pieces ----
+	priv sub text(var x: u32, var y: u32, var color: u8, var text: const ref std::String) {
+		if (x < m_width and y < m_height)
+			m_console->xy(cast<u16>(x), cast<u16>(y)).fg(color).print(text);
+	}
+	// A whole row in another background.
+	priv sub band(var y: u32, var fg: u8, var bg: u8, var text: const ref std::String) {
+		var line: std::String = text;
+		line.addRightPadding(m_width);
+		m_console->xy(0, cast<u16>(y)).fg(fg).bg(bg).print(line).bg(std::video::Colors.Black);
+	}
+	// "Core 0  [||||||          ]  35.0%": the label, a bar, and a text after it. width: of all of it,
+	// text_width: what the text gets.
+	priv sub bar(var x: u32, var width: u32, var text_width: u32, var label: const ref std::String, var percent: f32, var after: const ref std::String, var label_width: u32 = LABEL_WIDTH) {
+		var cells: i32 = cast<i32>(width) - cast<i32>(label_width + 3 + text_width);
+		var name: std::String = label;
+		if (name.len() >= label_width)
+			name.substr(0, cast<i32>(label_width) - 1);
+		text(x, m_y, std::video::Colors.Sky, name);
+		x += label_width;
+		if (cells >= 4) {
+			var full: i32 = cast<i32>(percent * cast<f32>(cells) / 100.0 + 0.5);
+			if (full == 0 and percent >= 0.5) full = 1;
+			if (full > cells) full = cells;
+			var color: u8 = percent < 60.0 ? std::video::Colors.Lime : (percent < 85.0 ? std::video::Colors.Yellow : std::video::Colors.Red);
+			text(x, m_y, std::video::Colors.Gray, "[");
+			text(x + 1, m_y, color, std::String::duplicateChar('|', cast<u16>(full)));
+			text(x + 1 + cast<u32>(cells), m_y, std::video::Colors.Gray, "]");
+			x += cast<u32>(cells) + 3;
+		}
+		text(x, m_y, std::video::Colors.White, after);
+	}
+
+	priv sub draw_cores(var sample: const ref Sample) {
+		var count: u32 = sample.cores.size();
+		var columns: u32 = count == 1 ? 1 : (count <= 8 or m_width < 76 ? 2 : 4);
+		var rows: u32 = (count + columns - 1) / columns;
+		var width: u32 = m_width / columns;
+		var top: u32 = m_y;
+		for (var i: u32 = 0; i < count; i++) {
+			m_y = top + i % rows;
+			var label: std::String = columns == 4 ? "" : "Core ";		// (four in a row: only the number)
+			label.add(i);
+			bar(i / rows * width, width - (columns > 1 ? 2 : 0), 6, label, sample.cores[i].percent, percent_text(sample.cores[i].percent), columns == 4 ? 3 : LABEL_WIDTH);
+		}
+		m_y = top + rows;
+	}
+	priv sub draw_mounts(var sample: const ref Sample, var text_width: u32) {
+		var most: u32 = m_height / 5 < MOUNTS_MAX ? m_height / 5 : MOUNTS_MAX;
+		for (var i: u32 = 0; i < sample.mounts.size(); i++) {
+			const ref m = sample.mounts[i];
+			if (i + 1 == most and sample.mounts.size() > most) {
+				var more: std::String = "and ";
+				text(LABEL_WIDTH, m_y, std::video::Colors.Gray, more.add(sample.mounts.size() - i).add(" more (mount shows them all)"));
+				m_y++;
+				return;
+			}
+			var percent: f32 = 0;
+			if (m.known and m.info.total_bytes != 0 and m.info.total_bytes != 0xFFFFFFFF)
+				percent = cast<f32>(m.info.total_bytes - m.info.free_bytes) * 100.0 / cast<f32>(m.info.total_bytes);
+			// (The end of a long path says more than its start.)
+			var path: std::String = &m.mount.path[0];
+			if (path.len() >= LABEL_WIDTH)
+				path.substr(path.len() - LABEL_WIDTH + 1);
+			bar(0, m_width, text_width, path, percent, mount_text(m));
+			m_y++;
+		}
+		if (sample.unmounted.empty())
+			return;
+		var line: std::String;
+		for (const ref p in sample.unmounted) {
+			line.add(line.empty() ? "not mounted: " : ", ").add(&p.source[0]);
+			if (p.label[0] != 0)
+				line.add(" ").add(&p.label[0]);
+			line.add(" (").add(size_text(p.size)).add(")");
+		}
+		text(LABEL_WIDTH, m_y, std::video::Colors.Gray, line);
+		m_y++;
+	}
+	priv sub draw_counts(var sample: const ref Sample) {
+		var line: std::String = "read ";
+		line.add(size_text(sample.read_rate)).add("/s, written ").add(size_text(sample.write_rate)).add("/s");
+		text(0, m_y, std::video::Colors.Sky, "Files");
+		text(LABEL_WIDTH, m_y, std::video::Colors.White, line);
+		m_y++;
+		var running: u32 = 0;
+		var suspended: u32 = 0;
+		var ended: u32 = 0;
+		for (const ref p in sample.processes) {
+			if (p.info.state == std::ProcessStates.Zombie) ended++;
+			else if (p.info.stopped != 0) suspended++;
+			else if (p.info.state != std::ProcessStates.Blocked) running++;
+		}
+		var total: u32 = sample.processes.size();
+		line.clear();
+		line.add(total).add(total == 1 ? " process: " : " processes: ").add(running).add(" running, ").add(total - running - suspended - ended).add(" waiting");
+		if (suspended > 0)
+			line.add(", ").add(suspended).add(" suspended");
+		if (ended > 0)
+			line.add(", ").add(ended).add(" ended");
+		line.add(".  ").add(sample.system.libraries).add(" libraries, ").add(sample.system.libraries_in_use).add(" in use");
+		text(0, m_y, std::video::Colors.Sky, "Tasks");
+		text(LABEL_WIDTH, m_y, std::video::Colors.White, line);
+		m_y++;
+	}
+	priv sub draw_processes(var sample: const ref Sample) {
+		var order: std::Vector<u32>;
+		sort_processes(sample, m_key, m_reversed, order);
+		band(m_y, std::video::Colors.Black, std::video::Colors.Green, PROCESS_HEADER);
+		m_y++;
+		var rows: i32 = cast<i32>(m_height) - 1 - cast<i32>(m_y);
+		var last: i32 = cast<i32>(order.size()) - rows;
+		if (m_first > last) m_first = last;
+		if (m_first < 0) m_first = 0;
+		for (var i: i32 = 0; i < rows and m_first + i < cast<i32>(order.size()); i++) {
+			const ref p = sample.processes[order[cast<u32>(m_first + i)]];
+			var color: u8 = std::video::Colors.White;
+			if (p.info.stopped != 0 or p.info.state == std::ProcessStates.Zombie) color = std::video::Colors.Gray;
+			else if (p.info.state != std::ProcessStates.Blocked) color = std::video::Colors.Lime;
+			text(0, m_y, color, process_text(sample, p));
+			m_y++;
+		}
+	}
+
+	sub draw(var sample: const ref Sample) {
+		m_console->clear(std::video::Colors.Black, false);
+		var line: std::String = " ";
+		line.add(m_kernel).add("   ").add(m_cpu).add(", ").add(sample.cores.size()).add(sample.cores.size() == 1 ? " core, " : " cores, ");
+		line.add(cast<f32>(sample.system.clock_speed) / 1000000.0, 1).add(" MHz");
+		var up: std::String = "up ";
+		up.add(time_text(sample.system.uptime_ms / 1000)).add(" ");
+		if (line.len() + up.len() < m_width)
+			line.addRightPadding(m_width - up.len()).add(up);
+		band(0, std::video::Colors.White, std::video::Colors.DarkBlue, line);
+		m_y = 1;
+		draw_cores(sample);
+		// The bars under the cores end in the same place: the longest text after them says where.
+		var memory: std::String = memory_text(sample);
+		var text_width: u32 = memory.len();
+		for (const ref m in sample.mounts) {
+			var length: u32 = mount_text(m).len();
+			if (length > text_width)
+				text_width = length;
+		}
+		if (text_width > m_width / 2)
+			text_width = m_width / 2;
+		const ref s = sample.system;
+		bar(0, m_width, text_width, "Memory", s.total_pages == 0 ? 0.0 : cast<f32>(s.total_pages - s.free_pages) * 100.0 / cast<f32>(s.total_pages), memory);
+		m_y++;
+		draw_mounts(sample, text_width);
+		draw_counts(sample);
+		m_y++;
+		draw_processes(sample);
+
+		line = paused ? " PAUSED  " : " ";
+		line.add("q quit  space pause  +/- every ").add(cast<f32>(interval) / 1000.0, interval < 1000 ? 2 : 0).add(" s  arrows scroll  sort: cpu mem time pid name");
+		band(m_height - 1, std::video::Colors.White, std::video::Colors.DarkBlue, line);
+		m_console->present();
+	}
+};
