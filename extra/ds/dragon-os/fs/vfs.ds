@@ -216,8 +216,8 @@ namespace vfs {
 		}
 	}
 
-	// /dev/version and /dev/cmdline: a line of text, that anybody may read (version_dev.ds).
-	inline sub is_text_device(var device: Devices) -> bool { return device == Devices.Version or device == Devices.Cmdline; }
+	// /dev/version, /dev/cmdline and /dev/cpu: a line of text, that anybody may read (version_dev.ds).
+	inline sub is_text_device(var device: Devices) -> bool { return device == Devices.Version or device == Devices.Cmdline or device == Devices.Cpu; }
 
 	// /dev/<name>: its device (Devices.None: not a device).
 	sub device_of(var path: string) -> Devices {
@@ -231,6 +231,8 @@ namespace vfs {
 			return Devices.Version;
 		if (std::strcmp(path, "/dev/cmdline") == 0)
 			return Devices.Cmdline;
+		if (std::strcmp(path, "/dev/cpu") == 0)
+			return Devices.Cpu;
 		return Devices.None;
 	}
 

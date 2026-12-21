@@ -243,6 +243,12 @@ sub show_info(var names: const ref std::Vector<std::String>) {
 		if (installed != null and available != null and available->version.compare(installed->version) > 0)
 			show_field("Newest", available->version.text());
 		show_field("Summary", p->summary);
+		if (not p->arch.empty()) {
+			var arch: std::String = p->arch;
+			if (not p->runs_here)
+				arch.add(" (not for this CPU, a ").add(this_cpu()).add(")");
+			show_field("Arch", arch);
+		}
 		var needed: std::String;
 		for (const ref d in p->depends)
 			needed.add(needed.empty() ? "" : ", ").add(d.text());

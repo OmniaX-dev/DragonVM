@@ -30,7 +30,10 @@ sub find_available(var name: const ref std::String) -> const Package* {
 	var best: const Package* = null;
 	for (var i: u32 = 0; i < g_available.size(); i++) {
 		const ref p = g_available[i];
-		if (p.name == name and p.kind != Kinds.Other and (best == null or is_better(p, *best)))
+		if (not (p.name == name) or p.kind == Kinds.Other)
+			continue;
+		// (one that runs on this CPU before one that doesn't)
+		if (best == null or (p.runs_here and not best->runs_here) or (p.runs_here == best->runs_here and is_better(p, *best)))
 			best = &g_available[i];
 	}
 	return best;

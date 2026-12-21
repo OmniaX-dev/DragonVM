@@ -1,18 +1,40 @@
 // /dev/version: a file with one line, the kernel's name and version ("DragonOS 0.1.0"). /dev/cmdline: the
-// arguments that Drake gave the kernel, from /etc/cmdline, as one line (an empty one without any). Read only.
+// arguments that Drake gave the kernel, from /etc/cmdline, as one line (an empty one without any).
+// /dev/cpu: the CPU's model and its number of cores ("dragon2 4", "dragon1 1"). Read only.
 #import("dragon-sdk")
 #include(../core/version.ds)
 #include(../fs/file.ds)
 #include(../utils/args.ds)
 
 namespace version {
+	var g_cpu_line: u8[16];
+
+	// "dragon2 4": what /dev/cpu says.
+	sub cpu_line() -> string {
+		if (g_cpu_line[0] == 0) {
+			var text: string = dr::smp::is_multicore_cpu() ? "dragon2 " : "dragon1 ";
+			var n: u32 = std::strlen(text);
+			std::memcpy(&g_cpu_line[0], text, n);
+			var cores: u32 = dr::smp::core_count();
+			if (cores >= 10)
+				g_cpu_line[n++] = cast<u8>('0' + cores / 10);
+			g_cpu_line[n++] = cast<u8>('0' + cores % 10);
+			g_cpu_line[n] = 0;
+		}
+		return cast<string>(&g_cpu_line[0]);
+	}
+
 	sub open(var mode: u32) -> i32 {
 		return mode == std::fs::OpenMode.Read ? std::Ok : std::FileErrors.BadMode;
 	}
 
 	// The next bytes of the device's line (0: the end).
 	sub read(var f: vfs::OpenFile*, var buffer: u32, var size: u32) -> i32 {
-		var text: string = f->device == vfs::Devices.Cmdline ? kernel_cmdline() : KERNEL_RELEASE;
+		var text: string = KERNEL_RELEASE;
+		if (f->device == vfs::Devices.Cmdline)
+			text = kernel_cmdline();
+		else if (f->device == vfs::Devices.Cpu)
+			text = cpu_line();
 		var out: u8* = cast<u8*>(buffer);
 		var length: u32 = std::strlen(text);
 		var count: u32 = 0;

@@ -95,9 +95,17 @@ sub is_from_its_repository(var p: const ref Package) -> bool {
 	}
 	return true;
 }
-// Is a a better choice than b? The first repository counts, then the version.
+// Is a a better choice than b? The first repository counts, then the version, then the build that runs
+// here (a dragon2 build before the dvm32 one on a dragon2).
 sub is_better(var a: const ref Package, var b: const ref Package) -> bool {
-	return a.repository != b.repository ? a.repository < b.repository : a.version.compare(b.version) > 0;
+	if (a.repository != b.repository)
+		return a.repository < b.repository;
+	var c: i32 = a.version.compare(b.version);
+	if (c != 0)
+		return c > 0;
+	if (a.runs_here != b.runs_here)
+		return a.runs_here;
+	return a.arch == ARCH_DRAGON2 and not (b.arch == ARCH_DRAGON2);
 }
 // The best package with that name which fits: in g_available, or -1. library: only one whose programs
 // were built with the library's interface number.
@@ -235,9 +243,22 @@ sub choose_requested() -> bool {
 				continue;
 			if (request.required) {
 				var known: bool = false;
-				for (const ref p in g_available)
-					known = known or (p.kind == Kinds.Binary and p.name == request.what.name);
-				complain(request.what.text(), known ? "can't be installed" : "there is no such package");
+				var runs: bool = false;							// a build of it runs here
+				var elsewhere: const Package* = null;			// a build for another CPU
+				for (const ref p in g_available) {
+					if (p.kind != Kinds.Binary or not (p.name == request.what.name))
+						continue;
+					known = true;
+					runs = runs or p.runs_here;
+					if (not p.runs_here)
+						elsewhere = &p;
+				}
+				var why: std::String = known ? "can't be installed" : "there is no such package";
+				if (not runs and elsewhere != null) {
+					why = "is only built for ";
+					why.add(elsewhere->arch).add(", and this CPU is a ").add(this_cpu());
+				}
+				complain(request.what.text(), why);
 				return false;
 			}
 			continue;

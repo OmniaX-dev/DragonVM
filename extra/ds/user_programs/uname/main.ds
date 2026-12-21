@@ -2,10 +2,12 @@
 //
 //     uname           DragonOS
 //     uname -a        DragonOS 0.2.0 dvm32
+//     uname -p        dragon2 (the CPU)
 //     uname -i        everything, one thing per line: memory, uptime, processes, the kernel's arguments...
 //
-// The kernel says its name and version in /dev/version ("DragonOS 0.2.0"), and its arguments, from
-// /etc/cmdline, in /dev/cmdline. The rest comes from the SysInfo system call.
+// The kernel says its name and version in /dev/version ("DragonOS 0.2.0"), its arguments, from
+// /etc/cmdline, in /dev/cmdline, and the CPU in /dev/cpu ("dragon2 4": the model and the cores). The
+// rest comes from the SysInfo system call.
 #import("libstd")
 
 const MACHINE: string = "dvm32";			// what the kernel runs on (and the packages' arch:)
@@ -52,6 +54,18 @@ sub row(var name: string, var value: const ref std::String) {
 	std::out.fg(std::video::Colors.Sky).print(name).fg(std::video::Colors.White).println(value);
 }
 
+// The CPU's model ("dragon2"), and its cores. A kernel before 0.4.0 has no /dev/cpu: a dragon1.
+sub read_cpu(var model: ref std::String, var cores: ref u32) {
+	var line: std::String = read_line("/dev/cpu");
+	var space: i32 = line.indexOf(cast<u8>(' '));
+	model = "dragon1";
+	cores = 1;
+	if (space > 0) {
+		model = line.new_substr(0, cast<u32>(space));
+		cores = cast<u32>(line.new_substr(cast<u32>(space) + 1).toInt());
+	}
+}
+
 sub info(var name: const ref std::String, var release: const ref std::String) -> i32 {
 	var sys: std::SysInfo;
 	var r: i32 = std::sys_info(sys);
@@ -63,6 +77,11 @@ sub info(var name: const ref std::String, var release: const ref std::String) ->
 	row("Kernel     ", text.add(name).add(" ").add(release));
 	text.clear();
 	row("Machine    ", text.add(MACHINE).add(", ").add(cast<f32>(sys.clock_speed) / 1000000.0, 1).add(" MHz"));
+	var model: std::String;
+	var cores: u32 = 1;
+	read_cpu(model, cores);
+	text.clear();
+	row("CPU        ", text.add(model).add(", ").add(cores).add(cores == 1 ? " core" : " cores"));
 	text = size_text(sys.free_pages * sys.page_size);
 	row("Memory     ", text.add(" free of ").add(size_text(sys.total_pages * sys.page_size)));
 	row("Up         ", uptime_text(sys.uptime_ms));
@@ -78,9 +97,9 @@ sub info(var name: const ref std::String, var release: const ref std::String) ->
 }
 
 sub usage() -> i32 {
-	std::err.println("Usage: uname [-a] [-s] [-r] [-m] [-c] [-i]");
+	std::err.println("Usage: uname [-a] [-s] [-r] [-m] [-p] [-c] [-i]");
 	std::err.println("  -s  the kernel's name (also without options)   -r  its version");
-	std::err.println("  -m  the machine   -a  all three   -c  the kernel's arguments");
+	std::err.println("  -m  the machine   -a  all three   -p  the CPU   -c  the kernel's arguments");
 	std::err.println("  -i  everything, with the memory and the uptime");
 	return 2;
 }
@@ -90,6 +109,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var show_release: bool = false;
 	var show_machine: bool = false;
 	var show_args: bool = false;
+	var show_cpu: bool = false;
 	var show_info: bool = false;
 	for (var i: u32 = 0; i < argc; i++) {
 		var arg: std::String = argv[i];
@@ -110,6 +130,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 				show_machine = true;
 			else if (c == 'c')
 				show_args = true;
+			else if (c == 'p')
+				show_cpu = true;
 			else if (c == 'i')
 				show_info = true;
 			else
@@ -134,6 +156,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		line.add(line.len() > 0 ? " " : "").add(release);
 	if (show_machine)
 		line.add(line.len() > 0 ? " " : "").add(MACHINE);
+	if (show_cpu) {
+		var model: std::String;
+		var cores: u32 = 1;
+		read_cpu(model, cores);
+		line.add(line.len() > 0 ? " " : "").add(model);
+	}
 	if (show_args)
 		line.add(line.len() > 0 ? " " : "").add(read_line("/dev/cmdline"));
 	std::out.println(line);

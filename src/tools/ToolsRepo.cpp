@@ -173,8 +173,8 @@ namespace dragon
 			Version version;
 			if (!parseVersion(e.get("version"), version, true))
 				return "version: must be major.minor.patch-build, as 1.2.0-1";
-			if (kind == "binary" && e.get("arch") != Arch)
-				return std::string("arch: must be ") + Arch;
+			if (kind == "binary" && !isArch(e.get("arch")))
+				return std::string("arch: must be ") + Arch + " (any dragon CPU) or " + ArchDragon2;
 			for (const char* field : { "depends", "build-depends" })
 			{
 				for (const auto& d : split(e.get(field)))

@@ -2,7 +2,36 @@
 // "name: value" lines (other/info/dragon.html#arc-repo; on the host it's src/tools/Arcane.hpp).
 #include(ui.ds)
 
-const ARCHITECTURE: string = "dvm32";
+// A package's arch: dvm32 runs on every dragon CPU, dragon2 only on a dragon2 (it uses its instructions).
+const ARCH_ANY: string = "dvm32";
+const ARCH_DRAGON2: string = "dragon2";
+
+// The CPU, from the kernel's /dev/cpu ("dragon2 4"): "dragon1" or "dragon2". A kernel without it (before
+// 0.4.0) runs on a dragon1 as far as arc knows.
+var g_cpu: std::String;
+sub this_cpu() -> const ref std::String {
+	if (g_cpu.empty()) {
+		g_cpu = "dragon1";
+		var fd: i32 = std::fs::open("/dev/cpu");
+		if (fd >= 0) {
+			var buffer: u8[32];
+			var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer) - 1);
+			std::fs::close(fd);
+			if (n > 0) {
+				var line: std::String;
+				for (var i: u32 = 0; i < cast<u32>(n) and buffer[i] != ' ' and buffer[i] != '\n'; i++)
+					line.addChar(buffer[i]);
+				if (not line.empty())
+					g_cpu = line;
+			}
+		}
+	}
+	return g_cpu;
+}
+// Can a package with that arch run on this machine's CPU?
+sub runs_on_this_cpu(var arch: const ref std::String) -> bool {
+	return arch == ARCH_ANY or (arch == ARCH_DRAGON2 and this_cpu() == "dragon2");
+}
 
 // The number at text[i]; i goes past it.
 sub read_number(var text: const ref std::String, var i: ref u32, var out: ref u32) -> bool {
@@ -139,7 +168,8 @@ struct Package {
 	var name: std::String;
 	var version: Version;
 	var kind: Kinds = Kinds.Binary;
-	var runs_here: bool = true;			// its arch is this machine's
+	var arch: std::String;				// dvm32 or dragon2 (a binary's)
+	var runs_here: bool = true;			// its arch runs on this machine's CPU
 	var summary: std::String;
 	var depends: std::Vector<Dependency>;
 	var members: std::Vector<std::String>;		// a group's
@@ -279,7 +309,10 @@ sub read_package(var text: const ref std::String, var at: ref u32, var out: ref 
 			if (name == "package") out.name = value;
 			else if (name == "version") out.version.read(value);
 			else if (name == "summary") out.summary = value;
-			else if (name == "arch") out.runs_here = value == ARCHITECTURE;
+			else if (name == "arch") {
+				out.arch = value;
+				out.runs_here = runs_on_this_cpu(value);
+			}
 			else if (name == "kind") out.kind = value == "binary" ? Kinds.Binary : (value == "group" ? Kinds.Group : Kinds.Other);
 			else if (name == "members") split_list(value, out.members);
 			else if (name == "abi") read_interfaces(value, out.abi);

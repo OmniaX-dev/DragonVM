@@ -24,7 +24,9 @@ namespace dragon
 		using Bytes = std::vector<uint8_t>;
 
 		inline constexpr const char* IndexHeader = "arcane-index 1";
-		inline constexpr const char* Arch = "dvm32";
+		inline constexpr const char* Arch = "dvm32";				// runs on every dragon CPU (the default)
+		inline constexpr const char* ArchDragon2 = "dragon2";		// only on a dragon2: uses its instructions
+		inline bool isArch(const std::string& arch) { return arch == Arch || arch == ArchDragon2; }
 		inline constexpr size_t KeySize = 32;
 		inline constexpr size_t SignatureSize = 64;
 		inline constexpr size_t MaxIndex = 4 * 1024 * 1024;		// (what the crypto device checks a signature on)
@@ -86,7 +88,7 @@ namespace dragon
 		//     package: snake
 		//     version: 1.2.0-1
 		//     kind: binary                        (source: build-depends, build; no arch)
-		//     arch: dvm32
+		//     arch: dvm32                         (or dragon2: only for that CPU)
 		//     summary: The classic
 		//     depends: libstd >= 0.3, scores
 		//     abi: libcore 0A1B2C3D, libstd 8F21C0DE    the libraries its programs were built with

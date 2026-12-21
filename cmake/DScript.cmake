@@ -90,6 +90,29 @@ string(MD5 DS_DRAGON_OS_DDS "dragon/dragon-os.bin")
 string(MD5 DS_LIBCORE_DRL_DDS "lib/libcore.drl")
 string(MD5 DS_LIBSTD_DRL_DDS "lib/libstd.drl")
 
+# The CPU a package is for: its package.txt's "arch:" (dvm32 when there is none). dvm32 runs on every
+# dragon CPU, so its code is compiled with --arch dragon1 (dsc refuses the dragon2-only instructions);
+# dragon2 only on a dragon2 (other/info/dragon.html#arc-make). OUT_VAR: dsc's --arch option.
+function(ds_arch_of PACKAGE_TXT OUT_VAR)
+	set(ARCH dvm32)
+	if(EXISTS ${PACKAGE_TXT})
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PACKAGE_TXT})	# (a changed arch: configures again)
+		file(STRINGS ${PACKAGE_TXT} LINES REGEX "^arch:")
+		if(LINES)
+			list(GET LINES 0 LINE)
+			string(REGEX REPLACE "^arch:[ \t]*" "" ARCH "${LINE}")
+			string(STRIP "${ARCH}" ARCH)
+		endif()
+	endif()
+	if(ARCH STREQUAL "dragon2")
+		set(${OUT_VAR} --arch dragon2 PARENT_SCOPE)
+	elseif(ARCH STREQUAL "dvm32")
+		set(${OUT_VAR} --arch dragon1 PARENT_SCOPE)
+	else()
+		message(FATAL_ERROR "${PACKAGE_TXT}: arch: must be dvm32 or dragon2, not '${ARCH}'")
+	endif()
+endfunction()
+
 # ds_add_env(<target> <mode folder> <assembler flags (comma separated, may be empty)>)
 function(ds_add_env TARGET MODE ASM_FLAGS)
 	set(OUT ${DS_RUN_DIR}/ds-out/${MODE})
@@ -117,15 +140,16 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	add_custom_command(
 		OUTPUT ${LIBCORE} ${LIBCORE_DRL} ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/lib ${OUT}/disassembly
-		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBCORE_SOURCES} -o ${LIBCORE} -O --save-disassembly ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds ${WA}
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBCORE_SOURCES} -o ${LIBCORE} -O --save-disassembly ${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds --arch dragon1 ${WA}
 		DEPENDS ${DS_LIBCORE_SOURCES} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): libcore"
 		VERBATIM)
 
+	# dr::smp has dragon2's instructions; whoever calls them looks at the CPU first (dr::smp::is_multicore_cpu).
 	add_custom_command(
 		OUTPUT ${SDK}
-		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib ${DS_SDK_SOURCES} -o ${SDK} -L ${OUT}/lib -O ${WA}
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib ${DS_SDK_SOURCES} -o ${SDK} -L ${OUT}/lib -O --arch dragon2 ${WA}
 		DEPENDS ${DS_SDK_SOURCES} ${LIBCORE} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): dragon-sdk"
@@ -133,7 +157,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 
 	add_custom_command(
 		OUTPUT ${LIBSTD} ${LIBSTD_DRL} ${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds
-		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBSTD_SOURCES} -o ${LIBSTD} -L ${OUT}/lib -O --save-disassembly ${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds ${WA}
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBSTD_SOURCES} -o ${LIBSTD} -L ${OUT}/lib -O --save-disassembly ${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds --arch dragon1 ${WA}
 		DEPENDS ${DS_LIBSTD_SOURCES} ${LIBCORE} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): libstd"
@@ -144,7 +168,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		OUTPUT ${OUT}/bios.bin
 		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/machine/bios/entry.ds -L ${OUT}/lib -o ${OUT}/bios.bin
 	 																								-O --verbose --save-disassembly ${OUT}/disassembly/${DS_BIOS_DDS}.dds
-																									--raw --load 0x0 --fixed 16777216,0xFF --rom ${WA}
+																									--raw --load 0x0 --fixed 16777216,0xFF --rom --arch dragon1 ${WA}
 		DEPENDS ${DS_BIOS_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): BIOS"
@@ -154,16 +178,17 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		OUTPUT ${OUT}/drake.bin ${OUT}/disassembly/${DS_DRAKE_DDS}.dds
 		# A DRX: its disassembly is at offset 0, with its id; ddb moves it to where the BIOS loads it.
 		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/machine/drake/entry.ds -L ${OUT}/lib -o ${OUT}/drake.bin
-																									 -O --verbose --save-disassembly ${OUT}/disassembly/${DS_DRAKE_DDS}.dds ${WA}
+																									 -O --verbose --save-disassembly ${OUT}/disassembly/${DS_DRAKE_DDS}.dds --arch dragon1 ${WA}
 		DEPENDS ${DS_DRAKE_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): Drake"
 		VERBATIM)
 
+	ds_arch_of(${DS_SOURCE_DIR}/dragon-os/package.txt KERNEL_ARCH)
 	add_custom_command(
 		OUTPUT ${OUT}/dragon-os.bin ${OUT}/disassembly/${DS_DRAGON_OS_DDS}.dds
 		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/dragon-os/main.ds -L ${OUT}/lib -o ${OUT}/dragon-os.bin
-																																	  --verbose --save-disassembly ${OUT}/disassembly/${DS_DRAGON_OS_DDS}.dds ${WA}
+																																	  --verbose --save-disassembly ${OUT}/disassembly/${DS_DRAGON_OS_DDS}.dds ${KERNEL_ARCH} ${WA}
 		DEPENDS ${DS_DRAGON_OS_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): DragonOS"
@@ -189,11 +214,12 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		else()
 			set(LINKING --dynamic)
 		endif()
+		ds_arch_of(${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt PROGRAM_ARCH)
 		add_custom_command(
 			OUTPUT ${DRX} ${OUT}/disassembly/${DDS}.dds
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/programs ${OUT}/disassembly
 			COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/user_programs/${NAME}/main.ds -L ${OUT}/lib ${LINKING} -o ${DRX}
-																									-O --verbose --save-disassembly ${OUT}/disassembly/${DDS}.dds ${WA}
+																									-O --verbose --save-disassembly ${OUT}/disassembly/${DDS}.dds ${PROGRAM_ARCH} ${WA}
 			DEPENDS ${DS_USER_PROGRAM_SOURCES_${NAME}} ${USER_LIBS} ${COMPILER_TARGET}
 			WORKING_DIRECTORY ${DS_RUN_DIR}
 			COMMENT "DScript (${MODE}): DragonOS program ${NAME} (${DISK_PATH})"

@@ -456,7 +456,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/etc/fstab` | [What is mounted at every start](#os-list/etc-fstab) |
 | `/etc/cmdline` | [The kernel's arguments](#os-vfs/dev-cmdline) |
 | `/mnt/host` | The [shared folder](#vm-shared), if the machine has one. Not on the disk |
-| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline` | [Devices](#os-vfs/devices). Not on the disk |
+| `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline`, `/dev/cpu` | [Devices](#os-vfs/devices). Not on the disk |
 
 Partition 1 has `/init/boot.cfg`, which tells the BIOS to start the Drake of partition 2, in `/boot/drake`. DragonOS is on partition 2.
 </script>
@@ -6066,7 +6066,7 @@ Descriptors 0, 1 and 2 are always [stdin, stdout and stderr](#os-tty). `Open` ne
 | `/dev/tty` | `Open` | ✓ a line | ✓ text | | ✓ |
 | `/dev/video` | `Open` | | ✓ text | | ✓ |
 | `/dev/serial` | `Open` | ✓ | | | ✓ |
-| `/dev/version`, `/dev/cmdline` | `Open` | ✓ | | | |
+| `/dev/version`, `/dev/cmdline`, `/dev/cpu` | `Open` | ✓ | | | |
 | A web request | `NetOpen` | ✓ | | | ✓ |
 | A hash | `HashOpen` | ✓ digest | ✓ data | | |
 
@@ -6099,7 +6099,7 @@ What's different from a single file system:
 
 ## Devices
 
-`/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version` and `/dev/cmdline` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
+`/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline` and `/dev/cpu` aren't on the disk: the kernel recognizes the names. They can be opened and asked about with `stat`, but not removed, renamed or linked, and `/dev` doesn't show up in a listing.
 
 ### /dev/version
 
@@ -6118,6 +6118,10 @@ log=serial
 ```
 
 gives `--quiet level=3 log=serial`. None of them does anything yet. `/etc/cmdline` belongs to the package `kernel`, which never replaces one that was changed. `uname -c` shows them too.
+
+### /dev/cpu
+
+One line of text: the machine's [CPU](#vm-smp) and how many cores it has, `dragon2 4` or `dragon1 1`. `uname -p` shows the model, `uname -i` both. [`arc`](#arc-make/the-cpu) reads it to know which packages run here. Kernels before 0.4.0 don't have it: a program that can't open it can take the CPU for a `dragon1`.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
@@ -6702,7 +6706,7 @@ while (running) {
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
-| `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
+| `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-p` the [CPU](#os-vfs/dev-cpu), `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
@@ -7408,6 +7412,7 @@ install: levels -> /share/snake/levels
 | `version` | Always all four numbers: [see below](#arc-make/versions) |
 | `kind` | `binary` (if you leave it out), `source` or `group` |
 | `summary` | One line about it. Searching looks in here too |
+| `arch` | Only for `binary`: the CPU it's for, `dvm32` (if you leave it out) or `dragon2`. [See below](#arc-make/the-cpu) |
 | `depends` | Other packages, separated by commas. Each may have a condition: `=`, `>=`, `>`, `<=` or `<` |
 | `install` | What's in it, as often as you like: a file or a folder here, `->`, and its place in DragonOS. The path here starts from `--from`, or else from the description's folder |
 | `config` | Only for `binary`: its settings outside `/etc`, separated by commas. [`arc`](#arc) never replaces or removes one that was changed, as with those in `/etc` |
@@ -7424,6 +7429,19 @@ A file can have several descriptions, with an empty line between them. Either al
 `1.2.0-1` is `major.minor.patch-build`. Raise the **build** number when the program is the same but the package isn't: you forgot a file, or a library it uses has changed and it had to be compiled again.
 
 **What's published never changes.** Browsers, proxies and other people's disks keep copies, and the index has the file's hash. `add` refuses a version that exists with other content.
+
+## The CPU
+
+A binary package says which [CPU](#vm-smp) it runs on with `arch:`:
+
+| `arch` | Runs on | Compiled with |
+|---|---|---|
+| `dvm32` | Every CPU: `dragon1` and `dragon2`. The default | `dsc --arch dragon1` |
+| `dragon2` | Only a `dragon2`: its programs use its [instructions](#vm-smp/extsys) | `dsc --arch dragon2` |
+
+The arch isn't a part of the name: it's in the file's (`snake-1.2.0-1.dragon2.arc`) and in the index. So the same version can have two builds, and `depends:` doesn't care which one is installed. [`arc`](#arc) reads the CPU from [`/dev/cpu`](#os-vfs/dev-cpu), and on a `dragon2` it takes the `dragon2` build when there are both. It doesn't show packages that can't run here, and `arc -i` says why it won't install one: `only2: is only built for dragon2, and this CPU is a dragon1`. `arc -q` shows the arch.
+
+The build reads `arch:` in the `package.txt` of DragonOS's programs and the kernel, and compiles them with the `--arch` that goes with it: `dsc` then refuses the instructions of a `dragon2` in a `dvm32` package. libcore, libstd, the BIOS and Drake are `dragon1` code too. The SDK is compiled for `dragon2`, because `dr::smp` has those instructions. A program that calls them has to look at the CPU first (`dr::smp::is_multicore_cpu()`), as the kernel does, and can then stay `dvm32`.
 
 ::: A source package and a group
 ```text
@@ -7468,7 +7486,7 @@ Files in `/arc` change, files in `/packages` never do. With a cache in front of 
 | `/arc/index` | Every package, version and group, as text |
 | `/arc/index.sig` | Ed25519 signature of the index's bytes: 64 bytes |
 | `/arc/key.pub` | The public key for it: 32 bytes |
-| `/packages/<name>/<name>-<version>.dvm32.arc` | A binary package |
+| `/packages/<name>/<name>-<version>.<arch>.arc` | A binary package: `dvm32` or `dragon2` ([the CPU](#arc-make/the-cpu)) |
 | `/packages/<name>/<name>-<version>.src.arc` | A source package |
 
 Only the index is signed. It has the SHA-256 of every package, so that covers them too.
