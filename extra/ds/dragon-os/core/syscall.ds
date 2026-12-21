@@ -128,9 +128,18 @@ namespace __internal {
 
 	interrupt sub on_timer() {
         var frame: u32 = dr::cpu::trap_frame();
+        var user: bool = dr::cpu::trap_from_user(frame);
+        if (user and smp::idle_tick())
+            return;
+        if (user)
+            smp::enter(frame);                                   // (from kernel mode: core 0 in kernel_main, holding it)
         if (proc::g_slice_left > 0) proc::g_slice_left--;        // every tick counts, in user mode or not
-        if (proc::g_slice_left > 0 and proc::g_current != proc::g_idle) return;    // idle: look every tick
-        if (not dr::cpu::trap_from_user(frame)) return;       // the kernel isn't preempted
+        if (proc::g_slice_left > 0 and proc::g_current != proc::g_idle) {    // idle: look every tick
+            if (user)
+                smp::leave(frame);
+            return;
+        }
+        if (not user) return;                                    // the kernel isn't preempted
         proc::g_current->frame = frame;
         if (proc::g_current != proc::g_idle)
             proc::g_current->state = proc::ProcessState.Ready;
@@ -142,6 +151,7 @@ namespace __internal {
 	interrupt sub on_vsync() { video::g_vsync_count++; }
 
 	interrupt sub on_syscall() {
+		smp::enter(dr::cpu::trap_frame());
 		proc::g_current->frame = dr::cpu::trap_frame();
 		var f: SyscallFrame* = current_syscall_frame();
 		var function: u32 = f->regs.R(9);
@@ -229,6 +239,7 @@ namespace __internal {
 		    proc::g_current->state = proc::ProcessState.Ready;
 		    proc::schedule();                                    // doesn't return
 		}
+		smp::leave(proc::g_current->frame);
 		low { mov RV, $rv }
 	}
 }
@@ -239,4 +250,5 @@ sub init_interrupt_vector() {
 	dr::set_interrupt_vector_entry(SYSCALL, &__internal::on_syscall, true);
 	dr::set_interrupt_vector_entry(dr::HardwareInterrupts.Timer, &__internal::on_timer);
 	dr::set_interrupt_vector_entry(dr::HardwareInterrupts.VSync, &__internal::on_vsync);
+	smp::init_interrupts();
 }

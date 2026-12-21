@@ -48,6 +48,7 @@ namespace __internal {
 		var f: TrapFrame* = current_trap_frame();
 
 		if (f->mode == 0) {
+			smp::enter(dr::cpu::trap_frame());
 			kernel_log("process <", false); kernel_log(proc::g_current->pid, 10, false); kernel_log("> was killed: ", false);
 			kernel_log(fault_name(vector)); kernel_log(" at address ", false); kernel_log(addr, 16, true);
 			proc::process_exit(proc::g_current, USER_MODE_BASE_FAULT + vector);

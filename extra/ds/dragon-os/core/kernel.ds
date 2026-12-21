@@ -5,6 +5,7 @@
 #include(../fs/mounts.ds)
 
 sub kernel_main() {
+	smp::init();                  // (core 0 holds the kernel lock from here: its first switch_to gives it back)
 	kernel_log(" ** Initializing Memory...");
 	init_heap();
 	vga::init_cells();
@@ -30,6 +31,7 @@ sub kernel_main() {
 	}
 	vfs::give_stdio(null, init, 0);
 	dr::set_interrupt_interval(proc::TICK_MS);
+	smp::start_cores();
 	proc::schedule();
 	panic("Reached the end of kernel_main().");
 }

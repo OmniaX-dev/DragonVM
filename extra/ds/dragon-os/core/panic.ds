@@ -11,6 +11,7 @@ sub panic_begin(var title: string) {
 		halt_forever();
 	// vga::init_video();
 	g_panicking = true;
+	smp::stop_others();
 	kernel_log("", true);
 	kernel_log("*** KERNEL PANIC: ", false);
 	kernel_log(title, true);

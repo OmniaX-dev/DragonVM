@@ -1,6 +1,7 @@
 #include(../sched/process.ds)
 #include(dynlink.ds)
 #include(env.ds)
+#include(smp.ds)
 
 namespace proc {
 	const TICK_MS: u32 = 10;                 		// dr::set_interrupt_interval(TICK_MS)
@@ -45,6 +46,7 @@ namespace proc {
         p->rv = rv;
         p->block = BlockReason.None;
         p->state = ProcessState.Ready;
+        smp::wake_idle_core();
     }
 
     sub wake_sleepers() {
@@ -70,6 +72,7 @@ namespace proc {
         g_slice_left = SLICE_TICKS;
         var next: Process* = pick_next();
         kernel_assert(next != null, "Nothing to run (Idle process missing?).");
+        smp::wake_idle_core_for_others(next);    // (more Ready than this core takes: another core)
         switch_to(next);
     }
 
@@ -117,6 +120,13 @@ namespace proc {
             kernel_log(cast<u32>(code));
             panic("init exited");
         }
+        if (p != g_current and p->state == ProcessState.Running) {
+            // (another core runs it, on its stacks: that core ends it, smp::check_current)
+            p->kill_pending = true;
+            p->kill_code = code;
+            smp::poke(p);
+            return;
+        }
         if (p->state == ProcessState.Blocked and p->block == BlockReason.Sleep)
             g_sleepers--;
         if (p->state == ProcessState.Blocked and p->block == BlockReason.Key)
@@ -162,6 +172,7 @@ namespace proc {
             return;
         p->stopped = true;
         p->stop_pending = true;
+        smp::poke(p);                       // (running on another core: it stops there)
         if (p->state == ProcessState.Blocked and p->block == BlockReason.Key)
             wake(p, cast<u32>(std::SystemErrors.Interrupted));      // (Ready, but stopped)
         video::foreground_left(p);
@@ -179,6 +190,8 @@ namespace proc {
     sub resume_process(var p: Process*) {
         p->stopped = false;
         p->stop_pending = false;
+        if (p->state == ProcessState.Ready)
+            smp::wake_idle_core();
     }
 
     // Is p started by ancestor (its child, grandchild, ...)? Up the parent chain (an orphan's

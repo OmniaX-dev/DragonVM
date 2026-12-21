@@ -100,6 +100,11 @@ namespace proc {
 		var cwd: u8[dr::fs::MaxPath];           // its working directory, absolute and normalized (vfs::resolve_path; "": "/")
 		var env: u32;                           // its environment variables: a page of "NAME=value" texts, each with its 0 (env.ds; 0: none)
 		var env_size: u32;                      // the bytes used in it
+
+		// Several cores (smp.ds): the core it runs on (Running), and an end another core asked for.
+		var core: u32;
+		var kill_pending: bool;
+		var kill_code: i32;
 	};
 
 	var g_processes: Process[MAX_PROCESSES];
@@ -191,17 +196,26 @@ namespace proc {
 		dr::disable_interrupts();
 		g_current = p;
 		p->state = ProcessState.Running;
+		p->core = smp::core();
 		dr::cpu::set_permission_map(p->as.map);
 		dr::cpu::set_user_stack(p->user_stack_top, p->user_stack_size);
 		var frame: u32 = p->frame;
 		var rv: u32 = p->rv;
 		*dynlink::g_libtable_word = p->lib_table;  // its shared libraries' table (dynlink.ds: the whole "context switch" of dynamic linking)
-		dr::cpu::set_kernel_stack(p->kernel_top, KSTACK_PAGES * PAGE_SIZE);     // last: see below
+		smp::save_state();
+		// The kernel lock is given back once this core no longer uses the stack it was on (the
+		// process that left: another core may end it now). A plain store: on a dragon1 the word
+		// is only written.
+		var lock: u32 = cast<u32>(&smp::g_lock);
+		dr::cpu::set_kernel_stack(p->kernel_top, KSTACK_PAGES * PAGE_SIZE);     // last: the stack check allows only p's stack from here
 		low {
 			mov R1, $frame
+			mov R2, $lock
 			mov RV, $rv
 			mov FP, R1
 			mov SP, R1
+			mov R3, 0x00000000
+			mov *R2, R3
 			sflg $dr::CPUFlags.InterruptsEnabled
 			rti
 		}
@@ -216,18 +230,28 @@ namespace proc {
 		kernel_assert(g_trampoline != 0, "No page for the trampoline.");
 		std::memset(cast<void*>(g_trampoline), 0, PAGE_SIZE);
 		std::memcpy(cast<void*>(g_trampoline), cast<void*>(start), end - start);
-		// The LibTable word (dynlink.ds): Read for every process, written by switch_to.
+		// The LibTable word (dynlink.ds): Read for every process, written by switch_to. On a
+		// dragon2 it is in the core-local page (each core has its own: the process it runs).
 		dynlink::g_libtable_word = cast<u32*>(g_trampoline + PAGE_SIZE - 16);
+		if (smp::g_dragon2)
+			dynlink::g_libtable_word = cast<u32*>(dr::MemoryLayout.CoreLocal);
 
-		// The idle loop: one instruction at the end of the page, "jmp <its own address>"
-		// (opcode 0x7C, then the address, big endian).
+		// The idle loop at the end of the page: "jmp <its own address>" (opcode 0x7C, then the
+		// address, big endian); on a dragon2 "wfi" first (0xE3 0x22: the core sleeps until
+		// an interrupt, the machine too when every core does).
 		g_idle_entry = g_trampoline + PAGE_SIZE - 8;
 		var code: u8* = cast<u8*>(g_idle_entry);
-		code[0] = 0x7C;
-		code[1] = cast<u8>(g_idle_entry >> 24);
-		code[2] = cast<u8>(g_idle_entry >> 16);
-		code[3] = cast<u8>(g_idle_entry >> 8);
-		code[4] = cast<u8>(g_idle_entry);
+		var at: u32 = 0;
+		if (smp::g_dragon2) {
+			code[0] = 0xE3;
+			code[1] = 0x22;
+			at = 2;
+		}
+		code[at] = 0x7C;
+		code[at + 1] = cast<u8>(g_idle_entry >> 24);
+		code[at + 2] = cast<u8>(g_idle_entry >> 16);
+		code[at + 3] = cast<u8>(g_idle_entry >> 8);
+		code[at + 4] = cast<u8>(g_idle_entry);
 	}
 
 	// The process that runs when no other can: the idle loop, in user mode (the timer preempts
@@ -235,15 +259,25 @@ namespace proc {
 	sub init_idle() {
 	    var p: Process* = &g_idle_proc;
 	    std::memset(p, 0, sizeof(Process));
-	    std::strcpy(p->name, "idle");
 	    kernel_assert(as_create(&p->as), "No memory for the idle process.");
 	    kernel_assert(as_map(&p->as, g_trampoline, 1, dr::cpu::Permissions.Read, RegionKind.Shared, false), "Idle: map");
+	    init_idle_for(p);
+	    g_idle = p;
+	}
+
+	// Another core's idle process (smp.ds): as core 0's, with the same map.
+	sub init_idle_for(var p: Process*) {
+	    if (p != &g_idle_proc) {
+	        std::memset(p, 0, sizeof(Process));
+	        p->as.map = g_idle_proc.as.map;
+	        p->as.count = 0;
+	    }
+	    std::strcpy(p->name, "idle");
 	    p->kernel_stack = g_pages.alloc(KSTACK_PAGES);
 	    kernel_assert(p->kernel_stack != 0, "No memory for the idle process.");
 	    p->kernel_top = p->kernel_stack + KSTACK_PAGES * PAGE_SIZE - 4;
 	    build_start_frame(p, 0, 0, 0);
 	    cast<u32*>(p->frame)[3] = g_idle_entry;    // IP: the loop, not the trampoline
-	    g_idle = p;
 	}
 
 	// The frame process p starts from: rti "returns" to the trampoline, in user mode, on its stack.
@@ -410,8 +444,10 @@ namespace proc {
 
 		p->kernel_top = p->kernel_stack + proc::KSTACK_PAGES * PAGE_SIZE - 4;
 
-		// 5. The trampoline: read and execute only, shared (not freed with the process).
-		if (not proc::as_map(&p->as, proc::g_trampoline, 1, dr::cpu::Permissions.Read, proc::RegionKind.Shared, false)) {
+		// 5. The trampoline: read and execute only, shared (not freed with the process). On a
+		//    dragon2 also the core-local page (the LibTable word): read only.
+		if (not proc::as_map(&p->as, proc::g_trampoline, 1, dr::cpu::Permissions.Read, proc::RegionKind.Shared, false)
+			or (smp::g_dragon2 and not proc::as_map(&p->as, dr::MemoryLayout.CoreLocal, 1, dr::cpu::Permissions.Read, proc::RegionKind.Shared, false))) {
 			*out_err = std::SystemErrors.NoMemory;
 			g_pages.free(p->kernel_stack, proc::KSTACK_PAGES);
 			start_failed(p);
@@ -422,6 +458,7 @@ namespace proc {
 		var user_sp: u32 = __internal::push_args(p, argc, argv, &argv_addr);
 		build_start_frame(p, argc, argv_addr, user_sp);
 		p->state = ProcessState.Ready;
+		smp::wake_idle_core();
 		return p;
 	}
 

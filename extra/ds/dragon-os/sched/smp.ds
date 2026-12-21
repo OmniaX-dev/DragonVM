@@ -1,0 +1,208 @@
+#import("dragon-sdk")
+
+#include(process.ds)
+#include(../memory/memory.ds)
+
+// Several cores (a dragon2 machine with cpu.cores > 1). The kernel is one big critical section:
+// a core runs kernel code only while it holds g_lock (smp::enter, taken by every interrupt
+// handler that comes from user mode; core 0 holds it from the start of kernel_main). It is given
+// back where the core leaves the kernel: smp::leave (a handler returning to the same process) or
+// switch_to (another process: after SP moved to its frame, right before rti).
+// Each core has its own g_current, g_idle and g_slice_left: the globals are the ones of the core
+// that holds the lock (enter swaps them in, leave and switch_to save them).
+// A process running on another core can't be ended or stopped in place (its core is using its
+// stacks): it gets kill_pending / stopped, and an IPI makes its core do it (or its next kernel
+// entry does: enter checks).
+// On a dragon1 (and a dragon2 with one core) none of this costs anything: g_multicore is false.
+namespace smp {
+	const IPI_RESCHEDULE: u8 = dr::smp::IpiVector;       // look at g_current again (killed, stopped, or idle)
+	const IPI_HALT: u8 = dr::smp::IpiVector + 1;         // a panic: stop
+	const AP_STACK_PAGES: u32 = 4;                        // an application core's stack until its first switch_to
+
+	struct CoreState {
+		var current: proc::Process*;
+		var idle: proc::Process*;
+		var slice_left: u32;
+		var running: bool;          // started (start_cores) and reached the scheduler
+	};
+
+	var g_lock: u32 = 0;
+	var g_multicore: bool = false;       // more than one core runs the kernel
+	var g_dragon2: bool = false;         // the CPU has extsys (wfi) and the core-local page
+	var g_count: u32 = 1;                // the cores the kernel uses
+	var g_cores: CoreState[dr::smp::MaxCores];
+
+	// Early in kernel_main (core 0, before anything else uses the lock): what the machine has.
+	sub init() {
+		g_dragon2 = dr::smp::is_multicore_cpu();
+		g_count = dr::smp::core_count();
+		if (g_count > dr::smp::MaxCores)
+			g_count = dr::smp::MaxCores;
+		g_multicore = g_count > 1;
+		std::memset(g_cores, 0, sizeof(CoreState) * dr::smp::MaxCores);
+		dr::smp::spin_lock(&g_lock);         // core 0 is in the kernel: switch_to gives it back
+	}
+
+	inline sub core() -> u32 {
+		return dr::smp::core_id();
+	}
+
+	// This core's scheduler state, into the globals (the lock is held).
+	sub load_state() {
+		var c: CoreState* = &g_cores[core()];
+		proc::g_current = c->current;
+		proc::g_idle = c->idle;
+		proc::g_slice_left = c->slice_left;
+	}
+	// The globals, into this core's state (before the lock goes).
+	sub save_state() {
+		if (not g_multicore)
+			return;
+		var c: CoreState* = &g_cores[core()];
+		c->current = proc::g_current;
+		c->idle = proc::g_idle;
+		c->slice_left = proc::g_slice_left;
+	}
+
+	// The start of a handler of a trap from user mode (interrupts are disabled): takes the
+	// kernel, then ends or stops g_current if another core asked for it (frame: the trap's, for
+	// schedule). Doesn't return then.
+	sub enter(var frame: u32) {
+		if (not g_multicore)
+			return;
+		dr::smp::spin_lock(&g_lock);
+		load_state();
+		check_current(frame);
+	}
+
+	// A handler returning to the process it interrupted: g_current may have been ended or stopped
+	// meanwhile by this core's own work (then it schedules, and doesn't return); then the kernel
+	// is given back.
+	sub leave(var frame: u32) {
+		if (not g_multicore)
+			return;
+		check_current(frame);
+		save_state();
+		dr::smp::spin_unlock(&g_lock);
+	}
+
+	sub check_current(var frame: u32) {
+		var p: proc::Process* = proc::g_current;
+		if (p == null or p == proc::g_idle)
+			return;
+		if (p->kill_pending)
+			proc::process_exit(p, p->kill_code);           // (doesn't return)
+		if (p->stopped) {
+			p->frame = frame;
+			p->state = proc::ProcessState.Ready;
+			proc::schedule();
+		}
+	}
+
+	// p runs on another core: that core looks at it again.
+	sub poke(var p: proc::Process*) {
+		if (g_multicore and p->state == proc::ProcessState.Running and p != proc::g_current)
+			dr::smp::send_ipi(p->core, IPI_RESCHEDULE);
+	}
+
+	// A process became Ready: a core that runs its idle process can take it now (instead of at
+	// its next tick).
+	sub wake_idle_core() {
+		if (not g_multicore)
+			return;
+		for (var c: u32 = 0; c < g_count; c++) {
+			if (c != core() and g_cores[c].running and g_cores[c].current == g_cores[c].idle) {
+				dr::smp::send_ipi(c, IPI_RESCHEDULE);
+				return;
+			}
+		}
+	}
+
+	// schedule() runs next on this core: if another process is Ready too, an idle core takes it.
+	sub wake_idle_core_for_others(var next: proc::Process*) {
+		if (not g_multicore)
+			return;
+		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
+			var p: proc::Process* = &proc::g_processes[i];
+			if (p != next and p->state == proc::ProcessState.Ready and not p->stopped) {
+				wake_idle_core();
+				return;
+			}
+		}
+	}
+
+	// The timer, on a core other than 0 that runs its idle process: nothing to do (a process
+	// that becomes Ready wakes an idle core with an IPI; core 0 keeps looking at every tick:
+	// the keyboard is read in schedule). Without the lock: a core's own state is written only
+	// by itself.
+	sub idle_tick() -> bool {
+		if (not g_multicore)
+			return false;
+		var c: u32 = core();
+		return c != 0 and g_cores[c].current == g_cores[c].idle;
+	}
+
+	// At the end of kernel_main: the other cores, each with its own idle process (sharing core
+	// 0's map: it never changes) and a stack. They wait for the lock (core 0 gives it back in its
+	// first switch_to), then schedule.
+	sub start_cores() {
+		g_cores[0].running = true;
+		g_cores[0].idle = proc::g_idle;
+		if (not g_multicore)
+			return;
+		var idle_pages: u32 = (sizeof(proc::Process) + PAGE_SIZE - 1) / PAGE_SIZE;
+		for (var c: u32 = 1; c < g_count; c++) {
+			var idle: proc::Process* = cast<proc::Process*>(g_pages.alloc(idle_pages));
+			var stack: u32 = g_pages.alloc(AP_STACK_PAGES);
+			if (idle == null or stack == 0) {
+				kernel_log("smp: no memory for core ", false); kernel_log(c, 10, true);
+				g_count = c;
+				break;
+			}
+			proc::init_idle_for(idle);
+			g_cores[c].idle = idle;
+			g_cores[c].current = idle;
+			g_cores[c].slice_left = proc::SLICE_TICKS;
+			dr::smp::start_core(c, &ap_main, stack + AP_STACK_PAGES * PAGE_SIZE - 4, AP_STACK_PAGES * PAGE_SIZE - 4);
+		}
+		kernel_log(" ** Cores: ", false); kernel_log(g_count, 10, true);
+	}
+
+	// An application core's start (supervisor mode, interrupts disabled, its own stack).
+	sub ap_main() {
+		dr::smp::spin_lock(&g_lock);
+		load_state();
+		g_cores[core()].running = true;
+		proc::schedule();                    // (doesn't return)
+	}
+
+	// A panic: the other cores stop (the ones in user mode at once; one waiting for the lock
+	// waits for good).
+	sub stop_others() {
+		if (g_multicore)
+			dr::smp::send_ipi_others(IPI_HALT);
+	}
+
+	namespace __internal {
+		interrupt sub on_ipi() {
+			var frame: u32 = dr::cpu::trap_frame();
+			if (not dr::cpu::trap_from_user(frame))
+				return;
+			enter(frame);
+			// The idle process: something may be Ready now.
+			if (proc::g_current == proc::g_idle) {
+				proc::g_current->frame = frame;
+				proc::schedule();
+			}
+			leave(frame);
+		}
+		interrupt sub on_halt() {
+			dr::smp::halt_core();
+		}
+	}
+
+	sub init_interrupts() {
+		dr::set_interrupt_vector_entry(IPI_RESCHEDULE, &__internal::on_ipi);
+		dr::set_interrupt_vector_entry(IPI_HALT, &__internal::on_halt);
+	}
+}
