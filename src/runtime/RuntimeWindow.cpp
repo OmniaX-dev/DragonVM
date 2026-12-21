@@ -72,7 +72,6 @@ namespace dragon
 
 	void RuntimeWindow::runMachine(void)
 	{
-		auto& cpu = DragonRuntime::cpu;
 		auto& disk = DragonRuntime::vDiskInterface;
 		auto& timer = DragonRuntime::vTimer;
 		// Real time, also uncapped: the machine's milliseconds count from here.
@@ -83,12 +82,19 @@ namespace dragon
 		u64 speedCycles = 0;
 		auto step = [&](void) {
 			mainLoop();
-			running = cpu.execute() && isRunning();
+			running = DragonRuntime::cycle() && isRunning();
 			disk.cycleStep();
 			timer.cycleStep();
 			speedCycles++;
 		};
-		ostd::StepTimer cycleTimer(cycleUPS, [&](f64 dt) { step(); });
+		ostd::StepTimer cycleTimer;
+		cycleTimer.create(cycleUPS, [&](f64 dt) {
+			step();
+			// Every core waits for an interrupt (wfi): the rest of this batch of cycles would
+			// do nothing. The loop below sleeps instead, until one comes.
+			if (DragonRuntime::isWaiting() && !disk.isBusy())
+				cycleTimer.reset();
+		});
 		// The measured speed in the title bar, twice a second: "DragonVM - 3.98 MHz (set: 4.00 MHz)",
 		// or "DragonVM - 25.3 MHz (uncapped)".
 		const String baseTitle = getTitle();
@@ -112,10 +118,11 @@ namespace dragon
 		});
 		while (running || disk.isBusy())
 		{
-			if (cpu.isHalted() && !disk.isBusy())
+			if ((DragonRuntime::isHalted() || DragonRuntime::isWaiting()) && !disk.isBusy())
 			{
-				// Stopped for good (nothing wakes a halted CPU): only the window goes on, without
-				// keeping one of the host's cores busy.
+				// Stopped for good (nothing wakes a halted CPU), or every core waits for an
+				// interrupt (wfi): only the window and the timer go on, without keeping one of
+				// the host's cores busy.
 				step();
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}

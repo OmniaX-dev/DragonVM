@@ -193,6 +193,44 @@ namespace dragon
 					u8 getInstructionSIze(u8 opCode) override;
 					bool execute(VirtualCPU& vcpu) override;
 			};
+
+			// The system extension of the dragon2 CPU (the machine file's cpu.model): what several
+			// cores need. The memory instructions are atomic: no other core accesses the word
+			// between their read and their write. Their address is a register (*rd), the word
+			// that was there goes in ACC.
+			class ExtSys : public data::CPUExtension
+			{
+				public: class OpCodes
+				{
+					public:
+						// cas *rd, re, rn: if the word at rd is re, it becomes rn. ACC = what it was
+						// (re when it worked: jeq $done, re).
+						inline static constexpr u8 cas_dreg_reg_reg		=	0x10;
+						// xchg *rd, rs: the word at rd becomes rs. ACC = what it was.
+						inline static constexpr u8 xchg_dreg_reg		=	0x11;
+						// xadd *rd, rs: rs is added to the word at rd. ACC = what it was.
+						inline static constexpr u8 xadd_dreg_reg		=	0x12;
+
+						// The memory accesses before it happen before the ones after it, for
+						// every core. (Each core sees memory in the order it was written: a
+						// promise for later, when cores run on threads of their own.)
+						inline static constexpr u8 fence				=	0x20;
+						// In a loop that waits for another core (a spinlock): a hint, nothing else.
+						inline static constexpr u8 pause				=	0x21;
+						// Waits for an interrupt: the core runs no instruction until one comes
+						// (it isn't taken while interrupts are disabled: then it waits forever).
+						// The handler returns after wfi.
+						inline static constexpr u8 wfi					=	0x22;
+
+						// coreid rd: the number of this core (0 is the one that starts).
+						inline static constexpr u8 coreid_reg			=	0x30;
+				};
+				public:
+					inline ExtSys(void) : data::CPUExtension(data::OpCodes::Ext04, "extsys") {  }
+					String getOpCodeString(u8 opCode) override;
+					u8 getInstructionSIze(u8 opCode) override;
+					bool execute(VirtualCPU& vcpu) override;
+			};
 		}	
 
 		

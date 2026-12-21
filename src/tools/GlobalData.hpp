@@ -33,6 +33,8 @@ namespace dragon
 
 				inline static constexpr u64 CPU_UnknownInstruction             =             0x2000000000000000;
 				inline static constexpr u64 CPU_UnsupportedExtension             =             0x2000000000000001;
+				// StartCore / SendIPI with a core the machine doesn't have.
+				inline static constexpr u64 CPU_NoSuchCore                     =             0x2000000000000010;
 				inline static constexpr u64 CPU_StackOverflow                     =             0x2000000000000002;
 				inline static constexpr u64 CPU_DivisionByZero                     =             0x2000000000000003;
 				// hlt, rti, umode, the interrupt flag, int to a fault vector: in user mode.
@@ -180,6 +182,12 @@ namespace dragon
 
 				inline static constexpr u32 SerialInterface_Start = 0x01000A00;
 				inline static constexpr u32 SerialInterface_End   = 0x01000A3F;
+
+				// dragon2 only: one page each core sees its own copy of (see hw::CoreLocalPage).
+				// Plain memory for anything per core: DragonOS keeps the running process's LibTable
+				// pointer there. Not mapped on a dragon1.
+				inline static constexpr u32 CoreLocal_Start = 0x01001000;
+				inline static constexpr u32 CoreLocal_End   = 0x01001FFF;
 
 				// RAM starts here and ends at Memory_Start + (RAM size) - 1 (the machine config's
 				// memory.size_kb), at most at Memory_Max.
@@ -691,6 +699,8 @@ namespace dragon
 				inline static constexpr u32 MinRAMSizeKB = BootLoaderSizeKB + 16384;
 				inline static constexpr u32 MaxRAMSizeKB = (MemoryMapAddresses::Memory_Max - MemoryMapAddresses::Memory_Start + 1) / 1024;
 				inline static constexpr u32 DefaultStackSize = 0x200000;
+				// Cores (machine config: cpu.cores; more than 1: cpu.model dragon2).
+				inline static constexpr u32 MaxCores = 16;
 				// Bytes the disk interface copies per cycle (machine config: disk_interface.block_size).
 				inline static constexpr u32 DefaultDiskBlockSize = 1024;
 				inline static constexpr u32 MinDiskBlockSize = 1;

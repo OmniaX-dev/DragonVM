@@ -212,7 +212,7 @@ namespace dragon
 
 			bool CryptoDevice::check_write(u32 addr, const char* what)
 			{
-				if (DragonRuntime::cpu.isSupervisor())
+				if (DragonRuntime::running().isSupervisor())
 					return true;
 				data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to ").add(what).add(" CryptoDevice in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 				return false;

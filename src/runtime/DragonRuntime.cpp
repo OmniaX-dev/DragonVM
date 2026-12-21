@@ -127,6 +127,21 @@ namespace dragon
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("Loading machine config: ").fg(ostd::ConsoleColors::BrightYellow).p(info.configFilePath.cpp_str()).nl();
 		machine_config = dragon::MachineConfigLoader::loadConfig(info.configFilePath);
+		if (info.cpu != "")
+		{
+			String model = info.cpu;
+			u32 cores = 1;
+			if (model.contains(":"))
+			{
+				const String count = model.new_substr(model.indexOf(":") + 1);
+				cores = (count.isNumeric() ? cast<u32>(count.toInt()) : 0);
+				model = model.new_substr(0, model.indexOf(":"));
+			}
+			machine_config.cpu_model = model;
+			machine_config.cpu_cores = cores;
+			if ((model != "dragon1" && model != "dragon2") || cores < 1 || cores > data::DefaultValues::MaxCores || (cores > 1 && model != "dragon2"))
+				machine_config.problems.push_back({ true, String("cpu: not a CPU: ").add(info.cpu).add(" (dragon1, or dragon2:<1 to ").add(data::DefaultValues::MaxCores).add(">)") });
+		}
 		const bool valid = machine_config.isValid();
 		for (const auto& problem : machine_config.problems)
 		{
@@ -280,7 +295,7 @@ namespace dragon
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::CPUControl_End, true, 4).cpp_str());
 			out.p(" (remap=true)").nl();
 		}
-		vCPUControl.init();
+		vCPUControl.init(machine_config.cpu_cores, machine_config.isDragon2());
 		memMap.mapDevice(vCPUControl, dragon::data::MemoryMapAddresses::CPUControl_Start, dragon::data::MemoryMapAddresses::CPUControl_End, true, "CPUCtl");
 		if (info.verboseLoad)
 		{
@@ -418,6 +433,8 @@ namespace dragon
 			else if (name == "extalu") s_extensions.push_back(std::make_unique<hw::cpuext::ExtAlu>());
 			else if (name == "extfpu") s_extensions.push_back(std::make_unique<hw::cpuext::ExtFpu>());
 		}
+		if (machine_config.isDragon2())
+			s_extensions.push_back(std::make_unique<hw::cpuext::ExtSys>());		// (part of the model)
 		if (s_extensions.size() > 0)
 		{
 			if (info.verboseLoad)
@@ -429,6 +446,30 @@ namespace dragon
 					out.fg(ostd::ConsoleColors::BrightYellow).p("        ").p(i + 1).p(": ").p(s_extensions[i]->m_name).nl();
 			}
 		}
+
+		// The other cores: the same extensions and stack top, parked.
+		cpu.setCoreIndex(0);
+		s_extraCores.clear();
+		s_running = nullptr;
+		s_viewedCore = 0;
+		for (u32 c = 1; c < machine_config.cpu_cores; c++)
+		{
+			auto core = std::make_unique<hw::VirtualCPU>(memMap);
+			core->setCoreIndex(cast<u8>(c));
+			for (i32 i = 0; i < 16; i++)
+				core->m_extensions[i] = cpu.m_extensions[i];
+			core->m_debugModeEnabled = cpu.m_debugModeEnabled;
+			core->setStackTop(stack_top);
+			core->reset();
+			s_extraCores.push_back(std::move(core));
+		}
+		if (machine_config.isDragon2())
+		{
+			vCoreLocal.init(machine_config.cpu_cores);
+			memMap.mapDevice(vCoreLocal, data::MemoryMapAddresses::CoreLocal_Start, data::MemoryMapAddresses::CoreLocal_End, true, "CoreLocal");
+		}
+		if (info.verboseLoad)
+			out.fg(ostd::ConsoleColors::BrightYellow).p("    CPU: ").p(machine_config.cpu_model).p(", ").p(machine_config.cpu_cores).p(machine_config.cpu_cores == 1 ? " core" : " cores").nl();
 
 		if (info.verboseLoad)
 		{
@@ -468,6 +509,9 @@ namespace dragon
 	void DragonRuntime::resetMachine(void)
 	{
 		cpu.reset();
+		for (auto& core : s_extraCores)
+			core->reset();				// (parked)
+		vCoreLocal.reset();
 		ram.init(ram.getSize());		// zeroed, every page marked as written
 		intVec.reset();
 		vGraphicsInterface.reset();
@@ -487,6 +531,85 @@ namespace dragon
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
 		vCMOS.write32(data::CMOSRegisters::StackSize, cast<i32>(std::min<u32>(data::DefaultValues::DefaultStackSize, cast<u32>(ram.getSize()) / 2)));
 		s_resetCount++;
+	}
+
+	bool DragonRuntime::cycle(void)
+	{
+		const u32 resets = s_resetCount;
+		bool result = true;
+		const u32 count = coreCount();
+		for (u32 i = 0; i < count; i++)
+		{
+			hw::VirtualCPU& c = core(i);
+			if (i > 0 && c.isParked())
+				continue;
+			s_running = &c;
+			result = c.execute() && result;
+			s_running = nullptr;
+			if (s_resetCount != resets)
+				break;					// (rebooted: every core starts over)
+		}
+		return result;
+	}
+
+	bool DragonRuntime::isHalted(void)
+	{
+		const u32 count = coreCount();
+		for (u32 i = 0; i < count; i++)
+		{
+			const hw::VirtualCPU& c = core(i);
+			if (c.isParked() || c.isHalted())
+				continue;
+			if (c.isWaiting() && !const_cast<hw::VirtualCPU&>(c).readFlag(data::Flags::InterruptsEnabled))
+				continue;
+			return false;
+		}
+		return true;
+	}
+
+	bool DragonRuntime::isWaiting(void)
+	{
+		const u32 count = coreCount();
+		for (u32 i = 0; i < count; i++)
+		{
+			const hw::VirtualCPU& c = core(i);
+			if (!c.isParked() && !c.isWaiting() && !c.isHalted())
+				return false;
+		}
+		return true;
+	}
+
+	void DragonRuntime::raiseInterrupt(u8 code, bool onlyIfIdle)
+	{
+		hw::VirtualCPU& target = cpu;
+		if (onlyIfIdle && (target.isInterruptInService(code) || target.isInterruptPending(code)))
+			return;
+		if (s_running == nullptr || s_running == &target)
+			target.handleInterrupt(code, true);
+		else
+			target.postInterrupt(code);
+	}
+
+	void DragonRuntime::raiseInterruptEverywhere(u8 code, bool onlyIfIdle)
+	{
+		const u32 count = coreCount();
+		for (u32 i = 0; i < count; i++)
+		{
+			hw::VirtualCPU& target = core(i);
+			if (target.isParked())
+				continue;
+			if (onlyIfIdle && (target.isInterruptInService(code) || target.isInterruptPending(code)))
+				continue;
+			if (s_running == nullptr || s_running == &target)
+			{
+				hw::VirtualCPU* was = s_running;
+				s_running = &target;		// (its trap reads its own CPU control bank)
+				target.handleInterrupt(code, true);
+				s_running = was;
+			}
+			else
+				target.postInterrupt(code);
+		}
 	}
 
 	void DragonRuntime::shutdownMachine(void)

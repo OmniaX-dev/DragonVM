@@ -7,9 +7,9 @@ namespace dragon
 	{
 		String OpCodes::getOpCodeString(u8 opCode)
 		{
-			CPUExtension* ext = DragonRuntime::cpu.getCurrentCPUExtension();
+			CPUExtension* ext = DragonRuntime::running().getCurrentCPUExtension();
 			if (ext != nullptr)
-				return ext->getOpCodeString(DragonRuntime::cpu.getCurrentCPUExtensionInstruction());
+				return ext->getOpCodeString(DragonRuntime::running().getCurrentCPUExtensionInstruction());
 			return getBaseOpCodeString(opCode);
 		}
 
@@ -139,9 +139,9 @@ namespace dragon
 
 		u8 OpCodes::getInstructionSIze(u8 opCode)
 		{
-			CPUExtension* ext = DragonRuntime::cpu.getCurrentCPUExtension();
+			CPUExtension* ext = DragonRuntime::running().getCurrentCPUExtension();
 			if (ext != nullptr)
-				return 1 + ext->getInstructionSIze(DragonRuntime::cpu.getCurrentCPUExtensionInstruction());
+				return 1 + ext->getInstructionSIze(DragonRuntime::running().getCurrentCPUExtensionInstruction());
 			return getBaseInstructionSize(opCode);
 		}
 

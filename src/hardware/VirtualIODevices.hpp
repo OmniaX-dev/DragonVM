@@ -405,28 +405,70 @@ namespace dragon
 				// The permission map's address (0: user mode may access everything): see
 				// MemoryMapper::setUserChecks. 16 KiB, all in the RAM.
 				inline static constexpr u32 PermissionMap = 0x20;
-				// 0x24 - 0x3F: reserved.
+				// dragon2 only (reserved on a dragon1: 0, and writes do nothing). Read-only: the
+				// number of the core that reads, and how many the machine has.
+				inline static constexpr u32 CoreID = 0x24;
+				inline static constexpr u32 CoreCount = 0x28;
+				// What StartCore gives the core it starts: IP, SP (and FP), and the size of that
+				// stack (its KernelStackTop and KernelStackSize become them, for the stack check).
+				inline static constexpr u32 StartIP = 0x2C;
+				inline static constexpr u32 StartSP = 0x30;
+				inline static constexpr u32 StartStackSize = 0x34;
+				// Write a core's number: a parked core starts (one that runs is started again).
+				inline static constexpr u32 StartCore = 0x38;
+				// Write (core << 8) | vector: that interrupt on that core, before its next
+				// instruction (core 0xFF: every other core that runs).
+				inline static constexpr u32 SendIPI = 0x3C;
+				inline static constexpr u32 BankSize = 0x40;
 			};
 
 			public:
-				void init(void);
+				// A bank of registers for each core: the core that reads or writes sees its own.
+				void init(u32 cores, bool multicore);
 				void reset(void);
-				u32 get(u32 reg) const;
+				u32 get(u32 reg, u32 core = 0) const;
 				// Without the supervisor check (the CPU's own writes: the fault registers).
-				void set(u32 reg, u32 value);
+				void set(u32 reg, u32 value, u32 core = 0);
 
 				i8 read8(u32 addr) override;
 				i32 read32(u32 addr) override;
 				i8 write8(u32 addr, i8 value) override;
 				i32 write32(u32 addr, i32 value) override;
 				ostd::ByteStream* getByteStream(void) override;
+				// The running core's bank (the debugger's memory view).
+				u32 streamAddress(u32 addr) const override;
 
 			private:
-				void update_mode(void);
+				u32 bank(void) const;
+				void update_registers(void);
 				bool check_write(u32 addr, const char* what);
+				// The registers that do something when written (dragon2).
+				void act(u32 reg, u32 value);
 
 			private:
 				ostd::ByteStream m_data;
+				u32 m_cores { 1 };
+				bool m_multicore { false };
+		};
+
+		// dragon2 only: a page of plain memory each core has its own copy of (at CoreLocal_Start).
+		class CoreLocalPage : public IMemoryDevice
+		{
+			public:
+				inline static constexpr u32 PageSize = 4096;
+				void init(u32 cores);
+				inline void reset(void) { std::fill(m_data.begin(), m_data.end(), 0x00); }
+				i8 read8(u32 addr) override;
+				i8 write8(u32 addr, i8 value) override;
+				inline ostd::ByteStream* getByteStream(void) override { return &m_data; }
+				u32 streamAddress(u32 addr) const override;
+
+			private:
+				u32 bank(void) const;
+
+			private:
+				ostd::ByteStream m_data;
+				u32 m_cores { 1 };
 		};
 
 		class VirtualMouse : public IMemoryDevice

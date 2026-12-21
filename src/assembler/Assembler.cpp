@@ -1472,6 +1472,8 @@ namespace dragon
 
 		void Assembler::parse0Operand(String line)
 		{
+			if (parseSys(line))
+				return;
 			if (String(line).toLower().startsWith("nop"))
 			{
 				m_code.push_back(data::OpCodes::NoOp);
@@ -1509,6 +1511,8 @@ namespace dragon
 			String opEdit(lineEdit.new_substr(lineEdit.indexOf(" ") + 1));
 			opEdit.trim();
 			i32 word = 0x00000000;
+			if (parseSys(line))
+				return;
 			if (parseFpu1Operand(line, instEdit, opEdit))
 				return;
 			if (STDVEC_CONTAINS(cpuExtensions, "extalu"))
@@ -1761,6 +1765,8 @@ namespace dragon
 			String opEdit(lineEdit.new_substr(lineEdit.indexOf(" ") + 1));
 			opEdit.trim();
 			i32 word = 0x00000000;
+			if (parseSys(line))
+				return;
 			auto st = opEdit.tokenize(",");
 			{
 				auto fst = opEdit.tokenize(",");
@@ -2254,6 +2260,8 @@ namespace dragon
 			instEdit.trim().toLower();
 			String opEdit(lineEdit.new_substr(lineEdit.indexOf(" ") + 1));
 			opEdit.trim();
+			if (parseSys(line))
+				return;
 			if (STDVEC_CONTAINS(cpuExtensions, "extmov") && (instEdit == "omov" || instEdit == "omovw" || instEdit == "omovb"))
 			{
 				// omov* *dreg, reg, offset: a register's value at dreg + offset.
@@ -3528,6 +3536,60 @@ namespace dragon
 			{
 				std::cout << "Invalid operand type; " << line << " (" << op2 << ")  ->  Register or float immediate required\n";
 				exit(1);
+			}
+			return true;
+		}
+
+		bool Assembler::parseSys(const String& line)
+		{
+			using X = hw::cpuext::ExtSys::OpCodes;
+			String lineEdit(line);
+			lineEdit.trim();
+			const i32 space = lineEdit.indexOf(" ");
+			String inst = (space < 0 ? lineEdit : lineEdit.new_substr(0, space));
+			inst.trim().toLower();
+			struct tForm { u8 code; std::vector<eOperandType> operands; };
+			static const std::unordered_map<std::string, tForm> forms = {
+				{ "cas", { X::cas_dreg_reg_reg, { eOperandType::DerefRegister, eOperandType::Register, eOperandType::Register } } },
+				{ "xchg", { X::xchg_dreg_reg, { eOperandType::DerefRegister, eOperandType::Register } } },
+				{ "xadd", { X::xadd_dreg_reg, { eOperandType::DerefRegister, eOperandType::Register } } },
+				{ "fence", { X::fence, { } } },
+				{ "pause", { X::pause, { } } },
+				{ "wfi", { X::wfi, { } } },
+				{ "coreid", { X::coreid_reg, { eOperandType::Register } } }
+			};
+			auto it = forms.find(inst.cpp_str());
+			if (it == forms.end())
+				return false;
+			if (!STDVEC_CONTAINS(cpuExtensions, "extsys"))
+			{
+				std::cout << "extsys instruction (" << inst << ") detected, but the target is a dragon1 (it needs --arch dragon2): " << line << "\n";
+				exit(1);
+			}
+			std::vector<String> operands;
+			if (space >= 0)
+			{
+				auto st = lineEdit.new_substr(space + 1).tokenize(",");
+				while (st.hasNext())
+					operands.push_back(st.next().trim());
+			}
+			if (operands.size() != it->second.operands.size())
+			{
+				std::cout << inst << " needs " << it->second.operands.size() << " operand(s): " << line << "\n";
+				exit(1);
+			}
+			m_code.push_back(data::OpCodes::Ext04);
+			m_code.push_back(it->second.code);
+			for (size_t i = 0; i < operands.size(); i++)
+			{
+				i32 value = 0;
+				const eOperandType type = parseOperand(operands[i], value);
+				if (type != it->second.operands[i])
+				{
+					std::cout << "Invalid operand type; " << line << " (" << operands[i] << ")  ->  " << (it->second.operands[i] == eOperandType::DerefRegister ? "*register" : "register") << " required\n";
+					exit(1);
+				}
+				m_code.push_back(cast<u8>(value));
 			}
 			return true;
 		}

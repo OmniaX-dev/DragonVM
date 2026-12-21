@@ -23,6 +23,9 @@ namespace dragon
 		std::set<i32> vdisk_read_only;		// the disks that can't be written
 		String name { "" };			// what its windows are called; empty: the file's name
 		std::vector<String> cpu_extensions;	// "extmov", "extalu", "extfpu"
+		String cpu_model { "dragon1" };		// "dragon1", or "dragon2": extsys, several cores, the core-local page
+		u32 cpu_cores { 1 };				// how many (more than 1: dragon2 only)
+		inline bool isDragon2(void) const { return cpu_model == "dragon2"; }
 		i32 clock_rate_sec { 500 };
 		i32 debug_clock_rate_sec { 0 };		// the clock in the debugger (ddb); 0: clock_rate_sec
 		u32 ram_size_kb { data::DefaultValues::DefaultRAMSizeKB };

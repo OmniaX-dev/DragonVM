@@ -111,9 +111,7 @@ namespace dragon
 				// while the previous VSync handler is still running: a handler slower than the
 				// screen timer would otherwise be restarted (nested) at every tick, and never finish.
 				m_vsyncPending = false;
-				auto& cpu = DragonRuntime::cpu;
-				if (!cpu.isInterruptInService(data::InterruptCodes::VSync))
-					cpu.handleInterrupt(data::InterruptCodes::VSync, true);
+				DragonRuntime::raiseInterrupt(data::InterruptCodes::VSync, true);
 			}
 		}
 

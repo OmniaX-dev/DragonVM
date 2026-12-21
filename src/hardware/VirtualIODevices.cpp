@@ -226,8 +226,7 @@ namespace dragon
 				if (cast<i32>(now - cast<u32>(next)) >= 0)		// (right across the wrap)
 				{
 					// Skipped while its previous handler is still running (as the VSync).
-					if (!DragonRuntime::cpu.isInterruptInService(data::InterruptCodes::Timer))
-						DragonRuntime::cpu.handleInterrupt(data::InterruptCodes::Timer, true);
+					DragonRuntime::raiseInterruptEverywhere(data::InterruptCodes::Timer, true);		// (each core has its tick)
 					bytes::write32(m_data, tRegisters::NextInterrupt, cast<i32>(now + cast<u32>(interval)));
 				}
 			}
@@ -253,7 +252,7 @@ namespace dragon
 		{
 			if (addr == tRegisters::InterruptInterval)
 			{
-				if (!DragonRuntime::cpu.isSupervisor())
+				if (!DragonRuntime::running().isSupervisor())
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write the Timer's interrupt interval in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
@@ -273,38 +272,57 @@ namespace dragon
 
 
 
-		void VirtualCPUControl::init(void)
+		void VirtualCPUControl::init(u32 cores, bool multicore)
 		{
-			m_data.assign(data::MemoryMapAddresses::CPUControl_End - data::MemoryMapAddresses::CPUControl_Start + 1, 0x00);
+			m_cores = std::max<u32>(1, cores);
+			m_multicore = multicore;
+			m_data.assign(tRegisters::BankSize * m_cores, 0x00);
 			reset();
 		}
 
 		void VirtualCPUControl::reset(void)
 		{
 			std::fill(m_data.begin(), m_data.end(), 0x00);
-			update_mode();
+			update_registers();
 		}
 
-		u32 VirtualCPUControl::get(u32 reg) const
+		u32 VirtualCPUControl::bank(void) const
+		{
+			const u32 core = DragonRuntime::running().getCoreIndex();
+			return (core < m_cores ? core : 0) * tRegisters::BankSize;
+		}
+
+		u32 VirtualCPUControl::streamAddress(u32 addr) const
+		{
+			return addr + bank();
+		}
+
+		u32 VirtualCPUControl::get(u32 reg, u32 core) const
 		{
 			i32 value = 0;
-			bytes::read32(m_data, reg, value);
+			bytes::read32(m_data, reg + (core < m_cores ? core : 0) * tRegisters::BankSize, value);
 			return cast<u32>(value);
 		}
 
-		void VirtualCPUControl::set(u32 reg, u32 value)
+		void VirtualCPUControl::set(u32 reg, u32 value, u32 core)
 		{
-			bytes::write32(m_data, reg, cast<i32>(value));
+			bytes::write32(m_data, reg + (core < m_cores ? core : 0) * tRegisters::BankSize, cast<i32>(value));
 		}
 
-		void VirtualCPUControl::update_mode(void)
+		void VirtualCPUControl::update_registers(void)
 		{
-			bytes::write32(m_data, tRegisters::Mode, DragonRuntime::cpu.isSupervisor() ? 1 : 0);
+			const auto& cpu = DragonRuntime::running();
+			const u32 at = bank();
+			bytes::write32(m_data, at + tRegisters::Mode, cpu.isSupervisor() ? 1 : 0);
+			if (!m_multicore)
+				return;
+			bytes::write32(m_data, at + tRegisters::CoreID, cast<i32>(cpu.getCoreIndex()));
+			bytes::write32(m_data, at + tRegisters::CoreCount, cast<i32>(m_cores));
 		}
 
 		bool VirtualCPUControl::check_write(u32 addr, const char* what)
 		{
-			if (!DragonRuntime::cpu.isSupervisor())
+			if (!DragonRuntime::running().isSupervisor())
 			{
 				data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write ").add(what).add(" to the CPU control registers in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 				return false;
@@ -312,39 +330,106 @@ namespace dragon
 			return true;
 		}
 
+		void VirtualCPUControl::act(u32 reg, u32 value)
+		{
+			if (!m_multicore)
+				return;
+			const u32 from = DragonRuntime::running().getCoreIndex();
+			if (reg == tRegisters::StartCore)
+			{
+				if (value >= m_cores || value == 0 || value == from)
+				{
+					data::ErrorHandler::pushError(data::ErrorCodes::CPU_NoSuchCore, value >= m_cores
+						? String("StartCore: the machine has no core ").add(value).add(" (it has ").add(m_cores).add(").")
+						: String("StartCore: core ").add(value).add(value == 0 ? " is the boot core (only cores 1 and on can be started)." : " can't start itself."));
+					return;
+				}
+				const u32 sp = get(tRegisters::StartSP, from);
+				set(tRegisters::KernelStackTop, sp, value);
+				set(tRegisters::KernelStackSize, get(tRegisters::StartStackSize, from), value);
+				DragonRuntime::core(value).start(get(tRegisters::StartIP, from), sp);
+			}
+			else if (reg == tRegisters::SendIPI)
+			{
+				const u32 core = (value >> 8) & 0xFF;
+				const u8 vector = cast<u8>(value & 0xFF);
+				if (core != 0xFF && core >= m_cores)
+				{
+					data::ErrorHandler::pushError(data::ErrorCodes::CPU_NoSuchCore, String("SendIPI: the machine has no core ").add(core).add(" (it has ").add(m_cores).add(")."));
+					return;
+				}
+				for (u32 c = 0; c < m_cores; c++)
+				{
+					if ((core == 0xFF ? c != from : c == core) && !DragonRuntime::core(c).isParked())
+						DragonRuntime::core(c).postInterrupt(vector);
+				}
+			}
+		}
+
 		i8 VirtualCPUControl::read8(u32 addr)
 		{
-			update_mode();
-			return stream_read8(m_data, addr, data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
+			update_registers();
+			return stream_read8(m_data, addr + bank(), data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
 		}
 
 		i32 VirtualCPUControl::read32(u32 addr)
 		{
-			update_mode();
-			return stream_read32(m_data, addr, data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
+			update_registers();
+			return stream_read32(m_data, addr + bank(), data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
 		}
 
 		i8 VirtualCPUControl::write8(u32 addr, i8 value)
 		{
 			if (!check_write(addr, "a byte"))
 				return 0;
-			if (addr >= tRegisters::Mode && addr < tRegisters::Mode + 4)
+			if ((addr >= tRegisters::Mode && addr < tRegisters::Mode + 4) || (m_multicore && addr >= tRegisters::CoreID && addr < tRegisters::CoreCount + 4))
 				return value;		// (read-only: ignored)
-			return stream_write8(m_data, addr, value, data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
+			return stream_write8(m_data, addr + bank(), value, data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
 		}
 
 		i32 VirtualCPUControl::write32(u32 addr, i32 value)
 		{
 			if (!check_write(addr, "a word"))
 				return 0;
-			if (addr == tRegisters::Mode)
+			if (addr == tRegisters::Mode || (m_multicore && (addr == tRegisters::CoreID || addr == tRegisters::CoreCount)))
 				return value;		// (read-only: ignored)
-			return stream_write32(m_data, addr, value, data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
+			const i32 result = stream_write32(m_data, addr + bank(), value, data::ErrorCodes::CPUControl_InvalidAddress, "CPUControl");
+			act(addr, cast<u32>(value));
+			return result;
 		}
 
 		ostd::ByteStream* VirtualCPUControl::getByteStream(void)
 		{
 			return &m_data;
+		}
+
+
+
+		void CoreLocalPage::init(u32 cores)
+		{
+			m_cores = std::max<u32>(1, cores);
+			m_data.assign(PageSize * m_cores, 0x00);
+		}
+
+		u32 CoreLocalPage::bank(void) const
+		{
+			const u32 core = DragonRuntime::running().getCoreIndex();
+			return (core < m_cores ? core : 0) * PageSize;
+		}
+
+		u32 CoreLocalPage::streamAddress(u32 addr) const
+		{
+			return addr + bank();
+		}
+
+		i8 CoreLocalPage::read8(u32 addr)
+		{
+			return stream_read8(m_data, addr + bank(), data::ErrorCodes::RAM_InvalidAddress, "CoreLocal");
+		}
+
+		i8 CoreLocalPage::write8(u32 addr, i8 value)
+		{
+			return stream_write8(m_data, addr + bank(), value, data::ErrorCodes::RAM_InvalidAddress, "CoreLocal");
 		}
 
 
@@ -484,7 +569,7 @@ namespace dragon
 
 		i8 VirtualKeyboard::write8(u32 addr, i8 value)
 		{
-			if (!DragonRuntime::cpu.isSupervisor())
+			if (!DragonRuntime::running().isSupervisor())
 			{
 				data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write byte to KeyboardController in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 				return 0;
@@ -494,7 +579,7 @@ namespace dragon
 
 		i32 VirtualKeyboard::write32(u32 addr, i32 value)
 		{
-			if (!DragonRuntime::cpu.isSupervisor())
+			if (!DragonRuntime::running().isSupervisor())
 			{
 				data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write word to KeyboardController in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 				return 0;
@@ -521,7 +606,6 @@ namespace dragon
 		{
 			if (!m_inputEnabled)
 				return;
-			auto& cpu = DragonRuntime::cpu;
 			if (signal.ID == ostd::BuiltinSignals::KeyPressed || signal.ID == ostd::BuiltinSignals::KeyReleased)
 			{
 				if (!signal.userData)
@@ -534,12 +618,12 @@ namespace dragon
 				if (ked.eventType == ogfx::KeyEventData::eKeyEvent::Pressed)
 				{
 					__push_event(tEventKinds::Pressed, code, cast<u16>(m_modifiersBitFiels.value));
-					cpu.handleInterrupt(data::InterruptCodes::KeyPressed, true);
+					DragonRuntime::raiseInterrupt(data::InterruptCodes::KeyPressed);
 				}
 				else if (ked.eventType == ogfx::KeyEventData::eKeyEvent::Released)
 				{
 					__push_event(tEventKinds::Released, code, cast<u16>(m_modifiersBitFiels.value));
-					cpu.handleInterrupt(data::InterruptCodes::KeyReleased, true);
+					DragonRuntime::raiseInterrupt(data::InterruptCodes::KeyReleased);
 				}
 			}
 			else if (signal.ID == ostd::BuiltinSignals::TextEntered)
@@ -551,7 +635,7 @@ namespace dragon
 				__write32(tRegisters::Modifiers, cast<i32>(cast<u16>(m_modifiersBitFiels.value)));
 				__write32(tRegisters::KeyCode, cast<i32>(cast<u8>(ked.text[0])));
 				__push_event(tEventKinds::Text, cast<u8>(ked.text[0]), cast<u16>(m_modifiersBitFiels.value));
-				cpu.handleInterrupt(data::InterruptCodes::TextEntered, true);
+				DragonRuntime::raiseInterrupt(data::InterruptCodes::TextEntered);
 			}
 		}
 
@@ -936,7 +1020,7 @@ namespace dragon
 						m_data.w_Byte(tRegisters::Status, tStatusValues::Free);
 						m_data.w_Byte(tRegisters::Signal, tSignalValues::Ignore);
 						m_busy = false;
-						m_cpu.handleInterrupt(data::InterruptCodes::DiskInterfaceFFinished, true);
+						DragonRuntime::raiseInterrupt(data::InterruptCodes::DiskInterfaceFFinished);
 					}
 					return;
 				}
@@ -971,7 +1055,7 @@ namespace dragon
 				{
 					// Nothing to copy: done right away.
 					m_data.w_Byte(tRegisters::Status, tStatusValues::Free);
-					m_cpu.handleInterrupt(data::InterruptCodes::DiskInterfaceFFinished, true);
+					DragonRuntime::raiseInterrupt(data::InterruptCodes::DiskInterfaceFFinished);
 					return;
 				}
 				m_busy = true;
@@ -1361,7 +1445,7 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::CMOS_InvalidAddress, String("Invalid Byte CMOS location at address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
 				}
-				if (!DragonRuntime::cpu.isSupervisor())
+				if (!DragonRuntime::running().isSupervisor())
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write byte to CMOS in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
@@ -1394,7 +1478,7 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::CMOS_InvalidAddress, String("Invalid Word CMOS location at address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
 				}
-				if (!DragonRuntime::cpu.isSupervisor())
+				if (!DragonRuntime::running().isSupervisor())
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write word to CMOS in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;

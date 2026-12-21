@@ -167,8 +167,7 @@ static void typeKeys(void)
 
 static bool step(u64& cycles)
 {
-	auto& cpu = DragonRuntime::cpu;
-	cpu.execute();
+	DragonRuntime::cycle();			// (every core: its errors stop the run below)
 	DragonRuntime::vDiskInterface.cycleStep();
 	DragonRuntime::vTimer.cycleStep();
 	processVideoSignal();
@@ -176,8 +175,8 @@ static bool step(u64& cycles)
 	if (s_keysPending && cycles >= s_keysAt)
 		typeKeys();
 	// As VirtualDisplay raises it: skipped while the previous VSync handler is still running.
-	if (s_vsyncCycles != 0 && cycles % s_vsyncCycles == 0 && !cpu.isInterruptInService(data::InterruptCodes::VSync))
-		cpu.handleInterrupt(data::InterruptCodes::VSync, true);
+	if (s_vsyncCycles != 0 && cycles % s_vsyncCycles == 0)
+		DragonRuntime::raiseInterrupt(data::InterruptCodes::VSync, true);
 	if (data::ErrorHandler::hasError())
 	{
 		DragonRuntime::processErrors();
@@ -200,6 +199,7 @@ static void usage(void)
 				 "  --dump <address>[:n]   Prints n bytes (default 4) of memory at the end\n"
 				 "  --net <folder>         The network card on: http(s)://<host>/<file> is <folder>/<host>/<file>\n"
 				 "                         (default: off; a run never uses the real network)\n"
+				 "  --cpu <model>[:<cores>]  Instead of the machine file's cpu.model and cpu.cores (e.g. dragon2:4)\n"
 				 "  --share <folder>       The shared folder (default: none, whatever the machine file says)\n"
 				 "  --share-read-only <folder>\n"
 				 "  --quiet                Only the program's output\n"
@@ -227,7 +227,7 @@ int main(int argc, char** argv)
 		usage();
 		return argc < 2 ? 2 : 0;
 	}
-	std::string config = argv[1], programPath, netFolder, sharedFolder;
+	std::string config = argv[1], programPath, netFolder, sharedFolder, cpuModel;
 	bool sharedWritable = false;
 	i64 at = -1;
 	bool boot = false, quiet = false, screen = false, drxEvents = false, userMode = false, linkLog = false;
@@ -260,6 +260,7 @@ int main(int argc, char** argv)
 			files.push_back({ (u32)std::strtoul(f.substr(0, colon).c_str(), nullptr, 0), f.substr(colon + 1) });
 		}
 		else if (a == "--net") netFolder = l_value();
+		else if (a == "--cpu") cpuModel = l_value();
 		else if (a == "--share" || a == "--share-read-only")
 		{
 			sharedFolder = l_value();
@@ -298,6 +299,7 @@ int main(int argc, char** argv)
 	info.sharedFolder = sharedFolder;
 	info.sharedFolderWritable = sharedWritable;
 	info.network = (netFolder.empty() ? String("off") : String("folder:").add(netFolder));
+	info.cpu = cpuModel;
 	const i32 init = DragonRuntime::initMachine(info);
 	std::cout.rdbuf(coutBuffer);
 	if (init != DragonRuntime::RETURN_VAL_EXIT_SUCCESS)

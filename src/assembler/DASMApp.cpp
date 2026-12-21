@@ -27,6 +27,7 @@ namespace dragon
 				bool disable_extmov = false;
 				bool disable_extalu = false;
 				bool disable_extfpu = false;
+				String arch = "dragon2";
 				args.verbose_level = -1;
 				for (i32 i = 2; i < argc; i++)
 				{
@@ -82,6 +83,18 @@ namespace dragon
 						disable_extalu = true;
 					else if (edit == "--disable-extfpu")
 						disable_extfpu = true;
+					else if (edit == "--arch")
+					{
+						if (i == argc - 1)
+							return RETURN_VAL_MISSING_PARAM;
+						i++;
+						arch = argv[i];
+						if (arch != "dragon1" && arch != "dragon2")
+						{
+							std::cout << "--arch: must be dragon1 or dragon2 (not " << arch << ")\n";
+							return RETURN_VAL_INVALID_PARAM;
+						}
+					}
 					else if (edit == "--verbose")
 						args.verbose_level = 1;
 					else if (edit == "--verbose-2")
@@ -103,6 +116,8 @@ namespace dragon
 					args.cpu_extensions.push_back("extmov");
 				if (!disable_extfpu)
 					args.cpu_extensions.push_back("extfpu");
+				if (arch == "dragon2")
+					args.cpu_extensions.push_back("extsys");
 				if (args.save_disassembly && args.disassembly_file_path == "")
 					args.disassembly_file_path = "disassembly/" + ostd::Hash::md5(args.dest_file_path) + ".dds";
 			}
@@ -144,6 +159,9 @@ namespace dragon
 			tmpCommand = "--disable-extfpu";
 			tmpCommand.addRightPadding(commandLength);
 			out.fg(ostd::ConsoleColors::Blue).p(tmpCommand).fg(ostd::ConsoleColors::Green).p("Disables mnemonics for the <extfpu> CPU extension (floating point).").reset().nl();
+			tmpCommand = "--arch <dragon1|dragon2>";
+			tmpCommand.addRightPadding(commandLength);
+			out.fg(ostd::ConsoleColors::Blue).p(tmpCommand).fg(ostd::ConsoleColors::Green).p("The CPU the code is for (default dragon2: its extsys mnemonics, cas, xchg, wfi, ...).").reset().nl();
 			tmpCommand = "--debug, -D";
 			tmpCommand.addRightPadding(commandLength);
 			out.fg(ostd::ConsoleColors::Blue).p(tmpCommand).fg(ostd::ConsoleColors::Green).p("Used to enable debug mode.").reset().nl();

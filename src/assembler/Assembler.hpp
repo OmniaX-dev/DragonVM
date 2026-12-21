@@ -193,6 +193,8 @@ namespace dragon
 				static bool parseFloatImmediate(String op, i32& outBits);
 				// extfpu mnemonics (true if the line was one).
 				static bool parseFpu1Operand(const String& line, const String& inst, const String& op);
+				// extsys (dragon2): cas, xchg, xadd, fence, pause, wfi, coreid. false: not one of them.
+				static bool parseSys(const String& line);
 				static bool parseFpu2Operand(const String& line, const String& inst, const String& op1, const String& op2);
 				// Appends a 32-bit word (big endian) to the code.
 				static void pushWord(i32 word);

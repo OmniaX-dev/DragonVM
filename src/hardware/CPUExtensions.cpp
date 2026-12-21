@@ -1380,6 +1380,87 @@ namespace dragon
 				}
 				return true;
 			}
+
+
+
+			String ExtSys::getOpCodeString(u8 opCode)
+			{
+				switch (opCode)
+				{
+					case OpCodes::cas_dreg_reg_reg:		return m_name + "_cas_dreg_reg_reg";
+					case OpCodes::xchg_dreg_reg:		return m_name + "_xchg_dreg_reg";
+					case OpCodes::xadd_dreg_reg:		return m_name + "_xadd_dreg_reg";
+					case OpCodes::fence:				return m_name + "_fence";
+					case OpCodes::pause:				return m_name + "_pause";
+					case OpCodes::wfi:					return m_name + "_wfi";
+					case OpCodes::coreid_reg:			return m_name + "_coreid_reg";
+					default: return m_name + "_UNKNOWN_INST";
+				}
+			}
+
+			u8 ExtSys::getInstructionSIze(u8 opCode)
+			{
+				switch (opCode)
+				{
+					case OpCodes::cas_dreg_reg_reg:		return 4;
+					case OpCodes::xchg_dreg_reg:		return 3;
+					case OpCodes::xadd_dreg_reg:		return 3;
+					case OpCodes::fence:				return 1;
+					case OpCodes::pause:				return 1;
+					case OpCodes::wfi:					return 1;
+					case OpCodes::coreid_reg:			return 2;
+					default: return 0;
+				}
+			}
+
+			bool ExtSys::execute(VirtualCPU& vcpu)
+			{
+				auto& mem = DragonRuntime::memMap;
+				const u8 inst = vcpu.fetch8();
+				switch (inst)
+				{
+					case OpCodes::cas_dreg_reg_reg:
+					case OpCodes::xchg_dreg_reg:
+					case OpCodes::xadd_dreg_reg:
+					{
+						// One core runs at a time (DragonRuntime::cycle): the read and the write
+						// can't be separated by another core's access.
+						const u32 address = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
+						const u8 first = vcpu.fetch8();
+						const u8 second = (inst == OpCodes::cas_dreg_reg_reg ? vcpu.fetch8() : 0);
+						const size_t errors = data::ErrorHandler::count();
+						const i32 old = mem.read32(address);
+						if (data::ErrorHandler::count() > errors)
+							return false;							// (not readable: no write either)
+						i32 value = old;
+						if (inst == OpCodes::cas_dreg_reg_reg)
+							value = (old == vcpu.readRegister(first) ? vcpu.readRegister(second) : old);
+						else if (inst == OpCodes::xchg_dreg_reg)
+							value = vcpu.readRegister(first);
+						else
+							value = cast<i32>(cast<u32>(old) + cast<u32>(vcpu.readRegister(first)));
+						if (inst != OpCodes::cas_dreg_reg_reg || value != old || old == vcpu.readRegister(first))
+							mem.write32(address, value);				// (a cas that failed doesn't write)
+						vcpu.writeRegister32(data::Registers::ACC, old);
+					}
+					break;
+					case OpCodes::fence:
+					case OpCodes::pause:
+					break;
+					case OpCodes::wfi:
+						vcpu.waitForInterrupt();
+					break;
+					case OpCodes::coreid_reg:
+						vcpu.writeRegister32(vcpu.fetch8(), cast<i32>(vcpu.getCoreIndex()));
+					break;
+					default:
+					{
+						data::ErrorHandler::pushError(data::ErrorCodes::CPU_UnknownInstruction, String("Unknown extsys instruction: ").add(String::getHexStr(inst, true, 1)));
+						return false;
+					}
+				}
+				return true;
+			}
 		}
 	}
 }

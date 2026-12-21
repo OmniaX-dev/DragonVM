@@ -19,7 +19,7 @@ namespace dragon
 
 		u32 VirtualRAM::final_address(u32 addr) const
 		{
-			return addr + DragonRuntime::cpu.getCurrentOffset();
+			return addr + DragonRuntime::running().getCurrentOffset();
 		}
 
 		i8 VirtualRAM::read8(u32 addr)

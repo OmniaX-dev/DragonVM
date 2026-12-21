@@ -37,6 +37,9 @@ namespace dragon
 				bool ramDumped;
 				bool isOffsetAddressingEnabled;
 				bool debugProfilerStarted;
+				bool parked;
+				bool waiting;
+				u8 pending[32];			// interrupts for this core, not taken yet (a bit per vector)
 			};
 			// Called whenever an interrupt handler is entered (hardware = raised by a device,
 			// otherwise by the int instruction).
@@ -90,6 +93,25 @@ namespace dragon
 				inline static constexpr u32 HardwareInterruptMarker = 0x48574952;
 
 				bool loadExtension(void);
+
+				// ---- Several cores (the dragon2 CPU) ----
+				// The core's number: 0 starts at power-on, the others are parked until started.
+				inline void setCoreIndex(u8 index) { m_core = index; }
+				inline u8 getCoreIndex(void) const { return m_core; }
+				// A parked core runs nothing (the others, after a reset). start(): from ip, in
+				// supervisor mode, with interrupts disabled, SP and FP at sp.
+				inline bool isParked(void) const { return m_parked; }
+				void start(u32 ip, u32 sp);
+				// wfi: no instruction until an interrupt is taken.
+				inline void waitForInterrupt(void) { m_waiting = true; }
+				inline bool isWaiting(void) const { return m_waiting; }
+				// Runs nothing now: parked, halted, or waiting.
+				inline bool isIdle(void) const { return m_parked || m_halt || m_waiting; }
+				// A hardware interrupt for this core while another one runs: taken before this
+				// one's next instruction (as if it had come between two instructions).
+				inline void postInterrupt(u8 code) { m_pending[code >> 3] |= cast<u8>(1 << (code & 7)); m_hasPending = true; if (m_waiting && readFlag(data::Flags::InterruptsEnabled)) m_waiting = false; }
+				inline bool isInterruptPending(u8 code) const { return (m_pending[code >> 3] & (1 << (code & 7))) != 0; }
+
 				// Runs one instruction. In user mode, an error it causes becomes a fault when the
 				// fault's vector is enabled (the error is then dropped and the handler runs).
 				bool execute(void);
@@ -143,6 +165,8 @@ namespace dragon
 				// The error an instruction caused in user mode (errors from firstError on) as a
 				// fault, if its vector is enabled: false otherwise (the errors stay).
 				bool raise_fault(u32 instructionAddress, size_t firstError);
+				// The interrupts posted for this core (postInterrupt), in the order of their vectors.
+				void take_pending(void);
 				// SP is in a stack the CPU knows (the machine's, the kernel's, the user's).
 				bool stack_allowed(u32 sp);
 				// Changes the mode, and the memory map's user-mode checks with it.
@@ -179,6 +203,12 @@ namespace dragon
 
 				bool m_isOffsetAddressingEnabled { false };
 				u32 m_currentOffset { 0x0000 };
+
+				u8 m_core { 0 };
+				bool m_parked { false };
+				bool m_waiting { false };
+				u8 m_pending[32] { };
+				bool m_hasPending { false };
 
 				data::CPUExtension* m_extensions[16];
 				data::CPUExtension* m_currentExtension { nullptr };

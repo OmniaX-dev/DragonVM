@@ -48,8 +48,46 @@ namespace dragon
 			m_currentOffset = 0x0000;
 			m_currentExtension = nullptr;
 			m_currentExtInst = 0x00;
+			m_parked = (m_core != 0);
+			m_waiting = false;
+			std::memset(m_pending, 0, sizeof(m_pending));
+			m_hasPending = false;
 			writeRegister32(data::Registers::IP, 0x00000000);
 			setStackTop(m_stackTop);
+		}
+
+		void VirtualCPU::start(u32 ip, u32 sp)
+		{
+			const u8 core = m_core;
+			m_core = 0;					// (reset parks every core but 0)
+			reset();
+			m_core = core;
+			m_parked = false;
+			setStackTop(sp);
+			// As switch_stack enters its continuation: called (no arguments) with FP 0, which
+			// ends a backtrace. The entry must not return (it would return to address 0).
+			writeRegister32(data::Registers::FP, 0);
+			pushToStack(0);
+			pushStackFrame();
+			m_subroutineCounter = 0;
+			writeRegister32(data::Registers::IP, cast<i32>(ip));
+		}
+
+		void VirtualCPU::take_pending(void)
+		{
+			// The first one (the lowest vector) that has a handler: its trap disables interrupts,
+			// so the others wait for the handler's rti. One without a handler is dropped.
+			for (u32 v = 0; v < 256; v++)
+			{
+				if ((m_pending[v >> 3] & (1 << (v & 7))) == 0)
+					continue;
+				m_pending[v >> 3] &= cast<u8>(~(1 << (v & 7)));
+				if (handleInterrupt(cast<u8>(v), true))
+					break;
+			}
+			m_hasPending = false;
+			for (u8 b : m_pending)
+				m_hasPending = m_hasPending || b != 0;
 		}
 
 		i32 VirtualCPU::readRegister(u8 reg)
@@ -156,11 +194,11 @@ namespace dragon
 				return true;
 			using CR = VirtualCPUControl::tRegisters;
 			const auto& control = DragonRuntime::vCPUControl;
-			const u32 kernelTop = control.get(CR::KernelStackTop);
-			if (kernelTop != 0 && l_in(kernelTop, control.get(CR::KernelStackSize)))
+			const u32 kernelTop = control.get(CR::KernelStackTop, m_core);
+			if (kernelTop != 0 && l_in(kernelTop, control.get(CR::KernelStackSize, m_core)))
 				return true;
-			const u32 userTop = control.get(CR::UserStackTop);
-			return userTop != 0 && l_in(userTop, control.get(CR::UserStackSize));
+			const u32 userTop = control.get(CR::UserStackTop, m_core);
+			return userTop != 0 && l_in(userTop, control.get(CR::UserStackSize, m_core));
 		}
 
 		bool VirtualCPU::privileged(const char* what)
@@ -258,6 +296,7 @@ namespace dragon
 			// reads its return value), S1 / S2 (low blocks), OFFSET and FL. A software interrupt
 			// (int) is a call: it can return a value in RV (and flags).
 			trap(intValue, hardware);
+			m_waiting = false;
 			return true;
 		}
 
@@ -270,7 +309,7 @@ namespace dragon
 			set_mode(true);
 			if (fromUser)
 			{
-				const u32 kernelTop = DragonRuntime::vCPUControl.get(VirtualCPUControl::tRegisters::KernelStackTop);
+				const u32 kernelTop = DragonRuntime::vCPUControl.get(VirtualCPUControl::tRegisters::KernelStackTop, m_core);
 				if (kernelTop != 0)
 					writeRegister32(data::Registers::SP, cast<i32>(kernelTop));
 			}
@@ -340,9 +379,9 @@ namespace dragon
 			}
 			using CR = VirtualCPUControl::tRegisters;
 			auto& control = DragonRuntime::vCPUControl;
-			control.set(CR::FaultVector, vector);
-			control.set(CR::FaultIP, instructionAddress);
-			control.set(CR::FaultAddress, memory ? error.address : instructionAddress);
+			control.set(CR::FaultVector, vector, m_core);
+			control.set(CR::FaultIP, instructionAddress, m_core);
+			control.set(CR::FaultAddress, memory ? error.address : instructionAddress, m_core);
 			data::ErrorHandler::resize(firstError);
 			m_halt = false;
 			// The handler returns to the instruction (rti): it can fix the cause, or change the
@@ -394,6 +433,9 @@ namespace dragon
 			outState.ramDumped = m_ramDumped;
 			outState.isOffsetAddressingEnabled = m_isOffsetAddressingEnabled;
 			outState.debugProfilerStarted = m_debugProfilerStarted;
+			outState.parked = m_parked;
+			outState.waiting = m_waiting;
+			std::memcpy(outState.pending, m_pending, sizeof(m_pending));
 		}
 
 		void VirtualCPU::loadState(const tState& state)
@@ -418,6 +460,12 @@ namespace dragon
 			m_ramDumped = state.ramDumped;
 			m_isOffsetAddressingEnabled = state.isOffsetAddressingEnabled;
 			m_debugProfilerStarted = state.debugProfilerStarted;
+			m_parked = state.parked;
+			m_waiting = state.waiting;
+			std::memcpy(m_pending, state.pending, sizeof(m_pending));
+			m_hasPending = false;
+			for (u8 b : m_pending)
+				m_hasPending = m_hasPending || b != 0;
 		}
 
 		bool VirtualCPU::loadExtension(void)
@@ -469,7 +517,7 @@ namespace dragon
 					map.setUserChecks(false, nullptr);
 				return;
 			}
-			const u32 address = DragonRuntime::vCPUControl.get(VirtualCPUControl::tRegisters::PermissionMap);
+			const u32 address = DragonRuntime::vCPUControl.get(VirtualCPUControl::tRegisters::PermissionMap, m_core);
 			if (address == 0)
 			{
 				map.setUserChecks(false, nullptr);
@@ -487,6 +535,11 @@ namespace dragon
 
 		bool VirtualCPU::execute(void)
 		{
+			// (posted interrupts wait while interrupts are disabled: an IPI isn't lost)
+			if (m_hasPending && readFlag(data::Flags::InterruptsEnabled))
+				take_pending();
+			if (m_parked || m_waiting)
+				return true;
 			const bool user = !m_supervisor;
 			const u32 instructionAddress = cast<u32>(readRegister(data::Registers::IP));
 			const size_t errors = data::ErrorHandler::count();

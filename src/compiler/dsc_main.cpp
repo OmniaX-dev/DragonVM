@@ -27,6 +27,7 @@ struct Options
 	std::vector<std::string> includeDirs;
 	std::vector<std::string> libraryDirs;
 	bool library { false };
+	std::string arch { "dragon2" };		// --arch: dragon1 or dragon2 (extsys in low blocks)
 	bool shared { false };				// --lib --shared: a shared library (.drl)
 	// How a program links each library it imports (other/info/dragon.html#os-dynlink): static (copied
 	// into it) unless --dynamic (all of them), --dynamic=<names> or #import("name", dynamic);
@@ -77,6 +78,9 @@ static void printHelp(void)
 		"                            program reaches from what it uses are linked)\n"
 		"  -D <NAME>[=<value>]       Defines NAME (like #define)\n"
 		"  --emit-dasm <file>        Also writes the generated dasm source\n"
+		"  --arch <dragon1|dragon2>  The CPU the program is for (default dragon2). The generated code is the same\n"
+		"                            for both; dragon2 allows its extsys instructions (cas, xchg, xadd, fence,\n"
+		"                            pause, wfi, coreid) in low blocks. Code for a dragon1 runs on both\n"
 		"  --debug, -g               Keeps debug_break / debug_* instructions of low blocks\n"
 		"  --source-root <dir>       The asserts' messages name the source files from this directory, instead of as\n"
 		"                            they were given: the program doesn't contain (and depend on) where it was compiled\n"
@@ -122,6 +126,15 @@ static int parseArgs(int argc, char** argv, Options& o)
 		else if (a == "-I") o.includeDirs.push_back(l_value(a));
 		else if (a == "-L") o.libraryDirs.push_back(l_value(a));
 		else if (a == "--lib") o.library = true;
+		else if (a == "--arch")
+		{
+			o.arch = l_value(a);
+			if (o.arch != "dragon1" && o.arch != "dragon2")
+			{
+				std::cerr << "dsc: --arch: must be dragon1 or dragon2 (not " << o.arch << ")\n";
+				return 2;
+			}
+		}
 		else if (a == "--shared") o.shared = true;
 		else if (a == "--dynamic") o.dynamicAll = true;
 		else if (a == "--whole-libraries") o.wholeLibraries = true;
@@ -1064,6 +1077,8 @@ static int build(const Options& o)
 	if (!loadDasmArgs(o))
 		return 2;
 	dragon::code::Assembler::cpuExtensions = { "extmov", "extalu", "extfpu" };
+	if (o.arch == "dragon2")
+		dragon::code::Assembler::cpuExtensions.push_back("extsys");
 	dragon::code::Assembler::debugMode = o.debug || dragon::code::Assembler::Application::args.debug_mode;
 	dragon::code::Assembler::saveExports = false;
 	const std::string directory = std::filesystem::path(o.input).parent_path().string();
