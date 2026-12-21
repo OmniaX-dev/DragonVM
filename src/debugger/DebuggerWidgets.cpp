@@ -152,7 +152,7 @@ namespace dragon
 	{
 		// Live while the machine runs; what the debugger captured when it stopped otherwise.
 		if (m_debugger.isRunning())
-			return cast<u32>(DragonRuntime::cpu.readRegister(s_registers[index].reg));
+			return cast<u32>(DragonRuntime::viewed().readRegister(s_registers[index].reg));
 		return cast<u32>(m_debugger.getCurrentInfo().registers[s_registers[index].reg]);
 	}
 
@@ -200,7 +200,7 @@ namespace dragon
 		{
 			text(gfx, "Running... (the values are live; the changes are shown when the machine stops)", x, y, dim);
 			y += lh;
-			const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+			const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 			text(gfx, "IP", x, y, label);
 			text(gfx, String::getHexStr(ip, true, 4), x + cw * 10, y, Color(180, 180, 190));
 			y += lh * 2;
@@ -230,13 +230,19 @@ namespace dragon
 			text(gfx, str, cx + 7, y + 3, on ? onColor : dim);
 			cx += w + 6;
 		};
-		const bool ie = DragonRuntime::cpu.readFlag(data::Flags::InterruptsEnabled);
+		const bool ie = DragonRuntime::viewed().readFlag(data::Flags::InterruptsEnabled);
 		const u32 prevFL = cast<u32>(prev.registers[data::Registers::FL]);
 		l_chip("Interrupts", ie, (prevFL & 1) != 0, Color(120, 230, 120));
-		l_chip("Offset mode", DragonRuntime::cpu.readFlag(data::Flags::OffsetModeEnabled), (prevFL & 2) != 0, Color(120, 200, 240));
+		l_chip("Offset mode", DragonRuntime::viewed().readFlag(data::Flags::OffsetModeEnabled), (prevFL & 2) != 0, Color(120, 200, 240));
 		l_chip("Supervisor", curr.supervisor, prev.supervisor, Color(240, 180, 90));
 		l_chip("Debug break", curr.debugBreak, prev.debugBreak, Color(240, 220, 90));
 		l_chip("Halted", curr.halted, prev.halted, Color(240, 90, 90));
+		if (DragonRuntime::coreCount() > 1 || DragonRuntime::machine_config.isDragon2())
+		{
+			l_chip(String("Core ").add(DragonRuntime::viewedCore()).add("/").add(DragonRuntime::coreCount()), true, true, Color(200, 200, 200));
+			l_chip("Parked", curr.parked, prev.parked, Color(160, 160, 160));
+			l_chip("Waiting", curr.waiting, prev.waiting, Color(120, 200, 240));
+		}
 		l_chip(String("Subroutines ").add(curr.subroutineCounter), curr.inSubroutine, prev.inSubroutine, Color(200, 140, 240));
 		l_chip(String("INT handlers ").add(curr.interruptHandlerCount), curr.interruptHandlerCount > 0, prev.interruptHandlerCount > 0, Color(140, 160, 255));
 		l_chip(String("Frame ").add(String::getHexStr(curr.stackFrameSize, true, 4)), curr.stackFrameSize > 0, prev.stackFrameSize > 0, Color(150, 220, 200));
@@ -530,7 +536,7 @@ namespace dragon
 			case 3: text(gfx, String::getHexStr(item.address, true, 4), bounds.x, bounds.y, Color(180, 180, 190)); break;
 			case 4:
 			{
-				const u32 sp = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::SP));
+				const u32 sp = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::SP));
 				text(gfx, item.address >= sp ? String("STACK") : DragonRuntime::memMap.getMemoryRegionName(item.address), bounds.x, bounds.y, Color(235, 215, 90));
 				break;
 			}
@@ -939,7 +945,7 @@ namespace dragon
 	Color BreakpointView::getRowColor(i32 row) const
 	{
 		const Row& r = m_rows[row];
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		if (r.spec >= 0)
 		{
 			const auto& specs = m_debugger.data().specBreakpoints;

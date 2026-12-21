@@ -23,6 +23,8 @@ namespace dragon
 		bool extmov { false };
 		bool extalu { false };
 		bool extfpu { false };
+		String cpuModel { "dragon1" };	// "dragon1", "dragon2"
+		i64 cores { 1 };				// (more than 1: dragon2)
 		i64 clockRate { 500 };
 		i64 debugClockRate { 0 };		// 0: the same
 		bool fixedClock { true };

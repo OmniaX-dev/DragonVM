@@ -145,6 +145,8 @@ namespace dragon
 			FieldInput m_name { getWindow() };
 			FieldInput m_filePath { getWindow() };
 			// Processor and memory
+			ToolCombo m_model { getWindow() };
+			FieldInput m_cores { getWindow() };
 			FieldInput m_clock { getWindow() };
 			ToolCheck m_fixed { getWindow() };
 			FieldInput m_debugClock { getWindow() };

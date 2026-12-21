@@ -95,6 +95,8 @@ namespace dragon
 			i32 subroutineCounter { 0 };
 			bool inSubroutine { false };
 			bool halted { false };
+			bool parked { false };		// (several cores: not started yet)
+			bool waiting { false };		// (wfi)
 			i32 registers[data::Registers::Last] { 0 };
 			stdvec<u8> trackedValues;
 		};
@@ -389,7 +391,7 @@ namespace dragon
 
 			History m_history;
 			bool m_historyEnabled { true };
-			hw::VirtualCPU::tState m_cpuState;
+			std::vector<hw::VirtualCPU::tState> m_cpuStates;		// one per core (the history's "CPU", "CPU1", ...)
 			hw::interface::Graphics::tState m_graphicsState;
 			u8 m_diskBusy { 0 };
 			stdvec<u8> m_displayState;

@@ -256,7 +256,7 @@ namespace dragon
 		out.fg(ostd::ConsoleColors::BrightGray).p(" Cycle ").fg(ostd::ConsoleColors::BrightYellow).p(prev.cycle);
 		out.fg(ostd::ConsoleColors::BrightGray).p(" -> ").fg(ostd::ConsoleColors::BrightYellow).p(curr.cycle);
 		out.fg(ostd::ConsoleColors::BrightGray).p("   Flags: ").fg(ostd::ConsoleColors::Cyan).p(String::getBinStr(cast<u32>(curr.registers[data::Registers::FL]), true, 4));
-		out.fg(ostd::ConsoleColors::BrightGray).p("   Interrupts: ").fg(ostd::ConsoleColors::Cyan).p(STR_BOOL(DragonRuntime::cpu.readFlag(data::Flags::InterruptsEnabled)));
+		out.fg(ostd::ConsoleColors::BrightGray).p("   Interrupts: ").fg(ostd::ConsoleColors::Cyan).p(STR_BOOL(DragonRuntime::viewed().readFlag(data::Flags::InterruptsEnabled)));
 		out.fg(ostd::ConsoleColors::BrightGray).p("   Halted: ").fg(curr.halted ? ostd::ConsoleColors::Red : ostd::ConsoleColors::Cyan).p(STR_BOOL(curr.halted)).reset().nl();
 	}
 
@@ -345,7 +345,7 @@ namespace dragon
 				out.fg(ostd::ConsoleColors::Blue).p("|").fg(ostd::ConsoleColors::BrightGray).p(tmp).reset();
 
 			tmp = "";
-			if (addr >= (u32)DragonRuntime::cpu.readRegister(data::Registers::SP))
+			if (addr >= (u32)DragonRuntime::viewed().readRegister(data::Registers::SP))
 				tmp.add("STACK");
 			else
 				tmp.add(DragonRuntime::memMap.getMemoryRegionName(addr));
@@ -410,8 +410,8 @@ namespace dragon
 		auto& mem = DragonRuntime::memMap;
 		constexpr u32 W = data::WordSize;
 		stdvec<tStackFrame> frames;
-		u32 fp = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::FP));
-		while (fp != 0 && cast<u64>(fp) + data::StackFrameLayout::ArgCount * W < cast<u64>(DragonRuntime::cpu.getStackTop()) + W && frames.size() < 64)
+		u32 fp = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::FP));
+		while (fp != 0 && cast<u64>(fp) + data::StackFrameLayout::ArgCount * W < cast<u64>(DragonRuntime::viewed().getStackTop()) + W && frames.size() < 64)
 		{
 			tStackFrame frame;
 			frame.fp = fp;
@@ -481,12 +481,12 @@ namespace dragon
 	{
 		if (nrows == 0) nrows = 8;
 		u32 ncols = 16;
-		const u64 stackEnd = cast<u64>(DragonRuntime::cpu.getStackTop()) + data::WordSize;
+		const u64 stackEnd = cast<u64>(DragonRuntime::viewed().getStackTop()) + data::WordSize;
 		u32 startAddr = cast<u32>(stackEnd > ncols * nrows ? stackEnd - ncols * nrows : 0);
 		printStackFrames(out, dbg, width);
 		out.nl();
 		out.fg(ostd::ConsoleColors::Yellow).p("Stack view: ").reset().nl();
-		u32 stack_ptr = DragonRuntime::cpu.readRegister(data::Registers::SP);
+		u32 stack_ptr = DragonRuntime::viewed().readRegister(data::Registers::SP);
 		const auto& image = dbg.getBusImage();
 		ostd::Memory::printByteStream(std::span<const i8>(reinterpret_cast<const i8*>(image.data()), image.size()), startAddr, ncols, nrows, out, stack_ptr, data::WordSize, "Stack");
 	}
@@ -695,6 +695,7 @@ namespace dragon
 		l_cmd("sl / step-line", "Runs to the next source line, into called subs. (F7)");
 		l_cmd("nl / next-line", "Runs to the next source line of this sub: calls / ints / inlined subs run whole. (F8)");
 		l_cmd("where", "Shows the source line of the current instruction.");
+		l_cmd("core [n]", "Several cores (dragon2): what each does, or shows core n (registers, stack, stepping).");
 		l_cmd("(l)ist [file:line]", "Shows the source around the current line (or the given one).");
 		l_cmd("(c)ontinue / (r)un", "Resumes the execution. (F5)");
 		l_cmd("pause", "Pauses the execution. (F6)");

@@ -536,6 +536,7 @@ namespace dragon
 				extensions.add(extensions == "" ? "" : ", ").add(name);
 		}
 		m_cards.push_back({ eSettingsPage::Processor, "Processor and memory", {
+			{ "CPU", String(s.cpuModel).add(s.cores > 1 ? String(", ").add(s.cores).add(" cores") : String("")) },
 			{ "Clock", formatClock(s.clockRate).add(s.fixedClock ? "" : " (not fixed)") },
 			{ "Memory", formatMemory(s.memoryKB) },
 			{ "Extensions", extensions == "" ? String("none") : extensions } } });

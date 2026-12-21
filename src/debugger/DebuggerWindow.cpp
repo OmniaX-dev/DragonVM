@@ -81,7 +81,7 @@ namespace dragon
 	bool DebuggerToolHost::writeLiveCMOS(u32 offset, std::span<const u8> bytes, String& outError)
 	{
 		// Through the memory map. The chip only takes writes in supervisor mode.
-		auto& cpu = DragonRuntime::cpu;
+		auto& cpu = DragonRuntime::viewed();
 		const bool supervisor = cpu.isSupervisor();
 		bool ok = true;
 		for (size_t i = 0; i < bytes.size(); i++)
@@ -466,7 +466,7 @@ namespace dragon
 	u32 DebuggerWindow::stack_end(void)
 	{
 		// The end of the stack (the end of the RAM): the stack grows down from the word before it.
-		return DragonRuntime::cpu.getStackTop() + data::WordSize;
+		return DragonRuntime::viewed().getStackTop() + data::WordSize;
 	}
 
 	u32 DebuggerWindow::stack_size(u32 sp)
@@ -480,8 +480,8 @@ namespace dragon
 		// Memory: the whole address space, the regions of the memory map highlighted.
 		const auto& image = m_debugger.getBusImage();
 		const std::span<const i8> bus(reinterpret_cast<const i8*>(image.data()), image.size());
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
-		const u32 sp = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::SP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
+		const u32 sp = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::SP));
 		auto l_write = [this](ogfx::gui::StreamIndex index, u64 value, u8 size) {
 			return m_debugger.writeMemory(cast<u32>(index), value, size);
 		};
@@ -533,7 +533,7 @@ namespace dragon
 		{
 			if (op >= data::OpCodes::Ext01 && op <= data::OpCodes::Ext16)
 			{
-				data::CPUExtension* ext = DragonRuntime::cpu.getExtension(cast<u8>(op));
+				data::CPUExtension* ext = DragonRuntime::viewed().getExtension(cast<u8>(op));
 				if (ext == nullptr)
 					continue;
 				for (i32 inst = 0; inst < 256; inst++)
@@ -717,7 +717,7 @@ namespace dragon
 	void DebuggerWindow::refresh_views(bool full)
 	{
 		const bool running = m_debugger.isRunning();
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		// A program picked in the menu (or an address shown from another view) stays only
 		// until the machine moves: running, stepping or moving in the history follows the IP.
 		if (running || ip != m_shownAtIP || m_debugger.getCycle() != m_shownAtCycle)
@@ -733,7 +733,7 @@ namespace dragon
 		u8 size = 1;
 		Debugger::Utils::decodeInstruction(ip, &size);
 		m_memory.setHighlight(ip, size);
-		const u32 sp = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::SP));
+		const u32 sp = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::SP));
 		m_memory.updateHighlight(m_stackHighlight, sp, stack_size(sp));
 		sync_watches();
 		m_diskManagerWindow.syncWithMachine();
@@ -757,7 +757,7 @@ namespace dragon
 		Debugger::Display::printStackFrames(out, m_debugger, std::max(60, m_stackFramesView.getVisibleColumns() - 1));
 		const auto& image = m_debugger.getBusImage();
 		m_stackMemory.updateData(std::span<const i8>(reinterpret_cast<const i8*>(image.data()), image.size()));
-		const u32 sp = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::SP));
+		const u32 sp = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::SP));
 		m_stackMemory.setHighlight(sp, 2);
 		const i32 rows = std::max(1, m_stackMemory.getVisibleRows());
 		if (sp != m_lastStackSP || rows != m_lastStackRows)
@@ -813,7 +813,7 @@ namespace dragon
 		String state = "";
 		switch (m_debugger.getMode())
 		{
-			case Debugger::eMode::Paused: state = (DragonRuntime::cpu.isHalted() ? "HALTED" : "PAUSED"); break;
+			case Debugger::eMode::Paused: state = (DragonRuntime::viewed().isHalted() ? "HALTED" : "PAUSED"); break;
 			case Debugger::eMode::Running: state = "RUNNING"; break;
 			case Debugger::eMode::StepOver: state = "STEPPING OVER"; break;
 			case Debugger::eMode::StepOut: state = "STEPPING OUT"; break;
@@ -828,7 +828,9 @@ namespace dragon
 
 		String status = "Cycle ";
 		status.add(m_debugger.getCycle());
-		status.add("   IP ").add(String::getHexStr(cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP)), true, 4));
+		if (DragonRuntime::coreCount() > 1)
+			status.add("   core ").add(DragonRuntime::viewedCore()).add("/").add(DragonRuntime::coreCount());
+		status.add("   IP ").add(String::getHexStr(cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP)), true, 4));
 		status.add("   depth ").add(m_debugger.getCallDepth());
 		status.add("   speed ");
 		if (m_debugger.isRunning())
@@ -860,7 +862,7 @@ namespace dragon
 
 	void DebuggerWindow::mark_shown_position(void)
 	{
-		m_shownAtIP = cast<i32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		m_shownAtIP = cast<i32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		m_shownAtCycle = m_debugger.getCycle();
 	}
 

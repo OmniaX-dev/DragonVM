@@ -86,7 +86,7 @@ namespace dragon
 		u8 size = 1;
 		if (opCode >= data::OpCodes::Ext01 && opCode <= data::OpCodes::Ext16)
 		{
-			data::CPUExtension* ext = DragonRuntime::cpu.getExtension(opCode);
+			data::CPUExtension* ext = DragonRuntime::viewed().getExtension(opCode);
 			const u8 extInst = mem.peek8(cast<u32>(address + 1));
 			if (ext != nullptr)
 			{
@@ -335,22 +335,27 @@ namespace dragon
 		DragonRuntime::vTimer.setTimeSource(hw::VirtualTimer::eTimeSource::MachineTime, clockRate);
 		display.enableAutoRedraw(false);
 
-		DragonRuntime::cpu.setDebugPrintHandler([this](const std::string& text) { debug_print(text); });
-		DragonRuntime::cpu.setDrxListener([this](bool loaded, u32 base, u32 size, u64 id) { on_drx(loaded, base, size, id); });
-		DragonRuntime::cpu.setInterruptListener([this](u8 intValue, bool hardware, u32 handlerAddress) {
-			if (!m_data.args.track_call_stack)
+		for (u32 c = 0; c < DragonRuntime::coreCount(); c++)
+		{
+		auto& core = DragonRuntime::core(c);
+		core.setDebugPrintHandler([this](const std::string& text) { debug_print(text); });
+		core.setDrxListener([this](bool loaded, u32 base, u32 size, u64 id) { on_drx(loaded, base, size, id); });
+		core.setInterruptListener([this, c](u8 intValue, bool hardware, u32 handlerAddress) {
+			// (the call trace is the viewed core's)
+			if (!m_data.args.track_call_stack || c != DragonRuntime::viewedCore())
 				return;
 			tCallInfo call;
 			call.info = (hardware ? "HW INT" : "INT");
 			call.addr = intValue;
 			call.inst_addr = (hardware ? 0x0000 : m_currentInfo.instructionAddress);
-			call.interrupts_disabled = !DragonRuntime::cpu.readFlag(data::Flags::InterruptsEnabled);
+			call.interrupts_disabled = !DragonRuntime::viewed().readFlag(data::Flags::InterruptsEnabled);
 			call.position = (m_historyEnabled ? m_history.getPosition() : m_cycle) + 1;
 			call.depth = ++m_callDepth;
 			m_callTrace.push_back(call);
 			if (m_callTrace.size() > MaxCallTraceSize)
 				m_callTrace.pop_front();
 		});
+		}
 		hw::VirtualHardDrive::setWriteListener([this](hw::VirtualHardDrive& drive, u32 addr, u8 oldValue, u8 newValue) {
 			if (m_historyEnabled)
 				m_history.recordFileWrite(drive, addr, oldValue, newValue);
@@ -393,11 +398,17 @@ namespace dragon
 		add_device("Timer", DragonRuntime::vTimer);
 		add_device("Random", DragonRuntime::vRandom);
 		add_device("CPUControl", DragonRuntime::vCPUControl);
+		if (DragonRuntime::machine_config.isDragon2())
+			add_device("CoreLocal", DragonRuntime::vCoreLocal);
 		add_device("DiskInterface", DragonRuntime::vDiskInterface);
 		add_device("CMOS", DragonRuntime::vCMOS);
-		m_history.addSegment("CPU", reinterpret_cast<u8*>(&m_cpuState), sizeof(m_cpuState),
-			[this](void) { DragonRuntime::cpu.saveState(m_cpuState); },
-			[this](void) { DragonRuntime::cpu.loadState(m_cpuState); });
+		m_cpuStates.assign(DragonRuntime::coreCount(), hw::VirtualCPU::tState { });
+		for (u32 c = 0; c < DragonRuntime::coreCount(); c++)
+		{
+			m_history.addSegment(c == 0 ? String("CPU") : String("CPU").add(c), reinterpret_cast<u8*>(&m_cpuStates[c]), sizeof(hw::VirtualCPU::tState),
+				[this, c](void) { DragonRuntime::core(c).saveState(m_cpuStates[c]); },
+				[this, c](void) { DragonRuntime::core(c).loadState(m_cpuStates[c]); });
+		}
 		m_history.addSegment("Graphics", reinterpret_cast<u8*>(&m_graphicsState), sizeof(m_graphicsState),
 			[this](void) { DragonRuntime::vGraphicsInterface.saveState(m_graphicsState); },
 			[this](void) { DragonRuntime::vGraphicsInterface.loadState(m_graphicsState); });
@@ -461,7 +472,7 @@ namespace dragon
 						reason = "Reached the start of the recorded history.";
 						break;
 					}
-					const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+					const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 					if (should_break_at(ip))
 					{
 						stop = true;
@@ -506,7 +517,7 @@ namespace dragon
 		{
 			if ((executed & 0x3F) == 0 && Clock::now() - sliceStart >= sliceBudget)
 				break;
-			const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+			const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 			if (m_historyEnabled && !m_history.isAtEnd())
 			{
 				m_history.stepForward();
@@ -534,14 +545,14 @@ namespace dragon
 
 	bool Debugger::step_machine(void)
 	{
-		auto& cpu = DragonRuntime::cpu;
+		auto& cpu = DragonRuntime::viewed();
 		const u32 ip = cast<u32>(cpu.readRegister(data::Registers::IP));
 		if (!m_historyEnabled)
 			capture_info(m_previousInfo);
 		m_currentInfo.instructionAddress = ip;
-		if (m_data.args.track_call_stack)
+		if (m_data.args.track_call_stack && !cpu.isIdle())
 			track_call(ip);
-		cpu.execute();
+		DragonRuntime::cycle();			// (every core: the views show the viewed one)
 		m_display->processSignal();
 		DragonRuntime::vDiskInterface.cycleStep();
 		DragonRuntime::vTimer.cycleStep();
@@ -556,7 +567,7 @@ namespace dragon
 
 	void Debugger::track_call(u32 ip)
 	{
-		auto& cpu = DragonRuntime::cpu;
+		auto& cpu = DragonRuntime::viewed();
 		auto& mem = DragonRuntime::memMap;
 		const u8 inst = mem.peek8(ip);
 		const bool interrupts_enabled = cpu.readFlag(data::Flags::InterruptsEnabled);
@@ -597,7 +608,7 @@ namespace dragon
 
 	bool Debugger::check_stop_conditions(u32 previousIP)
 	{
-		auto& cpu = DragonRuntime::cpu;
+		auto& cpu = DragonRuntime::viewed();
 		const u32 ip = cast<u32>(cpu.readRegister(data::Registers::IP));
 		if (DragonRuntime::hasError())
 		{
@@ -605,9 +616,9 @@ namespace dragon
 			stopped("Execution stopped by an error.");
 			return true;
 		}
-		if (cpu.isHalted())
+		if (DragonRuntime::isHalted())
 		{
-			stopped("The CPU is halted.");
+			stopped(DragonRuntime::coreCount() == 1 ? "The CPU is halted." : "Every core is halted (or parked).");
 			return true;
 		}
 		if (cpu.isRamDumped())
@@ -623,6 +634,22 @@ namespace dragon
 		if (should_break_at(ip))
 		{
 			stopped(String(getBreakPoint(ip)->debugBreak ? "debug_break at " : "Breakpoint at ").add(String::getHexStr(ip, true, 4)).add("."));
+			return true;
+		}
+		// The other cores: one that reaches a breakpoint (or a debug_break) is shown from then on.
+		for (u32 c = 0; c < DragonRuntime::coreCount(); c++)
+		{
+			auto& other = DragonRuntime::core(c);
+			if (c == DragonRuntime::viewedCore() || other.isParked())
+				continue;
+			const u32 otherIP = cast<u32>(other.readRegister(data::Registers::IP));
+			const bool atBreakpoint = !other.isIdle() && should_break_at(otherIP);
+			if (!atBreakpoint && !other.isInDebugBreakPoint())
+				continue;
+			DragonRuntime::setViewedCore(c);
+			capture_info(m_currentInfo);
+			m_previousInfo = m_currentInfo;
+			stopped(String(atBreakpoint ? "Breakpoint at " : "debug_break before ").add(String::getHexStr(otherIP, true, 4)).add(" on core ").add(c).add(" (shown now: the 'core' command changes it)."));
 			return true;
 		}
 		size_t trackedIndex = 0;
@@ -742,7 +769,7 @@ namespace dragon
 		if (reason != "")
 			console().fg(ostd::ConsoleColors::Yellow).p(reason).reset().nl();
 		// The source line (if the program has them), after a line step or a stop with a reason.
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		const tSourceLocation loc = getSourceLocation(ip);
 		if (const tSourceFile* file = getSourceFile(loc.file); file != nullptr && (lineStep || reason != ""))
 			console().fg(ostd::ConsoleColors::Magenta).p(file->name).p(":").p(loc.line).p("  ").fg(ostd::ConsoleColors::Cyan).p(file->line(loc.line).new_trim()).reset().nl();
@@ -768,7 +795,7 @@ namespace dragon
 
 	void Debugger::capture_info(tMachineInfo& info) const
 	{
-		auto& cpu = DragonRuntime::cpu;
+		auto& cpu = DragonRuntime::viewed();
 		auto& mem = DragonRuntime::memMap;
 		info.cycle = m_cycle;
 		info.instructionAddress = cast<u32>(cpu.readRegister(data::Registers::IP));
@@ -784,6 +811,8 @@ namespace dragon
 		info.subroutineCounter = cpu.getSubRoutineCounter();
 		info.inSubroutine = cpu.isInSubRoutine();
 		info.halted = cpu.isHalted();
+		info.parked = cpu.isParked();
+		info.waiting = cpu.isWaiting();
 		for (u8 i = 0; i < data::Registers::Last; i++)
 			info.registers[i] = cpu.readRegister(i);
 		info.trackedValues.clear();
@@ -813,7 +842,7 @@ namespace dragon
 
 	void Debugger::resume(void)
 	{
-		if (DragonRuntime::cpu.isHalted() && m_history.isAtEnd())
+		if (DragonRuntime::isHalted() && m_history.isAtEnd())
 		{
 			console().fg(ostd::ConsoleColors::Red).p("The CPU is halted.").reset().nl();
 			return;
@@ -839,7 +868,7 @@ namespace dragon
 	{
 		if (m_mode != eMode::Paused || count == 0)
 			return;
-		if (DragonRuntime::cpu.isHalted() && m_history.isAtEnd())
+		if (DragonRuntime::isHalted() && m_history.isAtEnd())
 		{
 			console().fg(ostd::ConsoleColors::Red).p("The CPU is halted.").reset().nl();
 			return;
@@ -855,7 +884,7 @@ namespace dragon
 	{
 		if (m_mode != eMode::Paused)
 			return;
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		const u8 inst = DragonRuntime::memMap.peek8(ip);
 		if (inst != data::OpCodes::CallImm && inst != data::OpCodes::CallReg && inst != data::OpCodes::IntImm && inst != data::OpCodes::IntReg)
 		{
@@ -901,7 +930,7 @@ namespace dragon
 	{
 		if (m_mode != eMode::Paused)
 			return;
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		const tSourceLocation from = getSourceLocation(ip);
 		if (!from.isValid())
 		{
@@ -912,7 +941,7 @@ namespace dragon
 				stepOver();
 			return;
 		}
-		if (DragonRuntime::cpu.isHalted() && m_history.isAtEnd())
+		if (DragonRuntime::isHalted() && m_history.isAtEnd())
 		{
 			console().fg(ostd::ConsoleColors::Red).p("The CPU is halted.").reset().nl();
 			return;
@@ -1063,7 +1092,7 @@ namespace dragon
 			console().fg(ostd::ConsoleColors::Yellow).p("Reached the start of the recorded history.").reset().nl();
 			return;
 		}
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		if (should_break_at(ip))
 		{
 			after_navigation();
@@ -1505,7 +1534,7 @@ namespace dragon
 			else if (reg == r + "h") index = data::Registers::high(data::Registers::general(n));
 			if (index == 0xFF)
 				continue;
-			DragonRuntime::cpu.writeRegister32(index, cast<i32>(value & 0xFFFFFFFF));
+			DragonRuntime::viewed().writeRegister32(index, cast<i32>(value & 0xFFFFFFFF));
 			commitEdit();
 			return true;
 		}
@@ -1513,7 +1542,7 @@ namespace dragon
 		{
 			if (reg == entry.first)
 			{
-				DragonRuntime::cpu.writeRegister32(entry.second, cast<i32>(value & 0xFFFFFFFF));
+				DragonRuntime::viewed().writeRegister32(entry.second, cast<i32>(value & 0xFFFFFFFF));
 				commitEdit();
 				return true;
 			}
@@ -1612,9 +1641,34 @@ namespace dragon
 			stepLine(true);
 		else if (name == "nl" || name == "next-line")
 			stepLine(false);
+		else if (name == "core" || name == "cores")
+		{
+			i64 index = 0;
+			if (args != "" && (!Utils::parseValue(args, index) || index < 0 || index >= cast<i64>(DragonRuntime::coreCount())))
+				out.fg(ostd::ConsoleColors::Red).p("No such core: the machine has ").p(DragonRuntime::coreCount()).p(DragonRuntime::coreCount() == 1 ? " core." : " cores (0 to ").p(DragonRuntime::coreCount() == 1 ? String("") : String("").add(DragonRuntime::coreCount() - 1).add(").")).reset().nl();
+			else if (args != "")
+			{
+				DragonRuntime::setViewedCore(cast<u32>(index));
+				m_callTrace.clear();
+				capture_info(m_currentInfo);
+				m_previousInfo = m_currentInfo;
+				out.fg(ostd::ConsoleColors::Yellow).p("Showing core ").p(index).p(".").reset().nl();
+				notify_state_changed();
+			}
+			else
+			{
+				for (u32 c = 0; c < DragonRuntime::coreCount(); c++)
+				{
+					auto& core = DragonRuntime::core(c);
+					const String state = core.isParked() ? "parked" : core.isHalted() ? "halted" : core.isWaiting() ? "waiting (wfi)" : core.isSupervisor() ? "supervisor" : "user";
+					out.fg(c == DragonRuntime::viewedCore() ? ostd::ConsoleColors::BrightYellow : ostd::ConsoleColors::White).p(c == DragonRuntime::viewedCore() ? "> " : "  ").p("core ").p(c).p("  IP ")
+						.p(String::getHexStr(cast<u32>(core.readRegister(data::Registers::IP)), true, 4)).p("  ").p(state).reset().nl();
+				}
+			}
+		}
 		else if (name == "where")
 		{
-			const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+			const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 			const String where = describeSourceLocation(ip);
 			out.fg(ostd::ConsoleColors::Yellow).p(String::getHexStr(ip, true, 4)).p(where == "" ? String("  (no source line)") : String("  ").add(where)).reset().nl();
 		}
@@ -1900,7 +1954,7 @@ namespace dragon
 		i32 fileIndex = -1;
 		i32 center = 0;
 		i32 current = 0;
-		const u32 ip = cast<u32>(DragonRuntime::cpu.readRegister(data::Registers::IP));
+		const u32 ip = cast<u32>(DragonRuntime::viewed().readRegister(data::Registers::IP));
 		const tSourceLocation loc = getSourceLocation(ip);
 		if (commandArgs.new_trim() == "")
 		{

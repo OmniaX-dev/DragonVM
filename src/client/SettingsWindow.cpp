@@ -254,6 +254,11 @@ namespace dragon
 
 		auto& processor = l_page(eSettingsPage::Processor);
 		processor.heading("Processor");
+		m_model.addMenuItem("dragon1");
+		m_model.addMenuItem("dragon2");
+		m_model.setItemCallback([this](const ContextMenu::Entry&) { update_enabled(); });
+		processor.row("Model", m_model, 300, "dragon2: also several cores, the extsys instructions (atomics, wfi) and a page each core has its own.");
+		processor.row("Cores", m_cores, 150, "dragon2: 1 to 16. They run in turn, one instruction each a cycle.");
 		processor.row("Clock", m_clock, 150, "Instructions a second: 5 MHz, 800 kHz, 1500 Hz...");
 		l_check(m_fixed, "Keep that speed");
 		processor.row("", m_fixed, 300, "Off: as fast as this computer can. The machine's timer stays right.");
@@ -441,6 +446,8 @@ namespace dragon
 		const auto& s = m_file.settings;
 		m_name.setText(s.name);
 		m_filePath.setText(m_file.getPath());
+		m_model.setSelectedItem(s.cpuModel == "dragon2" ? 1 : 0);
+		m_cores.setText(String("").add(s.cores));
 		m_clock.setText(formatClock(s.clockRate));
 		m_fixed.setChecked(s.fixedClock);
 		m_debugClock.setText(s.debugClockRate == 0 ? String("0") : formatClock(s.debugClockRate));
@@ -502,6 +509,15 @@ namespace dragon
 			return l_wrong(eSettingsPage::Processor, String("The clock '").add(m_clock.getText()).add("' isn't a frequency (5 MHz, 800 kHz, 1500 Hz)."));
 		if (!parseClock(m_debugClock.getText(), s.debugClockRate))
 			return l_wrong(eSettingsPage::Processor, String("The debugger's clock '").add(m_debugClock.getText()).add("' isn't a frequency (5 MHz, 800 kHz, 0 for the same)."));
+		s.cpuModel = (m_model.getSelectedEntry().id == 1 ? "dragon2" : "dragon1");
+		{
+			const String cores = m_cores.getText().new_trim();
+			s.cores = (cores.isNumeric() && cores.len() <= 2 ? cores.toInt() : 0);
+			if (s.cpuModel == "dragon1")
+				s.cores = 1;
+			if (s.cores < 1 || s.cores > cast<i64>(data::DefaultValues::MaxCores))
+				return l_wrong(eSettingsPage::Processor, String("The cores '").add(cores).add("': 1 to ").add(data::DefaultValues::MaxCores).add("."));
+		}
 		s.fixedClock = m_fixed.isChecked();
 		s.extmov = m_extmov.isChecked();
 		s.extalu = m_extalu.isChecked();
@@ -619,6 +635,9 @@ namespace dragon
 	void SettingsWindow::update_enabled(void)
 	{
 		m_filePath.enable(false);
+		m_cores.enable(m_model.getSelectedEntry().id == 1);
+		if (m_model.getSelectedEntry().id != 1)
+			m_cores.setText("1");
 		m_bios.enable(m_ownBios.isChecked());
 		m_biosBrowse.enable(m_ownBios.isChecked());
 		const i32 row = m_disks.getSelectedRow(), count = cast<i32>(m_file.settings.disks.size());
