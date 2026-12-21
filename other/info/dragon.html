@@ -4753,7 +4753,7 @@ Drake is in `/boot/drake` of each system, with its settings and its menu. It's t
 /boot/drake/drake.drx | Drake itself
 /boot/drake/config.cfg | Its settings. Yours: `arc` doesn't replace it once you changed it
 /boot/drake/custom.cfg | Menu entries of your own. Nothing changes it
-/boot/drake/menu.cfg | The entries `drake -u` found on the disks. Made again after each update of the kernel or of Drake
+/boot/drake/menu.cfg | The entries `drake -u` found on the disks. Made again after each update of the kernel or of Drake, and by `./build` for the kernels on `bin/dragon/disk.drd`
 ```
 
 1. Reads its files from the partition the BIOS loaded it from: the settings, then the entries of `custom.cfg`, then those of `menu.cfg`. An entry whose partition isn't there (its disk was taken out) is left out; one that isn't understood is left out too, and a yellow line below the menu says which line it was.
@@ -4786,12 +4786,14 @@ An entry: its kind, the partition's [uid](#vm-dpt/uids), the name in the menu, t
 **The kernel's arguments** are those of the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline), then those of the entry. An argument of the entry replaces one of `/etc/cmdline` with the same name (before the `=`): with `level=3 quiet` in `/etc/cmdline` and `level=5` in the entry, the kernel gets `quiet level=5`. Last, Drake adds `root=<uid>` (unless there's one already), so the kernel knows which partition is its root, on any disk.
 
 ::: Several kernels on a partition
-The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of one of them. `drake -u` puts that one first, with only the system's name. The others follow, from the newest to the oldest, with their version in brackets. If `default` is missing, or names a kernel that isn't there, the newest comes first.
+The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of one of them. That one comes first in the menu, and the others follow, from the newest to the oldest. If `default` is missing, or names a kernel that isn't there, the newest comes first.
+
+In a `.cfg`, the path `/boot/kernels/default` (kind `DRX`) means the kernel that `default` names when the machine starts, and Drake adds its version to the entry's name. `drake -u` writes the first entry of each system like this, so the current kernel starts even if the menu is older than it. After it come all the versions by name, and Drake leaves out the one the first entry already is. To go back to an older kernel for good, write its name in `default`: `echo 0.4.0 > /boot/kernels/default`. This needs Drake 0.6.
 
 A kernel at `/boot/kernel0` is in the menu too, after the others. That's the place for one you are trying out: [`dtools dfs <disk> <n> install-kernel`](#vm-dtools) puts it there, and neither `arc` nor the build touches it. Run `drake -u` after putting it there, or write its entry in `custom.cfg`.
 
 ```text
- > DragonOS
+ > DragonOS (0.2.0)
    DragonOS (0.1.0)
    DragonOS (kernel0)
    Reboot

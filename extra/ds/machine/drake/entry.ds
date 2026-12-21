@@ -22,7 +22,7 @@ sub __assert_fail(var file: string, var line: u32, var condition: string, var me
 	dr::assert_fail_halt(file, line, condition, message);
 }
 
-const VERSION: string = "0.5";
+const VERSION: string = "0.6";
 
 const EntryTypes: struct {
 	var Drx: u8 = 0;
@@ -39,6 +39,7 @@ struct BootEntry {
 	var path: u8[128];					// the kernel's file (DRX, RAW_DFS)
 	var label: u8[128];
 	var args: u8[256];					// the entry's own arguments, before /etc/cmdline's
+	var is_default: bool;				// from /boot/kernels/default, without arguments of its own
 };
 
 var keyBuff: u32[KEY_BUFF_SIZE];
@@ -65,6 +66,7 @@ var kernel_cmdline: u8* = null;			// its arguments: one line
 // the file "default" has the name of the one that comes first in the menu. /boot/kernel0 works too, for
 // a kernel without a version.
 const KERNELS_PATH = "/boot/kernels";
+const DEFAULT_PATH = "/boot/kernels/default";	// (an entry with this path: the kernel that it names)
 const KERNEL0_PATH = "/boot/kernel0";
 const CONFIG_PATH = "/boot/drake/config.cfg";
 const CUSTOM_PATH = "/boot/drake/custom.cfg";
@@ -530,10 +532,58 @@ sub add_cfg_entry(var item: dr::bootcfg::Item*, var block: dr::DPTBlock*) -> boo
 	var index: u32 = 0;
 	if (not dr::dpt_find_uid(uid, block, &disk, &index))
 		return true;
-	var entry: BootEntry* = add_entry(type, disk, &block->entries[index], index + 1, type == EntryTypes.Raw ? "" : item->fields[3], item->fields[2], null);
-	if (entry != null and item->field_count >= 5)
+	var part: dr::DPTPartitionBlock* = &block->entries[index];
+	var plain: bool = item->field_count < 5;		// (no arguments of its own)
+	if (type == EntryTypes.Drx and std::strcmp(item->fields[3], DEFAULT_PATH) == 0) {
+		var name: u8[MAX_NAME + 1];
+		var path: u8[128];
+		current_kernel(disk, part, name);
+		dr::fs::join_path(path, 128, KERNELS_PATH, name[0] == 0 ? "default" : cast<string>(name));
+		var current: BootEntry* = add_entry(type, disk, part, index + 1, path, item->fields[2], name[0] == 0 ? null : cast<string>(name));
+		if (current != null) {
+			current->is_default = plain;
+			if (not plain)
+				copy_text(&current->args[0], item->fields[4], sizeof(current->args));
+		}
+		return true;
+	}
+	if (type == EntryTypes.Drx and plain and is_default_kernel(disk, index + 1, item->fields[3]))
+		return true;
+	var entry: BootEntry* = add_entry(type, disk, part, index + 1, type == EntryTypes.Raw ? "" : item->fields[3], item->fields[2], null);
+	if (entry != null and not plain)
 		copy_text(&entry->args[0], item->fields[4], sizeof(entry->args));
 	return true;
+}
+
+// The name of the kernel that /boot/kernels/default of a partition means now: the one in the file, or the
+// newest one when that isn't there. No kernels: what the file says, or "" (starting it tells what's wrong).
+sub current_kernel(var disk_number: u8, var part: dr::DPTPartitionBlock*, var out: u8*) {
+	out[0] = 0;
+	var fs: dr::fs::FileSystem;
+	var disk: dr::dfs::DiskPartition;
+	dr::dfs::dpt_partition(&disk, part, disk_number);
+	if (not fs.mount_partition(&disk, true))
+		return;
+	defer fs.unmount();
+	read_default(&fs, out);
+	var names: u8[MAX_NAME + 1][MAX_KERNELS];
+	var count: u32 = list_kernels(&fs, names);
+	for (var i: u32 = 0; i < count; i++) {
+		if (std::strcmp(names[i], out) == 0)
+			return;
+	}
+	if (count > 0)
+		std::strcpy(out, names[0]);
+}
+// Is it in the menu already, as the entry of /boot/kernels/default? (menu.cfg has all versions, so that
+// each can still be chosen when somebody changes default.)
+sub is_default_kernel(var disk: u8, var number: u32, var path: string) -> bool {
+	for (var i: u32 = 0; i < entry_count; i++) {
+		var entry: BootEntry* = &entries[i];
+		if (entry->is_default and entry->disk == disk and entry->part_number == number and std::strcmp(&entry->path[0], path) == 0)
+			return true;
+	}
+	return false;
 }
 
 sub note_mistake(var cfg: dr::bootcfg::Config*, var name: string) {
@@ -607,7 +657,7 @@ sub copy_label(var out: u8*, var part: dr::DPTPartitionBlock*) {
 	out[64] = 0;
 }
 
-// The default kernel first (with only the system's name), then the others from the newest to the oldest.
+// The default kernel first, then the others from the newest to the oldest.
 sub find_kernels_in(var fs: dr::fs::FileSystem*, var disk: u8, var part: dr::DPTPartitionBlock*, var number: u32, var label: string) {
 	var names: u8[MAX_NAME + 1][MAX_KERNELS];
 	var count: u32 = list_kernels(fs, names);
@@ -620,7 +670,7 @@ sub find_kernels_in(var fs: dr::fs::FileSystem*, var disk: u8, var part: dr::DPT
 	for (var i: u32 = 0; i < count; i++) {
 		var path: u8[128];
 		dr::fs::join_path(path, 128, KERNELS_PATH, names[i]);
-		add_entry(EntryTypes.Drx, disk, part, number, path, label, i == 0 ? null : cast<string>(names[i]));
+		add_entry(EntryTypes.Drx, disk, part, number, path, label, names[i]);
 	}
 	if (fs->is_file(KERNEL0_PATH))
 		add_entry(is_drx(fs, KERNEL0_PATH) ? EntryTypes.Drx : EntryTypes.RawDfs, disk, part, number, KERNEL0_PATH, label, count == 0 ? null : cast<string>("kernel0"));
@@ -706,6 +756,7 @@ sub add_entry(var type: u8, var disk: u8, var part: dr::DPTPartitionBlock*, var 
 	copy_text(&entry->path[0], path, sizeof(entry->path));
 	copy_text(&entry->label[0], label, sizeof(entry->label) - 64);
 	entry->args[0] = 0;
+	entry->is_default = false;
 	if (kernel != null) {
 		var end: u8* = &entry->label[std::strlen(entry->label)];
 		std::strcpy(end, " (");

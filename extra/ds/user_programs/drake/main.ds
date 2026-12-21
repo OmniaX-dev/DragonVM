@@ -209,13 +209,19 @@ sub entries_of(var p: const ref std::fs::PartitionInfo, var menu: ref std::Strin
 		}
 	}
 	var count: u32 = 0;
+	// First the one that "default" names, whichever that is when the machine starts (Drake adds its
+	// version to the name). Then all of them: Drake leaves out the one that it has already.
+	if (kernels.size() > 0) {
+		menu.add(entry_line("DRX", p, name, "/boot/kernels/default"));
+		count++;
+	}
 	for (var i: u32 = 0; i < kernels.size(); i++) {
 		var label: std::String = name;
-		if (i > 0)
-			label.add(" (").add(kernels[i]).add(")");
+		label.add(" (").add(kernels[i]).add(")");
 		var path: std::String = "/boot/kernels/";
 		menu.add(entry_line("DRX", p, label, path.add(kernels[i])));
-		count++;
+		if (i > 0)
+			count++;
 	}
 	var kernel0: std::fs::Path = place.path / "boot/kernel0";
 	if (std::fs::is_file(kernel0)) {
