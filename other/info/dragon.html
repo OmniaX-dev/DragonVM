@@ -458,7 +458,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/mnt/host` | The [shared folder](#vm-shared), if the machine has one. Not on the disk |
 | `/dev/tty`, `/dev/video`, `/dev/serial`, `/dev/version`, `/dev/cmdline` | [Devices](#os-vfs/devices). Not on the disk |
 
-The boot loader is on partition 1, as `/init/boot.img`. DragonOS is on partition 2.
+Partition 1 has `/init/boot.cfg`, which tells the BIOS to start the Drake of partition 2, in `/boot/drake`. DragonOS is on partition 2.
 </script>
 
 <script type="text/x-dsdoc" data-part="home" data-id="glossary" data-group="Start here" data-title="Words and abbreviations">
@@ -3674,6 +3674,7 @@ The registers marked *live* are written by the machine itself at every start and
 | `0x19` | 1 | `BootDisk` | kept | The disk the BIOS boots from. If there's nothing to start on it, it takes the first other disk that has something. The [client](#vm-client) and the debugger's CMOS manager can change it |
 | `0x1A` | 1 | `MachineFlags` | live | Below |
 | `0x1B` | 1 | `StartedFrom` | live | The disk the BIOS really started from, plus 1. 0: it hasn't chosen yet |
+| `0x1C` | 1 | `BootEntry` | kept | Which boot loader of [`/init/boot.cfg`](#vm-boot/what-the-bios-does) the BIOS tries first, from 0. If it can't be started, the others are tried in their order |
 | `0x72` | 2 | `SystemSignals` | | Below |
 | `0x74` | 4 | `HeapStart` | | The system heap's address: the BIOS writes it. `dr::system_heap()` reads it, and the BIOS allocation services use it |
 | `0x78` | 4 | `HeapEnd` | | The end of that heap's first region |
@@ -4590,7 +4591,7 @@ From power-on to the first program. Every step is guest code; the machine's only
 
 ```map
 1. BIOS | `extra/ds/machine/bios`, in ROM at 0x00000000 | Sets up interrupts, a stack and a heap. Finds the *init partition* and loads the boot loader from it.
-2. Drake | `/init/boot.img` on the init partition, loaded at the start of the RAM | Shows the menu of bootable partitions. Loads a kernel.
+2. Drake | The boot loader that `/init/boot.cfg` on the init partition names: `/boot/drake/drake.drx` of a system. Loaded at the start of the RAM | Shows its menu. Loads a kernel.
 3. Kernel | A file in `/boot/kernels` on the chosen partition, loaded at a random address | [DragonOS](#os-boot) sets itself up and starts the first process.
 4. dinit | `/boot/dinit` on the same partition | The first program in user mode. It starts the others.
 ```
@@ -4600,24 +4601,67 @@ From power-on to the first program. Every step is guest code; the machine's only
 1. Switches the screen to the [teletype mode](#vm-text-single) and enables interrupts.
 2. Installs its services, `int 0x20` and `int 0x30`, callable from user mode too.
 3. Creates the **system heap**: 4 MiB right below the boot stack. Its address goes into the CMOS (`HeapStart`), so whatever runs later can use it (`dr::bios_alloc`).
-4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with the *init* flag whose file system contains `/init/boot.img`. If the CMOS's `BootDisk` has none, it takes the first other disk that has one, and says so. `StartedFrom` in the CMOS then has the disk it chose, which is the one `dr::get_boot_disk()` gives to whatever runs later.
+4. Reads the [partition table](#vm-dpt) of the boot disk, and looks for a partition with the *init* flag whose file system contains `/init/boot.cfg` (or the older `/init/boot.img`). If the CMOS's `BootDisk` has none, it takes the first other disk that has one, and says so. `StartedFrom` in the CMOS then has the disk it chose, which is the one `dr::get_boot_disk()` gives to whatever runs later.
 5. Waits 3 seconds, with the logo, the clock speed and the memory on the screen.
-6. Loads the boot loader (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with two arguments: the address it was loaded at and its size, as decimal text.
+6. Reads the list of boot loaders in `/init/boot.cfg`, and starts the one whose number (from 0) is in the CMOS's `BootEntry`. If that one can't be started, it tries the others in their order. Each is a [DRX](#os-drx) in a partition, on any disk, named by the partition's [uid](#vm-dpt/uids).
+7. Loads it (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with four arguments, as decimal text: the address it was loaded at, its size, the disk and the number of the partition it came from (counting from 1).
 
-If nothing can be started, the screen says why, about the boot disk: there's no disk with that number, it has no partitions, none of them has a boot loader, or the boot loader isn't a program. The reason is also printed to the host's terminal. Then the machine stops: give the disk a system, or choose another boot disk, and start it again.
+```text
+# /init/boot.cfg: the boot loaders the BIOS can start
+@loader [ "DragonOS", 4df43a30-1a73-e0b6-1d60-27f273dc3a92, /boot/drake/drake.drx ]
+@loader [ "Test system", 9a1c0e55-8d0b-4c1e-a3f2-55aa01b2c3d4, /boot/drake/drake.drx ]
+```
+
+The fields: a name, the partition's uid, the path of the program in it. DragonOS writes this file with [`drake -i`](#os-list/drake), which puts its own Drake first and keeps the others. The format is the same as Drake's (below): `#` starts a comment, a field in quotes may have commas and spaces, `\"` is a quote in it, and an item may go over several lines.
+
+Without `/init/boot.cfg`, the BIOS loads `/init/boot.img` of the init partition, as it did before, with only the first two arguments.
+
+If nothing can be started, the screen says why, about the boot disk: there's no disk with that number, it has no partitions, none of them has a boot loader, or the boot loader isn't a program. For `/init/boot.cfg`, each loader that couldn't be started is on the screen with its reason (no disk has that partition, the file isn't there, it isn't a DRX). The reasons are also printed to the host's terminal. Then the machine stops: give the disk a system, or choose another boot disk, and start it again.
 
 ## What Drake does
 
-1. Switches to the 16 color mode and shows the kernels of the partitions with the *boot* flag, by the label of the file system (or of the partition). Up, Down and Enter choose; the last entry reboots.
-2. Mounts the chosen partition, read-only, and reads the kernel (10 MiB at most) to a **random 64 KiB boundary** between its own end and the system heap. The kernel is a [DRX](#os-drx), so it can be relocated anywhere.
-3. Takes its interrupt handlers out, clears the screen, and calls the kernel's `main` with four arguments: the address, the size, the number of the partition, counting from 1, and the kernel's arguments from the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline).
+Drake is in `/boot/drake` of each system, with its settings and its menu. It's the [package `drake`](#arc), so `arc` updates it.
+
+```map
+/boot/drake/drake.drx | Drake itself
+/boot/drake/config.cfg | Its settings. Yours: `arc` doesn't replace it once you changed it
+/boot/drake/custom.cfg | Menu entries of your own. Nothing changes it
+/boot/drake/menu.cfg | The entries `drake -u` found on the disks. Made again after each update of the kernel or of Drake
+```
+
+1. Reads its files from the partition the BIOS loaded it from: the settings, then the entries of `custom.cfg`, then those of `menu.cfg`. An entry whose partition isn't there (its disk was taken out) is left out; one that isn't understood is left out too, and a yellow line below the menu says which line it was.
+2. If no entry is left, it looks at the disks itself, as `drake -u` would, and says so in the title. That's how the live image starts, and how an old disk starts with a new Drake.
+3. Switches to the 16 color mode and shows the menu. Up, Down and Enter choose; the last entry reboots. With `TIMEOUT`, the first entry starts by itself after that many seconds. Any key stops the countdown.
+4. Mounts the chosen partition, read-only, and reads the kernel (10 MiB at most) to a **random 64 KiB boundary** between its own end and the system heap. The kernel is a [DRX](#os-drx), so it can be relocated anywhere.
+5. Takes its interrupt handlers out, clears the screen, and calls the kernel's `main` with four arguments: the address, the size, the number of the partition, counting from 1, and the kernel's arguments (below).
 
 If the kernel can't be loaded, the reason is shown in red below the menu, and another entry can be chosen.
 
-::: Several kernels on a partition
-The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of one of them. That one comes first, with only the system's name. The others follow, from the newest to the oldest, with their version in brackets. If `default` is missing, or names a kernel that isn't there, the newest comes first.
+```text
+# /boot/drake/config.cfg
+TIMEOUT=5                   # seconds; 0: at once; without it, Drake waits
+SHOW_REBOOT_ENTRY=true      # false: no Reboot in the menu
 
-A kernel at `/boot/kernel0` is in the menu too, after the others. That's the place for one you are trying out: [`dtools dfs <disk> <n> install-kernel`](#vm-dtools) puts it there, and neither `arc` nor the build touches it.
+# /boot/drake/custom.cfg
+@entry [ DRX, 4df43a30-1a73-e0b6-1d60-27f273dc3a92, "DragonOS (quiet)", /boot/kernels/0.3.0, "quiet level=2" ]
+@entry [ RAW_DFS, ce1b31e1-610b-00b9-6e6d-74bbcb0d7c56, "Snake", /boot/kernel0 ]
+@entry [ RAW, 31cc37e6-16c9-2155-2b8e-13ddc9db2ee7, "Old system" ]
+```
+
+An entry: its kind, the partition's [uid](#vm-dpt/uids), the name in the menu, the kernel's path in the partition (not for `RAW`), and arguments (optional).
+
+| Kind | |
+|---|---|
+| `DRX` | A kernel that is a [DRX](#os-drx), at a random address (all of DragonOS's) |
+| `RAW_DFS` | A raw binary in a DFS partition, at `0x01410000` (below) |
+| `RAW` | A partition that isn't DFS, with the boot header (below) |
+
+**The kernel's arguments** are those of the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline), then those of the entry. An argument of the entry replaces one of `/etc/cmdline` with the same name (before the `=`): with `level=3 quiet` in `/etc/cmdline` and `level=5` in the entry, the kernel gets `quiet level=5`. Last, Drake adds `root=<uid>` (unless there's one already), so the kernel knows which partition is its root, on any disk.
+
+::: Several kernels on a partition
+The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of one of them. `drake -u` puts that one first, with only the system's name. The others follow, from the newest to the oldest, with their version in brackets. If `default` is missing, or names a kernel that isn't there, the newest comes first.
+
+A kernel at `/boot/kernel0` is in the menu too, after the others. That's the place for one you are trying out: [`dtools dfs <disk> <n> install-kernel`](#vm-dtools) puts it there, and neither `arc` nor the build touches it. Run `drake -u` after putting it there, or write its entry in `custom.cfg`.
 
 ```text
  > DragonOS
@@ -4625,8 +4669,10 @@ A kernel at `/boot/kernel0` is in the menu too, after the others. That's the pla
    DragonOS (kernel0)
    Reboot
 ```
+:::
 
-Drake itself isn't a package: `arc` doesn't update it. A disk gets the Drake of the live image it was installed from.
+::: Old systems
+A system installed before Drake 0.5 has its Drake as `/init/boot.img`, and keeps it: the BIOS still starts it when there is no `/init/boot.cfg`. To move it to the new way, install the package and point the init partition to it: `arc -i drake`, then `drake -i`. Or install the system again from a new live image. A partition table from before DPT 0.4 has no uids: `disk uid disk0` gives them.
 :::
 
 ::: Why a random address
@@ -4653,7 +4699,7 @@ Built with `dsc -D DRAKE_AUTOBOOT`, Drake starts the first entry by itself, whic
 :::
 
 ::: Writing another system
-Nothing ties the machine to DragonOS. A disk with an *init* partition and your own program as `/init/boot.img` runs your program in supervisor mode, with the BIOS services available. The smallest "operating system" is in [How do I…](#howto/write-something-that-runs-without-an-os).
+Nothing ties the machine to DragonOS. A disk with an *init* partition and your own program as `/init/boot.img`, or named in `/init/boot.cfg` (it must be a DRX then), runs your program in supervisor mode, with the BIOS services available. The smallest "operating system" is in [How do I…](#howto/write-something-that-runs-without-an-os).
 :::
 </script>
 
@@ -4662,7 +4708,7 @@ The Dragon Partition Table divides a disk into up to 40 partitions. It's the fir
 
 ```map
 0x000 | 0xF1CA | 2 bytes: there is a table
-0x002 | Version | 2 bytes: major 0, minor 3
+0x002 | Version | 2 bytes: major 0, minor 4
 0x004 | Count | 1 byte: how many partitions
 0x005 | Reserved | 91 bytes
 0x060 | Entries | 40 × 100 bytes
@@ -4674,8 +4720,9 @@ An entry:
 |---|---|---|
 | `0x00` | 4 | Where the partition starts, in bytes from the start of the disk |
 | `0x04` | 4 | Its size in bytes |
-| `0x08` | 2 | Flags: bit 0 *boot* (Drake lists it), bit 1 *init* (the BIOS looks for the boot loader in it) |
-| `0x0A` | 26 | Reserved |
+| `0x08` | 2 | Flags: bit 0 *boot* (Drake lists it), bit 1 *init* (the BIOS looks for the boot loaders in it) |
+| `0x0A` | 16 | The uid: 16 random bytes (since 0.4) |
+| `0x1A` | 10 | Reserved |
 | `0x24` | 64 | The label, ending with a 0 |
 
 Partitions are numbered from 1 in everything a person sees (`dtools`, the kernel's third argument, `fs.mount(2)`), and from 0 in the array.
@@ -4695,8 +4742,23 @@ if (dr::dpt_load_block(&table)) {
 
 On DragonOS, programs read and change the tables with [`std::disk`](#std-disk), and you do it with [`disk`](#os-list/disks).
 
+## Uids
+
+Each partition has a uid, which names it wherever it is: on another disk, or after the partitions before it were removed. `/init/boot.cfg`, Drake's menus, the kernel's `root=` and [`mount uid:...`](#os-list/mounting) use it. It's written as text in the usual way, `4df43a30-1a73-e0b6-1d60-27f273dc3a92`.
+
+A partition gets its uid when the table is written with it for the first time, from all the tools: `dtools new-dpt`, the [partition manager](#vm-ddb), the kernel (`disk`, `install`). It keeps it when it's moved, resized or labelled. A table from before 0.4 is read as it is, with all-zero uids (no uid); written again, its partitions get them. `dtools part-uid disk.drd 2` and `disk uid disk0p2` show a uid, giving them first when the table has none.
+
+```ds
+var block: dr::DPTBlock;
+var disk: u8 = 0;
+var index: u32 = 0;
+var uid: u8[16];
+if (dr::uid_from_text("4df43a30-1a73-e0b6-1d60-27f273dc3a92", 36, &uid[0]) and dr::dpt_find_uid(&uid[0], &block, &disk, &index))
+    ...                     // block.entries[index] on disk
+```
+
 ::: The disk of the test machine
-Partition 1 has the flags *boot* and *init* and holds Drake. Partition 2 is *boot*: DragonOS's root file system, with the kernel, the libraries in `/lib` and the programs in `/bin`.
+Partition 1 has the flags *boot* and *init*, and `/init/boot.cfg`, which names the Drake of partition 2. Partition 2 is *boot*: DragonOS's root file system, with Drake in `/boot/drake`, the kernel, the libraries in `/lib` and the programs in `/bin`.
 
 ```sh
 dtools read-dpt dragon/disk.drd
@@ -4709,11 +4771,19 @@ dtools dfs dragon/disk.drd 2 tree /
 dtools new-vdisk disk.drd 134217728
 dtools new-dpt disk.drd -p 4194304 -l "Boot" -f boot -f init  -p 125825024 -l "System" -f boot
 dtools dfs disk.drd 1 mkfs --label Boot
-dtools dfs disk.drd 1 mkdir /init
-dtools dfs disk.drd 1 put drake.bin /init/boot.img
 dtools dfs disk.drd 2 mkfs --label DragonOS
-dtools dfs disk.drd 2 mkdir /boot
+dtools dfs disk.drd 2 mkdir -p /boot/drake
+dtools dfs disk.drd 2 put drake.bin /boot/drake/drake.drx
 dtools dfs disk.drd 2 install-kernel dragon-os.bin
+dtools part-uid disk.drd 2          # 4df43a30-1a73-e0b6-1d60-27f273dc3a92
+```
+
+Then partition 1 gets `/init/boot.cfg`, with that uid:
+
+```sh
+echo '@loader [ "DragonOS", 4df43a30-1a73-e0b6-1d60-27f273dc3a92, /boot/drake/drake.drx ]' > boot.cfg
+dtools dfs disk.drd 1 mkdir /init
+dtools dfs disk.drd 1 put boot.cfg /init/boot.cfg
 ```
 
 The size comes right after `-p`. The partitions are placed one after the other, so the sum of the sizes plus 4096 must fit on the disk: 4194304 + 125825024 + 4096 is at most 134217728.
@@ -5075,7 +5145,7 @@ Addresses can be numbers or symbols. The letters in parentheses are the short fo
 :::
 
 ::: The managers
-Besides the machine, ddb can open a disk image: the **partition manager** changes the table, the **file browser** shows a DFS partition as folders and edits it (copying files in and out, making directories, checking it), and the **CMOS manager** shows every register and can change the ones that are kept, such as the boot disk.
+Besides the machine, ddb can open a disk image: the **partition manager** changes the table (and shows each partition's [uid](#vm-dpt/uids); a table from before DPT 0.4 gets them with Apply), the **file browser** shows a DFS partition as folders and edits it (copying files in and out, making directories, checking it), and the **CMOS manager** shows every register and can change the ones that are kept, such as the boot disk.
 :::
 
 ::: How it finds a program that moves
@@ -5090,7 +5160,8 @@ Works on disk images from the host. `dtools --help` prints all of this.
 |---|---|
 | `new-vdisk <file> <bytes>` | A new empty disk |
 | `new-dpt <disk> -p <bytes> [-l <label>] [-f boot] [-f init] [-p …]` | A [partition table](#vm-dpt): one `-p` per partition, in order |
-| `read-dpt <disk>` | Shows the table |
+| `read-dpt <disk>` | Shows the table, with each partition's [uid](#vm-dpt/uids) |
+| `part-uid <disk> <n>` | Prints partition n's uid. A table without uids (from before DPT 0.4) is written again first, and gets them |
 | `load-binary <disk> <file> <address>` | Writes a file to the disk at an address |
 | `dfs <disk> <partition> <command>` | The file system tool, below |
 | `repo <command> <folder>` | Package repositories, below |
@@ -5487,7 +5558,7 @@ All under `extra/ds/dragon-os`:
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-boot" data-group="DragonOS" data-title="From Drake to the first process">
-[Drake](#vm-boot) loads [a kernel](#vm-boot/what-drake-does) from `/boot/kernels` at a random address and calls its `main`, in supervisor mode, with interrupts enabled, on the boot stack, with four arguments as text: where the kernel was loaded, its size, the number of the partition it came from, and [its arguments](#os-vfs/dev-cmdline) (from `/etc/cmdline`, perhaps empty).
+[Drake](#vm-boot) loads [a kernel](#vm-boot/what-drake-does) from `/boot/kernels` at a random address and calls its `main`, in supervisor mode, with interrupts enabled, on the boot stack, with four arguments as text: where the kernel was loaded, its size, the number of the partition it came from, and [its arguments](#os-vfs/dev-cmdline) (from `/etc/cmdline` and the menu entry, with `root=<uid>` at the end).
 
 `main` (in `main.ds`) does what must happen before the kernel has memory of its own:
 
@@ -5502,7 +5573,7 @@ All under `extra/ds/dragon-os`:
 6. **The heap**: a region of 1 MiB for `new` objects, and the old boot stack and BIOS heap go to the page allocator. `dr::bios_alloc` now uses the kernel's heap too.
 7. **The trampoline page**: a page every process can read, with the code that [starts and ends programs](#os-processes/the-trampoline).
 8. **The dynamic linker**, and the idle process.
-9. **The file systems**: the partition from the third argument, mounted as `/` (for reading only if its disk is read-only). If the machine has a [shared folder](#vm-shared), it's mounted at `/mnt/host`.
+9. **The file systems**: the partition that `root=` names by its [uid](#vm-dpt/uids), on any disk, mounted as `/` (for reading only if its disk is read-only). Without `root=`, or if no disk has that partition, it's the partition from the third argument, on the boot disk. If the machine has a [shared folder](#vm-shared), it's mounted at `/mnt/host`.
 10. **The keyboard**: the events typed during the boot are thrown away, and ESC no longer closes the window.
 11. **dinit**: `/boot/dinit` becomes process 1.
 12. **The clock**: a timer interrupt every 10 ms. Then the scheduler starts dinit, and the kernel's first stack is never used again.
@@ -5552,7 +5623,7 @@ Start the machine from the live image, with the disk for the system as another o
 
 Then it shows what it's going to do. Nothing is changed before you type `yes`.
 
-The disk gets a partition of 1 MiB for the boot loader, and one with all the rest for the system. If the disk has a boot loader already, that one is used, and its menu shows both systems. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
+The disk gets a partition of 1 MiB for the list of boot loaders (`/init/boot.cfg`), and one with all the rest for the system. If the disk has an init partition already, that one is used. Then `install` makes the new system's [Drake menu](#vm-boot/what-drake-does) (`drake -u`), which has all the systems on the disks, and puts the new system's Drake first in `/init/boot.cfg` (`drake -i`), before the boot loaders that were there. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
 
 `install` works from an installed system too: it puts a copy of the system on another disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin`, `/lib` and `/share`. The new system has the same repositories for [`arc`](#arc).
 
@@ -5570,8 +5641,8 @@ The script `other/make_live_image.sh` makes it from what the sources compile to:
 
 | Partition | Label | |
 |---|---|---|
-| 1 | `DragonOS Live Boot` | Drake, as `/init/boot.img` |
-| 2 | `DragonOS Live` | The system. `/etc/fstab` has the line `ram /home`, and `/etc/welcome` the text that dinit shows at the start |
+| 1 | `DragonOS Live Boot` | `/init/boot.cfg`, which names the Drake of partition 2 |
+| 2 | `DragonOS Live` | The system, with Drake in `/boot/drake` and no `menu.cfg`: Drake finds the systems on the disks by itself. `/etc/fstab` has the line `ram /home`, and `/etc/welcome` the text that dinit shows at the start |
 
 ::: Options
 `other/make_live_image.sh [--no-build] [output]`. `--no-build` takes what is already compiled in `bin/ds-out/release`.
@@ -6477,6 +6548,7 @@ while (running) {
 | `/bin/disk` | The disks: their partitions, and new file systems: [Disks](#os-list/disks) |
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
+| `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
 | `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
@@ -6499,6 +6571,7 @@ mount                      what is mounted, and the partitions that aren't
 mount disk1p2 /mnt/cd      the machine's 2nd disk, its 2nd partition
 mount -r disk1p2 /mnt/cd   so that nothing can change it
 mount label:Files /mnt/a   the partition with that label
+mount uid:4df43a30-1a73-e0b6-1d60-27f273dc3a92 /mnt/b    the partition with that uid
 mount host /mnt/host       the host's folder (it's there when the machine starts)
 mount ram /mnt/tmp         a new, empty one in the memory
 umount /mnt/cd
@@ -6528,7 +6601,7 @@ mount -a                           mounts everything in the file that isn't moun
 
 `-s` is the same as `--save`. A line for the same source or directory is replaced, and the rest of the file stays as it is. `--save` also works for something that's mounted already. [dinit](#os-boot/dinit) runs `mount -a` before the shell starts. What can't be mounted gives a message, and the start goes on.
 
-> `disk1p2` depends on the order of the disks in the machine file. If you add a disk before it, the line means another partition. A `label:` doesn't have that problem, but the label must be unique: `disk label` (or `dtools new-dpt`) sets it, and `mount` shows the labels of the partitions that aren't mounted.
+> `disk1p2` depends on the order of the disks in the machine file. If you add a disk before it, the line means another partition. A `label:` doesn't have that problem, but the label must be unique: `disk label` (or `dtools new-dpt`) sets it, and `mount` shows the labels of the partitions that aren't mounted. A `uid:` is always unique, and stays the same when the partition is moved, resized or labelled: `disk uid disk1p2` shows it.
 
 `host` can't be saved, because it's at `/mnt/host` at every start by itself.
 
@@ -6542,6 +6615,7 @@ disk remove disk1p2              takes a partition out of the table
 disk label disk1p2 Music         its name in the table
 disk flags disk1p2 boot init     what the boot looks for ("none": nothing)
 disk format disk1p2 Music        a new, empty file system in it
+disk uid disk1p2                 its [uid](#vm-dpt/uids). disk uid disk1: all of the disk's
 ```
 
 Sizes are like `512K`, `64M` or `1.5G`. `disk` asks before something is lost, unless you give it `-y`. It can't change anything about a partition that's mounted, so the running system is safe. Everything else on the boot disk isn't.
@@ -6558,7 +6632,9 @@ mount --save label:Files /mnt/files
 
 There are two labels: `disk add` and `disk label` set the one in the [partition table](#vm-dpt), which is what `label:` means. `disk format` sets the file system's, which the boot menu shows.
 
-> When a partition is removed, the ones after it move up: `disk1p3` is then called `disk1p2`. Check the `disk1p…` lines of [`/etc/fstab`](#os-list/etc-fstab) afterwards.
+> When a partition is removed, the ones after it move up: `disk1p3` is then called `disk1p2`. Check the `disk1p…` lines of [`/etc/fstab`](#os-list/etc-fstab) afterwards, or use `uid:` there.
+
+A partition table from before DPT 0.4 has no uids. `disk uid` gives them: it writes the table again, which changes nothing else.
 
 ::: A disk that starts
 [`install`](#os-live/installing) does all of this. By hand, it's an *init* partition with the boot loader, and a *boot* partition with the system:
@@ -6573,8 +6649,23 @@ disk format disk1p1 Boot
 disk format disk1p2 DragonOS
 ```
 
-The first one needs Drake as `/init/boot.img`. The second one needs `/boot/kernels`, `/boot/dinit`, `/lib`, `/bin` and `/home`.
+The second one needs `/boot/drake`, `/boot/kernels`, `/boot/dinit`, `/lib`, `/bin` and `/home`. Then [`drake -i disk1p2`](#os-list/drake) writes the first one's `/init/boot.cfg`, and `drake -u` the menu.
 :::
+
+## Drake
+
+```text
+drake -u              looks at the disks and writes /boot/drake/menu.cfg
+drake -u -r /mnt/new  the same for the system whose root is at /mnt/new
+drake -i              this system's Drake first in /init/boot.cfg
+drake -i disk1p2      the same for the system in that partition
+drake -l              shows both lists, and custom.cfg
+drake -q ...          says nothing unless something goes wrong
+```
+
+The [menu](#vm-boot/what-drake-does) has the system's own kernels first, then those of the other partitions with the *boot* flag, in the order of the disks: each kernel in `/boot/kernels` (the one in `default` first, then from the newest), `/boot/kernel0`, and partitions that aren't DFS but have the boot header. [`arc`](#arc) runs `drake -u` after it installed a new kernel or Drake, and so does `install`. Entries of your own go in `/boot/drake/custom.cfg`, which `drake -u` never changes, and the settings (the countdown) in `/boot/drake/config.cfg`.
+
+`drake -i` changes the [init partition](#vm-boot/what-the-bios-does) of the system's disk: the line of this system comes first, and the other boot loaders stay after it. The partition must have a uid (`disk uid`) and Drake in `/boot/drake` (`arc -i drake`). The BIOS starts the first loader, unless the CMOS's `BootEntry` says another.
 
 ## Archives
 
@@ -7060,13 +7151,15 @@ DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and y
 | `-n`, `--no` | No to every question. `arc -U -n` shows the updates there are, and changes nothing |
 | `--again` | With `-i`: also if it's installed already, to repair it |
 
-`arc` shows what will change before it asks. It doesn't remove `kernel`, `arc`, `dinit` and `wingsh`, or the libraries they need.
+`arc` shows what will change before it asks. It doesn't remove `kernel`, `drake`, `arc`, `dinit` and `wingsh`, or the libraries they need.
 
 ## The kernel
 
 The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. The old one isn't removed, so if the new one doesn't work, choose the old one in [Drake's menu](#vm-boot/what-drake-does).
 
-Besides the new kernel, two stay: the one that it replaces, and the one that is running. Older ones are removed. `arc -f kernel` shows which there are.
+Besides the new kernel, two stay: the one that it replaces, and the one that is running. Older ones are removed. `arc -f kernel` shows which there are. After the update, `arc` runs [`drake -u`](#os-list/drake), so the menu has the kernels that are there now.
+
+Drake itself is the package `drake`, and is updated the same way.
 
 ```sh
 arc -i kernel=0.1.0         # back to an older one, also as the first in the menu
@@ -7108,11 +7201,11 @@ Programs that are running during the update go on with the old library. New ones
 :::
 
 ::: Settings
-A file in `/etc` that you changed is never replaced or removed. The package's new one is put next to it, with `.new` at the end of its name.
+A file in `/etc` that you changed is never replaced or removed. The package's new one is put next to it, with `.new` at the end of its name. The same is true for the settings a package has elsewhere, which its description lists in `config:` ([Making a repository](#arc-make)): `/boot/drake/config.cfg`.
 :::
 
 ::: If the machine is closed in the middle
-The system is either the old one or the new one, whatever the moment. `arc` first writes all the new files to `/arc/stage`, then in one step the list of what to do with them, `/arc/pending`. Only then it starts to replace files. If it's interrupted after that, [dinit](#os-boot/dinit) runs `arc --finish` at the next start, and the rest of the list is done.
+The system is either the old one or the new one, whatever the moment. `arc` first writes all the new files to `/arc/stage`, then in one step the list of what to do with them, `/arc/pending`. Only then it starts to replace files. If it's interrupted after that, [dinit](#os-boot/dinit) runs `arc --finish` at the next start, and the rest of the list is done. The list ends with the packages' `after:` commands (as `drake -u`), so they run then too.
 
 For this, `arc` and `dinit` are the two programs that have their libraries [built in](#os-dynamic).
 :::
@@ -7164,6 +7257,8 @@ install: levels -> /share/snake/levels
 | `summary` | One line about it. Searching looks in here too |
 | `depends` | Other packages, separated by commas. Each may have a condition: `=`, `>=`, `>`, `<=` or `<` |
 | `install` | What's in it, as often as you like: a file or a folder here, `->`, and its place in DragonOS. The path here starts from `--from`, or else from the description's folder |
+| `config` | Only for `binary`: its settings outside `/etc`, separated by commas. [`arc`](#arc) never replaces or removes one that was changed, as with those in `/etc` |
+| `after` | Only for `binary`: a command that `arc` runs when the package was installed or updated, after all files are in place (`drake -q -u`). A program in `/bin` with its arguments, separated by spaces. The same command runs once, also when several packages have it |
 | `build-depends`, `build` | Only for `source`: what's needed to build it, and the command |
 | `members` | Only for `group`: the packages it stands for |
 
@@ -8576,8 +8671,8 @@ Disks count from 0, partitions from 1, as in [`mount`](#std-dirs/other-file-syst
 | `list(out)` | A vector of [`Info`](#os-calls/the-structs): the size, whether it's read-only, how many partitions and how many of them are mounted |
 | `get_info(disk, info)` | One disk |
 | `set_boot_disk(disk)` | The disk the [BIOS](#vm-boot) looks at first, from the next start on. `info.boot_first` says which one that is, `info.boot` which one this system started from |
-| `read_table(disk, out)` | A vector of `Partition`: start, size, flags, label. `NoPartition` if the disk has no table |
-| `write_table(disk, partitions)` | The disk's new table. An empty vector: a table without partitions |
+| `read_table(disk, out)` | A vector of `Partition`: start, size, flags, uid, label. `NoPartition` if the disk has no table |
+| `write_table(disk, partitions)` | The disk's new table. An empty vector: a table without partitions. A partition without a uid gets the one it had at the same start, or a new one |
 | `format(source, label, block_size)` | An empty [DFS](#dfs) file system in `disk<n>p<m>` or `label:<text>` |
 
 These two help to build a table. They only work on the vector:
@@ -8588,6 +8683,8 @@ These two help to build a table. They only work on the vector:
 | `free_spaces(size, partitions, out)` | The parts of a disk that no partition has |
 
 And two for names: `partition_name(1, 2)` is `"disk1p2"`, and `parse_name(name, disk, number)` is the other way round (`disk1` gives the number 0).
+
+A partition's [uid](#vm-dpt/uids) is a `std::disk::Uid`: 16 bytes, `is_set()` (not all 0, from a table before DPT 0.4), `equals(other)`. `uid_text(uid)` writes it as `4df43a30-1a73-e0b6-1d60-27f273dc3a92`, and `parse_uid(text, out)` reads it back (`false`: it isn't one). `std::fs::list_partitions` has it too, with the flags and whether the partition has the boot header; `mount` and `find_source` take `uid:<uid>` as a source.
 
 To change a table, read it, change the vector, and write it back. Partitions that keep their place keep their files. `write_table` gives:
 
