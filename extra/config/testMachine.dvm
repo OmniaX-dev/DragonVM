@@ -13,7 +13,9 @@
 			// Leave it out to use "rate".
 			"debug_rate": 250000,
 			"fixed": true
-		}
+		},
+		"model": "dragon2",
+		"cores": 4
 	},
 
 	// All that fits: from 20480 to 245696
@@ -27,13 +29,13 @@
 
 	"display": {
 		// The size of the screen, in characters: from 80 x 20 to 240 x 100
-		"columns": 90,
-		"rows": 21,
+		"columns": 110,
+		"rows": 30,
 		"redraw_rate": 30,
 		"single_color": { "foreground": "#009900FF", "background": "#111111FF" },
 		"palette": 1,
 		// The look of an old monitor (needs GPU shader support)
-		"effects": { "crt": true, "bloom": true }
+		"effects": { "crt": false, "bloom": false }
 	},
 
 	// What the serial port is bound to: "none", or "midi" and the "device" (a MIDI input device of
@@ -51,7 +53,12 @@
 
 	// true: DragonOS's clipboard is this computer's, in both directions (every program in DragonOS
 	// can read it then). false: it has its own.
-	"clipboard": { "shared": true }
+	"clipboard": { "shared": true },
+
+	"shared_folder": {
+		"path": "/home/sylar/Desktop/",
+		"writable": true
+	}
 
 	// A folder of this computer that DragonOS sees as /mnt/host. Without "writable" it can only read.
 	// (Not a folder in bin/: "./build release" deletes that. From bin/config, this is next to bin/.)
