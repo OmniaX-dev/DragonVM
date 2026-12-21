@@ -282,6 +282,19 @@ sub __print_machine_info(var reserved_ram: u32) {
 			std::format_size(memSize, buff);
 			dr::TextSingle::print(buff);
 		}
+		else if (i == 4)
+		{
+			// (a dragon1 reads CoreCount 0)
+			dr::TextSingle::print(" CPU: ");
+			if (dr::smp::is_multicore_cpu())
+			{
+				dr::TextSingle::print("dragon2, ");
+				dr::TextSingle::print(dr::smp::core_count());
+				dr::TextSingle::print(dr::smp::core_count() == 1 ? " core" : " cores");
+			}
+			else
+				dr::TextSingle::print("dragon1");
+		}
 		dr::TextSingle::new_line();
 	}
 }

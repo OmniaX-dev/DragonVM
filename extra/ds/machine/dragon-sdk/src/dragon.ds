@@ -51,6 +51,7 @@ namespace dr {
 		var Crypto: u32							= 0x01000740;
 		var Clipboard: u32						= 0x01000760;
 		var SharedFolder: u32					= 0x01000780;
+		var CoreLocal: u32						= 0x01001000;	// dragon2: a 4 KiB page, each core its own (dr::smp)
 	};
 	const InterruptVectorData: struct {
 		var EntrySize: u32						= 0x5;
@@ -146,6 +147,14 @@ namespace dr {
 		var FaultAddress: u32					= MemoryLayout.CPUControl + 0x0018;
 		var Mode: u32							= MemoryLayout.CPUControl + 0x001C;	// read-only: 1 supervisor, 0 user
 		var PermissionMap: u32					= MemoryLayout.CPUControl + 0x0020;	// what user mode may access (0: everything)
+		// dragon2 (dr::smp; a dragon1 reads 0 there). Each core sees its own registers, all of them.
+		var CoreID: u32							= MemoryLayout.CPUControl + 0x0024;	// read-only: the core that reads
+		var CoreCount: u32						= MemoryLayout.CPUControl + 0x0028;	// read-only: 0 on a dragon1
+		var StartIP: u32						= MemoryLayout.CPUControl + 0x002C;	// what StartCore gives the core it starts
+		var StartSP: u32						= MemoryLayout.CPUControl + 0x0030;
+		var StartStackSize: u32					= MemoryLayout.CPUControl + 0x0034;
+		var StartCore: u32						= MemoryLayout.CPUControl + 0x0038;	// write a core's number: it starts
+		var SendIPI: u32						= MemoryLayout.CPUControl + 0x003C;	// write (core << 8) | vector (core 0xFF: all others)
 	};
 	// The last event (ModifiersBitfield, KeyCode: what the keyboard interrupts read), and a buffer of
 	// the last 48 events (presses, releases, text characters), kept also while interrupts are disabled:

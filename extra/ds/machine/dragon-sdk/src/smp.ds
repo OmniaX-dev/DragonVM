@@ -1,0 +1,152 @@
+#include(dragon.ds)
+
+// Several cores (a dragon2 machine: the machine file's cpu.model "dragon2", cpu.cores). Core 0
+// starts at the BIOS; the others are parked until a core starts them (start_core). They share
+// the memory and the devices, and each has its own registers, its own CPU control registers
+// (the kernel stack, the permission map, the fault registers, ...) and its own core-local page.
+// The devices' interrupts go to core 0, the timer's to every core that runs.
+//
+// The atomics, fence, pause and wait_for_interrupt are dragon2 instructions (extsys): on a dragon1
+// they stop the machine (an unsupported extension). is_multicore_cpu() tells the two apart; the
+// spin locks below work on both (a dragon1 has one core: nothing to wait for).
+namespace dr::smp {
+	const MaxCores: u32 = 16;
+	const CoreLocalSize: u32 = 4096;
+	// A vector for the interrupts the cores send each other (send_ipi): any vector works.
+	const IpiVector: u8 = 0xF0;
+
+	// A dragon2 (CPU control CoreCount isn't 0).
+	inline sub is_multicore_cpu() -> bool {
+		return *cast<u32*>(CPUControlRegisters.CoreCount) != 0;
+	}
+	// How many cores the machine has (1 on a dragon1).
+	sub core_count() -> u32 {
+		var count: u32 = *cast<u32*>(CPUControlRegisters.CoreCount);
+		if (count == 0)
+			return 1;
+		return count;
+	}
+	// The core this runs on (0 on a dragon1).
+	inline sub core_id() -> u32 {
+		return *cast<u32*>(CPUControlRegisters.CoreID);
+	}
+	// This core's page (dragon2): the same address on every core, different memory.
+	inline sub core_local() -> u8* {
+		return cast<u8*>(MemoryLayout.CoreLocal);
+	}
+
+	// Starts a parked core (1 and on; supervisor mode): it calls entry, in supervisor mode with
+	// interrupts disabled, on the stack [stack_top - stack_size + 4, stack_top + 4) (its kernel
+	// stack: set_kernel_stack). entry must never return (end it with halt_core()). A core that
+	// runs is started again. False on a dragon1, or without such a core.
+	sub start_core(var core: u32, var entry: sub(), var stack_top: u32, var stack_size: u32) -> bool {
+		if (core == 0 or core >= core_count() or not is_multicore_cpu() or core == core_id())
+			return false;
+		var ip: u32 = 0;
+		low {
+			mov R1, $entry
+			mov $ip, R1
+		}
+		*cast<u32*>(CPUControlRegisters.StartIP) = ip;
+		*cast<u32*>(CPUControlRegisters.StartSP) = stack_top;
+		*cast<u32*>(CPUControlRegisters.StartStackSize) = stack_size;
+		*cast<u32*>(CPUControlRegisters.StartCore) = core;
+		return true;
+	}
+
+	// Interrupt vector on another core (supervisor mode): taken before that core's next
+	// instruction, once its interrupts are enabled (a waiting core wakes up). Nothing on a dragon1.
+	sub send_ipi(var core: u32, var vector: u8) {
+		if (is_multicore_cpu())
+			*cast<u32*>(CPUControlRegisters.SendIPI) = ((core & 0xFF) << 8) | cast<u32>(vector);
+	}
+	// To every other core that runs.
+	sub send_ipi_others(var vector: u8) {
+		if (is_multicore_cpu())
+			*cast<u32*>(CPUControlRegisters.SendIPI) = (0xFF << 8) | cast<u32>(vector);
+	}
+
+	// ---- dragon2 only (extsys) ----
+	// If the word at address is expected: desired is written there. Returns what was there.
+	sub cas(var address: u32*, var expected: u32, var desired: u32) -> u32 {
+		var old: u32 = 0;
+		low {
+			mov R1, $address
+			mov R2, $expected
+			mov R3, $desired
+			cas *R1, R2, R3
+			mov $old, ACC
+		}
+		return old;
+	}
+	// Writes value at address; returns what was there.
+	sub exchange(var address: u32*, var value: u32) -> u32 {
+		var old: u32 = 0;
+		low {
+			mov R1, $address
+			mov R2, $value
+			xchg *R1, R2
+			mov $old, ACC
+		}
+		return old;
+	}
+	// Adds value to the word at address; returns what was there.
+	sub fetch_add(var address: u32*, var value: u32) -> u32 {
+		var old: u32 = 0;
+		low {
+			mov R1, $address
+			mov R2, $value
+			xadd *R1, R2
+			mov $old, ACC
+		}
+		return old;
+	}
+	// The memory accesses before it are done before the ones after it (other cores see them so).
+	sub fence() {
+		low { fence }
+	}
+	// In a loop that waits for another core.
+	sub pause() {
+		low { pause }
+	}
+	// Sleeps until an interrupt (a core with interrupts disabled sleeps for good). In user mode too.
+	sub wait_for_interrupt() {
+		low { wfi }
+	}
+	// Stops this core for good (until a reset, or start_core again).
+	sub halt_core() {
+		low {
+			zflg $CPUFlags.InterruptsEnabled
+			hlt
+		}
+	}
+
+	// ---- Spin locks: a word, 0 free (works on both CPUs) ----
+	sub spin_lock(var lock: u32*) {
+		if (not is_multicore_cpu()) {
+			*lock = 1;
+			return;
+		}
+		while (cas(lock, 0, 1) != 0) {
+			while (*lock != 0)
+				pause();
+		}
+	}
+	sub try_spin_lock(var lock: u32*) -> bool {
+		if (not is_multicore_cpu()) {
+			if (*lock != 0)
+				return false;
+			*lock = 1;
+			return true;
+		}
+		return cas(lock, 0, 1) == 0;
+	}
+	sub spin_unlock(var lock: u32*) {
+		if (is_multicore_cpu()) {
+			fence();
+			exchange(lock, 0);
+			return;
+		}
+		*lock = 0;
+	}
+}
