@@ -1,0 +1,284 @@
+// document.ds - a file being edited: its lines, its language and their colors, undo, and the cursor.
+//
+// Every change goes through replace(): what was between two places becomes a text. It keeps what undo needs,
+// and tells the highlighter which lines changed.
+#import("libstd")
+#import("lumen")
+
+struct Place {
+	var x: i32 = 0;							// before this character of the line (its length: at the end)
+	var y: i32 = 0;							// the line
+	sub new(var x: i32 = 0, var y: i32 = 0) { this->x = x; this->y = y; }
+	readonly inline sub is_before(var o: const ref Place) -> bool { return this->y < o.y or (this->y == o.y and this->x < o.x); }
+	readonly inline sub is(var o: const ref Place) -> bool { return this->y == o.y and this->x == o.x; }
+};
+
+// Where a text ends, put at a place.
+sub end_of(var at: const ref Place, var text: const ref std::String) -> Place {
+	var out: Place = at;
+	var last: i32 = text.lastIndexOf(cast<u8>('\n'));
+	if (last < 0) {
+		out.x += cast<i32>(text.len());
+		return out;
+	}
+	for (var i: u32 = 0; i < text.len(); i++) {
+		if (text.at(i) == '\n')
+			out.y++;
+	}
+	out.x = cast<i32>(text.len()) - last - 1;
+	return out;
+}
+
+// What undoes a change: at from, inserted took the place of removed.
+struct Change {
+	var from: Place;
+	var removed: std::String;
+	var inserted: std::String;
+	var cursor: Place;						// before the change, and the selection's other end
+	var anchor: Place;
+	var step: u32 = 0;						// undone together
+};
+
+class Document {
+	var lines: std::Vector<std::String>;	// at least one
+	var path: std::String;					// "": a new one, not saved yet
+	var language: lumen::Language;
+	var highlighter: lumen::Highlighter;
+	// The view's, kept for each document: the cursor, the other end of the selection, the column up and down
+	// go back to, and what is scrolled.
+	var cursor: Place;
+	var anchor: Place;
+	var wish: i32 = 0;
+	var top: i32 = 0;
+	var left: i32 = 0;
+	var version: u32 = 0;					// +1 with each change
+
+	priv var m_changes: std::Vector<Change>;
+	priv var m_done: u32 = 0;				// the first m_done can be undone, the others done again
+	priv var m_saved: i32 = 0;				// m_done when it was saved (-1: it can't be that again)
+	priv var m_step: u32 = 0;
+	priv var m_open: bool = false;			// the last change can take more typing
+
+	// (made with std::new<Document>(): its place never changes, the highlighter keeps its language's)
+	sub new() {
+		this->lines.push("");
+		this->highlighter.set_language(this->language);
+		this->highlighter.reset(1);
+	}
+
+	// ---- The file ----
+	// Its text, and its language (by its name). 0, or an error.
+	sub load(var path: const ref std::String) -> i32 {
+		var text: std::String;
+		var r: i32 = std::fs::read_text(path, text);
+		if (r < 0)
+			return r;
+		this->set_text(text);
+		this->path = path;
+		this->find_language();
+		m_saved = 0;
+		return std::Ok;
+	}
+	sub set_text(var text: const ref std::String) {
+		this->lines.clear();
+		var at: u32 = 0;
+		while (true) {
+			var end: i32 = text.indexOf(cast<u8>('\n'), at);
+			var line: std::String = text.new_substr(at, end);
+			if (line.endsWith("\r"))
+				line.substr(0, cast<i32>(line.len()) - 1);
+			this->lines.push(line);
+			if (end < 0)
+				break;
+			at = cast<u32>(end) + 1;
+		}
+		m_changes.clear();
+		m_done = 0;
+		m_open = false;
+		this->cursor = Place.new(0, 0);
+		this->anchor = this->cursor;
+		this->wish = this->top = this->left = 0;
+		this->highlighter.reset(this->lines.size());
+		this->version++;
+	}
+	readonly sub text() -> std::String {
+		var size: u32 = 0;
+		for (const ref line in this->lines)
+			size += line.len() + 1;
+		var out: std::String;
+		out.reserve(size);
+		for (var i: u32 = 0; i < this->lines.size(); i++) {
+			if (i > 0)
+				out.addChar('\n');
+			out.add(this->lines[i]);
+		}
+		return out;
+	}
+	// To its path (or this one, which is its path from then on). 0, or an error.
+	sub save(var path: const ref std::String) -> i32 {
+		var copy: std::String = path;		// (it may be this->path)
+		var r: i32 = std::fs::write_text(copy, this->text());
+		if (r < 0)
+			return r;
+		var moved: bool = copy != this->path;
+		this->path = copy;
+		m_saved = cast<i32>(m_done);
+		m_open = false;
+		if (moved)
+			this->find_language();
+		return std::Ok;
+	}
+	sub find_language() {
+		if (this->path.empty() or lumen::find_language(this->path, this->language) < 0)
+			this->language.clear();
+		this->highlighter.set_language(this->language);
+		this->highlighter.reset(this->lines.size());
+		this->version++;
+	}
+	readonly sub is_modified() -> bool { return cast<i32>(m_done) != m_saved; }
+	// The name on its tab.
+	readonly sub title() -> std::String {
+		if (this->path.empty())
+			return "(new)";
+		var slash: i32 = this->path.lastIndexOf(cast<u8>('/'));
+		return this->path.new_substr(cast<u32>(slash + 1));
+	}
+
+	// ---- Changes ----
+	readonly inline sub line(var y: i32) -> const ref std::String { return this->lines[cast<u32>(y)]; }
+	readonly inline sub length(var y: i32) -> i32 { return cast<i32>(this->lines[cast<u32>(y)].len()); }
+	readonly inline sub count() -> i32 { return cast<i32>(this->lines.size()); }
+	readonly sub clamp(var p: const ref Place) -> Place {
+		var out: Place = p;
+		out.y = std::math::clamp(out.y, 0, this->count() - 1);
+		out.x = std::math::clamp(out.x, 0, this->length(out.y));
+		return out;
+	}
+	readonly sub copy(var a: const ref Place, var b: const ref Place) -> std::String {
+		if (a.y == b.y)
+			return this->line(a.y).new_substr(cast<u32>(a.x), b.x);
+		var out: std::String = this->line(a.y).new_substr(cast<u32>(a.x));
+		for (var y: i32 = a.y + 1; y <= b.y; y++) {
+			out.addChar('\n');
+			if (y < b.y) out.add(this->line(y));
+			else         out.add(this->line(y).new_substr(0, b.x));
+		}
+		return out;
+	}
+	// The next change is a step of its own (the cursor went somewhere else, ...).
+	sub end_step() { m_open = false; }
+
+	// What is from a to b (a first) becomes text; the cursor goes to its end. Where it ends.
+	sub replace(var a: const ref Place, var b: const ref Place, var text: const ref std::String) -> Place {
+		var removed: std::String = this->copy(a, b);
+		this->remember(a, removed, text);
+		var end: Place = this->put(a, b, text);
+		this->cursor = end;
+		this->anchor = end;
+		this->wish = end.x;
+		return end;
+	}
+	priv sub put(var a: const ref Place, var b: const ref Place, var text: const ref std::String) -> Place {
+		var head: std::String = this->line(a.y).new_substr(0, a.x);
+		var tail: std::String = this->line(b.y).new_substr(cast<u32>(b.x));
+		var old_count: u32 = cast<u32>(b.y - a.y + 1);
+		var parts: std::Vector<std::String>;
+		var at: u32 = 0;
+		while (true) {
+			var end: i32 = text.indexOf(cast<u8>('\n'), at);
+			parts.push(text.new_substr(at, end));
+			if (end < 0)
+				break;
+			at = cast<u32>(end) + 1;
+		}
+		var new_count: u32 = parts.size();
+		var y: u32 = cast<u32>(a.y);
+		var end: Place(cast<i32>(parts.back().len()), a.y + cast<i32>(new_count) - 1);
+		if (new_count == 1)
+			end.x += cast<i32>(head.len());
+		parts[0] = head.add(parts[0]);
+		parts.back().add(tail);
+		// The lines that stay are changed, the rest go or come.
+		var same: u32 = old_count < new_count ? old_count : new_count;
+		for (var i: u32 = 0; i < same; i++)
+			this->lines[y + i] = parts[i];
+		for (var i: u32 = same; i < old_count; i++)
+			this->lines.erase(y + same);
+		for (var i: u32 = same; i < new_count; i++)
+			this->lines.insert(y + i, parts[i]);
+		this->highlighter.replaced(y, old_count, new_count);
+		this->version++;
+		return end;
+	}
+	priv sub remember(var a: const ref Place, var removed: const ref std::String, var text: const ref std::String) {
+		while (m_changes.size() > m_done)
+			m_changes.erase(m_changes.size() - 1);
+		if (m_saved > cast<i32>(m_done))
+			m_saved = -1;
+		// Typing, and Backspace or Delete one at a time, go on the same step.
+		if (m_open and m_done > 0) {
+			ref last = m_changes.back();
+			var last_end: Place = end_of(last.from, last.inserted);
+			var typed: bool = removed.empty() and text.len() == 1 and text.at(0) != '\n' and last.removed.empty() and a.is(last_end);
+			var back: bool = text.empty() and removed.len() == 1 and last.inserted.empty() and removed.at(0) != '\n'
+				and a.y == last.from.y and a.x + 1 == last.from.x;
+			var forward: bool = text.empty() and removed.len() == 1 and last.inserted.empty() and removed.at(0) != '\n' and a.is(last.from);
+			if (typed) {
+				last.inserted.add(text);
+				return;
+			}
+			if (back) {
+				last.removed = removed.new_add(last.removed);
+				last.from = a;
+				return;
+			}
+			if (forward) {
+				last.removed.add(removed);
+				return;
+			}
+		}
+		var change: Change;
+		change.from = a;
+		change.removed = removed;
+		change.inserted = text;
+		change.cursor = this->cursor;
+		change.anchor = this->anchor;
+		change.step = ++m_step;
+		m_changes.push(change);
+		m_done++;
+		m_open = true;
+	}
+	// The changes made together (by one command) undo together.
+	sub join_next() { m_step--; }
+
+	sub undo() -> bool {
+		if (m_done == 0)
+			return false;
+		var step: u32 = m_changes[m_done - 1].step;
+		while (m_done > 0 and m_changes[m_done - 1].step == step) {
+			ref c = m_changes[--m_done];
+			this->put(c.from, end_of(c.from, c.inserted), c.removed);
+			this->cursor = c.cursor;
+			this->anchor = c.anchor;
+		}
+		this->cursor = this->clamp(this->cursor);
+		this->anchor = this->clamp(this->anchor);
+		this->wish = this->cursor.x;
+		m_open = false;
+		return true;
+	}
+	sub redo() -> bool {
+		if (m_done == m_changes.size())
+			return false;
+		var step: u32 = m_changes[m_done].step;
+		while (m_done < m_changes.size() and m_changes[m_done].step == step) {
+			ref c = m_changes[m_done++];
+			var end: Place = this->put(c.from, end_of(c.from, c.removed), c.inserted);
+			this->cursor = end;
+		this->anchor = end;
+		}
+		this->wish = this->cursor.x;
+		m_open = false;
+		return true;
+	}
+}

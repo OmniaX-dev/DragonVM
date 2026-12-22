@@ -1,0 +1,121 @@
+// settings.ds - what can be set, in ~/config/phoenix/settings.txt (the View menu changes it too):
+//
+//     tab_width = 4
+//     use_tabs = true           Tab and new lines indent with tabs (false: spaces)
+//     line_numbers = true
+//     auto_close = true         ( [ { " ' close by themselves
+//     sidebar = true            the files, when Phoenix starts
+//     colors = auto             lumen's color scheme (auto: dark, or light with a light theme)
+#import("libstd")
+#import("lumen")
+#import("dcurses")
+
+struct Settings {
+	var tab_width: i32 = 4;
+	var use_tabs: bool = true;
+	var line_numbers: bool = true;
+	var auto_close: bool = true;
+	var sidebar: bool = true;
+	var colors: std::String;				// "": auto
+	var scheme: lumen::Scheme;				// (use_colors loads it)
+
+	// The settings file's ("" when it's all right, or the first problem).
+	sub load() -> std::String {
+		this->tab_width = 4;
+		this->use_tabs = true;
+		this->line_numbers = true;
+		this->auto_close = true;
+		this->sidebar = true;
+		var lines: std::Vector<std::String>;
+		var first: std::String;
+		if (std::fs::read_lines(settings_path(), lines) >= 0) {
+			for (var i: u32 = 0; i < lines.size(); i++) {
+				var line: std::String = lines[i];
+				line.trim();
+				if (line.empty() or line.at(0) == '#')
+					continue;
+				var equals: i32 = line.indexOf(cast<u8>('='));
+				var problem: std::String;
+				if (equals < 0)
+					problem = "a setting is name = value";
+				else {
+					var name: std::String = line.new_substr(0, equals);
+					var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+					name.trim();
+					value.trim();
+					problem = this->set(name, value);
+				}
+				if (first.empty() and not problem.empty())
+					first.add("settings.txt, line ").add(i + 1).add(": ").add(problem);
+			}
+		}
+		this->use_colors();
+		return first;
+	}
+	sub set(var name: const ref std::String, var value: const ref std::String) -> std::String {
+		var problem: std::String;
+		if (name == "tab_width") {
+			if (not value.isInt() or value.toInt() < 1 or value.toInt() > 16)
+				return "tab_width is 1 to 16";
+			this->tab_width = value.toInt();
+			return "";
+		}
+		if (name == "colors") {
+			this->colors = value == "auto" ? "" : value.c_str();
+			return "";
+		}
+		var flag: bool* = null;
+		if (name == "use_tabs") flag = &this->use_tabs;
+		else if (name == "line_numbers") flag = &this->line_numbers;
+		else if (name == "auto_close") flag = &this->auto_close;
+		else if (name == "sidebar") flag = &this->sidebar;
+		else return problem.add("unknown setting: ").add(name);
+		if (value != "true" and value != "false")
+			return problem.add(name).add(" is true or false");
+		*flag = value == "true";
+		return "";
+	}
+	sub save() -> i32 {
+		var folder: std::fs::Path = std::fs::home_path() / "config/phoenix";
+		var r: i32 = std::fs::make_dirs(folder.str());
+		if (r < 0 and r != std::FsErrors.Exists)
+			return r;
+		var text: std::String = "# Phoenix's settings (other/info/dragon.html#os-list/phoenix)\n";
+		text.add("tab_width = ").add(this->tab_width).add("\n");
+		text.add("use_tabs = ").add(this->use_tabs ? "true" : "false").add("\n");
+		text.add("line_numbers = ").add(this->line_numbers ? "true" : "false").add("\n");
+		text.add("auto_close = ").add(this->auto_close ? "true" : "false").add("\n");
+		text.add("sidebar = ").add(this->sidebar ? "true" : "false").add("\n");
+		text.add("colors = ").add(this->colors.empty() ? "auto" : this->colors.c_str()).add("\n");
+		return std::fs::write_text(settings_path(), text);
+	}
+	// The scheme that colors says (auto: by how light the theme's background is). "" or what went wrong.
+	sub use_colors() -> std::String {
+		var name: std::String = this->colors;
+		if (name.empty()) {
+			var bg: std::video::Rgb = dcurses::color_parts(dcurses::ThemeColors.Background);
+			name = cast<u32>(bg.r) + cast<u32>(bg.g) + cast<u32>(bg.b) > 384 ? "light" : "dark";
+		}
+		var problem: std::String;
+		var r: i32 = this->scheme.load(name, problem);
+		if (r < 0) {
+			var dark: std::String = "dark";
+			this->scheme.load(dark);
+			problem = "colors: ";
+			problem.add(name).add(": ").add(std::error_name(r));
+		}
+		return problem;
+	}
+	// The text of the indent a Tab makes.
+	readonly sub indent_unit() -> std::String {
+		var out: std::String;
+		if (this->use_tabs)
+			return out.addChar('\t');
+		out.addRightPadding(cast<u32>(this->tab_width));
+		return out;
+	}
+	static sub settings_path() -> std::String {
+		var path: std::fs::Path = std::fs::home_path() / "config/phoenix/settings.txt";
+		return path.str();
+	}
+};

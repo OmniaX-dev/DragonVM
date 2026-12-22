@@ -1,0 +1,203 @@
+// project.ds - a project: phoenix.proj in its folder, which says how F5 and F7 build it.
+//
+//     # Phoenix project
+//     main = main.ds            what dsc compiles (its #includes come with it)
+//     output = hello.drx        the program it makes
+//     optimize = true           -O
+//     dynamic = true            --dynamic: the libraries stay in /lib (a smaller program)
+//     options =                 more of dsc's options (-I include, -D NAME=1, ...)
+//     run = true                F5 runs the program after building it
+//     arguments =               ... with these
+//
+// Paths are from the project's folder. Without a phoenix.proj, F5 and F7 build the file being edited.
+#import("libstd")
+#import("dcurses")
+
+namespace __internal {
+	sub split_words(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+		var at: u32 = 0;
+		while (at < text.len()) {
+			while (at < text.len() and (text.at(at) == ' ' or text.at(at) == '\t'))
+				at++;
+			var start: u32 = at;
+			while (at < text.len() and text.at(at) != ' ' and text.at(at) != '\t')
+				at++;
+			if (at > start)
+				out.push(text.new_substr(start, cast<i32>(at)));
+		}
+	}
+}
+
+class Project {
+	var folder: std::String;				// where the files are (the sidebar's), and dsc runs
+	var file: std::String;					// its phoenix.proj ("": there is none)
+	var main: std::String;
+	var output: std::String;
+	var optimize: bool = true;
+	var dynamic: bool = true;
+	var options: std::String;
+	var run: bool = true;
+	var arguments: std::String;
+
+	readonly inline sub exists() -> bool { return not this->file.empty(); }
+
+	// The phoenix.proj in this folder or in one above it. false: none (folder stays the project's folder).
+	sub find(var start: const ref std::String) -> bool {
+		var at: std::fs::Path = std::fs::absolute(start);
+		while (true) {
+			var file: std::fs::Path = at / "phoenix.proj";
+			if (std::fs::is_file(file.str()))
+				return this->load(file.str()) >= 0;
+			if (at.str() == "/" or at.str().empty())
+				break;
+			at = at.parent_path();
+		}
+		this->folder = std::fs::absolute(start).str();
+		this->file = "";
+		return false;
+	}
+	// 0, or an error (a line that isn't right is left out).
+	sub load(var path: const ref std::String) -> i32 {
+		var lines: std::Vector<std::String>;
+		var r: i32 = std::fs::read_lines(path, lines);
+		if (r < 0)
+			return r;
+		var p: std::fs::Path = std::fs::absolute(path);
+		this->file = p.str();
+		this->folder = p.parent_path().str();
+		this->main = "";
+		this->output = "";
+		this->optimize = this->dynamic = this->run = true;
+		this->options = "";
+		this->arguments = "";
+		for (ref line in lines) {
+			line.trim();
+			var equals: i32 = line.indexOf(cast<u8>('='));
+			if (line.empty() or line.at(0) == '#' or equals < 0)
+				continue;
+			var key: std::String = line.new_substr(0, equals);
+			var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+			key.trim();
+			value.trim();
+			if (key == "main") this->main = value;
+			else if (key == "output") this->output = value;
+			else if (key == "optimize") this->optimize = value == "true";
+			else if (key == "dynamic") this->dynamic = value == "true";
+			else if (key == "options") this->options = value;
+			else if (key == "run") this->run = value == "true";
+			else if (key == "arguments") this->arguments = value;
+		}
+		return std::Ok;
+	}
+	sub save() -> i32 {
+		if (this->file.empty()) {
+			var p: std::fs::Path = std::fs::Path.new(this->folder.c_str()) / "phoenix.proj";
+			this->file = p.str();
+		}
+		var text: std::String = "# Phoenix project (other/info/dragon.html#os-list/phoenix)\n";
+		text.add("main = ").add(this->main).add("\n");
+		text.add("output = ").add(this->output).add("\n");
+		text.add("optimize = ").add(this->optimize ? "true" : "false").add("\n");
+		text.add("dynamic = ").add(this->dynamic ? "true" : "false").add("\n");
+		text.add("options = ").add(this->options).add("\n");
+		text.add("run = ").add(this->run ? "true" : "false").add("\n");
+		text.add("arguments = ").add(this->arguments).add("\n");
+		return std::fs::write_text(this->file, text);
+	}
+	// A path of the project's ("main.ds") from its folder.
+	readonly sub path_of(var name: const ref std::String) -> std::String {
+		if (name.startsWith("/"))
+			return name;
+		var p: std::fs::Path = std::fs::Path.new(this->folder.c_str()) / name.c_str();
+		return p.str();
+	}
+	// dsc's arguments for it (main: the file to build when there is no project), and the program it makes.
+	readonly sub dsc_arguments(var main: const ref std::String, var out: ref std::Vector<std::String>, var program: ref std::String) {
+		var source: std::String = main;
+		if (this->exists())
+			source = this->path_of(this->main);
+		program = output_for(source);
+		if (this->exists() and not this->output.empty())
+			program = this->path_of(this->output);
+		out.clear();
+		out.push(source);
+		var o: std::String = "-o";
+		out.push(o);
+		out.push(program);
+		if (not this->exists() or this->optimize) {
+			var opt: std::String = "-O";
+			out.push(opt);
+		}
+		if (not this->exists() or this->dynamic) {
+			var dyn: std::String = "--dynamic";
+			out.push(dyn);
+		}
+		if (this->exists())
+			__internal::split_words(this->options, out);
+	}
+	static sub output_for(var source: const ref std::String) -> std::String {
+		var out: std::String = source;
+		if (out.endsWith(".ds"))
+			out.substr(0, cast<i32>(out.len()) - 3);
+		return out.add(".drx");
+	}
+}
+
+// The window of Build > Project settings. true: OK (the project has the new values; it isn't saved).
+sub edit_project(var project: ref Project, var current: const ref std::String) -> bool {
+	var d: dcurses::Dialog("Project settings", 64);
+	ref body = d.body();
+	body.set_gap(0);
+	var where: std::String = "In ";
+	body.add(std::new<dcurses::Label>(where.add(project.folder), dcurses::ThemeColors.Dim));
+	body.add(std::new<dcurses::Label>(""));
+	var main_box: dcurses::TextEdit* = &add_field(body, "Main file", project.main);
+	if (main_box->text().empty() and not current.empty()) {
+		// (the file being edited, from the folder)
+		var name: std::String = current;
+		var prefix: std::String = project.folder;
+		if (not prefix.endsWith("/"))
+			prefix.add("/");
+		if (name.startsWith(prefix.c_str()))
+			name.substr(prefix.len());
+		main_box->set_text(name);
+	}
+	var output_box: dcurses::TextEdit* = &add_field(body, "Program", project.output);
+	output_box->set_hint("the main file's name, .drx");
+	var options_box: dcurses::TextEdit* = &add_field(body, "dsc options", project.options);
+	options_box->set_hint("-I folder -D NAME=1 ...");
+	body.add(std::new<dcurses::Label>(""));
+	var optimize: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("Optimize (-O)", project.optimize));
+	var dynamic: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("Libraries from /lib (--dynamic)", project.dynamic));
+	var run: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("F5 runs the program after building it", project.run));
+	var arguments_box: dcurses::TextEdit* = &add_field(body, "Its arguments", project.arguments);
+	d.set_first_focus(*main_box);
+	d.add_button("OK");
+	d.add_button("Cancel");
+	if (d.run() != 0)
+		return false;
+	project.main = main_box->text();
+	project.output = output_box->text();
+	project.options = options_box->text();
+	project.arguments = arguments_box->text();
+	project.optimize = optimize->is_checked();
+	project.dynamic = dynamic->is_checked();
+	project.run = run->is_checked();
+	if (project.output.empty() and not project.main.empty()) {
+		var program: std::String = Project::output_for(project.main);
+		var slash: i32 = program.lastIndexOf(cast<u8>('/'));
+		project.output = program.new_substr(cast<u32>(slash + 1));
+	}
+	return true;
+}
+// A row: its name, and the field.
+sub add_field(var panel: ref dcurses::Panel, var name: string, var value: const ref std::String) -> ref dcurses::TextEdit {
+	ref row = panel.add_panel(dcurses::Layouts.Columns);
+	row.set_height(dcurses::fixed(1));
+	row.set_gap(1);
+	var label: std::String = name;
+	row.add(std::new<dcurses::Label>(label)).set_width(dcurses::fixed(14));
+	ref edit = row.add(std::new<dcurses::TextEdit>(value));
+	edit.set_width(dcurses::part(1));
+	return edit;
+}

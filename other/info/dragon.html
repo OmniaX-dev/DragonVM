@@ -5955,7 +5955,7 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question, 
 
 The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and the programs in the list `other/live_image_packages.txt`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
 
-The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette`, `dcdemo` and `crystal`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
+The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette`, `dcdemo`, `crystal` and `phoenix`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
 
 | Partition | Label | |
 |---|---|---|
@@ -6913,6 +6913,7 @@ while (running) {
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
 | `/bin/disk` | The disks: their partitions and file systems. `disk edit` shows them on the screen, and moves and resizes them: [Disks](#os-list/disks) |
 | `/bin/crystal` | `disk edit` in windows, with the mouse: `crystal [disk1]`. Not on a new system: `arc -i crystal`. [Disks](#os-list/crystal-with-the-mouse) |
+| `/bin/phoenix` | A code editor with the mouse, tabs and the project's files, which builds with F5: `phoenix [file or folder ...]`. Not on a new system: `arc -i phoenix`. [Phoenix](#os-list/phoenix) |
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
@@ -7218,6 +7219,68 @@ The last line always gets a newline at its end. Files with a 0 byte in them aren
 
 ::: What vim has and this doesn't
 Visual mode, registers, macros, `.`, `:s`, and settings.
+:::
+
+## Phoenix
+
+A code editor made with [dcurses](#dcurses), as a package of its own (`arc -i phoenix`, which brings dcurses, [lumen](#lib-lumen) and [`dsc`](#os-list/dsc)):
+
+```text
+phoenix                     the files of this folder
+phoenix main.ds util.ds     these files
+phoenix projects/hello      that folder
+```
+
+The files of the folder are at the side (Ctrl+B), each open file has a tab, and the colors are lumen's. Files that start with a `.` aren't shown at the side.
+
+| Keys | |
+|---|---|
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W, Ctrl+Q | New, open, save, save as, close, quit. It asks about changes that aren't saved |
+| Ctrl+PageUp, Ctrl+PageDown | The tab before, the next one. A click on a tab chooses it, the middle button closes it |
+| Shift with the arrows, Home, End, PageUp/Down | Select. Ctrl+arrows go by words. Home goes to the line's indent, and again to its start |
+| Ctrl+Z, Ctrl+Y | Undo, redo. Typing, Backspace and Delete are undone a run at a time |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, all, with the [clipboard](#std-clipboard). With nothing selected, Ctrl+X and Ctrl+C take the line |
+| Tab, Shift+Tab | Indent: with lines selected, all of them |
+| Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up/Down | Comments on or off, duplicate, delete the lines, move them |
+| Ctrl+Backspace, Ctrl+Delete | A word |
+| Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
+| F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back |
+| F7, F8 | Builds here: what `dsc` says is in Output (F8), where Enter on an error goes to its line |
+| Esc | Closes Find, then Output |
+| F1 | The keys |
+
+The mouse: a click puts the cursor, a drag selects (past the edge, it scrolls), a double click takes a word, a triple click or the line numbers take lines, Shift+click selects up to it. The wheel scrolls (with Shift: across), and so do the bars. The right button has the Edit menu.
+
+`(`, `[`, `{`, `"` and `'` close by themselves (the language file's `pairs`), and typing the closer steps over it. Return keeps the line's indent, and between `{` and `}` puts the `}` on a line of its own. The bracket at the cursor and the one that matches it are marked.
+
+::: The project: phoenix.proj
+Without one, F5 builds the file being edited: `dsc file.ds -o file.drx -O --dynamic`, then runs it. Build > Project settings writes `phoenix.proj` in the folder; Phoenix looks for one from the folder it opened, then above it.
+
+```text
+# Phoenix project
+main = main.ds          what dsc compiles (from the project's folder)
+output = hello.drx      "" : main's name, with .drx
+optimize = true         -O
+dynamic = true          --dynamic: the libraries in /lib
+options = -I include    more for dsc
+run = true              F5 runs it after a build
+arguments = a b         for it
+```
+
+`dsc` runs in the project's folder, so its errors' paths start there.
+:::
+
+::: The settings
+`/home/config/phoenix/settings.txt`, which the menus change too:
+
+| Setting | Default | |
+|---|---|---|
+| `tab_width` | `4` | 1 to 16 |
+| `use_tabs` | `true` | Tab and Return indent with tabs (`false`: spaces) |
+| `line_numbers` | `true` | |
+| `auto_close` | `true` | Brackets and quotes close by themselves |
+| `sidebar` | `true` | The files at the side, when it starts |
+| `colors` | `auto` | lumen's scheme: `auto` is `light` with a light dcurses theme, otherwise `dark` |
 :::
 
 ## dsc

@@ -1,0 +1,791 @@
+// phoenix - a code editor, with dcurses: tabs, the project's files at the side, lumen's colors, and F5 to build
+// and run with dsc.
+//
+//     phoenix                   the files of this folder (and its phoenix.proj, or one above it)
+//     phoenix main.ds util.ds   these files (the project: theirs)
+//     phoenix projects/hello    that folder
+//
+//     document.ds   a file being edited: its lines, undo, its colors
+//     codeview.ds   the widget that edits it: the keys and the mouse
+//     parts.ds      the tabs, and the tree of files
+//     project.ds    phoenix.proj: how F5 and F7 build
+//     settings.ds   ~/config/phoenix/settings.txt
+#import("libstd")
+#import("dcurses")
+#import("lumen")
+#include(codeview.ds)
+#include(parts.ds)
+#include(project.ds)
+
+const VERSION: string = "0.1";
+const DSC: string = "/bin/dsc";
+
+class Phoenix {
+	var app: dcurses::App;
+	var settings: Settings;
+	var project: Project;
+	var docs: std::Vector<std::Ptr<Document>>;
+	var current: i32 = -1;
+
+	var view: CodeView* = null;
+	var tabs: TabStrip* = null;
+	var tree: FileTree* = null;
+	var side: dcurses::Panel* = null;
+	var find_bar: dcurses::Panel* = null;
+	var find_box: dcurses::TextEdit* = null;
+	var replace_box: dcurses::TextEdit* = null;
+	var output_panel: dcurses::Panel* = null;
+	var output: dcurses::ListBox* = null;
+	var output_lines: std::Vector<std::String>;
+	var status: dcurses::StatusBar* = null;
+	var context: dcurses::Menu;
+	var numbers_item: dcurses::MenuItem* = null;
+	var tabs_item: dcurses::MenuItem* = null;
+	var close_item: dcurses::MenuItem* = null;
+	var side_item: dcurses::MenuItem* = null;
+	var message: std::String;				// for the status bar, until the next change
+
+	// ---- The screen ----
+	sub build() {
+		ref root = app.root();
+		ref menu = root.add(std::new<dcurses::MenuBar>());
+		var title: std::String = "Phoenix ";
+		menu.set_text(title.add(VERSION));
+
+		ref middle = root.add_panel(dcurses::Layouts.Columns);
+		middle.set_height(dcurses::part(1));
+		middle.set_joined(true);
+		middle.set_resizable(true);
+		side = &middle.add_panel(dcurses::Layouts.Rows, "Files");
+		side->set_width(dcurses::fixed(26));
+		tree = &side->add(std::new<FileTree>());
+		tree->on_activate(*this, Phoenix::tree_used);
+		ref editor = middle.add_panel(dcurses::Layouts.Rows);
+		editor.set_border(dcurses::Borders.None);
+		editor.set_width(dcurses::part(1));
+		tabs = &editor.add(std::new<TabStrip>(&docs));
+		tabs->on_change(*this, Phoenix::tab_clicked);
+		tabs->on_activate(*this, Phoenix::tab_closed);
+		view = &editor.add(std::new<CodeView>(&settings));
+		view->set_height(dcurses::part(1));
+		view->on_change(*this, Phoenix::show_status);
+		view->set_menu(context);
+
+		find_bar = &editor.add_panel(dcurses::Layouts.Columns);
+		find_bar->set_border(dcurses::Borders.None);
+		find_bar->set_height(dcurses::fixed(1));
+		find_bar->set_gap(1);
+		find_bar->set_background(dcurses::ThemeColors.Bar);
+		find_bar->add(std::new<dcurses::Label>("Find", dcurses::ThemeColors.BarText)).set_width(dcurses::fixed(4));
+		find_box = &find_bar->add(std::new<dcurses::TextEdit>());
+		find_box->set_width(dcurses::part(1));
+		find_box->on_change(*this, Phoenix::find_typed);
+		find_box->on_activate(*this, Phoenix::find_next);
+		find_bar->add(std::new<dcurses::Label>("Replace", dcurses::ThemeColors.BarText)).set_width(dcurses::fixed(7));
+		replace_box = &find_bar->add(std::new<dcurses::TextEdit>());
+		replace_box->set_width(dcurses::part(1));
+		replace_box->on_activate(*this, Phoenix::replace_one);
+		find_bar->add(std::new<dcurses::Button>("Next")).on_click(*this, Phoenix::find_next);
+		find_bar->add(std::new<dcurses::Button>("Replace")).on_click(*this, Phoenix::replace_one);
+		find_bar->add(std::new<dcurses::Button>("All")).on_click(*this, Phoenix::replace_all);
+		find_bar->set_visible(false);
+
+		output_panel = &root.add_panel(dcurses::Layouts.Rows, "Output");
+		output_panel->set_height(dcurses::fixed(std::math::max(app.height() / 4, 5)));
+		output = &output_panel->add(std::new<dcurses::ListBox>());
+		output->on_activate(*this, Phoenix::output_used);
+		output_panel->set_visible(false);
+
+		status = &root.add(std::new<dcurses::StatusBar>());
+		status->add("F5", "Run", *this, Phoenix::build_and_run);
+		status->add("F7", "Build", *this, Phoenix::build_here);
+		status->add("^B", "Files", *this, Phoenix::toggle_side);
+		status->add("^Q", "Quit", *this, Phoenix::quit);
+
+		ref file = menu.add_menu("&File");
+		file.add("New", "Ctrl+N", *this, Phoenix::new_file);
+		file.add("Open...", "Ctrl+O", *this, Phoenix::open_dialog);
+		file.add("Open a folder...", "", *this, Phoenix::open_folder);
+		file.add_separator();
+		file.add("Save", "Ctrl+S", *this, Phoenix::save);
+		file.add("Save as...", "Ctrl+Shift+S", *this, Phoenix::save_as);
+		file.add("Save all", "", *this, Phoenix::save_all_command);
+		file.add_separator();
+		close_item = &file.add("Close", "Ctrl+W", *this, Phoenix::close_current);
+		file.add("Quit", "Ctrl+Q", *this, Phoenix::quit);
+		ref edit = menu.add_menu("&Edit");
+		this->fill_edit_menu(edit);
+		edit.add_separator();
+		edit.add("Find...", "Ctrl+F", *this, Phoenix::show_find);
+		edit.add("Replace...", "Ctrl+H", *this, Phoenix::show_replace);
+		edit.add("Find next", "F3", *this, Phoenix::find_next);
+		edit.add("Find the one before", "Shift+F3", *this, Phoenix::find_previous);
+		edit.add("Go to line...", "Ctrl+G", *this, Phoenix::go_to_line);
+		ref view_menu = menu.add_menu("&View");
+		side_item = &view_menu.add("Files", "Ctrl+B", *this, Phoenix::toggle_side);
+		view_menu.add("Output", "F8", *this, Phoenix::toggle_output);
+		numbers_item = &view_menu.add("Line numbers", "", *this, Phoenix::toggle_numbers);
+		view_menu.add("Read the files again", "", *this, Phoenix::refresh_tree);
+		view_menu.add_separator();
+		view_menu.add("Theme...", "", *this, Phoenix::choose_theme);
+		view_menu.add("Code colors...", "", *this, Phoenix::choose_colors);
+		ref text_menu = menu.add_menu("&Text");
+		tabs_item = &text_menu.add("Indent with tabs", "", *this, Phoenix::toggle_tabs);
+		text_menu.add("Tab width...", "", *this, Phoenix::choose_tab_width);
+		text_menu.add("Close brackets and quotes", "", *this, Phoenix::toggle_auto_close).set_checked(settings.auto_close);
+		ref build_menu = menu.add_menu("&Build");
+		build_menu.add("Build and run", "F5", *this, Phoenix::build_and_run);
+		build_menu.add("Build", "F7", *this, Phoenix::build_here);
+		build_menu.add_separator();
+		build_menu.add("Project settings...", "", *this, Phoenix::project_settings);
+		ref help = menu.add_menu("&Help");
+		help.add("Keys and mouse", "F1", *this, Phoenix::help);
+		help.add("About", "", *this, Phoenix::about);
+		this->fill_edit_menu(context);
+
+		numbers_item->set_checked(settings.line_numbers);
+		tabs_item->set_checked(settings.use_tabs);
+		side_item->set_checked(settings.sidebar);
+		side->set_visible(settings.sidebar);
+	}
+	sub fill_edit_menu(var menu: ref dcurses::Menu) {
+		menu.add("Undo", "Ctrl+Z", *this, Phoenix::undo);
+		menu.add("Redo", "Ctrl+Y", *this, Phoenix::redo);
+		menu.add_separator();
+		menu.add("Cut", "Ctrl+X", *this, Phoenix::cut);
+		menu.add("Copy", "Ctrl+C", *this, Phoenix::copy);
+		menu.add("Paste", "Ctrl+V", *this, Phoenix::paste);
+		menu.add("Select all", "Ctrl+A", *this, Phoenix::select_all);
+		menu.add_separator();
+		menu.add("Comment or not", "Ctrl+/", *this, Phoenix::toggle_comment);
+		menu.add("Duplicate", "Ctrl+D", *this, Phoenix::duplicate);
+		menu.add("Delete the lines", "Ctrl+Shift+K", *this, Phoenix::delete_lines);
+	}
+	sub bind_keys() {
+		app.bind("Ctrl+N", *this, Phoenix::new_file);
+		app.bind("Ctrl+O", *this, Phoenix::open_dialog);
+		app.bind("Ctrl+S", *this, Phoenix::save);
+		app.bind("Ctrl+Shift+S", *this, Phoenix::save_as);
+		app.bind("Ctrl+W", *this, Phoenix::close_current);
+		app.bind("Ctrl+Q", *this, Phoenix::quit);
+		app.bind("Ctrl+B", *this, Phoenix::toggle_side);
+		app.bind("Ctrl+F", *this, Phoenix::show_find);
+		app.bind("Ctrl+H", *this, Phoenix::show_replace);
+		app.bind("F3", *this, Phoenix::find_next);
+		app.bind("Shift+F3", *this, Phoenix::find_previous);
+		app.bind("Ctrl+G", *this, Phoenix::go_to_line);
+		app.bind("F1", *this, Phoenix::help);
+		app.bind("F5", *this, Phoenix::build_and_run);
+		app.bind("F7", *this, Phoenix::build_here);
+		app.bind("F8", *this, Phoenix::toggle_output);
+		app.bind("Ctrl+PageUp", *this, Phoenix::previous_tab);
+		app.bind("Ctrl+PageDown", *this, Phoenix::next_tab);
+		app.bind("Esc", *this, Phoenix::escape);
+	}
+
+	// ---- The status bar ----
+	sub show_status() {
+		var text: std::String;
+		if (not message.empty()) {
+			text = message;
+			message = "";
+			text.add("   ");
+		}
+		if (current >= 0) {
+			ref d = *docs[cast<u32>(current)].get();
+			text.add("Ln ").add(d.cursor.y + 1).add(", Col ").add(view->column(d.line(d.cursor.y), d.cursor.x) + 1);
+			text.add("   ").add(d.language.is_empty() ? "Text" : d.language.name().c_str());
+			text.add("   ").add(settings.use_tabs ? "Tabs " : "Spaces ").add(settings.tab_width);
+		}
+		status->set_text(text);
+		tabs->invalidate();				// (a * comes or goes)
+	}
+	sub say(var text: const ref std::String) {
+		message = text;
+		this->show_status();
+	}
+
+	// ---- Files ----
+	sub doc() -> Document* { return current >= 0 ? docs[cast<u32>(current)].get() : null; }
+	sub show_doc(var i: i32) {
+		current = i;
+		tabs->set_current(i);
+		view->set_document(this->doc());
+		view->show_cursor();
+		close_item->set_enabled(i >= 0);
+		if (i >= 0 and not docs[cast<u32>(i)]->path.empty())
+			tree->show_path(docs[cast<u32>(i)]->path);
+		view->focus();
+		this->show_status();
+	}
+	sub new_file() {
+		var d: std::Ptr<Document> = std::new<Document>();
+		docs.push(std::Ptr<Document>.new(d.release()));
+		this->show_doc(cast<i32>(docs.size()) - 1);
+	}
+	// Opens it (or shows it, if it is open). A path that isn't there: a new file, which the first save makes.
+	sub open_path(var path: const ref std::String) -> bool {
+		var full: std::String = std::fs::absolute(path).str();
+		for (var i: u32 = 0; i < docs.size(); i++) {
+			if (docs[i]->path == full) {
+				this->show_doc(cast<i32>(i));
+				return true;
+			}
+		}
+		if (std::fs::is_dir(full)) {
+			this->say("That is a folder");
+			return false;
+		}
+		var d: std::Ptr<Document> = std::new<Document>();
+		if (std::fs::exists(full)) {
+			var r: i32 = d->load(full);
+			if (r < 0) {
+				var text: std::String = full;
+				dcurses::error("Open", text.add(": ").add(std::error_name(r)));
+				return false;
+			}
+		}
+		else {
+			d->path = full;
+			d->find_language();
+		}
+		// A new file that nothing was typed in goes when another one opens.
+		if (current >= 0 and docs[cast<u32>(current)]->path.empty() and not docs[cast<u32>(current)]->is_modified()) {
+			docs.erase(cast<u32>(current));
+			current = -1;
+		}
+		docs.push(std::Ptr<Document>.new(d.release()));
+		this->show_doc(cast<i32>(docs.size()) - 1);
+		return true;
+	}
+	sub open_dialog() {
+		var path: std::String = project.folder;
+		if (this->doc() != null and not this->doc()->path.empty())
+			path = this->doc()->path;
+		if (dcurses::choose_file("Open", path))
+			this->open_path(path);
+	}
+	sub open_folder() {
+		var path: std::String = project.folder;
+		if (not dcurses::ask("Open a folder", "Its files go to the side, and its phoenix.proj builds:", path) or path.empty())
+			return;
+		if (not std::fs::is_dir(path)) {
+			dcurses::error("Open a folder", "That isn't a folder.");
+			return;
+		}
+		this->set_folder(path);
+	}
+	sub set_folder(var path: const ref std::String) {
+		project.find(path);
+		this->refresh_tree();
+	}
+	sub refresh_tree() {
+		tree->fill(project.folder);
+		var title: std::String = "Files";
+		var slash: i32 = project.folder.lastIndexOf(cast<u8>('/'));
+		if (slash >= 0 and cast<u32>(slash) + 1 < project.folder.len())
+			title = project.folder.new_substr(cast<u32>(slash) + 1);
+		side->set_title(title);
+	}
+	sub tree_used() {
+		var node: i32 = tree->selected();
+		if (tree->is_folder(node)) {
+			tree->set_open(node, not tree->is_open(node));
+			return;
+		}
+		if (node >= 0)
+			this->open_path(tree->path_of(node));
+	}
+	// Saves the document. false: it wasn't (Cancel, or an error that was said).
+	sub save_doc(var d: ref Document, var ask: bool) -> bool {
+		var path: std::String = d.path;
+		if (ask or path.empty()) {
+			if (path.empty()) {
+				var p: std::fs::Path = std::fs::Path.new(project.folder.c_str()) / "new.ds";
+				path = p.str();
+			}
+			if (not dcurses::choose_file("Save as", path))
+				return false;
+			if (std::fs::exists(path) and path != d.path and not dcurses::confirm("Save as", "There is a file with that name. Replace it?"))
+				return false;
+		}
+		var r: i32 = d.save(path);
+		if (r < 0) {
+			var text: std::String = path;
+			dcurses::error("Save", text.add(": ").add(std::error_name(r)));
+			return false;
+		}
+		var said: std::String = "Saved ";
+		this->say(said.add(d.title()));
+		view->invalidate();				// (a new name: maybe other colors)
+		return true;
+	}
+	sub save() { if (this->doc() != null) this->save_doc(*this->doc(), false); }
+	sub save_as() {
+		if (this->doc() != null and this->save_doc(*this->doc(), true))
+			this->refresh_tree();
+	}
+	sub save_all() -> bool {
+		for (ref d in docs) {
+			if (d->is_modified() and not this->save_doc(*d.get(), false))
+				return false;
+		}
+		return true;
+	}
+	sub save_all_command() { this->save_all(); }
+	// The document may go: its changes are saved, or the user doesn't want them. false: Cancel.
+	sub may_close(var d: ref Document) -> bool {
+		if (not d.is_modified())
+			return true;
+		var dialog: dcurses::Dialog("Changes", 52);
+		var text: std::String = d.title();
+		dialog.body().add(std::new<dcurses::Label>(text.add(" has changes that aren't saved."))).set_wrap(true);
+		ref yes = dialog.add_button("Save");
+		dialog.add_button("Don't save");
+		dialog.add_button("Cancel");
+		dialog.set_first_focus(yes);
+		var r: i32 = dialog.run();
+		if (r == 0)
+			return this->save_doc(d, false);
+		return r == 1;
+	}
+	sub close_doc(var i: i32) {
+		if (i < 0 or not this->may_close(*docs[cast<u32>(i)].get()))
+			return;
+		docs.erase(cast<u32>(i));
+		var next: i32 = current;
+		if (i < current or current >= cast<i32>(docs.size()))
+			next--;
+		this->show_doc(docs.empty() ? -1 : next);
+	}
+	sub close_current() { this->close_doc(current); }
+	sub tab_clicked() { this->show_doc(tabs->current()); }
+	sub tab_closed() { this->close_doc(tabs->closing()); }
+	sub next_tab() { if (not docs.empty()) this->show_doc((current + 1) % cast<i32>(docs.size())); }
+	sub previous_tab() { if (not docs.empty()) this->show_doc((current + cast<i32>(docs.size()) - 1) % cast<i32>(docs.size())); }
+	sub quit() {
+		for (ref d in docs) {
+			if (not this->may_close(*d.get()))
+				return;
+		}
+		app.quit();
+	}
+
+	// ---- Editing (the menus') ----
+	sub undo() { view->undo(); }
+	sub redo() { view->redo(); }
+	sub cut() { view->cut(); }
+	sub copy() { view->copy(); }
+	sub paste() { view->paste(); }
+	sub select_all() { view->select_all(); }
+	sub toggle_comment() { if (this->doc() != null) view->toggle_comment(); }
+	sub duplicate() { view->duplicate(); }
+	sub delete_lines() { view->delete_lines(); }
+
+	// ---- Find ----
+	sub show_find() {
+		find_bar->set_visible(true);
+		replace_box->set_enabled(true);
+		if (view->has_selection()) {
+			var a: Place; var b: Place;
+			view->selection(a, b);
+			if (a.y == b.y)
+				find_box->set_text(view->selected_text());
+		}
+		find_box->select_all();
+		find_box->focus();
+		view->set_find(find_box->text());
+	}
+	sub show_replace() {
+		this->show_find();
+		if (not find_box->text().empty())
+			replace_box->focus();
+	}
+	sub find_typed() { view->set_find(find_box->text()); }
+	// Looks for it from the cursor on (or back), around the end. false: it isn't there.
+	sub find(var forward: bool) -> bool {
+		var d: Document* = this->doc();
+		const ref what = find_box->text();
+		if (d == null or what.empty())
+			return false;
+		var n: i32 = d->count();
+		var a: Place; var b: Place;
+		view->selection(a, b);
+		var y: i32 = forward ? b.y : a.y;
+		for (var step: i32 = 0; step <= n; step++) {
+			const ref line = d->line(y);
+			var at: i32 = -1;
+			if (forward) {
+				var from: i32 = step == 0 ? b.x : 0;
+				at = from <= cast<i32>(line.len()) ? line.indexOf(what.c_str(), cast<u32>(from)) : -1;
+			}
+			else {
+				var limit: i32 = step == 0 ? a.x : cast<i32>(line.len());
+				var x: i32 = line.indexOf(what.c_str(), 0);
+				while (x >= 0 and x + cast<i32>(what.len()) <= limit) {
+					at = x;
+					x = line.indexOf(what.c_str(), cast<u32>(x) + 1);
+				}
+			}
+			if (at >= 0) {
+				view->go_to(Place.new(at, y), cast<i32>(what.len()));
+				return true;
+			}
+			y = forward ? (y + 1) % n : (y + n - 1) % n;
+		}
+		this->say("Not found");
+		return false;
+	}
+	sub find_next() {
+		if (not find_bar->is_visible() or find_box->text().empty()) {
+			this->show_find();
+			return;
+		}
+		this->find(true);
+	}
+	sub find_previous() { this->find(false); }
+	// The selection, if it is what Find looks for, becomes the replacement; then the next one.
+	sub replace_one() {
+		var d: Document* = this->doc();
+		if (d == null or find_box->text().empty())
+			return;
+		if (view->selected_text() == find_box->text())
+			view->type(replace_box->text());
+		this->find(true);
+	}
+	sub replace_all() {
+		var d: Document* = this->doc();
+		const ref what = find_box->text();
+		if (d == null or what.empty())
+			return;
+		var count: u32 = 0;
+		var y: i32 = 0;
+		var x: i32 = 0;
+		while (y < d->count()) {
+			var at: i32 = d->line(y).indexOf(what.c_str(), cast<u32>(x));
+			if (at < 0) {
+				y++;
+				x = 0;
+				continue;
+			}
+			if (count > 0)
+				d->join_next();
+			var end: Place = d->replace(Place.new(at, y), Place.new(at + cast<i32>(what.len()), y), replace_box->text());
+			x = end.x;
+			y = end.y;
+			count++;
+		}
+		view->show_cursor();
+		var text: std::String = "Replaced: ";
+		this->say(text.add(count));
+	}
+	sub go_to_line() {
+		var d: Document* = this->doc();
+		if (d == null)
+			return;
+		var line: std::String;
+		if (not dcurses::ask("Go to line", "Line (1 to the last):", line))
+			return;
+		line.trim();
+		if (not line.isInt()) {
+			this->say("That isn't a number");
+			return;
+		}
+		view->go_to(Place.new(0, std::math::clamp(line.toInt() - 1, 0, d->count() - 1)));
+		view->focus();
+	}
+	sub escape() {
+		if (find_bar->is_visible()) {
+			find_bar->set_visible(false);
+			view->set_find("");
+		}
+		else if (output_panel->is_visible())
+			output_panel->set_visible(false);
+		view->focus();
+	}
+
+	// ---- The view ----
+	sub toggle_side() {
+		settings.sidebar = not side->is_visible();
+		side->set_visible(settings.sidebar);
+		side_item->set_checked(settings.sidebar);
+		if (settings.sidebar) tree->focus();
+		else view->focus();
+		settings.save();
+	}
+	sub toggle_output() {
+		output_panel->set_visible(not output_panel->is_visible());
+		if (output_panel->is_visible()) output->focus();
+		else view->focus();
+	}
+	sub toggle_numbers() {
+		settings.line_numbers = not settings.line_numbers;
+		numbers_item->set_checked(settings.line_numbers);
+		view->invalidate();
+		settings.save();
+	}
+	sub toggle_tabs() {
+		settings.use_tabs = not settings.use_tabs;
+		tabs_item->set_checked(settings.use_tabs);
+		this->show_status();
+		settings.save();
+	}
+	sub toggle_auto_close() {
+		settings.auto_close = not settings.auto_close;
+		settings.save();
+	}
+	sub choose_tab_width() {
+		var value: std::String;
+		value.add(settings.tab_width);
+		if (not dcurses::ask("Tab width", "Columns (1 to 16):", value))
+			return;
+		value.trim();
+		var problem: std::String = settings.set("tab_width", value);
+		if (not problem.empty()) {
+			dcurses::error("Tab width", problem);
+			return;
+		}
+		view->show_cursor();
+		this->show_status();
+		settings.save();
+	}
+	sub choose_theme() {
+		dcurses::choose_theme();
+		if (settings.colors.empty())		// (auto: light or dark, as the theme now is)
+			settings.use_colors();
+		view->invalidate();
+	}
+	sub choose_colors() {
+		var names: std::Vector<std::String> = lumen::list_schemes();
+		var automatic: std::String = "auto (as the theme)";
+		names.insert(0, automatic);
+		var chosen: i32 = 0;
+		for (var i: u32 = 1; i < names.size(); i++) {
+			if (names[i] == settings.colors)
+				chosen = cast<i32>(i);
+		}
+		chosen = dcurses::choose("Code colors", names, chosen);
+		if (chosen < 0)
+			return;
+		settings.colors = chosen == 0 ? "" : names[cast<u32>(chosen)].c_str();
+		var problem: std::String = settings.use_colors();
+		if (not problem.empty())
+			dcurses::error("Code colors", problem);
+		view->invalidate();
+		settings.save();
+	}
+
+	// ---- Building ----
+	// What F5 and F7 build: the project, or the file being edited. false: nothing (it was said why).
+	sub prepare(var args: ref std::Vector<std::String>, var program: ref std::String) -> bool {
+		if (not std::fs::is_file(DSC)) {
+			dcurses::error("Build", "There is no /bin/dsc: arc -i dsc installs it (and the machine file needs \"host_call\": { \"services\": [\"dsc\"] }).");
+			return false;
+		}
+		if (not this->save_all())
+			return false;
+		var main: std::String;
+		if (not project.exists()) {
+			var d: Document* = this->doc();
+			if (d == null or d->path.empty()) {
+				dcurses::error("Build", "Open the file to build, or make a project (Build > Project settings).");
+				return false;
+			}
+			main = d->path;
+		}
+		else if (project.main.empty()) {
+			this->project_settings();
+			if (project.main.empty())
+				return false;
+		}
+		project.dsc_arguments(main, args, program);
+		std::fs::set_cwd(project.folder);
+		return true;
+	}
+	// F5: the screen goes back to the shell, where dsc, and then the program, run. A key comes back.
+	sub build_and_run() {
+		var args: std::Vector<std::String>;
+		var program: std::String;
+		if (not this->prepare(args, program))
+			return;
+		app.shutdown();
+		std::out.print("\nphoenix: dsc");
+		for (const ref a in args)
+			std::out.print(" ").print(a);
+		std::out.println("");
+		var code: i32 = 0;
+		var pid: i32 = std::spawn(DSC, args, true);
+		if (pid < 0)
+			std::out.print("phoenix: dsc can't start: ").println(std::error_name(pid));
+		else
+			std::wait(pid, code);
+		if (pid >= 0 and code == 0 and (project.run or not project.exists())) {
+			var run_args: std::Vector<std::String>;
+			if (project.exists())
+				__internal::split_words(project.arguments, run_args);
+			std::out.print("phoenix: ").println(program);
+			pid = std::spawn(program, run_args, true);
+			if (pid < 0)
+				std::out.print("phoenix: it can't start: ").println(std::error_name(pid));
+			else {
+				std::wait(pid, code);
+				std::out.print("\nphoenix: it ended with ").print(code).println(".");
+			}
+		}
+		std::out.print("phoenix: a key goes back to Phoenix.");
+		var e: std::InputEvent;
+		while (std::read_input(e, -1, std::InputWanted.Keys) >= 0 and e.kind != std::InputKinds.KeyPressed) { }
+		app.open();
+		app.redraw();
+		this->show_status();
+	}
+	// F7: dsc in the background; what it says goes to Output, where Enter on an error goes to its line.
+	sub build_here() {
+		var args: std::Vector<std::String>;
+		var program: std::String;
+		if (not this->prepare(args, program))
+			return;
+		this->say("Building...");
+		app.update();
+		var folder: std::fs::Path = std::fs::home_path() / "config/phoenix";
+		std::fs::make_dirs(folder.str());
+		var log: std::fs::Path = folder / "build.log";
+		var io: std::Stdio;
+		var fd: i32 = std::fs::open(log.str(), std::fs::OpenMode.NewFile);
+		io.out = io.err = fd;
+		var pid: i32 = std::spawn(DSC, args, io, false);
+		if (fd >= 0)
+			std::fs::close(fd);
+		var code: i32 = -1;
+		if (pid >= 0)
+			std::wait(pid, code);
+		output_lines.clear();
+		output->remove_all();
+		var lines: std::Vector<std::String>;
+		std::fs::read_lines(log.str(), lines);
+		var errors: u32 = 0;
+		for (const ref line in lines) {
+			var color: u32 = dcurses::ThemeColors.Text;
+			if (line.contains(": error")) { color = dcurses::ThemeColors.Bad; errors++; }
+			else if (line.contains(": warning")) color = dcurses::ThemeColors.Warning;
+			output->add(line, color);
+			output_lines.push(line);
+		}
+		var text: std::String;
+		if (pid < 0)
+			text.add("dsc can't start: ").add(std::error_name(pid));
+		else if (code == 0)
+			text.add("Built: ").add(program);
+		else
+			text.add("dsc: ").add(errors).add(errors == 1 ? " error" : " errors").add(" (Output: Enter goes to it)");
+		output->add(text, code == 0 ? cast<u32>(dcurses::ThemeColors.Good) : cast<u32>(dcurses::ThemeColors.Bad));
+		output_lines.push(text);
+		output_panel->set_visible(true);
+		if (code != 0 and errors > 0) {
+			output->select(0);
+			output->focus();
+		}
+		this->say(text);
+	}
+	// An error of dsc's: "file:line:column: error: ..." opens the file there.
+	sub output_used() {
+		var i: i32 = output->selected();
+		if (i < 0 or cast<u32>(i) >= output_lines.size())
+			return;
+		ref line = output_lines[cast<u32>(i)];
+		var parts: std::Vector<std::String>;
+		var at: u32 = 0;
+		while (parts.size() < 3) {
+			var colon: i32 = line.indexOf(cast<u8>(':'), at);
+			if (colon < 0)
+				return;
+			parts.push(line.new_substr(at, colon));
+			at = cast<u32>(colon) + 1;
+		}
+		if (not parts[1].isInt())
+			return;
+		var row: i32 = parts[1].toInt() - 1;
+		var column: i32 = parts[2].isInt() ? parts[2].toInt() - 1 : 0;
+		if (not this->open_path(project.path_of(parts[0])))
+			return;
+		view->go_to(Place.new(std::math::max(column, 0), std::math::max(row, 0)));
+		view->focus();
+	}
+	sub project_settings() {
+		var name: std::String;
+		if (this->doc() != null)
+			name = this->doc()->path;
+		if (not edit_project(project, name))
+			return;
+		var r: i32 = project.save();
+		if (r < 0) {
+			dcurses::error("Project settings", std::error_name(r));
+			return;
+		}
+		this->refresh_tree();
+		this->say("phoenix.proj saved");
+	}
+
+	// ---- Help ----
+	sub help() {
+		dcurses::message("Keys and mouse",
+			"Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+PgUp/PgDn the tabs, Ctrl+B the files at the side, Ctrl+Q quit.\n\n"
+			"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
+			"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
+			"Build: F5 builds with dsc and runs the program in the shell (a key comes back), F7 builds here (F8: Output, Enter on an error goes to it). Build > Project settings makes phoenix.proj.\n\n"
+			"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
+	}
+	sub about() {
+		var text: std::String = "Phoenix ";
+		text.add(VERSION).add(": a code editor for DragonOS, made with dcurses; the colors are lumen's, from the language files in /share/lumen.");
+		dcurses::message("About Phoenix", text);
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var paths: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-h" or arg == "--help") {
+			std::err.println("usage: phoenix [file or folder ...]      a code editor (F1 in it: the keys)");
+			return 0;
+		}
+		paths.push(arg);
+	}
+	var p: std::Ptr<Phoenix> = std::new<Phoenix>();		// (big: not on the stack)
+	ref phoenix = *p.get();
+	var problem: std::String = phoenix.settings.load();
+	if (phoenix.app.open() < 0) {
+		std::err.println("phoenix: the screen can't be had (is another program on it?)");
+		return 1;
+	}
+	var colors: std::String = phoenix.settings.use_colors();	// (auto: the theme is known now)
+	if (problem.empty())
+		problem = colors;
+	phoenix.build();
+	phoenix.bind_keys();
+	// The project: of the folder given, or of the first file's, or of this one.
+	var folder: std::String = ".";
+	if (not paths.empty()) {
+		var first: std::fs::Path = std::fs::absolute(paths[0]);
+		if (std::fs::is_dir(first.str()))
+			folder = first.str();
+		else {
+			var parent: std::fs::Path = first.parent_path();
+			folder = parent.str();
+		}
+	}
+	phoenix.set_folder(folder);
+	for (const ref path in paths) {
+		if (not std::fs::is_dir(path))
+			phoenix.open_path(path);
+	}
+	if (phoenix.docs.empty())
+		phoenix.show_doc(-1);
+	if (phoenix.docs.empty() and phoenix.settings.sidebar)
+		phoenix.tree->focus();
+	if (not problem.empty())
+		phoenix.say(problem);
+	phoenix.app.run();
+	return 0;
+}

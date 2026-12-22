@@ -1,0 +1,150 @@
+// parts.ds - the tabs of the open files, and the tree of the project's files.
+#import("libstd")
+#import("dcurses")
+#include(document.ds)
+
+// A row of tabs, one for each open file (a * when it has changes). A click chooses one (on_change), a click
+// with the middle button asks to close it (on_activate: closing() says which).
+class TabStrip ex dcurses::Widget {
+	priv var m_docs: std::Vector<std::Ptr<Document>>* = null;
+	priv var m_current: i32 = -1;
+	priv var m_closing: i32 = -1;
+	priv var m_starts: std::Vector<i32>;		// where each tab is, as last drawn (-1: not seen)
+
+	sub new(var docs: std::Vector<std::Ptr<Document>>*) { m_docs = docs; }
+	readonly inline sub current() -> i32 { return m_current; }
+	readonly inline sub closing() -> i32 { return m_closing; }
+	sub set_current(var i: i32) { m_current = i; this->invalidate(); }
+
+	override sub wanted_height(var width: i32) -> i32 { return 1; }
+	priv readonly sub label(var i: u32) -> std::String {
+		ref d = (*m_docs)[i];
+		var out: std::String = " ";
+		out.add(d->title());
+		out.add(d->is_modified() ? "* " : " ");
+		return out;
+	}
+	override sub draw(var canvas: ref dcurses::Canvas) {
+		canvas.clear(dcurses::ThemeColors.Bar);
+		var n: u32 = m_docs->size();
+		m_starts.clear();
+		// From the first tab on, unless the current one wouldn't be seen: then from one that lets it be.
+		var first: u32 = 0;
+		while (m_current >= 0 and first < cast<u32>(m_current)) {
+			var width: i32 = 0;
+			for (var i: u32 = first; i <= cast<u32>(m_current); i++)
+				width += cast<i32>(this->label(i).len()) + 1;
+			if (width <= m_area.w)
+				break;
+			first++;
+		}
+		var x: i32 = 0;
+		for (var i: u32 = 0; i < n; i++) {
+			if (i < first or x >= m_area.w) {
+				m_starts.push(-1);
+				continue;
+			}
+			var text: std::String = this->label(i);
+			var here: bool = cast<i32>(i) == m_current;
+			var fg: u32 = here ? cast<u32>(dcurses::ThemeColors.AccentText) : cast<u32>(dcurses::ThemeColors.BarText);
+			var bg: u32 = here ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Bar);
+			m_starts.push(x);
+			canvas.text(x, 0, text, fg, bg);
+			x += cast<i32>(text.len());
+			canvas.put(x, 0, 0xB3, dcurses::ThemeColors.Border, dcurses::ThemeColors.Bar);
+			x++;
+		}
+	}
+	override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+		if (e.kind != dcurses::MouseKinds.Pressed)
+			return false;
+		for (var i: u32 = 0; i < m_starts.size(); i++) {
+			var start: i32 = m_starts[i];
+			if (start < 0 or e.x < start or e.x >= start + cast<i32>(this->label(i).len()))
+				continue;
+			if (e.button == std::MouseButtons.Middle) {
+				m_closing = cast<i32>(i);
+				m_on_activate.call();
+			}
+			else {
+				m_current = cast<i32>(i);
+				m_on_change.call();
+			}
+			return true;
+		}
+		return false;
+	}
+}
+
+// The project's folder: its folders first, then its files, in order. Those that start with a "." aren't shown.
+class FileTree ex dcurses::Tree {
+	priv var m_paths: std::Vector<std::String>;		// each node's
+	priv var m_folders: std::Vector<u8>;
+	priv var m_count: u32 = 0;
+	priv const MOST: u32 = 3000;					// (a folder with more: the rest isn't listed)
+
+	sub fill(var root: const ref std::String) {
+		this->remove_all();
+		m_paths.clear();
+		m_folders.clear();
+		m_count = 0;
+		this->add_folder(root, -1, 0);
+	}
+	readonly sub path_of(var node: i32) -> std::String {
+		var out: std::String;
+		if (node >= 0 and cast<u32>(node) < m_paths.size())
+			out = m_paths[cast<u32>(node)];
+		return out;
+	}
+	readonly sub is_folder(var node: i32) -> bool { return node >= 0 and cast<u32>(node) < m_folders.size() and m_folders[cast<u32>(node)] != 0; }
+	// Chooses the node of this path, if it is there.
+	sub show_path(var path: const ref std::String) {
+		for (var i: u32 = 0; i < m_paths.size(); i++) {
+			if (m_paths[i] == path) {
+				this->select(cast<i32>(i));
+				return;
+			}
+		}
+	}
+	priv sub add_folder(var folder: const ref std::String, var parent: i32, var depth: u32) {
+		var entries: std::Vector<std::fs::DirEntry>;
+		if (std::fs::list_dir(folder, entries) < 0)
+			return;
+		var dirs: std::Vector<std::String>;
+		var files: std::Vector<std::String>;
+		for (const ref e in entries) {
+			var name: std::String = &e.name[0];
+			if (name.empty() or name.at(0) == '.')
+				continue;
+			insert_sorted(e.type == std::fs::FileTypes.Directory ? &dirs : &files, name);
+		}
+		var prefix: std::String = folder;
+		if (not prefix.endsWith("/"))
+			prefix.addChar('/');
+		for (const ref name in dirs) {
+			if (m_count >= MOST)
+				return;
+			var shown: std::String = name;
+			var id: i32 = this->add(shown.addChar('/'), parent, false);
+			m_paths.push(prefix.new_add(name));
+			m_folders.push(1);
+			m_count++;
+			if (depth < 8)
+				this->add_folder(prefix.new_add(name), id, depth + 1);
+		}
+		for (const ref name in files) {
+			if (m_count >= MOST)
+				return;
+			this->add(name, parent);
+			m_paths.push(prefix.new_add(name));
+			m_folders.push(0);
+			m_count++;
+		}
+	}
+	priv static sub insert_sorted(var to: std::Vector<std::String>*, var name: const ref std::String) {
+		var i: u32 = to->size();
+		while (i > 0 and std::strcmp((*to)[i - 1].c_str(), name.c_str()) > 0)
+			i--;
+		to->insert(i, name);
+	}
+}

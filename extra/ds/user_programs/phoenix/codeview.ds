@@ -1,0 +1,943 @@
+// codeview.ds - CodeView: the widget that shows a Document and edits it. Line numbers, the current line, the
+// selection, lumen's colors, the bracket that matches, what Find looks for, and both scroll bars. The keys and
+// the mouse of an editor: see Phoenix's help (main.ds) for the list.
+#import("libstd")
+#import("dcurses")
+#import("lumen")
+#include(document.ds)
+#include(settings.ds)
+
+namespace __internal {
+	inline sub is_word(var c: u8) -> bool {
+		return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c >= 0x80;
+	}
+	inline sub is_space(var c: u8) -> bool { return c == ' ' or c == '\t'; }
+	// The indent at the start of a line.
+	sub indent_of(var line: const ref std::String) -> std::String {
+		var n: u32 = 0;
+		while (n < line.len() and is_space(line.at(n)))
+			n++;
+		return line.new_substr(0, cast<i32>(n));
+	}
+	inline sub ctrl_letter(var e: const ref std::InputEvent, var c: u32) -> bool {
+		return e.has(std::KeyModifiers.Ctrl) and (e.code == c or e.code == c - 32);
+	}
+}
+
+class CodeView ex dcurses::Widget {
+	priv var m_doc: Document* = null;
+	priv var m_settings: Settings* = null;
+	priv var m_find: std::String;			// shown wherever it is
+	priv var m_drag: i32 = 0;				// what the button that is down drags: 1 the text, 2 and 3 the bars
+	priv var m_lines_mode: bool = false;	// (a triple click, or the numbers: whole lines)
+	priv var m_widest: i32 = 0;				// the longest line (for the bar at the bottom), and when that was
+	priv var m_widest_version: u32 = 0;
+	priv var m_widest_doc: Document* = null;
+	priv var m_menu: dcurses::Menu* = null;	// the right button's
+
+	sub new(var settings: Settings*) { m_settings = settings; }
+	sub set_document(var doc: Document*) {
+		m_doc = doc;
+		this->invalidate();
+	}
+	readonly inline sub document() -> Document* { return m_doc; }
+	sub set_menu(var menu: ref dcurses::Menu) { m_menu = &menu; }
+	// What Find looks for: shown wherever it is ("": nothing).
+	sub set_find(var text: const ref std::String) {
+		m_find = text;
+		this->invalidate();
+	}
+
+	// ---- Places and columns ----
+	// The column (from the line's start, tabs as far as the next stop) of character x.
+	readonly sub column(var line: const ref std::String, var x: i32) -> i32 {
+		var tab: i32 = m_settings->tab_width;
+		var col: i32 = 0;
+		var n: i32 = std::math::min(x, cast<i32>(line.len()));
+		for (var i: i32 = 0; i < n; i++)
+			col += line.at(cast<u32>(i)) == '\t' ? tab - col % tab : 1;
+		return col;
+	}
+	// The character at a column (the one that covers it).
+	readonly sub index_at(var line: const ref std::String, var target: i32) -> i32 {
+		var tab: i32 = m_settings->tab_width;
+		var col: i32 = 0;
+		var n: i32 = cast<i32>(line.len());
+		for (var i: i32 = 0; i < n; i++) {
+			var w: i32 = line.at(cast<u32>(i)) == '\t' ? tab - col % tab : 1;
+			if (target < col + (w + 1) / 2)
+				return i;
+			col += w;
+		}
+		return n;
+	}
+	readonly sub gutter() -> i32 {
+		if (not m_settings->line_numbers or m_doc == null)
+			return 1;
+		var digits: i32 = 3;
+		for (var n: i32 = m_doc->count(); n >= 1000; n /= 10)
+			digits++;
+		return digits + 2;
+	}
+	readonly inline sub text_width() -> i32 { return std::math::max(m_area.w - this->gutter() - 1, 1); }
+	sub widest() -> i32 {
+		if (m_doc == null)
+			return 0;
+		if (m_widest_doc != m_doc or m_widest_version != m_doc->version) {
+			m_widest = 0;
+			for (const ref line in m_doc->lines)
+				m_widest = std::math::max(m_widest, cast<i32>(line.len()));
+			m_widest += 8;				// (tabs, and room after the end)
+			m_widest_doc = m_doc;
+			m_widest_version = m_doc->version;
+		}
+		return m_widest;
+	}
+	readonly inline sub has_bottom_bar() -> bool {
+		return m_doc != null and (m_widest > this->text_width() or m_doc->left > 0);
+	}
+	readonly inline sub text_height() -> i32 { return std::math::max(m_area.h - (this->has_bottom_bar() ? 1 : 0), 1); }
+	// The place under a cell of the widget.
+	readonly sub place_at(var x: i32, var y: i32) -> Place {
+		var row: i32 = std::math::clamp(m_doc->top + y, 0, m_doc->count() - 1);
+		var col: i32 = std::math::max(m_doc->left + x - this->gutter(), 0);
+		return Place.new(this->index_at(m_doc->line(row), col), row);
+	}
+
+	// ---- The cursor and the selection ----
+	readonly sub has_selection() -> bool { return m_doc != null and not m_doc->cursor.is(m_doc->anchor); }
+	// The selection, its first end first.
+	readonly sub selection(var a: ref Place, var b: ref Place) {
+		var first: bool = m_doc->cursor.is_before(m_doc->anchor);
+		if (first) {
+			a = m_doc->cursor;
+			b = m_doc->anchor;
+		}
+		else {
+			a = m_doc->anchor;
+			b = m_doc->cursor;
+		}
+	}
+	readonly sub selected_text() -> std::String {
+		var a: Place; var b: Place;
+		this->selection(a, b);
+		return m_doc->copy(a, b);
+	}
+	sub move_to(var p: const ref Place, var selecting: bool, var keep_wish: bool = false) {
+		var d: ref Document = *m_doc;
+		d.cursor = d.clamp(p);
+		if (not selecting)
+			d.anchor = d.cursor;
+		if (not keep_wish)
+			d.wish = this->column(d.line(d.cursor.y), d.cursor.x);
+		d.end_step();
+		this->show_cursor();
+		m_on_change.call();
+	}
+	sub select(var a: const ref Place, var b: const ref Place) {
+		m_doc->anchor = m_doc->clamp(a);
+		this->move_to(b, true);
+	}
+	// Up or down: to the column it was in.
+	priv sub move_rows(var rows: i32, var selecting: bool) {
+		var y: i32 = std::math::clamp(m_doc->cursor.y + rows, 0, m_doc->count() - 1);
+		this->move_to(Place.new(this->index_at(m_doc->line(y), m_doc->wish), y), selecting, true);
+	}
+	sub show_cursor() {
+		if (m_doc == null)
+			return;
+		var d: ref Document = *m_doc;
+		var h: i32 = this->text_height();
+		var w: i32 = this->text_width();
+		if (d.cursor.y < d.top) d.top = d.cursor.y;
+		if (d.cursor.y >= d.top + h) d.top = d.cursor.y - h + 1;
+		var col: i32 = this->column(d.line(d.cursor.y), d.cursor.x);
+		if (col < d.left) d.left = std::math::max(col - 4, 0);
+		if (col >= d.left + w) d.left = col - w + 1;
+		this->invalidate();
+	}
+	sub scroll_to(var top: i32) {
+		m_doc->top = std::math::clamp(top, 0, std::math::max(m_doc->count() - this->text_height() / 2, 0));
+		this->invalidate();
+	}
+	sub scroll_across(var left: i32) {
+		m_doc->left = std::math::clamp(left, 0, std::math::max(this->widest() - this->text_width(), 0));
+		this->invalidate();
+	}
+	// Somewhere else (Find, an error): the line in the middle of the view.
+	sub go_to(var p: const ref Place, var length: i32 = 0) {
+		var at: Place = m_doc->clamp(p);
+		var end: Place(at.x + length, at.y);
+		m_doc->anchor = m_doc->clamp(end);
+		m_doc->cursor = at;
+		if (length > 0) {						// (the cursor at the end of what was found)
+			m_doc->cursor = m_doc->anchor;
+			m_doc->anchor = at;
+		}
+		if (at.y < m_doc->top or at.y >= m_doc->top + this->text_height())
+			m_doc->top = std::math::max(at.y - this->text_height() / 2, 0);
+		m_doc->wish = this->column(m_doc->line(m_doc->cursor.y), m_doc->cursor.x);
+		m_doc->end_step();
+		this->show_cursor();
+		m_on_change.call();
+	}
+
+	// ---- Changes ----
+	// The selection (or nothing, at the cursor) becomes text.
+	sub type(var text: const ref std::String) {
+		var a: Place; var b: Place;
+		this->selection(a, b);
+		m_doc->replace(a, b, text);
+		this->changed();
+	}
+	priv sub changed() {
+		this->show_cursor();
+		m_on_change.call();
+	}
+	// Whole lines y0..y1 become text (one step of undo); the selection: lines first..last of it, if last >= 0.
+	priv sub replace_lines(var y0: i32, var y1: i32, var text: const ref std::String, var first: i32 = -1, var last: i32 = -1) {
+		var d: ref Document = *m_doc;
+		d.replace(Place.new(0, y0), Place.new(d.length(y1), y1), text);
+		if (last >= 0) {
+			d.anchor = Place.new(0, first);
+			d.cursor = d.clamp(Place.new(d.length(last), last));
+		}
+		this->changed();
+	}
+	// The lines the selection touches (a selection that ends at a line's start leaves it out).
+	priv sub selected_lines(var y0: ref i32, var y1: ref i32) {
+		var a: Place; var b: Place;
+		this->selection(a, b);
+		y0 = a.y;
+		y1 = b.y > a.y and b.x == 0 ? b.y - 1 : b.y;
+	}
+	priv sub lines_text(var y0: i32, var y1: i32) -> std::String {
+		return m_doc->copy(Place.new(0, y0), Place.new(m_doc->length(y1), y1));
+	}
+
+	sub undo() { if (m_doc != null and m_doc->undo()) this->changed(); }
+	sub redo() { if (m_doc != null and m_doc->redo()) this->changed(); }
+	sub cut() {
+		if (m_doc == null)
+			return;
+		if (not this->has_selection()) {		// (the whole line)
+			this->copy();
+			this->delete_lines();
+			return;
+		}
+		std::clipboard::set(this->selected_text());
+		this->type("");
+	}
+	sub copy() {
+		if (m_doc == null)
+			return;
+		if (not this->has_selection()) {
+			var line: std::String = m_doc->line(m_doc->cursor.y);
+			std::clipboard::set(line.add("\n"));
+			return;
+		}
+		std::clipboard::set(this->selected_text());
+	}
+	sub paste() {
+		var text: std::String;
+		if (m_doc != null and std::clipboard::get(text) > 0) {
+			text.replaceAll("\r", "");
+			this->type(text);
+		}
+	}
+	sub select_all() {
+		if (m_doc == null)
+			return;
+		var last: i32 = m_doc->count() - 1;
+		this->select(Place.new(0, 0), Place.new(m_doc->length(last), last));
+	}
+	sub duplicate() {
+		if (m_doc == null)
+			return;
+		if (this->has_selection()) {
+			var a: Place; var b: Place;
+			this->selection(a, b);
+			var text: std::String = m_doc->copy(a, b);
+			m_doc->replace(b, b, text);
+			this->select(b, end_of(b, text));
+			return;
+		}
+		var y: i32 = m_doc->cursor.y;
+		var x: i32 = m_doc->cursor.x;
+		var more: std::String = "\n";
+		m_doc->replace(Place.new(m_doc->length(y), y), Place.new(m_doc->length(y), y), more.add(m_doc->line(y)));
+		this->move_to(Place.new(x, y + 1), false);
+	}
+	sub delete_lines() {
+		if (m_doc == null)
+			return;
+		var y0: i32; var y1: i32;
+		this->selected_lines(y0, y1);
+		var d: ref Document = *m_doc;
+		if (y1 + 1 < d.count())
+			d.replace(Place.new(0, y0), Place.new(0, y1 + 1), "");
+		else if (y0 > 0)
+			d.replace(Place.new(d.length(y0 - 1), y0 - 1), Place.new(d.length(y1), y1), "");
+		else
+			d.replace(Place.new(0, 0), Place.new(d.length(y1), y1), "");
+		this->move_to(Place.new(this->index_at(d.line(std::math::min(y0, d.count() - 1)), d.wish), y0), false, true);
+	}
+	// Alt+Up, Alt+Down: the lines of the selection change places with the one above or below.
+	sub move_lines(var by: i32) {
+		if (m_doc == null)
+			return;
+		var y0: i32; var y1: i32;
+		this->selected_lines(y0, y1);
+		var d: ref Document = *m_doc;
+		if ((by < 0 and y0 == 0) or (by > 0 and y1 + 1 >= d.count()))
+			return;
+		var block: std::String = this->lines_text(y0, y1);
+		var cursor: Place = d.cursor;
+		var anchor: Place = d.anchor;
+		if (by < 0) {
+			var text: std::String = block;
+			text.add("\n").add(d.line(y0 - 1));
+			d.replace(Place.new(0, y0 - 1), Place.new(d.length(y1), y1), text);
+		}
+		else {
+			var text: std::String = d.line(y1 + 1);
+			text.add("\n").add(block);
+			d.replace(Place.new(0, y0), Place.new(d.length(y1 + 1), y1 + 1), text);
+		}
+		cursor.y += by;
+		anchor.y += by;
+		d.cursor = d.clamp(cursor);
+		d.anchor = d.clamp(anchor);
+		this->changed();
+	}
+	// Tab with lines selected, Shift+Tab: an indent more or less on each.
+	sub indent_lines(var more: bool) {
+		var y0: i32; var y1: i32;
+		this->selected_lines(y0, y1);
+		var unit: std::String = m_settings->indent_unit();
+		var text: std::String;
+		for (var y: i32 = y0; y <= y1; y++) {
+			var line: std::String = m_doc->line(y);
+			if (y > y0)
+				text.addChar('\n');
+			if (more) {
+				if (not line.empty())
+					text.add(unit);
+				text.add(line);
+				continue;
+			}
+			// Less: a tab, or up to tab_width spaces.
+			var cut: u32 = 0;
+			if (not line.empty() and line.at(0) == '\t')
+				cut = 1;
+			else {
+				while (cut < line.len() and cut < cast<u32>(m_settings->tab_width) and line.at(cut) == ' ')
+					cut++;
+			}
+			text.add(line.new_substr(cut));
+		}
+		this->replace_lines(y0, y1, text, y0, y1);
+	}
+	// Ctrl+/: the lines become comments (the language's line comment), or stop being.
+	sub toggle_comment() {
+		if (m_doc == null)
+			return;
+		var mark: std::String = m_doc->language.line_comment();
+		if (mark.empty())
+			return;
+		var y0: i32; var y1: i32;
+		this->selected_lines(y0, y1);
+		var all: bool = true;
+		var depth: u32 = 0xFFFF;				// (the comments line up with the least indented line)
+		for (var y: i32 = y0; y <= y1; y++) {
+			const ref line = m_doc->line(y);
+			var indent: std::String = __internal::indent_of(line);
+			if (indent.len() == line.len())
+				continue;
+			depth = std::math::min(depth, indent.len());
+			if (not line.new_substr(indent.len()).startsWith(mark.c_str()))
+				all = false;
+		}
+		if (depth == 0xFFFF)
+			return;
+		var text: std::String;
+		for (var y: i32 = y0; y <= y1; y++) {
+			var line: std::String = m_doc->line(y);
+			if (y > y0)
+				text.addChar('\n');
+			var indent: std::String = __internal::indent_of(line);
+			if (indent.len() == line.len()) {
+				text.add(line);
+				continue;
+			}
+			if (all) {
+				var rest: std::String = line.new_substr(indent.len() + mark.len());
+				if (rest.startsWith(" "))
+					rest.substr(1);
+				text.add(indent).add(rest);
+			}
+			else
+				text.add(line.new_substr(0, cast<i32>(depth))).add(mark).add(" ").add(line.new_substr(depth));
+		}
+		this->replace_lines(y0, y1, text, y0, y1);
+	}
+
+	// Enter: the indent of the line; one more after an opening bracket, and the closing one on a line of its own.
+	priv sub new_line() {
+		var d: ref Document = *m_doc;
+		var a: Place; var b: Place;
+		this->selection(a, b);
+		const ref line = d.line(a.y);
+		var indent: std::String = __internal::indent_of(line);
+		if (indent.len() > cast<u32>(a.x))
+			indent = line.new_substr(0, a.x);
+		var before: u8 = 0;
+		for (var i: i32 = a.x - 1; i >= 0 and before == 0; i--) {
+			if (not __internal::is_space(line.at(cast<u32>(i))))
+				before = line.at(cast<u32>(i));
+		}
+		var after: u8 = b.x < d.length(b.y) ? d.line(b.y).at(cast<u32>(b.x)) : 0;
+		var text: std::String = "\n";
+		text.add(indent);
+		var opens: bool = before == '{' or before == '(' or before == '[';
+		if (opens)
+			text.add(m_settings->indent_unit());
+		var split: bool = opens and after != 0 and after == closer_of(before);
+		if (split) {
+			var end: std::String = "\n";
+			end.add(indent);
+			var cursor: Place = end_of(a, text);
+			d.replace(a, b, text.new_add(end));
+			d.cursor = cursor;
+			d.anchor = cursor;
+			d.wish = this->column(d.line(cursor.y), cursor.x);
+			this->changed();
+			return;
+		}
+		// (what is after the cursor doesn't start with spaces)
+		var skip: i32 = b.x;
+		while (skip < d.length(b.y) and __internal::is_space(d.line(b.y).at(cast<u32>(skip))))
+			skip++;
+		d.replace(a, Place.new(skip, b.y), text);
+		this->changed();
+	}
+	priv static sub closer_of(var c: u8) -> u8 {
+		if (c == '(') return ')';
+		if (c == '[') return ']';
+		if (c == '{') return '}';
+		return 0;
+	}
+	// What closes c with auto_close: the language's pairs, or ( [ { " ' without one.
+	priv readonly sub pair_of(var c: u8) -> u8 {
+		if (not m_doc->language.is_empty())
+			return m_doc->language.closer_of(c);
+		if (c == '"' or c == '\'')
+			return c;
+		return closer_of(c);
+	}
+	priv readonly sub is_closer(var c: u8) -> bool {
+		var pairs: std::String = "()[]{}\"\"''";
+		if (not m_doc->language.is_empty())
+			pairs = m_doc->language.pairs();
+		for (var i: u32 = 1; i < pairs.len(); i += 2) {
+			if (pairs.at(i) == c)
+				return true;
+		}
+		return false;
+	}
+	priv sub backspace(var word: bool) {
+		var d: ref Document = *m_doc;
+		if (this->has_selection()) {
+			this->type("");
+			return;
+		}
+		var at: Place = d.cursor;
+		if (at.x == 0) {
+			if (at.y > 0)
+				d.replace(Place.new(d.length(at.y - 1), at.y - 1), at, "");
+			this->changed();
+			return;
+		}
+		const ref line = d.line(at.y);
+		var from: i32 = at.x - 1;
+		if (word) {
+			while (from > 0 and __internal::is_space(line.at(cast<u32>(from))))
+				from--;
+			var w: bool = __internal::is_word(line.at(cast<u32>(from)));
+			while (from > 0 and not __internal::is_space(line.at(cast<u32>(from - 1))) and __internal::is_word(line.at(cast<u32>(from - 1))) == w)
+				from--;
+		}
+		else if (m_settings->auto_close and at.x < d.length(at.y)) {
+			// Between the two of a pair that was just opened: both go.
+			var c: u8 = line.at(cast<u32>(from));
+			var p: u8 = this->pair_of(c);
+			if (p != 0 and line.at(cast<u32>(at.x)) == p) {
+				d.replace(Place.new(from, at.y), Place.new(at.x + 1, at.y), "");
+				this->changed();
+				return;
+			}
+		}
+		else if (not m_settings->use_tabs and line.at(cast<u32>(from)) == ' ' and __internal::indent_of(line).len() >= cast<u32>(at.x)) {
+			// In an indent of spaces: to the stop before.
+			var col: i32 = this->column(line, at.x);
+			var stop: i32 = (col - 1) / m_settings->tab_width * m_settings->tab_width;
+			while (from > 0 and this->column(line, from) > stop and line.at(cast<u32>(from - 1)) == ' ')
+				from--;
+		}
+		d.replace(Place.new(from, at.y), at, "");
+		this->changed();
+	}
+	priv sub delete_forward(var word: bool) {
+		var d: ref Document = *m_doc;
+		if (this->has_selection()) {
+			this->type("");
+			return;
+		}
+		var at: Place = d.cursor;
+		if (at.x >= d.length(at.y)) {
+			if (at.y + 1 < d.count())
+				d.replace(at, Place.new(0, at.y + 1), "");
+			this->changed();
+			return;
+		}
+		var to: i32 = at.x + 1;
+		if (word) {
+			const ref line = d.line(at.y);
+			var n: i32 = d.length(at.y);
+			while (to < n and __internal::is_space(line.at(cast<u32>(to - 1))))
+				to++;
+			var w: bool = __internal::is_word(line.at(cast<u32>(to - 1)));
+			while (to < n and not __internal::is_space(line.at(cast<u32>(to))) and __internal::is_word(line.at(cast<u32>(to))) == w)
+				to++;
+		}
+		d.replace(at, Place.new(to, at.y), "");
+		this->changed();
+	}
+	priv readonly sub word_left(var p: const ref Place) -> Place {
+		if (p.x == 0) {
+			if (p.y > 0)
+				return Place.new(m_doc->length(p.y - 1), p.y - 1);
+			return p;
+		}
+		const ref line = m_doc->line(p.y);
+		var x: i32 = p.x;
+		while (x > 0 and not __internal::is_word(line.at(cast<u32>(x - 1)))) x--;
+		while (x > 0 and __internal::is_word(line.at(cast<u32>(x - 1)))) x--;
+		return Place.new(x, p.y);
+	}
+	priv readonly sub word_right(var p: const ref Place) -> Place {
+		var n: i32 = m_doc->length(p.y);
+		if (p.x >= n) {
+			if (p.y + 1 < m_doc->count())
+				return Place.new(0, p.y + 1);
+			return p;
+		}
+		const ref line = m_doc->line(p.y);
+		var x: i32 = p.x;
+		while (x < n and not __internal::is_word(line.at(cast<u32>(x)))) x++;
+		while (x < n and __internal::is_word(line.at(cast<u32>(x)))) x++;
+		return Place.new(x, p.y);
+	}
+	// The word around a place (a double click).
+	priv sub select_word(var p: const ref Place) {
+		const ref line = m_doc->line(p.y);
+		var a: i32 = p.x;
+		var b: i32 = p.x;
+		var n: i32 = cast<i32>(line.len());
+		if (a < n and not __internal::is_word(line.at(cast<u32>(a)))) {
+			this->select(p, Place.new(std::math::min(p.x + 1, n), p.y));
+			return;
+		}
+		while (a > 0 and __internal::is_word(line.at(cast<u32>(a - 1)))) a--;
+		while (b < n and __internal::is_word(line.at(cast<u32>(b)))) b++;
+		this->select(Place.new(a, p.y), Place.new(b, p.y));
+	}
+
+	// ---- The keys ----
+	override sub can_focus() -> bool { return true; }
+	override sub takes_text() -> bool { return true; }
+	override sub wanted_height(var width: i32) -> i32 { return -1; }
+	override sub on_text(var c: u8) -> bool {
+		if (m_doc == null or c < ' ' or c == 0x7F)
+			return false;
+		var d: ref Document = *m_doc;
+		var one: std::String;
+		one.addChar(c);
+		if (m_settings->auto_close) {
+			var at: Place = d.cursor;
+			var next: u8 = at.x < d.length(at.y) ? d.line(at.y).at(cast<u32>(at.x)) : 0;
+			// A closing one where it already is: over it.
+			if (not this->has_selection() and next == c and this->is_closer(c)) {
+				this->move_to(Place.new(at.x + 1, at.y), false);
+				return true;
+			}
+			var p: u8 = this->pair_of(c);
+			if (p != 0) {
+				if (this->has_selection()) {		// around the selection
+					var a: Place; var b: Place;
+					this->selection(a, b);
+					var text: std::String = one;
+					text.add(d.copy(a, b)).addChar(p);
+					d.replace(a, b, text);
+					var start: Place(a.x + 1, a.y);
+					this->select(start, end_of(start, text.new_substr(1, cast<i32>(text.len()) - 1)));
+					return true;
+				}
+				// Not before a word, and a quote not after one (don't, x's).
+				var prev: u8 = at.x > 0 ? d.line(at.y).at(cast<u32>(at.x - 1)) : 0;
+				var quote: bool = p == c;
+				if (not __internal::is_word(next) and not (quote and (__internal::is_word(prev) or prev == c))) {
+					this->type(one.new_addChar(p));
+					d.cursor = Place.new(d.cursor.x - 1, d.cursor.y);
+					d.anchor = d.cursor;
+					this->changed();
+					return true;
+				}
+			}
+		}
+		// A } alone on its line: as far in as the line it closes.
+		if (c == '}' and not this->has_selection()) {
+			const ref line = d.line(d.cursor.y);
+			var indent: std::String = __internal::indent_of(line);
+			if (indent.len() == line.len() and indent.len() > 0 and cast<i32>(indent.len()) == d.cursor.x) {
+				var unit: std::String = m_settings->indent_unit();
+				var keep: i32 = indent.endsWith(unit.c_str()) ? cast<i32>(indent.len() - unit.len()) : 0;
+				d.replace(Place.new(keep, d.cursor.y), d.cursor, one);
+				this->changed();
+				return true;
+			}
+		}
+		this->type(one);
+		return true;
+	}
+	override sub on_key(var e: const ref std::InputEvent) -> bool {
+		if (m_doc == null)
+			return false;
+		var d: ref Document = *m_doc;
+		var shift: bool = e.has(std::KeyModifiers.Shift);
+		var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
+		var alt: bool = e.has(std::KeyModifiers.Alt);
+		if (ctrl) {
+			if (__internal::ctrl_letter(e, 'a')) { this->select_all(); return true; }
+			if (__internal::ctrl_letter(e, 'c')) { this->copy(); return true; }
+			if (__internal::ctrl_letter(e, 'x')) { this->cut(); return true; }
+			if (__internal::ctrl_letter(e, 'v')) { this->paste(); return true; }
+			if (__internal::ctrl_letter(e, 'z')) { if (shift) this->redo(); else this->undo(); return true; }
+			if (__internal::ctrl_letter(e, 'y')) { this->redo(); return true; }
+			if (__internal::ctrl_letter(e, 'd')) { this->duplicate(); return true; }
+			if (__internal::ctrl_letter(e, 'k') and shift) { this->delete_lines(); return true; }
+			if (e.code == '/') { this->toggle_comment(); return true; }
+		}
+		switch (e.code) {
+			is std::data::KeyCodes.LeftArrow {
+				if (this->has_selection() and not shift) {
+					var a: Place; var b: Place;
+					this->selection(a, b);
+					this->move_to(a, false);
+				}
+				else if (ctrl) this->move_to(this->word_left(d.cursor), shift);
+				else if (d.cursor.x > 0) this->move_to(Place.new(d.cursor.x - 1, d.cursor.y), shift);
+				else if (d.cursor.y > 0) this->move_to(Place.new(d.length(d.cursor.y - 1), d.cursor.y - 1), shift);
+			}
+			is std::data::KeyCodes.RightArrow {
+				if (this->has_selection() and not shift) {
+					var a: Place; var b: Place;
+					this->selection(a, b);
+					this->move_to(b, false);
+				}
+				else if (ctrl) this->move_to(this->word_right(d.cursor), shift);
+				else if (d.cursor.x < d.length(d.cursor.y)) this->move_to(Place.new(d.cursor.x + 1, d.cursor.y), shift);
+				else if (d.cursor.y + 1 < d.count()) this->move_to(Place.new(0, d.cursor.y + 1), shift);
+			}
+			is std::data::KeyCodes.UpArrow {
+				if (alt) this->move_lines(-1);
+				else if (ctrl) this->scroll_to(d.top - 1);
+				else this->move_rows(-1, shift);
+			}
+			is std::data::KeyCodes.DownArrow {
+				if (alt) this->move_lines(1);
+				else if (ctrl) this->scroll_to(d.top + 1);
+				else this->move_rows(1, shift);
+			}
+			is std::data::KeyCodes.PageUp {
+				d.top = std::math::max(d.top - this->text_height() + 1, 0);
+				this->move_rows(-this->text_height() + 1, shift);
+			}
+			is std::data::KeyCodes.PageDown {
+				d.top = std::math::max(std::math::min(d.top + this->text_height() - 1, d.count() - this->text_height()), 0);
+				this->move_rows(this->text_height() - 1, shift);
+			}
+			is std::data::KeyCodes.Home {
+				if (ctrl)
+					this->move_to(Place.new(0, 0), shift);
+				else {
+					// The first character after the indent, then the start of the line.
+					var first: i32 = cast<i32>(__internal::indent_of(d.line(d.cursor.y)).len());
+					this->move_to(Place.new(d.cursor.x == first ? 0 : first, d.cursor.y), shift);
+				}
+			}
+			is std::data::KeyCodes.End {
+				var y: i32 = ctrl ? d.count() - 1 : d.cursor.y;
+				this->move_to(Place.new(d.length(y), y), shift);
+			}
+			is std::data::KeyCodes.Backspace { this->backspace(ctrl); }
+			is std::data::KeyCodes.Delete { this->delete_forward(ctrl); }
+			is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter { this->new_line(); }
+			is std::data::KeyCodes.Tab {
+				if (ctrl or alt)
+					return false;
+				var a: Place; var b: Place;
+				this->selection(a, b);
+				if (shift or a.y != b.y)
+					this->indent_lines(not shift);
+				else
+					this->type(m_settings->indent_unit());
+			}
+			is std::data::KeyCodes.Insert {
+				if (ctrl) this->copy();
+				else if (shift) this->paste();
+				else return false;
+			}
+			else { return false; }
+		}
+		return true;
+	}
+
+	// ---- The mouse ----
+	override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+		if (m_doc == null)
+			return false;
+		var d: ref Document = *m_doc;
+		var bar_x: i32 = m_area.w - 1;
+		var bar_y: i32 = this->has_bottom_bar() ? m_area.h - 1 : -1;
+		switch (e.kind) {
+			is dcurses::MouseKinds.Wheel {
+				if ((e.modifiers & std::KeyModifiers.Shift) != 0) this->scroll_across(d.left - e.steps * 4);
+				else this->scroll_to(d.top - e.steps * 3);
+			}
+			is dcurses::MouseKinds.Released { m_drag = 0; }
+			is dcurses::MouseKinds.Pressed {
+				this->focus();
+				if (e.button == std::MouseButtons.Right) {
+					// On the selection it stays; elsewhere the cursor goes there first.
+					var p: Place = this->place_at(e.x, e.y);
+					var a: Place; var b: Place;
+					this->selection(a, b);
+					if (p.is_before(a) or b.is_before(p))
+						this->move_to(p, false);
+					if (m_menu != null)
+						m_menu->open_at(m_area.x + e.x, m_area.y + e.y + 1);
+					return true;
+				}
+				if (e.button != std::MouseButtons.Left)
+					return false;
+				if (e.x == bar_x) {
+					m_drag = 2;
+					this->bar_to(e.y);
+					return true;
+				}
+				if (e.y == bar_y) {
+					m_drag = 3;
+					this->bar_across(e.x);
+					return true;
+				}
+				m_drag = 1;
+				var p: Place = this->place_at(e.x, e.y);
+				m_lines_mode = e.x < this->gutter() or e.clicks >= 3;
+				if (m_lines_mode) {
+					if ((e.modifiers & std::KeyModifiers.Shift) == 0)
+						d.anchor = Place.new(0, p.y);
+					this->move_to(Place.new(0, p.y + 1 < d.count() ? p.y + 1 : p.y), true);
+					if (p.y + 1 >= d.count())
+						this->move_to(Place.new(d.length(p.y), p.y), true);
+				}
+				else if (e.clicks == 2)
+					this->select_word(p);
+				else
+					this->move_to(p, (e.modifiers & std::KeyModifiers.Shift) != 0);
+			}
+			is dcurses::MouseKinds.Dragged {
+				if (m_drag == 2) { this->bar_to(e.y); return true; }
+				if (m_drag == 3) { this->bar_across(e.x); return true; }
+				if (m_drag != 1)
+					return false;
+				// Past the edges: it scrolls.
+				if (e.y < 0) this->scroll_to(d.top - 1);
+				else if (e.y >= this->text_height()) this->scroll_to(d.top + 1);
+				var p: Place = this->place_at(e.x, std::math::clamp(e.y, 0, this->text_height() - 1));
+				if (m_lines_mode) {
+					var down: bool = p.y >= d.anchor.y;
+					if (down and p.y + 1 < d.count()) this->move_to(Place.new(0, p.y + 1), true);
+					else if (down) this->move_to(Place.new(d.length(p.y), p.y), true);
+					else this->move_to(Place.new(0, p.y), true);
+				}
+				else
+					this->move_to(p, true);
+			}
+			else { return false; }
+		}
+		return true;
+	}
+	priv sub bar_to(var y: i32) {
+		var h: i32 = this->text_height();
+		this->scroll_to(y * std::math::max(m_doc->count() - h / 2, 0) / std::math::max(h - 1, 1));
+	}
+	priv sub bar_across(var x: i32) {
+		var w: i32 = m_area.w - 1;
+		this->scroll_across(x * std::math::max(this->widest() - this->text_width(), 0) / std::math::max(w - 1, 1));
+	}
+
+	// ---- Drawing ----
+	// The bracket at (or just before) the cursor, and the one that matches it: false if there is none.
+	priv sub find_match(var at: ref Place, var match: ref Place) -> bool {
+		var d: ref Document = *m_doc;
+		const OPEN: string = "([{";
+		const CLOSE: string = ")]}";
+		for (var back: i32 = 0; back < 2; back++) {
+			var x: i32 = d.cursor.x - back;
+			if (x < 0 or x >= d.length(d.cursor.y))
+				continue;
+			var c: u8 = d.line(d.cursor.y).at(cast<u32>(x));
+			var kind: i32 = -1;
+			var forward: bool = true;
+			for (var k: i32 = 0; k < 3; k++) {
+				if (c == OPEN[k]) kind = k;
+				if (c == CLOSE[k]) { kind = k; forward = false; }
+			}
+			if (kind < 0)
+				continue;
+			// Only brackets of the code (not in strings, nor comments); at most 300 lines away.
+			var kinds: std::Vector<u8> = d.highlighter.color(d.lines, cast<u32>(d.cursor.y));
+			if (kinds[cast<u32>(x)] != cast<u8>(lumen::Kinds.Bracket) and not d.language.is_empty())
+				continue;
+			at = Place.new(x, d.cursor.y);
+			var depth: i32 = 0;
+			var y: i32 = d.cursor.y;
+			var i: i32 = x;
+			var limit: i32 = 300;
+			while (limit > 0) {
+				const ref line = d.line(y);
+				while (i >= 0 and i < cast<i32>(line.len())) {
+					var ch: u8 = line.at(cast<u32>(i));
+					if ((ch == OPEN[kind] or ch == CLOSE[kind]) and (d.language.is_empty() or kinds[cast<u32>(i)] == cast<u8>(lumen::Kinds.Bracket))) {
+						depth += (ch == OPEN[kind]) == forward ? 1 : -1;
+						if (depth == 0) {
+							match = Place.new(i, y);
+							return true;
+						}
+					}
+					i += forward ? 1 : -1;
+				}
+				y += forward ? 1 : -1;
+				limit--;
+				if (y < 0 or y >= d.count())
+					return false;
+				kinds = d.highlighter.color(d.lines, cast<u32>(y));
+				i = forward ? 0 : d.length(y) - 1;
+			}
+		}
+		return false;
+	}
+
+	override sub draw(var canvas: ref dcurses::Canvas) {
+		var bg: u32 = dcurses::ThemeColors.Background;
+		var text_fg: u32 = dcurses::ThemeColors.Text;
+		canvas.clear(bg);
+		if (m_doc == null) {
+			canvas.text_aligned(0, m_area.h / 2, m_area.w, "Ctrl+N: a new file   Ctrl+O: open one", dcurses::Align.Center, dcurses::ThemeColors.Dim, bg);
+			return;
+		}
+		var d: ref Document = *m_doc;
+		var active: bool = this->has_focus();
+		this->widest();
+		var g: i32 = this->gutter();
+		var w: i32 = this->text_width();
+		var h: i32 = this->text_height();
+		var a: Place; var b: Place;
+		this->selection(a, b);
+		var selecting: bool = not a.is(b);
+		var tab: i32 = m_settings->tab_width;
+		const ref scheme = m_settings->scheme;
+		var bracket: Place(-1, -1);
+		var match: Place(-1, -1);
+		if (not selecting and not this->find_match(bracket, match)) {
+			bracket = Place.new(-1, -1);
+			match = bracket;
+		}
+		for (var row: i32 = 0; row < h; row++) {
+			var y: i32 = d.top + row;
+			if (y >= d.count())
+				break;
+			var current: bool = y == d.cursor.y;
+			var row_bg: u32 = current and not selecting ? cast<u32>(dcurses::ThemeColors.Field) : bg;
+			canvas.fill(0, row, g + w, 1, row_bg);
+			if (m_settings->line_numbers) {
+				var number: std::String;
+				number.add(y + 1);
+				canvas.text_aligned(0, row, g - 1, number, dcurses::Align.End, current ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Dim), row_bg);
+			}
+			const ref line = d.line(y);
+			const ref kinds = d.highlighter.color(d.lines, cast<u32>(y));
+			var n: i32 = cast<i32>(line.len());
+			// Find's text: each place it is on this line.
+			var found: std::Vector<i32>;
+			if (not m_find.empty()) {
+				var at: i32 = line.indexOf(m_find.c_str(), 0);
+				while (at >= 0) {
+					found.push(at);
+					at = line.indexOf(m_find.c_str(), cast<u32>(at) + m_find.len());
+				}
+			}
+			var col: i32 = 0;
+			var f: u32 = 0;
+			for (var i: i32 = 0; i < n and col < d.left + w; i++) {
+				var c: u8 = line.at(cast<u32>(i));
+				var cells: i32 = c == '\t' ? tab - col % tab : 1;
+				var kind: u32 = kinds[cast<u32>(i)];
+				var fg: u32 = scheme.is_set(kind) ? cast<u32>(scheme.colors[kind]) : text_fg;
+				var cell_bg: u32 = row_bg;
+				while (f < found.size() and found[f] + cast<i32>(m_find.len()) <= i)
+					f++;
+				if (f < found.size() and i >= found[f])
+					cell_bg = dcurses::ThemeColors.Track;
+				var chosen: bool = selecting and (Place.new(i, y).is_before(b)) and not Place.new(i, y).is_before(a);
+				if (chosen) {
+					fg = dcurses::ThemeColors.SelectionText;
+					cell_bg = active ? cast<u32>(dcurses::ThemeColors.Selection) : cast<u32>(dcurses::ThemeColors.SelectionInactive);
+				}
+				if ((y == bracket.y and i == bracket.x) or (y == match.y and i == match.x)) {
+					fg = dcurses::ThemeColors.AccentText;
+					cell_bg = dcurses::ThemeColors.Info;
+				}
+				if (c == '\t' or c < ' ')
+					c = ' ';
+				for (var k: i32 = 0; k < cells; k++) {
+					if (col >= d.left and col < d.left + w)
+						canvas.put(g + col - d.left, row, c, fg, cell_bg);
+					col++;
+				}
+			}
+			// The selection goes on to the next line: a cell for the end of this one.
+			if (selecting and y >= a.y and y < b.y and col >= d.left and col < d.left + w)
+				canvas.put(g + col - d.left, row, ' ', dcurses::ThemeColors.SelectionText, active ? cast<u32>(dcurses::ThemeColors.Selection) : cast<u32>(dcurses::ThemeColors.SelectionInactive));
+			if (current and active) {
+				var cx: i32 = this->column(line, d.cursor.x) - d.left;
+				if (cx >= 0 and cx < w)
+					canvas.tint(g + cx, row, 1, dcurses::ThemeColors.AccentText, dcurses::ThemeColors.Accent);
+			}
+		}
+		// The bars.
+		canvas.scroll_bar(m_area.w - 1, 0, h, d.count() + h / 2, h, d.top, bg, active);
+		if (this->has_bottom_bar()) {
+			var bw: i32 = m_area.w - 1;
+			var total: i32 = std::math::max(this->widest(), d.left + w);
+			var size: i32 = std::math::max(bw * w / std::math::max(total, 1), 1);
+			var at: i32 = total <= w ? 0 : (bw - size) * d.left / std::math::max(total - w, 1);
+			for (var x: i32 = 0; x < bw; x++) {
+				var here: bool = x >= at and x < at + size;
+				canvas.put(x, m_area.h - 1, here ? dcurses::Symbols.Full : dcurses::Symbols.Light,
+					here ? (active ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Dim)) : cast<u32>(dcurses::ThemeColors.Track), bg);
+			}
+		}
+	}
+}
