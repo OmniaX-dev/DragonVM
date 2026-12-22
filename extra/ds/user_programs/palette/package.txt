@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: palette
-version: 0.1.0-2
+version: 0.1.0-3
 summary: Shows the 256 colors, and changes them
 depends: libcore, libstd, kernel >= 0.6
 install: programs/palette.drx -> /bin/palette

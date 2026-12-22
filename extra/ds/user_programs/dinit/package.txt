@@ -2,6 +2,6 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dinit
-version: 0.1.0-3
+version: 0.1.0-4
 summary: The first process: starts the shell
 install: programs/dinit.drx -> /boot/dinit
