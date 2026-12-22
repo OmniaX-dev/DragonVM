@@ -178,7 +178,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# What DragonOS's dsc compiles with (each library's package puts it in /lib): the .dlib without
 	# the debugger's disassembly, a third of its size or less.
 	set(GUEST_DLIBS "")
-	foreach(LIB libcore libstd dcurses lumen)
+	foreach(LIB libcore libstd dcurses lumen dragon-sdk)
 		add_custom_command(
 			OUTPUT ${OUT}/lib/guest/${LIB}.dlib
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/lib/guest
@@ -242,7 +242,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -342,6 +342,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/dcurses.dlib /lib/dcurses.dlib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LUMEN_DRL} /lib/lumen.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/lumen.dlib /lib/lumen.dlib
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/dragon-sdk.dlib /lib/dragon-sdk.dlib
 		# dcurses's themes (its package takes them from here).
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/dcurses
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/dcurses/themes

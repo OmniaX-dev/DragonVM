@@ -74,7 +74,7 @@ NAMES=" $(sed 's/#.*//' "$LIST" | tr -s ' \t\r\n' ' ') "
 field() { sed -n "s/^$1:[[:space:]]*//p" "$2" | tr -d '\r'; }
 PACKAGES=()
 FOUND=" "
-for description in "$REPO_ROOT"/extra/ds/libs/*/package.txt "$REPO_ROOT"/extra/ds/dragon-os/package.txt "$PROGRAMS"/*/package.txt; do
+for description in "$REPO_ROOT"/extra/ds/libs/*/package.txt "$REPO_ROOT"/extra/ds/machine/*/package.txt "$REPO_ROOT"/extra/ds/dragon-os/package.txt "$PROGRAMS"/*/package.txt; do
 	name="$(field package "$description")"
 	[[ "$NAMES" == *" $name "* ]] || continue
 	PACKAGES+=("$description")

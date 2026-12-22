@@ -1,0 +1,10 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the library does, raise the version;
+# when it was only compiled again (libcore changed), the number after the "-".
+# It's what the BIOS, Drake and the kernel #import: with it, DragonOS's dsc compiles them too.
+# (It has dragon2's instructions, only in dr::smp, which looks at the CPU first: it stays dvm32.)
+package: dragon-sdk
+version: 0.1.0-1
+summary: The SDK for programs without DragonOS (the BIOS, Drake, the kernel): the hardware and the BIOS's services
+depends: libcore >= 0.6
+install: lib/guest/dragon-sdk.dlib -> /lib/dragon-sdk.dlib

@@ -7296,7 +7296,7 @@ dsc --help
 
 The host's `dsc` does the work, through the [host call device](#vm-hostcall), so the machine file needs `"host_call": { "services": ["dsc"] }`. DragonVM's stock machine has it. A compile takes about as long as starting a program: the host's `dsc` asks for each file it needs, and DragonOS's `dsc` answers with DragonOS's own files. Paths start from the current directory, and the `#include`s and `#import`s are found as on the host.
 
-The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses and lumen. dragon-sdk, for programs without DragonOS, isn't there.
+The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses and lumen. dragon-sdk, for programs without DragonOS, is a package of its own: with `arc -i dragon-sdk`, [the BIOS, Drake and the kernel](#sdk-overview/in-dragonos) compile in DragonOS too.
 
 Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a file aren't there: they would write on the host.
 </script>
@@ -8389,6 +8389,19 @@ drun config/testMachine.dvm hello.drx --boot --screen
 ```
 
 It brings libcore with it. The second sub is only needed if something uses `assert`: the SDK doesn't decide what should happen then.
+
+## In DragonOS
+
+`arc -i dragon-sdk` puts the SDK in `/lib` (without the debugger's part), next to libcore, and DragonOS's [`dsc`](#os-list/dsc) finds it there. Then the BIOS, Drake and the kernel compile in DragonOS, with the same options as the build, and come out the same, byte for byte. Their sources can be in the [host's folder](#vm-shared):
+
+```sh
+cd /mnt/host/extra/ds
+dsc dragon-os/main.ds -o /home/kernel.bin --arch dragon1
+dsc machine/drake/entry.ds -o /home/drake.drx -O --arch dragon1
+dsc machine/bios/entry.ds -o /mnt/host/bios.bin -O --raw --load 0x0 --fixed 16777216,0xFF --rom --arch dragon1
+```
+
+The kernel takes the `--arch` of its [package](#arc-make/the-cpu) (`dragon1` for a `dvm32` one). The BIOS is 16 MiB: the host's folder has room for it, DragonOS's disk may not. It isn't on a new system.
 
 ## What's in it
 
