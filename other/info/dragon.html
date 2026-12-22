@@ -9801,7 +9801,7 @@ A `dcurses::Window(title, width = 0, height = 0)` is a panel over the others, wi
 - `app.run_modal(window)` shows it, and comes back when it's closed, with what `window.close(result)` said. Until then nothing else gets the keyboard or the mouse.
 - `app.show(window)` shows it next to everything else and returns at once. The window has to live as long as it's open.
 
-`move_to(x, y)` (-1: the middle), `set_closable(false)`, `set_movable(false)`, `set_default(button)`: what Enter does.
+`move_to(x, y)` (-1: the middle), `set_closable(false)`, `set_movable(false)`, `set_default(button)`: what Enter does. `set_first_focus(widget)`: what has the keyboard when it opens (otherwise the first widget that takes it). A widget's `focus()` only works once it's on the screen.
 
 ## Menus
 

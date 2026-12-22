@@ -44,6 +44,7 @@ namespace dcurses {
 				this->window = window;
 				m_single_click = true;
 				m_row = -1;
+				this->step(1);								// (the first item is chosen: Enter uses it at once)
 			}
 			priv sub item(var i: i32) -> MenuItem* { return (*this->items)[cast<u32>(i)].get(); }
 			override sub row_count() -> i32 { return cast<i32>(this->items->size()); }

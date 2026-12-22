@@ -24,6 +24,7 @@ namespace dcurses {
 		prot var m_owner: Widget* = null;			// a popup's: gets the mouse where the popup isn't
 		prot var m_wanted: Rect;					// x, y < 0: in the middle; w, h 0: what it needs
 		prot var m_last_focus: Widget* = null;
+		prot var m_first_focus: Widget* = null;		// what gets the keyboard when it opens
 		prot var m_default: Widget* = null;
 		priv var m_drag_x: i32 = -1;
 		priv var m_drag_y: i32 = 0;
@@ -43,6 +44,8 @@ namespace dcurses {
 		sub set_movable(var movable: bool) { m_movable = movable; }
 		// What Enter does when nothing else wants it: a button's click.
 		sub set_default(var widget: ref Widget) { m_default = &widget; }
+		// What has the keyboard when it opens (otherwise: the first widget that takes it).
+		sub set_first_focus(var widget: ref Widget) { m_first_focus = &widget; }
 		sub close(var result: i32 = -1) {
 			m_result = result;
 			m_open = false;
@@ -133,6 +136,7 @@ namespace dcurses {
 			var handler: Handler;
 		};
 		var g_app: App* = null;
+		sub is_shown(var w: Widget*) -> bool { return g_app == null or g_app->is_shown(w); }
 	}
 
 	class App {
@@ -359,7 +363,7 @@ namespace dcurses {
 			__internal::g_layout = 1;
 			__internal::g_changed = 1;
 			__internal::g_grab = null;
-			window.m_last_focus = null;
+			window.m_last_focus = window.m_first_focus;
 			this->restore_focus();
 		}
 		// Shows it, and works only for it until it is closed. What close() got.
@@ -428,6 +432,17 @@ namespace dcurses {
 					this->restore_focus();
 				this->redraw();
 			}
+		}
+		// Is it on the screen: in the root, or in a window that is open?
+		readonly sub is_shown(var w: Widget*) -> bool {
+			var root: Widget* = root_of(w);
+			if (root == &m_root)
+				return true;
+			for (const ref window in m_windows) {
+				if (window == root)
+					return true;
+			}
+			return false;
 		}
 		priv static sub root_of(var w: Widget*) -> Widget* {
 			while (w->m_parent != null)

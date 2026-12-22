@@ -143,9 +143,10 @@ namespace dcurses {
 			return false;
 		}
 		// Takes the keyboard.
+		// (Only for what is on the screen: in a window that isn't open yet, set_first_focus says where it starts.)
 		sub focus() {
 			var old: Widget* = __internal::g_focus;
-			if (old == this)
+			if (old == this or not __internal::is_shown(this))
 				return;
 			__internal::g_focus = this;
 			if (old != null) {
