@@ -1,0 +1,9 @@
+// A library that uses a String (libstd has the same instance of the template, with the same destructors).
+#import("libstd")
+namespace words {
+	sub count(var text: const ref std::String) -> u32 {
+		var t = text.tokenize(" ");
+		return t.count();
+	}
+	sub name() -> std::String { return "words"; }
+}

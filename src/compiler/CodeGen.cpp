@@ -1644,7 +1644,7 @@ namespace dscript
 		resolveStruct(info, id->pos);
 		const bool field = info->field(written) != nullptr;
 		const std::vector<FuncInfo*> subs = field ? std::vector<FuncInfo*>() : methodsOf(info, written);
-		const bool methodTemplate = !field && subs.empty() && m_templates.count(info->name + "::" + written) > 0;
+		const bool methodTemplate = !field && subs.empty() && methodTemplateOwner(info, written) != nullptr;
 		if (!field && subs.empty() && !methodTemplate)
 			return false;
 		for (FuncInfo* f : subs)
@@ -2048,14 +2048,16 @@ namespace dscript
 				check(e->b);
 				if (e->a->type != nullptr && e->a->type->kind == Type::Kind::Struct)
 				{
-					// a[i]: operator[]; its result a pointer: what it points at (a[i] = x works).
+					// a[i]: operator[]; its result a pointer: what it points at (a[i] = x works). A reference is
+					// already that (a ref T* one: the pointer that is there, not what that points at).
 					Type* st = e->a->type;
 					Node* call = new Node();
 					call->kind = NodeKind::Index;
 					call->pos = e->pos;
 					if (!userOperator(call, "operator[]", { e->a, e->b }, true))
 						error(e->pos, "no operator[] for " + st->name() + " (a sub operator[](...) in the struct)");
-					if (call->type != nullptr && call->type->kind == Type::Kind::Pointer && call->type->base->kind != Type::Kind::Void)
+					const bool reference = call->kind == NodeKind::Unary && call->name == "*" && call->a != nullptr && (call->a->callFlags & 16) != 0;
+					if (!reference && call->type != nullptr && call->type->kind == Type::Kind::Pointer && call->type->base->kind != Type::Kind::Void)
 					{
 						const SourcePos pos = e->pos;
 						*e = Node();
@@ -3100,7 +3102,7 @@ namespace dscript
 		f->decl = d;
 		f->external = cls->external != 0;
 		f->defined = true;
-		f->instance = m_instanceOrigin.count(info->name) > 0;
+		f->instance = ofInstance(info->name);
 		if (m_names.count(d->name) == 0)
 			m_names[d->name] = "a sub";
 		m_funcs[d->name].push_back(f);
@@ -3210,6 +3212,20 @@ namespace dscript
 				l_throws(other) + " (throws is part of a sub's type: they must match)");
 		}
 		return true;
+	}
+
+	// The struct whose method template name is, called on info: info itself, or the nearest class it
+	// extends (nullptr: there is none, or an ordinary sub of that name).
+	StructInfo* CodeGen::methodTemplateOwner(StructInfo* info, const std::string& name)
+	{
+		if (!methodsOf(info, name).empty())
+			return nullptr;
+		for (StructInfo* s = info; s != nullptr; s = s->base)
+		{
+			if (m_templates.count(s->name + "::" + name) > 0)
+				return s;
+		}
+		return nullptr;
 	}
 
 	std::vector<FuncInfo*> CodeGen::methodsOf(StructInfo* info, const std::string& name)
@@ -3678,6 +3694,25 @@ namespace dscript
 		return it->second[0];
 	}
 
+	// Is this struct a template's instance, or in one (std::BasicString<A>::Tokens)?
+	bool CodeGen::ofInstance(const std::string& name) const
+	{
+		int depth = 0;
+		for (size_t i = 0; i <= name.size(); i++)
+		{
+			if (i == name.size() || (depth == 0 && name.compare(i, 2, "::") == 0))
+			{
+				if (m_instanceOrigin.count(name.substr(0, i)) > 0)
+					return true;
+			}
+			else if (name[i] == '<')
+				depth++;
+			else if (name[i] == '>')
+				depth--;
+		}
+		return false;
+	}
+
 	// A struct whose fields (or base) have destructors gets del() (it destroys them).
 	void CodeGen::implicitDestructor(StructInfo* info)
 	{
@@ -3727,7 +3762,7 @@ namespace dscript
 		f->decl = d;
 		f->external = cls->external != 0;
 		f->defined = true;
-		f->instance = m_instanceOrigin.count(info->name) > 0;
+		f->instance = ofInstance(info->name);
 		if (m_names.count(d->name) == 0)
 			m_names[d->name] = "a sub";
 		m_funcs[d->name].push_back(f);
@@ -5034,7 +5069,7 @@ namespace dscript
 		resolveStruct(info, callee->pos);
 		if (info->field(callee->name) != nullptr)
 			return;		// a sub pointer field
-		if (m_funcs.count(info->name + "::" + callee->name) == 0 && m_templates.count(info->name + "::" + callee->name) > 0)
+		if (StructInfo* owner = methodTemplateOwner(info, callee->name))
 		{
 			// A method template: its instance for the arguments (x.map<f32>(...), or deduced).
 			for (Node* arg : e->list)
@@ -5045,8 +5080,8 @@ namespace dscript
 				resolveTypeNames(ta, m_func != nullptr ? m_func->decl->scope : std::string());
 				explicitArgs.push_back(templateArgument(ta));
 			}
-			const std::string inst = instantiate(info->name + "::" + callee->name, explicitArgs, &e->list, info, callee->namePos, false);
-			callee->name = inst.substr(info->name.size() + 2);
+			const std::string inst = instantiate(owner->name + "::" + callee->name, explicitArgs, &e->list, owner, callee->namePos, false);
+			callee->name = inst.substr(owner->name.size() + 2);
 			callee->templateArgs.clear();
 		}
 		const std::string method = info->name + "::" + callee->name;
@@ -6620,8 +6655,8 @@ namespace dscript
 				return true;
 			}
 			case TypeSyntax::Kind::Pointer:
-				if (p->isRef)
-					return unify(p->base, actual, def, args, fromLiteral, why);		// (ref T: from the argument's own type)
+				if (p->isRef)		// (ref T: from the argument's own type; in a sub's type, from its parameter's)
+					return unify(p->base, actual->isReference() ? actual->base : actual, def, args, fromLiteral, why);
 				if (actual->kind == Type::Kind::Pointer || actual->kind == Type::Kind::Array)
 					return unify(p->base, actual->base, def, args, fromLiteral, why);
 				return true;
@@ -6658,8 +6693,19 @@ namespace dscript
 					actual = actual->base;
 				if (actual->kind != Type::Kind::Function)
 					return true;
-				for (size_t i = 0; i < p->params.size() && i < actual->params.size(); i++)
+				if (p->params.size() != actual->params.size())
 				{
+					why = "a sub with " + std::to_string(p->params.size()) + " parameters is needed, not " + actual->name();
+					return false;
+				}
+				for (size_t i = 0; i < p->params.size(); i++)
+				{
+					// (sub(ref T) and sub(T*) are different types: no conversion between them)
+					if (p->params[i]->kind == TypeSyntax::Kind::Pointer && p->params[i]->isRef != actual->params[i]->isReference())
+					{
+						why = "a sub whose parameter " + std::to_string(i + 1) + " is " + (p->params[i]->isRef ? "a reference" : "a pointer") + " is needed, not " + actual->name();
+						return false;
+					}
 					if (!unify(p->params[i], actual->params[i], def, args, fromLiteral, why))
 						return false;
 				}
@@ -6905,9 +6951,9 @@ namespace dscript
 			shortName += ">";
 		}
 		const std::string full = def->scope.empty() ? shortName : def->scope + "::" + shortName;
-		// (overloaded subs of one template: one instance name, each instantiated when one of its calls
-		// needs it)
-		const std::string key = ent.isStruct ? full : full + "#" + std::to_string(m.c.entity);
+		// (overloaded subs, of one template or of several with one name: one instance name, each
+		// instantiated when one of its calls needs it)
+		const std::string key = ent.isStruct ? full : full + "#" + std::to_string(m.c.entity) + "#" + posString(def->pos);
 		// An alias template's instance is the type it names: a struct's name for a struct (so that
 		// Name<...> works wherever a struct instance does), else the alias's own (see templateType).
 		auto l_result = [&](const std::string& n) -> std::string {

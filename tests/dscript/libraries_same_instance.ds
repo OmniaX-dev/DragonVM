@@ -1,0 +1,13 @@
+// expect-rv: 0
+// dsc-lib: libs/words.ds
+// Two libraries (libstd and words) with the same instance of a template (std::String), whose nested struct has a
+// destructor that the compiler makes: the program links both.
+#import("libstd")
+#import("words")
+#include(check.ds)
+
+sub main() -> i32 {
+	var f: sub(const ref std::String) -> u32 = words::count;
+	check(1, f != null);
+	return result();
+}

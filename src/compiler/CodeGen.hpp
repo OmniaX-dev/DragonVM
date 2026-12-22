@@ -341,6 +341,8 @@ namespace dscript
 			// The methods named `name` a struct has: its own, then those it inherits (from its base
 			// classes and its interfaces) that it does not override. Constructors: only its own.
 			std::vector<FuncInfo*> methodsOf(StructInfo* info, const std::string& name);
+			bool ofInstance(const std::string& name) const;
+			StructInfo* methodTemplateOwner(StructInfo* info, const std::string& name);
 			// X::m with X a struct: X (and m), or nullptr.
 			StructInfo* qualifierStruct(const std::string& name, std::string* member = nullptr);
 			// A static field / constant a class has, maybe inherited: its full name, or "".

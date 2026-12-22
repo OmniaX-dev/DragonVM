@@ -43,7 +43,7 @@ namespace std {
 			priv sub new(var o: const ref Ptr<T>) { }      // no copies (moves still work)
 			sub del() {
 				if (this->m_ptr == null) return;
-				if constexpr (has_method(T, del)) this->m_ptr->del();
+				this->m_ptr->del();
 				free(this->m_ptr);
 				this->m_ptr = null;
 			}
@@ -65,8 +65,7 @@ namespace std {
 	template(T) { sub new() -> Ptr<T> {
 			var p: T* = cast<T*>(malloc(sizeof(T)));
 			if (not p) return Ptr<T>.new(null);
-			if constexpr (has_method(T, new)) p->new();
-			else std::memset(p, 0, sizeof(T));
+			p->new();										// (without a constructor: its fields' default values, and a class's tables)
 			return Ptr<T>.new(p);
 		}
 	}

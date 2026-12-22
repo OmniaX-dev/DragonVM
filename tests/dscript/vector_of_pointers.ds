@@ -1,0 +1,30 @@
+// expect-rv: 0
+// v[i] on a vector of pointers is the pointer (operator[] gives a reference to it): it can be used,
+// changed, compared and passed on.
+#include(check.ds)
+#import("libcore")
+
+struct Heap {
+	static sub alloc(var size: u32) -> void* { return Heap::take(size); }
+	static sub take(var size: u32) -> void* { var at: u8* = &s_bytes[s_used]; s_used += (size + 3) & ~3u; return at; }
+	static sub free(var p: void*) { }
+	static var s_bytes: u8[2048];
+	static var s_used: u32;
+};
+struct A { var n: i32; sub twice() -> i32 { return this->n * 2; } };
+sub number(var a: A*) -> i32 { return a->n; }
+
+sub main() -> i32 {
+	var a: A; var b: A;
+	a.n = 3; b.n = 4;
+	var v: std::BasicVector<A*, Heap>;
+	v.push(&a);
+	v.push(&b);
+	check(1, v[0]->n == 3 and v[1]->twice() == 8);
+	v[0]->n = 5;
+	check(2, a.n == 5 and number(v[0]) == 5);
+	v[0] = &b;
+	check(3, v[0] == v[1] and v[0]->n == 4);
+	check(4, (*v[1]).n == 4 and v.back()->n == 4);
+	return result();
+}

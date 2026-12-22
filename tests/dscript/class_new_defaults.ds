@@ -1,0 +1,14 @@
+// expect-rv: 0
+// p->new() on a class without a constructor: its default values and its table (what std::new does).
+#include(check.ds)
+abstract class Base { pure sub kind() -> i32; var n: i32 = 7; }
+class Plain ex Base { var on: bool = true; override sub kind() -> i32 { return 3; } }
+template(T) { sub build(var where: void*) -> T* { var p: T* = cast<T*>(where); p->new(); return p; } }
+sub main() -> i32 {
+	var room: u32[8];
+	for (ref r in room) r = 0xFFFFFFFF;
+	var p: Plain* = build<Plain>(&room[0]);
+	var b: Base* = p;
+	check(1, b->kind() == 3 and b->n == 7 and p->on);
+	return result();
+}

@@ -1,0 +1,41 @@
+// expect-rv: 0
+// Method templates are inherited like the other methods: called on an object of a derived class, through
+// a pointer, and by name inside the derived class.
+#include(check.ds)
+
+class Base {
+	priv var m_total: i32 = 0;
+	template(T) { sub add(var v: T) -> T { this->m_total += cast<i32>(v); return v; } }
+	template(T) { sub call(var target: ref T, var handler: sub(ref T)) { handler(target); } }
+	template(T) { sub call(var target: ref T, var handler: sub(T*)) { handler(&target); } }
+	readonly sub total() -> i32 { return this->m_total; }
+	virt sub kind() -> i32 { return 1; }
+}
+class Middle ex Base {
+	override sub kind() -> i32 { return 2; }
+}
+class Derived ex Middle {
+	var x: i32 = 0;
+	sub triple() { x *= 3; }
+	sub both() { add(cast<u8>(5)); this->add<i32>(6); }
+}
+class Own ex Base {
+	sub add(var v: i32) -> i32 { return v * 100; }		// (an ordinary one closer goes first)
+}
+
+sub main() -> i32 {
+	var d: Derived();
+	check(1, d.add(3) == 3 and d.total() == 3);
+	var p: Derived* = &d;
+	p->add<u16>(4);
+	check(2, d.total() == 7);
+	d.both();
+	check(3, d.total() == 18);
+	d.call(d, sub(var o: ref Derived) { o.x = o.kind(); });
+	check(4, d.x == 2);
+	d.call(d, Derived::triple);								// (a method: a sub with a pointer first)
+	check(6, d.x == 6);
+	var o: Own();
+	check(5, o.add(2) == 200 and o.total() == 0);
+	return result();
+}
