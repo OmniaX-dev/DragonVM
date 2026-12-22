@@ -1,0 +1,561 @@
+// Rows, one of them chosen: ListBox, Table, Tree, and LogView, which only shows them.
+#include(buttons.ds)
+
+namespace dcurses {
+	// What they have in common: the chosen row, scrolling, the keys and the mouse. (For a list whose rows come from
+	// somewhere else, extend it: row_count and draw_row are enough.)
+	abstract class RowList ex Widget {
+		prot var m_row: i32 = 0;
+		prot var m_top: i32 = 0;
+		prot var m_header: i32 = 0;						// rows above the others
+		prot var m_chooses: bool = true;				// (false: nothing is chosen, it only scrolls)
+		prot var m_follow: bool = false;				// the last row stays in sight
+		prot var m_bar: bool = false;
+		prot var m_single_click: bool = false;			// one click is enough to use a row
+
+		pure sub row_count() -> i32;
+		// Row i, on the line y of the canvas, that wide. (Its background is there.)
+		pure sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32);
+		virt sub draw_header(var canvas: ref Canvas, var width: i32) { }
+		virt sub on_header(var x: i32) { }
+
+		// The chosen row (-1: there are none).
+		readonly virt sub selected() -> i32 { return m_row; }
+		virt sub select(var row: i32) { this->go(row, false); }
+		prot readonly inline sub shown() -> i32 { return std::math::max(m_area.h - m_header, 1); }
+		prot sub go(var row: i32, var by_user: bool) {
+			var n: i32 = this->row_count();
+			row = n == 0 ? -1 : std::math::clamp(row, 0, n - 1);
+			if (row >= 0 and not m_area.is_empty()) {
+				if (row < m_top) m_top = row;
+				if (row >= m_top + this->shown()) m_top = row - this->shown() + 1;
+			}
+			this->invalidate();
+			if (row == m_row)
+				return;
+			m_row = row;
+			if (by_user)
+				m_on_change.call();
+		}
+		prot sub scroll_to(var top: i32) {
+			var most: i32 = std::math::max(this->row_count() - this->shown(), 0);
+			m_top = std::math::clamp(top, 0, most);
+			m_follow = m_top == most;
+			this->invalidate();
+		}
+		override sub wanted_height(var width: i32) -> i32 { return -1; }
+		override sub can_focus() -> bool { return true; }
+		override sub layout() {
+			if (m_chooses and m_row >= 0 and m_row >= m_top + this->shown())
+				m_top = m_row - this->shown() + 1;
+			m_top = std::math::clamp(m_top, 0, std::math::max(this->row_count() - this->shown(), 0));
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			var by: i32 = 0;
+			switch (e.code) {
+				is std::data::KeyCodes.UpArrow { by = -1; }
+				is std::data::KeyCodes.DownArrow { by = 1; }
+				is std::data::KeyCodes.PageUp { by = -std::math::max(this->shown() - 1, 1); }
+				is std::data::KeyCodes.PageDown { by = std::math::max(this->shown() - 1, 1); }
+				is std::data::KeyCodes.Home { by = -0x1000000; }
+				is std::data::KeyCodes.End { by = 0x1000000; }
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (not m_chooses or m_row < 0 or not m_on_activate.is_set())
+						return false;
+					m_on_activate.call();
+					return true;
+				}
+				else { return false; }
+			}
+			if (m_chooses) this->go(m_row + by, true);
+			else this->scroll_to(m_top + by);
+			return true;
+		}
+		// A click on a row's text (Tree: opens it). true: that's all it does.
+		virt sub on_row_click(var i: i32, var x: i32) -> bool { return false; }
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			switch (e.kind) {
+				is MouseKinds.Wheel { this->scroll_to(m_top - e.steps * 3); return true; }
+				is MouseKinds.Released {
+					var click: bool = m_single_click and not m_bar and e.y >= m_header and e.y < m_area.h and e.x >= 0 and e.x < m_area.w
+						and m_top + e.y - m_header == m_row;
+					m_bar = false;
+					if (click)
+						m_on_activate.call();
+					return true;
+				}
+				is MouseKinds.Moved {
+					if (m_single_click and e.y >= m_header and m_top + e.y - m_header < this->row_count())
+						this->go(m_top + e.y - m_header, true);
+					return true;
+				}
+				is MouseKinds.Pressed or MouseKinds.Dragged {
+					if (e.kind == MouseKinds.Pressed) {
+						if (e.button != std::MouseButtons.Left)
+							return false;
+						m_bar = e.x == m_area.w - 1 and this->row_count() > this->shown();
+						if (e.y < m_header) {
+							this->on_header(e.x);
+							return true;
+						}
+					}
+					var y: i32 = e.y - m_header;
+					if (m_bar)
+						this->scroll_to(y * (this->row_count() - this->shown()) / std::math::max(this->shown() - 1, 1));
+					else if (m_chooses and m_top + y < this->row_count()) {
+						this->go(m_top + y, true);
+						if (e.kind == MouseKinds.Pressed and not this->on_row_click(m_row, e.x) and e.clicks == 2 and not m_single_click)
+							m_on_activate.call();
+					}
+					return true;
+				}
+				else { return false; }
+			}
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var back: u32 = this->background();
+			var active: bool = this->has_focus();
+			var n: i32 = this->row_count();
+			var bar: bool = n > this->shown();
+			var w: i32 = m_area.w - (bar ? 1 : 0);
+			canvas.clear(back);
+			if (m_header > 0)
+				this->draw_header(canvas, w);
+			for (var y: i32 = 0; y < this->shown() and m_top + y < n; y++) {
+				var i: i32 = m_top + y;
+				var bg: u32 = back;
+				var fg: u32 = this->text_color();
+				if (m_chooses and i == m_row) {
+					bg = active ? ThemeColors.Selection : ThemeColors.SelectionInactive;
+					if (active)
+						fg = ThemeColors.SelectionText;
+					canvas.fill(0, m_header + y, w, 1, bg);
+				}
+				this->draw_row(canvas, i, m_header + y, w, fg, bg);
+			}
+			if (bar)
+				canvas.scroll_bar(m_area.w - 1, m_header, m_area.h - m_header, n, this->shown(), m_top, back, active);
+		}
+	}
+
+	class ListBox ex RowList {
+		priv var m_items: std::Vector<std::String>;
+		priv var m_marks: std::Vector<u8>;
+		priv var m_colors: std::Vector<u32>;
+		priv var m_multi: bool = false;
+		sub add(var text: const ref std::String, var color: u32 = ThemeColors.Text) -> ref ListBox {
+			m_items.push(text);
+			m_marks.push(0);
+			m_colors.push(color);
+			if (m_row < 0)
+				m_row = 0;
+			this->content_changed();
+			return *this;
+		}
+		sub set_items(var items: const ref std::Vector<std::String>) {
+			this->remove_all();
+			for (const ref item in items)
+				this->add(item);
+		}
+		sub remove_at(var i: u32) {
+			m_items.erase(i);
+			m_marks.erase(i);
+			m_colors.erase(i);
+			this->go(m_row, false);
+			this->content_changed();
+		}
+		sub remove_all() {
+			m_items.clear();
+			m_marks.clear();
+			m_colors.clear();
+			m_row = -1;
+			m_top = 0;
+			this->content_changed();
+		}
+		sub set_item(var i: u32, var text: const ref std::String) { m_items[i] = text; this->invalidate(); }
+		readonly inline sub item(var i: u32) -> const ref std::String { return m_items[i]; }
+		// The chosen one's text ("": there is none).
+		readonly sub selected_text() -> std::String { return m_row < 0 or m_row >= cast<i32>(m_items.size()) ? "" : m_items[cast<u32>(m_row)].c_str(); }
+		// Each one has a mark, which the space bar or a click on it changes.
+		sub set_multiple(var multiple: bool) { m_multi = multiple; this->invalidate(); }
+		readonly inline sub is_marked(var i: u32) -> bool { return m_marks[i] != 0; }
+		sub mark(var i: u32, var marked: bool) { m_marks[i] = marked ? 1 : 0; this->invalidate(); }
+		priv sub toggle(var i: i32) {
+			m_marks[cast<u32>(i)] = m_marks[cast<u32>(i)] == 0 ? 1 : 0;
+			this->invalidate();
+			m_on_change.call();
+		}
+		override sub row_count() -> i32 { return cast<i32>(m_items.size()); }
+		override sub wanted_width() -> i32 {
+			var most: i32 = 0;
+			for (const ref item in m_items)
+				most = std::math::max(most, cast<i32>(item.len()));
+			return most + 2 + (m_multi ? 4 : 0);
+		}
+		override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32) {
+			var x: i32 = 1;
+			var n: u32 = cast<u32>(i);
+			if (m_multi) {
+				canvas.text(x, y, "[ ]", this->text_color(ThemeColors.Dim), bg);
+				if (m_marks[n] != 0)
+					canvas.put(x + 1, y, Symbols.Check, this->text_color(ThemeColors.Good), bg);
+				x += 4;
+			}
+			canvas.text(x, y, m_items[n], m_colors[n] == cast<u32>(ThemeColors.Text) ? fg : m_colors[n], bg, width - x);
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			if (m_multi and e.code == std::data::KeyCodes.Spacebar and m_row >= 0) {
+				this->toggle(m_row);
+				return true;
+			}
+			return RowList::on_key(e);
+		}
+		override sub on_row_click(var i: i32, var x: i32) -> bool {
+			if (not m_multi or x < 1 or x > 3)
+				return false;
+			this->toggle(i);
+			return true;
+		}
+		// A letter: the next one that starts with it.
+		override sub on_text(var c: u8) -> bool {
+			var n: i32 = this->row_count();
+			var wanted: u8 = c >= 'A' and c <= 'Z' ? cast<u8>(c + 32) : c;
+			for (var k: i32 = 1; k <= n; k++) {
+				var i: i32 = (m_row + k) % n;
+				ref item = m_items[cast<u32>(i)];
+				if (item.empty())
+					continue;
+				var first: u8 = item[0];
+				if (first == wanted or (first >= 'A' and first <= 'Z' and first + 32 == wanted)) {
+					this->go(i, true);
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	// Rows with columns:
+	//     table.add_column("Name", dcurses::part(1));
+	//     table.add_column("Size", dcurses::fixed(8), dcurses::Align.End);
+	//     var row: u32 = table.add_row();
+	//     table.set(row, 0, "notes.txt");
+	// The rows keep their numbers, however the table is sorted.
+	class Table ex RowList {
+		struct Column { var title: std::String; var width: Size; var align: Align; var x: i32; var w: i32; };
+		priv var m_columns: std::Vector<Column>;
+		priv var m_cells: std::Vector<std::String>;
+		priv var m_colors: std::Vector<u32>;			// (of each cell)
+		priv var m_order: std::Vector<u32>;				// the row on each line
+		priv var m_sort: i32 = -1;
+		priv var m_down: bool = false;
+		priv var m_sortable: bool = false;
+
+		sub new() { m_header = 1; }
+		sub add_column(var title: const ref std::String, var width: const ref Size, var align: Align = Align.Start) -> ref Table {
+			var c: Column;
+			c.title = title;
+			c.width = width;
+			c.align = align;
+			m_columns.push(c);
+			this->request_layout();
+			return *this;
+		}
+		sub add_row() -> u32 {
+			var row: u32 = m_order.size();
+			for (var i: u32 = 0; i < m_columns.size(); i++) {
+				m_cells.push("");
+				m_colors.push(ThemeColors.Text);
+			}
+			m_order.push(row);
+			if (m_row < 0)
+				m_row = 0;
+			this->invalidate();
+			return row;
+		}
+		sub set(var row: u32, var column: u32, var text: const ref std::String) {
+			ref cell = m_cells[row * m_columns.size() + column];
+			if (cell == text)
+				return;
+			cell = text;
+			this->invalidate();
+		}
+		sub set_color(var row: u32, var column: u32, var color: u32) { m_colors[row * m_columns.size() + column] = color; this->invalidate(); }
+		readonly inline sub cell(var row: u32, var column: u32) -> const ref std::String { return m_cells[row * m_columns.size() + column]; }
+		sub remove_all() {
+			m_cells.clear();
+			m_colors.clear();
+			m_order.clear();
+			m_row = -1;
+			m_top = 0;
+			this->invalidate();
+		}
+		// The rows by this column (numbers by their value). After changing cells: again.
+		sub sort(var column: i32, var descending: bool = false) {
+			var chosen: i32 = this->selected();
+			m_sort = column;
+			m_down = descending;
+			var n: u32 = m_order.size();
+			if (column < 0) {
+				for (var i: u32 = 0; i < n; i++)
+					m_order[i] = i;
+			}
+			else {
+				// (a column of numbers is by their value: each one is read once)
+				var numbers: std::Vector<i32>;
+				var texts: std::Vector<string>;
+				for (var i: u32 = 0; i < n; i++) {
+					ref text = this->cell(i, cast<u32>(column));
+					var value: i32 = 0;
+					texts.push(text.c_str());
+					if (numbers.size() == i and std::atoi(text.c_str(), &value))
+						numbers.push(value);
+				}
+				var by_value: bool = numbers.size() == n;
+				var gap: u32 = 1;
+				while (gap < n / 3)
+					gap = gap * 3 + 1;
+				while (gap > 0) {
+					for (var i: u32 = gap; i < n; i++) {
+						var row: u32 = m_order[i];
+						var k: u32 = i;
+						while (k >= gap) {
+							var other: u32 = m_order[k - gap];
+							var c: i32 = 0;
+							if (by_value)
+								c = numbers[row] < numbers[other] ? -1 : (numbers[row] > numbers[other] ? 1 : 0);
+							else
+								c = std::strcmp(texts[row], texts[other]);
+							if (c == 0 ? row > other : (descending ? c < 0 : c > 0))
+								break;
+							m_order[k] = other;
+							k -= gap;
+						}
+						m_order[k] = row;
+					}
+					gap /= 3;
+				}
+			}
+			if (chosen >= 0)
+				this->select(chosen);
+			this->invalidate();
+		}
+		// A click on a column's title sorts by it (again: the other way round).
+		sub set_sortable(var sortable: bool) { m_sortable = sortable; }
+		override readonly sub selected() -> i32 { return m_row < 0 or m_row >= cast<i32>(m_order.size()) ? -1 : cast<i32>(m_order[cast<u32>(m_row)]); }
+		override sub select(var row: i32) { this->go(m_order.find(cast<u32>(row)), false); }
+		override sub row_count() -> i32 { return cast<i32>(m_order.size()); }
+		// (All of the width: fixed ones first, the others share what is left.)
+		override sub layout() {
+			RowList::layout();
+			var room: i32 = m_area.w - 2 - (cast<i32>(m_columns.size()) - 1) * 2;
+			var left: i32 = room;
+			var parts: i32 = 0;
+			for (ref c in m_columns) {
+				c.w = c.width.kind == SizeKinds.Fixed ? c.width.value : (c.width.kind == SizeKinds.Percent ? room * c.width.value / 100 : -1);
+				if (c.w >= 0) left -= c.w;
+				else parts += std::math::max(c.width.value, 1);
+			}
+			left = std::math::max(left, 0);
+			var x: i32 = 1;
+			for (ref c in m_columns) {
+				if (c.w < 0) {
+					var p: i32 = std::math::max(c.width.value, 1);
+					c.w = left * p / parts;
+					left -= c.w;
+					parts -= p;
+				}
+				c.x = x;
+				x += c.w + 2;
+			}
+		}
+		override sub draw_header(var canvas: ref Canvas, var width: i32) {
+			var bg: u32 = ThemeColors.Bar;
+			canvas.fill(0, 0, m_area.w, 1, bg);
+			for (var i: u32 = 0; i < m_columns.size(); i++) {
+				ref c = m_columns[i];
+				var sorted: bool = cast<i32>(i) == m_sort;
+				var title: std::String = c.title;
+				if (sorted)
+					title.addChar(m_down ? cast<u8>(Symbols.Down) : cast<u8>(Symbols.Up));
+				canvas.text_aligned(c.x, 0, c.w, title, c.align, sorted ? ThemeColors.BarKey : ThemeColors.BarText, bg);
+			}
+		}
+		override sub on_header(var x: i32) {
+			if (not m_sortable)
+				return;
+			for (var i: u32 = 0; i < m_columns.size(); i++) {
+				if (x >= m_columns[i].x and x < m_columns[i].x + m_columns[i].w)
+					this->sort(cast<i32>(i), cast<i32>(i) == m_sort and not m_down);
+			}
+		}
+		override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32) {
+			var first: u32 = m_order[cast<u32>(i)] * m_columns.size();
+			for (var k: u32 = 0; k < m_columns.size(); k++) {
+				var color: u32 = m_colors[first + k];
+				canvas.text_aligned(m_columns[k].x, y, std::math::min(m_columns[k].w, width - m_columns[k].x), m_cells[first + k], m_columns[k].align,
+					color == cast<u32>(ThemeColors.Text) ? fg : color, bg);
+			}
+		}
+	}
+
+	// Rows with others under them, which open and close (right, left, the space bar, a click on the arrow).
+	//     var src: i32 = tree.add("src");
+	//     tree.add("main.ds", src);
+	class Tree ex RowList {
+		struct Node { var text: std::String; var parent: i32; var depth: i32; var first: i32; var last: i32; var next: i32; var open: bool; };
+		priv var m_nodes: std::Vector<Node>;
+		priv var m_seen: std::Vector<i32>;				// the node on each line
+		priv var m_first: i32 = -1;
+		priv var m_last: i32 = -1;
+
+		// Its number. parent -1: not under another one.
+		sub add(var text: const ref std::String, var parent: i32 = -1, var open: bool = true) -> i32 {
+			var n: Node;
+			var id: i32 = cast<i32>(m_nodes.size());
+			n.text = text;
+			n.parent = parent;
+			n.depth = parent < 0 ? 0 : m_nodes[cast<u32>(parent)].depth + 1;
+			n.first = n.last = n.next = -1;
+			n.open = open;
+			m_nodes.push(n);
+			ref last = *(parent < 0 ? &m_last : &m_nodes[cast<u32>(parent)].last);
+			if (last >= 0) m_nodes[cast<u32>(last)].next = id;
+			else if (parent < 0) m_first = id;
+			else m_nodes[cast<u32>(parent)].first = id;
+			last = id;
+			this->list();
+			return id;
+		}
+		sub remove_all() {
+			m_nodes.clear();
+			m_first = m_last = -1;
+			m_top = 0;
+			this->list();
+		}
+		readonly inline sub text(var node: i32) -> const ref std::String { return m_nodes[cast<u32>(node)].text; }
+		readonly inline sub parent_of(var node: i32) -> i32 { return m_nodes[cast<u32>(node)].parent; }
+		readonly inline sub is_open(var node: i32) -> bool { return m_nodes[cast<u32>(node)].open; }
+		sub set_open(var node: i32, var open: bool) {
+			m_nodes[cast<u32>(node)].open = open;
+			this->list();
+		}
+		// The nodes, not the lines.
+		override readonly sub selected() -> i32 { return m_row < 0 or m_row >= cast<i32>(m_seen.size()) ? -1 : m_seen[cast<u32>(m_row)]; }
+		override sub select(var node: i32) {
+			for (var p: i32 = this->parent_of(node); p >= 0; p = this->parent_of(p))
+				m_nodes[cast<u32>(p)].open = true;
+			this->list();
+			this->go(m_seen.find(node), false);
+		}
+		priv sub list() {
+			m_seen.clear();
+			var i: i32 = m_first;
+			while (i >= 0) {
+				m_seen.push(i);
+				ref n = m_nodes[cast<u32>(i)];
+				if (n.first >= 0 and n.open) {
+					i = n.first;
+					continue;
+				}
+				while (i >= 0 and m_nodes[cast<u32>(i)].next < 0)
+					i = m_nodes[cast<u32>(i)].parent;
+				if (i >= 0)
+					i = m_nodes[cast<u32>(i)].next;
+			}
+			m_row = std::math::clamp(m_row, m_seen.empty() ? -1 : 0, cast<i32>(m_seen.size()) - 1);
+			this->layout();
+			this->invalidate();
+		}
+		override sub row_count() -> i32 { return cast<i32>(m_seen.size()); }
+		override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32) {
+			var id: i32 = m_seen[cast<u32>(i)];
+			ref n = m_nodes[cast<u32>(id)];
+			var x: i32 = 1 + n.depth * 2;
+			// (the lines that go on to the next one of each level above)
+			var up: i32 = n.parent;
+			for (var d: i32 = n.depth - 1; d > 0; d--) {
+				if (m_nodes[cast<u32>(up)].next >= 0)
+					canvas.put(1 + d * 2, y, 0xB3, ThemeColors.Border, bg);
+				up = m_nodes[cast<u32>(up)].parent;
+			}
+			if (n.first >= 0)
+				canvas.put(x, y, n.open ? cast<u8>(Symbols.Down) : cast<u8>(Symbols.Right), this->text_color(ThemeColors.Accent), bg);
+			else if (n.depth > 0) {
+				canvas.put(x, y, n.next >= 0 ? 0xC3 : 0xC0, ThemeColors.Border, bg);
+				canvas.put(x + 1, y, 0xC4, ThemeColors.Border, bg);
+			}
+			canvas.text(x + 2, y, n.text, fg, bg, width - x - 2);
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			var id: i32 = this->selected();
+			if (id >= 0) {
+				ref n = m_nodes[cast<u32>(id)];
+				if (e.code == std::data::KeyCodes.RightArrow and n.first >= 0) {
+					if (n.open) this->go(m_row + 1, true);
+					else this->set_open(id, true);
+					return true;
+				}
+				if (e.code == std::data::KeyCodes.LeftArrow and ((n.first >= 0 and n.open) or n.parent >= 0)) {
+					if (n.first >= 0 and n.open) this->set_open(id, false);
+					else this->go(m_seen.find(n.parent), true);
+					return true;
+				}
+				if (e.code == std::data::KeyCodes.Spacebar and n.first >= 0) {
+					this->set_open(id, not n.open);
+					return true;
+				}
+			}
+			return RowList::on_key(e);
+		}
+		override sub on_row_click(var i: i32, var x: i32) -> bool {
+			var id: i32 = m_seen[cast<u32>(i)];
+			ref n = m_nodes[cast<u32>(id)];
+			if (n.first < 0 or x != 1 + n.depth * 2)
+				return false;
+			this->set_open(id, not n.open);
+			return true;
+		}
+	}
+
+	// Lines that come one after the other; the last ones are seen, unless the user looks at others. Only the newest
+	// lines are kept (set_max_lines). From any thread: add.
+	class LogView ex RowList {
+		struct Line { var text: std::String; var color: u32; };
+		priv var m_lines: std::Vector<Line>;
+		priv var m_most: u32;
+		sub new(var max_lines: u32 = 500) { m_most = max_lines; m_chooses = false; m_follow = true; m_row = -1; }
+		sub add(var text: const ref std::String, var color: u32 = ThemeColors.Text) {
+			var guard: Guard(__internal::g_mutex);
+			var l: Line;
+			l.text = text;
+			l.color = color;
+			if (m_lines.size() >= m_most) {
+				m_lines.erase(0);
+				if (not m_follow and m_top > 0)
+					m_top--;
+			}
+			m_lines.push(l);
+			this->invalidate();
+		}
+		sub remove_all() {
+			var guard: Guard(__internal::g_mutex);
+			m_lines.clear();
+			m_top = 0;
+			m_follow = true;
+			this->invalidate();
+		}
+		sub set_max_lines(var lines: u32) { m_most = lines; }
+		override sub row_count() -> i32 { return cast<i32>(m_lines.size()); }
+		override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32) {
+			ref l = m_lines[cast<u32>(i)];
+			canvas.text(0, y, l.text, l.color == cast<u32>(ThemeColors.Text) ? fg : l.color, bg, width);
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var guard: Guard(__internal::g_mutex);
+			if (m_follow)
+				m_top = std::math::max(this->row_count() - this->shown(), 0);
+			RowList::draw(canvas);
+		}
+	}
+}

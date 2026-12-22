@@ -435,7 +435,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `src/storage` | DFS, for the host |
 | `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats. `Arcane.hpp`: the files of a [package repository](#arc-repo) |
 | `extra/ds/machine` | `bios`, `drake`, `dragon-sdk` |
-| `extra/ds/libs` | `libcore`, `libstd` |
+| `extra/ds/libs` | `libcore`, `libstd`, `dcurses` |
 | `extra/ds/dragon-os` | The kernel |
 | `extra/ds/user_programs` | Programs. Each folder is one. `package.txt`, here and next to the libraries: its [package's description](#arc-make/the-description) |
 | `extra/dragon` | The disk image, BIOS and CMOS that are copied to `bin` when building |
@@ -2699,6 +2699,7 @@ drun config/testMachine.dvm kernel.bin --at 0x01012000   // a raw binary needs i
 | `--net <folder>` | gives the machine a network card whose web requests are answered from a folder |
 | `--share <folder>`, `--share-read-only <folder>` | gives the machine a [shared folder](#vm-shared) |
 | `--keys <text>`, `--keys-at <cycles>` | types a text, once that many cycles have passed |
+| `--mouse <what>` | plays the mouse, from the start: `m3,4` moves, `d1` and `u1` press and release a button, `w-3` turns the wheel, with `;` between them |
 | `--vsync <cycles>` | raises the VSync interrupt every so many cycles |
 | `--unix-time <seconds>` | the date the machine's clock starts with |
 | `--link-log`, `--drx-events` | shows how libraries are linked, and which programs are loaded |
@@ -2942,7 +2943,7 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 0x01000000 – 0x0100007F | CMOS | 128 bytes, kept in a file. [CMOS](#vm-cmos)
 0x01000080 – 0x0100057F | Interrupt vector | 256 entries of 5 bytes. [Interrupts](#vm-interrupts)
 0x01000580 – 0x0100065F | Keyboard | [Keyboard and mouse](#vm-keyboard)
-0x01000660 – 0x0100067F | Mouse | Reserved: reads give 0, writes are ignored.
+0x01000660 – 0x0100067F | Mouse | [Keyboard and mouse](#vm-keyboard/the-mouse)
 0x01000680 – 0x0100069F | Timer | [Timer](#vm-timer)
 0x010006A0 – 0x010006AF | Random | [Random numbers](#vm-random)
 0x010006B0 – 0x010006EF | CPU control | Stacks, faults, the permission map, the cores. Each core has its own. [CPU control](#vm-cpuctl)
@@ -3508,6 +3509,7 @@ The third parameter of `set_interrupt_vector_entry` is "user callable". The hand
 | `0xA0` | `KeyPressed` | [Keyboard](#vm-keyboard) |
 | `0xA1` | `KeyReleased` | |
 | `0xA2` | `TextEntered` | |
+| `0xA3` | `MouseEvent` | Something in the mouse's [buffer](#vm-keyboard/the-mouse) |
 | `0xC0` | `Timer` | Every `InterruptInterval` milliseconds ([Timer](#vm-timer)) |
 | `0xE0` | `VSync` | After each timed redraw of the screen ([Redraws and VSync](#vm-redraw)) |
 
@@ -3977,9 +3979,38 @@ DragonOS does exactly that. It empties the hardware buffer into its own at every
 A text event carries the first byte of the typed text. For ASCII that's the character. Letters outside ASCII are several bytes in UTF-8, and only the first one gets through, so a text event above 127 isn't usable.
 :::
 
-::: The mouse
-`0x01000660 – 0x0100067F` is reserved for a mouse. For now it reads as 0 and ignores writes.
-:::
+## The mouse
+
+The mouse at `0x01000660` works in **characters of the screen**, not in pixels: column and row, from 0, 0 at the top left. The host's own pointer is the pointer, so the guest doesn't draw one. The rules are the keyboard's: reads are free, writes need supervisor mode, and a buffer keeps what happened.
+
+| Offset | `dr::MouseRegisters` | | |
+|---|---|---|---|
+| `0x00` | `ID` | R | `0x4D4F5530` ("MOU0"). A machine without a mouse gives 0 |
+| `0x04` | `Position` | R | Where it is now: the column in bits 31-16, the row in 15-0 |
+| `0x08` | `Buttons` | R | The buttons that are down: bit 0 left, 1 right, 2 middle |
+| `0x0C` | `EventCount` | R | Events waiting (up to 64) |
+| `0x10` | `EventPop` | R | **Reading this word takes out the oldest event** and gives it. 0: there is none |
+| `0x14` | `EventPosition` | R | Where the mouse was at the event that `EventPop` gave last, as in `Position` |
+| `0x18` | `EventsDropped` | R | How many were lost because the buffer was full |
+| `0x1C` | `Control` | W | Writing 1 empties the buffer |
+
+```bits
+31-30 | -
+29-27 | kind
+26-16 | modifiers
+15-0 | code
+```
+
+| Kind | | Code |
+|---|---|---|
+| 1 | Pressed | The button: 1 left, 2 right, 3 middle |
+| 2 | Released | The button |
+| 3 | Moved to another character | The buttons that are down, as in `Buttons` |
+| 4 | The wheel | Steps, signed: above 0 away from the user |
+
+The modifiers are the [keyboard's](#vm-keyboard/an-event). Movements that nobody has read yet become one, so a fast hand doesn't fill the buffer. Each event raises `0xA3`; nothing has to handle it. On a screen with the CRT effect, the position is that of the character one sees under the pointer.
+
+`drun` has no window, but it can play the mouse: `--mouse "m3,4;d1;u1;w-3"` moves to column 3, row 4, presses and releases the left button, and turns the wheel.
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-disk" data-group="Devices" data-title="Disks">
@@ -5510,7 +5541,14 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x01000594` | Keyboard: `BufferControl` |
 | `0x01000598` | Keyboard: `BufferHead` |
 | `0x010005A0` | Keyboard: the ring (48 words) |
-| `0x01000660` | Mouse (reserved, 32 bytes) |
+| `0x01000660` | Mouse: `ID` |
+| `0x01000664` | Mouse: `Position` |
+| `0x01000668` | Mouse: `Buttons` |
+| `0x0100066C` | Mouse: `EventCount` |
+| `0x01000670` | Mouse: `EventPop` |
+| `0x01000674` | Mouse: `EventPosition` |
+| `0x01000678` | Mouse: `EventsDropped` |
+| `0x0100067C` | Mouse: `Control` |
 | `0x01000680` | Timer: `Milliseconds` |
 | `0x01000684` | Timer: `CyclesHigh` |
 | `0x01000688` | Timer: `CyclesLow` |
@@ -5634,6 +5672,7 @@ Registers are 4 bytes unless a size is given in parentheses.
 | `0xA0` | hardware | Key pressed |
 | `0xA1` | hardware | Key released |
 | `0xA2` | hardware | Text entered |
+| `0xA3` | hardware | Mouse event |
 | `0xC0` | hardware | Timer |
 | `0xE0` | hardware | VSync |
 
@@ -5802,7 +5841,7 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question, 
 
 The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and the programs in the list `other/live_image_packages.txt`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
 
-The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon` and `palette`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
+The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette` and `dcdemo`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
 
 | Partition | Label | |
 |---|---|---|
@@ -6132,7 +6171,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.7.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.8.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6395,11 +6434,14 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0200` | `AllocPages` | number of pages | their address, zeroed | `malloc` uses it |
 | `0x0201` | `FreePages` | address, number of pages | 0 | `free` uses it |
 
-## The keyboard
+## The keyboard and the mouse
 
 | Number | Call | Arguments | Result | Wrapper |
 |---|---|---|---|---|
 | `0x0300` | `ReadKey` | flags (1: wait), kinds (bits: 2 pressed, 4 released, 8 text; 0: pressed and text) | [the event](#vm-keyboard), above 0 | `read_key`, `read_char` |
+| `0x0301` | `ReadInput` | `u32[2]*`, flags (1: wait), kinds, milliseconds (0: no limit) | 0; the event and where the mouse was in the two words | `read_input` |
+
+`ReadInput` gives keys and mouse in the order they came. The first word is an event of the [keyboard](#vm-keyboard/an-event), where the kinds 4 to 7 are the mouse's 1 to 4; the second has the column in its upper half and the row in the lower one. `kinds` has a bit for each kind (bit 4: pressed…). After the milliseconds without an event it's `WouldBlock`.
 
 ## Files
 
@@ -6559,9 +6601,11 @@ struct Partition {                      // 76 bytes
 <script type="text/x-dsdoc" data-part="os" data-id="os-io" data-group="Drivers" data-title="Keyboard, screen, serial, network, crypto, clipboard">
 The drivers are in `dragon-os/dev`. All follow the same pattern: the hardware's registers are only touched by the kernel, every address that comes from a program is checked against the program's own permissions first, and a program that has to wait is blocked, not spinning.
 
-## The keyboard
+## The keyboard and the mouse
 
 `input::poll()` runs at each `schedule()` and moves events from the hardware's buffer into one of the kernel's own, with room for 64. The [system keys](#os-jobs) are filtered out on the way. `ReadKey` takes from this buffer.
+
+The mouse's events go into the same buffer, but only while the process in the foreground is one that asked for them with `ReadInput`. For the others there is no mouse: it can't push their keys out of the buffer.
 
 Only the foreground process can read, and only one at a time waits. The call says which kinds of event it wants (pressed, released, text), and the others are thrown away.
 
@@ -6767,6 +6811,7 @@ while (running) {
 | `/bin/hydra` | The text editor, with vim's modes: `hydra [file]`. If the file doesn't exist, the first save makes it. [Its keys](#os-list/the-keys-of-hydra) |
 | `/bin/snake` | The game. Menus, animation, `std::video::Console` |
 | `/bin/palette` | The 256 colors with their numbers. `r`, `g`, `b` change one, `a` moves them all: an example of a program with its own [palette](#std-console) |
+| `/bin/dcdemo` | What [dcurses](#dcurses) has: every widget, the themes, the mouse. `dcdemo paper` starts with another theme |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
@@ -7207,7 +7252,7 @@ Nothing in the source. When compiling with `--shared`, every access to a global 
 :::
 
 ::: How the build does it
-Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl` and `/lib/libstd.drl`. Programs: `--dynamic -O`. The dragon-sdk is only ever static.
+Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl` and `/lib/dcurses.drl`. Programs: `--dynamic -O`. The dragon-sdk is only ever static.
 :::
 </script>
 
@@ -8789,9 +8834,9 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [Paths, whole files, copies](#std-paths) | `std::fs::Path`, `std::fs::read_lines`… |
 | [Processes](#std-process) | `std::spawn`, `std::wait`… |
 | [Environment variables](#std-env) | `std::env` |
-| [The keyboard](#std-input) | `std::read_key` |
+| [The keyboard and the mouse](#std-input) | `std::read_key`, `std::read_input` |
 | [stdin, stdout, stderr](#std-stdio) | `std::print`, `std::out`, `std::err`, `std::in` |
-| [The screen](#std-console) | `std::video::Console` |
+| [The screen](#std-console) | `std::video::Console`; with windows and widgets: [dcurses](#dcurses) |
 | [Serial port, MIDI](#std-devices) | `std::serial`, `std::midi` |
 | [The network](#std-net) | `std::net` |
 | [Hashes and signatures](#std-crypto) | `std::crypto` |
@@ -9213,7 +9258,7 @@ The kernel keeps them as one block: the texts `NAME=value` one after another, ea
 :::
 </script>
 
-<script type="text/x-dsdoc" data-part="os" data-id="std-input" data-group="libstd" data-title="The keyboard">
+<script type="text/x-dsdoc" data-part="os" data-id="std-input" data-group="libstd" data-title="The keyboard and the mouse">
 ```ds
 var key: std::KeyEvent;
 if (std::read_key(key) == 0) {                              // waits
@@ -9236,6 +9281,31 @@ A key that types something makes **two events**: `Pressed` with the key's code, 
 `kinds` says which you want: `KeyKinds.Pressed`, `Released`, `Text`, or `All`. 0 means pressed and text. Events of other kinds are lost.
 
 `KeyModifiers`: `Shift`, `Ctrl`, `Alt` for either side, `LeftShift`, `RightCtrl`… for one, and `CapsLock`, `NumLock`.
+
+## With the mouse
+
+```ds
+var e: std::InputEvent;
+while (std::read_input(e) >= 0) {                           // keys and mouse, in the order they came
+    if (e.kind == std::InputKinds.MousePressed and e.code == std::MouseButtons.Left)
+        click(e.x, e.y);                                    // column and row on the screen
+    else if (e.kind == std::InputKinds.MouseWheel)
+        scroll(e.wheel_steps());                            // above 0: up
+    else if (e.kind == std::InputKinds.Text)
+        type(cast<u8>(e.code));
+}
+```
+
+`read_input(event, wait_ms = -1, kinds = KeysAndMouse)` waits at most that many milliseconds (-1: as long as it takes, 0: not at all) and is `WouldBlock` when nothing came. So a program that also has something else to do needs no `sleep`.
+
+| `e.kind` | |
+|---|---|
+| `KeyPressed`, `KeyReleased`, `Text` | As with `read_key` |
+| `MousePressed`, `MouseReleased` | `e.code` is one of `MouseButtons`: `Left`, `Right`, `Middle` |
+| `MouseMoved` | To another character. `e.is_down(button)`: dragging |
+| `MouseWheel` | `e.wheel_steps()` |
+
+`kinds` is made of `InputWanted`: `Keys`, `KeyReleases`, `MouseButtons`, `MouseMoves`, `MouseWheel`, `Mouse`. A program that never calls `read_input` doesn't have a mouse. For buttons, lists and windows that already know what to do with it, there's [dcurses](#dcurses).
 
 ::: Good to know
 - Only the [foreground process](#os-jobs) gets keys. Others get `NotPermitted`.
@@ -9493,6 +9563,378 @@ while (running) {
 ```
 
 `start`, `stop`, `isRunning`, `setInterval`. Nothing happens without `update()`.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses" data-group="dcurses" data-title="A first program">
+dcurses is the library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows. The keyboard and the mouse work in all of them without a line of code, and the user chooses the colors with a [theme](#dcurses-themes).
+
+```ds
+#import("libstd")
+#import("dcurses")
+
+class Counter {
+    var app: dcurses::App;
+    var label: dcurses::Label*;
+    var count: u32 = 0;
+
+    sub more() {
+        var text: std::String = "Clicked ";
+        label->set_text(text.add(++count).add(" times"));
+    }
+}
+
+sub main() -> i32 {
+    var c: Counter;
+    if (c.app.open() < 0)                                   // takes the screen
+        return 1;
+    ref panel = c.app.root().add_panel(dcurses::Layouts.Rows, "Counter");
+    panel.set_padding(2, 1);
+    c.label = &panel.add(std::new<dcurses::Label>("Not clicked yet"));
+    panel.add(std::new<dcurses::Button>("Click")).on_click(c, Counter::more);
+    c.app.bind("Ctrl+Q", c.app, dcurses::App::quit);
+    c.app.run();                                            // until quit()
+    return 0;
+}
+```
+
+Compile it like [any program](#os-program), with dcurses's folder as one more `-L`: `-L ds/libs/dcurses/lib`. The package is `dcurses`, so a package of yours says `depends: dcurses`.
+
+`/bin/dcdemo` shows everything there is, and its source (`extra/ds/user_programs/dcdemo`) is meant to be read.
+
+## How it works
+
+- **`App`** is the program on the screen. `open()` takes the screen, `run()` waits for the user, and the screen is given back when the `App` goes away. There is one at a time; `dcurses::app()` is it, from anywhere.
+- **Everything on the screen is a `Widget`.** A `Panel` is one that holds others. `app.root()` is the panel that fills the screen.
+- **`panel.add(std::new<…>(…))`** gives the widget to the panel, which destroys it at the end, and gives you a reference to it. Keep `&` of it where you need it later.
+- **Handlers** are a target and a sub that gets it: `button.on_click(game, Game::restart)`. The sub can be a method, or take a reference: `sub(var g: ref Game) { … }`. That's how they reach your data without globals.
+- **You never draw.** Setters notice what has changed, and only that is drawn again, when your handler returns.
+
+| `App` | |
+|---|---|
+| `open()` | 0, or an error (another program has the screen) |
+| `run()`, `quit()` | |
+| `root()`, `width()`, `height()` | |
+| `bind(key, target, handler)` | A key for the whole program: `"Ctrl+S"`, `"F5"`, `"Alt+Enter"`, `"?"`. The widget with the keyboard comes first, so letters are safe while the user types |
+| `every(ms, target, handler)`, `after(ms, …)` | Again and again, or once. The number they return is for `stop_timer(number)` |
+| `show(window)`, `run_modal(window)` | [Windows](#dcurses-windows) |
+| `set_theme(name)` | [Themes](#dcurses-themes) |
+| `update()` | Draws what has changed, now: for the middle of a long job |
+| `post(target, handler)` | [Other threads](#dcurses-own/other-threads) |
+
+::: The keys that always work
+| | |
+|---|---|
+| Tab, Shift+Tab | The next widget, the one before. Arrows do it too where the widget itself doesn't need them |
+| Space, Enter | Uses it |
+| Ctrl+PgUp, Ctrl+PgDn | The page before, the next one ([Tabs](#dcurses-layout/tabs)) |
+| Escape | Closes the window or the menu |
+| F10, Alt + a letter | The [menus](#dcurses-windows/menus) |
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses-layout" data-group="dcurses" data-title="Panels and borders">
+A screen is panels in panels. Each one puts what it holds in rows or in columns:
+
+```ds
+ref main = app.root().add_panel(dcurses::Layouts.Columns);
+main.set_height(dcurses::part(1));                          // all that the others leave
+ref files = main.add_panel(dcurses::Layouts.Rows, "Files"); // a title: it has a border
+files.set_width(dcurses::percent(30));
+ref text = main.add_panel(dcurses::Layouts.Rows, "Text");
+text.set_width(dcurses::part(1));
+main.set_joined(true);                                      // one line between the two
+main.set_resizable(true);                                   // and the mouse can move it
+ref status = app.root().add(std::new<dcurses::StatusBar>());
+```
+
+| Layout | |
+|---|---|
+| `Rows` | From top to bottom |
+| `Columns` | From left to right |
+| `Free` | Each widget where its `place(x, y, width, height)` says |
+
+## Sizes
+
+`set_width`, `set_height` and `set_size` take one of these:
+
+| | |
+|---|---|
+| `dcurses::fixed(n)` | Characters |
+| `dcurses::percent(n)` | Of the panel it's in |
+| `dcurses::part(n = 1)` | A share of what the others leave: `part(2)` gets twice as much as `part(1)` |
+| `dcurses::automatic()` | What it needs. The default. What has no size of its own (lists, text areas, most charts) takes a share |
+
+Across the layout, a widget takes all the room, except those that would look odd: buttons, check boxes, combo boxes. `set_align(dcurses::Align.Center)` places them.
+
+## A panel's settings
+
+| | |
+|---|---|
+| `set_border(style)` | [Below](#dcurses-layout/borders) |
+| `set_title(text)`, `set_title_align(align)`, `set_footer(text)` | On the upper border, and at the right of the lower one |
+| `set_padding(columns, rows)`, `set_gap(n)` | Empty space inside the border, and between the widgets |
+| `set_content_align(align)` | Where they go if they don't fill it: `End` for a row of buttons |
+| `set_scrollable(true)` | Rows may hold more than fits. The wheel, PgUp, PgDn and a scroll bar move it, and Tab brings what it reaches into view |
+| `set_joined(true)`, `set_resizable(true)` | Its panels share their borders; the mouse moves the lines between them |
+| `set_background(color)` | |
+| `remove(widget)`, `remove_all()` | |
+
+Every widget has `set_visible`, `set_enabled` (a panel: all that's in it), `focus()`, and `width()`, `height()`, `area()` once it's on the screen.
+
+## Borders
+
+`dcurses::Borders`: `None`, `Single`, `Double`, `DoubleTop` (double lines above and below, single ones at the sides), `DoubleSides`, `Block`, `Shade`, `Ascii`, and `Theme`, what the [theme](#dcurses-themes) says, which is what a panel with a title gets.
+
+With `set_joined`, lines that meet become corners and crossings, whatever their styles are: the font has a character for every mix of single and double. It also works through several levels of joined panels.
+
+## Tabs
+
+```ds
+ref tabs = app.root().add(std::new<dcurses::Tabs>());
+tabs.set_height(dcurses::part(1));
+ref general = tabs.add_page("General");                     // each page is a panel
+ref files = tabs.add_page("Files", dcurses::Layouts.Columns);
+```
+
+`selected()`, `select(i)`, `on_change(target, handler)`.
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses-widgets" data-group="dcurses" data-title="The widgets">
+Those that hold a value tell of changes **by the user** with `on_change(target, handler)`; setting it from the program doesn't call it. Lists have `on_activate` too: Enter, or a double click.
+
+## Text
+
+| Widget | |
+|---|---|
+| `Label(text, color = Text)` | `set_text`, `set_wrap(true)`, `set_text_align`. With `set_markup(true)`, `{accent}` in the text changes the color ([any name of the theme](#dcurses-themes/the-names), or a number), and `{}` goes back |
+| `TextEdit(text = "")` | A line. `text()`, `set_text`, `set_hint`, `set_password(true)`, `set_max_length`, `set_read_only`; `on_activate`: Enter |
+| `TextArea(text = "")` | Many lines. `text()`, `lines()`, `set_line_numbers(true)`, `set_read_only`, `is_changed()`, `row()`, `column()`, `go_to(row, column)` |
+| `Separator(text = "")` | A line, with a text on it if there's one |
+| `LogView(max_lines = 500)` | `add(text, color)`. It follows the newest line, until the user looks at older ones |
+
+Both fields have a selection (Shift with the arrows, the mouse, a double click for a word, Ctrl+A), the [clipboard](#std-clipboard) (Ctrl+C, X, V), and Ctrl with the arrows, Backspace and Delete for whole words.
+
+## Buttons and choices
+
+| Widget | |
+|---|---|
+| `Button(text)` | `on_click(target, handler)`, `set_color` |
+| `CheckBox(text, checked = false)` | `is_checked()`, `set_checked` |
+| `RadioGroup` | One of several: `add(text)` for each (they can be chained), `selected()`, `select(i)`, `set_across(true)` for one line |
+| `ComboBox` | The same, as a list that opens: `add`, `set_items`, `selected()`, `selected_text()` |
+| `Slider(min, max, value)` | `value()`, `set_value`, `set_step` |
+| `NumberEdit(min, max, value)` | A number to type, or to change with the arrows and the wheel |
+
+## Lists
+
+```ds
+ref table = panel.add(std::new<dcurses::Table>());
+table.add_column("Name", dcurses::part(1));
+table.add_column("Size", dcurses::fixed(8), dcurses::Align.End);
+table.set_sortable(true);                                   // a click on a title sorts by it
+var row: u32 = table.add_row();
+table.set(row, 0, "notes.txt");
+table.set(row, 1, "1204");
+```
+
+| Widget | |
+|---|---|
+| `ListBox` | `add(text, color)`, `set_items`, `item(i)`, `selected()`, `selected_text()`. `set_multiple(true)` gives each one a mark: `is_marked(i)`, `mark(i, true)`. Letters jump to the next one that starts with them |
+| `Table` | `add_column`, `add_row`, `set`, `cell`, `set_color(row, column, color)`, `sort(column, descending)`. Rows keep their numbers however it's sorted. A column that has only numbers is sorted by their value |
+| `Tree` | `add(text, parent = -1)` returns the node's number, the `parent` of others. `selected()`, `text(node)`, `parent_of(node)`, `set_open(node, false)` |
+
+## Progress and charts
+
+| Widget | |
+|---|---|
+| `ProgressBar(max = 100)` | `set_value`, `add(n)`, `set_label`, `set_color`. `set_style`: `BarStyles.Solid`, `Squares`, `Line` |
+| `Spinner(text, style)` | Moves by itself until `set_running(false)`. `SpinnerStyles`: `Blocks`, `Line`, `Dots`, `Bounce` |
+| `Sparkline(rows = 1)` | The last values, the newest at the right: `add(value)`, `set_max` |
+| `BarChart` | `add(name, value, color)`, `set_value(bar, value)`, `set_max` |
+| `LineChart` | `add_line(name, color)` returns the line's number, for `add(line, value)`. `set_range(min, max)`, `set_unit("%")`, `set_history(n)`: only the last n |
+
+`set_gradient(dcurses::Gradient.new())` colors a bar or a sparkline from good to bad; `Gradient.new(from, middle, to)` has your own three. Charts without a color take the theme's `Series1` to `Series6`, one after the other. Values are `i32`.
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses-windows" data-group="dcurses" data-title="Dialogs, windows, menus">
+## Dialogs
+
+They wait for the answer, so the program reads from top to bottom:
+
+```ds
+if (dcurses::confirm("Delete", "Delete notes.txt?"))
+    remove_it();
+
+var name: std::String = "untitled.txt";
+if (dcurses::ask("Save as", "The name of the file:", name))
+    save(name);
+```
+
+| | |
+|---|---|
+| `message(title, text)`, `error(title, text)` | |
+| `confirm(title, text)`, `confirm(title, text, yes, no)` | `true`: yes |
+| `ask(title, question, value, password = false)` | A line of text. `false`: Cancel, and `value` is as it was |
+| `choose(title, items, selected = 0)` | One of a list: its number, or -1 |
+| `choose_file(title, path)` | A file, or the name of a new one. `path` says where it starts |
+| `choose_theme(remember = true)` | [Themes](#dcurses-themes), seen as one goes through them |
+
+Meanwhile, timers and the rest of the screen go on.
+
+Your own, with what you like in it:
+
+```ds
+var d: dcurses::Dialog("New user", 50);
+ref name = d.body().add(std::new<dcurses::TextEdit>());
+ref admin = d.body().add(std::new<dcurses::CheckBox>("May install programs"));
+d.add_button("Create");                                     // the first one: Enter does it too
+d.add_button("Cancel");
+if (d.run() == 0)                                           // the button's number; -1: closed
+    create(name.text(), admin.is_checked());
+```
+
+## Windows
+
+A `dcurses::Window(title, width = 0, height = 0)` is a panel over the others, with a shadow. The mouse moves it by its title, and `[x]` or Escape closes it. A size of 0 is what its contents need.
+
+- `app.run_modal(window)` shows it, and comes back when it's closed, with what `window.close(result)` said. Until then nothing else gets the keyboard or the mouse.
+- `app.show(window)` shows it next to everything else and returns at once. The window has to live as long as it's open.
+
+`move_to(x, y)` (-1: the middle), `set_closable(false)`, `set_movable(false)`, `set_default(button)`: what Enter does.
+
+## Menus
+
+```ds
+ref bar = app.root().add(std::new<dcurses::MenuBar>());
+ref file = bar.add_menu("&File");                           // Alt+F, or F10
+file.add("Open...", "Ctrl+O", editor, Editor::open);
+file.add_separator();
+file.add("Quit", "Ctrl+Q", app, dcurses::App::quit);
+ref numbers = bar.add_menu("&View").add("Line numbers", "F7", editor, Editor::numbers);
+numbers.set_checked(true);                                  // a mark, which each use changes
+```
+
+The key works without the menu too. Add the bar and its menus **after** `app.open()`, because the keys belong to the open `App`. A menu item has `set_enabled`, `set_checked` and `is_checked`.
+
+A `dcurses::Menu` of your own opens anywhere with `menu.open_at(x, y)`: for the right button of the mouse.
+
+## The status bar
+
+```ds
+ref bar = app.root().add(std::new<dcurses::StatusBar>());
+bar.add("F1", "Help", editor, Editor::help);                // the key, and a click
+bar.add_text("F10", "Menu");                                // only says so
+bar.set_text("Saved");                                      // at the right
+```
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses-themes" data-group="dcurses" data-title="Themes">
+A theme says what color everything has, and what the borders look like. It's a text file, `<name>.theme`:
+
+```ini
+# Like midnight, but with my colors
+base = midnight
+background = #101010
+accent = #ff8800
+title = accent
+selection = 24
+border_style = double
+```
+
+- A color is `#rrggbb`, one of the screen's [256](#std-console) by its number, or another name of the theme that's above it.
+- What isn't said is as in `base`. Without a `base`: as in `midnight`, the one that's built in. `base` goes first, because it sets everything.
+- An empty line, or one that starts with `#` and a space, says nothing.
+
+They're looked for in `/home/config/dcurses/themes`, for your own, then in `/share/dcurses/themes`, which has `amber`, `classic`, `ember`, `paper` and `phosphor`.
+
+**The user's choice** is in `/home/config/dcurses/settings.txt`, one line: `theme = paper`. Every dcurses program starts with it. A program that lets the user choose calls `dcurses::choose_theme()`, which also writes it. (In `dcdemo`: F2.)
+
+## The names
+
+| | |
+|---|---|
+| `background`, `text`, `dim`, `accent`, `accent_text` | `dim`: what matters less. `accent`: what stands out |
+| `border`, `border_focused`, `title`, `title_focused` | Of panels. `focused`: the keyboard is in it |
+| `selection`, `selection_text`, `selection_inactive` | The chosen row, and selected text. `inactive`: when the keyboard is somewhere else |
+| `field`, `field_text`, `field_focused` | Where one types |
+| `button`, `button_text`, `button_focused`, `button_focused_text` | |
+| `window`, `window_text`, `window_border`, `shadow`, `shadow_back` | `shadow`: the characters that are seen in it |
+| `menu`, `menu_text`, `menu_selected`, `menu_selected_text` | |
+| `bar`, `bar_text`, `bar_key` | The status bar, and the titles of a table |
+| `track` | The empty part of progress bars, sliders and scroll bars |
+| `good`, `warning`, `bad`, `info` | |
+| `series1` … `series6` | Charts |
+| `border_style`, `window_border_style`, `menu_border_style` | `none`, `single`, `double`, `double_top`, `double_sides`, `block`, `shade`, `ascii` |
+| `title_align`, `shadows` | `start`, `center`, `end`; `true`, `false` |
+
+::: In a program
+Wherever dcurses takes a color, `dcurses::ThemeColors.Accent` is the theme's, and follows it when it changes. A number from 0 to 255 is always the same color. `dcurses::rgb(255, 120, 0)` finds the number for a color, `dcurses::blend(from, to, step, steps)` one in between.
+
+`app.set_theme("paper")` changes it for this program only, and takes a path as well (`"/home/mine.theme"`). `dcurses::theme()` is the one in use: change its `colors` or `border` and call `app.theme_changed()`. `dcurses::list_themes()` has the names.
+:::
+
+::: The palette
+The theme's exact colors take the places of the screen's grays, 232 to 255, in the program's own [palette](#std-console). So these numbers aren't grays in a dcurses program, and a theme can have 24 different `#` colors; from the 25th on, the most similar one is used.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses-own" data-group="dcurses" data-title="Your own widgets">
+A new kind of widget extends `dcurses::Widget`. It has to say how it's drawn; the rest is there if you need it:
+
+```ds
+class Lamp ex dcurses::Widget {
+    readonly var on: bool = false;
+
+    override sub draw(var canvas: ref dcurses::Canvas) {
+        canvas.clear(on ? dcurses::ThemeColors.Warning : dcurses::ThemeColors.Track);
+    }
+    override sub wanted_width() -> i32 { return 4; }
+    override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+        if (e.kind != dcurses::MouseKinds.Pressed)
+            return false;
+        on = not on;
+        this->invalidate();                                 // draw it again
+        m_on_change.call();                                 // what on_change() set
+        return true;                                        // it was for this widget
+    }
+}
+```
+
+| To override | |
+|---|---|
+| `draw(canvas)` | All of it. The canvas starts at the widget's corner and nothing gets out of its area |
+| `wanted_width()`, `wanted_height(width)` | Its automatic size. -1: all there is |
+| `can_focus()` | `true`: Tab and clicks give it the keyboard |
+| `on_key(event)` | A key was pressed. `false` when it isn't for this widget: its panel gets it, then the shortcuts |
+| `on_text(character)`, `takes_text()` | For what is typed. `takes_text() == true`: letters aren't shortcuts while it has the keyboard |
+| `on_mouse(event)` | `x`, `y` in the widget; `kind`: `Pressed`, `Dragged`, `Released`, `Moved`, `Left`, `Wheel`. Whoever takes `Pressed` gets `Dragged` and `Released` too, wherever the mouse is. `clicks` is 2 for a double click |
+| `on_focus(focused)`, `layout()` | It got or lost the keyboard; its size has changed |
+
+| `Canvas` | |
+|---|---|
+| `clear(bg)`, `fill(x, y, w, h, bg)` | |
+| `put(x, y, character, fg, bg)`, `text(x, y, text, fg, bg, width)`, `text_aligned(…)` | A text that's too long ends with `..` |
+| `frame(x, y, w, h, style, fg, bg)`, `line(…)`, `scroll_bar(…)` | |
+| `tint(x, y, w, fg, bg)` | Only the colors |
+
+`dcurses::Symbols` names the characters that aren't letters: `Check`, `Full`, `UpperHalf`, `ArrowLeft`… Call `invalidate()` after a change, or `content_changed()` if the widget may want another size now.
+
+For a list whose rows come from somewhere else, extend `dcurses::RowList`: `row_count()` and `draw_row(…)` are enough, and the selection, the scrolling, the keys and the mouse are there.
+
+::: std::new and references
+`std::new<T>(a, b)` hands its arguments on as constants. A constructor that needs something it can change takes a pointer.
+:::
+
+## Other threads
+
+DragonOS has no threads yet: one thing at a time runs in a program. dcurses is written for when it does, with two rules:
+
+- `ProgressBar.set_value` and `add`, `Label.set_text`, `Spinner`, `Sparkline.add` and `LogView.add` can be called from any thread. They leave the new value, and the screen shows it within 100 ms.
+- For everything else, a worker calls `app.post(target, handler)`, and the handler runs in the thread of `run()`, as if a timer had called it.
+
+::: What's still missing for that
+The lock behind these subs (`dcurses::Mutex`) is taken in two steps, a test and a set. That's enough as long as nothing interrupts a program between them to run another part of the same program. Threads will need it in one step, from the kernel or with a dragon2's `cas`, and `std::malloc` needs a lock too. `sync.ds` is the only file of dcurses to change.
 :::
 </script>
 
@@ -9868,7 +10310,7 @@ Some are also in the machine's C++ code (the file system, network and crypto dev
 		const about = {
 			dscript: "The programming language: everything in it, its compiler and tools, with examples",
 			vm: "The hardware: CPU, memory, every device and register, the BIOS, the machine file, the debugger",
-			os: "The kernel from the inside, system calls, programs, the file system, and the libraries dragon-sdk, libcore and libstd",
+			os: "The kernel from the inside, system calls, programs, the file system, and the libraries dragon-sdk, libcore, libstd and dcurses",
 		};
 		return '<div class="cards">' + parts.filter(p => about[p.id]).map(p =>
 			'<a class="card" href="#' + p.first.id + '"><b>' + esc(p.name) + "</b><span>" + esc(about[p.id]) + "</span></a>").join("") + "</div>";
@@ -9902,6 +10344,7 @@ Some are also in the machine's C++ code (the file system, network and crypto dev
 			"dragon-sdk": "The library for firmware and kernels",
 			"libcore": "The freestanding library under everything",
 			"libstd": "The library of DragonOS programs",
+			"dcurses": "Windows, panels and widgets in text mode, with the keyboard and the mouse",
 			"Errors": "Every error code, in one table",
 		};
 		return '<div class="cards">' + groups.filter(g => g.part === part && blurbs[g.name]).map(g =>

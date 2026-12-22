@@ -1,0 +1,383 @@
+// Themes: the colors of everything, and the borders.
+//
+// A color, everywhere in dcurses, is a number: 0 to 255 one of the screen's (std::video::Colors,
+// std::video::rgb(255, 120, 0)), or one of the names below, which is whatever the theme says at the moment.
+//
+// A theme is a text file, <name>.theme:
+//     # a comment
+//     base = midnight                 everything that isn't said here is as in this one
+//     background = #0f1420            red, green, blue: exactly this color
+//     text = 7                        one of the screen's 256
+//     title = accent                  as another of the theme's, above
+//     border = single                 none, single, double, double_top, double_sides, block, shade, ascii
+//
+// They are looked for in ~/config/dcurses/themes, then in /share/dcurses/themes. The user's choice is in
+// ~/config/dcurses/settings.txt ("theme = paper"), and every program starts with it.
+#include(border.ds)
+
+namespace dcurses {
+	const FIRST_THEME_COLOR: u32 = 256;
+	enum ThemeColors: u32 {
+		Background = 256,
+		Text,
+		Dim,				// what matters less
+		Accent,				// what stands out
+		AccentText,			// text on it
+		Border,
+		BorderFocused,		// of the panel that has the keyboard
+		Title,
+		TitleFocused,
+		Selection,			// the chosen row of a list, selected text
+		SelectionText,
+		SelectionInactive,	// ... while something else has the keyboard
+		Field,				// where one types
+		FieldText,
+		FieldFocused,
+		Button,
+		ButtonText,
+		ButtonFocused,
+		ButtonFocusedText,
+		Window,				// dialogs
+		WindowText,
+		WindowBorder,
+		Shadow,				// what is seen in the shadow of a window, and the shadow itself
+		ShadowBack,
+		Menu,				// menus, and the bar that they come from
+		MenuText,
+		MenuSelected,
+		MenuSelectedText,
+		Bar,				// the status bar
+		BarText,
+		BarKey,
+		Track,				// what is empty of progress bars, sliders and scroll bars
+		Good,
+		Warning,
+		Bad,
+		Info,
+		Series1,			// charts
+		Series2,
+		Series3,
+		Series4,
+		Series5,
+		Series6,
+		End
+	};
+	const THEME_COLORS: u32 = cast<u32>(ThemeColors.End) - FIRST_THEME_COLOR;
+
+	namespace __internal {
+		const COLOR_NAMES: string[] = {
+			"background", "text", "dim", "accent", "accent_text", "border", "border_focused", "title", "title_focused",
+			"selection", "selection_text", "selection_inactive", "field", "field_text", "field_focused",
+			"button", "button_text", "button_focused", "button_focused_text", "window", "window_text", "window_border", "shadow", "shadow_back",
+			"menu", "menu_text", "menu_selected", "menu_selected_text", "bar", "bar_text", "bar_key", "track",
+			"good", "warning", "bad", "info", "series1", "series2", "series3", "series4", "series5", "series6"
+		};
+		const BORDER_NAMES: string[] = { "theme", "none", "single", "double", "double_top", "double_sides", "block", "shade", "ascii" };
+		const BORDER_COUNT: u32 = 9;
+		const EXACT: u32 = 0x01000000;				// Theme.colors: red, green and blue, not a number of the screen's
+		const USER_DIR: string = "config/dcurses";
+
+		// The one that is always there (also the base of those that don't name one).
+		const MIDNIGHT: string =
+			"background=#0f1420\ntext=#d5dbe8\ndim=#6c7890\naccent=#5ea1ff\naccent_text=#0f1420\n"
+			"border=#33415c\nborder_focused=#5ea1ff\ntitle=#aab6cc\ntitle_focused=#ffffff\n"
+			"selection=#24406e\nselection_text=#ffffff\nselection_inactive=#1d2638\n"
+			"field=#192133\nfield_text=text\nfield_focused=#202b44\n"
+			"button=#263350\nbutton_text=text\nbutton_focused=accent\nbutton_focused_text=accent_text\n"
+			"window=#182035\nwindow_text=text\nwindow_border=accent\nshadow=#3a4356\nshadow_back=#06080d\n"
+			"menu=#202b44\nmenu_text=text\nmenu_selected=accent\nmenu_selected_text=accent_text\n"
+			"bar=#192133\nbar_text=#aab6cc\nbar_key=#ffc857\ntrack=#263350\n"
+			"good=#59d38c\nwarning=#ffc857\nbad=#ff6b6b\ninfo=#5ea1ff\n"
+			"series1=#5ea1ff\nseries2=#ffc857\nseries3=#59d38c\nseries4=#ff6b6b\nseries5=#c792ea\nseries6=#4fd1c5\n"
+			"border_style=single\nwindow_border_style=double\nmenu_border_style=single\nshadows=true\ntitle_align=start\n";
+	}
+
+	struct Theme {
+		var name: std::String;
+		var colors: u32[64];						// (by ThemeColors - FIRST_THEME_COLOR; the last ones aren't used)
+		var border: Borders = Borders.Single;		// of panels
+		var window_border: Borders = Borders.Double;
+		var menu_border: Borders = Borders.Single;
+		var shadows: bool = true;					// under windows
+		var title_align: Align = Align.Start;
+
+		// (var t: dcurses::Theme();)
+		sub new() { this->load_text(__internal::MIDNIGHT); this->name = "midnight"; }
+
+		// "" when it's done, or what is wrong with it.
+		sub set(var key: const ref std::String, var value: const ref std::String) -> std::String {
+			if (key == "border_style") return read_border(value, this->border);
+			if (key == "window_border_style") return read_border(value, this->window_border);
+			if (key == "menu_border_style") return read_border(value, this->menu_border);
+			if (key == "shadows") {
+				this->shadows = value == "true";
+				return value == "true" or value == "false" ? "" : "shadows is true or false";
+			}
+			if (key == "title_align") {
+				if (value == "start") this->title_align = Align.Start;
+				else if (value == "center") this->title_align = Align.Center;
+				else if (value == "end") this->title_align = Align.End;
+				else return "title_align is start, center or end";
+				return "";
+			}
+			var i: i32 = color_index(key);
+			var problem: std::String;
+			// (A border is a color, or the kind of line: "border = double" does what one means.)
+			if (i < 0)
+				return problem.add("unknown name: ").add(key);
+			if (key == "border" and read_border(value, this->border).empty())
+				return "";
+			if (key == "window_border" and read_border(value, this->window_border).empty())
+				return "";
+			var color: u32 = 0;
+			if (not this->read_color(value, color))
+				return problem.add(value).add(" isn't a color (#5ea1ff, 0 to 255, or a name of the theme)");
+			this->colors[cast<u32>(i)] = color;
+			return "";
+		}
+
+		// The lines of a theme over what is there. "", or the first that is wrong (the others count).
+		sub load_text(var text: const ref std::String) -> std::String {
+			var first: std::String;
+			var at: u32 = 0;
+			var number: u32 = 0;
+			while (at < text.len()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				var line: std::String = text.new_substr(at, end);
+				at = cast<u32>(end) + 1;
+				number++;
+				line.trim();
+				if (line.empty() or line.startsWith("# ") or line == "#" or line.startsWith("//"))
+					continue;
+				var equals: i32 = line.indexOf(cast<u8>('='));
+				var problem: std::String;
+				if (equals < 0)
+					problem = "a line of a theme is name = value";
+				else {
+					var key: std::String = line.new_substr(0, equals);
+					var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+					key.trim();
+					value.trim();
+					if (key == "base") {
+						var kept: std::String = this->name;
+						var r: i32 = this->load(value);
+						this->name = kept;
+						if (r < 0)
+							problem.add("the theme ").add(value).add(": ").add(std::error_name(r));
+					}
+					else
+						problem = this->set(key, value);
+				}
+				if (first.empty() and not problem.empty())
+					first.add("line ").add(number).add(": ").add(problem);
+			}
+			return first;
+		}
+		// A theme's file. Everything it doesn't say is midnight's (or its base's). 0, or an error.
+		sub load_file(var path: const ref std::String, var problem: ref std::String) -> i32 {
+			var text: std::String;
+			var r: i32 = std::fs::read_text(path, text);
+			if (r < 0)
+				return r;
+			this->depth++;
+			if (this->depth > 8) {						// (bases that go in a circle)
+				this->depth = 0;
+				return std::SystemErrors.InvalidArgument;
+			}
+			if (this->depth == 1)
+				this->load_text(__internal::MIDNIGHT);
+			problem = this->load_text(text);
+			if (this->depth > 0)
+				this->depth--;
+			return std::Ok;
+		}
+		// One of the installed themes by its name, or a file by its path (with a "/").
+		sub load(var name: const ref std::String, var problem: ref std::String) -> i32 {
+			if (name == "midnight") {
+				this->load_text(__internal::MIDNIGHT);
+				this->name = name;
+				return std::Ok;
+			}
+			var path: std::String = name;
+			if (not name.contains(cast<u8>('/')) and not __internal::find_theme(name, path))
+				return std::FsErrors.NotFound;
+			var r: i32 = this->load_file(path, problem);
+			if (r >= 0)
+				this->name = name;
+			return r;
+		}
+		sub load(var name: const ref std::String) -> i32 {
+			var problem: std::String;
+			return this->load(name, problem);
+		}
+
+		priv var depth: u32 = 0;
+
+		priv static sub color_index(var name: const ref std::String) -> i32 {
+			for (var i: u32 = 0; i < THEME_COLORS; i++) {
+				if (name == __internal::COLOR_NAMES[i])
+					return cast<i32>(i);
+			}
+			return -1;
+		}
+		priv static sub read_border(var value: const ref std::String, var out: ref Borders) -> std::String {
+			for (var i: u32 = 1; i < __internal::BORDER_COUNT; i++) {
+				if (value == __internal::BORDER_NAMES[i]) {
+					out = cast<Borders>(cast<u8>(i));
+					return "";
+				}
+			}
+			return "a border is none, single, double, double_top, double_sides, block, shade or ascii";
+		}
+		priv sub read_color(var value: const ref std::String, var out: ref u32) -> bool {
+			var n: u32 = 0;
+			if (value.len() == 7 and value[0] == '#') {
+				if (not std::atou(value.new_substr(1).c_str(), &n, 16))
+					return false;
+				out = n | __internal::EXACT;
+				return true;
+			}
+			var i: i32 = color_index(value);
+			if (i >= 0) {
+				out = this->colors[cast<u32>(i)];
+				return true;
+			}
+			if (not std::atou(value.c_str(), &n) or n > 255)
+				return false;
+			out = n;
+			return true;
+		}
+	};
+
+	// ---- The files ----
+	sub user_folder() -> std::String {
+		var path: std::fs::Path = std::fs::home_path();
+		var text: std::String = path.str();
+		if (not text.endsWith("/"))
+			text.addChar('/');
+		return text.add(__internal::USER_DIR);
+	}
+	namespace __internal {
+		sub find_theme(var name: const ref std::String, var out: ref std::String) -> bool {
+			out = user_folder();
+			out.add("/themes/").add(name).add(".theme");
+			if (std::fs::is_file(out))
+				return true;
+			out = "/share/dcurses/themes/";
+			out.add(name).add(".theme");
+			return std::fs::is_file(out);
+		}
+		sub add_themes(var folder: const ref std::String, var out: ref std::Vector<std::String>) {
+			var entries: std::Vector<std::fs::DirEntry>;
+			if (std::fs::list_dir(folder, entries) < 0)
+				return;
+			for (const ref entry in entries) {
+				var name: std::String = &entry.name[0];
+				if (not name.endsWith(".theme"))
+					continue;
+				name.substr(0, cast<i32>(name.len()) - 6);
+				if (not out.contains(name))
+					out.push(name);
+			}
+		}
+		// The value of "theme" in the user's settings ("": none).
+		sub user_theme() -> std::String {
+			var path: std::String = user_folder();
+			var lines: std::Vector<std::String>;
+			if (std::fs::read_lines(path.add("/settings.txt"), lines) >= 0) {
+				for (ref line in lines) {
+					line.trim();
+					var equals: i32 = line.indexOf(cast<u8>('='));
+					if (equals < 0 or line.new_substr(0, equals).trim() != "theme")
+						continue;
+					var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+					value.trim();
+					return value;
+				}
+			}
+			return "";
+		}
+	}
+	// The names of the themes there are.
+	sub list_themes() -> std::Vector<std::String> {
+		var out: std::Vector<std::String>;
+		out.push("midnight");
+		var folder: std::String = user_folder();
+		__internal::add_themes(folder.add("/themes"), out);
+		__internal::add_themes("/share/dcurses/themes", out);
+		for (var i: u32 = 1; i < out.size(); i++) {
+			for (var k: u32 = i; k > 0 and std::strcmp(out[k].c_str(), out[k - 1].c_str()) < 0; k--) {
+				var other: std::String = out[k];
+				out[k] = out[k - 1];
+				out[k - 1] = other;
+			}
+		}
+		return out;
+	}
+	// The theme that every dcurses program of this user starts with. 0, or an error.
+	sub set_user_theme(var name: const ref std::String) -> i32 {
+		var folder: std::String = user_folder();
+		var r: i32 = std::fs::make_dirs(folder);
+		if (r < 0 and r != std::FsErrors.Exists)
+			return r;
+		var text: std::String = "# What programs made with dcurses look like\ntheme = ";
+		text.add(name).add("\n");
+		return std::fs::write_text(folder.add("/settings.txt"), text);
+	}
+
+	// ---- The one in use ----
+	namespace __internal {
+		var g_theme: Theme();
+		var g_colors: u8[64];						// its colors as the screen's numbers
+	}
+	inline sub theme() -> ref Theme { return __internal::g_theme; }
+
+	// What the screen has to show for a color (0 to 255, or a name of the theme).
+	inline sub resolve(var color: u32) -> u8 {
+		return color < FIRST_THEME_COLOR ? cast<u8>(color) : __internal::g_colors[color - FIRST_THEME_COLOR];
+	}
+
+	namespace __internal {
+		// The theme's exact colors take the places of the screen's grays (232 to 255) in this program's
+		// palette. (More than 24 different ones: the nearest of the 256.)
+		sub use_theme(var video: i32) {
+			var slots: std::Vector<std::video::Rgb>;
+			for (var i: u32 = 0; i < THEME_COLORS; i++) {
+				var c: u32 = g_theme.colors[i];
+				if ((c & EXACT) == 0) {
+					g_colors[i] = cast<u8>(c);
+					continue;
+				}
+				var want: std::video::Rgb = { cast<u8>(c >> 16), cast<u8>(c >> 8), cast<u8>(c) };
+				var slot: u32 = 0;
+				while (slot < slots.size() and not (slots[slot].r == want.r and slots[slot].g == want.g and slots[slot].b == want.b))
+					slot++;
+				if (slot == slots.size()) {
+					if (slot == 24) {
+						slot = nearest(slots, want);
+						g_colors[i] = cast<u8>(std::video::FIRST_GRAY + slot);
+						continue;
+					}
+					slots.push(want);
+				}
+				g_colors[i] = cast<u8>(std::video::FIRST_GRAY + slot);
+			}
+			std::video::reset_palette(video);
+			std::video::set_palette(video, slots, cast<u8>(std::video::FIRST_GRAY));
+		}
+		sub nearest(var slots: const ref std::Vector<std::video::Rgb>, var want: const ref std::video::Rgb) -> u32 {
+			var best: u32 = 0;
+			var best_distance: u32 = 0xFFFFFFFF;
+			for (var i: u32 = 0; i < slots.size(); i++) {
+				var d: u32 = std::video::distance(slots[i].r, want.r) + std::video::distance(slots[i].g, want.g) + std::video::distance(slots[i].b, want.b);
+				if (d < best_distance) {
+					best = i;
+					best_distance = d;
+				}
+			}
+			return best;
+		}
+	}
+}

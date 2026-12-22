@@ -1,0 +1,300 @@
+// The pages of dcdemo.
+#import("libstd")
+#import("dcurses")
+
+// Charts and gauges that move: four panels that share their borders, which the mouse can move.
+class Dashboard {
+	priv var m_load: dcurses::Sparkline*;
+	priv var m_bars: dcurses::ProgressBar*[4];
+	priv var m_chart: dcurses::LineChart*;
+	priv var m_columns: dcurses::BarChart*;
+	priv var m_log: dcurses::LogView*;
+	priv var m_job: dcurses::ProgressBar*;
+	priv var m_spinner: dcurses::Spinner*;
+	priv var m_seed: u32 = 12345;
+	priv var m_step: u32 = 0;
+	priv var m_values: i32[4];
+	priv var m_moving: bool = true;
+
+	sub toggle() { m_moving = not m_moving; }
+	priv sub random(var most: u32) -> i32 {
+		m_seed = m_seed * 1103515245 + 12345;
+		return cast<i32>((m_seed >> 16) % most);
+	}
+	sub build(var page: ref dcurses::Panel) {
+		for (var i: u32 = 0; i < 4; i++)
+			m_values[i] = 20 + this->random(60);
+		page.set_joined(true);
+		page.set_resizable(true);
+		ref upper = page.add_panel(dcurses::Layouts.Columns);
+		upper.set_joined(true);
+		upper.set_resizable(true);
+		upper.set_height(dcurses::percent(50));
+		ref lower = page.add_panel(dcurses::Layouts.Columns);
+		lower.set_joined(true);
+		lower.set_resizable(true);
+		lower.set_height(dcurses::part(1));
+
+		ref load = upper.add_panel(dcurses::Layouts.Rows, "Load");
+		load.set_width(dcurses::percent(38));
+		load.set_padding(1);
+		m_load = &load.add(std::new<dcurses::Sparkline>(3));
+		m_load->set_max(100);
+		m_load->set_gradient(dcurses::Gradient.new());
+		const NAMES: string[] = { "core 0", "core 1", "memory", "disk  " };
+		for (var i: u32 = 0; i < 4; i++) {
+			m_bars[i] = &load.add(std::new<dcurses::ProgressBar>());
+			m_bars[i]->set_label(NAMES[i]);
+			m_bars[i]->set_style(dcurses::BarStyles.Squares);
+			m_bars[i]->set_gradient(dcurses::Gradient.new());
+		}
+		ref traffic = upper.add_panel(dcurses::Layouts.Rows, "Traffic");
+		traffic.set_width(dcurses::part(1));
+		m_chart = &traffic.add(std::new<dcurses::LineChart>());
+		m_chart->set_history(40);
+		m_chart->set_range(0, 100);
+		m_chart->set_unit("%");
+		m_chart->add_line("in");
+		m_chart->add_line("out");
+
+		ref requests = lower.add_panel(dcurses::Layouts.Rows, "Requests");
+		requests.set_width(dcurses::percent(38));
+		m_columns = &requests.add(std::new<dcurses::BarChart>());
+		const DAYS: string[] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+		const COUNTS: i32[] = { 42, 71, 55, 90, 64, 18 };
+		for (var i: u32 = 0; i < 6; i++)
+			m_columns->add(DAYS[i], COUNTS[i]);
+		ref events = lower.add_panel(dcurses::Layouts.Rows, "Events");
+		events.set_width(dcurses::part(1));
+		events.set_padding(1);
+		m_log = &events.add(std::new<dcurses::LogView>());
+		m_log->set_height(dcurses::part(1));
+		ref row = events.add_panel(dcurses::Layouts.Columns);
+		row.set_gap(1);
+		m_spinner = &row.add(std::new<dcurses::Spinner>("Building"));
+		m_job = &row.add(std::new<dcurses::ProgressBar>(40));
+		m_job->set_width(dcurses::part(1));
+		for (var i: u32 = 0; i < 60; i++)
+			this->values();
+	}
+	priv sub values() {
+		m_step++;
+		for (var i: u32 = 0; i < 4; i++)
+			m_values[i] = std::math::clamp(m_values[i] + this->random(21) - 10, 4, 97);
+		m_load->add((m_values[0] + m_values[1]) / 2);
+		m_chart->add(0, m_values[0]);
+		m_chart->add(1, m_values[2] / 2 + 10);
+		for (var i: u32 = 0; i < 4; i++)
+			m_bars[i]->set_value(m_values[i]);
+	}
+	sub tick() {
+		if (not m_moving)
+			return;
+		this->values();
+		m_job->set_value(cast<i32>(m_step % 41));
+		if (m_step % 4 != 0)
+			return;
+		const TEXTS: string[] = { "INFO   a connection from the shell", "OK     the package list is up to date", "WARN   the disk is 80% full", "ERROR  no answer from the repository" };
+		const COLORS: u32[] = { dcurses::ThemeColors.Info, dcurses::ThemeColors.Good, dcurses::ThemeColors.Warning, dcurses::ThemeColors.Bad };
+		var i: i32 = this->random(4);
+		m_log->add(TEXTS[i], COLORS[i]);
+		m_columns->set_value(cast<u32>(this->random(6)), 10 + this->random(90));
+	}
+}
+
+// A form.
+class Widgets {
+	priv var m_bar: dcurses::StatusBar*;
+	priv var m_name: dcurses::TextEdit*;
+	priv var m_kind: dcurses::RadioGroup*;
+	priv var m_system: dcurses::ComboBox*;
+	priv var m_amount: dcurses::Slider*;
+	priv var m_done: dcurses::ProgressBar*;
+	priv var m_accept: dcurses::CheckBox*;
+	priv var m_ok: dcurses::Button*;
+
+	priv static sub row(var to: ref dcurses::Panel, var name: string) -> ref dcurses::Panel {
+		ref r = to.add_panel(dcurses::Layouts.Columns);
+		r.add(std::new<dcurses::Label>(name, dcurses::ThemeColors.Dim)).set_width(dcurses::fixed(12));
+		return r;
+	}
+	sub build(var page: ref dcurses::Panel, var bar: ref dcurses::StatusBar) {
+		m_bar = &bar;
+		ref columns = page.add_panel(dcurses::Layouts.Columns);
+		columns.set_height(dcurses::part(1));
+		columns.set_gap(1);
+		ref left = columns.add_panel(dcurses::Layouts.Rows, "A form");
+		left.set_width(dcurses::part(1));
+		left.set_padding(2, 1);
+		left.set_gap(1);
+		left.set_scrollable(true);
+		m_name = &row(left, "Name").add(std::new<dcurses::TextEdit>());
+		m_name->set_hint("Type here");
+		m_name->set_width(dcurses::part(1));
+		ref password = row(left, "Password").add(std::new<dcurses::TextEdit>("dragon"));
+		password.set_password(true);
+		password.set_width(dcurses::part(1));
+		m_system = &row(left, "System").add(std::new<dcurses::ComboBox>());
+		m_system->add("DragonOS").add("Wing").add("Bare metal");
+		ref count = row(left, "Cores").add(std::new<dcurses::NumberEdit>(1, 16, 4));
+		count.on_change(*this, Widgets::changed);
+		m_kind = &row(left, "Kind").add(std::new<dcurses::RadioGroup>());
+		m_kind->add("Small").add("Medium").add("Large");
+		m_kind->on_change(*this, Widgets::changed);
+		ref buttons = left.add_panel(dcurses::Layouts.Columns);
+		buttons.set_gap(2);
+		buttons.set_content_align(dcurses::Align.End);
+		m_ok = &buttons.add(std::new<dcurses::Button>("Send"));
+		m_ok->on_click(*this, Widgets::send);
+		m_ok->set_enabled(false);
+		buttons.add(std::new<dcurses::Button>("Clear")).on_click(*this, Widgets::reset);
+
+		ref right = columns.add_panel(dcurses::Layouts.Rows, "Values");
+		right.set_width(dcurses::part(1));
+		right.set_padding(2, 1);
+		right.set_gap(1);
+		right.set_scrollable(true);
+		m_accept = &right.add(std::new<dcurses::CheckBox>("I have read all of it"));
+		m_accept->on_change(*this, Widgets::accept);
+		right.add(std::new<dcurses::CheckBox>("Remember me", true));
+		right.add(std::new<dcurses::Separator>("Slider"));
+		m_amount = &right.add(std::new<dcurses::Slider>(0, 100, 40));
+		m_amount->on_change(*this, Widgets::slide);
+		m_done = &right.add(std::new<dcurses::ProgressBar>());
+		m_done->set_value(40);
+		ref line = right.add(std::new<dcurses::ProgressBar>());
+		line.set_value(66);
+		line.set_style(dcurses::BarStyles.Line);
+		line.set_color(dcurses::ThemeColors.Series5);
+		ref shades = right.add(std::new<dcurses::ProgressBar>());
+		shades.set_value(85);
+		shades.set_gradient(dcurses::Gradient.new());
+		right.add(std::new<dcurses::Separator>("Spinners"));
+		right.add(std::new<dcurses::Spinner>("Line", dcurses::SpinnerStyles.Line));
+		right.add(std::new<dcurses::Spinner>("Dots", dcurses::SpinnerStyles.Dots));
+		right.add(std::new<dcurses::Spinner>("Bounce", dcurses::SpinnerStyles.Bounce));
+	}
+	sub accept() { m_ok->set_enabled(m_accept->is_checked()); }
+	sub slide() { m_done->set_value(m_amount->value()); }
+	sub changed() { m_bar->set_text("Changed"); }
+	sub reset() { m_name->set_text(""); m_name->focus(); }
+	sub send() {
+		var text: std::String = "Hello ";
+		text.add(m_name->text().empty() ? "nobody" : m_name->text().c_str()).add("!\nYour system: ").add(m_system->selected_text());
+		dcurses::message("Sent", text);
+	}
+}
+
+sub build_text(var page: ref dcurses::Panel) {
+	page.set_joined(true);
+	page.set_resizable(true);
+	ref left = page.add_panel(dcurses::Layouts.Rows, "An editor");
+	left.set_width(dcurses::part(3));
+	ref area = left.add(std::new<dcurses::TextArea>("// Select with Shift and the arrows, or with the mouse.\n"
+		"// Ctrl+C, Ctrl+X and Ctrl+V use the clipboard.\n\nsub main() -> i32 {\n    std::println(\"Hello from DragonOS\");\n    return 0;\n}\n"));
+	area.set_line_numbers(true);
+	area.set_height(dcurses::part(1));
+	ref right = page.add_panel(dcurses::Layouts.Rows, "A text");
+	right.set_width(dcurses::part(2));
+	right.set_padding(1);
+	right.set_gap(1);
+	right.set_scrollable(true);
+	ref label = right.add(std::new<dcurses::Label>("A label can have {accent}colors{} in it: {good}good{}, {warning}not so good{}, {bad}bad{}. "
+		"It goes on in the next line when the panel isn't wide enough, and a panel that holds more than fits can be {accent}scrolled{}."));
+	label.set_markup(true);
+	label.set_wrap(true);
+	const ALIGNED: string[] = { "At the left", "In the middle", "At the right" };
+	for (var i: u32 = 0; i < 3; i++)
+		right.add(std::new<dcurses::Label>(ALIGNED[i], dcurses::ThemeColors.Series1 + i)).set_text_align(cast<dcurses::Align>(cast<u8>(i)));
+}
+
+// Lists, a tree and a table.
+class Data {
+	priv var m_table: dcurses::Table*;
+	priv var m_tree: dcurses::Tree*;
+	priv var m_bar: dcurses::StatusBar*;
+	sub build(var page: ref dcurses::Panel, var bar: ref dcurses::StatusBar) {
+		m_bar = &bar;
+		page.set_joined(true);
+		page.set_resizable(true);
+		ref left = page.add_panel(dcurses::Layouts.Rows);
+		left.set_width(dcurses::percent(30));
+		left.set_joined(true);
+		left.set_resizable(true);
+		ref files = left.add_panel(dcurses::Layouts.Rows, "Tree");
+		files.set_height(dcurses::part(1));
+		m_tree = &files.add(std::new<dcurses::Tree>());
+		var home: i32 = m_tree->add("home");
+		var src: i32 = m_tree->add("src", home);
+		m_tree->add("main.ds", src);
+		m_tree->add("pages.ds", src);
+		m_tree->add("notes.txt", home);
+		var lib: i32 = m_tree->add("lib");
+		m_tree->add("libcore.drl", lib);
+		m_tree->add("libstd.drl", lib);
+		m_tree->add("dcurses.drl", lib);
+		m_tree->on_change(*this, Data::node);
+		ref marks = left.add_panel(dcurses::Layouts.Rows, "Several");
+		marks.set_height(dcurses::part(1));
+		ref list = marks.add(std::new<dcurses::ListBox>());
+		list.set_multiple(true);
+		list.add("Borders").add("Colors").add("Mouse").add("Themes").add("Widgets");
+		list.mark(2, true);
+
+		ref right = page.add_panel(dcurses::Layouts.Rows, "Table");
+		right.set_width(dcurses::part(1));
+		right.set_footer("click a title to sort");
+		m_table = &right.add(std::new<dcurses::Table>());
+		m_table->set_sortable(true);
+		m_table->add_column("Name", dcurses::part(2)).add_column("State", dcurses::part(1));
+		m_table->add_column("Memory", dcurses::fixed(7), dcurses::Align.End).add_column("PID", dcurses::fixed(4), dcurses::Align.End);
+		const NAMES: string[] = { "dinit", "wingsh", "top", "hydra", "arc", "snake", "dcdemo", "tar" };
+		for (var i: u32 = 0; i < 40; i++) {
+			var row: u32 = m_table->add_row();
+			var memory: std::String;
+			var pid: std::String;
+			m_table->set(row, 0, NAMES[i % 8]);
+			m_table->set(row, 1, i % 3 == 0 ? "running" : "waiting");
+			m_table->set_color(row, 1, i % 3 == 0 ? dcurses::ThemeColors.Good : dcurses::ThemeColors.Dim);
+			m_table->set(row, 2, memory.add((i * 7919) % 5000));
+			m_table->set(row, 3, pid.add(i + 1));
+		}
+		m_table->on_activate(*this, Data::row);
+	}
+	sub node() { m_bar->set_text(m_tree->text(m_tree->selected())); }
+	sub row() {
+		var i: i32 = m_table->selected();
+		var text: std::String = "Process ";
+		text.add(m_table->cell(cast<u32>(i), 3)).add(": ").add(m_table->cell(cast<u32>(i), 0));
+		dcurses::message("A row", text);
+	}
+}
+
+sub build_borders(var page: ref dcurses::Panel) {
+	const NAMES: string[] = { "single", "double", "double top", "double sides", "block", "shade", "ascii" };
+	page.set_padding(1, 0);
+	for (var line: u32 = 0; line < 2; line++) {
+		ref columns = page.add_panel(dcurses::Layouts.Columns);
+		columns.set_height(dcurses::part(1));
+		columns.set_gap(1);
+		for (var i: u32 = line * 4; i < line * 4 + 4 and i < 7; i++) {
+			ref p = columns.add_panel(dcurses::Layouts.Rows, NAMES[i]);
+			p.set_width(dcurses::part(1));
+			p.set_border(cast<dcurses::Borders>(cast<u8>(cast<u32>(dcurses::Borders.Single) + i)));
+		}
+	}
+	ref mixed = page.add_panel(dcurses::Layouts.Columns);
+	mixed.set_height(dcurses::part(1));
+	mixed.set_joined(true);
+	const KINDS: u32[] = { 3, 2, 3, 4 };
+	for (var i: u32 = 0; i < 4; i++) {
+		ref side = mixed.add_panel(dcurses::Layouts.Rows);
+		side.set_width(dcurses::part(1));
+		side.set_joined(true);
+		for (var k: u32 = 0; k < 1 + i % 2; k++) {
+			ref p = side.add_panel(dcurses::Layouts.Rows, i == 0 ? "joined" : "");
+			p.set_height(dcurses::part(1));
+			p.set_border(cast<dcurses::Borders>(cast<u8>(KINDS[i])));
+		}
+	}
+}

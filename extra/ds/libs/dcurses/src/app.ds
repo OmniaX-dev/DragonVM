@@ -1,0 +1,773 @@
+// App: the program on the screen. It keeps the windows, waits for the keyboard and the mouse, gives what
+// they say to the widgets, and draws what has changed.
+//
+//     var app: dcurses::App;
+//     if (app.open() < 0) return 1;
+//     ref ok = app.root().add(std::new<dcurses::Button>("OK"));
+//     ok.on_click(app, dcurses::App::quit);
+//     app.run();
+#include(panel.ds)
+
+namespace dcurses {
+	// A window over the others: it has a border, a title and a shadow, and the mouse can move it. App.show shows
+	// one next to the rest; App.run_modal waits until it is closed (the dialogs are made with it):
+	//     var w: dcurses::Window("Name", 40, 10);
+	//     ...
+	//     if (app.run_modal(w) == 1) ...              // what close() was called with; -1: it was just closed
+	class Window ex Panel friend App {
+		prot var m_result: i32 = -1;
+		prot var m_open: bool = false;
+		prot var m_modal: bool = false;
+		prot var m_popup: bool = false;				// a click somewhere else closes it
+		prot var m_closable: bool = true;
+		prot var m_movable: bool = true;
+		prot var m_owner: Widget* = null;			// a popup's: gets the mouse where the popup isn't
+		prot var m_wanted: Rect;					// x, y < 0: in the middle; w, h 0: what it needs
+		prot var m_last_focus: Widget* = null;
+		prot var m_default: Widget* = null;
+		priv var m_drag_x: i32 = -1;
+		priv var m_drag_y: i32 = 0;
+
+		// width, height 0: as much as what is in it needs.
+		sub new(var title: const ref std::String, var width: i32 = 0, var height: i32 = 0) {
+			Panel::new(Layouts.Rows, title);
+			m_border = Borders.Theme;
+			m_wanted = Rect.new(-1, -1, width, height);
+			this->set_background(ThemeColors.Window);
+			this->set_padding(1, 0);
+		}
+		sub new() { this->new(""); }
+		// (-1: in the middle)
+		sub move_to(var x: i32, var y: i32) { m_wanted.x = x; m_wanted.y = y; this->request_layout(); }
+		sub set_closable(var closable: bool) { m_closable = closable; this->invalidate(); }
+		sub set_movable(var movable: bool) { m_movable = movable; }
+		// What Enter does when nothing else wants it: a button's click.
+		sub set_default(var widget: ref Widget) { m_default = &widget; }
+		sub close(var result: i32 = -1) {
+			m_result = result;
+			m_open = false;
+			__internal::g_changed = 1;
+		}
+		readonly inline sub is_open() -> bool { return m_open; }
+		readonly inline sub result() -> i32 { return m_result; }
+
+		prot override sub frame_color(var active: bool) -> u32 { return active ? ThemeColors.WindowBorder : ThemeColors.Border; }
+		override sub draw_frame(var canvas: ref Canvas) {
+			var kept: Borders = m_border;
+			if (m_border == Borders.Theme)
+				m_border = m_popup ? theme().menu_border : theme().window_border;
+			Panel::draw_frame(canvas);
+			m_border = kept;
+			if (m_closable and not m_popup and m_area.w > 12)
+				canvas.text(m_area.w - 5, 0, "[x]", ThemeColors.WindowBorder, this->background());
+		}
+		override sub claims(var x: i32, var y: i32) -> bool { return y == m_area.y or Panel::claims(x, y); }
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.y == 0 and e.button == std::MouseButtons.Left) {
+				if (m_closable and not m_popup and e.x >= m_area.w - 5 and e.x < m_area.w - 2) {
+					this->close();
+					return true;
+				}
+				if (m_movable and not m_popup) {
+					m_drag_x = e.x;
+					return true;
+				}
+			}
+			if (m_drag_x >= 0 and e.kind == MouseKinds.Dragged) {
+				this->move_to(std::math::max(m_area.x + e.x - m_drag_x, 0), std::math::max(m_area.y + e.y, 0));
+				return true;
+			}
+			if (m_drag_x >= 0 and e.kind == MouseKinds.Released) {
+				m_drag_x = -1;
+				return true;
+			}
+			return Panel::on_mouse(e);
+		}
+	}
+
+	// Ctrl, Alt or Shift with a key, from a text: "Ctrl+S", "F10", "Alt+Enter".
+	struct Shortcut {
+		var code: u32 = 0;							// 0: none
+		var modifiers: u32 = 0;						// 1 Ctrl, 2 Alt, 4 Shift
+
+		sub new() { }
+		implicit sub new(var text: const ref std::String) {
+			const NAMES: string[] = { "enter", "esc", "tab", "space", "del", "delete", "ins", "insert", "backspace", "home", "end", "pageup", "pagedown", "up", "down", "left", "right" };
+			const CODES: u32[] = { 0x0D, 0x1B, 0x09, 0x20, 0x7F, 0x7F, 0x117, 0x117, 0x08, 0x118, 0x11A, 0x119, 0x11B, 0x11F, 0x11E, 0x11D, 0x11C };
+			var rest: std::String = text;
+			rest.toLower();
+			while (rest.len() > 1) {
+				if (rest.startsWith("ctrl+")) { this->modifiers |= 1; rest.substr(5); }
+				else if (rest.startsWith("alt+")) { this->modifiers |= 2; rest.substr(4); }
+				else if (rest.startsWith("shift+")) { this->modifiers |= 4; rest.substr(6); }
+				else break;
+			}
+			if (rest.len() == 1)
+				this->code = rest[0];
+			else if (rest[0] == 'f' and rest.len() <= 3 and rest.new_substr(1).isInt())
+				this->code = std::data::KeyCodes.F1 + cast<u32>(rest.new_substr(1).toInt()) - 1;
+			else {
+				for (var i: u32 = 0; i < 17; i++) {
+					if (rest == NAMES[i])
+						this->code = CODES[i];
+				}
+			}
+		}
+		readonly sub matches(var e: const ref std::InputEvent) -> bool {
+			var c: u32 = e.code >= 'A' and e.code <= 'Z' ? e.code + 32 : e.code;
+			var m: u32 = (e.has(std::KeyModifiers.Ctrl) ? 1u : 0u) | (e.has(std::KeyModifiers.Alt) ? 2u : 0u) | (e.has(std::KeyModifiers.Shift) ? 4u : 0u);
+			// (a character's shift is already in it: "?")
+			if (c > ' ' and c < 0x7F and (this->modifiers & 4) == 0)
+				m &= 3;
+			return this->code != 0 and c == this->code and m == this->modifiers;
+		}
+	};
+
+	namespace __internal {
+		struct Binding { var key: Shortcut; var handler: Handler; };
+		struct Timer {
+			var id: u32;
+			var interval: u32;
+			var next: u32;
+			var once: bool;
+			var handler: Handler;
+		};
+		var g_app: App* = null;
+	}
+
+	class App {
+		priv var m_video: i32 = -1;
+		priv var m_cells: u32* = null;
+		priv var m_width: i32 = 0;
+		priv var m_height: i32 = 0;
+		priv var m_root: Panel;
+		priv var m_root_focus: Widget* = null;
+		priv var m_windows: std::Vector<Window*>;				// the last one is on top
+		priv var m_bindings: std::Vector<__internal::Binding>;
+		priv var m_timers: std::Vector<__internal::Timer>;
+		priv var m_posted: std::Vector<Handler>;
+		priv var m_next_timer: u32 = 1;
+		priv var m_quit: bool = false;
+		priv var m_all: bool = true;							// draw everything
+		priv var m_skip_text: bool = false;
+		priv var m_click_time: u32 = 0;
+		priv var m_click_x: i32 = -1;
+		priv var m_click_y: i32 = -1;
+		priv var m_clicks: u32 = 0;
+
+		sub del() { this->shutdown(); }
+
+		// Takes the screen, with the user's theme. 0, or an error.
+		sub open() -> i32 {
+			m_video = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+			if (m_video < 0)
+				return m_video;
+			var info: std::video::Info;
+			var r: i32 = std::video::get_info(m_video, info);
+			if (r < 0)
+				return r;
+			m_width = cast<i32>(info.columns);
+			m_height = cast<i32>(info.rows);
+			m_cells = cast<u32*>(std::malloc(info.columns * info.rows * 4));
+			if (m_cells == null)
+				return std::SystemErrors.NoMemory;
+			std::memset(m_cells, 0, info.columns * info.rows * 4);
+			__internal::g_app = this;
+			var wanted: std::String = __internal::user_theme();
+			if (not wanted.empty())
+				theme().load(wanted);
+			this->theme_changed();
+			return std::Ok;
+		}
+		// Gives the screen back. (Also when the App's scope ends.)
+		sub shutdown() {
+			if (m_cells != null) {
+				var gone: std::video::Frame = { cast<u32>(m_cells), 0, 0 };
+				std::video::present_frame(m_video, gone);
+				std::video::reset_palette(m_video);
+				std::free(m_cells);
+				m_cells = null;
+			}
+			if (m_video >= 0)
+				std::fs::close(m_video);
+			m_video = -1;
+			if (__internal::g_app == this)
+				__internal::g_app = null;
+		}
+
+		// The panel that is the whole screen.
+		inline sub root() -> ref Panel { return m_root; }
+		readonly inline sub width() -> i32 { return m_width; }
+		readonly inline sub height() -> i32 { return m_height; }
+
+		// ---- Themes ----
+		// Another one from now on ("paper", or a file: "/home/mine.theme"). 0, or an error.
+		sub set_theme(var name: const ref std::String) -> i32 {
+			var r: i32 = theme().load(name);
+			this->theme_changed();
+			return r;
+		}
+		// After changing theme() itself.
+		sub theme_changed() {
+			__internal::use_theme(m_video);
+			this->redraw();
+		}
+		sub redraw() {
+			m_all = true;
+			__internal::g_layout = 1;
+			__internal::g_changed = 1;
+		}
+
+		// ---- Keys, timers, other threads ----
+		// app.bind("Ctrl+Q", app, dcurses::App::quit): whatever has the keyboard, unless it uses that key.
+		template(T) { sub bind(var key: const ref std::String, var target: ref T, var handler: sub(ref T)) {
+			var h: Handler;
+			h.set(target, handler);
+			this->bind_handler(key, h);
+		} }
+		template(T) { sub bind(var key: const ref std::String, var target: ref T, var handler: sub(T*)) {
+			var h: Handler;
+			h.set(target, handler);
+			this->bind_handler(key, h);
+		} }
+		sub bind_handler(var key: const ref std::String, var handler: const ref Handler) {
+			var b: __internal::Binding;
+			b.key.new(key);
+			b.handler = handler;
+			m_bindings.push(b);
+		}
+		// Calls it again and again, every so many ms. The number it gives stops it (stop_timer).
+		template(T) { sub every(var ms: u32, var target: ref T, var handler: sub(ref T)) -> u32 {
+			var h: Handler;
+			h.set(target, handler);
+			return this->add_timer(ms, false, h);
+		} }
+		template(T) { sub every(var ms: u32, var target: ref T, var handler: sub(T*)) -> u32 {
+			var h: Handler;
+			h.set(target, handler);
+			return this->add_timer(ms, false, h);
+		} }
+		// Once, in so many ms.
+		template(T) { sub after(var ms: u32, var target: ref T, var handler: sub(ref T)) -> u32 {
+			var h: Handler;
+			h.set(target, handler);
+			return this->add_timer(ms, true, h);
+		} }
+		template(T) { sub after(var ms: u32, var target: ref T, var handler: sub(T*)) -> u32 {
+			var h: Handler;
+			h.set(target, handler);
+			return this->add_timer(ms, true, h);
+		} }
+		sub add_timer(var ms: u32, var once: bool, var handler: const ref Handler) -> u32 {
+			var t: __internal::Timer;
+			t.id = m_next_timer++;
+			t.interval = ms;
+			t.next = std::time::millis() + ms;
+			t.once = once;
+			t.handler = handler;
+			m_timers.push(t);
+			return t.id;
+		}
+		sub stop_timer(var id: u32) {
+			for (var i: u32 = 0; i < m_timers.size(); i++) {
+				if (m_timers[i].id == id) {
+					m_timers.erase(i);
+					return;
+				}
+			}
+		}
+		// Calls it in the thread of run(), as soon as it can. This is the one thing a worker may do with
+		// widgets that don't say otherwise (see sync.ds).
+		template(T) { sub post(var target: ref T, var handler: sub(ref T)) {
+			var h: Handler;
+			h.set(target, handler);
+			this->post_handler(h);
+		} }
+		template(T) { sub post(var target: ref T, var handler: sub(T*)) {
+			var h: Handler;
+			h.set(target, handler);
+			this->post_handler(h);
+		} }
+		sub post_handler(var handler: const ref Handler) {
+			var guard: Guard(__internal::g_mutex);
+			m_posted.push(handler);
+			__internal::g_changed = 1;
+		}
+
+		// ---- Running ----
+		// Until quit().
+		sub run() {
+			m_quit = false;
+			if (__internal::g_focus == null)
+				this->focus_next(false);
+			while (not m_quit)
+				this->step(-1);
+		}
+		sub quit() { m_quit = true; }
+		readonly inline sub is_quitting() -> bool { return m_quit; }
+		// Shows what has changed, now: a long job in a handler calls it now and then (nothing else is
+		// looked at until the handler returns).
+		sub update() {
+			if (__internal::g_layout != 0) {
+				__internal::g_layout = 0;
+				m_all = true;
+				m_root.set_area(Rect.new(0, 0, m_width, m_height), Rect.new(0, 0, m_width, m_height));
+				for (ref w in m_windows)
+					this->place_window(w);
+			}
+			if (__internal::g_changed != 0 or m_all) {
+				__internal::g_changed = 0;
+				this->paint_all();
+			}
+		}
+		// One turn: timers, drawing, and what the keyboard and the mouse say. It waits at most so many ms
+		// for them (-1: until something happens).
+		sub step(var wait_ms: i32 = 0) {
+			this->run_posted();
+			this->run_timers();
+			this->close_windows();
+			this->update();
+			if (m_quit)
+				return;
+			var wait: i32 = 100;								// (a worker's changes don't wake it up)
+			if (wait_ms >= 0 and wait_ms < wait)
+				wait = wait_ms;
+			var now: u32 = std::time::millis();
+			for (const ref t in m_timers)
+				wait = std::math::min(wait, std::math::max(cast<i32>(t.next - now), 0));
+			var e: std::InputEvent;
+			var r: i32 = std::read_input(e, wait);
+			if (r < 0 and r != std::SystemErrors.WouldBlock)
+				std::sleep(50);
+			// (all there is, before drawing again)
+			for (var n: u32 = 0; r >= 0 and n < 64 and not m_quit; n++) {
+				this->handle(e);
+				this->close_windows();
+				r = std::read_input(e, 0);
+			}
+		}
+
+		// ---- Windows ----
+		sub show(var window: ref Window) {
+			if (window.m_open)
+				return;
+			this->save_focus();
+			window.m_open = true;
+			window.m_result = -1;
+			m_windows.push(&window);
+			this->place_window(&window);
+			__internal::g_layout = 1;
+			__internal::g_changed = 1;
+			__internal::g_grab = null;
+			window.m_last_focus = null;
+			this->restore_focus();
+		}
+		// Shows it, and works only for it until it is closed. What close() got.
+		sub run_modal(var window: ref Window) -> i32 {
+			window.m_modal = true;
+			this->show(window);
+			while (window.m_open and not m_quit)
+				this->step(-1);
+			window.m_open = false;
+			this->close_windows();
+			return window.m_result;
+		}
+		// The same for a small one at a place of the screen (a menu, a list), which a click elsewhere closes.
+		sub run_popup(var window: ref Window, var x: i32, var y: i32, var owner: Widget* = null) -> i32 {
+			window.m_popup = true;
+			window.m_movable = false;
+			window.m_owner = owner;
+			window.set_padding(0, 0);
+			window.set_background(ThemeColors.Menu);
+			window.m_wanted.x = std::math::max(x, 0);
+			window.m_wanted.y = std::math::max(y, 0);
+			return this->run_modal(window);
+		}
+		// Closes the menu or the list that is open, if there is one.
+		sub close_popup(var result: i32 = -1) {
+			if (not m_windows.empty() and m_windows.back()->m_popup)
+				m_windows.back()->close(result);
+		}
+		inline sub window_count() -> u32 { return m_windows.size(); }
+
+		priv sub place_window(var w: Window*) {
+			var a: Rect = w->m_wanted;
+			if (a.w <= 0) {
+				a.w = w->wanted_width();
+				if (a.w <= 0)
+					a.w = m_width * 2 / 3;
+			}
+			a.w = std::math::min(a.w, m_width);
+			if (a.h <= 0) {
+				a.h = w->wanted_height(a.w);
+				if (a.h <= 0)
+					a.h = m_height * 2 / 3;
+			}
+			a.h = std::math::min(a.h, m_height);
+			a.x = a.x < 0 ? (m_width - a.w) / 2 : std::math::min(a.x, m_width - a.w);
+			a.y = a.y < 0 ? (m_height - a.h) / 2 : std::math::min(a.y, m_height - a.h);
+			w->set_area(a, Rect.new(0, 0, m_width, m_height));
+		}
+		priv sub close_windows() {
+			var i: u32 = 0;
+			while (i < m_windows.size()) {
+				if (m_windows[i]->m_open) {
+					i++;
+					continue;
+				}
+				var on_top: bool = i + 1 == m_windows.size();
+				var w: Window* = m_windows.remove(i);
+				if (w->contains_focus()) {
+					w->m_last_focus = __internal::g_focus;
+					__internal::g_focus = null;
+				}
+				if (__internal::g_grab != null and root_of(__internal::g_grab) == w)
+					__internal::g_grab = null;
+				__internal::g_hover = null;
+				if (on_top)
+					this->restore_focus();
+				this->redraw();
+			}
+		}
+		priv static sub root_of(var w: Widget*) -> Widget* {
+			while (w->m_parent != null)
+				w = w->m_parent;
+			return w;
+		}
+		priv sub top() -> Panel* { return m_windows.empty() ? &m_root : static_cast<Panel*>(m_windows.back()); }
+		priv sub save_focus() {
+			if (__internal::g_focus == null)
+				return;
+			var root: Widget* = root_of(__internal::g_focus);
+			if (root == &m_root)
+				m_root_focus = __internal::g_focus;
+			for (ref w in m_windows) {
+				if (w == root)
+					w->m_last_focus = __internal::g_focus;
+			}
+			var old: Widget* = __internal::g_focus;
+			__internal::g_focus = null;
+			old->on_focus(false);
+			old->mark_frames();
+		}
+		priv sub restore_focus() {
+			var last: Widget* = m_windows.empty() ? m_root_focus : m_windows.back()->m_last_focus;
+			if (last != null and is_in(this->top(), last))
+				last->focus();
+			else {
+				__internal::g_focus = null;
+				this->focus_next(false);
+			}
+			// (nothing in it takes the keyboard: the window itself does)
+			if (__internal::g_focus == null and not m_windows.empty())
+				__internal::g_focus = m_windows.back();
+		}
+		priv static sub is_in(var root: Widget*, var what: Widget*) -> bool {
+			if (root == what)
+				return true;
+			for (var i: u32 = 0; i < root->child_count(); i++) {
+				if (is_in(root->child(i), what))
+					return true;
+			}
+			return false;
+		}
+
+		// ---- The keyboard ----
+		priv static sub collect(var w: Widget*, var out: ref std::Vector<Widget*>) {
+			if (not w->m_visible or not w->m_enabled)
+				return;
+			if (w->can_focus())
+				out.push(w);
+			for (var i: u32 = 0; i < w->child_count(); i++)
+				collect(w->child(i), out);
+		}
+		// What Tab does.
+		sub focus_next(var back: bool = false) {
+			var all: std::Vector<Widget*>;
+			collect(this->top(), all);
+			if (all.empty())
+				return;
+			var i: i32 = all.find(__internal::g_focus);
+			var n: i32 = cast<i32>(all.size());
+			i = i < 0 ? 0 : (back ? (i + n - 1) % n : (i + 1) % n);
+			all[cast<u32>(i)]->focus();
+		}
+		priv sub handle(var e: const ref std::InputEvent) {
+			if (e.is_mouse()) {
+				this->handle_mouse(e);
+				return;
+			}
+			if (e.kind == std::InputKinds.Text) {
+				var skip: bool = m_skip_text;
+				m_skip_text = false;
+				if (skip or e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt))
+					return;
+				for (var w: Widget* = __internal::g_focus; w != null; w = w->m_parent) {
+					if (w->is_enabled() and w->on_text(cast<u8>(e.code)))
+						return;
+				}
+				return;
+			}
+			m_skip_text = false;
+			var plain: bool = not e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt);
+			var f: Widget* = __internal::g_focus;
+			if (plain and f != null and f->takes_text() and e.code >= ' ' and e.code < 0x7F)
+				return;											// (its Text event comes next)
+			m_skip_text = this->handle_key(e);
+		}
+		priv sub handle_key(var e: const ref std::InputEvent) -> bool {
+			for (var w: Widget* = __internal::g_focus; w != null; w = w->m_parent) {
+				if (w->is_enabled() and w->on_key(e))
+					return true;
+			}
+			if (m_windows.empty() or not m_windows.back()->m_modal) {
+				for (var i: u32 = 0; i < m_bindings.size(); i++) {
+					if (m_bindings[i].key.matches(e)) {
+						var h: Handler = m_bindings[i].handler;
+						h.call();
+						return true;
+					}
+				}
+			}
+			switch (e.code) {
+				is std::data::KeyCodes.Tab { this->focus_next(e.has(std::KeyModifiers.Shift)); return true; }
+				is std::data::KeyCodes.DownArrow or std::data::KeyCodes.RightArrow { this->focus_next(false); return true; }
+				is std::data::KeyCodes.UpArrow or std::data::KeyCodes.LeftArrow { this->focus_next(true); return true; }
+				is std::data::KeyCodes.Escape {
+					if (not m_windows.empty() and m_windows.back()->m_closable) {
+						m_windows.back()->close();
+						return true;
+					}
+				}
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (not m_windows.empty() and m_windows.back()->m_default != null and m_windows.back()->m_default->is_enabled()) {
+						m_windows.back()->m_default->m_on_activate.call();
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// ---- The mouse ----
+		priv static sub widget_at(var w: Widget*, var x: i32, var y: i32) -> Widget* {
+			if (not w->m_visible or not w->m_clip.contains(x, y))
+				return null;
+			if (w->claims(x, y))
+				return w;
+			for (var i: u32 = w->child_count(); i > 0; i--) {
+				var found: Widget* = widget_at(w->child(i - 1), x, y);
+				if (found != null)
+					return found;
+			}
+			return w;
+		}
+		priv static sub send(var w: Widget*, var e: ref MouseEvent, var x: i32, var y: i32) -> bool {
+			e.x = x - w->m_area.x;
+			e.y = y - w->m_area.y;
+			return w->is_enabled() and w->on_mouse(e);
+		}
+		priv sub handle_mouse(var e: const ref std::InputEvent) {
+			var x: i32 = cast<i32>(e.x);
+			var y: i32 = cast<i32>(e.y);
+			var m: MouseEvent;
+			m.button = e.code;
+			m.steps = 0;
+			m.clicks = 0;
+			m.modifiers = e.modifiers;
+			// The button that is down: everything is for the widget that got it.
+			if (__internal::g_grab != null and (e.kind == std::InputKinds.MouseMoved or e.kind == std::InputKinds.MouseReleased)) {
+				var w: Widget* = __internal::g_grab;
+				// (moved without a button: it was released while the program was suspended)
+				var dragged: bool = e.kind == std::InputKinds.MouseMoved and e.code != 0;
+				m.kind = dragged ? MouseKinds.Dragged : MouseKinds.Released;
+				m.button = dragged ? 0 : e.code;
+				if (not dragged)
+					__internal::g_grab = null;
+				send(w, m, x, y);
+				return;
+			}
+			// The window under it (one that is modal has nothing below).
+			var under: Widget* = null;
+			var window: Window* = null;
+			for (var i: u32 = m_windows.size(); i > 0 and under == null; i--) {
+				window = m_windows[i - 1];
+				under = widget_at(window, x, y);
+				if (under == null and window->m_modal) {
+					if (not window->m_popup)
+						return;
+					var owner: Widget* = window->m_owner;
+					if (owner != null and owner->m_clip.contains(x, y) and e.kind != std::InputKinds.MouseReleased) {
+						m.kind = e.kind == std::InputKinds.MousePressed ? MouseKinds.Pressed : MouseKinds.Moved;
+						if (e.kind != std::InputKinds.MouseWheel and send(owner, m, x, y))
+							return;
+					}
+					if (e.kind == std::InputKinds.MousePressed)
+						window->close();
+					return;
+				}
+			}
+			if (under == null) {
+				window = null;
+				under = widget_at(&m_root, x, y);
+			}
+			if (under == null)
+				return;
+			if (under != __internal::g_hover) {
+				var old: Widget* = __internal::g_hover;
+				__internal::g_hover = under;
+				if (old != null) {
+					m.kind = MouseKinds.Left;
+					send(old, m, x, y);
+				}
+			}
+			switch (e.kind) {
+				is std::InputKinds.MouseMoved { m.kind = MouseKinds.Moved; send(under, m, x, y); }
+				is std::InputKinds.MouseWheel {
+					m.kind = MouseKinds.Wheel;
+					m.steps = e.wheel_steps();
+					for (var w: Widget* = under; w != null and not send(w, m, x, y); w = w->m_parent) { }
+				}
+				is std::InputKinds.MousePressed {
+					var now: u32 = std::time::millis();
+					m_clicks = now - m_click_time < 400 and x == m_click_x and y == m_click_y ? m_clicks + 1 : 1;
+					m_click_time = now;
+					m_click_x = x;
+					m_click_y = y;
+					m.kind = MouseKinds.Pressed;
+					m.clicks = m_clicks;
+					this->raise(window);
+					for (var w: Widget* = under; w != null; w = w->m_parent) {
+						if (w->can_focus() and w->is_enabled()) {
+							w->focus();
+							break;
+						}
+					}
+					for (var w: Widget* = under; w != null; w = w->m_parent) {
+						__internal::g_grab = w;
+						if (send(w, m, x, y))
+							return;
+						__internal::g_grab = null;
+					}
+				}
+			}
+		}
+		// A click on a window brings it to the top; one on what is behind them gives that the keyboard.
+		priv sub raise(var window: Window*) {
+			if (window == null or window == m_windows.back())
+				return;
+			this->save_focus();
+			m_windows.erase(cast<u32>(m_windows.find(window)));
+			m_windows.push(window);
+			this->restore_focus();
+			this->redraw();
+		}
+
+		// ---- Timers and other threads ----
+		priv sub run_timers() {
+			var now: u32 = std::time::millis();
+			var last: u32 = m_next_timer;						// (those that a handler makes wait for the next turn)
+			var id: u32 = 0;
+			while (true) {
+				// (by its number: a handler may add and stop others)
+				var i: u32 = 0;
+				while (i < m_timers.size() and (m_timers[i].id <= id or m_timers[i].id >= last or cast<i32>(m_timers[i].next - now) > 0))
+					i++;
+				if (i == m_timers.size())
+					return;
+				id = m_timers[i].id;
+				var h: Handler = m_timers[i].handler;
+				if (m_timers[i].once)
+					m_timers.erase(i);
+				else {
+					m_timers[i].next += m_timers[i].interval;
+					if (cast<i32>(m_timers[i].next - now) <= 0)
+						m_timers[i].next = now + m_timers[i].interval;	// (it fell behind: no catching up)
+				}
+				h.call();
+			}
+		}
+		priv sub run_posted() {
+			while (true) {
+				var h: Handler;
+				{
+					var guard: Guard(__internal::g_mutex);
+					if (m_posted.empty())
+						return;
+					h = m_posted.remove(0);
+				}
+				h.call();
+			}
+		}
+
+		// ---- Drawing ----
+		priv sub paint_all() {
+			var painted: bool = this->paint(&m_root, m_all, false);
+			for (var i: u32 = 0; i < m_windows.size(); i++) {
+				// (what changes under a window is drawn over it: then the window is drawn again)
+				var w: Window* = m_windows[i];
+				var whole: bool = painted;
+				if (whole and theme().shadows) {
+					var c: Canvas = this->canvas_for(&m_root, false);
+					c.shade(w->m_area.x + 2, w->m_area.bottom(), w->m_area.w, 1);
+					c.shade(w->m_area.right(), w->m_area.y + 1, 2, w->m_area.h - 1);
+				}
+				painted = this->paint(w, whole, false) or painted;
+			}
+			m_all = false;
+			if (not painted)
+				return;
+			var frame: std::video::Frame = { cast<u32>(m_cells), cast<u32>(m_width * m_height * 4), 0 };
+			std::video::present_frame(m_video, frame);
+		}
+		priv sub canvas_for(var w: Widget*, var join: bool) -> Canvas {
+			var c: Canvas;
+			c.m_cells = m_cells;
+			c.m_width = m_width;
+			c.m_height = m_height;
+			c.m_x = w->m_area.x;
+			c.m_y = w->m_area.y;
+			c.m_clip = w->m_clip;
+			c.m_size = Rect.new(0, 0, w->m_area.w, w->m_area.h);
+			c.m_join = join;
+			return c;
+		}
+		priv sub paint(var w: Widget*, var force: bool, var join: bool) -> bool {
+			if (not w->m_visible or w->m_clip.is_empty())
+				return false;
+			var painted: bool = force or w->m_dirty;
+			var frame: bool = w->m_frame_dirty;
+			w->m_dirty = false;
+			w->m_frame_dirty = false;
+			if (painted or frame) {
+				var c: Canvas = this->canvas_for(w, join);
+				if (painted)
+					w->draw(c);
+				else
+					w->draw_frame(c);
+			}
+			var n: u32 = w->child_count();
+			if (n == 0)
+				return painted or frame;
+			var p: Panel* = dynamic_cast<Panel*>(w);
+			var joined: bool = p != null and p->m_joined;
+			var any: bool = painted or frame;
+			var focused: Widget* = null;
+			for (var i: u32 = 0; i < n; i++) {
+				var c: Widget* = w->child(i);
+				if (joined and c->contains_focus()) {
+					focused = c;								// the last one: its border is seen all around
+					continue;
+				}
+				any = this->paint(c, painted, joined) or any;
+			}
+			if (focused != null) {
+				focused->m_frame_dirty = focused->m_frame_dirty or any;
+				any = this->paint(focused, painted, joined) or any;
+			}
+			return any;
+		}
+	}
+	// The App that is open.
+	inline sub app() -> ref App { return *__internal::g_app; }
+}

@@ -1,0 +1,239 @@
+// Numbers as pictures: Sparkline, BarChart, LineChart.
+#include(widget.ds)
+
+namespace dcurses {
+	// The last values, one for each column, the newest at the right. From any thread: add.
+	class Sparkline ex Widget {
+		priv var m_values: std::Vector<i32>;
+		priv var m_max: i32 = 0;						// (0: the highest one that is seen)
+		priv var m_color: u32 = ThemeColors.Series1;
+		priv var m_shaded: bool = false;
+		priv var m_gradient: Gradient;
+		priv var m_rows: i32;
+		sub new(var rows: i32 = 1) { m_rows = rows; }
+		sub add(var value: i32) {
+			var guard: Guard(__internal::g_mutex);
+			if (m_values.size() >= 256)
+				m_values.erase(0);
+			m_values.push(std::math::max(value, 0));
+			this->invalidate();
+		}
+		sub remove_all() {
+			var guard: Guard(__internal::g_mutex);
+			m_values.clear();
+			this->invalidate();
+		}
+		sub set_max(var max: i32) { m_max = max; this->invalidate(); }
+		sub set_color(var color: u32) { m_color = color; m_shaded = false; this->invalidate(); }
+		// The higher, the further on in the gradient.
+		sub set_gradient(var gradient: const ref Gradient) { m_gradient = gradient; m_shaded = true; this->invalidate(); }
+		override sub wanted_height(var width: i32) -> i32 { return m_rows; }
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			canvas.clear(bg);
+			var guard: Guard(__internal::g_mutex);
+			var n: i32 = cast<i32>(m_values.size());
+			var from: i32 = std::math::max(n - m_area.w, 0);
+			var top: i32 = m_max;
+			if (top <= 0) {
+				for (var i: i32 = from; i < n; i++)
+					top = std::math::max(top, m_values[cast<u32>(i)]);
+			}
+			top = std::math::max(top, 1);
+			for (var i: i32 = from; i < n; i++) {
+				var x: i32 = m_area.w - n + i;
+				var v: i32 = std::math::min(m_values[cast<u32>(i)], top);
+				var halves: i32 = (v * m_area.h * 2 + top - 1) / top;
+				var color: u32 = m_shaded ? m_gradient.at(v, top) : m_color;
+				for (var y: i32 = 0; y * 2 < halves; y++)
+					canvas.put(x, m_area.h - 1 - y, halves - y * 2 >= 2 ? cast<u8>(Symbols.Full) : cast<u8>(Symbols.LowerHalf), color, bg);
+			}
+		}
+	}
+
+	// A bar for each value, with its name below and the value on it.
+	class BarChart ex Widget {
+		struct Bar { var label: std::String; var value: i32; var color: u32; };
+		priv var m_bars: std::Vector<Bar>;
+		priv var m_max: i32 = 0;
+		priv var m_gap: i32 = 1;
+		// color 0: the next one of the theme's series.
+		sub add(var label: const ref std::String, var value: i32, var color: u32 = 0) -> ref BarChart {
+			var b: Bar;
+			b.label = label;
+			b.value = value;
+			b.color = color != 0 ? color : cast<u32>(ThemeColors.Series1) + m_bars.size() % 6;
+			m_bars.push(b);
+			this->invalidate();
+			return *this;
+		}
+		sub set_value(var bar: u32, var value: i32) {
+			if (m_bars[bar].value == value)
+				return;
+			m_bars[bar].value = value;
+			this->invalidate();
+		}
+		sub remove_all() { m_bars.clear(); this->invalidate(); }
+		// What reaches the top (0: the highest value).
+		sub set_max(var max: i32) { m_max = max; this->invalidate(); }
+		sub set_gap(var columns: i32) { m_gap = columns; this->invalidate(); }
+		override sub wanted_height(var width: i32) -> i32 { return -1; }
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			canvas.clear(bg);
+			var n: i32 = cast<i32>(m_bars.size());
+			var h: i32 = m_area.h - 2;
+			if (n == 0 or h < 1)
+				return;
+			var top: i32 = m_max;
+			if (top <= 0) {
+				for (const ref b in m_bars)
+					top = std::math::max(top, b.value);
+			}
+			top = std::math::max(top, 1);
+			var w: i32 = std::math::clamp((m_area.w - (n - 1) * m_gap) / n, 1, 12);
+			var x: i32 = std::math::max((m_area.w - n * w - (n - 1) * m_gap) / 2, 0);
+			for (const ref b in m_bars) {
+				var halves: i32 = std::math::clamp(b.value, 0, top) * h * 2 / top;
+				for (var y: i32 = 0; y * 2 < halves; y++)
+					canvas.fill(x, m_area.h - 2 - y, w, 1, bg, halves - y * 2 >= 2 ? cast<u8>(Symbols.Full) : cast<u8>(Symbols.LowerHalf), b.color);
+				var text: std::String;
+				canvas.text_aligned(x, m_area.h - 2 - (halves + 1) / 2, w, text.add(b.value), Align.Center, ThemeColors.Text, bg);
+				canvas.text_aligned(x, m_area.h - 1, w, b.label, Align.Center, ThemeColors.Dim, bg);
+				x += w + m_gap;
+			}
+		}
+	}
+
+	// Lines of values, from left to right, with a scale and their names.
+	class LineChart ex Widget {
+		struct Line { var name: std::String; var color: u32; var values: std::Vector<i32>; };
+		priv var m_lines: std::Vector<Line>;
+		priv var m_min: i32 = 0;
+		priv var m_max: i32 = 0;						// (as m_min: from the values)
+		priv var m_keep: u32 = 0;
+		priv var m_unit: std::String;
+		// Its number. color 0: the next one of the theme's series.
+		sub add_line(var name: const ref std::String, var color: u32 = 0) -> u32 {
+			var l: Line;
+			l.name = name;
+			l.color = color != 0 ? color : cast<u32>(ThemeColors.Series1) + m_lines.size() % 6;
+			m_lines.push(l);
+			this->invalidate();
+			return m_lines.size() - 1;
+		}
+		sub add(var line: u32, var value: i32) {
+			ref v = m_lines[line].values;
+			if (m_keep > 0 and v.size() >= m_keep)
+				v.erase(0);
+			v.push(value);
+			this->invalidate();
+		}
+		sub remove_values() {
+			for (ref l in m_lines)
+				l.values.clear();
+			this->invalidate();
+		}
+		sub set_range(var min: i32, var max: i32) { m_min = min; m_max = max; this->invalidate(); }
+		// Only the last so many values of each line; the chart is that wide from the start.
+		sub set_history(var values: u32) { m_keep = values; this->invalidate(); }
+		// After the numbers of the scale ("%", " KB").
+		sub set_unit(var unit: const ref std::String) { m_unit = unit; this->invalidate(); }
+		override sub wanted_height(var width: i32) -> i32 { return -1; }
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			canvas.clear(bg);
+			var low_value: i32 = m_min;
+			var high: i32 = m_max;
+			var most: i32 = cast<i32>(m_keep);
+			if (m_min == m_max) {
+				var first: bool = true;
+				for (ref l in m_lines) {
+					for (const ref v in l.values) {
+						low_value = first ? v : std::math::min(low_value, v);
+						high = first ? v : std::math::max(high, v);
+						first = false;
+					}
+				}
+			}
+			if (high <= low_value)
+				high = low_value + 1;
+			for (ref l in m_lines)
+				most = std::math::max(most, cast<i32>(l.values.size()));
+			// The scale, at the left.
+			var h: i32 = m_area.h - 1;
+			var a: std::String;
+			var b: std::String;
+			a.add(high).add(m_unit);
+			b.add(low_value).add(m_unit);
+			var left: i32 = cast<i32>(std::math::max(a.len(), b.len()));
+			var w: i32 = m_area.w - left - 1;
+			if (w < 2 or h < 2)
+				return;
+			canvas.text_aligned(0, 0, left, a, Align.End, ThemeColors.Dim, bg);
+			canvas.text_aligned(0, h - 1, left, b, Align.End, ThemeColors.Dim, bg);
+			if (h >= 5) {
+				var c: std::String;
+				c.add(low_value + (high - low_value) / 2).add(m_unit);
+				canvas.text_aligned(0, (h - 1) / 2, left, c, Align.End, ThemeColors.Dim, bg);
+			}
+			for (var y: i32 = 0; y < h; y++) {
+				var mark: bool = y == 0 or y == h - 1 or (h >= 5 and y == (h - 1) / 2);
+				canvas.put(left, y, mark ? 0xB4 : 0xB3, ThemeColors.Border, bg);
+				if (mark) {
+					for (var x: i32 = 1; x <= w; x += 2)
+						canvas.put(left + x, y, Symbols.Dot, ThemeColors.Track, bg);
+				}
+			}
+			canvas.put(left, h, 0xC0, ThemeColors.Border, bg);
+			for (var x: i32 = 1; x <= w; x++)
+				canvas.put(left + x, h, 0xC4, ThemeColors.Border, bg);
+			// Two dots in each character, one over the other: what is in each one, 0 or a line's number + 1.
+			var dots: std::Vector<u8>;
+			dots.resize(cast<u32>(w * h * 2));
+			std::memset(dots.data(), 0, dots.size());
+			var number: u8 = 0;
+			for (ref l in m_lines) {
+				number++;
+				var n: i32 = cast<i32>(l.values.size());
+				var before: i32 = -1;
+				for (var x: i32 = 0; x < w and n > 0; x++) {
+					// (where it is between two values, in 256ths)
+					var at: i32 = w > 1 and most > 1 ? x * 256 * (most - 1) / (w - 1) - (most - n) * 256 : 0;
+					if (at < 0)
+						continue;
+					var i: i32 = at / 256;
+					var v: i32 = l.values[cast<u32>(std::math::min(i, n - 1))];
+					if (i + 1 < n)
+						v += (l.values[cast<u32>(i) + 1] - v) * (at % 256) / 256;
+					var y: i32 = h * 2 - 1 - (std::math::clamp(v, low_value, high) - low_value) * (h * 2 - 1) / (high - low_value);
+					var from: i32 = before < 0 ? y : (before < y ? before + 1 : (before > y ? before - 1 : y));
+					for (var k: i32 = std::math::min(from, y); k <= std::math::max(from, y); k++)
+						dots[cast<u32>(k * w + x)] = number;
+					before = y;
+				}
+			}
+			for (var y: i32 = 0; y < h; y++) {
+				for (var x: i32 = 0; x < w; x++) {
+					var up: u32 = dots[cast<u32>(y * 2 * w + x)];
+					var down: u32 = dots[cast<u32>((y * 2 + 1) * w + x)];
+					if (up != 0 and up == down) canvas.put(left + 1 + x, y, Symbols.Full, m_lines[up - 1].color, bg);
+					else if (up != 0) canvas.put(left + 1 + x, y, Symbols.UpperHalf, m_lines[up - 1].color, down != 0 ? m_lines[down - 1].color : bg);
+					else if (down != 0) canvas.put(left + 1 + x, y, Symbols.LowerHalf, m_lines[down - 1].color, bg);
+				}
+			}
+			// The names, on the lower line.
+			var x: i32 = m_area.w - 1;
+			for (var i: u32 = m_lines.size(); i > 0; i--) {
+				ref l = m_lines[i - 1];
+				x -= cast<i32>(l.name.len()) + 4;
+				if (l.name.empty() or x < left)
+					continue;
+				canvas.put(x, h, ' ', l.color, bg);
+				canvas.put(x + 1, h, Symbols.Square, l.color, bg);
+				canvas.text(x + 2, h, " ", l.color, bg);
+				canvas.text(x + 3, h, l.name, ThemeColors.Text, bg);
+			}
+		}
+	}
+}

@@ -1,0 +1,91 @@
+// Tabs: panels in the same place, one of them seen at a time.
+//     ref tabs = app.root().add(std::new<dcurses::Tabs>());
+//     ref general = tabs.add_page("General");
+#include(panel.ds)
+
+namespace dcurses {
+	class Tabs ex Panel {
+		class Strip ex Widget {
+			var tabs: Tabs*;
+			var titles: std::Vector<std::String>;
+			sub new(var tabs: Tabs*) { this->tabs = tabs; }
+			override sub can_focus() -> bool { return this->titles.size() > 1; }
+			override sub wanted_height(var width: i32) -> i32 { return 2; }
+			override sub on_key(var e: const ref std::InputEvent) -> bool {
+				var i: i32 = this->tabs->selected();
+				if (e.code == std::data::KeyCodes.LeftArrow and i > 0) this->tabs->choose(i - 1);
+				else if (e.code == std::data::KeyCodes.RightArrow and i + 1 < cast<i32>(this->titles.size())) this->tabs->choose(i + 1);
+				else return false;
+				return true;
+			}
+			override sub on_mouse(var e: const ref MouseEvent) -> bool {
+				if (e.kind != MouseKinds.Pressed)
+					return e.kind != MouseKinds.Wheel;
+				var x: i32 = 1;
+				for (var i: u32 = 0; i < this->titles.size(); i++) {
+					var w: i32 = cast<i32>(this->titles[i].len()) + 2;
+					if (e.x >= x and e.x < x + w)
+						this->tabs->choose(cast<i32>(i));
+					x += w + 1;
+				}
+				return true;
+			}
+			// The titles, and a line below them, thick under the one that is seen.
+			override sub draw(var canvas: ref Canvas) {
+				var bg: u32 = this->background();
+				canvas.clear(bg);
+				canvas.line(0, 1, this->width(), false, Borders.Single, ThemeColors.Border, bg);
+				var x: i32 = 1;
+				for (var i: u32 = 0; i < this->titles.size(); i++) {
+					var here: bool = cast<i32>(i) == this->tabs->selected();
+					var w: i32 = cast<i32>(this->titles[i].len()) + 2;
+					canvas.text(x + 1, 0, this->titles[i], here ? (this->has_focus() ? ThemeColors.Accent : ThemeColors.TitleFocused) : ThemeColors.Dim, bg);
+					if (here)
+						canvas.fill(x, 1, w, 1, bg, 0xCD, ThemeColors.Accent);
+					x += w + 1;
+				}
+			}
+		}
+		priv var m_strip: Strip*;
+		priv var m_page: i32 = 0;
+
+		sub new() {
+			Panel::new(Layouts.Rows);
+			var self: Tabs* = this;
+			m_strip = &this->add(std::new<Strip>(self));
+		}
+		sub add_page(var title: const ref std::String, var layout: Layouts = Layouts.Rows) -> ref Panel {
+			ref page = this->add(std::new<Panel>(layout));
+			page.set_height(part(1));
+			page.set_visible(m_strip->titles.empty());
+			m_strip->titles.push(title);
+			return page;
+		}
+		readonly inline sub selected() -> i32 { return m_page; }
+		inline sub page(var i: u32) -> ref Panel { return *static_cast<Panel*>(m_children[i + 1].get()); }
+		sub select(var i: i32) {
+			if (i == m_page or i < 0 or i >= cast<i32>(m_strip->titles.size()))
+				return;
+			var inside: bool = this->page(cast<u32>(m_page)).contains_focus();
+			this->page(cast<u32>(m_page)).set_visible(false);
+			m_page = i;
+			this->page(cast<u32>(i)).set_visible(true);
+			if (inside)
+				m_strip->focus();								// (what had the keyboard isn't seen any more)
+		}
+		sub choose(var i: i32) {
+			if (i == m_page)
+				return;
+			this->select(i);
+			m_on_change.call();
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			var n: i32 = cast<i32>(m_strip->titles.size());
+			if (e.has(std::KeyModifiers.Ctrl) and n > 0) {
+				if (e.code == std::data::KeyCodes.PageDown) { this->choose((m_page + 1) % n); return true; }
+				if (e.code == std::data::KeyCodes.PageUp) { this->choose((m_page + n - 1) % n); return true; }
+			}
+			return Panel::on_key(e);
+		}
+	}
+}

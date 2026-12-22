@@ -1,0 +1,69 @@
+// The borders, and how their lines meet. Code page 437 has 40 characters for boxes: lines of one or two
+// strokes, in every combination. A line that is drawn over another one becomes the character with
+// both: panels that share a border get the right corners and crossings by themselves.
+#include(geometry.ds)
+
+namespace dcurses {
+	enum Borders: u8 {
+		Theme,			// what the theme says
+		None,
+		Single,			// one stroke
+		Double,			// two strokes
+		DoubleTop,		// two at the top and bottom, one at the sides
+		DoubleSides,	// the other way round
+		Block,			// thick
+		Shade,
+		Ascii			// + - |
+	};
+
+	namespace __internal {
+		const FIRST_BOX: u32 = 0xB3;
+		const LAST_BOX: u32 = 0xDA;
+		// The strokes to each side of the characters 0xB3 to 0xDA: up, right << 2, down << 4, left << 6.
+		const BOX_ARMS: u8[] = {
+			0x11, 0x51, 0x91, 0x62, 0x60, 0x90, 0xA2, 0x22, 0xA0, 0x82,
+			0x42, 0x81, 0x50, 0x05, 0x45, 0x54, 0x15, 0x44, 0x55, 0x19,
+			0x26, 0x0A, 0x28, 0x8A, 0xA8, 0x2A, 0x88, 0xAA, 0x89, 0x46,
+			0x98, 0x64, 0x06, 0x09, 0x18, 0x24, 0x66, 0x99, 0x41, 0x14
+		};
+		inline sub is_box(var c: u32) -> bool { return c >= FIRST_BOX and c <= LAST_BOX; }
+
+		sub box_with(var arms: u32) -> u8 {
+			for (var i: u32 = 0; i < 40; i++) {
+				if (BOX_ARMS[i] == arms)
+					return cast<u8>(FIRST_BOX + i);
+			}
+			return ' ';
+		}
+		// Both characters in one. (A line has the same strokes on both sides of a crossing.)
+		sub join_boxes(var a: u8, var b: u8) -> u8 {
+			if (a == b)
+				return a;
+			var x: u32 = BOX_ARMS[a - FIRST_BOX];
+			var y: u32 = BOX_ARMS[b - FIRST_BOX];
+			var up_down: u32 = std::math::max(std::math::max(x & 3, y & 3), std::math::max((x >> 4) & 3, (y >> 4) & 3));
+			var sides: u32 = std::math::max(std::math::max((x >> 2) & 3, (y >> 2) & 3), std::math::max(x >> 6, y >> 6));
+			var both: u32 = x | y;
+			var arms: u32 = 0;
+			if ((both & 0x03) != 0) arms |= up_down;
+			if ((both & 0x30) != 0) arms |= up_down << 4;
+			if ((both & 0x0C) != 0) arms |= sides << 2;
+			if ((both & 0xC0) != 0) arms |= sides << 6;
+			return box_with(arms);
+		}
+
+		// A border's characters: top left, top right, bottom left, bottom right, top, bottom, left, right.
+		const BORDER_CHARACTERS: u8[] = {
+			0xDA, 0xBF, 0xC0, 0xD9, 0xC4, 0xC4, 0xB3, 0xB3,
+			0xC9, 0xBB, 0xC8, 0xBC, 0xCD, 0xCD, 0xBA, 0xBA,
+			0xD5, 0xB8, 0xD4, 0xBE, 0xCD, 0xCD, 0xB3, 0xB3,
+			0xD6, 0xB7, 0xD3, 0xBD, 0xC4, 0xC4, 0xBA, 0xBA,
+			0xDC, 0xDC, 0xDF, 0xDF, 0xDC, 0xDF, 0xDB, 0xDB,
+			0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1,
+			'+', '+', '+', '+', '-', '-', '|', '|'
+		};
+		inline sub border_character(var style: Borders, var which: u32) -> u8 {
+			return BORDER_CHARACTERS[(cast<u32>(style) - cast<u32>(Borders.Single)) * 8 + which];
+		}
+	}
+}

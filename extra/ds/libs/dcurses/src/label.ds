@@ -1,0 +1,212 @@
+// Text that is only read: Label, Separator, Spinner.
+#include(widget.ds)
+
+namespace dcurses {
+	// A text of one or more lines. With set_markup, {name} changes the color of what follows, to one of the
+	// theme's (or a number, 0 to 255), and {} goes back:   "Disk {bad}full{}, 3 files left"
+	// From any thread: set_text.
+	class Label ex Widget {
+		priv var m_text: std::String;
+		priv var m_text_align: Align = Align.Start;
+		priv var m_color: u32 = ThemeColors.Text;
+		priv var m_wrap: bool = false;
+		priv var m_markup: bool = false;
+
+		sub new(var text: const ref std::String) { m_text = text; }
+		sub new(var text: const ref std::String, var color: u32) { m_text = text; m_color = color; }
+		sub set_text(var text: const ref std::String) {
+			{
+				var guard: Guard(__internal::g_mutex);
+				if (m_text == text)
+					return;
+				m_text = text;
+			}
+			this->content_changed();
+		}
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		sub set_color(var color: u32) { m_color = color; this->invalidate(); }
+		sub set_text_align(var align: Align) { m_text_align = align; this->invalidate(); }
+		// Lines that are too long go on in the next one.
+		sub set_wrap(var wrap: bool) { m_wrap = wrap; this->content_changed(); }
+		sub set_markup(var markup: bool) { m_markup = markup; this->content_changed(); }
+
+		// The end of the line that starts at from: next is where the one after it starts (< 0: there is none).
+		priv sub line_end(var from: u32, var width: i32, var next: ref i32, var columns: ref i32) -> u32 {
+			var n: u32 = m_text.len();
+			var i: u32 = from;
+			var space: i32 = -1;
+			var space_columns: i32 = 0;
+			columns = 0;
+			while (i < n and m_text[i] != '\n') {
+				if (m_markup and m_text[i] == '{') {
+					var end: i32 = m_text.indexOf(cast<u8>('}'), i);
+					if (end >= 0) {
+						i = cast<u32>(end) + 1;
+						continue;
+					}
+				}
+				if (m_wrap and width > 0 and columns == width) {
+					if (space >= 0 and m_text[i] != ' ') {
+						next = space + 1;
+						columns = space_columns;
+						return cast<u32>(space);
+					}
+					next = cast<i32>(m_text[i] == ' ' ? i + 1 : i);
+					return i;
+				}
+				if (m_text[i] == ' ') {
+					space = cast<i32>(i);
+					space_columns = columns;
+				}
+				columns++;
+				i++;
+			}
+			next = i < n ? cast<i32>(i) + 1 : -1;
+			return i;
+		}
+		override sub wanted_width() -> i32 {
+			var guard: Guard(__internal::g_mutex);
+			var most: i32 = 0;
+			var at: i32 = 0;
+			while (at >= 0) {
+				var columns: i32 = 0;
+				var next: i32 = -1;
+				this->line_end(cast<u32>(at), 0, next, columns);
+				most = std::math::max(most, columns);
+				at = next;
+			}
+			return most;
+		}
+		override sub wanted_height(var width: i32) -> i32 {
+			var guard: Guard(__internal::g_mutex);
+			var lines: i32 = 0;
+			var at: i32 = 0;
+			while (at >= 0) {
+				var columns: i32 = 0;
+				var next: i32 = -1;
+				this->line_end(cast<u32>(at), width, next, columns);
+				lines++;
+				at = next;
+			}
+			return lines;
+		}
+		priv static sub color_named(var name: const ref std::String, var otherwise: u32) -> u32 {
+			var n: u32 = 0;
+			if (std::atou(name.c_str(), &n) and n < 256)
+				return n;
+			for (var i: u32 = 0; i < THEME_COLORS; i++) {
+				if (name == __internal::COLOR_NAMES[i])
+					return FIRST_THEME_COLOR + i;
+			}
+			return otherwise;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			canvas.clear(bg);
+			var guard: Guard(__internal::g_mutex);
+			var base: u32 = this->text_color(m_color);
+			var color: u32 = base;
+			var at: i32 = 0;
+			for (var y: i32 = 0; at >= 0 and y < m_area.h; y++) {
+				var columns: i32 = 0;
+				var next: i32 = -1;
+				var end: u32 = this->line_end(cast<u32>(at), m_area.w, next, columns);
+				var room: i32 = std::math::max(m_area.w - columns, 0);
+				var x: i32 = m_text_align == Align.Start ? 0 : (m_text_align == Align.Center ? room / 2 : room);
+				if (not m_markup)
+					canvas.text(x, y, m_text.new_substr(cast<u32>(at), cast<i32>(end)), color, bg);
+				else {
+					for (var i: u32 = cast<u32>(at); i < end; i++) {
+						if (m_text[i] == '{') {
+							var close: i32 = m_text.indexOf(cast<u8>('}'), i);
+							if (close >= 0) {
+								color = close == cast<i32>(i) + 1 ? base : color_named(m_text.new_substr(i + 1, close), base);
+								i = cast<u32>(close);
+								continue;
+							}
+						}
+						canvas.put(x++, y, m_text[i], color, bg);
+					}
+				}
+				at = next;
+			}
+		}
+	}
+
+	// A line from side to side (in a panel of columns: from top to bottom), with a text on it if there is one.
+	class Separator ex Widget {
+		priv var m_text: std::String;
+		priv var m_vertical: bool = false;
+		sub new(var text: const ref std::String) { m_text = text; }
+		sub new(var vertical: bool = false) { m_vertical = vertical; }
+		override sub wanted_width() -> i32 { return 1; }
+		override sub wanted_height(var width: i32) -> i32 { return 1; }
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			var down: bool = m_vertical or m_area.h > 1;
+			canvas.line(0, 0, down ? m_area.h : m_area.w, down, Borders.Single, ThemeColors.Border, bg);
+			if (not down and not m_text.empty()) {
+				canvas.put(1, 0, ' ', ThemeColors.Title, bg);
+				var n: i32 = canvas.text(2, 0, m_text, ThemeColors.Title, bg, m_area.w - 3);
+				canvas.put(2 + n, 0, ' ', ThemeColors.Title, bg);
+			}
+		}
+	}
+
+	// Something is going on. It moves by itself while it is running. From any thread: all of it.
+	enum SpinnerStyles: u8 { Line, Blocks, Dots, Bounce };
+	class Spinner ex Widget {
+		priv var m_text: std::String;
+		priv var m_style: SpinnerStyles;
+		priv var m_running: bool = true;
+		priv var m_step: u32 = 0;
+		priv var m_timer: u32 = 0;
+		sub new(var text: const ref std::String, var style: SpinnerStyles = SpinnerStyles.Blocks) {
+			m_text = text;
+			m_style = style;
+		}
+		sub del() {
+			if (m_timer != 0 and __internal::g_app != null)
+				__internal::g_app->stop_timer(m_timer);
+		}
+		sub set_text(var text: const ref std::String) {
+			{
+				var guard: Guard(__internal::g_mutex);
+				m_text = text;
+			}
+			this->content_changed();
+		}
+		sub set_running(var running: bool) { m_running = running; this->invalidate(); }
+		priv sub turn() {
+			if (m_running) {
+				m_step++;
+				this->invalidate();
+			}
+		}
+		override sub wanted_width() -> i32 { return cast<i32>(m_text.len()) + (m_style == SpinnerStyles.Bounce ? 7 : 2); }
+		override sub fills_width() -> bool { return false; }
+		override sub draw(var canvas: ref Canvas) {
+			const LINE: u8[] = { '|', '/', '-', 0x5C };
+			const BLOCKS: u8[] = { 0xDC, 0xDD, 0xDF, 0xDE };
+			const DOTS: u8[] = { 0xFA, 0x07, 0x09, 0x07 };
+			if (m_timer == 0 and __internal::g_app != null)
+				m_timer = __internal::g_app->every(120, *this, Spinner::turn);
+			var bg: u32 = this->background();
+			var guard: Guard(__internal::g_mutex);
+			canvas.clear(bg);
+			var x: i32 = 2;
+			if (m_style == SpinnerStyles.Bounce) {
+				var at: u32 = m_step % 8;
+				for (var i: u32 = 0; i < 5; i++)
+					canvas.put(cast<i32>(i), 0, Symbols.Square, m_running and i == (at < 5 ? at : 8 - at) ? ThemeColors.Accent : ThemeColors.Track, bg);
+				x = 6;
+			}
+			else {
+				var step: u32 = m_step % 4;
+				var c: u8 = m_style == SpinnerStyles.Line ? LINE[step] : (m_style == SpinnerStyles.Blocks ? BLOCKS[step] : DOTS[step]);
+				canvas.put(0, 0, m_running ? c : cast<u8>(Symbols.Check), m_running ? ThemeColors.Accent : ThemeColors.Good, bg);
+			}
+			canvas.text(x, 0, m_text, this->text_color(), bg);
+		}
+	}
+}

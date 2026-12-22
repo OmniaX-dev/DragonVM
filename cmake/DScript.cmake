@@ -17,7 +17,7 @@
 #
 # extra/ds is organized as:
 #   machine/        what runs on the bare machine: bios, drake (the boot loader), dragon-sdk
-#   libs/           the libraries DragonOS programs use: libcore, libstd
+#   libs/           the libraries DragonOS programs use: libcore, libstd, dcurses
 #   dragon-os/      the kernel
 #   user_programs/  DragonOS's programs (one folder each, see below)
 #
@@ -54,7 +54,7 @@
 # programs are the same wherever the project is. The disassembly keeps the full paths, for ddb.
 # ============================================================================
 
-option(DS_UPDATE_EXTRA_LIBS "ds_env*: copy the built libraries to extra/ds/<group>/<name>/lib too (libcore, dragon-sdk, libstd)" ON)
+option(DS_UPDATE_EXTRA_LIBS "ds_env*: copy the built libraries to extra/ds/<group>/<name>/lib too (libcore, dragon-sdk, libstd, dcurses)" ON)
 
 set(DS_SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/../extra/ds)
 get_filename_component(DS_SOURCE_DIR ${DS_SOURCE_DIR} ABSOLUTE)
@@ -63,6 +63,8 @@ set(DS_RUN_DIR ${CMAKE_BINARY_DIR})
 file(GLOB_RECURSE DS_LIBCORE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/libcore/src/*.ds)
 file(GLOB_RECURSE DS_SDK_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/dragon-sdk/src/*.ds)
 file(GLOB_RECURSE DS_LIBSTD_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/libstd/src/*.ds)
+file(GLOB_RECURSE DS_DCURSES_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/dcurses/src/*.ds)
+file(GLOB DS_DCURSES_THEMES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/dcurses/themes/*.theme)
 file(GLOB_RECURSE DS_BIOS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/bios/*.ds)
 file(GLOB_RECURSE DS_DRAKE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/drake/*.ds)
 file(GLOB_RECURSE DS_DRAGON_OS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/dragon-os/*.ds)
@@ -89,6 +91,7 @@ string(MD5 DS_DRAKE_DDS "dragon/drake.bin")
 string(MD5 DS_DRAGON_OS_DDS "dragon/dragon-os.bin")
 string(MD5 DS_LIBCORE_DRL_DDS "lib/libcore.drl")
 string(MD5 DS_LIBSTD_DRL_DDS "lib/libstd.drl")
+string(MD5 DS_DCURSES_DRL_DDS "lib/dcurses.drl")
 
 # The CPU a package is for: its package.txt's "arch:" (dvm32 when there is none). dvm32 runs on every
 # dragon CPU, so its code is compiled with --arch dragon1 (dsc refuses the dragon2-only instructions);
@@ -124,6 +127,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	set(LIBSTD ${OUT}/lib/libstd.dlib)
 	set(LIBCORE_DRL ${OUT}/lib/libcore.drl)
 	set(LIBSTD_DRL ${OUT}/lib/libstd.drl)
+	set(DCURSES ${OUT}/lib/dcurses.dlib)
+	set(DCURSES_DRL ${OUT}/lib/dcurses.drl)
 	# What a supervisor-mode program (the BIOS, Drake, the kernels) links.
 	set(SYSTEM_LIBS ${LIBCORE} ${SDK})
 	# What a DragonOS user program links (dynamically: it compiles against the .dlib, the kernel
@@ -163,6 +168,15 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMENT "DScript (${MODE}): libstd"
 		VERBATIM)
 
+	# Only the programs that import it use it (see PROGRAM_LIBS below).
+	add_custom_command(
+		OUTPUT ${DCURSES} ${DCURSES_DRL} ${OUT}/disassembly/${DS_DCURSES_DRL_DDS}.dds
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_DCURSES_SOURCES} -o ${DCURSES} -L ${OUT}/lib -O --save-disassembly ${OUT}/disassembly/${DS_DCURSES_DRL_DDS}.dds --arch dragon1 ${WA}
+		DEPENDS ${DS_DCURSES_SOURCES} ${LIBCORE} ${LIBSTD} ${COMPILER_TARGET}
+		WORKING_DIRECTORY ${DS_RUN_DIR}
+		COMMENT "DScript (${MODE}): dcurses"
+		VERBATIM)
+
 
 	add_custom_command(
 		OUTPUT ${OUT}/bios.bin
@@ -199,7 +213,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -221,7 +235,10 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 			file(STRINGS ${SOURCE} USES_SDK REGEX "^#import\\(\"dragon-sdk\"")
 			if(USES_SDK)
 				list(APPEND PROGRAM_LIBS ${SDK})
-				break()
+			endif()
+			file(STRINGS ${SOURCE} USES_DCURSES REGEX "^#import\\(\"dcurses\"")
+			if(USES_DCURSES)
+				list(APPEND PROGRAM_LIBS ${DCURSES} ${DCURSES_DRL})
 			endif()
 		endforeach()
 		add_custom_command(
@@ -245,8 +262,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 
 	# Always: the results where the runtime and the debugger look for them.
 	add_custom_target(${TARGET}
-		COMMAND ${CMAKE_COMMAND} -E make_directory ${DS_RUN_DIR}/ds/libs/libcore/lib ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib ${DS_RUN_DIR}/ds/libs/libstd/lib
-																									${LIBS_EXTRA_DIR}/libs/libcore/lib ${LIBS_EXTRA_DIR}/machine/dragon-sdk/lib ${LIBS_EXTRA_DIR}/libs/libstd/lib
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${DS_RUN_DIR}/ds/libs/libcore/lib ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib ${DS_RUN_DIR}/ds/libs/libstd/lib ${DS_RUN_DIR}/ds/libs/dcurses/lib
+																									${LIBS_EXTRA_DIR}/libs/libcore/lib ${LIBS_EXTRA_DIR}/machine/dragon-sdk/lib ${LIBS_EXTRA_DIR}/libs/libstd/lib ${LIBS_EXTRA_DIR}/libs/dcurses/lib
 																									${DS_RUN_DIR}/dragon ${DS_RUN_DIR}/disassembly
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE} ${DS_RUN_DIR}/ds/libs/libcore/lib/libcore.dlib
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDK} ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib/dragon-sdk.dlib
@@ -258,6 +275,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBSTD_DRL} ${DS_RUN_DIR}/ds/libs/libstd/lib/libstd.drl
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE_DRL} ${LIBS_EXTRA_DIR}/libs/libcore/lib/libcore.drl
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBSTD_DRL} ${LIBS_EXTRA_DIR}/libs/libstd/lib/libstd.drl
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DCURSES} ${DCURSES_DRL} ${DS_RUN_DIR}/ds/libs/dcurses/lib/
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DCURSES} ${DCURSES_DRL} ${LIBS_EXTRA_DIR}/libs/dcurses/lib/
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/bios.bin ${DS_RUN_DIR}/dragon/bios.bin
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/drake.bin ${DS_RUN_DIR}/dragon/drake.bin
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/dragon-os.bin ${DS_RUN_DIR}/dragon/dragon-os.bin
@@ -266,6 +285,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 																									${OUT}/disassembly/${DS_DRAGON_OS_DDS}.dds
 																									${OUT}/disassembly/${DS_LIBCORE_DRL_DDS}.dds
 																									${OUT}/disassembly/${DS_LIBSTD_DRL_DDS}.dds
+																									${OUT}/disassembly/${DS_DCURSES_DRL_DDS}.dds
 																									${DS_RUN_DIR}/disassembly/
 		# Drake's package files (drake/), and Drake on the system's partition, which the init partition names.
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/drake
@@ -280,6 +300,13 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /lib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBCORE_DRL} /lib/libcore.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBSTD_DRL} /lib/libstd.drl
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${DCURSES_DRL} /lib/dcurses.drl
+		# dcurses's themes (its package takes them from here).
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/dcurses
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/dcurses/themes
+		COMMAND ${CMAKE_COMMAND} -E copy ${DS_DCURSES_THEMES} ${OUT}/dcurses/themes/
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/dcurses
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/dcurses/themes /share/dcurses/themes
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
 		# What arc (the package manager) knows about them.
@@ -289,7 +316,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /etc
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/cmdline -DTARGET=/etc/cmdline -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
-		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
+		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): BIOS, Drake, DragonOS and its programs in place"

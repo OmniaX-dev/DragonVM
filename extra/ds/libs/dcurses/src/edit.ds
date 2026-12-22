@@ -1,0 +1,464 @@
+// Text that is typed: TextEdit (one line), TextArea (many). Both have a selection (Shift with the arrows, or the
+// mouse), and the clipboard (Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+A selects everything).
+#include(buttons.ds)
+
+namespace dcurses {
+	namespace __internal {
+		inline sub is_word(var c: u8) -> bool {
+			return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c >= 0x80;
+		}
+		// The start of the word before at; the end of the one after it.
+		sub word_left(var text: const ref std::String, var at: i32) -> i32 {
+			while (at > 0 and not is_word(text[cast<u32>(at) - 1])) at--;
+			while (at > 0 and is_word(text[cast<u32>(at) - 1])) at--;
+			return at;
+		}
+		sub word_right(var text: const ref std::String, var at: i32) -> i32 {
+			var n: i32 = cast<i32>(text.len());
+			while (at < n and not is_word(text[cast<u32>(at)])) at++;
+			while (at < n and is_word(text[cast<u32>(at)])) at++;
+			return at;
+		}
+		// text without what is from from to to, and with more in its place.
+		sub splice(var text: ref std::String, var from: i32, var to: i32, var more: const ref std::String) {
+			var out: std::String = text.new_substr(0, from);
+			out.add(more).add(text.new_substr(cast<u32>(to)));
+			text = out;
+		}
+		inline sub is_letter(var e: const ref std::InputEvent, var c: u32) -> bool {
+			return e.has(std::KeyModifiers.Ctrl) and (e.code == c or e.code == c - 32);
+		}
+	}
+
+	class TextEdit ex Widget {
+		priv var m_text: std::String;
+		priv var m_hint: std::String;
+		priv var m_at: i32 = 0;							// the cursor
+		priv var m_anchor: i32 = 0;						// the selection's other end
+		priv var m_left: i32 = 0;						// the first character that is seen
+		priv var m_most: i32 = 0;						// characters (0: any number)
+		priv var m_password: bool = false;
+		priv var m_read_only: bool = false;
+
+		sub new() { }
+		sub new(var text: const ref std::String) { this->set_text(text); }
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		sub set_text(var text: const ref std::String) {
+			m_text = text;
+			m_at = cast<i32>(m_text.len());
+			m_anchor = m_at;
+			this->invalidate();
+		}
+		// What it says while it is empty.
+		sub set_hint(var hint: const ref std::String) { m_hint = hint; this->invalidate(); }
+		// The characters are seen as *, and can't be copied.
+		sub set_password(var password: bool) { m_password = password; this->invalidate(); }
+		sub set_max_length(var characters: i32) { m_most = characters; }
+		sub set_read_only(var read_only: bool) { m_read_only = read_only; }
+		sub select_all() { m_anchor = 0; m_at = cast<i32>(m_text.len()); this->invalidate(); }
+		readonly sub selected_text() -> std::String {
+			return m_text.new_substr(cast<u32>(std::math::min(m_at, m_anchor)), std::math::max(m_at, m_anchor));
+		}
+		// Puts a text where the cursor is, instead of what is selected.
+		sub insert(var text: const ref std::String) {
+			if (m_read_only)
+				return;
+			var from: i32 = std::math::min(m_at, m_anchor);
+			var to: i32 = std::math::max(m_at, m_anchor);
+			var more: std::String;
+			for (var i: u32 = 0; i < text.len() and text[i] != '\n'; i++) {
+				if (m_most > 0 and cast<i32>(m_text.len() + more.len()) - (to - from) >= m_most)
+					break;
+				more.addChar(text[i] == '\t' ? ' ' : text[i]);
+			}
+			if (from == to and more.empty())
+				return;
+			__internal::splice(m_text, from, to, more);
+			m_at = from + cast<i32>(more.len());
+			m_anchor = m_at;
+			this->invalidate();
+			m_on_change.call();
+		}
+		priv sub move(var to: i32, var selecting: bool) {
+			m_at = std::math::clamp(to, 0, cast<i32>(m_text.len()));
+			if (not selecting)
+				m_anchor = m_at;
+			this->invalidate();
+		}
+		priv sub erase_to(var to: i32) {
+			if (m_at == m_anchor)
+				m_anchor = std::math::clamp(to, 0, cast<i32>(m_text.len()));
+			this->insert("");
+		}
+
+		override sub can_focus() -> bool { return true; }
+		override sub takes_text() -> bool { return true; }
+		override sub on_focus(var focused: bool) {
+			if (not focused)
+				m_anchor = m_at;
+			this->invalidate();
+		}
+		override sub on_text(var c: u8) -> bool {
+			if (c < ' ' or c == 0x7F)
+				return false;
+			var one: std::String;
+			this->insert(one.addChar(c));
+			return true;
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			var shift: bool = e.has(std::KeyModifiers.Shift);
+			var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
+			if (ctrl) {
+				if (__internal::is_letter(e, 'a')) { this->select_all(); return true; }
+				if (__internal::is_letter(e, 'c') or __internal::is_letter(e, 'x')) {
+					if (m_at != m_anchor and not m_password)
+						std::clipboard::set(this->selected_text());
+					if (__internal::is_letter(e, 'x') and m_at != m_anchor)
+						this->insert("");
+					return true;
+				}
+				if (__internal::is_letter(e, 'v')) {
+					var text: std::String;
+					if (std::clipboard::get(text) > 0)
+						this->insert(text);
+					return true;
+				}
+			}
+			switch (e.code) {
+				is std::data::KeyCodes.LeftArrow {
+					if (not shift and m_at != m_anchor) this->move(std::math::min(m_at, m_anchor), false);
+					else this->move(ctrl and not m_password ? __internal::word_left(m_text, m_at) : m_at - 1, shift);
+				}
+				is std::data::KeyCodes.RightArrow {
+					if (not shift and m_at != m_anchor) this->move(std::math::max(m_at, m_anchor), false);
+					else this->move(ctrl and not m_password ? __internal::word_right(m_text, m_at) : m_at + 1, shift);
+				}
+				is std::data::KeyCodes.Home { this->move(0, shift); }
+				is std::data::KeyCodes.End { this->move(cast<i32>(m_text.len()), shift); }
+				is std::data::KeyCodes.Backspace { this->erase_to(ctrl ? __internal::word_left(m_text, m_at) : m_at - 1); }
+				is std::data::KeyCodes.Delete { this->erase_to(ctrl ? __internal::word_right(m_text, m_at) : m_at + 1); }
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (not m_on_activate.is_set())
+						return false;
+					m_on_activate.call();
+				}
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind != MouseKinds.Pressed and e.kind != MouseKinds.Dragged)
+				return false;
+			var at: i32 = std::math::clamp(m_left + e.x, 0, cast<i32>(m_text.len()));
+			if (e.kind == MouseKinds.Pressed and e.clicks == 2 and not m_password) {
+				m_anchor = __internal::word_left(m_text, at);
+				m_at = __internal::word_right(m_text, m_anchor);
+				this->invalidate();
+			}
+			else if (e.clicks == 3)
+				this->select_all();
+			else
+				this->move(at, e.kind == MouseKinds.Dragged or (e.modifiers & std::KeyModifiers.Shift) != 0);
+			return true;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var active: bool = this->has_focus();
+			var bg: u32 = active ? ThemeColors.FieldFocused : ThemeColors.Field;
+			var fg: u32 = this->text_color(ThemeColors.FieldText);
+			var n: i32 = cast<i32>(m_text.len());
+			var w: i32 = m_area.w;
+			if (m_at < m_left) m_left = m_at;
+			if (m_at >= m_left + w) m_left = m_at - w + 1;
+			m_left = std::math::max(std::math::min(m_left, n - w + 1), 0);
+			canvas.clear(bg);
+			if (n == 0 and not m_hint.empty())
+				canvas.text(0, 0, m_hint, ThemeColors.Dim, bg);
+			var from: i32 = std::math::min(m_at, m_anchor);
+			var to: i32 = std::math::max(m_at, m_anchor);
+			for (var i: i32 = m_left; i < n and i < m_left + w; i++) {
+				var chosen: bool = active and i >= from and i < to;
+				canvas.put(i - m_left, 0, m_password ? '*' : m_text[cast<u32>(i)], chosen ? cast<u32>(ThemeColors.SelectionText) : fg, chosen ? cast<u32>(ThemeColors.Selection) : bg);
+			}
+			if (active)
+				canvas.tint(m_at - m_left, 0, 1, ThemeColors.AccentText, ThemeColors.Accent);
+		}
+	}
+
+	class TextArea ex Widget {
+		priv var m_lines: std::Vector<std::String>;		// (there is always one)
+		priv var m_x: i32 = 0;							// the cursor
+		priv var m_y: i32 = 0;
+		priv var m_anchor_x: i32 = 0;
+		priv var m_anchor_y: i32 = 0;
+		priv var m_wish: i32 = 0;						// the column that up and down go back to
+		priv var m_left: i32 = 0;
+		priv var m_top: i32 = 0;
+		priv var m_read_only: bool = false;
+		priv var m_numbers: bool = false;
+		priv var m_changed: bool = false;
+		priv var m_bar: bool = false;					// the mouse has the scroll bar
+
+		sub new() { m_lines.push(""); }
+		sub new(var text: const ref std::String) { this->set_text(text); }
+		readonly sub text() -> std::String {
+			var out: std::String;
+			for (var i: u32 = 0; i < m_lines.size(); i++)
+				out.add(i > 0 ? "\n" : "").add(m_lines[i]);
+			return out;
+		}
+		sub set_text(var text: const ref std::String) {
+			m_lines.clear();
+			var at: u32 = 0;
+			while (true) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0) {
+					m_lines.push(text.new_substr(at));
+					break;
+				}
+				m_lines.push(text.new_substr(at, end));
+				at = cast<u32>(end) + 1;
+			}
+			m_x = m_y = m_anchor_x = m_anchor_y = m_wish = m_left = m_top = 0;
+			m_changed = false;
+			this->invalidate();
+		}
+		readonly inline sub lines() -> const ref std::Vector<std::String> { return m_lines; }
+		readonly inline sub row() -> i32 { return m_y; }
+		readonly inline sub column() -> i32 { return m_x; }
+		// The user changed something since set_text (or set_changed(false)).
+		readonly inline sub is_changed() -> bool { return m_changed; }
+		sub set_changed(var changed: bool) { m_changed = changed; }
+		sub set_read_only(var read_only: bool) { m_read_only = read_only; }
+		sub set_line_numbers(var shown: bool) { m_numbers = shown; this->invalidate(); }
+		sub go_to(var row: i32, var column: i32 = 0) { this->move(column, row, false); }
+
+		priv readonly sub in_order(var x0: ref i32, var y0: ref i32, var x1: ref i32, var y1: ref i32) {
+			var first: bool = m_y < m_anchor_y or (m_y == m_anchor_y and m_x < m_anchor_x);
+			x0 = first ? m_x : m_anchor_x;
+			y0 = first ? m_y : m_anchor_y;
+			x1 = first ? m_anchor_x : m_x;
+			y1 = first ? m_anchor_y : m_y;
+		}
+		readonly inline sub has_selection() -> bool { return m_x != m_anchor_x or m_y != m_anchor_y; }
+		readonly sub selected_text() -> std::String {
+			var x0: i32; var y0: i32; var x1: i32; var y1: i32;
+			this->in_order(x0, y0, x1, y1);
+			var out: std::String;
+			for (var y: i32 = y0; y <= y1; y++) {
+				var from: i32 = y == y0 ? x0 : 0;
+				if (y > y0)
+					out.addChar('\n');
+				out.add(m_lines[cast<u32>(y)].new_substr(cast<u32>(from), y == y1 ? x1 : cast<i32>(m_lines[cast<u32>(y)].len())));
+			}
+			return out;
+		}
+		sub select_all() {
+			m_anchor_x = m_anchor_y = 0;
+			m_y = cast<i32>(m_lines.size()) - 1;
+			m_x = this->length(m_y);
+			this->invalidate();
+		}
+		// Puts a text where the cursor is, instead of what is selected.
+		sub insert(var text: const ref std::String) {
+			if (m_read_only)
+				return;
+			var x0: i32; var y0: i32; var x1: i32; var y1: i32;
+			this->in_order(x0, y0, x1, y1);
+			var tail: std::String = m_lines[cast<u32>(y1)].new_substr(cast<u32>(x1));
+			var head: std::String = m_lines[cast<u32>(y0)].new_substr(0, x0);
+			for (var y: i32 = y1; y > y0; y--)
+				m_lines.erase(cast<u32>(y));
+			var at: u32 = 0;
+			var row: u32 = cast<u32>(y0);
+			while (true) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				head.add(text.new_substr(at, end < 0 ? cast<i32>(text.len()) : end));
+				if (end < 0)
+					break;
+				m_lines[row] = head;
+				m_lines.insert(++row, "");
+				head = "";
+				at = cast<u32>(end) + 1;
+			}
+			m_y = cast<i32>(row);
+			m_x = cast<i32>(head.len());
+			m_lines[row] = head.add(tail);
+			m_anchor_x = m_wish = m_x;
+			m_anchor_y = m_y;
+			m_changed = true;
+			this->show_cursor();
+			m_on_change.call();
+		}
+		priv readonly inline sub length(var row: i32) -> i32 { return cast<i32>(m_lines[cast<u32>(row)].len()); }
+		priv readonly sub margin() -> i32 {
+			if (not m_numbers)
+				return 0;
+			var digits: i32 = 2;
+			for (var n: u32 = m_lines.size(); n >= 100; n /= 10)
+				digits++;
+			return digits + 1;
+		}
+		priv sub show_cursor() {
+			var h: i32 = std::math::max(m_area.h, 1);
+			var w: i32 = std::math::max(m_area.w - 1 - this->margin(), 1);
+			if (m_y < m_top) m_top = m_y;
+			if (m_y >= m_top + h) m_top = m_y - h + 1;
+			if (m_x < m_left) m_left = m_x;
+			if (m_x >= m_left + w) m_left = m_x - w + 1;
+			this->invalidate();
+		}
+		priv sub move(var x: i32, var y: i32, var selecting: bool, var keep_wish: bool = false) {
+			m_y = std::math::clamp(y, 0, cast<i32>(m_lines.size()) - 1);
+			m_x = std::math::clamp(x, 0, this->length(m_y));
+			if (not keep_wish)
+				m_wish = m_x;
+			if (not selecting) {
+				m_anchor_x = m_x;
+				m_anchor_y = m_y;
+			}
+			this->show_cursor();
+		}
+		priv sub scroll_to(var top: i32) {
+			m_top = std::math::clamp(top, 0, std::math::max(cast<i32>(m_lines.size()) - m_area.h, 0));
+			this->invalidate();
+		}
+
+		override sub wanted_height(var width: i32) -> i32 { return -1; }
+		override sub can_focus() -> bool { return true; }
+		override sub takes_text() -> bool { return true; }
+		override sub on_text(var c: u8) -> bool {
+			if (c < ' ' or c == 0x7F)
+				return false;
+			var one: std::String;
+			this->insert(one.addChar(c));
+			return true;
+		}
+		// Left or right by one character, also over the end of a line.
+		priv sub step(var by: i32, var selecting: bool) {
+			if (by < 0 and m_x == 0 and m_y > 0) this->move(this->length(m_y - 1), m_y - 1, selecting);
+			else if (by > 0 and m_x == this->length(m_y) and m_y + 1 < cast<i32>(m_lines.size())) this->move(0, m_y + 1, selecting);
+			else this->move(m_x + by, m_y, selecting);
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			var shift: bool = e.has(std::KeyModifiers.Shift);
+			var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
+			ref line = m_lines[cast<u32>(m_y)];
+			if (ctrl) {
+				if (__internal::is_letter(e, 'a')) { this->select_all(); return true; }
+				if (__internal::is_letter(e, 'c') or __internal::is_letter(e, 'x')) {
+					if (this->has_selection()) {
+						std::clipboard::set(this->selected_text());
+						if (__internal::is_letter(e, 'x'))
+							this->insert("");
+					}
+					return true;
+				}
+				if (__internal::is_letter(e, 'v')) {
+					var text: std::String;
+					if (std::clipboard::get(text) > 0)
+						this->insert(text);
+					return true;
+				}
+			}
+			switch (e.code) {
+				is std::data::KeyCodes.LeftArrow {
+					if (ctrl and m_x > 0) this->move(__internal::word_left(line, m_x), m_y, shift);
+					else this->step(-1, shift);
+				}
+				is std::data::KeyCodes.RightArrow {
+					if (ctrl and m_x < this->length(m_y)) this->move(__internal::word_right(line, m_x), m_y, shift);
+					else this->step(1, shift);
+				}
+				is std::data::KeyCodes.UpArrow { this->move(m_wish, m_y - 1, shift, true); }
+				is std::data::KeyCodes.DownArrow { this->move(m_wish, m_y + 1, shift, true); }
+				is std::data::KeyCodes.PageUp { this->move(m_wish, m_y - m_area.h + 1, shift, true); }
+				is std::data::KeyCodes.PageDown { this->move(m_wish, m_y + m_area.h - 1, shift, true); }
+				is std::data::KeyCodes.Home { this->move(0, ctrl ? 0 : m_y, shift); }
+				is std::data::KeyCodes.End {
+					var y: i32 = ctrl ? cast<i32>(m_lines.size()) - 1 : m_y;
+					this->move(this->length(y), y, shift);
+				}
+				is std::data::KeyCodes.Backspace {
+					if (this->has_selection()) { }
+					else if (ctrl and m_x > 0) this->move(__internal::word_left(line, m_x), m_y, true);
+					else this->step(-1, true);
+					this->insert("");
+				}
+				is std::data::KeyCodes.Delete {
+					if (this->has_selection()) { }
+					else if (ctrl and m_x < this->length(m_y)) this->move(__internal::word_right(line, m_x), m_y, true);
+					else this->step(1, true);
+					this->insert("");
+				}
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (m_read_only)
+						return false;
+					// (as far in as this line)
+					var more: std::String = "\n";
+					for (var i: u32 = 0; cast<i32>(i) < m_x and (line[i] == ' ' or line[i] == '\t'); i++)
+						more.addChar(line[i]);
+					this->insert(more);
+				}
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			switch (e.kind) {
+				is MouseKinds.Wheel { this->scroll_to(m_top - e.steps * 3); return true; }
+				is MouseKinds.Released { m_bar = false; return true; }
+				is MouseKinds.Pressed or MouseKinds.Dragged {
+					if (e.kind == MouseKinds.Pressed)
+						m_bar = e.x == m_area.w - 1;
+					if (m_bar) {
+						this->scroll_to(e.y * std::math::max(cast<i32>(m_lines.size()) - m_area.h, 0) / std::math::max(m_area.h - 1, 1));
+						return true;
+					}
+					var x: i32 = m_left + std::math::max(e.x - this->margin(), 0);
+					this->move(x, m_top + e.y, e.kind == MouseKinds.Dragged or (e.modifiers & std::KeyModifiers.Shift) != 0);
+					if (e.kind == MouseKinds.Pressed and e.clicks == 2) {
+						ref line = m_lines[cast<u32>(m_y)];
+						m_anchor_x = __internal::word_left(line, m_x);
+						m_x = __internal::word_right(line, m_anchor_x);
+						this->invalidate();
+					}
+					return true;
+				}
+				else { return false; }
+			}
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var active: bool = this->has_focus();
+			var bg: u32 = active ? ThemeColors.FieldFocused : ThemeColors.Field;
+			var fg: u32 = this->text_color(ThemeColors.FieldText);
+			var x0: i32; var y0: i32; var x1: i32; var y1: i32;
+			this->in_order(x0, y0, x1, y1);
+			var margin: i32 = this->margin();
+			var w: i32 = m_area.w - 1 - margin;
+			canvas.clear(bg);
+			for (var row: i32 = 0; row < m_area.h and m_top + row < cast<i32>(m_lines.size()); row++) {
+				var y: i32 = m_top + row;
+				ref line = m_lines[cast<u32>(y)];
+				if (m_numbers) {
+					var number: std::String;
+					canvas.text_aligned(0, row, margin - 1, number.add(y + 1), Align.End, y == m_y and active ? ThemeColors.Accent : ThemeColors.Dim, bg);
+				}
+				var n: i32 = cast<i32>(line.len());
+				for (var i: i32 = m_left; i < n and i < m_left + w; i++) {
+					var c: u8 = line[cast<u32>(i)];
+					canvas.put(margin + i - m_left, row, c == '\t' ? ' ' : c, fg, bg);
+				}
+				if (this->has_selection() and y >= y0 and y <= y1) {
+					var from: i32 = std::math::max(y == y0 ? x0 : 0, m_left);
+					var to: i32 = std::math::min(y == y1 ? x1 : n + 1, m_left + w);
+					if (to > from)
+						canvas.tint(margin + from - m_left, row, to - from, ThemeColors.SelectionText, active ? ThemeColors.Selection : ThemeColors.SelectionInactive);
+				}
+				if (active and y == m_y and m_x >= m_left and m_x < m_left + w)
+					canvas.tint(margin + m_x - m_left, row, 1, ThemeColors.AccentText, ThemeColors.Accent);
+			}
+			if (cast<i32>(m_lines.size()) > m_area.h)
+				canvas.scroll_bar(m_area.w - 1, 0, m_area.h, cast<i32>(m_lines.size()), m_area.h, m_top, bg, active);
+		}
+	}
+}

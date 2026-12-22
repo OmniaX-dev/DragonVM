@@ -1,0 +1,182 @@
+// The Canvas is what widgets draw on: the characters of the screen, before they are shown. A widget's own
+// top left corner is at 0, 0, and nothing gets out of its area.
+#include(theme.ds)
+
+namespace dcurses {
+	// The color nearest to this one that every theme has (the grays' numbers, 232 to 255, are the theme's).
+	sub rgb(var r: u32, var g: u32, var b: u32) -> u32 {
+		return std::video::FIRST_CUBE_COLOR + std::video::cube_step(r) * 36 + std::video::cube_step(g) * 6 + std::video::cube_step(b);
+	}
+	// What a color (a number, or a name of the theme) is made of.
+	sub color_parts(var color: u32) -> std::video::Rgb {
+		var c: u32 = color < FIRST_THEME_COLOR ? color : theme().colors[color - FIRST_THEME_COLOR];
+		if ((c & __internal::EXACT) == 0)
+			return std::video::default_color(cast<u8>(c));
+		var out: std::video::Rgb = { cast<u8>(c >> 16), cast<u8>(c >> 8), cast<u8>(c) };
+		return out;
+	}
+	// A color on the way from one to another: at of total steps.
+	sub blend(var from: u32, var to: u32, var at: i32, var total: i32) -> u32 {
+		if (total <= 0 or at <= 0)
+			return from;
+		if (at >= total)
+			return to;
+		var a: std::video::Rgb = color_parts(from);
+		var b: std::video::Rgb = color_parts(to);
+		var left: i32 = total - at;
+		return rgb(cast<u32>((cast<i32>(a.r) * left + cast<i32>(b.r) * at) / total), cast<u32>((cast<i32>(a.g) * left + cast<i32>(b.g) * at) / total),
+			cast<u32>((cast<i32>(a.b) * left + cast<i32>(b.b) * at) / total));
+	}
+	// Three colors, one after the other: Good, Warning, Bad for what is better low.
+	struct Gradient {
+		var from: u32 = ThemeColors.Good;
+		var middle: u32 = ThemeColors.Warning;
+		var to: u32 = ThemeColors.Bad;
+		sub new() { }
+		sub new(var from: u32, var middle: u32, var to: u32) { this->from = from; this->middle = middle; this->to = to; }
+		readonly sub at(var step: i32, var total: i32) -> u32 {
+			return step * 2 < total ? blend(this->from, this->middle, step * 2, total) : blend(this->middle, this->to, step * 2 - total, total);
+		}
+	};
+
+	struct Canvas friend App {
+		priv var m_cells: u32* = null;				// as the video card wants them: character, foreground, background, 0
+		priv var m_width: i32 = 0;
+		priv var m_height: i32 = 0;
+		priv var m_x: i32 = 0;						// the widget's corner on the screen
+		priv var m_y: i32 = 0;
+		priv var m_clip: Rect;						// on the screen: where it may draw
+		priv var m_size: Rect;						// the widget's size
+		priv var m_join: bool = false;				// borders become one with the lines that are there
+
+		readonly inline sub width() -> i32 { return this->m_size.w; }
+		readonly inline sub height() -> i32 { return this->m_size.h; }
+		readonly inline sub is_joining() -> bool { return this->m_join; }
+
+		priv inline static sub cell(var c: u8, var fg: u8, var bg: u8) -> u32 {
+			return (cast<u32>(c) << 24) | (cast<u32>(fg) << 16) | (cast<u32>(bg) << 8);
+		}
+
+		sub put(var x: i32, var y: i32, var c: u8, var fg: u32, var bg: u32) {
+			x += this->m_x;
+			y += this->m_y;
+			if (this->m_clip.contains(x, y))
+				this->m_cells[y * this->m_width + x] = cell(c, resolve(fg), resolve(bg));
+		}
+		// Only the colors of what is there.
+		sub tint(var x: i32, var y: i32, var width: i32, var fg: u32, var bg: u32) {
+			var colors: u32 = cell(0, resolve(fg), resolve(bg));
+			for (var i: i32 = 0; i < width; i++) {
+				if (this->m_clip.contains(this->m_x + x + i, this->m_y + y)) {
+					var at: u32 = cast<u32>((this->m_y + y) * this->m_width + this->m_x + x + i);
+					this->m_cells[at] = (this->m_cells[at] & 0xFF000000) | colors;
+				}
+			}
+		}
+		sub fill(var x: i32, var y: i32, var width: i32, var height: i32, var bg: u32, var c: u8 = ' ', var fg: u32 = 0) {
+			var area: Rect = this->m_clip.common_with(Rect.new(this->m_x + x, this->m_y + y, width, height));
+			var value: u32 = cell(c, resolve(fg), resolve(bg));
+			for (var row: i32 = area.y; row < area.bottom(); row++) {
+				var at: u32* = &this->m_cells[row * this->m_width + area.x];
+				for (var i: i32 = 0; i < area.w; i++)
+					at[i] = value;
+			}
+		}
+		inline sub clear(var bg: u32) { this->fill(0, 0, this->m_size.w, this->m_size.h, bg); }
+
+		// Text from x on, at most width characters (-1: to the end of the area). A text that doesn't fit
+		// ends with "..", if there is room for that. How many columns it took.
+		sub text(var x: i32, var y: i32, var text: const ref std::String, var fg: u32, var bg: u32, var width: i32 = -1) -> i32 {
+			var n: i32 = cast<i32>(text.len());
+			if (width < 0)
+				width = this->m_size.w - x;
+			var dots: bool = n > width and width >= 4;
+			if (n > width)
+				n = std::math::max(width, 0);
+			var row: i32 = this->m_y + y;
+			if (row < this->m_clip.y or row >= this->m_clip.bottom())
+				return n;
+			var colors: u32 = cell(0, resolve(fg), resolve(bg));
+			var from: i32 = std::math::max(this->m_clip.x - this->m_x - x, 0);
+			var to: i32 = std::math::min(n, this->m_clip.right() - this->m_x - x);
+			var bytes: string = text.c_str();
+			var at: u32* = &this->m_cells[row * this->m_width + this->m_x + x];
+			for (var i: i32 = from; i < to; i++) {
+				var c: u8 = dots and i >= n - 2 ? '.' : bytes[i];
+				at[i] = colors | (cast<u32>(c) << 24);
+			}
+			return n;
+		}
+		// The same, in the middle or at the end of width columns.
+		sub text_aligned(var x: i32, var y: i32, var width: i32, var text: const ref std::String, var align: Align, var fg: u32, var bg: u32) {
+			var room: i32 = width - cast<i32>(text.len());
+			if (room > 0 and align != Align.Start)
+				x += align == Align.Center ? room / 2 : room;
+			this->text(x, y, text, fg, bg, room > 0 and align != Align.Start ? -1 : width);
+		}
+
+		priv sub line_character(var x: i32, var y: i32, var c: u8, var fg: u32, var bg: u32) {
+			if (this->m_join) {
+				var px: i32 = this->m_x + x;
+				var py: i32 = this->m_y + y;
+				if (not this->m_clip.contains(px, py))
+					return;
+				var there: u32 = this->m_cells[py * this->m_width + px] >> 24;
+				if (__internal::is_box(c) and __internal::is_box(there))
+					c = __internal::join_boxes(cast<u8>(there), c);
+				else if (there != ' ' and there != 0 and there != c)
+					return;									// (a title: it stays)
+			}
+			this->put(x, y, c, fg, bg);
+		}
+		// A border around a part of the area. In a panel whose borders are joined it becomes one with
+		// the lines that are there.
+		sub frame(var x: i32, var y: i32, var width: i32, var height: i32, var style: Borders, var fg: u32, var bg: u32) {
+			if (style == Borders.Theme)
+				style = theme().border;
+			if (style == Borders.None or width < 2 or height < 2)
+				return;
+			var right: i32 = x + width - 1;
+			var bottom: i32 = y + height - 1;
+			this->line_character(x, y, __internal::border_character(style, 0), fg, bg);
+			this->line_character(right, y, __internal::border_character(style, 1), fg, bg);
+			this->line_character(x, bottom, __internal::border_character(style, 2), fg, bg);
+			this->line_character(right, bottom, __internal::border_character(style, 3), fg, bg);
+			for (var i: i32 = x + 1; i < right; i++) {
+				this->line_character(i, y, __internal::border_character(style, 4), fg, bg);
+				this->line_character(i, bottom, __internal::border_character(style, 5), fg, bg);
+			}
+			for (var i: i32 = y + 1; i < bottom; i++) {
+				this->line_character(x, i, __internal::border_character(style, 6), fg, bg);
+				this->line_character(right, i, __internal::border_character(style, 7), fg, bg);
+			}
+		}
+		// A line from side to side, or from top to bottom, that joins the border at both ends.
+		sub line(var x: i32, var y: i32, var length: i32, var vertical: bool, var style: Borders, var fg: u32, var bg: u32) {
+			if (style == Borders.Theme)
+				style = theme().border;
+			if (style == Borders.None)
+				style = Borders.Single;
+			for (var i: i32 = 0; i < length; i++)
+				this->put(vertical ? x : x + i, vertical ? y + i : y, __internal::border_character(style, vertical ? 6 : 4), fg, bg);
+		}
+		// A scroll bar in a column: total rows, of which shown can be seen, the first one top.
+		sub scroll_bar(var x: i32, var y: i32, var height: i32, var total: i32, var shown: i32, var top: i32, var bg: u32, var active: bool = false) {
+			if (height <= 0)
+				return;
+			var size: i32 = total <= shown ? height : std::math::max(height * shown / total, 1);
+			var at: i32 = total <= shown ? 0 : (height - size) * top / (total - shown);
+			if (top > 0 and at == 0 and height > size)
+				at = 1;
+			for (var i: i32 = 0; i < height; i++) {
+				var here: bool = i >= at and i < at + size;
+				this->put(x, y + i, here ? Symbols.Full : Symbols.Light, here ? (active ? ThemeColors.Accent : ThemeColors.Dim) : ThemeColors.Track, bg);
+			}
+		}
+		// A shadow under something: what is there is still seen, but dark.
+		sub shade(var x: i32, var y: i32, var width: i32, var height: i32) {
+			for (var row: i32 = y; row < y + height; row++)
+				this->tint(x, row, width, ThemeColors.Shadow, ThemeColors.ShadowBack);
+		}
+	};
+}

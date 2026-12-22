@@ -1,0 +1,203 @@
+// Widget: what everything on the screen is. A new kind of widget extends it, and says how it draws itself
+// (draw), how much room it wants, and what it does with the keys and the mouse:
+//
+//     class Lamp ex dcurses::Widget {
+//         var on: bool = false;
+//         override sub draw(var canvas: ref dcurses::Canvas) {
+//             canvas.clear(this->on ? dcurses::ThemeColors.Warning : dcurses::ThemeColors.Track);
+//         }
+//         override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+//             if (e.kind != dcurses::MouseKinds.Pressed)
+//                 return false;
+//             this->on = not this->on;
+//             this->invalidate();                     // draw it again
+//             return true;                            // the event was for it
+//         }
+//     }
+#include(canvas.ds)
+#include(sync.ds)
+
+namespace dcurses {
+	enum MouseKinds: u8 {
+		Pressed,
+		Released,		// (goes to the widget that got Pressed, wherever the mouse is now)
+		Dragged,		// moved with a button down: also to that widget
+		Moved,			// over the widget
+		Left,			// not over it any more
+		Wheel
+	};
+	struct MouseEvent {
+		var kind: MouseKinds;
+		var button: u32;			// std::MouseButtons
+		var x: i32;					// in the widget: 0, 0 is its corner
+		var y: i32;
+		var steps: i32;				// Wheel: > 0 up
+		var clicks: u32;			// Pressed: 2 for a double click, 3, ...
+		var modifiers: u32;			// std::KeyModifiers
+	};
+
+	namespace __internal {
+		var g_focus: Widget* = null;		// has the keyboard
+		var g_hover: Widget* = null;		// under the mouse
+		var g_grab: Widget* = null;			// got the press of the button that is down
+	}
+
+	abstract class Widget friend App, Panel, Window {
+		prot var m_parent: Widget* = null;
+		prot var m_area: Rect;						// where it is on the screen
+		prot var m_clip: Rect;						// the part of it that can be seen
+		prot var m_place: Rect;						// in a panel with the layout Free
+		prot var m_width: Size;
+		prot var m_height: Size;
+		prot var m_align: Align = Align.Start;
+		prot var m_visible: bool = true;
+		prot var m_enabled: bool = true;
+		prot var m_dirty: bool = true;
+		prot var m_frame_dirty: bool = false;		// (a panel: only its border)
+		prot var m_wanted_w: i32 = -1;
+		prot var m_wanted_h: i32 = -1;
+		prot var m_on_change: Handler;
+		prot var m_on_activate: Handler;
+
+		sub del() {
+			if (__internal::g_focus == this) __internal::g_focus = null;
+			if (__internal::g_hover == this) __internal::g_hover = null;
+			if (__internal::g_grab == this) __internal::g_grab = null;
+		}
+
+		// ---- What a new kind of widget says ----
+		pure sub draw(var canvas: ref Canvas);
+		// The size it would like (-1: whatever there is). Used when its size is automatic.
+		virt sub wanted_width() -> i32 { return -1; }
+		virt sub wanted_height(var width: i32) -> i32 { return 1; }
+		// false: with an automatic size it is only as wide as it wants, not as its panel.
+		virt sub fills_width() -> bool { return true; }
+		virt sub can_focus() -> bool { return false; }
+		// true: letters are text for it, not shortcuts, while it has the keyboard.
+		virt sub takes_text() -> bool { return false; }
+		// A key was pressed (e.code: std::data::KeyCodes). true: that was for it; false: its panel, then
+		// the shortcuts, may use it.
+		virt sub on_key(var e: const ref std::InputEvent) -> bool { return false; }
+		// A character was typed.
+		virt sub on_text(var c: u8) -> bool { return false; }
+		virt sub on_mouse(var e: const ref MouseEvent) -> bool { return false; }
+		// It got the keyboard, or lost it.
+		virt sub on_focus(var focused: bool) { this->invalidate(); }
+		// Its place has changed.
+		virt sub layout() { }
+		virt sub child_count() -> u32 { return 0; }
+		virt sub child(var i: u32) -> Widget* { return null; }
+		virt sub draw_frame(var canvas: ref Canvas) { }
+		// (true: a press here is for the panel itself, not for what it holds)
+		virt sub claims(var x: i32, var y: i32) -> bool { return false; }
+		// The color behind it.
+		virt readonly sub background() -> u32 { return m_parent != null ? m_parent->background() : cast<u32>(ThemeColors.Background); }
+		// Scrolls so that this part of the screen can be seen.
+		virt sub reveal(var area: const ref Rect) { if (m_parent != null) m_parent->reveal(area); }
+
+		// ---- Size and place ----
+		sub set_width(var width: Size) { m_width = width; this->request_layout(); }
+		sub set_height(var height: Size) { m_height = height; this->request_layout(); }
+		sub set_size(var width: Size, var height: Size) { m_width = width; m_height = height; this->request_layout(); }
+		// Where it goes in its panel, when it doesn't take all the room (in rows: left, center or right).
+		sub set_align(var align: Align) { m_align = align; this->request_layout(); }
+		// In a panel with the layout Free: its place there. (A width or a height of 0: what it wants.)
+		sub place(var x: i32, var y: i32, var width: i32 = 0, var height: i32 = 0) {
+			m_place = Rect.new(x, y, width, height);
+			this->request_layout();
+		}
+		readonly inline sub area() -> const ref Rect { return m_area; }		// (on the screen)
+		readonly inline sub width() -> i32 { return m_area.w; }
+		readonly inline sub height() -> i32 { return m_area.h; }
+
+		// ---- State ----
+		sub set_visible(var visible: bool) {
+			if (visible == m_visible)
+				return;
+			m_visible = visible;
+			this->request_layout();
+		}
+		readonly inline sub is_visible() -> bool { return m_visible; }
+		sub set_enabled(var enabled: bool) {
+			if (enabled == m_enabled)
+				return;
+			m_enabled = enabled;
+			this->invalidate();
+		}
+		readonly sub is_enabled() -> bool {
+			for (var w: const Widget* = this; w != null; w = w->m_parent) {
+				if (not w->m_enabled)
+					return false;
+			}
+			return true;
+		}
+		readonly inline sub parent() -> Widget* { return m_parent; }
+		readonly inline sub has_focus() -> bool { return __internal::g_focus == this; }
+		readonly inline sub is_hovered() -> bool { return __internal::g_hover == this; }
+		// It, or something in it, has the keyboard.
+		readonly sub contains_focus() -> bool {
+			for (var w: const Widget* = __internal::g_focus; w != null; w = w->m_parent) {
+				if (w == this)
+					return true;
+			}
+			return false;
+		}
+		// Takes the keyboard.
+		sub focus() {
+			var old: Widget* = __internal::g_focus;
+			if (old == this)
+				return;
+			__internal::g_focus = this;
+			if (old != null) {
+				old->on_focus(false);
+				old->mark_frames();
+			}
+			this->on_focus(true);
+			this->mark_frames();
+			if (m_parent != null and not m_area.is_empty())
+				m_parent->reveal(m_area);
+		}
+
+		// Draw it again. (From any thread.)
+		sub invalidate() {
+			m_dirty = true;
+			__internal::g_changed = 1;
+		}
+		// Sizes have changed: everything finds its place again, and is drawn. (From any thread.)
+		sub request_layout() {
+			__internal::g_layout = 1;
+			__internal::g_changed = 1;
+		}
+		// What it shows has changed: draws it again, in a new place if it wants another size now.
+		sub content_changed() {
+			if ((m_width.kind == SizeKinds.Automatic and this->wanted_width() != m_wanted_w)
+				or (m_height.kind == SizeKinds.Automatic and this->wanted_height(m_area.w) != m_wanted_h))
+				this->request_layout();
+			this->invalidate();
+		}
+
+		// ---- Handlers: target is what the sub gets ----
+		// Its value has changed (by the user).
+		template(T) { sub on_change(var target: ref T, var handler: sub(ref T)) { m_on_change.set(target, handler); } }
+		template(T) { sub on_change(var target: ref T, var handler: sub(T*)) { m_on_change.set(target, handler); } }
+		// It was used: a button was clicked, a row chosen with Enter or a double click.
+		template(T) { sub on_activate(var target: ref T, var handler: sub(ref T)) { m_on_activate.set(target, handler); } }
+		template(T) { sub on_activate(var target: ref T, var handler: sub(T*)) { m_on_activate.set(target, handler); } }
+
+		prot sub mark_frames() {
+			for (var w: Widget* = m_parent; w != null; w = w->m_parent)
+				w->m_frame_dirty = true;
+			__internal::g_changed = 1;
+		}
+		prot sub set_area(var area: const ref Rect, var clip: const ref Rect) {
+			m_area = area;
+			m_clip = area.common_with(clip);
+			m_dirty = true;
+			m_wanted_w = this->wanted_width();
+			m_wanted_h = this->wanted_height(area.w);
+			this->layout();
+		}
+		// Its text, and what is behind it: not enabled is pale.
+		prot readonly sub text_color(var color: u32 = ThemeColors.Text) -> u32 { return this->is_enabled() ? color : cast<u32>(ThemeColors.Dim); }
+	}
+}

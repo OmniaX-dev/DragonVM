@@ -1,0 +1,237 @@
+// Questions and messages, each in a window over the rest. They return when it is closed:
+//     if (dcurses::confirm("Delete", "Delete notes.txt?")) ...
+//     var name: std::String = "new.txt";
+//     if (dcurses::ask("Save as", "Name", name)) ...
+#include(app.ds)
+#include(label.ds)
+#include(edit.ds)
+#include(lists.ds)
+
+namespace dcurses {
+	// A window with buttons in its last row; run() gives the number of the one that was used (-1: closed).
+	class Dialog ex Window {
+		class Choice { var window: Window*; var result: i32; sub choose() { this->window->close(this->result); } }
+		priv var m_choices: std::Vector<std::Ptr<Choice>>;
+		priv var m_body: Panel*;
+		priv var m_buttons: Panel*;
+		priv var m_first: Button* = null;
+		sub new(var title: const ref std::String, var width: i32 = 0, var height: i32 = 0) {
+			Window::new(title, width, height);
+			this->set_padding(2, 1);
+			this->set_gap(1);
+			m_body = &this->add(std::new<Panel>());
+			if (height > 0)
+				m_body->set_height(part(1));
+			m_buttons = &this->add(std::new<Panel>(Layouts.Columns));
+			m_buttons->set_content_align(Align.End);
+			m_buttons->set_gap(2);
+			m_buttons->set_height(fixed(1));
+		}
+		// Where its widgets go.
+		inline sub body() -> ref Panel { return *m_body; }
+		// The first one is what Enter does.
+		sub add_button(var text: const ref std::String) -> ref Button {
+			var p: std::Ptr<Choice> = std::new<Choice>();
+			p->window = this;
+			p->result = cast<i32>(m_choices.size());
+			ref b = m_buttons->add(std::new<Button>(text));
+			b.on_click(*p.get(), Choice::choose);
+			m_choices.push(std::Ptr<Choice>.new(p.release()));
+			if (m_first == null) {
+				m_first = &b;
+				this->set_default(b);
+			}
+			return b;
+		}
+		sub run() -> i32 { return app().run_modal(*this); }
+	}
+
+	namespace __internal {
+		sub text_width(var text: const ref std::String) -> i32 {
+			// (wide enough for it, but not a line across the screen)
+			var longest: i32 = 0;
+			var line: i32 = 0;
+			for (var i: u32 = 0; i < text.len(); i++) {
+				line = text[i] == '\n' ? 0 : line + 1;
+				longest = std::math::max(longest, line);
+			}
+			return std::math::clamp(longest + 6, 30, std::math::max(app().width() * 6 / 10, 30));
+		}
+		sub show_text(var title: const ref std::String, var text: const ref std::String, var color: u32, var yes: const ref std::String, var no: const ref std::String) -> i32 {
+			var d: Dialog(title, text_width(text));
+			ref label = d.body().add(std::new<Label>(text, color));
+			label.set_wrap(true);
+			d.add_button(yes);
+			if (not no.empty())
+				d.add_button(no);
+			return d.run();
+		}
+	}
+	sub message(var title: const ref std::String, var text: const ref std::String) { __internal::show_text(title, text, ThemeColors.WindowText, "OK", ""); }
+	sub error(var title: const ref std::String, var text: const ref std::String) { __internal::show_text(title, text, ThemeColors.Bad, "OK", ""); }
+	// true: yes.
+	sub confirm(var title: const ref std::String, var text: const ref std::String) -> bool { return confirm(title, text, "Yes", "No"); }
+	sub confirm(var title: const ref std::String, var text: const ref std::String, var yes: const ref std::String, var no: const ref std::String) -> bool {
+		return __internal::show_text(title, text, ThemeColors.WindowText, yes, no) == 0;
+	}
+	// A line of text; value is what it starts with. false: Cancel, and value is as it was.
+	sub ask(var title: const ref std::String, var question: const ref std::String, var value: ref std::String, var password: bool = false) -> bool {
+		var d: Dialog(title, std::math::max(__internal::text_width(question), 44));
+		d.body().add(std::new<Label>(question)).set_wrap(true);
+		ref field = d.body().add(std::new<TextEdit>(value));
+		field.set_password(password);
+		field.select_all();
+		d.add_button("OK");
+		d.add_button("Cancel");
+		if (d.run() != 0)
+			return false;
+		value = field.text();
+		return true;
+	}
+	// One of a list: its number, or -1.
+	sub choose(var title: const ref std::String, var items: const ref std::Vector<std::String>, var selected: i32 = 0) -> i32 {
+		var longest: i32 = 0;
+		for (const ref item in items)
+			longest = std::math::max(longest, cast<i32>(item.len()));
+		var d: Dialog(title, std::math::max(longest + 10, 36), std::math::min(cast<i32>(items.size()) + 7, app().height() - 4));
+		ref list = d.body().add(std::new<ListBox>());
+		list.set_items(items);
+		list.select(selected);
+		ref ok = d.add_button("OK");
+		d.add_button("Cancel");
+		list.on_activate(ok, Button::click);
+		return d.run() == 0 ? list.selected() : -1;
+	}
+
+	namespace __internal {
+		class FileChooser {
+			var folder: std::fs::Path;
+			var names: std::Vector<std::String>;
+			var folders: u32;
+			var list: ListBox*;
+			var place: Label*;
+			var name: TextEdit*;
+			var ok: Button*;
+			sub new() { this->folders = 0; }
+			sub fill() {
+				var dirs: std::Vector<std::String>;
+				var files: std::Vector<std::String>;
+				var entries: std::Vector<std::fs::DirEntry>;
+				std::fs::list_dir(this->folder, entries);
+				for (const ref e in entries) {
+					var n: std::String = &e.name[0];
+					if (n == "." or n == "..")
+						continue;
+					var path: std::fs::Path = this->folder / n;
+					insert_sorted(std::fs::is_dir(path) ? &dirs : &files, n);
+				}
+				this->names.clear();
+				this->list->remove_all();
+				if (this->folder.str() != "/")
+					dirs.insert(0, "..");
+				this->folders = dirs.size();
+				for (const ref n in dirs) {
+					var shown: std::String = n;
+					this->names.push(n);
+					this->list->add(shown.addChar('/'), ThemeColors.Accent);
+				}
+				for (const ref n in files) {
+					this->names.push(n);
+					this->list->add(n);
+				}
+				this->list->select(0);
+				this->place->set_text(this->folder.str());
+			}
+			priv static sub insert_sorted(var to: std::Vector<std::String>*, var name: const ref std::String) {
+				var i: u32 = to->size();
+				while (i > 0 and std::strcmp((*to)[i - 1].c_str(), name.c_str()) > 0)
+					i--;
+				to->insert(i, name);
+			}
+			sub changed() {
+				var i: i32 = this->list->selected();
+				if (i >= cast<i32>(this->folders))
+					this->name->set_text(this->names[cast<u32>(i)]);
+			}
+			sub used() {
+				var i: i32 = this->list->selected();
+				if (i < 0)
+					return;
+				if (i >= cast<i32>(this->folders)) {
+					this->changed();
+					this->ok->click();
+					return;
+				}
+				ref n = this->names[cast<u32>(i)];
+				var to: std::fs::Path = this->folder / n;
+				if (n == "..")
+					to = this->folder.parent_path();
+				this->folder = to;
+				this->fill();
+			}
+		}
+	}
+	// A file, one that is there or a new name. path: where it starts (a folder or a file), and what was chosen.
+	// false: Cancel.
+	sub choose_file(var title: const ref std::String, var path: ref std::String) -> bool {
+		var f: __internal::FileChooser();
+		var start: std::fs::Path = std::fs::absolute(path.empty() ? "." : path.c_str());
+		var is_folder: bool = std::fs::is_dir(start);
+		f.folder = start;
+		if (not is_folder)
+			f.folder = start.parent_path();
+		var d: Dialog(title, std::math::min(60, app().width() - 4), std::math::min(22, app().height() - 2));
+		f.place = &d.body().add(std::new<Label>("", ThemeColors.Dim));
+		f.list = &d.body().add(std::new<ListBox>());
+		f.name = &d.body().add(std::new<TextEdit>());
+		f.name->set_hint("Name");
+		f.ok = &d.add_button("OK");
+		d.add_button("Cancel");
+		f.list->on_change(f, __internal::FileChooser::changed);
+		f.list->on_activate(f, __internal::FileChooser::used);
+		f.fill();
+		if (not is_folder)
+			f.name->set_text(start.filename().str());
+		while (d.run() == 0) {
+			if (f.name->text().empty())
+				continue;
+			var chosen: std::fs::Path = f.folder / f.name->text();
+			if (std::fs::is_dir(chosen)) {
+				f.folder = chosen;
+				f.name->set_text("");
+				f.fill();
+				continue;
+			}
+			path = chosen.str();
+			return true;
+		}
+		return false;
+	}
+	// The themes there are, seen at once as one goes through the list. The one that is chosen becomes the user's
+	// (every dcurses program starts with it) when remember is true. false: Cancel, and nothing changed.
+	namespace __internal {
+		class ThemePreview {
+			var list: ListBox*;
+			sub show() { app().set_theme(this->list->selected_text()); }
+		}
+	}
+	sub choose_theme(var remember: bool = true) -> bool {
+		var before: std::String = theme().name;
+		var names: std::Vector<std::String> = list_themes();
+		var p: __internal::ThemePreview;
+		var d: Dialog("Theme", 34, std::math::min(cast<i32>(names.size()) + 7, app().height() - 4));
+		p.list = &d.body().add(std::new<ListBox>());
+		p.list->set_items(names);
+		p.list->select(std::math::max(names.find(before), 0));
+		p.list->on_change(p, __internal::ThemePreview::show);
+		p.list->on_activate(d.add_button("OK"), Button::click);
+		d.add_button("Cancel");
+		if (d.run() != 0) {
+			app().set_theme(before);
+			return false;
+		}
+		if (remember)
+			set_user_theme(theme().name);
+		return true;
+	}
+}

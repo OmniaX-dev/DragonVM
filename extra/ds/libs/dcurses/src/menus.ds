@@ -1,0 +1,399 @@
+// Menu, MenuBar, StatusBar, ComboBox: what opens over the rest, and the keys that are always there.
+//
+//     ref bar = app.root().add(std::new<dcurses::MenuBar>());
+//     ref file = bar.add_menu("&File");                      // Alt+F opens it, or F10
+//     file.add("Open...", "Ctrl+O", editor, Editor::open);    // (the key works by itself too)
+//     file.add_separator();
+//     file.add("Quit", "Ctrl+Q", app, dcurses::App::quit);
+#include(lists.ds)
+#include(app.ds)
+
+namespace dcurses {
+	class MenuItem {
+		var text: std::String;
+		var key: std::String;
+		var handler: Handler;
+		var separator: bool = false;
+		var enabled: bool = true;
+		var has_check: bool = false;
+		var checked: bool = false;
+		sub run() {
+			if (not this->enabled)
+				return;
+			if (this->has_check)
+				this->checked = not this->checked;
+			this->handler.call();
+		}
+		sub set_enabled(var enabled: bool) { this->enabled = enabled; }
+		// A mark before it, which changes each time it is chosen.
+		sub set_checked(var checked: bool) { this->has_check = true; this->checked = checked; }
+		readonly inline sub is_checked() -> bool { return this->checked; }
+	}
+
+	namespace __internal {
+		// Results of a menu's window: a row, or one of these.
+		const MENU_LEFT: i32 = -2;
+		const MENU_RIGHT: i32 = -3;
+		const MENU_OTHER: i32 = -4;
+
+		class MenuList ex RowList {
+			var items: std::Vector<std::Ptr<MenuItem>>*;
+			var window: Window*;
+			sub new(var items: std::Vector<std::Ptr<MenuItem>>*, var window: Window*) {
+				this->items = items;
+				this->window = window;
+				m_single_click = true;
+				m_row = -1;
+			}
+			priv sub item(var i: i32) -> MenuItem* { return (*this->items)[cast<u32>(i)].get(); }
+			override sub row_count() -> i32 { return cast<i32>(this->items->size()); }
+			override sub wanted_width() -> i32 {
+				var text: u32 = 0;
+				var key: u32 = 0;
+				for (ref i in *this->items) {
+					text = std::math::max(text, i->text.len());
+					key = std::math::max(key, i->key.len());
+				}
+				return cast<i32>(text + key) + (key > 0 ? 7 : 5);
+			}
+			override sub wanted_height(var width: i32) -> i32 { return this->row_count(); }
+			override readonly sub background() -> u32 { return ThemeColors.Menu; }
+			override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32) {
+				var it: MenuItem* = this->item(i);
+				var here: bool = i == m_row and not it->separator;
+				bg = here ? ThemeColors.MenuSelected : ThemeColors.Menu;
+				fg = not it->enabled ? ThemeColors.Dim : (here ? ThemeColors.MenuSelectedText : ThemeColors.MenuText);
+				canvas.fill(0, y, width, 1, bg);
+				if (it->separator) {
+					canvas.line(0, y, width, false, Borders.Single, ThemeColors.Border, bg);
+					return;
+				}
+				if (it->has_check and it->checked)
+					canvas.put(1, y, Symbols.Check, here ? fg : cast<u32>(ThemeColors.Good), bg);
+				canvas.text(3, y, it->text, fg, bg);
+				canvas.text_aligned(0, y, width - 1, it->key, Align.End, here ? fg : cast<u32>(ThemeColors.Dim), bg);
+			}
+			sub choose() {
+				if (m_row >= 0 and this->item(m_row)->enabled and not this->item(m_row)->separator)
+					this->window->close(m_row);
+			}
+			priv sub step(var by: i32) {
+				var n: i32 = this->row_count();
+				var i: i32 = m_row < 0 and by < 0 ? 0 : m_row;
+				for (var k: i32 = 0; k < n; k++) {
+					i = (i + by + n) % n;
+					if (not this->item(i)->separator) {
+						this->go(i, false);
+						return;
+					}
+				}
+			}
+			override sub on_key(var e: const ref std::InputEvent) -> bool {
+				switch (e.code) {
+					is std::data::KeyCodes.UpArrow { this->step(-1); }
+					is std::data::KeyCodes.DownArrow { this->step(1); }
+					is std::data::KeyCodes.LeftArrow { this->window->close(MENU_LEFT); }
+					is std::data::KeyCodes.RightArrow { this->window->close(MENU_RIGHT); }
+					is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter or std::data::KeyCodes.Spacebar { this->choose(); }
+					else { return false; }
+				}
+				return true;
+			}
+		}
+	}
+
+	class Menu {
+		priv var m_items: std::Vector<std::Ptr<MenuItem>>;
+
+		// key: what does the same without the menu ("": nothing).
+		template(T) { sub add(var text: const ref std::String, var key: const ref std::String, var target: ref T, var handler: sub(ref T)) -> ref MenuItem {
+			var h: Handler;
+			h.set(target, handler);
+			return this->add_item(text, key, h);
+		} }
+		template(T) { sub add(var text: const ref std::String, var key: const ref std::String, var target: ref T, var handler: sub(T*)) -> ref MenuItem {
+			var h: Handler;
+			h.set(target, handler);
+			return this->add_item(text, key, h);
+		} }
+		sub add_item(var text: const ref std::String, var key: const ref std::String, var handler: const ref Handler) -> ref MenuItem {
+			var p: std::Ptr<MenuItem> = std::new<MenuItem>();
+			var item: MenuItem* = p.get();
+			item->text = text;
+			item->key = key;
+			item->handler = handler;
+			m_items.push(std::Ptr<MenuItem>.new(p.release()));
+			if (not key.empty() and __internal::g_app != null)
+				app().bind(key, *item, MenuItem::run);
+			return *item;
+		}
+		sub add_separator() {
+			var h: Handler;
+			this->add_item("", "", h).separator = true;
+		}
+		readonly inline sub size() -> u32 { return m_items.size(); }
+		// Opens it at a place of the screen, and does what is chosen (a menu for the right button of the mouse).
+		sub open_at(var x: i32, var y: i32) -> bool {
+			var r: i32 = this->show(x, y, null);
+			this->run(r);
+			return r >= 0;
+		}
+		sub show(var x: i32, var y: i32, var owner: Widget*) -> i32 {
+			var w: Window();
+			var items: std::Vector<std::Ptr<MenuItem>>* = &m_items;
+			var window: Window* = &w;
+			ref list = w.add(std::new<__internal::MenuList>(items, window));
+			list.on_activate(list, __internal::MenuList::choose);
+			return app().run_popup(w, x, y, owner);
+		}
+		sub run(var item: i32) {
+			if (item >= 0)
+				m_items[cast<u32>(item)]->run();
+		}
+	}
+
+	class MenuBar ex Widget {
+		class Entry { var text: std::String; var hot: i32 = -1; var x: i32 = 0; var menu: Menu; var bar: MenuBar*; var index: i32 = 0; sub show() { this->bar->open(this->index); } }
+		priv var m_entries: std::Vector<std::Ptr<Entry>>;
+		priv var m_open: i32 = -1;
+		priv var m_next: i32 = -1;
+		priv var m_text: std::String;
+
+		sub new() { }
+		// "&File": Alt+F opens it.
+		sub add_menu(var title: const ref std::String) -> ref Menu {
+			var p: std::Ptr<Entry> = std::new<Entry>();
+			var e: Entry* = p.get();
+			e->hot = title.indexOf(cast<u8>('&'));
+			e->text = title;
+			e->bar = this;
+			e->index = cast<i32>(m_entries.size());
+			if (e->hot >= 0) {
+				e->text.replaceFirst("&", "");
+				if (e->hot < cast<i32>(e->text.len()) and __internal::g_app != null) {
+					var key: std::String = "Alt+";
+					app().bind(key.addChar(e->text[cast<u32>(e->hot)]), *e, Entry::show);
+				}
+			}
+			if (m_entries.empty() and __internal::g_app != null)
+				app().bind("F10", *e, Entry::show);
+			m_entries.push(std::Ptr<Entry>.new(p.release()));
+			this->invalidate();
+			return e->menu;
+		}
+		// Something to read, at the right end.
+		sub set_text(var text: const ref std::String) { m_text = text; this->invalidate(); }
+		// Until one of them is chosen, or it is closed.
+		sub open(var i: i32) {
+			while (i >= 0) {
+				m_open = i;
+				m_next = -1;
+				this->invalidate();
+				ref e = *m_entries[cast<u32>(i)].get();
+				var r: i32 = e.menu.show(m_area.x + e.x, m_area.y + 1, this);
+				var n: i32 = cast<i32>(m_entries.size());
+				i = r == __internal::MENU_LEFT ? (i + n - 1) % n : (r == __internal::MENU_RIGHT ? (i + 1) % n : (r == __internal::MENU_OTHER ? m_next : -1));
+				if (r >= 0) {
+					m_open = -1;
+					this->invalidate();
+					app().update();
+					e.menu.run(r);
+					return;
+				}
+			}
+			m_open = -1;
+			this->invalidate();
+		}
+		priv sub entry_at(var x: i32) -> i32 {
+			for (ref e in m_entries) {
+				if (x >= e->x and x < e->x + cast<i32>(e->text.len()) + 2)
+					return e->index;
+			}
+			return -1;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var i: i32 = this->entry_at(e.x);
+			if (m_open >= 0) {
+				// (a menu is open: over another title, that one opens; a click on its own closes it)
+				if (i < 0)
+					return false;
+				if (i != m_open or e.kind == MouseKinds.Pressed) {
+					m_next = i == m_open ? -1 : i;
+					app().close_popup(__internal::MENU_OTHER);
+				}
+				return true;
+			}
+			if (e.kind != MouseKinds.Pressed)
+				return false;
+			this->open(i);
+			return true;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			canvas.clear(ThemeColors.Menu);
+			var x: i32 = 1;
+			for (ref e in m_entries) {
+				e->x = x;
+				var here: bool = e->index == m_open;
+				var bg: u32 = here ? ThemeColors.MenuSelected : ThemeColors.Menu;
+				var fg: u32 = here ? ThemeColors.MenuSelectedText : ThemeColors.MenuText;
+				var w: i32 = cast<i32>(e->text.len()) + 2;
+				canvas.fill(x, 0, w, 1, bg);
+				canvas.text(x + 1, 0, e->text, fg, bg);
+				if (e->hot >= 0 and not here)
+					canvas.tint(x + 1 + e->hot, 0, 1, ThemeColors.BarKey, bg);
+				x += w + 1;
+			}
+			canvas.text_aligned(x, 0, m_area.w - x - 1, m_text, Align.End, ThemeColors.Dim, ThemeColors.Menu);
+		}
+	}
+
+	// The last line: keys, what they do, and a message.
+	class StatusBar ex Widget {
+		class Hint { var key: std::String; var text: std::String; var handler: Handler; var x: i32 = 0; }
+		priv var m_hints: std::Vector<std::Ptr<Hint>>;
+		priv var m_text: std::String;
+		sub new() { }
+		// The key does it, and a click on it too.
+		template(T) { sub add(var key: const ref std::String, var text: const ref std::String, var target: ref T, var handler: sub(ref T)) {
+			var h: Handler;
+			h.set(target, handler);
+			this->add_hint(key, text, h);
+		} }
+		template(T) { sub add(var key: const ref std::String, var text: const ref std::String, var target: ref T, var handler: sub(T*)) {
+			var h: Handler;
+			h.set(target, handler);
+			this->add_hint(key, text, h);
+		} }
+		// Only says it.
+		sub add_text(var key: const ref std::String, var text: const ref std::String) {
+			var h: Handler;
+			this->add_hint(key, text, h);
+		}
+		sub add_hint(var key: const ref std::String, var text: const ref std::String, var handler: const ref Handler) {
+			var p: std::Ptr<Hint> = std::new<Hint>();
+			p->key = key;
+			p->text = text;
+			p->handler = handler;
+			m_hints.push(std::Ptr<Hint>.new(p.release()));
+			if (handler.is_set() and __internal::g_app != null)
+				app().bind_handler(key, handler);
+			this->invalidate();
+		}
+		// At the right end.
+		sub set_text(var text: const ref std::String) {
+			if (m_text == text)
+				return;
+			m_text = text;
+			this->invalidate();
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind != MouseKinds.Pressed)
+				return false;
+			for (ref h in m_hints) {
+				if (e.x >= h->x and e.x < h->x + cast<i32>(h->key.len() + h->text.len()) + 1) {
+					h->handler.call();
+					return true;
+				}
+			}
+			return false;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = ThemeColors.Bar;
+			canvas.clear(bg);
+			var x: i32 = 1;
+			for (ref h in m_hints) {
+				h->x = x;
+				x += canvas.text(x, 0, h->key, ThemeColors.BarKey, bg) + 1;
+				x += canvas.text(x, 0, h->text, ThemeColors.BarText, bg) + 2;
+			}
+			canvas.text_aligned(x, 0, m_area.w - x - 1, m_text, Align.End, ThemeColors.BarText, bg);
+		}
+	}
+
+	// One of a list that only opens when it's needed.
+	class ComboBox ex Widget {
+		priv var m_items: std::Vector<std::String>;
+		priv var m_chosen: i32 = -1;
+		priv var m_window: Window* = null;
+		sub add(var text: const ref std::String) -> ref ComboBox {
+			m_items.push(text);
+			if (m_chosen < 0)
+				m_chosen = 0;
+			this->content_changed();
+			return *this;
+		}
+		sub set_items(var items: const ref std::Vector<std::String>) {
+			m_items = items;
+			m_chosen = items.empty() ? -1 : 0;
+			this->content_changed();
+		}
+		readonly inline sub selected() -> i32 { return m_chosen; }
+		readonly sub selected_text() -> std::String { return m_chosen < 0 ? "" : m_items[cast<u32>(m_chosen)].c_str(); }
+		sub select(var i: i32) { m_chosen = i; this->invalidate(); }
+		priv sub choose(var i: i32) {
+			if (i < 0 or i >= cast<i32>(m_items.size()) or i == m_chosen)
+				return;
+			m_chosen = i;
+			this->invalidate();
+			m_on_change.call();
+		}
+		priv sub close_list() { m_window->close(0); }
+		sub open() {
+			if (m_items.empty())
+				return;
+			var h: i32 = std::math::min(cast<i32>(m_items.size()), 10) + 2;
+			var w: Window("", m_area.w, h);
+			ref list = w.add(std::new<__internal::ComboList>());
+			list.set_items(m_items);
+			list.select(m_chosen);
+			list.on_activate(*this, ComboBox::close_list);
+			m_window = &w;
+			// (over it, when there is no room below)
+			var y: i32 = m_area.bottom() + h > app().height() ? m_area.y - h : m_area.bottom();
+			var r: i32 = app().run_popup(w, m_area.x, y);
+			m_window = null;
+			if (r == 0)
+				this->choose(list.selected());
+		}
+		override sub wanted_width() -> i32 {
+			var most: i32 = 8;
+			for (const ref item in m_items)
+				most = std::math::max(most, cast<i32>(item.len()));
+			return most + 5;
+		}
+		override sub fills_width() -> bool { return false; }
+		override sub can_focus() -> bool { return true; }
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			switch (e.code) {
+				is std::data::KeyCodes.Spacebar or std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter { this->open(); }
+				is std::data::KeyCodes.DownArrow { if (e.has(std::KeyModifiers.Alt)) this->open(); else this->choose(m_chosen + 1); }
+				is std::data::KeyCodes.UpArrow { this->choose(m_chosen - 1); }
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel and this->has_focus())
+				this->choose(m_chosen - e.steps);
+			else if (e.kind == MouseKinds.Pressed)
+				this->open();
+			else if (e.kind != MouseKinds.Wheel)
+				this->invalidate();
+			return e.kind != MouseKinds.Wheel or this->has_focus();
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var active: bool = this->has_focus();
+			var bg: u32 = active ? ThemeColors.FieldFocused : ThemeColors.Field;
+			canvas.clear(bg);
+			canvas.text(1, 0, this->selected_text(), this->text_color(ThemeColors.FieldText), bg, m_area.w - 4);
+			canvas.fill(m_area.w - 3, 0, 3, 1, active ? ThemeColors.Accent : ThemeColors.Button);
+			canvas.put(m_area.w - 2, 0, Symbols.Down, active ? ThemeColors.AccentText : ThemeColors.Dim, active ? ThemeColors.Accent : ThemeColors.Button);
+		}
+	}
+	namespace __internal {
+		class ComboList ex ListBox {
+			sub new() { m_single_click = true; }
+			override readonly sub background() -> u32 { return ThemeColors.Menu; }
+		}
+	}
+}

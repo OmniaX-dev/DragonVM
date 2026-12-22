@@ -74,7 +74,7 @@ NAMES=" $(sed 's/#.*//' "$LIST" | tr -s ' \t\r\n' ' ') "
 field() { sed -n "s/^$1:[[:space:]]*//p" "$2" | tr -d '\r'; }
 PACKAGES=()
 FOUND=" "
-for description in "$REPO_ROOT"/extra/ds/{libs/libcore,libs/libstd,dragon-os}/package.txt "$PROGRAMS"/*/package.txt; do
+for description in "$REPO_ROOT"/extra/ds/libs/*/package.txt "$REPO_ROOT"/extra/ds/dragon-os/package.txt "$PROGRAMS"/*/package.txt; do
 	name="$(field package "$description")"
 	[[ "$NAMES" == *" $name "* ]] || continue
 	PACKAGES+=("$description")
@@ -122,7 +122,7 @@ disk new-vdisk "$IMAGE" $((4096 + BOOT_SIZE + SYSTEM_SIZE))
 disk new-dpt "$IMAGE" -p $BOOT_SIZE -l "DragonOS Live Boot" -f init -p $SYSTEM_SIZE -l "DragonOS Live" -f boot
 disk dfs "$IMAGE" 1 mkfs --label "Live Boot"
 disk dfs "$IMAGE" 2 mkfs --label "DragonOS Live"
-for dir in boot bin lib etc home mnt arc; do
+for dir in $(ls "$ROOT"); do		# (all there is: a package can bring a folder of its own, like /share)
 	disk dfs "$IMAGE" 2 put -r "$ROOT/$dir" "/$dir"
 done
 # The BIOS starts the Drake of partition 2 (the package drake put it in /boot/drake), named by the partition's

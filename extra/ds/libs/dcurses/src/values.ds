@@ -1,0 +1,209 @@
+// Numbers: ProgressBar, Slider, NumberEdit.
+#include(buttons.ds)
+
+namespace dcurses {
+	enum BarStyles: u8 { Solid, Squares, Line };
+
+	// How much is done. From any thread: set_value, add.
+	class ProgressBar ex Widget {
+		priv var m_value: i32 = 0;
+		priv var m_max: i32;
+		priv var m_style: BarStyles = BarStyles.Solid;
+		priv var m_text: bool = true;
+		priv var m_label: std::String;
+		priv var m_color: u32 = ThemeColors.Accent;
+		priv var m_shaded: bool = false;
+		priv var m_gradient: Gradient;
+		sub new(var max: i32 = 100) { m_max = max; }
+		sub set_value(var value: i32) {
+			value = std::math::clamp(value, 0, m_max);
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+		}
+		// (More than one worker at a time.)
+		sub add(var more: i32) {
+			var guard: Guard(__internal::g_mutex);
+			m_value = std::math::clamp(m_value + more, 0, m_max);
+			this->invalidate();
+		}
+		readonly inline sub value() -> i32 { return m_value; }
+		sub set_max(var max: i32) { m_max = std::math::max(max, 1); this->invalidate(); }
+		sub set_style(var style: BarStyles) { m_style = style; this->invalidate(); }
+		sub set_color(var color: u32) { m_color = color; m_shaded = false; this->invalidate(); }
+		// Each part of the bar in the color for that much.
+		sub set_gradient(var gradient: const ref Gradient) { m_gradient = gradient; m_shaded = true; this->invalidate(); }
+		// Whether it says how much in %.
+		sub set_percent_shown(var shown: bool) { m_text = shown; this->invalidate(); }
+		// A name, before the bar.
+		sub set_label(var label: const ref std::String) { m_label = label; this->invalidate(); }
+
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			var guard: Guard(__internal::g_mutex);
+			var value: i32 = m_value;
+			canvas.clear(bg);
+			var x: i32 = 0;
+			if (not m_label.empty())
+				x = canvas.text(0, 0, m_label, this->text_color(), bg) + 1;
+			var percent: std::String;
+			percent.add(m_max > 1000000 ? value / (m_max / 100) : value * 100 / m_max).add("%");
+			var w: i32 = m_area.w - x;
+			var inside: bool = m_style == BarStyles.Solid;
+			if (m_text and not inside) {
+				canvas.text_aligned(m_area.w - 4, 0, 4, percent, Align.End, this->text_color(), bg);
+				w -= 5;
+			}
+			if (w <= 0)
+				return;
+			var halves: i32 = m_max > 1000000 ? value / (m_max / (w * 2)) : value * w * 2 / m_max;
+			var text_x: i32 = (w - cast<i32>(percent.len())) / 2;
+			for (var i: i32 = 0; i < w; i++) {
+				var color: u32 = m_shaded ? m_gradient.at(i, w) : m_color;
+				var full: bool = i * 2 + 1 < halves;
+				var half: bool = i * 2 + 1 == halves;
+				var c: u8 = ' ';
+				for (var y: i32 = 0; y < m_area.h; y++) {
+					if (inside) {
+						if (m_text and y == m_area.h / 2 and i >= text_x and i < text_x + cast<i32>(percent.len()))
+							canvas.put(x + i, y, percent[cast<u32>(i - text_x)], full ? ThemeColors.AccentText : ThemeColors.Text, full ? color : cast<u32>(ThemeColors.Track));
+						else
+							canvas.put(x + i, y, full ? cast<u8>(Symbols.Full) : (half ? cast<u8>(Symbols.LeftHalf) : ' '), color, ThemeColors.Track);
+					}
+					else
+						canvas.put(x + i, y, m_style == BarStyles.Squares ? cast<u8>(Symbols.Square) : 0xCD, full or half ? color : cast<u32>(ThemeColors.Track), bg);
+				}
+			}
+		}
+	}
+
+	// A value between two others, set with the mouse or the arrows.
+	class Slider ex Widget {
+		priv var m_min: i32;
+		priv var m_max: i32;
+		priv var m_value: i32;
+		priv var m_step: i32 = 1;
+		sub new(var min: i32 = 0, var max: i32 = 100, var value: i32 = 0) { m_min = min; m_max = max; m_value = value; }
+		readonly inline sub value() -> i32 { return m_value; }
+		sub set_value(var value: i32) { m_value = std::math::clamp(value, m_min, m_max); this->invalidate(); }
+		sub set_step(var step: i32) { m_step = std::math::max(step, 1); }
+		priv sub move(var value: i32) {
+			value = std::math::clamp(value, m_min, m_max);
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+			m_on_change.call();
+		}
+		priv readonly sub digits() -> i32 {
+			var a: std::String;
+			var b: std::String;
+			a.add(m_min);
+			b.add(m_max);
+			return cast<i32>(std::math::max(a.len(), b.len()));
+		}
+		override sub can_focus() -> bool { return true; }
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			switch (e.code) {
+				is std::data::KeyCodes.LeftArrow { this->move(m_value - m_step); }
+				is std::data::KeyCodes.RightArrow { this->move(m_value + m_step); }
+				is std::data::KeyCodes.PageDown { this->move(m_value - m_step * 10); }
+				is std::data::KeyCodes.PageUp { this->move(m_value + m_step * 10); }
+				is std::data::KeyCodes.Home { this->move(m_min); }
+				is std::data::KeyCodes.End { this->move(m_max); }
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel and this->has_focus()) {
+				this->move(m_value + e.steps * m_step);
+				return true;
+			}
+			if (e.kind != MouseKinds.Pressed and e.kind != MouseKinds.Dragged)
+				return e.kind != MouseKinds.Wheel;
+			var w: i32 = std::math::max(m_area.w - this->digits() - 2, 1);
+			var v: i32 = m_min + (std::math::clamp(e.x, 0, w) * (m_max - m_min) + w / 2) / w;
+			this->move(m_min + (v - m_min + m_step / 2) / m_step * m_step);
+			return true;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			var color: u32 = this->text_color(this->has_focus() ? ThemeColors.Accent : ThemeColors.Dim);
+			var text: std::String;
+			text.add(m_value);
+			canvas.clear(bg);
+			canvas.text_aligned(m_area.w - this->digits(), 0, this->digits(), text, Align.End, this->text_color(), bg);
+			var w: i32 = std::math::max(m_area.w - this->digits() - 2, 1);
+			var at: i32 = m_max > m_min ? (m_value - m_min) * w / (m_max - m_min) : 0;
+			for (var i: i32 = 0; i <= w; i++)
+				canvas.put(i, 0, i == at ? cast<u8>(Symbols.Full) : 0xC4, i <= at ? color : cast<u32>(ThemeColors.Track), bg);
+		}
+	}
+
+	// A whole number, typed or changed one step at a time (up, down, the wheel, the arrows at its sides).
+	class NumberEdit ex Widget {
+		priv var m_min: i32;
+		priv var m_max: i32;
+		priv var m_value: i32;
+		priv var m_step: i32 = 1;
+		priv var m_typing: bool = false;
+		sub new(var min: i32 = 0, var max: i32 = 100, var value: i32 = 0) { m_min = min; m_max = max; m_value = value; }
+		readonly inline sub value() -> i32 { return m_value; }
+		sub set_value(var value: i32) { m_value = std::math::clamp(value, m_min, m_max); this->invalidate(); }
+		sub set_step(var step: i32) { m_step = std::math::max(step, 1); }
+		priv sub change(var value: i32) {
+			value = std::math::clamp(value, m_min, m_max);
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+			m_on_change.call();
+		}
+		override sub wanted_width() -> i32 { return 12; }
+		override sub fills_width() -> bool { return false; }
+		override sub can_focus() -> bool { return true; }
+		override sub takes_text() -> bool { return true; }
+		override sub on_focus(var focused: bool) { m_typing = false; this->invalidate(); }
+		override sub on_text(var c: u8) -> bool {
+			if (c >= '0' and c <= '9') {
+				var digit: i32 = cast<i32>(c) - '0';
+				this->change(m_typing and m_value < 100000000 ? m_value * 10 + (m_value < 0 ? -digit : digit) : digit);
+				m_typing = true;
+			}
+			else if (c == '-')
+				this->change(-m_value);
+			else
+				return false;
+			return true;
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			switch (e.code) {
+				is std::data::KeyCodes.UpArrow { this->change(m_value + m_step); }
+				is std::data::KeyCodes.DownArrow { this->change(m_value - m_step); }
+				is std::data::KeyCodes.PageUp { this->change(m_value + m_step * 10); }
+				is std::data::KeyCodes.PageDown { this->change(m_value - m_step * 10); }
+				is std::data::KeyCodes.Backspace { this->change(m_value / 10); m_typing = true; }
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel) this->change(m_value + e.steps * m_step);
+			else if (e.kind == MouseKinds.Pressed and e.x < 2) this->change(m_value - m_step);
+			else if (e.kind == MouseKinds.Pressed and e.x >= m_area.w - 2) this->change(m_value + m_step);
+			return true;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var active: bool = this->has_focus();
+			var bg: u32 = active ? ThemeColors.FieldFocused : ThemeColors.Field;
+			var text: std::String;
+			text.add(m_value);
+			canvas.clear(bg);
+			canvas.put(0, 0, Symbols.Left, this->text_color(m_value > m_min ? ThemeColors.Accent : ThemeColors.Dim), bg);
+			canvas.put(m_area.w - 1, 0, Symbols.Right, this->text_color(m_value < m_max ? ThemeColors.Accent : ThemeColors.Dim), bg);
+			canvas.text_aligned(2, 0, m_area.w - 4, text, Align.Center, this->text_color(ThemeColors.FieldText), bg);
+		}
+	}
+}

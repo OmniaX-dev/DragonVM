@@ -1,0 +1,109 @@
+// dcdemo - what dcurses has, on five pages. Each page is a class with its widgets and what they do: the
+// places to look at when writing a program with the library (other/info/dragon.html#dcurses).
+//
+//     dcdemo                  with the user's theme
+//     dcdemo paper            with another one
+#include(pages.ds)
+
+class Demo {
+	var app: dcurses::App;
+	var dashboard: Dashboard;
+	var widgets: Widgets;
+	var data: Data;
+	var bar: dcurses::StatusBar*;
+	var tabs: dcurses::Tabs*;
+	var animated: dcurses::MenuItem*;
+	var note: dcurses::Window*;
+
+	sub build() {
+		ref root = app.root();
+		ref menu = root.add(std::new<dcurses::MenuBar>());
+		menu.set_text("dcurses 0.1");
+		tabs = &root.add(std::new<dcurses::Tabs>());
+		tabs->set_height(dcurses::part(1));
+		bar = &root.add(std::new<dcurses::StatusBar>());
+
+		ref file = menu.add_menu("&File");
+		file.add("Open...", "Ctrl+O", *this, Demo::open_file);
+		file.add("Save as...", "", *this, Demo::save_as);
+		file.add_separator();
+		file.add("Quit", "Ctrl+Q", *this, Demo::ask_to_quit);
+		ref view = menu.add_menu("&View");
+		view.add("Theme...", "F2", *this, Demo::choose_theme);
+		view.add("A window", "F3", *this, Demo::show_note);
+		view.add_separator();
+		animated = &view.add("Moving", "F5", dashboard, Dashboard::toggle);
+		animated->set_checked(true);
+		ref help = menu.add_menu("&Help");
+		help.add("Keys", "F1", *this, Demo::help);
+		help.add("About", "", *this, Demo::about);
+
+		bar->add("F1", "Keys", *this, Demo::help);
+		bar->add("F2", "Theme", *this, Demo::choose_theme);
+		bar->add("F10", "Menu", *this, sub(var d: Demo*) { });
+		bar->add("Ctrl+Q", "Quit", *this, Demo::ask_to_quit);
+
+		dashboard.build(tabs->add_page("Dashboard"));
+		widgets.build(tabs->add_page("Widgets"), *bar);
+		build_text(tabs->add_page("Text", dcurses::Layouts.Columns));
+		data.build(tabs->add_page("Data", dcurses::Layouts.Columns), *bar);
+		build_borders(tabs->add_page("Borders"));
+		app.every(250, dashboard, Dashboard::tick);
+	}
+	sub open_file() {
+		var path: std::String = "/";
+		if (dcurses::choose_file("Open", path))
+			bar->set_text(path);
+	}
+	sub save_as() {
+		var name: std::String = "untitled.txt";
+		if (dcurses::ask("Save as", "The name of the file:", name))
+			bar->set_text(name);
+	}
+	sub ask_to_quit() {
+		if (dcurses::confirm("Quit", "Leave the demo?"))
+			app.quit();
+	}
+	sub choose_theme() {
+		if (dcurses::choose_theme())
+			bar->set_text(dcurses::theme().name);
+	}
+	// A window that isn't modal: the rest goes on, and the mouse can move it.
+	sub show_note() {
+		if (note == null) {
+			note = std::new<dcurses::Window>("Notes").release();
+			note->set_padding(2, 1);
+			ref text = note->add(std::new<dcurses::Label>("Move me by my title.\nWhat is below goes on\nworking: click on it."));
+			text.set_align(dcurses::Align.Center);
+		}
+		app.show(*note);
+	}
+	sub help() {
+		dcurses::message("Keys",
+			"Tab, Shift+Tab    the next widget, the one before\n"
+			"Arrows            move in a list, a menu, a text\n"
+			"Space, Enter      use a button, a box, a row\n"
+			"Ctrl+PgUp, PgDn   the next page, the one before\n"
+			"F10, Alt+letter   the menus\n"
+			"Escape            closes a window or a menu\n\n"
+			"The mouse does all of it too: it clicks, scrolls, selects, and moves windows and the lines between panels.");
+	}
+	sub about() { dcurses::message("About", "dcurses: windows, panels and widgets for DragonOS programs in text mode."); }
+}
+
+sub main(var argc: u32, var argv: string*) -> i32 {
+	var demo: Demo;
+	var r: i32 = demo.app.open();
+	if (r < 0) {
+		std::err.print("dcdemo: can't use the screen: ").println(std::error_name(r));
+		return 1;
+	}
+	if (argc > 0 and demo.app.set_theme(argv[0]) < 0) {
+		demo.app.shutdown();
+		std::err.print("dcdemo: no theme named ").println(argv[0]);
+		return 1;
+	}
+	demo.build();
+	demo.app.run();
+	return 0;
+}

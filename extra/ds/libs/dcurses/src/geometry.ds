@@ -1,0 +1,80 @@
+// Places and sizes, in characters. x goes right and y down, from 0.
+#import("libstd")
+
+namespace dcurses {
+	struct Rect {
+		var x: i32;
+		var y: i32;
+		var w: i32;
+		var h: i32;
+
+		sub new(var x: i32 = 0, var y: i32 = 0, var w: i32 = 0, var h: i32 = 0) {
+			this->x = x;
+			this->y = y;
+			this->w = w;
+			this->h = h;
+		}
+		readonly inline sub right() -> i32 { return this->x + this->w; }		// (the first column after it)
+		readonly inline sub bottom() -> i32 { return this->y + this->h; }
+		readonly inline sub is_empty() -> bool { return this->w <= 0 or this->h <= 0; }
+		readonly inline sub contains(var px: i32, var py: i32) -> bool {
+			return px >= this->x and py >= this->y and px < this->x + this->w and py < this->y + this->h;
+		}
+		readonly sub same_as(var o: const ref Rect) -> bool {
+			return this->x == o.x and this->y == o.y and this->w == o.w and this->h == o.h;
+		}
+		readonly sub common_with(var o: const ref Rect) -> Rect {
+			var left: i32 = std::math::max(this->x, o.x);
+			var top: i32 = std::math::max(this->y, o.y);
+			return Rect.new(left, top, std::math::max(std::math::min(this->right(), o.right()) - left, 0),
+				std::math::max(std::math::min(this->bottom(), o.bottom()) - top, 0));
+		}
+	};
+
+	// How wide or high a widget is in its panel:
+	//     panel.set_height(dcurses::fixed(3));       3 characters
+	//     panel.set_width(dcurses::percent(40));     40 % of what the panel has
+	//     panel.set_width(dcurses::part(2));         2 parts of what the others leave
+	//     dcurses::automatic()                       what it needs (a list, a chart, ...: a part)
+	enum SizeKinds: u8 { Automatic, Fixed, Percent, Part };
+	struct Size {
+		var kind: SizeKinds;
+		var value: i32;
+		sub new(var kind: SizeKinds = SizeKinds.Automatic, var value: i32 = 0) {
+			this->kind = kind;
+			this->value = value;
+		}
+	};
+	inline sub automatic() -> Size { return Size.new(); }
+	inline sub fixed(var characters: i32) -> Size { return Size.new(SizeKinds.Fixed, characters); }
+	inline sub percent(var value: i32) -> Size { return Size.new(SizeKinds.Percent, value); }
+	inline sub part(var value: i32 = 1) -> Size { return Size.new(SizeKinds.Part, value); }
+
+	enum Align: u8 { Start, Center, End };			// (left or top, ..., right or bottom)
+
+	// Characters that say more than letters (the screen's font is code page 437).
+	const Symbols: struct {
+		var Bullet: u8 = 0x07;
+		var Circle: u8 = 0x09;
+		var Right: u8 = 0x10;
+		var Left: u8 = 0x11;
+		var ArrowUp: u8 = 0x18;
+		var ArrowDown: u8 = 0x19;
+		var ArrowRight: u8 = 0x1A;
+		var ArrowLeft: u8 = 0x1B;
+		var Up: u8 = 0x1E;
+		var Down: u8 = 0x1F;
+		var Light: u8 = 0xB0;			// shades
+		var Medium: u8 = 0xB1;
+		var Dark: u8 = 0xB2;
+		var Full: u8 = 0xDB;			// blocks
+		var LowerHalf: u8 = 0xDC;
+		var LeftHalf: u8 = 0xDD;
+		var RightHalf: u8 = 0xDE;
+		var UpperHalf: u8 = 0xDF;
+		var Menu: u8 = 0xF0;
+		var Dot: u8 = 0xFA;
+		var Check: u8 = 0xFB;
+		var Square: u8 = 0xFE;
+	};
+}

@@ -1,0 +1,407 @@
+// Panel: a part of the screen with other widgets in it, one after the other, down or across, and panels
+// among them. That's how a screen is made:
+//
+//     ref top = app.root().add(std::new<dcurses::Panel>(dcurses::Layouts.Columns));
+//     ref files = top.add(std::new<dcurses::Panel>(dcurses::Layouts.Rows, "Files"));
+//     files.set_width(dcurses::percent(30));
+//     ref text = top.add(std::new<dcurses::Panel>(dcurses::Layouts.Rows, "Text"));
+//     top.set_joined(true);                       // one line between them, not two
+//     top.set_resizable(true);                    // which the mouse can move
+#include(widget.ds)
+
+namespace dcurses {
+	enum Layouts: u8 {
+		Rows,			// from top to bottom
+		Columns,		// from left to right
+		Free			// each one where its place() says
+	};
+
+	class Panel ex Widget friend App {
+		prot var m_children: std::Vector<std::Ptr<Widget>>;
+		prot var m_layout: Layouts;
+		prot var m_border: Borders = Borders.None;
+		prot var m_title: std::String;
+		prot var m_footer: std::String;
+		prot var m_title_align: i32 = -1;				// (-1: the theme's)
+		prot var m_background: u32 = ThemeColors.Background;
+		prot var m_inherit: bool = true;				// (the background of the panel it's in)
+		prot var m_padding_x: i32 = 0;
+		prot var m_padding_y: i32 = 0;
+		prot var m_gap: i32 = 0;
+		prot var m_content_align: Align = Align.Start;
+		prot var m_joined: bool = false;
+		prot var m_resizable: bool = false;
+		prot var m_scrollable: bool = false;
+		prot var m_scroll: i32 = 0;
+		prot var m_content_h: i32 = 0;
+		priv var m_drag: i32 = -1;						// the child whose end the mouse moves; -2: the scroll bar
+
+		// With a title it has a border.
+		sub new(var layout: Layouts, var title: const ref std::String) {
+			m_layout = layout;
+			m_title = title;
+			if (not title.empty())
+				m_border = Borders.Theme;
+		}
+		sub new(var layout: Layouts = Layouts.Rows) { m_layout = layout; }
+		sub new(var title: const ref std::String) {
+			m_layout = Layouts.Rows;
+			m_title = title;
+			m_border = Borders.Theme;
+		}
+
+		// ---- What is in it ----
+		// The panel keeps the widget, and gives it back as a reference.
+		template(T) { sub add(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			this->adopt(p);
+			return *p;
+		} }
+		// A panel in this one.
+		sub add_panel(var layout: Layouts, var title: const ref std::String) -> ref Panel { return this->add(std::new<Panel>(layout, title)); }
+		sub add_panel(var layout: Layouts = Layouts.Rows) -> ref Panel { return this->add(std::new<Panel>(layout)); }
+		sub adopt(var widget: Widget*) {
+			widget->m_parent = this;
+			m_children.push(std::Ptr<Widget>.new(widget));
+			this->request_layout();
+		}
+		// Takes it out, and destroys it.
+		sub remove(var widget: ref Widget) {
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				if (m_children[i].get() == &widget) {
+					m_children.erase(i);
+					this->request_layout();
+					return;
+				}
+			}
+		}
+		sub remove_all() { m_children.clear(); m_scroll = 0; this->request_layout(); }
+		override sub child_count() -> u32 { return m_children.size(); }
+		override sub child(var i: u32) -> Widget* { return m_children[i].get(); }
+
+		// ---- What it looks like ----
+		sub set_border(var border: Borders) { m_border = border; this->request_layout(); }
+		sub set_title(var title: const ref std::String) {
+			if (m_title == title)
+				return;
+			m_title = title;
+			this->redraw_frame();
+		}
+		sub set_title_align(var align: Align) { m_title_align = cast<i32>(align); this->redraw_frame(); }
+		// A text on the lower border, at its right.
+		sub set_footer(var footer: const ref std::String) {
+			if (m_footer == footer)
+				return;
+			m_footer = footer;
+			this->redraw_frame();
+		}
+		sub set_background(var color: u32) { m_background = color; m_inherit = false; this->invalidate(); }
+		// Empty columns and rows between the border and what is in it.
+		sub set_padding(var columns: i32, var rows: i32 = 0) { m_padding_x = columns; m_padding_y = rows; this->request_layout(); }
+		// Between one widget and the next.
+		sub set_gap(var gap: i32) { m_gap = gap; this->request_layout(); }
+		// Where they go when they don't need all the room.
+		sub set_content_align(var align: Align) { m_content_align = align; this->request_layout(); }
+		// The panels in it share their borders: one line between two of them.
+		sub set_joined(var joined: bool) { m_joined = joined; this->request_layout(); }
+		// The mouse can move the line between two of its panels.
+		sub set_resizable(var resizable: bool) { m_resizable = resizable; }
+		// Rows: it may hold more than fits, and scrolls.
+		sub set_scrollable(var scrollable: bool) { m_scrollable = scrollable; this->request_layout(); }
+		sub scroll_to(var row: i32) {
+			row = std::math::clamp(row, 0, std::math::max(m_content_h - this->content_area().h, 0));
+			if (row == m_scroll)
+				return;
+			m_scroll = row;
+			this->request_layout();
+		}
+		readonly inline sub scroll() -> i32 { return m_scroll; }
+		override readonly sub background() -> u32 { return m_inherit and m_parent != null ? m_parent->background() : m_background; }
+
+		// ---- Layout ----
+		prot readonly inline sub edge() -> i32 { return m_border == Borders.None ? 0 : 1; }
+		// Where the widgets go, on the screen.
+		readonly sub content_area() -> Rect {
+			var e: i32 = this->edge();
+			var bar: i32 = m_scrollable and e == 0 ? 1 : 0;
+			return Rect.new(m_area.x + e + m_padding_x, m_area.y + e + m_padding_y,
+				std::math::max(m_area.w - 2 * (e + m_padding_x) - bar, 0), std::math::max(m_area.h - 2 * (e + m_padding_y), 0));
+		}
+		prot inline sub between() -> i32 { return m_joined ? -1 : m_gap; }
+		// How much a child wants, along the layout or across it, -1: all there is.
+		priv static sub wish(var w: Widget*, var across: bool, var room: i32, var width: i32) -> i32 {
+			ref size = *(across ? &w->m_width : &w->m_height);
+			if (size.kind == SizeKinds.Fixed)
+				return size.value;
+			if (size.kind == SizeKinds.Percent)
+				return room < 0 ? -1 : room * size.value / 100;
+			if (size.kind == SizeKinds.Part)
+				return -1;
+			return across ? w->wanted_width() : w->wanted_height(width);
+		}
+		override sub wanted_width() -> i32 {
+			var most: i32 = 0;
+			var sum: i32 = 0;
+			for (ref c in m_children) {
+				if (not c->m_visible)
+					continue;
+				var w: i32 = wish(c.get(), true, -1, 0);
+				if (m_layout == Layouts.Free)
+					w = c->m_place.right();
+				if (w < 0)
+					return -1;
+				most = std::math::max(most, w);
+				sum += w + (sum > 0 ? this->between() : 0);
+			}
+			return (m_layout == Layouts.Columns ? sum : most) + 2 * (this->edge() + m_padding_x);
+		}
+		override sub wanted_height(var width: i32) -> i32 {
+			var most: i32 = 0;
+			var sum: i32 = 0;
+			var frame: i32 = 2 * (this->edge() + m_padding_y);
+			var room: i32 = std::math::max(width - 2 * (this->edge() + m_padding_x), 0);
+			for (ref c in m_children) {
+				if (not c->m_visible)
+					continue;
+				var w: i32 = room;
+				if (m_layout == Layouts.Columns) {
+					w = wish(c.get(), true, room, 0);
+					if (w < 0)
+						w = room;
+				}
+				var h: i32 = m_layout == Layouts.Free ? c->m_place.bottom() : wish(c.get(), false, -1, w);
+				if (h < 0)
+					return -1;
+				most = std::math::max(most, h);
+				sum += h + (sum > 0 ? this->between() : 0);
+			}
+			return (m_layout == Layouts.Rows ? sum : most) + frame;
+		}
+
+		override sub layout() {
+			var inner: Rect = this->content_area();
+			var clip: Rect = m_clip.common_with(inner);
+			if (m_layout == Layouts.Free) {
+				for (ref c in m_children) {
+					var p: Rect = c->m_place;
+					var w: i32 = p.w > 0 ? p.w : c->wanted_width();
+					if (w <= 0)
+						w = inner.w - p.x;
+					var h: i32 = p.h > 0 ? p.h : c->wanted_height(w);
+					if (h <= 0)
+						h = inner.h - p.y;
+					c->set_area(Rect.new(inner.x + p.x, inner.y + p.y, w, h), clip);
+				}
+				return;
+			}
+			var down: bool = m_layout == Layouts.Rows;
+			var sizes: std::Vector<i32>;
+			var shown: i32 = 0;
+			for (ref c in m_children)
+				shown += c->m_visible ? 1 : 0;
+			var gaps: i32 = std::math::max(shown - 1, 0) * this->between();
+			var room: i32 = (down ? inner.h : inner.w) - gaps;
+			var parts: i32 = 0;
+			var used: i32 = 0;
+			for (ref c in m_children) {
+				var s: i32 = 0;
+				if (c->m_visible) {
+					s = wish(c.get(), not down, room, inner.w);
+					if (s < 0) {
+						ref wanted = *(down ? &c->m_height : &c->m_width);
+						s = -(wanted.kind == SizeKinds.Part ? std::math::max(wanted.value, 1) : 1);
+						parts -= s;
+					}
+					else
+						used += s;
+				}
+				sizes.push(s);
+			}
+			var left: i32 = std::math::max(room - used, 0);
+			for (ref s in sizes) {
+				if (s < 0) {
+					var share: i32 = left * -s / parts;
+					parts += s;
+					left -= share;
+					used += share;
+					s = share;
+				}
+			}
+			m_content_h = used + gaps;
+			if (m_scrollable and down)
+				m_scroll = std::math::clamp(m_scroll, 0, std::math::max(m_content_h - inner.h, 0));
+			else
+				m_scroll = 0;
+			var at: i32 = down ? inner.y - m_scroll : inner.x;
+			if (left > 0 and m_content_align != Align.Start)
+				at += m_content_align == Align.Center ? left / 2 : left;
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				var c: Widget* = m_children[i].get();
+				if (not c->m_visible) {
+					c->m_clip = Rect.new();
+					continue;
+				}
+				// (across: all of it, or what it asks for)
+				var all: i32 = down ? inner.w : inner.h;
+				ref size = *(down ? &c->m_width : &c->m_height);
+				var s: i32 = all;
+				if (size.kind == SizeKinds.Fixed or size.kind == SizeKinds.Percent)
+					s = std::math::min(wish(c, down, all, sizes[i]), all);
+				else if (size.kind == SizeKinds.Automatic and down and not c->fills_width())
+					s = std::math::min(c->wanted_width(), all);
+				var move: i32 = c->m_align == Align.Start ? 0 : (c->m_align == Align.Center ? (all - s) / 2 : all - s);
+				if (down)
+					c->set_area(Rect.new(inner.x + move, at, s, sizes[i]), clip);
+				else
+					c->set_area(Rect.new(at, inner.y + move, sizes[i], s), clip);
+				at += sizes[i] + this->between();
+			}
+		}
+
+		// ---- Drawing ----
+		override sub draw(var canvas: ref Canvas) {
+			// (one in a panel with joined borders, with others in it that join theirs: its edge is also a neighbor's)
+			var e: i32 = canvas.is_joining() and m_joined ? 1 : this->edge();
+			canvas.fill(e, e, m_area.w - 2 * e, m_area.h - 2 * e, this->background());
+			this->draw_frame(canvas);
+		}
+		prot virt sub frame_color(var active: bool) -> u32 { return active ? ThemeColors.BorderFocused : ThemeColors.Border; }
+		override sub draw_frame(var canvas: ref Canvas) {
+			var active: bool = this->contains_focus();
+			var bg: u32 = this->background();
+			var color: u32 = this->frame_color(active);
+			if (m_border != Borders.None) {
+				canvas.frame(0, 0, m_area.w, m_area.h, m_border, color, bg);
+				if (not m_title.empty()) {
+					var align: Align = m_title_align < 0 ? theme().title_align : cast<Align>(cast<u8>(m_title_align));
+					draw_on_border(canvas, 0, m_title, align, active ? ThemeColors.TitleFocused : ThemeColors.Title, bg);
+				}
+				if (not m_footer.empty())
+					draw_on_border(canvas, m_area.h - 1, m_footer, Align.End, ThemeColors.Dim, bg);
+			}
+			if (m_scrollable) {
+				var h: i32 = this->content_area().h;
+				var top: i32 = this->edge();
+				if (m_content_h > h or m_border == Borders.None)
+					canvas.scroll_bar(m_area.w - 1, top, m_area.h - 2 * top, m_content_h, h, m_scroll, bg, active);
+			}
+		}
+		prot static sub draw_on_border(var canvas: ref Canvas, var row: i32, var text: const ref std::String, var align: Align, var fg: u32, var bg: u32) {
+			var room: i32 = canvas.width() - 4;
+			if (room < 3)
+				return;
+			var n: i32 = std::math::min(cast<i32>(text.len()) + 2, room);
+			var x: i32 = align == Align.Start ? 2 : (align == Align.Center ? (canvas.width() - n) / 2 : canvas.width() - 2 - n);
+			canvas.fill(x, row, n, 1, bg);
+			canvas.text(x + 1, row, text, fg, bg, n - 2);
+		}
+		// A new title on a border that is also another panel's: that one draws its lines again too.
+		priv sub redraw_frame() {
+			m_frame_dirty = true;
+			__internal::g_changed = 1;
+			var outer: Panel* = null;
+			for (var p: Panel* = dynamic_cast<Panel*>(m_parent); p != null and p->m_joined; p = dynamic_cast<Panel*>(p->m_parent))
+				outer = p;
+			if (outer != null)
+				outer->invalidate();
+		}
+
+		// ---- The mouse ----
+		// The child whose end is at this place (-1: none that can be moved).
+		priv sub divider_at(var x: i32, var y: i32) -> i32 {
+			if (not m_resizable or m_layout == Layouts.Free)
+				return -1;
+			var down: bool = m_layout == Layouts.Rows;
+			var at: i32 = down ? y : x;
+			for (var i: u32 = 0; i + 1 < m_children.size(); i++) {
+				ref a = m_children[i]->m_area;
+				if (m_children[i]->m_visible and at == (down ? a.bottom() : a.right()) - 1)
+					return cast<i32>(i);
+			}
+			return -1;
+		}
+		priv sub on_scroll_bar(var x: i32, var y: i32) -> bool {
+			return m_scrollable and x == m_area.right() - 1 and y >= m_area.y + this->edge() and y < m_area.bottom() - this->edge()
+				and m_content_h > this->content_area().h;
+		}
+		override sub claims(var x: i32, var y: i32) -> bool { return this->divider_at(x, y) >= 0 or this->on_scroll_bar(x, y); }
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var x: i32 = m_area.x + e.x;
+			var y: i32 = m_area.y + e.y;
+			switch (e.kind) {
+				is MouseKinds.Pressed {
+					if (e.button != std::MouseButtons.Left)
+						return false;
+					m_drag = this->on_scroll_bar(x, y) ? -2 : this->divider_at(x, y);
+					if (m_drag == -2)
+						this->scroll_with_bar(e.y);
+					return m_drag != -1;
+				}
+				is MouseKinds.Dragged {
+					if (m_drag == -2)
+						this->scroll_with_bar(e.y);
+					else if (m_drag >= 0)
+						this->move_divider(cast<u32>(m_drag), m_layout == Layouts.Rows ? y : x);
+					return true;
+				}
+				is MouseKinds.Released { m_drag = -1; return true; }
+				is MouseKinds.Wheel {
+					if (not m_scrollable or m_content_h <= this->content_area().h)
+						return false;
+					this->scroll_to(m_scroll - e.steps * 3);
+					return true;
+				}
+				else { }
+			}
+			return false;
+		}
+		priv sub scroll_with_bar(var y: i32) {
+			var h: i32 = std::math::max(m_area.h - 2 * this->edge() - 1, 1);
+			this->scroll_to((y - this->edge()) * (m_content_h - this->content_area().h) / h);
+		}
+		// What one of the two gains the other one loses; the sizes stay as the user puts them.
+		priv sub move_divider(var i: u32, var to: i32) {
+			var next: u32 = i + 1;
+			while (next < m_children.size() and not m_children[next]->m_visible)
+				next++;
+			if (next >= m_children.size())
+				return;
+			var down: bool = m_layout == Layouts.Rows;
+			ref a = m_children[i]->m_area;
+			ref b = m_children[next]->m_area;
+			var first: i32 = down ? a.h : a.w;
+			var both: i32 = first + (down ? b.h : b.w);
+			if (both < 8)
+				return;
+			first = std::math::clamp(to + 1 - (down ? a.y : a.x), 3, both - 3);
+			if (down) {
+				m_children[i]->m_height = fixed(first);
+				m_children[next]->m_height = fixed(both - first);
+			}
+			else {
+				m_children[i]->m_width = fixed(first);
+				m_children[next]->m_width = fixed(both - first);
+			}
+			this->request_layout();
+		}
+		override sub reveal(var area: const ref Rect) {
+			if (m_scrollable) {
+				var inner: Rect = this->content_area();
+				if (area.y < inner.y)
+					this->scroll_to(m_scroll - (inner.y - area.y));
+				else if (area.bottom() > inner.bottom())
+					this->scroll_to(m_scroll + std::math::min(area.bottom() - inner.bottom(), area.y - inner.y));
+			}
+			if (m_parent != null)
+				m_parent->reveal(area);
+		}
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			if (not m_scrollable or m_content_h <= this->content_area().h)
+				return false;
+			if (e.code == std::data::KeyCodes.PageDown) this->scroll_to(m_scroll + this->content_area().h - 1);
+			else if (e.code == std::data::KeyCodes.PageUp) this->scroll_to(m_scroll - this->content_area().h + 1);
+			else return false;
+			return true;
+		}
+	}
+}

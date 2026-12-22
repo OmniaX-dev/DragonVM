@@ -1,0 +1,64 @@
+// What more than one thread may use at the same time.
+//
+// The kernel has no threads yet: one thing at a time runs in a program, and nothing here ever waits.
+// But dcurses is written as if there were some, so that a program that shows what a worker does won't
+// need changes:
+//
+//  - Only the thread that runs App.run draws and calls handlers. The setters of what a worker reports to
+//    (ProgressBar, Label, Spinner, Sparkline, LogView: see each one) can be called from any thread:
+//    they leave the new value, and App.run shows it within 100 ms.
+//  - For everything else a worker calls App.post(target, handler): the handler runs in App.run's thread.
+//  - Numbers are single aligned words, which the CPU reads and writes in one go. Texts and lists are
+//    behind a Mutex, held only while they are copied, never while a handler runs.
+//
+// Mutex is the only place that depends on how the threads will work: taking it is a test and then a set,
+// two steps. With real threads this has to become one (the kernel's own lock, or cas on a dragon2), and
+// std::malloc needs a lock of its own.
+#include(theme.ds)
+
+namespace dcurses {
+	struct Mutex {
+		priv var m_taken: u32 = 0;
+		sub lock() {
+			while (this->m_taken != 0)
+				std::sleep(1);
+			this->m_taken = 1;
+		}
+		inline sub unlock() { this->m_taken = 0; }
+	};
+	// Locked until the end of the scope:   var guard: Guard(m_mutex);
+	struct Guard {
+		priv var m_mutex: Mutex*;
+		sub new(var mutex: ref Mutex) {
+			this->m_mutex = &mutex;
+			mutex.lock();
+		}
+		sub del() { this->m_mutex->unlock(); }
+	};
+	namespace __internal {
+		var g_mutex: Mutex;					// of the widgets' texts, and the posted handlers
+		var g_changed: u32 = 0;				// something has to be drawn
+		var g_layout: u32 = 0;				// something has to find its place again
+	}
+
+	// A sub to call later, and what to call it with. (Set with a sub that takes a reference, one that
+	// takes a pointer, or a method: button.on_click(game, Game::restart).)
+	struct Handler {
+		priv var m_run: sub(void*) = null;
+		priv var m_target: void* = null;
+
+		template(T) { sub set(var target: ref T, var handler: sub(ref T)) {
+			this->m_target = cast<void*>(&target);
+			this->m_run = cast<sub(void*)>(handler);
+		} }
+		template(T) { sub set(var target: ref T, var handler: sub(T*)) {
+			this->m_target = cast<void*>(&target);
+			this->m_run = cast<sub(void*)>(handler);
+		} }
+		readonly inline sub is_set() -> bool { return this->m_run != null; }
+		readonly sub call() {
+			if (this->m_run != null)
+				this->m_run(this->m_target);
+		}
+	};
+}

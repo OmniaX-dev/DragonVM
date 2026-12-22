@@ -1,0 +1,185 @@
+// What is clicked: Button, CheckBox, RadioGroup.
+#include(widget.ds)
+
+namespace dcurses {
+	namespace __internal {
+		inline sub is_enter(var e: const ref std::InputEvent) -> bool {
+			return e.code == std::data::KeyCodes.Return or e.code == std::data::KeyCodes.KeyPadEnter;
+		}
+	}
+
+	class Button ex Widget {
+		priv var m_text: std::String;
+		priv var m_pressed: bool = false;
+		priv var m_color: u32 = ThemeColors.Button;
+		sub new(var text: const ref std::String) { m_text = text; }
+		template(T) { sub on_click(var target: ref T, var handler: sub(ref T)) { m_on_activate.set(target, handler); } }
+		template(T) { sub on_click(var target: ref T, var handler: sub(T*)) { m_on_activate.set(target, handler); } }
+		sub set_text(var text: const ref std::String) { m_text = text; this->content_changed(); }
+		// (ThemeColors.Bad for one that deletes something, ...)
+		sub set_color(var color: u32) { m_color = color; this->invalidate(); }
+		sub click() { m_on_activate.call(); }
+
+		override sub wanted_width() -> i32 { return std::math::max(cast<i32>(m_text.len()) + 4, 10); }
+		override sub fills_width() -> bool { return false; }
+		override sub can_focus() -> bool { return true; }
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			if (not __internal::is_enter(e) and e.code != std::data::KeyCodes.Spacebar)
+				return false;
+			this->click();
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var inside: bool = e.x >= 0 and e.y >= 0 and e.x < m_area.w and e.y < m_area.h;
+			switch (e.kind) {
+				is MouseKinds.Pressed {
+					if (e.button != std::MouseButtons.Left)
+						return false;
+					m_pressed = true;
+				}
+				is MouseKinds.Dragged { m_pressed = inside; }
+				is MouseKinds.Released {
+					m_pressed = false;
+					this->invalidate();
+					if (inside)
+						this->click();
+					return true;
+				}
+				is MouseKinds.Wheel { return false; }
+				else { }
+			}
+			this->invalidate();
+			return true;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var active: bool = (this->has_focus() or m_pressed) and this->is_enabled();
+			var plain: bool = m_color == cast<u32>(ThemeColors.Button);
+			var bg: u32 = active ? ThemeColors.ButtonFocused : m_color;
+			var fg: u32 = active ? ThemeColors.ButtonFocusedText : (plain ? ThemeColors.ButtonText : ThemeColors.AccentText);
+			if (not this->is_enabled())
+				fg = ThemeColors.Dim;
+			else if (this->is_hovered() and not active and plain)
+				bg = ThemeColors.Selection;
+			canvas.clear(bg);
+			canvas.text_aligned(0, m_area.h / 2, m_area.w, m_text, Align.Center, fg, bg);
+			if (active and m_area.w >= cast<i32>(m_text.len()) + 4) {
+				canvas.put(0, m_area.h / 2, m_pressed ? ' ' : cast<u8>(Symbols.Right), fg, bg);
+				canvas.put(m_area.w - 1, m_area.h / 2, m_pressed ? ' ' : cast<u8>(Symbols.Left), fg, bg);
+			}
+		}
+	}
+
+	class CheckBox ex Widget {
+		priv var m_text: std::String;
+		priv var m_checked: bool;
+		sub new(var text: const ref std::String, var checked: bool = false) { m_text = text; m_checked = checked; }
+		readonly inline sub is_checked() -> bool { return m_checked; }
+		sub set_checked(var checked: bool) { m_checked = checked; this->invalidate(); }
+		priv sub toggle() {
+			m_checked = not m_checked;
+			this->invalidate();
+			m_on_change.call();
+		}
+		override sub wanted_width() -> i32 { return cast<i32>(m_text.len()) + 4; }
+		override sub fills_width() -> bool { return false; }
+		override sub can_focus() -> bool { return true; }
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			if (e.code != std::data::KeyCodes.Spacebar)
+				return false;
+			this->toggle();
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left)
+				this->toggle();
+			else if (e.kind == MouseKinds.Moved or e.kind == MouseKinds.Left)
+				this->invalidate();
+			return e.kind != MouseKinds.Wheel;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			var fg: u32 = this->text_color(this->has_focus() or this->is_hovered() ? ThemeColors.Accent : ThemeColors.Text);
+			canvas.clear(bg);
+			canvas.text(0, 0, "[ ]", this->text_color(this->has_focus() ? ThemeColors.Accent : ThemeColors.Dim), bg);
+			if (m_checked)
+				canvas.put(1, 0, Symbols.Check, this->text_color(ThemeColors.Good), bg);
+			canvas.text(4, 0, m_text, fg, bg);
+		}
+	}
+
+	// One of several.
+	class RadioGroup ex Widget {
+		priv var m_options: std::Vector<std::String>;
+		priv var m_chosen: i32 = 0;
+		priv var m_at: i32 = 0;							// where the keyboard is
+		priv var m_across: bool = false;
+		sub add(var text: const ref std::String) -> ref RadioGroup {
+			m_options.push(text);
+			this->content_changed();
+			return *this;
+		}
+		// One next to the other.
+		sub set_across(var across: bool) { m_across = across; this->content_changed(); }
+		readonly inline sub selected() -> i32 { return m_chosen; }
+		sub select(var i: i32) { m_chosen = i; m_at = i; this->invalidate(); }
+		priv sub choose(var i: i32) {
+			m_at = i;
+			this->invalidate();
+			if (i != m_chosen) {
+				m_chosen = i;
+				m_on_change.call();
+			}
+		}
+		override sub wanted_width() -> i32 {
+			var most: i32 = 0;
+			var sum: i32 = 0;
+			for (const ref o in m_options) {
+				var n: i32 = cast<i32>(o.len()) + 4;
+				most = std::math::max(most, n);
+				sum += n + (sum > 0 ? 2 : 0);
+			}
+			return m_across ? sum : most;
+		}
+		override sub wanted_height(var width: i32) -> i32 { return m_across ? 1 : cast<i32>(m_options.size()); }
+		override sub fills_width() -> bool { return false; }
+		override sub can_focus() -> bool { return not m_options.empty(); }
+		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			var n: i32 = cast<i32>(m_options.size());
+			var c: u32 = e.code;
+			if (c == (m_across ? std::data::KeyCodes.RightArrow : std::data::KeyCodes.DownArrow) and m_at + 1 < n) this->choose(m_at + 1);
+			else if (c == (m_across ? std::data::KeyCodes.LeftArrow : std::data::KeyCodes.UpArrow) and m_at > 0) this->choose(m_at - 1);
+			else if (c == std::data::KeyCodes.Spacebar) this->choose(m_at);
+			else return false;
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind != MouseKinds.Pressed or e.button != std::MouseButtons.Left)
+				return false;
+			var x: i32 = 0;
+			for (var i: u32 = 0; i < m_options.size(); i++) {
+				var w: i32 = cast<i32>(m_options[i].len()) + 4;
+				if (m_across ? e.x >= x and e.x < x + w : e.y == cast<i32>(i)) {
+					this->choose(cast<i32>(i));
+					return true;
+				}
+				x += w + 2;
+			}
+			return false;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			var bg: u32 = this->background();
+			canvas.clear(bg);
+			var x: i32 = 0;
+			for (var i: u32 = 0; i < m_options.size(); i++) {
+				var y: i32 = m_across ? 0 : cast<i32>(i);
+				var active: bool = this->has_focus() and cast<i32>(i) == m_at;
+				canvas.text(x, y, "( )", this->text_color(active ? ThemeColors.Accent : ThemeColors.Dim), bg);
+				if (cast<i32>(i) == m_chosen)
+					canvas.put(x + 1, y, Symbols.Bullet, this->text_color(ThemeColors.Good), bg);
+				canvas.text(x + 4, y, m_options[i], this->text_color(active ? ThemeColors.Accent : ThemeColors.Text), bg);
+				if (m_across)
+					x += cast<i32>(m_options[i].len()) + 6;
+			}
+		}
+	}
+}
