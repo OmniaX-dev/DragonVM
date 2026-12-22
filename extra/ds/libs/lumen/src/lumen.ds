@@ -1,0 +1,31 @@
+// lumen: syntax highlighting for any program, from language files.
+//
+// A Language (a .lang file) says what the words, comments and strings of a language are. color_line gives
+// each character of a line its kind (Kinds: Keyword, String, Comment ...). A Highlighter keeps, for each line
+// of a text, what it starts inside of (a /* comment that goes on), so that a program only colors the lines it
+// shows, and an edit only colors again what it changed. A Scheme (a .colors file) gives each kind a color of
+// the screen: the program chooses which one, and may change any color.
+//
+//     #import("lumen")
+//     var language: lumen::Language;
+//     if (lumen::find_language("main.ds", language) < 0) ...           // by the file's extension
+//     var hl: lumen::Highlighter;
+//     hl.set_language(language);
+//     hl.reset(lines.size());
+//     ...
+//     const ref kinds = hl.color(lines, row);         // kinds[i]: of lines[row][i]
+//     console.fg(scheme.color(kinds[i], my_text_color))...
+//     ...
+//     lines[row] = edited; hl.changed(row);           // and inserted / removed for whole lines
+//
+// The files: /share/lumen/languages/<name>.lang and /share/lumen/schemes/<name>.colors (the package's), and
+// the same in ~/config/lumen, which come first. The formats: other/info/dragon.html#lib-lumen.
+//
+//     kinds.ds        the kinds, and their names
+//     language.ds     Language: a .lang file, and color_line
+//     highlight.ds    Highlighter: the lines' states, and what an edit changes
+//     scheme.ds       Scheme: a .colors file
+#include(kinds.ds)
+#include(language.ds)
+#include(highlight.ds)
+#include(scheme.ds)

@@ -1,0 +1,175 @@
+// Scheme: the color of each kind, from a .colors file. The program chooses the scheme (its settings), and
+// what it does with the colors: they are numbers of the screen's 256 (std::video::Colors and the others),
+// for std::video::Console's fg, a cell, or dcurses.
+//
+//     # lumen colors: dark
+//     base = dark                   everything that isn't said here is as in this one
+//     keyword = #c678dd             red, green, blue: the nearest of the 216 of the color cube (16 to 231:
+//                                   the 24 grays after them are left alone, dcurses's themes use them)
+//     comment = 244                 one of the screen's 256
+//     escape = keyword              as another kind, above
+//     text = none                   not set: the program's own color (text is, unless a scheme sets it)
+//
+// "dark" is always there, even without its file; "light" and "green" come with the package.
+#include(kinds.ds)
+
+namespace lumen {
+	namespace __internal {
+		const NOT_SET: u32 = 0;
+		const SET: u32 = 0x02000000;
+		const EXACT: u32 = 0x01000000;
+		const DARK: string =
+			"keyword=#c678dd\ntype=#e5c07b\nconstant=#d19a66\nnumber=#d19a66\nstring=#98c379\nescape=#56b6c2\n"
+			"comment=#7f848e\ndirective=#e06c75\noperator=#abb2bf\nbracket=#abb2bf\nfunction=#61afef\n";
+	}
+
+	struct Scheme {
+		var name: std::String;
+		// Each kind's: SET | 0 to 255, or SET | EXACT | rrggbb; 0: not set. (A Scheme that no constructor
+		// made, a struct's field, sets nothing until load: var s: lumen::Scheme(); is dark.)
+		var values: u32[16];
+		var colors: u8[16];							// the screen's numbers
+		priv var depth: u32 = 0;
+
+		// (var s: lumen::Scheme();): dark.
+		sub new() { this->set_dark(); }
+
+		// The color of a kind: one of the screen's 256, or otherwise when the scheme doesn't set it.
+		readonly inline sub color(var kind: u32, var otherwise: u8) -> u8 {
+			return kind < KINDS and this->values[kind] != __internal::NOT_SET ? this->colors[kind] : otherwise;
+		}
+		readonly inline sub is_set(var kind: u32) -> bool { return kind < KINDS and this->values[kind] != __internal::NOT_SET; }
+		// The red, green and blue the file says (exact: true), or a number of the screen's (exact: false).
+		readonly sub value(var kind: u32, var exact: ref bool) -> u32 {
+			var v: u32 = kind < KINDS ? this->values[kind] : __internal::NOT_SET;
+			exact = (v & __internal::EXACT) != 0;
+			return exact ? v & 0xFFFFFF : v & 0xFF;
+		}
+		// Changes one (from the program's settings, ...): a number of the screen's.
+		sub set_color(var kind: u32, var color: u8) {
+			if (kind < KINDS) {
+				this->values[kind] = __internal::SET | color;
+				this->colors[kind] = color;
+			}
+		}
+
+		// "" when it's done, or what is wrong ("line 2: ...").
+		sub parse(var text: const ref std::String) -> std::String {
+			var first: std::String;
+			var at: u32 = 0;
+			var number: u32 = 0;
+			while (at < text.len()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				var line: std::String = text.new_substr(at, end);
+				at = cast<u32>(end) + 1;
+				number++;
+				line.trim();
+				if (line.empty() or line.at(0) == '#')
+					continue;
+				var problem: std::String = this->set_line(line);
+				if (first.empty() and not problem.empty())
+					first.add("line ").add(number).add(": ").add(problem);
+			}
+			return first;
+		}
+		// A scheme by its name (~/config/lumen/schemes/<name>.colors, then /share/lumen/schemes), or a file by
+		// its path (with a "/"). 0, or an error; problem: what is wrong in the file (what is right counts).
+		sub load(var name: const ref std::String, var problem: ref std::String) -> i32 {
+			problem = "";
+			if (this->depth > 8)					// (bases that go in a circle)
+				return std::SystemErrors.InvalidArgument;
+			var path: std::String = name;
+			if (not name.contains(cast<u8>('/')) and not __internal::find_file("schemes", name, ".colors", path)) {
+				if (name != "dark")
+					return std::FsErrors.NotFound;
+				this->set_dark();
+				return std::Ok;
+			}
+			var text: std::String;
+			var r: i32 = std::fs::read_text(path, text);
+			if (r < 0)
+				return r;
+			if (this->depth == 0)
+				this->set_dark();
+			this->depth++;
+			problem = this->parse(text);
+			this->depth--;
+			this->name = name;
+			return std::Ok;
+		}
+		sub load(var name: const ref std::String) -> i32 {
+			var problem: std::String;
+			return this->load(name, problem);
+		}
+
+		// The nearest color of the cube (every palette has it; the grays are themes').
+		static sub cube_color(var rgb: u32) -> u8 {
+			return cast<u8>(std::video::FIRST_CUBE_COLOR + std::video::cube_step((rgb >> 16) & 0xFF) * 36
+				+ std::video::cube_step((rgb >> 8) & 0xFF) * 6 + std::video::cube_step(rgb & 0xFF));
+		}
+		priv sub set_dark() {
+			for (var i: u32 = 0; i < 16; i++) {
+				this->values[i] = __internal::NOT_SET;
+				this->colors[i] = 0;
+			}
+			this->parse(__internal::DARK);
+			this->name = "dark";
+		}
+		priv sub set_line(var line: const ref std::String) -> std::String {
+			var problem: std::String;
+			var equals: i32 = line.indexOf(cast<u8>('='));
+			if (equals < 0)
+				return "a line is kind = color";
+			var key: std::String = line.new_substr(0, equals);
+			var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+			key.trim();
+			value.trim();
+			if (key == "base") {
+				var kept: std::String = this->name;
+				var r: i32 = this->load(value, problem);
+				this->name = kept;
+				if (r < 0)
+					return problem.add("the scheme ").add(value).add(": ").add(std::error_name(r));
+				return problem;
+			}
+			var kind: i32 = kind_of(key);
+			if (kind < 0)
+				return problem.add("unknown kind: ").add(key);
+			var k: u32 = cast<u32>(kind);
+			if (value == "none") {
+				this->values[k] = __internal::NOT_SET;
+				return "";
+			}
+			var n: u32 = 0;
+			if (value.len() == 7 and value.at(0) == '#') {
+				if (not std::atou(value.new_substr(1).c_str(), &n, 16))
+					return problem.add(value).add(" isn't a color");
+				this->values[k] = n | __internal::EXACT | __internal::SET;
+				this->colors[k] = cube_color(n);
+				return "";
+			}
+			var other: i32 = kind_of(value);
+			if (other >= 0) {
+				this->values[k] = this->values[cast<u32>(other)];
+				this->colors[k] = this->colors[cast<u32>(other)];
+				return "";
+			}
+			if (not std::atou(value.c_str(), &n) or n > 255)
+				return problem.add(value).add(" isn't a color (#c678dd, 0 to 255, a kind, or none)");
+			this->values[k] = __internal::SET | n;
+			this->colors[k] = cast<u8>(n);
+			return "";
+		}
+	};
+
+	// The names of the schemes there are ("dark" always).
+	sub list_schemes() -> std::Vector<std::String> {
+		var out: std::Vector<std::String> = __internal::list_files("schemes", ".colors");
+		var dark: std::String = "dark";
+		if (not out.contains(dark))
+			out.insert(0, dark);
+		return out;
+	}
+}

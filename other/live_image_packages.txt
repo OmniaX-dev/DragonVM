@@ -11,6 +11,7 @@ drake
 dinit
 libcore
 libstd
+lumen
 
 # The shell, and tools for the system
 wingsh

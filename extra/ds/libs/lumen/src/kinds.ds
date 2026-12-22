@@ -1,0 +1,96 @@
+// What a character of a line is.
+#import("libstd")
+
+namespace lumen {
+	enum Kinds: u8 {
+		Text = 0,			// nothing in particular: the program's own color
+		Keyword,
+		Type,				// the language's types, and (with capitalized_types) names that start with a capital
+		Constant,			// true, false, null ...
+		Number,
+		String,				// strings and characters, their quotes too
+		Escape,				// \n in a string
+		Comment,
+		Directive,			// #include ...
+		Operator,
+		Bracket,			// ( ) [ ] { }
+		Function,			// a name right before "("
+		End
+	};
+	const KINDS: u32 = 12;
+
+	namespace __internal {
+		const KIND_NAMES: string[] = {
+			"text", "keyword", "type", "constant", "number", "string", "escape", "comment", "directive",
+			"operator", "bracket", "function"
+		};
+		const USER_DIR: string = "config/lumen";
+		const SYSTEM_DIR: string = "/share/lumen";
+	}
+	// The name of a kind in the files ("keyword").
+	sub kind_name(var kind: u32) -> string { return kind < KINDS ? __internal::KIND_NAMES[kind] : "?"; }
+	// The kind with that name, or -1.
+	sub kind_of(var name: const ref std::String) -> i32 {
+		for (var i: u32 = 0; i < KINDS; i++) {
+			if (name == __internal::KIND_NAMES[i])
+				return cast<i32>(i);
+		}
+		return -1;
+	}
+
+	namespace __internal {
+		// ~/config/lumen/<folder>/<name><ext>, else /share/lumen/<folder>/<name><ext>. false: neither is there.
+		sub find_file(var folder: string, var name: const ref std::String, var ext: string, var out: ref std::String) -> bool {
+			var home: std::fs::Path = std::fs::home_path();
+			out = home.str();
+			if (not out.endsWith("/"))
+				out.addChar('/');
+			out.add(USER_DIR).add("/").add(folder).add("/").add(name).add(ext);
+			if (std::fs::is_file(out))
+				return true;
+			out = SYSTEM_DIR;
+			out.add("/").add(folder).add("/").add(name).add(ext);
+			return std::fs::is_file(out);
+		}
+		// The names (without ext) of the files in both folders, the user's first, each once.
+		sub list_files(var folder: string, var ext: string) -> std::Vector<std::String> {
+			var out: std::Vector<std::String>;
+			var home: std::fs::Path = std::fs::home_path();
+			var user: std::String = home.str();
+			if (not user.endsWith("/"))
+				user.addChar('/');
+			user.add(USER_DIR).add("/").add(folder);
+			var system: std::String = SYSTEM_DIR;
+			system.add("/").add(folder);
+			add_files(user, ext, out);
+			add_files(system, ext, out);
+			return out;
+		}
+		sub add_files(var folder: const ref std::String, var ext: string, var out: ref std::Vector<std::String>) {
+			var entries: std::Vector<std::fs::DirEntry>;
+			if (std::fs::list_dir(folder, entries) < 0)
+				return;
+			for (const ref entry in entries) {
+				var name: std::String = &entry.name[0];
+				if (not name.endsWith(ext))
+					continue;
+				name.substr(0, cast<i32>(name.len() - std::strlen(ext)));
+				if (not out.contains(name))
+					out.push(name);
+			}
+		}
+		// The words of a text, between spaces and tabs.
+		sub split_words(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+			var at: u32 = 0;
+			while (at < text.len()) {
+				while (at < text.len() and (text.at(at) == ' ' or text.at(at) == '\t'))
+					at++;
+				var start: u32 = at;
+				while (at < text.len() and text.at(at) != ' ' and text.at(at) != '\t')
+					at++;
+				if (at > start)
+					out.push(text.new_substr(start, cast<i32>(at)));
+			}
+		}
+	}
+}

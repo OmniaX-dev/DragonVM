@@ -1,0 +1,155 @@
+// Highlighter: the state each line of a text starts in, kept as the text changes, so that a line is
+// colored by itself.
+//
+// Only what is asked is computed: color(lines, row) finds the states up to that row, from the last one it
+// knows. After an edit, the states after it are computed again until one is as it was: from there on,
+// nothing changed (typing in a line that doesn't open or close a comment colors only that line).
+//
+// The program says what changed, with the rows as they are after the change:
+//     changed(row)              the text of a line
+//     inserted(row, count)      new lines, row is the first of them
+//     removed(row, count)       lines that were at row and after
+//     replaced(row, count, new)  count lines became new lines (any of the three above)
+//     reset(count)              all of it (a new text)
+#include(language.ds)
+
+namespace lumen {
+	class Highlighter {
+		priv var m_language: const Language* = null;
+		priv var m_states: std::Vector<u32>;		// m_states[row]: the state row starts in
+		priv var m_valid: u32 = 0;					// the states of rows before this one are right
+		priv var m_known: u32 = 0;					// ... and before the last edits, of those before this one
+		priv var m_edited: i32 = -1;				// the last row edited since then
+		priv var m_kinds: std::Vector<u8>;
+		priv var m_none: Language;					// (no language: everything is Text)
+
+		sub new() { }
+		sub new(var language: const ref Language) { m_language = &language; }
+
+		// The language to color with (it stays the program's: it has to live as long as this does).
+		sub set_language(var language: const ref Language) {
+			m_language = &language;
+			this->invalidate();
+		}
+		readonly sub language() -> const ref Language {
+			if (m_language != null)
+				return *m_language;
+			return m_none;
+		}
+
+		// ---- What changed ----
+		sub reset(var count: u32) {
+			m_states.resize(count);
+			this->invalidate();
+		}
+		sub changed(var row: u32) {
+			if (row + 1 < m_valid)
+				m_valid = row + 1;
+			if (cast<i32>(row) > m_edited)
+				m_edited = cast<i32>(row);
+		}
+		sub inserted(var row: u32, var count: u32) {
+			if (count == 0)
+				return;
+			if (row > m_states.size())
+				row = m_states.size();
+			// The first new line starts as the line that was there did (the line before it is the same).
+			var start: u32 = row < m_states.size() ? m_states[row] : 0;
+			for (var i: u32 = 0; i < count; i++)
+				m_states.insert(row, start);
+			if (m_known > row)
+				m_known += count;
+			if (m_edited >= cast<i32>(row))
+				m_edited += cast<i32>(count);
+			if (m_valid > row + 1)
+				m_valid = row + 1;
+			if (m_valid > m_known)
+				m_known = m_valid;
+			this->changed(row + count - 1);
+		}
+		sub removed(var row: u32, var count: u32) {
+			if (row >= m_states.size() or count == 0)
+				return;
+			if (row + count > m_states.size())
+				count = m_states.size() - row;
+			// The line after them starts where the first of them did.
+			var start: u32 = m_states[row];
+			for (var i: u32 = 0; i < count; i++)
+				m_states.erase(row);
+			if (row < m_states.size())
+				m_states[row] = start;
+			m_known = m_known > row + count ? m_known - count : (m_known > row ? row : m_known);
+			if (m_edited >= cast<i32>(row + count))
+				m_edited -= cast<i32>(count);
+			else if (m_edited >= cast<i32>(row))
+				m_edited = cast<i32>(row) - 1;
+			if (m_valid > row + 1)
+				m_valid = row + 1;
+			if (m_valid > m_known)
+				m_known = m_valid;
+		}
+
+		// count lines from first on became new_count lines (some of the three above, in one).
+		sub replaced(var first: u32, var count: u32, var new_count: u32) {
+			var same: u32 = count < new_count ? count : new_count;
+			if (new_count > count)
+				this->inserted(first + count, new_count - count);
+			else if (count > new_count)
+				this->removed(first + new_count, count - new_count);
+			for (var i: u32 = 0; i < same; i++)
+				this->changed(first + i);
+		}
+
+		// ---- The colors ----
+		// Makes the states right up to row up_to (and the next line's). Returns the last row whose state
+		// is not what it was (its colors changed, though its text didn't), or -1. A program that draws
+		// only what changed draws the rows from its edit to that one again.
+		sub update(var lines: const ref std::Vector<std::String>, var up_to: u32) -> i32 {
+			if (m_states.size() != lines.size())
+				this->reset(lines.size());
+			if (lines.empty())
+				return -1;
+			if (m_valid == 0) {
+				m_states[0] = 0;
+				m_valid = 1;
+			}
+			var last: i32 = -1;
+			const ref language = this->language();
+			while (m_valid <= up_to + 1 and m_valid < lines.size()) {
+				var row: u32 = m_valid;
+				var state: u32 = language.end_state(lines[row - 1], m_states[row - 1]);
+				if (state == m_states[row] and row < m_known and cast<i32>(row) > m_edited) {
+					m_valid = m_known;				// as it was from here on
+					break;
+				}
+				if (state != m_states[row])
+					last = cast<i32>(row);
+				m_states[row] = state;
+				m_valid++;
+			}
+			if (m_valid >= m_known) {
+				m_known = m_valid;
+				m_edited = -1;
+			}
+			return last;
+		}
+		// The kinds of the row's characters (kinds[i]: Kinds, of lines[row][i]). Stays right until the next call.
+		sub color(var lines: const ref std::Vector<std::String>, var row: u32) -> const ref std::Vector<u8> {
+			if (row >= lines.size()) {
+				m_kinds.clear();
+				return m_kinds;
+			}
+			this->update(lines, row);
+			this->language().color_line(lines[row], m_states[row], m_kinds);
+			return m_kinds;
+		}
+		// The state the row starts in (0: nothing; else inside a comment or a string). After update or color.
+		readonly sub state_at(var row: u32) -> u32 { return row < m_valid ? m_states[row] : 0; }
+
+		priv sub invalidate() {
+			m_valid = 0;
+			m_known = 0;
+			m_edited = -1;
+		}
+	}
+}

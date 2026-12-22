@@ -1,0 +1,14 @@
+# lumen colors: dark (the default, for a dark background). Each kind = a color: #rrggbb (the nearest of the
+# color cube, 16 to 231), 0 to 255, another kind's name, or none (the program's own text color).
+# The kinds: text keyword type constant number string escape comment directive operator bracket function
+keyword = #c678dd
+type = #e5c07b
+constant = #d19a66
+number = #d19a66
+string = #98c379
+escape = #56b6c2
+comment = #7f848e
+directive = #e06c75
+operator = #abb2bf
+bracket = #abb2bf
+function = #61afef

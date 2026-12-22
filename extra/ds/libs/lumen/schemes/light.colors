@@ -1,0 +1,12 @@
+# lumen colors: light, for a light background (dcurses's paper theme).
+keyword = #8700af
+type = #875f00
+constant = #af5f00
+number = #af5f00
+string = #008700
+escape = #005f87
+comment = #8a8a8a
+directive = #af0000
+operator = #444444
+bracket = #444444
+function = #0050af

@@ -1,0 +1,552 @@
+// Language: what a .lang file says, and color_line, which gives each character of a line its kind.
+//
+//     # DScript, for lumen
+//     name = DScript
+//     extensions = ds                       the files it is for (a name without a dot: the whole file name)
+//     line_comment = //                     (each of these lines can be there more than once)
+//     block_comment = /* */
+//     string = " " \                        opens, closes, and the escape character (optional)
+//     string = """ """ multiline            ... or a string that goes on to the next lines
+//     directive = #                         at the start of a line: it and the word after it
+//     keywords = if else while ...          (more than one line: they add up)
+//     types = i32 u32 ...
+//     constants = true false null
+//     operators = + - * / = < > ! ...       the characters
+//     brackets = ( ) [ ] { }
+//     identifier = _                        what a name has besides letters and digits (default: _)
+//     capitalized_types = true              a name with a capital first is a Type (all capitals: a Constant)
+//     functions = true                      a name right before "(" is a Function
+//     pairs = () [] {} "" ''                what an editor closes by itself
+//
+// Each line is colored by itself, from the state it starts in (0, or inside a comment or a string that
+// goes on): what color_line returns is the state the next line starts in.
+#include(kinds.ds)
+
+namespace lumen {
+	namespace __internal {
+		// Language.m_classes: what each character can be.
+		const C_SPACE: u8 = 1;
+		const C_NAME: u8 = 2;				// a name starts with it
+		const C_PART: u8 = 4;				// a name, or a number, goes on with it
+		const C_DIGIT: u8 = 8;
+		const C_OPERATOR: u8 = 16;
+		const C_BRACKET: u8 = 32;
+		const C_STARTER: u8 = 64;			// a comment, a string or a directive may start with it
+		const C_UPPER: u8 = 128;
+		// The states: 1 + i inside block comment i, IN_STRING + i inside multiline string i.
+		const IN_STRING: u32 = 0x100;
+		const NO_WORD: u8 = 0xFF;
+	}
+
+	struct Quote {
+		var open: std::String;
+		var close: std::String;
+		var escape: u8 = 0;					// 0: none
+		var multiline: bool = false;
+	};
+
+	class Language {
+		priv var m_name: std::String;
+		priv var m_extensions: std::Vector<std::String>;
+		priv var m_line_comments: std::Vector<std::String>;
+		priv var m_block_open: std::Vector<std::String>;
+		priv var m_block_close: std::Vector<std::String>;
+		priv var m_quotes: std::Vector<Quote>;
+		priv var m_directive: u8 = 0;
+		priv var m_pairs: std::String;
+		priv var m_capitalized: bool = false;
+		priv var m_functions: bool = false;
+		priv var m_classes: u8[256];
+		// The words, and a table to find them: (index + 1) << 8 | kind, 0: empty.
+		priv var m_words: std::Vector<std::String>;
+		priv var m_word_kinds: std::Vector<u8>;
+		priv var m_slots: std::Vector<u32>;
+		priv var m_mask: u32 = 0;
+		priv var m_error: std::String;
+
+		sub new() { this->clear(); }
+
+		// Nothing: every character is Text.
+		sub clear() {
+			m_name = "";
+			m_extensions.clear();
+			m_line_comments.clear();
+			m_block_open.clear();
+			m_block_close.clear();
+			m_quotes.clear();
+			m_directive = 0;
+			m_pairs = "";
+			m_capitalized = false;
+			m_functions = false;
+			m_words.clear();
+			m_word_kinds.clear();
+			m_slots.clear();
+			m_mask = 0;
+			m_error = "";
+			for (var c: u32 = 0; c < 256; c++) {
+				var cls: u8 = 0;
+				if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z'))
+					cls = __internal::C_NAME | __internal::C_PART;
+				if (c >= 'A' and c <= 'Z')
+					cls |= __internal::C_UPPER;
+				if (c >= '0' and c <= '9')
+					cls = __internal::C_DIGIT | __internal::C_PART;
+				if (c == ' ' or c == '\t' or c == '\r')
+					cls = __internal::C_SPACE;
+				m_classes[c] = cls;
+			}
+			m_classes['_'] = __internal::C_NAME | __internal::C_PART;
+		}
+
+		// ---- The file ----
+		// A .lang file's text. 0, or SystemErrors.InvalidArgument: error() says what is wrong.
+		sub parse(var text: const ref std::String) -> i32 {
+			this->clear();
+			var identifier_set: bool = false;
+			var at: u32 = 0;
+			var number: u32 = 0;
+			while (at < text.len() and m_error.empty()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				var line: std::String = text.new_substr(at, end);
+				at = cast<u32>(end) + 1;
+				number++;
+				line.trim();
+				if (line.empty() or line.at(0) == '#')
+					continue;
+				var equals: i32 = line.indexOf(cast<u8>('='));
+				if (equals < 0) {
+					this->fail(number, "a line is name = value");
+					break;
+				}
+				var key: std::String = line.new_substr(0, equals);
+				var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+				key.trim();
+				value.trim();
+				var words: std::Vector<std::String>;
+				__internal::split_words(value, words);
+				if (key == "identifier" and not identifier_set) {
+					m_classes['_'] = 0;
+					identifier_set = true;
+				}
+				var problem: string = this->set(key, value, words);
+				if (std::strlen(problem) > 0)
+					this->fail(number, problem).add(": ").add(key);
+			}
+			if (m_error.empty() and m_name.empty())
+				m_error = "the language has no name (name = ...)";
+			if (not m_error.empty()) {
+				var kept: std::String = m_error;
+				this->clear();
+				m_error = kept;
+				return std::SystemErrors.InvalidArgument;
+			}
+			this->build();
+			return std::Ok;
+		}
+		// A .lang file. 0, or an error (InvalidArgument: error() says what is wrong in it).
+		sub load(var path: const ref std::String) -> i32 {
+			var text: std::String;
+			var r: i32 = std::fs::read_text(path, text);
+			if (r < 0) {
+				this->clear();
+				m_error = std::error_name(r);
+				return r;
+			}
+			r = this->parse(text);
+			if (r < 0)
+				m_error = path.new_add(": ").add(m_error);
+			return r;
+		}
+		// What was wrong with the last file ("line 3: ...").
+		readonly inline sub error() -> const ref std::String { return m_error; }
+
+		// ---- What it says ----
+		readonly inline sub name() -> const ref std::String { return m_name; }
+		readonly inline sub is_empty() -> bool { return m_name.empty(); }
+		readonly inline sub extensions() -> const ref std::Vector<std::String> { return m_extensions; }
+		// The first line comment ("": none), for an editor's "comment these lines".
+		readonly sub line_comment() -> std::String { var out: std::String; if (not m_line_comments.empty()) out = m_line_comments[0]; return out; }
+		readonly sub block_comment_open() -> std::String { var out: std::String; if (not m_block_open.empty()) out = m_block_open[0]; return out; }
+		readonly sub block_comment_close() -> std::String { var out: std::String; if (not m_block_close.empty()) out = m_block_close[0]; return out; }
+		// What an editor closes by itself: the opening and the closing character, one after the other ("()[]").
+		readonly inline sub pairs() -> const ref std::String { return m_pairs; }
+		// The character that closes c ("(": ")"), or 0.
+		readonly sub closer_of(var c: u8) -> u8 {
+			for (var i: u32 = 0; i + 1 < m_pairs.len(); i += 2) {
+				if (m_pairs.at(i) == c)
+					return m_pairs.at(i + 1);
+			}
+			return 0;
+		}
+		// It is for this file: by its extension (or its whole name).
+		readonly sub is_for(var path: const ref std::String) -> bool {
+			var slash: i32 = path.lastIndexOf(cast<u8>('/'));
+			var file: std::String = path.new_substr(cast<u32>(slash + 1));
+			var dot: i32 = file.lastIndexOf(cast<u8>('.'));
+			var ext: std::String = file;
+			if (dot > 0)
+				ext = file.new_substr(cast<u32>(dot) + 1);
+			for (const ref e in m_extensions) {
+				if (e == ext or e == file)
+					return true;
+			}
+			return false;
+		}
+
+		// ---- Coloring ----
+		// The kinds of line's characters (out[i]: Kinds, of line[i]), from the state it starts in (0 for
+		// the first line). Returns the state the next line starts in.
+		readonly sub color_line(var line: const ref std::String, var state: u32, var out: ref std::Vector<u8>) -> u32 {
+			var n: u32 = line.len();
+			if (out.size() < n + 1)
+				out.resize(n + 1);
+			return this->run(line.c_str(), n, state, out.data());
+		}
+		// Only the state the next line starts in (faster: nothing is colored).
+		readonly sub end_state(var line: const ref std::String, var state: u32) -> u32 {
+			return this->run(line.c_str(), line.len(), state, null);
+		}
+
+		priv readonly sub run(var p: string, var n: u32, var state: u32, var o: u8*) -> u32 {
+			var i: u32 = 0;
+			// What the line starts inside of.
+			if (state >= __internal::IN_STRING) {
+				var q: u32 = state - __internal::IN_STRING;
+				if (q < m_quotes.size()) {
+					var r: i32 = this->string_body(p, n, 0, q, o);
+					if (r < 0)
+						return state;
+					i = cast<u32>(r);
+				}
+			}
+			else if (state > 0 and state - 1 < m_block_close.size()) {
+				const ref close = m_block_close[state - 1];
+				var end: i32 = find(p, n, 0, close);
+				if (end < 0) {
+					mark(o, 0, n, Kinds.Comment);
+					return state;
+				}
+				i = cast<u32>(end) + close.len();
+				mark(o, 0, i, Kinds.Comment);
+			}
+			var at_start: bool = i == 0;			// (only spaces before: a directive may start)
+			while (i < n) {
+				var c: u8 = p[i];
+				var cls: u8 = m_classes[c];
+				if ((cls & __internal::C_SPACE) != 0) {
+					if (o != null) o[i] = cast<u8>(Kinds.Text);
+					i++;
+					continue;
+				}
+				if ((cls & __internal::C_STARTER) != 0) {
+					for (var k: u32 = 0; k < m_line_comments.size(); k++) {
+						if (matches(p, n, i, m_line_comments[k])) {
+							mark(o, i, n, Kinds.Comment);
+							return 0;
+						}
+					}
+					var next: i32 = -1;
+					for (var k: u32 = 0; k < m_block_open.size() and next < 0; k++) {
+						if (not matches(p, n, i, m_block_open[k]))
+							continue;
+						const ref close = m_block_close[k];
+						var end: i32 = find(p, n, i + m_block_open[k].len(), close);
+						if (end < 0) {
+							mark(o, i, n, Kinds.Comment);
+							return k + 1;
+						}
+						next = end + cast<i32>(close.len());
+						mark(o, i, cast<u32>(next), Kinds.Comment);
+					}
+					for (var k: u32 = 0; k < m_quotes.size() and next < 0; k++) {
+						const ref quote = m_quotes[k];
+						if (not matches(p, n, i, quote.open))
+							continue;
+						mark(o, i, i + quote.open.len(), Kinds.String);
+						next = this->string_body(p, n, i + quote.open.len(), k, o);
+						if (next < 0)
+							return __internal::IN_STRING + k;
+					}
+					if (next < 0 and c == m_directive and at_start) {
+						var j: u32 = i + 1;
+						while (j < n and (m_classes[p[j]] & __internal::C_PART) != 0)
+							j++;
+						mark(o, i, j, Kinds.Directive);
+						next = cast<i32>(j);
+					}
+					if (next >= 0) {
+						i = cast<u32>(next);
+						at_start = false;
+						continue;
+					}
+				}
+				at_start = false;
+				if ((cls & __internal::C_DIGIT) != 0 or (c == '.' and i + 1 < n and (m_classes[p[i + 1]] & __internal::C_DIGIT) != 0 and (i == 0 or p[i - 1] != '.'))) {
+					var j: u32 = i + 1;
+					while (j < n) {
+						if ((m_classes[p[j]] & __internal::C_PART) != 0)
+							j++;
+						else if (p[j] == '.' and j + 1 < n and (m_classes[p[j + 1]] & __internal::C_DIGIT) != 0)
+							j++;
+						else
+							break;
+					}
+					mark(o, i, j, Kinds.Number);
+					i = j;
+					continue;
+				}
+				if ((cls & __internal::C_NAME) != 0) {
+					var j: u32 = i + 1;
+					var lower: bool = false;
+					while (j < n and (m_classes[p[j]] & __internal::C_PART) != 0) {
+						if (p[j] >= 'a' and p[j] <= 'z')
+							lower = true;
+						j++;
+					}
+					if (o != null) {
+						var kind: u8 = this->lookup(p, i, j);
+						if (kind == __internal::NO_WORD) {
+							kind = cast<u8>(Kinds.Text);
+							if (m_functions and j < n and p[j] == '(')
+								kind = cast<u8>(Kinds.Function);
+							else if (m_capitalized and (cls & __internal::C_UPPER) != 0)
+								kind = cast<u8>(lower or j - i == 1 ? Kinds.Type : Kinds.Constant);
+						}
+						for (var k: u32 = i; k < j; k++)
+							o[k] = kind;
+					}
+					i = j;
+					continue;
+				}
+				if (o != null)
+					o[i] = cast<u8>((cls & __internal::C_BRACKET) != 0 ? Kinds.Bracket : ((cls & __internal::C_OPERATOR) != 0 ? Kinds.Operator : Kinds.Text));
+				i++;
+			}
+			return 0;
+		}
+		// A string's characters from from on: the index after its end, or -1 when it goes on to the next line
+		// (a string that isn't multiline ends with its line).
+		priv readonly sub string_body(var p: string, var n: u32, var from: u32, var q: u32, var o: u8*) -> i32 {
+			const ref quote = m_quotes[q];
+			var j: u32 = from;
+			while (j < n) {
+				if (quote.escape != 0 and p[j] == quote.escape) {
+					var e: u32 = j + 2;
+					if (j + 1 < n and p[j + 1] == 'x') {
+						while (e < n and e < j + 4 and is_hex(p[e]))
+							e++;
+					}
+					if (e > n)
+						e = n;
+					mark(o, j, e, Kinds.Escape);
+					j = e;
+					continue;
+				}
+				if (matches(p, n, j, quote.close)) {
+					mark(o, j, j + quote.close.len(), Kinds.String);
+					return cast<i32>(j + quote.close.len());
+				}
+				if (o != null) o[j] = cast<u8>(Kinds.String);
+				j++;
+			}
+			return quote.multiline ? -1 : cast<i32>(n);
+		}
+		// The kind of the word p[from..to), or NO_WORD.
+		priv readonly sub lookup(var p: string, var from: u32, var to: u32) -> u8 {
+			if (m_mask == 0)
+				return __internal::NO_WORD;
+			var h: u32 = word_hash(p, from, to);
+			var length: u32 = to - from;
+			while (true) {
+				var v: u32 = m_slots[h & m_mask];
+				if (v == 0)
+					return __internal::NO_WORD;
+				const ref word = m_words[(v >> 8) - 1];
+				if (word.len() == length) {
+					var k: u32 = 0;
+					while (k < length and word.at(k) == p[from + k])
+						k++;
+					if (k == length)
+						return cast<u8>(v & 0xFF);
+				}
+				h++;
+			}
+			return __internal::NO_WORD;
+		}
+
+		priv static inline sub word_hash(var p: string, var from: u32, var to: u32) -> u32 {
+			var h: u32 = 2166136261;
+			for (var k: u32 = from; k < to; k++)
+				h = (h ^ p[k]) * 16777619;
+			return h;
+		}
+		priv static inline sub is_hex(var c: u8) -> bool { return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F'); }
+		priv static sub matches(var p: string, var n: u32, var at: u32, var s: const ref std::String) -> bool {
+			var length: u32 = s.len();
+			if (length == 0 or at + length > n)
+				return false;
+			for (var k: u32 = 0; k < length; k++) {
+				if (p[at + k] != s.at(k))
+					return false;
+			}
+			return true;
+		}
+		priv static sub find(var p: string, var n: u32, var from: u32, var s: const ref std::String) -> i32 {
+			for (var k: u32 = from; k < n; k++) {
+				if (matches(p, n, k, s))
+					return cast<i32>(k);
+			}
+			return -1;
+		}
+		priv static inline sub mark(var o: u8*, var from: u32, var to: u32, var kind: Kinds) {
+			if (o == null)
+				return;
+			for (var k: u32 = from; k < to; k++)
+				o[k] = cast<u8>(kind);
+		}
+
+		// ---- Reading the file ----
+		priv sub fail(var line: u32, var problem: string) -> ref std::String {
+			m_error = "line ";
+			return m_error.add(line).add(": ").add(problem);
+		}
+		// "" when it's right, or what is wrong.
+		priv sub set(var key: const ref std::String, var value: const ref std::String, var words: const ref std::Vector<std::String>) -> string {
+			if (key == "name") {
+				if (value.empty())
+					return "the name is empty";
+				m_name = value;
+			}
+			else if (key == "extensions") {
+				for (const ref w in words) {
+					var e: std::String = w;
+					if (e.startsWith("."))
+						e.substr(1);
+					m_extensions.push(e);
+				}
+			}
+			else if (key == "line_comment") {
+				if (words.size() != 1)
+					return "a line comment is one word";
+				m_line_comments.push(words[0]);
+				this->starts(words[0]);
+			}
+			else if (key == "block_comment") {
+				if (words.size() != 2)
+					return "a block comment is two words: how it opens, how it closes";
+				m_block_open.push(words[0]);
+				m_block_close.push(words[1]);
+				this->starts(words[0]);
+			}
+			else if (key == "string") {
+				if (words.size() < 2 or words.size() > 4)
+					return "a string is: opens closes [escape] [multiline]";
+				var quote: Quote;
+				quote.open = words[0];
+				quote.close = words[1];
+				for (var i: u32 = 2; i < words.size(); i++) {
+					if (words[i] == "multiline")
+						quote.multiline = true;
+					else if (words[i].len() == 1)
+						quote.escape = words[i].at(0);
+					else
+						return "after how a string opens and closes: one escape character, or multiline";
+				}
+				m_quotes.push(quote);
+				this->starts(words[0]);
+			}
+			else if (key == "directive") {
+				if (value.len() != 1)
+					return "a directive starts with one character";
+				m_directive = value.at(0);
+				m_classes[m_directive] |= __internal::C_STARTER;
+			}
+			else if (key == "keywords" or key == "types" or key == "constants") {
+				var kind: Kinds = key == "keywords" ? Kinds.Keyword : (key == "types" ? Kinds.Type : Kinds.Constant);
+				for (const ref w in words) {
+					m_words.push(w);
+					m_word_kinds.push(cast<u8>(kind));
+				}
+			}
+			else if (key == "operators" or key == "brackets") {
+				var cls: u8 = key == "operators" ? __internal::C_OPERATOR : __internal::C_BRACKET;
+				for (var i: u32 = 0; i < value.len(); i++) {
+					if (value.at(i) != ' ' and value.at(i) != '\t')
+						m_classes[value.at(i)] |= cls;
+				}
+			}
+			else if (key == "identifier") {
+				for (var i: u32 = 0; i < value.len(); i++) {
+					var c: u8 = value.at(i);
+					if (c != ' ' and c != '\t')
+						m_classes[c] = (m_classes[c] & __internal::C_STARTER) | __internal::C_NAME | __internal::C_PART;
+				}
+			}
+			else if (key == "capitalized_types" or key == "functions") {
+				if (value != "true" and value != "false")
+					return "it is true or false";
+				if (key == "functions")
+					m_functions = value == "true";
+				else
+					m_capitalized = value == "true";
+			}
+			else if (key == "pairs") {
+				for (const ref w in words) {
+					if (w.len() != 2)
+						return "a pair is two characters: how it opens, how it closes";
+					m_pairs.add(w);
+				}
+			}
+			else
+				return "unknown name";
+			return "";
+		}
+		priv sub starts(var s: const ref std::String) {
+			if (not s.empty())
+				m_classes[s.at(0)] |= __internal::C_STARTER;
+		}
+		// The table that finds the words: twice as many places as words, at least 64.
+		priv sub build() {
+			var size: u32 = 64;
+			while (size < m_words.size() * 2)
+				size *= 2;
+			m_slots.clear();
+			m_slots.resize(size);
+			for (var i: u32 = 0; i < size; i++)
+				m_slots[i] = 0;
+			m_mask = size - 1;
+			for (var i: u32 = 0; i < m_words.size(); i++) {
+				const ref w = m_words[i];
+				var h: u32 = word_hash(w.c_str(), 0, w.len());
+				while (m_slots[h & m_mask] != 0)
+					h++;
+				m_slots[h & m_mask] = ((i + 1) << 8) | m_word_kinds[i];
+			}
+		}
+	}
+
+	// ---- The installed languages ----
+	// The names of the languages there are (~/config/lumen/languages, /share/lumen/languages).
+	sub list_languages() -> std::Vector<std::String> { return __internal::list_files("languages", ".lang"); }
+	// A language by its file's name ("dscript"). 0, or an error.
+	sub load_language(var name: const ref std::String, var out: ref Language) -> i32 {
+		var path: std::String;
+		if (not __internal::find_file("languages", name, ".lang", path)) {
+			out.clear();
+			return std::FsErrors.NotFound;
+		}
+		return out.load(path);
+	}
+	// The language for this file (by its extension). 0, or FsErrors.NotFound: none is for it.
+	sub find_language(var path: const ref std::String, var out: ref Language) -> i32 {
+		var names: std::Vector<std::String> = list_languages();
+		for (const ref name in names) {
+			if (load_language(name, out) >= 0 and out.is_for(path))
+				return std::Ok;
+		}
+		out.clear();
+		return std::FsErrors.NotFound;
+	}
+}

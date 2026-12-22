@@ -1,0 +1,195 @@
+// lumen: a language file, the kinds of a line's characters, comments that go on to the next lines (and the
+// Highlighter keeping that through edits), schemes, and what is wrong in a bad language file.
+// (lumen uses libstd's strings, whose malloc asks a kernel for pages: on_syscall here answers.)
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+#include(../../extra/ds/libs/lumen/src/lumen.ds)
+
+const LANG: string =
+	"# a test language\n"
+	"name = Test\n"
+	"extensions = ds .dsh Makefile\n"
+	"line_comment = //\n"
+	"block_comment = /* */\n"
+	"string = \" \" \\\n"
+	"string = ' ' \\\n"
+	"string = ` ` multiline\n"
+	"directive = #\n"
+	"keywords = var if return\n"
+	"keywords = while\n"
+	"types = u32 bool\n"
+	"constants = true null\n"
+	"operators = + - = ; : < > .\n"
+	"brackets = ( ) { }\n"
+	"capitalized_types = true\n"
+	"functions = true\n"
+	"pairs = () {} \"\"\n";
+
+// A letter for each kind: . k t c n s e / d o b f
+sub letters(var kinds: const ref std::Vector<u8>, var n: u32) -> std::String {
+	const L: string = ".ktcnse/dobf";
+	var out: std::String;
+	for (var i: u32 = 0; i < n; i++)
+		out.addChar(kinds[i] < 12 ? L[kinds[i]] : '?');
+	return out;
+}
+var g_kinds: std::Vector<u8>;
+// The line's letters, and the state after it (in state).
+sub colors(var language: const ref lumen::Language, var line: string, var state: ref u32) -> std::String {
+	var text: std::String = line;
+	state = language.color_line(text, state, g_kinds);
+	var out: std::String = letters(g_kinds, text.len());
+	return out;
+}
+sub same(var id: i32, var got: const ref std::String, var want: string) {
+	if (got != want) {
+		var line: std::String = "check ";
+		line.add(id).add(": ").add(got).add(" (not ").add(want).add(")");
+		dr::TextSingle::println(line.c_str());		// (seen with drun's --screen)
+		check(id, false);
+	}
+}
+
+// AllocPages: the next pages of g_pool; Exit: the end of the test (main runs checks() in user mode).
+var g_pool: u32[262144 + 1024];			// 1 MiB, and room to start on a page
+var g_next: u32 = 0;
+var g_kernel_stack: u32[1024];
+var g_user_stack: u32[8192];
+interrupt sub on_syscall() {
+	var function: u32;
+	var pages: u32;
+	low {
+		mov $function, R9
+		mov $pages, R8
+	}
+	var answer: u32 = 0;
+	if (function == std::SystemCalls.AllocPages) {
+		if (g_next == 0)
+			g_next = (cast<u32>(&g_pool[0]) + 4095) & ~4095;
+		answer = g_next;
+		g_next += pages * 4096;
+		if (g_next > cast<u32>(&g_pool[262144 + 1023]))
+			answer = 0xFFFFFFBF;		// (an error: no memory)
+	}
+	else if (function == std::SystemCalls.Exit) {
+		var rv: i32 = result();
+		low {
+			mov RV, $rv
+			hlt
+		}
+	}
+	low { mov RV, $answer }
+}
+
+sub main() -> i32 {
+	dr::set_interrupt_vector_entry(0x40, &on_syscall, true);
+	dr::cpu::set_kernel_stack(cast<u32>(&g_kernel_stack[1023]), 4096);
+	dr::cpu::enter_user_mode(checks, cast<u32>(&g_user_stack[8191]), 32768);
+	return 100;
+}
+
+sub checks() {
+	var language: lumen::Language;
+	var text: std::String = LANG;
+	check(1, language.parse(text) == std::Ok);
+	check(2, language.name() == "Test" and language.line_comment() == "//" and language.block_comment_open() == "/*");
+	var p: std::String = "src/main.ds";
+	var q: std::String = "x.dsh";
+	var r: std::String = "a/Makefile";
+	var s: std::String = "main.c";
+	check(3, language.is_for(p) and language.is_for(q) and language.is_for(r) and not language.is_for(s));
+	check(4, language.closer_of('(') == ')' and language.closer_of('"') == '"' and language.closer_of('[') == 0);
+
+	// ---- Lines ----
+	var st: u32 = 0;
+	same(5, colors(language, "var x: u32 = 0x1F; // hi", st), "kkk..o.ttt.o.nnnno./////");
+	check(6, st == 0);
+	same(7, colors(language, "if (go(true)) return null;", st), "kk.bffbccccbb.kkkkkk.cccco");
+	same(8, colors(language, "s = \"a\\n\\x41b\" + 'c';", st), "..o.sseeeeeess.o.ssso");
+	same(9, colors(language, "  #include(x.ds) // c", st), "..ddddddddb.o..b.////");
+	same(10, colors(language, "a = Name.MAX + B;", st), "..o.ttttoccc.o.to");
+	same(11, colors(language, "x = 1.5 + .5 + 1..3;", st), "..o.nnn.o.nn.o.noono");
+	same(12, colors(language, "a /* b */ c # d", st), "..///////......");
+	check(13, st == 0);
+
+	// A comment that goes on.
+	same(14, colors(language, "x = 1; /* open", st), "..o.no.///////");
+	check(15, st == 1);
+	same(16, colors(language, "still if", st), "////////");
+	check(17, st == 1);
+	same(18, colors(language, "end */ if", st), "//////.kk");
+	check(19, st == 0);
+	// A string that isn't multiline ends with its line; a multiline one goes on.
+	same(20, colors(language, "\"open", st), "sssss");
+	check(21, st == 0);
+	same(22, colors(language, "a = `one", st), "..o.ssss");
+	check(23, st != 0);
+	same(24, colors(language, "two` + 1", st), "ssss.o.n");
+	check(25, st == 0);
+	var opens: std::String = "/* x";
+	var closes: std::String = "x */ y";
+	check(26, language.end_state(opens, 0) == 1 and language.end_state(closes, 1) == 0);
+
+	// ---- The Highlighter ----
+	var lines: std::Vector<std::String>;
+	for (var i: u32 = 0; i < 6; i++) {
+		var l: std::String = "x = 1;";
+		lines.push(l);
+	}
+	var hl: lumen::Highlighter(language);
+	hl.reset(lines.size());
+	same(27, letters(hl.color(lines, 5), 6), "..o.no");
+	// Line 1 opens a comment: lines 2 to 5 are in it.
+	lines[1] = "/* x";
+	hl.changed(1);
+	check(28, hl.update(lines, 5) == 5);
+	same(29, letters(hl.color(lines, 3), 6), "//////");
+	// Typing in the comment changes nothing after it.
+	lines[3] = "x = 2;";
+	hl.changed(3);
+	check(30, hl.update(lines, 5) == -1);
+	// Closing it on line 2.
+	var closing: std::String = "*/";
+	lines.insert(2, closing);
+	hl.inserted(2, 1);
+	check(31, hl.update(lines, 6) == 6);
+	same(32, letters(hl.color(lines, 2), 2), "//");
+	same(33, letters(hl.color(lines, 6), 6), "..o.no");
+	// Removing the line that opens it.
+	lines.erase(1);
+	hl.removed(1, 1);
+	same(34, letters(hl.color(lines, 1), 2), "..");
+	same(35, letters(hl.color(lines, 5), 6), "..o.no");
+	check(36, hl.state_at(5) == 0);
+	// Without a language: Text.
+	var none: lumen::Highlighter;
+	none.reset(lines.size());
+	same(37, letters(none.color(lines, 0), 6), "......");
+
+	// ---- Schemes ----
+	var scheme: lumen::Scheme();
+	check(38, scheme.name == "dark" and scheme.is_set(cast<u32>(lumen::Kinds.Keyword)) and not scheme.is_set(cast<u32>(lumen::Kinds.Text)));
+	check(39, scheme.color(cast<u32>(lumen::Kinds.Text), 7) == 7);
+	var colors_text: std::String = "keyword = 9\ncomment = #000000\nstring = keyword\nfunction = none\nbad = 1\n";
+	var problem: std::String = scheme.parse(colors_text);
+	check(40, scheme.color(cast<u32>(lumen::Kinds.Keyword), 0) == 9 and scheme.color(cast<u32>(lumen::Kinds.String), 0) == 9);
+	check(41, scheme.color(cast<u32>(lumen::Kinds.Comment), 1) == 16 and not scheme.is_set(cast<u32>(lumen::Kinds.Function)));
+	var gray: std::String = "operator = #abb2bf\n";		// (the cube's 175, 175, 175: not one of the grays, which are themes')
+	scheme.parse(gray);
+	check(48, scheme.color(cast<u32>(lumen::Kinds.Operator), 0) == 16 + 3 * 36 + 3 * 6 + 3);
+	check(42, problem.startsWith("line 5: unknown kind"));
+	var exact: bool = false;
+	check(43, scheme.value(cast<u32>(lumen::Kinds.Comment), exact) == 0 and exact);
+
+	// ---- Bad files ----
+	var bad: lumen::Language;
+	var b1: std::String = "name = X\nstring = \"\n";
+	check(44, bad.parse(b1) == std::SystemErrors.InvalidArgument and bad.error().startsWith("line 2: ") and bad.is_empty());
+	var b2: std::String = "extensions = x\n";
+	check(45, bad.parse(b2) < 0 and bad.error().contains("no name"));
+	var b3: std::String = "name = X\ncolour = red\n";
+	check(46, bad.parse(b3) < 0 and bad.error() == "line 2: unknown name: colour");
+	same(47, colors(bad, "var x", st), ".....");
+	std::syscall4(std::SystemCalls.Exit, 0);
+}

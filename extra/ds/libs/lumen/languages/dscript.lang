@@ -1,0 +1,20 @@
+# DScript, for lumen (the format: other/info/dragon.html#lib-lumen)
+name = DScript
+extensions = ds
+line_comment = //
+block_comment = /* */
+string = " " \
+string = ' ' \
+directive = #
+keywords = var auto const constexpr consteval constinit sub template struct enum alias return if else while do for
+keywords = break continue cast bitcast sizeof low interrupt inline static priv readonly assert static_assert
+keywords = debug_print namespace defer atomic and or not class interface ex impl friend prot virt pure override
+keywords = final abstract static_cast dynamic_cast operator implicit switch throws throw try catch
+keywords = ref own in
+types = void i8 u8 i16 u16 i32 u32 f32 bool char string int uint float
+constants = true false null this
+operators = + - * / % & | ^ ~ ! < > = ? : ; , .
+brackets = ( ) [ ] { }
+capitalized_types = true
+functions = true
+pairs = () [] {} "" ''

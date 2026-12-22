@@ -1,0 +1,12 @@
+# lumen colors: green, as a phosphor screen (hydra's green on black, dcurses's phosphor theme).
+keyword = #afff87
+type = #87d787
+constant = #d7ffaf
+number = #d7ffaf
+string = #5faf5f
+escape = #afffaf
+comment = #3a6b3a
+directive = #87ff87
+operator = #5fd75f
+bracket = #5fd75f
+function = #d7ffd7

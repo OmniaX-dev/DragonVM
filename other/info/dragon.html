@@ -7231,7 +7231,7 @@ dsc --help
 
 The host's `dsc` does the work, through the [host call device](#vm-hostcall), so the machine file needs `"host_call": { "services": ["dsc"] }`. DragonVM's stock machine has it. A compile takes about as long as starting a program: the host's `dsc` asks for each file it needs, and DragonOS's `dsc` answers with DragonOS's own files. Paths start from the current directory, and the `#include`s and `#import`s are found as on the host.
 
-The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd and dcurses. dragon-sdk, for programs without DragonOS, isn't there.
+The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses and lumen. dragon-sdk, for programs without DragonOS, isn't there.
 
 Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a file aren't there: they would write on the host.
 </script>
@@ -7397,7 +7397,7 @@ Nothing in the source. When compiling with `--shared`, every access to a global 
 :::
 
 ::: How the build does it
-Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl` and `/lib/dcurses.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
+Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl`, `/lib/dcurses.drl` and `/lib/lumen.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
 :::
 </script>
 
@@ -10112,6 +10112,82 @@ DragonOS has no threads yet: one thing at a time runs in a program. dcurses is w
 
 ::: What's still missing for that
 The lock behind these subs (`dcurses::Mutex`) is taken in two steps, a test and a set. That's enough as long as nothing interrupts a program between them to run another part of the same program. Threads will need it in one step, from the kernel or with a dragon2's `cas`, and `std::malloc` needs a lock too. `sync.ds` is the only file of dcurses to change.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="lib-lumen" data-group="lumen" data-title="Colors for code">
+lumen colors code for any program, from language files: [hydra](#os-list/the-settings-of-hydra) and [Phoenix](#os-list/phoenix) use it. Its package (`arc -i lumen`, on every new system) has `/lib/lumen.drl` and `.dlib`, the languages in `/share/lumen/languages` (DScript, for now) and the color schemes in `/share/lumen/schemes`. Your own go in `/home/config/lumen/languages` and `schemes`, which come first.
+
+```ds
+#import("lumen")
+
+var language: lumen::Language;
+if (lumen::find_language(path, language) < 0)       // by the file's extension: NotFound if no language has it
+    ...
+var hl: lumen::Highlighter;
+hl.set_language(language);
+hl.reset(lines.size());
+
+// Drawing a line: each character's kind
+const ref kinds = hl.color(lines, row);
+for (var i: u32 = 0; i < lines[row].len(); i++)
+    fg = scheme.color(kinds[i], text_color);        // the scheme's color, or text_color if it has none
+
+// After an edit
+lines[row] = edited;   hl.changed(row);
+hl.inserted(row, 2);   hl.removed(row, 1);   hl.replaced(first, old_count, new_count);
+```
+
+A `Highlighter` keeps the state each line starts in: 0, or inside a block comment or a string that goes on. `color()` only colors that line, from the line before's state, so a program only colors what it shows. An edit doesn't color anything: it marks the lines after it as not known. `hl.update(lines, last_shown)` goes on from there, and stops at the first line whose state is the same as before; it returns the last line that changed (-1: none), which is what to draw again when a `/*` was typed. The highlighter keeps a pointer to its language, so the language has to stay where it is (a field next to it, or `std::new`).
+
+| | |
+|---|---|
+| `lumen::Kinds` | `Text`, `Keyword`, `Type`, `Constant`, `Number`, `String`, `Escape`, `Comment`, `Directive`, `Operator`, `Bracket`, `Function` (`KINDS` of them). `kind_name(k)`, `kind_of("string")` |
+| `Language` | `load(path)`, `parse(text)` (`< 0`: `error()` says which line), `name()`, `extensions()`, `is_for(path)`, `line_comment()`, `block_comment_open()`, `block_comment_close()`, `closer_of(c)` (what an editor closes `c` with; 0: nothing). `color_line(line, state, out)` colors one line and returns the next one's state |
+| `load_language(name, out)`, `find_language(path, out)`, `list_languages()` | From the files |
+| `Scheme` | Made `dark`. `load(name)`, `load(name, problem)`, `parse(text)` (the problem, or `""`), `color(kind, otherwise)`, `is_set(kind)`, `set_color(kind, color)`. `list_schemes()` |
+
+The colors are numbers of the screen's 256, for `std::video::Console`, a cell, or a dcurses canvas. A `#rrggbb` becomes the nearest of the color cube (16 to 231), which every palette has; the 24 grays after it are left to dcurses's themes.
+
+## A language file
+
+```text
+# DScript, for lumen
+name = DScript
+extensions = ds                   the files it is for (a name without a dot: the whole file name, as Makefile)
+line_comment = //                 (these can be there more than once)
+block_comment = /* */
+string = " " \                    opens, closes, the escape character (optional)
+string = """ """ multiline        ... or a string that goes on to the next lines
+directive = #                     at the start of a line: it and the word after it
+keywords = if else while ...      (more lines of them add up)
+types = i32 u32 ...
+constants = true false null
+operators = + - * / = < > ! ...   the characters
+brackets = ( ) [ ] { }
+identifier = _                    what a name has besides letters and digits (the default: _)
+capitalized_types = true          a name with a capital first is a Type, all capitals a Constant
+functions = true                  a name right before ( is a Function
+pairs = () [] {} "" ''            what an editor closes by itself
+```
+
+The words are found in a hash table, and each character's class in a table of 256, so a line is colored in one pass.
+
+## A color scheme
+
+```text
+# lumen colors: mine
+base = dark                       what isn't said here is as in dark
+keyword = #c678dd                 red, green, blue
+comment = 244                     one of the 256
+escape = keyword                  as another kind
+text = none                       the program's own color
+```
+
+`dark` is always there, also without its file. The package has `dark`, `light` and `green`.
+
+::: The test
+`tests/dscript/lumen_highlight.ds` colors lines of a language that it parses, checks the states across lines, the edits, and the schemes. It runs without DragonOS, so it answers the two system calls that libstd needs itself (memory and exit).
 :::
 </script>
 
