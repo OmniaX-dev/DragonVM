@@ -1,5 +1,9 @@
 {
-	"args": ["-L", "extra/ds/libs/libcore/lib", "-L", "extra/ds/machine/dragon-sdk/lib", "-L", "extra/ds/libs/libstd/lib"],
+	"args": [
+		"-L", "extra/ds/libs/libcore/lib",
+		"-L", "extra/ds/machine/dragon-sdk/lib",
+		"-L", "extra/ds/libs/libstd/lib",
+	  "-L", "extra/ds/libs/dcurses/lib"],
 	"files": {
 		"extra/ds/machine/bios/entry.ds": ["--rom"]
 	}
