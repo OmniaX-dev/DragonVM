@@ -7833,7 +7833,7 @@ The room for a journal, checksums and symbolic links is reserved in the format.
 | `extra/ds/machine/dragon-sdk/src/file.ds` | [`dr::fs`](#sdk-fs): the comfortable layer on top |
 | `src/storage/dfs/DfsCore.cpp` | The same in C++, sub by sub. A change in one belongs in the other |
 | `src/storage/dfs/DfsCheck.cpp`, `DfsResize.cpp` | fsck and resizing on the host |
-| `extra/ds/user_programs/disk/check.ds`, `resize.ds` | The same in DScript, for [`disk`](#os-list/disks). They need a heap, so they aren't in the SDK |
+| `extra/ds/user_programs/common/partitions/check.ds`, `resize.ds` | The same in DScript, for [`disk`](#os-list/disks) and `crystal`. They need a heap, so they aren't in the SDK |
 | `tests/dfs` | Tests, including one where both versions work on one disk |
 :::
 </script>

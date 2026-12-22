@@ -1,5 +1,5 @@
 // editor.ds - disk edit: a disk's partitions on the whole screen. Everything is only a plan (plan.ds) until w.
-#include(plan.ds)
+#include(../common/partitions/plan.ds)
 
 const EDITOR_KEYS_1: string = "n new  d delete  s size  m move  l label  b boot  i init  f format  c check";
 const EDITOR_KEYS_2: string = "w write  u undo all  t new table  k only the table  Tab next disk  q quit";

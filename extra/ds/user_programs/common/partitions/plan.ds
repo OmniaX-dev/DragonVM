@@ -1,11 +1,11 @@
-// plan.ds - a disk's partition table with changes that aren't on the disk yet: what they would do (describe),
+// plan.ds (used by disk and crystal) - a disk's partition table with changes that aren't on the disk yet: what they would do (describe),
 // and doing it (apply), with the files that are in the partitions.
 //
 // The order of apply is made so that the table on the disk is right at any moment, and no partition is ever written
 // over: removed ones go first, then file systems shrink, partitions move (each to a place that is free by
 // then, or to another free one first), and at the end new ones come and file systems grow. If a step fails, the ones before it stay done.
 // The machine must not be switched off meanwhile: a file system that is half moved is lost.
-#include(text.ds)
+#include(sizes.ds)
 #include(resize.ds)
 
 // ---- The file system of a partition ----

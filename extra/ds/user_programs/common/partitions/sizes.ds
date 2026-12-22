@@ -1,0 +1,71 @@
+// sizes.ds - sizes and partition flags as disk and crystal show and read them: "64.00 MiB", "1.5G".
+#import("libstd")
+
+sub size_text(var bytes: u32) -> std::String {
+	var text: u8[24];
+	std::format_size(bytes, &text[0]);
+	var out: std::String = cast<string>(&text[0]);
+	return out;
+}
+
+// Rounded up: so that what it says is enough.
+sub least_text(var bytes: u32) -> std::String {
+	var unit: u32 = bytes < 0x100000 ? 0x400 : (bytes < 0x40000000 ? 0x100000 : 0x40000000);
+	var more: u32 = bytes % (unit / 10 + 1) == 0 ? 0 : unit / 10;
+	return size_text(bytes > 0xFFFFFFFF - more ? bytes : bytes + more);
+}
+
+// "64M", "1.5G", "512K", "1048576", also "64 MiB" and "63.00 MiB" (as size_text writes it): bytes. false: not a size (or over 4 GiB).
+sub parse_size(var text: const ref std::String, var out: ref u32) -> bool {
+	var i: u32 = 0;
+	var whole: u32 = 0;
+	while (i < text.len() and text[i] >= '0' and text[i] <= '9') {
+		if (whole > 0x0FFFFFFF)
+			return false;
+		whole = whole * 10 + (text[i] - '0');
+		i++;
+	}
+	if (i == 0)
+		return false;
+	var part: u32 = 0;								// after the point: part / scale (up to 3 digits; more are ignored)
+	var scale: u32 = 1;
+	if (i + 1 < text.len() and text[i] == '.' and text[i + 1] >= '0' and text[i + 1] <= '9') {
+		i++;
+		while (i < text.len() and text[i] >= '0' and text[i] <= '9') {
+			if (scale < 1000) {
+				part = part * 10 + (text[i] - '0');
+				scale *= 10;
+			}
+			i++;
+		}
+	}
+	var unit: std::String = text.new_substr(i);
+	unit.toLower().trim();
+	var shift: u32 = 0;
+	if (unit == "k" or unit == "kb" or unit == "kib")
+		shift = 10;
+	else if (unit == "m" or unit == "mb" or unit == "mib")
+		shift = 20;
+	else if (unit == "g" or unit == "gb" or unit == "gib")
+		shift = 30;
+	else if (not unit.empty() and unit != "b")
+		return false;
+	if (shift == 0 and part != 0 or whole > (0xFFFFFFFF >> shift))
+		return false;
+	out = whole << shift;
+	var unit_bytes: u32 = cast<u32>(1) << shift;
+	var more: u32 = (unit_bytes / scale) * part + ((unit_bytes % scale) * part) / scale;
+	if (more > 0xFFFFFFFF - out)
+		return false;
+	out += more;
+	return out > 0;
+}
+
+sub flags_text(var flags: u16) -> std::String {
+	var text: std::String;
+	if ((flags & std::disk::PartitionFlags.Boot) != 0)
+		text.add(", boot");
+	if ((flags & std::disk::PartitionFlags.Init) != 0)
+		text.add(", init");
+	return text;
+}

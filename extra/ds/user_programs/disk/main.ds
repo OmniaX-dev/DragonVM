@@ -23,12 +23,14 @@
 //     mkdir /mnt/files
 //     mount --save disk1p1 /mnt/files
 //
-//     text.ds      sizes, names and errors
-//     plan.ds      changes to a table that aren't on the disk yet, and making them (with the files)
+//     text.ds      names and errors
 //     editor.ds    disk edit
+//   and in ../common/partitions, which crystal has too:
+//     sizes.ds     sizes and flags
+//     plan.ds      changes to a table that aren't on the disk yet, and making them (with the files)
 //     check.ds     the file system check, and resize.ds: what the host's dtools and Client have too
 #include(text.ds)
-#include(plan.ds)
+#include(../common/partitions/plan.ds)
 #include(editor.ds)
 
 // One line of a disk's list: "    disk1p1  Files            64.00 MiB  ..."
