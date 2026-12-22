@@ -7,7 +7,7 @@
 	"cpu": {
 		"extensions": ["extmov", "extalu", "extfpu"],
 		"clock": {
-			"rate": 5800000,
+			"rate": 10000000,
 			// The clock in the debugger (ddb), which runs far slower: its time is cycles / this rate,
 			// so a rate it can reach keeps its milliseconds (time_sleep, the timer) close to real ones.
 			// Leave it out to use "rate".
