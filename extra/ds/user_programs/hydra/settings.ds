@@ -2,17 +2,41 @@
 //
 //     # /home/config/hydra/settings.txt
 //     line_numbers = false
+//     syntax = true             colors for the language of the file (lumen: by its extension)
+//     colors = dark             lumen's color scheme (/share/lumen/schemes: dark, light, green, or yours)
 //
 // A new setting: a field here with its default, and a case in set().
 #import("libstd")
+#import("lumen")
 
 struct Settings {
 	var line_numbers: bool = true;
+	var syntax: bool = true;
+	var scheme: lumen::Scheme;				// (colors = <its name>; the Editor loads dark first)
+	var changed_colors: bool = false;		// syntax or colors changed: the screen is drawn again
 
 	// "" when it's done, or what is wrong with it.
 	sub set(var name: const ref std::String, var value: const ref std::String) -> std::String {
 		if (name == "line_numbers")
 			return read_bool(name, value, this->line_numbers);
+		if (name == "syntax") {
+			this->changed_colors = true;
+			return read_bool(name, value, this->syntax);
+		}
+		if (name == "colors") {
+			var scheme: lumen::Scheme();
+			var problem: std::String;
+			var r: i32 = scheme.load(value, problem);
+			if (r < 0) {
+				problem = "colors: ";
+				return problem.add(value).add(": ").add(std::error_name(r));
+			}
+			this->scheme = scheme;
+			this->changed_colors = true;
+			if (not problem.empty())
+				return problem.new_add(" (the scheme ").add(value).add(")");
+			return "";
+		}
 		var problem: std::String = "unknown setting: ";
 		problem.add(name);
 		return problem;

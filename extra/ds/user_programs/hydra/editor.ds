@@ -17,6 +17,8 @@ class Editor {
 
 	priv var m_text: TextBuffer;
 	priv var m_settings: Settings;
+	priv var m_language: lumen::Language;	// of the file (by its extension); empty: no colors
+	priv var m_row_kinds: std::Vector<u8>;	// (draw_text_row's: each cell's kind)
 
 	// What render() draws again: the lines m_text says, or everything when the view scrolled since
 	// the last time, or the line numbers take another width (m_drawn_*: as it was).
@@ -72,6 +74,9 @@ class Editor {
 		E.text_rows = E.screen_h - 2; // 2 for status + message rows
 		var nothing: std::Vector<std::String>;
 		m_text.set(nothing); // (an empty line: there is always one)
+		m_text.highlighter.set_language(m_language);
+		var dark: std::String = "dark";
+		m_settings.scheme.load(dark);
 	}
 	// The file to edit. lines: what is in it. is_new: there is none yet, the first save makes it.
 	sub set_file(var path: const ref std::String, var lines: ref std::Vector<std::String>, var is_new: bool) {
@@ -80,7 +85,16 @@ class Editor {
 		E.cx = 0;
 		E.cy = 0;
 		E.msg = is_new ? "New file: the first save makes it." : "";
+		choose_language();
 	}
+	// The language of the file at E.path, whose colors the text gets (none: no colors).
+	priv sub choose_language() {
+		if (E.path.empty() or lumen::find_language(E.path, m_language) < 0)
+			m_language.clear();
+		m_text.highlighter.set_language(m_language);
+		m_text.touch(0, LAST_LINE);
+	}
+	priv sub is_colored() -> bool { return m_settings.syntax and not m_language.is_empty(); }
 	// The settings file's, for the whole session (:set changes them until hydra ends).
 	sub load_settings(var path: const ref std::String) {
 		var problem: std::String = m_settings.load(path);
@@ -863,9 +877,12 @@ class Editor {
 			return;
 		}
 		if (m_save_moves or E.path.empty() or std::fs::equivalent(copy, E.path)) {
+			var moved: bool = copy != E.path;
 			E.path = copy;
 			m_text.mark_saved();
 			E.msg = "Saved.";
+			if (moved)
+				choose_language();			// (saved as main.ds: now it has colors)
 		}
 		else {
 			E.msg = "Written to ";
@@ -971,27 +988,71 @@ class Editor {
 		var left: u32 = gutter();
 		if (left > 0)
 			draw_line_number(y, file_row + 1, left);
-		var end: i32 = cast<i32>(E.col_off + E.screen_w - left);
 		const ref line = m_text.lines[file_row];
 		var row: std::String;
-		if (line.contains(cast<u8>('\t'))) {
-			var all: std::String;
-			for (var i: u32 = 0; i < line.len(); i++) {
-				if (line.at(i) == '\t') all.addRightPadding(all.len() + TAB_WIDTH - all.len() % TAB_WIDTH);
-				else                    all.addChar(line.at(i));
+		if (is_colored())
+			row = draw_colored_row(y, file_row, left);
+		else {
+			var end: i32 = cast<i32>(E.col_off + E.screen_w - left);
+			if (line.contains(cast<u8>('\t'))) {
+				var all: std::String;
+				for (var i: u32 = 0; i < line.len(); i++) {
+					if (line.at(i) == '\t') all.addRightPadding(all.len() + TAB_WIDTH - all.len() % TAB_WIDTH);
+					else                    all.addChar(line.at(i));
+				}
+				row = all.new_substr(E.col_off, end);
 			}
-			row = all.new_substr(E.col_off, end);
+			else
+				row = line.new_substr(E.col_off, end);
+			for (var x: u32 = 0; x < row.len(); x++)
+				if (not std::isprint(row.at(x))) row.at(x) = '?';
+			draw_row(y, row, false, left);
 		}
-		else
-			row = line.new_substr(E.col_off, end);
-		for (var x: u32 = 0; x < row.len(); x++)
-			if (not std::isprint(row.at(x))) row.at(x) = '?';
-		draw_row(y, row, false, left);
 
 		if (file_row == E.cy) { // the cursor: an inverse cell
 			var x: u32 = column_of(line, E.cx) - E.col_off;
 			draw_cursor(left + x, y, x < row.len() ? row.at(x) : ' ');
 		}
+	}
+	// Row y with lumen's colors: a print for each run of one color (the spaces join any). What is seen of
+	// the line (the tabs as spaces).
+	sub draw_colored_row(var y: u32, var file_row: u32, var left: u32) -> std::String {
+		const ref line = m_text.lines[file_row];
+		const ref kinds = m_text.highlighter.color(m_text.lines, file_row);
+		var width: u32 = E.screen_w - left;
+		var row: std::String;
+		m_row_kinds.clear();
+		var col: u32 = 0;
+		for (var i: u32 = 0; i < line.len() and col < E.col_off + width; i++) {
+			var c: u8 = line.at(i);
+			var cells: u32 = c == '\t' ? TAB_WIDTH - col % TAB_WIDTH : 1;
+			if (c == '\t' or not std::isprint(c))
+				c = c == '\t' ? ' ' : '?';
+			for (var t: u32 = 0; t < cells; t++) {
+				if (col >= E.col_off and col < E.col_off + width) {
+					row.addChar(c);
+					m_row_kinds.push(kinds[i]);
+				}
+				col++;
+			}
+		}
+		var x: u32 = 0;
+		while (x < row.len()) {
+			var color: u8 = m_settings.scheme.color(m_row_kinds[x], m_fgcol);
+			var to: u32 = x + 1;
+			while (to < row.len() and (row.at(to) == ' ' or m_settings.scheme.color(m_row_kinds[to], m_fgcol) == color))
+				to++;
+			m_console->fg(color).bg(m_bgcol);
+			m_console->xy(left + x, y).print(row.new_substr(x, cast<i32>(to)));
+			x = to;
+		}
+		if (row.len() < width) {
+			var rest: std::String;
+			rest.addRightPadding(width - row.len());
+			m_console->fg(m_fgcol).bg(m_bgcol);
+			m_console->xy(left + row.len(), y).print(rest);
+		}
+		return row;
 	}
 	sub draw_status_bar() {
 		var right: std::String = m_typed; // (a command that isn't complete yet)
@@ -1031,6 +1092,16 @@ class Editor {
 	}
 	sub render() {
 		scroll();
+		if (m_settings.changed_colors) {
+			m_settings.changed_colors = false;
+			m_text.touch(0, LAST_LINE);
+		}
+		// A comment opened or closed: the lines after the edit have other colors too, up to this one.
+		if (is_colored()) {
+			var last: i32 = m_text.highlighter.update(m_text.lines, E.row_off + E.text_rows);
+			if (last >= 0)
+				m_text.touch(m_text.first_changed, cast<u32>(last));
+		}
 		var left: u32 = gutter();
 		if (E.row_off != m_drawn_row_off or E.col_off != m_drawn_col_off or left != m_drawn_gutter)
 			m_text.touch(0, LAST_LINE);

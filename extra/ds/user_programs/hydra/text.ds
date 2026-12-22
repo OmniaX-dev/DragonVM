@@ -1,5 +1,7 @@
-// text.ds - the text being edited: its lines, the ways to change them, and undo.
+// text.ds - the text being edited: its lines, the ways to change them, and undo; and the colors of its
+// lines (lumen), which every change is told to.
 #import("libstd")
+#import("lumen")
 
 // (A lot of lines is moved, never copied: each copy is a malloc and a free.)
 sub move_lines(var from: ref std::Vector<std::String>, var to: ref std::Vector<std::String>) { // to: empty
@@ -50,6 +52,7 @@ struct TextBuffer {
 	var step: u32 = 0;
 	var cursor: Position;					// where it was when the step began
 	var is_open: bool = false;				// the last change can take more (the same step)
+	var highlighter: lumen::Highlighter;	// (its language: the editor's)
 
 	// Another text: nothing to undo, nothing to save. (The lines are moved: lines is empty then.)
 	sub set(var lines: ref std::Vector<std::String>) {
@@ -61,6 +64,7 @@ struct TextBuffer {
 		this->done = 0;
 		this->saved = 0;
 		this->is_open = false;
+		this->highlighter.reset(this->lines.size());
 		this->touch(0, 0xFFFFFFFF);
 	}
 	readonly sub is_modified() -> bool { return cast<i32>(this->done) != this->saved; }
@@ -83,6 +87,7 @@ struct TextBuffer {
 	// To call before count lines from first on become new_count: keeps a copy of them.
 	sub replaced(var first: u32, var count: u32, var new_count: u32) {
 		this->touch(first, count == new_count ? first + count - 1 : 0xFFFFFFFF);	// (the others move)
+		this->highlighter.replaced(first, count, new_count);
 		this->forget_undone();
 		if (this->is_open) {
 			// Typing in a line: the last change already has what it was before.
@@ -126,6 +131,7 @@ struct TextBuffer {
 	}
 	sub swap(var change: ref Change) {
 		this->touch(change.line, change.count == change.lines.size() ? change.line + change.count - 1 : 0xFFFFFFFF);
+		this->highlighter.replaced(change.line, change.count, change.lines.size());
 		var taken: std::Vector<std::String>;
 		this->take_lines(change.line, change.count, taken);
 		change.count = change.lines.size();
@@ -276,6 +282,7 @@ struct TextBuffer {
 			return;
 		}
 		this->touch(y, 0xFFFFFFFF);
+		this->highlighter.replaced(y, count, new_count);
 		this->forget_undone();
 		this->add_change(y, new_count);
 		this->take_lines(y, count, this->changes.back().lines);

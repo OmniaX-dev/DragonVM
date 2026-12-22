@@ -9,7 +9,7 @@
 //     text.ds        the text: its lines, every way to change them, undo
 //     motions.ds     where w, b, e, n ... lead
 //     prompt.ds      the line asked for in the message bar
-//     settings.ds    the settings, and their file
+//     settings.ds    the settings, and their file (syntax, colors: lumen's)
 //     editor.ds      the keys, and the screen
 #include(../common/file_args.ds)
 #include(editor.ds)
