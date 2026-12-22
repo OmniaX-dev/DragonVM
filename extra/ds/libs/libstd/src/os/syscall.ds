@@ -25,6 +25,7 @@ namespace std {
 		FreePages = 0x0201,
 
 		ReadKey = 0x0300,
+		ReadInput = 0x0301,
 
 		Open = 0x0400,
 		Close = 0x0401,

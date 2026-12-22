@@ -1,0 +1,31 @@
+// expect-rv: 0
+// drun-flags: --mouse m3,4;m5,6;d1;m7,8;m9,10;u1;w-3;d2;d2
+// The mouse's registers: moves without anything in between are one event, the last place; a button
+// that is down already doesn't go down again; Control empties the buffer.
+#import("dragon-sdk")
+#include(check.ds)
+
+sub reg(var addr: u32) -> u32 { return *cast<u32*>(addr); }
+
+sub next(var n: u32, var kind: u32, var code: u32, var x: u32, var y: u32) {
+	var e: u32 = reg(dr::MouseRegisters.EventPop);
+	check(n, (e >> 27) == kind and (e & 0xFFFF) == code and ((e >> 16) & 0x7FF) == 0);
+	check(n + 1, reg(dr::MouseRegisters.EventPosition) == ((x << 16) | y));
+}
+
+sub main() -> i32 {
+	check(1, reg(dr::MouseRegisters.ID) == dr::MouseID);
+	check(2, reg(dr::MouseRegisters.Position) == ((9 << 16) | 10));
+	check(3, reg(dr::MouseRegisters.Buttons) == 2);				// (the right one: bit 1)
+	check(4, reg(dr::MouseRegisters.EventCount) == 6);
+	next(10, dr::MouseEventKinds.Moved, 0, 5, 6);
+	next(20, dr::MouseEventKinds.Pressed, dr::MouseButtons.Left, 5, 6);
+	next(30, dr::MouseEventKinds.Moved, 1, 9, 10);				// (dragged: the left one is down)
+	next(40, dr::MouseEventKinds.Released, dr::MouseButtons.Left, 9, 10);
+	next(50, dr::MouseEventKinds.Wheel, 0xFFFD, 9, 10);			// (-3: down)
+	check(5, reg(dr::MouseRegisters.EventCount) == 1);
+	*cast<u32*>(dr::MouseRegisters.Control) = 1;
+	check(6, reg(dr::MouseRegisters.EventCount) == 0 and reg(dr::MouseRegisters.EventPop) == 0);
+	check(7, *cast<u8*>(dr::MouseRegisters.ID) == 'M');
+	return result();
+}

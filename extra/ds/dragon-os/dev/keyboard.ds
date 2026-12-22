@@ -1,6 +1,6 @@
-// input.ds - the keyboard for processes. ReadKey takes events from the keyboard device's buffer
-// (polled, no keyboard interrupts): the device keeps the last 48 presses, releases and text
-// characters. Only the foreground process reads (std::video's SetForeground; anyone while no
+// input.ds - the keyboard and the mouse for processes. ReadKey takes events from the keyboard device's
+// buffer (polled, no keyboard interrupts): the device keeps the last 48 presses, releases and text
+// characters. ReadInput gives the mouse's too, in the order they came, and can wait for a while only. Only the foreground process reads (std::video's SetForeground; anyone while no
 // process controls /dev/video), one at a time.
 //
 // The kernel moves the device's events into its own buffer (pump: at every schedule(), and in
@@ -9,9 +9,10 @@
 // schedule(), where stopping or ending g_current is safe): even a program that never reads the
 // keyboard can be suspended.
 //
-// An event (the device's word, positive as an i32): bits 0-15 the key code (a text event: the
-// character), 16-26 the modifiers, 27-28 the kind (dr::KeyboardEventKinds: 1 pressed,
-// 2 released, 3 text).
+// An event (positive as an i32): bits 0-15 the code, 16-26 the modifiers, 27-29 the kind. The
+// keyboard's are the device's words (the code: the key, or the character of a text event; kinds 1 to
+// 3, dr::KeyboardEventKinds). The mouse's have the device's kinds + 3 (4 pressed, 5 released, 6 moved,
+// 7 wheel), and a position. They are only kept for a process that has asked for them.
 #include(../sched/sched.ds)
 #include(video_dev.ds)
 
@@ -23,12 +24,16 @@ namespace input {
 	const WANT_RELEASED: u32 = 1 << 2;
 	const WANT_TEXT: u32 = 1 << 3;
 	const WANT_ALL: u32 = WANT_PRESSED | WANT_RELEASED | WANT_TEXT;
+	const FIRST_MOUSE_KIND: u32 = 4;
+	const WANT_MOUSE: u32 = 0xF0;					// all four of the mouse's (ReadInput only)
 	const WANT_DEFAULT: u32 = WANT_PRESSED | WANT_TEXT;	// (kinds 0)
 
 	var g_reader: proc::Process* = null;			// the process blocked in ReadKey (null: none)
 
 	const BUFFER_EVENTS: u32 = 64;
 	var g_events: u32[BUFFER_EVENTS];				// the events for the processes (a ring: the oldest dropped when full)
+	var g_positions: u32[BUFFER_EVENTS];			// the mouse's: where, (column << 16) | row
+	var g_position: u32 = 0;						// the one of the event that next_event gave
 	var g_first: u32 = 0;
 	var g_count: u32 = 0;
 
@@ -41,10 +46,11 @@ namespace input {
 	// At boot: what was typed before (the BIOS, the boot loader) isn't for the processes.
 	sub init_keyboard() {
 		*cast<u32*>(dr::KeyboardRegisters.BufferControl) = 1;
+		*cast<u32*>(dr::MouseRegisters.Control) = 1;
 		g_count = 0;
 	}
 
-	inline sub kind_of(var event: u32) -> u32 { return (event >> 27) & 3; }
+	inline sub kind_of(var event: u32) -> u32 { return (event >> 27) & 7; }
 
 	// A system key's event: noted (a press with Ctrl: its action), and kept from the processes.
 	sub system_key(var e: u32) -> bool {
@@ -74,16 +80,46 @@ namespace input {
 	sub pump() {
 		while (true) {
 			var e: u32 = *cast<u32*>(dr::KeyboardRegisters.BufferPop);
-			if (e == 0)
+			if (e == 0) {
+				pump_mouse();
 				return;
+			}
 			if (system_key(e))
 				continue;
-			if (g_count == BUFFER_EVENTS) {
-				g_first = (g_first + 1) % BUFFER_EVENTS;		// full: the oldest goes
-				g_count--;
-			}
-			g_events[(g_first + g_count) % BUFFER_EVENTS] = e;
-			g_count++;
+			add_event(e, 0);
+		}
+	}
+	sub add_event(var e: u32, var position: u32) {
+		if (g_count == BUFFER_EVENTS) {
+			g_first = (g_first + 1) % BUFFER_EVENTS;			// full: the oldest goes
+			g_count--;
+		}
+		var slot: u32 = (g_first + g_count) % BUFFER_EVENTS;
+		g_events[slot] = e;
+		g_positions[slot] = position;
+		g_count++;
+	}
+
+	// The mouse's events, if the foreground process wants them. The pointer's moves one after the other
+	// are one: a program that is busy finds the last one, not all of them.
+	sub pump_mouse() {
+		if (*cast<u32*>(dr::MouseRegisters.EventCount) == 0)
+			return;
+		var p: proc::Process* = proc::find_process(video::foreground());
+		if (p == null or not p->wants_mouse) {
+			*cast<u32*>(dr::MouseRegisters.Control) = 1;
+			return;
+		}
+		var e: u32 = *cast<u32*>(dr::MouseRegisters.EventPop);
+		while (e != 0) {
+			var position: u32 = *cast<u32*>(dr::MouseRegisters.EventPosition);
+			e += (FIRST_MOUSE_KIND - 1) << 27;
+			var last: u32 = (g_first + g_count + BUFFER_EVENTS - 1) % BUFFER_EVENTS;
+			if (g_count > 0 and g_events[last] == e and kind_of(e) == FIRST_MOUSE_KIND + 2)
+				g_positions[last] = position;
+			else
+				add_event(e, position);
+			e = *cast<u32*>(dr::MouseRegisters.EventPop);
 		}
 	}
 
@@ -92,6 +128,7 @@ namespace input {
 		pump();
 		while (g_count > 0) {
 			var e: u32 = g_events[g_first];
+			g_position = g_positions[g_first];
 			g_first = (g_first + 1) % BUFFER_EVENTS;
 			g_count--;
 			if ((kinds & (1u << kind_of(e))) != 0)
@@ -139,18 +176,63 @@ namespace input {
 		if (g_reader != null)
 			return std::SystemErrors.TooMany;			// (one reader at a time)
 		proc::g_current->key_kinds = kinds;
+		proc::g_current->input_out = 0;
+		proc::g_current->input_timed = false;
 		g_reader = proc::g_current;
 		proc::block_current(proc::BlockReason.Key);		// doesn't return: wake_reader sets its rv
 		return 0;
 	}
 
+	inline sub give(var out: u32, var event: u32) {
+		cast<u32*>(out)[0] = event;
+		cast<u32*>(out)[1] = g_position;
+	}
+
+	// ReadInput(out, flags, kinds, timeout): the next event of these kinds, the mouse's too, into out:
+	// two words, the event and its position. READ_WAIT: the process blocks until one comes, or (timeout
+	// not 0) at most that many milliseconds. WouldBlock: there is none.
+	sub sys_read_input(var out: u32, var flags: u32, var kinds: u32, var timeout: u32) -> i32 {
+		if (kinds == 0)
+			kinds = WANT_DEFAULT;
+		if ((kinds & ~(WANT_ALL | WANT_MOUSE)) != 0 or (flags & ~READ_WAIT) != 0)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_writable(&proc::g_current->as, out, 8))
+			return std::SystemErrors.BadAddress;
+		if (not video::may_read_keys(proc::g_current))
+			return std::ProcessErrors.NotPermitted;
+		if ((kinds & WANT_MOUSE) != 0)
+			proc::g_current->wants_mouse = true;
+		var e: u32 = next_event(kinds);
+		if (e != 0) {
+			give(out, e);
+			return std::Ok;
+		}
+		if ((flags & READ_WAIT) == 0)
+			return std::SystemErrors.WouldBlock;
+		if (g_reader != null)
+			return std::SystemErrors.TooMany;
+		proc::g_current->key_kinds = kinds;
+		proc::g_current->input_out = out;
+		proc::g_current->input_timed = timeout != 0;
+		proc::g_current->wake_time = dr::time_get_millis() + (timeout > 0x7FFFFFFF ? 0x7FFFFFFF : timeout);
+		g_reader = proc::g_current;
+		proc::block_current(proc::BlockReason.Key);		// doesn't return: wake_reader sets its rv
+		return std::Ok;
+	}
+
 	// From schedule() (every tick while the idle process runs, at the end of each turn
 	// otherwise): the blocked reader gets the next event it wants.
 	sub wake_reader() {
-		if (g_reader == null or g_count == 0)
+		if (g_reader == null)
 			return;
-		var e: u32 = next_event(g_reader->key_kinds);
-		if (e != 0)
+		var e: u32 = g_count > 0 ? next_event(g_reader->key_kinds) : 0;
+		if (e != 0 and g_reader->input_out != 0) {
+			give(g_reader->input_out, e);
+			proc::wake(g_reader, std::Ok);
+		}
+		else if (e != 0)
 			proc::wake(g_reader, e);					// (wake clears g_reader)
+		else if (g_reader->input_timed and cast<i32>(dr::time_get_millis() - g_reader->wake_time) >= 0)
+			proc::wake(g_reader, cast<u32>(std::SystemErrors.WouldBlock));
 	}
 }

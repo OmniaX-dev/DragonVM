@@ -385,6 +385,7 @@ namespace dragon
 				inline static constexpr u8 KeyPressed = 0xA0;
 				inline static constexpr u8 KeyReleased = 0xA1;
 				inline static constexpr u8 TextEntered = 0xA2;
+				inline static constexpr u8 MouseEvent = 0xA3;
 
 				// Raised at every tick of the screen timer (display.redraw_rate), in every
 				// video mode, unless its previous handler is still running (then that tick is skipped).
@@ -401,6 +402,7 @@ namespace dragon
 						case KeyPressed:                 return "Key_Pressed";
 						case KeyReleased:                 return "Key_Released";
 						case TextEntered:                 return "Text_Entered";
+						case MouseEvent:                  return "Mouse_Event";
 						case VSync:                       return "VSync";
 						case Timer:                       return "Timer";
 						case Fault_DivisionByZero:        return "Fault_Division_By_Zero";

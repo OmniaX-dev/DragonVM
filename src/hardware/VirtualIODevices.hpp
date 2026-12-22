@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include "IMemoryDevice.hpp"
 #include "../tools/GlobalData.hpp"
 #include "../tools/LegacyOstdSerial.hpp"
@@ -266,6 +267,8 @@ namespace dragon
 				ostd::ByteStream* getByteStream(void) override;
 
 				void handleSignal(ostd::Signal& signal) override;
+				// The modifier keys held now (tModifierBits).
+				inline static u16 currentModifiers(void) { return cast<u16>(__construct_modifiers_bitfield().value); }
 				// When disabled, key events are ignored (e.g. while typing in a debugger's text field).
 				inline void enableInput(bool enable = true) { m_inputEnabled = enable; }
 				inline bool isInputEnabled(void) const { return m_inputEnabled; }
@@ -273,7 +276,7 @@ namespace dragon
 				inline void pushEvent(u32 kind, u16 code, u16 modifiers) { __push_event(kind, code, modifiers); }
 
 			private:
-				ostd::BitField_16 __construct_modifiers_bitfield(void);
+				static ostd::BitField_16 __construct_modifiers_bitfield(void);
 				i8 __write8(u32 addr, i8 value);
 				i32 __write32(u32 addr, i32 value);
 				i16 __sdl_key_code_convert(i32 keyCode);
@@ -471,18 +474,74 @@ namespace dragon
 				u32 m_cores { 1 };
 		};
 
+		// The mouse, in characters of the text screen: where the pointer is, which buttons are down,
+		// and a buffer of what happened (big endian words; Control is writable in supervisor mode).
+		// Moves are only noted when the pointer gets to another character, and several of them
+		// without anything in between are one event: the buffer never fills up with them.
 		class VirtualMouse : public IMemoryDevice
 		{
+			public: struct tRegisters
+			{
+				inline static constexpr u32 ID = 0x00;				// read-only: IDValue
+				inline static constexpr u32 Position = 0x04;		// read-only: (column << 16) | row
+				inline static constexpr u32 Buttons = 0x08;			// read-only: the ones down (bit: tButtons - 1)
+				inline static constexpr u32 EventCount = 0x0C;		// read-only: events waiting
+				inline static constexpr u32 EventPop = 0x10;		// a word read: the oldest event, removed (0: none)
+				inline static constexpr u32 EventPosition = 0x14;	// read-only: where the last one taken out was
+				inline static constexpr u32 EventsDropped = 0x18;	// read-only: lost, the buffer was full
+				inline static constexpr u32 Control = 0x1C;			// write 1: the buffer emptied, EventsDropped 0
+			};
+			// An event: bits 0-15 the code, 16-26 the keyboard's modifiers, 27-29 the kind.
+			public: struct tEventKinds
+			{
+				inline static constexpr u32 Pressed = 1;			// the code: the button (tButtons)
+				inline static constexpr u32 Released = 2;
+				inline static constexpr u32 Moved = 3;				// the code: the buttons down
+				inline static constexpr u32 Wheel = 4;				// the code: steps, signed (> 0: up)
+			};
+			public: struct tButtons
+			{
+				inline static constexpr u32 Left = 1;
+				inline static constexpr u32 Right = 2;
+				inline static constexpr u32 Middle = 3;
+			};
+
+			public:
+				inline static constexpr u32 IDValue = 0x4D4F5530;		// "MOU0"
+				inline static constexpr u32 BufferCapacity = 64;
+
 			public:
 				VirtualMouse(void);
+				void reset(void);
+
+				// What the user does: the display (or drun) calls these.
+				void move(u32 column, u32 row, u16 modifiers = 0);
+				void button(u32 button, bool down, u16 modifiers = 0);
+				void wheel(f32 steps, u16 modifiers = 0);
+				// Off: nothing gets here, and the buttons that were down aren't any more.
+				void enableInput(bool enable = true);
+
 				i8 read8(u32 addr) override;
 				i32 read32(u32 addr) override;
 				i8 write8(u32 addr, i8 value) override;
 				i32 write32(u32 addr, i32 value) override;
-
 				ostd::ByteStream* getByteStream(void) override;
 
 			private:
+				struct tEvent { u32 event; u32 position; };
+				u32 read_register(u32 reg);
+				void push(u32 kind, u16 code, u16 modifiers);
+
+			private:
+				std::deque<tEvent> m_events;
+				u32 m_position { 0 };
+				u32 m_buttons { 0 };
+				u32 m_eventPosition { 0 };
+				u32 m_lastEvent { 0 };
+				u32 m_dropped { 0 };
+				f32 m_wheel { 0 };				// (a touchpad's parts of a step)
+				bool m_inputEnabled { true };
+				ostd::ByteStream m_image;
 		};
 
 		namespace interface

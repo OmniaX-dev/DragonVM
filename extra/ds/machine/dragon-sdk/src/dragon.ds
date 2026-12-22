@@ -43,6 +43,7 @@ namespace dr {
 		var CMOS: u32							= 0x01000000;
 		var VGA: u32							= 0x01000900;
 		var Keyboard: u32						= 0x01000580;
+		var Mouse: u32							= 0x01000660;
 		var Timer: u32							= 0x01000680;
 		var Random: u32							= 0x010006A0;
 		var CPUControl: u32						= 0x010006B0;
@@ -88,6 +89,7 @@ namespace dr {
 		var KeyPressed: u8						= 0xA0;
 		var KeyReleased: u8						= 0xA1;
 		var TextEntered: u8						= 0xA2;
+		var MouseEvent: u8						= 0xA3;
 
 		var Timer: u8							= 0xC0;	// every TimerRegisters.InterruptInterval ms
 		var VSync: u8							= 0xE0;
@@ -174,6 +176,31 @@ namespace dr {
 		var Pressed: u32						= 1;
 		var Released: u32						= 2;
 		var Text: u32							= 3;
+	};
+	// The mouse, in characters of the screen. Its buffer is read as the keyboard's: a word at EventPop
+	// takes out the oldest event (0: none), and EventPosition is then where it was. An event: bits 0-15
+	// the code, 16-26 the keyboard's modifiers, 27-29 the kind (MouseEventKinds).
+	const MouseRegisters: struct {
+		var ID: u32								= MemoryLayout.Mouse + 0x0000;	// read-only: MouseID
+		var Position: u32						= MemoryLayout.Mouse + 0x0004;	// (column << 16) | row
+		var Buttons: u32						= MemoryLayout.Mouse + 0x0008;	// the ones down (bit: MouseButtons - 1)
+		var EventCount: u32						= MemoryLayout.Mouse + 0x000C;
+		var EventPop: u32						= MemoryLayout.Mouse + 0x0010;
+		var EventPosition: u32					= MemoryLayout.Mouse + 0x0014;
+		var EventsDropped: u32					= MemoryLayout.Mouse + 0x0018;
+		var Control: u32						= MemoryLayout.Mouse + 0x001C;	// write 1 (supervisor): emptied, EventsDropped 0
+	};
+	const MouseID: u32							= 0x4D4F5530;	// "MOU0"
+	const MouseEventKinds: struct {
+		var Pressed: u32						= 1;			// the code: the button
+		var Released: u32						= 2;
+		var Moved: u32							= 3;			// the code: the buttons down
+		var Wheel: u32							= 4;			// the code: steps, signed (> 0: up)
+	};
+	const MouseButtons: struct {
+		var Left: u32							= 1;
+		var Right: u32							= 2;
+		var Middle: u32							= 3;
 	};
 	// The serial port: a byte stream from (and to) what the machine config's "serial" binds to it
 	// (other/info/dragon.html#vm-serial). Words; writable in supervisor mode only.

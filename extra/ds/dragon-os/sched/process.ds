@@ -83,7 +83,10 @@ namespace proc {
 		var wake_time: u32;
 		var wait_pid: i32;
 		var wait_out: u32;
-		var key_kinds: u32;                     // blocked in ReadKey: the events it wants (input::WANT_*)
+		var key_kinds: u32;                     // blocked in ReadKey or ReadInput: the events it wants (input::WANT_*)
+		var input_out: u32;                     // blocked in ReadInput: where its event goes (checked; 0: ReadKey)
+		var input_timed: bool;                  // blocked in ReadInput: only until wake_time
+		var wants_mouse: bool;                  // it has asked for mouse events (the others never get any)
 		var random: ProcessRandom;              // Random / RandomF32 / SeedRandom: its own generator
 		var files: vfs::OpenFile*[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...; null: a free fd)
 		var tty_buffer: u32;					// Blocked, Tty: where the line goes (checked when Read was called) ...

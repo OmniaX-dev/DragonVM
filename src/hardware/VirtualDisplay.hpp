@@ -133,12 +133,22 @@ namespace dragon
 
 				void onUpdate(void) override;
 
+				// The machine's mouse: the pointer over the screen's characters.
+				void onMousePressed(const ogfx::gui::Event& event) override { mouse_button(event, true); }
+				void onMouseReleased(const ogfx::gui::Event& event) override { mouse_button(event, false); }
+				void onMouseMoved(const ogfx::gui::Event& event) override { mouse_move(event); }
+				void onMouseDragged(const ogfx::gui::Event& event) override { mouse_move(event); }
+				void onMouseScrolled(const ogfx::gui::Event& event) override;
+
 			public:
 				// lines (1) + rows x (length (1) + columns cells (4)) + buffer length (1) + columns
 				// characters + pending redraw / VSync (1: bit 0 redraw, bit 1 VSync)
 				inline static size_t getStateSize(void) { return 1 + cast<size_t>(getRows()) * (1 + getColumns() * 4) + 1 + getColumns() + 1; }
 
 			private:
+				void mouse_move(const ogfx::gui::Event& event);
+				void mouse_button(const ogfx::gui::Event& event, bool down);
+
 				void __redraw_screen(void);
 				void to_cells(void);
 				void enter_text_mode(void);

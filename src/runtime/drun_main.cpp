@@ -166,6 +166,26 @@ static void typeKeys(void)
 	s_keysPending = false;
 }
 
+// --mouse: what the mouse did before the program starts: "m<column>,<row>" (moved there),
+// "d<button>", "u<button>" (down, up), "w<steps>" (the wheel), separated by semicolons.
+static void useMouse(const std::string& events)
+{
+	std::istringstream in(events);
+	for (std::string e; std::getline(in, e, ';');)
+	{
+		if (e.empty())
+			continue;
+		const size_t comma = e.find(',');
+		const i32 first = std::atoi(e.c_str() + 1);
+		if (e[0] == 'm' && comma != std::string::npos)
+			DragonRuntime::vMouse.move(cast<u32>(first), cast<u32>(std::atoi(e.c_str() + comma + 1)));
+		else if (e[0] == 'd' || e[0] == 'u')
+			DragonRuntime::vMouse.button(cast<u32>(first), e[0] == 'd');
+		else if (e[0] == 'w')
+			DragonRuntime::vMouse.wheel(cast<f32>(first));
+	}
+}
+
 static bool step(u64& cycles)
 {
 	DragonRuntime::cycle();			// (every core: its errors stop the run below)
@@ -215,6 +235,8 @@ static void usage(void)
 				 "  --keys <text>          Typed before the program starts, into the keyboard's buffer (each\n"
 				 "                         character: a press, its text, a release; no interrupts)\n"
 				 "  --keys-at <cycles>     Type --keys when the machine reaches this many cycles instead\n"
+				 "  --mouse <events>       What the mouse did before the program starts: m<column>,<row> moved,\n"
+				 "                         d<button> and u<button> down and up, w<steps> the wheel (\"m3,4;d1;u1\")\n"
 				 "  --unix-time <seconds>  The Unix time at the start (the Timer's UnixTime; default: the host's\n"
 				 "                         clock), then running on with the machine's time\n"
 				 "  -- <arguments>         The program's arguments (main(argc, argv); argv[0] is its path)\n"
@@ -228,7 +250,7 @@ int main(int argc, char** argv)
 		usage();
 		return argc < 2 ? 2 : 0;
 	}
-	std::string config = argv[1], programPath, netFolder, sharedFolder, cpuModel;
+	std::string config = argv[1], mouseEvents, programPath, netFolder, sharedFolder, cpuModel;
 	bool sharedWritable = false;
 	i64 at = -1;
 	bool boot = false, quiet = false, screen = false, drxEvents = false, userMode = false, linkLog = false;
@@ -273,6 +295,7 @@ int main(int argc, char** argv)
 		else if (a == "--user") userMode = true;
 		else if (a == "--unix-time") unixTime = (i64)std::strtoull(l_value().c_str(), nullptr, 0);
 		else if (a == "--keys") { s_keys = l_value(); s_keysPending = true; }
+		else if (a == "--mouse") mouseEvents = l_value();
 		else if (a == "--keys-at") s_keysAt = std::strtoull(l_value().c_str(), nullptr, 0);
 		else if (a == "--vsync") vsyncCycles = (i64)std::strtoull(l_value().c_str(), nullptr, 0);
 		else if (a == "--max-cycles") maxCycles = std::strtoull(l_value().c_str(), nullptr, 0);
@@ -333,6 +356,7 @@ int main(int argc, char** argv)
 		DragonRuntime::vTimer.setTimeSource(hw::VirtualTimer::eTimeSource::MachineTime, config.clock_rate_sec);
 		if (unixTime >= 0)
 			DragonRuntime::vTimer.setUnixTime(cast<u32>(unixTime));
+		useMouse(mouseEvents);
 		if (s_keysPending && s_keysAt == 0)
 			typeKeys();		// (before the program starts)
 		s_vsyncCycles = (vsyncCycles >= 0 ? (u64)vsyncCycles

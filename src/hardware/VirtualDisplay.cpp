@@ -88,6 +88,45 @@ namespace dragon
 			TextConsoleCanvas::onUpdate();
 		}
 
+		void VirtualDisplay::mouse_move(const ogfx::gui::Event& event)
+		{
+			const Rectangle bounds = getCanvasDisplayBounds();
+			if (bounds.w <= 0 || bounds.h <= 0)
+				return;
+			// (Outside of the screen, while a button is down: the nearest character.)
+			f32 x = (event.mouse->position_x - bounds.x) / bounds.w * 2 - 1;
+			f32 y = (event.mouse->position_y - bounds.y) / bounds.h * 2 - 1;
+			if (isCRTEffectEnabled())
+			{
+				// The glass is curved: what is seen at a place isn't the character that would be there
+				// (the same as warp() in ogfx's crt.frag.hlsl).
+				const f32 curvature = getCRTParams().curvature;
+				const f32 flatX = x;
+				x *= 1 + curvature * y * y;
+				y *= 1 + curvature * flatX * flatX;
+			}
+			x = (x + 1) / 2 * cast<f32>(getColumns());
+			y = (y + 1) / 2 * cast<f32>(getRows());
+			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, getColumns() - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, getRows() - 1)), VirtualKeyboard::currentModifiers());
+		}
+
+		void VirtualDisplay::mouse_button(const ogfx::gui::Event& event, bool down)
+		{
+			using eButton = ogfx::MouseEventData::eButton;
+			const eButton button = event.mouse->button;
+			mouse_move(event);
+			if (button == eButton::None)
+				return;
+			const u32 number = (button == eButton::Left ? VirtualMouse::tButtons::Left : (button == eButton::Right ? VirtualMouse::tButtons::Right : VirtualMouse::tButtons::Middle));
+			DragonRuntime::vMouse.button(number, down, VirtualKeyboard::currentModifiers());
+		}
+
+		void VirtualDisplay::onMouseScrolled(const ogfx::gui::Event& event)
+		{
+			mouse_move(event);
+			DragonRuntime::vMouse.wheel(event.mouse->scrollAmount.y, VirtualKeyboard::currentModifiers());
+		}
+
 		void VirtualDisplay::update(void)
 		{
 			auto& mem = DragonRuntime::memMap;

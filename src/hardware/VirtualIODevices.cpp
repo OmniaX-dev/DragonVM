@@ -803,31 +803,127 @@ namespace dragon
 
 		VirtualMouse::VirtualMouse(void)
 		{
+			m_image.assign(data::MemoryMapAddresses::Mouse_End - data::MemoryMapAddresses::Mouse_Start + 1, 0x00);
+		}
+
+		void VirtualMouse::reset(void)
+		{
+			m_events.clear();
+			m_position = 0;
+			m_buttons = 0;
+			m_eventPosition = 0;
+			m_lastEvent = 0;
+			m_dropped = 0;
+			m_wheel = 0;
+		}
+
+		void VirtualMouse::push(u32 kind, u16 code, u16 modifiers)
+		{
+			const tEvent event { (kind << 27) | (cast<u32>(modifiers & 0x07FF) << 16) | code, m_position };
+			if (kind == tEventKinds::Moved && !m_events.empty() && m_events.back().event == event.event)
+				m_events.back() = event;
+			else if (m_events.size() >= BufferCapacity)
+				m_dropped++;
+			else
+				m_events.push_back(event);
+			DragonRuntime::raiseInterrupt(data::InterruptCodes::MouseEvent);
+		}
+
+		void VirtualMouse::move(u32 column, u32 row, u16 modifiers)
+		{
+			const u32 position = (column << 16) | (row & 0xFFFF);
+			if (!m_inputEnabled || position == m_position)
+				return;
+			m_position = position;
+			push(tEventKinds::Moved, cast<u16>(m_buttons), modifiers);
+		}
+
+		void VirtualMouse::button(u32 button, bool down, u16 modifiers)
+		{
+			const u32 bit = 1u << (button - 1);
+			if (!m_inputEnabled || button < tButtons::Left || button > tButtons::Middle || ((m_buttons & bit) != 0) == down)
+				return;
+			m_buttons ^= bit;
+			push(down ? tEventKinds::Pressed : tEventKinds::Released, cast<u16>(button), modifiers);
+		}
+
+		void VirtualMouse::wheel(f32 steps, u16 modifiers)
+		{
+			if (!m_inputEnabled)
+				return;
+			m_wheel += steps;
+			const i32 whole = cast<i32>(m_wheel);
+			if (whole == 0)
+				return;
+			m_wheel -= cast<f32>(whole);
+			push(tEventKinds::Wheel, cast<u16>(cast<i16>(std::clamp(whole, -100, 100))), modifiers);
+		}
+
+		void VirtualMouse::enableInput(bool enable)
+		{
+			for (u32 b = tButtons::Left; !enable && b <= tButtons::Middle; b++)
+				button(b, false);
+			m_inputEnabled = enable;
+		}
+
+		u32 VirtualMouse::read_register(u32 reg)
+		{
+			switch (reg)
+			{
+				case tRegisters::ID: return IDValue;
+				case tRegisters::Position: return m_position;
+				case tRegisters::Buttons: return m_buttons;
+				case tRegisters::EventCount: return cast<u32>(m_events.size());
+				case tRegisters::EventPop: return m_lastEvent;
+				case tRegisters::EventPosition: return m_eventPosition;
+				case tRegisters::EventsDropped: return m_dropped;
+				default: return 0;
+			}
 		}
 
 		i8 VirtualMouse::read8(u32 addr)
 		{
-			return 0x00;
+			return cast<i8>(read_register(addr & ~3u) >> ((3 - (addr & 3)) * 8));		// (big endian; takes no event)
 		}
 
 		i32 VirtualMouse::read32(u32 addr)
 		{
-			return 0x00000000;
+			if (addr == tRegisters::EventPop)
+			{
+				if (m_events.empty())
+					return 0;
+				m_lastEvent = m_events.front().event;
+				m_eventPosition = m_events.front().position;
+				m_events.pop_front();
+			}
+			return cast<i32>(read_register(addr));
 		}
 
 		i8 VirtualMouse::write8(u32 addr, i8 value)
 		{
-			return 0x00;
+			return value;		// (words only)
 		}
 
 		i32 VirtualMouse::write32(u32 addr, i32 value)
 		{
-			return 0x00000000;
+			if (!DragonRuntime::running().isSupervisor())
+			{
+				data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write word to the mouse in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
+				return 0;
+			}
+			if (addr == tRegisters::Control && (value & 1) != 0)
+			{
+				m_events.clear();
+				m_dropped = 0;
+			}
+			return value;
 		}
 
 		ostd::ByteStream* VirtualMouse::getByteStream(void)
 		{
-			return nullptr;
+			for (u32 reg = 0; reg < m_image.size(); reg += 4)
+				bytes::write32(m_image, reg, cast<i32>(read_register(reg)));
+			return &m_image;
 		}
 
 

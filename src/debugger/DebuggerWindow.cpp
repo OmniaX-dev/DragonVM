@@ -618,6 +618,7 @@ namespace dragon
 			return;
 		// The machine gets the keys only while it runs and its screen has the focus.
 		DragonRuntime::vKeyboard.enableInput(m_debugger.isRunning() && m_display.isFocused());
+		DragonRuntime::vMouse.enableInput(m_debugger.isRunning());
 		m_display.setVisible(!m_debugger.data().args.hide_virtual_display);
 		m_refreshTimer += delta;
 		if (!m_pendingCommands.empty() && !m_debugger.isRunning())

@@ -260,9 +260,9 @@ namespace dragon
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::Mouse_Start, true, 4).cpp_str());
 			out.p(" to ");
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::Mouse_End, true, 4).cpp_str());
-			out.p(" (remap=false)").nl();
+			out.p(" (remap=true)").nl();
 		}
-		memMap.mapDevice(vMouse, dragon::data::MemoryMapAddresses::Mouse_Start, dragon::data::MemoryMapAddresses::Mouse_End, false, "Mouse");
+		memMap.mapDevice(vMouse, dragon::data::MemoryMapAddresses::Mouse_Start, dragon::data::MemoryMapAddresses::Mouse_End, true, "Mouse");
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vTimer: ");
@@ -516,6 +516,7 @@ namespace dragon
 		intVec.reset();
 		vGraphicsInterface.reset();
 		vKeyboard.resetState();
+		vMouse.reset();
 		vTimer.reset();
 		vRandom.autoSeed();
 		vCPUControl.reset();
