@@ -79,7 +79,7 @@ sub reading() {
 	check(31, open("/a.txt", 0) == std::FileErrors.BadMode and open("/a.txt", std::fs::OpenMode.Read | std::fs::OpenMode.Create) == std::FileErrors.BadMode);
 	check(32, open("/leak.txt", std::fs::OpenMode.Read) < 0);
 	check(33, run(99, "/") == std::SystemErrors.InvalidArgument and run(0, "/") == std::SystemErrors.InvalidArgument);
-	check(34, run(dr::SharedFolderCommands.Stat, cast<string>(0x010007C0), &g_info) == std::SystemErrors.BadAddress);
+	check(34, run(dr::SharedFolderCommands.Stat, cast<string>(0x01000800), &g_info) == std::SystemErrors.BadAddress);		// (no device there)
 	// Too many at once, and all of them closed again.
 	var n: i32 = 0;
 	var first: i32 = 0;

@@ -18,7 +18,7 @@ namespace std {
     // A ProcessInfo's state (the kernel's proc::ProcessState: the same values).
     enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
     // What a Blocked process waits for (the kernel's proc::BlockReason).
-    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6 };
+    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7 };
 
 	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
 	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
@@ -446,6 +446,39 @@ namespace std::net {
 		var received: u32;					// bytes that have arrived so far
 		var error: i32;						// Failed: a NetErrors
 		var type: u8[64];					// the Content-Type, 0 terminated
+	};
+}
+
+// Host calls: a program of the host (a service, as dsc) works for a program of DragonOS
+// (HostOpen). A call is an fd: Read gives the service's next message (all of it: the buffer has
+// MaxMessage bytes), Write sends it one, Close ends it (and the host's program). The messages:
+// src/tools/HostCall.hpp, and std::host::run in libstd, which does all of it.
+namespace std::host {
+	// HostOpen's argument. (The device reads it as it is: src/hardware/HostCall.hpp.)
+	struct Request {
+		var service: u32;					// its name, and how many bytes (at most MaxName - 1)
+		var service_size: u32;
+		var arguments: u32;					// each ended by a 0 (at most MaxArguments bytes in all)
+		var arguments_size: u32;
+		var cwd: u32;						// where the relative paths start (at most dr::fs::MaxPath)
+		var cwd_size: u32;
+	};
+	const MaxName: u32 = 32;
+	const MaxArguments: u32 = 16384;
+	const MaxMessage: u32 = 65536;
+	const MaxData: u32 = 65024;				// a Read's or Write's bytes, at most (MaxMessage - 512)
+	const MaxCalls: u32 = 4;				// at once, in the whole system
+
+	// The messages' kinds (their first byte).
+	const Kinds: struct {
+		var Stat: u8 = 'S';
+		var Read: u8 = 'R';
+		var Write: u8 = 'W';
+		var MakeDirs: u8 = 'M';
+		var Out: u8 = 'O';
+		var Err: u8 = 'E';
+		var Exit: u8 = 'X';
+		var Answer: u8 = 'a';
 	};
 }
 

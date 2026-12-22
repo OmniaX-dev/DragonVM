@@ -58,7 +58,11 @@
 	"shared_folder": {
 		"path": "/home/sylar/Desktop/",
 		"writable": true
-	}
+	},
+
+	// Programs of this computer (next to dvm) that DragonOS's programs may use: with dsc, DragonOS's
+	// /bin/dsc compiles there, with DragonOS's files. Only these names; the guest can't name a path.
+	"host_call": { "services": ["dsc"] }
 
 	// A folder of this computer that DragonOS sees as /mnt/host. Without "writable" it can only read.
 	// (Not a folder in bin/: "./build release" deletes that. From bin/config, this is next to bin/.)

@@ -129,6 +129,15 @@ namespace std {
 		var Failed: i32 = -195;				// the device couldn't do it (the host's library)
 	};
 
+	// Group 7: host calls (std::host; the host call device gives these codes itself:
+	// src/hardware/HostCall.hpp).
+	const HostErrors: struct {
+		var Disabled: i32 = -225;			// the machine file lists no services ("host_call")
+		var NoService: i32 = -226;			// not one of them, or the host has no such program
+		var StartFailed: i32 = -227;		// the host couldn't start it
+		var BadMessage: i32 = -228;			// a message that isn't one (std::host::run)
+	};
+
 	// The error's description ("not found"); "ok" for Ok (and for the values >= 0 that some subs
 	// return on success).
 	sub error_name(var error: i32) -> string {
@@ -193,6 +202,11 @@ namespace std {
 			"wrong signature", "not a valid public key", "the crypto device failed"
 		};
 
+		const HostErrorNames: string[] = {
+			"no host calls (the machine file's host_call)", "no such service on the host",
+			"the host couldn't start it", "not a host call message"
+		};
+
 		// Group number → its names (and their count) and the group's own name. null: no such group.
 		sub error_group(var group: u32, var out_count: u32*, var out_group_name: string*) -> string* {
 			var names: string* = null;
@@ -205,6 +219,7 @@ namespace std {
 			else if (group == 4) { names = ExecErrorNames; count = sizeof(ExecErrorNames) / sizeof(string); group_name = "program loading"; }
 			else if (group == 5) { names = NetErrorNames; count = sizeof(NetErrorNames) / sizeof(string); group_name = "network"; }
 			else if (group == 6) { names = CryptoErrorNames; count = sizeof(CryptoErrorNames) / sizeof(string); group_name = "crypto"; }
+			else if (group == 7) { names = HostErrorNames; count = sizeof(HostErrorNames) / sizeof(string); group_name = "host call"; }
 			if (out_count)
 				*out_count = count;
 			if (out_group_name)

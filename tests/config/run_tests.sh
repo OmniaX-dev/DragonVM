@@ -65,5 +65,9 @@ test_file "read_only" no 'read_only: must be true or false' "{ $BASE, \"disks\":
 test_file "shared folder" yes "" "{ $BASE, $DISK, \"shared_folder\": { \"path\": \"/tmp\", \"writable\": true } }"
 bad "shared folder without path" 'shared_folder.path: is missing' '"shared_folder": { "writable": true }'
 bad "shared folder writable" 'shared_folder.writable: must be true or false' '"shared_folder": { "path": "/tmp", "writable": "yes" }'
+test_file "host call" yes "" "{ $BASE, $DISK, \"host_call\": { \"services\": [\"dsc\", \"my-tool_2\"] } }"
+bad "host call path" 'host_call.services[0]: must be a program'"'"'s name (a-z, 0-9, - and _), as dsc' '"host_call": { "services": ["../dsc"] }'
+bad "host call capitals" 'host_call.services[1]: must be a program'"'"'s name (a-z, 0-9, - and _), as dsc' '"host_call": { "services": ["dsc", "DSC"] }'
+bad "host call not a list" 'host_call.services: must be' '"host_call": { "services": "dsc" }'
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

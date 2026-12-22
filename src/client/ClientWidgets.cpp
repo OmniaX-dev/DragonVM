@@ -529,6 +529,7 @@ namespace dragon
 		const auto& s = machine->file.settings;
 		auto l_file = [](const String& path) { return String(std::filesystem::path(path.cpp_str()).filename().string()); };
 		auto l_yes = [](bool value) { return String(value ? "Yes" : "No"); };
+		auto l_list = [](const stdvec<String>& names) { String text = ""; for (const auto& n : names) text.add(text == "" ? "" : ", ").add(n); return text == "" ? String("none") : text; };
 		String extensions = "";
 		for (const auto& [on, name] : { std::pair { s.extmov, "extmov" }, { s.extalu, "extalu" }, { s.extfpu, "extfpu" } })
 		{
@@ -563,7 +564,8 @@ namespace dragon
 			{ "Allowed", s.network == "off" ? String("-") : s.networkAllow.empty() ? String("every public address") : String("").add(cast<u64>(s.networkAllow.size())).add(s.networkAllow.size() == 1 ? " entry" : " entries") } } });
 		m_cards.push_back({ eSettingsPage::Sharing, "Sharing", {
 			{ "Clipboard", l_yes(s.clipboardShared) },
-			{ "Folder", s.sharedFolder == "" ? String("none") : l_file(machine->file.resolve(s.sharedFolder)).add(s.sharedFolderWritable ? "" : "  (read only)") } } });
+			{ "Folder", s.sharedFolder == "" ? String("none") : l_file(machine->file.resolve(s.sharedFolder)).add(s.sharedFolderWritable ? "" : "  (read only)") },
+			{ "Host calls", l_list(s.hostServices) } } });
 		m_cards.push_back({ eSettingsPage::Serial, "Serial port", {
 			{ "Bound to", s.serial == "midi" ? String("MIDI: ").add(s.serialDevice) : String("nothing") } } });
 	}

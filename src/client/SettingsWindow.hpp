@@ -198,5 +198,6 @@ namespace dragon
 			FieldInput m_sharedFolder { getWindow() };
 			ToolButton m_sharedBrowse { getWindow() };
 			ToolCheck m_sharedWritable { getWindow() };
+			FieldInput m_hostServices { getWindow() };
 	};
 }

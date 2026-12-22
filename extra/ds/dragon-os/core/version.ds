@@ -5,4 +5,4 @@
 // Shown when it starts and on the panic screen, and programs read it from /dev/version. The build reads
 // it from here (cmake/KernelPackage.cmake): it's the kernel's file name in /boot/kernels, so this line has to
 // stay as it is.
-const KERNEL_RELEASE: string = "DragonOS 0.8.0";
+const KERNEL_RELEASE: string = "DragonOS 0.9.0";

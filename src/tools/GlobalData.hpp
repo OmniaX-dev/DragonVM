@@ -92,6 +92,8 @@ namespace dragon
 
 				inline static constexpr u64 SharedFolder_InvalidAddress          =             0xF100000000000000;
 
+				inline static constexpr u64 HostCall_InvalidAddress              =             0xF200000000000000;
+
 		};
 
 		class ErrorHandler
@@ -171,7 +173,11 @@ namespace dragon
 				inline static constexpr u32 SharedFolder_Start = 0x01000780;
 				inline static constexpr u32 SharedFolder_End   = 0x010007BF;
 
-				// 0x010006F0 - 0x010006FF, 0x010007C0 - 0x0100087F: unused (the old MBR zone; the
+				// The host call device (see hw::interface::HostCall): programs of the host, for the guest.
+				inline static constexpr u32 HostCall_Start = 0x010007C0;
+				inline static constexpr u32 HostCall_End   = 0x010007FF;
+
+				// 0x010006F0 - 0x010006FF, 0x01000800 - 0x0100087F: unused (the old MBR zone; the
 				// BIOS loads the boot loader at Memory_Start).
 
 				inline static constexpr u32 DiskInterface_Start = 0x01000880;

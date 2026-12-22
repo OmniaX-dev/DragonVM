@@ -27,6 +27,7 @@
 #include(../dev/video_dev.ds)
 #include(../dev/serial_dev.ds)
 #include(../dev/net_dev.ds)
+#include(../dev/host_dev.ds)
 #include(../dev/crypto_dev.ds)
 #include(../dev/tty_dev.ds)
 #include(../dev/version_dev.ds)
@@ -254,6 +255,8 @@ namespace vfs {
 			serial::close(p);
 		else if (f->device == Devices.Net)
 			net::close(f->mode);
+		else if (f->device == Devices.Host)
+			host::close(f->mode);
 		else if (f->device == Devices.Hash)
 			crypto::close(f->mode);
 		f->kind = FileKind.None;
@@ -317,6 +320,20 @@ namespace vfs {
 		return set_file(p, fd, f, FileKind.Device, Devices.Net, cast<u32>(channel));
 	}
 
+	// HostOpen(request: std::host::Request*) -> fd: starts the host's program (host_dev.ds).
+	sub sys_host_open(var request: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var fd: u32 = 0;
+		var f: OpenFile* = null;
+		var r: i32 = find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
+		var channel: i32 = host::open(p, request);
+		if (channel < 0)
+			return channel;
+		return set_file(p, fd, f, FileKind.Device, Devices.Host, cast<u32>(channel));
+	}
+
 	// HashOpen(algorithm: std::crypto::Algorithms) -> fd (crypto_dev.ds).
 	sub sys_hash_open(var algorithm: u32) -> i32 {
 		var p: proc::Process* = proc::g_current;
@@ -357,6 +374,8 @@ namespace vfs {
 				return serial::read(proc::g_current, f->mode, buffer, size, flags);
 			if (f->device == Devices.Net)
 				return net::read(proc::g_current, f->mode, buffer, size, flags);
+			if (f->device == Devices.Host)
+				return host::read(proc::g_current, f->mode, buffer, size, flags);
 			if (f->device == Devices.Hash)
 				return crypto::read(f->mode, buffer, size);
 			if (f->device == Devices.Tty)
@@ -385,6 +404,8 @@ namespace vfs {
 				return serial::write(proc::g_current, f->mode, data, size);
 			if (f->device == Devices.Net)
 				return std::FileErrors.NotSupported;	// (the body went with the request)
+			if (f->device == Devices.Host)
+				return host::write(proc::g_current, f->mode, data, size);
 			if (f->device == Devices.Hash)
 				return crypto::write(f->mode, data, size);
 			if (f->device == Devices.Tty)
@@ -471,7 +492,7 @@ namespace vfs {
 			return net::ioctl(proc::g_current, f->mode, command, arg);
 		if (f->device == Devices.Tty)
 			return tty::ioctl(proc::g_current, command, arg);
-		if (f->device == Devices.Hash or is_text_device(f->device))
+		if (f->device == Devices.Hash or f->device == Devices.Host or is_text_device(f->device))
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}

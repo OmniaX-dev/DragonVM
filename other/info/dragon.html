@@ -451,7 +451,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `/boot/kernels` | [The kernels](#arc/the-kernel), each with its version as the name |
 | `/boot/dinit` | [The first process](#os-boot/dinit) |
 | `/bin` | Programs |
-| `/lib` | [Shared libraries](#os-dynamic) |
+| `/lib` | [Shared libraries](#os-dynamic) (`.drl`), and the same libraries for [`dsc`](#os-list/dsc) (`.dlib`) |
 | `/home` | Files of programs |
 | `/etc/fstab` | [What is mounted at every start](#os-list/etc-fstab) |
 | `/etc/cmdline` | [The kernel's arguments](#os-vfs/dev-cmdline) |
@@ -2543,6 +2543,7 @@ The options of `dsc`, grouped by purpose. Output formats and libraries have thei
 | `--save-disassembly <dir or file>` | saves the debugger's disassembly, with the source lines |
 | `--verbose` | prints the program's size and relocations |
 | `-Wa,<opt>[,<opt>...]` | passes options to the assembler |
+| `--host-call <cwd> …` | (first, and only from `dvm`) runs as a [host call](#vm-hostcall) service: every file is the guest's, asked for in messages. What [DragonOS's `dsc`](#os-list/dsc) uses |
 
 ::: -O: optimization
 With `-O`, each sub is compiled twice. The first pass finds the scalar locals and parameters (integers, bools, floats, pointers, enums) whose address is never taken, and how often each is used, counting uses inside loops more; the second pass keeps the most used ones in CPU registers instead of memory, letting variables whose lifetimes don't overlap share a register. A final pass removes copies between registers that aren't needed. Optimized programs are smaller and noticeably faster; the debugger still shows variables kept in registers. Code written in low blocks is never changed, and registers it names are never used for variables.
@@ -2952,7 +2953,8 @@ The address space is 256 MiB, and it's divided between the BIOS, the devices and
 0x01000740 – 0x0100075F | Crypto device | [Crypto device](#vm-crypto)
 0x01000760 – 0x0100077F | Clipboard | [Clipboard](#vm-clipboard)
 0x01000780 – 0x010007BF | Shared folder | [Shared folder](#vm-shared)
-- | 0x010007C0 – 0x0100087F: unmapped
+0x010007C0 – 0x010007FF | Host calls | [Host calls](#vm-hostcall)
+- | 0x01000800 – 0x0100087F: unmapped
 0x01000880 – 0x010008FF | Disk interface | [Disks](#vm-disk)
 0x01000900 – 0x010009FF | Video card | Its registers; the video memory isn't visible to the CPU. [Video](#vm-video)
 0x01000A00 – 0x01000A3F | Serial port | [Serial port](#vm-serial)
@@ -4756,6 +4758,103 @@ It could show the folder as a partition, so that the kernel wouldn't notice a di
 The test is `tests/shared_folder/run_tests.sh`.
 </script>
 
+<script type="text/x-dsdoc" data-part="vm" data-id="vm-hostcall" data-group="Devices" data-title="Host calls">
+A program of the guest has a program of the host, a **service**, do some work for it: the host's `dsc` compiles for DragonOS's [`dsc`](#os-list/dsc), in a fraction of the time. The service works with the guest's files. It asks for each one, and the guest answers. So everything it reads and writes is where the guest program sees it: in `/home`, on another disk, or in `/mnt/host`.
+
+```text
+/home > dsc hello.ds --dynamic -O
+/home > ./hello.drx
+```
+
+## Turning it on
+
+In the [machine file](#vm-config), the services the guest may start:
+
+```json
+"host_call": { "services": ["dsc"] }
+```
+
+A service is a program next to `dvm` (`dsc.exe` on Windows), and the guest only names it: `dsc` is allowed, `../dsc` and `/usr/bin/dsc` aren't names. Without `host_call` there are none, which is the default. The [client](#vm-client) has the list in the *Sharing* page.
+
+> A service runs as you, with your rights. Only list programs that do nothing but what the protocol below lets them: the host's files are out of their reach because they ask the guest for everything. `dsc` is one of them: its options that would write on the host (`--save-disassembly`, `-Wa,…`) are refused in this mode.
+
+## How a call goes
+
+```map
+1. Open | The guest gives the service's name, its arguments and its working directory | dvm starts `<service> --host-call <cwd> <arguments…>`, and gives a channel.
+2. Messages | Receive and Send, on the channel | The service asks for files (Stat, Read, Write, MakeDirs) and prints (Out, Err); the guest answers each request. Neither side waits for the other in the machine: the CPU runs on.
+3. Exit | The service ends | dvm adds an Exit message with its exit code, then the channel has nothing more: Receive gives 0.
+4. Close | The guest | The channel is free again. A service that still runs is ended.
+```
+
+The host's program runs on its own: the machine doesn't stop while it works, and other programs of the guest keep running. In DragonOS, the program that called waits in a system call (see [`std::host`](#std-host)).
+
+## Registers
+
+At `0x010007C0`, words, writable in supervisor mode only:
+
+| Offset | `dr::HostCallRegisters` | | |
+|---|---|---|---|
+| `0x00` | `ID` | R | `0x48434C30`, "HCL0" |
+| `0x04` | `Status` | R | Bit 0, `On`: the machine file lists services |
+| `0x08` | `Command` | RW | Writing it runs a command |
+| `0x0C` | `Channel` | RW | Its parameters |
+| `0x10` | `Address` | RW | |
+| `0x14` | `Size` | RW | |
+| `0x18` | `Result` | R | What the last command returned. Negative: an [error code](#err-codes) |
+| `0x1C` | `Ready` | R | Bit *n*: channel *n* has a message, or its end |
+| `0x20` | `Writable` | R | Bit *n*: channel *n* takes a message |
+| `0x24` | `ChannelCount` | R | 4 |
+| `0x28` | `MaxMessage` | R | 65536: the largest message, either way |
+
+A command is done when the write to `Command` returns. Nothing waits: a message that isn't there yet, or one that doesn't fit, is `WouldBlock`. `Ready` and `Writable` tell when to try again.
+
+| Command | | Parameters | Result |
+|---|---|---|---|
+| 1 | Open | `Address`: the layout below | The channel |
+| 2 | Send | `Channel`, `Address`, `Size`: a message | 0 |
+| 3 | Receive | `Channel`, `Address`, `Size`: the room there | The message's size. 0: the end. `TooLong`: it needs more room, nothing was taken |
+| 4 | Close | `Channel` | 0 |
+
+Open's layout: three addresses, each with a size after it (words): the service's name (at most 31 bytes), the arguments (each with a 0 after it, 16 KiB at most) and the working directory (an absolute path of the guest). Everything has to be in the RAM.
+
+| Error | | |
+|---|---|---|
+| `Disabled` | -225 | The machine file lists no services |
+| `NoService` | -226 | Not one of them, or its program isn't next to `dvm` |
+| `StartFailed` | -227 | The host couldn't start it |
+| `TooMany` | | 4 channels are open |
+
+A reset ends every service.
+
+## The messages
+
+A message is its kind, a letter, then its fields: words are big endian, paths are the guest's. A relative path starts from the working directory that Open gave, and `..` is taken out on the host's side, the way the guest's kernel would.
+
+| From the service | Fields | The guest's answer |
+|---|---|---|
+| `S` Stat | the path | The type (1 a file, 2 a directory, negative: an error), and the size |
+| `R` Read | the offset, the most bytes, the path | How many were read (negative: an error), and the bytes |
+| `W` Write | the offset, the path's size, the path, the bytes | How many were written. At offset 0 the file is made anew, empty |
+| `M` MakeDirs | the path | 0, with the directories above it made too |
+| `O`, `E` | the text | None: what the service prints, on its stdout and its stderr |
+| `X` Exit | the exit code | None. dvm's, the last one. Negative: the service crashed, or was ended |
+
+An answer is `a`, the result (a word), and the bytes that go with it. A Read or Write carries 65024 bytes at most: the service asks again for the rest.
+
+## Writing a service
+
+A service is any program that, started with `--host-call <cwd> <arguments…>`, speaks the messages on its stdin and stdout. Each message is a frame there: its size, a big endian word, then its bytes. What it writes on stderr reaches the guest as `E` messages, so a crash's message is seen too.
+
+In DragonVM's sources, `src/tools/HostCall.hpp` has the protocol and `src/tools/HostCallClient.cpp` a client for C++ programs. Its `start(cwd)` sends what is printed on `std::cout` and `std::cerr` as `O` and `E` messages, and makes the file layer that the compiler and the assembler read and write through (`src/tools/Files.hpp`) ask the guest. That is all `dsc` needed: its `main` calls it when the first argument is `--host-call`.
+
+::: Why the guest answers, and not the virtual disk
+The host could have read the guest's files from the disk image itself, with the DFS code it has. But the guest's kernel has that disk mounted and keeps parts of it in its cache, so the two would see different files. Other disks, a RAM disk or `/mnt/host` wouldn't be there at all. Asking the guest gives the service the files exactly as the guest program sees them, with its permissions.
+:::
+
+The test is `tests/host_call/run_tests.sh`.
+</script>
+
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-boot" data-group="Firmware and disks" data-title="The boot">
 From power-on to the first program. Every step is guest code; the machine's only part is to start the CPU at address 0.
 
@@ -5069,7 +5168,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
     "serial": { "backend": "midi", "device": "Digital Piano MIDI 1" },
     "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] },
     "clipboard": { "shared": true },
-    "shared_folder": { "path": "../shared", "writable": true }
+    "shared_folder": { "path": "../shared", "writable": true },
+    "host_call": { "services": ["dsc"] }
 }
 ```
 
@@ -5105,6 +5205,7 @@ Only `cmos` and one disk are required.
 | `clipboard.shared` | `false` | `true`: the guest's [clipboard](#vm-clipboard) is the host's, in both directions |
 | `shared_folder.path` | no folder | A folder of the host that the guest can use: [Shared folder](#vm-shared) |
 | `shared_folder.writable` | `false` | `true`: the guest can also change what's in it |
+| `host_call.services` | none | Programs next to `dvm` that the guest may start, by name (`a`-`z`, `0`-`9`, `-`, `_`): see [Host calls](#vm-hostcall) |
 
 ::: When something is wrong
 All problems are printed at once, each with its place:
@@ -5208,6 +5309,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `bin/dfs_test` | The file system, on the host |
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
+| `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for |
 | `bin/client_test` | The client's machine files and its list of machines |
 | `bin/net_policy_test` | What `network.allow` lets through |
 :::
@@ -5353,6 +5455,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `repo <command> <folder>` | Package repositories, below |
 | `print-disassembly -d <directory>` / `-f <file>` | Shows saved debug information |
 | `midi-devices` | The MIDI inputs of this computer, ready to paste into the [machine file](#vm-serial/binding-a-device) |
+| `dlib-strip <library.dlib> <out.dlib>` | A static library without the debugger's disassembly: a third of the size or less, and all that [DragonOS's `dsc`](#os-list/dsc) needs. The build makes them in `bin/ds-out/release/lib/guest` |
 
 ## dtools dfs
 
@@ -5604,6 +5707,17 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x010007A0` | Shared folder: `Offset` |
 | `0x010007A4` | Shared folder: `Flags` |
 | `0x010007A8` | Shared folder: `Result` |
+| `0x010007C0` | Host calls: `ID` |
+| `0x010007C4` | Host calls: `Status` |
+| `0x010007C8` | Host calls: `Command` |
+| `0x010007CC` | Host calls: `Channel` |
+| `0x010007D0` | Host calls: `Address` |
+| `0x010007D4` | Host calls: `Size` |
+| `0x010007D8` | Host calls: `Result` |
+| `0x010007DC` | Host calls: `Ready` |
+| `0x010007E0` | Host calls: `Writable` |
+| `0x010007E4` | Host calls: `ChannelCount` |
+| `0x010007E8` | Host calls: `MaxMessage` |
 | `0x01000880` | Disk: `Signal` (1) |
 | `0x01000881` | Disk: `Mode` (1) |
 | `0x01000882` | Disk: `Disk` (1) |
@@ -6171,7 +6285,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.8.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.9.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6482,7 +6596,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0601` | `ProcessList` | array of `ProcessInfo`, how many fit | how many processes there are | `process_list` |
 | `0x0602` | `Restart` | | only returns if it can't | `restart` |
 
-## Network, crypto, clipboard
+## Network, crypto, clipboard, host calls
 
 | Number | Call | Arguments | Result | Wrapper |
 |---|---|---|---|---|
@@ -6492,6 +6606,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0900` | `ClipboardCopy` | a text, its size | its size | `clipboard::set` |
 | `0x0901` | `ClipboardFetch` | | the size of the text that is there now | `clipboard::get` |
 | `0x0902` | `ClipboardPaste` | a buffer, its size, where to start in the text | the bytes copied | `clipboard::get` |
+| `0x0B00` | `HostOpen` | `host::Request*` | a descriptor: [host calls](#std-host). Since kernel 0.9.0 | `host::open`, `host::run` |
 
 ## Disks
 
@@ -6814,6 +6929,7 @@ while (running) {
 | `/bin/palette` | The 256 colors with their numbers. `r`, `g`, `b` change one, `a` moves them all: an example of a program with its own [palette](#std-console) |
 | `/bin/dcdemo` | What [dcurses](#dcurses) has: every widget, the themes, the mouse. `dcdemo paper` starts with another theme |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
+| `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 
 Their sources are in `extra/ds/user_programs`, and they're the best examples of how the libraries are used.
 
@@ -7101,6 +7217,23 @@ The last line always gets a newline at its end. Files with a 0 byte in them aren
 ::: What vim has and this doesn't
 Visual mode, registers, macros, `.`, `:s`, and settings.
 :::
+
+## dsc
+
+DScript programs are compiled in DragonOS too, with the same options as [on the host](#tc-dsc):
+
+```text
+dsc hello.ds                     hello.drx, with the libraries in it
+dsc hello.ds --dynamic -O        small: it uses /lib/libstd.drl, as DragonOS's programs do
+dsc main.ds -o /mnt/host/x.drx   anywhere: on another disk, in the host's folder
+dsc --help
+```
+
+The host's `dsc` does the work, through the [host call device](#vm-hostcall), so the machine file needs `"host_call": { "services": ["dsc"] }`. DragonVM's stock machine has it. A compile takes about as long as starting a program: the host's `dsc` asks for each file it needs, and DragonOS's `dsc` answers with DragonOS's own files. Paths start from the current directory, and the `#include`s and `#import`s are found as on the host.
+
+The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd and dcurses. dragon-sdk, for programs without DragonOS, isn't there.
+
+Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a file aren't there: they would write on the host.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-shell" data-group="Programs" data-title="The shell: wingsh">
@@ -7264,7 +7397,7 @@ Nothing in the source. When compiling with `--shared`, every access to a global 
 :::
 
 ::: How the build does it
-Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl` and `/lib/dcurses.drl`. Programs: `--dynamic -O`. The dragon-sdk is only ever static.
+Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl` and `/lib/dcurses.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
 :::
 </script>
 
@@ -8853,6 +8986,7 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [The network](#std-net) | `std::net` |
 | [Hashes and signatures](#std-crypto) | `std::crypto` |
 | [The clipboard](#std-clipboard) | `std::clipboard` |
+| [Host calls](#std-host) | `std::host` |
 | [Time](#std-time) | `std::time` |
 | [Random numbers](#core-misc/random-numbers) | `std::Random` |
 
@@ -9545,6 +9679,37 @@ With `"clipboard": { "shared": true }` in the machine file, it's the [host's cli
 Ctrl+V pastes it in the [shell](#os-shell) and in [hydra](#os-list/the-keys-of-hydra). A text that ends with `\n` is whole lines: hydra's `yy` copies that, and `p` puts such a text between lines.
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="std-host" data-group="libstd" data-title="Host calls">
+A program of the host does some work, as if it ran in DragonOS: it reads and writes this program's files, and what it prints is printed here. The machine file says which programs there are ([Host calls](#vm-hostcall)). DragonOS's [`dsc`](#os-list/dsc) is all of this:
+
+```ds
+var arguments: std::Vector<std::String>;
+var name: std::String("hello.ds");
+arguments.push(name);
+var code: i32 = std::host::run("dsc", arguments);   // as the host's dsc would end
+if (code < 0)
+    std::err.print("dsc: ").println(std::error_name(code));
+```
+
+| `std::host` | | Result |
+|---|---|---|
+| `run(service, arguments)` | Starts the service, with this program's working directory, and serves it until it ends | Its exit code, or an error |
+| `open(service, arguments, cwd)` | Only starts it | A descriptor |
+
+While `run` works, the program waits in a system call, and the others go on. A relative path the service names starts from the working directory. An answer's file operations are the program's own, with its permissions: the service can't do what the program couldn't.
+
+| Error | |
+|---|---|
+| `HostErrors.Disabled` | The machine file lists no services |
+| `HostErrors.NoService` | Not that one, or its program isn't next to `dvm` |
+| `HostErrors.StartFailed` | The host couldn't start it |
+| `HostErrors.BadMessage` | The service sent something that isn't a message |
+| `ProcessErrors.Terminated` | The service crashed, or was ended |
+| `SystemErrors.TooMany` | 4 calls run already, in the whole system |
+
+With `open`, the descriptor is the channel: `std::fs::read` gives the service's next message (waiting for it), `std::fs::write` sends one, `std::fs::close` ends the call. The messages are in [Host calls](#vm-hostcall/the-messages); `std::host::Kinds` has their letters, and `MaxMessage` the room one needs.
+</script>
+
 <script type="text/x-dsdoc" data-part="os" data-id="std-time" data-group="libstd" data-title="Time">
 | `std::time` | |
 |---|---|
@@ -10067,10 +10232,21 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −194 | `BadKey` | Not a valid public key |
 | −195 | `Failed` | The device couldn't do it |
 
+## HostErrors
+
+[Host calls](#std-host).
+
+| Code | Name | |
+|---|---|---|
+| −225 | `Disabled` | The machine file lists no services (`host_call`) |
+| −226 | `NoService` | Not one of them, or the host doesn't have its program |
+| −227 | `StartFailed` | The host couldn't start it |
+| −228 | `BadMessage` | Not a host call message |
+
 ::: Adding one
 In `libcore/src/errors.ds`. Each area has 32 codes, and the one with number `g` starts at −(32 × g + 1). Add the constant with the next free number, and its description at the end of the same area's list of names. Never change an existing number: compiled programs contain them.
 
-Some are also in the machine's C++ code (the file system, network and crypto device), which has to agree.
+Some are also in the machine's C++ code (the file system, network, crypto and host call devices), which has to agree.
 :::
 </script>
 

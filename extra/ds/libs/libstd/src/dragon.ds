@@ -15,3 +15,4 @@
 #include(os/net.ds)
 #include(os/crypto.ds)
 #include(os/clipboard.ds)
+#include(os/host.ds)

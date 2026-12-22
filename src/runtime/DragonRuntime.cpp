@@ -5,6 +5,7 @@
 #include "../hardware/SerialBackends.hpp"
 #include "../hardware/NetworkBackends.hpp"
 #include "../tools/DRX.hpp"
+#include "../tools/HostCall.hpp"
 #include <ostd/io/Memory.hpp>
 #include <ostd/utils/Time.hpp>
 
@@ -377,6 +378,34 @@ namespace dragon
 			out.fg(ostd::ConsoleColors::BrightYellow).p("      ").p(vSharedFolder.getFolder().string().c_str()).p(vSharedFolder.isWritable() ? "" : " (read only)").nl();
 		if (info.verboseLoad)
 		{
+			out.fg(ostd::ConsoleColors::Magenta).p("    vHostCall: ");
+			out.fg(ostd::ConsoleColors::BrightYellow);
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::HostCall_Start, true, 4).cpp_str());
+			out.p(" to ");
+			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::HostCall_End, true, 4).cpp_str());
+			out.p(" (remap=true)").nl();
+		}
+		memMap.mapDevice(vHostCall, dragon::data::MemoryMapAddresses::HostCall_Start, dragon::data::MemoryMapAddresses::HostCall_End, true, "HostCall");
+		{
+			std::vector<std::string> services;
+			for (const auto& service : machine_config.host_services)
+			{
+				if (!hostcall::isServiceName(service.cpp_str()))
+					out.fg(ostd::ConsoleColors::Yellow).p("Warning: host_call: not a service's name: ").p(service).reset().nl();
+				else
+					services.push_back(service.cpp_str());
+			}
+			vHostCall.setServices(services);
+			if (info.verboseLoad && !services.empty())
+			{
+				out.fg(ostd::ConsoleColors::BrightYellow).p("      Services:");
+				for (const auto& service : services)
+					out.p(" ").p(service);
+				out.nl();
+			}
+		}
+		if (info.verboseLoad)
+		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vNetworkCard: ");
 			out.fg(ostd::ConsoleColors::BrightYellow);
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::NetworkCard_Start, true, 4).cpp_str());
@@ -526,6 +555,7 @@ namespace dragon
 		vCryptoDevice.reset();
 		vClipboardDevice.reset();
 		vSharedFolder.reset();
+		vHostCall.reset();
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
@@ -618,6 +648,7 @@ namespace dragon
 		vSerialInterface.unbind();
 		vNetworkCard.unbind();
 		vSharedFolder.unshare();
+		vHostCall.setServices({});				// (ends the programs it started)
 		s_lock.release();
 	}
 

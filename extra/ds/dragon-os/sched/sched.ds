@@ -41,6 +41,8 @@ namespace proc {
             serial::g_reader = null;
         else if (p->block == BlockReason.Net)
             net::forget(p);
+        else if (p->block == BlockReason.Host)
+            host::forget(p);
         else if (p->block == BlockReason.Tty)
             tty::forget();
         p->rv = rv;
@@ -67,6 +69,7 @@ namespace proc {
         input::wake_reader();
         serial::wake_reader();
         net::wake_waiters();
+        host::wake_waiters();
         tty::wake_reader();
         tty::flush();                        // (the text changed: onto the screen)
         g_slice_left = SLICE_TICKS;

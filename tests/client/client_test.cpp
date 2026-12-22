@@ -76,6 +76,7 @@ static void test_machine_file(const fs::path& folder)
 	s.clipboardShared = true;
 	s.sharedFolder = ".";
 	s.sharedFolderWritable = true;
+	s.hostServices = { "dsc", "my-tool" };
 	const tMachineSettings wanted = s;
 	CHECK(file.save(error));
 	MachineFile again;
@@ -87,11 +88,12 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(r.columns == 120 && r.rows == 40 && r.redrawRate == 60 && r.palette == 1 && r.crt && r.bloom);
 	CHECK(r.foreground.r == 1 && r.foreground.g == 2 && r.foreground.b == 3 && r.foreground.a == 4 && r.background.a == 253);
 	CHECK(r.serial == "midi" && r.serialDevice == "A device" && r.network == "folder" && r.networkFolder == "." && r.networkAllow == wanted.networkAllow);
-	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable);
+	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable && r.hostServices == wanted.hostServices);
 	// What the runtime makes of it.
 	const tMachineConfig config = MachineConfigLoader::loadConfig(path.string());
 	CHECK(config.isValid() && config.problems.empty());
 	CHECK(config.name == wanted.name && config.cpu_extensions.size() == 2 && config.vdisk_paths.size() == 2 && config.vdisk_read_only.count(1) == 1 && config.ram_size_kb == 245696);
+	CHECK(config.host_services.size() == 2 && config.host_services[1] == "my-tool");
 
 	// Back to nothing: what is gone is gone from the file.
 	again.settings = tMachineSettings();
@@ -100,6 +102,7 @@ static void test_machine_file(const fs::path& folder)
 	again.settings.disks = { { "disk.drd", false } };
 	CHECK(again.save(error));
 	CHECK(read(path).find("shared_folder") == std::string::npos && read(path).find("allow") == std::string::npos && read(path).find("\"name\"") == std::string::npos);
+	CHECK(read(path).find("host_call") == std::string::npos);
 
 	// Wrong settings: refused, the file stays.
 	const std::string before = read(path);
@@ -109,6 +112,11 @@ static void test_machine_file(const fs::path& folder)
 	again.settings.name = std::string("\xff\xfe");
 	CHECK(!again.save(error));
 	CHECK(read(path) == before);
+	again.settings.name = "";
+	again.settings.hostServices = { "../dsc" };
+	CHECK(!again.save(error) && error.contains("host_call"));
+	CHECK(read(path) == before);
+	again.settings.hostServices.clear();
 
 	// Names this version doesn't know stay.
 	write(path, "{ \"cmos\": \"cmos.dr\", \"bios\": \"bios.bin\", \"future\": { \"a\": [ 1 ] }, \"disks\": [ { \"file\": \"disk.drd\" } ] }");

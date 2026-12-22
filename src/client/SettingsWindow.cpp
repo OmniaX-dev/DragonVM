@@ -2,6 +2,7 @@
 #include "../runtime/AppPaths.hpp"
 #include "../runtime/MachineLock.hpp"
 #include "../tools/GlobalData.hpp"
+#include "../tools/HostCall.hpp"
 #include <osnd/midi/MidiInput.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -395,6 +396,8 @@ namespace dragon
 		sharing.row("Folder", m_sharedFolder, 0, "", &m_sharedBrowse);
 		l_check(m_sharedWritable, "The machine can change it");
 		sharing.row("", m_sharedWritable, 380);
+		sharing.heading("Programs");
+		sharing.row("Host calls", m_hostServices, 0, "This computer's programs the machine may use, separated by commas: dsc (DragonOS's dsc is then this one). Empty: none.");
 	}
 
 	void SettingsWindow::openFor(const String& path, eSettingsPage page)
@@ -479,6 +482,10 @@ namespace dragon
 		m_share.setChecked(s.sharedFolder != "");
 		m_sharedFolder.setText(s.sharedFolder);
 		m_sharedWritable.setChecked(s.sharedFolderWritable);
+		String services = "";
+		for (const auto& service : s.hostServices)
+			services.add(services == "" ? "" : ", ").add(service);
+		m_hostServices.setText(services);
 
 		m_bootCMOS = m_file.resolve(s.cmos);
 		stdvec<u8> cmos;
@@ -569,6 +576,20 @@ namespace dragon
 			return l_wrong(eSettingsPage::Sharing, "Which folder is shared?");
 		s.sharedFolder = m_share.isChecked() ? m_sharedFolder.getText().new_trim() : String("");
 		s.sharedFolderWritable = m_sharedWritable.isChecked();
+		s.hostServices.clear();
+		std::string service;
+		for (const char c : m_hostServices.getText().cpp_str() + ",")
+		{
+			if (c != ',' && c != ' ')
+				service += c;
+			else if (!service.empty())
+			{
+				if (!hostcall::isServiceName(service))
+					return l_wrong(eSettingsPage::Sharing, String("Not a program's name: ").add(service).add(" (a-z, 0-9, - and _)"));
+				s.hostServices.push_back(service);
+				service.clear();
+			}
+		}
 		return true;
 	}
 

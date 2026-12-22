@@ -1,0 +1,32 @@
+// dsc: the DScript compiler, in DragonOS. The host's dsc does the work (a host call: the machine
+// file needs "host_call": { "services": ["dsc"] }), with DragonOS's files: the sources, the
+// libraries it imports and what it writes are all here, and paths start from the current directory.
+//
+//     dsc hello.ds                      hello.drx (with the libraries in it)
+//     dsc hello.ds --dynamic -O         small: it uses /lib/libstd.drl, as DragonOS's programs do
+//     dsc --help                        all the options (the host's dsc's)
+//
+// The libraries are found in /lib, after the -L directories given (each library's package puts its
+// .dlib there). Not here: --save-disassembly and -Wa's file options (they are the host's).
+#import("libstd")
+
+// (argv: the arguments, without the program's name)
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var arguments: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var argument: std::String(cast<string>(argv[i]));
+		arguments.push(argument);
+	}
+	if (argc > 0) {
+		var option: std::String("-L");
+		var lib: std::String("/lib");
+		arguments.push(option);
+		arguments.push(lib);
+	}
+	var r: i32 = std::host::run("dsc", arguments);
+	if (r == std::HostErrors.Disabled or r == std::HostErrors.NoService)
+		std::err.println("dsc: the machine file needs \"host_call\": { \"services\": [\"dsc\"] }");
+	else if (r < 0)
+		std::err.print("dsc: ").println(std::error_name(r));
+	return r < 0 ? 1 : r;
+}

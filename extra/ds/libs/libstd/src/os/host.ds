@@ -1,0 +1,165 @@
+// Host calls: a program of the host (a service: dsc, ...) does some work for a program of
+// DragonOS, with DragonOS's files. The machine file says which services there are
+// ("host_call": { "services": ["dsc"] }); without it, HostErrors.Disabled.
+//
+//     var args: std::Vector<std::String>;
+//     args.push("main.ds");
+//     var code: i32 = std::host::run("dsc", args);    // as if the host's dsc ran here
+//
+// run does everything: the service reads and writes this program's files (relative paths start
+// from its working directory), and what it prints is printed here. Or piece by piece: a call is
+// an fd, std::fs::read gives the service's next message, std::fs::write sends it one (the
+// messages: src/tools/HostCall.hpp in DragonVM).
+#include(file.ds)
+#include(dir.ds)
+#include(filesystem.ds)
+
+namespace std::host {
+	// Starts the service: the fd, or an error (NoService: the machine file doesn't list it, or the
+	// host doesn't have it; TooMany: 4 calls at once already).
+	sub open(var service: const ref std::String, var arguments: const ref std::Vector<std::String>, var cwd: const ref std::String) -> i32 {
+		var all: std::String;
+		for (ref a in arguments) {
+			all += a;
+			all.addChar(0);
+		}
+		var r: Request;
+		r.service = cast<u32>(service.c_str());
+		r.service_size = service.len();
+		r.arguments = cast<u32>(all.c_str());
+		r.arguments_size = all.len();
+		r.cwd = cast<u32>(cwd.c_str());
+		r.cwd_size = cwd.len();
+		return syscall4(SystemCalls.HostOpen, cast<u32>(&r));
+	}
+
+	namespace __internal {
+		inline sub get_word(var p: const u8*) -> u32 {
+			return (cast<u32>(p[0]) << 24) | (cast<u32>(p[1]) << 16) | (cast<u32>(p[2]) << 8) | cast<u32>(p[3]);
+		}
+		inline sub put_word(var p: u8*, var value: u32) {
+			p[0] = cast<u8>(value >> 24);
+			p[1] = cast<u8>(value >> 16);
+			p[2] = cast<u8>(value >> 8);
+			p[3] = cast<u8>(value);
+		}
+		sub text_of(var p: const u8*, var size: u32, var out: ref std::String) {
+			out.clear();
+			for (var i: u32 = 0; i < size; i++)
+				out.addChar(p[i]);
+		}
+
+		// The answer to one of the service's requests (message: its kind first): its size, in answer.
+		sub answer(var message: const u8*, var size: u32, var answer: u8*) -> u32 {
+			var path: std::String;
+			var result: i32 = SystemErrors.InvalidArgument;
+			var extra: u32 = 0;							// bytes after the result
+			var kind: u8 = message[0];
+			if (kind == Kinds.Stat) {
+				text_of(message + 1, size - 1, path);
+				var info: std::fs::FileInfo;
+				result = std::fs::stat(path, info);
+				if (result >= 0) {
+					result = cast<i32>(info.type);
+					put_word(answer + 5, info.size);
+					extra = 4;
+				}
+			}
+			else if (kind == Kinds.Read and size >= 9) {
+				var offset: u32 = get_word(message + 1);
+				var most: u32 = std::math::min(get_word(message + 5), MaxData);
+				text_of(message + 9, size - 9, path);
+				var fd: i32 = std::fs::open(path);
+				result = fd;
+				if (fd >= 0) {
+					result = std::fs::seek(fd, cast<i32>(offset));
+					var got: u32 = 0;
+					while (result >= 0 and got < most) {
+						var n: i32 = std::fs::read(fd, answer + 5 + got, most - got);
+						if (n <= 0) {
+							result = n;
+							break;
+						}
+						got += cast<u32>(n);
+					}
+					if (result >= 0) {
+						result = cast<i32>(got);
+						extra = got;
+					}
+					std::fs::close(fd);
+				}
+			}
+			else if (kind == Kinds.Write and size >= 9) {
+				var offset: u32 = get_word(message + 1);
+				var path_size: u32 = get_word(message + 5);
+				if (path_size <= size - 9) {
+					text_of(message + 9, path_size, path);
+					var fd: i32 = std::fs::open(path, offset == 0 ? std::fs::OpenMode.NewFile : std::fs::OpenMode.Write);
+					result = fd;
+					if (fd >= 0) {
+						result = std::fs::seek(fd, cast<i32>(offset));
+						var data_size: u32 = size - 9 - path_size;
+						if (result >= 0)
+							result = std::fs::__internal::write_all(fd, message + 9 + path_size, data_size);
+						result = std::fs::__internal::finish(fd, result);
+						if (result >= 0)
+							result = cast<i32>(data_size);
+					}
+				}
+			}
+			else if (kind == Kinds.MakeDirs) {
+				text_of(message + 1, size - 1, path);
+				result = std::fs::make_dirs(path);
+			}
+			answer[0] = Kinds.Answer;
+			put_word(answer + 1, cast<u32>(result));
+			return 5 + extra;
+		}
+	}
+
+	// The service, run as if it were a program of DragonOS: its exit code (>= 0), or an error
+	// (ProcessErrors.Terminated: it crashed, or was ended). The calling program waits for it.
+	sub run(var service: const ref std::String, var arguments: const ref std::Vector<std::String>) -> i32 {
+		var cwd: std::String;
+		std::fs::get_cwd(cwd);
+		var fd: i32 = open(service, arguments, cwd);
+		if (fd < 0)
+			return fd;
+		var message: u8* = cast<u8*>(std::malloc(MaxMessage));
+		var answer: u8* = cast<u8*>(std::malloc(MaxMessage));
+		var result: i32 = SystemErrors.NoMemory;
+		while (message != null and answer != null) {
+			var n: i32 = std::fs::read(fd, message, MaxMessage);
+			if (n <= 0) {
+				result = n == 0 ? HostErrors.BadMessage : n;		// (the end comes after Exit)
+				break;
+			}
+			var size: u32 = cast<u32>(n);
+			var kind: u8 = message[0];
+			if (kind == Kinds.Out or kind == Kinds.Err)
+				std::fs::__internal::write_all(kind == Kinds.Out ? 1 : 2, message + 1, size - 1);
+			else if (kind == Kinds.Exit and size >= 5) {
+				var code: i32 = cast<i32>(__internal::get_word(message + 1));
+				result = code < 0 ? ProcessErrors.Terminated : code;
+				break;
+			}
+			else if (kind == Kinds.Stat or kind == Kinds.Read or kind == Kinds.Write or kind == Kinds.MakeDirs) {
+				var r: i32 = std::fs::write(fd, answer, __internal::answer(message, size, answer));
+				if (r < 0) {
+					result = r;
+					break;
+				}
+			}
+			else {
+				result = HostErrors.BadMessage;
+				break;
+			}
+		}
+		if (message != null)
+			std::free(message);
+		if (answer != null)
+			std::free(answer);
+		std::fs::close(fd);
+		return result;
+	}
+}

@@ -52,6 +52,7 @@ namespace dr {
 		var Crypto: u32							= 0x01000740;
 		var Clipboard: u32						= 0x01000760;
 		var SharedFolder: u32					= 0x01000780;
+		var HostCall: u32						= 0x010007C0;
 		var CoreLocal: u32						= 0x01001000;	// dragon2: a 4 KiB page, each core its own (dr::smp)
 	};
 	const InterruptVectorData: struct {
@@ -334,6 +335,33 @@ namespace dr {
 		var Link: u32							= 13;	// Path, Path2: the new name -> 0
 		var SetAttributes: u32					= 14;	// Path, Flags: Attributes, Size: permissions, Offset: Unix time -> 0
 		var StatFs: u32							= 15;	// Address: a FsInfo -> 0
+	};
+	// Host calls: programs of the host (dsc, ...) that work for programs of the guest
+	// (other/info/dragon.html#vm-hostcall). Words; writable in supervisor mode only. A command is done
+	// when the write to Command returns. The struct it reads is libcore's std::host::Request, the
+	// errors std::HostErrors.
+	const HostCallRegisters: struct {
+		var ID: u32								= MemoryLayout.HostCall + 0x0000;	// read-only: HostCallID
+		var Status: u32							= MemoryLayout.HostCall + 0x0004;	// read-only: HostCallStatus
+		var Command: u32						= MemoryLayout.HostCall + 0x0008;	// HostCallCommands: writing it runs the command
+		var Channel: u32						= MemoryLayout.HostCall + 0x000C;
+		var Address: u32						= MemoryLayout.HostCall + 0x0010;
+		var Size: u32							= MemoryLayout.HostCall + 0x0014;
+		var Result: u32							= MemoryLayout.HostCall + 0x0018;	// read-only: an i32 (< 0: an error)
+		var Ready: u32							= MemoryLayout.HostCall + 0x001C;	// read-only: bit n: channel n has a message (or its end)
+		var Writable: u32						= MemoryLayout.HostCall + 0x0020;	// read-only: bit n: channel n takes a message
+		var ChannelCount: u32					= MemoryLayout.HostCall + 0x0024;	// read-only
+		var MaxMessage: u32						= MemoryLayout.HostCall + 0x0028;	// read-only
+	};
+	const HostCallID: u32						= 0x48434C30;	// "HCL0"
+	const HostCallStatus: struct {
+		var On: u32								= 1 << 0;		// the machine file lists services
+	};
+	const HostCallCommands: struct {
+		var Open: u32							= 1;	// Address: a Request -> the channel
+		var Send: u32							= 2;	// Channel, Address, Size: a message -> 0 (WouldBlock: no room yet)
+		var Receive: u32						= 3;	// Channel, Address, Size -> the message's size (0: the end; WouldBlock: nothing yet; TooLong: Size is too small)
+		var Close: u32							= 4;	// Channel -> 0 (the host's program is ended)
 	};
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;

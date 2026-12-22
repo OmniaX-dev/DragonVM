@@ -176,6 +176,14 @@ namespace dragon
 		get(document, "clipboard.shared", s.clipboardShared);
 		get(document, "shared_folder.path", s.sharedFolder);
 		get(document, "shared_folder.writable", s.sharedFolderWritable);
+		if (const json* services = find(document, "host_call.services"); services != nullptr && services->is_array())
+		{
+			for (const auto& service : *services)
+			{
+				if (service.is_string())
+					s.hostServices.push_back(service.get<std::string>());
+			}
+		}
 		settings = s;
 		return true;
 	}
@@ -250,6 +258,15 @@ namespace dragon
 		{
 			put(document, "shared_folder.path", s.sharedFolder.cpp_str(), "");
 			put(document, "shared_folder.writable", s.sharedFolderWritable, false);
+		}
+		if (s.hostServices.empty())
+			erase(document, "host_call");
+		else
+		{
+			json services = json::array();
+			for (const auto& service : s.hostServices)
+				services.push_back(service.cpp_str());
+			put(document, "host_call.services", services, json::array());
 		}
 		return document.dump(1, '\t') + "\n";
 	}

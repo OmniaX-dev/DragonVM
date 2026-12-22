@@ -1,0 +1,166 @@
+// The host call device (src/hardware/HostCall.cpp) at its registers, with the host's dsc as the
+// service. The argument: "on" (the machine file lists dsc), "off" (no host_call) or "other" (it
+// lists only a service that isn't there). On: dsc compiles a program whose source is answered from
+// here, and the compiled program comes back as a Write message.
+#include(../dscript/check.ds)
+#import("dragon-sdk")
+
+var g_message: u8[65536];
+var g_answer: u8[64];
+var g_layout: u32[7];
+var g_output_size: u32 = 0;
+var g_output_magic: u32 = 0;
+var g_printed: u32 = 0;
+const SOURCE: string = "sub main() -> i32 { return 3; }\n";
+
+sub reg(var r: u32) -> u32 { return *cast<u32*>(r); }
+sub command(var c: u32, var channel: u32 = 0, var address: const void* = null, var size: u32 = 0) -> i32 {
+	*cast<u32*>(dr::HostCallRegisters.Channel) = channel;
+	*cast<u32*>(dr::HostCallRegisters.Address) = cast<u32>(address);
+	*cast<u32*>(dr::HostCallRegisters.Size) = size;
+	*cast<u32*>(dr::HostCallRegisters.Command) = c;
+	return cast<i32>(reg(dr::HostCallRegisters.Result));
+}
+// service, then the arguments (each ends with a 0, size: all of them), cwd
+sub open(var service: string, var arguments: string, var size: u32, var cwd: string) -> i32 {
+	g_layout[0] = cast<u32>(service);
+	g_layout[1] = std::strlen(service);
+	g_layout[2] = cast<u32>(arguments);
+	g_layout[3] = size;
+	g_layout[4] = cast<u32>(cwd);
+	g_layout[5] = std::strlen(cwd);
+	return command(dr::HostCallCommands.Open, 0, &g_layout[0]);
+}
+sub word(var p: const u8*) -> u32 {
+	return (cast<u32>(p[0]) << 24) | (cast<u32>(p[1]) << 16) | (cast<u32>(p[2]) << 8) | cast<u32>(p[3]);
+}
+sub put_word(var p: u8*, var value: u32) {
+	p[0] = cast<u8>(value >> 24); p[1] = cast<u8>(value >> 16); p[2] = cast<u8>(value >> 8); p[3] = cast<u8>(value);
+}
+// The message's text after the kind byte (from), compared with text.
+sub is(var size: u32, var from: u32, var text: string) -> bool {
+	var n: u32 = std::strlen(text);
+	if (size - from != n)
+		return false;
+	for (var i: u32 = 0; i < n; i++) {
+		if (g_message[from + i] != text[i])
+			return false;
+	}
+	return true;
+}
+// Answers one request: the result word, then the bytes (data, size).
+sub answer(var channel: u32, var result: i32, var data: const u8*, var size: u32) -> i32 {
+	var all: u8* = &g_message[0];			// (the request was read: its place is free)
+	all[0] = 'a';
+	put_word(all + 1, cast<u32>(result));
+	for (var i: u32 = 0; i < size; i++)
+		all[5 + i] = data[i];
+	while ((reg(dr::HostCallRegisters.Writable) & (1 << channel)) == 0) { }
+	return command(dr::HostCallCommands.Send, channel, all, 5 + size);
+}
+
+// What dsc did, until its Exit: its exit code, or 1000 + a check that failed.
+sub serve(var channel: u32) -> i32 {
+	while (true) {
+		while ((reg(dr::HostCallRegisters.Ready) & (1 << channel)) == 0) { }
+		var n: i32 = command(dr::HostCallCommands.Receive, channel, &g_message[0], 65536);
+		if (n <= 0)
+			return 1000 + n;
+		var size: u32 = cast<u32>(n);
+		var kind: u8 = g_message[0];
+		if (kind == 'X')
+			return cast<i32>(word(&g_message[1]));
+		else if (kind == 'O' or kind == 'E')
+			g_printed += size - 1;
+		else if (kind == 'S') {						// only the source is there
+			put_word(&g_answer[0], std::strlen(SOURCE));
+			if (is(size, 1, "/work/src/m.ds"))
+				answer(channel, 1, &g_answer[0], 4);
+			else if (is(size, 1, "/work/src") or is(size, 1, "/work") or is(size, 1, "/"))
+				answer(channel, 2, &g_answer[0], 4);
+			else
+				answer(channel, std::FsErrors.NotFound, null, 0);
+		}
+		else if (kind == 'R') {
+			var offset: u32 = word(&g_message[1]);
+			if (!is(size, 9, "/work/src/m.ds"))
+				answer(channel, std::FsErrors.NotFound, null, 0);
+			else if (offset >= std::strlen(SOURCE))
+				answer(channel, 0, null, 0);
+			else
+				answer(channel, cast<i32>(std::strlen(SOURCE) - offset), cast<const u8*>(SOURCE) + offset, std::strlen(SOURCE) - offset);
+		}
+		else if (kind == 'W') {
+			var offset: u32 = word(&g_message[1]);
+			var path_size: u32 = word(&g_message[5]);
+			var data: u32 = size - 9 - path_size;
+			if (offset == 0)
+				g_output_magic = word(&g_message[9 + path_size]);
+			g_output_size += data;
+			var path: string = "/work/out.drx";
+			var ok: bool = path_size == std::strlen(path);
+			for (var i: u32 = 0; ok and i < path_size; i++)
+				ok = g_message[9 + i] == path[i];
+			answer(channel, ok ? cast<i32>(data) : std::FsErrors.ReadOnly, null, 0);
+		}
+		else if (kind == 'M')
+			answer(channel, 0, null, 0);
+		else
+			return 1001;
+	}
+	return 1002;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var kind: string = argv[argc - 1];
+	check(1, reg(dr::HostCallRegisters.ID) == dr::HostCallID and reg(dr::HostCallRegisters.ChannelCount) == 4 and reg(dr::HostCallRegisters.MaxMessage) == 65536);
+	var status: u32 = reg(dr::HostCallRegisters.Status);
+	if (std::strcmp(kind, "off") == 0) {
+		check(2, status == 0 and open("dsc", "", 0, "/") == std::HostErrors.Disabled);
+		return result();
+	}
+	check(3, status == dr::HostCallStatus.On);
+	if (std::strcmp(kind, "other") == 0) {
+		check(4, open("dsc", "", 0, "/") == std::HostErrors.NoService);
+		check(5, open("not-a-program-here", "", 0, "/") == std::HostErrors.NoService);
+		return result();
+	}
+	check(6, open("../dsc", "", 0, "/") == std::HostErrors.NoService and open("ds c", "", 0, "/") == std::HostErrors.NoService);
+	check(7, open("dsc", "x", 1, "/") == std::SystemErrors.InvalidArgument);			// (the arguments don't end with a 0)
+	check(8, command(dr::HostCallCommands.Receive, 0, &g_message[0], 100) == std::SystemErrors.BadHandle);
+	// Only from the RAM: not the ROM, not a device's registers.
+	check(21, command(dr::HostCallCommands.Open, 0, cast<void*>(0x01000700)) == std::SystemErrors.BadAddress);
+	check(22, open(cast<string>(0x100), "", 0, "/") == std::SystemErrors.BadAddress);
+	// A compile: relative paths start from the cwd that Open gave.
+	var a: string = "src/m.ds\0-o\0../work/./out.drx\0";
+	var channel: i32 = open("dsc", a, 30, "/work");
+	check(9, channel >= 0 and channel < 4);
+	if (channel < 0)
+		return result();
+	var code: i32 = serve(cast<u32>(channel));
+	check(10, code == 0);
+	check(11, g_output_size > 0 and g_output_magic == 0x44525831);		// "DRX1"
+	check(12, command(dr::HostCallCommands.Receive, cast<u32>(channel), &g_message[0], 65536) == 0);	// the end
+	check(13, command(dr::HostCallCommands.Close, cast<u32>(channel)) == 0);
+	check(14, command(dr::HostCallCommands.Receive, cast<u32>(channel), &g_message[0], 65536) == std::SystemErrors.BadHandle);
+	// An error: printed (Err), exit code 1.
+	g_printed = 0;
+	channel = open("dsc", "nope.ds\0", 8, "/work/src");
+	check(15, channel >= 0 and serve(cast<u32>(channel)) == 1 and g_printed > 0);
+	command(dr::HostCallCommands.Close, cast<u32>(channel));
+	// Too small a buffer: nothing is taken.
+	channel = open("dsc", "--help\0", 7, "/");
+	while ((reg(dr::HostCallRegisters.Ready) & (1 << cast<u32>(channel))) == 0) { }
+	check(16, command(dr::HostCallCommands.Receive, cast<u32>(channel), &g_message[0], 1) == std::SystemErrors.TooLong);
+	check(17, serve(cast<u32>(channel)) == 0 and g_printed > 0);
+	command(dr::HostCallCommands.Close, cast<u32>(channel));
+	// Close ends a program that still runs (each waits for the answer about its source); 4 channels at most.
+	var c0: i32 = open("dsc", "w.ds\0", 5, "/");
+	var c1: i32 = open("dsc", "w.ds\0", 5, "/");
+	var c2: i32 = open("dsc", "w.ds\0", 5, "/");
+	var c3: i32 = open("dsc", "w.ds\0", 5, "/");
+	check(18, c0 >= 0 and c1 >= 0 and c2 >= 0 and c3 >= 0 and open("dsc", "w.ds\0", 5, "/") == std::SystemErrors.TooMany);
+	check(19, command(dr::HostCallCommands.Close, cast<u32>(c0)) == 0 and command(dr::HostCallCommands.Close, cast<u32>(c1)) == 0);
+	check(20, command(dr::HostCallCommands.Close, cast<u32>(c2)) == 0 and command(dr::HostCallCommands.Close, cast<u32>(c3)) == 0);
+	return result();
+}

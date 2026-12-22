@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include "ConfigLoader.hpp"
 #include "AppPaths.hpp"
+#include "../tools/HostCall.hpp"
 #include <ostd/vendor/nlohmann/json.hpp>
 
 // The machine file: JSON (with // and /* */ comments), described in other/info/dragon.html#vm-config.
@@ -230,7 +231,7 @@ namespace dragon
 	void MachineConfigLoader::read_machine(const nlohmann::json& document, const std::filesystem::path& folder, tMachineConfig& config)
 	{
 		using data::DefaultValues;
-		const Section machine(document, "", config.problems, { "name", "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder" });
+		const Section machine(document, "", config.problems, { "name", "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder", "host_call" });
 
 		machine.text("name", config.name);
 		if (machine.find("bios") != nullptr)
@@ -336,5 +337,13 @@ namespace dragon
 			shared.path("path", folder, config.shared_folder, false);
 			shared.boolean("writable", config.shared_folder_writable);
 		}
+
+		const Section hostCall = machine.section("host_call", { "services" });
+		hostCall.array("services", [&](const json& value, const std::string& name) {
+			const std::string service = (value.is_string() ? value.get<std::string>() : "");
+			if (!hostcall::isServiceName(service))
+				return hostCall.error(name, "must be a program's name (a-z, 0-9, - and _), as dsc");
+			config.host_services.push_back(String(service));
+		});
 	}
 }

@@ -47,6 +47,7 @@ namespace dragon
 		bool clipboardShared { false };
 		String sharedFolder { "" };		// empty: none
 		bool sharedFolderWritable { false };
+		stdvec<String> hostServices;	// host_call.services: programs next to dvm the machine may use (dsc)
 	};
 
 	// A machine file (.dvm) that is edited: reads the settings, writes them back. What the settings don't

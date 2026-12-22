@@ -38,7 +38,8 @@
 #   - DragonOS: bin/dragon/dragon-os.bin (on partition 2 as /boot/kernels/<version>)
 #   - the shared libraries of DragonOS programs (dsc --lib --shared: libcore.drl, libstd.drl, see
 #     other/info/dragon.html#os-dynlink): next to the .dlib files, and on DragonOS's partition (2) as
-#     /lib/<name>.drl; their disassembly in bin/disassembly (ddb places it where they are loaded)
+#     /lib/<name>.drl; their disassembly in bin/disassembly (ddb places it where they are loaded).
+#     Their .dlib without the disassembly (lib/guest/<name>.dlib) as /lib/<name>.dlib, for DragonOS's dsc
 #   - DragonOS's user programs (linking libstd and libcore dynamically: dsc --dynamic, a DRX2 that
 #     uses /lib/libstd.drl and /lib/libcore.drl, loaded once and shared by every process; the
 #     kernel's loader is dragon-os/sched/dynlink.ds): every folder of extra/ds/user_programs with a
@@ -167,6 +168,21 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): libstd"
 		VERBATIM)
+
+	# What DragonOS's dsc compiles with (each library's package puts it in /lib): the .dlib without
+	# the debugger's disassembly, a third of its size or less.
+	set(GUEST_DLIBS "")
+	foreach(LIB libcore libstd dcurses)
+		add_custom_command(
+			OUTPUT ${OUT}/lib/guest/${LIB}.dlib
+			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/lib/guest
+			COMMAND ${DTOOLS} dlib-strip ${OUT}/lib/${LIB}.dlib ${OUT}/lib/guest/${LIB}.dlib
+			DEPENDS ${OUT}/lib/${LIB}.dlib ${TOOLS_TARGET}
+			WORKING_DIRECTORY ${DS_RUN_DIR}
+			COMMENT "DScript (${MODE}): ${LIB} for DragonOS's dsc"
+			VERBATIM)
+		list(APPEND GUEST_DLIBS ${OUT}/lib/guest/${LIB}.dlib)
+	endforeach()
 
 	# Only the programs that import it use it (see PROGRAM_LIBS below).
 	add_custom_command(
@@ -301,6 +317,9 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBCORE_DRL} /lib/libcore.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBSTD_DRL} /lib/libstd.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${DCURSES_DRL} /lib/dcurses.drl
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/libcore.dlib /lib/libcore.dlib
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/libstd.dlib /lib/libstd.dlib
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/dcurses.dlib /lib/dcurses.dlib
 		# dcurses's themes (its package takes them from here).
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/dcurses
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/dcurses/themes
@@ -316,7 +335,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /etc
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/cmdline -DTARGET=/etc/cmdline -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
-		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
+		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): BIOS, Drake, DragonOS and its programs in place"

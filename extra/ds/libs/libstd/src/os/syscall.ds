@@ -71,6 +71,8 @@ namespace std {
 		DiskRead = 0x0A05,
 		DiskWrite = 0x0A06,
 
+		HostOpen = 0x0B00,
+
 		Random = 0x1000,
 		RandomF32 = 0x1001,
 		SeedRandom = 0x1002,

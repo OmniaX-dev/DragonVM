@@ -10,6 +10,7 @@
 #include "../hardware/NetworkCard.hpp"
 #include "../hardware/CryptoDevice.hpp"
 #include "../hardware/ClipboardDevice.hpp"
+#include "../hardware/HostCall.hpp"
 #include "../hardware/SharedFolder.hpp"
 #include "../hardware/VirtualHardDrive.hpp"
 #include "../hardware/VirtualDisplay.hpp"
@@ -143,6 +144,7 @@ namespace dragon
 			inline static hw::interface::CryptoDevice vCryptoDevice { memMap };
 			inline static hw::interface::ClipboardDevice vClipboardDevice { memMap };
 			inline static hw::interface::SharedFolder vSharedFolder { memMap };
+			inline static hw::interface::HostCall vHostCall { memMap };
 
 			inline static std::unordered_map<i32, hw::VirtualHardDrive> vDisks;
 

@@ -49,6 +49,7 @@ namespace dragon
 		bool clipboard_shared { false };	// the guest's clipboard is the host's
 		String shared_folder { "" };	// a folder of the host that the guest can use; empty: none
 		bool shared_folder_writable { false };
+		stdvec<String> host_services;	// the host call device's: programs next to dvm the guest may use (dsc, ...)
 
 		// The debugger's clock: cpu.clock.debug_rate when set, cpu.clock.rate otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this

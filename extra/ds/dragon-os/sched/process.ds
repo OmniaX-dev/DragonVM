@@ -51,7 +51,7 @@ namespace proc {
 		var count: u32;
 	};
 
-	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty }
+	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host }
 	enum ProcessState: u8 {
 		Free,           // an unused slot
 		New,            // taken by process_start, being built: not runnable yet

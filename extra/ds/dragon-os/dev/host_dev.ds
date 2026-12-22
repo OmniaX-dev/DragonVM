@@ -1,0 +1,117 @@
+// Host calls for processes: the host call device's channels as fds (HostOpen; the struct:
+// std::host in libcore's system.ds, the registers: dr::HostCallRegisters,
+// other/info/dragon.html#vm-hostcall). The host's program does the work; here it is only who waits
+// for what.
+//
+//   - An fd is one call on one of the device's channels (OpenFile.mode: which). 4 at once in the
+//     whole system (TooMany). Close, or the process's end, ends it, and the host's program with it.
+//   - Read gives the next message, all of it (TooLong: the buffer is too small, nothing is taken),
+//     0 after the last one. Nothing yet: the process waits (or WouldBlock, with ReadFlags.NoWait).
+//   - Write sends one message (all of it: the size is returned). No room yet: the process waits.
+//   - Both polled from schedule(), as the network's requests.
+//   - The device copies straight from and into the process's memory, but only during a command,
+//     with the addresses checked just before (or when the process called, and it has waited since:
+//     its memory can't go away meanwhile).
+#import("dragon-sdk")
+#include(../sched/process.ds)
+
+namespace host {
+	const CHANNELS: u32 = std::host::MaxCalls;
+
+	struct Waiter {
+		var process: proc::Process*;			// blocked on this channel (null: nobody)
+		var buffer: u32;						// Read's, or Write's message
+		var size: u32;
+		var writing: bool;						// Write (otherwise Read)
+	};
+	var g_waiters: Waiter[CHANNELS];
+	var g_waiting: u32 = 0;						// how many of them wait
+
+	inline sub register(var address: u32) -> u32 { return *cast<u32*>(address); }
+
+	// A command, with its result.
+	sub run(var command: u32, var channel: u32, var address: u32 = 0, var size: u32 = 0) -> i32 {
+		*cast<u32*>(dr::HostCallRegisters.Channel) = channel;
+		*cast<u32*>(dr::HostCallRegisters.Address) = address;
+		*cast<u32*>(dr::HostCallRegisters.Size) = size;
+		*cast<u32*>(dr::HostCallRegisters.Command) = command;
+		return cast<i32>(register(dr::HostCallRegisters.Result));
+	}
+
+	inline sub readable(var p: proc::Process*, var address: u32, var size: u32) -> bool {
+		return size == 0 or proc::user_readable(&p->as, address, size);
+	}
+
+	// HostOpen's work (the fd is the vfs's): the channel, or an error.
+	sub open(var p: proc::Process*, var request: u32) -> i32 {
+		if (register(dr::HostCallRegisters.ID) != dr::HostCallID)
+			return std::HostErrors.Disabled;
+		if (not proc::user_readable(&p->as, request, sizeof(std::host::Request)))
+			return std::SystemErrors.BadAddress;
+		var r: std::host::Request* = cast<std::host::Request*>(request);
+		if (r->service_size >= std::host::MaxName or r->arguments_size > std::host::MaxArguments or r->cwd_size >= dr::fs::MaxPath)
+			return std::SystemErrors.TooLong;
+		if (not readable(p, r->service, r->service_size) or not readable(p, r->arguments, r->arguments_size) or not readable(p, r->cwd, r->cwd_size))
+			return std::SystemErrors.BadAddress;
+		return run(dr::HostCallCommands.Open, 0, request);
+	}
+
+	sub close(var channel: u32) {
+		if (g_waiters[channel].process != null)
+			forget(g_waiters[channel].process);	// (it ended while it waited: process_exit)
+		run(dr::HostCallCommands.Close, channel);
+	}
+
+	// p doesn't wait any more (proc::wake).
+	sub forget(var p: proc::Process*) {
+		for (var i: u32 = 0; i < CHANNELS; i++) {
+			if (g_waiters[i].process == p) {
+				g_waiters[i].process = null;
+				g_waiting--;
+			}
+		}
+	}
+
+	// Doesn't return: wake_waiters sets its rv.
+	sub wait(var p: proc::Process*, var channel: u32, var buffer: u32, var size: u32, var writing: bool) {
+		g_waiters[channel].process = p;
+		g_waiters[channel].buffer = buffer;
+		g_waiters[channel].size = size;
+		g_waiters[channel].writing = writing;
+		g_waiting++;
+		proc::block_current(proc::BlockReason.Host);
+	}
+
+	// Read(fd, buffer, size, flags): buffer is checked by the vfs.
+	sub read(var p: proc::Process*, var channel: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
+		var n: i32 = run(dr::HostCallCommands.Receive, channel, buffer, size);
+		if (n == std::SystemErrors.WouldBlock and (flags & std::fs::ReadFlags.NoWait) == 0)
+			wait(p, channel, buffer, size, false);
+		return n;
+	}
+
+	// Write(fd, data, size): data is checked by the vfs. The size, or an error.
+	sub write(var p: proc::Process*, var channel: u32, var data: u32, var size: u32) -> i32 {
+		var r: i32 = run(dr::HostCallCommands.Send, channel, data, size);
+		if (r == std::SystemErrors.WouldBlock)
+			wait(p, channel, data, size, true);
+		return r < 0 ? r : cast<i32>(size);
+	}
+
+	// From schedule(): the processes whose channel has something for them, or room.
+	sub wake_waiters() {
+		if (g_waiting == 0)
+			return;
+		var ready: u32 = register(dr::HostCallRegisters.Ready);
+		var writable: u32 = register(dr::HostCallRegisters.Writable);
+		for (var i: u32 = 0; i < CHANNELS; i++) {
+			var w: Waiter* = &g_waiters[i];
+			if (w->process == null or ((w->writing ? writable : ready) & (1 << i)) == 0)
+				continue;
+			var r: i32 = w->writing ? run(dr::HostCallCommands.Send, i, w->buffer, w->size)
+									: run(dr::HostCallCommands.Receive, i, w->buffer, w->size);
+			if (r != std::SystemErrors.WouldBlock)
+				proc::wake(w->process, cast<u32>(w->writing and r >= 0 ? cast<i32>(w->size) : r));	// (wake calls forget)
+		}
+	}
+}
