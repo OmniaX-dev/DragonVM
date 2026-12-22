@@ -9,6 +9,8 @@
 #include <ostd/io/Memory.hpp>
 #include <osnd/midi/MidiInput.hpp>
 #include "../tools/LegacyOstdSerial.hpp"
+#include "DLIB.hpp"
+#include "Files.hpp"
 
 namespace dragon
 {
@@ -70,6 +72,12 @@ namespace dragon
 		else if (tool == "repo")
 		{
 			rValue = tool_repo(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
+		else if (tool == "dlib-strip")
+		{
+			rValue = tool_dlib_strip(argc, argv);
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
@@ -575,6 +583,10 @@ namespace dragon
 		out.p("    -d                           Used to specify a directory path (mutually exclusive with -f).").nl();
 		out.p("    -f                           Used to specify a file path (mutually exclusive with -d).").nl().nl();
 
+		out.fg(ostd::ConsoleColors::Blue).p("dlib-strip <library.dlib> <out.dlib>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("A copy of a static library without the debugger's disassembly in it (a third of its size, or less): what DragonOS's dsc").nl();
+		out.p("    needs to compile with it. Each library's package puts one in /lib.").nl().nl();
+
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();
@@ -583,6 +595,30 @@ namespace dragon
 		print_repo_help();
 
 		out.fg(ostd::ConsoleColors::Magenta).p("Usage: ./dtools <tool_name> [...arguments...]").nl().nl().reset();
+	}
+
+	i32 Tools::tool_dlib_strip(int argc, char** argv)
+	{
+		if (argc != 4)
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: dlib-strip <library.dlib> <out.dlib>").reset().nl();
+			return ErrorTopLevelTooFewArgs;
+		}
+		std::vector<uint8_t> bytes;
+		dlib::Library library;
+		std::string message = "can't be read";
+		if (!files::read(argv[2], bytes) || !dlib::read(bytes, library, message))
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: ").p(argv[2]).p(": ").p(message).reset().nl();
+			return ErrorTopLevelUnknownTool;
+		}
+		library.debug.clear();
+		if (!files::write(argv[3], dlib::write(library)))
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: can't write ").p(argv[3]).reset().nl();
+			return ErrorTopLevelUnknownTool;
+		}
+		return ErrorNoError;
 	}
 
 	i32 Tools::get_tool(int argc, char** argv, String& outTool)

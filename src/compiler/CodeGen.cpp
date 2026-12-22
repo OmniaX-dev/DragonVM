@@ -1,6 +1,7 @@
 #include "CodeGen.hpp"
 #include "Parser.hpp"
 #include "ConditionBuiltins.hpp"
+#include "../tools/Files.hpp"
 #include <cmath>
 #include <bit>
 #include <cstdio>
@@ -9544,11 +9545,10 @@ namespace dscript
 				if (!m_options.sourceRoot.empty())
 				{
 					// (A file outside of it stays as it is.)
-					std::error_code ec;
-					const std::filesystem::path root = std::filesystem::weakly_canonical(std::filesystem::absolute(m_options.sourceRoot, ec), ec);
-					const std::filesystem::path relative = std::filesystem::weakly_canonical(std::filesystem::absolute(file->text, ec), ec).lexically_relative(root);
-					if (!relative.empty() && *relative.begin() != "..")
-						file->text = relative.generic_string();
+					std::string relative = dragon::files::relative(dragon::files::canonical(file->text), dragon::files::canonical(m_options.sourceRoot));
+					std::replace(relative.begin(), relative.end(), '\\', '/');
+					if (!relative.empty() && relative != ".." && relative.rfind("../", 0) != 0)
+						file->text = relative;
 				}
 				Node* line = l_node(NodeKind::IntLit);
 				line->value = s->pos.line;
@@ -13643,9 +13643,7 @@ namespace dscript
 		// The source files of the .loc markers (absolute paths: the debugger shows them).
 		for (size_t i = 0; i < m_sourcePaths.size(); i++)
 		{
-			std::error_code ec;
-			std::filesystem::path path = std::filesystem::weakly_canonical(std::filesystem::absolute(m_sourcePaths[i], ec), ec);
-			out.push_back(".srcfile " + std::to_string(i) + " " + (ec ? m_sourcePaths[i] : path.string()));
+			out.push_back(".srcfile " + std::to_string(i) + " " + dragon::files::canonical(m_sourcePaths[i]));
 		}
 		out.push_back(m_options.library ? ".entry __ds_lib_init" : ".entry __ds_start");
 		for (const auto& d : m_options.directives)

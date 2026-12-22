@@ -25,6 +25,7 @@ namespace dragon
 			static i32 tool_dfs(int argc, char** argv);
 			static i32 tool_midi_devices(void);
 			static i32 tool_repo(int argc, char** argv);
+			static i32 tool_dlib_strip(int argc, char** argv);
 			static void print_application_help(void);
 			static i32 get_tool(int argc, char** argv, String& outTool);
 

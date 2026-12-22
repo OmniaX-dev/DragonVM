@@ -1,4 +1,5 @@
 #include "Preprocessor.hpp"
+#include "../tools/Files.hpp"
 #include <fstream>
 #include <sstream>
 #include <filesystem>
@@ -19,20 +20,14 @@ namespace dscript
 		if (s_overlay != nullptr)
 		{
 			std::error_code ec;
-			auto it = s_overlay->find(std::filesystem::weakly_canonical(path, ec).string());
+			auto it = s_overlay->find(std::filesystem::weakly_canonical(path, ec).string());		// (dsls: always the host's files)
 			if (it != s_overlay->end())
 			{
 				out = it->second;
 				return true;
 			}
 		}
-		std::ifstream file(path, std::ios::binary);
-		if (!file)
-			return false;
-		std::stringstream ss;
-		ss << file.rdbuf();
-		out = ss.str();
-		return true;
+		return dragon::files::read(path, out);
 	}
 
 	// Where a library's source is: recorded relative to where dsc wrote the library, which is
@@ -42,31 +37,33 @@ namespace dscript
 	// follows its leading ".."s) is looked for from each folder above the library.
 	static std::string locateLibrarySource(const std::string& libDir, const std::string& recorded)
 	{
-		namespace fs = std::filesystem;
-		std::error_code ec;
-		const fs::path direct = (fs::path(libDir) / recorded).lexically_normal();
-		if (fs::path(recorded).is_absolute() || fs::exists(direct, ec))
-			return direct.string();
-		fs::path tail;
+		namespace files = dragon::files;
+		const std::string direct = files::normal(files::join(libDir, recorded));
+		if (files::isAbsolute(recorded) || files::exists(direct))
+			return direct;
+		// (The parts of a path: the guest's are split on '/' too, which the host's understand.)
+		std::filesystem::path tail;
 		bool leading = true;
-		for (const fs::path& part : fs::path(recorded).lexically_normal())
+		for (const std::filesystem::path& part : std::filesystem::path(files::normal(recorded)))
 		{
 			if (leading && (part == ".." || part == "."))
 				continue;
 			leading = false;
 			tail /= part;
 		}
-		if (tail.empty() || tail == fs::path(recorded))
-			return direct.string();
-		for (fs::path d = fs::path(libDir); ; d = d.parent_path())
+		if (tail.empty() || tail == std::filesystem::path(recorded))
+			return direct;
+		for (std::string d = libDir; ; )
 		{
-			const fs::path candidate = d / tail;
-			if (fs::exists(candidate, ec))
-				return candidate.lexically_normal().string();
-			if (d.empty() || d == d.root_path() || d == d.parent_path())
+			const std::string candidate = files::join(d, tail.generic_string());
+			if (files::exists(candidate))
+				return files::normal(candidate);
+			const std::string up = files::parent(d);
+			if (d.empty() || up == d)
 				break;
+			d = up;
 		}
-		return direct.string();
+		return direct;
 	}
 
 	static std::string trim(const std::string& s)
@@ -227,7 +224,7 @@ namespace dscript
 		std::string source;
 		if (!readFile(path, source))
 			error({ path, 0, 0 }, "cannot open file");
-		std::string canonical = std::filesystem::weakly_canonical(path).string();
+		std::string canonical = dragon::files::canonical(path);
 		m_files.insert(canonical);
 		m_includeStack.push_back(canonical);
 		Lexer lexer(source, path);
@@ -238,7 +235,7 @@ namespace dscript
 		else
 			m_onceFiles.insert(canonical);
 		std::vector<Token> out;
-		std::string directory = std::filesystem::path(path).parent_path().string();
+		std::string directory = dragon::files::parent(path);
 		processTokens(tokens, directory, out);
 		m_includeStack.pop_back();
 		if (m_includeStack.empty())
@@ -252,7 +249,7 @@ namespace dscript
 		Token end;
 		for (const auto& path : paths)
 		{
-			if (m_onceFiles.count(std::filesystem::weakly_canonical(path).string()) > 0)
+			if (m_onceFiles.count(dragon::files::canonical(path)) > 0)
 				continue;
 			std::vector<Token> tokens = processFile(path);
 			end = tokens.back();
@@ -422,15 +419,15 @@ namespace dscript
 			path = path.substr(1, path.size() - 2);
 		if (!systemOnly)
 		{
-			std::filesystem::path p = std::filesystem::path(directory) / path;
-			if (std::filesystem::exists(p))
-				return p.string();
+			const std::string p = dragon::files::join(directory, path);
+			if (dragon::files::exists(p))
+				return p;
 		}
 		for (const auto& dir : m_includeDirs)
 		{
-			std::filesystem::path p = std::filesystem::path(dir) / path;
-			if (std::filesystem::exists(p))
-				return p.string();
+			const std::string p = dragon::files::join(dir, path);
+			if (dragon::files::exists(p))
+				return p;
 		}
 		error(tok.pos, "#include: file not found: " + path);
 	}
@@ -450,24 +447,24 @@ namespace dscript
 		if (std::filesystem::path(path).extension() != ".dlib")
 			path += ".dlib";
 		std::vector<std::string> tried;
-		if (!libraryDirsOnly || std::filesystem::path(path).is_absolute())
+		if (!libraryDirsOnly || dragon::files::isAbsolute(path))
 		{
-			std::filesystem::path p = std::filesystem::path(path).is_absolute() ? std::filesystem::path(path) : std::filesystem::path(directory) / path;
-			if (std::filesystem::exists(p))
-				return p.string();
+			const std::string p = dragon::files::isAbsolute(path) ? path : dragon::files::join(directory, path);
+			if (dragon::files::exists(p))
+				return p;
 		}
 		for (const auto& dir : m_libraryDirs)
 		{
-			std::filesystem::path p = std::filesystem::path(dir) / path;
-			if (std::filesystem::exists(p))
-				return p.string();
+			const std::string p = dragon::files::join(dir, path);
+			if (dragon::files::exists(p))
+				return p;
 		}
 		error(tok.pos, "#import: library not found: " + path + (m_libraryDirs.empty() ? " (no library directories: -L <dir>)" : " (searched in the -L directories)"));
 	}
 
 	size_t Preprocessor::importLibrary(const Token& tok, const std::string& path, std::vector<Token>& out)
 	{
-		const std::string canonical = std::filesystem::weakly_canonical(path).string();
+		const std::string canonical = dragon::files::canonical(path);
 		for (size_t i = 0; i < m_imports.size(); i++)
 		{
 			if (m_imports[i].path == canonical)
@@ -478,10 +475,9 @@ namespace dscript
 			if (p == canonical)
 				error(tok.pos, "#import: the libraries import each other (" + canonical + ")");
 		}
-		std::ifstream file(canonical, std::ios::binary);
-		if (!file)
+		std::vector<uint8_t> bytes;
+		if (!dragon::files::read(canonical, bytes))
 			error(tok.pos, "#import: cannot open " + canonical);
-		std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 		ImportedLibrary imp;
 		imp.path = canonical;
 		std::string message;
@@ -490,7 +486,7 @@ namespace dscript
 		m_files.insert(canonical);
 		// Its dependencies first (found from where the library is).
 		m_importStack.push_back(canonical);
-		const std::string libDir = std::filesystem::path(canonical).parent_path().string();
+		const std::string libDir = dragon::files::parent(canonical);
 		for (const auto& dep : imp.library.dependencies)
 			imp.deps.push_back(importLibrary(tok, resolveImport(tok, dep, libDir), out));
 		m_importStack.pop_back();
@@ -621,10 +617,10 @@ namespace dscript
 			std::string path = resolveInclude(tok, argument(tok, rest, name), directory);
 			if (m_index != nullptr)
 			{
-				const std::string target = std::filesystem::weakly_canonical(path).string();
+				const std::string target = dragon::files::canonical(path);
 				m_index->add(tok.pos, (int)tok.text.size() + 1, { target, 1, 1 }, "#include " + target);
 			}
-			std::string canonical = std::filesystem::weakly_canonical(path).string();
+			std::string canonical = dragon::files::canonical(path);
 			if (m_onceFiles.count(canonical) > 0)
 				return;
 			for (const auto& f : m_includeStack)
@@ -655,7 +651,7 @@ namespace dscript
 			if (std::find(m_importArguments.begin(), m_importArguments.end(), written) == m_importArguments.end())
 				m_importArguments.push_back(written);
 			if (m_index != nullptr)
-				m_index->add(tok.pos, (int)tok.text.size() + 1, {}, "#import " + std::filesystem::weakly_canonical(path).string());
+				m_index->add(tok.pos, (int)tok.text.size() + 1, {}, "#import " + dragon::files::canonical(path));
 			const size_t index = importLibrary(tok, path, out);
 			if (!mode.empty())
 			{

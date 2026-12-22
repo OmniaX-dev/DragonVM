@@ -104,6 +104,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/DASMApp.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
@@ -160,6 +161,7 @@ list(APPEND ASSEMBLER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/assembler_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/DASMApp.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
@@ -169,6 +171,7 @@ list(APPEND ASSEMBLER_SOURCE_FILES
 )
 list(APPEND COMPILER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/dsc_main.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/HostCallClient.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Lexer.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Preprocessor.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Parser.cpp
@@ -177,6 +180,7 @@ list(APPEND COMPILER_SOURCE_FILES
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/DASMApp.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
@@ -214,6 +218,7 @@ list(APPEND HEADLESS_SOURCE_FILES
 )
 list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/tools_main.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
@@ -298,6 +303,7 @@ if(NOT WIN32)
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Parser.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Types.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	)
 	target_include_directories(${LSP_TARGET} PUBLIC ${INCLUDE_DIRS})
 endif()

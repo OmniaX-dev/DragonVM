@@ -1,4 +1,5 @@
 #include "Assembler.hpp"
+#include "../tools/Files.hpp"
 #include <cstdlib>
 #include <unordered_map>
 #include <limits>
@@ -1049,10 +1050,10 @@ namespace dragon
 				{
 					tSourceFile file;
 					file.path = path;
-					std::ifstream in(path.cpp_str(), std::ios::binary);
-					if (in)
+					std::string text;
+					if (files::read(path.cpp_str(), text))
 					{
-						file.text = String(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+						file.text = String(text);
 						file.loaded = true;
 					}
 					m_sourceFiles[index] = file;

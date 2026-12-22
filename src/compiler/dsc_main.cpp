@@ -8,6 +8,8 @@
 #include "../tools/DRX.hpp"
 #include "../tools/DLIB.hpp"
 #include "../tools/DynamicLinking.hpp"
+#include "../tools/Files.hpp"
+#include "../tools/HostCallClient.hpp"
 #include <set>
 #include <functional>
 #include <iostream>
@@ -246,6 +248,12 @@ static int parseArgs(int argc, char** argv, Options& o)
 		std::cerr << "dsc: a library (--lib) is relocatable: --raw and --rom are for programs\n";
 		return 2;
 	}
+	// (They write with the assembler's own file code, which only knows the host's files.)
+	if (dragon::files::isRemote() && !o.disassemblyDir.empty())
+	{
+		std::cerr << "dsc: --save-disassembly is for the host's dsc (the disassembly is the debugger's, ddb)\n";
+		return 2;
+	}
 	if (o.output.empty())
 		o.output = std::filesystem::path(o.input).replace_extension(o.library ? ".dlib" : o.raw ? ".bin" : ".drx").string();
 	return 0;
@@ -265,6 +273,11 @@ static bool loadDasmArgs(const Options& o)
 		const std::string& a = o.dasmArgs[i];
 		if (l_has(withValue, a))
 		{
+			if (dragon::files::isRemote())
+			{
+				std::cerr << "dsc: -Wa," << a << " is for the host's dsc\n";
+				return false;
+			}
 			if (i + 1 >= o.dasmArgs.size())
 			{
 				std::cerr << "dsc: -Wa: missing value for " << a << " (-Wa," << a << ",<value>)\n";
@@ -338,11 +351,7 @@ static void dasmAfterAssembly(const Options& o, uint32_t librariesSize)
 
 static bool writeFile(const std::string& path, const std::vector<uint8_t>& data)
 {
-	std::ofstream file(path, std::ios::binary);
-	if (!file)
-		return false;
-	file.write((const char*)data.data(), (std::streamsize)data.size());
-	return (bool)file;
+	return dragon::files::write(path, data);
 }
 
 static std::vector<uint8_t> assemble(const std::vector<String>& lines, const std::string& directory, uint32_t base)
@@ -650,9 +659,8 @@ static void addSubTable(Unit& unit, const std::vector<std::string>& subs)
 
 static void saveDisassembly(const std::string& file, const std::vector<DisassemblyLine>& entries)
 {
-	std::filesystem::path path(file);
-	if (path.has_parent_path())
-		std::filesystem::create_directories(path.parent_path());
+	if (!dragon::files::parent(file).empty())
+		dragon::files::makeDirs(dragon::files::parent(file));
 	if (entries.empty() || !dragon::code::Assembler::saveDisassemblyEntries(String(file), entries))
 		std::cerr << "dsc: cannot save the disassembly to " << file << "\n";
 }
@@ -826,10 +834,10 @@ static void saveDisassemblies(const Options& o, const std::vector<DisassemblyLin
 	if (o.disassemblyDir.empty())
 		return;
 	std::string file = o.disassemblyDir;
-	if (file.back() == '/' || std::filesystem::is_directory(file))
+	if (file.back() == '/' || dragon::files::isDirectory(file))
 	{
-		std::filesystem::create_directories(file);
-		file = (std::filesystem::path(file) / (ostd::Hash::md5(String(o.output)).cpp_str() + ".dds")).string();
+		dragon::files::makeDirs(file);
+		file = dragon::files::join(file, ostd::Hash::md5(String(o.output)).cpp_str() + ".dds");
 	}
 	saveDisassembly(file, entries);
 }
@@ -1065,9 +1073,11 @@ static int build(const Options& o)
 
 	if (!o.dasmOutput.empty())
 	{
-		std::ofstream f(o.dasmOutput);
+		std::string text;
 		for (const auto& line : dasm)
-			f << line << "\n";
+			text += line + "\n";
+		if (!dragon::files::write(o.dasmOutput, text))
+			std::cerr << "dsc: cannot write " << o.dasmOutput << "\n";
 	}
 
 	// The assembler (linked in).
@@ -1081,7 +1091,7 @@ static int build(const Options& o)
 		dragon::code::Assembler::cpuExtensions.push_back("extsys");
 	dragon::code::Assembler::debugMode = o.debug || dragon::code::Assembler::Application::args.debug_mode;
 	dragon::code::Assembler::saveExports = false;
-	const std::string directory = std::filesystem::path(o.input).parent_path().string();
+	const std::string directory = dragon::files::parent(o.input);
 
 	// What the libraries offer: name -> (library, offset in its image); __dlib_init_<n>: the
 	// initialization of library n.
@@ -1131,8 +1141,7 @@ static int build(const Options& o)
 		lib.interface = interface;
 		// The sources are recorded relative to the library, so that they are found wherever
 		// the library and its sources are, and from whatever directory it is imported.
-		std::error_code ec;
-		const std::filesystem::path libDir = std::filesystem::weakly_canonical(std::filesystem::absolute(o.output), ec).parent_path();
+		const std::string libDir = dragon::files::parent(dragon::files::canonical(o.output));
 		std::map<std::string, std::string> relative;
 		for (auto& l : interfaceLines)
 		{
@@ -1141,7 +1150,7 @@ static int build(const Options& o)
 			auto it = relative.find(l.file);
 			if (it == relative.end())
 			{
-				const std::string rel = std::filesystem::weakly_canonical(std::filesystem::absolute(l.file), ec).lexically_relative(libDir).string();
+				const std::string rel = dragon::files::relative(dragon::files::canonical(l.file), libDir);
 				it = relative.emplace(l.file, rel.empty() ? l.file : rel).first;
 			}
 			l.file = it->second;
@@ -1469,7 +1478,7 @@ static int build(const Options& o)
 	return 0;
 }
 
-int main(int argc, char** argv)
+static int run(int argc, char** argv)
 {
 	Options o;
 	int r = parseArgs(argc, argv, o);
@@ -1491,4 +1500,21 @@ int main(int argc, char** argv)
 	Options sharedLib = o;
 	sharedLib.output = stem.string() + ".drl";
 	return build(sharedLib);
+}
+
+int main(int argc, char** argv)
+{
+	// dsc --host-call <cwd> <arguments>: started by dvm for DragonOS's dsc (src/tools/HostCall.hpp).
+	// Its files are the guest's, and so is what it prints.
+	if (argc >= 3 && std::string(argv[1]) == "--host-call")
+	{
+		dragon::hostcall::Client::start(argv[2]);
+		std::vector<char*> args { argv[0] };
+		for (int i = 3; i < argc; i++)
+			args.push_back(argv[i]);
+		const int r = run((int)args.size(), args.data());
+		dragon::hostcall::Client::flush();
+		return r;
+	}
+	return run(argc, argv);
 }

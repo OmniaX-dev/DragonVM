@@ -1,4 +1,5 @@
 #include "Assembler.hpp"
+#include "../tools/Files.hpp"
 
 #include <ostd/io/File.hpp>
 #include <ostd/io/FileSystem.hpp>
@@ -179,20 +180,16 @@ namespace dragon
 		std::vector<String> IncludePreprocessor::__load_file(const String& filePath)
 		{
 			const auto& include_dirs = Assembler::Application::args.include_directories;
-
-			if (ostd::FileSystem::fileExists(m_directory + filePath))
-			{
-				ostd::TextFileBuffer file(m_directory + filePath);
-				return __split_with_markers(m_directory + filePath, file.rawContent());
-			}
+			std::string text;
+			const String here = m_directory + filePath;
+			if (files::isFile(here.cpp_str()) && files::read(here.cpp_str(), text))
+				return __split_with_markers(here, String(text));
 
 			for (const auto& dir : include_dirs)
 			{
-				if (ostd::FileSystem::fileExists(dir + filePath))
-				{
-					ostd::TextFileBuffer file(dir + filePath);
-					return __split_with_markers(dir + filePath, file.rawContent());
-				}
+				const String there = dir + filePath;
+				if (files::isFile(there.cpp_str()) && files::read(there.cpp_str(), text))
+					return __split_with_markers(there, String(text));
 			}
 
 			return { }; //TODO: Error
