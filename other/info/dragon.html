@@ -5841,7 +5841,7 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question, 
 
 The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and the programs in the list `other/live_image_packages.txt`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
 
-The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette` and `dcdemo`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
+The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette`, `dcdemo` and `crystal`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
 
 | Partition | Label | |
 |---|---|---|
@@ -6797,6 +6797,7 @@ while (running) {
 | `/bin/rm` | Removes files: `rm [-rif] <path>...`. `-r`: directories too, with everything in them. `-f`: says nothing about what doesn't exist. It never removes the directory you're in |
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
 | `/bin/disk` | The disks: their partitions and file systems. `disk edit` shows them on the screen, and moves and resizes them: [Disks](#os-list/disks) |
+| `/bin/crystal` | `disk edit` in windows, with the mouse: `crystal [disk1]`. Not on a new system: `arc -i crystal`. [Disks](#os-list/crystal-with-the-mouse) |
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
@@ -6905,6 +6906,17 @@ After the label, `disk format` takes the size of a block (512, 1024, 2048 or 409
 Partitions can go anywhere, also where another one is that moves away. If they're in each other's way, one of them goes to free space for a while. File systems shrink as far as their files allow.
 
 > The machine must stay on until it's done: a file system that's half moved is lost. Copy what you can't lose first.
+
+### crystal: with the mouse
+
+`crystal` is the same editor made with [dcurses](#dcurses), as a package of its own (`arc -i crystal`): the same plan, the same order of the steps, the same checks. It adds:
+
+- The **map** at the top: click a partition to choose it, drag it to move it, drag its right end to resize it. Each drag is one step of Undo.
+- A partition's **settings in one window** (Enter, or a double click): label, start, size, flags, and whether it keeps its files or gets a new file system.
+- **Undo** (Ctrl+Z) a step at a time, not only all of it.
+- The right button: a menu with what can be done to the partition. F6: the next disk. Ctrl+K checks the files.
+
+Nothing is written before Write (Ctrl+W), which shows the steps once more. A question that loses something starts on its harmless answer, so Enter alone loses nothing.
 
 A new disk, from nothing to a directory that's there at every start:
 

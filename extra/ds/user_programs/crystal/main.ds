@@ -1,0 +1,720 @@
+// crystal - a disk's partitions on the screen, in windows, with the mouse: what "disk edit" does, with dcurses.
+// Nothing is written before Write. Until then everything is a plan, whose steps are in the list at the bottom;
+// the code that makes and carries it out is disk's own (../common/partitions/plan.ds).
+//
+//     crystal             the first disk
+//     crystal disk1       that one
+//
+//     map.ds      the strip with the partitions, where the mouse chooses, moves and resizes them
+//     forms.ds    the windows that ask: a partition's settings, writing, the check
+#import("libstd")
+#import("dcurses")
+#include(../common/partitions/plan.ds)
+
+// A part of the disk: a partition, or free space. In their order on the disk.
+struct Piece {
+	var item: i32 = -1;						// the partition: its index in plan.items. -1: free space
+	var start: u32 = 0;
+	var size: u32 = 0;
+};
+
+// What the plan was before a change: for Undo.
+struct Snapshot {
+	var items: std::Vector<Item>;
+	var new_table: bool = false;
+	var with_contents: bool = true;
+};
+
+#include(map.ds)
+#include(forms.ds)
+
+class Crystal {
+	var app: dcurses::App;
+	var plan: Plan;
+	var disks: std::Vector<std::disk::Info>;
+	var pieces: std::Vector<Piece>;
+	var steps: std::Vector<Step>;
+	var possible: bool = true;				// (what describe said: Write can start)
+	var chosen: i32 = 0;					// in pieces
+	var history: std::Vector<std::Ptr<Snapshot>>;
+
+	var disk_box: dcurses::ComboBox* = null;
+	var disk_text: dcurses::Label* = null;
+	var map: DiskMap* = null;
+	var table: PartitionTable* = null;
+	var details: dcurses::Label* = null;
+	var changes: dcurses::LogView* = null;
+	var status: dcurses::StatusBar* = null;
+	var write_button: dcurses::Button* = null;
+	var with_contents: dcurses::MenuItem* = null;
+	var context: dcurses::Menu;
+	var progress: dcurses::Window* = null;
+	var progress_text: dcurses::Label* = null;
+	var progress_bar: dcurses::ProgressBar* = null;
+	var disk_shown: i32 = 0;				// in disks
+	var wide: bool = true;					// the list has a column for the start
+
+	// ---- The screen ----
+
+	sub build() {
+		ref root = app.root();
+		ref menu = root.add(std::new<dcurses::MenuBar>());
+		menu.set_text("crystal 0.1");
+
+		ref top = root.add_panel(dcurses::Layouts.Columns);
+		top.set_padding(1, 0);
+		top.set_gap(2);
+		top.set_height(dcurses::fixed(1));
+		top.add(std::new<dcurses::Label>("Disk", dcurses::ThemeColors.Dim));
+		disk_box = &top.add(std::new<dcurses::ComboBox>());
+		disk_box->set_width(dcurses::fixed(10));
+		disk_box->on_change(*this, Crystal::other_disk);
+		disk_text = &top.add(std::new<dcurses::Label>(""));
+		disk_text->set_width(dcurses::part(1));
+
+		ref strip = root.add_panel(dcurses::Layouts.Rows, "Map");
+		strip.set_padding(1, 0);
+		map = &strip.add(std::new<DiskMap>(this));
+
+		ref middle = root.add_panel(dcurses::Layouts.Columns);
+		middle.set_height(dcurses::part(1));
+		middle.set_joined(true);
+		middle.set_resizable(true);
+		ref left = middle.add_panel(dcurses::Layouts.Rows, "Partitions");
+		left.set_width(dcurses::part(1));
+		table = &left.add(std::new<PartitionTable>(this));
+		table->add_column("", dcurses::fixed(1));
+		// (A narrow screen has no column for the start: Details has it.)
+		wide = app.width() >= 100;
+		table->add_column("Name", dcurses::fixed(8));
+		table->add_column("Label", dcurses::part(1));
+		if (wide)
+			table->add_column("Start", dcurses::fixed(9), dcurses::Align.End);
+		table->add_column("Size", dcurses::fixed(9), dcurses::Align.End);
+		table->add_column("  Used", dcurses::fixed(11));
+		table->on_change(*this, Crystal::table_moved);
+		table->on_activate(*this, Crystal::edit);
+		ref right = middle.add_panel(dcurses::Layouts.Rows, "Details");
+		right.set_width(dcurses::fixed(wide ? 44 : 31));
+		right.set_padding(1, 0);
+		details = &right.add(std::new<dcurses::Label>(""));
+		details->set_markup(true);
+		details->set_wrap(true);
+		details->set_height(dcurses::part(1));
+		// (A narrow screen has no room for them: the status bar and the menus have the same.)
+		if (wide) {
+			ref buttons = right.add_panel(dcurses::Layouts.Columns);
+			buttons.set_gap(1);
+			buttons.set_height(dcurses::fixed(1));
+			buttons.add(std::new<dcurses::Button>("New")).on_click(*this, Crystal::add);
+			buttons.add(std::new<dcurses::Button>("Edit")).on_click(*this, Crystal::edit);
+			buttons.add(std::new<dcurses::Button>("Delete")).on_click(*this, Crystal::remove);
+			buttons.add(std::new<dcurses::Button>("Check")).on_click(*this, Crystal::check);
+		}
+
+		ref bottom = root.add_panel(dcurses::Layouts.Columns, "Changes");
+		bottom.set_height(dcurses::fixed(app.height() >= 30 ? 7 : 5));
+		bottom.set_padding(1, 0);
+		bottom.set_gap(2);
+		changes = &bottom.add(std::new<dcurses::LogView>());
+		changes->set_width(dcurses::part(1));
+		ref actions = bottom.add_panel(dcurses::Layouts.Rows);
+		actions.set_width(dcurses::fixed(12));
+		actions.set_gap(1);
+		write_button = &actions.add(std::new<dcurses::Button>("Write"));
+		write_button->on_click(*this, Crystal::write);
+		actions.add(std::new<dcurses::Button>("Undo")).on_click(*this, Crystal::undo);
+
+		status = &root.add(std::new<dcurses::StatusBar>());
+		status->add("F1", "Help", *this, Crystal::help);
+		if (wide)
+			status->add("Enter", "Edit", *this, Crystal::edit);
+		status->add("Ins", "New", *this, Crystal::add);
+		status->add("Del", "Delete", *this, Crystal::remove);
+		status->add("Ctrl+W", "Write", *this, Crystal::write);
+		if (wide)
+			status->add("Ctrl+Z", "Undo", *this, Crystal::undo);
+		status->add("Ctrl+Q", "Quit", *this, Crystal::quit);
+
+		ref disk = menu.add_menu("&Disk");
+		disk.add("Next disk", "F6", *this, Crystal::next_disk);
+		disk.add("Read it again", "F5", *this, Crystal::reload);
+		disk.add_separator();
+		disk.add("Write the changes", "Ctrl+W", *this, Crystal::write);
+		disk.add("Undo", "Ctrl+Z", *this, Crystal::undo);
+		disk.add("Undo all", "", *this, Crystal::undo_all);
+		disk.add_separator();
+		disk.add("Quit", "Ctrl+Q", *this, Crystal::quit);
+		ref part = menu.add_menu("&Partition");
+		this->fill_partition_menu(part);
+		ref table_menu = menu.add_menu("&Table");
+		table_menu.add("A new, empty table...", "", *this, Crystal::new_table);
+		with_contents = &table_menu.add("Move and resize the files too", "", *this, Crystal::toggle_contents);
+		with_contents->set_checked(true);
+		ref view = menu.add_menu("&View");
+		view.add("Theme...", "F2", *this, Crystal::choose_theme);
+		ref help_menu = menu.add_menu("&Help");
+		help_menu.add("Keys and mouse", "F1", *this, Crystal::help);
+		help_menu.add("About", "", *this, Crystal::about);
+		this->fill_partition_menu(context);
+	}
+	sub fill_partition_menu(var menu: ref dcurses::Menu) {
+		menu.add("Edit...", "Enter", *this, Crystal::edit);
+		menu.add("New...", "Ins", *this, Crystal::add);
+		menu.add("Delete", "Del", *this, Crystal::remove);
+		menu.add_separator();
+		menu.add("Boot flag", "Ctrl+B", *this, Crystal::toggle_boot);
+		menu.add("Init flag", "Ctrl+I", *this, Crystal::toggle_init);
+		menu.add_separator();
+		menu.add("Check its files", "Ctrl+K", *this, Crystal::check);
+	}
+
+	// ---- The disk ----
+
+	sub load(var disk: u32) -> i32 {
+		var r: i32 = std::disk::list(disks);
+		if (r < 0)
+			return r;
+		r = plan.load(disk);
+		if (r < 0)
+			return r;
+		plan.with_contents = with_contents == null or with_contents->is_checked();
+		history.clear();
+		chosen = 0;
+		if (disk_box != null) {
+			var names: std::Vector<std::String>;
+			for (var i: u32 = 0; i < disks.size(); i++) {
+				var name: std::String = "disk";
+				names.push(name.add(disks[i].number));
+				if (disks[i].number == disk)
+					disk_shown = cast<i32>(i);
+			}
+			disk_box->set_items(names);
+			disk_box->select(disk_shown);
+		}
+		this->refresh();
+		return std::Ok;
+	}
+	sub reload() {
+		if (not this->may_leave())
+			return;
+		var r: i32 = this->load(plan.info.number);
+		if (r < 0)
+			dcurses::error("crystal", this->error_text("The disk can't be read", r));
+	}
+	// The disk box was changed by the user.
+	sub other_disk() {
+		var wanted: i32 = disk_box->selected();
+		disk_box->select(disk_shown);						// (until the changes of this one are dealt with)
+		this->show_disk(wanted);
+	}
+	sub next_disk() {
+		if (disks.size() < 2) {
+			status->set_text("The machine has no other disk");
+			return;
+		}
+		this->show_disk((disk_shown + 1) % cast<i32>(disks.size()));
+	}
+	sub show_disk(var index: i32) {
+		if (index == disk_shown or index < 0 or not this->may_leave())
+			return;
+		var r: i32 = this->load(disks[cast<u32>(index)].number);
+		if (r < 0)
+			dcurses::error("crystal", this->error_text("The disk can't be read", r));
+	}
+	// false: the changes aren't written, and the user wants to stay.
+	sub may_leave() -> bool {
+		if (not plan.is_changed())
+			return true;
+		var text: std::String = "The changes to ";
+		text.add(plan.disk_name()).add(" aren't written. Forget them?");
+		return sure("Not written", text, "Forget them", "Stay");
+	}
+	sub quit() {
+		if (this->may_leave())
+			app.quit();
+	}
+
+	// ---- After each change: the pieces, the table, the map, the steps ----
+
+	sub refresh() {
+		var keep: i32 = this->chosen_item();
+		var keep_start: u32 = pieces.empty() ? 0 : pieces[cast<u32>(std::math::clamp(chosen, 0, cast<i32>(pieces.size()) - 1))].start;
+		pieces.clear();
+		for (var i: u32 = 0; i < plan.items.size(); i++)
+			this->add_piece(cast<i32>(i), plan.items[i].part.start, plan.items[i].part.size);
+		var spaces: std::Vector<std::disk::Space>;
+		plan.free_spaces(spaces);
+		for (const ref s in spaces)
+			this->add_piece(-1, s.start, s.size);
+		// The same partition stays chosen, or else what is at the same place.
+		var found: i32 = -1;
+		for (var i: u32 = 0; i < pieces.size(); i++) {
+			if (keep >= 0 and pieces[i].item == keep)
+				found = cast<i32>(i);
+		}
+		for (var i: u32 = 0; i < pieces.size() and found < 0; i++) {
+			if (pieces[i].start <= keep_start and keep_start < pieces[i].start + pieces[i].size)
+				found = cast<i32>(i);
+		}
+		chosen = found >= 0 ? found : 0;
+		possible = plan.describe(steps);
+
+		var text: std::String = size_text(plan.info.size);
+		if (plan.info.boot != 0) text.add(", the boot disk");
+		if (plan.info.read_only != 0) text.add(", read only");
+		if (not plan.has_table()) text.add(", no partition table");
+		else text.add(", ").add(plan.items.size()).add(plan.items.size() == 1 ? " partition" : " partitions");
+		disk_text->set_text(text);
+
+		table->remove_all();
+		for (var i: u32 = 0; i < pieces.size(); i++)
+			this->fill_row(i);
+		table->select(chosen);
+
+		changes->remove_all();
+		if (not plan.is_changed())
+			changes->add("Nothing is changed yet.", dcurses::ThemeColors.Dim);
+		for (var pass: u32 = 0; pass < 2; pass++) {
+			for (const ref step in steps) {
+				if ((step.kind == Step::Kinds.Problem) != (pass == 0))
+					continue;
+				var line: std::String = step.kind == Step::Kinds.Problem ? "! " : "- ";
+				var color: u32 = dcurses::ThemeColors.Text;
+				if (step.kind == Step::Kinds.Problem) color = dcurses::ThemeColors.Bad;
+				else if (step.kind == Step::Kinds.Warning) color = dcurses::ThemeColors.Warning;
+				changes->add(line.add(step.text), color);
+			}
+		}
+		write_button->set_enabled(plan.is_changed() and possible);
+		map->invalidate();
+		this->show_details();
+	}
+	priv sub add_piece(var item: i32, var start: u32, var size: u32) {
+		var p: Piece;
+		p.item = item;
+		p.start = start;
+		p.size = size;
+		var at: u32 = pieces.size();
+		while (at > 0 and pieces[at - 1].start > start)
+			at--;
+		pieces.insert(at, p);
+	}
+	priv sub fill_row(var i: u32) {
+		const ref p = pieces[i];
+		var row: u32 = table->add_row();
+		var c: u32 = 3;										// (the start's column, if there is one)
+		if (wide)
+			table->set(row, c++, size_text(p.start));
+		table->set(row, c, size_text(p.size));
+		var columns: u32 = c + 2;
+		if (p.item < 0) {
+			table->set(row, 2, "(free)");
+			for (var k: u32 = 0; k < columns; k++)
+				table->set_color(row, k, dcurses::ThemeColors.Dim);
+			return;
+		}
+		const ref item = plan.items[cast<u32>(p.item)];
+		var mark: std::String;
+		mark.addChar(dcurses::Symbols.Square);						// (in the partition's color)
+		table->set(row, 0, mark);
+		table->set_color(row, 0, piece_color(p.item));
+		table->set(row, 1, plan.name(cast<u32>(p.item) + 1));
+		var label: std::String = &item.part.label[0];
+		var flags: std::String = flags_text(item.part.flags);
+		if (not flags.empty())
+			label.add(label.empty() ? "(" : "  (").add(flags.new_substr(2)).add(")");
+		table->set(row, 2, label);
+		var files: std::String = "  ";
+		var content: const Content* = plan.kept(cast<u32>(p.item));
+		if (item.format)
+			files.add("new DFS");
+		else if (content != null)
+			files.add(size_text(content->used));
+		else if (item.origin >= 0 and plan.contents[cast<u32>(item.origin)].is_dfs)
+			files.add("broken DFS");
+		else
+			files.add("no files");
+		table->set(row, c + 1, files);
+		if (plan.is_changed(cast<u32>(p.item))) {
+			for (var k: u32 = 1; k < columns; k++)
+				table->set_color(row, k, dcurses::ThemeColors.Accent);
+		}
+	}
+	sub show_details() {
+		var text: std::String;
+		if (pieces.empty()) {
+			if (not plan.has_table())
+				text = "{warning}This disk has no partition table.{}\n\nTable > A new, empty table makes one. Whatever else is on the disk is lost then.";
+			else
+				text = "The disk is full: there is no free space, and no partition.";
+			details->set_text(text);
+			return;
+		}
+		const ref p = pieces[cast<u32>(chosen)];
+		if (p.item < 0) {
+			text.add("{accent}Free space{}\n");
+			text.add("{dim}Start  {}").add(size_text(p.start)).add("\n");
+			text.add("{dim}Size   {}").add(size_text(p.size)).add("\n");
+			text.add("{dim}New, Ins or a double click make a partition here.{}");
+			details->set_text(text);
+			return;
+		}
+		const ref item = plan.items[cast<u32>(p.item)];
+		text.add("{accent}").add(plan.name(cast<u32>(p.item) + 1)).add("{}  ").add(&item.part.label[0]).add("\n");
+		text.add("{dim}Start    {}").add(size_text(item.part.start)).add("\n");
+		text.add("{dim}Size     {}").add(size_text(item.part.size)).add("\n");
+		var flags: std::String = flags_text(item.part.flags);
+		text.add("{dim}Flags    {}");
+		if (flags.empty()) text.add("none");
+		else text.add(flags.new_substr(2));
+		text.add("\n");
+		var content: const Content* = plan.kept(cast<u32>(p.item));
+		if (content != null and not item.format and not content->path.empty())
+			text.add("{dim}Mounted  {}{warning}at ").add(content->path).add("{}\n");
+		if (item.format) {
+			text.add("{dim}Files    {}a new, empty DFS");
+			if (not item.label.empty())
+				text.add(" \"").add(item.label).add("\"");
+			text.add("\n");
+		}
+		else if (content != null) {
+			text.add("{dim}Files    {}DFS");
+			if (not content->label.empty())
+				text.add(" \"").add(content->label).add("\"");
+			text.add("\n{dim}Used     {}").add(size_text(content->used)).add(" of ").add(size_text(content->size)).add("\n");
+			text.add("{dim}Smallest {}").add(least_text(content->least)).add("\n");
+			text.add("{dim}Blocks   {}").add(content->block_size).add(" bytes\n");
+		}
+		else if (item.origin >= 0 and plan.contents[cast<u32>(item.origin)].is_dfs)
+			text.add("{dim}Files    {}{bad}DFS that can't be read: ").add(std::error_name(plan.contents[cast<u32>(item.origin)].error)).add("{}\n");
+		else
+			text.add("{dim}Files    {}none\n");
+		// (last: what matters least, and what a short screen can do without)
+		if (item.origin < 0)
+			text.add("{warning}New: it isn't on the disk yet{}");
+		else
+			text.add("{dim}uid ").add(std::disk::uid_text(item.part.uid)).add("{}");
+		details->set_text(text);
+	}
+
+	// ---- Choosing ----
+
+	// The partition that is chosen (an index in plan.items), -1: free space or nothing.
+	readonly sub chosen_item() -> i32 {
+		if (pieces.empty() or chosen < 0 or chosen >= cast<i32>(pieces.size()))
+			return -1;
+		return pieces[cast<u32>(chosen)].item;
+	}
+	sub choose(var i: i32) {
+		if (pieces.empty())
+			return;
+		chosen = std::math::clamp(i, 0, cast<i32>(pieces.size()) - 1);
+		table->select(chosen);
+		map->invalidate();
+		this->show_details();
+	}
+	sub choose_item(var item: i32) {
+		for (var i: u32 = 0; i < pieces.size(); i++) {
+			if (pieces[i].item == item)
+				this->choose(cast<i32>(i));
+		}
+	}
+	sub table_moved() {
+		if (table->selected() >= 0 and table->selected() != chosen) {
+			chosen = table->selected();
+			map->invalidate();
+			this->show_details();
+		}
+	}
+	// The partition to work on. -1: there is none, and the status bar says so.
+	sub partition() -> i32 {
+		var item: i32 = this->chosen_item();
+		if (item < 0)
+			status->set_text("Choose a partition first");
+		return item;
+	}
+
+	// ---- Changes ----
+
+	// Before each change: what Undo brings back.
+	sub remember() {
+		var s: std::Ptr<Snapshot> = std::new<Snapshot>();
+		for (const ref item in plan.items)
+			s->items.push(item);
+		s->new_table = plan.new_table;
+		s->with_contents = plan.with_contents;
+		if (history.size() >= 100)
+			history.erase(0);
+		history.push(std::Ptr<Snapshot>.new(s.release()));
+	}
+	sub undo() {
+		if (history.empty()) {
+			status->set_text("There is nothing to undo");
+			return;
+		}
+		ref s = *history.back().get();
+		plan.items.clear();
+		for (const ref item in s.items)
+			plan.items.push(item);
+		plan.new_table = s.new_table;
+		plan.with_contents = s.with_contents;
+		with_contents->set_checked(plan.with_contents);
+		history.pop();
+		this->refresh();
+	}
+	sub undo_all() {
+		if (not plan.is_changed())
+			return;
+		this->remember();
+		plan.undo();
+		this->refresh();
+	}
+	sub add() {
+		if (not plan.has_table()) {
+			dcurses::message("New partition", "The disk has no partition table: Table > A new, empty table makes one.");
+			return;
+		}
+		if (plan.items.size() >= std::disk::MaxPartitions) {
+			dcurses::error("New partition", "A disk has up to 40 partitions.");
+			return;
+		}
+		// The chosen free space, or else the largest.
+		var place: i32 = -1;
+		for (var i: u32 = 0; i < pieces.size(); i++) {
+			if (pieces[i].item >= 0)
+				continue;
+			if (cast<i32>(i) == chosen) {
+				place = cast<i32>(i);
+				break;
+			}
+			if (place < 0 or pieces[i].size > pieces[cast<u32>(place)].size)
+				place = cast<i32>(i);
+		}
+		if (place < 0) {
+			dcurses::message("New partition", "There is no free space. Make a partition smaller, or delete one.");
+			return;
+		}
+		var item: Item;
+		std::memset(&item.part, 0, sizeof(std::disk::Partition));
+		item.part.start = pieces[cast<u32>(place)].start;
+		item.part.size = pieces[cast<u32>(place)].size;
+		item.format = true;
+		var form: PartitionForm(this, &item, -1);
+		if (not form.run())
+			return;
+		this->remember();
+		plan.items.push(item);
+		this->refresh();
+		this->choose_item(cast<i32>(plan.items.size()) - 1);
+	}
+	sub edit() {
+		if (this->chosen_item() < 0 and not pieces.empty()) {
+			this->add();
+			return;
+		}
+		var i: i32 = this->partition();
+		if (i < 0)
+			return;
+		var item: Item = plan.items[cast<u32>(i)];
+		var form: PartitionForm(this, &item, i);
+		if (not form.run())
+			return;
+		this->remember();
+		plan.items[cast<u32>(i)] = item;
+		this->refresh();
+	}
+	sub remove() {
+		var i: i32 = this->partition();
+		if (i < 0)
+			return;
+		this->remember();
+		plan.items.erase(cast<u32>(i));
+		this->refresh();
+		status->set_text(cast<u32>(i) < plan.items.size() ? "Deleted from the plan. The partitions after it get other numbers" : "Deleted from the plan");
+	}
+	sub toggle_flag(var flag: u16) {
+		var i: i32 = this->partition();
+		if (i < 0)
+			return;
+		this->remember();
+		plan.items[cast<u32>(i)].part.flags = plan.items[cast<u32>(i)].part.flags ^ flag;
+		this->refresh();
+	}
+	sub toggle_boot() { this->toggle_flag(std::disk::PartitionFlags.Boot); }
+	sub toggle_init() { this->toggle_flag(std::disk::PartitionFlags.Init); }
+	sub new_table() {
+		if (not plan.old.empty()) {
+			var text: std::String = "Everything on ";
+			text.add(plan.disk_name()).add(" is lost when this is written: all its partitions and their files.");
+			if (not sure("A new partition table", text, "Make it", "Cancel"))
+				return;
+		}
+		this->remember();
+		plan.make_new_table();
+		this->refresh();
+	}
+	sub toggle_contents() {
+		this->remember();
+		plan.with_contents = with_contents->is_checked();
+		this->refresh();
+		status->set_text(plan.with_contents ? "What is in the partitions moves and is resized with them" : "Only the table changes: the files stay where they are on the disk");
+	}
+	// The mouse moved or resized a partition (map.ds). Each drag is one step of Undo.
+	sub dragged(var item: i32, var start: u32, var size: u32) {
+		plan.items[cast<u32>(item)].part.start = start;
+		plan.items[cast<u32>(item)].part.size = size;
+		this->refresh();
+		this->choose_item(item);
+		var text: std::String = plan.name(cast<u32>(item) + 1);
+		status->set_text(text.add(": ").add(size_text(size)).add(" at ").add(size_text(start)));
+	}
+
+	// ---- Check, write ----
+
+	sub check() {
+		var i: i32 = this->partition();
+		if (i < 0)
+			return;
+		var origin: i32 = plan.items[cast<u32>(i)].origin;
+		if (origin < 0 or not plan.contents[cast<u32>(origin)].is_dfs) {
+			dcurses::message("Check", "There is no file system in it to check.");
+			return;
+		}
+		var title: std::String = "Checking ";
+		this->show_progress(title.add(plan.name(cast<u32>(i) + 1)), 0);
+		var found: dr::dfs::CheckResult;
+		const ref old = plan.old[cast<u32>(origin)];
+		var volume: Volume(plan.info.number, old.start, old.size);
+		var r: i32 = volume.check(found);
+		this->hide_progress();
+		if (r < 0)
+			dcurses::error("Check", this->error_text("The check stopped", r));
+		else if (found.is_clean())
+			dcurses::message("Check", check_text(found));
+		else
+			show_list("Check", check_text(found), found.messages);
+	}
+	sub write() {
+		if (not plan.is_changed()) {
+			status->set_text("There is nothing to write");
+			return;
+		}
+		if (not possible) {
+			dcurses::error("Write", "Not like this: the lines with a ! in Changes say why.");
+			return;
+		}
+		if (not confirm_steps(*this))
+			return;
+		plan.show = crystal_progress;
+		var r: i32 = plan.apply();
+		plan.show = null;
+		var failed: std::String = plan.failed;
+		this->hide_progress();
+		var disk: u32 = plan.info.number;
+		var item: i32 = this->chosen_item();
+		var loaded: i32 = this->load(disk);
+		this->choose_item(item);
+		if (r < 0)
+			dcurses::error("Write", failed.add(": ").add(std::error_name(r)).add(".\n\nWhat was done before it stays done. The disk was read again."));
+		else if (loaded < 0)
+			dcurses::error("Write", this->error_text("Done, but the disk can't be read again", loaded));
+		else
+			status->set_text("Done: everything is written");
+	}
+	sub show_progress(var text: const ref std::String, var percent: u32) {
+		if (progress == null) {
+			progress = std::new<dcurses::Window>("Working", 50).release();
+			progress->set_padding(2, 1);
+			progress->set_gap(1);
+			progress->set_closable(false);
+			progress_text = &progress->add(std::new<dcurses::Label>(""));
+			progress_bar = &progress->add(std::new<dcurses::ProgressBar>(100));
+			progress->add(std::new<dcurses::Label>("The machine must stay on until it is done.", dcurses::ThemeColors.Dim));
+		}
+		progress_text->set_text(text);
+		progress_bar->set_value(cast<i32>(percent));
+		app.show(*progress);
+		app.update();
+	}
+	sub hide_progress() {
+		if (progress != null)
+			progress->close();
+	}
+	sub error_text(var what: const ref std::String, var r: i32) -> std::String {
+		var out: std::String = what;
+		return out.add(": ").add(std::error_name(r));
+	}
+
+	// ---- The rest ----
+
+	sub choose_theme() { dcurses::choose_theme(); }
+	sub help() {
+		dcurses::message("Keys and mouse", "Nothing is written to the disk before Write (Ctrl+W). Until then Changes shows what would be done, and Undo (Ctrl+Z) goes back a step.\n\nMouse: click a partition on the map or in the list. Drag it on the map to move it, drag its right end to resize it. Double click: its settings. Right button: what can be done with it.\n\nKeys: arrows choose, Enter edits, Ins makes a partition in free space, Del deletes. Ctrl+B and Ctrl+I: the boot and init flags. Ctrl+K checks the files. F6: the next disk.");
+	}
+	sub about() {
+		dcurses::message("About crystal", "crystal 0.1: the partitions of DragonOS's disks, made with dcurses.\n\nThe same plan as \"disk edit\": partitions move and resize with their files, in an order that never writes over one.");
+	}
+	sub bind_keys() {
+		app.bind("Ctrl+Q", *this, Crystal::quit);
+		app.bind("Ctrl+W", *this, Crystal::write);
+		app.bind("Ctrl+Z", *this, Crystal::undo);
+		app.bind("Ins", *this, Crystal::add);
+		app.bind("Del", *this, Crystal::remove);
+		app.bind("Ctrl+B", *this, Crystal::toggle_boot);
+		app.bind("Ctrl+I", *this, Crystal::toggle_init);
+		app.bind("Ctrl+K", *this, Crystal::check);
+		app.bind("F1", *this, Crystal::help);
+		app.bind("F2", *this, Crystal::choose_theme);
+		app.bind("F5", *this, Crystal::reload);
+		app.bind("F6", *this, Crystal::next_disk);
+	}
+}
+
+// A question whose yes loses something: the focus starts on no, so Enter alone loses nothing.
+sub sure(var title: const ref std::String, var text: const ref std::String, var yes: const ref std::String, var no: const ref std::String) -> bool {
+	var d: dcurses::Dialog(title, 54);
+	d.body().add(std::new<dcurses::Label>(text)).set_wrap(true);
+	d.add_button(yes);
+	d.set_first_focus(d.add_button(no));
+	return d.run() == 0;
+}
+
+sub piece_color(var item: i32) -> u32 { return dcurses::ThemeColors.Series1 + cast<u32>(item % 6); }
+
+var g_crystal: Crystal* = null;
+// While Write works (plan.show).
+sub crystal_progress(var text: const ref std::String, var percent: u32) {
+	if (g_crystal != null)
+		g_crystal->show_progress(text, percent);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var disk: u32 = 0;
+	if (argc > 0) {
+		var name: std::String = argv[0];
+		var number: u32 = 0;
+		if (name == "-h" or name == "--help" or std::disk::parse_name(name, disk, number) < 0 or number != 0 or argc > 1) {
+			std::err.println("usage: crystal [disk]      the disk's partitions on the screen (crystal disk1)");
+			return 1;
+		}
+	}
+	var c: Crystal;
+	var r: i32 = c.plan.load(disk);
+	if (r < 0) {
+		std::err.print("crystal: disk").print(disk).print(": ").println(std::error_name(r));
+		return 1;
+	}
+	if (c.app.open() < 0) {
+		std::err.println("crystal: the screen can't be had (is another program on it?)");
+		return 1;
+	}
+	g_crystal = &c;
+	c.build();
+	c.bind_keys();
+	c.load(disk);
+	c.table->focus();
+	c.app.run();
+	g_crystal = null;
+	return 0;
+}

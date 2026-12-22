@@ -1,0 +1,218 @@
+// forms.ds - the windows that ask: a partition's settings, what Write is going to do, and what a check found.
+
+// A row of a form: its name, and the panel for what goes after it.
+sub field(var body: ref dcurses::Panel, var name: const ref std::String) -> ref dcurses::Panel {
+	ref row = body.add_panel(dcurses::Layouts.Columns);
+	row.set_gap(1);
+	row.set_height(dcurses::fixed(1));
+	ref label = row.add(std::new<dcurses::Label>(name, dcurses::ThemeColors.Dim));
+	label.set_width(dcurses::fixed(15));
+	return row;
+}
+
+// A partition's settings: a new one's, or a change to one. run() writes them into the item (only with OK).
+class PartitionForm {
+	var owner: Crystal*;
+	var item: Item*;
+	var index: i32 = -1;					// in plan.items (-1: it isn't there yet)
+	var is_new: bool = false;				// (nothing of the disk as it is: no files to keep)
+	var label: dcurses::TextEdit* = null;
+	var start: dcurses::TextEdit* = null;
+	var size: dcurses::TextEdit* = null;
+	var boot: dcurses::CheckBox* = null;
+	var init: dcurses::CheckBox* = null;
+	var kind: dcurses::RadioGroup* = null;
+	var fs_label: dcurses::TextEdit* = null;
+	var blocks: dcurses::ComboBox* = null;
+	var per_file: dcurses::TextEdit* = null;
+	var start_text: std::String;			// what they said at first: unchanged, they are taken exactly
+	var size_text_at_first: std::String;
+
+	sub new(var owner: Crystal*, var item: Item*, var index: i32) {
+		this->owner = owner;
+		this->item = item;
+		this->index = index;
+		this->is_new = item->origin < 0;
+	}
+	// A new file system, as the radio buttons say now.
+	readonly sub formats() -> bool { return this->is_new ? this->kind->selected() == 0 : this->kind->selected() == 1; }
+	sub kind_changed() {
+		var on: bool = this->formats();
+		this->fs_label->set_enabled(on);
+		this->blocks->set_enabled(on);
+		this->per_file->set_enabled(on);
+	}
+
+	sub run() -> bool {
+		ref plan = this->owner->plan;
+		var title: std::String = "New partition";
+		if (this->index >= 0) {
+			title = "Partition ";
+			title.add(plan.name(cast<u32>(this->index) + 1));
+		}
+		var d: dcurses::Dialog(title, 70);
+		ref body = d.body();
+
+		this->label = &field(body, "Label").add(std::new<dcurses::TextEdit>(std::String.new(&this->item->part.label[0])));
+		this->label->set_max_length(cast<i32>(std::disk::MaxLabel) - 1);
+		this->label->set_hint("a name for it, up to 63 characters");
+
+		this->start_text = size_text(this->item->part.start);
+		ref place = field(body, "Start");
+		this->start = &place.add(std::new<dcurses::TextEdit>(this->start_text));
+		this->start->set_width(dcurses::fixed(14));
+		var hint: std::String = "64M, 1.5G, 512K";
+		place.add(std::new<dcurses::Label>(hint, dcurses::ThemeColors.Dim));
+
+		this->size_text_at_first = size_text(this->item->part.size);
+		ref room = field(body, "Size");
+		this->size = &room.add(std::new<dcurses::TextEdit>(this->size_text_at_first));
+		this->size->set_width(dcurses::fixed(14));
+		if (this->index >= 0) {
+			hint = "up to ";
+			room.add(std::new<dcurses::Label>(hint.add(size_text(plan.room(cast<u32>(this->index)))).add(" here"), dcurses::ThemeColors.Dim));
+		}
+
+		ref flags = field(body, "Flags");
+		flags.set_gap(3);
+		this->boot = &flags.add(std::new<dcurses::CheckBox>("Boot", (this->item->part.flags & std::disk::PartitionFlags.Boot) != 0));
+		this->init = &flags.add(std::new<dcurses::CheckBox>("Init", (this->item->part.flags & std::disk::PartitionFlags.Init) != 0));
+
+		body.add(std::new<dcurses::Separator>("File system"));
+		ref what = field(body, "");
+		this->kind = &what.add(std::new<dcurses::RadioGroup>());
+		this->kind->set_across(true);
+		if (this->is_new) {
+			this->kind->add("A new, empty one").add("None");
+			this->kind->select(this->item->format ? 0 : 1);
+		}
+		else {
+			this->kind->add("Keep its files").add("A new, empty one");
+			this->kind->select(this->item->format ? 1 : 0);
+		}
+		this->kind->on_change(*this, PartitionForm::kind_changed);
+
+		var offered: std::String = this->item->label;
+		if (offered.empty() and not this->is_new and this->item->origin >= 0)
+			offered = plan.contents[cast<u32>(this->item->origin)].label;
+		if (offered.empty())
+			offered = &this->item->part.label[0];
+		if (offered.len() > 16)
+			offered = offered.new_substr(0, 16);
+		this->fs_label = &field(body, "Its label").add(std::new<dcurses::TextEdit>(offered));
+		this->fs_label->set_max_length(16);
+		ref block_row = field(body, "Blocks of");
+		this->blocks = &block_row.add(std::new<dcurses::ComboBox>());
+		this->blocks->set_width(dcurses::fixed(12));
+		this->blocks->add("512").add("1024").add("2048").add("4096");
+		var chosen_block: i32 = 3;
+		for (var i: i32 = 0; i < 4; i++) {
+			if (this->item->block_size == cast<u32>(512) << cast<u32>(i))
+				chosen_block = i;
+		}
+		this->blocks->select(chosen_block);
+		block_row.add(std::new<dcurses::Label>("bytes (small: for many small files)", dcurses::ThemeColors.Dim));
+		ref files_row = field(body, "A file each");
+		var per: std::String;
+		per.add(this->item->bytes_per_file == 0 ? 16384 : this->item->bytes_per_file);
+		this->per_file = &files_row.add(std::new<dcurses::TextEdit>(per));
+		this->per_file->set_width(dcurses::fixed(14));
+		files_row.add(std::new<dcurses::Label>("bytes: room for one file each", dcurses::ThemeColors.Dim));
+
+		d.add_button("OK");
+		d.add_button("Cancel");
+		this->kind_changed();
+		d.set_first_focus(*this->label);
+		while (true) {
+			if (d.run() != 0)
+				return false;
+			if (this->take())
+				return true;
+		}
+		return false;
+	}
+
+	// What the form says, into the item. false: something can't be (the user is told what).
+	priv sub take() -> bool {
+		var start_value: u32 = this->item->part.start;
+		var size_value: u32 = this->item->part.size;
+		if (this->start->text() != this->start_text) {
+			if (not parse_size(this->start->text(), start_value)) {
+				dcurses::error("Start", "That isn't a place on the disk: 64M, 1.5G, 512K, or bytes.");
+				return false;
+			}
+			start_value = aligned(start_value);
+		}
+		if (this->size->text() != this->size_text_at_first) {
+			if (not parse_size(this->size->text(), size_value)) {
+				dcurses::error("Size", "That isn't a size: 64M, 1.5G, 512K, or bytes.");
+				return false;
+			}
+			size_value = aligned(size_value);
+		}
+		var bytes: u32 = 0;
+		var formats: bool = this->formats();
+		if (formats and (not parse_size(this->per_file->text(), bytes) or bytes < 128)) {
+			dcurses::error("A file each", "The bytes for each file: 128 or more (16384 is usual).");
+			return false;
+		}
+		if (not set_label(this->item->part, this->label->text())) {
+			dcurses::error("Label", "A label has up to 63 characters.");
+			return false;
+		}
+		this->item->part.start = start_value;
+		this->item->part.size = size_value;
+		var flags: u16 = this->item->part.flags & ~(std::disk::PartitionFlags.Boot | std::disk::PartitionFlags.Init);
+		if (this->boot->is_checked()) flags |= std::disk::PartitionFlags.Boot;
+		if (this->init->is_checked()) flags |= std::disk::PartitionFlags.Init;
+		this->item->part.flags = flags;
+		this->item->format = formats;
+		if (formats) {
+			this->item->label = this->fs_label->text();
+			if (this->item->label.empty())							// (the partition's, if it fits)
+				this->item->label = this->label->text().new_substr(0, 16);
+			this->item->block_size = cast<u32>(512) << cast<u32>(std::math::max(this->blocks->selected(), 0));
+			this->item->bytes_per_file = bytes;
+		}
+		return true;
+	}
+}
+
+// Everything Write is going to do, once more. true: go on.
+sub confirm_steps(var c: ref Crystal) -> bool {
+	var title: std::String = "Write to ";
+	var d: dcurses::Dialog(title.add(c.plan.disk_name()), 72);
+	ref body = d.body();
+	body.add(std::new<dcurses::Label>("This is what will be done, in this order of importance:"));
+	ref list = body.add(std::new<dcurses::LogView>());
+	list.set_height(dcurses::fixed(std::math::clamp(cast<i32>(c.steps.size()), 1, 12)));
+	var warnings: u32 = 0;
+	for (const ref step in c.steps) {
+		var line: std::String = "- ";
+		var color: u32 = dcurses::ThemeColors.WindowText;
+		if (step.kind == Step::Kinds.Warning) {
+			color = dcurses::ThemeColors.Warning;
+			warnings++;
+		}
+		list.add(line.add(step.text), color);
+	}
+	body.add(std::new<dcurses::Label>(warnings > 0 ? "Some of it loses files. The machine must stay on until it is done." : "The machine must stay on until it is done.",
+		warnings > 0 ? dcurses::ThemeColors.Warning : dcurses::ThemeColors.Dim));
+	ref cancel = d.add_button("Cancel");			// (also what Enter does: Write has to be chosen)
+	d.add_button("Write");
+	d.set_first_focus(cancel);
+	return d.run() == 1;
+}
+
+// A text, and a list under it.
+sub show_list(var title: const ref std::String, var text: const ref std::String, var lines: const ref std::Vector<std::String>) {
+	var d: dcurses::Dialog(title, 72);
+	ref body = d.body();
+	body.add(std::new<dcurses::Label>(text, dcurses::ThemeColors.Bad));
+	ref list = body.add(std::new<dcurses::LogView>());
+	list.set_height(dcurses::fixed(std::math::clamp(cast<i32>(lines.size()), 1, 14)));
+	for (const ref line in lines)
+		list.add(line);
+	d.set_first_focus(d.add_button("OK"));
+	d.run();
+}
