@@ -149,7 +149,7 @@ sub on_key_pressed(var key: u32) {
 		update_list_index(true);
 	else if (key == std::data::KeyCodes.UpArrow)
 		update_list_index(false);
-	else if (key == std::data::KeyCodes.Return)
+	else if (key == std::data::KeyCodes.Return or key == std::data::KeyCodes.KeyPadEnter)
 		execute_selected_entry();
 }
 
