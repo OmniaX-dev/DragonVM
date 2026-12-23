@@ -29,8 +29,8 @@
 
 	"display": {
 		// The size of the screen, in characters: from 80 x 20 to 240 x 100
-		"columns": 110,
-		"rows": 30,
+		"columns": 140,
+		"rows": 42,
 		"redraw_rate": 30,
 		"single_color": { "foreground": "#009900FF", "background": "#111111FF" },
 		"palette": 1,
