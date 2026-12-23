@@ -51,6 +51,7 @@ namespace dragon
 			static i32 repo_fail(const String& what);
 			static i32 repo_check(const String& path);
 			static i32 repo_show(const String& path);
+			static i32 repo_extract(const String& path, const std::string& folder);
 			static i32 repo_unpack(const String& folder, const std::vector<std::string>& descriptions, const std::string& from);
 			static void print_repo_help(void);
 

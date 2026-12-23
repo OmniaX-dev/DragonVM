@@ -1,0 +1,12 @@
+// __DYNAMIC__: defined with --dynamic, as __RAW__ is with --raw (the kernel, Drake and the BIOS #error on it).
+// dsc-shared: libs/consts.ds
+// dsc-flags: --dynamic
+// expect-rv: 7
+#import("consts")
+sub main() -> i32 {
+#if(defined(__DYNAMIC__))
+	return 7;
+#else
+	return 1;
+#endif
+}

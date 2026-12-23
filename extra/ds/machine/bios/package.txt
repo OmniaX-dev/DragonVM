@@ -1,0 +1,9 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release: bios/bios.bin is the BIOS without the padding to 16 MiB (--fixed), which a ROM
+# image has: the package stays small (.arc files aren't compressed). Its source package: source.txt.
+# DragonOS can't write the machine's ROM (a file on the host: "bios" in the machine file), so for now
+# the package only keeps the image in /boot/firmware.
+package: bios
+version: 0.1.0-1
+summary: The BIOS, as an image to flash (DragonOS can't write the ROM yet: it's kept in /boot/firmware)
+install: bios/bios.bin -> /boot/firmware/bios.bin

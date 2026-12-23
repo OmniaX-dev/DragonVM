@@ -1,5 +1,10 @@
 #import("dragon-sdk")
 
+// A ROM image has its libraries in it: nothing would load shared ones for it.
+#if(defined(__DYNAMIC__))
+#error(The BIOS can't be built with --dynamic: it carries its libraries in it)
+#endif
+
 #include(int20.ds)
 #include(int30.ds)
 #include(data.ds)

@@ -3,5 +3,7 @@
 # when it was only compiled again (a library changed), the number after the "-".
 package: dinit
 version: 0.1.0-4
+# linking: static: it starts whatever is in /lib, and can finish an update that the machine's end interrupted.
+linking: static
 summary: The first process: starts the shell
 install: programs/dinit.drx -> /boot/dinit

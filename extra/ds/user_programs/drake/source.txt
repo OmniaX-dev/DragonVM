@@ -1,0 +1,12 @@
+# Drake's source package (other/info/dragon.html#arc-make/source-packages; the version,
+# the summary, depends, after and config are package.txt's): the boot loader
+# (machine/drake) and the program that makes its menu (here), built together.
+package: drake
+build-depends: dsc, dragon-sdk
+install: machine/drake
+install: user_programs/drake
+build: dsc machine/drake/entry.ds -o loader.drx -O --arch dragon1
+build: dsc user_programs/drake/main.ds -o drake.drx --dynamic -O --arch $ARCH
+result: drake.drx -> /bin/drake
+result: loader.drx -> /boot/drake/drake.drx
+result: machine/drake/config.cfg -> /boot/drake/config.cfg

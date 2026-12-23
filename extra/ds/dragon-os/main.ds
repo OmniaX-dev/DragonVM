@@ -1,5 +1,10 @@
 #import("dragon-sdk")
 
+// Drake loads the kernel as a DRX1, which has its libraries in it: nothing would load shared ones for it.
+#if(defined(__DYNAMIC__))
+#error(The kernel can't be built with --dynamic: it carries its libraries in it)
+#endif
+
 #include(core/syscall.ds)
 #include(core/kernel.ds)
 #include(core/panic.ds)

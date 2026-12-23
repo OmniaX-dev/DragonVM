@@ -31,6 +31,7 @@ struct Options
 	bool library { false };
 	std::string arch { "dragon2" };		// --arch: dragon1 or dragon2 (extsys in low blocks)
 	bool shared { false };				// --lib --shared: a shared library (.drl)
+	bool stripDebug { false };			// --lib --strip-debug: the .dlib without the debugger's disassembly
 	// How a program links each library it imports (other/info/dragon.html#os-dynlink): static (copied
 	// into it) unless --dynamic (all of them), --dynamic=<names> or #import("name", dynamic);
 	// --static=<names> and #import("name", static) keep one static.
@@ -70,8 +71,11 @@ static void printHelp(void)
 		"                            against, and link statically) and <name>.drl (what their loader loads when\n"
 		"                            they link it dynamically: one copy of its code for every process, its\n"
 		"                            writable globals per process). See other/info/dragon.html#os-dynlink\n"
+		"  --strip-debug             With --lib: the .dlib without the debugger's disassembly (as dtools dlib-strip:\n"
+		"                            a third of the size; what DragonOS's dsc compiles with)\n"
 		"  --dynamic                 Links every imported library dynamically (its .drl, loaded with the program:\n"
-		"                            a DRX2) instead of copying it into the program\n"
+		"                            a DRX2) instead of copying it into the program. Defines __DYNAMIC__, also\n"
+		"                            with --dynamic=<names>\n"
 		"  --dynamic=<name>[,...]    Links these libraries dynamically (the others: static)\n"
 		"  --static=<name>[,...]     Links these libraries statically (also with --dynamic). In the source:\n"
 		"                            #import(\"name\", dynamic) / #import(\"name\", static). A dynamic library's\n"
@@ -138,6 +142,7 @@ static int parseArgs(int argc, char** argv, Options& o)
 			}
 		}
 		else if (a == "--shared") o.shared = true;
+		else if (a == "--strip-debug") o.stripDebug = true;
 		else if (a == "--dynamic") o.dynamicAll = true;
 		else if (a == "--whole-libraries") o.wholeLibraries = true;
 		else if (a.rfind("--dynamic=", 0) == 0 || a.rfind("--static=", 0) == 0)
@@ -241,6 +246,11 @@ static int parseArgs(int argc, char** argv, Options& o)
 	if ((o.dynamicAll || !o.dynamicNames.empty() || !o.staticNames.empty()) && o.library)
 	{
 		std::cerr << "dsc: --dynamic / --static are for programs: a program decides how it links its libraries\n";
+		return 2;
+	}
+	if (o.stripDebug && !o.library)
+	{
+		std::cerr << "dsc: --strip-debug is for libraries (--lib)\n";
 		return 2;
 	}
 	if (o.library && o.raw)
@@ -1028,6 +1038,8 @@ static int build(const Options& o)
 			pp.define("__RAW__", "1");
 		if (o.rom)
 			pp.define("__ROM__", "1");
+		if (o.dynamicAll || !o.dynamicNames.empty())
+			pp.define("__DYNAMIC__", "1");		// (the kernel, Drake and the BIOS refuse it: #error)
 		for (const auto& d : o.defines)
 			pp.define(d.first, d.second);
 		std::vector<Token> tokens = pp.processFiles(o.inputs);
@@ -1162,6 +1174,8 @@ static int build(const Options& o)
 				lib.debug.push_back({ e.addr, e.size, e.code.cpp_str() });
 		}
 		lib.pieces = libraryPieces(unit, pieceStarts);
+		if (o.stripDebug)
+			lib.debug.clear();				// (what dtools dlib-strip does)
 		if (dragon::code::Assembler::Application::args.save_disassembly && !o.dasmArgs.empty())
 			saveDisassembly(dragon::code::Assembler::Application::args.disassembly_file_path.cpp_str(), unit.disassembly);
 		if (!writeFile(o.output, dragon::dlib::write(lib)))

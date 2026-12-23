@@ -60,6 +60,7 @@ namespace dragon
 		}
 
 		Bytes toBytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+		bool isFolder(const fs::path& path) { std::error_code ec; return fs::is_directory(path, ec); }
 
 		// The repository's folder and its index.
 		struct Repo
@@ -150,6 +151,100 @@ namespace dragon
 			return "packages/" + name + "/" + name + "-" + e.get("version") + "." + (e.get("kind") == "source" ? std::string("src") : e.get("arch")) + ".arc";
 		}
 
+		// "from -> to": false when it isn't one.
+		bool splitArrow(const std::string& line, std::string& from, std::string& to)
+		{
+			const size_t arrow = line.find("->");
+			from = line.substr(0, arrow);
+			to = arrow == std::string::npos ? "" : line.substr(arrow + 2);
+			from.erase(from.find_last_not_of(' ') + 1);
+			to.erase(0, to.find_first_not_of(' ') == std::string::npos ? to.size() : to.find_first_not_of(' '));
+			return !from.empty() && !to.empty() && arrow != std::string::npos;
+		}
+		std::vector<std::string> all(const Block& e, const std::string& name)
+		{
+			std::vector<std::string> out;
+			for (const auto& f : e.fields)
+			{
+				if (f.name == name)
+					out.push_back(f.value);
+			}
+			return out;
+		}
+		bool validOption(const std::string& name)
+		{
+			if (name.empty() || name.size() > 24 || !std::islower((unsigned char)name[0]))
+				return false;
+			return std::all_of(name.begin(), name.end(), [](char c) { return std::islower((unsigned char)c) || std::isdigit((unsigned char)c) || c == '_'; });
+		}
+		// "midi off Music through the MIDI port": the name, on, the summary. false: it isn't one.
+		bool parseOption(const std::string& text, std::string& name, bool& on, std::string& summary)
+		{
+			const size_t a = text.find(' ');
+			const size_t b = a == std::string::npos ? a : text.find(' ', a + 1);
+			if (b == std::string::npos)
+				return false;
+			name = text.substr(0, a);
+			const std::string state = text.substr(a + 1, b - a - 1);
+			summary = text.substr(text.find_first_not_of(' ', b) == std::string::npos ? text.size() : text.find_first_not_of(' ', b));
+			on = state == "on";
+			return validOption(name) && (state == "on" || state == "off") && !summary.empty();
+		}
+		// "libmidi >= 0.2 for midi": the dependency and the option.
+		bool parseOptional(const std::string& text, std::string& dependency, std::string& option)
+		{
+			const size_t at = text.rfind(" for ");
+			if (at == std::string::npos)
+				return false;
+			dependency = text.substr(0, at);
+			option = text.substr(at + 5);
+			option.erase(0, option.find_first_not_of(' ') == std::string::npos ? option.size() : option.find_first_not_of(' '));
+			Dependency d;
+			return parseDependency(dependency, d) && validOption(option);
+		}
+		// A source package's own fields (other/info/dragon.html#arc-make/source-packages): "", or the first problem.
+		std::string checkSourceFields(const Block& e)
+		{
+			std::set<std::string> options;
+			for (const auto& o : all(e, "option"))
+			{
+				std::string name, summary;
+				bool on = false;
+				if (!parseOption(o, name, on, summary))
+					return "option: '" + o + "' must be as \"midi off Music through the MIDI port\" (a name of a-z 0-9 _, on or off, what it does)";
+				if (!options.insert(name).second)
+					return "option: " + name + " is written twice";
+			}
+			for (const auto& o : all(e, "optional"))
+			{
+				std::string dependency, option;
+				if (!parseOptional(o, dependency, option))
+					return "optional: '" + o + "' must be as \"libmidi >= 0.2 for midi\"";
+				if (options.count(option) == 0)
+					return "optional: " + option + " isn't one of the options";
+			}
+			if (all(e, "build").empty())
+				return "build: is missing (the commands that build it)";
+			const auto results = all(e, "result");
+			if (results.empty())
+				return "result: is missing (what the build makes, and where it goes)";
+			for (const auto& r : results)
+			{
+				std::string from, to;
+				if (!splitArrow(r, from, to))
+					return "result: '" + r + "' must be as \"snake.drx -> /bin/snake\"";
+				std::string wrong = checkPath(from, false);
+				if (wrong.empty())
+					wrong = checkPath(to, true);
+				if (!wrong.empty())
+					return "result: '" + r + "': " + wrong;
+			}
+			const std::string dir = e.get("build-dir");
+			if (!dir.empty() && !checkPath(dir, false).empty())
+				return "build-dir: '" + dir + "': " + checkPath(dir, false);
+			return "";
+		}
+
 		// What is wrong with an entry's fields (an index's, a manifest's or a description's): "", or the first.
 		std::string checkFields(const Block& e)
 		{
@@ -183,6 +278,12 @@ namespace dragon
 					if (!parseDependency(d, dependency))
 						return std::string(field) + ": '" + d + "' must be a name, or as \"libstd >= 0.3\" (=, >=, >, <=, <)";
 				}
+			}
+			if (kind == "source")
+			{
+				const std::string wrong = checkSourceFields(e);
+				if (!wrong.empty())
+					return wrong;
 			}
 			for (const char* field : { "abi", "provides" })
 			{
@@ -225,11 +326,10 @@ namespace dragon
 		// One file of "installs": from (on the host) and to.
 		bool addFiles(const fs::path& base, const std::string& line, bool absolute, Archive& arc, Strings& notes, std::string& error)
 		{
-			const size_t arrow = line.find("->");
-			std::string from = line.substr(0, arrow), to = arrow == std::string::npos ? "" : line.substr(arrow + 2);
-			from.erase(from.find_last_not_of(' ') + 1);
-			to.erase(0, to.find_first_not_of(' ') == std::string::npos ? to.size() : to.find_first_not_of(' '));
-			if (from.empty() || to.empty())
+			std::string from, to;
+			if (!absolute && line.find("->") == std::string::npos)
+				from = to = line;							// (a source package's: in the same place)
+			else if (!splitArrow(line, from, to))
 			{
 				error = "must be as \"snake.drx -> /bin/snake\"";
 				return false;
@@ -293,10 +393,209 @@ namespace dragon
 			return true;
 		}
 
+		// $VERSION: the package's version ("0.9.0-1"); $RELEASE: without the build ("0.9.0").
+		std::string expandVersion(const Block& description, std::string text)
+		{
+			const std::string version = description.get("version");
+			const std::string release = version.substr(0, version.find('-'));
+			for (const auto& v : std::vector<std::pair<std::string, std::string>> { { "$VERSION", version }, { "$RELEASE", release } })
+			{
+				for (size_t at = text.find(v.first); at != std::string::npos; at = text.find(v.first, at + v.second.size()))
+					text.replace(at, v.first.size(), v.second);
+			}
+			return text;
+		}
+
+		// "dragon-os/default = $RELEASE": a file the source package gets with that text (and a new line).
+		// $VERSION is the package's version, $RELEASE without the build ("0.9.0").
+		bool addText(const Block& description, const std::string& line, Archive& arc, std::string& error)
+		{
+			const size_t equals = line.find(" = ");
+			if (equals == std::string::npos)
+			{
+				error = "must be as \"dragon-os/default = $RELEASE\"";
+				return false;
+			}
+			File file;
+			file.path = line.substr(0, equals);
+			const std::string text = expandVersion(description, line.substr(equals + 3));
+			error = checkPath(file.path, false);
+			if (error.empty() && std::any_of(arc.files.begin(), arc.files.end(), [&](const File& o) { return o.path == file.path; }))
+				error = "'" + file.path + "' is written twice";
+			if (!error.empty())
+				return false;
+			file.data = toBytes(text + "\n");
+			arc.files.push_back(std::move(file));
+			return true;
+		}
+
+		// A source package also gets what its .ds files #include from the sources (and what those include),
+		// so that it builds by itself: "#include(../common/fstab.ds)" from user_programs/disk/main.ds is
+		// user_programs/common/fstab.ds. (One in an #if is taken too: that only adds a file. One that isn't in
+		// the sources is left to the -I folders.)
+		bool addIncludes(const fs::path& base, Archive& arc, std::string& error)
+		{
+			for (size_t i = 0; i < arc.files.size(); i++)
+			{
+				if (fs::path(arc.files[i].path).extension() != ".ds")
+					continue;
+				const std::string text(arc.files[i].data.begin(), arc.files[i].data.end());
+				const fs::path folder = fs::path(arc.files[i].path).parent_path();
+				for (size_t at = text.find("#include("); at != std::string::npos; at = text.find("#include(", at + 9))
+				{
+					const size_t start = text.find_last_of('\n', at) == std::string::npos ? 0 : text.find_last_of('\n', at) + 1;
+					if (text.find_first_not_of(" \t", start) != at)
+						continue;								// (only at a line's start)
+					const size_t end = text.find(')', at);
+					if (end == std::string::npos)
+						continue;
+					std::string name = text.substr(at + 9, end - at - 9);
+					if (name.size() >= 2 && name.front() == '"' && name.back() == '"')
+						name = name.substr(1, name.size() - 2);
+					if (name.empty() || name[0] == '<')
+						continue;
+					const std::string path = (folder / name).lexically_normal().generic_string();
+					if (path.rfind("..", 0) == 0)
+					{
+						error = arc.files[i].path + " includes " + name + ", which is outside the sources";
+						return false;
+					}
+					if (std::any_of(arc.files.begin(), arc.files.end(), [&](const File& o) { return o.path == path; }))
+						continue;
+					File file;
+					file.path = path;
+					if (!readFile(base / path, file.data))
+						continue;
+					arc.files.push_back(std::move(file));
+				}
+			}
+			std::sort(arc.files.begin(), arc.files.end(), [](const File& a, const File& b) { return a.path < b.path; });
+			return true;
+		}
+
+		// The source package that a binary description makes by itself (dtools repo add --sources): its folder
+		// (folder: from the sources' root) and what it includes, built as cmake/DScript.cmake builds it, with
+		// the results where the binary's install: lines put them. false: an install: line it can't make (a
+		// source.txt next to it says how, or source: no).
+		bool autoSource(const Block& binary, const fs::path& sources, const std::string& folder, Block& out, std::string& error)
+		{
+			out = {};
+			out.line = binary.line;
+			auto add = [&](const std::string& name, const std::string& value) { if (!value.empty()) out.fields.push_back({ name, value, binary.line }); };
+			add("package", binary.get("package"));
+			add("version", binary.get("version"));
+			add("kind", "source");
+			add("summary", binary.get("summary"));
+			add("depends", binary.get("depends"));
+			add("build-depends", "dsc");
+			add("after", binary.get("after"));
+			add("config", binary.get("config"));
+			const std::string arch = binary.get("arch") == ArchDragon2 ? "dragon2" : "$ARCH";
+			const std::string linking = binary.get("linking") == "static" ? "" : " --dynamic";
+			bool library = false;
+			std::vector<std::string> builds, results;
+			for (const auto& f : binary.fields)
+			{
+				if (f.name != "install")
+					continue;
+				std::string from, to;
+				splitArrow(f.value, from, to);
+				const fs::path path(from);
+				const std::string stem = path.stem().string();
+				if (path.parent_path() == "programs" && path.extension() == ".drx")
+				{
+					builds.push_back("dsc " + folder + "/main.ds -o " + stem + ".drx" + linking + " -O --arch " + arch);
+					results.push_back(stem + ".drx -> " + to);
+				}
+				else if ((path.parent_path() == "lib" && path.extension() == ".drl") || (path.parent_path() == "lib/guest" && path.extension() == ".dlib"))
+				{
+					library = true;
+					results.push_back(stem + path.extension().string() + " -> " + to);
+				}
+				else if (!path.empty() && *path.begin() == binary.get("package") && path != binary.get("package") && fs::exists(sources / folder / path.lexically_relative(binary.get("package"))))
+				{
+					// (Data that the build copies from the package's folder, a folder or a file: dcurses/themes is
+					// libs/dcurses/themes.)
+					results.push_back((fs::path(folder) / path.lexically_relative(binary.get("package"))).generic_string() + " -> " + to);
+				}
+				else
+				{
+					error = "install: " + f.value + ": a source package can't be made from it by itself. Write a source.txt next to it, or add \"source: no\"";
+					return false;
+				}
+			}
+			// The package's folder; a library's without lib/, where the build puts what it made.
+			std::vector<std::string> installs;
+			if (!library)
+				installs.push_back(folder);
+			else
+			{
+				installs.push_back(folder + "/src");
+				installs.push_back(folder + "/package.txt");
+				for (const auto& r : results)
+				{
+					std::string from, to;
+					splitArrow(r, from, to);
+					if (from.find('/') != std::string::npos)
+						installs.push_back(from);			// (its data)
+				}
+			}
+			for (const auto& i : installs)
+				add("install", i);
+			if (library)
+			{
+				const bool shared = std::any_of(results.begin(), results.end(), [](const std::string& r) { return r.find(".drl ->") != std::string::npos; });
+				builds.insert(builds.begin(), "dsc --lib" + std::string(shared ? " --shared" : "") + " $SOURCES(" + folder + "/src) -o "
+					+ binary.get("package") + ".dlib -O --arch dragon1 --strip-debug");
+			}
+			for (const auto& b : builds)
+				add("build", b);
+			for (const auto& r : results)
+				add("result", r);
+			return true;
+		}
+
+		// A build line's $SOURCES(folder): the .ds files in it and below, from the sources' root, sorted as cmake's
+		// GLOB_RECURSE has them (a library is compiled from all of its files, in that order).
+		bool expandSources(const fs::path& base, std::string& line, std::string& error)
+		{
+			for (size_t at = line.find("$SOURCES("); at != std::string::npos; at = line.find("$SOURCES(", at))
+			{
+				const size_t end = line.find(')', at);
+				if (end == std::string::npos)
+				{
+					error = "$SOURCES( without its )";
+					return false;
+				}
+				const std::string folder = line.substr(at + 9, end - at - 9);
+				std::vector<std::string> files;
+				std::error_code ec;
+				for (auto it = fs::recursive_directory_iterator(base / folder, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+				{
+					if (it->is_regular_file() && it->path().extension() == ".ds")
+						files.push_back((fs::path(folder) / it->path().lexically_relative(base / folder)).generic_string());
+				}
+				std::sort(files.begin(), files.end());
+				if (files.empty())
+				{
+					error = "$SOURCES(" + folder + "): " + (base / folder).string() + " has no .ds files";
+					return false;
+				}
+				std::string list;
+				for (const auto& f : files)
+					list += (list.empty() ? "" : " ") + f;
+				line.replace(at, end + 1 - at, list);
+				at += list.size();
+			}
+			return true;
+		}
+
 		// A description's block: the index entry, and for a package its .arc.
 		bool pack(const Block& description, const fs::path& base, Block& entry, Bytes& bytes, Strings& notes, std::string& error)
 		{
-			static const std::set<std::string> known { "package", "version", "kind", "arch", "summary", "depends", "build-depends", "build", "members", "install", "after", "config" };
+			static const std::set<std::string> known { "package", "version", "kind", "arch", "summary", "depends", "build-depends", "build", "members", "install", "after", "config",
+				"source", "linking", "option", "optional", "result", "build-dir", "text" };
+			static const std::set<std::string> repeated { "install", "build", "option", "optional", "result", "text" };
 			auto at = [](const Field& f) { return "line " + std::to_string(f.line) + ": " + f.name + ": "; };
 			std::set<std::string> seen;
 			for (const auto& f : description.fields)
@@ -305,21 +604,33 @@ namespace dragon
 					error = at(f) + "unknown field";
 				else if (f.value.empty())
 					error = at(f) + "is empty";
-				else if (f.name != "install" && !seen.insert(f.name).second)
+				else if (repeated.count(f.name) == 0 && !seen.insert(f.name).second)
 					error = at(f) + "is written twice";
 				if (!error.empty())
 					return false;
 			}
 			const std::string kind = description.find("kind") == nullptr ? "binary" : description.get("kind");
-			const bool binary = kind == "binary", group = kind == "group";
+			const bool binary = kind == "binary", group = kind == "group", source = kind == "source";
 			entry = {};
 			entry.set("package", description.get("package"));
 			entry.set("version", description.get("version"));
 			entry.set("kind", kind);
 			if (binary)
 				entry.set("arch", description.find("arch") == nullptr ? Arch : description.get("arch"));
-			for (const char* name : { "summary", "members", "depends", "build-depends", "build", "after", "config" })
+			for (const char* name : { "summary", "members", "depends", "build-depends", "build-dir", "after", "config" })
 				entry.set(name, description.get(name));
+			// (In order: the builds run so, and the options are shown so.)
+			for (const auto& f : description.fields)
+			{
+				std::string value = f.name == "result" ? expandVersion(description, f.value) : f.value;
+				if (f.name == "build" && !expandSources(base, value, error))
+				{
+					error = at(f) + error;
+					return false;
+				}
+				if (f.name == "option" || f.name == "optional" || f.name == "build" || f.name == "result")
+					entry.fields.push_back({ f.name, value, 0 });
+			}
 			auto onlyFor = [&](const char* name, bool allowed) {
 				if (error.empty() && !allowed && description.find(name) != nullptr)
 					error = std::string(name) + ": isn't for a " + kind + (group ? "" : " package");
@@ -329,15 +640,23 @@ namespace dragon
 			onlyFor("install", !group);
 			onlyFor("depends", !group);
 			onlyFor("arch", binary);
-			onlyFor("after", binary);
-			onlyFor("config", binary);
+			onlyFor("after", !group);
+			onlyFor("config", !group);
+			onlyFor("source", binary);
+			onlyFor("linking", binary);
+			if (error.empty() && description.find("source") != nullptr && description.get("source") != "no")
+				error = "source: can only be no (no source package made from it)";
+			if (error.empty() && description.find("linking") != nullptr && description.get("linking") != "static")
+				error = "linking: can only be static (its programs don't use /lib's .drl: arc and dinit)";
+			for (const char* name : { "option", "optional", "result", "build-dir", "text" })
+				onlyFor(name, source);
 			for (const auto& c : split(description.get("config")))
 			{
 				if (error.empty() && (c.empty() || c[0] != '/'))
 					error = "config: '" + c + "' must be a path in DragonOS, as /boot/drake/config.cfg";
 			}
-			onlyFor("build", kind == "source");
-			onlyFor("build-depends", kind == "source");
+			onlyFor("build", source);
+			onlyFor("build-depends", source);
 			if (error.empty())
 				error = checkFields(entry);
 			if (!error.empty())
@@ -357,6 +676,16 @@ namespace dragon
 					error = at(f) + error;
 					return false;
 				}
+				if (f.name == "text" && !addText(description, f.value, arc, error))
+				{
+					error = at(f) + error;
+					return false;
+				}
+			}
+			if (source && !addIncludes(base, arc, error))
+			{
+				error = "line " + std::to_string(description.line) + ": " + error;
+				return false;
 			}
 			for (const auto& f : arc.files)
 				total += f.data.size();
@@ -401,7 +730,7 @@ namespace dragon
 		for (i32 i = 4; i < argc; i++)
 		{
 			const std::string a = argv[i];
-			if (a == "--key" || a == "--name" || a == "--from")
+			if (a == "--key" || a == "--name" || a == "--from" || a == "--sources")
 			{
 				if (i + 1 >= argc)
 					return repo_fail(a + " needs a value");
@@ -417,17 +746,18 @@ namespace dragon
 		struct tCommand { size_t count; std::set<std::string> options; };
 		static const std::map<std::string, tCommand> commands {
 			{ "new", { 0, { "--key", "--name" } } },
-			{ "add", { 1, { "--key", "--from" } } },
+			{ "add", { 1, { "--key", "--from", "--sources" } } },
 			{ "remove", { 1, { "--key", "--source", "--binary", "--delete-files" } } },
 			{ "sign", { 0, { "--key" } } },
 			{ "check", { 0, {} } },
 			{ "unpack", { 1, { "--from" } } },
-			{ "show", { 0, {} } }
+			{ "show", { 0, {} } },
+			{ "extract", { 1, {} } }
 		};
 		const auto it = commands.find(command);
 		if (it == commands.end())
 			return repo_fail("unknown command '" + command + "' (dtools --help lists them)");
-		if (args.size() != it->second.count && !(command == "unpack" && args.size() > 1))
+		if (args.size() != it->second.count && !((command == "unpack" || command == "add") && args.size() > 1))
 			return repo_fail("repo " + command + ": too " + (args.size() < it->second.count ? "few" : "many") + " arguments (dtools --help shows them)");
 		for (const auto& o : options)
 		{
@@ -438,6 +768,8 @@ namespace dragon
 		std::string error;
 		if (command == "show")
 			return repo_show(path);
+		if (command == "extract")
+			return repo_extract(path, args[0]);
 		if (command == "unpack")
 			return repo_unpack(path, args, options.count("--from") ? options["--from"] : "");
 		Repo repo;
@@ -521,24 +853,79 @@ namespace dragon
 			return finish();
 		}
 
-		// add: everything is packed and checked before anything is written.
-		Bytes text;
-		std::vector<Block> descriptions;
-		if (!readFile(args[0], text))
-			return repo_fail("unable to read '" + args[0] + "'");
-		if (!parse(std::string(text.begin(), text.end()), descriptions, error))
-			return repo_fail(args[0] + ": " + error);
-		if (descriptions.empty())
-			return repo_fail(args[0] + " describes nothing");
-		const fs::path base = options.count("--from") ? fs::path(options["--from"]) : fs::path(args[0]).parent_path();
+		// add: everything is packed and checked before anything is written. With --sources, each binary
+		// package also gets its source package: the one in source.txt next to its description, or one made
+		// from it (autoSource).
+		struct tDescription { Block block; fs::path base; std::string file; };
+		std::vector<tDescription> descriptions;
+		const bool withSources = options.count("--sources") > 0;
+		const fs::path sources = withSources ? fs::path(options["--sources"]) : fs::path();
+		for (const auto& file : args)
+		{
+			Bytes text;
+			std::vector<Block> blocks;
+			if (!readFile(file, text))
+				return repo_fail("unable to read '" + file + "'");
+			if (!parse(std::string(text.begin(), text.end()), blocks, error))
+				return repo_fail(file + ": " + error);
+			if (blocks.empty())
+				return repo_fail(file + " describes nothing");
+			const fs::path base = options.count("--from") ? fs::path(options["--from"]) : fs::path(file).parent_path();
+			for (const auto& b : blocks)
+				descriptions.push_back({ b, base, file });
+			if (!withSources)
+				continue;
+			std::error_code ec;
+			const fs::path parent = fs::weakly_canonical(fs::absolute(file).parent_path(), ec);
+			const std::string folder = parent.lexically_relative(fs::weakly_canonical(fs::absolute(sources), ec)).generic_string();
+			if (folder.empty() || folder.rfind("..", 0) == 0)
+				return repo_fail(file + " isn't in --sources " + sources.string());
+			std::vector<Block> written;
+			const fs::path sourceTxt = parent / "source.txt";
+			if (fs::exists(sourceTxt, ec))
+			{
+				if (!readFile(sourceTxt, text) || !parse(std::string(text.begin(), text.end()), written, error))
+					return repo_fail(sourceTxt.string() + ": " + (error.empty() ? "unable to read it" : error));
+				for (auto& w : written)
+				{
+					if (w.find("kind") == nullptr)
+						w.set("kind", "source");
+					// What it doesn't say is as in the binary package's description: one version to raise.
+					for (const auto& binary : blocks)
+					{
+						if (binary.get("package") != w.get("package"))
+							continue;
+						for (const char* name : { "version", "summary", "depends", "after", "config" })
+						{
+							if (w.find(name) == nullptr && !binary.get(name).empty())
+								w.fields.push_back({ name, binary.get(name), w.line });
+						}
+					}
+					if (w.get("kind") != "source")
+						return repo_fail(sourceTxt.string() + ": line " + std::to_string(w.line) + ": kind: must be source");
+					descriptions.push_back({ w, sources, sourceTxt.string() });
+				}
+			}
+			for (const auto& b : blocks)
+			{
+				const bool binary = b.find("kind") == nullptr || b.get("kind") == "binary";
+				const bool written_here = std::any_of(written.begin(), written.end(), [&](const Block& w) { return w.get("package") == b.get("package"); });
+				if (!binary || b.get("source") == "no" || written_here)
+					continue;
+				Block made;
+				if (!autoSource(b, sources, folder, made, error))
+					return repo_fail(file + ": line " + std::to_string(b.line) + ": " + error);
+				descriptions.push_back({ made, sources, file + " (its source package)" });
+			}
+		}
 		struct tPacked { Block entry; Bytes bytes; };
 		std::vector<tPacked> packed;
 		Strings notes;
 		for (const auto& d : descriptions)
 		{
 			tPacked p;
-			if (!pack(d, base, p.entry, p.bytes, notes, error))
-				return repo_fail(args[0] + ": " + error);
+			if (!pack(d.block, d.base, p.entry, p.bytes, notes, error))
+				return repo_fail(d.file + ": " + error);
 			const bool group = p.entry.get("kind") == "group";
 			auto& entries = repo.index.entries;
 			for (const auto& e : entries)
@@ -768,6 +1155,28 @@ namespace dragon
 		return ErrorNoError;
 	}
 
+	// The files of a .arc in folder, as they are in it (a source package's: to look at it, or build it by hand).
+	i32 Tools::repo_extract(const String& path, const std::string& folder)
+	{
+		Bytes bytes;
+		Archive arc;
+		std::string error;
+		if (!readFile(path.cpp_str(), bytes))
+			return repo_fail("unable to read '" + path.cpp_str() + "'");
+		if (!arc.read(bytes, error))
+			return repo_fail(path.cpp_str() + ": " + error);
+		for (const auto& f : arc.files)
+		{
+			const std::string wrong = checkPath(f.path, f.path[0] == '/');
+			if (!wrong.empty())
+				return repo_fail(f.path + ": " + wrong);
+			if (!writeFile(fs::path(folder) / (f.path[0] == '/' ? f.path.substr(1) : f.path), f.data, error))
+				return repo_fail(error);
+		}
+		out.fg(ConsoleColors::Green).p(std::to_string(arc.files.size())).p(" files in ").p(folder).reset().nl();
+		return ErrorNoError;
+	}
+
 	void Tools::print_repo_help(void)
 	{
 		out.fg(ConsoleColors::Blue).p("repo <command> <folder> [...]").nl();
@@ -775,9 +1184,11 @@ namespace dragon
 		out.p("    new <folder> --key <file> [--name TEXT]").nl();
 		out.p("                                 A new repository. The private key's file is made when it doesn't").nl();
 		out.p("                                 exist; it can't be in <folder>, which is published.").nl();
-		out.p("    add <folder> <description> [--from DIR] [--key <file>]").nl();
-		out.p("                                 Packs what the description file says (its paths start from --from,").nl();
-		out.p("                                 or from where the description is) and adds it to the index.").nl();
+		out.p("    add <folder> <description>... [--from DIR] [--sources DIR] [--key <file>]").nl();
+		out.p("                                 Packs what the description files say (their paths start from --from,").nl();
+		out.p("                                 or from where each description is) and adds it to the index. With").nl();
+		out.p("                                 --sources (extra/ds): each binary package's source package too, from").nl();
+		out.p("                                 the source.txt next to it, or made by itself (unless source: no).").nl();
 		out.p("    remove <folder> <name>[=<version>] [--source | --binary] [--delete-files] [--key <file>]").nl();
 		out.p("    sign <folder> --key <file>   Signs the index: after the changes, before publishing.").nl();
 		out.p("                                 (add and remove do it themselves with --key.)").nl();
@@ -785,6 +1196,7 @@ namespace dragon
 		out.p("    unpack <folder> <description>... [--from DIR]").nl();
 		out.p("                                 The packages' files in <folder>, as arc would install them, and").nl();
 		out.p("                                 /arc/installed, so that arc knows them: for making a disk image.").nl();
-		out.p("    show <file.arc>              What is in a package.").nl().nl().reset();
+		out.p("    show <file.arc>              What is in a package.").nl();
+		out.p("    extract <file.arc> <folder>  Its files in <folder>.").nl().nl().reset();
 	}
 }

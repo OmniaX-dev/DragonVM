@@ -1,0 +1,8 @@
+# The SDK's source package (other/info/dragon.html#arc-make/source-packages; the version,
+# the summary, depends, after and config are package.txt's): static, compiled for
+# dragon2 (dr::smp has its instructions, behind a look at the CPU).
+package: dragon-sdk
+build-depends: dsc
+install: machine/dragon-sdk/src
+build: dsc --lib $SOURCES(machine/dragon-sdk/src) -o dragon-sdk.dlib -O --arch dragon2 --strip-debug
+result: dragon-sdk.dlib -> /lib/dragon-sdk.dlib

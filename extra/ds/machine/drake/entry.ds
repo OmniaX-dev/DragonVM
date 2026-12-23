@@ -15,6 +15,11 @@
 #import("dragon-sdk")
 #import("libcore")
 
+// The BIOS loads Drake as a DRX1, which has its libraries in it: nothing would load shared ones for it.
+#if(defined(__DYNAMIC__))
+#error(Drake can't be built with --dynamic: it carries its libraries in it)
+#endif
+
 #define(KEY_BUFF_SIZE = 128)
 
 // A failed assert: print it to the host's terminal and stop (the libraries don't decide this).
@@ -328,6 +333,11 @@ sub load_kernel(var entry: BootEntry*, var out_load_addr: u32*) -> bool {
 	if (r < 0)
 	{
 		boot_error = fs.error_text();
+		return false;
+	}
+	if (dr::dyn::is_program(load_addr, info.size)) {
+		// (A DRX2 needs the kernel's loader for its shared libraries: a kernel is never one.)
+		boot_error = "built with dsc --dynamic (a kernel can't be)";
 		return false;
 	}
 	var entry_addr: u32 = 0;

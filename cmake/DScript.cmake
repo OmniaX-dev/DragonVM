@@ -217,6 +217,17 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMENT "DScript (${MODE}): BIOS"
 		VERBATIM)
 
+	# The BIOS package's image (machine/bios/package.txt): the same without the padding to 16 MiB.
+	add_custom_command(
+		OUTPUT ${OUT}/bios/bios.bin
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/bios
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} ${DS_SOURCE_DIR}/machine/bios/entry.ds -L ${OUT}/lib -o ${OUT}/bios/bios.bin
+																									-O --raw --load 0x0 --rom --arch dragon1 ${WA}
+		DEPENDS ${DS_BIOS_SOURCES} ${SYSTEM_LIBS} ${COMPILER_TARGET}
+		WORKING_DIRECTORY ${DS_RUN_DIR}
+		COMMENT "DScript (${MODE}): the BIOS package's image"
+		VERBATIM)
+
 	add_custom_command(
 		OUTPUT ${OUT}/drake.bin ${OUT}/disassembly/${DS_DRAKE_DDS}.dds
 		# A DRX: its disassembly is at offset 0, with its id; ddb moves it to where the BIOS loads it.
@@ -242,7 +253,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -251,11 +262,14 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		else()
 			set(DISK_PATH /bin/${NAME})
 		endif()
-		# These two start whatever is in /lib: they can finish an update that the machine's end interrupted.
-		if(NAME STREQUAL "dinit" OR NAME STREQUAL "arc")
-			set(LINKING "")
-		else()
-			set(LINKING --dynamic)
+		# "linking: static" in its package.txt (arc and dinit: they start whatever is in /lib, so they can
+		# finish an update that the machine's end interrupted). dtools's source packages read it too.
+		set(LINKING --dynamic)
+		if(EXISTS ${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt)
+			file(STRINGS ${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt STATIC_LINE REGEX "^linking:[ \t]*static")
+			if(STATIC_LINE)
+				set(LINKING "")
+			endif()
 		endif()
 		ds_arch_of(${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt PROGRAM_ARCH)
 		# (A program that has something of the SDK in it is made again with it: disk, DFS.)
@@ -343,6 +357,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LUMEN_DRL} /lib/lumen.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/lumen.dlib /lib/lumen.dlib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/dragon-sdk.dlib /lib/dragon-sdk.dlib
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /boot/firmware
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/bios/bios.bin /boot/firmware/bios.bin
 		# dcurses's themes (its package takes them from here).
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/dcurses
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/dcurses/themes
@@ -366,7 +382,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /etc
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/cmdline -DTARGET=/etc/cmdline -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
-		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
+		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/bios/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): BIOS, Drake, DragonOS and its programs in place"

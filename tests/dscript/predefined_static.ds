@@ -1,0 +1,9 @@
+// Without --dynamic, __DYNAMIC__ isn't defined.
+// expect-rv: 7
+sub main() -> i32 {
+#if(defined(__DYNAMIC__))
+	return 1;
+#else
+	return 7;
+#endif
+}

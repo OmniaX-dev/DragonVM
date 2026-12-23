@@ -1,0 +1,12 @@
+# The kernel's source package (other/info/dragon.html#arc-make/source-packages; the version,
+# the summary, depends, after and config are package.txt's): what
+# cmake/KernelPackage.cmake makes, built in DragonOS. The kernel's file is named by its version, and
+# "default" says which one Drake starts.
+package: kernel
+build-depends: dsc, dragon-sdk
+install: dragon-os
+text: kernel/default = $RELEASE
+build: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
+result: kernel.bin -> /boot/kernels/$RELEASE
+result: kernel/default -> /boot/kernels/default
+result: dragon-os/cmdline -> /etc/cmdline

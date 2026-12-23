@@ -154,19 +154,17 @@ for main in "$PROJ_DIR"/extra/ds/user_programs/*/main.ds; do
 	descriptions+=("$folder/package.txt")
 done
 
-# All of them in one file, with an empty line between them, as dtools wants it. Added together,
-# it's all or nothing: with a mistake in one, the repository stays as it was.
-ALL="$TEMP/packages.txt"
+# All of them in one call: it's all or nothing, with a mistake in one the repository stays as it was.
 for description in "${descriptions[@]}"; do
 	[[ -f "$description" ]] || die "$description is missing: write one (snake's is an example), or add the program to SKIP"
-	cat "$description" >> "$ALL"
-	echo >> "$ALL"
 done
 
 # Makes a .arc file for each, writes them in the index, and signs it. --from is where the "install:"
 # paths start. A package that hasn't changed stays the same file. One that has changed, with the same
 # version, is refused ("is already published"): raise its version in package.txt.
-"$DTOOLS" repo add "$REPO" "$ALL" --from "$BUILT" --key "$KEY"
+# --sources: each one's source package too (the source.txt next to it, or one made from its package.txt;
+# "source: no" in it: none), with its sources from extra/ds.
+"$DTOOLS" repo add "$REPO" "${descriptions[@]}" --from "$BUILT" --sources "$PROJ_DIR/extra/ds" --key "$KEY"
 
 # The signature, every file's hash, the dependencies: what arc will check, before anyone can see it.
 step "Checking..."
