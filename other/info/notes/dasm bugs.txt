@@ -1,0 +1,6 @@
+Old quirks: to keep the bytes the same, I kept several of the old assembler's odd behaviours on purpose, and the tests show the new code matches them:
+- a ## inside a string cuts the line;
+- @define names are replaced anywhere in the text (a define A changes @STRUCT);
+- ! phantom lines you write yourself in .data are dropped;
+- after an include that its guard skips, the rest of the @include lines aren't processed;
+- the address of a forward label used as omov's third operand is written at the wrong place.
