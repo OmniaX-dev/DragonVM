@@ -1,6 +1,7 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
-# scripts, wingsh's pipelines, aliases, $(...), globs: shell.w, its output compared with shell.expected).
+# scripts, wingsh's pipelines, aliases, $(...), globs: shell.w; its language: lang.w; their output
+# compared with shell.expected and lang.expected).
 # A copy of the build's disk gets the test programs in /home/test and a wingsh config.w that runs
 # them; dvm runs it headless (SDL's offscreen driver) until the programs say they're done, and their
 # output is read off the disk. Run from anywhere: tests/dragonos/run_tests.sh
@@ -39,11 +40,12 @@ printf '#!\n' > "$OUT/s5.w"											# no interpreter
 printf '#!/home/test/not-there\n' > "$OUT/s6.w"
 printf 'TIMEOUT=0\n' > "$OUT/config.cfg"
 # (pipes.drx last: it says when everything is done)
-printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
 dfs mkdir -p /home/test
 dfs mkdir -p /home/config/wingsh
 for f in pipes.drx s1.w s2.w s3.w s4.w s5.w s6.w; do dfs put "$OUT/$f" "/home/test/$f"; done
 dfs put "$HERE/shell.w" /home/test/shell.w
+dfs put "$HERE/lang.w" /home/test/lang.w
 dfs put "$OUT/config.cfg" /boot/drake/config.cfg
 dfs put "$OUT/config.w" /home/config/wingsh/config.w
 
@@ -69,13 +71,15 @@ while IFS= read -r line; do
 done < "$OUT/pipes.txt"
 grep -q "^failures: 0" "$OUT/pipes.txt" || { echo "FAIL: pipes.ds didn't end well:"; tail -5 "$OUT/pipes.txt"; fail=$((fail + 1)); }
 
-# shell.w: line by line as shell.expected has it
-"$BIN/dtools" dfs "$OUT/dragon/disk.drd" 2 cat /home/test/shell.txt > "$OUT/shell.txt" 2> /dev/null
-if diff -u "$HERE/shell.expected" "$OUT/shell.txt" > "$OUT/shell.diff"; then
-	pass=$((pass + 1))
-else
-	echo "FAIL: shell.w's output (- expected, + what came):"; cat "$OUT/shell.diff"; fail=$((fail + 1))
-fi
+# shell.w and lang.w: line by line as their .expected has it
+for t in shell lang; do
+	"$BIN/dtools" dfs "$OUT/dragon/disk.drd" 2 cat /home/test/$t.txt > "$OUT/$t.txt" 2> /dev/null
+	if diff -u "$HERE/$t.expected" "$OUT/$t.txt" > "$OUT/$t.diff"; then
+		pass=$((pass + 1))
+	else
+		echo "FAIL: $t.w's output (- expected, + what came):"; cat "$OUT/$t.diff"; fail=$((fail + 1))
+	fi
+done
 
 echo "dragonos: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

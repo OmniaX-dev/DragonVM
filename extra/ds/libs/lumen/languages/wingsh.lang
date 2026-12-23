@@ -1,0 +1,14 @@
+# wingsh's scripts (.w), for lumen (the format: other/info/dragon.html#lib-lumen). Its commands
+# have # comments, its statements // ones (an editor's comment key uses the first: //).
+name = wingsh
+extensions = w
+line_comment = //
+line_comment = #
+string = " " \
+string = ' '
+keywords = var if else for in while function return break continue and or not
+constants = true false none status args
+operators = + - * / % ! < > = & | ; , $ ~
+brackets = ( ) [ ] { }
+functions = true
+pairs = () [] {} "" ''

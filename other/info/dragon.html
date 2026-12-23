@@ -6948,7 +6948,7 @@ while (running) {
 | | |
 |---|---|
 | `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs the shell |
-| `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)` |
+| `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)`, and a [language](#os-shell/the-language) for scripts |
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
@@ -7390,7 +7390,7 @@ Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a
 /home > fg
 ```
 
-It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line, and `wingsh -c "command"` runs one line. When one goes wrong, the message says where: `wingsh: t.w:2: nosuch: there is no such command`.
+It's a small one on purpose: something to build on. `wingsh <file>` runs a file: its commands, one a line, and its [statements](#os-shell/the-language) (`var`, `if`, `for`, `function`…, a little like JavaScript). `wingsh -c "text"` runs a text in the same way. When something goes wrong, the message says where: `wingsh: t.w:2: nosuch: there is no such command`.
 
 A file whose first line is `#!/bin/wingsh` is a [script](#os-processes/scripts): `./build.w` starts it, as if `wingsh build.w` had been typed. `chmod` isn't needed.
 
@@ -7408,7 +7408,7 @@ alias ll "ls -l"
 cd /home/projects
 ```
 
-For now each line is only a command: there's no `if` or anything like it yet. As on the command line, `#` at the start of a word begins a comment. With `WINGSH_DISABLE_WELCOME` set, to anything, the shell doesn't say *type help for the commands.* when it starts. An `exit` in the file ends the shell.
+It's a script like any other, so [the language](#os-shell/the-language) works in it: `if (exists("/home/bin")) { set PATH=/bin:/home/bin }`, and its functions become commands. As on the command line, `#` at the start of a word begins a comment. With `WINGSH_DISABLE_WELCOME` set, to anything, the shell doesn't say *type help for the commands.* when it starts. An `exit` in the file ends the shell.
 
 ## Typing a command
 
@@ -7456,7 +7456,7 @@ Spaces and other special characters in a name get a `\`, or none if you started 
 | `echo …` | Shows the words |
 | `set`, `set NAME=value`, `unset NAME` | The [environment variables](#std-env). `NAME=value` alone works too. All of them are passed on to the programs |
 | `alias name text`, `alias`, `unalias name` | An [alias](#os-shell/aliases), all of them, and one less |
-| `type name` | What runs for that command: an alias, one of the shell's own, or which program |
+| `type name` | What runs for that command: an alias, a [function](#os-shell/functions), one of the shell's own, or which program |
 | `source file` | Runs the lines of a file in this shell: a `cd`, a variable or an alias in it stays |
 | `jobs`, `fg [number]`, `bg [number]` | The [jobs](#os-shell/jobs), one in the foreground again, and a suspended one running on its own |
 | `history` | The commands typed before |
@@ -7490,7 +7490,7 @@ What the shell does with each word, when its command runs (so `cd src && ls *.ds
 | `"two words"` | One word. `$NAME` and `$(...)` still work in it |
 | `'$5'` | One word, exactly as it is |
 | `\c` | The character `c` as it is |
-| `$NAME`, `${NAME}` | The variable's value. Nothing if there's no such variable. Never cut into several words |
+| `$NAME`, `${NAME}` | The variable's value: the shell's own (made with [`var`](#os-shell/the-language)), or else the environment's. Nothing if there's no such variable. Never cut into several words, except a list alone: `$files` is one word for each item |
 | `$status`, `$?` | What the last command returned. 0: all went well |
 | `$(command)` | What the command writes, without the line ends at its end. Each line becomes a word, unless it's in quotes |
 | `~`, `~/notes.txt` | At the start of a word: `$HOME` |
@@ -7518,6 +7518,96 @@ Put addresses with `&` or `?` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 
 Aliases belong to the shell: put them in the [config file](#os-shell/the-config-file) to have them every time. `alias` alone lists them, as lines that make them again.
 
+## The language
+
+Each line of a script is a command, as above, or a statement, when it starts with one of these:
+
+```text
+var x = 5                       // a variable (without "= ...": none)
+x = x * 2 + 1                   // also x += 2, x -= 2, x++, x--
+if (x > 10) {
+    echo big
+} else if (x > 5) {
+    echo medium
+} else {
+    echo small
+}
+while (x > 0) { x-- }
+for (f in files("*.ds")) {      // a list's items, a text's lines, or 0 to n - 1: for (i in 3)
+    echo found $f
+}
+for (var i = 0; i < 3; i++) { echo $i }
+function greet(name) {
+    echo hello $name
+    return 0
+}
+greet world
+break   continue   return [value]
+// a comment (a command's # comments work too)
+```
+
+A `{` ends its line, and the `}` starts one, `} else {` too. A block can also be on one line: `if (x) { echo yes } else { echo no }`. A `;` ends a statement as it ends a command: `var n = 1; echo $n`. A statement goes on until the end of its line: there's no line that goes on in the next.
+
+`x = 5`, with spaces around the `=`, is a statement. `X=5` is still an [environment variable](#std-env), which the programs get. A shell's variables are its own: `$x` in a command finds them first, then the environment's. Variables live in the function that made them with `var` (a variable that the function uses without `var` is the one outside, as in JavaScript), and the ones outside a function in the shell, until it ends. `config.w`'s are there for each command you type.
+
+Typed, a line that opens a block goes on in the next ones, with a `  ...` prompt, until it is closed; Ctrl+D forgets it. Since the block runs once its `}` is typed, a typed `else` goes on the same line: `} else {`. In a file it may start the next line.
+
+## Values
+
+| | |
+|---|---|
+| `5`, `-3` | A number (32 bits) |
+| `"hello $name\n"` | A text. `$NAME` and `$(...)` work in it, and `\n`, `\t`, `\"`, `\$` |
+| `'C:\raw $x'` | A text, as it is |
+| `[1, "two", x]` | A list. `list[0]` is its first item, `list[-1]` its last (a text: its characters) |
+| `true`, `false`, `none` | |
+| `x`, `$x` | A variable (or an environment variable: `HOME`) |
+| `status` | The last command's status |
+| `args` | A script's arguments, as a list (`./t.w a b`: `["a", "b"]`). In a function: its own |
+| `$(ls)` | What a command writes, as a text: `var out = $(ls)` |
+
+The operators are those of JavaScript: `+ - * / %`, `== != < <= > >=`, `&& || !` (also `and`, `or`, `not`), and `( )`. `+` joins texts (`"a" + 1` is `a1`), and lists: `[1] + [2, 3]`. `==` and `<` compare numbers as numbers, the rest by their text: `"10" == 10` is true. As a condition, false, none, the number 0, `""` and `[]` are false and the rest is true (as in JavaScript, the text `"0"` too). In a command, a value becomes words: a list becomes its items with spaces, true and false are `true` and `false`.
+
+A mistake while it runs (`1 / 0`, `[1][5]`, a variable that isn't there) stops the script, with the status 2. Mistakes the shell can find before it runs (an expression that isn't one, a `{` without its `}`) stop it before its first line.
+
+## Functions
+
+`function name(a, b) { ... }` makes a command: `name one two` runs its block, with `a` and `b` as `"one"` and `"two"` (a missing one is none, and `args` has all of them). A function comes before the shell's own commands and the programs, after aliases. `name one | cat` works: its commands write where the function's output goes.
+
+In an expression, `name(1, 2)` calls it with any values, and is what it returns. As a command, its status is what it returned: a number as it is, true 0, false 1, and without a `return` the status of its last command. So a function can be used like a program: `check && echo yes`. In a statement, a status is a number, 0 when all went well: `if (run("check") == 0) ...`.
+
+Functions can call each other, and themselves, about 25 deep: the shell has the program's 64 KiB of stack for them. Deeper, the script stops with a message.
+
+| The language's own | |
+|---|---|
+| `exists(path)`, `is_dir(path)`, `is_file(path)` | true or false |
+| `files("*.ds")` | The paths that fit, in order, as a list (`[]` if none does: unlike a command's word) |
+| `len(x)` | How many items, or characters |
+| `num(x)`, `str(x)` | A number (a mistake if it isn't one), and a text |
+| `split(text, ",")`, `join(list, ", ")` | A text into a list and back. Without the second: the lines, and spaces |
+| `env("HOME")` | An environment variable (`""` if it isn't there) |
+| `run("ls \| cat")` | Runs a line, as a command, and is its status |
+
+Here's a script that does something:
+
+```text
+#!/bin/wingsh
+// backup.w <folder>: copies the .ds files of a folder into /home/backup
+if (len(args) != 1) {
+    echo "backup.w <folder>" >&2
+    exit 1
+}
+if (!is_dir("/home/backup")) { mkdir /home/backup }
+var count = 0
+for (f in files(args[0] + "/*.ds")) {
+    cp $f /home/backup
+    if (status == 0) { count++ }
+}
+echo $count files copied
+```
+
+hydra and Phoenix color `.w` files: lumen has [the language](#lib-lumen) for them.
+
 ## Jobs
 
 A job is a pipeline that runs without the shell waiting for it: started with `&`, or suspended with Ctrl+F1.
@@ -7536,13 +7626,11 @@ A job is a pipeline that runs without the shell waiting for it: started with `&`
 
 Before each prompt, the shell says which jobs have ended (`done`, and the status if it isn't 0). `fg` puts one in the foreground again, `bg` lets a suspended one run on its own. A job's programs still write to the screen, but they get no keys: a line they read waits until they are in the foreground. Ctrl+F2 ends the program that has the keyboard, and in a pipeline the next one then gets it.
 
-| | |
-|---|---|
 ::: $? of the shell itself
 | | |
 |---|---|
 | 1 | One of its own commands failed, or a file couldn't be opened |
-| 2 | The line can't be understood |
+| 2 | The line can't be understood, or a mistake stopped the script (`1 / 0`) |
 | 126 | The program is there, but doesn't start |
 | 127 | There's no such program |
 | 128 + n | It crashed: [fault](#os-processes/ending-one) n. (134: an assertion) |
@@ -7556,7 +7644,9 @@ Before each prompt, the shell says which jobs have ended (`done`, and the status
 3. `run.ds` makes the pipes, opens the files, starts the programs (the last one in the foreground), runs the shell's own commands, and waits. It also has the jobs.
 4. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`, and its name to `BUILTINS`.
 
-`tests/dragonos/shell.w` tries most of it in a booted DragonOS.
+The language is in two files. `script.ds` turns a text into a program (each line a command or a statement, the blocks between them) and runs it: `run_text` is what a script, `config.w`, `-c`, `source` and each typed line go through. A command in it goes to `execute`. `lang.ds` has the values, the variables and the expressions: their tokens, made once when the text is read, and the evaluator. A new built-in function goes in `call_by_name` and `is_language_function`.
+
+`tests/dragonos/shell.w` tries most of the commands in a booted DragonOS, and `tests/dragonos/lang.w` the language.
 :::
 </script>
 
@@ -7885,7 +7975,7 @@ Every package in a repository can also come as a [source package](#arc-make/sour
 arc -i --source snake       # built here, instead of the binary
 arc -i snake --with wrap    # with an option (and so from its source)
 arc -q snake                # its options, and whether it was built here
-arc -g lumen                # only the sources, in ./lumen-0.1.0-1
+arc -g lumen                # only the sources, in ./lumen-0.2.0-1
 ```
 
 A source package can have **options**, which `arc -q` lists with what they do: `wrap (off): The snake comes out on the other side`. Each one that's on is defined for `dsc` with its name in capitals (`-D WRAP`), and the sources ask for it with `#if(defined(WRAP))`. An option may need another package: an **optional dependency**, which is only installed when the option is on.
@@ -10437,7 +10527,7 @@ The lock behind these subs (`dcurses::Mutex`) is taken in two steps, a test and 
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-lumen" data-group="lumen" data-title="Colors for code">
-lumen colors code for any program, from language files: [hydra](#os-list/the-settings-of-hydra) and [Phoenix](#os-list/phoenix) use it. Its package (`arc -i lumen`, on every new system) has `/lib/lumen.drl` and `.dlib`, the languages in `/share/lumen/languages` (DScript, for now) and the color schemes in `/share/lumen/schemes`. Your own go in `/home/config/lumen/languages` and `schemes`, which come first.
+lumen colors code for any program, from language files: [hydra](#os-list/the-settings-of-hydra) and [Phoenix](#os-list/phoenix) use it. Its package (`arc -i lumen`, on every new system) has `/lib/lumen.drl` and `.dlib`, the languages in `/share/lumen/languages` (DScript, and wingsh's `.w` scripts) and the color schemes in `/share/lumen/schemes`. Your own go in `/home/config/lumen/languages` and `schemes`, which come first.
 
 ```ds
 #import("lumen")

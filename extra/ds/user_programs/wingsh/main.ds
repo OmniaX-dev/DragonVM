@@ -40,7 +40,19 @@ struct Shell {
 	var previous_dir: std::String;		// cd -
 	var sourcing: u32 = 0;				// source inside source ...: how deep
 	var history: History;				// the commands typed
+	var io: std::Stdio;					// where commands write when they don't say: a function's output
+	// The language (lang.ds, script.ds)
+	var vars: std::Vector<Variable>;
+	var frame: u32 = 0;					// where the running function's variables start
+	var depth: u32 = 0;					// functions running inside each other
+	var functions: std::Vector<Function>;
+	var programs: std::Vector<Program*>;	// the ones with functions in them (they stay)
+	var returned: Value;				// what return gave
+	var stopping: bool = false;			// a mistake in a script: everything stops
 };
+
+var g_shell: Shell* = null;				// (for $x in a command: the variables)
+var g_stack_base: u32 = 0;				// where main's frame is (how deep functions go)
 
 // Where complain writes: the shell's stderr, or the file of the command's 2>.
 var g_errors: i32 = 2;
@@ -48,6 +60,8 @@ var g_errors: i32 = 2;
 var g_where: std::String;
 
 #include(parse.ds)
+#include(lang.ds)
+#include(script.ds)
 #include(expand.ds)
 #include(complete.ds)
 #include(edit.ds)
@@ -81,6 +95,12 @@ sub show_prompt() {
 	std::out.fg(std::video::Colors.Lime).print(cwd).fg(std::video::Colors.Yellow).print(" > ").fg(std::video::Colors.White);
 }
 
+// A block goes on: "  ... "
+sub show_more_prompt() {
+	fresh_row();
+	std::out.fg(std::video::Colors.Gray).print("  ... ").fg(std::video::Colors.White);
+}
+
 // One line, from the text to its status: its pipelines, one after the other (or not: && ||).
 sub execute(var shell: ref Shell, var line: const ref std::String) {
 	var tokens: std::Vector<Token>;
@@ -97,7 +117,7 @@ sub execute(var shell: ref Shell, var line: const ref std::String) {
 
 	var i: u32 = 0;
 	var join: TokenKinds = TokenKinds.Semicolon;	// how this pipeline follows the one before
-	while (i < tokens.size() and shell.running) {
+	while (i < tokens.size() and shell.running and not shell.stopping) {
 		var end: u32 = i;
 		while (end < tokens.size() and not ends_pipeline(tokens[end].kind))
 			end++;
@@ -147,18 +167,11 @@ sub default_variable(var name: const ref std::String, var value: const ref std::
 		std::env::set(name, value);
 }
 
-// The commands of a file, one a line ("" and "# ..." lines too: parse_line skips them), with
-// g_where = "<name>:<line>". Up to an "exit".
-sub execute_lines(var shell: ref Shell, var name: const ref std::String, var commands: ref std::InputStream) {
+// All that a stream has (stdin: wingsh < script.w), as one text.
+sub read_everything(var commands: ref std::InputStream, var out: ref std::String) {
 	var line: std::String;
-	var number: u32 = 0;
-	while (shell.running and commands.read_line(line) >= 0) {
-		number++;
-		g_where = name;
-		g_where.add(":").add(number);
-		execute(shell, line);
-	}
-	g_where.clear();
+	while (commands.read_line(line) >= 0)
+		out.add(line).add("\n");
 }
 
 // ~/config/wingsh/config.w: what an interactive shell runs first. Made when it isn't there, with
@@ -171,24 +184,24 @@ sub load_config_file(var shell: ref Shell) {
 		std::fs::make_dirs(path.parent_path());
 		std::fs::write_text(path, DEFAULT_CONFIG);		// (if it can't be made, it still runs)
 		var text: std::String = DEFAULT_CONFIG;
-		var lines: std::String::Tokens = text.tokenize("\n");
-		while (lines.hasNext())
-			execute(shell, lines.next());
+		run_text(shell, "config.w", text, false);
 		return;
 	}
-	var fd: i32 = std::fs::open(path);
-	if (fd < 0) {
-		complain(path, std::error_name(fd));
+	var text: std::String;
+	var r: i32 = std::fs::read_text(path, text);
+	if (r < 0) {
+		complain(path, std::error_name(r));
 		return;
 	}
-	var commands: std::InputStream(fd);
-	execute_lines(shell, "config.w", commands);
-	std::fs::close(fd);
+	run_text(shell, "config.w", text, false);
 	shell.status = 0;						// ($? of the first typed command starts fresh)
 }
 
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	var shell: Shell;
+	var stack_base: u32 = 0;
+	g_stack_base = cast<u32>(&stack_base);
+	g_shell = &shell;
 	default_variable("PATH", "/bin");
 	default_variable("HOME", "/home");
 
@@ -199,10 +212,18 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		}
 		shell.interactive = false;
 		var line: std::String = argv[1];
-		execute(shell, line);
+		run_text(shell, "", line, false);
 		end_jobs(shell);
 		return shell.status;
 	}
+	// A script's args: what comes after its name
+	var script_args: Value;
+	script_args.kind = ValueKinds.List;
+	for (var i: u32 = 1; i < argc; i++) {
+		var arg: std::String = argv[i];
+		add_item(script_args, text_value(arg));
+	}
+	set_variable(shell, "args", script_args, true);
 	var source: i32 = 0;						// the fd the commands come from: stdin, or the file
 	if (argc > 0) {
 		source = std::fs::open(argv[0]);
@@ -228,20 +249,33 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 
 	var editor: LineEditor(shell.history);
 	var line: std::String;
+	var pending: std::String;					// typed lines of a block that isn't closed yet
 	while (shell.running) {
 		if (not shell.interactive) {
 			var name: std::String = "stdin";
 			if (argc > 0)
 				name = argv[0];
-			execute_lines(shell, name, commands);
+			var text: std::String;
+			read_everything(commands, text);
+			run_text(shell, name, text, false);
 			break;
 		}
-		check_jobs(shell);
-		show_prompt();
+		if (pending.empty()) {
+			check_jobs(shell);
+			show_prompt();
+		}
+		else
+			show_more_prompt();
 		if (editor.read(line) >= 0) {
 			shell.history.add(line);
-			execute(shell, line);
+			if (not pending.empty())
+				pending.add("\n");
+			pending.add(line);
+			if (run_text(shell, "", pending, true) != ParseResults.Incomplete)
+				pending.clear();
 		}
+		else if (not pending.empty())
+			pending.clear();					// Ctrl+D in a block: it is forgotten
 		else
 			execute(shell, "exit");				// Ctrl+D: the end, as if it was typed
 	}

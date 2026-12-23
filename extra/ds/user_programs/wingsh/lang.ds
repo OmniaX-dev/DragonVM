@@ -1,0 +1,805 @@
+// lang.ds - the language's values, its variables, and its expressions (script.ds has the statements).
+//
+// A value is a number (i32), a text, true or false, a list (of numbers, texts, true / false: a list
+// in a list is flattened), or none (a var without a value). JavaScript's rules, mostly:
+//     + adds numbers; with a text on either side it joins their texts ("a" + 1 is "a1")
+//     - * / %  numbers only (a text that is a number counts as one: "5" * 2 is 10)
+//     == !=    numbers compare as numbers, everything else by its text
+//     < <= > >= numbers (or texts that are numbers) as numbers, other texts in their bytes' order
+//     && || !  (and, or, not too) false, 0, "", an empty list and none are false: everything else true
+// Variables: var declares one in the function it is in (outside one: for the whole shell), x = ...
+// sets the nearest one (or makes one there). $x in a command is its text (a list: each item a word,
+// when the word is only $x). status is the last command's status; args a function's arguments (or
+// the script's).
+
+enum ValueKinds: u8 { None, Number, Text, Bool, List }
+
+// A list's item: a value without a list in it.
+struct Item {
+	var kind: ValueKinds = ValueKinds.None;
+	var number: i32 = 0;					// Number; Bool: 0 / 1
+	var text: std::String;					// Text
+};
+struct Value {
+	var kind: ValueKinds = ValueKinds.None;
+	var number: i32 = 0;
+	var text: std::String;
+	var items: std::Vector<Item>;			// List
+};
+
+sub number_value(var n: i32) -> Value {
+	var v: Value;
+	v.kind = ValueKinds.Number;
+	v.number = n;
+	return v;
+}
+sub text_value(var text: const ref std::String) -> Value {
+	var v: Value;
+	v.kind = ValueKinds.Text;
+	v.text = text;
+	return v;
+}
+sub bool_value(var b: bool) -> Value {
+	var v: Value;
+	v.kind = ValueKinds.Bool;
+	v.number = b ? 1 : 0;
+	return v;
+}
+sub item_text(var item: const ref Item) -> std::String {
+	var out: std::String;
+	if (item.kind == ValueKinds.Number)
+		out.add(item.number);
+	else if (item.kind == ValueKinds.Bool)
+		out = item.number != 0 ? "true" : "false";
+	else
+		out = item.text;
+	return out;
+}
+// What it is as text ($x in a command, + with a text): a list's items with spaces between them.
+sub value_text(var v: const ref Value) -> std::String {
+	var out: std::String;
+	if (v.kind == ValueKinds.List) {
+		for (var i: u32 = 0; i < v.items.size(); i++) {
+			if (i > 0)
+				out.add(" ");
+			out.add(item_text(v.items[i]));
+		}
+		return out;
+	}
+	var item: Item;
+	item.kind = v.kind;
+	item.number = v.number;
+	item.text = v.text;
+	return item_text(item);
+}
+sub is_true(var v: const ref Value) -> bool {
+	if (v.kind == ValueKinds.Number or v.kind == ValueKinds.Bool)
+		return v.number != 0;
+	if (v.kind == ValueKinds.Text)
+		return not v.text.empty();
+	if (v.kind == ValueKinds.List)
+		return not v.items.empty();
+	return false;
+}
+// A list gets the value (a list: its items).
+sub add_item(var list: ref Value, var v: const ref Value) {
+	if (v.kind == ValueKinds.List) {
+		for (const ref item in v.items)
+			list.items.push(item);
+		return;
+	}
+	var item: Item;
+	item.kind = v.kind;
+	item.number = v.number;
+	item.text = v.text;
+	list.items.push(item);
+}
+sub item_value(var item: const ref Item) -> Value {
+	var v: Value;
+	v.kind = item.kind;
+	v.number = item.number;
+	v.text = item.text;
+	return v;
+}
+
+// "42", " -7 ": the number (false: the text isn't one).
+sub parse_number(var text: const ref std::String, var out: ref i32) -> bool {
+	var i: u32 = 0;
+	while (i < text.len() and is_space(text.at(i)))
+		i++;
+	var negative: bool = i < text.len() and text.at(i) == '-';
+	if (negative)
+		i++;
+	var digits: u32 = 0;
+	var n: i32 = 0;
+	while (i < text.len() and text.at(i) >= '0' and text.at(i) <= '9') {
+		n = n * 10 + cast<i32>(text.at(i) - '0');
+		digits++;
+		i++;
+	}
+	while (i < text.len() and is_space(text.at(i)))
+		i++;
+	if (digits == 0 or i != text.len())
+		return false;
+	out = negative ? -n : n;
+	return true;
+}
+// The value as a number: a number, true / false (1 / 0), or a text that is one.
+sub number_of(var v: const ref Value, var out: ref i32) -> bool {
+	if (v.kind == ValueKinds.Number or v.kind == ValueKinds.Bool) {
+		out = v.number;
+		return true;
+	}
+	if (v.kind == ValueKinds.Text)
+		return parse_number(v.text, out);
+	return false;
+}
+
+// ---- Variables ----
+
+struct Variable {
+	var name: std::String;
+	var value: Value;
+	var global: bool = true;				// made outside a function
+};
+
+// Its index in shell.vars: the function's own (from shell.frame on), then the global ones. -1: none.
+sub find_variable(var shell: ref Shell, var name: const ref std::String) -> i32 {
+	var i: i32 = cast<i32>(shell.vars.size()) - 1;
+	while (i >= cast<i32>(shell.frame)) {
+		if (shell.vars[cast<u32>(i)].name == name)
+			return i;
+		i--;
+	}
+	while (i >= 0) {
+		if (shell.vars[cast<u32>(i)].global and shell.vars[cast<u32>(i)].name == name)
+			return i;
+		i--;
+	}
+	return -1;
+}
+// declare: var (in this function, or the shell's if it isn't in one); otherwise the nearest one,
+// or a new one here.
+sub set_variable(var shell: ref Shell, var name: const ref std::String, var value: const ref Value, var declare: bool) {
+	var i: i32 = find_variable(shell, name);
+	if (i >= 0 and (not declare or cast<u32>(i) >= shell.frame or shell.depth == 0)) {
+		shell.vars[cast<u32>(i)].value = value;
+		return;
+	}
+	var v: Variable;
+	v.name = name;
+	v.value = value;
+	v.global = shell.depth == 0;
+	shell.vars.push(v);
+}
+// $name in a command: the variable's text (false: there is none; an environment variable then).
+sub variable_text(var name: const ref std::String, var out: ref std::String) -> bool {
+	if (g_shell == null)
+		return false;
+	var i: i32 = find_variable(*g_shell, name);
+	if (i < 0)
+		return false;
+	out = value_text(g_shell->vars[cast<u32>(i)].value);
+	return true;
+}
+
+// ---- Expressions: tokens ----
+
+enum ExprKinds: u8 { Number, Text, Raw, Name, Capture, Op }
+struct ExprToken {
+	var kind: ExprKinds;
+	var text: std::String;					// Text: as it was typed, between the quotes; Raw: '...'; Capture: $(...)'s command; Op: "<="
+	var number: i32 = 0;
+};
+
+inline sub is_name_start(var c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'; }
+inline sub is_name_part(var c: u8) -> bool { return is_name_start(c) or (c >= '0' and c <= '9'); }
+
+// text[from, to) into tokens, after the ones out has. false: problem says why.
+sub lex_expression(var text: const ref std::String, var from: u32, var to: u32, var out: ref std::Vector<ExprToken>, var problem: ref std::String) -> bool {
+	var i: u32 = from;
+	while (i < to) {
+		var c: u8 = text.at(i);
+		var next: u8 = i + 1 < to ? text.at(i + 1) : 0;
+		if (is_space(c)) {
+			i++;
+			continue;
+		}
+		if (c == '/' and next == '/')
+			break;								// a comment, up to the end
+		var token: ExprToken;
+		if (c >= '0' and c <= '9') {
+			token.kind = ExprKinds.Number;
+			while (i < to and text.at(i) >= '0' and text.at(i) <= '9') {
+				token.number = token.number * 10 + cast<i32>(text.at(i) - '0');
+				i++;
+			}
+			if (i < to and is_name_part(text.at(i))) {
+				problem = "a number with letters in it";
+				return false;
+			}
+		}
+		else if (c == '"' or c == '\'') {
+			token.kind = c == '"' ? ExprKinds.Text : ExprKinds.Raw;
+			i++;
+			while (i < to and text.at(i) != c) {
+				if (c == '"' and text.at(i) == '\\' and i + 1 < to) {
+					token.text.addChar(text.at(i));
+					i++;
+				}
+				token.text.addChar(text.at(i));
+				i++;
+			}
+			if (i >= to) {
+				problem = "a quote isn't closed";
+				return false;
+			}
+			i++;
+		}
+		else if (c == '$' and next == '(') {
+			var close: i32 = find_close(text, i + 2);
+			if (close < 0 or cast<u32>(close) >= to) {
+				problem = "a $( without its )";
+				return false;
+			}
+			token.kind = ExprKinds.Capture;
+			token.text = text.new_substr(i + 2, close);
+			i = cast<u32>(close) + 1;
+		}
+		else if (is_name_start(c) or (c == '$' and i + 1 < to and is_name_start(next))) {
+			if (c == '$')
+				i++;							// ($x is x)
+			token.kind = ExprKinds.Name;
+			while (i < to and is_name_part(text.at(i))) {
+				token.text.addChar(text.at(i));
+				i++;
+			}
+			// and, or, not: && || !
+			if (token.text == "and" or token.text == "or" or token.text == "not") {
+				var op: std::String = "!";
+				if (token.text == "and") op = "&&";
+				if (token.text == "or") op = "||";
+				token.kind = ExprKinds.Op;
+				token.text = op;
+			}
+		}
+		else {
+			token.kind = ExprKinds.Op;
+			var two: bool = (c == '=' and next == '=') or (c == '!' and next == '=') or (c == '<' and next == '=') or (c == '>' and next == '=')
+				or (c == '&' and next == '&') or (c == '|' and next == '|');
+			if (two) {
+				token.text.addChar(c);
+				token.text.addChar(next);
+				i += 2;
+			}
+			else if (c == '+' or c == '-' or c == '*' or c == '/' or c == '%' or c == '<' or c == '>' or c == '!' or c == '(' or c == ')' or c == '[' or c == ']' or c == ',') {
+				token.text.addChar(c);
+				i++;
+			}
+			else {
+				problem = "'";
+				problem.addChar(c);
+				problem.add("' isn't something an expression has");
+				if (c == '=')
+					problem = "= in an expression (== compares)";
+				return false;
+			}
+		}
+		out.push(token);
+	}
+	return true;
+}
+
+// ---- Expressions: their values ----
+
+// Goes through tokens[at, end): with skip, nothing is done (no variable is looked at, nothing runs):
+// only checked (the side of && || that doesn't count, and a script before it runs).
+struct Eval {
+	var shell: Shell*;
+	var tokens: const std::Vector<ExprToken>*;
+	var at: u32 = 0;
+	var end: u32 = 0;
+	var skip: bool = false;
+	var problem: std::String;
+
+	readonly sub is_op(var op: string) -> bool {
+		return this->at < this->end and this->tokens->at(this->at).kind == ExprKinds.Op and this->tokens->at(this->at).text == op;
+	}
+	sub fail(var what: const ref std::String) -> bool {
+		if (this->problem.empty())
+			this->problem = what;
+		return false;
+	}
+};
+
+// The whole of [at, end): one expression, nothing after it.
+//
+// (A function called in an expression runs its body inside the evaluator: everything on that way
+// keeps its frame small, a call deeper is a few frames less on a 64 KiB stack. So the operators
+// are one precedence climbing, and the work of each is in a sub of its own, not on the way down.)
+sub evaluate(var ev: ref Eval, var out: ref Value) -> bool {
+	if (ev.at >= ev.end)
+		return ev.fail("an expression is missing");
+	if (not eval_binary(ev, out, 0))
+		return false;
+	if (ev.at < ev.end) {
+		var what: std::String = "'";
+		what.add(ev.tokens->at(ev.at).text).add("' after the end of the expression");
+		return ev.fail(what);
+	}
+	return true;
+}
+
+// How strongly the operator at ev.at binds: || 1, && 2, == != 3, < <= > >= 4, + - 5, * / % 6;
+// 0: it isn't a binary operator.
+sub binding_of(var ev: const ref Eval) -> u32 {
+	if (ev.at >= ev.end or ev.tokens->at(ev.at).kind != ExprKinds.Op)
+		return 0;
+	const ref op = ev.tokens->at(ev.at).text;
+	if (op == "||") return 1;
+	if (op == "&&") return 2;
+	if (op == "==" or op == "!=") return 3;
+	if (op == "<" or op == "<=" or op == ">" or op == ">=") return 4;
+	if (op == "+" or op == "-") return 5;
+	if (op == "*" or op == "/" or op == "%") return 6;
+	return 0;
+}
+
+// The operators that bind more than above: a + b * c, a && b || c.
+sub eval_binary(var ev: ref Eval, var out: ref Value, var above: u32) -> bool {
+	if (not eval_unary(ev, out))
+		return false;
+	while (true) {
+		var level: u32 = binding_of(ev);
+		if (level <= above)
+			return true;
+		var op: u32 = ev.at;
+		ev.at++;
+		var was: bool = ev.skip;
+		var decided: bool = false;					// || and &&: the right side doesn't count
+		if (level == 1)
+			decided = not was and is_true(out);
+		else if (level == 2)
+			decided = not was and not is_true(out);
+		ev.skip = was or decided;
+		var right: Value;
+		var ok: bool = eval_binary(ev, right, level);
+		ev.skip = was;
+		if (not ok)
+			return false;
+		if (not was and not apply_binary(ev, ev.tokens->at(op).text, level, decided, out, right))
+			return false;
+	}
+	return true;
+}
+
+// a == b: numbers as numbers, the rest by its text.
+sub same_value(var a: const ref Value, var b: const ref Value) -> bool {
+	if (a.kind == ValueKinds.Number and b.kind == ValueKinds.Number)
+		return a.number == b.number;
+	if (a.kind == ValueKinds.Bool and b.kind == ValueKinds.Bool)
+		return a.number == b.number;
+	return value_text(a) == value_text(b).c_str();
+}
+// Both are numbers (it was said when they aren't).
+sub numbers_of(var ev: ref Eval, var a: const ref Value, var b: const ref Value, var x: ref i32, var y: ref i32, var op: const ref std::String) -> bool {
+	if (number_of(a, x) and number_of(b, y))
+		return true;
+	var what: std::String = op;
+	what.add(" needs numbers: ");
+	if (not number_of(a, x))
+		what.add("\"").add(value_text(a)).add("\" isn't one");
+	else
+		what.add("\"").add(value_text(b)).add("\" isn't one");
+	return ev.fail(what);
+}
+
+// out = out op right.
+sub apply_binary(var ev: ref Eval, var op: const ref std::String, var level: u32, var decided: bool, var out: ref Value, var right: const ref Value) -> bool {
+	if (level == 1) {
+		out = bool_value(decided or is_true(right));
+		return true;
+	}
+	if (level == 2) {
+		out = bool_value(not decided and is_true(right));
+		return true;
+	}
+	if (level == 3) {
+		out = bool_value(same_value(out, right) == (op == "=="));
+		return true;
+	}
+	var a: i32 = 0;
+	var b: i32 = 0;
+	if (level == 4) {
+		var order: i32 = 0;						// <0: out is before right
+		if (number_of(out, a) and number_of(right, b))
+			order = a < b ? -1 : (a > b ? 1 : 0);
+		else
+			order = std::strcmp(value_text(out).c_str(), value_text(right).c_str());
+		var r: bool = false;
+		if (op == "<") r = order < 0;
+		else if (op == "<=") r = order <= 0;
+		else if (op == ">") r = order > 0;
+		else r = order >= 0;
+		out = bool_value(r);
+		return true;
+	}
+	if (op == "+" and out.kind == ValueKinds.List) {
+		add_item(out, right);						// [1, 2] + 3: [1, 2, 3]
+		return true;
+	}
+	if (op == "+" and (out.kind == ValueKinds.Text or right.kind == ValueKinds.Text or right.kind == ValueKinds.List)) {
+		var joined: std::String = value_text(out);
+		joined.add(value_text(right));
+		out = text_value(joined);
+		return true;
+	}
+	if (not numbers_of(ev, out, right, a, b, op))
+		return false;
+	if ((op == "/" or op == "%") and b == 0)
+		return ev.fail("a division by 0");
+	if (op == "+") out = number_value(a + b);
+	else if (op == "-") out = number_value(a - b);
+	else if (op == "*") out = number_value(a * b);
+	else if (op == "/") out = number_value(a / b);
+	else out = number_value(a % b);
+	return true;
+}
+
+sub eval_unary(var ev: ref Eval, var out: ref Value) -> bool {
+	if (ev.is_op("!")) {
+		ev.at++;
+		if (not eval_unary(ev, out))
+			return false;
+		if (not ev.skip)
+			out = bool_value(not is_true(out));
+		return true;
+	}
+	if (ev.is_op("-")) {
+		ev.at++;
+		if (not eval_unary(ev, out))
+			return false;
+		if (ev.skip)
+			return true;
+		var n: i32 = 0;
+		if (not number_of(out, n))
+			return ev.fail("- needs a number");
+		out = number_value(-n);
+		return true;
+	}
+	if (not eval_primary(ev, out))
+		return false;
+	while (ev.is_op("[")) {
+		ev.at++;
+		var index: Value;
+		if (not eval_binary(ev, index, 0))
+			return false;
+		if (not ev.is_op("]"))
+			return ev.fail("a [ without its ]");
+		ev.at++;
+		if (not ev.skip and not apply_index(ev, out, index))
+			return false;
+	}
+	return true;
+}
+// x[i]: a list's item, a text's character (from 0; -1: the last).
+sub apply_index(var ev: ref Eval, var out: ref Value, var index: const ref Value) -> bool {
+	var n: i32 = 0;
+	if (not number_of(index, n))
+		return ev.fail("an index is a number");
+	var size: i32 = 0;
+	if (out.kind == ValueKinds.List) size = cast<i32>(out.items.size());
+	else if (out.kind == ValueKinds.Text) size = cast<i32>(out.text.len());
+	else return ev.fail("only lists and texts have [ ]");
+	if (n < 0)
+		n += size;
+	if (n < 0 or n >= size) {
+		var what: std::String = "the index ";
+		what.add(n).add(" is outside (the size is ").add(size).add(")");
+		return ev.fail(what);
+	}
+	if (out.kind == ValueKinds.List) {
+		var item: Value = item_value(out.items[cast<u32>(n)]);
+		out = item;
+	}
+	else {
+		var c: std::String;
+		c.addChar(out.text.at(cast<u32>(n)));
+		out = text_value(c);
+	}
+	return true;
+}
+
+// The arguments of a call, or a list's items: (a, b) [a, b], the ( or [ already gone; close: ")" or "]".
+sub eval_arguments(var ev: ref Eval, var args: ref std::Vector<Value>, var close: string) -> bool {
+	if (ev.is_op(close)) {
+		ev.at++;
+		return true;
+	}
+	while (true) {
+		var v: Value;
+		if (not eval_binary(ev, v, 0))
+			return false;
+		args.push(v);
+		if (ev.is_op(close)) {
+			ev.at++;
+			return true;
+		}
+		if (not ev.is_op(","))
+			return expected_close(ev, close);
+		ev.at++;
+	}
+	return true;
+}
+sub expected_close(var ev: ref Eval, var close: string) -> bool {
+	if (close[0] == ']')
+		return ev.fail("a [ without its ] (or a , missing between the items)");
+	return ev.fail("a ( without its ) (or a , missing between the arguments)");
+}
+
+// f(a, b): the shell's function f, or one of the language's (exists, files ...).
+sub eval_call(var ev: ref Eval, var name: const ref std::String, var out: ref Value) -> bool {
+	var args: std::Vector<Value>;
+	if (not eval_arguments(ev, args, ")"))
+		return false;
+	if (ev.skip)
+		return true;
+	var f: i32 = find_function(*ev.shell, name);
+	if (f < 0 or is_language_function(name))
+		return call_by_name(ev, name, args, out);
+	if (call_function(*ev.shell, cast<u32>(f), args, out))
+		return true;
+	ev.problem = "";
+	return ev.fail("");								// (said already)
+}
+
+sub eval_primary(var ev: ref Eval, var out: ref Value) -> bool {
+	if (ev.at >= ev.end)
+		return ev.fail("an expression ends too soon");
+	const ref token = ev.tokens->at(ev.at);
+	ev.at++;
+	if (token.kind == ExprKinds.Number) {
+		out = number_value(token.number);
+		return true;
+	}
+	if (token.kind == ExprKinds.Raw) {
+		out = text_value(token.text);
+		return true;
+	}
+	if (token.kind == ExprKinds.Name and ev.is_op("(")) {
+		ev.at++;
+		return eval_call(ev, token.text, out);
+	}
+	if (token.kind == ExprKinds.Op and token.text == "(") {
+		if (not eval_binary(ev, out, 0))
+			return false;
+		if (not ev.is_op(")"))
+			return ev.fail("a ( without its )");
+		ev.at++;
+		return true;
+	}
+	return eval_other(ev, token, out);
+}
+// The rest of what a value can be: texts, $(...), [lists], names.
+sub eval_other(var ev: ref Eval, var token: const ref ExprToken, var out: ref Value) -> bool {
+	if (token.kind == ExprKinds.Text) {
+		if (ev.skip)
+			return true;
+		var text: std::String;
+		if (not interpolate(*ev.shell, token.text, text, ev.problem))
+			return false;
+		out = text_value(text);
+		return true;
+	}
+	if (token.kind == ExprKinds.Capture) {
+		if (ev.skip)
+			return true;
+		var text: std::String;
+		if (not capture(*ev.shell, token.text, text))
+			return ev.fail("$(...) couldn't run");
+		out = text_value(text);
+		return true;
+	}
+	if (token.kind == ExprKinds.Op) {
+		if (token.text == "[") {					// [1, 2, 3]
+			var items: std::Vector<Value>;
+			if (not eval_arguments(ev, items, "]"))
+				return false;
+			var list: Value;
+			list.kind = ValueKinds.List;
+			for (const ref v in items)
+				add_item(list, v);
+			out = list;
+			return true;
+		}
+		var what: std::String = "'";
+		what.add(token.text).add("' where a value should be");
+		return ev.fail(what);
+	}
+	// A name: true, false, none, status, a variable
+	const ref name = token.text;
+	if (name == "true" or name == "false") {
+		out = bool_value(name == "true");
+		return true;
+	}
+	if (name == "none") {
+		var none: Value;
+		out = none;
+		return true;
+	}
+	if (ev.skip)
+		return true;
+	if (name == "status") {
+		out = number_value(ev.shell->status);
+		return true;
+	}
+	var i: i32 = find_variable(*ev.shell, name);
+	if (i >= 0) {
+		out = ev.shell->vars[cast<u32>(i)].value;
+		return true;
+	}
+	var env: std::String;
+	if (std::env::get(name, env)) {				// (an environment variable: HOME, PATH ...)
+		out = text_value(env);
+		return true;
+	}
+	var what: std::String = name;
+	what.add(" isn't a variable (var ").add(name).add(" = ... makes one)");
+	return ev.fail(what);
+}
+
+// "text $NAME $(command) \n": what it is. false: problem says why.
+sub interpolate(var shell: ref Shell, var raw: const ref std::String, var out: ref std::String, var problem: ref std::String) -> bool {
+	var i: u32 = 0;
+	while (i < raw.len()) {
+		var c: u8 = raw.at(i);
+		i++;
+		if (c == '\\' and i < raw.len()) {
+			var e: u8 = raw.at(i);
+			i++;
+			if (e == 'n') out.addChar('\n');
+			else if (e == 't') out.addChar('\t');
+			else if (e == 'r') out.addChar('\r');
+			else out.addChar(e);				// \" \\ \$ ...
+		}
+		else if (c == '$' and i < raw.len() and raw.at(i) == '(') {
+			var close: i32 = find_close(raw, i + 1);
+			if (close < 0) {
+				problem = "a $( without its )";
+				return false;
+			}
+			var output: std::String;
+			if (not capture(shell, raw.new_substr(i + 1, close), output)) {
+				problem = "$(...) couldn't run";
+				return false;
+			}
+			out.add(output);
+			i = cast<u32>(close) + 1;
+		}
+		else if (c == '$') {
+			if (not parse_variable(raw, i, shell.status, out)) {
+				problem = "a ${ without its }";
+				return false;
+			}
+		}
+		else
+			out.addChar(c);
+	}
+	return true;
+}
+
+// ---- Functions ----
+
+// The language's own: exists, files, ...
+sub call_by_name(var ev: ref Eval, var name: const ref std::String, var args: ref std::Vector<Value>, var out: ref Value) -> bool {
+	var n: u32 = args.size();
+	var text: std::String;
+	if (n > 0)
+		text = value_text(args[0]);
+	if (name == "exists" or name == "is_dir" or name == "is_file") {
+		if (n != 1)
+			return arguments_wrong(ev, name, "(path)");
+		if (name == "exists") out = bool_value(std::fs::exists(text));
+		else if (name == "is_dir") out = bool_value(std::fs::is_dir(text));
+		else out = bool_value(std::fs::is_file(text));
+		return true;
+	}
+	if (name == "files") {						// files("*.ds"): the paths that fit, in order (none: [])
+		if (n != 1)
+			return arguments_wrong(ev, name, "(pattern)");
+		var found: std::Vector<std::String>;
+		glob(text, found);
+		var list: Value;
+		list.kind = ValueKinds.List;
+		for (const ref path in found)
+			add_item(list, text_value(path));
+		out = list;
+		return true;
+	}
+	if (name == "len") {
+		if (n != 1)
+			return arguments_wrong(ev, name, "(list or text)");
+		if (args[0].kind == ValueKinds.List)
+			out = number_value(cast<i32>(args[0].items.size()));
+		else
+			out = number_value(cast<i32>(text.len()));
+		return true;
+	}
+	if (name == "env") {
+		if (n != 1)
+			return arguments_wrong(ev, name, "(name)");
+		var value: std::String;
+		std::env::get(text, value);
+		out = text_value(value);
+		return true;
+	}
+	if (name == "run") {						// run("ls | cat"): its status
+		if (n != 1)
+			return arguments_wrong(ev, name, "(command)");
+		execute(*ev.shell, text);
+		out = number_value(ev.shell->status);
+		return not ev.shell->stopping;
+	}
+	if (name == "num") {
+		var number: i32 = 0;
+		if (n != 1 or not number_of(args[0], number)) {
+			var what: std::String = "num: \"";
+			what.add(text).add("\" isn't a number");
+			return ev.fail(what);
+		}
+		out = number_value(number);
+		return true;
+	}
+	if (name == "str") {
+		if (n != 1)
+			return arguments_wrong(ev, name, "(value)");
+		out = text_value(text);
+		return true;
+	}
+	if (name == "split") {						// split("a,b", ","): ["a", "b"] (no separator: the lines)
+		if (n < 1 or n > 2)
+			return arguments_wrong(ev, name, "(text, separator)");
+		var separator: std::String = "\n";
+		if (n == 2)
+			separator = value_text(args[1]);
+		var list: Value;
+		list.kind = ValueKinds.List;
+		var pieces: std::String::Tokens = text.tokenize(separator.c_str());
+		while (pieces.hasNext())
+			add_item(list, text_value(pieces.next()));
+		out = list;
+		return true;
+	}
+	if (name == "join") {						// join(list, ", ")
+		if (n < 1 or n > 2)
+			return arguments_wrong(ev, name, "(list, separator)");
+		var separator: std::String = " ";
+		if (n == 2)
+			separator = value_text(args[1]);
+		var joined: std::String;
+		if (args[0].kind == ValueKinds.List) {
+			for (var i: u32 = 0; i < args[0].items.size(); i++) {
+				if (i > 0)
+					joined.add(separator);
+				joined.add(item_text(args[0].items[i]));
+			}
+		}
+		else
+			joined = text;
+		out = text_value(joined);
+		return true;
+	}
+	var what: std::String = name;
+	what.add(" isn't a function");
+	return ev.fail(what);
+}
+sub is_language_function(var name: const ref std::String) -> bool {
+	return name == "exists" or name == "is_dir" or name == "is_file" or name == "files" or name == "len" or name == "env"
+		or name == "run" or name == "num" or name == "str" or name == "split" or name == "join";
+}
+sub arguments_wrong(var ev: ref Eval, var name: const ref std::String, var how: string) -> bool {
+	var what: std::String = name;
+	what.add(how);
+	what.add(": not those arguments");
+	return ev.fail(what);
+}

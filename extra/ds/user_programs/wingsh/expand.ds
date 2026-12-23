@@ -36,7 +36,7 @@ sub parse_variable(var line: const ref std::String, var i: ref u32, var status: 
 		return true;
 	}
 	var value: std::String;
-	if (std::env::get(name, value))
+	if (variable_text(name, value) or std::env::get(name, value))
 		word.add(value);
 	return true;
 }
@@ -135,6 +135,20 @@ sub expand_word(var shell: ref Shell, var line: const ref std::String, var words
 	var quoted: bool = false;				// some of it was in quotes (so "" is a word)
 	var quote: u8 = 0;
 	var i: u32 = 0;
+	// $list alone: each item a word
+	if (line.len() > 1 and line.at(0) == '$' and is_name_start(line.at(1)) and g_shell != null) {
+		var k: u32 = 1;
+		while (k < line.len() and is_name_part(line.at(k)))
+			k++;
+		if (k == line.len()) {
+			var v: i32 = find_variable(*g_shell, line.new_substr(1, cast<i32>(k)));
+			if (v >= 0 and g_shell->vars[cast<u32>(v)].value.kind == ValueKinds.List) {
+				for (const ref item in g_shell->vars[cast<u32>(v)].value.items)
+					words.push(item_text(item));
+				return true;
+			}
+		}
+	}
 	if (line.len() > 0 and line.at(0) == '~' and (line.len() == 1 or line.at(1) == '/')) {
 		var home: std::String;
 		std::env::get("HOME", home);

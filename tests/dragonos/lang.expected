@@ -1,0 +1,78 @@
+start
+5 world
+x is 11
+15
+a12
+8
+5
+tab	here "q" world worlds
+no $name \n
+true
+false
+10 captured too
+false
+1 two 3
+count 3 first 1 two 3
+two 3
+more 1 two 3 4 5 has 5
+b
+medium
+other
+two commands
+y 2
+else on the next line
+while 0
+while 1
+while 2
+for 0
+for 2
+item 1
+item two
+item 3
+number 0
+number 1
+number 2
+line a
+line b
+file lg/x.ds
+file lg/y.ds
+nothing matches: 0
+hello there
+hello you all
+sum 5
+status 9
+fail 1
+not-fail
+a b c
+args 3
+fact 720
+local
+x after 99
+hello piped
+greet is a function
+exists true
+home /home
+run 1
+a b c
+a-b-c
+captured
+42!
+script args one two
+99
+and
+99 and env env-var
+wingsh: an expression ends too soon
+wingsh: nope isn't a variable (var nope = ... makes one)
+wingsh: a { without its }
+wingsh: a } without its {
+wingsh: else without its if (else goes right after the if's })
+wingsh: a division by 0
+wingsh: the index 5 is outside (the size is 1)
+wingsh: * needs numbers: "a" isn't one
+deep 2
+deep said why
+wingsh: = in an expression (== compares)
+wingsh: status can't be changed: it is the last command's
+before
+wingsh: missing isn't a variable (var missing = ... makes one)
+end

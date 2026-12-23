@@ -1,0 +1,1071 @@
+// script.ds - the language's statements: a text (a .w file, config.w, a typed line) into a Program,
+// and a Program run.
+//
+// Each line is a statement when it starts with one of these, and a command otherwise:
+//     var x = 5                        var name (= expression)
+//     x = x + 1   x += 2   x++  x--    (x=5, without a space before the =, is still NAME=value: an
+//                                      environment variable)
+//     if (x > 3) { ... } else if (...) { ... } else { ... }
+//     while (condition) { ... }
+//     for (f in files("*.ds")) { ... }     a list's items, a text's lines, 0 to n - 1 for a number
+//     for (var i = 0; i < 10; i++) { ... }
+//     function greet(name) { ... }     a command then: greet world (and greet("world") in an expression)
+//     return [value]   break   continue
+//     // a comment (a line that starts with it; and in a statement's expressions)
+// A block's { is at the end of its line; its } starts a line ("} else {" too). A block on one line
+// works too: if (x) { echo yes }. A ; ends a statement as it ends a command: var x = 1; echo $x.
+
+enum NodeKinds: u8 { Command, Var, Assign, If, While, ForIn, ForC, Function, Return, Break, Continue }
+struct Node {
+	var kind: NodeKinds;
+	var line: u32 = 0;
+	var text: std::String;					// Command: the line; Var, Assign, ForIn: the variable; Function: its name
+	var op: u8 = '=';						// Assign: '=', '+' (+=), '-' (-=), 'i' (++), 'd' (--)
+	var from: u32 = 0;						// the expression: tokens[from, to) (empty: none)
+	var to: u32 = 0;
+	var body: i32 = -1;						// a block
+	var other: i32 = -1;					// If: the else block; ForC: the step (a node)
+	var init: i32 = -1;						// ForC: the first statement (a node)
+	var declares: bool = false;				// ForIn: for (var f in ...)
+	var params: std::Vector<std::String>;	// Function
+};
+struct Block {
+	var nodes: std::Vector<u32>;
+};
+struct Program {
+	var name: std::String;					// "t.w" (for the messages: t.w:3); "": typed
+	var tokens: std::Vector<ExprToken>;
+	var nodes: std::Vector<Node>;
+	var blocks: std::Vector<Block>;
+	var root: u32 = 0;
+	var keep: bool = false;					// it has a function: it stays (shell.programs)
+};
+
+struct Function {
+	var name: std::String;
+	var params: std::Vector<std::String>;
+	var program: Program*;
+	var body: u32 = 0;
+};
+
+// A line of the text, as the parser sees it: one-line blocks are cut up ("if (x) {", "echo", "}").
+struct Line {
+	var text: std::String;
+	var number: u32 = 0;
+};
+
+enum ParseResults: u8 { Ok, Incomplete, Error }
+
+struct Parser {
+	var program: Program*;
+	var lines: std::Vector<Line>;
+	var at: u32 = 0;
+	var problem: std::String;
+	var problem_line: u32 = 0;
+	var incomplete: bool = false;				// what is wrong is only that a block isn't closed yet
+
+	sub fail(var what: const ref std::String, var line: u32) -> bool {
+		if (this->problem.empty()) {
+			this->problem = what;
+			this->problem_line = line;
+		}
+		return false;
+	}
+};
+
+// The keyword a line starts with ("if", ...; "" none).
+sub first_name(var text: const ref std::String) -> std::String {
+	var name: std::String;
+	var i: u32 = 0;
+	while (i < text.len() and is_name_part(text.at(i))) {
+		name.addChar(text.at(i));
+		i++;
+	}
+	if (i < text.len() and not is_space(text.at(i)) and text.at(i) != '(' and text.at(i) != '{')
+		name.clear();							// (if-then, if.w: a command's name)
+	return name;
+}
+sub is_keyword(var name: const ref std::String) -> bool {
+	return name == "var" or name == "if" or name == "while" or name == "for" or name == "function"
+		or name == "return" or name == "break" or name == "continue" or name == "else";
+}
+// "x = ...", "x += ...", "x++": the name, the operator, and where the expression starts. false: not one.
+sub assignment_of(var text: const ref std::String, var name: ref std::String, var op: ref u8, var value_at: ref u32) -> bool {
+	var i: u32 = 0;
+	if (text.empty() or not is_name_start(text.at(0)))
+		return false;
+	while (i < text.len() and is_name_part(text.at(i)))
+		i++;
+	name = text.new_substr(0, cast<i32>(i));
+	var after_name: u32 = i;
+	while (i < text.len() and is_space(text.at(i)))
+		i++;
+	if (i + 1 < text.len() + 1 and i + 2 <= text.len()) {
+		var a: u8 = text.at(i);
+		var b: u8 = text.at(i + 1);
+		if ((a == '+' or a == '-') and b == a and after_name == i) {
+			var rest: u32 = i + 2;
+			while (rest < text.len() and is_space(text.at(rest)))
+				rest++;
+			if (rest < text.len() and not (text.at(rest) == '/' and rest + 1 < text.len() and text.at(rest + 1) == '/'))
+				return false;
+			op = a == '+' ? 'i' : 'd';
+			value_at = text.len();
+			return true;
+		}
+		if ((a == '+' or a == '-') and b == '=') {
+			op = a;
+			value_at = i + 2;
+			return true;
+		}
+	}
+	if (i < text.len() and text.at(i) == '=' and (i + 1 >= text.len() or text.at(i + 1) != '=') and after_name != i) {
+		op = '=';
+		value_at = i + 1;
+		return true;
+	}
+	return false;
+}
+
+// The first ; from text[from] on that isn't in quotes or in ( ): -1 none. comments: a # or // that
+// starts a word ends the search (what comes after it is a comment).
+sub find_semicolon(var text: const ref std::String, var from: u32, var comments: bool = false) -> i32 {
+	var quote: u8 = 0;
+	var depth: u32 = 0;
+	for (var i: u32 = from; i < text.len(); i++) {
+		var c: u8 = text.at(i);
+		if (c == '\\' and quote != '\'')
+			i++;
+		else if (quote != 0) {
+			if (c == quote)
+				quote = 0;
+		}
+		else if (c == '\'' or c == '"')
+			quote = c;
+		else if (comments and (i == 0 or is_space(text.at(i - 1))) and (c == '#' or (c == '/' and i + 1 < text.len() and text.at(i + 1) == '/')))
+			return -1;
+		else if (c == '(')
+			depth++;
+		else if (c == ')' and depth > 0)
+			depth--;
+		else if (c == ';' and depth == 0)
+			return cast<i32>(i);
+	}
+	return -1;
+}
+
+// Where the ( at text[open] is closed: -1: it isn't.
+sub close_of(var text: const ref std::String, var open: u32) -> i32 {
+	return find_close(text, open + 1);
+}
+
+// After "if", "while", "for", "function name" (at: just after it): the "(...)" and the "{" at its
+// end. out_from, out_to: what is inside the ( ); brace: the { (-1: none). false: no ( ).
+sub header_of(var text: const ref std::String, var at: u32, var out_from: ref u32, var out_to: ref u32, var brace: ref i32) -> bool {
+	var i: u32 = at;
+	while (i < text.len() and is_space(text.at(i)))
+		i++;
+	if (i >= text.len() or text.at(i) != '(')
+		return false;
+	var close: i32 = close_of(text, i);
+	if (close < 0)
+		return false;
+	out_from = i + 1;
+	out_to = cast<u32>(close);
+	var k: u32 = cast<u32>(close) + 1;
+	while (k < text.len() and is_space(text.at(k)))
+		k++;
+	brace = k < text.len() and text.at(k) == '{' ? cast<i32>(k) : -1;
+	return true;
+}
+
+// Is it a line that opens a block ("if (...) {", "} else {", "function f() {" ...), and where is
+// its { (-1: none, or not such a line).
+sub opening_brace(var text: const ref std::String) -> i32 {
+	var t: std::String = text;
+	var offset: u32 = 0;
+	if (t.len() > 0 and t.at(0) == '}') {
+		offset = 1;
+		while (offset < t.len() and is_space(t.at(offset)))
+			offset++;
+		t = text.new_substr(offset, cast<i32>(text.len()));
+	}
+	var name: std::String = first_name(t);
+	var from: u32 = 0;
+	var to: u32 = 0;
+	var brace: i32 = -1;
+	if (name == "else") {
+		var i: u32 = 4;
+		while (i < t.len() and is_space(t.at(i)))
+			i++;
+		if (first_name(t.new_substr(i, cast<i32>(t.len()))) == "if") {
+			if (header_of(t, i + 2, from, to, brace) and brace >= 0)
+				return brace + cast<i32>(offset);
+			return -1;
+		}
+		return i < t.len() and t.at(i) == '{' ? cast<i32>(i + offset) : -1;
+	}
+	if (name == "if" or name == "while" or name == "for") {
+		if (header_of(t, name.len(), from, to, brace) and brace >= 0)
+			return brace + cast<i32>(offset);
+		return -1;
+	}
+	if (name == "function") {
+		var i: u32 = 8;
+		while (i < t.len() and is_space(t.at(i)))
+			i++;
+		while (i < t.len() and is_name_part(t.at(i)))
+			i++;
+		if (header_of(t, i, from, to, brace) and brace >= 0)
+			return brace + cast<i32>(offset);
+	}
+	return -1;
+}
+
+// Where a block's } is in a one-line block's rest ("echo yes } else {"): the first } that isn't in
+// quotes and has a space before it. -1: none.
+sub closing_brace(var text: const ref std::String) -> i32 {
+	var quote: u8 = 0;
+	for (var i: u32 = 0; i < text.len(); i++) {
+		var c: u8 = text.at(i);
+		if (c == '\\' and quote != '\'')
+			i++;
+		else if (quote != 0) {
+			if (c == quote)
+				quote = 0;
+		}
+		else if (c == '\'' or c == '"')
+			quote = c;
+		else if (c == '}' and (i == 0 or is_space(text.at(i - 1))))
+			return cast<i32>(i);
+	}
+	return -1;
+}
+
+sub push_line(var parser: ref Parser, var text: const ref std::String, var number: u32) {
+	var line: Line;
+	line.text = text;
+	line.number = number;
+	parser.lines.push(line);
+}
+
+// A line of the text into parser.lines, cut where a block on one line opens and closes:
+// "if (x) { echo yes } else { echo no }" is "if (x) {", "echo yes", "} else {", "echo no", "}".
+// inside: it is the rest of a line whose block opened in it (a } there closes that block).
+sub add_line(var parser: ref Parser, var text: const ref std::String, var number: u32, var inside: bool) {
+	var t: std::String = text.new_trim();
+	if (t.empty() or t.startsWith("//"))
+		return;
+	if (t.at(0) == '}') {
+		var rest: std::String = t.new_substr(1, cast<i32>(t.len())).new_trim();
+		if (first_name(rest) != "else") {
+			push_line(parser, "}", number);
+			add_line(parser, rest, number, inside);
+			return;
+		}
+	}
+	else if (inside) {
+		var close: i32 = closing_brace(t);
+		if (close > 0) {
+			add_line(parser, t.new_substr(0, close), number, false);
+			add_line(parser, t.new_substr(cast<u32>(close), cast<i32>(t.len())), number, inside);
+			return;
+		}
+	}
+	var brace: i32 = opening_brace(t);
+	if (brace >= 0 and cast<u32>(brace) + 1 < t.len()) {
+		push_line(parser, t.new_substr(0, brace + 1), number);
+		add_line(parser, t.new_substr(cast<u32>(brace) + 1, cast<i32>(t.len())), number, true);
+		return;
+	}
+	var semicolon: i32 = find_semicolon(t, 0, true);		// var x = 1; echo $x: two
+	if (semicolon >= 0) {
+		add_line(parser, t.new_substr(0, semicolon), number, inside);
+		add_line(parser, t.new_substr(cast<u32>(semicolon) + 1, cast<i32>(t.len())), number, inside);
+		return;
+	}
+	push_line(parser, t, number);
+}
+
+// The tokens of text[from, to) into the program: the node's from and to. false: problem says why.
+sub add_expression(var parser: ref Parser, var text: const ref std::String, var from: u32, var to: u32, var node: ref Node, var line: u32) -> bool {
+	var program: Program* = parser.program;
+	node.from = program->tokens.size();
+	var problem: std::String;
+	if (not lex_expression(text, from, to, program->tokens, problem))
+		return parser.fail(problem, line);
+	node.to = program->tokens.size();
+	// Checked now, not run: a mistake in a branch that never runs is found too
+	if (node.to > node.from) {
+		var ev: Eval;
+		ev.tokens = &program->tokens;
+		ev.at = node.from;
+		ev.end = node.to;
+		ev.skip = true;
+		var unused: Value;
+		if (not evaluate(ev, unused))
+			return parser.fail(ev.problem, line);
+	}
+	return true;
+}
+
+sub add_node(var parser: ref Parser, var node: ref Node) -> u32 {
+	parser.program->nodes.push(node);
+	return parser.program->nodes.size() - 1;
+}
+
+// var x = ..., x = ..., x++ (also the parts of a for ( ; ; )): a node (-1: it isn't one; problem
+// set: it is wrong).
+sub parse_simple(var parser: ref Parser, var text: const ref std::String, var line: u32) -> i32 {
+	var t: std::String = text.new_trim();
+	var node: Node;
+	node.line = line;
+	if (first_name(t) == "var") {
+		var i: u32 = 3;
+		while (i < t.len() and is_space(t.at(i)))
+			i++;
+		var name: std::String;
+		while (i < t.len() and is_name_part(t.at(i))) {
+			name.addChar(t.at(i));
+			i++;
+		}
+		if (name.empty() or not is_name_start(name.at(0))) {
+			parser.fail("var needs a name (var x = 5)", line);
+			return -1;
+		}
+		node.kind = NodeKinds.Var;
+		node.text = name;
+		while (i < t.len() and is_space(t.at(i)))
+			i++;
+		if (i < t.len() and not (t.at(i) == '/' and i + 1 < t.len() and t.at(i + 1) == '/')) {
+			if (t.at(i) != '=') {
+				parser.fail("var x = value: the = is missing", line);
+				return -1;
+			}
+			if (not add_expression(parser, t, i + 1, t.len(), node, line))
+				return -1;
+			if (node.to == node.from) {
+				parser.fail("a value is missing after the =", line);
+				return -1;
+			}
+		}
+		return cast<i32>(add_node(parser, node));
+	}
+	var name: std::String;
+	var op: u8 = '=';
+	var value_at: u32 = 0;
+	if (not assignment_of(t, name, op, value_at))
+		return -1;
+	if (name == "status") {
+		parser.fail("status can't be changed: it is the last command's", line);
+		return -1;
+	}
+	node.kind = NodeKinds.Assign;
+	node.text = name;
+	node.op = op;
+	if (op != 'i' and op != 'd') {
+		if (not add_expression(parser, t, value_at, t.len(), node, line))
+			return -1;
+		if (node.to == node.from) {
+			parser.fail("a value is missing after the =", line);
+			return -1;
+		}
+	}
+	return cast<i32>(add_node(parser, node));
+}
+
+// The lines from parser.at up to a } (not taken: the caller looks at it) or the end: a block.
+// top: the program's own (a } there is a mistake). -1: a mistake.
+sub parse_block(var parser: ref Parser, var top: bool) -> i32 {
+	var block: Block;
+	var program: Program* = parser.program;
+	program->blocks.push(block);
+	var index: u32 = program->blocks.size() - 1;
+	while (true) {
+		if (parser.at >= parser.lines.size()) {
+			if (top)
+				return cast<i32>(index);
+			parser.incomplete = true;
+			var last: u32 = parser.lines.empty() ? 0 : parser.lines.back().number;
+			parser.fail("a { without its }", last);
+			return -1;
+		}
+		const ref line = parser.lines[parser.at];
+		if (line.text.at(0) == '}') {
+			if (top) {
+				parser.fail("a } without its {", line.number);
+				return -1;
+			}
+			return cast<i32>(index);
+		}
+		var node: i32 = parse_statement(parser);
+		if (node < 0)
+			return -1;
+		program->blocks[index].nodes.push(cast<u32>(node));
+	}
+	return -1;
+}
+
+// A block from parser.at (its first line) up to and with its }. false: a mistake. after: what comes
+// after the } on its line ("else {"), or an else on the next line ("" none).
+sub finish_block(var parser: ref Parser, var out_block: ref i32, var after: ref std::String) -> bool {
+	out_block = parse_block(parser, false);
+	if (out_block < 0)
+		return false;
+	var close: std::String = parser.lines[parser.at].text;
+	parser.at++;
+	after = close.new_substr(1, cast<i32>(close.len())).new_trim();
+	if (after.empty() and parser.at < parser.lines.size() and first_name(parser.lines[parser.at].text) == "else") {
+		after = parser.lines[parser.at].text;		// (the else on the next line)
+		parser.at++;
+	}
+	return true;
+}
+// parser.lines[parser.at] is the "...{" line: past it, then its block.
+sub parse_body(var parser: ref Parser, var out_block: ref i32, var after: ref std::String) -> bool {
+	parser.at++;
+	return finish_block(parser, out_block, after);
+}
+
+// "if (...) {" (text: from the if on): the node, its block and its else. advance: parser.at is at
+// the if's line (else if: past it already).
+sub parse_if(var parser: ref Parser, var text: const ref std::String, var line: u32, var advance: bool) -> i32 {
+	var node: Node;
+	node.kind = NodeKinds.If;
+	node.line = line;
+	var from: u32 = 0;
+	var to: u32 = 0;
+	var brace: i32 = -1;
+	if (not header_of(text, 2, from, to, brace)) {
+		parser.fail("if (condition) {: the ( ) is missing", line);
+		return -1;
+	}
+	if (brace < 0 or cast<u32>(brace) + 1 != text.len()) {
+		parser.fail("if (condition) {: the { is missing at the end of the line", line);
+		return -1;
+	}
+	if (not add_expression(parser, text, from, to, node, line))
+		return -1;
+	if (node.to == node.from) {
+		parser.fail("if (): the condition is missing", line);
+		return -1;
+	}
+	if (advance)
+		parser.at++;
+	var after: std::String;
+	if (not finish_block(parser, node.body, after))
+		return -1;
+	if (not after.empty()) {
+		var else_line: u32 = parser.lines[parser.at - 1].number;
+		if (first_name(after) != "else") {
+			parser.fail("after a block's }: only else", else_line);
+			return -1;
+		}
+		var rest: std::String = after.new_substr(4, cast<i32>(after.len())).new_trim();
+		if (first_name(rest) == "if") {
+			// else if: a block with that if alone
+			var block: Block;
+			parser.program->blocks.push(block);
+			var index: u32 = parser.program->blocks.size() - 1;
+			var inner: i32 = parse_if(parser, rest, else_line, false);
+			if (inner < 0)
+				return -1;
+			parser.program->blocks[index].nodes.push(cast<u32>(inner));
+			node.other = cast<i32>(index);
+		}
+		else if (rest == "{") {
+			var unused: std::String;
+			if (not finish_block(parser, node.other, unused))
+				return -1;
+			if (not unused.empty()) {
+				parser.fail("after else's }: nothing", else_line);
+				return -1;
+			}
+		}
+		else {
+			parser.fail("else {: the { is missing at the end of the line", else_line);
+			return -1;
+		}
+	}
+	return cast<i32>(add_node(parser, node));
+}
+
+// The line at parser.at (and the lines of its blocks): a node. -1: a mistake.
+sub parse_statement(var parser: ref Parser) -> i32 {
+	var line: Line = parser.lines[parser.at];
+	const ref text = line.text;
+	var name: std::String = first_name(text);
+	var node: Node;
+	node.line = line.number;
+	if (not is_keyword(name)) {
+		var simple: i32 = parse_simple(parser, text, line.number);
+		if (simple >= 0) {
+			parser.at++;
+			return simple;
+		}
+		if (not parser.problem.empty())
+			return -1;
+		node.kind = NodeKinds.Command;
+		node.text = text;
+		parser.at++;
+		return cast<i32>(add_node(parser, node));
+	}
+	if (name == "var") {
+		var simple: i32 = parse_simple(parser, text, line.number);
+		if (simple >= 0)
+			parser.at++;
+		return simple;
+	}
+	if (name == "if")
+		return parse_if(parser, text, line.number, true);
+	if (name == "else") {
+		parser.fail("else without its if (else goes right after the if's })", line.number);
+		return -1;
+	}
+	if (name == "return" or name == "break" or name == "continue") {
+		node.kind = NodeKinds.Return;
+		if (name == "break") node.kind = NodeKinds.Break;
+		if (name == "continue") node.kind = NodeKinds.Continue;
+		if (node.kind != NodeKinds.Return and text.len() > name.len() and not text.new_substr(name.len(), cast<i32>(text.len())).new_trim().startsWith("//")) {
+			parser.fail("nothing goes after break or continue", line.number);
+			return -1;
+		}
+		if (node.kind == NodeKinds.Return and not add_expression(parser, text, 6, text.len(), node, line.number))
+			return -1;
+		parser.at++;
+		return cast<i32>(add_node(parser, node));
+	}
+	var from: u32 = 0;
+	var to: u32 = 0;
+	var brace: i32 = -1;
+	if (name == "function") {
+		node.kind = NodeKinds.Function;
+		var i: u32 = 8;
+		while (i < text.len() and is_space(text.at(i)))
+			i++;
+		while (i < text.len() and is_name_part(text.at(i))) {
+			node.text.addChar(text.at(i));
+			i++;
+		}
+		if (node.text.empty() or not is_name_start(node.text.at(0))) {
+			parser.fail("function name(parameters) {: the name is missing", line.number);
+			return -1;
+		}
+		if (not header_of(text, i, from, to, brace) or brace < 0 or cast<u32>(brace) + 1 != text.len()) {
+			parser.fail("function name(parameters) {: the ( ) or the { at the end is missing", line.number);
+			return -1;
+		}
+		var params: std::String = text.new_substr(from, cast<i32>(to));
+		var pieces: std::String::Tokens = params.tokenize(",");
+		while (pieces.hasNext()) {
+			var p: std::String = pieces.next().new_trim();
+			if (p.empty())
+				continue;
+			if (not is_name_start(p.at(0)) or first_name(p) != p.c_str()) {
+				var what: std::String = p;
+				what.add(": a parameter is a name");
+				parser.fail(what, line.number);
+				return -1;
+			}
+			node.params.push(p);
+		}
+		var after: std::String;
+		if (not parse_body(parser, node.body, after))
+			return -1;
+		if (not after.empty()) {
+			parser.fail("after a function's }: nothing", line.number);
+			return -1;
+		}
+		parser.program->keep = true;
+		return cast<i32>(add_node(parser, node));
+	}
+	// while, for
+	if (not header_of(text, name.len(), from, to, brace) or brace < 0 or cast<u32>(brace) + 1 != text.len()) {
+		var what: std::String = name;
+		what.add(" (...) {: the ( ) or the { at the end of the line is missing");
+		parser.fail(what, line.number);
+		return -1;
+	}
+	if (name == "while") {
+		node.kind = NodeKinds.While;
+		if (not add_expression(parser, text, from, to, node, line.number))
+			return -1;
+		if (node.to == node.from) {
+			parser.fail("while (): the condition is missing", line.number);
+			return -1;
+		}
+	}
+	else {
+		var inside: std::String = text.new_substr(from, cast<i32>(to));
+		var first: i32 = find_semicolon(inside, 0);
+		if (first >= 0) {						// for (init; condition; step)
+			node.kind = NodeKinds.ForC;
+			var second: i32 = find_semicolon(inside, cast<u32>(first) + 1);
+			if (second < 0) {
+				parser.fail("for (start; condition; step): a ; is missing", line.number);
+				return -1;
+			}
+			var init: std::String = inside.new_substr(0, first).new_trim();
+			var step: std::String = inside.new_substr(cast<u32>(second) + 1, cast<i32>(inside.len())).new_trim();
+			if (not init.empty()) {
+				node.init = parse_simple(parser, init, line.number);
+				if (node.init < 0) {
+					parser.fail("for (start; ...): the start is var x = ... or x = ...", line.number);
+					return -1;
+				}
+			}
+			if (not add_expression(parser, inside, cast<u32>(first) + 1, cast<u32>(second), node, line.number))
+				return -1;
+			if (not step.empty()) {
+				node.other = parse_simple(parser, step, line.number);
+				if (node.other < 0) {
+					parser.fail("for (...; step): the step is x = ..., x += ... or x++", line.number);
+					return -1;
+				}
+			}
+		}
+		else {									// for (x in list), for (var x in list)
+			node.kind = NodeKinds.ForIn;
+			var i: u32 = 0;
+			while (i < inside.len() and is_space(inside.at(i)))
+				i++;
+			if (first_name(inside.new_substr(i, cast<i32>(inside.len()))) == "var") {
+				node.declares = true;
+				i += 3;
+				while (i < inside.len() and is_space(inside.at(i)))
+					i++;
+			}
+			while (i < inside.len() and is_name_part(inside.at(i))) {
+				node.text.addChar(inside.at(i));
+				i++;
+			}
+			while (i < inside.len() and is_space(inside.at(i)))
+				i++;
+			if (node.text.empty() or i + 2 > inside.len() or inside.at(i) != 'i' or inside.at(i + 1) != 'n' or (i + 2 < inside.len() and not is_space(inside.at(i + 2)))) {
+				parser.fail("for (x in list) {, or for (var i = 0; i < n; i++) {", line.number);
+				return -1;
+			}
+			if (not add_expression(parser, inside, i + 2, inside.len(), node, line.number))
+				return -1;
+			if (node.to == node.from) {
+				parser.fail("for (x in ...): the list is missing", line.number);
+				return -1;
+			}
+		}
+	}
+	var after: std::String;
+	if (not parse_body(parser, node.body, after))
+		return -1;
+	if (not after.empty()) {
+		parser.fail("after a loop's }: nothing", line.number);
+		return -1;
+	}
+	return cast<i32>(add_node(parser, node));
+}
+
+// The text into program (name: for the messages). Incomplete: only a block that isn't closed yet
+// (a typed line: the next one goes on with it).
+sub parse_program(var program: ref Program, var text: const ref std::String, var problem: ref std::String, var problem_line: ref u32) -> ParseResults {
+	var parser: Parser;
+	parser.program = &program;
+	var number: u32 = 0;
+	var start: u32 = 0;
+	for (var i: u32 = 0; i <= text.len(); i++) {
+		if (i < text.len() and text.at(i) != '\n')
+			continue;
+		number++;
+		var line: std::String = text.new_substr(start, cast<i32>(i));
+		if (not line.empty() and line.at(line.len() - 1) == '\r')
+			line = line.new_substr(0, cast<i32>(line.len()) - 1);
+		add_line(parser, line, number, false);
+		start = i + 1;
+	}
+	var root: i32 = parse_block(parser, true);
+	if (root < 0) {
+		problem = parser.problem;
+		problem_line = parser.problem_line;
+		return parser.incomplete ? ParseResults.Incomplete : ParseResults.Error;
+	}
+	program.root = cast<u32>(root);
+	return ParseResults.Ok;
+}
+
+// ---- Running ----
+
+enum Flows: u8 { Normal, Break, Continue, Return, Stop }
+
+// A mistake while it runs: said (where), and everything stops (the script, the typed line).
+sub script_error(var shell: ref Shell, var program: Program*, var node: const ref Node, var what: const ref std::String) {
+	if (not what.empty()) {
+		var where: std::String = g_where;
+		g_where = program->name;
+		if (not program->name.empty())
+			g_where.add(":").add(node.line);
+		complain(what, "");
+		g_where = where;
+	}
+	shell.status = STATUS_BAD_LINE;
+	shell.stopping = true;
+}
+
+// The node's expression's value. false: a mistake (said).
+// g_where = "name:line" of the node (what complain says first).
+sub set_where(var program: Program*, var node: const ref Node) {
+	g_where = program->name;
+	if (not g_where.empty())
+		g_where.add(":").add(node.line);
+}
+
+sub value_of(var shell: ref Shell, var program: Program*, var node: const ref Node, var out: ref Value) -> bool {
+	var where: std::String = g_where;
+	set_where(program, node);						// (for what goes wrong in it: run("..."), a function too deep)
+	var ok: bool = evaluate_node(shell, program, node, out);
+	g_where = where;
+	return ok;
+}
+sub evaluate_node(var shell: ref Shell, var program: Program*, var node: const ref Node, var out: ref Value) -> bool {
+	var ev: Eval;
+	ev.shell = &shell;
+	ev.tokens = &program->tokens;
+	ev.at = node.from;
+	ev.end = node.to;
+	if (evaluate(ev, out) and not shell.stopping)
+		return true;
+	if (not shell.stopping or not ev.problem.empty())
+		script_error(shell, program, node, ev.problem);
+	return false;
+}
+
+sub run_block(var shell: ref Shell, var program: Program*, var block: u32) -> Flows {
+	var count: u32 = program->blocks[block].nodes.size();
+	for (var i: u32 = 0; i < count; i++) {
+		var flow: Flows = run_node(shell, program, program->blocks[block].nodes[i]);
+		if (flow != Flows.Normal)
+			return flow;
+		if (shell.stopping or not shell.running)
+			return Flows.Stop;
+	}
+	return Flows.Normal;
+}
+
+// var / an assignment.
+sub run_assignment(var shell: ref Shell, var program: Program*, var node: const ref Node) -> bool {
+	var value: Value;
+	if (node.to > node.from and not value_of(shell, program, node, value))
+		return false;
+	if (node.kind == NodeKinds.Var) {
+		set_variable(shell, node.text, value, true);
+		return true;
+	}
+	if (node.op != '=') {
+		var i: i32 = find_variable(shell, node.text);
+		if (i < 0) {
+			var what: std::String = node.text;
+			what.add(" isn't a variable yet (var ").add(node.text).add(" = 0 makes one)");
+			script_error(shell, program, node, what);
+			return false;
+		}
+		const ref old = shell.vars[cast<u32>(i)].value;
+		if (node.op == '+' and (old.kind == ValueKinds.Text or old.kind == ValueKinds.List or value.kind == ValueKinds.Text)) {
+			var joined: Value = old;
+			if (old.kind == ValueKinds.List)
+				add_item(joined, value);
+			else {
+				var text: std::String = value_text(old);
+				text.add(value_text(value));
+				joined = text_value(text);
+			}
+			shell.vars[cast<u32>(i)].value = joined;
+			return true;
+		}
+		var a: i32 = 0;
+		var b: i32 = 1;
+		if (not number_of(old, a) or (node.op != 'i' and node.op != 'd' and not number_of(value, b))) {
+			var what: std::String = node.text;
+			what.add(": a number is needed for ");
+			if (node.op == 'i') what.add("++");
+			else if (node.op == 'd') what.add("--");
+			else what.addChar(node.op).add("=");
+			script_error(shell, program, node, what);
+			return false;
+		}
+		var n: i32 = a + b;
+		if (node.op == '-' or node.op == 'd')
+			n = a - b;
+		shell.vars[cast<u32>(i)].value = number_value(n);
+		return true;
+	}
+	set_variable(shell, node.text, value, false);
+	return true;
+}
+
+// A loop's body ran: Break and Continue are the loop's; go on (true) or end with flow.
+sub after_body(var flow: Flows, var out: ref Flows) -> bool {
+	if (flow == Flows.Break) {
+		out = Flows.Normal;
+		return false;
+	}
+	if (flow == Flows.Return or flow == Flows.Stop) {
+		out = flow;
+		return false;
+	}
+	return true;
+}
+
+// (Each statement in a sub of its own: a function's body runs inside run_node, so its frame stays
+// small.)
+sub run_node(var shell: ref Shell, var program: Program*, var index: u32) -> Flows {
+	const ref node = program->nodes[index];
+	if (node.kind == NodeKinds.Command)
+		return run_command(shell, program, node);
+	if (node.kind == NodeKinds.Var or node.kind == NodeKinds.Assign)
+		return run_assignment(shell, program, node) ? Flows.Normal : Flows.Stop;
+	if (node.kind == NodeKinds.If)
+		return run_if(shell, program, node);
+	if (node.kind == NodeKinds.While)
+		return run_while(shell, program, node);
+	if (node.kind == NodeKinds.ForIn)
+		return run_for_in(shell, program, node);
+	if (node.kind == NodeKinds.ForC)
+		return run_for(shell, program, node);
+	if (node.kind == NodeKinds.Function) {
+		define_function(shell, program, node);
+		return Flows.Normal;
+	}
+	if (node.kind == NodeKinds.Return)
+		return run_return(shell, program, node);
+	if (node.kind == NodeKinds.Break)
+		return Flows.Break;
+	return Flows.Continue;
+}
+
+sub run_command(var shell: ref Shell, var program: Program*, var node: const ref Node) -> Flows {
+	var where: std::String = g_where;
+	set_where(program, node);
+	execute(shell, node.text);
+	g_where = where;
+	return shell.stopping or not shell.running ? Flows.Stop : Flows.Normal;
+}
+
+// The node's condition: 1 true, 0 false, -1 a mistake (said).
+sub condition_of(var shell: ref Shell, var program: Program*, var node: const ref Node) -> i32 {
+	var condition: Value;
+	if (not value_of(shell, program, node, condition))
+		return -1;
+	return is_true(condition) ? 1 : 0;
+}
+
+sub run_if(var shell: ref Shell, var program: Program*, var node: const ref Node) -> Flows {
+	var c: i32 = condition_of(shell, program, node);
+	if (c < 0)
+		return Flows.Stop;
+	if (c > 0)
+		return run_block(shell, program, cast<u32>(node.body));
+	if (node.other >= 0)
+		return run_block(shell, program, cast<u32>(node.other));
+	return Flows.Normal;
+}
+
+sub run_while(var shell: ref Shell, var program: Program*, var node: const ref Node) -> Flows {
+	while (true) {
+		var c: i32 = condition_of(shell, program, node);
+		if (c < 0)
+			return Flows.Stop;
+		if (c == 0)
+			return Flows.Normal;
+		var out: Flows = Flows.Normal;
+		if (not after_body(run_block(shell, program, cast<u32>(node.body)), out))
+			return out;
+	}
+	return Flows.Normal;
+}
+
+// What for (x in ...) goes through: a list's items; a text's lines; 0 to n - 1. false: a mistake.
+sub items_of(var shell: ref Shell, var program: Program*, var node: const ref Node, var items: ref Value) -> bool {
+	var list: Value;
+	if (not value_of(shell, program, node, list))
+		return false;
+	items.kind = ValueKinds.List;
+	if (list.kind == ValueKinds.List)
+		items = list;
+	else if (list.kind == ValueKinds.Text) {
+		var lines: std::String::Tokens = list.text.tokenize("\n");
+		while (lines.hasNext())
+			add_item(items, text_value(lines.next()));
+	}
+	else if (list.kind == ValueKinds.Number) {
+		for (var k: i32 = 0; k < list.number; k++)
+			add_item(items, number_value(k));
+	}
+	return true;
+}
+
+sub run_for_in(var shell: ref Shell, var program: Program*, var node: const ref Node) -> Flows {
+	var items: Value;
+	if (not items_of(shell, program, node, items))
+		return Flows.Stop;
+	for (var k: u32 = 0; k < items.items.size(); k++) {
+		set_variable(shell, node.text, item_value(items.items[k]), node.declares);
+		var out: Flows = Flows.Normal;
+		if (not after_body(run_block(shell, program, cast<u32>(node.body)), out))
+			return out;
+	}
+	return Flows.Normal;
+}
+
+sub run_for(var shell: ref Shell, var program: Program*, var node: const ref Node) -> Flows {
+	if (node.init >= 0 and run_node(shell, program, cast<u32>(node.init)) != Flows.Normal)
+		return Flows.Stop;
+	while (true) {
+		if (node.to > node.from) {
+			var c: i32 = condition_of(shell, program, node);
+			if (c < 0)
+				return Flows.Stop;
+			if (c == 0)
+				return Flows.Normal;
+		}
+		var out: Flows = Flows.Normal;
+		if (not after_body(run_block(shell, program, cast<u32>(node.body)), out))
+			return out;
+		if (node.other >= 0 and run_node(shell, program, cast<u32>(node.other)) != Flows.Normal)
+			return Flows.Stop;
+	}
+	return Flows.Normal;
+}
+
+sub define_function(var shell: ref Shell, var program: Program*, var node: const ref Node) {
+	var f: Function;
+	f.name = node.text;
+	f.params = node.params;
+	f.program = program;
+	f.body = cast<u32>(node.body);
+	var at: i32 = find_function(shell, node.text);
+	if (at >= 0)
+		shell.functions[cast<u32>(at)] = f;
+	else
+		shell.functions.push(f);
+}
+
+sub run_return(var shell: ref Shell, var program: Program*, var node: const ref Node) -> Flows {
+	var value: Value;
+	if (node.to > node.from and not value_of(shell, program, node, value))
+		return Flows.Stop;
+	shell.returned = value;
+	return Flows.Return;
+}
+
+sub find_function(var shell: ref Shell, var name: const ref std::String) -> i32 {
+	for (var i: u32 = 0; i < shell.functions.size(); i++) {
+		if (shell.functions[i].name == name)
+			return cast<i32>(i);
+	}
+	return -1;
+}
+
+// How much of the stack (64 KiB) wingsh lets functions use: what is left is for the commands that
+// the deepest one runs.
+const STACK_FOR_FUNCTIONS: u32 = 44 * 1024;
+
+// The function, with these arguments (its parameters get them in order; args has all of them): its
+// return value in out (none without a return). false: a mistake stopped it (said).
+sub call_function(var shell: ref Shell, var index: u32, var args: const ref std::Vector<Value>, var out: ref Value) -> bool {
+	var here: u32 = 0;
+	if (g_stack_base - cast<u32>(&here) > STACK_FOR_FUNCTIONS) {
+		too_deep(shell, index);
+		return false;
+	}
+	var program: Program* = shell.functions[index].program;		// (the function may be made again in it)
+	var body: u32 = shell.functions[index].body;
+	var saved_frame: u32 = shell.frame;
+	var base: u32 = shell.vars.size();
+	shell.frame = base;
+	shell.depth++;
+	bind_arguments(shell, index, args);
+	var flow: Flows = run_block(shell, program, body);
+	end_call(shell, flow, out, base);
+	shell.frame = saved_frame;
+	shell.depth--;
+	return flow != Flows.Stop and not shell.stopping;
+}
+sub too_deep(var shell: ref Shell, var index: u32) {
+	var what: std::String = shell.functions[index].name;
+	what.add(": functions call each other ").add(shell.depth).add(" deep, the most there is room for");
+	complain(what, "");
+	shell.status = STATUS_BAD_LINE;
+	shell.stopping = true;
+}
+sub bind_arguments(var shell: ref Shell, var index: u32, var args: const ref std::Vector<Value>) {
+	var params: std::Vector<std::String> = shell.functions[index].params;
+	var all: Value;
+	all.kind = ValueKinds.List;
+	for (var i: u32 = 0; i < args.size(); i++) {
+		add_item(all, args[i]);
+		if (i < params.size())
+			set_variable(shell, params[i], args[i], true);
+	}
+	var none: Value;
+	for (var i: u32 = args.size(); i < params.size(); i++)
+		set_variable(shell, params[i], none, true);
+	set_variable(shell, "args", all, true);
+	shell.returned = none;
+}
+sub end_call(var shell: ref Shell, var flow: Flows, var out: ref Value, var base: u32) {
+	var none: Value;
+	out = none;
+	if (flow == Flows.Return)
+		out = shell.returned;
+	while (shell.vars.size() > base)
+		shell.vars.pop();
+}
+
+// "greet world" as a command: its words are the arguments (texts); its status is what it returned
+// (a number; true 0, false 1), or the last command's.
+sub run_function(var shell: ref Shell, var index: u32, var words: const ref std::Vector<std::String>, var io: const ref std::Stdio) -> i32 {
+	var args: std::Vector<Value>;
+	for (var i: u32 = 1; i < words.size(); i++)
+		args.push(text_value(words[i]));
+	var saved: std::Stdio = shell.io;
+	shell.io = io;									// (its commands write where the function's output goes)
+	var result: Value;
+	var ok: bool = call_function(shell, index, args, result);
+	shell.io = saved;
+	if (not ok)
+		return STATUS_BAD_LINE;
+	if (result.kind == ValueKinds.Number)
+		return result.number;
+	if (result.kind == ValueKinds.Bool)
+		return result.number != 0 ? STATUS_OK : STATUS_FAILED;
+	return shell.status;
+}
+
+// A text, as a program: parsed, then run. name: where it comes from (messages: name:line). The
+// status is the last command's. Incomplete: a block isn't closed yet (nothing ran).
+sub run_text(var shell: ref Shell, var name: const ref std::String, var text: const ref std::String, var incomplete_ok: bool) -> ParseResults {
+	var owner: std::Ptr<Program> = std::new<Program>();
+	var program: Program* = owner.get();
+	if (program == null) {
+		complain(name, std::error_name(std::SystemErrors.NoMemory));
+		return ParseResults.Error;
+	}
+	program->name = name;
+	var problem: std::String;
+	var line: u32 = 0;
+	var r: ParseResults = parse_program(*program, text, problem, line);
+	if (r == ParseResults.Incomplete and incomplete_ok)
+		return r;
+	if (r != ParseResults.Ok) {
+		var where: std::String = g_where;
+		g_where = name;
+		if (not name.empty())
+			g_where.add(":").add(line);
+		complain(problem, "");
+		g_where = where;
+		shell.status = STATUS_BAD_LINE;
+		return ParseResults.Error;
+	}
+	run_block(shell, program, program->root);
+	shell.stopping = false;
+	if (program->keep)
+		shell.programs.push(owner.release());		// (its functions are in it)
+	return ParseResults.Ok;
+}

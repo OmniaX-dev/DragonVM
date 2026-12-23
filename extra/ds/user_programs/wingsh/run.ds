@@ -171,6 +171,7 @@ sub run_pipeline(var shell: ref Shell, var tokens: const ref std::Vector<Token>,
 			return;
 		}
 		var stage: Stage;
+		stage.io = shell.io;						// (in a function: where its output goes)
 		stage.opened[0] = -1;
 		stage.opened[1] = -1;
 		stage.opened[2] = -1;
@@ -223,7 +224,7 @@ sub run_pipeline(var shell: ref Shell, var tokens: const ref std::Vector<Token>,
 	// 3. The programs, started: the last one in the foreground (it gets the keys: "ls | cat" pages)
 	var last_program: i32 = -1;
 	for (var k: u32 = 0; k < n; k++) {
-		stages[k].builtin = is_builtin(stages[k].words[0]);
+		stages[k].builtin = is_builtin(stages[k].words[0]) or find_function(shell, stages[k].words[0]) >= 0;
 		if (not stages[k].builtin)
 			last_program = cast<i32>(k);
 	}
@@ -236,6 +237,7 @@ sub run_pipeline(var shell: ref Shell, var tokens: const ref std::Vector<Token>,
 			continue;
 		const ref name = stage.words[0];
 		var status: i32 = STATUS_OK;
+		var saved_errors: i32 = g_errors;
 		g_errors = stage.io.err;					// ("nope 2> errors.txt": what is wrong goes there)
 		if (not find_program(name, stage.path)) {
 			complain(name, "there is no such command");
@@ -257,7 +259,7 @@ sub run_pipeline(var shell: ref Shell, var tokens: const ref std::Vector<Token>,
 				job.count++;
 			}
 		}
-		g_errors = 2;
+		g_errors = saved_errors;
 		if (k + 1 == n)
 			last_status = status;
 		close_files(stage);							// (the program has its own: a reader sees the end when the writers' are closed)
@@ -275,9 +277,15 @@ sub run_pipeline(var shell: ref Shell, var tokens: const ref std::Vector<Token>,
 		ref stage = stages[k];
 		if (not stage.builtin)
 			continue;
+		var saved_errors: i32 = g_errors;
 		g_errors = stage.io.err;
-		var status: i32 = run_builtin(shell, stage.words, stage.io);
-		g_errors = 2;
+		var status: i32 = STATUS_OK;
+		var f: i32 = find_function(shell, stage.words[0]);
+		if (f >= 0)
+			status = run_function(shell, cast<u32>(f), stage.words, stage.io);
+		else
+			status = run_builtin(shell, stage.words, stage.io);
+		g_errors = saved_errors;
 		if (k + 1 == n)
 			last_status = status;
 		close_files(stage);
