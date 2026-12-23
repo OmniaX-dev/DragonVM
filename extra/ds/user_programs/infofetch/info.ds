@@ -1,0 +1,366 @@
+// info.ds - what infofetch shows, and where it comes from:
+//
+//     user@host         $USER (root without it), /etc/hostname (dragonvm without it)
+//     OS                /dev/version, /dev/cpu; packages: /arc/installed (built: yes, from source), its
+//                       version: lines (the shell, Drake, the BIOS, dinit); age: when / was made
+//     Init              dinit; Drake, the BIOS, /dev/cmdline, the SysInfo system call (processes,
+//                       libraries, uptime)
+//     PC                SysInfo (the clock, memory), std::fs::stat_fs("/"), the disks, the
+//                       screen (/dev/tty, /dev/video), the mounts (the shared folder), the serial port
+#import("libstd")
+
+enum LineKinds: u8 { Title = 0, Group = 1, Item = 2, Blank = 3 };
+
+struct Line {
+	var kind: u8 = 0;						// LineKinds
+	var icon: u8 = 0;
+	var color: u8 = 0;						// the group's
+	var key: std::String;
+	var value: std::String;
+};
+
+// The colors of the groups (as Catppuccin Mocha's, the nearest of the 256).
+struct Palette {
+	var user: u8 = 0;
+	var at: u8 = 0;
+	var os: u8 = 0;
+	var init: u8 = 0;
+	var pc: u8 = 0;
+
+	sub pick() {
+		this->user = std::video::rgb(243, 139, 168);		// red
+		this->at = std::video::Colors.White;
+		this->os = std::video::rgb(249, 226, 175);			// yellow
+		this->init = std::video::rgb(137, 180, 250);		// blue
+		this->pc = std::video::rgb(166, 227, 161);			// green
+	}
+};
+
+// The icons (code page 437).
+const ICON_OS: u8 = 0x04;			// ♦
+const ICON_KERNEL: u8 = 0x0F;		// ☼
+const ICON_PACKAGES: u8 = 0xFE;		// ■
+const ICON_SHELL: u8 = 0x10;		// ►
+const ICON_AGE: u8 = 0x03;			// ♥
+const ICON_INIT: u8 = 0xF0;			// ≡
+const ICON_LOADER: u8 = 0x1A;		// →
+const ICON_FIRMWARE: u8 = 0xE9;		// Θ
+const ICON_ARGUMENTS: u8 = 0xAF;	// »
+const ICON_PROCESSES: u8 = 0x05;	// ♣
+const ICON_LIBRARIES: u8 = 0xF7;	// ≈
+const ICON_UPTIME: u8 = 0xEC;		// ∞
+const ICON_PC: u8 = 0xDB;			// █
+const ICON_CPU: u8 = 0xFE;			// ■
+const ICON_MEMORY: u8 = 0xB2;		// ▓
+const ICON_DISK: u8 = 0xF0;			// ≡
+const ICON_DISPLAY: u8 = 0x7F;		// ⌂ (not 0x08: that is \b, a cell back)
+const ICON_TERMINAL: u8 = 0x10;		// ►
+const ICON_SHARED: u8 = 0x1D;		// ↔
+const ICON_SERIAL: u8 = 0x0E;		// ♫
+
+struct Info {
+	var lines: std::Vector<Line>;
+	var colors: Palette;
+
+	priv sub add(var kind: u8, var icon: u8, var color: u8, var key: string, var value: const ref std::String) {
+		var line: Line;
+		line.kind = kind;
+		line.icon = icon;
+		line.color = color;
+		line.key = key;
+		line.value = value;
+		this->lines.push(line);
+	}
+	priv sub group(var icon: u8, var color: u8, var key: string, var value: const ref std::String) {
+		if (not this->lines.empty())
+			this->add(LineKinds.Blank, 0, 0, "", "");
+		this->add(LineKinds.Group, icon, color, key, value);
+	}
+	// (Nothing for "": what isn't known isn't shown.)
+	priv sub item(var icon: u8, var color: u8, var key: string, var value: const ref std::String) {
+		if (not value.empty())
+			this->add(LineKinds.Item, icon, color, key, value);
+	}
+
+	sub gather() {
+		this->colors.pick();
+		var sys: std::SysInfo;
+		var have_sys: bool = std::sys_info(sys) >= 0;
+
+		// user@host (the key is the user, the value the host)
+		var user: std::String;
+		if (not std::env::get("USER", user) or user.empty())
+			user = "root";
+		var host: std::String = first_line("/etc/hostname");
+		if (host.empty())
+			host = "dragonvm";
+		this->add(LineKinds.Title, 0, 0, user.c_str(), host);
+
+		// The system
+		var kernel: std::String = first_line("/dev/version");		// "DragonOS 0.9.0"
+		var name: std::String = "DragonOS";
+		var release: std::String;
+		var space: i32 = kernel.indexOf(cast<u8>(' '));
+		if (space > 0) {
+			name = kernel.new_substr(0, space);
+			release = kernel.new_substr(cast<u32>(space) + 1);
+		}
+		var os: std::String = name;
+		os.add(" ").add(arch());
+		this->group(ICON_OS, this->colors.os, "OS", os);
+		var k: std::String = name;
+		this->item(ICON_KERNEL, this->colors.os, "Kernel", k.add(" ").add(release));
+		this->item(ICON_PACKAGES, this->colors.os, "Packages", packages_text());
+		this->item(ICON_SHELL, this->colors.os, "Shell", program_text("wingsh"));
+		this->item(ICON_AGE, this->colors.os, "Age", age_text());
+
+		// Starting it
+		this->group(ICON_INIT, this->colors.init, "Init", program_text("dinit"));
+		this->item(ICON_LOADER, this->colors.init, "Boot Loader", program_text("drake"));
+		var firmware: std::String = "BIOS";
+		var bios: std::String = release_of(field_of("bios", "version"));
+		if (not bios.empty())
+			firmware.add(" ").add(bios);
+		this->item(ICON_FIRMWARE, this->colors.init, "Firmware", firmware);
+		var args: std::String = first_line("/dev/cmdline");
+		if (args.empty())
+			args = "(none)";
+		this->item(ICON_ARGUMENTS, this->colors.init, "Arguments", args);
+		if (have_sys) {
+			var text: std::String;
+			this->item(ICON_PROCESSES, this->colors.init, "Processes", text.add(sys.processes).add(" of ").add(sys.max_processes));
+			text.clear();
+			this->item(ICON_LIBRARIES, this->colors.init, "Libraries", text.add(sys.libraries).add(" loaded, ").add(sys.libraries_in_use).add(" in use"));
+			this->item(ICON_UPTIME, this->colors.init, "Uptime", uptime_text(sys.uptime_ms));
+		}
+
+		// The machine
+		var model: std::String;
+		var cores: u32 = 1;
+		read_cpu(model, cores);
+		var machine: std::String = "DragonVM (";
+		this->group(ICON_PC, this->colors.pc, "PC", machine.add(model).add(")"));
+		var cpu: std::String = model;
+		cpu.add(" (").add(cores).add(")");
+		if (have_sys)
+			cpu.add(" @ ").add(cast<f32>(sys.clock_speed) / 1000000.0, 2).add(" MHz");
+		this->item(ICON_CPU, this->colors.pc, "CPU", cpu);
+		if (have_sys) {
+			var total: u32 = sys.total_pages * sys.page_size;
+			this->item(ICON_MEMORY, this->colors.pc, "Memory", used_text(total - sys.free_pages * sys.page_size, total));
+		}
+		var fs: std::fs::FsInfo;
+		if (std::fs::stat_fs("/", fs) >= 0) {
+			var text: std::String = used_text(fs.total_bytes - fs.free_bytes, fs.total_bytes);
+			var label: std::String = &fs.label[0];
+			if (not label.empty())
+				text.add(" - ").add(label);
+			if (fs.read_only != 0)
+				text.add(" [Read-only]");
+			this->item(ICON_DISK, this->colors.pc, "Disk (/)", text);
+		}
+		var disks: std::Vector<std::disk::Info>;
+		std::disk::list(disks);
+		for (const ref d in disks) {
+			var text: std::String = "disk";
+			text.add(d.number).add(": ").add(size_text(d.size)).add(", ").add(d.partitions).add(d.partitions == 1 ? " partition" : " partitions");
+			if (d.boot != 0)
+				text.add(" [Boot]");
+			if (d.read_only != 0)
+				text.add(" [Read-only]");
+			this->item(ICON_DISK, this->colors.pc, "Disk", text);
+		}
+		this->item(ICON_DISPLAY, this->colors.pc, "Display", display_text());
+		this->item(ICON_TERMINAL, this->colors.pc, "Terminal", std::fs::exists("/dev/tty") ? "/dev/tty" : "");
+		this->item(ICON_SHARED, this->colors.pc, "Shared Folder", shared_text());
+		this->item(ICON_SERIAL, this->colors.pc, "Serial", serial_text());
+	}
+};
+
+// ---- Where it comes from ----
+
+// The first line of a file or a device, without its end ("" if it can't be read).
+sub first_line(var path: string) -> std::String {
+	var line: std::String;
+	var fd: i32 = std::fs::open(path);
+	if (fd < 0)
+		return line;
+	defer std::fs::close(fd);
+	var buffer: u8[1100];
+	var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer) - 1);
+	buffer[n < 0 ? 0 : n] = 0;
+	for (var i: u32 = 0; buffer[i] != 0 and buffer[i] != '\n' and buffer[i] != '\r'; i++)
+		line.addChar(buffer[i]);
+	return line.trim();
+}
+// A field of an installed package (/arc/installed/<name>): "" if it isn't there.
+sub field_of(var package: string, var field: string) -> std::String {
+	var out: std::String;
+	var path: std::String = "/arc/installed/";
+	path.add(package);
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(path, lines) < 0)
+		return out;
+	var prefix: std::String = field;
+	prefix.add(": ");
+	for (const ref line in lines) {
+		if (out.empty() and line.startsWith(prefix.c_str()))
+			out = line.new_substr(prefix.len());
+	}
+	return out;
+}
+// "0.6.1-1" is release 0.6.1.
+sub release_of(var version: const ref std::String) -> std::String {
+	var dash: i32 = version.lastIndexOf(cast<u8>('-'));
+	if (dash > 0)
+		return version.new_substr(0, dash);
+	return version;
+}
+// "drake 0.6.1", or "drake" if arc doesn't know it ("" if it isn't there at all).
+sub program_text(var name: string) -> std::String {
+	var out: std::String;
+	var path: std::String = "/bin/";
+	path.add(name);
+	var version: std::String = release_of(field_of(name, "version"));
+	if (version.empty() and not std::fs::exists(path) and not (path == "/bin/dinit"))
+		return out;
+	out = name;
+	if (not version.empty())
+		out.add(" ").add(version);
+	return out;
+}
+// The packages' arch: dvm32 for any dragon CPU (as the kernel's package is built).
+sub arch() -> std::String {
+	var out: std::String = field_of("kernel", "arch");
+	if (out.empty())
+		out = "dvm32";
+	return out;
+}
+// "dragon2" with 4 cores. A kernel before 0.4.0 has no /dev/cpu: a dragon1.
+sub read_cpu(var model: ref std::String, var cores: ref u32) {
+	var line: std::String = first_line("/dev/cpu");
+	var space: i32 = line.indexOf(cast<u8>(' '));
+	model = "dragon1";
+	cores = 1;
+	if (space > 0) {
+		model = line.new_substr(0, space);
+		cores = cast<u32>(line.new_substr(cast<u32>(space) + 1).toInt());
+	}
+}
+// "38 (arc), 2 built here"
+sub packages_text() -> std::String {
+	var out: std::String;
+	var entries: std::Vector<std::fs::DirEntry>;
+	if (std::fs::list_dir("/arc/installed", entries) < 0)
+		return out;
+	var count: u32 = 0;
+	var built: u32 = 0;
+	for (const ref e in entries) {
+		var name: std::String = &e.name[0];
+		if (e.type != std::fs::FileTypes.File or name.startsWith("."))
+			continue;
+		count++;
+		if (field_of(name.c_str(), "built") == "yes")
+			built++;
+	}
+	out.add(count).add(" (arc)");
+	if (built > 0)
+		out.add(", ").add(built).add(" built here");
+	return out;
+}
+// Since the file system was made (when the system was installed): "230 days".
+sub age_text() -> std::String {
+	var out: std::String;
+	var info: std::fs::FileInfo;
+	var now: u32 = std::time::unix_time();
+	if (std::fs::stat("/", info) < 0 or info.created == 0 or info.created > now)
+		return out;
+	var days: u32 = (now - info.created) / 86400;
+	if (days == 0) {
+		var hours: u32 = (now - info.created) / 3600;
+		return out.add(hours).add(hours == 1 ? " hour" : " hours");
+	}
+	return out.add(days).add(days == 1 ? " day" : " days");
+}
+// "1 hour, 2 mins", as fastfetch has it
+sub uptime_text(var ms: u32) -> std::String {
+	var s: u32 = ms / 1000;
+	var text: std::String;
+	var days: u32 = s / 86400;
+	var hours: u32 = s / 3600 % 24;
+	var mins: u32 = s / 60 % 60;
+	if (days > 0)
+		text.add(days).add(days == 1 ? " day, " : " days, ");
+	if (hours > 0)
+		text.add(hours).add(hours == 1 ? " hour, " : " hours, ");
+	if (days == 0 and hours == 0 and mins == 0)
+		return text.add(s).add(" secs");
+	return text.add(mins).add(mins == 1 ? " min" : " mins");
+}
+// "12.5 MiB", "300 KiB"
+sub size_text(var bytes: u32) -> std::String {
+	var text: std::String;
+	if (bytes >= 1048576)
+		text.add(cast<f32>(bytes) / 1048576.0, 2).add(" MiB");
+	else
+		text.add(bytes / 1024).add(" KiB");
+	return text;
+}
+// "3.20 MiB / 64.00 MiB (5%)"
+sub used_text(var used: u32, var total: u32) -> std::String {
+	var text: std::String = size_text(used);
+	text.add(" / ").add(size_text(total));
+	if (total > 0)
+		text.add(" (").add(total >= 100000 ? used / (total / 100) : used * 100 / total).add("%)");
+	return text;
+}
+// "110x30 text, 256 colors"
+sub display_text() -> std::String {
+	var out: std::String;
+	var fd: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	if (fd < 0)
+		return out;
+	defer std::fs::close(fd);
+	var info: std::video::Info;
+	if (std::video::get_info(fd, info) < 0)
+		return out;
+	out.add(info.columns).add("x").add(info.rows);
+	if (info.mode == std::video::Modes.Text16)
+		out.add(" text, 256 colors");
+	else
+		out.add(" text, one color");
+	return out;
+}
+// "/mnt/host [Read-only]": a mount of the host's folder.
+sub shared_text() -> std::String {
+	var out: std::String;
+	var mounts: std::Vector<std::fs::MountInfo>;
+	if (std::fs::list_mounts(mounts) < 0)
+		return out;
+	for (const ref m in mounts) {
+		var source: std::String = &m.source[0];
+		if (not (source == "host") or not out.empty())
+			continue;
+		out = &m.path[0];
+		if (m.read_only != 0)
+			out.add(" [Read-only]");
+	}
+	return out;
+}
+// "midimon [MIDI in]": what the serial port is (nothing: there is none).
+sub serial_text() -> std::String {
+	var out: std::String;
+	var fd: i32 = std::serial::open();
+	if (fd == std::FileErrors.Busy)
+		return out.add("in use (by a program that has it open)");
+	if (fd < 0)
+		return out;
+	defer std::fs::close(fd);
+	var info: std::serial::Info;
+	if (std::serial::get_info(fd, info) < 0 or info.backend == std::serial::Backends.None)
+		return out;
+	out = &info.name[0];
+	if (info.backend == std::serial::Backends.MidiIn)
+		out.add(out.empty() ? "[MIDI in]" : " [MIDI in]");
+	return out;
+}

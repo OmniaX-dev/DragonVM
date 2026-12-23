@@ -6924,6 +6924,7 @@ while (running) {
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
 | `/bin/top` | The cores, memory, disks and processes, live: [top](#os-list/top) |
 | `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-p` the [CPU](#os-vfs/dev-cpu), `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
+| `/bin/infofetch` | The system and the machine next to a logo, as fastfetch: [infofetch](#os-list/infofetch) |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
 | `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
@@ -7102,6 +7103,25 @@ What the machine is doing, on the whole screen: a bar for each core, for the mem
 A process's `CPU%` is of one core, so all of them together can reach 100% for each core. `CORE` is the one it runs on, or did last. `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does.
 
 `top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
+
+## infofetch
+
+The system and the machine, next to a logo in the colors of fire, as fastfetch shows Linux:
+
+```sh
+infofetch                   # with /home/config/infofetch/logo.txt, or the package's dragon
+infofetch mylogo.txt        # another logo: any text file
+infofetch -n                # without it
+```
+
+| Group | Lines | From |
+|---|---|---|
+| `root@dragonvm` | | `$USER` (`root` without it), and the first line of `/etc/hostname` (`dragonvm` without it) |
+| OS | Kernel, Packages, Shell, Age | [`/dev/version`](#os-vfs/devices), `/arc/installed` (with how many were [built here](#arc/building-from-source)), when `/` was made |
+| Init | Boot Loader, Firmware, Arguments, Processes, Libraries, Uptime | The versions of `drake`, `bios` and `dinit` in `/arc/installed`, [`/dev/cmdline`](#os-vfs/dev-cmdline), `std::sys_info` |
+| PC | CPU, Memory, Disk (/), each disk, Display, Terminal, Shared Folder, Serial | [`/dev/cpu`](#os-vfs/dev-cpu), `std::sys_info`, `std::fs::stat_fs`, `std::disk::list`, `/dev/video`, the mounts, the [serial port](#vm-serial) |
+
+What isn't known isn't shown: a machine without a shared folder has no Shared Folder line. The logo is drawn first, then the info next to it with [`std::tty::set_cursor`](#std-stdio), after room for both was made, so it also works at the bottom of the screen. Into a file (`infofetch > info.txt`) or on a screen that's too small, one comes after the other.
 
 ## Archives
 

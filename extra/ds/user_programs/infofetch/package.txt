@@ -1,0 +1,9 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: infofetch
+version: 0.1.0-1
+summary: The system and the machine next to a logo, as fastfetch
+depends: libcore, libstd >= 0.8, kernel >= 0.8
+install: programs/infofetch.drx -> /bin/infofetch
+install: infofetch/logo.txt -> /share/infofetch/logo.txt

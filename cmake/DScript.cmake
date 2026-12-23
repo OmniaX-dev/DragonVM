@@ -373,6 +373,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/lumen
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/lumen/languages /share/lumen/languages
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/lumen/schemes /share/lumen/schemes
+		# infofetch's logo (its package takes it from here).
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/infofetch
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/user_programs/infofetch/logo.txt ${OUT}/infofetch/logo.txt
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/infofetch
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/infofetch/logo.txt /share/infofetch/logo.txt
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
 		# What arc (the package manager) knows about them.

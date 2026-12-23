@@ -1,0 +1,126 @@
+// infofetch: the system and the machine, next to a logo (as fastfetch).
+//
+//     infofetch               with the logo: /home/config/infofetch/logo.txt if there is one, or
+//                             /share/infofetch/logo.txt (the package's dragon)
+//     infofetch logo.txt      with another one
+//     infofetch -n            without a logo
+//
+// The logo is drawn first, then the info next to it: room for both is made first (the screen may scroll),
+// then each row is reached with std::tty::set_cursor. Not on a terminal (infofetch > file.txt), one comes
+// after the other. Where each line comes from: info.ds.
+//
+//     main.ds     the options, and the layout
+//     logo.ds     the logo, in a frame, with the colors of fire
+//     info.ds     what it shows
+#include(logo.ds)
+#include(info.ds)
+
+const USER_LOGO: string = "/home/config/infofetch/logo.txt";
+const PACKAGE_LOGO: string = "/share/infofetch/logo.txt";
+const GAP: u32 = 2;							// between the logo and the info
+
+// How many cells a line of the info takes.
+sub width_of(var line: const ref Line) -> u32 {
+	if (line.kind == LineKinds.Title)
+		return line.key.len() + 1 + line.value.len();
+	if (line.kind == LineKinds.Blank)
+		return 0;
+	var prefix: u32 = line.kind == LineKinds.Item ? 1 : 0;
+	return prefix + 2 + line.key.len() + 1 + line.value.len();
+}
+
+// A line of the info where the cursor is, in at most room cells. last: the last one of its group.
+sub draw_line(var info: const ref Info, var line: const ref Line, var last: bool, var room: u32) {
+	if (line.kind == LineKinds.Blank)
+		return;
+	var value: std::String = line.value;
+	var used: u32 = width_of(line) - line.value.len();
+	if (used >= room)
+		return;
+	if (value.len() > room - used)
+		value.substr(0, cast<i32>(room - used));
+	if (line.kind == LineKinds.Title) {
+		std::out.fg(info.colors.user).print(line.key).fg(info.colors.at).print("@").fg(info.colors.user).print(value);
+		return;
+	}
+	var glyphs: std::String;
+	if (line.kind == LineKinds.Item)
+		glyphs.addChar(last ? std::data::ASCII.BoxUpRight : std::data::ASCII.BoxVerticalRight);
+	glyphs.addChar(line.icon).add(" ");
+	std::out.fg(line.color).print(glyphs).print(line.key).print(" ").fg(std::video::Colors.White).print(value);
+}
+// Is lines[i] the last item of its group?
+sub is_last(var lines: const ref std::Vector<Line>, var i: u32) -> bool {
+	return i + 1 >= lines.size() or lines[i + 1].kind != LineKinds.Item;
+}
+
+sub usage() -> i32 {
+	std::err.println("usage: infofetch [-n] [logo.txt]");
+	std::err.println("  The system and the machine, next to a logo (/home/config/infofetch/logo.txt, or the package's).");
+	std::err.println("  -n, --no-logo   only the info");
+	return 2;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var path: std::String;
+	var with_logo: bool = true;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-h" or arg == "--help")
+			return usage();
+		else if (arg == "-n" or arg == "--no-logo")
+			with_logo = false;
+		else if (arg.startsWith("-") or not path.empty())
+			return usage();
+		else
+			path = arg;
+	}
+	var logo: Logo;
+	if (with_logo) {
+		if (path.empty())
+			path = std::fs::exists(USER_LOGO) ? USER_LOGO : PACKAGE_LOGO;
+		if (not logo.load(path)) {
+			std::err.print("infofetch: ").print(path).println(": no logo in it");
+			with_logo = false;
+		}
+	}
+	var info: Info;
+	info.gather();
+
+	var fd: i32 = std::out.fd();
+	var tty: std::tty::Info;
+	var logo_rows: u32 = with_logo ? logo.rows() : 0;
+	var height: u32 = logo_rows > info.lines.size() ? logo_rows : info.lines.size();
+	var x: u32 = with_logo ? logo.columns() + GAP : 0;
+	var side_by_side: bool = std::tty::get_info(fd, tty) >= 0 and height < tty.rows and x + 20 < tty.columns;
+	if (not side_by_side) {
+		// One after the other (also into a file)
+		if (with_logo) {
+			logo.draw(-1, 0);
+			std::out.nl();
+		}
+		for (var i: u32 = 0; i < info.lines.size(); i++) {
+			draw_line(info, info.lines[i], is_last(info.lines, i), 1000);
+			std::out.nl();
+		}
+		std::out.fg(std::video::Colors.White);
+		return 0;
+	}
+	// The room (the screen scrolls now if it has to), then the logo and the info in it
+	for (var i: u32 = 0; i < height; i++)
+		std::out.nl();
+	std::tty::get_info(fd, tty);
+	var top: u32 = tty.cursor_y >= height ? tty.cursor_y - height : 0;
+	if (with_logo)
+		logo.draw(fd, top);
+	// (The info in the middle of the logo's height, when it's shorter.)
+	var first: u32 = top + (height - info.lines.size()) / 2;
+	for (var i: u32 = 0; i < info.lines.size(); i++) {
+		if (std::tty::set_cursor(fd, x, first + i) < 0)
+			break;
+		draw_line(info, info.lines[i], is_last(info.lines, i), tty.columns - x);
+	}
+	std::tty::set_cursor(fd, 0, top + height);
+	std::out.fg(std::video::Colors.White);
+	return 0;
+}

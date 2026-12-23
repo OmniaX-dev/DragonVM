@@ -1,0 +1,101 @@
+// logo.ds - the logo: a text file, in a frame, with the colors of fire (from the bottom left to the top
+// right, dithered with a 4x4 Bayer matrix).
+#import("libstd")
+
+const FIRE_N = 13;
+const fire: u8[FIRE_N] = { 52, 88, 124, 160, 196, 202, 208, 214, 220, 226, 227, 228, 229 };
+const BORDER_COL = 10;
+
+const bayer: u8[16] = {
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5
+};
+
+const BORDER_BOTTOM_RIGHT: u8 = std::data::ASCII.BoxUpLeft;
+const BORDER_BOTTOM_LEFT: u8 = std::data::ASCII.BoxUpRight;
+const BORDER_TOP_RIGHT: u8 = std::data::ASCII.BoxDownLeft;
+const BORDER_TOP_LEFT: u8 = std::data::ASCII.BoxDownRight;
+const BORDER_VERTICAL: u8 = std::data::ASCII.BoxVertical;
+const BORDER_HORIZONTAL: u8 = std::data::ASCII.BoxHorizontal;
+
+struct Logo {
+    var lines: std::Vector<std::String>;
+    var width: i32 = 0;                     // the longest line
+
+    // false: there is no such file, or nothing in it.
+    sub load(var path: const ref std::String) -> bool {
+        this->lines.clear();
+        this->width = 0;
+        if (std::fs::read_lines(path, this->lines) < 0)
+            return false;
+        while (not this->lines.empty() and this->lines[this->lines.size() - 1].new_trim().empty())
+            this->lines.remove(this->lines.size() - 1);
+        for (const ref line in this->lines) {
+            if (cast<i32>(line.len()) > this->width)
+                this->width = cast<i32>(line.len());
+        }
+        return this->width > 0;
+    }
+    // With the frame.
+    readonly sub columns() -> u32 { return cast<u32>(this->width) + 3; }
+    readonly sub rows() -> u32 { return this->lines.size() + 2; }
+
+    // At the top left of the screen's row top (std::tty::set_cursor). fd < 0: one row after the other.
+    readonly sub draw(var fd: i32, var top: u32) {
+        const h: i32 = cast<i32>(this->lines.size());
+        const w: i32 = this->width;
+        const range: i32 = w + h * 3;
+        var charStr: std::String = " ";
+
+        this->draw_horizontal_border(fd, top, true);
+        for (var y: i32 = 0; y < h; y++)
+        {
+            this->go(fd, top + cast<u32>(y) + 1);
+            charStr[0] = BORDER_VERTICAL;
+            std::out.fg(BORDER_COL).print(charStr);
+            const ref s = this->lines[cast<u32>(y)];
+            const len: i32 = cast<i32>(s.len());
+            for (var x: i32 = 0; x < len; x++)
+            {
+                charStr[0] = s.at(cast<u32>(x));
+                if (s.at(cast<u32>(x)) != ' ')
+                {
+                    var pos: i32 = ((x + y * 3) * (FIRE_N - 1) * 16) / range;
+                    var idx: i32 = (pos + bayer[(y & 3) * 4 + (x & 3)]) / 16;
+                    std::out.fg(fire[idx]).print(charStr);
+                }
+                else
+                    std::out.print(charStr);
+            }
+            for (var x: i32 = len; x < w + 1; x++)
+                std::out.print(" ");
+            charStr[0] = BORDER_VERTICAL;
+            std::out.fg(BORDER_COL).print(charStr);
+            if (fd < 0)
+                std::out.nl();
+        }
+        this->draw_horizontal_border(fd, top + cast<u32>(h) + 1, false);
+    }
+
+    priv readonly sub go(var fd: i32, var row: u32) {
+        if (fd >= 0)
+            std::tty::set_cursor(fd, 0, row);
+    }
+    priv readonly sub draw_horizontal_border(var fd: i32, var row: u32, var top: bool) {
+        this->go(fd, row);
+        var charStr: std::String = " ";
+        charStr[0] = top ? BORDER_TOP_LEFT : BORDER_BOTTOM_LEFT;
+        std::out.fg(BORDER_COL).print(charStr);
+        charStr[0] = BORDER_HORIZONTAL;
+        var line: std::String;
+        for (var x: i32 = 0; x < this->width + 1; x++)
+            line.add(charStr);
+        std::out.print(line);
+        charStr[0] = top ? BORDER_TOP_RIGHT : BORDER_BOTTOM_RIGHT;
+        std::out.print(charStr);
+        if (fd < 0)
+            std::out.nl();
+    }
+};
