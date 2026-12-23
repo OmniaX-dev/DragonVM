@@ -1,10 +1,5 @@
 #import("dragon-sdk")
 
-// A ROM image has its libraries in it: nothing would load shared ones for it.
-#if(defined(__DYNAMIC__))
-#error(The BIOS can't be built with --dynamic: it carries its libraries in it)
-#endif
-
 #include(int20.ds)
 #include(int30.ds)
 #include(data.ds)
@@ -303,3 +298,9 @@ sub __print_machine_info(var reserved_ram: u32) {
 		dr::TextSingle::new_line();
 	}
 }
+
+// A ROM image has its libraries in it: nothing would load shared ones for it. (At the end: above, it would
+// move the asserts' line numbers, which are in the image.)
+#if(defined(__DYNAMIC__))
+#error(The BIOS can't be built with --dynamic: it carries its libraries in it)
+#endif

@@ -4,6 +4,6 @@
 # DragonOS can't write the machine's ROM (a file on the host: "bios" in the machine file), so for now
 # the package only keeps the image in /boot/firmware.
 package: bios
-version: 0.1.0-1
+version: 0.1.0-2
 summary: The BIOS, as an image to flash (DragonOS can't write the ROM yet: it's kept in /boot/firmware)
 install: bios/bios.bin -> /boot/firmware/bios.bin
