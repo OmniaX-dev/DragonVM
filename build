@@ -28,7 +28,7 @@ contains() { # contains <word> <space separated list>
 
 usage() {
 	cat <<'END'
-Usage: ./build [-c cmake-target] [-j jobs] [build-target]
+Usage: ./build [-c cmake-target] [-j jobs] [-n] [build-target]
 
 With no build target, only what changed is rebuilt (needs an existing configuration in bin/).
 
@@ -52,6 +52,10 @@ Build targets:
 Options:
   -c, --cmake-target <target>   builds only this CMake target instead of all of them
   -j, --jobs <n>                how many compilers at once (default: one per CPU)
+  -n, --no-build                with run, dbg, dbgv, gdb or client: builds nothing and copies nothing
+                                from extra/, it only starts what is in bin/ already (the tools, and the
+                                test machine's disk with the guest software as it was last built). So
+                                sources that are being changed meanwhile don't matter
   -h, --help                    shows this help
 
 Every build copies extra/ into bin/. After run, dbg and dbgv the test machine's disk, CMOS and BIOS are
@@ -95,6 +99,7 @@ esac
 # ===================================================== ARGUMENTS =====================================================
 CMAKE_TARGET=""
 BUILD_TARGET=""
+NO_BUILD=0
 while (($#)); do
 	case "$1" in
 		-h|--help)
@@ -111,6 +116,10 @@ while (($#)); do
 			JOBS="$2"
 			shift 2
 			;;
+		-n|--no-build)
+			NO_BUILD=1
+			shift
+			;;
 		-*)
 			die "unknown option '$1' (see ./build --help)"
 			;;
@@ -124,6 +133,9 @@ while (($#)); do
 done
 if [[ -n "$CMAKE_TARGET" ]] && ! contains "${BUILD_TARGET:-none}" "none release debug"; then
 	die "-c only works with no build target, 'release' or 'debug'"
+fi
+if ((NO_BUILD)) && ! contains "${BUILD_TARGET:-none}" "run dbg dbgv gdb client"; then
+	die "-n only works with run, dbg, dbgv, gdb or client"
 fi
 # ===================================================== ARGUMENTS =====================================================
 
@@ -164,6 +176,12 @@ full_build() { # full_build <Release|Debug>
 }
 
 incremental_build() {
+	if ((NO_BUILD)); then
+		[[ -x "$BUILD_DIR/dvm" && -f "$BUILD_DIR/dragon/disk.drd" ]] \
+			|| die "nothing is built in $BUILD_DIR/ yet: run ./build run once without -n"
+		info "Not building (-n): starting what is in $BUILD_DIR/"
+		return 0
+	fi
 	[[ -f "$BUILD_DIR/CMakeCache.txt" && -f "$BUILD_DIR/Makefile" ]] \
 		|| die "nothing is configured in $BUILD_DIR/ yet: run ./build release or ./build debug first"
 	copy_extra
@@ -174,6 +192,7 @@ incremental_build() {
 
 # The guest's software: compiled, and put on the test machine's disk.
 build_guest() { # build_guest <ds_env target>
+	((NO_BUILD)) && return 0
 	run_make "$BUILD_DIR" "$1"
 }
 
