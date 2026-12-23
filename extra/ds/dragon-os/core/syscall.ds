@@ -43,6 +43,7 @@ const SYSCALL_TRUNCATE: u32 							= 0x04_05;
 const SYSCALL_FSTAT: u32 								= 0x04_06;
 const SYSCALL_STAT: u32 								= 0x04_07;
 const SYSCALL_IOCTL: u32 								= 0x04_08;
+const SYSCALL_PIPE: u32 								= 0x04_09;
 
 const SYSCALL_OPEN_DIR: u32 							= 0x05_00;
 const SYSCALL_READ_DIR: u32 							= 0x05_01;
@@ -194,6 +195,7 @@ namespace __internal {
 			is SYSCALL_FSTAT 							{ rv = vfs::sys_fstat(f->regs.R(8), f->regs.R(7)); }						// fd, out
 			is SYSCALL_STAT 							{ rv = vfs::sys_stat(f->regs.R(8), f->regs.R(7)); }							// path, out
 			is SYSCALL_IOCTL 							{ rv = vfs::sys_ioctl(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// fd, command, arg
+			is SYSCALL_PIPE 							{ rv = vfs::sys_pipe(f->regs.R(8)); }										// out (two fds)
 // ===========================================================================
 			is SYSCALL_OPEN_DIR 						{ rv = vfs::sys_open_dir(f->regs.R(8)); }									// path
 			is SYSCALL_READ_DIR 						{ rv = vfs::sys_read_dir(f->regs.R(8), f->regs.R(7)); }						// fd, out

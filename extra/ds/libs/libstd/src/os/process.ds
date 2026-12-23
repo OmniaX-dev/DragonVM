@@ -52,7 +52,7 @@ namespace std {
 		return __internal::spawn_with(path, args, foreground ? SpawnFlags.Foreground : 0);
 	}
 	// The fds a child gets as its stdin, stdout and stderr: the caller's own, unless changed. A
-	// disk file or /dev/tty (NotSupported: another device; BadHandle: not open). They stay open in
+	// disk file, /dev/tty or a pipe (NotSupported: another device; BadHandle: not open). They stay open in
 	// the caller too, and share the position. "program > list.txt":
 	//     var io: std::Stdio;
 	//     io.out = std::fs::open("list.txt", std::fs::OpenMode.NewFile);

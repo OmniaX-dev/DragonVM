@@ -1,0 +1,200 @@
+// Pipes (std::fs::pipe) and #! scripts in the running DragonOS: run_tests.sh puts this program in
+// /home/test/pipes.drx with the scripts s1.w ... s6.w it writes, and wingsh's config.w runs it.
+//     pipes              every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+//     pipes writer <n>   n bytes ('a' + i % 26) to stdout (the child of a pipe's write end)
+//     pipes reader       counts stdin's bytes and checks them; exit code: the count / 1000
+//     pipes args ...     (and as a script's interpreter) its arguments, each in [ ]
+#import("libstd")
+
+var g_fail: u32 = 0;
+sub str(var t: string) -> std::String { var s: std::String = t; return s; }
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+
+// writer N: N bytes ('a' + i % 26) to stdout, in pieces of 1000
+sub writer(var n: u32) -> i32 {
+	var buffer: u8[1000];
+	var sent: u32 = 0;
+	while (sent < n) {
+		var k: u32 = n - sent;
+		if (k > 1000) k = 1000;
+		for (var i: u32 = 0; i < k; i++)
+			buffer[i] = cast<u8>('a' + (sent + i) % 26);
+		var r: i32 = std::fs::write(1, &buffer[0], k);
+		if (r < 0)
+			return 100;
+		sent += cast<u32>(r);
+	}
+	return 0;
+}
+
+// reader: counts stdin's bytes and checks them; exit code: count / 1000
+sub reader() -> i32 {
+	var buffer: u8[700];
+	var total: u32 = 0;
+	while (true) {
+		var r: i32 = std::fs::read(0, &buffer[0], 700);
+		if (r < 0)
+			return 200;
+		if (r == 0)
+			break;
+		for (var i: i32 = 0; i < r; i++) {
+			if (buffer[i] != cast<u8>('a' + (total + cast<u32>(i)) % 26))
+				return 201;
+		}
+		total += cast<u32>(r);
+	}
+	return cast<i32>(total / 1000);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc >= 2 and std::strcmp(argv[0], "writer") == 0)
+		return writer(cast<u32>(str(argv[1]).toInt()));
+	if (argc >= 1 and std::strcmp(argv[0], "reader") == 0)
+		return reader();
+	if (argc >= 1 and (std::strcmp(argv[0], "args") == 0 or str(argv[0]).endsWith(".w"))) {
+		for (var i: u32 = 0; i < argc; i++)
+			std::out.print("[").print(str(argv[i])).print("]");
+		std::out.println("");
+		return 0;
+	}
+
+	// 1. One process
+	var rd: i32 = -1;
+	var wr: i32 = -1;
+	check(std::fs::pipe(rd, wr) == 0 and rd >= 3 and wr >= 3 and rd != wr, "pipe");
+	check(std::fs::write(wr, "hello") == 5, "write 5");
+	var buffer: u8[5000];
+	check(std::fs::read(rd, &buffer[0], 3) == 3 and buffer[0] == 'h' and buffer[2] == 'l', "read 3");
+	check(std::fs::read(rd, &buffer[0], 100) == 2 and buffer[0] == 'l' and buffer[1] == 'o', "read the rest");
+	check(std::fs::read(rd, &buffer[0], 100, std::fs::ReadFlags.NoWait) == std::SystemErrors.WouldBlock, "empty: WouldBlock");
+	check(std::fs::write(rd, "x") == std::FileErrors.NotWritable, "read end not writable");
+	check(std::fs::read(wr, &buffer[0], 1) == std::FileErrors.NotReadable, "write end not readable");
+	check(std::fs::seek(rd, 0, 0) < 0, "seek refused");
+	check(not std::tty::is_tty(rd), "not a tty");
+	// wraps around the 4096 bytes
+	for (var i: u32 = 0; i < 5000; i++) buffer[i] = cast<u8>(i);
+	var round: bool = true;
+	for (var k: u32 = 0; k < 6; k++) {
+		if (std::fs::write(wr, &buffer[0], 3000) != 3000) round = false;
+		var got: u8[3000];
+		if (std::fs::read(rd, &got[0], 3000) != 3000) round = false;
+		for (var i: u32 = 0; i < 3000; i++) if (got[i] != cast<u8>(i)) round = false;
+	}
+	check(round, "6 x 3000 bytes around the buffer");
+	check(std::fs::close(wr) == 0, "close write end");
+	check(std::fs::read(rd, &buffer[0], 10) == 0, "no writers: end of file");
+	check(std::fs::close(rd) == 0, "close read end");
+	check(std::fs::pipe(rd, wr) == 0, "pipe again");
+	std::fs::close(rd);
+	check(std::fs::write(wr, "x") == std::FileErrors.BrokenPipe, "no readers: BrokenPipe");
+	std::fs::close(wr);
+	// all the pipes there are, and they come back
+	var opened: u32 = 0;
+	var fds: i32[40];
+	while (opened < 20 and std::fs::pipe(fds[opened * 2], fds[opened * 2 + 1]) == 0) opened++;
+	check(opened >= 14, "many pipes (fds run out first)");
+	for (var i: u32 = 0; i < opened * 2; i++) std::fs::close(fds[i]);
+	var again: u32 = 0;
+	while (again < 100) {
+		if (std::fs::pipe(rd, wr) != 0) break;
+		std::fs::close(rd); std::fs::close(wr);
+		again++;
+	}
+	check(again == 100, "100 pipes opened and closed");
+
+	// 2. Two processes: writer | parent, 20000 bytes (the writer waits for room)
+	var me: std::String = "/home/test/pipes.drx";
+	check(std::fs::pipe(rd, wr) == 0, "pipe for a child");
+	var io: std::Stdio;
+	io.out = wr;
+	var args: std::Vector<std::String>;
+	args.push(str("writer"));
+	args.push(str("20000"));
+	var pid: i32 = std::spawn(me, args, io);
+	check(pid > 0, "spawn writer");
+	std::fs::close(wr);
+	var total: u32 = 0;
+	var good: bool = true;
+	while (true) {
+		var r: i32 = std::fs::read(rd, &buffer[0], 1500);
+		if (r <= 0) break;
+		for (var i: i32 = 0; i < r; i++) if (buffer[i] != cast<u8>('a' + (total + cast<u32>(i)) % 26)) good = false;
+		total += cast<u32>(r);
+	}
+	var code: i32 = -1;
+	std::wait(pid, code);
+	check(total == 20000 and good and code == 0, "20000 bytes from a child, then the end");
+	std::fs::close(rd);
+
+	// 3. writer 50000 | reader: two children, both ends closed here
+	check(std::fs::pipe(rd, wr) == 0, "pipe between children");
+	var wio: std::Stdio;
+	wio.out = wr;
+	var rio: std::Stdio;
+	rio.in = rd;
+	args.clear();
+	args.push(str("writer"));
+	args.push(str("50000"));
+	var a: i32 = std::spawn(me, args, wio);
+	var rargs: std::Vector<std::String>;
+	rargs.push(str("reader"));
+	var b: i32 = std::spawn(me, rargs, rio);
+	std::fs::close(rd);
+	std::fs::close(wr);
+	var ca: i32 = -1;
+	var cb: i32 = -1;
+	std::wait(a, ca);
+	std::wait(b, cb);
+	check(ca == 0 and cb == 50, "writer 50000 | reader");
+
+	// 4. The reader ends first: the writer gets BrokenPipe (exits 100), doesn't hang
+	check(std::fs::pipe(rd, wr) == 0, "pipe, reader gone");
+	wio.out = wr;
+	args.clear();
+	args.push(str("writer"));
+	args.push(str("100000"));
+	a = std::spawn(me, args, wio);
+	std::fs::close(wr);
+	std::fs::read(rd, &buffer[0], 100);
+	std::fs::close(rd);
+	std::wait(a, ca);
+	check(ca == 100, "writer stops with BrokenPipe");
+
+	// 5. Shebang
+	var sargs: std::Vector<std::String>;
+	sargs.push(str("one"));
+	sargs.push(str("two"));
+	var out: std::Stdio;
+	out.out = std::fs::open("/home/test/sb.txt", std::fs::OpenMode.NewFile);
+	pid = std::spawn("/home/test/s1.w", sargs, out);
+	check(pid > 0, "spawn #! script with an argument");
+	std::wait(pid, code);
+	pid = std::spawn("/home/test/s2.w", sargs, out);
+	check(pid > 0, "spawn #! script without");
+	std::wait(pid, code);
+	std::fs::close(out.out);
+	var e3: i32 = std::spawn("/home/test/s3.w", sargs);
+	std::out.print("s3: ").println(std::error_name(e3));
+	check(e3 < 0, "#! script as interpreter refused");
+	check(std::spawn("/home/test/s4.w", sargs) == std::SystemErrors.TooLong, "#! line too long");
+	check(std::spawn("/home/test/s5.w", sargs) < 0, "#! nothing");
+	check(std::spawn("/home/test/s6.w", sargs) == std::FsErrors.NotFound, "#! missing interpreter");
+	var sb: u8[300];
+	var fd: i32 = std::fs::open("/home/test/sb.txt");
+	var n: i32 = std::fs::read(fd, &sb[0], 299);
+	std::fs::close(fd);
+	sb[n < 0 ? 0 : n] = 0;
+	std::out.print(str(cast<string>(&sb[0])));
+	check(std::strcmp(cast<string>(&sb[0]), "[args][/home/test/s1.w][one][two]\n[/home/test/s2.w][one][two]\n") == 0, "script arguments");
+
+	std::out.print("failures: ").print(g_fail).println("");
+	debug_print("DRAGONOS-TEST-DONE");			// (run_tests.sh stops the machine)
+	return 0;
+}

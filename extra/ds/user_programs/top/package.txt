@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: top
-version: 0.2.0-1
+version: 0.2.1-1
 summary: What the machine is doing: cores, memory, disks and processes, live
 depends: libcore, libstd, kernel >= 0.5
 install: programs/top.drx -> /bin/top

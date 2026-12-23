@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the library does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: lumen
-version: 0.1.0-1
+version: 0.1.0-2
 summary: Syntax highlighting from language files, for editors and other programs (DScript's comes with it)
 depends: libcore, libstd >= 0.8, kernel >= 0.9
 install: lib/lumen.drl -> /lib/lumen.drl

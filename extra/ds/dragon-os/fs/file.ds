@@ -11,7 +11,7 @@ namespace vfs {
 	const MAX_OPEN_FILES: u32 = 512;			// in the whole system
 
 	enum FileKind: u8 { None, File, Device, Directory }
-	enum Devices: u8 { None, Video, Serial, Net, Hash, Tty, Version, Cmdline, Cpu, Stat, Host }	// /dev/<name> (Net, Hash, Host: no name, NetOpen / HashOpen / HostOpen; mode is the channel / context)
+	enum Devices: u8 { None, Video, Serial, Net, Hash, Tty, Version, Cmdline, Cpu, Stat, Host, Pipe }	// /dev/<name> (Net, Hash, Host: no name, NetOpen / HashOpen / HostOpen; mode is the channel / context. Pipe: Pipe, handle is its number)
 
 	struct OpenFile {
 		var kind: FileKind;
@@ -22,7 +22,7 @@ namespace vfs {
 		var driver: FsDriver*;					// the file system it is on
 		var inode: u32;							// its number there
 		var position: u32;						// Directory: where ReadDir is. /dev/version: in its text. File, in a HostDriver: the position
-		var handle: u32;						// HostDriver: the device's
+		var handle: u32;						// HostDriver: the device's. Pipe: the pipe's number
 		var file: dr::fs::File;					// DfsDriver: the file, and the position
 	};
 }

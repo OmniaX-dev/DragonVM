@@ -46,6 +46,7 @@ sub state_text(var info: const ref std::ProcessInfo) -> string {
 	if (info.block == std::BlockReasons.Net) return "network";
 	if (info.block == std::BlockReasons.Tty) return "terminal";
 	if (info.block == std::BlockReasons.Host) return "host";
+	if (info.block == std::BlockReasons.Pipe) return "pipe";
 	return "waiting";
 }
 sub memory_text(var sample: const ref Sample) -> std::String {

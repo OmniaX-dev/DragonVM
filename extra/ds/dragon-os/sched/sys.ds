@@ -46,6 +46,76 @@ namespace proc {
 	// Spawn(path: string, argc, argv: string*, flags): the new process's pid. The caller keeps
 	// running. flags: std::SpawnFlags (Foreground: the child is the foreground process before it
 	// runs; Stdio: the caller's fds that are its 0, 1 and 2, in flags' upper bytes).
+	namespace __internal {
+		const SHEBANG_MAX: u32 = 128;					// the #! line, with its end
+
+		// g_spawn_path is a script when it starts with "#!/bin/wingsh" (and maybe one argument:
+		// "#!/bin/wingsh -x"): then the interpreter starts, with the argument, the script's path and
+		// the script's own arguments (g_spawn_argv and g_spawn_strings get them in front; used: the
+		// strings' bytes so far). Any other file stays as it is: 0. An error: the line is too long or
+		// there's no room for the arguments. (An interpreter that is a script itself isn't a DRX:
+		// process_start refuses it, so scripts can't start each other in a circle.)
+		sub check_interpreter(var argc: u32*, var used: u32) -> i32 {
+			var head: u8[SHEBANG_MAX + 1];
+			var n: i32 = vfs::read_head(g_spawn_path, &head[0], SHEBANG_MAX);
+			if (n < 2 or head[0] != '#' or head[1] != '!')
+				return std::Ok;							// (not a script, or not there: process_start says so)
+			var end: u32 = 2;
+			while (end < cast<u32>(n) and head[end] != '\n')
+				end++;
+			if (end == SHEBANG_MAX)
+				return std::SystemErrors.TooLong;
+			if (end > 2 and head[end - 1] == '\r')
+				end--;
+			head[end] = 0;
+			// The interpreter, and what's after it (one argument, spaces and all, as Linux has it)
+			var i: u32 = 2;
+			while (head[i] == ' ' or head[i] == '\t')
+				i++;
+			var program: u32 = i;
+			while (head[i] != 0 and head[i] != ' ' and head[i] != '\t')
+				i++;
+			if (i == program)
+				return std::ExecErrors.NotAFile;			// ("#!" and nothing: nothing to start it with)
+			var more: bool = head[i] != 0;
+			head[i] = 0;
+			var argument: u32 = i + 1;
+			if (more) {
+				while (head[argument] == ' ' or head[argument] == '\t')
+					argument++;
+				var last: u32 = end;
+				while (last > argument and (head[last - 1] == ' ' or head[last - 1] == '\t'))
+					last--;
+				head[last] = 0;
+				more = head[argument] != 0;
+			}
+			var added: u32 = more ? 2 : 1;
+			if (*argc + added > MAX_ARGS)
+				return std::SystemErrors.TooMany;
+			// The new strings after the old ones: the argument, then the script's path
+			var script_len: u32 = std::strlen(g_spawn_path) + 1;
+			var argument_len: u32 = more ? std::strlen(&head[argument]) + 1 : 0;
+			if (used + script_len + argument_len > ARGS_BYTES)
+				return std::SystemErrors.TooLong;
+			for (var k: u32 = *argc; k > 0; k--)
+				g_spawn_argv[k - 1 + added] = g_spawn_argv[k - 1];
+			if (more) {
+				std::memcpy(&g_spawn_strings[used], &head[argument], argument_len);
+				g_spawn_argv[0] = &g_spawn_strings[used];
+				used += argument_len;
+			}
+			std::memcpy(&g_spawn_strings[used], g_spawn_path, script_len);
+			g_spawn_argv[added - 1] = &g_spawn_strings[used];
+			*argc = *argc + added;
+			// The interpreter is what starts now (relative to the working directory, as the path was)
+			var length: u32 = std::strlen(&head[program]) + 1;
+			if (length > dr::fs::MaxPath)
+				return std::FileErrors.PathTooLong;
+			std::memcpy(g_spawn_path, &head[program], length);
+			return vfs::resolve_path(g_current, g_spawn_path);
+		}
+	}
+
 	sub sys_spawn(var path: u32, var argc: u32, var argv: u32, var flags: u32) -> i32 {
         var stdio: bool = (flags & std::SpawnFlags.Stdio) != 0;
         if ((flags & (stdio ? 0xFCu : 0xFFFFFFFEu)) != 0)
@@ -76,6 +146,9 @@ namespace proc {
             g_spawn_argv[i] = &g_spawn_strings[used];
             used += cast<u32>(r) + 1;
         }
+        r = __internal::check_interpreter(&argc, used);         // (#!: a script's interpreter starts instead)
+        if (r < 0)
+            return r;
         var err: i32 = 0;
         var env: u32 = copy_env(g_current);                     // (before anything is started: it may fail)
         if (env == 0 and g_current->env_size != 0)

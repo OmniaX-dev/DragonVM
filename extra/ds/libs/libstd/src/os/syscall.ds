@@ -36,6 +36,7 @@ namespace std {
 		FStat = 0x0406,
 		Stat = 0x0407,
 		Ioctl = 0x0408,
+		Pipe = 0x0409,
 
 		OpenDir = 0x0500,
 		ReadDir = 0x0501,

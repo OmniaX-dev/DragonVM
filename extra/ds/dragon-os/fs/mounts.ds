@@ -86,6 +86,12 @@ namespace vfs {
 		return r < 0 ? r : std::Ok;
 	}
 
+	// The first bytes of the file at path, up to size (a shorter file: all of it): how many, or an error.
+	sub read_head(var path: string, var buffer: u8*, var size: u32) -> i32 {
+		var rest: string = null;
+		return find_mount(path, &rest)->driver->read_all(rest, buffer, size);
+	}
+
 	// ---- Mounting ----
 
 	// "disk<n>p<m>" -> n and m.

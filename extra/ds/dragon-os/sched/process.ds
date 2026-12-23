@@ -51,7 +51,7 @@ namespace proc {
 		var count: u32;
 	};
 
-	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host }
+	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe }
 	enum ProcessState: u8 {
 		Free,           // an unused slot
 		New,            // taken by process_start, being built: not runnable yet
@@ -91,6 +91,11 @@ namespace proc {
 		var files: vfs::OpenFile*[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...; null: a free fd)
 		var tty_buffer: u32;					// Blocked, Tty: where the line goes (checked when Read was called) ...
 		var tty_size: u32;						// ... and its size
+		var pipe_number: u32;					// Blocked, Pipe (pipe_dev.ds): which pipe ...
+		var pipe_writing: bool;					// ... whether it writes (or reads) ...
+		var pipe_buffer: u32;					// ... its buffer (checked when Read or Write was called) ...
+		var pipe_size: u32;						// ... its size ...
+		var pipe_done: u32;						// ... and, writing, how much of it is in the pipe already
 		var lib_table: u32;                     // its shared libraries' table (dynlink.ds; 0: a DRX1, none): table[slot] = its copy's bias
 		var libs: u32[MAX_LIBS / 32];           // the libraries it uses: a bit per slot
 

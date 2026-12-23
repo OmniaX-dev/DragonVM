@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: phoenix
-version: 0.2.0-1
+version: 0.2.0-2
 summary: A code editor with tabs, the project's files, colors (lumen), and F5 to build and run with dsc
 depends: libcore, libstd >= 0.8, kernel >= 0.9, dcurses, lumen, dsc
 install: programs/phoenix.drx -> /bin/phoenix

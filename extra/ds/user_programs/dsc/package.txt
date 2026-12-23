@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dsc
-version: 0.1.0-1
+version: 0.1.0-2
 summary: The DScript compiler: the host's dsc, through the host call device (the machine file's host_call)
 depends: libcore >= 0.6, libstd >= 0.8, kernel >= 0.9
 install: programs/dsc.drx -> /bin/dsc

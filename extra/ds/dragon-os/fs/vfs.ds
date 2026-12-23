@@ -32,6 +32,7 @@
 #include(../dev/tty_dev.ds)
 #include(../dev/version_dev.ds)
 #include(../dev/stat_dev.ds)
+#include(../dev/pipe_dev.ds)
 
 namespace vfs {
 	var g_files: OpenFile[MAX_OPEN_FILES];		// every open file of the system (file.ds)
@@ -177,10 +178,10 @@ namespace vfs {
 		return cast<i32>(fd);
 	}
 
-	// May a child have f as its stdio? A disk file or the terminal: the other devices are one
+	// May a child have f as its stdio? A disk file, the terminal or a pipe: the other devices are one
 	// process's (its pid controls them).
 	inline sub may_share(var f: OpenFile*) -> bool {
-		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or is_text_device(f->device)));
+		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or f->device == Devices.Pipe or is_text_device(f->device)));
 	}
 
 	// The fds a Spawn with SpawnFlags.Stdio gives its child (flags' bits 8-15: its stdin, 16-23:
@@ -259,6 +260,8 @@ namespace vfs {
 			host::close(f->mode);
 		else if (f->device == Devices.Hash)
 			crypto::close(f->mode);
+		else if (f->device == Devices.Pipe)
+			pipe::close(f->handle, f->mode);
 		f->kind = FileKind.None;
 		f->device = Devices.None;
 		f->mode = 0;
@@ -348,6 +351,36 @@ namespace vfs {
 		return set_file(p, fd, f, FileKind.Device, Devices.Hash, cast<u32>(context));
 	}
 
+	// Pipe(out: u32[2]*) -> 0: out[0] the read end's fd, out[1] the write end's (pipe_dev.ds).
+	sub sys_pipe(var out: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		if (not proc::user_writable(&p->as, out, 8))
+			return std::SystemErrors.BadAddress;
+		var read_fd: u32 = 0;
+		var write_fd: u32 = 0;
+		var r: OpenFile* = null;
+		var w: OpenFile* = null;
+		var e: i32 = find_room(p, &read_fd, &r);
+		if (e < 0)
+			return e;
+		var number: i32 = pipe::create();
+		if (number < 0)
+			return number;
+		r->handle = cast<u32>(number);
+		set_file(p, read_fd, r, FileKind.Device, Devices.Pipe, std::fs::OpenMode.Read);
+		e = find_room(p, &write_fd, &w);
+		if (e < 0) {
+			close_fd(p, read_fd);				// (the pipe goes with it, once its write end is closed too)
+			pipe::close(cast<u32>(number), std::fs::OpenMode.Write);
+			return e;
+		}
+		w->handle = cast<u32>(number);
+		set_file(p, write_fd, w, FileKind.Device, Devices.Pipe, std::fs::OpenMode.Write);
+		*cast<u32*>(out) = read_fd;
+		*cast<u32*>(out + 4) = write_fd;
+		return std::Ok;
+	}
+
 	// Close(fd) -> 0.
 	sub sys_close(var fd: u32) -> i32 {
 		if (get_file(proc::g_current, fd) == null)
@@ -378,6 +411,8 @@ namespace vfs {
 				return host::read(proc::g_current, f->mode, buffer, size, flags);
 			if (f->device == Devices.Hash)
 				return crypto::read(f->mode, buffer, size);
+			if (f->device == Devices.Pipe)
+				return pipe::read(proc::g_current, f->handle, f->mode, buffer, size, flags);
 			if (f->device == Devices.Tty)
 				return tty::read(proc::g_current, f->mode, buffer, size, flags);
 			if (is_text_device(f->device))
@@ -408,6 +443,8 @@ namespace vfs {
 				return host::write(proc::g_current, f->mode, data, size);
 			if (f->device == Devices.Hash)
 				return crypto::write(f->mode, data, size);
+			if (f->device == Devices.Pipe)
+				return pipe::write(proc::g_current, f->handle, f->mode, data, size);
 			if (f->device == Devices.Tty)
 				return tty::write(f->mode, data, size);
 			if (is_text_device(f->device))
@@ -492,7 +529,7 @@ namespace vfs {
 			return net::ioctl(proc::g_current, f->mode, command, arg);
 		if (f->device == Devices.Tty)
 			return tty::ioctl(proc::g_current, command, arg);
-		if (f->device == Devices.Hash or f->device == Devices.Host or is_text_device(f->device))
+		if (f->device == Devices.Hash or f->device == Devices.Host or f->device == Devices.Pipe or is_text_device(f->device))
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}

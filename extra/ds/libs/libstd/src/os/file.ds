@@ -55,4 +55,18 @@ namespace std::fs {
 	inline sub ioctl(var fd: i32, var command: u32, var arg: u32 = 0) -> i32 {
 		return syscall4(SystemCalls.Ioctl, cast<u32>(fd), command, arg);
 	}
+	// A pipe (kernel 0.10.0): what is written to write_fd is read from read_fd, in order, through a
+	// buffer of 4 KiB. A read waits for something to be written, and gives 0 (the end) once every fd of
+	// the write end is closed; a write waits for room, and is FileErrors.BrokenPipe once nobody has the
+	// read end. Give the ends to programs with std::spawn's Stdio, then close them here: a reader only
+	// sees the end when the writers' fds are all closed, the shell's too. 0, or an error (TooMany).
+	sub pipe(var read_fd: ref i32, var write_fd: ref i32) -> i32 {
+		var fds: u32[2];
+		var r: i32 = syscall4(SystemCalls.Pipe, cast<u32>(&fds[0]));
+		if (r < 0)
+			return r;
+		read_fd = cast<i32>(fds[0]);
+		write_fd = cast<i32>(fds[1]);
+		return std::Ok;
+	}
 }

@@ -1,0 +1,184 @@
+// Pipes: Pipe(out) gives two fds, a read end and a write end, with a buffer of BUFFER_SIZE bytes
+// between them. What is written to one is read from the other, in order (a shell's "a | b": a's
+// stdout is the write end, b's stdin the read end, through Spawn's Stdio).
+//
+//   - Each end is one OpenFile (vfs::g_files): its users are the fds of all processes that have it
+//     (Spawn's Stdio shares it). An end is closed when its last fd is.
+//   - Read gives what is there, up to size bytes. Nothing there: the process waits until something
+//     is written (or WouldBlock, with ReadFlags.NoWait), or until every write end is closed: then 0,
+//     the end of the file.
+//   - Write puts in what fits. When it doesn't all fit, the process waits until readers have made
+//     room, and Write returns when all of it is in. With no read end left, Write is BrokenPipe (what
+//     was in before stays counted: a partial write returns how much).
+//   - Nothing is polled: a Read wakes a waiting writer, a Write a waiting reader, a close both.
+//     Several processes may wait on the same pipe (each with its own buffer, in Process.pipe_*).
+//   - The kernel runs with smp's one lock held, so the pipes need no lock of their own.
+#import("dragon-sdk")
+#include(../sched/process.ds)
+
+namespace pipe {
+	const MAX_PIPES: u32 = 64;
+	const BUFFER_SIZE: u32 = 4096;				// one page
+
+	struct Pipe {
+		var used: bool;
+		var buffer: u8*;						// a page (g_pages)
+		var head: u32;							// the first byte to read
+		var count: u32;							// bytes in it
+		var readers: bool;						// the read end is open
+		var writers: bool;						// the write end is open
+	};
+	var g_pipes: Pipe[MAX_PIPES];
+
+	// A new pipe, both ends open: its number, or an error.
+	sub create() -> i32 {
+		for (var i: u32 = 0; i < MAX_PIPES; i++) {
+			var p: Pipe* = &g_pipes[i];
+			if (p->used)
+				continue;
+			var page: u32 = g_pages.alloc(1);
+			if (page == 0)
+				return std::SystemErrors.NoMemory;
+			p->used = true;
+			p->buffer = cast<u8*>(page);
+			p->head = 0;
+			p->count = 0;
+			p->readers = true;
+			p->writers = true;
+			return cast<i32>(i);
+		}
+		return std::SystemErrors.TooMany;
+	}
+
+	// Bytes out of the pipe into buffer (at most size): how many.
+	sub take(var p: Pipe*, var buffer: u8*, var size: u32) -> u32 {
+		var n: u32 = 0;
+		while (n < size and p->count > 0) {
+			var run: u32 = BUFFER_SIZE - p->head;			// (up to the buffer's end, then from its start)
+			if (run > p->count) run = p->count;
+			if (run > size - n) run = size - n;
+			std::memcpy(&buffer[n], &p->buffer[p->head], run);
+			p->head = (p->head + run) % BUFFER_SIZE;
+			p->count -= run;
+			n += run;
+		}
+		if (p->count == 0)
+			p->head = 0;
+		return n;
+	}
+	// Bytes from data into the pipe (at most size, what fits): how many.
+	sub put(var p: Pipe*, var data: const u8*, var size: u32) -> u32 {
+		var n: u32 = 0;
+		while (n < size and p->count < BUFFER_SIZE) {
+			var tail: u32 = (p->head + p->count) % BUFFER_SIZE;
+			var run: u32 = BUFFER_SIZE - tail;
+			if (run > BUFFER_SIZE - p->count) run = BUFFER_SIZE - p->count;
+			if (run > size - n) run = size - n;
+			std::memcpy(&p->buffer[tail], &data[n], run);
+			p->count += run;
+			n += run;
+		}
+		return n;
+	}
+
+	// The processes that wait on pipe number: readers first get what's there (or the end), writers
+	// put in what fits (or learn that nobody reads). Until nothing changes.
+	sub wake_waiters(var number: u32) {
+		var p: Pipe* = &g_pipes[number];
+		var changed: bool = true;
+		while (changed) {
+			changed = false;
+			for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
+				var w: proc::Process* = &proc::g_processes[i];
+				if (w->state != proc::ProcessState.Blocked or w->block != proc::BlockReason.Pipe or w->pipe_number != number)
+					continue;
+				if (not w->pipe_writing) {
+					var n: u32 = take(p, cast<u8*>(w->pipe_buffer), w->pipe_size);
+					if (n > 0 or not p->writers) {
+						proc::wake(w, n);					// (0: the end of the file)
+						changed = true;
+					}
+				}
+				else if (not p->readers) {
+					proc::wake(w, w->pipe_done > 0 ? w->pipe_done : cast<u32>(std::FileErrors.BrokenPipe));
+					changed = true;
+				}
+				else {
+					var n: u32 = put(p, cast<const u8*>(w->pipe_buffer + w->pipe_done), w->pipe_size - w->pipe_done);
+					w->pipe_done += n;
+					if (n > 0)
+						changed = true;
+					if (w->pipe_done == w->pipe_size)
+						proc::wake(w, w->pipe_size);
+				}
+			}
+		}
+	}
+
+	// Read(fd, buffer, size, flags) on the read end: buffer is checked by the vfs.
+	sub read(var current: proc::Process*, var number: u32, var mode: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
+		if ((mode & std::fs::OpenMode.Read) == 0)
+			return std::FileErrors.NotReadable;
+		if (size == 0)
+			return 0;
+		var p: Pipe* = &g_pipes[number];
+		var n: u32 = take(p, cast<u8*>(buffer), size);
+		if (n > 0) {
+			wake_waiters(number);				// (room for a waiting writer)
+			return cast<i32>(n);
+		}
+		if (not p->writers)
+			return 0;							// the end: nobody can write any more
+		if ((flags & std::fs::ReadFlags.NoWait) != 0)
+			return std::SystemErrors.WouldBlock;
+		current->pipe_number = number;
+		current->pipe_writing = false;
+		current->pipe_buffer = buffer;
+		current->pipe_size = size;
+		current->pipe_done = 0;
+		proc::block_current(proc::BlockReason.Pipe);		// doesn't return: wake_waiters sets its rv
+		return 0;
+	}
+
+	// Write(fd, data, size) on the write end: data is checked by the vfs.
+	sub write(var current: proc::Process*, var number: u32, var mode: u32, var data: u32, var size: u32) -> i32 {
+		if ((mode & std::fs::OpenMode.Write) == 0)
+			return std::FileErrors.NotWritable;
+		var p: Pipe* = &g_pipes[number];
+		if (not p->readers)
+			return std::FileErrors.BrokenPipe;
+		var n: u32 = put(p, cast<const u8*>(data), size);
+		if (n > 0)
+			wake_waiters(number);				// (a waiting reader gets it; it may make room for the rest)
+		if (n < size)
+			n += put(p, cast<const u8*>(data + n), size - n);
+		if (n == size)
+			return cast<i32>(size);
+		if (not p->readers)
+			return n > 0 ? cast<i32>(n) : std::FileErrors.BrokenPipe;
+		current->pipe_number = number;
+		current->pipe_writing = true;
+		current->pipe_buffer = data;
+		current->pipe_size = size;
+		current->pipe_done = n;
+		proc::block_current(proc::BlockReason.Pipe);		// doesn't return: wake_waiters sets its rv
+		return 0;
+	}
+
+	// An end's last fd was closed (mode: which end). Its waiters learn it; with both ends closed the
+	// pipe is free again.
+	sub close(var number: u32, var mode: u32) {
+		var p: Pipe* = &g_pipes[number];
+		if ((mode & std::fs::OpenMode.Read) != 0)
+			p->readers = false;
+		else
+			p->writers = false;
+		wake_waiters(number);
+		if (not p->readers and not p->writers) {
+			g_pages.free(cast<u32>(p->buffer), 1);
+			p->used = false;
+			p->buffer = null;
+			p->count = 0;
+		}
+	}
+}

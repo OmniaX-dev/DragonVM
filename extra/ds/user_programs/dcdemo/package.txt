@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dcdemo
-version: 0.1.0-3
+version: 0.1.0-4
 summary: Shows what dcurses has: every widget, the themes, the mouse
 depends: libcore, libstd, dcurses
 install: programs/dcdemo.drx -> /bin/dcdemo
