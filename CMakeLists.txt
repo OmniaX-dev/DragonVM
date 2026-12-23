@@ -105,6 +105,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/assembler/AsmCode.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/DASMApp.cpp
@@ -162,6 +163,7 @@ list(APPEND CLIENT_SOURCE_FILES
 list(APPEND ASSEMBLER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/assembler_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/assembler/AsmCode.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/DASMApp.cpp
@@ -181,6 +183,7 @@ list(APPEND COMPILER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/assembler/AsmCode.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/IncludePreprocessor.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/DASMApp.cpp

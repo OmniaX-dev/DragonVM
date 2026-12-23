@@ -14,35 +14,38 @@ namespace dragon
 	namespace code
 	{
 		class IncludePreprocessor
-        {
-            public:
-                static std::vector<String> loadEntryFile(const String& filePath);
-                static std::vector<String> loadEntryLines(const std::vector<String>& lines, const String& directory);
+		{
+			public:
+				static std::vector<String> loadEntryFile(const String& filePath);
+				static std::vector<String> loadEntryLines(const std::vector<String>& lines, const String& directory);
 
-            private:
-                // Splits a file into lines and puts source markers in it (.srcfile once,
-                // .loc before each line that can be an instruction), unless it has its own
-                // (dsc's output).
-                static std::vector<String> __split_with_markers(const String& path, const String& source);
-                static bool __can_file_be_included(std::vector<String>& lines);
-                static bool __include_loop(void);
-                static std::vector<String> __finish(void);
-                static std::vector<String> __load_file(const String& filePath);
+			private:
+				// Splits a file into lines and puts source markers in it (.srcfile once,
+				// .loc before each line that can be an instruction), unless it has its own
+				// (dsc's output).
+				static std::vector<String> __split_with_markers(const String& path, const String& source);
+				// Takes its @guard line out: false if a file with that guard is in already.
+				static bool __can_file_be_included(std::vector<String>& lines);
+				static bool __include_loop(void);
+				static std::vector<String> __finish(void);
+				static std::vector<String> __load_file(const String& filePath);
 
-            private:
-                inline static std::vector<String> m_lines;
-                inline static std::vector<String> m_guards;
-                inline static String m_directory { "" };
-                inline static i32 m_nextSourceIndex { 0 };
-        };
+			private:
+				inline static std::vector<String> m_lines;
+				inline static std::vector<String> m_guards;
+				inline static String m_directory { "" };
+				inline static i32 m_nextSourceIndex { 0 };
+		};
 
+		// dasm: DragonVM's assembler (what dsc's output becomes a binary with). The source goes
+		// through these steps, in Assembler.cpp (the text) and AsmCode.cpp (the instructions):
+		// comments; @export; @group and @define; @struct; the sections (.data, .code, .load,
+		// .entry, .fixed, .header); the data; the code (labels, then each instruction); the
+		// labels used before they were defined; the image (a jmp to the entry, the data, the
+		// code). The binaries are what the first dasm (before its rewrite, Dec 2026) made, byte
+		// for byte, with its disassembly and its messages.
 		class Assembler
 		{
-			public: struct tDefine
-			{
-				String name;
-				String value;
-			};
 			public: struct tDisassemblyLine
 			{
 				u32 addr = 0;
@@ -57,52 +60,6 @@ namespace dragon
 				bool statement = false;
 				inline bool operator<(const tDisassemblyLine& second) const { return addr < second.addr; }
 				inline bool operator>(const tDisassemblyLine& second) const { return addr > second.addr; }
-			};
-			public: struct tSymbol
-			{
-				std::vector<ostd::UByte> bytes;
-				u32 address { 0 };
-			};
-			public: struct tLabel
-			{
-				std::vector<u32> references;	// offsets in the code of the (forward) references
-				u32 address { 0 };
-			};
-			public: struct tStructMember
-			{
-				String name;
-				std::vector<u8> data;
-				i32 position;
-				inline bool operator<(const tStructMember& second) const { return position < second.position; }
-				inline bool operator>(const tStructMember& second) const { return position > second.position; }
-			};
-			public: struct tStructDefinition
-			{
-				String name;
-				std::vector<tStructMember> members;
-				i32 size;
-			};
-			public: struct tExportSpec
-			{
-				String fileName { "" };
-				std::vector<String> lines;
-			};
-			// A source file of the program (.srcfile <index> <path>), saved in the disassembly.
-			public: struct tSourceFile
-			{
-				String path;
-				String text;
-				bool loaded { false };
-			};
-			public: enum class eOperandType
-			{
-				Register = 0,
-				Immediate,
-				DerefMemory,
-				DerefRegister,
-				Label,
-
-				Error
 			};
 
 			public: class Application
@@ -150,95 +107,15 @@ namespace dragon
 				// The .fixed values to report: dsc pads the image itself when it links libraries.
 				// The bytes of a .header (e.g. "KERNEL0_BOOT"); empty for an unknown name.
 				static ostd::ByteStream headerBytes(String name);
-				inline static void setFixedInfo(u32 size, u8 fill) { m_fixedSize = size; m_fixedFillValue = fill; }
+				static void setFixedInfo(u32 size, u8 fill);
 				// dsc links libraries after the assembly: their size (with alignment) goes in the report.
-				inline static void setLibrariesInfo(u32 size) { m_librariesSize = size; m_programSize += size; }
+				static void setLibrariesInfo(u32 size);
 				// After an assembly: every label and data symbol (without '$') and its address.
 				static std::vector<std::pair<std::string, u32>> symbolAddresses(void);
 
 			private:
 				static ostd::ByteStream assemble(const std::vector<String>& sourceLines);
-				static void insertHeader(void);
-
-				static void removeComments(void);
-				static void replaceDefines(void);
-				static void replaceGroupDefines(void);
-				static void parseStructures(void);
-				static void parseStructInstances(void);
-
-				static void parseExportSpecifications(void);
-				static void createExports(void);
-				static void replaceExportBuiltinVars(void);
-				static void createExportFiles(void);
-				static void saveCurrentStageToFile(void);
-
-				static void parseSections(void);
-				// .srcfile / .loc lines (false if the line is something else).
-				static bool parseSourceMarker(const String& line, bool inCode);
-				static void parseDataSection(void);
-				static void parseCodeSection(void);
-
-				static void parseDebugOperands(String line);
-				static void parse0Operand(String line);
-				static void parse1Operand(String line);
-				static void parse2Operand(String line);
-				static void parse3Operand(String line);
-				static void combineDataAndCode(void);
-
-				static String replaceSymbols(String line);
-				static void replaceLabelRefs(void);
-				static eOperandType parseOperand(String op, i32& outOp);
-				// An extfpu immediate: a number (1.5, -2, 1e-3, 2.5f, inf, -inf, nan), as the bits
-				// of the f32 it rounds to, or 0x... (the bits themselves). False if it isn't one.
-				static bool parseFloatImmediate(String op, i32& outBits);
-				// extfpu mnemonics (true if the line was one).
-				static bool parseFpu1Operand(const String& line, const String& inst, const String& op);
-				// extsys (dragon2): cas, xchg, xadd, fence, pause, wfi, coreid. false: not one of them.
-				static bool parseSys(const String& line);
-				static bool parseFpu2Operand(const String& line, const String& inst, const String& op1, const String& op2);
-				// Appends a 32-bit word (big endian) to the code.
-				static void pushWord(i32 word);
-				// Appends a 16-bit value (big endian) to the code.
-				static void pushHalf(i32 half);
-				static u8 parseRegister(String op);
-
-			private:
-				inline static String m_rawSource { "" };
-				inline static ostd::ByteStream m_code;
-
-				inline static std::vector<String> m_lines;
-				inline static std::vector<String> m_rawDataSection;
-				inline static std::vector<String> m_rawCodeSection;
-
-				inline static std::unordered_map<String, tSymbol> m_symbolTable;
-				inline static std::unordered_map<String, tLabel> m_labelTable;
-				// $label in a data list naming a code label (a sub's address in a table): patched once
-				// the code's labels have their addresses (entry: the data symbol, offset: in its bytes).
-				struct tCodeDataRef { String entry; u32 offset; String target; String line; };
-				inline static std::vector<tCodeDataRef> m_codeDataRefs;
-
-				inline static u32 m_fixedSize { 0 };
-				inline static u32 m_librariesSize { 0 };
-				inline static u8 m_fixedFillValue { 0x00 };
-				inline static u32 m_loadAddress { 0x00000000 };
-				inline static u32 m_currentDataAddr { 0x00000000 };
-				inline static u32 m_dataSize { 0x00000000 };
-				inline static u32 m_programSize { 0x00000000 };
-				inline static String m_entry_lbl { "" };
-				inline static String m_headerStr { "" };
-
-				inline static std::vector<tStructDefinition> m_structDefs;
-				inline static std::vector<tDisassemblyLine> m_disassembly;
-				inline static std::map<i32, tSourceFile> m_sourceFiles;
-				// The location the next instructions get (from the last .loc marker).
-				inline static i32 m_locFile { -1 };
-				inline static i32 m_locLine { 0 };
-				inline static u8 m_locInline { 0 };
-				inline static bool m_locStatement { false };
-
-				inline static std::unordered_map<String, tExportSpec> m_exports;
-
-				inline static ostd::ConsoleOutputHandler out;
+				inline static ostd::ConsoleOutputHandler out;		// (dasm's messages)
 
 			public:
 				// Every program starts with a jump to its entry point (opcode + 32-bit address).

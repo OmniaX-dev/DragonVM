@@ -1,15 +1,18 @@
 #include "Assembler.hpp"
+#include "AsmText.hpp"
 #include "../tools/Files.hpp"
 
-#include <ostd/io/File.hpp>
-#include <ostd/io/FileSystem.hpp>
 #include <algorithm>
 #include <cstdlib>
+
+// @include <file> and @guard <name>, and the source markers of the files (.srcfile, .loc).
 
 namespace dragon
 {
 	namespace code
 	{
+		using namespace text;
+
 		std::vector<String> IncludePreprocessor::loadEntryFile(const String& filePath)
 		{
 			m_guards.clear();
@@ -18,12 +21,12 @@ namespace dragon
 			m_nextSourceIndex = 0;
 			m_lines = __load_file(filePath);
 
-			if (m_lines.size() == 0) return {  }; //TODO: Error
+			if (m_lines.size() == 0) return {  };
 			if (filePath.contains("/"))
 				m_directory = filePath.new_substr(0, filePath.lastIndexOf("/") + 1);
 			if (!__can_file_be_included(m_lines))
-				return {  }; //TODO: Error
-			if (!__include_loop()) return {  }; //TODO: Error
+				return {  };
+			if (!__include_loop()) return {  };
 			return __finish();
 		}
 
@@ -36,9 +39,9 @@ namespace dragon
 			m_nextSourceIndex = 0;
 			for (auto& line : m_lines)
 			{
-				String lineEdit = line.new_trim();
-				if (lineEdit.startsWith(".srcfile "))
-					m_nextSourceIndex = std::max(m_nextSourceIndex, cast<i32>(std::atoi(lineEdit.new_substr(9).cpp_str().c_str())) + 1);
+				const std::string_view t = trimmed(line.cpp_str());
+				if (startsWith(t, ".srcfile "))
+					m_nextSourceIndex = std::max(m_nextSourceIndex, cast<i32>(std::atoi(std::string(t.substr(9)).c_str())) + 1);
 			}
 			if (m_directory != "" && !m_directory.endsWith("/"))
 				m_directory.add("/");
@@ -51,73 +54,64 @@ namespace dragon
 
 		std::vector<String> IncludePreprocessor::__finish(void)
 		{
-			std::vector<String> newLines;
+			// The lines that aren't blank.
+			std::vector<String> lines;
+			lines.reserve(m_lines.size());
 			for (auto& line : m_lines)
 			{
-				String lineEdit = line.new_trim();
-				if (lineEdit != "")
-					newLines.push_back(line);
+				if (!trimmed(line.cpp_str()).empty())
+					lines.push_back(std::move(line));
 			}
-			m_lines.clear();
-			m_lines = newLines;
+			m_lines = std::move(lines);
 			return m_lines;
 		}
 
 		bool IncludePreprocessor::__can_file_be_included(std::vector<String>& lines)
 		{
-			String guard_name = "";
+			std::string guard;
 			for (auto& line : lines)
 			{
-				String lineEdit = line.new_trim();
-				if (lineEdit.new_toLower().startsWith("@guard "))
+				const std::string_view t = trimmed(line.cpp_str());
+				if (startsWithNoCase(t, "@guard "))
 				{
-					guard_name = lineEdit.new_substr(7).trim();
+					guard = trimmedCopy(t.substr(7));
 					line = "";
 					break;
 				}
 			}
-			if (guard_name == "") return true;
-			for (auto& guard : m_guards)
+			if (guard.empty()) return true;
+			for (auto& other : m_guards)
 			{
-				if (guard == guard_name)
+				if (other.cpp_str() == guard)
 					return false;
 			}
-			m_guards.push_back(guard_name);
+			m_guards.push_back(String(guard));
 			return true;
 		}
 
 		bool IncludePreprocessor::__include_loop(void)
 		{
-			std::vector<String> lines = m_lines;
-			bool included = false;
-			do
+			// Each @include <file> is replaced with the file's lines (whose own @includes come next).
+			// A file that is already in (its @guard) stops the includes there, as it always did.
+			std::vector<String>& lines = m_lines;
+			for (size_t i = 0; i < lines.size(); i++)
 			{
-				included = false;
-				u32 i = 0;
-				for ( ; i < lines.size(); i++)
-				{
-					String line = lines[i];
-					line.trim();
-					if (line.new_toLower().startsWith("@include") && line.len() > 8)
-					{
-						line.substr(8).trim();
-						if (!line.startsWith("<") || !line.endsWith(">"))
-							return false;
-						line.substr(1, line.len() - 1).trim();
-						auto file_lines = __load_file(line);
-						if (file_lines.size() == 0)
-							return false;
-						lines.erase(lines.begin() + i);
-						if (__can_file_be_included(file_lines))
-						{
-							lines.insert(lines.begin() + i, file_lines.begin(), file_lines.end());
-							included = true;
-						}
-						break;
-					}
-				}
-			} while(included);
-			m_lines = lines;
+				const std::string_view t = trimmed(lines[i].cpp_str());
+				if (!(startsWithNoCase(t, "@include") && t.size() > 8))
+					continue;
+				std::string_view name = trimmed(t.substr(8));
+				if (!startsWith(name, "<") || !endsWith(name, ">"))
+					return false;
+				name = trimmed(name.substr(1, name.size() - 2));
+				auto fileLines = __load_file(String(std::string(name)));
+				if (fileLines.size() == 0)
+					return false;
+				lines.erase(lines.begin() + cast<i64>(i));
+				if (!__can_file_be_included(fileLines))
+					break;
+				lines.insert(lines.begin() + cast<i64>(i), std::make_move_iterator(fileLines.begin()), std::make_move_iterator(fileLines.end()));
+				i--;			// (the file's first line is next)
+			}
 			return true;
 		}
 
@@ -127,7 +121,7 @@ namespace dragon
 			// be an instruction: not a directive, a label, a data symbol, a comment, or inside a
 			// @group / @struct / @raw_export block. The assembler keeps the markers of the code
 			// section only (see Assembler::parseSourceMarker).
-			const std::string text = source.cpp_str();
+			const std::string& text = source.cpp_str();
 			const bool hasMarkers = (text.find(".srcfile ") != std::string::npos);
 			const i32 index = m_nextSourceIndex;
 			std::vector<String> lines;
@@ -137,7 +131,7 @@ namespace dragon
 				lines.push_back(String(".srcfile ").add(index).add(" ").add(path));
 			}
 			i32 lineNr = 0;
-			String blockEnd = "";
+			const char* blockEnd = nullptr;
 			size_t start = 0;
 			while (start <= text.size())
 			{
@@ -145,10 +139,11 @@ namespace dragon
 				if (end == std::string::npos)
 					end = text.size();
 				lineNr++;
-				String line = String(text.substr(start, end - start)).replaceAll("\t", "    ");
+				std::string line = text.substr(start, end - start);
+				replaceAll(line, "\t", "    ");
 				start = end + 1;
-				String trimmed = line.new_trim();
-				if (trimmed == "")
+				const std::string_view t = trimmed(line);
+				if (t.empty())
 				{
 					if (end == text.size())
 						break;
@@ -156,21 +151,20 @@ namespace dragon
 				}
 				if (!hasMarkers)
 				{
-					const String lower = trimmed.new_toLower();
-					if (blockEnd != "")
+					if (blockEnd != nullptr)
 					{
-						if (lower.startsWith(blockEnd))
-							blockEnd = "";
+						if (startsWithNoCase(t, blockEnd))
+							blockEnd = nullptr;
 					}
-					else if (lower.startsWith("@group ") || lower.startsWith("@struct "))
+					else if (startsWithNoCase(t, "@group ") || startsWithNoCase(t, "@struct "))
 						blockEnd = "@end";
-					else if (lower.startsWith("@raw_export_start "))
+					else if (startsWithNoCase(t, "@raw_export_start "))
 						blockEnd = "@raw_export_end";
-					else if (!trimmed.startsWith("@") && !trimmed.startsWith(".") && !trimmed.startsWith("$") && !trimmed.startsWith("##")
-							&& !(trimmed.endsWith(":") && !trimmed.contains(" ") && !trimmed.contains(",")))
+					else if (!startsWith(t, "@") && !startsWith(t, ".") && !startsWith(t, "$") && !startsWith(t, "##")
+							&& !(endsWith(t, ":") && !contains(t, ' ') && !contains(t, ',')))
 						lines.push_back(String(".loc ").add(index).add(" ").add(lineNr));
 				}
-				lines.push_back(line);
+				lines.push_back(String(line));
 				if (end == text.size())
 					break;
 			}
@@ -192,8 +186,7 @@ namespace dragon
 					return __split_with_markers(there, String(text));
 			}
 
-			return { }; //TODO: Error
+			return { };
 		}
-
 	}
 }
