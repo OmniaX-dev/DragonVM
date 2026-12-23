@@ -13,6 +13,9 @@ namespace dragon
 	namespace hw
 	{
 		// Byte / word access to a plain ByteStream, pushing `errorCode` when out of bounds.
+		// A device's registers in a ByteStream. Atomic bytes and words (bytes::load8...): the devices
+		// that the cores use without the device lock (the CPU control, the core-local page, the timer)
+		// are safe from several threads with them.
 		static i8 stream_read8(ostd::ByteStream& data, u32 addr, u64 errorCode, const char* device)
 		{
 			if (addr >= data.size())
@@ -20,13 +23,13 @@ namespace dragon
 				data::ErrorHandler::pushError(errorCode, String("Invalid Byte ").add(device).add(" location at address: ").add(String::getHexStr(addr, true, 4)));
 				return 0;
 			}
-			return data[addr];
+			return cast<i8>(bytes::load8(data.data() + addr));
 		}
 
 		static i32 stream_read32(ostd::ByteStream& data, u32 addr, u64 errorCode, const char* device)
 		{
 			i32 value = 0;
-			if (!bytes::read32(data, addr, value))
+			if (!bytes::atomic_read32(data, addr, value))
 				data::ErrorHandler::pushError(errorCode, String("Invalid Word ").add(device).add(" location at address: ").add(String::getHexStr(addr, true, 4)));
 			return value;
 		}
@@ -38,13 +41,13 @@ namespace dragon
 				data::ErrorHandler::pushError(errorCode, String("Invalid Byte ").add(device).add(" location at address: ").add(String::getHexStr(addr, true, 4)));
 				return 0;
 			}
-			data[addr] = value;
+			bytes::store8(data.data() + addr, cast<u8>(value));
 			return value;
 		}
 
 		static i32 stream_write32(ostd::ByteStream& data, u32 addr, i32 value, u64 errorCode, const char* device)
 		{
-			if (!bytes::write32(data, addr, value))
+			if (!bytes::atomic_write32(data, addr, value))
 			{
 				data::ErrorHandler::pushError(errorCode, String("Invalid Word ").add(device).add(" location at address: ").add(String::getHexStr(addr, true, 4)));
 				return 0;
@@ -164,7 +167,7 @@ namespace dragon
 				m_unixStart = m_fixedUnixStart;
 			else
 				m_unixStart = cast<u32>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-			bytes::write32(m_data, tRegisters::UnixTime, cast<i32>(m_unixStart));
+			bytes::atomic_write32(m_data, tRegisters::UnixTime, cast<i32>(m_unixStart));
 		}
 
 		void VirtualTimer::setUnixTime(u32 seconds)
@@ -172,13 +175,13 @@ namespace dragon
 			m_fixedUnixTime = true;
 			m_fixedUnixStart = seconds;
 			m_unixStart = seconds - getMilliseconds() / 1000;
-			bytes::write32(m_data, tRegisters::UnixTime, cast<i32>(seconds));
+			bytes::atomic_write32(m_data, tRegisters::UnixTime, cast<i32>(seconds));
 		}
 
 		u32 VirtualTimer::getUnixTime(void) const
 		{
 			i32 t = 0;
-			bytes::read32(m_data, tRegisters::UnixTime, t);
+			bytes::atomic_read32(m_data, tRegisters::UnixTime, t);
 			return cast<u32>(t);
 		}
 
@@ -192,42 +195,42 @@ namespace dragon
 		u64 VirtualTimer::getCycles(void) const
 		{
 			i32 high = 0, low = 0;
-			bytes::read32(m_data, tRegisters::CyclesHigh, high);
-			bytes::read32(m_data, tRegisters::CyclesLow, low);
+			bytes::atomic_read32(m_data, tRegisters::CyclesHigh, high);
+			bytes::atomic_read32(m_data, tRegisters::CyclesLow, low);
 			return (cast<u64>(cast<u32>(high)) << 32) | cast<u32>(low);
 		}
 
 		u32 VirtualTimer::getMilliseconds(void) const
 		{
 			i32 ms = 0;
-			bytes::read32(m_data, tRegisters::Milliseconds, ms);
+			bytes::atomic_read32(m_data, tRegisters::Milliseconds, ms);
 			return cast<u32>(ms);
 		}
 
 		void VirtualTimer::cycleStep(void)
 		{
 			const u64 cycles = getCycles() + 1;
-			bytes::write32(m_data, tRegisters::CyclesHigh, cast<i32>(cast<u32>(cycles >> 32)));
-			bytes::write32(m_data, tRegisters::CyclesLow, cast<i32>(cast<u32>(cycles)));
+			bytes::atomic_write32(m_data, tRegisters::CyclesHigh, cast<i32>(cast<u32>(cycles >> 32)));
+			bytes::atomic_write32(m_data, tRegisters::CyclesLow, cast<i32>(cast<u32>(cycles)));
 			u64 ms = 0;
 			if (m_source == eTimeSource::MachineTime)
 				ms = cycles * 1000 / m_clockRate;
 			else
 				ms = cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_wallStart).count());
 			const u32 now = cast<u32>(ms);
-			bytes::write32(m_data, tRegisters::Milliseconds, cast<i32>(now));
-			bytes::write32(m_data, tRegisters::UnixTime, cast<i32>(m_unixStart + cast<u32>(ms / 1000)));
+			bytes::atomic_write32(m_data, tRegisters::Milliseconds, cast<i32>(now));
+			bytes::atomic_write32(m_data, tRegisters::UnixTime, cast<i32>(m_unixStart + cast<u32>(ms / 1000)));
 			i32 interval = 0;
-			bytes::read32(m_data, tRegisters::InterruptInterval, interval);
+			bytes::atomic_read32(m_data, tRegisters::InterruptInterval, interval);
 			if (interval != 0)
 			{
 				i32 next = 0;
-				bytes::read32(m_data, tRegisters::NextInterrupt, next);
+				bytes::atomic_read32(m_data, tRegisters::NextInterrupt, next);
 				if (cast<i32>(now - cast<u32>(next)) >= 0)		// (right across the wrap)
 				{
 					// Skipped while its previous handler is still running (as the VSync).
 					DragonRuntime::raiseInterruptEverywhere(data::InterruptCodes::Timer, true);		// (each core has its tick)
-					bytes::write32(m_data, tRegisters::NextInterrupt, cast<i32>(now + cast<u32>(interval)));
+					bytes::atomic_write32(m_data, tRegisters::NextInterrupt, cast<i32>(now + cast<u32>(interval)));
 				}
 			}
 		}
@@ -257,8 +260,8 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write the Timer's interrupt interval in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
 				}
-				bytes::write32(m_data, tRegisters::InterruptInterval, value);
-				bytes::write32(m_data, tRegisters::NextInterrupt, cast<i32>(getMilliseconds() + cast<u32>(value)));
+				bytes::atomic_write32(m_data, tRegisters::InterruptInterval, value);
+				bytes::atomic_write32(m_data, tRegisters::NextInterrupt, cast<i32>(getMilliseconds() + cast<u32>(value)));
 				return value;
 			}
 			data::ErrorHandler::pushError(data::ErrorCodes::Timer_WriteAttempt, String("Attempting to write word to the Timer (read-only). Address: ").add(String::getHexStr(addr, true, 4)));
@@ -300,24 +303,24 @@ namespace dragon
 		u32 VirtualCPUControl::get(u32 reg, u32 core) const
 		{
 			i32 value = 0;
-			bytes::read32(m_data, reg + (core < m_cores ? core : 0) * tRegisters::BankSize, value);
+			bytes::atomic_read32(m_data, reg + (core < m_cores ? core : 0) * tRegisters::BankSize, value);
 			return cast<u32>(value);
 		}
 
 		void VirtualCPUControl::set(u32 reg, u32 value, u32 core)
 		{
-			bytes::write32(m_data, reg + (core < m_cores ? core : 0) * tRegisters::BankSize, cast<i32>(value));
+			bytes::atomic_write32(m_data, reg + (core < m_cores ? core : 0) * tRegisters::BankSize, cast<i32>(value));
 		}
 
 		void VirtualCPUControl::update_registers(void)
 		{
 			const auto& cpu = DragonRuntime::running();
 			const u32 at = bank();
-			bytes::write32(m_data, at + tRegisters::Mode, cpu.isSupervisor() ? 1 : 0);
+			bytes::atomic_write32(m_data, at + tRegisters::Mode, cpu.isSupervisor() ? 1 : 0);
 			if (!m_multicore)
 				return;
-			bytes::write32(m_data, at + tRegisters::CoreID, cast<i32>(cpu.getCoreIndex()));
-			bytes::write32(m_data, at + tRegisters::CoreCount, cast<i32>(m_cores));
+			bytes::atomic_write32(m_data, at + tRegisters::CoreID, cast<i32>(cpu.getCoreIndex()));
+			bytes::atomic_write32(m_data, at + tRegisters::CoreCount, cast<i32>(m_cores));
 		}
 
 		bool VirtualCPUControl::check_write(u32 addr, const char* what)
@@ -344,10 +347,8 @@ namespace dragon
 						: String("StartCore: core ").add(value).add(value == 0 ? " is the boot core (only cores 1 and on can be started)." : " can't start itself."));
 					return;
 				}
-				const u32 sp = get(tRegisters::StartSP, from);
-				set(tRegisters::KernelStackTop, sp, value);
-				set(tRegisters::KernelStackSize, get(tRegisters::StartStackSize, from), value);
-				DragonRuntime::core(value).start(get(tRegisters::StartIP, from), sp);
+				// (its own thread starts it, if the cores run in threads of their own)
+				DragonRuntime::startCore(value, get(tRegisters::StartIP, from), get(tRegisters::StartSP, from), get(tRegisters::StartStackSize, from));
 			}
 			else if (reg == tRegisters::SendIPI)
 			{
@@ -987,6 +988,7 @@ namespace dragon
 
 			i8 Disk::write8(u32 addr, i8 value)
 			{
+				m_attention.store(true, std::memory_order_release);
 				if (addr >= tRegisters::FirstReadOnly)
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_ControllerWriteFailed, "Attempt to write byte to ReadOnly part of HardDrive Controller");
@@ -999,11 +1001,14 @@ namespace dragon
 				}
 				if (addr == tRegisters::DiskSelector)
 					update_selected();
+				if (m_stepOnSignal && addr == tRegisters::Signal)
+					cycleStep();
 				return value;
 			}
 
 			i32 Disk::write32(u32 addr, i32 value)
 			{
+				m_attention.store(true, std::memory_order_release);
 				if (addr + 3 >= tRegisters::FirstReadOnly)
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::HardDrive_ControllerWriteFailed, "Attempt to write word to ReadOnly part of HardDrive Controller");
@@ -1016,6 +1021,8 @@ namespace dragon
 				}
 				if (addr <= tRegisters::DiskSelector)
 					update_selected();
+				if (m_stepOnSignal && addr <= tRegisters::Signal && tRegisters::Signal < addr + 4)
+					cycleStep();
 				return value;
 			}
 
@@ -1246,6 +1253,7 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::Graphics_MemoryWriteFailed, "Failed to write byte to Graphics Memory");
 					return 0;
 				}
+				signal_written(addr, 1);
 				return value;
 			}
 
@@ -1256,7 +1264,19 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::Graphics_MemoryWriteFailed, "Failed to write word to Graphics Memory");
 					return 0;
 				}
+				signal_written(addr, 4);
 				return value;
+			}
+
+			void Graphics::signal_written(u32 addr, u32 size)
+			{
+				const u32 signal = VirtualDisplay::tRegisters::Signal;
+				if (!m_signalHandler || addr > signal || addr + size <= signal)
+					return;
+				i8 value = 0;
+				m_videoMemory.r_Byte(signal, value);
+				if (cast<u8>(value) != VirtualDisplay::tSignalValues::Continue)
+					m_signalHandler();
 			}
 
 			bool Graphics::readFlag(u8 flg)
@@ -1510,7 +1530,8 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::CMOS_InvalidAddress, String("Invalid Byte CMOS location at address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
 				}
-				return m_data[addr];
+				// (every core reads it before each instruction, without the device lock)
+				return cast<i8>(bytes::load8(m_data.data() + addr));
 			}
 
 			i32 CMOS::read32(u32 addr)
@@ -1521,7 +1542,7 @@ namespace dragon
 					return 0;
 				}
 				i32 value = 0;
-				if (!bytes::read32(m_data, addr, value))
+				if (!bytes::atomic_read32(m_data, addr, value))
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::CMOS_InvalidAddress, String("Invalid Word CMOS location at address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
@@ -1546,7 +1567,7 @@ namespace dragon
 					data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_SupervisorRequired, String("Attempting to write byte to CMOS in user mode. Address: ").add(String::getHexStr(addr, true, 4)));
 					return 0;
 				}
-				m_data[addr] = value;
+				bytes::store8(m_data.data() + addr, cast<u8>(value));
 				m_dataFile.seekp(addr);
 				m_dataFile.write((char*)(&value), sizeof(value));
 				m_dataFile.flush();

@@ -4,6 +4,7 @@
 #include <ostd/data/Bitfields.hpp>
 #include <ostd/utils/Time.hpp>
 #include <functional>
+#include <atomic>
 #include "IMemoryDevice.hpp"
 
 #include  "../tools/GlobalData.hpp"
@@ -100,7 +101,7 @@ namespace dragon
 				inline u8 getCoreIndex(void) const { return m_core; }
 				// A parked core runs nothing (the others, after a reset). start(): from ip, in
 				// supervisor mode, with interrupts disabled, SP and FP at sp.
-				inline bool isParked(void) const { return m_parked; }
+				inline bool isParked(void) const { return m_parked.load(std::memory_order_acquire); }
 				void start(u32 ip, u32 sp);
 				// wfi: no instruction until an interrupt is taken.
 				inline void waitForInterrupt(void) { m_waiting = true; }
@@ -108,9 +109,18 @@ namespace dragon
 				// Runs nothing now: parked, halted, or waiting.
 				inline bool isIdle(void) const { return m_parked || m_halt || m_waiting; }
 				// A hardware interrupt for this core while another one runs: taken before this
-				// one's next instruction (as if it had come between two instructions).
-				inline void postInterrupt(u8 code) { m_pending[code >> 3] |= cast<u8>(1 << (code & 7)); m_hasPending = true; if (m_waiting && readFlag(data::Flags::InterruptsEnabled)) m_waiting = false; }
-				inline bool isInterruptPending(u8 code) const { return (m_pending[code >> 3] & (1 << (code & 7))) != 0; }
+				// one's next instruction (as if it had come between two instructions). Safe from any
+				// thread (the parallel cores: then the wake hook wakes the core's thread, which takes
+				// it). onlyIfIdle: dropped if, when it's taken, a handler of it still runs (the
+				// timer's rule, for a core in another thread).
+				void postInterrupt(u8 code, bool onlyIfIdle = false);
+				inline bool isInterruptPending(u8 code) const { return (m_pending[code >> 3].load(std::memory_order_acquire) & (1 << (code & 7))) != 0; }
+				// Something was posted that isn't taken yet.
+				inline bool hasPendingInterrupt(void) const { return m_hasPending.load(std::memory_order_acquire); }
+				// While the cores run in threads of their own: called by postInterrupt (from any
+				// thread), to wake the core's thread. nullptr: one thread runs all the cores.
+				using WakeHook = void (*)(VirtualCPU& core);
+				inline static void setWakeHook(WakeHook hook) { s_wakeHook = hook; }
 
 				// Runs one instruction. In user mode, an error it causes becomes a fault when the
 				// fault's vector is enabled (the error is then dropped and the handler runs).
@@ -205,10 +215,14 @@ namespace dragon
 				u32 m_currentOffset { 0x0000 };
 
 				u8 m_core { 0 };
-				bool m_parked { false };
+				std::atomic<bool> m_parked { false };	// (other cores' threads look: SendIPI)
 				bool m_waiting { false };
-				u8 m_pending[32] { };
-				bool m_hasPending { false };
+				// Posted interrupts, a bit for each vector (other threads post them), and those that
+				// are dropped if a handler of theirs still runs when they're taken.
+				std::atomic<u8> m_pending[32] { };
+				std::atomic<u8> m_pendingIfIdle[32] { };
+				std::atomic<bool> m_hasPending { false };
+				inline static WakeHook s_wakeHook { nullptr };
 
 				data::CPUExtension* m_extensions[16];
 				data::CPUExtension* m_currentExtension { nullptr };

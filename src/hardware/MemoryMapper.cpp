@@ -16,10 +16,11 @@ namespace dragon
 		{
 			addr &= data::AddressMask;
 			data::ErrorHandler::currentAddress = addr;
-			if (m_userChecks && !user_allowed(addr, 1, false)) return 0x00;
+			if (s_userChecks && !user_allowed(addr, 1, false)) return 0x00;
 			auto region = findRegion(addr);
 			if (region == nullptr) return 0x00;
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
+			DeviceLock lock(region->locked);
 			return region->device->read8(finalAddr);
 		}
 
@@ -27,12 +28,13 @@ namespace dragon
 		{
 			addr &= data::AddressMask;
 			data::ErrorHandler::currentAddress = addr;
-			if (m_userChecks && !user_allowed(addr, 2, false)) return 0x0000;
+			if (s_userChecks && !user_allowed(addr, 2, false)) return 0x0000;
 			auto region = findRegion(addr);
 			if (region == nullptr) return 0x0000;
 			if (cast<u64>(addr) + 1 > region->endAddress)
 				return IMemoryDevice::read16(addr);
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
+			DeviceLock lock(region->locked);
 			return region->device->read16(finalAddr);
 		}
 
@@ -40,12 +42,13 @@ namespace dragon
 		{
 			addr &= data::AddressMask;
 			data::ErrorHandler::currentAddress = addr;
-			if (m_userChecks && !user_allowed(addr, 2, true)) return 0x0000;
+			if (s_userChecks && !user_allowed(addr, 2, true)) return 0x0000;
 			auto region = findRegion(addr);
 			if (region == nullptr) return 0x0000;
 			if (cast<u64>(addr) + 1 > region->endAddress)
 				return IMemoryDevice::write16(addr, value);
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
+			DeviceLock lock(region->locked);
 			return region->device->write16(finalAddr, value);
 		}
 
@@ -53,7 +56,7 @@ namespace dragon
 		{
 			addr &= data::AddressMask;
 			data::ErrorHandler::currentAddress = addr;
-			if (m_userChecks && !user_allowed(addr, 4, false)) return 0x00000000;
+			if (s_userChecks && !user_allowed(addr, 4, false)) return 0x00000000;
 			auto region = findRegion(addr);
 			if (region == nullptr) return 0x00000000;
 			if (cast<u64>(addr) + 3 > region->endAddress)
@@ -62,6 +65,7 @@ namespace dragon
 				return IMemoryDevice::read32(addr);
 			}
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
+			DeviceLock lock(region->locked);
 			return region->device->read32(finalAddr);
 		}
 
@@ -69,10 +73,11 @@ namespace dragon
 		{
 			addr &= data::AddressMask;
 			data::ErrorHandler::currentAddress = addr;
-			if (m_userChecks && !user_allowed(addr, 1, true)) return 0x00;
+			if (s_userChecks && !user_allowed(addr, 1, true)) return 0x00;
 			auto region = findRegion(addr);
 			if (region == nullptr) return 0x00;
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
+			DeviceLock lock(region->locked);
 			return region->device->write8(finalAddr, value);
 		}
 
@@ -80,19 +85,66 @@ namespace dragon
 		{
 			addr &= data::AddressMask;
 			data::ErrorHandler::currentAddress = addr;
-			if (m_userChecks && !user_allowed(addr, 4, true)) return 0x00000000;
+			if (s_userChecks && !user_allowed(addr, 4, true)) return 0x00000000;
 			auto region = findRegion(addr);
 			if (region == nullptr) return 0x00000000;
 			if (cast<u64>(addr) + 3 > region->endAddress)
 				return IMemoryDevice::write32(addr, value);
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
+			DeviceLock lock(region->locked);
 			return region->device->write32(finalAddr, value);
 		}
 
-		void MemoryMapper::mapDevice(IMemoryDevice& device, u32 startAddr, u32 endAddr, bool remap, String name)
+		void MemoryMapper::mapDevice(IMemoryDevice& device, u32 startAddr, u32 endAddr, bool remap, String name, bool locked)
 		{
-			m_regions.push_back({ &device, startAddr, endAddr, remap, name });
-			m_lastRegion = nullptr;
+			m_regions.push_back({ &device, startAddr, endAddr, remap, name, locked });
+			s_lastRegion = nullptr;
+		}
+
+		bool MemoryMapper::atomic32(u32 addr, eAtomic op, u32 a, u32 b, u32& old)
+		{
+			addr &= data::AddressMask;
+			data::ErrorHandler::currentAddress = addr;
+			auto l_result = [op, a, b](u32 value) -> u32 {
+				switch (op)
+				{
+					case eAtomic::CompareExchange: return (value == a ? b : value);
+					case eAtomic::Exchange: return a;
+					default: return value + a;
+				}
+			};
+			if (s_userChecks)
+			{
+				if (!user_allowed(addr, 4, false))
+					return false;
+				// Not writable: only a cas that fails is allowed (it doesn't write). Nothing else
+				// can write the word without the permission either, so the read and the check are one step.
+				if (!user_allowed_quiet(addr, 4, true))
+				{
+					old = cast<u32>(read32(addr));
+					if (op == eAtomic::CompareExchange && old != a)
+						return true;
+					return user_allowed(addr, 4, true);		// (the error)
+				}
+			}
+			tMemoryRegion* region = findRegion(addr);
+			if (region == nullptr)
+				return false;
+			const size_t errors = data::ErrorHandler::count();
+			if (cast<u64>(addr) + 3 <= region->endAddress && region->device->atomic32(region->remap ? addr - region->startAddress : addr, op, a, b, old))
+				return data::ErrorHandler::count() == errors;
+			if (data::ErrorHandler::count() > errors)
+				return false;
+			// A device: read and written under the device lock (which every other core's access to
+			// it takes too). Without parallel cores, one core runs at a time anyway.
+			DeviceLock lock;
+			old = cast<u32>(read32(addr));
+			if (data::ErrorHandler::count() > errors)
+				return false;
+			const u32 value = l_result(old);
+			if (op != eAtomic::CompareExchange || old == a)
+				write32(addr, cast<i32>(value));			// (a cas that failed doesn't write)
+			return data::ErrorHandler::count() == errors;
 		}
 
 		String MemoryMapper::getMemoryRegionName(u32 address)
@@ -143,7 +195,7 @@ namespace dragon
 			const u32 finalAddr = (region->remap ? addr - region->startAddress : addr);
 			if (stream == nullptr || finalAddr >= stream->size())
 				return 0;
-			return cast<u8>((*stream)[finalAddr]);
+			return bytes::load8(stream->data() + finalAddr);		// (the CPU reads the interrupt vector with it, on every core)
 		}
 
 		u32 MemoryMapper::peek32(u32 addr)
@@ -206,16 +258,23 @@ namespace dragon
 			return reinterpret_cast<u8*>(bytes);
 		}
 
-		bool MemoryMapper::user_allowed(u32 addr, u32 size, bool write)
+		bool MemoryMapper::user_allowed_quiet(u32 addr, u32 size, bool write)
 		{
 			const u8 need = (write ? PermissionWrite : PermissionRead);
-			auto l_allowed = [this, need](u32 a) -> bool {
-				if (m_permissionMap == nullptr)
+			auto l_allowed = [need](u32 a) -> bool {
+				if (s_permissionMap == nullptr)
 					return false;
 				const u32 page = (a & data::AddressMask) >> PageShift;
-				return ((m_permissionMap[page >> 2] >> ((page & 3) * 2)) & need) != 0;
+				// (the kernel may change the map on another core meanwhile)
+				const u8 bits = __atomic_load_n(&s_permissionMap[page >> 2], __ATOMIC_RELAXED);
+				return ((bits >> ((page & 3) * 2)) & need) != 0;
 			};
-			if (l_allowed(addr) && (size == 1 || l_allowed(addr + size - 1)))
+			return l_allowed(addr) && (size == 1 || l_allowed(addr + size - 1));
+		}
+
+		bool MemoryMapper::user_allowed(u32 addr, u32 size, bool write)
+		{
+			if (user_allowed_quiet(addr, size, write))
 				return true;
 			data::ErrorHandler::pushError(data::ErrorCodes::AccessViolation_PageProtection, String("User mode ").add(write ? "write to" : "read from").add(" a protected page (the permission map) at address: ").add(String::getHexStr(addr, true, 4)));
 			return false;
@@ -224,13 +283,13 @@ namespace dragon
 		MemoryMapper::tMemoryRegion* MemoryMapper::findRegion(u32 address, bool pushError)
 		{
 			// Most accesses hit the same region as the previous one (the RAM).
-			if (m_lastRegion != nullptr && address >= m_lastRegion->startAddress && address <= m_lastRegion->endAddress)
-				return m_lastRegion;
+			if (s_lastRegion != nullptr && address >= s_lastRegion->startAddress && address <= s_lastRegion->endAddress)
+				return s_lastRegion;
 			for (auto& region : m_regions)
 			{
 				if (address >= region.startAddress && address <= region.endAddress)
 				{
-					m_lastRegion = &region;
+					s_lastRegion = &region;
 					return &region;
 				}
 			}

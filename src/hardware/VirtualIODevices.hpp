@@ -9,6 +9,8 @@
 #include <ostd/math/Random.hpp>
 #include <unordered_map>
 #include <random>
+#include <functional>
+#include <atomic>
 
 namespace dragon
 {
@@ -621,7 +623,16 @@ namespace dragon
 					bool connectDisk(VirtualHardDrive& hdd, data::VDiskID disk_id);
 					bool disconnectDisk(data::VDiskID diskID);
 
-					inline bool isBusy(void) const { return m_busy; }
+					inline bool isBusy(void) const { return m_busy.load(std::memory_order_acquire); }
+					// A register was written since the last call (from any thread): a transfer may
+					// have to start. With cores in threads of their own, the main thread steps the
+					// disk only when it's busy or this says so (under the device lock).
+					inline bool takeAttention(void) { return m_attention.exchange(false, std::memory_order_acq_rel); }
+					// A write of the Signal register steps the controller at once (by the thread that
+					// wrote it, under the device lock), so a Start is taken before the core's next
+					// instruction, as one thread does it (the BIOS waits for Status right after it):
+					// with cores in threads of their own.
+					inline void setStepOnSignal(bool on) { m_stepOnSignal = on; }
 					// The controller's state beside its registers (for the debugger).
 					inline void setBusy(bool busy) { m_busy = busy; }
 					inline u32 getBlockSize(void) const { return m_blockSize; }
@@ -633,7 +644,9 @@ namespace dragon
 
 				private:
 					ostd::serial::SerialIO m_data { data::MemoryMapAddresses::DiskInterface_End - data::MemoryMapAddresses::DiskInterface_Start + 1 };
-					bool m_busy { false };
+					std::atomic<bool> m_busy { false };	// (the main thread looks without the device lock)
+					std::atomic<bool> m_attention { false };
+					bool m_stepOnSignal { false };
 					std::unordered_map<data::VDiskID, VirtualHardDrive*> m_connectedDisks;
 					MemoryMapper& m_memory;
 					VirtualCPU& m_cpu;
@@ -702,12 +715,20 @@ namespace dragon
 
 					inline void saveState(tState& outState) const { outState = { m_16Color_currentFrameAddr, m_16Color_secondFrameAddr }; }
 					inline void loadState(const tState& state) { m_16Color_currentFrameAddr = state.currentFrameAddr; m_16Color_secondFrameAddr = state.secondFrameAddr; }
+					// Called when a write puts a signal (not Continue) in the Signal register, by the
+					// thread that wrote it (under the device lock): the cores that run in threads of
+					// their own have their signals done before their next instruction, as the main
+					// thread does between two cycles otherwise. nullptr: nothing (the main thread looks).
+					inline void setSignalHandler(std::function<void(void)> handler) { m_signalHandler = std::move(handler); }
 
 				private:
+					// A write at addr..addr + size - 1: calls the signal handler, if it wrote the Signal register.
+					void signal_written(u32 addr, u32 size);
 					// The video memory at addr..addr + size - 1 (nullptr if out of range).
 					u8* vram_span(u32 addr, u32 size);
 
 					ostd::serial::SerialIO m_videoMemory;
+					std::function<void(void)> m_signalHandler { nullptr };
 
 					u32 m_vramStart { 0 };
 					i32 m_columns { 0 };

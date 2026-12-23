@@ -20,6 +20,11 @@
 #include "ConfigLoader.hpp"
 #include "MachineLock.hpp"
 
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+
 namespace dragon
 {
 	class DragonRuntime
@@ -94,12 +99,36 @@ namespace dragon
 			inline static void setViewedCore(u32 index) { s_viewedCore = (index < coreCount() ? index : 0); }
 			// One cycle: an instruction of every core that isn't idle (parked, halted, or waiting
 			// for an interrupt), from core 0 on. False when one of them failed (as cpu.execute()).
+			// With parallel cores: core 0's instruction only (the others run in their threads), and
+			// false when any core failed (its errors are then the main thread's).
 			static bool cycle(void);
 			// No core will run an instruction again: every one is halted or parked, or waits with
-			// interrupts disabled.
+			// interrupts disabled. With parallel cores: core 0.
 			static bool isHalted(void);
 			// Every core that isn't parked waits for an interrupt (the runtime can sleep a little).
+			// With parallel cores: core 0 (and nothing was posted to it).
 			static bool isWaiting(void);
+
+			// ---- Parallel cores ----
+			// Cores 1, 2... run in host threads of their own, at the same time as core 0 (which the
+			// main thread runs, with the window and the devices): dvm, on a dragon2 with more than
+			// one core, unless the machine says "cpu": { "parallel": false }. The debugger and drun
+			// keep one thread, a cycle at a time (reproducible). Every device but the RAM and the
+			// per-core ones is then used under hw::MemoryMapper::DeviceLock, and cas, xchg and xadd
+			// are the host's atomics.
+			// Starts the threads (false: not wanted, or one core). clockRate: instructions per
+			// second for each core (0: uncapped).
+			static bool startParallelCores(u32 clockRate);
+			// Stops and joins them (nothing if they don't run).
+			static void stopParallelCores(void);
+			inline static bool parallelCores(void) { return s_parallel; }
+			// CPU control StartCore: core starts at ip with SP sp and a kernel stack of stackSize
+			// bytes below it (its KernelStackTop / KernelStackSize). With parallel cores its thread
+			// does it, and this waits until it has.
+			static void startCore(u32 core, u32 ip, u32 sp, u32 stackSize);
+			// The Reboot system signal: resetMachine() at once, or, with parallel cores, by the
+			// main thread with the cores' threads stopped (cycle() does it).
+			static void requestReset(void);
 			// A device's interrupt, for core 0 (keyboard, disk, VSync): taken now between two
 			// instructions, before core 0's next one while another core runs. Unless it's in
 			// service already (when onlyIfIdle: the timer's and VSync's rule).
@@ -118,8 +147,44 @@ namespace dragon
 			inline static MachineLock s_lock;
 			inline static std::vector<std::unique_ptr<data::CPUExtension>> s_extensions;		// (the CPU points at them)
 			inline static std::vector<std::unique_ptr<hw::VirtualCPU>> s_extraCores;		// cores 1, 2, ...
-			inline static hw::VirtualCPU* s_running { nullptr };
+			inline static thread_local hw::VirtualCPU* s_running { nullptr };		// (each core's thread: its core)
 			inline static u32 s_viewedCore { 0 };
+
+			// A core's thread (parallel cores).
+			struct tCoreThread
+			{
+				std::thread thread;
+				std::mutex mutex;					// guards what follows, and wakes the thread
+				std::condition_variable wake;
+				bool signaled { false };			// something for it: an interrupt, a start, a pause
+				bool startRequested { false };
+				u32 startIP { 0 }, startSP { 0 }, startStackSize { 0 };
+				u64 starts { 0 };					// how many it has done (startCore waits for its one)
+				std::condition_variable started;
+				bool failed { false };				// (its thread only) it stopped with an error
+				data::ErrorHandler::tErrorStack errors;
+			};
+			static void core_thread(u32 index);
+			static void wake_core(hw::VirtualCPU& core);
+			static void signal_core(tCoreThread& t);
+			// The cores' threads wait (pause_cores returns when all do), then go on (resume_cores).
+			static void pause_cores(void);
+			static void resume_cores(void);
+			static void apply_start(tCoreThread& t, hw::VirtualCPU& core);
+			// Whether the calling thread runs target (it may then enter a handler on it).
+			static bool runs_here(const hw::VirtualCPU& target);
+			inline static bool s_parallel { false };
+			inline static u32 s_parallelClock { 0 };
+			inline static std::vector<std::unique_ptr<tCoreThread>> s_coreThreads;		// cores 1, 2, ...
+			inline static std::atomic<bool> s_stopCores { false };
+			inline static std::atomic<bool> s_pauseCores { false };
+			inline static std::atomic<bool> s_resetRequested { false };
+			inline static std::atomic<bool> s_coreFailed { false };
+			inline static std::mutex s_control;					// pausing
+			inline static std::condition_variable s_controlChanged;
+			inline static u32 s_pausedCores { 0 };
+			inline static std::mutex s_coreErrorsLock;
+			inline static data::ErrorHandler::tErrorStack s_coreErrors;
 
 		public:
 			inline static ostd::ConsoleOutputHandler out;

@@ -25,6 +25,7 @@ namespace dragon
 		bool extfpu { false };
 		String cpuModel { "dragon1" };	// "dragon1", "dragon2"
 		i64 cores { 1 };				// (more than 1: dragon2)
+		bool parallel { true };			// the cores in threads of their own (dvm)
 		i64 clockRate { 500 };
 		i64 debugClockRate { 0 };		// 0: the same
 		bool fixedClock { true };

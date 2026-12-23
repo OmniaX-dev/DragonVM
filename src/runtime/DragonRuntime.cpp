@@ -2,6 +2,8 @@
 #include <iostream>
 #include "../hardware/CPUExtensions.hpp"
 #include "DragonRuntime.hpp"
+#include <algorithm>
+#include <chrono>
 #include "../hardware/SerialBackends.hpp"
 #include "../hardware/NetworkBackends.hpp"
 #include "../tools/DRX.hpp"
@@ -223,7 +225,7 @@ namespace dragon
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::BIOS_End, true, 4).cpp_str());
 			out.p(" (remap=false)").nl();
 		}
-		memMap.mapDevice(vBIOS, dragon::data::MemoryMapAddresses::BIOS_Start, dragon::data::MemoryMapAddresses::BIOS_End, false, "BIOS");
+		memMap.mapDevice(vBIOS, dragon::data::MemoryMapAddresses::BIOS_Start, dragon::data::MemoryMapAddresses::BIOS_End, false, "BIOS", false);		// (safe without the device lock: see MemoryMapper::DeviceLock)
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vCMOS: ");
@@ -243,7 +245,7 @@ namespace dragon
 			out.p(String::getHexStr(dragon::data::MemoryMapAddresses::IntVector_End, true, 4).cpp_str());
 			out.p(" (remap=true)").nl();
 		}
-		memMap.mapDevice(intVec, dragon::data::MemoryMapAddresses::IntVector_Start, dragon::data::MemoryMapAddresses::IntVector_End, true, "intVec");
+		memMap.mapDevice(intVec, dragon::data::MemoryMapAddresses::IntVector_Start, dragon::data::MemoryMapAddresses::IntVector_End, true, "intVec", false);
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vKeyboard: ");
@@ -275,7 +277,7 @@ namespace dragon
 		}
 		vTimer.init();
 		vTimer.setTimeSource(hw::VirtualTimer::eTimeSource::WallClock, machine_config.clock_rate_sec);
-		memMap.mapDevice(vTimer, dragon::data::MemoryMapAddresses::Timer_Start, dragon::data::MemoryMapAddresses::Timer_End, true, "Timer");
+		memMap.mapDevice(vTimer, dragon::data::MemoryMapAddresses::Timer_Start, dragon::data::MemoryMapAddresses::Timer_End, true, "Timer", false);
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vRandom: ");
@@ -297,7 +299,7 @@ namespace dragon
 			out.p(" (remap=true)").nl();
 		}
 		vCPUControl.init(machine_config.cpu_cores, machine_config.isDragon2());
-		memMap.mapDevice(vCPUControl, dragon::data::MemoryMapAddresses::CPUControl_Start, dragon::data::MemoryMapAddresses::CPUControl_End, true, "CPUCtl");
+		memMap.mapDevice(vCPUControl, dragon::data::MemoryMapAddresses::CPUControl_Start, dragon::data::MemoryMapAddresses::CPUControl_End, true, "CPUCtl", false);
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vDiskInterface: ");
@@ -431,7 +433,7 @@ namespace dragon
 			out.p(String::getHexStr(ram_end, true, 4).cpp_str());
 			out.p(" (remap=true)").nl();
 		}
-		memMap.mapDevice(ram, dragon::data::MemoryMapAddresses::Memory_Start, ram_end, true, "RAM");
+		memMap.mapDevice(ram, dragon::data::MemoryMapAddresses::Memory_Start, ram_end, true, "RAM", false);
 
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Initializing vCPU reset sequence:").nl();
@@ -495,7 +497,7 @@ namespace dragon
 		if (machine_config.isDragon2())
 		{
 			vCoreLocal.init(machine_config.cpu_cores);
-			memMap.mapDevice(vCoreLocal, data::MemoryMapAddresses::CoreLocal_Start, data::MemoryMapAddresses::CoreLocal_End, true, "CoreLocal");
+			memMap.mapDevice(vCoreLocal, data::MemoryMapAddresses::CoreLocal_Start, data::MemoryMapAddresses::CoreLocal_End, true, "CoreLocal", false);
 		}
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::BrightYellow).p("    CPU: ").p(machine_config.cpu_model).p(", ").p(machine_config.cpu_cores).p(machine_config.cpu_cores == 1 ? " core" : " cores").nl();
@@ -566,6 +568,36 @@ namespace dragon
 
 	bool DragonRuntime::cycle(void)
 	{
+		if (s_parallel)
+		{
+			// The others run in their threads: core 0's instruction, and what they asked for.
+			if (s_resetRequested.load(std::memory_order_acquire))
+			{
+				pause_cores();
+				resetMachine();
+				for (auto& t : s_coreThreads)
+				{
+					std::lock_guard<std::mutex> lock(t->mutex);
+					t->startRequested = false;		// (the reset parked every core)
+					t->failed = false;
+				}
+				s_resetRequested.store(false, std::memory_order_release);
+				resume_cores();
+			}
+			if (s_coreFailed.load(std::memory_order_acquire))
+			{
+				// (their errors are the main thread's now: processErrors shows them)
+				std::lock_guard<std::mutex> lock(s_coreErrorsLock);
+				for (const auto& error : s_coreErrors)
+					data::ErrorHandler::pushError(error);
+				s_coreErrors.clear();
+				return false;
+			}
+			s_running = &cpu;
+			const bool result = cpu.execute();
+			s_running = nullptr;
+			return result;
+		}
 		const u32 resets = s_resetCount;
 		bool result = true;
 		const u32 count = coreCount();
@@ -585,7 +617,7 @@ namespace dragon
 
 	bool DragonRuntime::isHalted(void)
 	{
-		const u32 count = coreCount();
+		const u32 count = (s_parallel ? 1 : coreCount());
 		for (u32 i = 0; i < count; i++)
 		{
 			const hw::VirtualCPU& c = core(i);
@@ -600,6 +632,8 @@ namespace dragon
 
 	bool DragonRuntime::isWaiting(void)
 	{
+		if (s_parallel)
+			return (cpu.isWaiting() || cpu.isHalted()) && !cpu.hasPendingInterrupt();
 		const u32 count = coreCount();
 		for (u32 i = 0; i < count; i++)
 		{
@@ -610,15 +644,29 @@ namespace dragon
 		return true;
 	}
 
+	bool DragonRuntime::runs_here(const hw::VirtualCPU& target)
+	{
+		// One thread: between two instructions (nothing runs) it's every core's. Parallel: core 0
+		// is the main thread's, each other core its own thread's.
+		if (s_running == &target)
+			return true;
+		return s_running == nullptr && (!s_parallel || &target == &cpu);
+	}
+
 	void DragonRuntime::raiseInterrupt(u8 code, bool onlyIfIdle)
 	{
 		hw::VirtualCPU& target = cpu;
-		if (onlyIfIdle && (target.isInterruptInService(code) || target.isInterruptPending(code)))
-			return;
-		if (s_running == nullptr || s_running == &target)
-			target.handleInterrupt(code, true);
-		else
-			target.postInterrupt(code);
+		if (runs_here(target) || !s_parallel)
+		{
+			if (onlyIfIdle && (target.isInterruptInService(code) || target.isInterruptPending(code)))
+				return;
+			if (runs_here(target))
+				target.handleInterrupt(code, true);
+			else
+				target.postInterrupt(code);
+		}
+		else if (!onlyIfIdle || !target.isInterruptPending(code))
+			target.postInterrupt(code, onlyIfIdle);		// (its thread checks whether a handler still runs)
 	}
 
 	void DragonRuntime::raiseInterruptEverywhere(u8 code, bool onlyIfIdle)
@@ -629,9 +677,15 @@ namespace dragon
 			hw::VirtualCPU& target = core(i);
 			if (target.isParked())
 				continue;
+			if (!runs_here(target) && s_parallel)
+			{
+				if (!onlyIfIdle || !target.isInterruptPending(code))
+					target.postInterrupt(code, onlyIfIdle);
+				continue;
+			}
 			if (onlyIfIdle && (target.isInterruptInService(code) || target.isInterruptPending(code)))
 				continue;
-			if (s_running == nullptr || s_running == &target)
+			if (runs_here(target))
 			{
 				hw::VirtualCPU* was = s_running;
 				s_running = &target;		// (its trap reads its own CPU control bank)
@@ -643,8 +697,232 @@ namespace dragon
 		}
 	}
 
+	void DragonRuntime::requestReset(void)
+	{
+		if (!s_parallel)
+		{
+			resetMachine();
+			return;
+		}
+		s_resetRequested.store(true, std::memory_order_release);
+	}
+
+	void DragonRuntime::startCore(u32 index, u32 ip, u32 sp, u32 stackSize)
+	{
+		if (!s_parallel || index == 0 || index > s_coreThreads.size())
+		{
+			vCPUControl.set(hw::VirtualCPUControl::tRegisters::KernelStackTop, sp, index);
+			vCPUControl.set(hw::VirtualCPUControl::tRegisters::KernelStackSize, stackSize, index);
+			core(index).start(ip, sp);
+			return;
+		}
+		// Its own thread does it (it may be running: "started again"), and this waits, so that what
+		// the caller does next (an IPI) finds it started, as with one thread.
+		tCoreThread& t = *s_coreThreads[index - 1];
+		std::unique_lock<std::mutex> lock(t.mutex);
+		t.startRequested = true;
+		t.startIP = ip;
+		t.startSP = sp;
+		t.startStackSize = stackSize;
+		const u64 done = t.starts + 1;
+		t.signaled = true;
+		t.wake.notify_one();
+		// (a pause, for a reset, ends the wait too: the core may be paused before it saw the request)
+		t.started.wait(lock, [&](void) { return t.starts >= done || s_stopCores.load() || s_pauseCores.load(); });
+	}
+
+	void DragonRuntime::apply_start(tCoreThread& t, hw::VirtualCPU& c)
+	{
+		u32 ip = 0, sp = 0, stackSize = 0;
+		{
+			std::lock_guard<std::mutex> lock(t.mutex);
+			if (!t.startRequested)
+				return;
+			t.startRequested = false;
+			ip = t.startIP;
+			sp = t.startSP;
+			stackSize = t.startStackSize;
+		}
+		const u32 index = c.getCoreIndex();
+		vCPUControl.set(hw::VirtualCPUControl::tRegisters::KernelStackTop, sp, index);
+		vCPUControl.set(hw::VirtualCPUControl::tRegisters::KernelStackSize, stackSize, index);
+		c.start(ip, sp);
+		t.failed = false;
+		std::lock_guard<std::mutex> lock(t.mutex);
+		t.starts++;
+		t.started.notify_all();
+	}
+
+	void DragonRuntime::signal_core(tCoreThread& t)
+	{
+		std::lock_guard<std::mutex> lock(t.mutex);
+		t.signaled = true;
+		t.wake.notify_one();
+	}
+
+	void DragonRuntime::wake_core(hw::VirtualCPU& c)
+	{
+		// (core 0: the main thread takes it, isWaiting() is false meanwhile)
+		const u32 index = c.getCoreIndex();
+		if (index == 0 || index > s_coreThreads.size())
+			return;
+		signal_core(*s_coreThreads[index - 1]);
+	}
+
+	void DragonRuntime::pause_cores(void)
+	{
+		std::unique_lock<std::mutex> lock(s_control);
+		s_pauseCores.store(true, std::memory_order_release);
+		lock.unlock();
+		for (auto& t : s_coreThreads)
+		{
+			std::lock_guard<std::mutex> coreLock(t->mutex);
+			t->signaled = true;
+			t->wake.notify_one();
+			t->started.notify_all();			// (a startCore that waits: see there)
+		}
+		lock.lock();
+		s_controlChanged.wait(lock, [](void) { return s_pausedCores == s_coreThreads.size(); });
+	}
+
+	void DragonRuntime::resume_cores(void)
+	{
+		{
+			std::lock_guard<std::mutex> lock(s_control);
+			s_pauseCores.store(false, std::memory_order_release);
+		}
+		s_controlChanged.notify_all();
+	}
+
+	void DragonRuntime::core_thread(u32 index)
+	{
+		tCoreThread& t = *s_coreThreads[index - 1];
+		hw::VirtualCPU& c = core(index);
+		s_running = &c;
+		data::ErrorHandler::useStack(&t.errors);
+		// Its speed: the clock rate, in batches (a host thread can't sleep for one instruction).
+		using clock = std::chrono::steady_clock;
+		const u32 rate = s_parallelClock;
+		const u32 batch = (rate == 0 ? 4096 : std::clamp<u32>(rate / 2000, 1, 4096));
+		clock::time_point paceStart = clock::now();
+		u64 paced = 0;
+		while (!s_stopCores.load(std::memory_order_acquire))
+		{
+			apply_start(t, c);
+			if (s_pauseCores.load(std::memory_order_acquire))
+			{
+				std::unique_lock<std::mutex> lock(s_control);
+				s_pausedCores++;
+				s_controlChanged.notify_all();
+				s_controlChanged.wait(lock, [](void) { return !s_pauseCores.load() || s_stopCores.load(); });
+				s_pausedCores--;
+				paceStart = clock::now();
+				paced = 0;
+				continue;
+			}
+			const bool wakes = c.hasPendingInterrupt() && c.readFlag(data::Flags::InterruptsEnabled);
+			if (t.failed || c.isParked() || c.isHalted() || (c.isWaiting() && !wakes) || s_resetRequested.load(std::memory_order_acquire))
+			{
+				// Nothing to run: until something comes (an interrupt, a start, a pause, the end).
+				std::unique_lock<std::mutex> lock(t.mutex);
+				t.wake.wait_for(lock, std::chrono::milliseconds(50), [&](void) { return t.signaled || s_stopCores.load() || s_pauseCores.load(); });
+				t.signaled = false;
+				paceStart = clock::now();
+				paced = 0;
+				continue;
+			}
+			u32 done = 0;
+			while (done < batch)
+			{
+				const bool ok = c.execute();
+				done++;
+				if (!ok || data::ErrorHandler::hasError())
+				{
+					// The machine stops (as with one thread): the main thread shows the errors.
+					t.failed = true;
+					std::lock_guard<std::mutex> lock(s_coreErrorsLock);
+					for (const auto& error : t.errors)
+						s_coreErrors.push_back(error);
+					if (t.errors.empty())
+						s_coreErrors.push_back({ data::ErrorCodes::NoError, String("Core ").add(index).add(" stopped."), 0 });
+					t.errors.clear();
+					s_coreFailed.store(true, std::memory_order_release);
+					break;
+				}
+				if (c.isWaiting() || c.isHalted())
+					break;
+			}
+			if (rate == 0)
+				continue;
+			paced += done;
+			const auto due = paceStart + std::chrono::nanoseconds(cast<i64>(paced * 1000000000ull / rate));
+			const auto now = clock::now();
+			if (due > now)
+				std::this_thread::sleep_until(due);
+			else if (now - due > std::chrono::milliseconds(100))
+			{
+				// (far behind, e.g. the host was busy: from now on, not making up for it)
+				paceStart = now;
+				paced = 0;
+			}
+		}
+		s_running = nullptr;
+		data::ErrorHandler::useStack(nullptr);
+	}
+
+	bool DragonRuntime::startParallelCores(u32 clockRate)
+	{
+		if (s_parallel || !machine_config.cpu_parallel || coreCount() < 2)
+			return false;
+		s_parallelClock = clockRate;
+		s_stopCores = false;
+		s_pauseCores = false;
+		s_resetRequested = false;
+		s_coreFailed = false;
+		s_pausedCores = 0;
+		s_coreErrors.clear();
+		hw::MemoryMapper::DeviceLock::enable(true);
+		ram.trackDirtyPages(false);
+		hw::VirtualCPU::setWakeHook(&wake_core);
+		s_parallel = true;
+		s_coreThreads.clear();
+		for (u32 c = 1; c < coreCount(); c++)
+			s_coreThreads.push_back(std::make_unique<tCoreThread>());
+		for (u32 c = 1; c < coreCount(); c++)
+			s_coreThreads[c - 1]->thread = std::thread(&DragonRuntime::core_thread, c);
+		return true;
+	}
+
+	void DragonRuntime::stopParallelCores(void)
+	{
+		if (!s_parallel)
+			return;
+		{
+			std::lock_guard<std::mutex> lock(s_control);
+			s_stopCores.store(true, std::memory_order_release);
+		}
+		s_controlChanged.notify_all();
+		for (auto& t : s_coreThreads)
+		{
+			signal_core(*t);
+			std::lock_guard<std::mutex> lock(t->mutex);
+			t->started.notify_all();
+		}
+		for (auto& t : s_coreThreads)
+		{
+			if (t->thread.joinable())
+				t->thread.join();
+		}
+		s_coreThreads.clear();
+		s_parallel = false;
+		hw::VirtualCPU::setWakeHook(nullptr);
+		ram.trackDirtyPages(true);
+		hw::MemoryMapper::DeviceLock::enable(false);
+	}
+
 	void DragonRuntime::shutdownMachine(void)
 	{
+		stopParallelCores();
 		vSerialInterface.unbind();
 		vNetworkCard.unbind();
 		vSharedFolder.unshare();

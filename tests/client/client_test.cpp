@@ -58,6 +58,7 @@ static void test_machine_file(const fs::path& folder)
 	s.clockRate = 5000000;
 	s.debugClockRate = 1000;
 	s.fixedClock = false;
+	s.parallel = false;
 	s.memoryKB = 245696;
 	s.disks.push_back({ "disk.drd", true });
 	s.diskBlockSize = 4096;
@@ -83,7 +84,7 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(again.load(path.string(), error));
 	const auto& r = again.settings;
 	CHECK(r.name == wanted.name && r.bios == wanted.bios && r.cmos == wanted.cmos);
-	CHECK(r.extmov && !r.extalu && r.extfpu && r.clockRate == 5000000 && r.debugClockRate == 1000 && !r.fixedClock);
+	CHECK(r.extmov && !r.extalu && r.extfpu && r.clockRate == 5000000 && r.debugClockRate == 1000 && !r.fixedClock && !r.parallel);
 	CHECK(r.memoryKB == 245696 && r.disks == wanted.disks && r.diskBlockSize == 4096);
 	CHECK(r.columns == 120 && r.rows == 40 && r.redrawRate == 60 && r.palette == 1 && r.crt && r.bloom);
 	CHECK(r.foreground.r == 1 && r.foreground.g == 2 && r.foreground.b == 3 && r.foreground.a == 4 && r.background.a == 253);
@@ -92,7 +93,7 @@ static void test_machine_file(const fs::path& folder)
 	// What the runtime makes of it.
 	const tMachineConfig config = MachineConfigLoader::loadConfig(path.string());
 	CHECK(config.isValid() && config.problems.empty());
-	CHECK(config.name == wanted.name && config.cpu_extensions.size() == 2 && config.vdisk_paths.size() == 2 && config.vdisk_read_only.count(1) == 1 && config.ram_size_kb == 245696);
+	CHECK(config.name == wanted.name && config.cpu_extensions.size() == 2 && config.vdisk_paths.size() == 2 && config.vdisk_read_only.count(1) == 1 && config.ram_size_kb == 245696 && !config.cpu_parallel);
 	CHECK(config.host_services.size() == 2 && config.host_services[1] == "my-tool");
 
 	// Back to nothing: what is gone is gone from the file.

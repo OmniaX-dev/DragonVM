@@ -1423,29 +1423,29 @@ namespace dragon
 					case OpCodes::xchg_dreg_reg:
 					case OpCodes::xadd_dreg_reg:
 					{
-						// One core runs at a time (DragonRuntime::cycle): the read and the write
-						// can't be separated by another core's access.
+						// One step that no other core's access comes in the middle of, also when the
+						// cores run at the same time (DragonRuntime's parallel cores): MemoryMapper::atomic32.
 						const u32 address = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						const u8 first = vcpu.fetch8();
 						const u8 second = (inst == OpCodes::cas_dreg_reg_reg ? vcpu.fetch8() : 0);
-						const size_t errors = data::ErrorHandler::count();
-						const i32 old = mem.read32(address);
-						if (data::ErrorHandler::count() > errors)
+						const eAtomic op = (inst == OpCodes::cas_dreg_reg_reg ? eAtomic::CompareExchange : inst == OpCodes::xchg_dreg_reg ? eAtomic::Exchange : eAtomic::Add);
+						u32 old = 0;
+						const u32 b = (inst == OpCodes::cas_dreg_reg_reg ? cast<u32>(vcpu.readRegister(second)) : 0);
+						if (!mem.atomic32(address, op, cast<u32>(vcpu.readRegister(first)), b, old))
 							return false;							// (not readable: no write either)
-						i32 value = old;
-						if (inst == OpCodes::cas_dreg_reg_reg)
-							value = (old == vcpu.readRegister(first) ? vcpu.readRegister(second) : old);
-						else if (inst == OpCodes::xchg_dreg_reg)
-							value = vcpu.readRegister(first);
-						else
-							value = cast<i32>(cast<u32>(old) + cast<u32>(vcpu.readRegister(first)));
-						if (inst != OpCodes::cas_dreg_reg_reg || value != old || old == vcpu.readRegister(first))
-							mem.write32(address, value);				// (a cas that failed doesn't write)
-						vcpu.writeRegister32(data::Registers::ACC, old);
+						vcpu.writeRegister32(data::Registers::ACC, cast<i32>(old));
 					}
 					break;
 					case OpCodes::fence:
+						__atomic_thread_fence(__ATOMIC_SEQ_CST);
+					break;
 					case OpCodes::pause:
+						// (a core that waits for another one: the host's hint for that)
+#if defined(__x86_64__) || defined(__i386__)
+						__builtin_ia32_pause();
+#elif defined(__aarch64__)
+						asm volatile("yield");
+#endif
 					break;
 					case OpCodes::wfi:
 						vcpu.waitForInterrupt();

@@ -138,6 +138,7 @@ namespace dragon
 		}
 		get(document, "cpu.model", s.cpuModel);
 		get(document, "cpu.cores", s.cores);
+		get(document, "cpu.parallel", s.parallel);
 		get(document, "cpu.clock.rate", s.clockRate);
 		get(document, "cpu.clock.debug_rate", s.debugClockRate);
 		get(document, "cpu.clock.fixed", s.fixedClock);
@@ -209,6 +210,7 @@ namespace dragon
 		if (s.extfpu) extensions.push_back("extfpu");
 		put(document, "cpu.model", s.cpuModel.cpp_str(), standard.cpuModel.cpp_str());
 		put(document, "cpu.cores", s.cores, standard.cores);
+		put(document, "cpu.parallel", s.parallel, standard.parallel);
 		put(document, "cpu.extensions", extensions, json::array());
 		put(document, "cpu.clock.rate", s.clockRate, standard.clockRate);
 		put(document, "cpu.clock.debug_rate", s.debugClockRate, standard.debugClockRate);

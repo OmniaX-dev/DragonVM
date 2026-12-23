@@ -3692,7 +3692,14 @@ Everything made for a dragon1 runs on a dragon2 unchanged: the BIOS, Drake, Drag
 
 All the cores share the memory and the devices. Each has its own registers, flags, mode (supervisor or user), interrupts in service, and its own set of [CPU control registers](#vm-cpuctl): its kernel stack, its permission map, its fault registers.
 
-In one cycle, every core that isn't parked, halted or waiting runs **one instruction**, from core 0 up. So the cores take turns, always in the same order, and a run is the same every time: a machine with 4 busy cores does 4 instructions a cycle. The clock rate (`cpu.clock.rate`) is cycles per second, so 4 busy cores need a host 4 times as fast to keep the set speed. Each instruction is done whole before the next core's begins, so an instruction never sees another core's half done.
+In dvm, each core runs on a **thread of its own** on the host, so the cores really run at the same time, on as many of the host's cores. Core 0 runs on dvm's main thread, with the window and the devices; the others start when a program starts them. Each core keeps the clock rate (`cpu.clock.rate`) by itself, so 4 busy cores do 4 times the work of one, on a host with 4 cores free. The order in which the cores' instructions happen isn't the same from one run to the next, as on a real machine with several cores:
+
+- A read or a write of a byte, or of a word at an address that is a multiple of 4, is done whole: another core sees the old value or the new one, never half of each.
+- `cas`, `xchg` and `xadd` are done whole at any address, and in one order that every core sees the same.
+- The other accesses can be seen by another core in a different order than the program made them (on some hosts, such as ARM ones): a `fence` between them puts them in order. Code that shares memory between cores should use the atomics and `fence`, as libstd's `Mutex` and `Atomic` do.
+- The devices take one access at a time, from any core.
+
+With `cpu.parallel` set to `false`, and always in ddb and drun, the cores **take turns** instead: in one cycle, every core that isn't parked, halted or waiting runs one instruction, from core 0 up, always in the same order, so a run is the same every time. Each instruction is done whole before the next core's begins. A machine with 4 busy cores then does 4 instructions a cycle, and needs a host 4 times as fast to keep the set speed. The debugger steps the cores this way, so stepping and breakpoints work the same as on a dragon1.
 
 The machine stops (as a halted dragon1 does) when no core can run anymore: each one is halted, parked, or waiting with interrupts disabled.
 
@@ -3744,7 +3751,7 @@ The dragon2's instructions, behind the prefix `0xE3`. The machine file doesn't l
 | `wfi` | | The core sleeps until an interrupt comes. Also in user mode |
 | `coreid` | `rd` | This core's number |
 
-Each of `cas`, `xchg` and `xadd` reads and writes the word as one step: no other core comes in between. The address goes through the [permission map](#vm-protection) as any other access does. With the cores taking turns one instruction at a time, `fence` and `pause` change nothing today; programs should still use them where they belong, because they will matter when the cores run at the same time on the host.
+Each of `cas`, `xchg` and `xadd` reads and writes the word as one step: no other core comes in between. The address goes through the [permission map](#vm-protection) as any other access does. When the cores run at the same time, `fence` is a fence of the host, and `pause` the host's own pause for a loop that waits; when they take turns, both change nothing.
 
 A core in `wfi` with interrupts enabled wakes up for the next interrupt; with interrupts disabled, it never wakes. When every core waits, the machine doesn't use the host's CPU until an interrupt comes, so an idle system costs almost nothing.
 
@@ -5191,6 +5198,7 @@ Only `cmos` and one disk are required.
 | `disk_interface.block_size` | 1024 | Bytes the [disk interface](#vm-disk) copies per cycle, from 1 to 1048576 |
 | `cpu.model` | `"dragon1"` | The CPU: `"dragon1"`, or `"dragon2"`, which also has [several cores](#vm-smp), the `extsys` instructions and the core-local page. Code for a dragon1 runs on both |
 | `cpu.cores` | 1 | How many cores, from 1 to 16. More than 1 needs a dragon2 |
+| `cpu.parallel` | `true` | With several cores: each on a thread of its own in dvm, [at the same time](#vm-smp/how-the-cores-run). `false`: they take turns, one instruction each, as they always do in ddb and drun |
 | `cpu.extensions` | none | The [CPU extensions](#vm-isa-ext): `extmov`, `extalu`, `extfpu`. The stock BIOS needs `extmov` and `extalu` |
 | `cpu.clock.rate` | 500 | Instructions per second. The default is for watching, not for using: a usable system wants a few million |
 | `cpu.clock.fixed` | `true` | `false`: as fast as the host can. The timer stays right |

@@ -147,6 +147,7 @@ namespace dragon
 			// Processor and memory
 			ToolCombo m_model { getWindow() };
 			FieldInput m_cores { getWindow() };
+			ToolCheck m_parallel { getWindow() };
 			FieldInput m_clock { getWindow() };
 			ToolCheck m_fixed { getWindow() };
 			FieldInput m_debugClock { getWindow() };

@@ -50,7 +50,11 @@ namespace dragon
 			m_currentExtInst = 0x00;
 			m_parked = (m_core != 0);
 			m_waiting = false;
-			std::memset(m_pending, 0, sizeof(m_pending));
+			for (u32 i = 0; i < 32; i++)
+			{
+				m_pending[i].store(0);
+				m_pendingIfIdle[i].store(0);
+			}
 			m_hasPending = false;
 			writeRegister32(data::Registers::IP, 0x00000000);
 			setStackTop(m_stackTop);
@@ -73,21 +77,43 @@ namespace dragon
 			writeRegister32(data::Registers::IP, cast<i32>(ip));
 		}
 
+		void VirtualCPU::postInterrupt(u8 code, bool onlyIfIdle)
+		{
+			const u8 bit = cast<u8>(1 << (code & 7));
+			if (onlyIfIdle)
+				m_pendingIfIdle[code >> 3].fetch_or(bit, std::memory_order_relaxed);
+			// (the bit first, then the flag: take_pending clears the flag before it looks at the bits)
+			m_pending[code >> 3].fetch_or(bit, std::memory_order_seq_cst);
+			m_hasPending.store(true, std::memory_order_seq_cst);
+			if (s_wakeHook != nullptr)
+				s_wakeHook(*this);			// (its own thread takes it)
+			else if (m_waiting && readFlag(data::Flags::InterruptsEnabled))
+				m_waiting = false;
+		}
+
 		void VirtualCPU::take_pending(void)
 		{
 			// The first one (the lowest vector) that has a handler: its trap disables interrupts,
-			// so the others wait for the handler's rti. One without a handler is dropped.
+			// so the others wait for the handler's rti. One without a handler is dropped. (Other
+			// threads may post meanwhile: the flag is cleared first, and set again for what's left.)
+			m_hasPending.store(false, std::memory_order_seq_cst);
 			for (u32 v = 0; v < 256; v++)
 			{
-				if ((m_pending[v >> 3] & (1 << (v & 7))) == 0)
+				const u8 bit = cast<u8>(1 << (v & 7));
+				if ((m_pending[v >> 3].load(std::memory_order_seq_cst) & bit) == 0)
 					continue;
-				m_pending[v >> 3] &= cast<u8>(~(1 << (v & 7)));
+				m_pending[v >> 3].fetch_and(cast<u8>(~bit), std::memory_order_seq_cst);
+				const bool ifIdle = (m_pendingIfIdle[v >> 3].fetch_and(cast<u8>(~bit), std::memory_order_relaxed) & bit) != 0;
+				if (ifIdle && m_interruptInService[v] != 0)
+					continue;
 				if (handleInterrupt(cast<u8>(v), true))
 					break;
 			}
-			m_hasPending = false;
-			for (u8 b : m_pending)
-				m_hasPending = m_hasPending || b != 0;
+			bool any = false;
+			for (const auto& b : m_pending)
+				any = any || b.load(std::memory_order_seq_cst) != 0;
+			if (any)
+				m_hasPending.store(true, std::memory_order_seq_cst);
 		}
 
 		i32 VirtualCPU::readRegister(u8 reg)
@@ -435,7 +461,8 @@ namespace dragon
 			outState.debugProfilerStarted = m_debugProfilerStarted;
 			outState.parked = m_parked;
 			outState.waiting = m_waiting;
-			std::memcpy(outState.pending, m_pending, sizeof(m_pending));
+			for (u32 i = 0; i < 32; i++)
+				outState.pending[i] = m_pending[i].load();
 		}
 
 		void VirtualCPU::loadState(const tState& state)
@@ -462,10 +489,14 @@ namespace dragon
 			m_debugProfilerStarted = state.debugProfilerStarted;
 			m_parked = state.parked;
 			m_waiting = state.waiting;
-			std::memcpy(m_pending, state.pending, sizeof(m_pending));
-			m_hasPending = false;
-			for (u8 b : m_pending)
-				m_hasPending = m_hasPending || b != 0;
+			bool any = false;
+			for (u32 i = 0; i < 32; i++)
+			{
+				m_pending[i].store(state.pending[i]);
+				m_pendingIfIdle[i].store(0);
+				any = any || state.pending[i] != 0;
+			}
+			m_hasPending = any;
 		}
 
 		bool VirtualCPU::loadExtension(void)
@@ -536,7 +567,7 @@ namespace dragon
 		bool VirtualCPU::execute(void)
 		{
 			// (posted interrupts wait while interrupts are disabled: an IPI isn't lost)
-			if (m_hasPending && readFlag(data::Flags::InterruptsEnabled))
+			if (m_hasPending.load(std::memory_order_relaxed) && readFlag(data::Flags::InterruptsEnabled))
 				take_pending();
 			if (m_parked || m_waiting)
 				return true;
@@ -569,7 +600,7 @@ namespace dragon
 			systemSignals.value = cast<u16>(DragonRuntime::vCMOS.read16(data::CMOSRegisters::SystemSignals));
 			if (ostd::Bits::get(systemSignals, data::SystemSignals::Reboot))
 			{
-				DragonRuntime::resetMachine();
+				DragonRuntime::requestReset();
 				return true;
 			}
 			if (m_halt) return true;

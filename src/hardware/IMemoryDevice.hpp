@@ -2,6 +2,7 @@
 
 #include <ostd/data/Object.hpp>
 #include <vector>
+#include <bit>
 
 namespace dragon
 {
@@ -63,6 +64,9 @@ namespace dragon
 				bool m_any { true };
 		};
 
+		// What an atomic instruction does to a word (cas, xchg, xadd): see MemoryMapper::atomic32.
+		enum class eAtomic { CompareExchange = 0, Exchange, Add };
+
 		// A device on the memory bus. Addresses are relative to the device's region if the
 		// region is remapped, absolute otherwise. Values are big endian; read16() / read32() and
 		// write16() / write32() default to byte accesses.
@@ -107,6 +111,10 @@ namespace dragon
 				inline virtual void syncByteStream(void) {  }
 				// Devices with a big memory track the pages written (nullptr: not tracked).
 				inline virtual DirtyPageMap* getDirtyPages(void) { return nullptr; }
+				// The atomic instructions on the word at addr, for devices that can do them as one
+				// step (the RAM): see MemoryMapper::atomic32. False: the device can't (the memory map
+				// then reads and writes the word under the device lock).
+				inline virtual bool atomic32(u32 addr, eAtomic op, u32 a, u32 b, u32& old) { (void)addr; (void)op; (void)a; (void)b; (void)old; return false; }
 		};
 
 		// Helpers for devices backed by a ByteStream (big endian, bounds checked).
@@ -140,6 +148,57 @@ namespace dragon
 				data[addr + 1] = cast<i8>(v >> 16);
 				data[addr + 2] = cast<i8>(v >> 8);
 				data[addr + 3] = cast<i8>(v);
+				return true;
+			}
+
+			// The same bytes, read and written while other threads may access them too (the cores
+			// that run in threads of their own): each byte, and each aligned 16 / 32-bit word, is
+			// one access that is never seen half done. Reads acquire and writes release, so the
+			// guest's cores see each other's writes in order (as on a host with strong ordering).
+			// An unaligned word is a byte at a time. No bounds checks: the caller's.
+			inline u32 big_endian32(u32 v) { if constexpr (std::endian::native == std::endian::little) return __builtin_bswap32(v); else return v; }
+			inline u16 big_endian16(u16 v) { if constexpr (std::endian::native == std::endian::little) return __builtin_bswap16(v); else return v; }
+			inline u8 load8(const i8* p) { return __atomic_load_n(reinterpret_cast<const u8*>(p), __ATOMIC_ACQUIRE); }
+			inline void store8(i8* p, u8 v) { __atomic_store_n(reinterpret_cast<u8*>(p), v, __ATOMIC_RELEASE); }
+			inline u16 load16(const i8* p)
+			{
+				if ((reinterpret_cast<uintptr_t>(p) & 1) == 0)
+					return big_endian16(__atomic_load_n(reinterpret_cast<const u16*>(p), __ATOMIC_ACQUIRE));
+				return cast<u16>((cast<u16>(load8(p)) << 8) | load8(p + 1));
+			}
+			inline void store16(i8* p, u16 v)
+			{
+				if ((reinterpret_cast<uintptr_t>(p) & 1) == 0)
+					return __atomic_store_n(reinterpret_cast<u16*>(p), big_endian16(v), __ATOMIC_RELEASE);
+				store8(p, cast<u8>(v >> 8));
+				store8(p + 1, cast<u8>(v));
+			}
+			inline u32 load32(const i8* p)
+			{
+				if ((reinterpret_cast<uintptr_t>(p) & 3) == 0)
+					return big_endian32(__atomic_load_n(reinterpret_cast<const u32*>(p), __ATOMIC_ACQUIRE));
+				return (cast<u32>(load8(p)) << 24) | (cast<u32>(load8(p + 1)) << 16) | (cast<u32>(load8(p + 2)) << 8) | load8(p + 3);
+			}
+			inline void store32(i8* p, u32 v)
+			{
+				if ((reinterpret_cast<uintptr_t>(p) & 3) == 0)
+					return __atomic_store_n(reinterpret_cast<u32*>(p), big_endian32(v), __ATOMIC_RELEASE);
+				store8(p, cast<u8>(v >> 24));
+				store8(p + 1, cast<u8>(v >> 16));
+				store8(p + 2, cast<u8>(v >> 8));
+				store8(p + 3, cast<u8>(v));
+			}
+			// Bounds checked, as read32 / write32 above.
+			inline bool atomic_read32(const ostd::ByteStream& data, u64 addr, i32& out)
+			{
+				if (addr + 4 > data.size()) return false;
+				out = cast<i32>(load32(data.data() + addr));
+				return true;
+			}
+			inline bool atomic_write32(ostd::ByteStream& data, u64 addr, i32 value)
+			{
+				if (addr + 4 > data.size()) return false;
+				store32(data.data() + addr, cast<u32>(value));
 				return true;
 			}
 		}

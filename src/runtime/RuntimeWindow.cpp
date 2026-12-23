@@ -58,13 +58,17 @@ namespace dragon
 
 	void RuntimeWindow::__main_loop(void)
 	{
-		m_display.processSignal();
+		// (with parallel cores, the video card calls it when the Signal register is written)
+		if (!DragonRuntime::parallelCores())
+			m_display.processSignal();
 		// Events, updates and drawing run on gui::Window's own timers (60 fps); checking them
 		// at most every millisecond keeps the per-cycle cost down at high clock rates.
 		const auto now = std::chrono::steady_clock::now();
 		if (now - m_lastWindowStep < std::chrono::milliseconds(1))
 			return;
 		m_lastWindowStep = now;
+		// The keyboard, the mouse and the screen: the cores' threads use them too.
+		hw::MemoryMapper::DeviceLock lock;
 		handle_events();
 		m_fixedUpdateTimer.update();
 		m_mainLoopTimer.update();
@@ -80,10 +84,24 @@ namespace dragon
 		u8 screenRedrawRate = DragonRuntime::vCMOS.read8(data::CMOSRegisters::ScreenRedrawRate);
 		f64 cycleUPS = (DragonRuntime::machine_config.fixed_clock ? DragonRuntime::machine_config.clock_rate_sec : -1.0);
 		u64 speedCycles = 0;
+		// Cores 1, 2... in threads of their own (a dragon2 with more cores, unless the machine
+		// says otherwise): this loop then runs core 0, the window and the devices.
+		const bool parallel = DragonRuntime::startParallelCores(cycleUPS > 0.0 ? cast<u32>(cycleUPS) : 0);
+		if (parallel)
+		{
+			DragonRuntime::vGraphicsInterface.setSignalHandler([this](void) { m_display.processSignal(); });
+			disk.setStepOnSignal(true);
+		}
 		auto step = [&](void) {
 			mainLoop();
 			running = DragonRuntime::cycle() && isRunning();
-			disk.cycleStep();
+			if (!parallel)
+				disk.cycleStep();
+			else if (disk.isBusy() || disk.takeAttention())
+			{
+				hw::MemoryMapper::DeviceLock lock;
+				disk.cycleStep();
+			}
 			timer.cycleStep();
 			speedCycles++;
 		};
@@ -114,6 +132,7 @@ namespace dragon
 			speedTime = now;
 		};
 		ostd::StepTimer screenTimer(screenRedrawRate, [&](f64 dt) {
+			hw::MemoryMapper::DeviceLock lock;
 			m_display.vsync();
 		});
 		while (running || disk.isBusy())
@@ -132,9 +151,13 @@ namespace dragon
 			update_speed();
 			if (dragon::data::ErrorHandler::hasError())
 			{
+				DragonRuntime::stopParallelCores();
 				DragonRuntime::processErrors();
 				break;
 			}
 		}
+		DragonRuntime::stopParallelCores();
+		DragonRuntime::vGraphicsInterface.setSignalHandler(nullptr);
+		disk.setStepOnSignal(false);
 	}
 }

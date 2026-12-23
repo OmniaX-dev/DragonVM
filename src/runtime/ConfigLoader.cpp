@@ -245,7 +245,7 @@ namespace dragon
 		}
 		machine.path("cmos", folder, config.cmos_path, true);
 
-		const Section cpu = machine.section("cpu", { "model", "cores", "extensions", "clock" });
+		const Section cpu = machine.section("cpu", { "model", "cores", "parallel", "extensions", "clock" });
 		cpu.text("model", config.cpu_model);
 		if (config.cpu_model != "dragon1" && config.cpu_model != "dragon2")
 			cpu.error("model", "must be \"dragon1\" or \"dragon2\"");
@@ -254,6 +254,7 @@ namespace dragon
 		config.cpu_cores = cast<u32>(cores);
 		if (config.cpu_cores > 1 && !config.isDragon2())
 			cpu.error("cores", "more than 1 needs \"model\": \"dragon2\"");
+		cpu.boolean("parallel", config.cpu_parallel);
 		cpu.array("extensions", [&](const json& value, const std::string& name) {
 			const std::string extension = (value.is_string() ? value.get<std::string>() : "");
 			if (extension != "extmov" && extension != "extalu" && extension != "extfpu")

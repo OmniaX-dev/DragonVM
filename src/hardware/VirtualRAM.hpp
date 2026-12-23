@@ -7,7 +7,9 @@ namespace dragon
 	namespace hw
 	{
 		// The RAM. It is mapped remapped (address 0 is its first byte); the CPU's offset
-		// register is added to every access, when offset addressing is enabled.
+		// register is added to every access, when offset addressing is enabled. Every access is
+		// safe while other cores access it from threads of their own (bytes::load32...), and cas,
+		// xchg and xadd are one step for all of them (atomic32).
 		class VirtualRAM : public IMemoryDevice
 		{
 			public:
@@ -26,6 +28,11 @@ namespace dragon
 				inline u32 streamAddress(u32 addr) const override { return final_address(addr); }
 				inline void syncByteStream(void) override { m_dirty.markAll(); }
 				inline DirtyPageMap* getDirtyPages(void) override { return &m_dirty; }
+				bool atomic32(u32 addr, eAtomic op, u32 a, u32 b, u32& old) override;
+				// Whether writes mark their pages (the debugger's history needs it). Off while cores
+				// run in threads of their own (marking isn't safe from several threads, and nobody
+				// looks); on again, every page counts as written.
+				void trackDirtyPages(bool on);
 
 			private:
 				u32 final_address(u32 addr) const;
@@ -33,6 +40,7 @@ namespace dragon
 			private:
 				ostd::ByteStream m_memory;
 				DirtyPageMap m_dirty;
+				bool m_trackDirty { true };
 		};
 	}
 }

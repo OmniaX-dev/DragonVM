@@ -105,27 +105,36 @@ namespace dragon
 				u32 address;		// the bus address being accessed when it happened (see currentAddress)
 			};
 
+			// The errors of one thread: the cores that run in threads of their own (see
+			// DragonRuntime's parallel cores) each have one, so that an instruction's errors are its
+			// own core's. Every other thread uses the main one.
+			public: using tErrorStack = std::vector<tError>;
+
 			public:
-				inline static void pushError(u64 code, String text) { m_errorStack.push_back({ code, text, currentAddress }); }
-				inline static bool hasError(void) { return m_errorStack.size() > 0; }
+				inline static void pushError(u64 code, String text) { s_errors->push_back({ code, text, currentAddress }); }
+				inline static void pushError(const tError& error) { s_errors->push_back(error); }
+				inline static bool hasError(void) { return s_errors->size() > 0; }
 				// For the CPU's faults: the errors an instruction pushed are the ones from count()
 				// on (the first is the fault's cause); resize() drops them.
-				inline static size_t count(void) { return m_errorStack.size(); }
-				inline static const tError& at(size_t i) { return m_errorStack[i]; }
-				inline static void resize(size_t n) { if (n < m_errorStack.size()) m_errorStack.resize(n); }
-				// The address the memory map is accessing (set by MemoryMapper on every access).
-				inline static u32 currentAddress = 0;
+				inline static size_t count(void) { return s_errors->size(); }
+				inline static const tError& at(size_t i) { return (*s_errors)[i]; }
+				inline static void resize(size_t n) { if (n < s_errors->size()) s_errors->resize(n); }
+				// The address the memory map is accessing (set by MemoryMapper on every access), in this thread.
+				inline static thread_local u32 currentAddress = 0;
 				inline static tError popError(void)
 				{
-					if (m_errorStack.size() == 0)
+					if (s_errors->size() == 0)
 						return { ErrorCodes::NoError, "No Errors." };
-					tError err = m_errorStack[m_errorStack.size() - 1];
-					m_errorStack.pop_back();
+					tError err = (*s_errors)[s_errors->size() - 1];
+					s_errors->pop_back();
 					return err;
 				}
+				// This thread's errors go to `stack` from now on (nullptr: the main stack again).
+				inline static void useStack(tErrorStack* stack) { s_errors = (stack != nullptr ? stack : &s_mainErrors); }
 
 			private:
-				inline static std::vector<tError> m_errorStack;
+				inline static tErrorStack s_mainErrors;
+				inline static thread_local tErrorStack* s_errors = &s_mainErrors;
 		};
 
 		class MemoryMapAddresses

@@ -25,6 +25,7 @@ namespace dragon
 		std::vector<String> cpu_extensions;	// "extmov", "extalu", "extfpu"
 		String cpu_model { "dragon1" };		// "dragon1", or "dragon2": extsys, several cores, the core-local page
 		u32 cpu_cores { 1 };				// how many (more than 1: dragon2 only)
+		bool cpu_parallel { true };			// dvm runs cores 1, 2... in host threads of their own (DragonRuntime::startParallelCores)
 		inline bool isDragon2(void) const { return cpu_model == "dragon2"; }
 		i32 clock_rate_sec { 500 };
 		i32 debug_clock_rate_sec { 0 };		// the clock in the debugger (ddb); 0: clock_rate_sec

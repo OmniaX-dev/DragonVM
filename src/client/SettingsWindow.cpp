@@ -259,7 +259,9 @@ namespace dragon
 		m_model.addMenuItem("dragon2");
 		m_model.setItemCallback([this](const ContextMenu::Entry&) { update_enabled(); });
 		processor.row("Model", m_model, 300, "dragon2: also several cores, the extsys instructions (atomics, wfi) and a page each core has its own.");
-		processor.row("Cores", m_cores, 150, "dragon2: 1 to 16. They run in turn, one instruction each a cycle.");
+		processor.row("Cores", m_cores, 150, "dragon2: 1 to 16.");
+		l_check(m_parallel, "At the same time");
+		processor.row("", m_parallel, 300, "Each core on a thread of this computer. Off: in turn, one instruction each (as in the debugger).");
 		processor.row("Clock", m_clock, 150, "Instructions a second: 5 MHz, 800 kHz, 1500 Hz...");
 		l_check(m_fixed, "Keep that speed");
 		processor.row("", m_fixed, 300, "Off: as fast as this computer can. The machine's timer stays right.");
@@ -451,6 +453,7 @@ namespace dragon
 		m_filePath.setText(m_file.getPath());
 		m_model.setSelectedItem(s.cpuModel == "dragon2" ? 1 : 0);
 		m_cores.setText(String("").add(s.cores));
+		m_parallel.setChecked(s.parallel);
 		m_clock.setText(formatClock(s.clockRate));
 		m_fixed.setChecked(s.fixedClock);
 		m_debugClock.setText(s.debugClockRate == 0 ? String("0") : formatClock(s.debugClockRate));
@@ -525,6 +528,7 @@ namespace dragon
 			if (s.cores < 1 || s.cores > cast<i64>(data::DefaultValues::MaxCores))
 				return l_wrong(eSettingsPage::Processor, String("The cores '").add(cores).add("': 1 to ").add(data::DefaultValues::MaxCores).add("."));
 		}
+		s.parallel = m_parallel.isChecked();
 		s.fixedClock = m_fixed.isChecked();
 		s.extmov = m_extmov.isChecked();
 		s.extalu = m_extalu.isChecked();
@@ -657,6 +661,7 @@ namespace dragon
 	{
 		m_filePath.enable(false);
 		m_cores.enable(m_model.getSelectedEntry().id == 1);
+		m_parallel.enable(m_model.getSelectedEntry().id == 1);
 		if (m_model.getSelectedEntry().id != 1)
 			m_cores.setText("1");
 		m_bios.enable(m_ownBios.isChecked());
