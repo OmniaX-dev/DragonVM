@@ -1,0 +1,8 @@
+# snake's source package (other/info/dragon.html#arc-make/source-packages; the version, the summary and
+# depends are package.txt's): as the one made by itself, with an option, as an example.
+package: snake
+build-depends: dsc
+option: wrap off  The snake comes out on the other side, instead of hitting the wall
+install: user_programs/snake
+build: dsc user_programs/snake/main.ds -o snake.drx --dynamic -O --arch $ARCH
+result: snake.drx -> /bin/snake

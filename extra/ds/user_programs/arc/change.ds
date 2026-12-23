@@ -1,7 +1,7 @@
 // change.ds - -i, -u, -U and -r: what will be done, the question, and doing it.
 #include(solve.ds)
 #include(kernels.ds)
-#include(journal.ds)
+#include(build.ds)
 
 const ARCHIVE_MAGIC: u32 = 0x41524331;		// "ARC1"
 
@@ -25,24 +25,37 @@ var g_groups_changed: bool = false;		// g_groups isn't what /arc/groups says any
 
 // ---- What to do ----
 
-// The newest version of name in the repositories, or the group. null: there is none.
+// The newest version of name in the repositories, or the group; its source package if there is nothing
+// else. null: there is none.
 sub find_available(var name: const ref std::String) -> const Package* {
 	var best: const Package* = null;
 	for (var i: u32 = 0; i < g_available.size(); i++) {
 		const ref p = g_available[i];
-		if (not (p.name == name) or p.kind == Kinds.Other)
+		if (not (p.name == name) or p.kind == Kinds.Other or p.kind == Kinds.Source)
 			continue;
 		// (one that runs on this CPU before one that doesn't)
 		if (best == null or (p.runs_here and not best->runs_here) or (p.runs_here == best->runs_here and is_better(p, *best)))
 			best = &g_available[i];
 	}
+	for (var i: u32 = 0; i < g_available.size() and best == null; i++) {
+		if (g_available[i].name == name and g_available[i].kind == Kinds.Source)
+			best = &g_available[i];
+	}
 	return best;
 }
+// (Built from source: when asked to (--source, --with, --without), and what was built here before.)
 sub request(var what: const ref Dependency, var required: bool) {
 	var r: Request;
 	r.what = what;
 	r.required = required;
+	var installed: const Package* = find_installed(what.name);
+	r.source = g_source or not g_with.empty() or not g_without.empty() or (installed != null and installed->built);
 	g_requests.push(r);
+}
+// Solves, with the source packages' options. false: it can't be done (it was said why).
+sub solve_with_sources() -> bool {
+	prepare_sources();
+	return check_option_names() and solve();
 }
 sub request(var name: const ref std::String, var required: bool) {
 	var d: Dependency;
@@ -85,7 +98,7 @@ sub install(var names: const ref std::Vector<std::String>) {
 		else
 			request(d, true);
 	}
-	if (valid and solve())
+	if (valid and solve_with_sources())
 		apply(true);
 }
 // -u
@@ -104,7 +117,7 @@ sub update(var names: const ref std::Vector<std::String>) {
 			return;
 		}
 	}
-	if (solve())
+	if (solve_with_sources())
 		apply(false);
 }
 // -U. Also what is new in the groups that were installed.
@@ -127,7 +140,7 @@ sub update_all() {
 			g_groups_changed = true;
 		}
 	}
-	if (solve())
+	if (solve_with_sources())
 		apply(false);
 }
 
@@ -159,7 +172,25 @@ sub apply(var asked: bool) {
 		return;
 	if (not download() or not check_files() or not check_space())
 		return;
-
+	if (not g_arrivals.empty() and not install_arrivals(asked, wanted))
+		return;
+	if (g_arrivals.empty() and (not wanted.empty() or g_groups_changed))
+		save_only_records(wanted);
+	// The source packages, when the binaries are there (what building them needs, too).
+	if (not build_chosen(asked))
+		return;
+	std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
+	var new_kernel: bool = false;
+	for (const ref i in g_chosen) {
+		new_kernel = new_kernel or g_available[i].name == "kernel";
+	}
+	if (new_kernel)
+		std::out.println("The new kernel is used from the next start on (type reboot).");
+	if (new_kernel and g_kernel_kept)
+		std::out.println("If it doesn't work, the one before it is still in the boot menu.");
+}
+// The downloaded binary packages installed, in one journal. false: nothing was changed (it was said).
+sub install_arrivals(var asked: bool, var wanted: const ref std::Vector<u32>) -> bool {
 	var journal: Journal;
 	heading("Installing...");
 	for (var i: u32 = 0; i < g_arrivals.size(); i++) {
@@ -172,7 +203,7 @@ sub apply(var asked: bool) {
 		if (r < 0) {
 			complain(p.title(), r);
 			std::out.println("Nothing was changed.");
-			return;
+			return false;
 		}
 	}
 	record_wanted(wanted, journal);
@@ -192,19 +223,11 @@ sub apply(var asked: bool) {
 	var r: i32 = journal.commit();
 	if (r < 0) {
 		complain(is_pending() ? "not all of it could be done. It will be tried again at the next start" : "nothing was changed");
-		return;
+		return false;
 	}
-	var new_kernel: bool = false;
-	for (const ref a in g_arrivals) {
+	for (const ref a in g_arrivals)
 		std::fs::remove(a.archive);
-		for (const ref f in a.files)
-			new_kernel = new_kernel or is_kernel(f.path);
-	}
-	std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
-	if (new_kernel)
-		std::out.println("The new kernel is used from the next start on (type reboot).");
-	if (new_kernel and g_kernel_kept)
-		std::out.println("If it doesn't work, the one before it is still in the boot menu.");
+	return true;
 }
 sub save_only_records(var wanted: const ref std::Vector<u32>) {
 	var journal: Journal;
@@ -245,7 +268,10 @@ sub show_plan() -> bool {
 		var after: std::String = p.version.text();
 		std::out.print(p.name.new_addRightPadding(longest + 2)).fg(INFO).print(before.addRightPadding(14));
 		std::out.fg(old != null and p.version.compare(old->version) < 0 ? std::video::Colors.Yellow : std::video::Colors.Green);
-		std::out.print(after.addRightPadding(14)).fg(TEXT).println(size_text(p.size));
+		std::out.print(after.addRightPadding(14)).fg(TEXT).print(size_text(p.size));
+		if (p.kind == Kinds.Source)
+			std::out.fg(INFO).print("  (").print(build_text(p)).print(")").fg(TEXT);
+		std::out.nl();
 	}
 	std::out.nl().print(g_chosen.size()).print(g_chosen.size() == 1 ? " package, " : " packages, ").print(size_text(size)).println(" to download").nl();
 	return true;
@@ -262,13 +288,15 @@ sub download() -> bool {
 	}
 	g_arrivals.clear();
 	for (const ref i in g_chosen) {
+		if (g_available[i].kind == Kinds.Source)
+			continue;								// (when it's built: build_chosen)
 		var arrival: Arrival;
 		arrival.index = i;
 		arrival.archive = CACHE;
 		arrival.archive.add("/").add(g_available[i].full_name()).add(".arc");
 		if (not get_archive(g_available[i], arrival.archive))
 			return false;
-		r = read_archive(arrival);
+		r = read_archive(arrival, true);
 		if (r < 0) {
 			complain(g_available[i].title(), "this arc can't read it");
 			return false;
@@ -336,8 +364,9 @@ sub get_archive(var p: const ref Package, var path: const ref std::String) -> bo
 	return false;
 }
 
-// The list of files in the archive (the format: dragon.html#arc-repo).
-sub read_archive(var arrival: ref Arrival) -> i32 {
+// The list of files in the archive (the format: dragon.html#arc-repo). absolute: a binary package's paths
+// (a source package's are relative).
+sub read_archive(var arrival: ref Arrival, var absolute: bool) -> i32 {
 	var fd: i32 = std::fs::open(arrival.archive);
 	if (fd < 0)
 		return fd;
@@ -364,7 +393,7 @@ sub read_archive(var arrival: ref Arrival) -> i32 {
 		f.size = entry[1];
 		f.offset = entry[2];
 		f.permissions = entry[3];
-		if (not is_safe_path(f.path))
+		if (absolute ? not is_safe_path(f.path) : not is_safe_relative_path(f.path))
 			return std::FsErrors.Invalid;
 		arrival.files.push(f);
 	}
@@ -374,6 +403,18 @@ sub read_archive(var arrival: ref Arrival) -> i32 {
 sub is_safe_path(var path: const ref std::fs::Path) -> bool {
 	return path.is_absolute() and path.has_filename() and path.str() == path.lexically_normal().str()
 		and not path.str().startsWith("/arc/") and not path.str().startsWith("/dev/") and path.str().indexOf(cast<u8>('\n')) < 0;
+}
+
+// Relative, and never above where it's unpacked.
+sub is_safe_relative_path(var path: const ref std::fs::Path) -> bool {
+	if (path.is_absolute() or not path.has_filename() or path.str().indexOf(cast<u8>('\n')) >= 0)
+		return false;
+	var parts: std::Vector<std::fs::Path> = path.components();
+	for (const ref part in parts) {
+		if (part.str() == ".." or part.str() == ".")
+			return false;
+	}
+	return true;
 }
 
 // ---- Before anything changes ----

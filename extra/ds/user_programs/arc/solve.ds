@@ -13,6 +13,7 @@
 struct Request {
 	var what: Dependency;				// a name, and maybe a version
 	var required: bool = true;			// false (-U): if it can't be updated, the old one stays
+	var source: bool = false;			// built from its source package (--source, --with, or built before)
 };
 
 var g_requests: std::Vector<Request>;
@@ -107,6 +108,24 @@ sub is_better(var a: const ref Package, var b: const ref Package) -> bool {
 		return a.runs_here;
 	return a.arch == ARCH_DRAGON2 and not (b.arch == ARCH_DRAGON2);
 }
+// The best source package with that name which fits: in g_available, or -1.
+sub find_best_source(var name: const ref std::String) -> i32 {
+	var best: i32 = -1;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		const ref p = g_available[i];
+		if (g_banned[i] or p.kind != Kinds.Source or not (p.name == name))
+			continue;
+		if (is_accepted(p) and is_from_its_repository(p) and (best < 0 or is_better(p, g_available[cast<u32>(best)])))
+			best = cast<i32>(i);
+	}
+	return best;
+}
+// What a package that isn't asked for comes as: a binary, or built when there is only its source.
+sub find_best_any(var name: const ref std::String) -> i32 {
+	var best: i32 = find_best(name);
+	return best >= 0 ? best : find_best_source(name);
+}
+
 // The best package with that name which fits: in g_available, or -1. library: only one whose programs
 // were built with the library's interface number.
 sub find_best(var name: const ref std::String, var library: const ref std::String, var number: const ref std::String) -> i32 {
@@ -161,7 +180,7 @@ sub check(var p: const Package*, var is_chosen: bool) -> Results {
 			continue;
 		if (not is_chosen and find_chosen(d.name) < 0)
 			continue;
-		var best: i32 = find_best(d.name);
+		var best: i32 = find_best_any(d.name);
 		if (best >= 0) {
 			choose(cast<u32>(best));
 			return Results.Changed;
@@ -237,7 +256,7 @@ sub settle() -> Results {
 sub choose_requested() -> bool {
 	for (const ref request in g_requests) {
 		var installed: const Package* = find_installed(request.what.name);
-		var best: i32 = find_best(request.what.name);
+		var best: i32 = request.source ? find_best_source(request.what.name) : find_best_any(request.what.name);
 		if (best < 0) {
 			if (installed != null and request.what.accepts(installed->version))
 				continue;
@@ -246,14 +265,14 @@ sub choose_requested() -> bool {
 				var runs: bool = false;							// a build of it runs here
 				var elsewhere: const Package* = null;			// a build for another CPU
 				for (const ref p in g_available) {
-					if (p.kind != Kinds.Binary or not (p.name == request.what.name))
+					if (p.kind != (request.source ? Kinds.Source : Kinds.Binary) or not (p.name == request.what.name))
 						continue;
 					known = true;
 					runs = runs or p.runs_here;
 					if (not p.runs_here)
 						elsewhere = &p;
 				}
-				var why: std::String = known ? "can't be installed" : "there is no such package";
+				var why: std::String = known ? "can't be installed" : (request.source ? "there is no source package of it" : "there is no such package");
 				if (not runs and elsewhere != null) {
 					why = "is only built for ";
 					why.add(elsewhere->arch).add(", and this CPU is a ").add(this_cpu());
@@ -265,7 +284,9 @@ sub choose_requested() -> bool {
 		}
 		if (installed != null and not g_again) {
 			var c: i32 = g_available[cast<u32>(best)].version.compare(installed->version);
-			if (c == 0 or (c < 0 and request.what.accepts(installed->version)))
+			// (A build with other options, or of one that came as a binary, is a change too.)
+			var other_build: bool = request.source and is_other_build(g_available[cast<u32>(best)], *installed);
+			if ((c == 0 or (c < 0 and request.what.accepts(installed->version))) and not other_build)
 				continue;							// (up to date)
 		}
 		choose(cast<u32>(best));

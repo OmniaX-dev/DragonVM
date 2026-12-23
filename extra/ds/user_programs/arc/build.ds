@@ -1,0 +1,564 @@
+// build.ds - source packages (other/info/dragon.html#arc-make/source-packages): choosing their options,
+// building them, installing what they made; and -g, which only unpacks one.
+//
+// A source package has the sources (as extra/ds has them: user_programs/snake/main.ds), the commands that
+// build them (build:, run in /arc/build/<name>), and what they make with where it goes (result:). Its
+// options are names: the ones that are on are defined for dsc (-D WRAP). When the binaries of a change are
+// installed, each source package is built and installed by itself, with its own journal: one that doesn't
+// build changes nothing, and its folder and its log stay.
+#include(journal.ds)
+
+const BUILD: string = "/arc/build";
+const DSC: string = "/bin/dsc";
+
+var g_source: bool = false;					// --source: built from the source package
+var g_with: std::Vector<std::String>;		// --with a,b: these options on
+var g_without: std::Vector<std::String>;	// --without a,b: these off
+var g_dsc_checked: bool = false;
+
+// ---- Options ----
+
+// --with and --without: a list of names ("wrap,colors"). false: one isn't a name.
+sub add_option_names(var text: const ref std::String, var out: ref std::Vector<std::String>) -> bool {
+	var names: std::Vector<std::String>;
+	split_list(text, names);
+	for (const ref name in names)
+		out.push(name);
+	return not names.empty();
+}
+// Is a build of p (a source package) another one than what is installed? Installed as a binary: yes.
+sub is_other_build(var p: const ref Package, var installed: const ref Package) -> bool {
+	if (not installed.built)
+		return true;
+	if (p.options_on.size() != installed.options_on.size())
+		return true;
+	for (const ref o in p.options_on) {
+		if (not installed.options_on.contains(o))
+			return true;
+	}
+	return false;
+}
+// Each source package's options, and what it needs then: depends gets what building it needs, and the
+// optional packages of the options that are on. The options: as the package has them, then as the
+// installed build had them, then --with and --without, if it was asked for.
+sub prepare_sources() {
+	for (ref p in g_available) {
+		if (p.kind != Kinds.Source)
+			continue;
+		var installed: const Package* = find_installed(p.name);
+		p.options_on.clear();
+		for (const ref o in p.options) {
+			var on: bool = o.on;
+			if (installed != null and installed->built)
+				on = installed->options_on.contains(o.name);
+			if (was_requested(p.name) and g_with.contains(o.name))
+				on = true;
+			if (was_requested(p.name) and g_without.contains(o.name))
+				on = false;
+			if (on) {
+				var name: std::String = o.name;
+				p.options_on.push(name);
+			}
+		}
+		p.runtime = p.depends;
+		for (const ref d in p.build_depends)
+			p.depends.push(d);
+		for (const ref o in p.optionals) {
+			if (p.is_on(o.option)) {
+				p.depends.push(o.what);
+				p.runtime.push(o.what);
+			}
+		}
+	}
+}
+// Every name of --with and --without is an option of a package that was asked for. false: one isn't.
+sub check_option_names() -> bool {
+	var all: std::Vector<std::String> = g_with;
+	for (const ref name in g_without)
+		all.push(name);
+	for (const ref name in all) {
+		var found: bool = false;
+		for (const ref p in g_available) {
+			if (p.kind != Kinds.Source or not was_requested(p.name))
+				continue;
+			for (const ref o in p.options)
+				found = found or o.name == name;
+		}
+		if (not found) {
+			complain(name, "isn't an option of what was asked for (arc -q shows a package's options)");
+			return false;
+		}
+	}
+	return true;
+}
+// "built here: wrap" for the list of what will change.
+sub build_text(var p: const ref Package) -> std::String {
+	var out: std::String = "built here";
+	for (var i: u32 = 0; i < p.options_on.size(); i++)
+		out.add(i == 0 ? ": " : ", ").add(p.options_on[i]);
+	return out;
+}
+
+// ---- Building ----
+
+// $ARCH (this CPU), $VERSION and $RELEASE (the version without its build) in a build line.
+sub expand(var p: const ref Package, var line: const ref std::String) -> std::String {
+	var version: std::String = p.version.text();
+	var release: std::String = version.new_substr(0, version.lastIndexOf(cast<u8>('-')));
+	var out: std::String = line;
+	out.replaceAll("$ARCH", this_cpu().c_str());
+	out.replaceAll("$VERSION", version.c_str());
+	out.replaceAll("$RELEASE", release.c_str());
+	return out;
+}
+sub split_words(var line: const ref std::String, var out: ref std::Vector<std::String>) {
+	out.clear();
+	var word: std::String;
+	for (var i: u32 = 0; i <= line.len(); i++) {
+		if (i == line.len() or line[i] == ' ') {
+			if (not word.empty())
+				out.push(word);
+			word.clear();
+		}
+		else
+			word.addChar(line[i]);
+	}
+}
+// Can dsc compile here? It's the host's dsc, through the host call device. false: it was said why.
+sub check_dsc() -> bool {
+	if (g_dsc_checked)
+		return true;
+	if (not std::fs::is_file(DSC)) {
+		complain("building needs dsc", "arc -i dsc installs it");
+		return false;
+	}
+	var r: i32 = std::fs::make_dirs(BUILD);
+	if (r < 0) {
+		complain(BUILD, r);
+		return false;
+	}
+	var args: std::Vector<std::String>;
+	args.push("--help");
+	var io: std::Stdio;
+	var log: std::String = BUILD;
+	log.add("/dsc-check.log");
+	io.out = std::fs::open(log, std::fs::OpenMode.NewFile);
+	io.err = io.out;
+	var code: i32 = -1;
+	var pid: i32 = std::spawn(DSC, args, io);
+	if (io.out >= 0)
+		std::fs::close(io.out);
+	if (pid >= 0)
+		std::wait(pid, code);
+	std::fs::remove(log);
+	if (pid < 0 or code != 0) {
+		complain("building needs dsc, and it doesn't work here", "the machine file needs \"host_call\": { \"services\": [\"dsc\"] }");
+		return false;
+	}
+	g_dsc_checked = true;
+	return true;
+}
+// The files of a .src.arc into folder. Their paths are relative, without "..".
+sub unpack_sources(var archive: const ref std::String, var folder: const ref std::String) -> i32 {
+	var arrival: Arrival;
+	arrival.archive = archive;
+	var r: i32 = read_archive(arrival, false);
+	if (r < 0)
+		return r;
+	var fd: i32 = std::fs::open(archive);
+	if (fd < 0)
+		return fd;
+	defer std::fs::close(fd);
+	for (const ref f in arrival.files) {
+		var path: std::fs::Path = std::fs::Path.new(folder.c_str()) / f.path.c_str();
+		var sha256: std::String;
+		r = std::fs::make_dirs(path.parent_path());
+		if (r >= 0)
+			r = std::fs::seek(fd, cast<i32>(f.offset));
+		if (r >= 0)
+			r = extract(fd, path.str(), f.size, sha256);
+		if (r < 0)
+			return r;
+	}
+	return cast<i32>(arrival.files.size());
+}
+// The end of the log, after a build that failed.
+sub show_log_end(var log: const ref std::String) {
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(log, lines) < 0)
+		return;
+	var first: u32 = lines.size() > 15 ? lines.size() - 15 : 0;
+	for (var i: u32 = first; i < lines.size(); i++)
+		std::out.print("    ").println(lines[i]);
+}
+// Runs p's build lines in folder. false: one failed (it was said, and the log has it).
+sub run_builds(var p: const ref Package, var folder: const ref std::String, var log: const ref std::String) -> bool {
+	var where: std::String = folder;
+	if (not p.build_dir.empty())
+		where.add("/").add(p.build_dir);
+	var before: std::String;
+	std::fs::get_cwd(before);
+	defer std::fs::set_cwd(before);
+	var r: i32 = std::fs::set_cwd(where);
+	if (r < 0) {
+		complain(where, r);
+		return false;
+	}
+	for (const ref line in p.builds) {
+		var args: std::Vector<std::String>;
+		split_words(expand(p, line), args);
+		if (args.empty())
+			continue;
+		var program: std::String = args[0];
+		if (args[0] == "dsc") {
+			for (const ref o in p.options) {
+				if (p.is_on(o.name)) {
+					args.push("-D");
+					args.push(o.define());
+				}
+			}
+		}
+		var shown: std::String = "  ";
+		for (const ref a in args)
+			shown.add(a).add(" ");
+		std::out.fg(INFO).println(shown).fg(TEXT);
+		if (not program.startsWith("/")) {
+			program = "/bin/";
+			program.add(args[0]);
+		}
+		args.remove(0);
+		var io: std::Stdio;
+		io.out = std::fs::open(log, std::fs::OpenMode.Write | std::fs::OpenMode.Create | std::fs::OpenMode.Append);
+		io.err = io.out;
+		var code: i32 = -1;
+		var pid: i32 = std::spawn(program, args, io);
+		if (io.out >= 0)
+			std::fs::close(io.out);
+		if (pid >= 0)
+			std::wait(pid, code);
+		if (pid < 0 or code != 0) {
+			show_log_end(log);
+			var why: std::String;
+			if (pid < 0)
+				why.add(program).add(": ").add(std::error_name(pid));
+			else
+				why.add(program).add(" ended with ").add(code);
+			complain(p.title(), why);
+			return false;
+		}
+	}
+	return true;
+}
+
+// A file that a build made, on its way to path.
+struct BuiltFile {
+	var from: std::String;				// in /arc/build/<name>
+	var path: std::String;
+};
+// p's results, each file of a folder by itself. false: one isn't there (it was said).
+sub list_results(var p: const ref Package, var folder: const ref std::String, var out: ref std::Vector<BuiltFile>) -> bool {
+	var root: std::String = folder;
+	if (not p.build_dir.empty())
+		root.add("/").add(p.build_dir);
+	for (const ref r in p.results) {
+		var arrow: i32 = r.indexOf(" -> ");
+		if (arrow <= 0)
+			continue;
+		var from: std::String = root;
+		from.add("/").add(r.new_substr(0, arrow));
+		var to: std::String = r.new_substr(cast<u32>(arrow) + 4);
+		if (std::fs::is_dir(from)) {
+			var files: std::Vector<std::fs::Path>;
+			std::fs::list_files(from, files, true);
+			for (const ref f in files) {
+				var b: BuiltFile;
+				b.from = f.str();
+				b.path = to;
+				b.path.add(f.str().new_substr(from.len()));
+				out.push(b);
+			}
+		}
+		else if (std::fs::is_file(from)) {
+			var b: BuiltFile;
+			b.from = from;
+			b.path = to;
+			out.push(b);
+		}
+		else {
+			var why: std::String = "the build didn't make ";
+			complain(p.title(), why.add(r.new_substr(0, arrow)));
+			return false;
+		}
+	}
+	return true;
+}
+// What /arc/installed says about a built package: as a binary one, with built: and options:.
+sub built_record(var p: const ref Package) -> Package {
+	var out: Package = p;
+	out.kind = Kinds.Binary;
+	out.built = true;
+	out.depends = p.runtime;
+	var text: std::String;
+	text.add("package: ").add(p.name).add("\n");
+	text.add("version: ").add(p.version.text()).add("\n");
+	text.add("kind: binary\n");
+	text.add("arch: ").add(this_cpu() == "dragon2" ? ARCH_DRAGON2 : ARCH_ANY).add("\n");
+	text.add("summary: ").add(p.summary).add("\n");
+	if (not p.runtime.empty()) {
+		text.add("depends: ");
+		for (var i: u32 = 0; i < p.runtime.size(); i++)
+			text.add(i == 0 ? "" : ", ").add(p.runtime[i].text());
+		text.add("\n");
+	}
+	if (not p.after.empty())
+		text.add("after: ").add(p.after).add("\n");
+	if (not p.config.empty()) {
+		text.add("config: ");
+		for (var i: u32 = 0; i < p.config.size(); i++)
+			text.add(i == 0 ? "" : ", ").add(p.config[i]);
+		text.add("\n");
+	}
+	text.add("built: yes\n");
+	if (not p.options_on.empty()) {
+		text.add("options: ");
+		for (var i: u32 = 0; i < p.options_on.size(); i++)
+			text.add(i == 0 ? "" : ", ").add(p.options_on[i]);
+		text.add("\n");
+	}
+	out.text = text;
+	return out;
+}
+// The built files to their places, through a journal of their own (as unpack does with a binary's).
+sub install_built(var p: const ref Package, var built: const ref std::Vector<BuiltFile>, var asked: bool) -> bool {
+	var old: const Package* = find_installed(p.name);
+	var strangers: std::Vector<std::String>;
+	for (const ref b in built) {
+		var other: const Package* = owner_of(b.path);
+		if (other != null and not (other->name == p.name)) {
+			var why: std::String = "belongs to ";
+			complain(b.path, why.add(other->name).add(", and ").add(p.name).add(" has it too. They can't be installed together"));
+			return false;
+		}
+		if (other == null and std::fs::exists(b.path)) {
+			var path: std::String = b.path;
+			strangers.push(path);
+		}
+	}
+	if (not strangers.empty()) {
+		std::out.println("These files are there already, and belong to no package:");
+		for (const ref path in strangers)
+			std::out.print("  ").println(path);
+		if (not ask("Replace them?"))
+			return false;
+	}
+	var journal: Journal;
+	var files: std::Vector<InstalledFile>;
+	for (const ref b in built) {
+		var f: InstalledFile;
+		f.path = b.path;
+		var target: std::String = b.path;
+		if (p.is_setting(b.path) and is_changed(b.path, old)) {
+			target.add(".new");
+			var text: std::String = b.path;
+			warn(text.add(" was changed here, and stays. The new one is ").add(target));
+		}
+		var staged: std::String = journal.stage(target);
+		var fd: i32 = std::fs::open(b.from);
+		var r: i32 = fd;
+		if (fd >= 0) {
+			r = extract(fd, staged, cast<u32>(std::fs::file_size(b.from)), f.sha256);
+			std::fs::close(fd);
+		}
+		if (r >= 0)
+			r = std::fs::set_permissions(staged, b.path.endsWith(".drx") ? 0x1ED : 0x1A4);
+		if (r < 0) {
+			complain(b.path, r);
+			return false;
+		}
+		files.push(f);
+	}
+	// What only the installed version had (an older kernel stays, as with a binary update).
+	if (old != null) {
+		var running: std::String = running_kernel();
+		var same_version: bool = false;
+		for (const ref f in old->files)
+			same_version = same_version or (is_kernel(f.path) and not f.kept and has_path(built, f.path));
+		for (const ref f in old->files) {
+			if (has_path(built, f.path))
+				continue;
+			if (stays(f, running, same_version)) {
+				var older: InstalledFile = f;
+				older.kept = true;
+				g_kernel_kept = true;
+				files.push(older);
+			}
+			else if (not (old->is_setting(f.path) and is_changed(f.path, old)))
+				journal.remove(f.path);
+		}
+	}
+	var r: i32 = write_record(built_record(p), files, g_repositories[p.repository].url, asked, journal);
+	if (r >= 0 and not p.after.empty())
+		journal.run(p.after);
+	if (r >= 0)
+		r = journal.commit();
+	if (r < 0) {
+		complain(p.title(), r);
+		return false;
+	}
+	return true;
+}
+sub has_path(var built: const ref std::Vector<BuiltFile>, var path: const ref std::String) -> bool {
+	for (const ref b in built) {
+		if (b.path == path)
+			return true;
+	}
+	return false;
+}
+
+// Builds and installs a source package. false: it couldn't (the folder and the log stay).
+sub build_and_install(var p: const ref Package, var asked: bool) -> bool {
+	var folder: std::String = BUILD;
+	folder.add("/").add(p.name);
+	if (std::fs::exists(folder))
+		std::fs::remove_all(folder);
+	var r: i32 = std::fs::make_dirs(folder);
+	if (r < 0) {
+		complain(folder, r);
+		return false;
+	}
+	var archive: std::String = CACHE;
+	archive.add("/").add(p.full_name()).add(".src.arc");
+	if (not get_archive(p, archive))
+		return false;
+	r = unpack_sources(archive, folder);
+	if (r < 0) {
+		complain(archive, r);
+		return false;
+	}
+	var log: std::String = folder;
+	log.add("/build.log");
+	var built: std::Vector<BuiltFile>;
+	if (not run_builds(p, folder, log) or not list_results(p, folder, built)) {
+		std::out.print("The sources and the log stay in ").print(folder).println(" (arc removes them at the next build).");
+		return false;
+	}
+	if (not install_built(p, built, asked))
+		return false;
+	std::fs::remove(archive);
+	std::fs::remove_all(folder);
+	return true;
+}
+// The chosen source packages, each after the chosen ones it needs. false: one couldn't be built (the
+// ones after it aren't).
+sub build_chosen(var asked: bool) -> bool {
+	var order: std::Vector<u32>;
+	for (const ref i in g_chosen) {
+		if (g_available[i].kind == Kinds.Source)
+			order.push(i);
+	}
+	if (order.empty())
+		return true;
+	if (not check_dsc())
+		return false;
+	var done: std::Vector<std::String>;
+	var count: u32 = 0;
+	while (count < order.size()) {
+		var progress: bool = false;
+		for (const ref i in order) {
+			const ref p = g_available[i];
+			if (done.contains(p.name))
+				continue;
+			var ready: bool = true;
+			for (const ref d in p.depends) {
+				for (const ref k in order)
+					ready = ready and (not (g_available[k].name == d.name) or done.contains(d.name));
+			}
+			if (not ready)
+				continue;
+			var line: std::String = count_text(count + 1, order.size());
+			heading(line.add("Building ").add(p.title()).add(" (").add(build_text(p)).add(")..."));
+			var old: const Package* = find_installed(p.name);
+			var is_asked: bool = old != null ? (old->asked or (asked and was_requested(p.name))) : was_requested(p.name);
+			if (not build_and_install(p, is_asked))
+				return false;
+			var name: std::String = p.name;
+			done.push(name);
+			count++;
+			progress = true;
+		}
+		if (not progress) {
+			complain("the source packages need each other: none of them can be built first");
+			return false;
+		}
+	}
+	return true;
+}
+
+// ---- -g ----
+
+// arc -g name [folder]: the source package unpacked into folder/name-version, nothing installed.
+sub get_source(var names: const ref std::Vector<std::String>) {
+	if (names.size() > 2) {
+		complain("-g takes a package, and where to put it");
+		return;
+	}
+	if (not update_indexes())
+		return;
+	var d: Dependency;
+	if (not d.read(names[0])) {
+		complain(names[0], "must be a name, or as snake=1.2");
+		return;
+	}
+	var best: const Package* = null;
+	for (const ref p in g_available) {
+		if (p.kind == Kinds.Source and p.name == d.name and d.accepts(p.version) and (best == null or is_better(p, *best)))
+			best = &p;
+	}
+	if (best == null) {
+		complain(d.text(), "there is no source package of it");
+		return;
+	}
+	var place: std::String = ".";
+	if (names.size() == 2)
+		place = names[1];
+	var folder: std::String = place;
+	folder.add("/").add(best->full_name());
+	if (std::fs::exists(folder)) {
+		complain(folder, "is there already");
+		return;
+	}
+	var r: i32 = std::fs::make_dirs(CACHE);
+	if (r < 0) {
+		complain(CACHE, r);
+		return;
+	}
+	var archive: std::String = CACHE;
+	archive.add("/").add(best->full_name()).add(".src.arc");
+	if (not get_archive(*best, archive))
+		return;
+	r = std::fs::make_dirs(folder);
+	if (r >= 0)
+		r = unpack_sources(archive, folder);
+	std::fs::remove(archive);
+	if (r < 0) {
+		complain(folder, r);
+		return;
+	}
+	// (What the index says, at the top: Phoenix builds the folder with its build lines.)
+	var description: std::String = folder;
+	description.add("/source.txt");
+	if (not std::fs::exists(description)) {
+		var text: std::String = "# The source package's description, from the index (arc -g)\n";
+		text.add(best->text);
+		std::fs::write_text(description, text);
+	}
+	std::out.print(r).print(r == 1 ? " file in " : " files in ").println(folder);
+	std::out.println("It builds there with (also F5 in Phoenix):");
+	for (const ref line in best->builds)
+		std::out.print("  ").println(line);
+	if (not best->options.empty()) {
+		std::out.println("Its options (-D and the name in capitals for dsc):");
+		for (const ref o in best->options)
+			std::out.print("  ").print(o.name).print(o.on ? " (on) " : " (off) ").println(o.summary);
+	}
+}

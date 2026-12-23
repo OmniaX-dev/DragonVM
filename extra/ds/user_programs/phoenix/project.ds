@@ -10,10 +10,96 @@
 //     arguments =               ... with these
 //
 // Paths are from the project's folder. Without a phoenix.proj, F5 and F7 build the file being edited.
+//
+// A source package's folder (arc -g, or one of extra/ds) builds as arc builds it: with the build: lines of
+// its source.txt (other/info/dragon.html#arc-make/source-packages), run from the folder that its paths
+// start from, with the options that are on by default. So the kernel, Drake and the BIOS come out as they
+// should (never --dynamic). A phoenix.proj in the same folder, or closer, comes first.
 #import("libstd")
 #import("dcurses")
 
 namespace __internal {
+	// A field of a description next to it ("" if there is none).
+	sub field_of(var folder: const ref std::String, var name: string, var field: string) -> std::String {
+		var out: std::String;
+		var lines: std::Vector<std::String>;
+		var path: std::fs::Path = std::fs::Path.new(folder.c_str()) / name;
+		if (std::fs::read_lines(path.str(), lines) < 0)
+			return out;
+		var prefix: std::String = field;
+		prefix.add(":");
+		for (const ref line in lines) {
+			if (line.startsWith(prefix.c_str()) and out.empty()) {
+				out = line.new_substr(prefix.len());
+				out.trim();
+			}
+		}
+		return out;
+	}
+	// Where a source.txt's paths start: the folder above at whose install: path is at (or a folder above
+	// it). In extra/ds/dragon-os, "install: dragon-os" means extra/ds; in what arc -g made, the source.txt
+	// is at the top.
+	sub root_of(var at: const ref std::String, var installs: const ref std::Vector<std::String>) -> std::String {
+		for (const ref install in installs) {
+			var path: std::String = install;
+			while (not path.empty()) {
+				var tail: std::String = "/";
+				tail.add(path);
+				if (at.endsWith(tail.c_str()))
+					return at.new_substr(0, cast<i32>(at.len() - tail.len()));
+				var slash: i32 = path.lastIndexOf(cast<u8>('/'));
+				if (slash < 0)
+					break;
+				path = path.new_substr(0, slash);
+			}
+		}
+		return at;
+	}
+	// "dragon2" or "dragon1": /dev/cpu says "dragon2 4".
+	sub this_cpu() -> std::String {
+		var out: std::String = "dragon1";
+		var fd: i32 = std::fs::open("/dev/cpu");
+		if (fd < 0)
+			return out;
+		var buffer: u8[32];
+		var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer) - 1);
+		std::fs::close(fd);
+		buffer[n < 0 ? 0 : n] = 0;
+		var text: std::String = &buffer[0];
+		if (text.startsWith("dragon2"))
+			out = "dragon2";
+		return out;
+	}
+	// $SOURCES(folder): the .ds files in it and below, sorted, from root.
+	sub expand_sources(var root: const ref std::String, var line: const ref std::String) -> std::String {
+		var at: i32 = line.indexOf("$SOURCES(");
+		if (at < 0)
+			return line;
+		var end: i32 = line.indexOf(cast<u8>(')'), cast<u32>(at));
+		if (end < 0)
+			return line;
+		var folder: std::String = line.new_substr(cast<u32>(at) + 9, end);
+		var base: std::fs::Path = std::fs::Path.new(root.c_str()) / folder.c_str();
+		var found: std::Vector<std::fs::Path>;
+		std::fs::list_files(base.str(), found, true);
+		var names: std::Vector<std::String>;
+		for (const ref f in found) {
+			if (not f.str().endsWith(".ds"))
+				continue;
+			var name: std::String = folder;
+			name.add(f.str().new_substr(base.str().len()));
+			var to: u32 = names.size();
+			while (to > 0 and name < names[to - 1])
+				to--;
+			names.insert(to, name);
+		}
+		var list: std::String;
+		for (const ref name in names)
+			list.add(list.empty() ? "" : " ").add(name);
+		var out: std::String = line.new_substr(0, at);
+		out.add(list).add(line.new_substr(cast<u32>(end) + 1));
+		return expand_sources(root, out);
+	}
 	sub split_words(var text: const ref std::String, var out: ref std::Vector<std::String>) {
 		var at: u32 = 0;
 		while (at < text.len()) {
@@ -38,23 +124,105 @@ class Project {
 	var options: std::String;
 	var run: bool = true;
 	var arguments: std::String;
+	// A source package's (source is its source.txt): the commands, and where they run (also what dsc's
+	// errors are relative to). Otherwise root is folder.
+	var source: std::String;
+	var root: std::String;
+	var builds: std::Vector<std::String>;
+	var defines: std::Vector<std::String>;	// its options that are on: -D WRAP
 
 	readonly inline sub exists() -> bool { return not this->file.empty(); }
+	readonly inline sub is_source_package() -> bool { return not this->source.empty(); }
 
-	// The phoenix.proj in this folder or in one above it. false: none (folder stays the project's folder).
+	// The phoenix.proj or the source.txt in this folder or in one above it (the closest; phoenix.proj if
+	// both). false: none (folder stays the project's folder).
 	sub find(var start: const ref std::String) -> bool {
+		this->source = "";
+		this->builds.clear();
+		this->defines.clear();
 		var at: std::fs::Path = std::fs::absolute(start);
 		while (true) {
 			var file: std::fs::Path = at / "phoenix.proj";
 			if (std::fs::is_file(file.str()))
 				return this->load(file.str()) >= 0;
+			var source: std::fs::Path = at / "source.txt";
+			if (std::fs::is_file(source.str()) and this->load_source(source.str()) >= 0) {
+				this->folder = std::fs::absolute(start).str();
+				this->file = "";
+				return true;
+			}
 			if (at.str() == "/" or at.str().empty())
 				break;
 			at = at.parent_path();
 		}
 		this->folder = std::fs::absolute(start).str();
+		this->root = this->folder;
 		this->file = "";
 		return false;
+	}
+	// A source.txt: its build lines, with $ARCH, $VERSION, $RELEASE and $SOURCES(folder) as arc has them.
+	// An error: it can't be read, or it has no build lines.
+	sub load_source(var path: const ref std::String) -> i32 {
+		var lines: std::Vector<std::String>;
+		var r: i32 = std::fs::read_lines(path, lines);
+		if (r < 0)
+			return r;
+		var p: std::fs::Path = std::fs::absolute(path);
+		var at: std::String = p.parent_path().str();
+		var version: std::String;
+		var build_dir: std::String;
+		var installs: std::Vector<std::String>;
+		var builds: std::Vector<std::String>;
+		this->defines.clear();
+		for (ref line in lines) {
+			line.trim();
+			var colon: i32 = line.indexOf(cast<u8>(':'));
+			if (line.empty() or line.at(0) == '#' or colon <= 0)
+				continue;
+			var key: std::String = line.new_substr(0, colon);
+			var value: std::String = line.new_substr(cast<u32>(colon) + 1);
+			value.trim();
+			if (key == "build") builds.push(value);
+			else if (key == "version") version = value;
+			else if (key == "build-dir") build_dir = value;
+			else if (key == "install") {
+				var arrow: i32 = value.indexOf(" -> ");
+				var from: std::String = value;
+				if (arrow >= 0)
+					from = value.new_substr(0, arrow);
+				installs.push(from.trim());
+			}
+			else if (key == "option") {
+				// "wrap off  The snake ..." (on: -D WRAP)
+				var space: i32 = value.indexOf(cast<u8>(' '));
+				if (space > 0 and value.new_substr(cast<u32>(space) + 1).trim().startsWith("on ")) {
+					var name: std::String = value.new_substr(0, space);
+					this->defines.push(name.toUpper());
+				}
+			}
+		}
+		if (builds.empty())
+			return std::FsErrors.Invalid;
+		if (version.empty())
+			version = __internal::field_of(at, "package.txt", "version");
+		this->source = p.str();
+		this->root = __internal::root_of(at, installs);
+		if (not build_dir.empty()) {
+			var dir: std::fs::Path = std::fs::Path.new(this->root.c_str()) / build_dir.c_str();
+			this->root = dir.str();
+		}
+		var release: std::String = version;
+		var dash: i32 = version.lastIndexOf(cast<u8>('-'));
+		if (dash > 0)
+			release = version.new_substr(0, dash);
+		this->builds.clear();
+		for (ref line in builds) {
+			line.replaceAll("$ARCH", __internal::this_cpu().c_str());
+			line.replaceAll("$VERSION", version.c_str());
+			line.replaceAll("$RELEASE", release.c_str());
+			this->builds.push(__internal::expand_sources(this->root, line));
+		}
+		return std::Ok;
 	}
 	// 0, or an error (a line that isn't right is left out).
 	sub load(var path: const ref std::String) -> i32 {
@@ -65,6 +233,7 @@ class Project {
 		var p: std::fs::Path = std::fs::absolute(path);
 		this->file = p.str();
 		this->folder = p.parent_path().str();
+		this->root = this->folder;
 		this->main = "";
 		this->output = "";
 		this->optimize = this->dynamic = this->run = true;
@@ -108,7 +277,7 @@ class Project {
 	readonly sub path_of(var name: const ref std::String) -> std::String {
 		if (name.startsWith("/"))
 			return name;
-		var p: std::fs::Path = std::fs::Path.new(this->folder.c_str()) / name.c_str();
+		var p: std::fs::Path = std::fs::Path.new(this->root.c_str()) / name.c_str();
 		return p.str();
 	}
 	// dsc's arguments for it (main: the file to build when there is no project), and the program it makes.

@@ -408,8 +408,14 @@ struct SnakeGame {
 		var head_position: i32 = m_body[m_head_index];
 		var new_column: i32 = head_position % m_board_w + m_direction_x;
 		var new_row: i32    = head_position / m_board_w + m_direction_y;
+#if(defined(WRAP))
+		// (The source package's option "wrap", or dsc -D WRAP: the snake comes out on the other side.)
+		new_column = (new_column + m_board_w) % m_board_w;
+		new_row = (new_row + m_board_h) % m_board_h;
+#else
 		if (new_column < 0 || new_column >= m_board_w || new_row < 0 || new_row >= m_board_h)
 			return 0;
+#endif
 		var new_head_position: i32 = new_row * m_board_w + new_column;
 		if (m_growth == 0) {
 			var tail_position: i32 = m_body[m_tail_index];

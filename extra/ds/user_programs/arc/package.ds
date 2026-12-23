@@ -156,7 +156,43 @@ struct Interface {
 	var number: std::String;
 };
 
-enum Kinds: u8 { Binary = 0, Group = 1, Other = 2 };		// (Other: source packages, and what may come later)
+enum Kinds: u8 { Binary = 0, Group = 1, Source = 2, Other = 3 };		// (Other: what may come later)
+
+// A source package's choice: "option: wrap off The snake comes out on the other side". When it's on, its
+// name in capitals is defined for dsc (-D WRAP).
+struct BuildOption {
+	var name: std::String;
+	var on: bool = false;				// (as the package has it, before anybody chose)
+	var summary: std::String;
+
+	sub read(var text: const ref std::String) -> bool {
+		var space: i32 = text.indexOf(cast<u8>(' '));
+		if (space <= 0)
+			return false;
+		this->name = text.new_substr(0, space);
+		var rest: std::String = text.new_substr(cast<u32>(space) + 1);
+		rest.trim();
+		this->on = rest.startsWith("on ");
+		if (not this->on and not rest.startsWith("off "))
+			return false;
+		this->summary = rest.new_substr(this->on ? 3 : 4);
+		this->summary.trim();
+		return true;
+	}
+	readonly sub define() -> std::String {
+		var out: std::String;
+		for (var i: u32 = 0; i < this->name.len(); i++) {
+			var c: u8 = this->name[i];
+			out.addChar(c >= 'a' and c <= 'z' ? cast<u8>(c - 32) : c);
+		}
+		return out;
+	}
+};
+// "optional: libmidi >= 0.2 for midi": needed when that option is on.
+struct Optional {
+	var what: Dependency;
+	var option: std::String;
+};
 
 struct InstalledFile {
 	var path: std::String;
@@ -177,6 +213,18 @@ struct Package {
 	var provides: std::Vector<Interface>;		// the libraries in it
 	var after: std::String;				// a command to run after it was installed or updated ("drake -u")
 	var config: std::Vector<std::String>;		// its settings outside /etc: kept when they were changed
+	// A source package's (other/info/dragon.html#arc-make/source-packages). For solve, depends also has
+	// what building it needs (prepare_sources, in build.ds); runtime is its own depends.
+	var build_depends: std::Vector<Dependency>;
+	var builds: std::Vector<std::String>;		// the commands, in order
+	var results: std::Vector<std::String>;		// "snake.drx -> /bin/snake"
+	var options: std::Vector<BuildOption>;
+	var optionals: std::Vector<Optional>;
+	var build_dir: std::String;
+	var runtime: std::Vector<Dependency>;
+	// Built here (from /arc/installed; for a source package in the repositories: what it will be built with).
+	var built: bool = false;
+	var options_on: std::Vector<std::String>;
 	var text: std::String;				// what the index says about it (without file, size and sha256)
 
 	// From an index: where to get it.
@@ -214,6 +262,7 @@ struct Package {
 			out.add("-").add(this->version.text());
 		return out;
 	}
+	readonly sub is_on(var option: const ref std::String) -> bool { return this->options_on.contains(option); }
 	readonly sub title() -> std::String {
 		var out: std::String = this->name;
 		if (this->kind != Kinds.Group)
@@ -257,6 +306,15 @@ sub split_list(var list: const ref std::String, var out: ref std::Vector<std::St
 		if (not item.empty())
 			out.push(item);
 		start = i + 1;
+	}
+}
+sub read_dependencies(var list: const ref std::String, var out: ref std::Vector<Dependency>) {
+	var items: std::Vector<std::String>;
+	split_list(list, items);
+	for (const ref item in items) {
+		var d: Dependency;
+		if (d.read(item))
+			out.push(d);
 	}
 }
 sub read_interfaces(var list: const ref std::String, var out: ref std::Vector<Interface>) {
@@ -313,20 +371,38 @@ sub read_package(var text: const ref std::String, var at: ref u32, var out: ref 
 				out.arch = value;
 				out.runs_here = runs_on_this_cpu(value);
 			}
-			else if (name == "kind") out.kind = value == "binary" ? Kinds.Binary : (value == "group" ? Kinds.Group : Kinds.Other);
+			else if (name == "kind") {
+				if (value == "binary") out.kind = Kinds.Binary;
+				else if (value == "group") out.kind = Kinds.Group;
+				else if (value == "source") out.kind = Kinds.Source;
+				else out.kind = Kinds.Other;
+			}
+			else if (name == "build-depends") read_dependencies(value, out.build_depends);
+			else if (name == "build") out.builds.push(value);
+			else if (name == "result") out.results.push(value);
+			else if (name == "build-dir") out.build_dir = value;
+			else if (name == "option") {
+				var o: BuildOption;
+				if (o.read(value))
+					out.options.push(o);
+			}
+			else if (name == "optional") {
+				var at: i32 = value.lastIndexOf(" for ");
+				var o: Optional;
+				if (at > 0 and o.what.read(value.new_substr(0, at))) {
+					o.option = value.new_substr(cast<u32>(at) + 5);
+					o.option.trim();
+					out.optionals.push(o);
+				}
+			}
+			else if (name == "built") out.built = value == "yes";
+			else if (name == "options") split_list(value, out.options_on);
 			else if (name == "members") split_list(value, out.members);
 			else if (name == "abi") read_interfaces(value, out.abi);
 			else if (name == "provides") read_interfaces(value, out.provides);
 			else if (name == "after") out.after = value;
 			else if (name == "config") split_list(value, out.config);
-			else if (name == "depends") {
-				split_list(value, items);
-				for (const ref item in items) {
-					var d: Dependency;
-					if (d.read(item))
-						out.depends.push(d);
-				}
-			}
+			else if (name == "depends") read_dependencies(value, out.depends);
 		}
 		if (not about_file)
 			out.text.add(line).add("\n");

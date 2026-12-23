@@ -17,7 +17,7 @@
 #include(parts.ds)
 #include(project.ds)
 
-const VERSION: string = "0.1";
+const VERSION: string = "0.2";
 const DSC: string = "/bin/dsc";
 
 class Phoenix {
@@ -585,6 +585,10 @@ class Phoenix {
 		if (not this->save_all())
 			return false;
 		var main: std::String;
+		if (project.is_source_package()) {
+			std::fs::set_cwd(project.root);
+			return true;							// (its build lines: run_builds)
+		}
 		if (not project.exists()) {
 			var d: Document* = this->doc();
 			if (d == null or d->path.empty()) {
@@ -602,24 +606,81 @@ class Phoenix {
 		std::fs::set_cwd(project.folder);
 		return true;
 	}
+	// A source package's build lines, one after the other, as arc runs them (a program in /bin, its
+	// arguments; dsc also gets -D for the options that are on). Each is shown, and in log (with io) or
+	// on the screen (foreground). The exit code of the one that failed (a start that failed: its error), or 0.
+	sub run_builds(var io: const ref std::Stdio, var foreground: bool, var log: i32) -> i32 {
+		for (const ref line in project.builds) {
+			var args: std::Vector<std::String>;
+			__internal::split_words(line, args);
+			if (args.empty())
+				continue;
+			if (args[0] == "dsc") {
+				for (const ref d in project.defines) {
+					var flag: std::String = "-D";
+					args.push(flag);
+					args.push(d);
+				}
+			}
+			var shown: std::String = "phoenix:";
+			for (const ref a in args)
+				shown.add(" ").add(a);
+			shown.add("\n");
+			if (foreground)
+				std::out.print(shown);
+			else if (log >= 0)
+				std::fs::write(log, shown.c_str(), shown.len());
+			var program: std::String = args[0];
+			if (not program.startsWith("/")) {
+				program = "/bin/";
+				program.add(args[0]);
+			}
+			args.remove(0);
+			var code: i32 = 0;
+			var pid: i32 = foreground ? std::spawn(program, args, true) : std::spawn(program, args, io, false);
+			if (pid < 0) {
+				var why: std::String = "phoenix: ";
+				why.add(program).add(" can't start: ").add(std::error_name(pid)).add("\n");
+				if (foreground)
+					std::out.print(why);
+				else if (log >= 0)
+					std::fs::write(log, why.c_str(), why.len());
+				return pid;
+			}
+			std::wait(pid, code);
+			if (code != 0)
+				return code;
+		}
+		return 0;
+	}
 	// F5: the screen goes back to the shell, where dsc, and then the program, run. A key comes back.
+	// A source package's build lines only build.
 	sub build_and_run() {
 		var args: std::Vector<std::String>;
 		var program: std::String;
 		if (not this->prepare(args, program))
 			return;
 		app.shutdown();
-		std::out.print("\nphoenix: dsc");
-		for (const ref a in args)
-			std::out.print(" ").print(a);
-		std::out.println("");
 		var code: i32 = 0;
-		var pid: i32 = std::spawn(DSC, args, true);
-		if (pid < 0)
-			std::out.print("phoenix: dsc can't start: ").println(std::error_name(pid));
-		else
-			std::wait(pid, code);
-		if (pid >= 0 and code == 0 and (project.run or not project.exists())) {
+		var pid: i32 = 0;
+		if (project.is_source_package()) {
+			std::out.print("\nphoenix: the build lines of ").print(project.source).print(", in ").println(project.root);
+			var io: std::Stdio;
+			code = this->run_builds(io, true, -1);
+			std::out.println(code == 0 ? "phoenix: built." : "phoenix: it failed.");
+		}
+		else {
+			std::out.print("\nphoenix: dsc");
+			for (const ref a in args)
+				std::out.print(" ").print(a);
+			std::out.println("");
+			pid = std::spawn(DSC, args, true);
+			if (pid < 0)
+				std::out.print("phoenix: dsc can't start: ").println(std::error_name(pid));
+			else
+				std::wait(pid, code);
+		}
+		if (not project.is_source_package() and pid >= 0 and code == 0 and (project.run or not project.exists())) {
 			var run_args: std::Vector<std::String>;
 			if (project.exists())
 				__internal::split_words(project.arguments, run_args);
@@ -653,20 +714,35 @@ class Phoenix {
 		var io: std::Stdio;
 		var fd: i32 = std::fs::open(log.str(), std::fs::OpenMode.NewFile);
 		io.out = io.err = fd;
-		var pid: i32 = std::spawn(DSC, args, io, false);
+		var code: i32 = -1;
+		var pid: i32 = 0;
+		if (project.is_source_package()) {
+			code = this->run_builds(io, false, fd);
+			if (code < 0)
+				pid = code;
+			program = "the build lines of ";
+			program.add(project.source);
+		}
+		else
+			pid = std::spawn(DSC, args, io, false);
 		if (fd >= 0)
 			std::fs::close(fd);
-		var code: i32 = -1;
-		if (pid >= 0)
+		if (pid >= 0 and not project.is_source_package())
 			std::wait(pid, code);
 		output_lines.clear();
 		output->remove_all();
 		var lines: std::Vector<std::String>;
 		std::fs::read_lines(log.str(), lines);
 		var errors: u32 = 0;
+		var first_error: i32 = 0;
 		for (const ref line in lines) {
 			var color: u32 = dcurses::ThemeColors.Text;
-			if (line.contains(": error")) { color = dcurses::ThemeColors.Bad; errors++; }
+			if (line.contains(": error")) {
+				color = dcurses::ThemeColors.Bad;
+				if (errors == 0)
+					first_error = cast<i32>(output_lines.size());
+				errors++;
+			}
 			else if (line.contains(": warning")) color = dcurses::ThemeColors.Warning;
 			output->add(line, color);
 			output_lines.push(line);
@@ -682,7 +758,7 @@ class Phoenix {
 		output_lines.push(text);
 		output_panel->set_visible(true);
 		if (code != 0 and errors > 0) {
-			output->select(0);
+			output->select(first_error);
 			output->focus();
 		}
 		this->say(text);

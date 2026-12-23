@@ -97,6 +97,8 @@ sub search(var words: const ref std::Vector<std::String>) {
 		if (p.kind != Kinds.Group)
 			version = p.version.text();
 		std::out.fg(std::video::Colors.Green).print(version).fg(TEXT);
+		if (p.kind == Kinds.Source)
+			std::out.fg(INFO).print(" (source: built when installed)").fg(TEXT);
 		show_state(p);
 		std::out.nl().print("    ").println(p.summary);
 	}
@@ -263,6 +265,36 @@ sub show_info(var names: const ref std::Vector<std::String>) {
 		for (const ref i in p->provides)
 			libraries.add(libraries.empty() ? "" : ", ").add(i.library).add(" ").add(i.number);
 		show_field("Libraries", libraries);
+		if (installed != null and installed->built) {
+			var built: std::String = "here";
+			for (var i: u32 = 0; i < installed->options_on.size(); i++)
+				built.add(i == 0 ? ", with " : ", ").add(installed->options_on[i]);
+			show_field("Built", built);
+		}
+		// Its source package: what can be built, and the options.
+		var source: const Package* = null;
+		for (const ref other in g_available) {
+			if (other.kind == Kinds.Source and other.name == p->name and (source == null or is_better(other, *source)))
+				source = &other;
+		}
+		if (source != null) {
+			var text: std::String = source->version.text();
+			text.add(" (arc -i --source ").add(p->name).add(", arc -g ").add(p->name).add(")");
+			show_field("Source", text);
+			for (var i: u32 = 0; i < source->options.size(); i++) {
+				const ref o = source->options[i];
+				var on: bool = o.on;
+				if (installed != null and installed->built)
+					on = installed->options_on.contains(o.name);
+				var line: std::String = o.name;
+				line.add(on ? " (on): " : " (off): ").add(o.summary);
+				for (const ref optional in source->optionals) {
+					if (optional.option == o.name)
+						line.add(" [needs ").add(optional.what.text()).add("]");
+				}
+				show_field(i == 0 ? "Options" : "", line);
+			}
+		}
 		if (installed != null) {
 			var size: u32 = 0;
 			for (const ref f in p->files) {

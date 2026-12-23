@@ -450,6 +450,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 |---|---|
 | `/boot/kernels` | [The kernels](#arc/the-kernel), each with its version as the name |
 | `/boot/dinit` | [The first process](#os-boot/dinit) |
+| `/boot/firmware/bios.bin` | The BIOS, from the package `bios`, to [flash](#sdk-overview/in-dragonos) one day |
 | `/bin` | Programs |
 | `/lib` | [Shared libraries](#os-dynamic) (`.drl`), and the same libraries for [`dsc`](#os-list/dsc) (`.dlib`) |
 | `/home` | Files of programs |
@@ -2521,7 +2522,7 @@ Errors are reported with their file, line and column. Errors inside templates al
 :::
 
 ::: What the compiler predefines
-`__DSCRIPT__` is always defined. `__RAW__` is defined when compiling with `--raw`, and `__ROM__` with `--rom`, so the source can adapt to how it's built. `-D NAME` and `-D NAME=value` define more names, as `#define` would.
+`__DSCRIPT__` is always defined. `__RAW__` is defined when compiling with `--raw`, `__ROM__` with `--rom`, and `__DYNAMIC__` with `--dynamic` (or `--dynamic=<names>`), so the source can adapt to how it's built, or refuse it: the kernel, Drake and the BIOS have their libraries in them, and stop with an `#error` if they're built with `--dynamic`. `-D NAME` and `-D NAME=value` define more names, as `#define` would.
 :::
 </script>
 
@@ -2536,6 +2537,7 @@ The options of `dsc`, grouped by purpose. Output formats and libraries have thei
 | `-D <NAME>[=<value>]` | defines a name, like `#define` (`-D NDEBUG` removes asserts) |
 | `-O` | optimizes (`-O0`, the default, doesn't) |
 | `--source-root <dir>` | asserts name their source files from this directory, so the program doesn't contain the full path of where it was compiled |
+| `--strip-debug` | with `--lib`: the `.dlib` without what the debugger needs (about half of it). Programs still compile with it; they only can't be debugged inside it |
 | `--no-inline` | compiles inline subs as normal subs |
 | `--arch <dragon1\|dragon2>` | the CPU the program is for (default `dragon2`). The generated code is the same; `dragon1` refuses the [extsys](#vm-smp/extsys) instructions in low blocks |
 | `--debug`, `-g` | keeps the debug instructions of low blocks (`debug_break`, ...) |
@@ -5310,6 +5312,8 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
 | `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for |
+| `tests/arcane/run_tests.sh` | `dtools repo`: repositories made, changed and broken, source packages, and one read by a guest program |
+| `tests/arcane/rebuild.sh` | Every package's [source package](#arc-make/source-packages) built from its files, compared with the binary package: the same, byte for byte |
 | `bin/client_test` | The client's machine files and its list of machines |
 | `bin/net_policy_test` | What `network.allow` lets through |
 :::
@@ -5493,12 +5497,13 @@ Makes the [repositories](#arc-repo) of Arcane, DragonOS's package manager: folde
 | Command | |
 |---|---|
 | `new <folder> --key <file> [--name TEXT]` | A new repository. Makes the private key's file if it doesn't exist. The key can't be inside the folder |
-| `add <folder> <description> [--from DIR] [--key <file>]` | Packs what the [description](#arc-make/the-description) says, and adds it to the index |
+| `add <folder> <description>... [--from DIR] [--sources DIR] [--key <file>]` | Packs what the [descriptions](#arc-make/the-description) say, and adds them to the index: all of them, or none if one has a mistake. With `--sources`, each binary package also gets its [source package](#arc-make/source-packages) |
 | `remove <folder> <name>[=<version>] [--source] [--binary] [--delete-files] [--key <file>]` | Takes it out of the index. The `.arc` files stay, unless you say `--delete-files` |
 | `sign <folder> --key <file>` | Signs the index. `add` and `remove` do it themselves when they get `--key` |
 | `check <folder>` | Checks everything against everything: signature, hashes, manifests, dependencies |
 | `unpack <folder> <description>... [--from DIR]` | The packages' files in a folder, as [`arc`](#arc) would install them, with `/arc/installed`. For making disk images: it needs no repository |
 | `show <file.arc>` | What's in a package |
+| `extract <file.arc> <folder>` | Its files, into the folder |
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-dasm" data-group="Configuration and tools" data-title="The assembler">
@@ -7270,6 +7275,17 @@ arguments = a b         for it
 `dsc` runs in the project's folder, so its errors' paths start there.
 :::
 
+::: A source package's folder
+A folder with a `source.txt`, or one below it, builds as [`arc`](#arc/building-from-source) would build the package: F5 and F7 run its `build:` lines, one after the other, with the options that are on by default (`-D WRAP`), and F5 doesn't run anything after them. They run from the folder that its paths start from, so in `extra/ds/dragon-os` (`install: dragon-os`) they run in `extra/ds`, and Enter on an error still opens its file. [`arc -g`](#arc/looking) puts the index's description at the top of what it unpacks as `source.txt`, so this works for every package:
+
+```sh
+arc -g kernel /home
+phoenix /home/kernel-0.9.0-1        # F7: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
+```
+
+That's the way to build the kernel, Drake and the BIOS in Phoenix: its own default, `-O --dynamic`, is for programs, and they [refuse](#tc-dsc/what-the-compiler-predefines) `--dynamic`. A `phoenix.proj` in the same folder, or closer, comes first.
+:::
+
 ::: The settings
 `/home/config/phoenix/settings.txt`, which the menus change too:
 
@@ -7701,6 +7717,8 @@ DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and y
 | `-y`, `--yes` | Yes to every question |
 | `-n`, `--no` | No to every question. `arc -U -n` shows the updates there are, and changes nothing |
 | `--again` | With `-i`: also if it's installed already, to repair it |
+| `--source` | With `-i` or `-u`: [builds them here](#arc/building-from-source), from their source packages |
+| `--with a,b`, `--without a,b` | With `-i` or `-u`: a source package's options on or off (and builds it) |
 
 `arc` shows what will change before it asks. It doesn't remove `kernel`, `drake`, `arc`, `dinit` and `wingsh`, or the libraries they need.
 
@@ -7728,6 +7746,32 @@ arc -i kernel=0.1.0         # back to an older one, also as the one Drake starts
 | `-f`, `--files [name...]` | Its files |
 | `-o`, `--owner path...` | Which package a file belongs to |
 | `-c`, `--check [name...]` | Whether the files are still what was installed, and whether everything they need is there |
+| `-g`, `--get-source name [folder]` | Only unpacks its source package, into `folder/name-version` (`.` if you leave it out), and shows how it's built. The index's description of it is at the top, as `source.txt`: [Phoenix](#os-list/a-source-package-s-folder) builds the folder with it |
+
+## Building from source
+
+Every package in a repository can also come as a [source package](#arc-make/source-packages): its DScript sources, and how to build them. `arc` builds it with [`dsc`](#os-list/dsc), so the machine needs the [host call device](#vm-hostcall) with the service `dsc`, and the package `dsc`.
+
+```sh
+arc -i --source snake       # built here, instead of the binary
+arc -i snake --with wrap    # with an option (and so from its source)
+arc -q snake                # its options, and whether it was built here
+arc -g lumen                # only the sources, in ./lumen-0.1.0-1
+```
+
+A source package can have **options**, which `arc -q` lists with what they do: `wrap (off): The snake comes out on the other side`. Each one that's on is defined for `dsc` with its name in capitals (`-D WRAP`), and the sources ask for it with `#if(defined(WRAP))`. An option may need another package: an **optional dependency**, which is only installed when the option is on.
+
+`arc -i` takes the binary when there is one. It builds from source with `--source`, `--with` or `--without`, when there's only the source package, and for a package that was built here before: `arc -u` and `arc -U` build it again, with the options it had. `--without wrap` builds it once more without that one. To go back to the binary, `arc -r` it and `arc -i` it.
+
+What a build does:
+
+1. It installs the binaries of the change first, so also what building needs (its `build-depends`, and the optional packages of the options that are on).
+2. It unpacks the source package into `/arc/build/<name>`, and runs its build commands there, one after the other, with what they write in `/arc/build/<name>/build.log`.
+3. It installs what they made like any package's files, [safely](#arc/if-the-machine-is-closed-in-the-middle). `/arc/installed` then has `built: yes` and the options.
+
+If a command fails, `arc` shows the end of the log, and the folder stays as it is, to look at. Nothing of that package is installed. The next build of it removes the folder.
+
+The binaries are built with `--arch dragon2` on a `dragon2`, so `arc -q` then says `dragon2` as the arch.
 
 ## Repositories
 
@@ -7765,10 +7809,11 @@ For this, `arc` and `dinit` are the two programs that have their libraries [buil
 | | |
 |---|---|
 | `/arc/repos` | The repositories, with their names and keys. A new system has the one in `extra/ds/user_programs/arc/repos.txt` |
-| `/arc/installed/<name>` | A package: what the [index](#arc-repo/the-index) said about it, then `reason:` (`asked`, or `needed` by another one), `repo:`, and a `path:` for each file, with its SHA-256 (`kept:` for an older kernel that stays) |
+| `/arc/installed/<name>` | A package: what the [index](#arc-repo/the-index) said about it, then `reason:` (`asked`, or `needed` by another one), `repo:`, and a `path:` for each file, with its SHA-256 (`kept:` for an older kernel that stays). One [built here](#arc/building-from-source) has `built: yes` and `options:` |
 | `/arc/groups` | The groups, with what was in them when they were installed |
 | `/arc/cache` | The last good index of each repository, and downloads |
 | `/arc/stage`, `/arc/pending` | A change that's being made |
+| `/arc/build/<name>` | A source package that's being built, or one that failed, with its `build.log` |
 
 On a system made from the sources, `/arc/installed` comes from [`dtools repo unpack`](#vm-dtools/dtools-repo).
 :::
@@ -7809,10 +7854,12 @@ install: levels -> /share/snake/levels
 | `arch` | Only for `binary`: the CPU it's for, `dvm32` (if you leave it out) or `dragon2`. [See below](#arc-make/the-cpu) |
 | `depends` | Other packages, separated by commas. Each may have a condition: `=`, `>=`, `>`, `<=` or `<` |
 | `install` | What's in it, as often as you like: a file or a folder here, `->`, and its place in DragonOS. The path here starts from `--from`, or else from the description's folder |
-| `config` | Only for `binary`: its settings outside `/etc`, separated by commas. [`arc`](#arc) never replaces or removes one that was changed, as with those in `/etc` |
-| `after` | Only for `binary`: a command that `arc` runs when the package was installed or updated, after all files are in place (`drake -q -u`). A program in `/bin` with its arguments, separated by spaces. The same command runs once, also when several packages have it |
-| `build-depends`, `build` | Only for `source`: what's needed to build it, and the command |
+| `config` | Not for `group`: its settings outside `/etc`, separated by commas. [`arc`](#arc) never replaces or removes one that was changed, as with those in `/etc` |
+| `after` | Not for `group`: a command that `arc` runs when the package was installed or updated, after all files are in place (`drake -q -u`). A program in `/bin` with its arguments, separated by spaces. The same command runs once, also when several packages have it |
+| `source` | Only for `binary`: `no`, and it gets no [source package](#arc-make/source-packages) |
+| `linking` | Only for `binary`: `static` for programs that have their libraries built in (`arc` and `dinit`). Its source package builds them without `--dynamic` |
 | `members` | Only for `group`: the packages it stands for |
+| `build-depends`, `build`, `result`, `option`, `optional`, `build-dir`, `text` | Only for `source`: [see below](#arc-make/source-packages) |
 
 Which libraries the programs need isn't in there: `add` [reads it from them](#arc-repo/libraries-and-their-abi).
 
@@ -7837,24 +7884,70 @@ The arch isn't a part of the name: it's in the file's (`snake-1.2.0-1.dragon2.ar
 
 The build reads `arch:` in the `package.txt` of DragonOS's programs and the kernel, and compiles them with the `--arch` that goes with it: `dsc` then refuses the instructions of a `dragon2` in a `dvm32` package. libcore, libstd, the BIOS and Drake are `dragon1` code too. The SDK is compiled for `dragon2`, because `dr::smp` has those instructions. A program that calls them has to look at the CPU first (`dr::smp::is_multicore_cpu()`), as the kernel does, and can then stay `dvm32`.
 
-::: A source package and a group
+## Source packages
+
+When `add` is given `--sources`, the folder that has all the sources (`extra/ds`), each binary package also gets a **source package**: the same name and version, `kind: source`, and the sources to build it. [`arc`](#arc/building-from-source) builds it with `--source`, or when it has options to choose. A package that shouldn't have one says `source: no`.
+
+```sh
+dtools repo add myrepo libs/*/package.txt user_programs/*/package.txt --from bin/ds-out/release --sources extra/ds --key arcane-key.pem
+```
+
+For most packages `add` writes it by itself, from the `install:` lines:
+
+| The binary installs | The source package |
+|---|---|
+| `programs/snake.drx` | Builds `main.ds` in the package's folder: `dsc user_programs/snake/main.ds -o snake.drx --dynamic -O --arch $ARCH` |
+| `lib/dcurses.drl` | Builds the `.ds` files in its `src`: `dsc --lib --shared $SOURCES(libs/dcurses/src) -o dcurses.dlib -O --arch dragon1 --strip-debug` |
+| `dcurses/themes` | Copies it from the package's folder: `libs/dcurses/themes` |
+
+The paths in it are as in `extra/ds`, and the commands run from its top. So what it builds is byte for byte the binary package's (`tests/arcane/rebuild.sh` checks all of them). The files that a source `#include`s from outside its folder (`user_programs/common`) come along.
+
+For anything else, `add` refuses, and a **`source.txt`** next to the `package.txt` says how. What it leaves out (`version`, `summary`, `depends`, `after`, `config`) comes from the `package.txt`. The one of snake, with an option:
+
 ```text
 package: snake
-version: 1.2.0-1
-kind: source
-summary: The classic
-build-depends: libstd >= 0.3
-build: dsc main.ds --dynamic -O
-install: main.ds -> main.ds
-install: src -> src
+build-depends: dsc
+option: wrap off  The snake comes out on the other side, instead of hitting the wall
+install: user_programs/snake
+build: dsc user_programs/snake/main.ds -o snake.drx --dynamic -O --arch $ARCH
+result: snake.drx -> /bin/snake
+```
 
+| Field | |
+|---|---|
+| `install` | The sources: a file or a folder, and optionally `->` and another path in the package. No `/` in front: they're relative to wherever it's unpacked |
+| `build` | A command, as often as you like. They run one after the other, each a program in `/bin` with its arguments (not a shell). `$ARCH` is the CPU (`dragon1` or `dragon2`), `$VERSION` the package's version, `$RELEASE` the same without the build number. `$SOURCES(folder)` stands for all `.ds` files in that folder, sorted |
+| `result` | What the commands made, `->`, and its place in DragonOS: a file or a folder |
+| `build-depends` | The packages that building needs, as `depends`. Usually `dsc`, and `dragon-sdk` for what's built with it |
+| `option` | A name (`a-z 0-9 _`, up to 24), `on` or `off`, and what it does. When it's on, `dsc` gets `-D` and the name in capitals |
+| `optional` | A package that an option needs: `libmidi >= 0.2 for midi` |
+| `build-dir` | Where the commands run, if not at the top |
+| `text` | A small file made by `add`: `kernel/default = $RELEASE` |
+
+The kernel's, for example, makes the file that says which kernel Drake starts:
+
+```text
+package: kernel
+build-depends: dsc, dragon-sdk
+install: dragon-os
+text: kernel/default = $RELEASE
+build: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
+result: kernel.bin -> /boot/kernels/$RELEASE
+result: kernel/default -> /boot/kernels/default
+result: dragon-os/cmdline -> /etc/cmdline
+```
+
+`arc -g name` only unpacks one, to build it by hand.
+
+::: A group
+```text
 package: games
 kind: group
 summary: All the games
 members: snake, midimon
 ```
 
-A source package's paths have no `/` in front: they're relative to wherever it's unpacked. A group has no version. Adding it again replaces it.
+A group has no version. Adding it again replaces it.
 :::
 
 ::: What add leaves out, and refuses
@@ -8402,6 +8495,8 @@ dsc machine/bios/entry.ds -o /mnt/host/bios.bin -O --raw --load 0x0 --fixed 1677
 ```
 
 The kernel takes the `--arch` of its [package](#arc-make/the-cpu) (`dragon1` for a `dvm32` one). The BIOS is 16 MiB: the host's folder has room for it, DragonOS's disk may not. It isn't on a new system.
+
+Their [source packages](#arc-make/source-packages) do the same: `arc -i --source kernel` builds the kernel and installs it, and `arc -g drake` gives Drake's sources. The BIOS is a package too, `bios`, with the image without the padding to 16 MiB in `/boot/firmware/bios.bin`. DragonOS can't write the machine's ROM yet, so it only keeps it there.
 
 ## What's in it
 

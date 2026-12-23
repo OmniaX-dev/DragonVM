@@ -4,6 +4,8 @@
 //     arc -r snake               removes them
 //     arc -u snake, arc -U       updates some, or all
 //     arc -s text                searches the repositories
+//     arc -i --source snake      builds it from its source package (--with wrap: with that option)
+//     arc -g snake               only unpacks its source package, here
 //
 // usage() has the rest. The files, each one including the one before:
 //     ui.ds              the terminal: headings, questions, bars
@@ -12,6 +14,7 @@
 //     repositories.ds    /arc/repos, and the indexes
 //     solve.ds           what has to change so that everything fits together
 //     journal.ds         changing files safely
+//     build.ds           source packages: their options, building them, -g
 //     change.ds          installing, updating, removing
 //     show.ds            what only looks
 //
@@ -34,11 +37,14 @@ sub usage() -> i32 {
 	e.println("  -f, --files [name...]     its files");
 	e.println("  -o, --owner path...       the package that a file belongs to");
 	e.println("  -c, --check [name...]     whether the files are still what was installed");
+	e.println("  -g, --get-source name [folder]   unpacks its source package (into folder/name-version)");
 	e.println("  --orphans                 removes what was only needed by others, and isn't any more");
 	e.println("  --add-url url             adds a repository (or a folder that is one)");
 	e.println("  --remove-url url, --urls  removes one, lists them");
 	e.println("  -y, --yes   yes to every question      -n, --no   no to every question");
 	e.println("  --again     with -i: also if it's installed already");
+	e.println("  --source    with -i, -u: builds them from their source packages (needs dsc)");
+	e.println("  --with a,b, --without a,b    with -i, -u: a source package's options (and --source)");
 	return 2;
 }
 
@@ -56,10 +62,12 @@ sub letter_of(var name: const ref std::String) -> u8 {
 	if (name == "--files") return 'f';
 	if (name == "--owner") return 'o';
 	if (name == "--check") return 'c';
+	if (name == "--get-source") return 'g';
 	if (name == "--yes") return 'y';
 	if (name == "--no") return 'n';
 	// (Without a letter for the user.)
 	if (name == "--again") return 'A';
+	if (name == "--source") return 'S';
 	if (name == "--orphans") return 'O';
 	if (name == "--add-url") return '+';
 	if (name == "--remove-url") return '-';
@@ -75,8 +83,9 @@ sub take_option(var letter: u8, var is_long: bool) -> bool {
 	if (letter == 'y') g_yes = true;
 	else if (letter == 'n') g_no = true;
 	else if (letter == 'A' and is_long) g_again = true;
+	else if (letter == 'S' and is_long) g_source = true;
 	else {
-		var letters: std::String = is_long ? "iruUslqdwfocO+-/!" : "iruUslqdwfoc";
+		var letters: std::String = is_long ? "iruUslqdwfocgO+-/!" : "iruUslqdwfocg";
 		if (letter == 0 or not letters.contains(letter) or (g_action != 0 and g_action != letter))
 			return false;
 		g_action = letter;
@@ -89,7 +98,18 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	for (var i: u32 = 0; i < argc; i++) {
 		var arg: std::String = argv[i];
 		var valid: bool = true;
-		if (arg.startsWith("--"))
+		if (arg == "--with" or arg == "--without") {
+			valid = i + 1 < argc;
+			if (valid) {
+				i++;
+				var list: std::String = argv[i];
+				if (arg == "--with")
+					valid = add_option_names(list, g_with);
+				else
+					valid = add_option_names(list, g_without);
+			}
+		}
+		else if (arg.startsWith("--"))
 			valid = take_option(letter_of(arg), true);
 		else if (arg.startsWith("-") and arg.len() > 1) {
 			for (var k: u32 = 1; k < arg.len() and valid; k++)
@@ -107,7 +127,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	var takes_none: bool = a == 'U' or a == 'O' or a == '/' or a == '!';
 	var needs_some: bool = not (takes_none or a == 's' or a == 'l' or a == 'f' or a == 'c');
-	if (a == 0 or (takes_none and not names.empty()) or (needs_some and names.empty()) or (g_again and a != 'i'))
+	var builds: bool = g_source or not g_with.empty() or not g_without.empty();
+	if (a == 0 or (takes_none and not names.empty()) or (needs_some and names.empty()) or (g_again and a != 'i') or (builds and a != 'i' and a != 'u'))
 		return usage();
 
 	if (a == '!') {									// (from dinit)
@@ -129,6 +150,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	else if (a == 'f') show_files(names);
 	else if (a == 'o') show_owners(names);
 	else if (a == 'c') check_installed(names);
+	else if (a == 'g') get_source(names);
 	else if (a == '/') show_repositories();
 	else if (a == '+' or a == '-') {
 		for (const ref name in names) {
