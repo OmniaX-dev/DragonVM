@@ -14,58 +14,69 @@ namespace proc {
     var g_spawn_path: u8[MAX_PATH];
 	var g_spawn_strings: u8[ARGS_BYTES];
 	var g_spawn_argv: u8*[MAX_ARGS];
-	var g_reap_pending: bool = false;     // a Zombie or Dead process is waiting for reap_dead
-	var g_sleepers: u32 = 0;              // processes blocked in Sleep (++ when one blocks, -- in wake)
+	var g_reap_pending: bool = false;     // a Dead thread, or a Dead process, is waiting for reap_dead
+	var g_sleepers: u32 = 0;              // threads blocked until a time (timed: Sleep, FutexWait; ++ when one blocks, -- in unblock)
 
-    // THE policy: the first Ready process after the current one (round robin).
+    inline sub runnable(var t: Thread*) -> bool {
+        return t->state == ThreadState.Ready and not t->process->stopped;
+    }
+
+    // THE policy: the first Ready thread after the current one (round robin).
     // Priorities, a ready queue, ... later: only this function changes.
-    sub pick_next() -> Process* {
+    sub pick_next() -> Thread* {
         var start: u32 = 0;
-        if (g_current and g_current != g_idle)
-            start = g_current->slot + 1;
-        for (var i: u32 = 0; i < MAX_PROCESSES; i++) {
-            var p: Process* = &g_processes[(start + i) % MAX_PROCESSES];
-            if (p->state == ProcessState.Ready and not p->stopped)
-                return p;
+        if (g_thread and g_thread != g_idle)
+            start = g_thread->slot + 1;
+        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+            var t: Thread* = &g_threads[(start + i) % MAX_THREADS];
+            if (runnable(t))
+                return t;
         }
         return g_idle;
     }
 
-    // Wakers: a blocked process becomes Ready with its system call's result.
-    sub wake(var p: Process*, var rv: u32) {
-    	if (p->block == BlockReason.Sleep)
+    // What t waits for no longer counts it (it wakes, or it ends).
+    sub unblock(var t: Thread*) {
+    	if (t->timed) {
             g_sleepers--;
-        else if (p->block == BlockReason.Key)
+            t->timed = false;
+        }
+        if (t->block == BlockReason.Key)
             input::g_reader = null;
-        else if (p->block == BlockReason.Serial)
+        else if (t->block == BlockReason.Serial)
             serial::g_reader = null;
-        else if (p->block == BlockReason.Net)
-            net::forget(p);
-        else if (p->block == BlockReason.Host)
-            host::forget(p);
-        else if (p->block == BlockReason.Tty)
+        else if (t->block == BlockReason.Net)
+            net::forget(t);
+        else if (t->block == BlockReason.Host)
+            host::forget(t);
+        else if (t->block == BlockReason.Tty)
             tty::forget();
-        p->rv = rv;
-        p->block = BlockReason.None;
-        p->state = ProcessState.Ready;
+        t->block = BlockReason.None;
+    }
+
+    // Wakers: a blocked thread becomes Ready with its system call's result.
+    sub wake(var t: Thread*, var rv: u32) {
+        unblock(t);
+        t->rv = rv;
+        t->state = ThreadState.Ready;
         smp::wake_idle_core();
     }
 
     sub wake_sleepers() {
     	if (g_sleepers == 0) return;
         var now: u32 = dr::time_get_millis();
-        for (var i: u32 = 0; i < MAX_PROCESSES; i++) {
-            var p: Process* = &g_processes[i];
-            if (p->state == ProcessState.Blocked and p->block == BlockReason.Sleep and cast<i32>(now - p->wake_time) >= 0)
-                wake(p, 0);
+        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+            var t: Thread* = &g_threads[i];
+            if (t->state == ThreadState.Blocked and t->timed and cast<i32>(now - t->wake_time) >= 0)
+                wake(t, t->block == BlockReason.Sleep ? 0 : cast<u32>(std::SystemErrors.TimedOut));
         }
     }
 
-    // Never returns. The caller has saved g_current->frame and set its new state.
+    // Never returns. The caller has saved g_thread->frame and set its new state.
     sub schedule() {
     	reap_dead();
         wake_sleepers();
-        input::poll();                       // (the system keys: Ctrl+F1 / F2 act here, g_current's frame saved)
+        input::poll();                       // (the system keys: Ctrl+F1 / F2 act here, g_thread's frame saved)
         input::wake_reader();
         serial::wake_reader();
         net::wake_waiters();
@@ -73,16 +84,16 @@ namespace proc {
         tty::wake_reader();
         tty::flush();                        // (the text changed: onto the screen)
         g_slice_left = SLICE_TICKS;
-        var next: Process* = pick_next();
+        var next: Thread* = pick_next();
         kernel_assert(next != null, "Nothing to run (Idle process missing?).");
         smp::wake_idle_core_for_others(next);    // (more Ready than this core takes: another core)
         switch_to(next);
     }
 
-    // From a system call handler: the process waits here; a waker's rv is its result.
+    // From a system call handler: the thread waits here; a waker's rv is its result.
     sub block_current(var reason: BlockReason) {
-        g_current->block = reason;
-        g_current->state = ProcessState.Blocked;
+        g_thread->block = reason;
+        g_thread->state = ThreadState.Blocked;
         schedule();
     }
 
@@ -98,44 +109,89 @@ namespace proc {
         return null;
     }
 
-    // parent is blocked in a Wait that child's end answers (wait_pid -1: any child).
-    inline sub wait_matches(var parent: Process*, var child: Process*) -> bool {
-        return parent->state == ProcessState.Blocked and parent->block == BlockReason.Wait
-            and (parent->wait_pid == -1 or cast<u32>(parent->wait_pid) == child->pid);
+    // The thread of p blocked for reason (the first one), or null.
+    sub blocked_thread(var p: Process*, var reason: BlockReason) -> Thread* {
+        for (var t: Thread* = first_thread(p); t; t = next_thread(p, t)) {
+            if (t->state == ThreadState.Blocked and t->block == reason)
+                return t;
+        }
+        return null;
     }
 
-    // Gives the ended child's code to its waiting parent and wakes it (its Wait returns the pid).
-    sub deliver(var parent: Process*, var child: Process*) {
-        if (parent->wait_out != 0)
-            *cast<i32*>(parent->wait_out) = child->exit_code;     // checked when Wait was called
-        if (parent->wait_stopped != 0)
-            *cast<u32*>(parent->wait_stopped) = 0;                // (it ended: not a stop)
+    // A thread of parent blocked in a Wait that child's end answers (wait_pid -1: any child), or null.
+    sub waiting_for(var parent: Process*, var child: Process*) -> Thread* {
+        for (var t: Thread* = first_thread(parent); t; t = next_thread(parent, t)) {
+            if (t->state == ThreadState.Blocked and t->block == BlockReason.Wait
+                and (t->wait_pid == -1 or cast<u32>(t->wait_pid) == child->pid))
+                return t;
+        }
+        return null;
+    }
+
+    // Gives the ended child's code to the waiting thread and wakes it (its Wait returns the pid).
+    sub deliver(var waiter: Thread*, var child: Process*) {
+        if (waiter->wait_out != 0)
+            *cast<i32*>(waiter->wait_out) = child->exit_code;     // checked when Wait was called
+        if (waiter->wait_stopped != 0)
+            *cast<u32*>(waiter->wait_stopped) = 0;                // (it ended: not a stop)
         child->state = ProcessState.Dead;
         g_reap_pending = true;
-        wake(parent, child->pid);
+        wake(waiter, child->pid);
     }
 
-    // Ends p: the current process (Exit, a fault) or another one (Kill, later). For the current
-    // one it doesn't return.
+    // t ends (not running on another core): what it waited for forgets it, reap_dead frees it.
+    sub end_thread(var t: Thread*) {
+        if (t->state == ThreadState.Blocked)
+            unblock(t);
+        t->state = ThreadState.Dead;
+        t->process->threads--;
+        if (t->process->main == t)
+            t->process->main = null;
+        g_reap_pending = true;
+    }
+
+    // Ends p: the current process (Exit, a fault) or another one (Kill, a system key). Its threads
+    // end first: those on other cores where they run (kill_pending: smp::check_current calls this
+    // again there), the others here; the last one to end ends the process. For the current one it
+    // doesn't return.
     sub process_exit(var p: Process*, var code: i32) {
         if (p->pid == 1) {
             kernel_log("init exited with code ", false);
             kernel_log(cast<u32>(code));
             panic("init exited");
         }
-        if (p != g_current and p->state == ProcessState.Running) {
-            // (another core runs it, on its stacks: that core ends it, smp::check_current)
+        if (p->state != ProcessState.Alive)
+            return;                         // (it ended already)
+        if (not p->kill_pending) {
             p->kill_pending = true;
-            p->kill_code = code;
-            smp::poke(p);
+            p->kill_code = code;            // (the first end asked for wins)
+        }
+        code = p->kill_code;
+        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+            if (g_threads[i].process == p and g_threads[i].state == ThreadState.Ended) {
+                g_threads[i].state = ThreadState.Dead;      // (nobody can join them any more)
+                g_reap_pending = true;
+            }
+        }
+        var elsewhere: bool = false;
+        for (var t: Thread* = first_thread(p); t; t = next_thread(p, t)) {
+            if (t == g_thread)
+                continue;
+            if (t->state == ThreadState.Running) {
+                elsewhere = true;           // (another core runs it, on its stacks: that core ends it)
+                smp::poke(t);
+            }
+            else
+                end_thread(t);
+        }
+        if (g_thread and g_thread->process == p)
+            end_thread(g_thread);
+        if (elsewhere) {
+            if (g_current == p)
+                schedule();
             return;
         }
-        if (p->state == ProcessState.Blocked and p->block == BlockReason.Sleep)
-            g_sleepers--;
-        if (p->state == ProcessState.Blocked and p->block == BlockReason.Key)
-            input::g_reader = null;
-        if (p->state == ProcessState.Blocked and p->block == BlockReason.Tty)
-            tty::forget();
+
         vfs::close_all(p);                  // (a controlling /dev/video fd gives the card back)
         video::process_ended(p);            // (the foreground process: its parent's again)
         dynlink::process_ended(p);          // (its shared libraries: one user less)
@@ -152,49 +208,60 @@ namespace proc {
             if (c->state == ProcessState.Free or c->state == ProcessState.Dead or c->parent != p->pid)
                 continue;
             c->parent = 1;
-            if (c->state == ProcessState.Zombie and init and wait_matches(init, c))
-                deliver(init, c);
+            if (c->state == ProcessState.Zombie and init) {
+                var w: Thread* = waiting_for(init, c);
+                if (w)
+                    deliver(w, c);
+            }
         }
 
         // Its parent may be waiting for it.
         var parent: Process* = find_process(p->parent);
-        if (parent and wait_matches(parent, p))
-            deliver(parent, p);
+        if (parent) {
+            var w: Thread* = waiting_for(parent, p);
+            if (w)
+                deliver(w, p);
+        }
 
-        if (p == g_current)
+        if (g_current == p)
             schedule();
     }
 
-    // Stops p (Stop, Ctrl+SystemKeys.Suspend): it doesn't run until resume_process. Blocked in
-    // ReadKey, it wakes with Interrupted (libstd's read_key calls again once it runs: in the
+    // Stops p (Stop, Ctrl+SystemKeys.Suspend): none of its threads run until resume_process. One
+    // blocked in ReadKey wakes with Interrupted (libstd's read_key calls again once it runs: in the
     // foreground again, it waits again). The foreground process: its parent is again. Its parent
     // learns of it from a Wait with out_stopped (now, if it waits). g_current may stop itself:
     // the caller then schedules (on_syscall, or schedule() itself).
     sub stop_process(var p: Process*) {
-        if (p->stopped or p == g_idle or p->state == ProcessState.Zombie or p->state == ProcessState.Dead or p->state == ProcessState.Free)
+        if (p->stopped or p == &g_idle_proc or p->state != ProcessState.Alive)
             return;
         p->stopped = true;
         p->stop_pending = true;
-        smp::poke(p);                       // (running on another core: it stops there)
-        if (p->state == ProcessState.Blocked and p->block == BlockReason.Key)
-            wake(p, cast<u32>(std::SystemErrors.Interrupted));      // (Ready, but stopped)
+        for (var t: Thread* = first_thread(p); t; t = next_thread(p, t)) {
+            smp::poke(t);                   // (running on another core: it stops there)
+            if (t->state == ThreadState.Blocked and t->block == BlockReason.Key)
+                wake(t, cast<u32>(std::SystemErrors.Interrupted));      // (Ready, but stopped)
+        }
         video::foreground_left(p);
         var parent: Process* = find_process(p->parent);
-        if (parent and wait_matches(parent, p) and parent->wait_stopped != 0) {
-            if (parent->wait_out != 0)
-                *cast<i32*>(parent->wait_out) = 0;
-            *cast<u32*>(parent->wait_stopped) = 1;
+        var w: Thread* = parent ? waiting_for(parent, p) : null;
+        if (w and w->wait_stopped != 0) {
+            if (w->wait_out != 0)
+                *cast<i32*>(w->wait_out) = 0;
+            *cast<u32*>(w->wait_stopped) = 1;
             p->stop_pending = false;
-            wake(parent, p->pid);
+            wake(w, p->pid);
         }
     }
 
-    // Lets a stopped process run again (where it was: Ready, or still Blocked).
+    // Lets a stopped process run again (each thread where it was: Ready, or still Blocked).
     sub resume_process(var p: Process*) {
         p->stopped = false;
         p->stop_pending = false;
-        if (p->state == ProcessState.Ready)
-            smp::wake_idle_core();
+        for (var t: Thread* = first_thread(p); t; t = next_thread(p, t)) {
+            if (t->state == ThreadState.Ready)
+                smp::wake_idle_core();
+        }
     }
 
     // Is p started by ancestor (its child, grandchild, ...)? Up the parent chain (an orphan's
@@ -210,32 +277,58 @@ namespace proc {
 	    return false;
     }
 
-    // At the start of schedule(): the kernel stacks of ended processes and the slots of collected
-    // ones. Never g_current's: schedule() is running on that stack.
+    // At the start of schedule(): the kernel stacks and slots of ended threads, the slots of
+    // collected processes. Never g_thread: schedule() is running on its stack (no other core
+    // runs a Dead thread: they end on their own core, or while they don't run).
     sub reap_dead() {
     	if (not g_reap_pending) return;
         g_reap_pending = false;
-        for (var i: u32 = 0; i < MAX_PROCESSES; i++) {
-            var p: Process* = &g_processes[i];
-            if (p == g_current) {
-                if (p->state == ProcessState.Zombie or p->state == ProcessState.Dead)
-                    g_reap_pending = true;          // its turn comes at the next schedule
+        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+            var t: Thread* = &g_threads[i];
+            if (t->state != ThreadState.Dead and t->state != ThreadState.Ended)
+                continue;
+            if (t == g_thread) {
+                g_reap_pending = true;          // its turn comes at the next schedule
                 continue;
             }
-            if ((p->state == ProcessState.Zombie or p->state == ProcessState.Dead) and p->kernel_stack != 0) {
-                g_pages.free(p->kernel_stack, KSTACK_PAGES);
-                p->kernel_stack = 0;
-            }
-            if (p->state == ProcessState.Dead)
-                free_slot(p);
+            if (t->kernel_stack != 0)
+                g_pages.free(t->kernel_stack, KSTACK_PAGES);
+            t->kernel_stack = 0;
+            if (t->state == ThreadState.Dead)
+                free_thread(t);
+        }
+        for (var i: u32 = 0; i < MAX_PROCESSES; i++) {
+            if (g_processes[i].state == ProcessState.Dead)
+                free_slot(&g_processes[i]);
         }
     }
 
-    // The pages p holds: its owned regions (image, stack, heap), its permission map, its kernel stack.
+    // What ProcessList shows as p's state: New, Zombie, or its threads' (Running if one runs,
+    // else Ready if one can, else Blocked: why is the first one's). A process with one thread: its thread's.
+    sub shown_state(var p: Process*, var out_block: BlockReason*) -> u8 {
+        *out_block = BlockReason.None;
+        if (p->state != ProcessState.Alive)
+            return cast<u8>(p->state);
+        var shown: u8 = cast<u8>(ProcessState.Blocked);
+        var blocked: Thread* = null;
+        for (var t: Thread* = first_thread(p); t; t = next_thread(p, t)) {
+            if (t->state == ThreadState.Running)
+                return cast<u8>(ProcessState.Running);
+            if (t->state == ThreadState.Ready or t->state == ThreadState.New)
+                shown = cast<u8>(ProcessState.Ready);
+            else if (blocked == null)
+                blocked = t;
+        }
+        if (shown == cast<u8>(ProcessState.Blocked) and blocked)
+            *out_block = blocked->block;
+        return shown;
+    }
+
+    // The pages p holds: its owned regions (image, stacks, heap), its permission map, its threads' kernel stacks.
     sub process_pages(var p: Process*) -> u32 {
         if (p->state == ProcessState.Zombie or p->state == ProcessState.Dead)
             return KSTACK_PAGES;                                                            // (process_exit freed its address space)
-        var pages: u32 = dr::cpu::PermissionMapSize / PAGE_SIZE + KSTACK_PAGES + (p->env != 0 ? 1 : 0) + (p->palette != 0 ? 1 : 0);
+        var pages: u32 = dr::cpu::PermissionMapSize / PAGE_SIZE + KSTACK_PAGES * p->threads + (p->env != 0 ? 1 : 0) + (p->palette != 0 ? 1 : 0);
         for (var i: u32 = 0; i < p->as.count; i++) {
             if (p->as.regions[i].owned)
                 pages += p->as.regions[i].pages;
@@ -262,10 +355,10 @@ namespace proc {
 		    return std::SystemErrors.TooLong;
 		}
 
-		// argv's strings and the pointer array (ending with a 0, as in C) at the top of p's user stack:
+		// argv's strings and the pointer array (ending with a 0, as in C) at the top of t's user stack:
 		// in its own memory, where its main reads them. The SP it starts with.
-		sub push_args(var p: Process*, var argc: u32, var argv: u8**, var out_argv: u32*) -> u32 {
-	        var sp: u32 = p->user_stack_top + 4;              // the end of the stack
+		sub push_args(var t: Thread*, var argc: u32, var argv: u8**, var out_argv: u32*) -> u32 {
+	        var sp: u32 = t->user_stack_top + 4;              // the end of the stack
 	        var ptrs: u32[MAX_ARGS + 1];
 	        for (var i: u32 = 0; i < argc; i++) {
                 var len: u32 = std::strlen(argv[i]) + 1;

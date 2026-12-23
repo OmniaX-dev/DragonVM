@@ -167,7 +167,7 @@ namespace video {
 	// NotPermitted, and the new foreground process's last frame is shown again (if it has none,
 	// or it can't be shown any more: the text).
 	sub foreground_changed() {
-		if (input::g_reader != null and not may_read_keys(input::g_reader))
+		if (input::g_reader != null and not may_read_keys(input::g_reader->process))
 			proc::wake(input::g_reader, cast<u32>(std::ProcessErrors.NotPermitted));	// (wake clears g_reader)
 		var p: proc::Process* = proc::find_process(foreground());
 		tty::foreground_changed();

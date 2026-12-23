@@ -78,6 +78,10 @@ namespace std {
 	inline sub get_parent_pid() -> i32 {
 		return syscall4(SystemCalls.GetParentPid);
 	}
+	// Ends the program, with code (as main returning it): all of its threads, from whichever calls it.
+	sub exit(var code: i32 = 0) {
+		syscall4(SystemCalls.Exit, cast<u32>(code));
+	}
 	// Ends pid (the caller, or a process it started, directly or not) as if it called exit(code).
 	inline sub kill(var pid: u32, var code: i32 = -1) -> i32 {
 		return syscall4(SystemCalls.Kill, pid, cast<u32>(code));

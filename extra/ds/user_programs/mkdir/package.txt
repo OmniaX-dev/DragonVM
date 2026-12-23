@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: mkdir
-version: 0.1.0-7
+version: 0.1.0-8
 summary: Makes directories
 depends: libcore, libstd
 install: programs/mkdir.drx -> /bin/mkdir

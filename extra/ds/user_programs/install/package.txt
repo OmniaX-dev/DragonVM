@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: install
-version: 0.3.0-3
+version: 0.3.0-4
 summary: Puts DragonOS on a disk
 depends: libcore, libstd
 install: programs/install.drx -> /bin/install

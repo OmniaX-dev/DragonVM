@@ -74,6 +74,15 @@ namespace std {
 
 		HostOpen = 0x0B00,
 
+		ThreadStart = 0x0C00,
+		ThreadExit = 0x0C01,
+		ThreadJoin = 0x0C02,
+		ThreadDetach = 0x0C03,
+		ThreadId = 0x0C04,
+		FutexWait = 0x0C05,
+		FutexWake = 0x0C06,
+		Atomic = 0x0C07,
+
 		Random = 0x1000,
 		RandomF32 = 0x1001,
 		SeedRandom = 0x1002,

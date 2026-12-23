@@ -14,7 +14,7 @@ struct ProcessUse {
 	var info: std::ProcessInfo;
 	var core: u32 = 0;
 	var units: u32 = 0;
-	var percent: f32 = 0;				// of one core
+	var percent: f32 = 0;				// of one core (a process with threads: up to 100 for each core it uses)
 };
 
 struct Mounted {
@@ -156,8 +156,10 @@ struct Sample {
 				}
 			}
 			p.percent = busy_units > 0.0 ? cast<f32>(units) / busy_units * busy_ms * 100.0 / time : 0.0;
-			if (p.percent > 100.0)
-				p.percent = 100.0;
+			var cores: u32 = p.info.threads < this->cores.size() ? p.info.threads : this->cores.size();
+			var most: f32 = 100.0 * cast<f32>(cores < 1 ? 1 : cores);
+			if (p.percent > most)
+				p.percent = most;
 		}
 	}
 	readonly sub units_to_ms(var units: f32) -> f32 {

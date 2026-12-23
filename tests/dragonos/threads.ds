@@ -1,0 +1,327 @@
+// Threads in the running DragonOS (std::Thread, Mutex, CondVar, Atomic): run_tests.sh puts this
+// program in /home/test/threads.drx and wingsh's config.w runs it, on a dragon2 with 4 cores (they
+// really run at the same time) and on a dragon1.
+//     threads            every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+//     threads <mode>     a child that ends in some way (exit codes: see child)
+//     threads done       says that the tests are done (run_tests.sh stops the machine)
+#import("libstd")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+
+// ---- What the threads run ----
+var g_seen_id: std::Atomic;
+sub twice(var arg: u32) -> i32 {
+	g_seen_id.store(std::Thread::current_id());
+	return cast<i32>(arg * 2);
+}
+
+var g_count: std::Atomic;
+sub add_atomic(var n: u32) -> i32 {
+	for (var i: u32 = 0; i < n; i++)
+		g_count.increment();
+	return 0;
+}
+
+var g_mutex: std::Mutex;
+var g_plain: u32 = 0;				// only changed with g_mutex locked
+sub add_locked(var n: u32) -> i32 {
+	for (var i: u32 = 0; i < n; i++) {
+		var lock: std::Lock(g_mutex);
+		var v: u32 = g_plain;
+		if (i % 64 == 0)
+			std::yield();			// (another thread gets a turn in the middle: it waits)
+		g_plain = v + 1;
+	}
+	return 0;
+}
+
+// A queue of 4 between a producer and a consumer
+struct Queue {
+	var items: u32[4];
+	var first: u32 = 0;
+	var count: u32 = 0;
+	var mutex: std::Mutex;
+	var not_empty: std::CondVar;
+	var not_full: std::CondVar;
+	sub put(var v: u32) {
+		var lock: std::Lock(this->mutex);
+		while (this->count == 4)
+			this->not_full.wait(this->mutex);
+		this->items[(this->first + this->count) % 4] = v;
+		this->count++;
+		this->not_empty.notify_one();
+	}
+	sub take() -> u32 {
+		var lock: std::Lock(this->mutex);
+		while (this->count == 0)
+			this->not_empty.wait(this->mutex);
+		var v: u32 = this->items[this->first];
+		this->first = (this->first + 1) % 4;
+		this->count--;
+		this->not_full.notify_one();
+		return v;
+	}
+};
+var g_queue: Queue;
+sub producer(var n: u32) -> i32 {
+	for (var i: u32 = 1; i <= n; i++)
+		g_queue.put(i);
+	return 0;
+}
+
+var g_woke: std::Atomic;
+sub sleeper(var ms: u32) -> i32 {
+	std::sleep(ms);
+	g_woke.store(1);
+	return 0;
+}
+
+// Strings and vectors from several threads at once: the heap's lock
+sub allocate(var seed: u32) -> i32 {
+	var bad: i32 = 0;
+	for (var round: u32 = 0; round < 3; round++) {
+		var list: std::Vector<std::String>;
+		for (var i: u32 = 0; i < 100; i++) {
+			var s: std::String = "";
+			s.add(seed).add("-").add(i).add("-").add(round);
+			list.push(s);
+		}
+		for (var i: u32 = 0; i < 100; i++) {
+			var s: std::String = "";
+			s.add(seed).add("-").add(i).add("-").add(round);
+			if (list[i] != s)
+				bad++;
+		}
+	}
+	return bad;
+}
+
+struct Counter {
+	var n: u32 = 0;
+	sub run() -> i32 {
+		this->n += 5;
+		return cast<i32>(this->n);
+	}
+};
+
+sub deep(var n: u32) -> u32 {
+	var local: u8[1000];
+	local[0] = cast<u8>(n);
+	if (n == 0)
+		return 0;
+	return deep(n - 1) + local[0] - cast<u32>(cast<u8>(n)) + 1;
+}
+sub deep_thread(var n: u32) -> i32 { return cast<i32>(deep(n)); }
+
+sub forever(var ms: u32) -> i32 {
+	while (true)
+		std::sleep(ms);
+	return 0;
+}
+var g_never: std::CondVar;
+var g_never_mutex: std::Mutex;
+sub wait_forever(var unused: u32) -> i32 {
+	var lock: std::Lock(g_never_mutex);
+	while (true)
+		g_never.wait(g_never_mutex);
+	return 0;
+}
+sub read_forever(var fd: u32) -> i32 {
+	var b: u8[4];
+	std::fs::read(cast<i32>(fd), &b[0], 4);
+	return 0;
+}
+sub exit_seven(var ms: u32) -> i32 {
+	std::sleep(ms);
+	std::exit(7);
+	return 0;
+}
+var g_zero: u32 = 0;
+sub divide(var x: u32) -> i32 {
+	std::sleep(20);
+	return cast<i32>(x / g_zero);
+}
+sub return_five(var ms: u32) -> i32 {
+	std::sleep(ms);
+	return 5;
+}
+
+// ---- The children: each ends in its own way ----
+sub child(var mode: const ref std::String) -> i32 {
+	var t: std::Thread;
+	var u: std::Thread;
+	if (mode == "exit") {					// a thread calls std::exit(7) while main sleeps: 7
+		t.start(exit_seven, 50);
+		std::sleep(10000);
+		return 1;
+	}
+	if (mode == "return") {				// main returns 3 while its threads sleep, wait and read: 3
+		var rd: i32 = 0;
+		var wr: i32 = 0;
+		std::fs::pipe(rd, wr);
+		t.start(forever, 10);
+		u.start(wait_forever, 0);
+		var v: std::Thread;
+		v.start(read_forever, cast<u32>(rd));
+		std::sleep(100);
+		return 3;
+	}
+	if (mode == "fault") {					// a thread divides by 0: the process ends as for a fault in main
+		t.start(divide, 1);
+		std::sleep(10000);
+		return 1;
+	}
+	if (mode == "last") {					// main ends alone, the last thread returns 5: the process's code
+		t.start(return_five, 100);
+		t.detach();
+		std::Thread::exit(0);
+		return 1;
+	}
+	if (mode == "done") {
+		debug_print("DRAGONOS-TEST-DONE");
+		return 0;
+	}
+	if (mode == "busy") {					// threads that never block, main returns 9
+		t.start(add_atomic, 0x7FFFFFFF);
+		u.start(add_atomic, 0x7FFFFFFF);
+		std::sleep(100);
+		return 9;
+	}
+	return 100;
+}
+
+sub run_child(var mode: string) -> i32 {
+	var me: std::String = "/home/test/threads.drx";
+	var args: std::Vector<std::String>;
+	var m: std::String = mode;
+	args.push(m);
+	var pid: i32 = std::spawn(me, args);
+	if (pid < 0)
+		return -1000;
+	var code: i32 = -1;
+	std::wait(pid, code);
+	return code;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc >= 1) {
+		var mode: std::String = cast<string>(argv[0]);
+		return child(mode);
+	}
+	var info: std::SysInfo;
+
+	// 1. start, join, the exit code, ids
+	var t: std::Thread;
+	check(not t.joinable() and t.join() < 0, "join before start: an error");
+	check(t.start(twice, 21) == std::Ok, "start");
+	check(t.joinable() and t.id() != 0 and t.id() != cast<u32>(std::get_pid()), "a thread id of its own");
+	check(t.start(twice, 1) == std::SystemErrors.InvalidArgument, "start again before join: refused");
+	check(t.join() == std::Ok and t.exit_code() == 42, "join: the sub's value");
+	check(g_seen_id.load() == t.id(), "current_id in the thread");
+	check(std::Thread::current_id() == cast<u32>(std::get_pid()), "main's id is the pid");
+	check(t.join() < 0, "join twice: an error");
+
+	var counter: Counter;
+	counter.n = 10;
+	check(t.start_with(counter, Counter::run) == std::Ok and t.join() == std::Ok and t.exit_code() == 15 and counter.n == 15, "start_with a method");
+
+	// 2. Atomic: 4 threads at once
+	var ts: std::Thread[4];
+	var started: u32 = 0;
+	for (var i: u32 = 0; i < 4; i++) {
+		if (ts[i].start(add_atomic, 3000) == std::Ok)
+			started++;
+	}
+	for (var i: u32 = 0; i < 4; i++)
+		ts[i].join();
+	check(started == 4 and g_count.load() == 12000, "Atomic: 4 threads, 12000 increments");
+	var expected: u32 = 12000;
+	check(g_count.compare_exchange(expected, 7) and g_count.load() == 7, "compare_exchange that matches");
+	expected = 8;
+	check(not g_count.compare_exchange(expected, 9) and expected == 7 and g_count.load() == 7, "compare_exchange that doesn't");
+	check(g_count.exchange(3) == 7 and g_count.fetch_add(4) == 3 and g_count.fetch_sub(2) == 7 and g_count.decrement() == 4, "exchange, fetch_add, fetch_sub, decrement");
+
+	// 3. Mutex: 4 threads, read and write with a yield in between
+	for (var i: u32 = 0; i < 4; i++)
+		ts[i].start(add_locked, 1500);
+	for (var i: u32 = 0; i < 4; i++)
+		ts[i].join();
+	check(g_plain == 6000, "Mutex: 4 threads, 6000 increments");
+	check(g_mutex.try_lock(), "try_lock: free");
+	check(not g_mutex.try_lock(), "try_lock: taken");
+	g_mutex.unlock();
+
+	// 4. CondVar: a producer and the main thread through a queue of 4
+	t.start(producer, 300);
+	var sum: u32 = 0;
+	for (var i: u32 = 0; i < 300; i++)
+		sum += g_queue.take();
+	check(t.join() == std::Ok and sum == 300 * 301 / 2, "CondVar: 300 items through a queue of 4");
+	var lonely: std::CondVar;
+	var m: std::Mutex;
+	m.lock();
+	var before: u32 = std::time::millis();
+	var notified: bool = lonely.wait_for(m, 60);
+	var waited: u32 = std::time::millis() - before;
+	m.unlock();
+	check(not notified and waited >= 60 and waited < 1000, "wait_for: times out");
+
+	// 5. A thread that blocks doesn't stop the others
+	g_woke.store(0);
+	t.start(sleeper, 300);
+	std::sleep(50);
+	check(g_woke.load() == 0, "main runs while a thread sleeps");
+	t.join();
+	check(g_woke.load() == 1, "and the thread wakes up");
+
+	// 6. The heap, from several threads at once
+	var bad: i32 = 0;
+	for (var i: u32 = 0; i < 4; i++)
+		ts[i].start(allocate, i);
+	for (var i: u32 = 0; i < 4; i++) {
+		ts[i].join();
+		bad += ts[i].exit_code();
+	}
+	check(bad == 0, "Strings and Vectors in 4 threads at once");
+
+	// 7. Stacks: a big one, one too big; many threads one after the other give their memory back
+	check(t.start(deep_thread, 200, 256 * 1024) == std::Ok and t.join() == std::Ok and t.exit_code() == 200, "a 256 KiB stack, 200 KB of it used");
+	check(t.start(twice, 1, 2 * 1024 * 1024) == std::SystemErrors.InvalidArgument, "a 2 MiB stack: refused");
+	std::sys_info(info);
+	var free_before: u32 = info.free_pages;
+	var all_ok: bool = true;
+	for (var i: u32 = 0; i < 100; i++) {
+		if (t.start(twice, i) != std::Ok or t.join() != std::Ok or t.exit_code() != cast<i32>(i * 2))
+			all_ok = false;
+	}
+	std::sys_info(info);
+	check(all_ok, "100 threads, one after the other");
+	check(info.free_pages + 2 >= free_before, "and their memory is back");
+
+	// 8. detach
+	check(t.start(sleeper, 30) == std::Ok and t.detach() == std::Ok and not t.joinable() and t.join() < 0, "detach: no join");
+	std::sleep(100);
+	{
+		var scoped: std::Thread;
+		scoped.start(sleeper, 10);
+	}											// (its del detaches it)
+	std::sleep(50);
+
+	// 9. How a process with threads ends
+	check(run_child("exit") == 7, "std::exit in a thread ends the process");
+	check(run_child("return") == 3, "main returning ends the threads (sleeping, waiting, reading)");
+	check(run_child("fault") == 128 + 0, "a fault in a thread ends the process");
+	check(run_child("last") == 5, "the last thread's value is the process's");
+	check(run_child("busy") == 9, "main returning ends threads that are running");
+
+	std::out.print("failures: ").print(g_fail).println("");
+	return 0;
+}

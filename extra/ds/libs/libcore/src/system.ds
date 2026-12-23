@@ -18,7 +18,7 @@ namespace std {
     // A ProcessInfo's state (the kernel's proc::ProcessState: the same values).
     enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
     // What a Blocked process waits for (the kernel's proc::BlockReason).
-    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8 };
+    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8, Futex = 9, Join = 10 };
 
 	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
 	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
@@ -49,7 +49,7 @@ namespace std {
         var state: u8;                                          // ProcessStates
         var block: u8;                                          // BlockReasons (Blocked)
         var stopped: u8;                                        // 1: stopped (std::stop, Ctrl+SystemKeys.Suspend): it doesn't run until std::resume
-        var reserved: u8;
+        var threads: u8;                                        // its threads that haven't ended (255: that many or more; 0 before kernel 0.11, or ended)
         var exit_code: i32;                                     // a Zombie's
         var pages: u32;                                         // the memory it holds: image, stack, heap, permission map, kernel stack
         var name: u8[PROCESS_NAME_MAX];         				// its program's file name

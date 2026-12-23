@@ -3,6 +3,7 @@
 #include(fault.ds)
 #include(../sched/sched.ds)
 #include(../sched/sys.ds)
+#include(../sched/threads.ds)
 #include(../dev/keyboard.ds)
 #include(../dev/clipboard_dev.ds)
 #include(../fs/vfs.ds)
@@ -74,6 +75,15 @@ const SYSCALL_CLIPBOARD_COPY: u32 						= 0x09_00;
 const SYSCALL_CLIPBOARD_FETCH: u32 						= 0x09_01;
 const SYSCALL_CLIPBOARD_PASTE: u32 						= 0x09_02;
 
+const SYSCALL_THREAD_START: u32 						= 0x0C_00;
+const SYSCALL_THREAD_EXIT: u32 							= 0x0C_01;
+const SYSCALL_THREAD_JOIN: u32 							= 0x0C_02;
+const SYSCALL_THREAD_DETACH: u32 						= 0x0C_03;
+const SYSCALL_THREAD_ID: u32 							= 0x0C_04;
+const SYSCALL_FUTEX_WAIT: u32 							= 0x0C_05;
+const SYSCALL_FUTEX_WAKE: u32 							= 0x0C_06;
+const SYSCALL_ATOMIC: u32 								= 0x0C_07;
+
 const SYSCALL_DISK_INFO: u32 							= 0x0A_00;
 const SYSCALL_READ_TABLE: u32 							= 0x0A_01;
 const SYSCALL_WRITE_TABLE: u32 							= 0x0A_02;
@@ -140,15 +150,15 @@ namespace __internal {
         if (user)
             smp::enter(frame);                                   // (from kernel mode: core 0 in kernel_main, holding it)
         if (proc::g_slice_left > 0) proc::g_slice_left--;        // every tick counts, in user mode or not
-        if (proc::g_slice_left > 0 and proc::g_current != proc::g_idle) {    // idle: look every tick
+        if (proc::g_slice_left > 0 and proc::g_thread != proc::g_idle) {    // idle: look every tick
             if (user)
                 smp::leave(frame);
             return;
         }
         if (not user) return;                                    // the kernel isn't preempted
-        proc::g_current->frame = frame;
-        if (proc::g_current != proc::g_idle)
-            proc::g_current->state = proc::ProcessState.Ready;
+        proc::g_thread->frame = frame;
+        if (proc::g_thread != proc::g_idle)
+            proc::g_thread->state = proc::ThreadState.Ready;
         proc::schedule();
 	}
 
@@ -158,7 +168,7 @@ namespace __internal {
 
 	interrupt sub on_syscall() {
 		smp::enter(dr::cpu::trap_frame());
-		proc::g_current->frame = dr::cpu::trap_frame();
+		proc::g_thread->frame = dr::cpu::trap_frame();
 		var f: SyscallFrame* = current_syscall_frame();
 		var function: u32 = f->regs.R(9);
 		var rv: i32 = std::Ok;
@@ -232,6 +242,15 @@ namespace __internal {
 			is SYSCALL_DISK_READ 						{ rv = vfs::sys_disk_read(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// disk, address, buffer, size
 			is SYSCALL_DISK_WRITE 						{ rv = vfs::sys_disk_write(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// disk, address, data, size
 // ===========================================================================
+			is SYSCALL_THREAD_START 					{ rv = proc::sys_thread_start(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// entry, a, b, stack_size
+			is SYSCALL_THREAD_EXIT 						{ proc::sys_thread_exit(cast<i32>(f->regs.R(8))); }						// code (doesn't return)
+			is SYSCALL_THREAD_JOIN 						{ rv = proc::sys_thread_join(f->regs.R(8), f->regs.R(7)); }					// tid, out_code
+			is SYSCALL_THREAD_DETACH 					{ rv = proc::sys_thread_detach(f->regs.R(8)); }							// tid
+			is SYSCALL_THREAD_ID 						{ rv = cast<i32>(proc::g_thread->tid); }
+			is SYSCALL_FUTEX_WAIT 						{ rv = proc::sys_futex_wait(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// address, expected, timeout_ms
+			is SYSCALL_FUTEX_WAKE 						{ rv = proc::sys_futex_wake(f->regs.R(8), f->regs.R(7)); }					// address, count
+			is SYSCALL_ATOMIC 							{ rv = proc::sys_atomic(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// op, address, a, b
+// ===========================================================================
 			is SYSCALL_RANDOM 							{ rv = proc::sys_random(); }				// (the caller's own generator)
 			is SYSCALL_RANDOM_F32 						{ rv = proc::sys_random_f32(); }
 			is SYSCALL_SEED_RANDOM 						{ rv = proc::sys_seed_random(f->regs.R(8)); }
@@ -246,11 +265,11 @@ namespace __internal {
 		if ((function >> 8) == 0x04 or (function >> 8) == 0x05)	// (files, directories)
 			vfs::sync_mounts();
 		if (proc::g_slice_left == 0 or function == SYSCALL_YIELD or proc::g_current->stopped) {	// (stopped: Stop on itself)
-		    proc::g_current->rv = cast<u32>(rv);                 // switch_to puts it in RV when it runs again
-		    proc::g_current->state = proc::ProcessState.Ready;
+		    proc::g_thread->rv = cast<u32>(rv);                  // switch_to puts it in RV when it runs again
+		    proc::g_thread->state = proc::ThreadState.Ready;
 		    proc::schedule();                                    // doesn't return
 		}
-		smp::leave(proc::g_current->frame);
+		smp::leave(proc::g_thread->frame);
 		low { mov RV, $rv }
 	}
 }

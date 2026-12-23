@@ -101,6 +101,45 @@ namespace dr::smp {
 		}
 		return old;
 	}
+	// The code of cas, exchange and fetch_add for user mode (a kernel copies it where its programs
+	// can call it: DragonOS's trampoline page, for libstd's std::Atomic): three routines, each
+	// called with "push 0" and "call", R1 the word's address and R2 (cas: R2 expected, R3 desired)
+	// the value, what was there in RV. Without jumps or addresses: they run wherever they are copied.
+	// Each one's start, and where the last one ends.
+	sub user_atomics_code(var out_cas: u32*, var out_exchange: u32*, var out_fetch_add: u32*, var out_end: u32*) {
+		var c: u32 = 0;
+		var x: u32 = 0;
+		var a: u32 = 0;
+		var e: u32 = 0;
+		low {
+			mov R1, $__dr_smp_user_cas
+			mov $c, R1
+			mov R1, $__dr_smp_user_exchange
+			mov $x, R1
+			mov R1, $__dr_smp_user_fetch_add
+			mov $a, R1
+			mov R1, $__dr_smp_user_end
+			mov $e, R1
+			jmp $__dr_smp_user_end
+		__dr_smp_user_cas:
+			cas *R1, R2, R3
+			mov RV, ACC
+			ret
+		__dr_smp_user_exchange:
+			xchg *R1, R2
+			mov RV, ACC
+			ret
+		__dr_smp_user_fetch_add:
+			xadd *R1, R2
+			mov RV, ACC
+			ret
+		__dr_smp_user_end:
+		}
+		*out_cas = c;
+		*out_exchange = x;
+		*out_fetch_add = a;
+		*out_end = e;
+	}
 	// The memory accesses before it are done before the ones after it (other cores see them so).
 	sub fence() {
 		low { fence }

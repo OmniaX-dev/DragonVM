@@ -41,8 +41,9 @@ sub main() -> i32 {
 	check(31, same(std::error_name(std::SystemErrors.BadAddress), "bad address"));
 	check(32, same(std::error_name(std::SystemErrors.NoSuchCall), "no such system call"));
 	check(33, same(std::error_group_name(std::SystemErrors.TooMany), "system"));
-	check(34, all_named(std::SystemErrors.NoMemory, std::SystemErrors.Interrupted));
+	check(34, all_named(std::SystemErrors.NoMemory, std::SystemErrors.TimedOut));
 	check(35, same(std::error_name(std::SystemErrors.Interrupted), "interrupted"));
+	check(36, same(std::error_name(std::SystemErrors.TimedOut), "timed out"));
 
 	// Processes (group 3).
 	check(40, same(std::error_name(std::ProcessErrors.NoChild), "no such child"));

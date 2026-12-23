@@ -2,9 +2,9 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dcurses
-version: 0.1.0-4
+version: 0.1.1-1
 summary: Windows, panels and widgets for programs in text mode, with the keyboard and the mouse
-depends: libcore, libstd >= 0.7, kernel >= 0.8
+depends: libcore, libstd >= 0.10, kernel >= 0.8
 install: lib/dcurses.drl -> /lib/dcurses.drl
 install: lib/guest/dcurses.dlib -> /lib/dcurses.dlib
 install: dcurses/themes -> /share/dcurses/themes

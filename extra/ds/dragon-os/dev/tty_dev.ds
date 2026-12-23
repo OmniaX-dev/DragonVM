@@ -23,22 +23,22 @@ namespace tty {
 	var g_len: u32 = 0;
 	var g_pos: u32 = 0;							// g_ready: the first byte not read yet
 	var g_ready: bool = false;					// Return (or Ctrl+D) was pressed
-	var g_waiting: u32 = 0;						// processes blocked in Read (++ when one blocks, -- in wake and process_exit)
+	var g_waiting: u32 = 0;						// threads blocked in Read (++ when one blocks, -- in proc::unblock)
 	var g_show_cursor: bool = false;			// ShowCursor (it is shown while a line is read in any case)
 
-	// The blocked process the keys are for (null: none).
-	sub reader() -> proc::Process* {
+	// The blocked thread the keys are for (null: none): the foreground process's.
+	sub reader() -> proc::Thread* {
 		if (g_waiting == 0)
 			return null;
 		var fg: u32 = video::foreground();
 		if (fg != 0) {
 			var p: proc::Process* = proc::find_process(fg);
-			return p != null and p->state == proc::ProcessState.Blocked and p->block == proc::BlockReason.Tty ? p : null;
+			return p != null ? proc::blocked_thread(p, proc::BlockReason.Tty) : null;
 		}
-		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {			// (no one has the card: anyone)
-			var p: proc::Process* = &proc::g_processes[i];
-			if (p->state == proc::ProcessState.Blocked and p->block == proc::BlockReason.Tty)
-				return p;
+		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {			// (no one has the card: anyone)
+			var t: proc::Thread* = &proc::g_threads[i];
+			if (t->state == proc::ThreadState.Blocked and t->block == proc::BlockReason.Tty)
+				return t;
 		}
 		return null;
 	}
@@ -121,15 +121,15 @@ namespace tty {
 			return cast<i32>(take(buffer, size));
 		if ((flags & std::fs::ReadFlags.NoWait) != 0)
 			return std::SystemErrors.WouldBlock;
-		p->tty_buffer = buffer;
-		p->tty_size = size;
+		proc::g_thread->tty_buffer = buffer;
+		proc::g_thread->tty_size = size;
 		g_waiting++;
 		vga::g_changed = true;								// (the cursor)
 		proc::block_current(proc::BlockReason.Tty);			// doesn't return: wake_reader sets its rv
 		return 0;
 	}
 
-	// A process stops waiting (proc::wake, process_exit).
+	// A thread stops waiting (proc::unblock).
 	sub forget() {
 		g_waiting--;
 		vga::g_changed = true;
@@ -137,9 +137,9 @@ namespace tty {
 
 	// From schedule(): the foreground process that waits for a line gets it.
 	sub wake_reader() {
-		var p: proc::Process* = reader();
-		if (p != null and read_keys())
-			proc::wake(p, take(p->tty_buffer, p->tty_size));
+		var t: proc::Thread* = reader();
+		if (t != null and read_keys())
+			proc::wake(t, take(t->tty_buffer, t->tty_size));
 	}
 
 	// From schedule(): the text onto the screen, if it changed and it is what the screen shows.

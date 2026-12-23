@@ -81,16 +81,16 @@ namespace pipe {
 		return n;
 	}
 
-	// The processes that wait on pipe number: readers first get what's there (or the end), writers
+	// The threads that wait on pipe number: readers first get what's there (or the end), writers
 	// put in what fits (or learn that nobody reads). Until nothing changes.
 	sub wake_waiters(var number: u32) {
 		var p: Pipe* = &g_pipes[number];
 		var changed: bool = true;
 		while (changed) {
 			changed = false;
-			for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
-				var w: proc::Process* = &proc::g_processes[i];
-				if (w->state != proc::ProcessState.Blocked or w->block != proc::BlockReason.Pipe or w->pipe_number != number)
+			for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+				var w: proc::Thread* = &proc::g_threads[i];
+				if (w->state != proc::ThreadState.Blocked or w->block != proc::BlockReason.Pipe or w->pipe_number != number)
 					continue;
 				if (not w->pipe_writing) {
 					var n: u32 = take(p, cast<u8*>(w->pipe_buffer), w->pipe_size);
@@ -131,11 +131,12 @@ namespace pipe {
 			return 0;							// the end: nobody can write any more
 		if ((flags & std::fs::ReadFlags.NoWait) != 0)
 			return std::SystemErrors.WouldBlock;
-		current->pipe_number = number;
-		current->pipe_writing = false;
-		current->pipe_buffer = buffer;
-		current->pipe_size = size;
-		current->pipe_done = 0;
+		var t: proc::Thread* = proc::g_thread;
+		t->pipe_number = number;
+		t->pipe_writing = false;
+		t->pipe_buffer = buffer;
+		t->pipe_size = size;
+		t->pipe_done = 0;
 		proc::block_current(proc::BlockReason.Pipe);		// doesn't return: wake_waiters sets its rv
 		return 0;
 	}
@@ -156,11 +157,12 @@ namespace pipe {
 			return cast<i32>(size);
 		if (not p->readers)
 			return n > 0 ? cast<i32>(n) : std::FileErrors.BrokenPipe;
-		current->pipe_number = number;
-		current->pipe_writing = true;
-		current->pipe_buffer = data;
-		current->pipe_size = size;
-		current->pipe_done = n;
+		var t: proc::Thread* = proc::g_thread;
+		t->pipe_number = number;
+		t->pipe_writing = true;
+		t->pipe_buffer = data;
+		t->pipe_size = size;
+		t->pipe_done = n;
 		proc::block_current(proc::BlockReason.Pipe);		// doesn't return: wake_waiters sets its rv
 		return 0;
 	}

@@ -73,6 +73,7 @@ namespace std {
 		var WouldBlock: i32 = -71;			// nothing there yet, and the call was asked not to wait
 		var NoSuchCall: i32 = -72;			// an unknown system call number
 		var Interrupted: i32 = -73;			// a blocking call cut short (ReadKey: the process was suspended): call it again
+		var TimedOut: i32 = -74;			// its time ran out first (FutexWait with a timeout: std::Mutex::lock_for, ...)
 	};
 
 	// Group 3: processes.
@@ -179,7 +180,7 @@ namespace std {
 		};
 		const SystemErrorNames: string[] = {
 			"out of memory", "invalid argument", "bad address", "bad handle", "too many",
-			"argument too long", "would block", "no such system call", "interrupted"
+			"argument too long", "would block", "no such system call", "interrupted", "timed out"
 		};
 		const ProcessErrorNames: string[] = {
 			"no such child", "no such process", "not permitted", "terminated"

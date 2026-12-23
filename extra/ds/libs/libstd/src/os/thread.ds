@@ -1,0 +1,287 @@
+// Threads, and what they share safely: std::Thread, std::Mutex (with std::Lock), std::CondVar,
+// std::Atomic.
+//
+// The threads of a program share its memory, its files and everything else; each has its own stack
+// (64 KiB unless start says otherwise) and blocks on its own (a thread that reads a key, sleeps or
+// waits for a child doesn't stop the others). On a machine with more than one core they really run
+// at the same time. The program ends when main returns or std::exit is called, from any thread: all
+// of its threads with it. A thread that returns from its sub ends alone; the last one to end ends
+// the program, with its value.
+//
+// The atomics are the CPU's instructions on a dragon2 (cas, xchg, xadd: libstd is compiled for a
+// dragon1, so they are the kernel's copies, in the trampoline page every process can run) and a
+// system call on a dragon1 (one core: the kernel does them with nothing in between). Mutex and
+// CondVar wait in the kernel (FutexWait): a thread that waits for them uses no CPU. With a kernel
+// older than 0.11 (no threads) start fails, and the rest works as with one thread.
+#import("libcore")
+
+#include(syscall.ds)
+
+namespace std {
+	namespace __internal {
+		enum AtomicOps: u32 { Query = 0, Cas = 1, Exchange = 2, FetchAdd = 3 };
+		// 0: not asked yet, 1: the kernel's (Atomic), 2: plain reads and writes (a kernel older than 0.11:
+		// no threads, nothing can come in between), else the CPU's: the kernel's routines (cas, + 16
+		// exchange, + 32 fetch_add).
+		var g_atomics: u32 = 0;
+		var g_threaded: bool = false;		// a std::Thread was started: malloc and free lock (memory.ds)
+		var g_had_thread: bool = false;		// (one started for real)
+
+		// The routines' address; 0: the system call (or plain, atomics_plain).
+		inline sub atomic_routines() -> u32 {
+			if (g_atomics == 0) {
+				var r: i32 = syscall4(SystemCalls.Atomic, AtomicOps.Query);	// (two threads may both ask: the same answer)
+				g_atomics = r > 0 ? cast<u32>(r) : (r == 0 ? 1 : 2);
+			}
+			return g_atomics <= 2 ? 0 : g_atomics;
+		}
+		inline sub atomics_plain() -> bool { return g_atomics == 2; }
+		// The routine at address, with R1 = word, R2 = a, R3 = b: what was there.
+		sub atomic_call(var address: u32, var word: u32*, var a: u32, var b: u32) -> u32 {
+			var old: u32 = 0;
+			low {
+				mov R1, $word
+				mov R2, $a
+				mov R3, $b
+				mov R4, $address
+				push 0
+				call R4
+				mov $old, RV
+			}
+			return old;
+		}
+
+		sub atomic_cas(var word: u32*, var expected: u32, var desired: u32) -> u32 {
+			var routines: u32 = atomic_routines();
+			if (routines != 0)
+				return atomic_call(routines, word, expected, desired);
+			if (atomics_plain()) {
+				var old: u32 = *word;
+				if (old == expected)
+					*word = desired;
+				return old;
+			}
+			return cast<u32>(syscall4(SystemCalls.Atomic, AtomicOps.Cas, cast<u32>(word), expected, desired));
+		}
+		sub atomic_exchange(var word: u32*, var value: u32) -> u32 {
+			var routines: u32 = atomic_routines();
+			if (routines != 0)
+				return atomic_call(routines + 16, word, value, 0);
+			if (atomics_plain()) {
+				var old: u32 = *word;
+				*word = value;
+				return old;
+			}
+			return cast<u32>(syscall4(SystemCalls.Atomic, AtomicOps.Exchange, cast<u32>(word), value));
+		}
+		sub atomic_fetch_add(var word: u32*, var value: u32) -> u32 {
+			var routines: u32 = atomic_routines();
+			if (routines != 0)
+				return atomic_call(routines + 32, word, value, 0);
+			if (atomics_plain()) {
+				var old: u32 = *word;
+				*word = old + value;
+				return old;
+			}
+			return cast<u32>(syscall4(SystemCalls.Atomic, AtomicOps.FetchAdd, cast<u32>(word), value));
+		}
+		// The word as it is in memory now (not a copy the compiler kept in a register).
+		sub atomic_load(var word: u32*) -> u32 {
+			var value: u32 = 0;
+			low {
+				mov R1, $word
+				mov R2, *R1
+				mov $value, R2
+			}
+			return value;
+		}
+
+		inline sub futex_wait(var word: u32*, var expected: u32, var timeout_ms: u32 = 0) -> i32 {
+			return syscall4(SystemCalls.FutexWait, cast<u32>(word), expected, timeout_ms);
+		}
+		inline sub futex_wake(var word: u32*, var count: u32) -> i32 {
+			return syscall4(SystemCalls.FutexWake, cast<u32>(word), count);
+		}
+
+		// Where every std::Thread starts (the kernel calls it with ThreadStart's two arguments):
+		// the sub it was given, with its argument.
+		sub thread_main(var entry: u32, var arg: u32) -> i32 {
+			return cast<sub(u32) -> i32>(entry)(arg);
+		}
+	}
+
+	// A word that threads change together: each operation is one step that no other thread can
+	// come in the middle of. The ones that change it return what it was before.
+	struct Atomic {
+		priv var m_value: u32 = 0;
+		sub new(var value: u32 = 0) { this->m_value = value; }
+		readonly sub load() -> u32 { return __internal::atomic_load(cast<u32*>(&this->m_value)); }
+		sub store(var value: u32) { __internal::atomic_exchange(&this->m_value, value); }
+		sub exchange(var value: u32) -> u32 { return __internal::atomic_exchange(&this->m_value, value); }
+		// If it is expected, it becomes desired: true. Otherwise it stays, and expected gets what it is.
+		sub compare_exchange(var expected: ref u32, var desired: u32) -> bool {
+			var old: u32 = __internal::atomic_cas(&this->m_value, expected, desired);
+			if (old == expected)
+				return true;
+			expected = old;
+			return false;
+		}
+		sub fetch_add(var n: u32) -> u32 { return __internal::atomic_fetch_add(&this->m_value, n); }
+		sub fetch_sub(var n: u32) -> u32 { return __internal::atomic_fetch_add(&this->m_value, 0 - n); }
+		// The new value.
+		sub increment() -> u32 { return __internal::atomic_fetch_add(&this->m_value, 1) + 1; }
+		sub decrement() -> u32 { return __internal::atomic_fetch_add(&this->m_value, 0xFFFFFFFF) - 1; }
+	};
+
+	// One thread at a time between lock and unlock: the others wait in lock (in the kernel, without
+	// using the CPU). Not recursive: a thread that locks it twice waits for itself forever. Unlocked
+	// by the thread that locked it.
+	struct Mutex {
+		priv var m_state: u32 = 0;			// 0 free, 1 taken, 2 taken and maybe somebody waits
+		sub lock() {
+			var c: u32 = __internal::atomic_cas(&this->m_state, 0, 1);
+			if (c == 0)
+				return;
+			if (c != 2)
+				c = __internal::atomic_exchange(&this->m_state, 2);
+			while (c != 0) {
+				__internal::futex_wait(&this->m_state, 2);
+				c = __internal::atomic_exchange(&this->m_state, 2);
+			}
+		}
+		// Takes it if it is free: true. Never waits.
+		sub try_lock() -> bool {
+			return __internal::atomic_cas(&this->m_state, 0, 1) == 0;
+		}
+		sub unlock() {
+			if (__internal::atomic_fetch_add(&this->m_state, 0xFFFFFFFF) != 1) {		// (it was 2: somebody may wait)
+				__internal::atomic_exchange(&this->m_state, 0);
+				__internal::futex_wake(&this->m_state, 1);
+			}
+		}
+	};
+
+	// The mutex is locked from here to the end of the scope:   var lock: std::Lock(m_mutex);
+	struct Lock {
+		priv var m_mutex: Mutex* = null;
+		sub new(var mutex: ref Mutex) {
+			this->m_mutex = &mutex;
+			mutex.lock();
+		}
+		sub del() {
+			if (this->m_mutex != null)
+				this->m_mutex->unlock();
+			this->m_mutex = null;
+		}
+	};
+
+	// Waiting for something another thread does, under a mutex: the waiting thread checks the
+	// condition with the mutex locked and calls wait while it isn't true (in a loop: it may wake up
+	// before); the other one changes it with the mutex locked, then calls notify_one or notify_all.
+	struct CondVar {
+		priv var m_sequence: u32 = 0;		// one more at each notify
+		// Unlocks mutex (which the thread has locked), sleeps until a notify, and locks it again.
+		sub wait(var mutex: ref Mutex) {
+			var seen: u32 = __internal::atomic_load(&this->m_sequence);
+			mutex.unlock();
+			__internal::futex_wait(&this->m_sequence, seen);
+			mutex.lock();
+		}
+		// The same, at most ms milliseconds: false if they passed without a notify.
+		sub wait_for(var mutex: ref Mutex, var ms: u32) -> bool {
+			var seen: u32 = __internal::atomic_load(&this->m_sequence);
+			mutex.unlock();
+			var r: i32 = __internal::futex_wait(&this->m_sequence, seen, ms == 0 ? 1 : ms);
+			mutex.lock();
+			return r != SystemErrors.TimedOut;
+		}
+		// Wakes one waiting thread (if there is one) ...
+		sub notify_one() {
+			__internal::atomic_fetch_add(&this->m_sequence, 1);
+			__internal::futex_wake(&this->m_sequence, 1);
+		}
+		// ... or all of them.
+		sub notify_all() {
+			__internal::atomic_fetch_add(&this->m_sequence, 1);
+			__internal::futex_wake(&this->m_sequence, 0xFFFFFFFF);
+		}
+	};
+
+	// A thread of the program. start runs a sub in it, with an argument:
+	//     sub work(var arg: u32) -> i32 { ... return 0; }
+	//     var t: std::Thread;
+	//     t.start(work, 42);
+	//     ...
+	//     t.join();                      // waits until work returns; t.exit_code() is what it returned
+	// or a sub that takes a reference (a method too): t.start_with(counter, Counter::run). A started
+	// thread is joined once, or detached (it runs on by itself; also when the Thread goes away).
+	class Thread {
+		priv var m_tid: u32 = 0;
+		priv var m_code: i32 = 0;
+		priv var m_joinable: bool = false;
+
+		sub new() { }
+		sub del() {
+			if (this->m_joinable)
+				this->detach();
+		}
+
+		// stack_size: its stack's bytes (0: 64 KiB, as main's; at most 1 MiB).
+		sub start(var entry: sub(u32) -> i32, var arg: u32 = 0, var stack_size: u32 = 0) -> i32 {
+			return this->start_raw(cast<u32>(entry), arg, stack_size);
+		}
+		// (Not start: a template of that name would make "x.start < y" read as one.)
+		template(T) { sub start_with(var target: ref T, var entry: sub(ref T) -> i32, var stack_size: u32 = 0) -> i32 {
+			return this->start_raw(cast<u32>(entry), cast<u32>(&target), stack_size);
+		} }
+		template(T) { sub start_with(var target: ref T, var entry: sub(T*) -> i32, var stack_size: u32 = 0) -> i32 {
+			return this->start_raw(cast<u32>(entry), cast<u32>(&target), stack_size);
+		} }
+
+		// Waits until it ends: Ok, and exit_code() is its sub's value. An error: it wasn't started,
+		// or was joined or detached already.
+		sub join() -> i32 {
+			if (not this->m_joinable)
+				return SystemErrors.InvalidArgument;
+			var code: i32 = 0;
+			var r: i32 = syscall4(SystemCalls.ThreadJoin, this->m_tid, cast<u32>(&code));
+			if (r < 0)
+				return r;
+			this->m_joinable = false;
+			this->m_code = code;
+			return Ok;
+		}
+		// It runs on by itself: nobody joins it (its end frees it).
+		sub detach() -> i32 {
+			if (not this->m_joinable)
+				return SystemErrors.InvalidArgument;
+			this->m_joinable = false;
+			return syscall4(SystemCalls.ThreadDetach, this->m_tid);
+		}
+
+		readonly sub id() -> u32 { return this->m_tid; }			// (0: not started)
+		readonly sub joinable() -> bool { return this->m_joinable; }
+		readonly sub exit_code() -> i32 { return this->m_code; }	// after join
+
+		// The calling thread's id (main's is the program's pid).
+		static sub current_id() -> u32 { return cast<u32>(syscall4(SystemCalls.ThreadId)); }
+		// The calling thread ends here, with code (the last one of the program: the program ends).
+		static sub exit(var code: i32 = 0) { syscall4(SystemCalls.ThreadExit, cast<u32>(code)); }
+
+		priv sub start_raw(var entry: u32, var arg: u32, var stack_size: u32) -> i32 {
+			if (this->m_joinable)
+				return SystemErrors.InvalidArgument;		// (join or detach it first)
+			__internal::g_threaded = true;				// (malloc and free lock from here, before it can run: memory.ds)
+			var r: i32 = syscall4(SystemCalls.ThreadStart, cast<u32>(&__internal::thread_main), entry, arg, stack_size);
+			if (r < 0) {
+				__internal::g_threaded = __internal::g_had_thread;	// (none started: no lock needed)
+				return r;
+			}
+			__internal::g_had_thread = true;
+			this->m_tid = cast<u32>(r);
+			this->m_code = 0;
+			this->m_joinable = true;
+			return Ok;
+		}
+	};
+}

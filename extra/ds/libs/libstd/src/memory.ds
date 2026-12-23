@@ -1,11 +1,16 @@
 #import("libcore")
 
 #include(os/syscall.ds)
+#include(os/thread.ds)
 
 namespace std {
 	const PAGE_SIZE: u32 = 4096; //TODO: Once the SysInfo syscall is in, this should come from the kernel
 
 	namespace __internal {
+		// The heap's lock: only once the program has more than one thread (g_threaded, thread.ds;
+		// until then nothing else can be in malloc or free, and a dragon1 makes no system calls for it).
+		var g_heap_lock: Mutex;
+
 		class MemUtils friend malloc, free {
 			priv static var g_heap: std::Heap(); // empty until the first malloc: no system call before that
 			priv static var g_chunk: u32 = 64 * 1024;
@@ -13,27 +18,44 @@ namespace std {
 			priv inline static sub round_to_pages(var bytes: u32) -> u32 {
 				return (bytes + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 			}
+			priv static sub alloc(var n: u32) -> void* {
+				var p: void* = g_heap.alloc(n);
+				if (p != null) return p;
+				if (n > 0x7FFF0000) return null;
+				var bytes: u32 = round_to_pages(std::math::max(g_chunk, n + 64));   // room for the region header, end marker and block header
+				var addr: i32 = syscall4(SystemCalls.AllocPages, bytes / PAGE_SIZE);
+				if ((addr & 0xFFF) != 0) return null;                    // an error code
+				g_heap.add_region(cast<u8*>(addr), bytes);               // extends the last region when adjacent
+				if (g_chunk < 1024 * 1024) g_chunk *= 2;
+				return g_heap.alloc(n);
+			}
+			priv static sub release(var p: void*) {
+				g_heap.free(p);
+				var base: u32;
+				var size: u32;
+				while (g_heap.empty_region_count() > 1 and g_heap.take_empty_region(&base, &size))   // keep one spare
+					syscall4(SystemCalls.FreePages, base, size / PAGE_SIZE);
+			}
 		};
 	}
 
 	sub malloc(var n: u32) -> void* {
-		var p: void* = __internal::MemUtils::g_heap.alloc(n);
-		if (p != null) return p;
-		if (n > 0x7FFF0000) return null;
-		var bytes: u32 = __internal::MemUtils::round_to_pages(std::math::max(__internal::MemUtils::g_chunk, n + 64));   // room for the region header, end marker and block header
-		var addr: i32 = syscall4(SystemCalls.AllocPages, bytes / PAGE_SIZE);
-		if ((addr & 0xFFF) != 0) return null;                    // an error code
-		__internal::MemUtils::g_heap.add_region(cast<u8*>(addr), bytes);               // extends the last region when adjacent
-		if (__internal::MemUtils::g_chunk < 1024 * 1024) __internal::MemUtils::g_chunk *= 2;
-		return __internal::MemUtils::g_heap.alloc(n);
+		if (not __internal::g_threaded)
+			return __internal::MemUtils::alloc(n);
+		__internal::g_heap_lock.lock();
+		var p: void* = __internal::MemUtils::alloc(n);
+		__internal::g_heap_lock.unlock();
+		return p;
 	}
 
 	sub free(var p: void*) {
-		__internal::MemUtils::g_heap.free(p);
-		var base: u32;
-		var size: u32;
-		while (__internal::MemUtils::g_heap.empty_region_count() > 1 and __internal::MemUtils::g_heap.take_empty_region(&base, &size))   // keep one spare
-			syscall4(SystemCalls.FreePages, base, size / PAGE_SIZE);
+		if (not __internal::g_threaded) {
+			__internal::MemUtils::release(p);
+			return;
+		}
+		__internal::g_heap_lock.lock();
+		__internal::MemUtils::release(p);
+		__internal::g_heap_lock.unlock();
 	}
 
 	template(T) {

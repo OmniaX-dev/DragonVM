@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: arc
-version: 0.5.1-2
+version: 0.5.1-3
 # linking: static: it starts whatever is in /lib, and can finish an update that the machine's end interrupted.
 linking: static
 summary: Arcane, the package manager

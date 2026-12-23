@@ -17,7 +17,7 @@ namespace net {
 	const CHANNELS: u32 = std::net::MaxRequests;
 
 	struct Waiter {
-		var process: proc::Process*;			// blocked on this channel (null: nobody)
+		var thread: proc::Thread*;				// blocked on this channel (null: nobody)
 		var buffer: u32;						// Read's, or where WaitInfo's Info goes
 		var size: u32;							// Read's size (WaitInfo: 0)
 	};
@@ -55,16 +55,16 @@ namespace net {
 	}
 
 	sub close(var channel: u32) {
-		if (g_waiters[channel].process != null)
-			forget(g_waiters[channel].process);	// (it ended while it waited: process_exit)
+		if (g_waiters[channel].thread != null)	// (another thread of its process closed it: wake calls forget)
+			proc::wake(g_waiters[channel].thread, cast<u32>(std::SystemErrors.Interrupted));
 		run(dr::NetworkCommands.Close, channel);
 	}
 
-	// p doesn't wait any more (proc::wake).
-	sub forget(var p: proc::Process*) {
+	// t doesn't wait any more (proc::unblock).
+	sub forget(var t: proc::Thread*) {
 		for (var i: u32 = 0; i < CHANNELS; i++) {
-			if (g_waiters[i].process == p) {
-				g_waiters[i].process = null;
+			if (g_waiters[i].thread == t) {
+				g_waiters[i].thread = null;
 				g_waiting--;
 			}
 		}
@@ -72,7 +72,7 @@ namespace net {
 
 	// Doesn't return: wake_waiters sets its rv.
 	sub wait(var p: proc::Process*, var channel: u32, var buffer: u32, var size: u32) {
-		g_waiters[channel].process = p;
+		g_waiters[channel].thread = proc::g_thread;
 		g_waiters[channel].buffer = buffer;
 		g_waiters[channel].size = size;
 		g_waiting++;
@@ -89,19 +89,19 @@ namespace net {
 		return n;
 	}
 
-	// From schedule(): the processes whose channel has something for them.
+	// From schedule(): the threads whose channel has something for them.
 	sub wake_waiters() {
 		if (g_waiting == 0)
 			return;
 		var ready: u32 = register(dr::NetworkRegisters.Ready);
 		for (var i: u32 = 0; i < CHANNELS; i++) {
 			var w: Waiter* = &g_waiters[i];
-			if (w->process == null or (ready & (1 << i)) == 0)
+			if (w->thread == null or (ready & (1 << i)) == 0)
 				continue;
 			var r: i32 = w->size == 0 ? run(dr::NetworkCommands.Info, i, w->buffer)
 									  : run(dr::NetworkCommands.Read, i, w->buffer, w->size);
 			if (r != std::SystemErrors.WouldBlock)
-				proc::wake(w->process, cast<u32>(r));		// (wake calls forget)
+				proc::wake(w->thread, cast<u32>(r));		// (wake calls forget)
 		}
 	}
 

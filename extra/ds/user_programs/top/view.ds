@@ -1,7 +1,7 @@
 // view.ds - the screen: bars for the cores, the memory and the file systems, then the processes.
 #include(sample.ds)
 
-const PROCESS_HEADER: string = "   PID PARENT CORE  STATE       CPU%        MEM       TIME  NAME";
+const PROCESS_HEADER: string = "   PID PARENT CORE THR  STATE       CPU%        MEM       TIME  NAME";
 const LABEL_WIDTH: u32 = 8;			// before a bar
 const MOUNTS_MAX: u32 = 6;			// file systems shown (fewer on a small screen)
 
@@ -47,6 +47,8 @@ sub state_text(var info: const ref std::ProcessInfo) -> string {
 	if (info.block == std::BlockReasons.Tty) return "terminal";
 	if (info.block == std::BlockReasons.Host) return "host";
 	if (info.block == std::BlockReasons.Pipe) return "pipe";
+	if (info.block == std::BlockReasons.Futex) return "lock";
+	if (info.block == std::BlockReasons.Join) return "thread";
 	return "waiting";
 }
 sub memory_text(var sample: const ref Sample) -> std::String {
@@ -77,7 +79,9 @@ sub process_text(var sample: const ref Sample, var p: const ref ProcessUse) -> s
 	out.add(p.info.pid).addLeftPadding(6);
 	out.add(part.add(p.info.parent).addLeftPadding(7));
 	part.clear();
-	out.add(part.add(p.core).addLeftPadding(5)).add("  ");
+	out.add(part.add(p.core).addLeftPadding(5));
+	part.clear();
+	out.add(part.add(p.info.threads).addLeftPadding(4)).add("  ");
 	part = state_text(p.info);
 	out.add(part.addRightPadding(10));
 	out.add(percent_text(p.percent));

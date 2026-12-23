@@ -19,7 +19,7 @@ namespace host {
 	const CHANNELS: u32 = std::host::MaxCalls;
 
 	struct Waiter {
-		var process: proc::Process*;			// blocked on this channel (null: nobody)
+		var thread: proc::Thread*;				// blocked on this channel (null: nobody)
 		var buffer: u32;						// Read's, or Write's message
 		var size: u32;
 		var writing: bool;						// Write (otherwise Read)
@@ -57,16 +57,16 @@ namespace host {
 	}
 
 	sub close(var channel: u32) {
-		if (g_waiters[channel].process != null)
-			forget(g_waiters[channel].process);	// (it ended while it waited: process_exit)
+		if (g_waiters[channel].thread != null)	// (another thread of its process closed it: wake calls forget)
+			proc::wake(g_waiters[channel].thread, cast<u32>(std::SystemErrors.Interrupted));
 		run(dr::HostCallCommands.Close, channel);
 	}
 
-	// p doesn't wait any more (proc::wake).
-	sub forget(var p: proc::Process*) {
+	// t doesn't wait any more (proc::unblock).
+	sub forget(var t: proc::Thread*) {
 		for (var i: u32 = 0; i < CHANNELS; i++) {
-			if (g_waiters[i].process == p) {
-				g_waiters[i].process = null;
+			if (g_waiters[i].thread == t) {
+				g_waiters[i].thread = null;
 				g_waiting--;
 			}
 		}
@@ -74,7 +74,7 @@ namespace host {
 
 	// Doesn't return: wake_waiters sets its rv.
 	sub wait(var p: proc::Process*, var channel: u32, var buffer: u32, var size: u32, var writing: bool) {
-		g_waiters[channel].process = p;
+		g_waiters[channel].thread = proc::g_thread;
 		g_waiters[channel].buffer = buffer;
 		g_waiters[channel].size = size;
 		g_waiters[channel].writing = writing;
@@ -98,7 +98,7 @@ namespace host {
 		return r < 0 ? r : cast<i32>(size);
 	}
 
-	// From schedule(): the processes whose channel has something for them, or room.
+	// From schedule(): the threads whose channel has something for them, or room.
 	sub wake_waiters() {
 		if (g_waiting == 0)
 			return;
@@ -106,12 +106,12 @@ namespace host {
 		var writable: u32 = register(dr::HostCallRegisters.Writable);
 		for (var i: u32 = 0; i < CHANNELS; i++) {
 			var w: Waiter* = &g_waiters[i];
-			if (w->process == null or ((w->writing ? writable : ready) & (1 << i)) == 0)
+			if (w->thread == null or ((w->writing ? writable : ready) & (1 << i)) == 0)
 				continue;
 			var r: i32 = w->writing ? run(dr::HostCallCommands.Send, i, w->buffer, w->size)
 									: run(dr::HostCallCommands.Receive, i, w->buffer, w->size);
 			if (r != std::SystemErrors.WouldBlock)
-				proc::wake(w->process, cast<u32>(w->writing and r >= 0 ? cast<i32>(w->size) : r));	// (wake calls forget)
+				proc::wake(w->thread, cast<u32>(w->writing and r >= 0 ? cast<i32>(w->size) : r));	// (wake calls forget)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-// dcdemo - what dcurses has, on five pages. Each page is a class with its widgets and what they do: the
+// dcdemo - what dcurses has, on six pages. Each page is a class with its widgets and what they do: the
 // places to look at when writing a program with the library (other/info/dragon.html#dcurses).
 //
 //     dcdemo                  with the user's theme
@@ -10,6 +10,7 @@ class Demo {
 	var dashboard: Dashboard;
 	var widgets: Widgets;
 	var data: Data;
+	var workers: Workers;
 	var bar: dcurses::StatusBar*;
 	var tabs: dcurses::Tabs*;
 	var animated: dcurses::MenuItem*;
@@ -48,6 +49,7 @@ class Demo {
 		build_text(tabs->add_page("Text", dcurses::Layouts.Columns));
 		data.build(tabs->add_page("Data", dcurses::Layouts.Columns), *bar);
 		build_borders(tabs->add_page("Borders"));
+		workers.build(tabs->add_page("Threads"), app);
 		app.every(250, dashboard, Dashboard::tick);
 	}
 	sub open_file() {

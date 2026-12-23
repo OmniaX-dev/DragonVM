@@ -6,6 +6,7 @@
 namespace proc {
 	const AS_MAX_REGIONS: u32 = 256;               // heap regions merge when adjacent: this is for scattered ones
 	const MAX_PROCESSES: u32 = 256;                // RAM runs out first: each process needs ~100 KiB of pages
+	const MAX_THREADS: u32 = 512;                  // every process's threads (its first one included)
 	const KSTACK_PAGES: u32 = 2;                    // 8 KiB: traps and syscalls only
 	const USTACK_PAGES: u32 = 16;                   // 64 KiB
 	const FRAME_WORDS: u32 = 34;
@@ -51,16 +52,63 @@ namespace proc {
 		var count: u32;
 	};
 
-	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe }
+	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe, Futex, Join }   // (std::BlockReasons: the same values)
+	// A process's state: New (being built), Alive (its threads run, wait or are ready), Zombie (ended,
+	// not collected yet), Dead (collected: reap_dead frees its slot). Ready, Running and Blocked are
+	// its threads' (ThreadState): ProcessList shows them for the process (std::ProcessStates has
+	// these values, without Alive).
 	enum ProcessState: u8 {
 		Free,           // an unused slot
 		New,            // taken by process_start, being built: not runnable yet
-		Ready,          // can run, waiting for its turn
-		Running,        // the one on the CPU (g_current)
-		Blocked,        // waiting for something (a key, the disk, a child): later
-		Zombie,         // ended; its kernel stack and slot are not freed yet (see "end process")
-		Dead            // collected: reap_dead frees its kernel stack and its slot
+		Ready,          // (a thread's: can run, waiting for its turn)
+		Running,        // (a thread's: on a core)
+		Blocked,        // (a thread's: waiting for something: a key, a pipe, a child)
+		Zombie,         // ended; its slot isn't free yet (its parent hasn't collected it)
+		Dead,           // collected: reap_dead frees its slot
+		Alive           // it has threads (sched.ds: they end with it)
 	}
+	// A thread: what runs. A process has one when it starts (its tid is the pid), ThreadStart
+	// (threads.ds) gives it more; everything it waits for is its own (a thread blocks, the others
+	// of its process don't). Ended: it ended, and keeps its exit code until ThreadJoin takes it
+	// (reap_dead frees its kernel stack). Dead: ended for good, reap_dead frees its kernel stack
+	// and its slot (never those of the one a core runs on).
+	enum ThreadState: u8 { Free, New, Ready, Running, Blocked, Dead, Ended }
+	struct Thread {
+		var tid: u32;
+		var state: ThreadState;
+		var process: Process*;
+		var slot: u32;
+
+		var user_stack_top: u32;                // for set_user_stack (the stack check)
+		var user_stack_size: u32;
+		var stack_region: u32;                  // its user stack's region (its guard page's address), unmapped when it ends (0: the first thread's, the process's)
+		var exit_code: i32;                     // Ended: for ThreadJoin
+		var detached: bool;                     // ThreadDetach: nobody joins it (Dead, not Ended, when it ends)
+		var kernel_stack: u32;                  // the pages (KSTACK_PAGES), for freeing
+		var kernel_top: u32;                    // for set_kernel_stack: where its traps land
+		var frame: u32;                         // its saved trap frame (an address on its kernel stack), while it isn't running
+		var rv: u32;                            // what its system call returns when it runs again
+		var core: u32;                          // the core it runs on (Running), or ran on last
+		var cpu_units: u32;                     // its work, until the last switch away from it (smp::account)
+
+		var block: BlockReason;
+		var wake_time: u32;
+		var wait_pid: i32;
+		var wait_out: u32;
+		var wait_stopped: u32;                  // blocked in Wait: its out_stopped (0: stops not wanted)
+		var futex: u32;                         // blocked in FutexWait: the word's address (Join: wait_pid is the tid, wait_out the code's place)
+		var timed: bool;                        // blocked in Sleep, or in FutexWait with a timeout: until wake_time (counted in g_sleepers)
+		var key_kinds: u32;                     // blocked in ReadKey or ReadInput: the events it wants (input::WANT_*)
+		var input_out: u32;                     // blocked in ReadInput: where its event goes (checked; 0: ReadKey)
+		var input_timed: bool;                  // blocked in ReadInput: only until wake_time
+		var tty_buffer: u32;					// Blocked, Tty: where the line goes (checked when Read was called) ...
+		var tty_size: u32;						// ... and its size
+		var pipe_number: u32;					// Blocked, Pipe (pipe_dev.ds): which pipe ...
+		var pipe_writing: bool;					// ... whether it writes (or reads) ...
+		var pipe_buffer: u32;					// ... its buffer (checked when Read or Write was called) ...
+		var pipe_size: u32;						// ... its size ...
+		var pipe_done: u32;						// ... and, writing, how much of it is in the pipe already
+	};
 	struct Process {
 		var pid: u32;
 		var state: ProcessState;
@@ -70,32 +118,13 @@ namespace proc {
 
 		var as: AddressSpace;             		// its map and its regions (image, stack, ...)
 		var entry: u32;                         // the DRX entry point (in its image)
-		var user_stack_top: u32;                // for set_user_stack (the stack check)
-		var user_stack_size: u32;
-
-		var kernel_stack: u32;                  // the pages (KSTACK_PAGES), for freeing
-		var kernel_top: u32;                    // for set_kernel_stack: where its traps land
-		var frame: u32;                         // its saved trap frame (an address on its kernel stack), while it isn't running
+		var main: Thread*;                      // its first thread (tid = pid; null once it has ended)
+		var threads: u32;                       // its threads that haven't ended
 
 		var slot: u32;
-		var rv: u32;
-		var block: BlockReason;
-		var wake_time: u32;
-		var wait_pid: i32;
-		var wait_out: u32;
-		var key_kinds: u32;                     // blocked in ReadKey or ReadInput: the events it wants (input::WANT_*)
-		var input_out: u32;                     // blocked in ReadInput: where its event goes (checked; 0: ReadKey)
-		var input_timed: bool;                  // blocked in ReadInput: only until wake_time
 		var wants_mouse: bool;                  // it has asked for mouse events (the others never get any)
 		var random: ProcessRandom;              // Random / RandomF32 / SeedRandom: its own generator
 		var files: vfs::OpenFile*[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...; null: a free fd)
-		var tty_buffer: u32;					// Blocked, Tty: where the line goes (checked when Read was called) ...
-		var tty_size: u32;						// ... and its size
-		var pipe_number: u32;					// Blocked, Pipe (pipe_dev.ds): which pipe ...
-		var pipe_writing: bool;					// ... whether it writes (or reads) ...
-		var pipe_buffer: u32;					// ... its buffer (checked when Read or Write was called) ...
-		var pipe_size: u32;						// ... its size ...
-		var pipe_done: u32;						// ... and, writing, how much of it is in the pipe already
 		var lib_table: u32;                     // its shared libraries' table (dynlink.ds; 0: a DRX1, none): table[slot] = its copy's bias
 		var libs: u32[MAX_LIBS / 32];           // the libraries it uses: a bit per slot
 
@@ -103,7 +132,6 @@ namespace proc {
 		// (Ready, Blocked: its wakers still run) but pick_next skips it.
 		var stopped: bool;
 		var stop_pending: bool;                 // stopped, and its parent hasn't been told yet (Wait with out_stopped)
-		var wait_stopped: u32;                  // blocked in Wait: its out_stopped (0: stops not wanted)
 		var last_frame: std::video::Frame;      // its last PresentFrame: shown again when it is the foreground process again (size 0: none)
 		var palette: u32;                       // its own palette: a page with 256 std::video::Rgbs (0: none; video_dev.ds)
 		var palette_choice: u8;                 // 0: none of its own, or the std::video::Palettes value + 1
@@ -111,21 +139,69 @@ namespace proc {
 		var env: u32;                           // its environment variables: a page of "NAME=value" texts, each with its 0 (env.ds; 0: none)
 		var env_size: u32;                      // the bytes used in it
 
-		// Several cores (smp.ds): the core it runs on (Running), and an end another core asked for.
-		var core: u32;
+		// Its end (process_exit): its threads end where they run (smp::check_current for one on
+		// another core), the process with the last one.
 		var kill_pending: bool;
 		var kill_code: i32;
 
-		var cpu_units: u32;                     // its work, until the last switch away from it (smp::account)
+		var core: u32;                          // the core one of its threads ran on last
+		var cpu_units: u32;                     // its threads' work, until their last switch away (smp::account)
 	};
 
 	var g_processes: Process[MAX_PROCESSES];
-	var g_current: Process* = null;
-	var g_next_pid: u32 = 1;
+	var g_threads: Thread* = null;         // MAX_THREADS of them (init_threads: pages, not in the kernel's file)
+	var g_current: Process* = null;        // g_thread's process
+	var g_thread: Thread* = null;          // the thread this core runs (switch_to; smp.ds swaps both in)
+	var g_next_pid: u32 = 1;               // pids and tids: one count (a process's first thread has its pid)
 	var g_trampoline: u32 = 0;
-	var g_idle: Process* = null;           // runs when nothing else is Ready (init_idle)
+	var g_thread_entry: u32 = 0;           // in the trampoline page: where ThreadStart's threads start (they end with ThreadExit)
+	var g_user_atomics: u32 = 0;           // in the trampoline page (a dragon2): cas, + 16 exchange, + 32 fetch_add (Atomic's Query: threads.ds); 0: none
+	const USER_ATOMICS_OFFSET: u32 = PAGE_SIZE - 64;   // (then the LibTable word, the idle loop)
+	var g_idle: Thread* = null;            // this core's idle thread: runs when nothing else is Ready (init_idle)
 	var g_idle_entry: u32 = 0;
-	var g_idle_proc: Process;              // not in g_processes: never Ready, never found, never reaped
+	var g_idle_proc: Process;              // the idle threads' process: not in g_processes, never found, never reaped
+	var g_idle_thread: Thread;             // core 0's idle thread (the other cores': smp::start_cores)
+
+	// The threads of p that haven't ended, one after the other: for (t = first_thread(p); t; t = next_thread(p, t)).
+	// (A Dead one isn't: reap_dead may not have freed it yet, and its process's slot may be another's by then.)
+	sub next_thread(var p: Process*, var after: Thread*) -> Thread* {
+		var i: u32 = after == null ? 0 : after->slot + 1;
+		for (; i < MAX_THREADS; i++) {
+			var t: Thread* = &g_threads[i];
+			if (t->process == p and t->state != ThreadState.Free and t->state != ThreadState.Dead)
+				return t;
+		}
+		return null;
+	}
+
+	sub init_threads() {
+		var pages: u32 = (MAX_THREADS * sizeof(Thread) + PAGE_SIZE - 1) / PAGE_SIZE;
+		g_threads = cast<Thread*>(g_pages.alloc(pages));
+		kernel_assert(g_threads != null, "No memory for the thread table.");
+		std::memset(g_threads, 0, pages * PAGE_SIZE);
+	}
+
+	// A Free thread slot, reset and taken (New) for p, with its tid. null: the table is full.
+	sub alloc_thread(var p: Process*, var tid: u32) -> Thread* {
+		for (var i: u32 = 0; i < MAX_THREADS; i++) {
+			var t: Thread* = &g_threads[i];
+			if (t->state != ThreadState.Free)
+				continue;
+			std::memset(t, 0, sizeof(Thread));
+			t->slot = i;
+			t->tid = tid;
+			t->process = p;
+			t->state = ThreadState.New;
+			return t;
+		}
+		return null;
+	}
+
+	// Its kernel stack must be freed already.
+	inline sub free_thread(var t: Thread*) {
+		std::memset(t, 0, sizeof(Thread));         // state 0 = Free
+	}
+	inline sub first_thread(var p: Process*) -> Thread* { return next_thread(p, null); }
 
 	// false: no memory for the map
 	sub as_create(var as: AddressSpace*) -> bool {
@@ -204,23 +280,26 @@ namespace proc {
 	inline sub user_readable(var as: proc::AddressSpace*, var ptr: u32, var size: u32) -> bool { return __internal::as_check_user_permission(as, ptr, size, dr::cpu::Permissions.Read); }
 	inline sub user_writable(var as: proc::AddressSpace*, var ptr: u32, var size: u32) -> bool { return __internal::as_check_user_permission(as, ptr, size, dr::cpu::Permissions.Write); }
 
-	sub switch_to(var p: Process*) { // never returns
+	sub switch_to(var t: Thread*) { // never returns
 		dr::disable_interrupts();
 		smp::account();
+		var p: Process* = t->process;
+		g_thread = t;
 		g_current = p;
-		p->state = ProcessState.Running;
-		p->core = smp::core();
+		t->state = ThreadState.Running;
+		t->core = smp::core();
+		p->core = t->core;
 		dr::cpu::set_permission_map(p->as.map);
-		dr::cpu::set_user_stack(p->user_stack_top, p->user_stack_size);
-		var frame: u32 = p->frame;
-		var rv: u32 = p->rv;
+		dr::cpu::set_user_stack(t->user_stack_top, t->user_stack_size);
+		var frame: u32 = t->frame;
+		var rv: u32 = t->rv;
 		*dynlink::g_libtable_word = p->lib_table;  // its shared libraries' table (dynlink.ds: the whole "context switch" of dynamic linking)
 		smp::save_state();
 		// The kernel lock is given back once this core no longer uses the stack it was on (the
 		// process that left: another core may end it now). A plain store: on a dragon1 the word
 		// is only written.
 		var lock: u32 = cast<u32>(&smp::g_lock);
-		dr::cpu::set_kernel_stack(p->kernel_top, KSTACK_PAGES * PAGE_SIZE);     // last: the stack check allows only p's stack from here
+		dr::cpu::set_kernel_stack(t->kernel_top, KSTACK_PAGES * PAGE_SIZE);     // last: the stack check allows only t's stack from here
 		low {
 			mov R1, $frame
 			mov R2, $lock
@@ -237,12 +316,24 @@ namespace proc {
 	sub init_trampoline() {
 		var start: u32 = 0;
 		var end: u32 = 0;
-		__internal::trampoline_code(&start, &end);
-		kernel_assert(end > start and end - start <= PAGE_SIZE - 16, "The trampoline doesn't fit a page.");
+		var thread_start: u32 = 0;
+		__internal::trampoline_code(&start, &end, &thread_start);
+		kernel_assert(end > start and end - start <= USER_ATOMICS_OFFSET, "The trampoline doesn't fit a page.");
 		g_trampoline = g_pages.alloc(1);
 		kernel_assert(g_trampoline != 0, "No page for the trampoline.");
 		std::memset(cast<void*>(g_trampoline), 0, PAGE_SIZE);
 		std::memcpy(cast<void*>(g_trampoline), cast<void*>(start), end - start);
+		g_thread_entry = g_trampoline + (thread_start - start);
+		// On a dragon2: the atomics, for user code (std::Atomic) compiled for a dragon1 (dragon-sdk has them).
+		if (smp::g_dragon2) {
+			var routines: u32[4];
+			dr::smp::user_atomics_code(&routines[0], &routines[1], &routines[2], &routines[3]);
+			g_user_atomics = g_trampoline + USER_ATOMICS_OFFSET;
+			for (var i: u32 = 0; i < 3; i++) {
+				kernel_assert(routines[i + 1] - routines[i] <= 16, "An atomic routine doesn't fit.");
+				std::memcpy(cast<void*>(g_user_atomics + i * 16), cast<void*>(routines[i]), routines[i + 1] - routines[i]);
+			}
+		}
 		// The LibTable word (dynlink.ds): Read for every process, written by switch_to. On a
 		// dragon2 it is in the core-local page (each core has its own: the process it runs).
 		dynlink::g_libtable_word = cast<u32*>(g_trampoline + PAGE_SIZE - 16);
@@ -267,48 +358,52 @@ namespace proc {
 		code[at + 4] = cast<u8>(g_idle_entry);
 	}
 
-	// The process that runs when no other can: the idle loop, in user mode (the timer preempts
-	// it as any process). Its own kernel stack (its traps land there), no user stack.
+	// What runs when nothing else can: the idle loop, in user mode (the timer preempts it as any
+	// thread). Its process (g_idle_proc: pid 0, only the trampoline mapped) has one thread per
+	// core, each with its own kernel stack (its traps land there), no user stack. Also the thread table.
 	sub init_idle() {
+	    init_threads();
 	    var p: Process* = &g_idle_proc;
 	    std::memset(p, 0, sizeof(Process));
+	    std::strcpy(p->name, "idle");
+	    p->state = ProcessState.Alive;
 	    kernel_assert(as_create(&p->as), "No memory for the idle process.");
 	    kernel_assert(as_map(&p->as, g_trampoline, 1, dr::cpu::Permissions.Read, RegionKind.Shared, false), "Idle: map");
-	    init_idle_for(p);
-	    g_idle = p;
+	    init_idle_for(&g_idle_thread);
+	    g_idle = &g_idle_thread;
 	}
 
-	// Another core's idle process (smp.ds): as core 0's, with the same map.
-	sub init_idle_for(var p: Process*) {
-	    if (p != &g_idle_proc) {
-	        std::memset(p, 0, sizeof(Process));
-	        p->as.map = g_idle_proc.as.map;
-	        p->as.count = 0;
-	    }
-	    std::strcpy(p->name, "idle");
-	    p->kernel_stack = g_pages.alloc(KSTACK_PAGES);
-	    kernel_assert(p->kernel_stack != 0, "No memory for the idle process.");
-	    p->kernel_top = p->kernel_stack + KSTACK_PAGES * PAGE_SIZE - 4;
-	    build_start_frame(p, 0, 0, 0);
-	    cast<u32*>(p->frame)[3] = g_idle_entry;    // IP: the loop, not the trampoline
+	// A core's idle thread (smp.ds: the other cores'; not in g_threads: never Ready, never reaped).
+	sub init_idle_for(var t: Thread*) {
+	    std::memset(t, 0, sizeof(Thread));
+	    t->process = &g_idle_proc;
+	    t->state = ThreadState.Ready;
+	    t->kernel_stack = g_pages.alloc(KSTACK_PAGES);
+	    kernel_assert(t->kernel_stack != 0, "No memory for the idle process.");
+	    t->kernel_top = t->kernel_stack + KSTACK_PAGES * PAGE_SIZE - 4;
+	    build_start_frame(t, 0, 0, 0, 0);
+	    cast<u32*>(t->frame)[3] = g_idle_entry;    // IP: the loop, not the trampoline
 	}
 
-	// The frame process p starts from: rti "returns" to the trampoline, in user mode, on its stack.
-	sub build_start_frame(var p: Process*, var argc: u32, var argv: u32, var user_sp: u32) {
-		var fp: u32 = p->kernel_top - FRAME_WORDS * 4;          // f[34] is kernel_top itself
+	inline sub is_idle(var t: Thread*) -> bool { return t->process == &g_idle_proc; }
+
+	// The frame thread t starts from: rti "returns" to the trampoline, in user mode, on its stack,
+	// which calls entry(R2, R3) (for a process's first thread: the DRX entry, argc, argv).
+	sub build_start_frame(var t: Thread*, var entry: u32, var argc: u32, var argv: u32, var user_sp: u32) {
+		var fp: u32 = t->kernel_top - FRAME_WORDS * 4;          // f[34] is kernel_top itself
 		var f: u32* = cast<u32*>(fp);
 		std::memset(f, 0, (FRAME_WORDS + 1) * 4);               // f[0] .. f[34]; everything else is 0
 		f[1] = 9 * 4;                                           // the frame size bookkeeping (as the CPU writes it)
 		f[2] = 0;                                               // FP 0: the program's backtraces stop at the trampoline
 		f[3] = g_trampoline;                                    // IP: where rti goes
-		f[25] = p->entry;                                       // R1: the DRX entry
+		f[25] = entry;                                          // R1: the DRX entry
 		f[24] = argc;                                           // R2
 		f[23] = argv;                                           // R3: the argv copy in the process's memory
 		f[27] = 0x48574952;                                     // the marker: FL, OFFSET, S2, S1, RV saved above
 		f[28] = 1 << dr::CPUFlags.InterruptsEnabled;    		// FL: interrupts on in the process
 		f[33] = 0;                                              // the mode rti returns to: user
 		f[34] = user_sp;                                        // the SP rti returns to
-		p->frame = fp;
+		t->frame = fp;
 	}
 
 	// A Free slot of the table, reset (everything 0) and taken (New), with its pid and slot index.
@@ -327,9 +422,15 @@ namespace proc {
 		return null;
 	}
 
-	// Gives a slot back: a Zombie collected by Wait, or a New one process_start gave up on.
-	// Its pages must be freed already (as_destroy, the kernel stack).
+	// Gives a slot back: a Zombie collected by Wait, or a New one process_start gave up on (its
+	// New thread too: it has no kernel stack yet). Its pages must be freed already (as_destroy).
 	sub free_slot(var p: Process*) {
+		if (p->state == ProcessState.New) {
+			for (var i: u32 = 0; i < MAX_THREADS; i++) {
+				if (g_threads[i].process == p and g_threads[i].state == ThreadState.New)
+					free_thread(&g_threads[i]);
+			}
+		}
 		std::memset(p, 0, sizeof(Process));         // state 0 = Free
 	}
 
@@ -348,6 +449,12 @@ namespace proc {
 		var p: Process* = alloc_slot();
 		if (not p) {
 			*out_err = std::SystemErrors.TooMany;
+			return null;
+		}
+		var t: Thread* = alloc_thread(p, p->pid);          // its first thread (freed with the slot if it fails)
+		if (not t) {
+			*out_err = std::SystemErrors.TooMany;
+			proc::free_slot(p);
 			return null;
 		}
 
@@ -444,33 +551,36 @@ namespace proc {
 			return null;
 		}
 		dr::cpu::set_page_permissions(p->as.map, stack, PAGE_SIZE, dr::cpu::Permissions.None);   // the guard
-		p->user_stack_top = stack + (1 + proc::USTACK_PAGES) * PAGE_SIZE - 4;           // the top word
-		p->user_stack_size = proc::USTACK_PAGES * PAGE_SIZE;
+		t->user_stack_top = stack + (1 + proc::USTACK_PAGES) * PAGE_SIZE - 4;           // the top word
+		t->user_stack_size = proc::USTACK_PAGES * PAGE_SIZE;
 
-		// 4. The kernel stack: the process's traps land here. Not in its map: None for it.
-		p->kernel_stack = dynlink::alloc_pages(proc::KSTACK_PAGES);
-		if (p->kernel_stack == 0) {
+		// 4. The kernel stack: the thread's traps land here. Not in its map: None for it.
+		t->kernel_stack = dynlink::alloc_pages(proc::KSTACK_PAGES);
+		if (t->kernel_stack == 0) {
 			*out_err = std::SystemErrors.NoMemory;
 			start_failed(p);
 			return null;
 		}
 
-		p->kernel_top = p->kernel_stack + proc::KSTACK_PAGES * PAGE_SIZE - 4;
+		t->kernel_top = t->kernel_stack + proc::KSTACK_PAGES * PAGE_SIZE - 4;
 
 		// 5. The trampoline: read and execute only, shared (not freed with the process). On a
 		//    dragon2 also the core-local page (the LibTable word): read only.
 		if (not proc::as_map(&p->as, proc::g_trampoline, 1, dr::cpu::Permissions.Read, proc::RegionKind.Shared, false)
 			or (smp::g_dragon2 and not proc::as_map(&p->as, dr::MemoryLayout.CoreLocal, 1, dr::cpu::Permissions.Read, proc::RegionKind.Shared, false))) {
 			*out_err = std::SystemErrors.NoMemory;
-			g_pages.free(p->kernel_stack, proc::KSTACK_PAGES);
+			g_pages.free(t->kernel_stack, proc::KSTACK_PAGES);
 			start_failed(p);
 			return null;
 		}
 
 		var argv_addr: u32 = 0;
-		var user_sp: u32 = __internal::push_args(p, argc, argv, &argv_addr);
-		build_start_frame(p, argc, argv_addr, user_sp);
-		p->state = ProcessState.Ready;
+		var user_sp: u32 = __internal::push_args(t, argc, argv, &argv_addr);
+		build_start_frame(t, p->entry, argc, argv_addr, user_sp);
+		p->main = t;
+		p->threads = 1;
+		p->state = ProcessState.Alive;
+		t->state = ThreadState.Ready;
 		smp::wake_idle_core();
 		return p;
 	}
@@ -490,14 +600,17 @@ namespace proc {
 			return true;
 		}
 
-		sub trampoline_code(var out_start: u32*, var out_end: u32*) {
+		sub trampoline_code(var out_start: u32*, var out_end: u32*, var out_thread: u32*) {
 			var start: u32 = 0;
 			var end: u32 = 0;
+			var thread: u32 = 0;
 			low {
 				mov R1, $__trampoline_start
 				mov R2, $__trampoline_end
+				mov R3, $__trampoline_thread
 				mov $start, R1
 				mov $end, R2
+				mov $thread, R3
 				jmp $__trampoline_end
 			__trampoline_start:                 ## the process starts here: R1 = entry, R2 = argc, R3 = argv
 				push R2                         ## argc
@@ -508,10 +621,20 @@ namespace proc {
 				mov R9, 0x00000010              ## Exit
 				int 0x40                        ## doesn't return
 				hlt                             ## (if it does: a privileged instruction fault, the kernel ends it)
+			__trampoline_thread:                ## a ThreadStart thread starts here: R1 = entry, R2 and R3 its two arguments
+				push R2
+				push R3
+				push 0x00000002
+				call R1                         ## entry(a, b); its value in RV
+				mov R8, RV                      ## the thread's exit code
+				mov R9, 0x00000C01              ## ThreadExit
+				int 0x40                        ## doesn't return
+				hlt
 			__trampoline_end:
 			}
 			*out_start = start;
 			*out_end = end;
+			*out_thread = thread;
 		}
 
 		// TODO: This should go in a new std::path filesystem, kind of like a simpler version of std::filesystem in C++

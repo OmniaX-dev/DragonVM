@@ -1,0 +1,208 @@
+#include(sched.ds)
+
+// Threads: more than one of them in a process, sharing its memory, its files and everything else
+// that is the process's (process.ds: Process and Thread). The first one starts with the process
+// (its tid is the pid); ThreadStart starts more. Each has its own user stack (with a guard page
+// under it) and kernel stack, and blocks on its own (Sleep, Read, Wait, ... block only the thread
+// that calls them). The process is what ends (Exit, a fault, Kill: all of its threads with it, also
+// when its first thread returns from main), stops and resumes. A thread that ends alone
+// (ThreadExit, or its entry returning) keeps its exit code until a ThreadJoin takes it; when it is
+// the last one, the process ends with its code.
+// Futexes: FutexWait sleeps while a word still has the value the thread saw, FutexWake wakes who
+// sleeps on it; libstd's std::Mutex and std::CondVar are built on them (user code changes the
+// word with the atomics: cas, xchg, xadd on a dragon2; Atomic on a dragon1).
+namespace proc {
+	const THREAD_STACK_MAX_PAGES: u32 = 256;       // 1 MiB
+
+	// ThreadStart(entry, a, b, stack_size): a new thread of the caller's process, Ready, that runs
+	// entry(a, b) (as main: the value it returns is its exit code) on a stack of stack_size bytes
+	// (0: as the first thread's, 64 KiB). Its tid.
+	sub sys_thread_start(var entry: u32, var a: u32, var b: u32, var stack_size: u32) -> i32 {
+		var p: Process* = g_current;
+		if (not user_readable(&p->as, entry, 1))
+			return std::SystemErrors.BadAddress;
+		var pages: u32 = stack_size == 0 ? USTACK_PAGES : PageAllocator::pages_for(stack_size);
+		if (pages > THREAD_STACK_MAX_PAGES)
+			return std::SystemErrors.InvalidArgument;
+		var t: Thread* = alloc_thread(p, g_next_pid);
+		if (t == null)
+			return std::SystemErrors.TooMany;
+		var stack: u32 = dynlink::alloc_pages(1 + pages);
+		if (stack == 0) {
+			free_thread(t);
+			return std::SystemErrors.NoMemory;
+		}
+		std::memset(cast<void*>(stack), 0, (1 + pages) * PAGE_SIZE);      // (what was there before isn't the process's)
+		if (not as_map(&p->as, stack, 1 + pages, dr::cpu::Permissions.ReadWrite, RegionKind.Stack, true)) {
+			g_pages.free(stack, 1 + pages);
+			free_thread(t);
+			return std::SystemErrors.NoMemory;
+		}
+		dr::cpu::set_page_permissions(p->as.map, stack, PAGE_SIZE, dr::cpu::Permissions.None);   // the guard
+		t->stack_region = stack;
+		t->user_stack_top = stack + (1 + pages) * PAGE_SIZE - 4;
+		t->user_stack_size = pages * PAGE_SIZE;
+		t->kernel_stack = dynlink::alloc_pages(KSTACK_PAGES);
+		if (t->kernel_stack == 0) {
+			as_unmap(&p->as, stack);
+			free_thread(t);
+			return std::SystemErrors.NoMemory;
+		}
+		t->kernel_top = t->kernel_stack + KSTACK_PAGES * PAGE_SIZE - 4;
+		build_start_frame(t, entry, a, b, t->user_stack_top);
+		cast<u32*>(t->frame)[3] = g_thread_entry;          // IP: the threads' trampoline (ThreadExit at the end)
+		g_next_pid++;                                       // (tids and pids: one count, never reused)
+		p->threads++;
+		t->state = ThreadState.Ready;
+		smp::wake_idle_core();
+		return cast<i32>(t->tid);
+	}
+
+	// The thread of the caller's process with this tid that hasn't been joined (it may have
+	// ended: Ended), or null.
+	sub find_thread(var tid: u32) -> Thread* {
+		for (var i: u32 = 0; i < MAX_THREADS; i++) {
+			var t: Thread* = &g_threads[i];
+			if (t->tid == tid and t->process == g_current and t->state != ThreadState.Free and t->state != ThreadState.Dead)
+				return t;
+		}
+		return null;
+	}
+
+	// ThreadExit(code): the calling thread ends (doesn't return). The last one of its process:
+	// the process ends, with code.
+	sub sys_thread_exit(var code: i32) {
+		var t: Thread* = g_thread;
+		var p: Process* = g_current;
+		if (p->threads <= 1)
+			process_exit(p, code);                          // (doesn't return)
+		if (t->stack_region != 0)
+			as_unmap(&p->as, t->stack_region);              // (its pages: it doesn't run in user mode any more)
+		t->stack_region = 0;
+		t->exit_code = code;
+		var joiner: Thread* = null;
+		for (var i: u32 = 0; i < MAX_THREADS and joiner == null; i++) {
+			var w: Thread* = &g_threads[i];
+			if (w->process == p and w->state == ThreadState.Blocked and w->block == BlockReason.Join and cast<u32>(w->wait_pid) == t->tid)
+				joiner = w;
+		}
+		end_thread(t);
+		if (joiner != null) {
+			if (joiner->wait_out != 0)
+				*cast<i32*>(joiner->wait_out) = code;        // checked when ThreadJoin was called
+			wake(joiner, std::Ok);
+		}
+		else if (not t->detached)
+			t->state = ThreadState.Ended;                   // (its code waits for a ThreadJoin)
+		schedule();
+	}
+
+	// ThreadJoin(tid, out_code): waits until the thread tid of the caller's process ends; out_code
+	// (if not 0) gets its exit code. Once per thread, not a detached one, not the caller itself.
+	sub sys_thread_join(var tid: u32, var out_code: u32) -> i32 {
+		if (out_code != 0 and not user_writable(&g_current->as, out_code, 4))
+			return std::SystemErrors.BadAddress;
+		var t: Thread* = find_thread(tid);
+		if (t == null)
+			return std::ProcessErrors.NoProcess;
+		if (t == g_thread or t->detached)
+			return std::SystemErrors.InvalidArgument;
+		if (t->state == ThreadState.Ended) {
+			if (out_code != 0)
+				*cast<i32*>(out_code) = t->exit_code;
+			t->state = ThreadState.Dead;                    // reap_dead frees it
+			g_reap_pending = true;
+			return std::Ok;
+		}
+		for (var w: Thread* = first_thread(g_current); w; w = next_thread(g_current, w)) {
+			if (w->state == ThreadState.Blocked and w->block == BlockReason.Join and cast<u32>(w->wait_pid) == tid)
+				return std::SystemErrors.TooMany;           // (another thread joins it already)
+		}
+		g_thread->wait_pid = cast<i32>(tid);
+		g_thread->wait_out = out_code;
+		block_current(BlockReason.Join);                    // doesn't return: sys_thread_exit wakes it
+		return std::Ok;
+	}
+
+	// ThreadDetach(tid): nobody will join the thread tid: it is freed as soon as it ends.
+	sub sys_thread_detach(var tid: u32) -> i32 {
+		var t: Thread* = find_thread(tid);
+		if (t == null)
+			return std::ProcessErrors.NoProcess;
+		if (t->state == ThreadState.Ended) {
+			t->state = ThreadState.Dead;
+			g_reap_pending = true;
+		}
+		t->detached = true;
+		return std::Ok;
+	}
+
+	// (Any address: DScript's globals aren't aligned, and the CPU doesn't need them to be.)
+	inline sub futex_word_ok(var address: u32, var writable: bool) -> bool {
+		return writable ? user_writable(&g_current->as, address, 4) : user_readable(&g_current->as, address, 4);
+	}
+
+	// FutexWait(address, expected, timeout_ms): if the word at address is still expected, the
+	// thread sleeps until a FutexWake on that address (Ok), or timeout_ms milliseconds (if not 0:
+	// TimedOut). WouldBlock: it wasn't (it changed since the caller looked). The look and the sleep
+	// are one step: a FutexWake after the word changed can't come in between (the kernel lock).
+	sub sys_futex_wait(var address: u32, var expected: u32, var timeout: u32) -> i32 {
+		if (not futex_word_ok(address, false))
+			return std::SystemErrors.BadAddress;
+		if (*cast<u32*>(address) != expected)
+			return std::SystemErrors.WouldBlock;
+		g_thread->futex = address;
+		if (timeout != 0) {
+			g_thread->wake_time = dr::time_get_millis() + (timeout > 0x7FFFFFFF ? 0x7FFFFFFF : timeout);
+			g_thread->timed = true;
+			g_sleepers++;
+		}
+		block_current(BlockReason.Futex);                   // doesn't return: sys_futex_wake (or wake_sleepers) sets its rv
+		return std::Ok;
+	}
+
+	// FutexWake(address, count): wakes up to count threads sleeping on address (any process's:
+	// a word in shared memory works too). How many.
+	sub sys_futex_wake(var address: u32, var count: u32) -> i32 {
+		if (not futex_word_ok(address, false))
+			return std::SystemErrors.BadAddress;
+		var woken: u32 = 0;
+		for (var i: u32 = 0; i < MAX_THREADS and woken < count; i++) {
+			var t: Thread* = &g_threads[i];
+			if (t->state == ThreadState.Blocked and t->block == BlockReason.Futex and t->futex == address) {
+				wake(t, std::Ok);
+				woken++;
+			}
+		}
+		return cast<i32>(woken);
+	}
+
+	// Atomic(op, address, a, b): the atomics for a CPU without them (a dragon1: one core, and
+	// interrupts are off here, so nothing comes in between; on a dragon2 the instructions, as user
+	// code would). op 0 (Query): on a dragon2, where the CPU's are for user code (g_user_atomics: the
+	// cas routine, exchange at + 16, fetch_add at + 32; dragon-sdk's dr::smp::user_atomics_code
+	// says how they're called); 0 on a dragon1. 1: cas (a word at address: if it is a, b is written
+	// there), 2: exchange (a is written), 3: fetch_add (a is added). What was there.
+	sub sys_atomic(var op: u32, var address: u32, var a: u32, var b: u32) -> i32 {
+		if (op == 0)
+			return cast<i32>(g_user_atomics);
+		if (op > 3)
+			return std::SystemErrors.InvalidArgument;
+		if (not futex_word_ok(address, true))
+			return std::SystemErrors.BadAddress;
+		var word: u32* = cast<u32*>(address);
+		if (smp::g_dragon2) {
+			if (op == 1) return cast<i32>(dr::smp::cas(word, a, b));
+			if (op == 2) return cast<i32>(dr::smp::exchange(word, a));
+			return cast<i32>(dr::smp::fetch_add(word, a));
+		}
+		var old: u32 = *word;
+		if (op == 1 and old == a)
+			*word = b;
+		else if (op == 2)
+			*word = a;
+		else if (op == 3)
+			*word = old + a;
+		return cast<i32>(old);
+	}
+}

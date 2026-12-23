@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dinit
-version: 0.1.0-5
+version: 0.1.0-6
 # linking: static: it starts whatever is in /lib, and can finish an update that the machine's end interrupted.
 linking: static
 summary: The first process: starts the shell

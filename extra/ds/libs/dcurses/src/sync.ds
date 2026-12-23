@@ -1,31 +1,15 @@
-// What more than one thread may use at the same time.
-//
-// The kernel has no threads yet: one thing at a time runs in a program, and nothing here ever waits.
-// But dcurses is written as if there were some, so that a program that shows what a worker does won't
-// need changes:
+// What more than one thread may use at the same time (std::Thread).
 //
 //  - Only the thread that runs App.run draws and calls handlers. The setters of what a worker reports to
 //    (ProgressBar, Label, Spinner, Sparkline, LogView: see each one) can be called from any thread:
 //    they leave the new value, and App.run shows it within 100 ms.
 //  - For everything else a worker calls App.post(target, handler): the handler runs in App.run's thread.
-//  - Numbers are single aligned words, which the CPU reads and writes in one go. Texts and lists are
-//    behind a Mutex, held only while they are copied, never while a handler runs.
-//
-// Mutex is the only place that depends on how the threads will work: taking it is a test and then a set,
-// two steps. With real threads this has to become one (the kernel's own lock, or cas on a dragon2), and
-// std::malloc needs a lock of its own.
+//  - Numbers are single words, which the CPU reads and writes in one go. Texts and lists are behind a
+//    Mutex (libstd's), held only while they are copied, never while a handler runs.
 #include(theme.ds)
 
 namespace dcurses {
-	struct Mutex {
-		priv var m_taken: u32 = 0;
-		sub lock() {
-			while (this->m_taken != 0)
-				std::sleep(1);
-			this->m_taken = 1;
-		}
-		inline sub unlock() { this->m_taken = 0; }
-	};
+	alias Mutex = std::Mutex;
 	// Locked until the end of the scope:   var guard: Guard(m_mutex);
 	struct Guard {
 		priv var m_mutex: Mutex*;

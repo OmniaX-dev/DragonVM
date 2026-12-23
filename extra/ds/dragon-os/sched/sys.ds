@@ -36,9 +36,9 @@ namespace proc {
         }
         if (not has_child)
             return std::ProcessErrors.NoChild;
-        proc::g_current->wait_pid = pid;
-        proc::g_current->wait_out = out_code;
-        proc::g_current->wait_stopped = out_stopped;
+        proc::g_thread->wait_pid = pid;
+        proc::g_thread->wait_out = out_code;
+        proc::g_thread->wait_stopped = out_stopped;
         proc::block_current(proc::BlockReason.Wait);                    // doesn't return: deliver() sets its rv
         return 0;
 	}
@@ -168,13 +168,14 @@ namespace proc {
         return cast<i32>(child->pid);
 	}
 
-	// Sleep(ms): the process waits at least ms milliseconds. 0 when it wakes.
+	// Sleep(ms): the thread waits at least ms milliseconds. 0 when it wakes.
 	sub sys_sleep(var ms: u32) -> i32 {
 	    if (ms == 0)
 	        return std::Ok;                                   // nothing to wait for (later: a yield)
 	    if (ms > 0x7FFFFFFF)
 	        ms = 0x7FFFFFFF;                                  // ~24.8 days: wake_sleepers compares the times signed
-	    g_current->wake_time = dr::time_get_millis() + ms;
+	    g_thread->wake_time = dr::time_get_millis() + ms;
+	    g_thread->timed = true;
 	    g_sleepers++;
 	    block_current(BlockReason.Sleep);                     // doesn't return: wake() sets its rv
 	    return std::Ok;
@@ -368,10 +369,11 @@ namespace proc {
                 var e: std::ProcessInfo* = &list[count];
                 e->pid = p->pid;
                 e->parent = p->parent;
-                e->state = cast<u8>(p->state);
-                e->block = p->state == ProcessState.Blocked ? cast<u8>(p->block) : 0;
+                var block: BlockReason = BlockReason.None;
+                e->state = shown_state(p, &block);
+                e->block = cast<u8>(block);
                 e->stopped = p->stopped ? 1 : 0;
-                e->reserved = 0;
+                e->threads = cast<u8>(p->threads > 255 ? 255 : p->threads);
                 e->exit_code = p->state == ProcessState.Zombie ? p->exit_code : 0;
                 e->pages = process_pages(p);
                 std::memcpy(e->name, p->name, std::PROCESS_NAME_MAX);           // (0-terminated: path_basename)

@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: midimon
-version: 0.1.0-8
+version: 0.1.0-9
 summary: Shows the events of a MIDI device as they come
 depends: libcore, libstd
 install: programs/midimon.drx -> /bin/midimon

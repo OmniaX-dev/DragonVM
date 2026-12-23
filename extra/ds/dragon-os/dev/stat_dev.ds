@@ -4,12 +4,13 @@
 //     time <ms> <units>                 now: since the machine started, and the CPU's cycles in units of 1024
 //     cpu <core> <units> <idle ms>      a core: its work, and how long it had nothing to run
 //     io <read> <written>               the bytes of files read and written, by every program
-//     proc <pid> <core> <units>         a process: the core it runs on (or did), and its work
+//     proc <pid> <core> <units>         a process: the core it runs on (or did), and its work (all of its threads')
+//     thread <pid> <tid> <core> <units> a thread of a process that has more than one (after all the proc lines)
 //
 // The numbers are u32 and wrap around: what is of interest is how much they grew since the last look.
 //
-// It is made while it is read: with a buffer that is big enough (16 KiB always is), one Read gives all of it as
-// it was at one moment.
+// It is made while it is read: with a buffer that is big enough (32 KiB always is; 16 KiB for all but the thread
+// lines), one Read gives all of it as it was at one moment.
 #import("dragon-sdk")
 #include(../fs/file.ds)
 #include(../sched/smp.ds)
@@ -63,9 +64,21 @@ namespace stat {
 			if (not proc::is_listed(p))
 				continue;
 			var used: u32 = p->cpu_units;
-			if (p->core < smp::g_count and smp::current_of(p->core) == p)
-				used += units - smp::g_cores[p->core].mark_units;
+			for (var t: proc::Thread* = proc::first_thread(p); t; t = proc::next_thread(p, t)) {
+				if (t->state == proc::ThreadState.Running and t->core < smp::g_count and smp::current_of(t->core) == t)
+					used += units - smp::g_cores[t->core].mark_units;
+			}
 			w.add("proc"); w.add(p->pid); w.add(p->core); w.add(used); w.add("\n");
+		}
+		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+			var t: proc::Thread* = &proc::g_threads[i];
+			if (t->state == proc::ThreadState.Free or t->state == proc::ThreadState.Dead or t->state == proc::ThreadState.Ended
+				or t->process->threads < 2 or t->process->state != proc::ProcessState.Alive)
+				continue;
+			var used: u32 = t->cpu_units;
+			if (t->state == proc::ThreadState.Running and t->core < smp::g_count and smp::current_of(t->core) == t)
+				used += units - smp::g_cores[t->core].mark_units;
+			w.add("thread"); w.add(t->process->pid); w.add(t->tid); w.add(t->core); w.add(used); w.add("\n");
 		}
 		f->position += w.count;
 		return cast<i32>(w.count);

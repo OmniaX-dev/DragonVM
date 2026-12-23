@@ -304,7 +304,7 @@ Everything above the last line is written in **DScript**, and compiled by `dsc`.
 | learn the language | [What DScript is](#intro), then [a first program](#program) |
 | write a program for DragonOS | [Writing a program](#os-program), and [libstd](#std-overview) |
 | understand how the machine works | [The machine's overview](#vm-overview), [memory](#vm-memory), [the CPU](#vm-registers), [interrupts](#vm-interrupts) |
-| understand how the OS works | [Overview](#os-overview), [the start](#os-boot), [processes](#os-processes), [the scheduler](#os-scheduler) |
+| understand how the OS works | [Overview](#os-overview), [the start](#os-boot), [processes](#os-processes), [the scheduler](#os-scheduler), [threads](#os-threads) |
 | do one certain thing | [How do I…](#howto) |
 | look something up | [Every address](#vm-addresses), [every interrupt](#vm-vectors), [every system call](#os-calls), [every error code](#err-codes), [the instructions](#vm-isa) |
 
@@ -3781,6 +3781,7 @@ taken:
 | `cas(address, expected, desired)`, `exchange(address, value)`, `fetch_add(address, value)` | The atomics. Each returns the old value |
 | `fence()`, `pause()`, `wait_for_interrupt()`, `halt_core()` | |
 | `spin_lock(lock)`, `try_spin_lock(lock)`, `spin_unlock(lock)` | A spin lock: a `u32`, 0 when free. They work on a dragon1 too, with one core |
+| `user_atomics_code(cas, exchange, fetch_add, end)` | Where the code of three routines for user mode is: `cas`, `xchg`, `xadd` on the word at `R1` with `R2` (and `R3`), the old value in `RV`, called with `push 0` and `call`. Without jumps or addresses, so they run wherever they're copied. DragonOS puts them [in its trampoline page](#os-threads/atomics). Since dragon-sdk 0.2.0 |
 | `core_local()` | The [core-local page](#vm-smp/the-core-local-page) |
 
 The atomics, `fence`, `pause`, `wait_for_interrupt` and `halt_core` are dragon2 instructions: on a dragon1 they stop the machine. Test `is_multicore_cpu()` first in code for both CPUs.
@@ -5868,8 +5869,9 @@ All under `extra/ds/dragon-os`:
 | `core/syscall.ds` | The system call dispatcher, and the interrupt vector |
 | `core/fault.ds`, `core/panic.ds` | [Faults and panics](#os-traps) |
 | `memory/` | [Pages and the kernel heap](#os-memory) |
-| `sched/process.ds` | [Processes](#os-processes): the process table, address spaces, starting and ending |
+| `sched/process.ds` | [Processes](#os-processes): the process and thread tables, address spaces, starting and ending |
 | `sched/sched.ds` | [The scheduler](#os-scheduler), Spawn, Wait, Kill, Stop |
+| `sched/threads.ds` | [Threads](#os-threads): ThreadStart, ThreadJoin, the futexes, Atomic |
 | `sched/dynlink.ds` | [The dynamic linker](#os-dynlink) |
 | `sched/sys.ds` | Sleep, the process list, the system information, AllocPages |
 | `fs/` | [Files](#os-vfs): the descriptors, paths, devices |
@@ -6034,23 +6036,34 @@ Before an allocation for a process fails, the kernel unloads [shared libraries](
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-processes" data-group="DragonOS" data-title="Processes">
-A process is an entry of `g_processes`, a table with 256 slots. The important fields of `proc::Process` (`sched/process.ds`):
+A process is an entry of `g_processes`, a table with 256 slots. What runs is one of its [threads](#os-threads), entries of `g_threads` (512 slots): a process has one when it starts, and may start more. The process is what they share; the thread is what the scheduler runs. The important fields of `proc::Process` (`sched/process.ds`):
 
 | Field | |
 |---|---|
 | `pid`, `parent`, `name` | Who it is, and who started it |
-| `state` | `New`, `Ready`, `Running`, `Blocked`, `Zombie`, `Dead`, or `Free` for an empty slot |
+| `state` | `New`, `Alive` (it has threads), `Zombie`, `Dead`, or `Free` for an empty slot |
 | `as` | Its address space: the 16 KiB permission map, and the list of memory regions it's made from |
-| `frame` | Where its saved registers are, on its kernel stack. Resuming it is an `rti` from there |
-| `kernel_stack` | 2 pages, where system calls and interrupts run while it's the current process |
-| `rv` | The result its pending system call will return |
-| `block`, `wake_time`, `wait_pid`… | What it's waiting for |
+| `main`, `threads` | Its first thread, and how many it has that haven't ended |
 | `files` | 32 [file descriptors](#os-vfs) |
 | `cwd` | Its working directory |
 | `env`, `env_size` | Its [environment variables](#std-env): a page, if it has any |
 | `random` | Its own random number generator |
 | `lib_table`, `libs` | The [shared libraries](#os-dynlink) it uses |
-| `stopped` | It's suspended: the scheduler skips it |
+| `stopped` | It's suspended: the scheduler skips its threads |
+
+And of `proc::Thread`:
+
+| Field | |
+|---|---|
+| `tid`, `process` | Who it is (the first thread's tid is the pid), and whose |
+| `state` | `New`, `Ready`, `Running`, `Blocked`, `Ended` (its exit code waits for a join), `Dead`, or `Free` |
+| `frame` | Where its saved registers are, on its kernel stack. Resuming it is an `rti` from there |
+| `kernel_stack` | 2 pages, where system calls and interrupts run while it's the one that runs |
+| `user_stack_top`, `stack_region` | Its own user stack |
+| `rv` | The result its pending system call will return |
+| `block`, `wake_time`, `wait_pid`, `futex`… | What it's waiting for |
+
+`g_current` is the process of the thread that runs, `g_thread` the thread.
 
 ## The life of a process
 
@@ -6063,7 +6076,7 @@ A process is an entry of `g_processes`, a table with 256 slots. The important fi
                       what it waited for
 ```
 
-Stopping is separate from these states: a stopped process keeps its state, and just isn't picked.
+These are the states `ProcessList` shows. `Ready`, `Running` and `Blocked` are really its threads': a process with several of them shows `Running` if one runs, otherwise `Ready` if one could, otherwise `Blocked`. Stopping is separate from these states: a stopped process keeps its state, and its threads just aren't picked.
 
 ## Starting one
 
@@ -6109,17 +6122,18 @@ One page that all processes can read. It contains a few instructions, written th
     int 0x40
 ```
 
-So `return 3` from `main` ends the process with exit code 3, and a program doesn't need special code at its end. The page also has the idle loop (`jmp` to itself), which is what runs when nobody else wants to, and the word that tells library code [where the current process's data is](#os-dynlink/how-library-code-finds-its-data).
+So `return 3` from `main` ends the process with exit code 3, and a program doesn't need special code at its end. Threads start at a second copy that ends with `ThreadExit` instead: returning from a thread's sub ends only that thread. The page also has the idle loop (`jmp` to itself), which is what runs when nobody else wants to, the word that tells library code [where the current process's data is](#os-dynlink/how-library-code-finds-its-data), and on a dragon2 [the atomics](#os-threads/atomics) for user code.
 :::
 
 ::: Ending one
-However a process ends (`Exit`, returning from `main`, `Kill`, a fault, Ctrl+F2), `process_exit` runs:
+However a process ends (`Exit`, returning from `main`, `Kill`, a fault in any of its threads, Ctrl+F2, the last thread ending), `process_exit` runs:
 
-1. Its files are closed.
-2. If it was in the foreground, its parent is again.
-3. Its libraries lose a user, and all its memory is freed, except the kernel stack the code is running on: that one is freed a bit later (`reap_dead`).
-4. Its children get process 1 as their new parent.
-5. If its parent is waiting, it gets the exit code and wakes up, and the slot is freed. Otherwise the process stays as a **zombie**, only an exit code in a table, until the parent asks.
+1. Its threads end: the ones that wait stop waiting, and one that runs on another core is ended there (it's marked, and that core gets an interrupt). The last one to end goes on with the rest.
+2. Its files are closed.
+3. If it was in the foreground, its parent is again.
+4. Its libraries lose a user, and all its memory is freed, except the kernel stack the code is running on: that one is freed a bit later (`reap_dead`).
+5. Its children get process 1 as their new parent.
+6. If its parent is waiting, it gets the exit code and wakes up, and the slot is freed. Otherwise the process stays as a **zombie**, only an exit code in a table, until the parent asks.
 
 | Exit code | |
 |---|---|
@@ -6135,7 +6149,7 @@ Each process has up to 256 regions: start, number of pages, permissions, kind, a
 | Kind | Contents | Permissions |
 |---|---|---|
 | `Image` | The program: code and data | read, write |
-| `Stack` | 16 pages. The page below is left forbidden, so running over the end is a fault at once | read, write |
+| `Stack` | 16 pages; each [thread](#os-threads) has one of its own. The page below is left forbidden, so running over the end is a fault at once | read, write |
 | `Heap` | From `AllocPages` | read, write |
 | `Library` | Its library table, and its copies of libraries' variables | read / read, write |
 | `Shared` | Libraries' code, the trampoline | read. Not freed with the process |
@@ -6147,20 +6161,21 @@ The map is derived from the regions, and switching processes writes the address 
 | | |
 |---|---|
 | Processes | 256 |
+| Threads, of all processes | 512 |
 | Open files per process | 16 |
-| Stack | 64 KiB |
+| Stack | 64 KiB; a thread's as `ThreadStart` asks, up to 1 MiB |
 | Arguments | 128, together 16 KiB |
 | A path | 255 characters |
 | Memory regions | 256 |
 
-They're constants at the top of `process.ds` and `sched.ds`.
+They're constants at the top of `process.ds`, `sched.ds` and `threads.ds`.
 :::
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-scheduler" data-group="DragonOS" data-title="The scheduler">
-One sub decides who runs, `schedule()`, and it never returns: it always ends by jumping into a process.
+One sub decides who runs, `schedule()`, and it never returns: it always ends by jumping into a thread of a process.
 
-It's called when the running process can't or shouldn't go on:
+It's called when the running thread can't or shouldn't go on:
 
 - its 30 ms are over (3 ticks of 10 ms),
 - it blocked in a system call,
@@ -6168,28 +6183,28 @@ It's called when the running process can't or shouldn't go on:
 
 Each time, it
 
-1. frees what ended processes left behind,
-2. wakes up those whose `Sleep` is over,
+1. frees what ended threads and processes left behind,
+2. wakes up those whose `Sleep` (or `FutexWait` with a time) is over,
 3. reads the keyboard, serial port and network, and wakes up whoever was waiting for them,
-4. picks the next `Ready` process after the current one, round robin, or the idle loop if there's none,
+4. picks the next `Ready` thread after the current one, round robin, or the idle loop if there's none,
 5. switches to it.
 
 ## Switching
 
-`switch_to(p)` writes a few registers, and that's the entire difference between two processes:
+`switch_to(t)` writes a few registers, and that's the entire difference between two threads (of different processes: `p` is `t`'s process; two threads of one process differ only in their stacks):
 
 ```ds
 dr::cpu::set_permission_map(p->as.map);          // its memory
-dr::cpu::set_user_stack(/* its stack */);        // for the stack checks
+dr::cpu::set_user_stack(/* t's stack */);        // for the stack checks
 *dynlink::g_libtable_word = p->lib_table;           // its library data (in the core-local page on a dragon2)
-dr::cpu::set_kernel_stack(/* its own */);
-// then: FP = p->frame, rti
+dr::cpu::set_kernel_stack(/* t's own */);
+// then: FP = t->frame, rti
 ```
 
-The `rti` restores the registers of the interrupted process, its mode and its stack pointer, all from the frame on its kernel stack.
+The `rti` restores the registers of the interrupted thread, its mode and its stack pointer, all from the frame on its kernel stack.
 
 ::: Blocking and waking
-A system call that has to wait saves what it's waiting for in the process, sets the state to `Blocked`, and calls `schedule()`. It never continues: there's no code left to run. Whatever wakes it up (`proc::wake(p, result)`) stores the call's result in `p->rv` and makes it `Ready`. When it's picked, the result is put in the frame's place for `RV`, and the program sees its `int 0x40` return.
+A system call that has to wait saves what it's waiting for in the thread, sets its state to `Blocked`, and calls `schedule()`. It never continues: there's no code left to run. The process's other threads go on. Whatever wakes it up (`proc::wake(t, result)`) stores the call's result in `t->rv` and makes it `Ready`. When it's picked, the result is put in the frame's place for `RV`, and the program sees its `int 0x40` return.
 
 | Waiting for | Woken by |
 |---|---|
@@ -6199,6 +6214,9 @@ A system call that has to wait saves what it's waiting for in the process, sets 
 | `Serial` | Bytes in the port |
 | `Net` | Something happening on that request |
 | `Tty` | A complete line, for the foreground process |
+| `Host`, `Pipe` | The host's answer, the other end of the pipe |
+| `Futex` | `FutexWake` on that word, or the time |
+| `Join` | The end of that thread |
 :::
 
 ::: The kernel isn't preempted
@@ -6210,25 +6228,72 @@ The price is that a long system call delays everybody. Writing a megabyte to dis
 ::: Changing the policy
 `pick_next()` is the only place that decides. Priorities or a queue would change that one sub.
 
-It's round robin over the table, so every ready process gets the same share. A process that waits a lot gives its time away, and gets the CPU soon after it wakes up.
+It's round robin over the thread table, so every ready thread gets the same share (a process with four threads that all work gets four shares). A process that waits a lot gives its time away, and gets the CPU soon after it wakes up.
 :::
 
 ## Several cores
 
-On a [dragon2](#vm-smp) with more than one core (since kernel 0.4.0), `kernel_main` starts the other cores at its end. Each core gets its own idle process and runs `schedule()` for itself: a `Ready` process goes to whichever core looks first, and runs there for its slice.
+On a [dragon2](#vm-smp) with more than one core (since kernel 0.4.0), `kernel_main` starts the other cores at its end. Each core gets its own idle thread and runs `schedule()` for itself: a `Ready` thread goes to whichever core looks first, and runs there for its slice. The threads of one process can run on several cores at the same time (since kernel 0.11.0).
 
-The kernel stays as simple as it was on one core, because it is still entered by **one core at a time**: a lock, `smp::g_lock`, is taken at the start of every interrupt handler that comes from user mode, and given back where the core leaves the kernel. Inside, the code works as it always did, and the rule above (the kernel isn't preempted) still holds. The globals `g_current`, `g_idle` and the slice are swapped in for the core that holds the lock: each core has its own.
+The kernel stays as simple as it was on one core, because it is still entered by **one core at a time**: a lock, `smp::g_lock`, is taken at the start of every interrupt handler that comes from user mode, and given back where the core leaves the kernel. Inside, the code works as it always did, and the rule above (the kernel isn't preempted) still holds. The globals `g_thread` (and `g_current`, its process), `g_idle` and the slice are swapped in for the core that holds the lock: each core has its own.
 
 What changes:
 
-- **Ending or stopping a process that runs on another core.** That core is using the process's stacks, so it can't be done in place. The process gets marked (`kill_pending`, or `stopped`), and an interrupt between the cores (IPI) makes its own core do it at once.
-- **Idle cores sleep.** The idle loop is `wfi`, so a core with nothing to do stops until an interrupt. A process that becomes `Ready` wakes an idle core with an IPI. Only core 0 keeps looking at every tick, because it reads the keyboard. A machine with nothing to do uses almost none of the host's time.
+- **Ending or stopping a process that runs on another core.** That core is using the thread's stacks, so it can't be done in place. The process gets marked (`kill_pending`, or `stopped`), and an interrupt between the cores (IPI) makes each core that runs one of its threads do it at once.
+- **Idle cores sleep.** The idle loop is `wfi`, so a core with nothing to do stops until an interrupt. A thread that becomes `Ready` wakes an idle core with an IPI. Only core 0 keeps looking at every tick, because it reads the keyboard. A machine with nothing to do uses almost none of the host's time.
 - **The library table** of the running process is kept in the [core-local page](#vm-smp/the-core-local-page), which every process may read, instead of the trampoline page: each core has the table of its own process.
+- **What user code shares between threads** works with the CPU's atomics, which the kernel puts in the trampoline page: [threads](#os-threads/atomics).
 - **A panic** stops the other cores too.
 
 On a dragon1, or with one core, none of this costs anything: the lock and the swaps are skipped.
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="os-threads" data-group="DragonOS" data-title="Threads">
+Since kernel 0.11.0 a process can have more than one thread. They share everything that is the process's: its memory, its files, its working directory, its libraries. Each has its own registers, its own stack (with a forbidden page under it, as the first one's), and its own kernel stack. Programs use them through libstd: [`std::Thread`, `Mutex`, `CondVar`, `Atomic`](#std-threads).
+
+| | |
+|---|---|
+| A thread blocks (`Sleep`, `Read`, `Wait`, `ReadKey`…) | Only that thread waits. The others go on |
+| `Exit`, returning from `main` | The process ends, with all of its threads, wherever they are |
+| A fault in any thread | The process ends, as for a fault in `main` (128 + the fault) |
+| `Kill`, Ctrl+F2 | The process ends |
+| `Stop`, Ctrl+F1 | The process stops: none of its threads run until `Resume` |
+| A thread returns from its sub, or `ThreadExit` | Only that thread ends; its exit code waits for `ThreadJoin`. The last one ends the process, with its code |
+
+On a dragon2 with several cores they really run at the same time, each on a core. On a dragon1 they take turns, as processes do.
+
+## Starting one
+
+`ThreadStart(entry, a, b, stack_size)` takes a free slot of `g_threads`, gives the thread a stack (a region of the process, zeroed) and a kernel stack, and builds a frame as `process_start` does, so that its first run is an `rti` to the trampoline page. The second trampoline there calls `entry(a, b)`, and calls `ThreadExit` with what it returns. Its tid comes from the same count as the pids, so a tid is never a pid of another process: the first thread's tid is the process's pid.
+
+A thread that ended keeps its slot (`Ended`) until `ThreadJoin` takes its exit code, or `ThreadDetach` says nobody will. Its stack is given back as soon as it ends, its kernel stack at the next `schedule()`.
+
+## Futexes
+
+A thread that waits for another one shouldn't use the CPU while it waits. `FutexWait(address, value, ms)` looks at the word at `address` and, if it's still `value`, makes the thread wait there; `FutexWake(address, n)` wakes up to `n` of the threads that wait on that word. The look and the wait are one step under the kernel's lock, so a `FutexWake` that comes after the word changed can't be lost. If the word isn't `value` any more, `FutexWait` returns `WouldBlock` at once: the caller looks again.
+
+libstd's `Mutex` is a word, 0 free, 1 taken, 2 taken and maybe waited for. Taking a free one is a single `cas` in user mode, with no system call; only a thread that finds it taken calls `FutexWait`, and only an unlock that finds 2 calls `FutexWake`. `CondVar` is a counter that `notify` raises before `FutexWake`.
+
+The words may be anywhere a process can write, unaligned too (DScript's globals aren't aligned). Two processes that share memory can use them together.
+
+## Atomics
+
+User code changes these words with the [dragon2's atomics](#vm-smp/extsys): `cas`, `xchg` and `xadd`. libstd is compiled for a dragon1, so it can't have them itself (the compiler refuses them in dragon1 code). The kernel, which gets them from dragon-sdk (`dr::smp::user_atomics_code`), copies the three of them into the trampoline page on a dragon2, and `Atomic`'s operation 0 says where they are. libstd calls them there. On a dragon1, operation 0 says 0, and libstd asks `Atomic` itself for each operation: one core, interrupts off, so nothing comes in between.
+
+| | dragon2 | dragon1 |
+|---|---|---|
+| A `Mutex` that is free | a call into the trampoline page | two system calls (lock and unlock) |
+| A `Mutex` that is taken | `FutexWait` | `FutexWait` |
+| `malloc` and `free` | locked once the program has started a thread | the same |
+
+A program that never starts a thread makes no system calls for any of it. On a kernel older than 0.11.0, `Atomic` doesn't exist, starting a thread fails, and libstd's atomics are plain reads and writes: there's only one thread.
+
+## Where they show up
+
+- `ProcessList` gives each process's thread count (`ProcessInfo.threads`), and [`top`](#os-list/top) shows it.
+- [`/dev/stat`](#os-vfs/dev-stat) has a `thread` line for each thread of a process that has more than one.
+- [dcurses](#dcurses-own/other-threads) programs can give work to threads, and the threads show it through the widgets.
+</script>
 <script type="text/x-dsdoc" data-part="os" data-id="os-traps" data-group="DragonOS" data-title="Interrupts, faults and panics">
 The kernel handles these vectors:
 
@@ -6330,7 +6395,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.10.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.11.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6359,11 +6424,12 @@ What the cores and the processes have done since the machine started, one thing 
 | `time <ms> <units>` | Now: milliseconds since the start, and the CPU's cycles in units of 1024 |
 | `cpu <core> <units> <idle ms>` | A core: how much it worked, and how long it had nothing to run |
 | `io <read> <written>` | Bytes of files read and written, by all programs |
-| `proc <pid> <core> <units>` | A process: the core it runs on, or did last, and how much it worked |
+| `proc <pid> <core> <units>` | A process: the core it runs on, or did last, and how much it worked (all of its threads) |
+| `thread <pid> <tid> <core> <units>` | A [thread](#os-threads) of a process that has more than one, after all the `proc` lines. Since kernel 0.11.0 |
 
 Everything only grows, and wraps around at 2³². So a percentage needs two looks: a core's idle time between them, against the milliseconds between them. Work is counted in cycles because a turn is often shorter than a millisecond. Idle time isn't, because a machine whose cores all sleep has no cycles.
 
-The text is made while it's read. Read it with one `std::fs::read` into a big buffer (16 KiB is always enough), and all of it is from the same moment.
+The text is made while it's read. Read it with one `std::fs::read` into a big buffer (32 KiB is always enough; 16 KiB for all but the `thread` lines), and all of it is from the same moment.
 
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
@@ -6558,14 +6624,14 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 
 | Number | Call | Arguments | Result | Wrapper |
 |---|---|---|---|---|
-| `0x0010` | `Exit` | code | doesn't return | `return` from `main` |
+| `0x0010` | `Exit` | code | doesn't return: the process ends, all of its [threads](#os-threads) | `return` from `main`, `exit` |
 | `0x0011` | `Print` | text, new line (0 or 1) | 0. `TooLong` from 512 characters | none: `print` writes to descriptor 1. This one always goes to the terminal |
 | `0x0100` | `GetPid` | | the pid | `get_pid` |
 | `0x0101` | `GetParentPid` | | the parent's pid | `get_parent_pid` |
 | `0x0102` | `Yield` | | 0 | `yield` |
 | `0x0103` | `Spawn` | path, argument count, array of strings, [flags](#os-calls/spawn-s-flags) | the new pid | `spawn` |
 | `0x0104` | `Wait` | pid (−1: any child), where to put the exit code, where to put whether it's only suspended (both may be null) | the child's pid | `wait` |
-| `0x0105` | `Sleep` | milliseconds | 0 | `sleep` |
+| `0x0105` | `Sleep` | milliseconds | 0. Only the calling thread sleeps | `sleep` |
 | `0x0106` | `Kill` | pid, exit code | 0 | `kill` |
 | `0x0107` | `Stop` | pid | 0 | `stop` |
 | `0x0108` | `Resume` | pid | 0 | `resume` |
@@ -6654,6 +6720,21 @@ Files, `/dev/tty` and [pipes](#os-vfs/pipes) can be given. Another device is `No
 | `0x0902` | `ClipboardPaste` | a buffer, its size, where to start in the text | the bytes copied | `clipboard::get` |
 | `0x0B00` | `HostOpen` | `host::Request*` | a descriptor: [host calls](#std-host). Since kernel 0.9.0 | `host::open`, `host::run` |
 
+## Threads
+
+Since kernel 0.11.0. What they do: [threads](#os-threads).
+
+| Number | Call | Arguments | Result | Wrapper |
+|---|---|---|---|---|
+| `0x0C00` | `ThreadStart` | entry, two arguments for it, stack size in bytes (0: 64 KiB; at most 1 MiB) | the new thread's tid | `Thread::start` |
+| `0x0C01` | `ThreadExit` | exit code | doesn't return. The last thread: the process ends with that code | `Thread::exit` |
+| `0x0C02` | `ThreadJoin` | tid, where to put its exit code (may be null) | 0, once it has ended | `Thread::join` |
+| `0x0C03` | `ThreadDetach` | tid | 0: nobody will join it | `Thread::detach` |
+| `0x0C04` | `ThreadId` | | the calling thread's tid (the first thread's is the pid) | `Thread::current_id` |
+| `0x0C05` | `FutexWait` | address of a word, the value it should have, milliseconds (0: no limit) | 0 when woken; `WouldBlock` if the word isn't that value; `TimedOut` | `Mutex`, `CondVar` |
+| `0x0C06` | `FutexWake` | address of a word, how many | how many threads woke up | `Mutex`, `CondVar` |
+| `0x0C07` | `Atomic` | operation (0 ask, 1 cas, 2 exchange, 3 add), address, value(s) | what the word was. Operation 0: where the CPU's atomics are, 0 on a dragon1 | `Atomic` |
+
 ## Disks
 
 | Number | Call | Arguments | Result | Wrapper |
@@ -6697,8 +6778,9 @@ struct SysInfo {                        // 36 bytes
 struct ProcessInfo {                    // 52 bytes
     var pid: u32;           var parent: u32;
     var state: u8;                      // ProcessStates: 1 New, 2 Ready, 3 Running, 4 Blocked, 5 Zombie
-    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe
-    var stopped: u8;        var reserved: u8;
+    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe, 9 Futex, 10 Join
+    var stopped: u8;
+    var threads: u8;                    // since kernel 0.11.0 (before: 0); 255 for 255 or more
     var exit_code: i32;                 // a zombie's
     var pages: u32;                     // the memory it holds
     var name: u8[32];
@@ -7141,7 +7223,7 @@ What the machine is doing, on the whole screen: a bar for each core, for the mem
 | Space | Pauses |
 | `q`, Escape | The end |
 
-A process's `CPU%` is of one core, so all of them together can reach 100% for each core. `CORE` is the one it runs on, or did last. `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does.
+A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads.
 
 `top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
 
@@ -9369,7 +9451,8 @@ libstd is the library of DragonOS programs. It contains the [system calls](#os-c
 | [Containers and strings](#containers) | `std::Vector`, `std::Map`, `std::HashMap`, `std::Stack`, [`std::String`](#core-string) |
 | [Files](#std-files), [directories](#std-dirs) | `std::fs` |
 | [Paths, whole files, copies](#std-paths) | `std::fs::Path`, `std::fs::read_lines`… |
-| [Processes](#std-process) | `std::spawn`, `std::wait`… |
+| [Processes](#std-process) | `std::spawn`, `std::wait`, `std::exit`… |
+| [Threads](#std-threads) | `std::Thread`, `std::Mutex`, `std::CondVar`, `std::Atomic` |
 | [Environment variables](#std-env) | `std::env` |
 | [The keyboard and the mouse](#std-input) | `std::read_key`, `std::read_input` |
 | [stdin, stdout, stderr](#std-stdio) | `std::print`, `std::out`, `std::err`, `std::in` |
@@ -9430,7 +9513,7 @@ If there's no memory, `get()` is null.
 `std::malloc(size)` and `std::free(p)`, for buffers. `malloc` returns null if there's no memory, and doesn't clear it.
 
 ::: How it works
-It's a [`std::Heap`](#core-heap) of the program's own. When it's full, it asks the kernel for more: 64 KiB, then 128, up to 1 MiB at once, or what's needed if that's more. Regions that become completely empty go back to the kernel, except for one.
+It's a [`std::Heap`](#core-heap) of the program's own. When it's full, it asks the kernel for more: 64 KiB, then 128, up to 1 MiB at once, or what's needed if that's more. Regions that become completely empty go back to the kernel, except for one. Once the program has started a [thread](#std-threads), a `std::Mutex` keeps two threads from changing the heap at the same time.
 :::
 </script>
 
@@ -9773,6 +9856,7 @@ std::wait(pid, code);
 | A [`#!` script](#os-processes/scripts) as `path` | Starts the program its first line names, with the script's path before `args` |
 | `wait(pid)`, `wait(pid, code)` | Until it ends. −1: any child. Returns the pid |
 | `wait(pid, code, stopped)` | Also returns when it's [suspended](#os-jobs) |
+| `exit(code)` | Ends the program at once, as `main` returning `code` would: all of its threads, from whichever calls it. Since libstd 0.10.0 |
 | `kill(pid, code)`, `stop(pid)`, `resume(pid)` | Itself and its descendants only |
 | `get_pid()`, `get_parent_pid()` | |
 | `sleep(ms)`, `yield()` | Let the others run |
@@ -9784,6 +9868,88 @@ std::wait(pid, code);
 
 ::: Exit codes
 They're what `main` returned. Below 0 and from 128 up there are [special ones](#os-processes/ending-one): −100 for Ctrl+F2, 134 for an assertion, 128 + the number of a fault.
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="std-threads" data-group="libstd" data-title="Threads">
+```ds
+#import("libstd")
+
+var g_total: std::Atomic;
+
+sub count(var n: u32) -> i32 {
+    for (var i: u32 = 0; i < n; i++)
+        g_total.increment();
+    return 0;
+}
+
+sub main() -> i32 {
+    var workers: std::Thread[4];
+    for (var i: u32 = 0; i < 4; i++)
+        workers[i].start(count, 1000);
+    for (var i: u32 = 0; i < 4; i++)
+        workers[i].join();
+    std::out.print(g_total.load()).println("");     // 4000
+    return 0;
+}
+```
+
+The threads of a program share its memory, its files, everything; each has its own stack. On a dragon2 with several cores they run at the same time. A thread that waits (`sleep`, a read, a key, `wait`) doesn't stop the others. Since libstd 0.10.0, with kernel 0.11.0: how the kernel does it is in [Threads](#os-threads).
+
+**The program ends when `main` returns or `std::exit` is called, with all of its threads.** A fault in any thread ends it too. A thread that returns from its sub ends alone; when it's the last one, the program ends with its value.
+
+## std::Thread
+
+| | |
+|---|---|
+| `start(sub, arg, stack_size)` | Runs `sub(arg)` (a `sub(u32) -> i32`) in a new thread. `stack_size` in bytes: 0 is 64 KiB, at most 1 MiB. 0, or an error |
+| `start_with(object, method, stack_size)` | The same with a sub that takes a reference or a pointer: `t.start_with(game, Game::run)` |
+| `join()` | Waits until it ends: 0, and `exit_code()` is what its sub returned |
+| `detach()` | It goes on by itself, and nobody joins it |
+| `id()`, `joinable()`, `exit_code()` | |
+| `Thread::current_id()` | The calling thread's id. `main`'s is the pid |
+| `Thread::exit(code)` | The calling thread ends here |
+
+A started thread is joined once, or detached. A `Thread` that goes away while its thread is still joinable detaches it. Starting one again before `join` is `InvalidArgument`.
+
+## What threads share
+
+| | |
+|---|---|
+| `std::Atomic` | A `u32` that threads change together: `load`, `store`, `exchange`, `compare_exchange(expected, desired)`, `fetch_add`, `fetch_sub`, `increment`, `decrement`. Each is one step that no other thread comes in the middle of |
+| `std::Mutex` | `lock`, `try_lock`, `unlock`: one thread at a time between them. Not recursive |
+| `std::Lock` | `var lock: std::Lock(m_mutex);` locks it until the end of the scope |
+| `std::CondVar` | `wait(mutex)`, `wait_for(mutex, ms)` (false: the time ran out), `notify_one()`, `notify_all()` |
+
+```ds
+struct Queue {
+    var items: std::Vector<u32>;
+    var mutex: std::Mutex;
+    var ready: std::CondVar;
+
+    sub put(var v: u32) {
+        var lock: std::Lock(this->mutex);
+        this->items.push(v);
+        this->ready.notify_one();
+    }
+    sub take() -> u32 {
+        var lock: std::Lock(this->mutex);
+        while (this->items.size() == 0)         // in a loop: it may wake up before
+            this->ready.wait(this->mutex);
+        var v: u32 = this->items[0];
+        this->items.remove(0);
+        return v;
+    }
+};
+```
+
+A thread that waits for a `Mutex` or a `CondVar` waits in the kernel, without using the CPU. A `Mutex` that is free costs no system call on a dragon2.
+
+::: What is safe from any thread
+- `malloc`, `free`, `std::new`, and so everything that allocates: `String`, `Vector`…
+- The system calls: each one is the calling thread's.
+- Different objects in different threads. **The same object from two threads needs a `Mutex`**, unless it's an `Atomic`: a `Vector`, a `String`, `std::out`'s buffer are not safe by themselves.
+- Writing and reading a single `u32` or smaller: the CPU does it in one go. Use an `Atomic` when the new value depends on the old one (`n++` is a read and a write).
 :::
 </script>
 
@@ -10516,14 +10682,12 @@ For a list whose rows come from somewhere else, extend `dcurses::RowList`: `row_
 
 ## Other threads
 
-DragonOS has no threads yet: one thing at a time runs in a program. dcurses is written for when it does, with two rules:
+A dcurses program can give long work to [threads](#std-threads), and keep its windows answering. Two rules:
 
 - `ProgressBar.set_value` and `add`, `Label.set_text`, `Spinner`, `Sparkline.add` and `LogView.add` can be called from any thread. They leave the new value, and the screen shows it within 100 ms.
 - For everything else, a worker calls `app.post(target, handler)`, and the handler runs in the thread of `run()`, as if a timer had called it.
 
-::: What's still missing for that
-The lock behind these subs (`dcurses::Mutex`) is taken in two steps, a test and a set. That's enough as long as nothing interrupts a program between them to run another part of the same program. Threads will need it in one step, from the kernel or with a dragon2's `cas`, and `std::malloc` needs a lock too. `sync.ds` is the only file of dcurses to change.
-:::
+The lock behind these subs is `dcurses::Mutex`, which is [`std::Mutex`](#std-threads/what-threads-share) (`sync.ds`). Since dcurses 0.1.1; before, it was a lock of its own that only worked while there was one thread. The *Threads* page of `dcdemo` looks for primes with up to 4 threads, each with a bar of its own, and shows how long it took.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-lumen" data-group="lumen" data-title="Colors for code">
@@ -10663,6 +10827,7 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −71 | `WouldBlock` | There's nothing yet, and you said not to wait |
 | −72 | `NoSuchCall` | |
 | −73 | `Interrupted` | The process was suspended while it waited. libstd handles it |
+| −74 | `TimedOut` | The time ran out: `FutexWait`, `CondVar::wait_for`. Since libcore 0.8.0 |
 
 ## ProcessErrors
 

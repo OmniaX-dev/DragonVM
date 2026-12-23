@@ -28,7 +28,7 @@ namespace input {
 	const WANT_MOUSE: u32 = 0xF0;					// all four of the mouse's (ReadInput only)
 	const WANT_DEFAULT: u32 = WANT_PRESSED | WANT_TEXT;	// (kinds 0)
 
-	var g_reader: proc::Process* = null;			// the process blocked in ReadKey (null: none)
+	var g_reader: proc::Thread* = null;			// the thread blocked in ReadKey or ReadInput (null: none)
 
 	const BUFFER_EVENTS: u32 = 64;
 	var g_events: u32[BUFFER_EVENTS];				// the events for the processes (a ring: the oldest dropped when full)
@@ -148,7 +148,7 @@ namespace input {
 		if (video::g_foreground == 0)
 			return;
 		var p: proc::Process* = proc::find_process(video::g_foreground);
-		if (p == null or p->pid == 1 or p->state == proc::ProcessState.Zombie)
+		if (p == null or p->pid == 1 or p->state != proc::ProcessState.Alive)
 			return;
 		// What was typed before was for p, not for who gets the keyboard now (the Ctrl of this very
 		// Ctrl+F1 too, when p hadn't read it yet: dinit's "press any key" would take it).
@@ -175,10 +175,10 @@ namespace input {
 			return std::SystemErrors.WouldBlock;
 		if (g_reader != null)
 			return std::SystemErrors.TooMany;			// (one reader at a time)
-		proc::g_current->key_kinds = kinds;
-		proc::g_current->input_out = 0;
-		proc::g_current->input_timed = false;
-		g_reader = proc::g_current;
+		proc::g_thread->key_kinds = kinds;
+		proc::g_thread->input_out = 0;
+		proc::g_thread->input_timed = false;
+		g_reader = proc::g_thread;
 		proc::block_current(proc::BlockReason.Key);		// doesn't return: wake_reader sets its rv
 		return 0;
 	}
@@ -211,11 +211,11 @@ namespace input {
 			return std::SystemErrors.WouldBlock;
 		if (g_reader != null)
 			return std::SystemErrors.TooMany;
-		proc::g_current->key_kinds = kinds;
-		proc::g_current->input_out = out;
-		proc::g_current->input_timed = timeout != 0;
-		proc::g_current->wake_time = dr::time_get_millis() + (timeout > 0x7FFFFFFF ? 0x7FFFFFFF : timeout);
-		g_reader = proc::g_current;
+		proc::g_thread->key_kinds = kinds;
+		proc::g_thread->input_out = out;
+		proc::g_thread->input_timed = timeout != 0;
+		proc::g_thread->wake_time = dr::time_get_millis() + (timeout > 0x7FFFFFFF ? 0x7FFFFFFF : timeout);
+		g_reader = proc::g_thread;
 		proc::block_current(proc::BlockReason.Key);		// doesn't return: wake_reader sets its rv
 		return std::Ok;
 	}

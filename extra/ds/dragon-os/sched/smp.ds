@@ -7,12 +7,13 @@
 // a core runs kernel code only while it holds g_lock (smp::enter, taken by every interrupt
 // handler that comes from user mode; core 0 holds it from the start of kernel_main). It is given
 // back where the core leaves the kernel: smp::leave (a handler returning to the same process) or
-// switch_to (another process: after SP moved to its frame, right before rti).
-// Each core has its own g_current, g_idle and g_slice_left: the globals are the ones of the core
-// that holds the lock (enter swaps them in, leave and switch_to save them).
-// A process running on another core can't be ended or stopped in place (its core is using its
-// stacks): it gets kill_pending / stopped, and an IPI makes its core do it (or its next kernel
-// entry does: enter checks).
+// switch_to (another thread: after SP moved to its frame, right before rti).
+// Each core has its own g_thread (and g_current, its process), g_idle and g_slice_left: the
+// globals are the ones of the core that holds the lock (enter swaps them in, leave and switch_to
+// save them).
+// A thread running on another core can't be ended or stopped in place (its core is using its
+// stacks): its process gets kill_pending / stopped, and an IPI makes its core do it (or its next
+// kernel entry does: enter checks).
 // On a dragon1 (and a dragon2 with one core) none of this costs anything: g_multicore is false.
 namespace smp {
 	const IPI_RESCHEDULE: u8 = dr::smp::IpiVector;       // look at g_current again (killed, stopped, or idle)
@@ -20,15 +21,15 @@ namespace smp {
 	const AP_STACK_PAGES: u32 = 4;                        // an application core's stack until its first switch_to
 
 	struct CoreState {
-		var current: proc::Process*;
-		var idle: proc::Process*;
+		var current: proc::Thread*;
+		var idle: proc::Thread*;
 		var slice_left: u32;
 		var running: bool;          // started (start_cores) and reached the scheduler
 		// Its time (account; /dev/stat shows it):
 		var mark_units: u32;        // when it switched to what it runs now (now_units) ...
 		var mark_ms: u32;           // ... and the same in milliseconds
 		var busy_units: u32;        // its work until then
-		var idle_ms: u32;           // how long its idle process ran until then
+		var idle_ms: u32;           // how long its idle thread ran until then
 	};
 
 	var g_lock: u32 = 0;
@@ -55,7 +56,8 @@ namespace smp {
 	// This core's scheduler state, into the globals (the lock is held).
 	sub load_state() {
 		var c: CoreState* = &g_cores[core()];
-		proc::g_current = c->current;
+		proc::g_thread = c->current;
+		proc::g_current = c->current ? c->current->process : null;
 		proc::g_idle = c->idle;
 		proc::g_slice_left = c->slice_left;
 	}
@@ -64,7 +66,7 @@ namespace smp {
 		if (not g_multicore)
 			return;
 		var c: CoreState* = &g_cores[core()];
-		c->current = proc::g_current;
+		c->current = proc::g_thread;
 		c->idle = proc::g_idle;
 		c->slice_left = proc::g_slice_left;
 	}
@@ -81,30 +83,33 @@ namespace smp {
 		return (high << 22) | (word >> 10);
 	}
 
-	// From switch_to, before g_current changes: the time since the last switch was g_current's.
+	// From switch_to, before g_thread changes: the time since the last switch was g_thread's (and its process's).
 	// Idle time is counted in milliseconds: when every core sleeps (wfi) there are no cycles.
 	sub account() {
 		var c: CoreState* = &g_cores[core()];
 		var units: u32 = now_units();
 		var ms: u32 = dr::time_get_millis();
-		var p: proc::Process* = proc::g_current;
-		if (p != null and p == proc::g_idle)
+		var t: proc::Thread* = proc::g_thread;
+		if (t != null and t == proc::g_idle)
 			c->idle_ms += ms - c->mark_ms;
 		else {
 			c->busy_units += units - c->mark_units;     // (null: the kernel's own start)
-			if (p != null)
-				p->cpu_units += units - c->mark_units;
+			if (t != null) {
+				t->cpu_units += units - c->mark_units;
+				if (t->process->state != proc::ProcessState.Free)       // (ended: its slot may be free already)
+					t->process->cpu_units += units - c->mark_units;
+			}
 		}
 		c->mark_units = units;
 		c->mark_ms = ms;
 	}
 
-	// What core c runs, and its idle process (this core's are in the globals while it is in the kernel).
-	inline sub current_of(var c: u32) -> proc::Process* { return c == core() ? proc::g_current : g_cores[c].current; }
-	inline sub idle_of(var c: u32) -> proc::Process* { return c == core() ? proc::g_idle : g_cores[c].idle; }
+	// What core c runs, and its idle thread (this core's are in the globals while it is in the kernel).
+	inline sub current_of(var c: u32) -> proc::Thread* { return c == core() ? proc::g_thread : g_cores[c].current; }
+	inline sub idle_of(var c: u32) -> proc::Thread* { return c == core() ? proc::g_idle : g_cores[c].idle; }
 
 	// The start of a handler of a trap from user mode (interrupts are disabled): takes the
-	// kernel, then ends or stops g_current if another core asked for it (frame: the trap's, for
+	// kernel, then ends or stops g_thread if another core asked for it (frame: the trap's, for
 	// schedule). Doesn't return then.
 	sub enter(var frame: u32) {
 		if (not g_multicore)
@@ -114,7 +119,7 @@ namespace smp {
 		check_current(frame);
 	}
 
-	// A handler returning to the process it interrupted: g_current may have been ended or stopped
+	// A handler returning to the thread it interrupted: it may have been ended or stopped
 	// meanwhile by this core's own work (then it schedules, and doesn't return); then the kernel
 	// is given back.
 	sub leave(var frame: u32) {
@@ -126,25 +131,26 @@ namespace smp {
 	}
 
 	sub check_current(var frame: u32) {
-		var p: proc::Process* = proc::g_current;
-		if (p == null or p == proc::g_idle)
+		var t: proc::Thread* = proc::g_thread;
+		if (t == null or t == proc::g_idle)
 			return;
+		var p: proc::Process* = t->process;
 		if (p->kill_pending)
 			proc::process_exit(p, p->kill_code);           // (doesn't return)
 		if (p->stopped) {
-			p->frame = frame;
-			p->state = proc::ProcessState.Ready;
+			t->frame = frame;
+			t->state = proc::ThreadState.Ready;
 			proc::schedule();
 		}
 	}
 
-	// p runs on another core: that core looks at it again.
-	sub poke(var p: proc::Process*) {
-		if (g_multicore and p->state == proc::ProcessState.Running and p != proc::g_current)
-			dr::smp::send_ipi(p->core, IPI_RESCHEDULE);
+	// t runs on another core: that core looks at it again.
+	sub poke(var t: proc::Thread*) {
+		if (g_multicore and t->state == proc::ThreadState.Running and t != proc::g_thread)
+			dr::smp::send_ipi(t->core, IPI_RESCHEDULE);
 	}
 
-	// A process became Ready: a core that runs its idle process can take it now (instead of at
+	// A thread became Ready: a core that runs its idle thread can take it now (instead of at
 	// its next tick).
 	sub wake_idle_core() {
 		if (not g_multicore)
@@ -157,20 +163,20 @@ namespace smp {
 		}
 	}
 
-	// schedule() runs next on this core: if another process is Ready too, an idle core takes it.
-	sub wake_idle_core_for_others(var next: proc::Process*) {
+	// schedule() runs next on this core: if another thread is Ready too, an idle core takes it.
+	sub wake_idle_core_for_others(var next: proc::Thread*) {
 		if (not g_multicore)
 			return;
-		for (var i: u32 = 0; i < proc::MAX_PROCESSES; i++) {
-			var p: proc::Process* = &proc::g_processes[i];
-			if (p != next and p->state == proc::ProcessState.Ready and not p->stopped) {
+		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+			var t: proc::Thread* = &proc::g_threads[i];
+			if (t != next and proc::runnable(t)) {
 				wake_idle_core();
 				return;
 			}
 		}
 	}
 
-	// The timer, on a core other than 0 that runs its idle process: nothing to do (a process
+	// The timer, on a core other than 0 that runs its idle thread: nothing to do (a thread
 	// that becomes Ready wakes an idle core with an IPI; core 0 keeps looking at every tick:
 	// the keyboard is read in schedule). Without the lock: a core's own state is written only
 	// by itself.
@@ -181,17 +187,17 @@ namespace smp {
 		return c != 0 and g_cores[c].current == g_cores[c].idle;
 	}
 
-	// At the end of kernel_main: the other cores, each with its own idle process (sharing core
-	// 0's map: it never changes) and a stack. They wait for the lock (core 0 gives it back in its
-	// first switch_to), then schedule.
+	// At the end of kernel_main: the other cores, each with its own idle thread (of the idle
+	// process: its map never changes) and a stack. They wait for the lock (core 0 gives it back
+	// in its first switch_to), then schedule.
 	sub start_cores() {
 		g_cores[0].running = true;
 		g_cores[0].idle = proc::g_idle;
 		if (not g_multicore)
 			return;
-		var idle_pages: u32 = (sizeof(proc::Process) + PAGE_SIZE - 1) / PAGE_SIZE;
+		var idle_pages: u32 = (sizeof(proc::Thread) + PAGE_SIZE - 1) / PAGE_SIZE;
 		for (var c: u32 = 1; c < g_count; c++) {
-			var idle: proc::Process* = cast<proc::Process*>(g_pages.alloc(idle_pages));
+			var idle: proc::Thread* = cast<proc::Thread*>(g_pages.alloc(idle_pages));
 			var stack: u32 = g_pages.alloc(AP_STACK_PAGES);
 			if (idle == null or stack == 0) {
 				kernel_log("smp: no memory for core ", false); kernel_log(c, 10, true);
@@ -228,9 +234,9 @@ namespace smp {
 			if (not dr::cpu::trap_from_user(frame))
 				return;
 			enter(frame);
-			// The idle process: something may be Ready now.
-			if (proc::g_current == proc::g_idle) {
-				proc::g_current->frame = frame;
+			// The idle thread: something may be Ready now.
+			if (proc::g_thread == proc::g_idle) {
+				proc::g_thread->frame = frame;
 				proc::schedule();
 			}
 			leave(frame);

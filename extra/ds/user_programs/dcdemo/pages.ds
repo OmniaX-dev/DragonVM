@@ -298,3 +298,125 @@ sub build_borders(var page: ref dcurses::Panel) {
 		}
 	}
 }
+
+// Work in threads (std::Thread): the primes under a limit, counted by 1 to 4 threads at once, each
+// with its share of the numbers. A worker sets its ProgressBar itself (one of the setters that any
+// thread may call: dcurses's sync.ds) and posts that it is done: the handler runs in App.run's
+// thread, which shows the result. With more cores (a dragon2's cpu.cores), more threads take less time.
+const MAX_WORKERS: u32 = 4;
+const PRIMES_LIMIT: u32 = 60000;
+
+struct Job {
+	var first: u32 = 0;						// it looks at first, first + step, ... under PRIMES_LIMIT (odd numbers:
+	var step: u32 = 2;						// the jobs share them, as the even ones take no time; the first job counts 2)
+	var found: u32 = 0;
+	var done: bool = false;
+	var bar: dcurses::ProgressBar* = null;
+	var owner: Workers* = null;
+
+	sub run() -> i32 {
+		var total: u32 = (PRIMES_LIMIT - this->first + this->step - 1) / this->step;
+		var looked: u32 = 0;
+		if (this->first == 1)
+			this->found++;					// (2)
+		for (var n: u32 = this->first; n < PRIMES_LIMIT; n += this->step) {
+			if (is_prime(n))
+				this->found++;
+			looked++;
+			if (looked % 256 == 0)
+				this->bar->set_value(cast<i32>(looked * 100 / total));
+		}
+		this->bar->set_value(100);
+		this->done = true;
+		this->owner->app->post(*this->owner, Workers::finished);
+		return 0;
+	}
+	static sub is_prime(var n: u32) -> bool {		// (an odd n)
+		if (n < 3)
+			return false;
+		for (var d: u32 = 3; d * d <= n; d += 2) {
+			if (n % d == 0)
+				return false;
+		}
+		return true;
+	}
+};
+
+class Workers {
+	var app: dcurses::App* = null;
+	priv var m_count: dcurses::NumberEdit*;
+	priv var m_bars: dcurses::ProgressBar*[MAX_WORKERS];
+	priv var m_log: dcurses::LogView*;
+	priv var m_jobs: Job[MAX_WORKERS];
+	priv var m_threads: std::Thread[MAX_WORKERS];
+	priv var m_running: u32 = 0;			// (App.run's thread only)
+	priv var m_started: u32 = 0;			// its millis()
+
+	sub build(var page: ref dcurses::Panel, var the_app: ref dcurses::App) {
+		app = &the_app;
+		page.set_padding(2, 1);
+		page.set_gap(1);
+		var intro: std::String = "The primes under ";
+		intro.add(PRIMES_LIMIT).add(", counted by threads that run at the same time: each one sets its bar itself.");
+		page.add(std::new<dcurses::Label>(intro, dcurses::ThemeColors.Dim));
+		ref row = page.add_panel(dcurses::Layouts.Columns);
+		row.set_gap(2);
+		row.add(std::new<dcurses::Label>("Threads", dcurses::ThemeColors.Dim)).set_width(dcurses::fixed(8));
+		m_count = &row.add(std::new<dcurses::NumberEdit>(1, cast<i32>(MAX_WORKERS), cast<i32>(MAX_WORKERS)));
+		ref start = row.add(std::new<dcurses::Button>("Start"));
+		start.on_click(*this, Workers::start);
+		for (var i: u32 = 0; i < MAX_WORKERS; i++) {
+			m_bars[i] = &page.add(std::new<dcurses::ProgressBar>());
+			var name: std::String = "thread ";
+			m_bars[i]->set_label(name.add(i + 1));
+			m_bars[i]->set_gradient(dcurses::Gradient.new());
+		}
+		ref results = page.add_panel(dcurses::Layouts.Rows, "Results");
+		results.set_height(dcurses::part(1));
+		m_log = &results.add(std::new<dcurses::LogView>());
+		m_log->set_height(dcurses::part(1));
+	}
+	sub start() {
+		if (m_running > 0)
+			return;
+		var count: u32 = cast<u32>(m_count->value());
+		m_started = std::time::millis();
+		for (var i: u32 = 0; i < MAX_WORKERS; i++) {
+			m_bars[i]->set_value(0);
+			if (i >= count)
+				continue;
+			ref job = m_jobs[i];
+			job.first = 2 * i + 1;
+			job.step = 2 * count;
+			job.found = 0;
+			job.done = false;
+			job.bar = m_bars[i];
+			job.owner = this;
+			if (m_threads[i].start_with(job, Job::run) == std::Ok)
+				m_running++;
+		}
+		if (m_running < count)
+			m_log->add("a thread didn't start", dcurses::ThemeColors.Bad);
+	}
+	// (Posted by each job as it ends: an earlier one may have joined it already.)
+	sub finished() {
+		var joined: u32 = 0;
+		for (var i: u32 = 0; i < MAX_WORKERS; i++) {
+			if (m_threads[i].joinable() and m_jobs[i].done) {
+				m_threads[i].join();
+				m_running--;
+				joined++;
+			}
+		}
+		if (joined == 0 or m_running > 0)
+			return;
+		var found: u32 = 0;
+		var count: u32 = cast<u32>(m_count->value());
+		for (var i: u32 = 0; i < count; i++)
+			found += m_jobs[i].found;
+		var line: std::String = "";
+		line.add(count).add(count == 1 ? " thread:  " : " threads: ").add(found).add(" primes in ");
+		line.add(cast<f32>(std::time::millis() - m_started) / 1000.0, 2).add(" s");
+		m_log->add(line, dcurses::ThemeColors.Good);
+	}
+}

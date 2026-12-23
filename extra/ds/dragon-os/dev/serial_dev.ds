@@ -16,7 +16,7 @@
 
 namespace serial {
 	var g_owner: u32 = 0;						// the pid that has it open (0: none)
-	var g_reader: proc::Process* = null;		// the process blocked in Read (null: none)
+	var g_reader: proc::Thread* = null;			// the thread blocked in Read (null: none)
 	var g_read_buffer: u32 = 0;					// its buffer (checked when Read was called) ...
 	var g_read_size: u32 = 0;					// ... and size
 
@@ -52,8 +52,8 @@ namespace serial {
 		if (g_owner != p->pid)
 			return;
 		g_owner = 0;
-		if (g_reader == p)
-			g_reader = null;					// (it ended while it waited: process_exit)
+		if (g_reader != null and g_reader->process == p)
+			proc::wake(g_reader, cast<u32>(std::SystemErrors.Interrupted));	// (another of its threads closed it; wake clears g_reader)
 		*cast<u32*>(dr::SerialRegisters.Control) = dr::SerialControl.FlushRx;
 	}
 
@@ -68,7 +68,7 @@ namespace serial {
 			return cast<i32>(n);
 		if ((flags & std::fs::ReadFlags.NoWait) != 0)
 			return std::SystemErrors.WouldBlock;
-		g_reader = p;
+		g_reader = proc::g_thread;
 		g_read_buffer = buffer;
 		g_read_size = size;
 		proc::block_current(proc::BlockReason.Serial);		// doesn't return: wake_reader sets its rv

@@ -2,8 +2,8 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: libstd
-version: 0.9.0-1
+version: 0.10.0-1
 summary: The standard library of DragonOS programs
-depends: libcore >= 0.7
+depends: libcore >= 0.8
 install: lib/libstd.drl -> /lib/libstd.drl
 install: lib/guest/libstd.dlib -> /lib/libstd.dlib
