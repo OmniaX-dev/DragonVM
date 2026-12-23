@@ -5312,6 +5312,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
 | `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for |
+| `tests/dragonos/run_tests.sh` | DragonOS itself, booted headless from a copy of the build's disk: pipes between processes, and `#!` scripts. It needs the guest software (the `ds_env` target) |
 | `tests/arcane/run_tests.sh` | `dtools repo`: repositories made, changed and broken, source packages, and one read by a guest program |
 | `tests/arcane/rebuild.sh` | Every package's [source package](#arc-make/source-packages) built from its files, compared with the binary package: the same, byte for byte |
 | `bin/client_test` | The client's machine files and its list of machines |
@@ -6044,7 +6045,7 @@ A process is an entry of `g_processes`, a table with 256 slots. The important fi
 | `kernel_stack` | 2 pages, where system calls and interrupts run while it's the current process |
 | `rv` | The result its pending system call will return |
 | `block`, `wake_time`, `wait_pid`… | What it's waiting for |
-| `files` | 16 [file descriptors](#os-vfs) |
+| `files` | 32 [file descriptors](#os-vfs) |
 | `cwd` | Its working directory |
 | `env`, `env_size` | Its [environment variables](#std-env): a page, if it has any |
 | `random` | Its own random number generator |
@@ -6073,6 +6074,27 @@ Stopping is separate from these states: a stopped process keeps its state, and j
 3. Builds the permission map. The program may read and write its own image, its stack, and its copies of library data; it may read the libraries' code and the trampoline page. Everything else, the devices included, is forbidden.
 4. Copies the arguments to the top of the new stack.
 5. Builds an interrupt frame on the new kernel stack, as if the process had been interrupted right before its first instruction: user mode, its own stack pointer, and the trampoline as the return address. From here on it's `Ready`, and its first run is no different from any other.
+
+## Scripts: `#!`
+
+Before any of that, `Spawn` looks at the file's first bytes. A file that starts with `#!` is a script, and the program named on that line runs instead, with the script as its argument:
+
+```text
+/home/hello.w:      #!/bin/wingsh
+                    echo Hello
+./hello.w a b       starts /bin/wingsh with: /home/hello.w a b
+```
+
+The line may have one argument after the program, which then comes first. Everything after the program's name counts as that one argument, spaces included, as on Linux: `#!/bin/prog -x -y` gives `-x -y` as one argument. The script's path is the one `Spawn` was given, made absolute. The program's own path may be relative, to the caller's working directory.
+
+| | |
+|---|---|
+| The line, with its end, is longer than 128 bytes | `TooLong` |
+| `#!` with nothing after it | `NotAFile` |
+| The program isn't there | `NotFound` |
+| The program is a script too | Refused, as any file that isn't a DRX is (`FileTooSmall`, `InvalidMagic`): scripts can't start each other in a circle |
+
+A `\r` before the line's end is dropped, so a script written on Windows still works. The file must be readable: whether it's executable isn't checked (there's no such permission yet).
 
 ::: The trampoline
 One page that all processes can read. It contains a few instructions, written there by the kernel:
@@ -6256,8 +6278,26 @@ Descriptors 0, 1 and 2 are always [stdin, stdout and stderr](#os-tty). `Open` ne
 | `/dev/version`, `/dev/cmdline`, `/dev/cpu`, `/dev/stat` | `Open` | ✓ | | | |
 | A web request | `NetOpen` | ✓ | | | ✓ |
 | A hash | `HashOpen` | ✓ digest | ✓ data | | |
+| A [pipe](#os-vfs/pipes) | `Pipe` | ✓ the read end | ✓ the write end | | |
 
 The combinations without a mark give `NotSupported`, or `IsDir` on a directory.
+
+## Pipes
+
+`Pipe` gives two descriptors: what's written to the second (the *write end*) can be read from the first (the *read end*), in the same order. Between them there's a buffer of 4 KiB (`dev/pipe_dev.ds`; at most 64 pipes at once). That's how a shell's `a | b` works: `a` gets the write end as its stdout, `b` the read end as its stdin, through `Spawn`'s [Stdio flag](#os-calls/spawn-s-flags).
+
+| | |
+|---|---|
+| Reading, with something in the buffer | Gives what's there, up to the size asked for |
+| Reading an empty pipe | Waits until something is written. `WouldBlock` with the flag that doesn't wait |
+| Reading, when no write end is open anywhere | 0, the end of the file, once the buffer is empty |
+| Writing, with room | Puts it in, and wakes a reader that waits |
+| Writing more than there's room for | Waits until readers have made room, and returns when all of it is in |
+| Writing, when no read end is open anywhere | `BrokenPipe`. A write that had already put some in returns how much |
+
+An end stays open as long as any process has a descriptor for it: a child that gets it shares it, as with any [stdio](#os-tty). So a reader sees the end only when *every* descriptor of the write end is closed, the one of the shell that made the pipe too. That's why the shell closes its own copies of both ends right after the `Spawn`s.
+
+Nothing is polled. A `Read` wakes a writer that waits for room, a `Write` wakes a reader, and closing an end wakes both. A process that waits for a pipe is shown as `pipe` in [`top`](#os-list/top).
 
 ## Paths
 
@@ -6290,7 +6330,7 @@ What's different from a single file system:
 
 ### /dev/version
 
-One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.9.0`.
+One line of text: the version of the kernel that is running. `cat /dev/version` shows `DragonOS 0.10.0`.
 
 The version is `KERNEL_RELEASE` in `extra/ds/dragon-os/core/version.ds`. Raise it when the kernel changes, and the version in `extra/ds/dragon-os/package.txt` with it: the build stops if they aren't the same. It's also the kernel's file name in [`/boot/kernels`](#arc/the-kernel). The kernel also shows it when it starts and on the panic screen, and it's in the [live image's](#os-live) name.
 
@@ -6543,7 +6583,7 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | 16–23 | | for its stdout |
 | 24–31 | | for its stderr |
 
-Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed descriptor `BadHandle`.
+Files, `/dev/tty` and [pipes](#os-vfs/pipes) can be given. Another device is `NotSupported`, a closed descriptor `BadHandle`.
 :::
 
 ## Memory
@@ -6575,6 +6615,7 @@ Files and `/dev/tty` can be given. Another device is `NotSupported`, a closed de
 | `0x0406` | `FStat` | descriptor, `FileInfo*` | 0 | `fs::fstat` |
 | `0x0407` | `Stat` | path, `FileInfo*` | 0 | `fs::stat` |
 | `0x0408` | `Ioctl` | descriptor, [command](#os-ioctl), argument | depends on the command | `fs::ioctl` |
+| `0x0409` | `Pipe` | `u32[2]*`: where the two descriptors go | 0; the read end's descriptor in the first word, the write end's in the second. Since kernel 0.10.0 | `fs::pipe` |
 
 ## Directories
 
@@ -6656,7 +6697,7 @@ struct SysInfo {                        // 36 bytes
 struct ProcessInfo {                    // 52 bytes
     var pid: u32;           var parent: u32;
     var state: u8;                      // ProcessStates: 1 New, 2 Ready, 3 Running, 4 Blocked, 5 Zombie
-    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty
+    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe
     var stopped: u8;        var reserved: u8;
     var exit_code: i32;                 // a zombie's
     var pages: u32;                     // the memory it holds
@@ -6907,7 +6948,7 @@ while (running) {
 | | |
 |---|---|
 | `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs the shell |
-| `/bin/wingsh` | The [shell](#os-shell) |
+| `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)` |
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
@@ -7341,22 +7382,29 @@ Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a
 `wingsh` is what you see when DragonOS has started. It waits for a line, and does what it says:
 
 ```text
-/home > fetch example.org
+/home > ls /bin | less
+/home > cd /home/src && ls *.ds
+/home > alias .. "cd .."
 /home > snake
-[1] suspended: snake   (fg goes on with it)
+[1] suspended: snake   (fg goes on with it, bg lets it run on its own)
 /home > fg
 ```
 
-It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line. When one goes wrong, the message says where: `wingsh: t.sh:2: nosuch: there is no such command`.
+It's a small one on purpose: something to build on. `wingsh <file>` runs the commands in a file, one a line, and `wingsh -c "command"` runs one line. When one goes wrong, the message says where: `wingsh: t.w:2: nosuch: there is no such command`.
+
+A file whose first line is `#!/bin/wingsh` is a [script](#os-processes/scripts): `./build.w` starts it, as if `wingsh build.w` had been typed. `chmod` isn't needed.
 
 ## The config file
 
-Before its first prompt, a shell that you type into runs `$HOME/config/wingsh/config.w` (`/home/config/wingsh/config.w`): commands, one a line, as if you had typed them. If it isn't there, the shell makes it, empty, with its folders. `wingsh <file>` doesn't run it.
+Before its first prompt, a shell that you type into runs `$HOME/config/wingsh/config.w` (`/home/config/wingsh/config.w`): commands, one a line, as if you had typed them. If it isn't there, the shell makes it, with its folders, and with one line: `alias less cat`. `wingsh <file>` doesn't run it.
 
 ```text
 # /home/config/wingsh/config.w
 set PATH=/bin:/home/bin
 set WINGSH_DISABLE_WELCOME=1      # no "type help for the commands."
+alias less cat
+alias .. "cd .."
+alias ll "ls -l"
 cd /home/projects
 ```
 
@@ -7404,32 +7452,92 @@ Spaces and other special characters in a name get a `\`, or none if you started 
 
 | | |
 |---|---|
-| `cd [dir]`, `pwd` | Changes the working directory (without a directory: `$HOME`), and shows it |
+| `cd [dir]`, `pwd` | Changes the working directory (without a directory: `$HOME`), and shows it. `cd -` goes back to the one before, and says which |
 | `echo …` | Shows the words |
 | `set`, `set NAME=value`, `unset NAME` | The [environment variables](#std-env). `NAME=value` alone works too. All of them are passed on to the programs |
-| `jobs`, `fg [number]` | The programs [suspended](#os-jobs) with Ctrl+F1, and going on with one |
+| `alias name text`, `alias`, `unalias name` | An [alias](#os-shell/aliases), all of them, and one less |
+| `type name` | What runs for that command: an alias, one of the shell's own, or which program |
+| `source file` | Runs the lines of a file in this shell: a `cd`, a variable or an alias in it stays |
+| `jobs`, `fg [number]`, `bg [number]` | The [jobs](#os-shell/jobs), one in the foreground again, and a suspended one running on its own |
 | `history` | The commands typed before |
+| `true`, `false` | Nothing, with the status 0 and 1 (for `&&` and `||`) |
 | `clear`, `help` | |
-| `exit [status]` | Or Ctrl+D. Ends the suspended programs too, after a warning |
+| `exit [status]` | Or Ctrl+D. Ends the jobs too, after a warning |
 
 Any other word is a program. A name with a `/` in it is a path. Any other is looked for in the directories of `$PATH`, which are separated by `:`.
 
-## What a line may contain
+## Pipelines and lists
 
 | | |
 |---|---|
-| `"two words"` | One word. `$NAME` still works in it |
+| `a \| b \| c` | They start together. What `a` writes, `b` reads, through a [pipe](#os-vfs/pipes). The status is `c`'s |
+| `a ; b` | One after the other |
+| `a && b` | `b` only if `a` went well (its status is 0) |
+| `a \|\| b` | `b` only if it didn't |
+| `not a`, `! a` | The status turned around: 1 if `a` went well, 0 if it didn't |
+| `a &` | `a` runs on its own, as a [job](#os-shell/jobs). The shell goes on at once |
+
+`false && echo yes || echo no` says `no`: a pipeline that is skipped leaves the status as it was. The last program of a pipeline gets the keyboard, so `ls /bin | less` pages, and Ctrl+F1 suspends the whole pipeline as one job.
+
+The shell's own commands work in a pipeline too (`history | less`, `alias | cat`), but they run in the shell itself, after the programs have started: `cd x | cat` does change the directory.
+
+## Words
+
+What the shell does with each word, when its command runs (so `cd src && ls *.ds` finds the files of `src`):
+
+| | |
+|---|---|
+| `"two words"` | One word. `$NAME` and `$(...)` still work in it |
 | `'$5'` | One word, exactly as it is |
 | `\c` | The character `c` as it is |
-| `$NAME`, `${NAME}` | The variable's value. Nothing if there's no such variable |
-| `$?` | What the last program returned. 0: all went well |
+| `$NAME`, `${NAME}` | The variable's value. Nothing if there's no such variable. Never cut into several words |
+| `$status`, `$?` | What the last command returned. 0: all went well |
+| `$(command)` | What the command writes, without the line ends at its end. Each line becomes a word, unless it's in quotes |
+| `~`, `~/notes.txt` | At the start of a word: `$HOME` |
+| `*`, `?` | Any text, any one character: `*.txt` becomes the files that fit, in order. Names that start with a `.` only when the word does too. If nothing fits, the word stays as it is |
+| `# …` | At the start of a word: a comment |
+
+`$(...)` runs in a new shell (`wingsh -c`), so the shell's own commands work in it, but a `cd` in it doesn't change this shell's directory. Its status becomes `$status`.
+
+## Files
+
+| | |
+|---|---|
 | `< file` | The program reads from the file |
 | `> file`, `>> file` | Its stdout goes to the file: a new one, or at the end |
 | `2> file`, `2>> file` | The same for its stderr |
-| `# …` | A comment |
+| `2>&1` | Its stderr goes where its stdout goes: `make 2>&1 \| less` |
+| `>&2` | Its stdout goes where its stderr goes |
+| `> file` alone | An empty file |
 
-Put addresses with `&` in quotes: `fetch "https://example.org/?a=1&b=2"`.
+Put addresses with `&` or `?` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 
+## Aliases
+
+`alias .. "cd .."` makes `..` a command that stands for `cd ..`. `alias ll=ls -l` works too. Only the first word of a command is replaced, and only when it's a plain name, not in quotes. The text may have several commands in it (`alias up "arc -u && arc -U"`), and more words can follow: `ll /bin` is `ls -l /bin`. Inside its own text an alias isn't replaced again, so `alias ls "ls -l"` works.
+
+Aliases belong to the shell: put them in the [config file](#os-shell/the-config-file) to have them every time. `alias` alone lists them, as lines that make them again.
+
+## Jobs
+
+A job is a pipeline that runs without the shell waiting for it: started with `&`, or suspended with Ctrl+F1.
+
+```text
+/home > tar -cf all.tar /home/src &
+[1] tar -cf all.tar /home/src &
+/home > cat | cat
+[2] suspended: cat | cat
+/home > jobs
+[1] running:   tar -cf all.tar /home/src
+[2] suspended: cat | cat
+/home >
+[1] done: tar -cf all.tar /home/src
+```
+
+Before each prompt, the shell says which jobs have ended (`done`, and the status if it isn't 0). `fg` puts one in the foreground again, `bg` lets a suspended one run on its own. A job's programs still write to the screen, but they get no keys: a line they read waits until they are in the foreground. Ctrl+F2 ends the program that has the keyboard, and in a pipeline the next one then gets it.
+
+| | |
+|---|---|
 ::: $? of the shell itself
 | | |
 |---|---|
@@ -7441,13 +7549,14 @@ Put addresses with `&` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 :::
 
 ::: How it's written
-`extra/ds/user_programs/wingsh`. `edit.ds` is where a command is typed: it reads the keys, draws the line and Tab's list, and has the history. `complete.ds` finds what Tab offers. Then the line goes through three files:
+`extra/ds/user_programs/wingsh`. `edit.ds` is where a command is typed: it reads the keys, draws the line and Tab's list, and has the history. `complete.ds` finds what Tab offers. Then the line goes through these files:
 
-1. `parse.ds` turns the text into a `Command`: its words, and the files.
-2. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`, and its name to `BUILTINS`.
-3. `run.ds` finds a program, starts it in the foreground, and waits for it.
+1. `parse.ds` turns the text into tokens: the words as they were typed, with the aliases replaced, and `|`, `&&`, `<`… `execute` in `main.ds` goes through the pipelines.
+2. `expand.ds` expands a command's words when it runs: quotes, variables, `$(...)`, `~` and `*`.
+3. `run.ds` makes the pipes, opens the files, starts the programs (the last one in the foreground), runs the shell's own commands, and waits. It also has the jobs.
+4. `builtins.ds` has the shell's own commands. To add one, write its sub, and add a line to `run_builtin` and to `do_help`, and its name to `BUILTINS`.
 
-`main.ds` has the loop, and at its top a list of what's missing (pipes, `&`, `*`, `;` and conditions) and where each would go.
+`tests/dragonos/shell.w` tries most of it in a booted DragonOS.
 :::
 </script>
 
@@ -9259,6 +9368,24 @@ std::fs::close(fd);
 | `truncate(fd, size)` | |
 | `stat(path, info)`, `fstat(fd, info)` | [`FileInfo`](#os-calls/the-structs): type, size, times… |
 | `ioctl(fd, command, argument)` | For [devices](#os-ioctl) |
+| `pipe(read_fd, write_fd)` | A [pipe](#os-vfs/pipes): what's written to `write_fd` is read from `read_fd`. Since kernel 0.10.0 |
+
+```ds
+// ls | cat: ls writes into the pipe, cat reads from it
+var rd: i32 = -1;
+var wr: i32 = -1;
+std::fs::pipe(rd, wr);
+var to: std::Stdio;
+to.out = wr;
+var from: std::Stdio;
+from.in = rd;
+var ls: i32 = std::spawn("/bin/ls", args, to);
+var cat: i32 = std::spawn("/bin/cat", none, from);
+std::fs::close(rd);                     // cat sees the end only when every write end is closed
+std::fs::close(wr);
+std::wait(ls);
+std::wait(cat);
+```
 
 ## Opening
 
@@ -9552,7 +9679,8 @@ std::wait(pid, code);
 | | |
 |---|---|
 | `spawn(path, foreground)`, `spawn(path, args, foreground)` | Starts a program, and returns its pid at once |
-| `spawn(path, args, io, foreground)` | The same, with other descriptors for its [stdin, stdout and stderr](#os-tty): a `std::Stdio` with `in`, `out` and `err` |
+| `spawn(path, args, io, foreground)` | The same, with other descriptors for its [stdin, stdout and stderr](#os-tty): a `std::Stdio` with `in`, `out` and `err`. Files, `/dev/tty` and [pipes](#os-vfs/pipes) |
+| A [`#!` script](#os-processes/scripts) as `path` | Starts the program its first line names, with the script's path before `args` |
 | `wait(pid)`, `wait(pid, code)` | Until it ends. −1: any child. Returns the pid |
 | `wait(pid, code, stopped)` | Also returns when it's [suspended](#os-jobs) |
 | `kill(pid, code)`, `stop(pid)`, `resume(pid)` | Itself and its descendants only |
@@ -10430,6 +10558,7 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −45 | `CrossDevice` | `rename` or `link` from one [file system](#os-vfs/mounts) to another. Copy it instead |
 | −46 | `Ambiguous` | `mount`: more than one partition has that label |
 | −47 | `NoDisk` | The machine has no disk with that number |
+| −48 | `BrokenPipe` | Writing to a [pipe](#os-vfs/pipes) whose read end nobody has open any more |
 
 ## SystemErrors: general
 

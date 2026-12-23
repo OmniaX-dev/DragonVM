@@ -1,25 +1,45 @@
-// parse.ds - a line of text into a Command.
+// parse.ds - a line of text into tokens: words, and what joins them.
 //
-// Words are separated by spaces. What is special in them:
+// A line is pipelines, joined by:
+//     a ; b             b after a
+//     a && b            b only when a went well (its status is 0)
+//     a || b            b only when a didn't
+//     a &               a runs on its own (a job), the shell goes on at once
+// A pipeline is commands joined by |: "a | b | c" start together, a's stdout is b's stdin, and the
+// status is c's. "not a" (or "! a") turns the status around: 0 for anything else, 1 for 0.
+//
+// Words are separated by spaces. What is special in them (expand.ds does it, when the command runs):
 //     'text'            as it is, spaces too
-//     "text"            the same, but $NAME and \ still work in it
+//     "text"            the same, but $NAME, $(...) and \ still work in it
 //     \c                the character c as it is
-//     $NAME  ${NAME}    the variable's value (nothing when there is none); $? the last status. The
-//                       value is never cut into several words, even without the quotes
+//     $NAME  ${NAME}    the variable's value (nothing when there is none). The value is never cut
+//                       into several words, even without the quotes
+//     $status  $?       the last command's status
+//     $(command)        what the command writes to stdout (without the line end at its end). Each
+//                       line is a word, unless it is in quotes
+//     ~                 at the start of a word: $HOME (~/notes.txt)
+//     *  ?             any text, any character: the files whose names fit, in order (*.txt). When
+//                       none fits, the word stays as it is
 //     # ...             at the start of a word: a comment, up to the end of the line
-//     < file            the program's stdin comes from the file
+// And the files of a command:
+//     < file            its stdin comes from the file
 //     > file  >> file   its stdout goes to the file (a new one, or added at the end)
 //     2> file  2>> file the same for its stderr
+//     2>&1              its stderr goes where its stdout goes (a file, the next command of a |)
+//     >&2               its stdout goes where its stderr goes
+//
+// Aliases (builtins.ds: alias .. "cd ..") are replaced here, while the line becomes tokens: only a
+// command's first word, when it is a plain name, and never inside its own text.
 
-struct Command {
-	var words: std::Vector<std::String>;		// the command and its arguments
-	var in: std::String;						// the files ("": the shell's own)
-	var out: std::String;
-	var err: std::String;
-	var append_out: bool = false;
-	var append_err: bool = false;
-
-	sub has_files() -> bool { return not this->in.empty() or not this->out.empty() or not this->err.empty(); }
+enum TokenKinds: u8 {
+	Word,
+	Pipe, And, Or, Semicolon, Background,			// between commands
+	In, Out, Append, Err, ErrAppend,				// a file: the next token is its name
+	ErrToOut, OutToErr								// 2>&1, >&2
+}
+struct Token {
+	var kind: TokenKinds;
+	var text: std::String;							// a Word's text, as it was typed (quotes and all)
 };
 
 inline sub is_space(var c: u8) -> bool { return c == ' ' or c == '\t'; }
@@ -27,75 +47,67 @@ inline sub is_space(var c: u8) -> bool { return c == ' ' or c == '\t'; }
 sub is_special(var c: u8) -> bool {
 	return c == '<' or c == '>' or c == '|' or c == '&' or c == ';';
 }
+inline sub ends_pipeline(var kind: TokenKinds) -> bool {
+	return kind == TokenKinds.And or kind == TokenKinds.Or or kind == TokenKinds.Semicolon or kind == TokenKinds.Background;
+}
+inline sub is_file_token(var kind: TokenKinds) -> bool { return kind >= TokenKinds.In and kind <= TokenKinds.ErrAppend; }
 
-// The variable at line[i], which is just after the '$': its value is added to word, and i goes
-// past its name. A '$' without a name after it is just a '$'. false: a "${" without its "}".
-sub parse_variable(var line: const ref std::String, var i: ref u32, var status: i32, var word: ref std::String) -> bool {
-	if (i < line.len() and line[i] == '?') {
-		i++;
-		word.add(status);
-		return true;
-	}
-	var braces: bool = i < line.len() and line[i] == '{';
-	if (braces)
-		i++;
-	var name: std::String;
+// line[from] is just after a "$(" (or a "("): where its ")" is, past what is in quotes and in
+// other ( ). -1: there is none.
+sub find_close(var line: const ref std::String, var from: u32) -> i32 {
+	var depth: u32 = 1;
+	var quote: u8 = 0;
+	var i: u32 = from;
 	while (i < line.len()) {
-		name.addChar(line[i]);
-		if (not std::env::is_name(name)) {		// (this character isn't part of it any more)
-			name.substr(0, cast<i32>(name.len()) - 1);
-			break;
+		var c: u8 = line.at(i);
+		if (c == '\\' and quote != '\'')
+			i++;								// (the next one is as it is)
+		else if (quote != 0) {
+			if (c == quote)
+				quote = 0;
+		}
+		else if (c == '\'' or c == '"')
+			quote = c;
+		else if (c == '(')
+			depth++;
+		else if (c == ')') {
+			depth--;
+			if (depth == 0)
+				return cast<i32>(i);
 		}
 		i++;
 	}
-	if (braces) {
-		if (i >= line.len() or line[i] != '}')
-			return false;
-		i++;
-	}
-	if (name.empty()) {
-		if (not braces)
-			word.addChar('$');
-		return true;
-	}
-	var value: std::String;
-	if (std::env::get(name, value))
-		word.add(value);
-	return true;
+	return -1;
 }
 
-// The word that starts at line[i] into word; i goes past it. quoted: some of it was in quotes (so
-// it counts even when it is empty: ""). false: problem says why.
-sub parse_word(var line: const ref std::String, var i: ref u32, var status: i32, var word: ref std::String, var quoted: ref bool, var problem: ref std::String) -> bool {
-	word.clear();
-	quoted = false;
-	var quote: u8 = 0;							// the quote we are in (0: none)
+// The word at line[i]: i goes past it. false: problem says why (a quote or a $( that isn't closed).
+sub scan_word(var line: const ref std::String, var i: ref u32, var problem: ref std::String) -> bool {
+	var quote: u8 = 0;
 	while (i < line.len()) {
-		var c: u8 = line[i];
+		var c: u8 = line.at(i);
 		if (quote == 0 and (is_space(c) or is_special(c)))
 			break;
-		i++;
-		if (quote != 0 and c == quote)
-			quote = 0;
-		else if (quote == 0 and (c == '\'' or c == '"')) {
-			quote = c;
-			quoted = true;
+		if (c == '\\' and quote != '\'') {
+			i += 2;
+			continue;
 		}
-		else if (quote == '\'')
-			word.addChar(c);
-		else if (c == '\\' and i < line.len()) {
-			word.addChar(line[i]);
-			i++;
-		}
-		else if (c == '$') {
-			if (not parse_variable(line, i, status, word)) {
-				problem = "a ${ without its }";
+		if (c == '$' and quote != '\'' and i + 1 < line.len() and line.at(i + 1) == '(') {
+			var close: i32 = find_close(line, i + 2);
+			if (close < 0) {
+				problem = "a $( without its )";
 				return false;
 			}
+			i = cast<u32>(close) + 1;
+			continue;
 		}
-		else
-			word.addChar(c);
+		if (quote == 0 and (c == '\'' or c == '"'))
+			quote = c;
+		else if (quote != 0 and c == quote)
+			quote = 0;
+		i++;
 	}
+	if (i > line.len())
+		i = line.len();							// (a \ at the very end)
 	if (quote != 0) {
 		problem = "a quote isn't closed";
 		return false;
@@ -103,62 +115,157 @@ sub parse_word(var line: const ref std::String, var i: ref u32, var status: i32,
 	return true;
 }
 
-// The whole line. status: the last command's, for $?. false: it can't be understood, problem says why.
-sub parse_line(var line: const ref std::String, var status: i32, var command: ref Command, var problem: ref std::String) -> bool {
-	var i: u32 = 0;
-	while (true) {
-		while (i < line.len() and is_space(line[i]))
-			i++;
-		if (i >= line.len() or line[i] == '#')
-			return true;
+// A plain name: what an alias can be (no quotes, $, \, ... in it).
+sub is_plain_name(var word: const ref std::String) -> bool {
+	if (word.empty())
+		return false;
+	for (var i: u32 = 0; i < word.len(); i++) {
+		var c: u8 = word.at(i);
+		if (is_space(c) or is_special(c) or c == '\'' or c == '"' or c == '\\' or c == '$' or c == '#' or c == '*' or c == '?' or c == '(' or c == ')' or c == '=')
+			return false;
+	}
+	return true;
+}
 
-		// < > >> 2> 2>>: the next word is a file's name
-		var to_err: bool = line[i] == '2' and i + 1 < line.len() and line[i + 1] == '>';
-		if (to_err)
-			i++;
-		if (line[i] == '<' or line[i] == '>') {
-			var input: bool = line[i] == '<';
-			var append: bool = false;
-			i++;
-			if (not input and i < line.len() and line[i] == '>') {
-				append = true;
+// A line into tokens, the aliases replaced. One for each line (aliases come back here, with their
+// own text: a new Tokenizer each).
+struct Tokenizer {
+	var tokens: std::Vector<Token>;
+	var problem: std::String;
+	priv var command_start: bool = true;		// the next word is a command's first (an alias may be)
+	priv var after_file: bool = false;			// the next word is a file's name
+	priv var used: std::Vector<std::String>;	// the aliases being replaced now (not again inside themselves)
+
+	priv sub add(var kind: TokenKinds) {
+		var token: Token;
+		token.kind = kind;
+		this->tokens.push(token);
+	}
+	priv sub add_word(var text: const ref std::String) {
+		var token: Token;
+		token.kind = TokenKinds.Word;
+		token.text = text;
+		this->tokens.push(token);
+	}
+
+	// The text's tokens, after the ones there are. false: problem says why.
+	sub add_text(var shell: ref Shell, var line: const ref std::String) -> bool {
+		var i: u32 = 0;
+		while (true) {
+			while (i < line.len() and is_space(line.at(i)))
 				i++;
+			if (i >= line.len() or line.at(i) == '#')
+				return true;
+			var c: u8 = line.at(i);
+			var next: u8 = i + 1 < line.len() ? line.at(i + 1) : 0;
+			var kind: TokenKinds = TokenKinds.Word;
+			var length: u32 = 1;
+			if (c == '|' and next == '|')			{ kind = TokenKinds.Or; length = 2; }
+			else if (c == '|')						kind = TokenKinds.Pipe;
+			else if (c == '&' and next == '&')		{ kind = TokenKinds.And; length = 2; }
+			else if (c == '&')						kind = TokenKinds.Background;
+			else if (c == ';')						kind = TokenKinds.Semicolon;
+			else if (c == '<')						kind = TokenKinds.In;
+			else if (c == '>' and next == '>')		{ kind = TokenKinds.Append; length = 2; }
+			else if (c == '>' and next == '&' and i + 2 < line.len() and line.at(i + 2) == '2') { kind = TokenKinds.OutToErr; length = 3; }
+			else if (c == '>')						kind = TokenKinds.Out;
+			else if (c == '2' and next == '>') {
+				var third: u8 = i + 2 < line.len() ? line.at(i + 2) : 0;
+				if (third == '&' and i + 3 < line.len() and line.at(i + 3) == '1')	{ kind = TokenKinds.ErrToOut; length = 4; }
+				else if (third == '>')												{ kind = TokenKinds.ErrAppend; length = 3; }
+				else																{ kind = TokenKinds.Err; length = 2; }
 			}
-			while (i < line.len() and is_space(line[i]))
-				i++;
-			var file: std::String;
-			var file_quoted: bool = false;
-			if (not parse_word(line, i, status, file, file_quoted, problem))
+			if (kind != TokenKinds.Word) {
+				if (this->after_file) {
+					this->problem = "a file's name is missing after < or >";
+					return false;
+				}
+				this->add(kind);
+				i += length;
+				this->after_file = is_file_token(kind);
+				if (kind == TokenKinds.Pipe or ends_pipeline(kind))
+					this->command_start = true;
+				continue;
+			}
+
+			var start: u32 = i;
+			if (not scan_word(line, i, this->problem))
 				return false;
-			if (file.empty()) {
+			var word: std::String = line.new_substr(start, cast<i32>(i));
+			if (this->after_file) {
+				this->after_file = false;
+				this->add_word(word);
+				continue;
+			}
+			if (this->command_start and (word == "not" or word == "!")) {
+				this->add_word(word);				// (the pipeline's: execute looks for it; a command still comes)
+				continue;
+			}
+			if (this->command_start and is_plain_name(word) and not this->used.contains(word)) {
+				var value: std::String;
+				if (find_alias(shell, word, value)) {
+					this->used.push(word);
+					var ok: bool = this->add_text(shell, value);
+					this->used.pop();
+					if (not ok)
+						return false;
+					continue;
+				}
+			}
+			this->command_start = false;
+			this->add_word(word);
+		}
+		return true;
+	}
+};
+
+// The whole line, checked: every pipeline has a command, and every |, && and || has one after it.
+// false: problem says why.
+sub tokenize(var shell: ref Shell, var line: const ref std::String, var out: ref std::Vector<Token>, var problem: ref std::String) -> bool {
+	var tokenizer: Tokenizer;
+	if (not tokenizer.add_text(shell, line)) {
+		problem = tokenizer.problem;
+		return false;
+	}
+	out.copy_from(tokenizer.tokens);
+	var words: u32 = 0;							// in the command so far (its files too)
+	for (var i: u32 = 0; i < out.size(); i++) {
+		var kind: TokenKinds = out[i].kind;
+		if (kind == TokenKinds.Word or is_file_token(kind) or kind == TokenKinds.ErrToOut or kind == TokenKinds.OutToErr) {
+			if (is_file_token(kind) and (i + 1 >= out.size() or out[i + 1].kind != TokenKinds.Word)) {
 				problem = "a file's name is missing after < or >";
 				return false;
 			}
-			if (input)
-				command.in = file;
-			else if (to_err) {
-				command.err = file;
-				command.append_err = append;
-			}
-			else {
-				command.out = file;
-				command.append_out = append;
-			}
+			if (kind == TokenKinds.Word and words == 0 and (out[i].text == "not" or out[i].text == "!"))
+				continue;						// (still no command)
+			words++;
 			continue;
 		}
-		if (is_special(line[i])) {
-			problem = "'";
-			problem.addChar(line[i]);
-			problem.add("' isn't supported yet (put it in quotes if it is part of a word)");
+		if (words == 0) {
+			problem = "a command is missing before ";
+			problem.add(token_name(kind));
 			return false;
 		}
-
-		var word: std::String;
-		var quoted: bool = false;
-		if (not parse_word(line, i, status, word, quoted, problem))
+		words = 0;
+		if ((kind == TokenKinds.Pipe or kind == TokenKinds.And or kind == TokenKinds.Or) and i + 1 >= out.size()) {
+			problem = "a command is missing after ";
+			problem.add(token_name(kind));
 			return false;
-		if (not word.empty() or quoted)			// (a lone $NOTHING isn't a word)
-			command.words.push(word);
+		}
+	}
+	if (words == 0 and not out.empty() and out.back().kind == TokenKinds.Word) {
+		problem = "a command is missing after ";
+		problem.add(out.back().text);			// ("not" alone)
+		return false;
 	}
 	return true;
+}
+
+sub token_name(var kind: TokenKinds) -> string {
+	if (kind == TokenKinds.Pipe) return "|";
+	if (kind == TokenKinds.And) return "&&";
+	if (kind == TokenKinds.Or) return "||";
+	if (kind == TokenKinds.Semicolon) return ";";
+	if (kind == TokenKinds.Background) return "&";
+	return "a file";
 }

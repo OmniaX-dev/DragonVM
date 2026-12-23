@@ -1,4 +1,5 @@
-// run.ds - running programs: finding them, their stdin / stdout / stderr, and the suspended ones.
+// run.ds - running a pipeline: its commands' words and files, the pipes between them, the programs
+// found and started, and the jobs (suspended with Ctrl+F1, or started with &).
 
 // $? for what isn't a program's own result (the numbers other shells use).
 const STATUS_OK: i32 = 0;
@@ -8,48 +9,122 @@ const STATUS_CANT_START: i32 = 126;
 const STATUS_NOT_FOUND: i32 = 127;
 const STATUS_FAULT: i32 = 128;				// and from here on: 128 + the fault that ended it
 
-// A program that Ctrl+F1 suspended. It is still there, in memory, and doesn't run.
+const MAX_STAGES: u32 = 16;					// commands in a pipeline (a pipe each between them: fds)
+
+// A pipeline that runs on its own: started with &, or suspended (Ctrl+F1). Its programs are still
+// there, in memory.
 struct Job {
-	var pid: u32 = 0;
-	var name: std::String;
+	var pids: u32[MAX_STAGES];				// its programs, in the pipeline's order ...
+	var done: bool[MAX_STAGES];				// ... and which of them have ended (and were waited for)
+	var count: u32 = 0;
+	var name: std::String;					// what was typed
+	var running: bool = false;				// false: suspended
+	var status: i32 = 0;					// the last command's, once it has ended
 };
 
-// The command's files, opened, into io (the others stay the shell's own). false: one of them can't
-// be (it was said why), and nothing is left open.
-sub open_files(var command: ref Command, var io: ref std::Stdio) -> bool {
-	const APPEND: u32 = std::fs::OpenMode.AppendFile;
-	const NEW: u32 = std::fs::OpenMode.NewFile;
-	if (not command.in.empty())
-		io.in = std::fs::open(command.in);
-	if (io.in < 0) {
-		complain(command.in, std::error_name(io.in));
-		return false;
-	}
-	if (not command.out.empty())
-		io.out = std::fs::open(command.out, command.append_out ? APPEND : NEW);
-	if (io.out < 0) {
-		complain(command.out, std::error_name(io.out));
-		close_files(io);
-		return false;
-	}
-	if (not command.err.empty())
-		io.err = std::fs::open(command.err, command.append_err ? APPEND : NEW);
-	if (io.err < 0) {
-		complain(command.err, std::error_name(io.err));
-		close_files(io);
-		return false;
+// A command of a pipeline, expanded: its words, and where its stdin, stdout and stderr go.
+struct Stage {
+	var words: std::Vector<std::String>;
+	var in: std::String;					// the files ("": the pipe, or the shell's own)
+	var out: std::String;
+	var err: std::String;
+	var append_out: bool = false;
+	var append_err: bool = false;
+	var err_to_out: bool = false;			// 2>&1
+	var out_to_err: bool = false;			// >&2
+	var builtin: bool = false;
+	var path: std::String;					// a program's file
+	var pid: i32 = 0;						// a program, once it was started
+	var io: std::Stdio;
+	var opened: i32[3];						// the fds the shell opened for it (files, pipe ends: -1 none)
+};
+
+// tokens[from, to) into a stage: its words expanded, its files' names too. false: problem says why.
+sub expand_stage(var shell: ref Shell, var tokens: const ref std::Vector<Token>, var from: u32, var to: u32, var stage: ref Stage, var problem: ref std::String) -> bool {
+	for (var i: u32 = from; i < to; i++) {
+		var kind: TokenKinds = tokens[i].kind;
+		if (kind == TokenKinds.ErrToOut) { stage.err_to_out = true; stage.out_to_err = false; continue; }
+		if (kind == TokenKinds.OutToErr) { stage.out_to_err = true; stage.err_to_out = false; continue; }
+		if (kind == TokenKinds.Word) {
+			if (not expand_word(shell, tokens[i].text, stage.words, problem))
+				return false;
+			continue;
+		}
+		// A file: its name is the next word, which must be one word
+		var names: std::Vector<std::String>;
+		i++;
+		if (not expand_word(shell, tokens[i].text, names, problem))
+			return false;
+		if (names.size() != 1 or names[0].empty()) {
+			problem = tokens[i].text;
+			problem.add(": isn't one file's name");
+			return false;
+		}
+		if (kind == TokenKinds.In)
+			stage.in = names[0];
+		else if (kind == TokenKinds.Out or kind == TokenKinds.Append) {
+			stage.out = names[0];
+			stage.append_out = kind == TokenKinds.Append;
+		}
+		else {
+			stage.err = names[0];
+			stage.append_err = kind == TokenKinds.ErrAppend;
+		}
 	}
 	return true;
 }
 
-// The program has its own copies: the shell's are closed as soon as it runs.
-sub close_files(var io: ref std::Stdio) {
-	if (io.in > 2)
-		std::fs::close(io.in);
-	if (io.out > 2)
-		std::fs::close(io.out);
-	if (io.err > 2)
-		std::fs::close(io.err);
+// The stage's files, opened, into its io (over the pipes it may have). false: one of them can't be
+// (it was said why).
+sub open_files(var stage: ref Stage) -> bool {
+	const APPEND: u32 = std::fs::OpenMode.AppendFile;
+	const NEW: u32 = std::fs::OpenMode.NewFile;
+	if (not stage.in.empty()) {
+		var fd: i32 = std::fs::open(stage.in);
+		if (fd < 0) {
+			complain(stage.in, std::error_name(fd));
+			return false;
+		}
+		replace_fd(stage, 0, fd);
+	}
+	if (not stage.out.empty()) {
+		var fd: i32 = std::fs::open(stage.out, stage.append_out ? APPEND : NEW);
+		if (fd < 0) {
+			complain(stage.out, std::error_name(fd));
+			return false;
+		}
+		replace_fd(stage, 1, fd);
+	}
+	if (not stage.err.empty()) {
+		var fd: i32 = std::fs::open(stage.err, stage.append_err ? APPEND : NEW);
+		if (fd < 0) {
+			complain(stage.err, std::error_name(fd));
+			return false;
+		}
+		replace_fd(stage, 2, fd);
+	}
+	if (stage.err_to_out)
+		stage.io.err = stage.io.out;
+	if (stage.out_to_err)
+		stage.io.out = stage.io.err;
+	return true;
+}
+// Its stdin (which 0), stdout (1) or stderr (2) is fd now: a pipe end it had is closed.
+sub replace_fd(var stage: ref Stage, var which: u32, var fd: i32) {
+	if (stage.opened[which] >= 0)
+		std::fs::close(stage.opened[which]);
+	stage.opened[which] = fd;
+	if (which == 0) stage.io.in = fd;
+	else if (which == 1) stage.io.out = fd;
+	else stage.io.err = fd;
+}
+// The shell's copies of the stage's fds, closed (a program has its own).
+sub close_files(var stage: ref Stage) {
+	for (var i: u32 = 0; i < 3; i++) {
+		if (stage.opened[i] >= 0)
+			std::fs::close(stage.opened[i]);
+		stage.opened[i] = -1;
+	}
 }
 
 // The program's file: a name with a '/' is a path already; any other is looked for in the
@@ -71,67 +146,279 @@ sub find_program(var name: const ref std::String, var out: ref std::String) -> b
 	return false;
 }
 
-// Starts the program in the foreground (the keyboard and the screen are its), and waits for it.
-sub run_program(var shell: ref Shell, var command: ref Command, var io: ref std::Stdio) {
-	const ref name = command.words[0];
-	var path: std::String;
-	if (not find_program(name, path)) {
-		complain(name, "there is no such command");
-		shell.status = STATUS_NOT_FOUND;
-		return;
-	}
-	var args: std::Vector<std::String>;			// (a program's argv starts at its first argument)
-	for (var i: u32 = 1; i < command.words.size(); i++)
-		args.push(command.words[i]);
-
-	// It gets the shell's working directory and environment variables by itself (the kernel copies them).
-	var pid: i32 = std::spawn(path, args, io, true);
-	if (pid < 0) {
-		complain(name, std::error_name(pid));
-		shell.status = STATUS_CANT_START;
-		return;
-	}
-	var job: Job;
-	job.pid = cast<u32>(pid);
-	job.name = name;
-	wait_for(shell, job);
+// spawn, in the foreground if it may be: a shell that isn't in the foreground itself (a script
+// started with &) can't give it.
+sub start_program(var path: const ref std::String, var args: const ref std::Vector<std::String>, var io: const ref std::Stdio, var foreground: bool) -> i32 {
+	var pid: i32 = std::spawn(path, args, io, foreground);
+	if (pid == std::ProcessErrors.NotPermitted and foreground)
+		pid = std::spawn(path, args, io, false);
+	return pid;
 }
 
-// Until the program ends (its result is the status), or Ctrl+F1 suspends it (then it is a job).
-// Either way the shell is in the foreground again: the kernel does that.
-sub wait_for(var shell: ref Shell, var job: const ref Job) {
-	var code: i32 = 0;
-	var stopped: bool = false;
-	var r: i32 = std::wait(cast<i32>(job.pid), code, stopped);
-	std::out.fg(std::video::Colors.White).bg(std::video::Colors.Black);		// (it may have left others)
-	if (r < 0) {
-		complain(job.name, std::error_name(r));
+// tokens[from, to): a pipeline (without its "not"). Its status is the last command's. background:
+// it is a job at once, the shell doesn't wait. text: what was typed (the job's name).
+sub run_pipeline(var shell: ref Shell, var tokens: const ref std::Vector<Token>, var from: u32, var to: u32, var background: bool, var text: const ref std::String) {
+	// 1. The commands, expanded (a $(...) runs now)
+	var stages: std::Vector<Stage>;
+	var problem: std::String;
+	var start: u32 = from;
+	for (var i: u32 = from; i <= to; i++) {
+		if (i < to and tokens[i].kind != TokenKinds.Pipe)
+			continue;
+		if (stages.size() == MAX_STAGES) {
+			complain("a pipeline has 16 commands at most", "");
+			shell.status = STATUS_BAD_LINE;
+			return;
+		}
+		var stage: Stage;
+		stage.opened[0] = -1;
+		stage.opened[1] = -1;
+		stage.opened[2] = -1;
+		if (not expand_stage(shell, tokens, start, i, stage, problem)) {
+			complain(problem, "");
+			shell.status = STATUS_BAD_LINE;
+			return;
+		}
+		stages.push(stage);
+		start = i + 1;
+	}
+	var n: u32 = stages.size();
+	if (n == 1 and stages[0].words.empty()) {		// only files ("> new.txt": made empty)
+		shell.status = open_files(stages[0]) ? STATUS_OK : STATUS_FAILED;
+		close_files(stages[0]);
+		return;
+	}
+
+	// 2. The pipes between them, then their own files (a "> file" wins over the pipe)
+	var ok: bool = true;
+	for (var k: u32 = 0; k + 1 < n and ok; k++) {
+		var rd: i32 = -1;
+		var wr: i32 = -1;
+		var r: i32 = std::fs::pipe(rd, wr);
+		if (r < 0) {
+			complain("|", std::error_name(r));
+			ok = false;
+			break;
+		}
+		stages[k].io.out = wr;
+		stages[k].opened[1] = wr;
+		stages[k + 1].io.in = rd;
+		stages[k + 1].opened[0] = rd;
+	}
+	for (var k: u32 = 0; k < n and ok; k++) {
+		if (stages[k].words.empty()) {
+			complain("a command of the pipeline has only files", "");
+			ok = false;
+		}
+		else
+			ok = open_files(stages[k]);
+	}
+	if (not ok) {
+		for (var k: u32 = 0; k < n; k++)
+			close_files(stages[k]);
 		shell.status = STATUS_FAILED;
 		return;
 	}
-	if (stopped) {
-		shell.jobs.push(job);
-		shell.status = STATUS_OK;
-		var n: std::String;
-		n.add(shell.jobs.size());
-		fresh_row();
-		std::out.fg(std::video::Colors.Yellow).print("[").print(n).print("] suspended: ").print(job.name);
-		std::out.fg(std::video::Colors.Gray).print("   (fg goes on with it)").nl().fg(std::video::Colors.White);
+
+	// 3. The programs, started: the last one in the foreground (it gets the keys: "ls | cat" pages)
+	var last_program: i32 = -1;
+	for (var k: u32 = 0; k < n; k++) {
+		stages[k].builtin = is_builtin(stages[k].words[0]);
+		if (not stages[k].builtin)
+			last_program = cast<i32>(k);
+	}
+	var last_status: i32 = STATUS_OK;				// the last command's, when it isn't a program that runs
+	var job: Job;
+	job.name = text;
+	for (var k: u32 = 0; k < n; k++) {
+		ref stage = stages[k];
+		if (stage.builtin)
+			continue;
+		const ref name = stage.words[0];
+		var status: i32 = STATUS_OK;
+		g_errors = stage.io.err;					// ("nope 2> errors.txt": what is wrong goes there)
+		if (not find_program(name, stage.path)) {
+			complain(name, "there is no such command");
+			status = STATUS_NOT_FOUND;
+		}
+		else {
+			var args: std::Vector<std::String>;	// (a program's argv starts at its first argument)
+			for (var i: u32 = 1; i < stage.words.size(); i++)
+				args.push(stage.words[i]);
+			// It gets the shell's working directory and environment variables by itself (the kernel copies them).
+			stage.pid = start_program(stage.path, args, stage.io, not background and cast<i32>(k) == last_program);
+			if (stage.pid < 0) {
+				complain(name, std::error_name(stage.pid));
+				status = STATUS_CANT_START;
+			}
+			else {
+				job.pids[job.count] = cast<u32>(stage.pid);
+				job.done[job.count] = false;
+				job.count++;
+			}
+		}
+		g_errors = 2;
+		if (k + 1 == n)
+			last_status = status;
+		close_files(stage);							// (the program has its own: a reader sees the end when the writers' are closed)
+	}
+
+	// 4. The shell's own commands, in order (their stdin is never read: closed at once, so what
+	// writes into it doesn't wait for a reader that never comes)
+	for (var k: u32 = 0; k < n; k++) {
+		if (stages[k].builtin and stages[k].opened[0] >= 0 and stages[k].in.empty()) {
+			std::fs::close(stages[k].opened[0]);
+			stages[k].opened[0] = -1;
+		}
+	}
+	for (var k: u32 = 0; k < n; k++) {
+		ref stage = stages[k];
+		if (not stage.builtin)
+			continue;
+		g_errors = stage.io.err;
+		var status: i32 = run_builtin(shell, stage.words, stage.io);
+		g_errors = 2;
+		if (k + 1 == n)
+			last_status = status;
+		close_files(stage);
+	}
+
+	// 5. Waited for (or a job at once)
+	var last_is_program: bool = last_program == cast<i32>(n) - 1 and stages[n - 1].pid > 0;
+	if (job.count == 0) {
+		shell.status = last_status;
 		return;
 	}
-	shell.status = code;
-	if (code > STATUS_FAULT) {
-		var why: std::String = "it crashed (fault ";
-		why.add(code - STATUS_FAULT).add(")");
-		complain(job.name, why);
+	if (background) {
+		job.running = true;
+		shell.jobs.push(job);
+		std::out.fg(std::video::Colors.Gray).print("[").print(shell.jobs.size()).print("] ").print(text).println(" &").fg(std::video::Colors.White);
+		shell.status = STATUS_OK;
+		return;
 	}
+	if (not wait_job(shell, job)) {
+		add_suspended(shell, job);
+		return;
+	}
+	shell.status = last_is_program ? job.status : last_status;
 }
 
-// Suspended jobs can't outlive the shell: they would stay in memory for good.
+// Until the job's programs have ended (the last one's code is its status: true), or Ctrl+F1 suspends
+// one of them (false: then the others are suspended too). The last one first, in the foreground;
+// then each that still runs gets the foreground while the shell waits for it.
+sub wait_job(var shell: ref Shell, var job: ref Job) -> bool {
+	var k: i32 = cast<i32>(job.count) - 1;
+	while (k >= 0) {
+		if (job.done[k]) {
+			k--;
+			continue;
+		}
+		var pid: u32 = job.pids[k];
+		give_foreground(shell, pid);				// (the first one has it already: NotPermitted, nothing changes)
+		var code: i32 = 0;
+		var stopped: bool = false;
+		var r: i32 = std::wait(cast<i32>(pid), code, stopped);
+		std::out.fg(std::video::Colors.White).bg(std::video::Colors.Black);		// (it may have left others)
+		if (r >= 0 and stopped) {
+			for (var i: u32 = 0; i < job.count; i++) {
+				if (not job.done[i] and job.pids[i] != pid)
+					std::stop(job.pids[i]);
+			}
+			job.running = false;
+			return false;
+		}
+		job.done[k] = true;
+		if (r < 0)
+			code = STATUS_FAILED;
+		if (k == cast<i32>(job.count) - 1)
+			job.status = code;
+		if (code > STATUS_FAULT) {
+			var why: std::String = "it crashed (fault ";
+			why.add(code - STATUS_FAULT).add(")");
+			complain(job.name, why);
+		}
+		k--;
+	}
+	return true;
+}
+
+// The foreground to pid, if the shell has it (it is its own child).
+sub give_foreground(var shell: ref Shell, var pid: u32) {
+	if (shell.video < 0)
+		shell.video = std::fs::open("/dev/video");	// (reading is enough to name one of our own programs)
+	if (shell.video >= 0)
+		std::video::set_foreground(shell.video, pid);
+}
+
+sub add_suspended(var shell: ref Shell, var job: ref Job) {
+	shell.jobs.push(job);
+	shell.status = STATUS_OK;
+	fresh_row();
+	std::out.fg(std::video::Colors.Yellow).print("[").print(shell.jobs.size()).print("] suspended: ").print(job.name);
+	std::out.fg(std::video::Colors.Gray).print("   (fg goes on with it, bg lets it run on its own)").nl().fg(std::video::Colors.White);
+}
+
+// Before each prompt: the jobs that run on their own and have ended, waited for and said.
+sub check_jobs(var shell: ref Shell) {
+	var running: bool = false;
+	for (const ref job in shell.jobs) {
+		if (job.running)
+			running = true;
+	}
+	if (not running)
+		return;
+	var list: std::Vector<std::ProcessInfo>;
+	if (std::process_list(list) < 0)
+		return;
+	var i: u32 = 0;
+	while (i < shell.jobs.size()) {
+		ref job = shell.jobs[i];
+		if (job.running) {
+			for (var k: u32 = 0; k < job.count; k++) {
+				if (job.done[k] or not has_ended(list, job.pids[k]))
+					continue;
+				var code: i32 = 0;
+				std::wait(cast<i32>(job.pids[k]), code);
+				job.done[k] = true;
+				if (k + 1 == job.count)
+					job.status = code;
+			}
+			var all: bool = true;
+			for (var k: u32 = 0; k < job.count; k++) {
+				if (not job.done[k])
+					all = false;
+			}
+			if (all) {
+				fresh_row();
+				std::out.fg(std::video::Colors.Gray).print("[").print(i + 1).print("] done: ").print(job.name);
+				if (job.status != 0)
+					std::out.print(" (status ").print(job.status).print(")");
+				std::out.nl().fg(std::video::Colors.White);
+				shell.jobs.erase(i);
+				continue;
+			}
+		}
+		i++;
+	}
+}
+// Is pid a zombie (it ended, nobody has waited for it yet), or not there at all?
+sub has_ended(var list: const ref std::Vector<std::ProcessInfo>, var pid: u32) -> bool {
+	for (const ref info in list) {
+		if (info.pid == pid)
+			return info.state == std::ProcessStates.Zombie;
+	}
+	return true;
+}
+
+// Jobs can't outlive the shell: suspended ones would stay in memory for good.
 sub end_jobs(var shell: ref Shell) {
 	for (const ref job in shell.jobs) {
-		std::kill(job.pid);
-		std::wait(cast<i32>(job.pid));
+		for (var k: u32 = 0; k < job.count; k++) {
+			if (job.done[k])
+				continue;
+			std::kill(job.pids[k]);
+			std::wait(cast<i32>(job.pids[k]));
+		}
 	}
 	shell.jobs.clear();
 }

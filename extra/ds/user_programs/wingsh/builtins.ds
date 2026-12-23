@@ -4,74 +4,108 @@
 // A new one: a sub like the others, a line for it in run_builtin and in do_help, and its name in
 // BUILTINS.
 
-// Their names (what Tab offers for the first word: complete.ds).
-const BUILTINS: string[] = { "cd", "pwd", "echo", "set", "unset", "jobs", "fg", "history", "clear", "help", "exit" };
-const BUILTINS_COUNT: u32 = 11;
+// Their names (what Tab offers for the first word: complete.ds; and is_builtin).
+const BUILTINS: string[] = {
+	"cd", "pwd", "echo", "set", "unset", "alias", "unalias", "type", "source", "jobs", "fg", "bg",
+	"history", "clear", "true", "false", "help", "exit"
+};
+const BUILTINS_COUNT: u32 = 18;
 
 // What each gets: the words (words[0] is the command itself), and where its text goes. What it
 // returns is the status.
 alias Words = std::Vector<std::String>;
 
-// Runs the command if it is a builtin. false: it isn't, it must be a program.
-sub run_builtin(var shell: ref Shell, var command: ref Command, var io: ref std::Stdio) -> bool {
-	const ref words = command.words;
-	const ref name = words[0];
-	var out: std::OutputStream(io.out);			// ("help > help.txt" works too)
-
-	if (name == "cd")				shell.status = do_cd(words);
-	else if (name == "pwd")			shell.status = do_pwd(out);
-	else if (name == "echo")		shell.status = do_echo(words, out);
-	else if (name == "set")			shell.status = do_set(words, out);
-	else if (name == "unset")		shell.status = do_unset(words);
-	else if (name == "jobs")		shell.status = do_jobs(shell, out);
-	else if (name == "fg")			do_fg(shell, words);			// (the status is the program's)
-	else if (name == "history")		shell.status = do_history(shell, out);
-	else if (name == "clear")		shell.status = std::tty::clear(io.out) < 0 ? STATUS_FAILED : STATUS_OK;
-	else if (name == "help")		shell.status = do_help(out);
-	else if (name == "exit")		do_exit(shell, words);			// (the status is the shell's result)
-	else if (is_assignment(name)) {
-		if (words.size() > 1) {
-			complain(name, "put it on a line of its own");
-			shell.status = STATUS_BAD_LINE;
-		}
-		else
-			shell.status = assign(name);
+// A command of the shell itself (a NAME=value too)?
+sub is_builtin(var name: const ref std::String) -> bool {
+	for (var i: u32 = 0; i < BUILTINS_COUNT; i++) {
+		if (name == BUILTINS[i])
+			return true;
 	}
-	else
-		return false;
-	return true;
+	return is_assignment(name);
+}
+
+// Runs a builtin (is_builtin): its status.
+sub run_builtin(var shell: ref Shell, var words: const ref Words, var io: ref std::Stdio) -> i32 {
+	const ref name = words[0];
+	var out: std::OutputStream(io.out);			// ("help > help.txt" and "help | cat" work too)
+
+	if (name == "cd")				return do_cd(shell, words, out);
+	if (name == "pwd")				return do_pwd(out);
+	if (name == "echo")				return do_echo(words, out);
+	if (name == "set")				return do_set(words, out);
+	if (name == "unset")			return do_unset(words);
+	if (name == "alias")			return do_alias(shell, words, out);
+	if (name == "unalias")			return do_unalias(shell, words);
+	if (name == "type")				return do_type(shell, words, out);
+	if (name == "source")			return do_source(shell, words);
+	if (name == "jobs")				return do_jobs(shell, out);
+	if (name == "fg")				return do_fg(shell, words);			// (the status is the program's)
+	if (name == "bg")				return do_bg(shell, words);
+	if (name == "history")			return do_history(shell, out);
+	if (name == "clear")			return std::tty::clear(io.out) < 0 ? STATUS_FAILED : STATUS_OK;
+	if (name == "true")				return STATUS_OK;
+	if (name == "false")			return STATUS_FAILED;
+	if (name == "help")				return do_help(out);
+	if (name == "exit")				return do_exit(shell, words);		// (the status is the shell's result)
+	if (words.size() > 1) {
+		complain(name, "put it on a line of its own");
+		return STATUS_BAD_LINE;
+	}
+	return assign(name);
 }
 
 sub do_help(var out: ref std::OutputStream) -> i32 {
-	out.println("cd [dir]             changes the working directory (no dir: $HOME)");
+	out.println("cd [dir]             changes the working directory (no dir: $HOME; -: the one before)");
 	out.println("pwd                  shows it");
 	out.println("echo [words]         shows the words");
 	out.println("set                  lists the environment variables");
 	out.println("set NAME=value       sets one (just NAME=value works too); $NAME is its value");
 	out.println("unset NAME           removes it");
-	out.println("jobs                 the suspended programs (Ctrl+F1 suspends, Ctrl+F2 ends one)");
-	out.println("fg [number]          goes on with one (no number: the last one)");
+	out.println("alias [name [text]]  name is a command that stands for text (alias .. \"cd ..\"); alone: all");
+	out.println("unalias name         removes one");
+	out.println("type name            what a command is: an alias, the shell's own, or a program (where)");
+	out.println("source file          runs the commands of a file in this shell (cd, set, alias stay)");
+	out.println("jobs                 the programs that run on their own (&) or are suspended (Ctrl+F1)");
+	out.println("fg [number]          one of them in the foreground again (no number: the last one)");
+	out.println("bg [number]          a suspended one runs on its own");
 	out.println("history              the commands typed before (Up and Down bring them back)");
 	out.println("clear                an empty screen");
+	out.println("true, false          do nothing, with the status 0 or 1");
 	out.println("exit [status]        ends the shell (Ctrl+D too)");
 	out.println("Any other command is a program: looked for in $PATH, or a path (./game).");
+	out.println("a | b  b reads what a writes   a ; b  one after the other   a && b  b if a went well   a || b  if it didn't");
+	out.println("not a  (! a) the other status   a &  a runs on its own   $status ($?) what the last one returned");
+	out.println("Files: < input  > output  >> added at the end  2> errors  2>&1 errors with the output");
+	out.println("Words: *.txt the files that fit  ~ $HOME  $NAME  $(command) its output. Quotes: 'as it is'  \"with $NAME\"");
 	out.println("Up and Down look for commands with what you typed in them. Right takes the one shown in gray.");
 	out.println("Tab completes commands, files and $NAMEs: again to go through the list, Return takes one.");
-	out.println("Files: < input  > output  >> added at the end  2> errors. Quotes: 'as it is'  \"with $NAME\"");
 	return STATUS_OK;
 }
 
-sub do_cd(var words: const ref Words) -> i32 {
+sub do_cd(var shell: ref Shell, var words: const ref Words, var out: ref std::OutputStream) -> i32 {
 	var dir: std::String;
 	if (words.size() > 1)
 		dir = words[1];
 	else
 		std::env::get("HOME", dir);
+	var back: bool = dir == "-";
+	if (back) {
+		if (shell.previous_dir.empty()) {
+			complain("cd -", "there is no directory before this one");
+			return STATUS_FAILED;
+		}
+		dir = shell.previous_dir;
+	}
+	var now: std::String;
+	std::fs::get_cwd(now);
 	var r: i32 = std::fs::set_cwd(dir);
 	if (r < 0) {
 		complain(dir, std::error_name(r));
 		return STATUS_FAILED;
 	}
+	shell.previous_dir = now;
+	if (back)
+		out.println(dir);					// (where it went)
 	return STATUS_OK;
 }
 
@@ -136,13 +170,170 @@ sub do_unset(var words: const ref Words) -> i32 {
 	return STATUS_OK;
 }
 
+// ---- Aliases ----
+
+// The alias's text (false: there is none).
+sub find_alias(var shell: ref Shell, var name: const ref std::String, var out: ref std::String) -> bool {
+	for (const ref a in shell.aliases) {
+		if (a.name == name) {
+			out = a.text;
+			return true;
+		}
+	}
+	return false;
+}
+
+// alias .. "cd .."     ..   (alias name=text works too)
+sub alias_line(var a: const ref Alias) -> std::String {
+	var line: std::String = "alias ";
+	line.add(a.name).add(" \"");
+	for (var i: u32 = 0; i < a.text.len(); i++) {
+		var c: u8 = a.text.at(i);
+		if (c == '"' or c == '\\' or c == '$')
+			line.addChar('\\');
+		line.addChar(c);
+	}
+	line.add("\"");
+	return line;
+}
+
+sub do_alias(var shell: ref Shell, var words: const ref Words, var out: ref std::OutputStream) -> i32 {
+	if (words.size() == 1) {
+		for (const ref a in shell.aliases)
+			out.println(alias_line(a));
+		return out.error() < 0 ? STATUS_FAILED : STATUS_OK;
+	}
+	var name: std::String = words[1];
+	var text: std::String;
+	var has_text: bool = words.size() > 2;
+	var at: i32 = name.indexOf(cast<u8>('='));
+	if (at > 0 and words.size() == 2) {		// alias name=text
+		text = name.c_str() + at + 1;
+		name = name.new_substr(0, at);
+		has_text = true;
+	}
+	for (var i: u32 = 2; i < words.size(); i++) {
+		if (i > 2)
+			text.add(" ");
+		text.add(words[i]);
+	}
+	if (not has_text) {
+		for (const ref a in shell.aliases) {
+			if (a.name == name) {
+				out.println(alias_line(a));
+				return STATUS_OK;
+			}
+		}
+		complain(name, "there is no such alias");
+		return STATUS_FAILED;
+	}
+	if (not is_plain_name(name)) {
+		complain(name, "an alias's name can't have spaces, quotes or any of < > | & ; $ * ? = in it");
+		return STATUS_FAILED;
+	}
+	for (ref a in shell.aliases) {
+		if (a.name == name) {
+			a.text = text;
+			return STATUS_OK;
+		}
+	}
+	var a: Alias;
+	a.name = name;
+	a.text = text;
+	shell.aliases.push(a);
+	return STATUS_OK;
+}
+
+sub do_unalias(var shell: ref Shell, var words: const ref Words) -> i32 {
+	var status: i32 = STATUS_OK;
+	for (var i: u32 = 1; i < words.size(); i++) {
+		var found: bool = false;
+		for (var k: u32 = 0; k < shell.aliases.size(); k++) {
+			if (shell.aliases[k].name == words[i]) {
+				shell.aliases.erase(k);
+				found = true;
+				break;
+			}
+		}
+		if (not found) {
+			complain(words[i], "there is no such alias");
+			status = STATUS_FAILED;
+		}
+	}
+	return status;
+}
+
+// type name: what runs when it is a command.
+sub do_type(var shell: ref Shell, var words: const ref Words, var out: ref std::OutputStream) -> i32 {
+	var status: i32 = STATUS_OK;
+	for (var i: u32 = 1; i < words.size(); i++) {
+		const ref name = words[i];
+		var line: std::String = name;
+		var text: std::String;
+		var path: std::String;
+		if (find_alias(shell, name, text))
+			line.add(" is an alias for ").add(text);
+		else if (is_builtin(name))
+			line.add(" is a command of the shell");
+		else if (find_program(name, path))
+			line.add(" is ").add(path);
+		else {
+			complain(name, "there is no such command");
+			status = STATUS_NOT_FOUND;
+			continue;
+		}
+		out.println(line);
+	}
+	return status;
+}
+
+// source file: its lines, here (what they change stays: the working directory, variables, aliases).
+sub do_source(var shell: ref Shell, var words: const ref Words) -> i32 {
+	if (words.size() != 2) {
+		complain("source", "which file? (source file.w)");
+		return STATUS_BAD_LINE;
+	}
+	var fd: i32 = std::fs::open(words[1]);
+	if (fd < 0) {
+		complain(words[1], std::error_name(fd));
+		return STATUS_NOT_FOUND;
+	}
+	if (shell.sourcing >= 16) {
+		std::fs::close(fd);
+		complain(words[1], "source goes 16 files deep at most");
+		return STATUS_FAILED;
+	}
+	var where: std::String = g_where;			// (a source inside a file: where it was, again after)
+	shell.sourcing++;
+	var commands: std::InputStream(fd);
+	execute_lines(shell, words[1], commands);
+	shell.sourcing--;
+	std::fs::close(fd);
+	g_where = where;
+	return shell.status;
+}
+
+// ---- Jobs ----
+
 sub do_jobs(var shell: ref Shell, var out: ref std::OutputStream) -> i32 {
 	for (var i: u32 = 0; i < shell.jobs.size(); i++) {
 		var line: std::String = "[";
-		line.add(i + 1).add("] ").add(shell.jobs[i].name);
+		line.add(i + 1).add("] ").add(shell.jobs[i].running ? "running:   " : "suspended: ").add(shell.jobs[i].name);
 		out.println(line);
 	}
 	return STATUS_OK;
+}
+
+// The job that fg or bg names: its index (-1: none, it was said why).
+sub job_of(var shell: ref Shell, var words: const ref Words) -> i32 {
+	var n: u32 = shell.jobs.size();				// the job's number, from 1
+	if (words.size() > 1)
+		n = cast<u32>(words[1].toInt());
+	if (n == 0 or n > shell.jobs.size()) {
+		complain(words[0], shell.jobs.empty() ? "there are no jobs" : "there is no such job (jobs lists them)");
+		return -1;
+	}
+	return cast<i32>(n) - 1;
 }
 
 sub do_history(var shell: ref Shell, var out: ref std::OutputStream) -> i32 {
@@ -154,40 +345,64 @@ sub do_history(var shell: ref Shell, var out: ref std::OutputStream) -> i32 {
 	return out.error() < 0 ? STATUS_FAILED : STATUS_OK;
 }
 
-// The foreground first, then it may run: it finds the keyboard and the screen already its.
-sub do_fg(var shell: ref Shell, var words: const ref Words) {
-	var n: u32 = shell.jobs.size();				// the job's number, from 1
-	if (words.size() > 1)
-		n = cast<u32>(words[1].toInt());
-	if (n == 0 or n > shell.jobs.size()) {
-		complain("fg", shell.jobs.empty() ? "nothing is suspended" : "there is no such job (jobs lists them)");
-		shell.status = STATUS_FAILED;
-		return;
-	}
-	if (shell.video < 0)
-		shell.video = std::fs::open("/dev/video");	// (reading is enough to name one of our own programs)
-	var job: Job = shell.jobs[n - 1];
-	shell.jobs.erase(n - 1);
+// The foreground first (its last program that hasn't ended), then it may run: it finds the keyboard
+// and the screen already its.
+sub do_fg(var shell: ref Shell, var words: const ref Words) -> i32 {
+	var index: i32 = job_of(shell, words);
+	if (index < 0)
+		return STATUS_FAILED;
+	var job: Job = shell.jobs[cast<u32>(index)];
+	shell.jobs.erase(cast<u32>(index));
 	std::out.println(job.name);
-	var r: i32 = std::video::set_foreground(shell.video, job.pid);
-	if (r >= 0)
-		r = std::resume(job.pid);
-	if (r < 0) {
-		complain(job.name, std::error_name(r));
-		shell.status = STATUS_FAILED;
-		return;
+	for (var k: i32 = cast<i32>(job.count) - 1; k >= 0; k--) {
+		if (not job.done[k]) {
+			give_foreground(shell, job.pids[k]);
+			break;
+		}
 	}
-	wait_for(shell, job);
+	if (not job.running) {
+		for (var k: u32 = 0; k < job.count; k++) {
+			if (not job.done[k])
+				std::resume(job.pids[k]);
+		}
+	}
+	job.running = true;
+	if (not wait_job(shell, job)) {
+		add_suspended(shell, job);
+		return STATUS_OK;
+	}
+	return job.status;
 }
 
-sub do_exit(var shell: ref Shell, var words: const ref Words) {
+// A suspended job runs again, on its own (the shell doesn't wait: check_jobs says when it's done).
+sub do_bg(var shell: ref Shell, var words: const ref Words) -> i32 {
+	var index: i32 = job_of(shell, words);
+	if (index < 0)
+		return STATUS_FAILED;
+	ref job = shell.jobs[cast<u32>(index)];
+	if (job.running) {
+		complain(job.name, "it runs already");
+		return STATUS_FAILED;
+	}
+	for (var k: u32 = 0; k < job.count; k++) {
+		if (not job.done[k])
+			std::resume(job.pids[k]);
+	}
+	job.running = true;
+	std::out.fg(std::video::Colors.Gray).print("[").print(index + 1).print("] ").print(job.name).println(" &").fg(std::video::Colors.White);
+	return STATUS_OK;
+}
+
+sub do_exit(var shell: ref Shell, var words: const ref Words) -> i32 {
 	if (not shell.jobs.empty() and shell.interactive and not shell.exit_warned) {
 		fresh_row();
-		std::out.println("There are suspended programs (jobs). exit again ends them too.");
+		std::out.println("There are jobs (jobs lists them). exit again ends them too.");
 		shell.exit_warned = true;
-		return;
+		return shell.status;
 	}
+	var status: i32 = shell.status;
 	if (words.size() > 1)
-		shell.status = words[1].toInt();
+		status = words[1].toInt();
 	shell.running = false;
+	return status;
 }

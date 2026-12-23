@@ -1,0 +1,396 @@
+// expand.ds - a word as it was typed into the words a program gets (parse.ds lists what is done):
+// quotes, \, $NAME, $(command), ~ and the * ? of file names.
+
+// The variable at line[i], which is just after the '$': its value is added to word, and i goes
+// past its name. A '$' without a name after it is just a '$'. false: a "${" without its "}".
+sub parse_variable(var line: const ref std::String, var i: ref u32, var status: i32, var word: ref std::String) -> bool {
+	if (i < line.len() and line.at(i) == '?') {
+		i++;
+		word.add(status);
+		return true;
+	}
+	var braces: bool = i < line.len() and line.at(i) == '{';
+	if (braces)
+		i++;
+	var name: std::String;
+	while (i < line.len()) {
+		name.addChar(line.at(i));
+		if (not std::env::is_name(name)) {		// (this character isn't part of it any more)
+			name.substr(0, cast<i32>(name.len()) - 1);
+			break;
+		}
+		i++;
+	}
+	if (braces) {
+		if (i >= line.len() or line.at(i) != '}')
+			return false;
+		i++;
+	}
+	if (name.empty()) {
+		if (not braces)
+			word.addChar('$');
+		return true;
+	}
+	if (name == "status") {
+		word.add(status);
+		return true;
+	}
+	var value: std::String;
+	if (std::env::get(name, value))
+		word.add(value);
+	return true;
+}
+
+// The word that starts at line[i] into word, with only its quotes, \ and $NAMEs done (Tab's
+// completion: nothing may run, no files are matched); i goes past it. quoted: some of it was in
+// quotes. false: problem says why.
+sub parse_word(var line: const ref std::String, var i: ref u32, var status: i32, var word: ref std::String, var quoted: ref bool, var problem: ref std::String) -> bool {
+	word.clear();
+	quoted = false;
+	var quote: u8 = 0;							// the quote we are in (0: none)
+	while (i < line.len()) {
+		var c: u8 = line.at(i);
+		if (quote == 0 and (is_space(c) or is_special(c)))
+			break;
+		i++;
+		if (quote != 0 and c == quote)
+			quote = 0;
+		else if (quote == 0 and (c == '\'' or c == '"')) {
+			quote = c;
+			quoted = true;
+		}
+		else if (quote == '\'')
+			word.addChar(c);
+		else if (c == '\\' and i < line.len()) {
+			word.addChar(line.at(i));
+			i++;
+		}
+		else if (c == '$') {
+			if (not parse_variable(line, i, status, word)) {
+				problem = "a ${ without its }";
+				return false;
+			}
+		}
+		else
+			word.addChar(c);
+	}
+	if (quote != 0) {
+		problem = "a quote isn't closed";
+		return false;
+	}
+	return true;
+}
+
+// What the command writes to stdout: a new shell runs it ("wingsh -c command"), so the shell's own
+// commands work in it too, and as much as it writes can come (the shell reads while it runs).
+// The line ends at its end go. The status is its. false: it couldn't be started (it was said why).
+sub capture(var shell: ref Shell, var command: const ref std::String, var out: ref std::String) -> bool {
+	var path: std::String;
+	if (not find_program("wingsh", path))
+		path = "/bin/wingsh";
+	var rd: i32 = -1;
+	var wr: i32 = -1;
+	var r: i32 = std::fs::pipe(rd, wr);
+	if (r < 0) {
+		complain("$(...)", std::error_name(r));
+		return false;
+	}
+	var io: std::Stdio;
+	io.out = wr;
+	io.err = g_errors;
+	var args: std::Vector<std::String>;
+	var option: std::String = "-c";
+	args.push(option);
+	args.push(command);
+	var pid: i32 = start_program(path, args, io, true);
+	std::fs::close(wr);						// (the end comes when the child's is closed)
+	if (pid < 0) {
+		std::fs::close(rd);
+		complain(path, std::error_name(pid));
+		return false;
+	}
+	var buffer: u8[1024];
+	while (true) {
+		var n: i32 = std::fs::read(rd, &buffer[0], 1024);
+		if (n <= 0)
+			break;
+		out.addBytes(&buffer[0], cast<u32>(n));
+	}
+	std::fs::close(rd);
+	var code: i32 = 0;
+	std::wait(pid, code);
+	shell.status = code;
+	while (not out.empty() and (out.at(out.len() - 1) == '\n' or out.at(out.len() - 1) == '\r'))
+		out.substr(0, cast<i32>(out.len()) - 1);
+	return true;
+}
+
+// A word, expanded, onto words (none, one, or more). false: problem says why.
+//     pattern     the word with the * and ? that came from quotes or variables made plain (\*):
+//                 the one the file names are matched with
+sub expand_word(var shell: ref Shell, var line: const ref std::String, var words: ref std::Vector<std::String>, var problem: ref std::String) -> bool {
+	var word: std::String;
+	var pattern: std::String;
+	var globbing: bool = false;				// an unquoted * or ? is in it
+	var quoted: bool = false;				// some of it was in quotes (so "" is a word)
+	var quote: u8 = 0;
+	var i: u32 = 0;
+	if (line.len() > 0 and line.at(0) == '~' and (line.len() == 1 or line.at(1) == '/')) {
+		var home: std::String;
+		std::env::get("HOME", home);
+		word.add(home);
+		add_plain(pattern, home);
+		i = 1;
+	}
+	while (i < line.len()) {
+		var c: u8 = line.at(i);
+		i++;
+		if (quote != 0 and c == quote)
+			quote = 0;
+		else if (quote == 0 and (c == '\'' or c == '"')) {
+			quote = c;
+			quoted = true;
+		}
+		else if (quote == '\'') {
+			word.addChar(c);
+			add_plain_char(pattern, c);
+		}
+		else if (c == '\\' and i < line.len()) {
+			word.addChar(line.at(i));
+			add_plain_char(pattern, line.at(i));
+			i++;
+		}
+		else if (c == '$' and i < line.len() and line.at(i) == '(') {
+			var close: i32 = find_close(line, i + 1);
+			if (close < 0) {
+				problem = "a $( without its )";
+				return false;
+			}
+			var output: std::String;
+			if (not capture(shell, line.new_substr(i + 1, close), output)) {
+				problem = "$(...) couldn't run";
+				return false;
+			}
+			i = cast<u32>(close) + 1;
+			if (quote != 0) {
+				word.add(output);				// "$(...)": all of it, one word
+				add_plain(pattern, output);
+				continue;
+			}
+			// Each line a word: the first goes on the word there is, the last is the start of the next
+			var lines: std::String::Tokens = output.tokenize("\n");
+			var first: bool = true;
+			while (lines.hasNext()) {
+				var piece: std::String = lines.next();
+				if (not first) {
+					words.push(word);			// (a word that had a * then isn't matched: it was cut)
+					word.clear();
+					pattern.clear();
+					globbing = false;
+				}
+				first = false;
+				word.add(piece);
+				add_plain(pattern, piece);
+			}
+			quoted = quoted or not output.empty();
+		}
+		else if (c == '$') {
+			var value: std::String;
+			if (not parse_variable(line, i, shell.status, value)) {
+				problem = "a ${ without its }";
+				return false;
+			}
+			word.add(value);
+			add_plain(pattern, value);
+		}
+		else {
+			if (quote == 0 and (c == '*' or c == '?')) {
+				globbing = true;
+				pattern.addChar(c);
+			}
+			else
+				add_plain_char(pattern, c);
+			word.addChar(c);
+		}
+	}
+	if (globbing) {
+		var found: std::Vector<std::String>;
+		glob(pattern, found);
+		if (not found.empty()) {
+			for (const ref name in found)
+				words.push(name);
+			return true;
+		}
+	}
+	if (not word.empty() or quoted)			// (a lone $NOTHING isn't a word)
+		words.push(word);
+	return true;
+}
+
+// Text that is matched as it is: its * ? \ with a \ before them.
+sub add_plain_char(var pattern: ref std::String, var c: u8) {
+	if (c == '*' or c == '?' or c == '\\')
+		pattern.addChar('\\');
+	pattern.addChar(c);
+}
+sub add_plain(var pattern: ref std::String, var text: const ref std::String) {
+	for (var i: u32 = 0; i < text.len(); i++)
+		add_plain_char(pattern, text.at(i));
+}
+
+// ---- * and ? ----
+
+// Does name fit pattern? * is any text (none too), ? any one character, \c the character c.
+sub matches(var pattern: const ref std::String, var name: string) -> bool {
+	var p: u32 = 0;
+	var n: u32 = 0;
+	var star: i32 = -1;						// the last * (where the pattern goes on after it) ...
+	var star_name: u32 = 0;					// ... and how much of the name it has taken so far
+	var length: u32 = std::strlen(name);
+	while (n < length) {
+		if (p < pattern.len()) {
+			var c: u8 = pattern.at(p);
+			if (c == '*') {
+				star = cast<i32>(p) + 1;
+				star_name = n;
+				p++;
+				continue;
+			}
+			if (c == '?') {
+				p++;
+				n++;
+				continue;
+			}
+			if (c == '\\' and p + 1 < pattern.len())
+				c = pattern.at(p + 1);
+			if (c == name[n]) {
+				p += pattern.at(p) == '\\' ? 2 : 1;
+				n++;
+				continue;
+			}
+		}
+		if (star < 0)
+			return false;
+		star_name++;						// the * takes one more
+		n = star_name;
+		p = cast<u32>(star);
+	}
+	while (p < pattern.len() and pattern.at(p) == '*')
+		p++;
+	return p == pattern.len();
+}
+
+// Has a part of a path an unquoted * or ?
+sub has_wildcards(var part: const ref std::String) -> bool {
+	for (var i: u32 = 0; i < part.len(); i++) {
+		var c: u8 = part.at(i);
+		if (c == '\\')
+			i++;
+		else if (c == '*' or c == '?')
+			return true;
+	}
+	return false;
+}
+// Without its \s.
+sub unescape(var part: const ref std::String) -> std::String {
+	var out: std::String;
+	for (var i: u32 = 0; i < part.len(); i++) {
+		var c: u8 = part.at(i);
+		if (c == '\\' and i + 1 < part.len())
+			i++;
+		out.addChar(part.at(i));
+	}
+	return out;
+}
+
+// The paths that fit pattern ("src/*.ds", "/home/*/config"), in order. A name that starts with a '.'
+// only fits a part that starts with one too. Relative ones stay relative.
+sub glob(var pattern: const ref std::String, var out: ref std::Vector<std::String>) {
+	var parts: std::Vector<std::String>;
+	var part: std::String;
+	for (var i: u32 = 0; i < pattern.len(); i++) {
+		var c: u8 = pattern.at(i);
+		if (c == '\\' and i + 1 < pattern.len()) {
+			part.addChar(c);
+			part.addChar(pattern.at(i + 1));
+			i++;
+		}
+		else if (c == '/') {
+			parts.push(part);
+			part.clear();
+		}
+		else
+			part.addChar(c);
+	}
+	parts.push(part);
+	var start: std::String;
+	var first: u32 = 0;
+	if (pattern.len() > 0 and pattern.at(0) == '/') {
+		start = "/";
+		first = 1;
+	}
+	glob_from(start, parts, first, out);
+	sort_words(out);
+}
+
+// The parts from index on, under the path so far (at: "" or ending with a '/'; "/" for the root).
+sub glob_from(var at: const ref std::String, var parts: const ref std::Vector<std::String>, var index: u32, var out: ref std::Vector<std::String>) {
+	if (index == parts.size()) {
+		var path: std::String = at;
+		if (path.len() > 1 and path.at(path.len() - 1) == '/')
+			path.substr(0, cast<i32>(path.len()) - 1);
+		if (not path.empty() and std::fs::exists(path))
+			out.push(path);
+		return;
+	}
+	const ref part = parts[index];
+	var last: bool = index + 1 == parts.size();
+	if (part.empty()) {						// ("a//b", or a '/' at the end: a directory)
+		glob_from(at, parts, index + 1, out);
+		return;
+	}
+	if (not has_wildcards(part)) {
+		var next: std::String = at;
+		next.add(unescape(part));
+		if (not last)
+			next.add("/");
+		glob_from(next, parts, index + 1, out);
+		return;
+	}
+	var dir: std::String = at;
+	if (dir.empty())
+		dir = ".";
+	var entries: std::Vector<std::fs::DirEntry>;
+	if (std::fs::list_dir(dir, entries) < 0)
+		return;
+	var hidden: bool = part.at(0) == '.';
+	for (const ref entry in entries) {
+		var name: string = cast<string>(&entry.name[0]);
+		if (std::strcmp(name, ".") == 0 or std::strcmp(name, "..") == 0)
+			continue;
+		if (name[0] == '.' and not hidden)
+			continue;
+		if (not matches(part, name))
+			continue;
+		if (not last and entry.type != std::fs::FileTypes.Directory)
+			continue;
+		var next: std::String = at;
+		next.add(name);
+		if (not last)
+			next.add("/");
+		glob_from(next, parts, index + 1, out);
+	}
+}
+
+// In the order of their bytes (insertion: a directory's names are few).
+sub sort_words(var words: ref std::Vector<std::String>) {
+	for (var i: u32 = 1; i < words.size(); i++) {
+		var k: u32 = i;
+		while (k > 0 and std::strcmp(words[k].c_str(), words[k - 1].c_str()) < 0) {
+			var t: std::String = words[k];
+			words[k] = words[k - 1];
+			words[k - 1] = t;
+			k--;
+		}
+	}
+}

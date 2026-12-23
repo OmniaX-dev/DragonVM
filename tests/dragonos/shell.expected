@@ -1,0 +1,71 @@
+start
+one
+a b c
+pipe-status 0
+pipe-status 1
+y
+and-yes
+or-yes
+semi 1
+not 1
+bang 0
+not-not 0
+chain
+chain2
+hello world
+alias hi "echo hello"
+words
+alias hi "echo hello"
+alias two "echo"
+wingsh: shell.w:31: hi: there is no such command
+unaliased 127
+e2
+looped self
+lsx -l /home
+wingsh: shell.w:41: a b: an alias's name can't have spaces, quotes or any of < > | & ; $ * ? = in it
+bad-alias 1
+cd is a command of the shell
+cat is /bin/cat
+wingsh: shell.w:45: nope: there is no such command
+type-status 127
+inner
+q a
+b q
+[a b]
+nested deep
+captured 1
+a.txt b.txt
+c.ds
+a.txt b.txt c.ds
+.hidden
+nomatch*
+*.txt *.ds *.txt
+g/a.txt g/b.txt
+/home/test/g/a.txt /home/test/g/b.txt
+g/c.ds
+/home/test /home/test/g a~
+/home
+/home
+/home/test
+/home/test
+wingsh: shell.w:75: /nope: not found
+cd-status 1
+wingsh: shell.w:77: nope: there is no such command
+cat: nothere: not found
+to-file
+to-file
+more
+empty 0
+err-to-out
+wingsh: shell.w:86: nope: there is no such command
+from-source
+sourced-alias
+from-script
+dash-c
+wingsh: shell.w:97: a command is missing after |
+wingsh: shell.w:98: a command is missing before &&
+wingsh: shell.w:99: a quote isn't closed
+wingsh: shell.w:100: a $( without its )
+wingsh: shell.w:101: a command is missing before |
+wingsh: shell.w:102: a command is missing after not
+end

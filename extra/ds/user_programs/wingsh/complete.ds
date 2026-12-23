@@ -164,7 +164,7 @@ sub complete(var line: const ref std::String, var at: u32, var out: ref Completi
 		if (i < at and is_special(line[i])) {
 			is_file = line[i] == '<' or line[i] == '>';
 			if (not is_file)
-				words = 0;					// (cmd | cmd, one day)
+				words = 0;					// (after | ; && ||: a command again)
 			i++;
 			continue;
 		}
