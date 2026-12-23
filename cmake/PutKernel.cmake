@@ -1,10 +1,23 @@
-# The folder that KernelPackage.cmake made, onto a disk image as /boot/kernels. Other kernels that are there
-# stay. If the image has a menu for Drake (/boot/drake/menu.cfg), this partition's kernels in it become one
-# entry, as "drake -u" writes it: /boot/kernels/default. Without a menu, Drake finds the kernel itself.
-#   cmake -DDTOOLS=... -DIMAGE=... -DPARTITION=2 -DKERNELS=.../kernel -P PutKernel.cmake
+# The folder that KernelPackage.cmake made, onto a disk image as /boot/kernels, and what arc knows about it.
+# Of the kernels the build put there before, only the newest stays, as arc keeps the one an update replaced
+# (user_programs/arc/kernels.ds): a "kept:" line in the kernel's record, RECORD, the file that is then put
+# on the disk as /arc/installed/kernel. The build's kernels are those with a version as the name; one that
+# another package installed (another kernel's package, in /arc/installed), or one with a name of its own
+# (0.9.0-mod), stays. If the image has a menu for Drake (/boot/drake/menu.cfg), this partition's kernels in
+# it become one entry, as "drake -u" writes it: /boot/kernels/default. Without a menu, Drake finds the
+# kernel itself.
+#   cmake -DDTOOLS=... -DIMAGE=... -DPARTITION=2 -DKERNELS=.../kernel/kernels -DRECORD=.../installed/kernel -P PutKernel.cmake
+# Before /arc on the image is replaced: the other packages' records are read from it.
 function(dfs RESULT)
 	execute_process(COMMAND ${DTOOLS} dfs ${IMAGE} ${PARTITION} ${ARGN} RESULT_VARIABLE FAILED OUTPUT_QUIET ERROR_QUIET)
 	set(${RESULT} ${FAILED} PARENT_SCOPE)
+endfunction()
+function(dfs_text RESULT)
+	execute_process(COMMAND ${DTOOLS} dfs ${IMAGE} ${PARTITION} ${ARGN} OUTPUT_VARIABLE TEXT RESULT_VARIABLE FAILED ERROR_QUIET)
+	if(FAILED)
+		set(TEXT "")
+	endif()
+	set(${RESULT} "${TEXT}" PARENT_SCOPE)
 endfunction()
 dfs(FIRST_TIME stat /boot/kernels)
 dfs(FAILED mkdir -p /boot)
@@ -15,6 +28,63 @@ endif()
 # Where this build put it before there was /boot/kernels. (A kernel0 that comes later is somebody's own.)
 if(FIRST_TIME)
 	dfs(IGNORED rm /boot/kernel0)
+endif()
+
+# The older kernels. NEW: this build's version.
+file(STRINGS ${KERNELS}/default NEW LIMIT_COUNT 1)
+string(STRIP "${NEW}" NEW)
+dfs_text(LISTING ls /boot/kernels)
+string(REGEX MATCHALL "[^\n]+" NAMES "${LISTING}")
+set(OLDER "")
+foreach(NAME IN LISTS NAMES)
+	string(STRIP "${NAME}" NAME)
+	if(NAME MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$" AND NOT NAME STREQUAL NEW)
+		list(APPEND OLDER ${NAME})
+	endif()
+endforeach()
+if(OLDER)
+	# Not those of other packages.
+	dfs_text(LISTING ls /arc/installed)
+	string(REGEX MATCHALL "[^\n]+" PACKAGES "${LISTING}")
+	foreach(PACKAGE IN LISTS PACKAGES)
+		string(STRIP "${PACKAGE}" PACKAGE)
+		if(PACKAGE STREQUAL "kernel" OR PACKAGE MATCHES "/$")
+			continue()
+		endif()
+		dfs_text(OTHER cat /arc/installed/${PACKAGE})
+		foreach(NAME IN LISTS OLDER)
+			string(REPLACE "." "\\." PATTERN "${NAME}")
+			if(OTHER MATCHES "\n(path|kept): [0-9a-f]+ /boot/kernels/${PATTERN}\n")
+				list(REMOVE_ITEM OLDER ${NAME})
+			endif()
+		endforeach()
+	endforeach()
+endif()
+# The newest stays (the one before this build's, usually), the others go.
+set(KEPT "")
+foreach(NAME IN LISTS OLDER)
+	if(KEPT STREQUAL "" OR NAME VERSION_GREATER KEPT)
+		set(KEPT ${NAME})
+	endif()
+endforeach()
+foreach(NAME IN LISTS OLDER)
+	if(NOT NAME STREQUAL KEPT)
+		dfs(FAILED rm /boot/kernels/${NAME})
+		if(FAILED)
+			message(FATAL_ERROR "/boot/kernels/${NAME} couldn't be removed from ${IMAGE}")
+		endif()
+		message(STATUS "The old kernel /boot/kernels/${NAME} was removed from ${IMAGE}")
+	endif()
+endforeach()
+if(NOT KEPT STREQUAL "")
+	get_filename_component(WORK ${KERNELS} DIRECTORY)
+	dfs(FAILED get /boot/kernels/${KEPT} ${WORK}/kept.bin)
+	if(FAILED)
+		message(FATAL_ERROR "/boot/kernels/${KEPT} couldn't be read from ${IMAGE}")
+	endif()
+	file(SHA256 ${WORK}/kept.bin HASH)
+	file(REMOVE ${WORK}/kept.bin)
+	file(APPEND ${RECORD} "kept: ${HASH} /boot/kernels/${KEPT}\n")
 endif()
 
 # Drake's menu.

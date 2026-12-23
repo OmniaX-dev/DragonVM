@@ -346,7 +346,6 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/drake/config.cfg -DTARGET=/boot/drake/config.cfg -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DINIT=1 -DSYSTEM=2 -DNAME=DragonOS -DWORK=${OUT} -P ${CMAKE_SOURCE_DIR}/cmake/InitBootCfg.cmake
 		COMMAND ${CMAKE_COMMAND} -DKERNEL=${OUT}/dragon-os.bin -DSOURCE=${DS_SOURCE_DIR}/dragon-os -DOUT=${OUT}/kernel -P ${CMAKE_SOURCE_DIR}/cmake/KernelPackage.cmake
-		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DKERNELS=${OUT}/kernel/kernels -P ${CMAKE_SOURCE_DIR}/cmake/PutKernel.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /lib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBCORE_DRL} /lib/libcore.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBSTD_DRL} /lib/libstd.drl
@@ -383,6 +382,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		# What arc (the package manager) knows about them.
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/packages
 		COMMAND ${DTOOLS} repo unpack ${OUT}/packages ${PACKAGES} --from ${OUT}
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DKERNELS=${OUT}/kernel/kernels -DRECORD=${OUT}/packages/arc/installed/kernel -P ${CMAKE_SOURCE_DIR}/cmake/PutKernel.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/packages/arc /arc
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /etc

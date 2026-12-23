@@ -8027,7 +8027,9 @@ DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and y
 
 The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. The old one isn't removed, so if the new one doesn't work, you can [go back to it](#vm-boot/what-drake-does).
 
-Besides the new kernel, two stay: the one that it replaces, and the one that is running. Older ones are removed. `arc -f kernel` shows which there are. After the update, `arc` runs [`drake -u`](#os-list/drake), so the menu has the systems that are there now. It has one entry for the kernel, which starts the new one; an older one only has an entry if you [give it one](#vm-boot/what-drake-does).
+Besides the new kernel, two stay: the one that it replaces, and the one that is running (the same one, unless you update twice without a restart). Older ones are removed. `arc -f kernel` shows which there are. Each kernel package keeps its own: a kernel of another package, or one you put there yourself with a name of your own (`0.9.0-mod`), is never removed by an update of `kernel`.
+
+The build does the same on the test machine's disk (`bin/dragon/disk.drd`, `cmake/PutKernel.cmake`): it puts the new kernel there, keeps the newest of the older ones, as `kept:` in `/arc/installed/kernel`, and removes the others that have a version as the name, unless another package's record has them. After the update, `arc` runs [`drake -u`](#os-list/drake), so the menu has the systems that are there now. It has one entry for the kernel, which starts the new one; an older one only has an entry if you [give it one](#vm-boot/what-drake-does).
 
 Drake itself is the package `drake`, and is updated the same way.
 
