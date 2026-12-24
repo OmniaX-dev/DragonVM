@@ -1,10 +1,14 @@
-// gfxdemo: what the pixel mode and libgfx can do. Four pages, 1 to 4 (or Tab); Esc or q ends.
+// gfxdemo: what the pixel mode and libgfx can do. Six pages, 1 to 6 (or Tab); Esc or q ends.
 //   1  Shapes: balls, a fan of triangles, lines and rings, all drawn by the GPU's commands
 //   2  Sprites: a sprite drawn once by the CPU, then copied by the GPU many times: one command for
 //      all of them (a SpriteBatch), on a checker board made once (a RectBatch)
 //   3  Plasma: every pixel computed by the CPU (by a thread on each core, up to 8), then copied to
 //      the screen by the GPU
-//   4  Paint: the mouse draws (left button), the right button clears, the chips choose the color
+//   4  Shader: a plasma of the whole screen computed by the GPU, a lane each pixel (a shader sub)
+//   5  Textures: a picture (/share/gfxdemo/texture.qoi) made larger, nearest and smooth; a turning
+//      quad of 2 textured triangles, tiled; colors mixed across a triangle; and two triangles
+//      through each other (the depth test)
+//   6  Paint: the mouse draws (left button), the right button clears, the chips choose the color
 // The top line shows the frames a second.
 #import("libstd")
 #import("libgfx")
@@ -15,6 +19,8 @@ const PLASMA_W: u32 = 256;
 const PLASMA_H: u32 = 160;
 const CHIPS: u32 = 8;
 const MAX_WORKERS: u32 = 8;					// the plasma's threads, main's included
+const PAGES: u32 = 6;
+const TEXTURE_PATH: string = "/share/gfxdemo/texture.qoi";
 
 struct Mover {
 	var x: f32;
@@ -30,6 +36,11 @@ var g_painter: gfx::Painter;
 var g_sprite: gfx::Surface;
 var g_plasma: gfx::Surface;
 var g_canvas: gfx::Surface;
+var g_waves: gfx::Surface;					// the shader's plasma
+var g_texture: gfx::Surface;
+var g_depth: gfx::Surface;
+var g_table: gfx::SurfaceTable;				// 0: g_waves
+var g_texture_note: std::String;
 var g_movers: Mover[BALLS + SPRITES];
 var g_sine: i32[256];						// 0 .. 127
 var g_plasma_colors: u32[256];
@@ -88,6 +99,24 @@ sub main() -> i32 {
 	g_painter.wait();
 	g_screen.close();
 	return 0;
+}
+
+// ---- The GPU's plasma: a lane each pixel ----
+struct Waves {
+	var time: f32;
+	var width: f32;
+	var height: f32;
+};
+shader(compute, 16, 8) sub waves(var w: const ref Waves) {
+	var x: f32 = cast<f32>(global_x());
+	var y: f32 = cast<f32>(global_y());
+	var t: f32 = w.time;
+	var v: f32 = sin(x * 0.031 + t) + sin(y * 0.023 - t * 0.7) + sin((x + y) * 0.017 + t * 1.3);
+	var cx: f32 = x - w.width * 0.5 + sin(t * 0.5) * 160.0;
+	var cy: f32 = y - w.height * 0.5 + cos(t * 0.3) * 100.0;
+	v += sin(sqrt(cx * cx + cy * cy) * 0.045 - t * 2.0);
+	var k: f32 = v * 0.785 + t * 0.4;			// (a turn of the colors: 8 of v)
+	image_store(0, global_x(), global_y(), rgb(0.5 + 0.5 * sin(k), 0.5 + 0.5 * sin(k + 2.094), 0.5 + 0.5 * sin(k + 4.189)));
 }
 
 // ---- The plasma's threads ----
@@ -202,6 +231,20 @@ sub setup() {
 		}
 	}
 	g_plasma.create(PLASMA_W, PLASMA_H, gfx::Format.ARGB32);
+	g_waves.create(g_screen.width(), g_screen.height() - 36, gfx::Format.ARGB32);
+	g_table.add(g_waves);
+	g_depth.create(g_screen.width(), g_screen.height(), gfx::Format.Depth16);
+	// The texture: a QOI picture (dtools image made it from a PNG), or a checker board without it.
+	var loaded: i32 = gfx::load_image(TEXTURE_PATH, g_texture);
+	if (loaded == std::Ok)
+		g_texture_note.add(TEXTURE_PATH).add(": ").add(g_texture.width()).add(" x ").add(g_texture.height());
+	else {
+		g_texture.create(64, 64, gfx::Format.ARGB32);
+		for (var y: i32 = 0; y < 64; y++)
+			for (var x: i32 = 0; x < 64; x++)
+				g_texture.set_pixel(x, y, ((x / 8 + y / 8) % 2 == 0) ? gfx::rgb(200, 80, 60) : gfx::rgb(240, 220, 160));
+		g_texture_note.add(TEXTURE_PATH).add(": ").add(std::error_name(loaded)).add(" (a checker board instead)");
+	}
 	g_canvas.create(g_screen.width(), g_screen.height(), gfx::Format.ARGB32);
 	g_painter.begin(g_canvas).clear(gfx::rgb(24, 24, 32));
 	// The checker board, so that the sprites' alpha shows; a sprite each (the Painter's source).
@@ -219,12 +262,12 @@ sub input() {
 	while (std::read_input(e, 0) == std::Ok) {
 		if (e.kind == std::InputKinds.Text) {
 			var c: u32 = e.code;
-			if (c >= '1' and c <= '4')
+			if (c >= '1' and c < '1' + PAGES)
 				g_page = c - '0';
 			else if (c == 'q' or c == 27)
 				g_running = false;
 			else if (c == 9)
-				g_page = g_page % 4 + 1;
+				g_page = g_page % PAGES + 1;
 		}
 		else if (e.kind == std::InputKinds.KeyPressed and e.code == std::data::KeyCodes.Escape)
 			g_running = false;
@@ -239,9 +282,9 @@ sub input() {
 			}
 			else if (e.kind == std::InputKinds.MouseReleased and e.code == std::MouseButtons.Left)
 				g_painting = false;
-			else if (e.kind == std::InputKinds.MousePressed and e.code == std::MouseButtons.Right and g_page == 4)
+			else if (e.kind == std::InputKinds.MousePressed and e.code == std::MouseButtons.Right and g_page == PAGES)
 				g_painter.begin(g_canvas).clear(gfx::rgb(24, 24, 32));
-			if (g_painting and g_page == 4)
+			if (g_painting and g_page == PAGES)
 				paint();
 		}
 	}
@@ -260,7 +303,7 @@ sub paint() {
 }
 
 sub pick_chip() -> bool {
-	if (g_page != 4 or g_mouse_y < 38 or g_mouse_y >= 66)
+	if (g_page != PAGES or g_mouse_y < 38 or g_mouse_y >= 66)
 		return false;
 	var x0: i32 = cast<i32>(g_screen.width()) - cast<i32>(CHIPS) * 30 - 4;
 	if (g_mouse_x < x0)
@@ -278,6 +321,8 @@ sub draw() {
 	if (g_page == 1) shapes();
 	else if (g_page == 2) sprites();
 	else if (g_page == 3) plasma();
+	else if (g_page == 4) shader_plasma();
+	else if (g_page == 5) textures();
 	else canvas();
 	header();
 }
@@ -285,9 +330,9 @@ sub draw() {
 sub header() {
 	var w: i32 = cast<i32>(g_screen.width());
 	g_painter.blend(true).fill_rect(0, 0, w, 36, gfx::argb(200, 10, 12, 20)).blend(false);
-	const NAMES: string[] = { "Shapes", "Sprites", "Plasma", "Paint" };
+	const NAMES: string[] = { "Shapes", "Sprites", "Plasma", "Shader", "Textures", "Paint" };
 	var title: std::String = "gfxdemo  ";
-	title.add(g_page).add(" ").add(NAMES[g_page - 1]).add("   ").add(g_fps).add(" fps   1-4: pages, Esc: end");
+	title.add(g_page).add(" ").add(NAMES[g_page - 1]).add("   ").add(g_fps).add(" fps   1-6: pages, Esc: end");
 	g_painter.text(8, 5, title, gfx::Colors.White);
 }
 
@@ -376,6 +421,72 @@ sub plasma() {
 	var label: std::String = "";
 	label.add(PLASMA_W).add(" x ").add(PLASMA_H).add(" pixels by ").add(g_worker_count).add(g_worker_count == 1 ? " thread: " : " threads: ").add(spent).add(" ms");
 	g_painter.text(x0, y0 + cast<i32>(PLASMA_H) * 2 + 12, label, gfx::Colors.White);
+}
+
+sub shader_plasma() {
+	var w: u32 = g_waves.width();
+	var h: u32 = g_waves.height();
+	var p: Waves;
+	p.time = cast<f32>(g_time) * 0.05f;
+	p.width = cast<f32>(w);
+	p.height = cast<f32>(h);
+	// A lane each pixel, in groups of 16 x 8; then the GPU copies it to the frame.
+	g_painter.surfaces(g_table).shader(waves, p).dispatch(gfx::groups(w, 16), gfx::groups(h, 8));
+	g_painter.draw(g_waves, 0, 36);
+	var label: std::String = "";
+	label.add(w).add(" x ").add(h).add(" pixels, a lane each: a shader sub (").add(waves.instructions).add(" instructions) the GPU runs");
+	g_painter.blend(true).fill_rect(0, cast<i32>(g_screen.height()) - 40, cast<i32>(g_screen.width()), 40, gfx::argb(170, 0, 0, 0)).blend(false);
+	g_painter.text(12, cast<i32>(g_screen.height()) - 34, label, gfx::Colors.White);
+}
+
+sub textures() {
+	var w: i32 = cast<i32>(g_screen.width());
+	var h: i32 = cast<i32>(g_screen.height());
+	var tw: i32 = cast<i32>(g_texture.width());
+	var th: i32 = cast<i32>(g_texture.height());
+	g_painter.clear(gfx::rgb(16, 18, 28));
+	// The picture as it is, then a quarter of it 4 times larger: nearest, and smooth (bilinear).
+	var y0: i32 = 50;
+	g_painter.draw(g_texture, 12, y0);
+	var q: i32 = tw / 4;
+	var big: i32 = std::math::min(std::math::max(q * 4, 64), (h - y0 - 70) / 2);
+	g_painter.source(g_texture);
+	g_painter.stretch(0, 0, q, q, 24 + tw, y0, big, big, gfx::Sampler.Nearest);
+	g_painter.stretch(0, 0, q, q, 24 + tw, y0 + big + 8, big, big, gfx::Sampler.Bilinear);
+	g_painter.text(12, y0 + th + 8, "nearest", gfx::Colors.Gray).text(12, y0 + th + 34, "and smooth", gfx::Colors.Gray);
+	// A quad of 2 triangles turning, the texture tiled 3 times across it, tinted at a corner.
+	var cx: f32 = cast<f32>(w) * 0.62f;
+	var cy: f32 = cast<f32>(h) * 0.38f;
+	var a: f32 = cast<f32>(g_time) * 0.02f;
+	var s: f32 = cast<f32>(std::math::min(w, h)) * 0.2f;
+	var c: f32 = std::math::cos(a) * s;
+	var n: f32 = std::math::sin(a) * s;
+	var u: f32 = cast<f32>(tw * 3);
+	var v: f32 = cast<f32>(th * 3);
+	var p0: gfx::Vertex = gfx::textured_vertex(cx - c + n, cy - n - c, 0.0f, 0.0f);
+	var p1: gfx::Vertex = gfx::textured_vertex(cx + c + n, cy + n - c, u, 0.0f);
+	var p2: gfx::Vertex = gfx::textured_vertex(cx + c - n, cy + n + c, u, v, gfx::rgb(255, 160, 120));
+	var p3: gfx::Vertex = gfx::textured_vertex(cx - c - n, cy - n + c, 0.0f, v);
+	g_painter.sampler(gfx::Sampler.Bilinear | gfx::Sampler.Repeat);
+	g_painter.triangle(p0, p1, p2, true).triangle(p0, p2, p3, true);
+	// Colors mixed across a triangle.
+	var gy: f32 = cast<f32>(h) - 60.0f;
+	var gx: f32 = cast<f32>(w) * 0.42f;
+	g_painter.triangle(gfx::vertex(gx, gy, gfx::Colors.Red), gfx::vertex(gx + 200.0f, gy, gfx::Colors.Blue), gfx::vertex(gx + 100.0f, gy - 170.0f, gfx::Colors.Green));
+	// Two triangles through each other: their depth crosses, the depth surface keeps the nearer.
+	var dx: f32 = cast<f32>(w) * 0.72f;
+	var a0: gfx::Vertex = gfx::vertex(dx, gy - 160.0f, gfx::Colors.Yellow);
+	var a1: gfx::Vertex = gfx::vertex(dx + 220.0f, gy - 120.0f, gfx::Colors.Yellow);
+	var a2: gfx::Vertex = gfx::vertex(dx + 40.0f, gy, gfx::Colors.Orange);
+	a0.z = 0.1f; a1.z = 0.9f; a2.z = 0.1f;
+	var b0: gfx::Vertex = gfx::vertex(dx + 10.0f, gy - 100.0f, gfx::Colors.Cyan);
+	var b1: gfx::Vertex = gfx::vertex(dx + 230.0f, gy - 170.0f, gfx::Colors.Blue);
+	var b2: gfx::Vertex = gfx::vertex(dx + 200.0f, gy + 10.0f, gfx::Colors.Cyan);
+	b0.z = 0.9f; b1.z = 0.1f; b2.z = 0.5f + 0.4f * std::math::sin(a * 2.0f);
+	g_painter.depth(g_depth).clear_depth().depth_test(true);
+	g_painter.triangle(a0, a1, a2).triangle(b0, b1, b2);
+	g_painter.depth_test(false);
+	g_painter.text(12, h - 34, g_texture_note, gfx::Colors.Gray);
 }
 
 sub canvas() {

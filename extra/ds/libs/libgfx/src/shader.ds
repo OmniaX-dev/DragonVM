@@ -1,0 +1,145 @@
+#import("libstd")
+#include(surface.ds)
+
+// The GPU's programs: shaders (other/info/dragon.html#vm-gpu-shaders), run by it on many lanes at
+// once. A compute shader runs a lane for each item of a grid (Painter::dispatch); a vertex shader a
+// lane for each corner of DrawTriangles' triangles, and a fragment shader a lane for each of their
+// pixels (Painter::draw_triangles). They read the constants (Painter::constants), read and write
+// buffers (a BufferTable) and the surface table's surfaces (as images, and textures through samplers).
+//
+// A shader is a binary: a `shader sub` that dsc compiles into the program (Painter::shader(sub,
+// params): its constants type-checked), or one from dtools shader-asm (a .dsh file: Shader::load, Painter::shader_binary).
+//
+//     struct Wave { var time: f32; };
+//     shader(compute, 8, 8) sub plasma(var p: const ref Wave) { ... image_store(0, x, y, color); }
+//     painter.surfaces(table).shader(plasma, wave).dispatch(groups(width, 8), groups(height, 8));
+namespace gfx {
+	// How many groups of group lanes cover size items (a dispatch's count along an axis).
+	inline sub groups(var size: u32, var group: u32) -> u32 { return (size + group - 1) / group; }
+
+	enum ShaderKind: u32 { Compute = 0, Vertex = 1, Fragment = 2, None = 0xFF };
+	const ShaderMagic: u32 = 0x44534831;		// "DSH1"
+	const ShaderHeaderWords: u32 = 8;
+
+	// A shader binary, in the program's memory (the GPU reads it there: change or free it only once
+	// the lists that use it are done).
+	struct Shader {
+		priv var m_words: std::Vector<u32>;
+		priv var m_address: u32 = 0;			// where the binary is (m_words', or the program's own)
+		priv var m_size: u32 = 0;				// words
+
+		sub new() { }
+		priv sub new(var o: const ref Shader) { }		// (no copies)
+
+		// A .dsh file: Ok, or an error (the file's, InvalidArgument: not a shader binary, NoMemory).
+		sub load(var path: const ref std::String) -> i32 {
+			this->clear();
+			var fd: i32 = std::fs::open(path, std::fs::OpenMode.Read);
+			if (fd < 0)
+				return fd;
+			var info: std::fs::FileInfo;
+			var r: i32 = std::fs::fstat(fd, info);
+			if (r == std::Ok and (info.size % 4 != 0 or info.size < ShaderHeaderWords * 4))
+				r = std::SystemErrors.InvalidArgument;
+			if (r == std::Ok and not this->m_words.resize(info.size / 4))
+				r = std::SystemErrors.NoMemory;
+			var done: u32 = 0;
+			while (r == std::Ok and done < info.size) {
+				var n: i32 = std::fs::read(fd, cast<void*>(cast<u32>(this->m_words.data()) + done), info.size - done);
+				if (n <= 0)
+					r = n < 0 ? n : std::SystemErrors.InvalidArgument;
+				else
+					done += cast<u32>(n);
+			}
+			std::fs::close(fd);
+			if (r == std::Ok)
+				r = this->use_words();
+			if (r != std::Ok)
+				this->clear();
+			return r;
+		}
+		// The binary in words (a copy).
+		sub set(var words: const ref std::Vector<u32>) -> i32 {
+			this->clear();
+			if (not this->m_words.resize(words.size()))
+				return std::SystemErrors.NoMemory;
+			for (var i: u32 = 0; i < words.size(); i++)
+				this->m_words[i] = words[i];
+			var r: i32 = this->use_words();
+			if (r != std::Ok)
+				this->clear();
+			return r;
+		}
+		// A binary that stays where it is for as long as the Shader is used (dsc's shader subs: in the
+		// program's data).
+		sub set_compiled(var address: u32, var words: u32) -> i32 {
+			this->clear();
+			if (address == 0 or words < ShaderHeaderWords or *cast<u32*>(address) != ShaderMagic)
+				return std::SystemErrors.InvalidArgument;
+			this->m_address = address;
+			this->m_size = words;
+			return std::Ok;
+		}
+		sub clear() {
+			this->m_words.resize(0);
+			this->m_address = 0;
+			this->m_size = 0;
+		}
+
+		readonly inline sub valid() -> bool { return this->m_size != 0; }
+		readonly inline sub address() -> u32 { return this->m_address; }
+		readonly inline sub size() -> u32 { return this->m_size; }			// words
+		readonly sub kind() -> u32 { return this->m_size == 0 ? ShaderKind.None : (*cast<u32*>(this->m_address + 4) & 0xFF); }
+		// A compute shader's group (lanes along x, y, z: Painter::dispatch counts groups).
+		readonly sub group_x() -> u32 { return this->m_size == 0 ? 0 : (*cast<u32*>(this->m_address + 12) & 0xFFFF); }
+		readonly sub group_y() -> u32 { return this->m_size == 0 ? 0 : (*cast<u32*>(this->m_address + 12) >> 16); }
+
+		priv sub use_words() -> i32 {
+			if (this->m_words.size() < ShaderHeaderWords or this->m_words[0] != ShaderMagic or (this->m_words[1] & 0xFF) > ShaderKind.Fragment)
+				return std::SystemErrors.InvalidArgument;
+			this->m_address = cast<u32>(this->m_words.data());
+			this->m_size = this->m_words.size();
+			return std::Ok;
+		}
+	};
+
+	// The buffers a shader reads and writes, by slot (b0, b1, ...): Painter::buffers(table). An entry is
+	// memory of the program's (whole words); writable: the shader may write it (else it may only read).
+	struct BufferTable {
+		priv var m_words: std::Vector<u32>;		// std::gpu::BufferEntryWords an entry
+
+		sub new() { }
+		priv sub new(var o: const ref BufferTable) { }
+
+		// words as the next slot: its number, or an error (NoMemory).
+		sub add(var words: const ref std::Vector<u32>, var writable: bool = false) -> i32 {
+			return this->add_memory(cast<u32>(words.data()), words.size() * 4, writable);
+		}
+		// A surface's pixels as a buffer (a shader that does its own addressing).
+		sub add_surface(var surface: const ref Surface, var writable: bool = false) -> i32 {
+			return this->add_memory(surface.address(), surface.size(), writable);
+		}
+		// bytes at address.
+		sub add_memory(var address: u32, var bytes: u32, var writable: bool = false) -> i32 {
+			var index: u32 = this->size();
+			if (not this->m_words.resize((index + 1) * std::gpu::BufferEntryWords))
+				return std::SystemErrors.NoMemory;
+			this->set_memory(index, address, bytes, writable);
+			return cast<i32>(index);
+		}
+		// Slot index is words from now on (its address changes when a Vector grows: set it again).
+		sub set(var index: u32, var words: const ref std::Vector<u32>, var writable: bool = false) -> i32 {
+			return this->set_memory(index, cast<u32>(words.data()), words.size() * 4, writable);
+		}
+		sub set_memory(var index: u32, var address: u32, var bytes: u32, var writable: bool = false) -> i32 {
+			if (index >= this->size())
+				return std::SystemErrors.InvalidArgument;
+			var e: u32* = this->m_words.data() + index * std::gpu::BufferEntryWords;
+			e[0] = address; e[1] = bytes; e[2] = writable ? std::gpu::BufferWritable : 0; e[3] = 0;
+			return std::Ok;
+		}
+		sub clear() { this->m_words.resize(0); }
+		readonly inline sub size() -> u32 { return this->m_words.size() / std::gpu::BufferEntryWords; }
+		readonly inline sub address() -> u32 { return cast<u32>(this->m_words.data()); }
+	};
+}

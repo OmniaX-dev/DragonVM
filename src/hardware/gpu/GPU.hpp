@@ -1,9 +1,13 @@
 #pragma once
 
 #include "Rasterizer.hpp"
+#include "Shader.hpp"
+#include "Workers.hpp"
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -94,6 +98,10 @@ namespace dragon
 				inline static constexpr u32 NoAccess = 9;		// memory the context's map doesn't allow, or not in RAM: the command does nothing
 				inline static constexpr u32 CallTooDeep = 10;	// a Call more than MaxCallDepth deep: skipped
 				inline static constexpr u32 BadIndex = 11;		// past the surface table: nothing is drawn on or from it
+				inline static constexpr u32 BadShader = 12;		// not a shader (or not its kind), or none bound: the command does nothing
+				inline static constexpr u32 BadBuffer = 13;		// a buffer past the table, or not all in RAM (or not allowed)
+				inline static constexpr u32 ShaderBudget = 14;	// a wave ran more than shader::Budget instructions: stopped there
+				inline static constexpr u32 TooLarge = 15;		// a Dispatch or a draw of too many lanes
 			};
 			struct tCommands
 			{
@@ -107,6 +115,10 @@ namespace dragon
 				inline static constexpr u8 SetContext = 0x07;		// map, status addr, the frame: addr, width, height, pitch, format (only from the ring)
 				inline static constexpr u8 Call = 0x08;				// addr, words: a command list in RAM
 				inline static constexpr u8 SetSurfaces = 0x09;		// addr, count: the surface table, 8 words an entry
+				inline static constexpr u8 SetDepth = 0x0A;			// addr, width, height, pitch, format (Depth16; addr 0: none), or flag Table
+				inline static constexpr u8 SetShader = 0x0B;		// addr, words: a shader binary (its kind's: compute, vertex, fragment); addr 0: none of them
+				inline static constexpr u8 SetConstants = 0x0C;		// addr, words: the constants (Ldc), read when a Dispatch or a draw runs
+				inline static constexpr u8 SetBuffers = 0x0D;		// addr, count: the buffer table (Ld, St), 4 words an entry: addr, bytes, flags (1: writable), 0
 				inline static constexpr u8 Clear = 0x10;			// color (all of the clip)
 				inline static constexpr u8 FillRect = 0x11;			// x, y, w, h, color
 				inline static constexpr u8 Rect = 0x12;				// x, y, w, h, color, thickness
@@ -116,9 +128,15 @@ namespace dragon
 				inline static constexpr u8 FillTriangle = 0x16;		// x1, y1, x2, y2, x3, y3, color
 				inline static constexpr u8 Pixels = 0x17;			// color, then a word a pixel: x << 16 | y (16 bits each, signed)
 				inline static constexpr u8 FillRectList = 0x18;		// addr, count: entries of 5 words (x, y, w, h, color)
+				inline static constexpr u8 Triangle = 0x19;			// mode, then 3 corners of 6 words: x, y (16.16 pixels), z (0..65535), u, v (16.16 texels), color
+				inline static constexpr u8 ClearDepth = 0x1A;		// value: the depth surface in the clip
+				inline static constexpr u8 TriangleList = 0x1B;		// addr, count, mode: entries of 18 words (3 corners as Triangle's)
 				inline static constexpr u8 Blit = 0x20;				// sx, sy, w, h, dx, dy, mode (eBlit), key
 				inline static constexpr u8 CopyRect = 0x21;			// sx, sy, w, h, dx, dy (within the target)
 				inline static constexpr u8 BlitList = 0x22;			// addr, count: entries of 8 words (source index | mode << 16, sx, sy, w, h, dx, dy, key)
+				inline static constexpr u8 StretchBlit = 0x23;		// sx, sy, sw, sh, dx, dy, dw, dh, mode | sampler << 8, key
+				inline static constexpr u8 Dispatch = 0x40;			// groups x, y, z: the compute shader
+				inline static constexpr u8 DrawTriangles = 0x41;	// vertices, instances, index buffer (NoIndex: none), its byte offset: the vertex and fragment shaders
 				inline static constexpr u8 Text = 0x30;				// x, y, foreground, background, scale, count, then the characters (4 a word)
 			};
 			struct tFlags
@@ -126,15 +144,27 @@ namespace dragon
 				inline static constexpr u32 Blend = 0x01;			// drawing on ARGB32: alpha < 255 blended
 				inline static constexpr u32 Interrupt = 0x01;		// Fence
 				inline static constexpr u32 NoBackground = 0x02;	// Text: only the ink
-				inline static constexpr u32 Table = 0x04;			// SetTarget, SetSource: word 1 is an index into the surface table
+				inline static constexpr u32 Table = 0x04;			// SetTarget, SetSource, SetDepth: word 1 is an index into the surface table
+				inline static constexpr u32 DepthTest = 0x10;		// Triangle, TriangleList: a pixel only if its z <= the depth surface's
+				inline static constexpr u32 DepthWrite = 0x20;		// ... and its z written there
+			};
+			// Triangle's mode word: bits 0-4 the sampler (Rasterizer's eSampler), bit 8 textured (the
+			// source, times the corners' colors; else the colors alone).
+			struct tTriangleMode
+			{
+				inline static constexpr u32 Textured = 0x100;
 			};
 			// The pixel mode's screen sizes.
 			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1024, MaxHeight = 768;
 			inline constexpr u32 IdValue = 0x47505530;			// "GPU0"
-			inline constexpr u32 VersionValue = 2;
+			inline constexpr u32 VersionValue = 3;
 			inline constexpr u32 MaxCallDepth = 4;				// Calls in lists in lists ...
 			inline constexpr u32 NoSource = 0xFFFF;				// BlitList: the current source (SetSource), not the table's
 			inline constexpr u32 PermissionMapBytes = 16384;	// the CPU's: 65536 pages of 4 KiB, 2 bits each
+			inline constexpr u32 NoIndex = 0xFFFFFFFF;			// DrawTriangles: no index buffer
+			inline constexpr u64 MaxDispatchLanes = 1ull << 26;
+			inline constexpr u32 MaxDrawVertices = 1u << 22;	// vertices x instances
+			inline constexpr u32 MaxBuffers = 256;
 
 			// What the machine file says (display.gpu).
 			struct tConfig
@@ -142,6 +172,7 @@ namespace dragon
 				bool enabled { true };			// false: no pixel mode, the registers read 0
 				u32 width { 640 };				// the screen's size when PixelWidth / PixelHeight are 0
 				u32 height { 480 };
+				u32 shaderThreads { 0 };		// the host threads that run shaders: 0 as many as it has cores (16 at most), 1 one
 			};
 
 			class GPU
@@ -168,6 +199,10 @@ namespace dragon
 						u32 font[3];
 						tContextDesc context;
 						u32 table[2];		// the surface table: addr, count
+						tSurfaceDesc depth;
+						u32 shaders[3][2];	// compute, vertex, fragment: addr, words (decoded again from memory)
+						u32 constants[2];
+						u32 buffers[2];
 					};
 
 				public:
@@ -230,16 +265,30 @@ namespace dragon
 					bool allowed(u32 addr, u32 size, bool write) const;
 					// A surface's bytes (address 0: the context's frame, or the screen). False: not one
 					// (m_denied: the map said no).
-					bool resolve(const tSurfaceDesc& desc, tSurface& out, bool write);
+					bool resolve(const tSurfaceDesc& desc, tSurface& out, bool write, bool depth = false);
 					// As resolve, kept while the context and the description stay the same.
 					struct tCached { tSurfaceDesc desc; tSurface surface; bool valid { false }; };
-					bool resolveCached(const tSurfaceDesc& desc, tSurface& out, bool write, tCached& cache);
+					bool resolveCached(const tSurfaceDesc& desc, tSurface& out, bool write, tCached& cache, bool depth = false);
+					// The depth surface into ctx for a test and/or a write (false, with the error: none, or bad).
+					bool depthContext(tContext& ctx, bool test, bool write);
+					// The source (and the palette into ctx for Indexed8 onto ARGB32). False, with the error.
+					bool source(tContext& ctx, tSurface& out);
+					// count triangles of 72 bytes (3 corners as Triangle's), mode as Triangle's word 1.
+					void triangles(tContext& ctx, const u8* corners, u32 count, u32 mode, u32 flags);
 					// Entry index of the surface table (false, with the error: not there).
 					bool tableEntry(u32 index, tSurfaceDesc& out);
 					// The target, the clip and the palette for a drawing command. False (with the error) if
 					// the target isn't valid.
 					bool context(tContext& ctx, bool blend);
 					void forget(void);		// the cached surfaces
+
+					// ---- Shaders (GPUShaders.cpp) ----
+					void setShader(u32 addr, u32 words);
+					// The bindings a program uses (constants, its buffers, its surfaces). False, with the error.
+					bool bind(const shader::tProgram& program, shader::tBindings& out, std::vector<u32>& constants);
+					void dispatch(u32 gx, u32 gy, u32 gz);
+					void drawTriangles(tContext& ctx, u32 vertices, u32 instances, u32 indexSlot, u32 indexOffset);
+					void resetShaders(void);
 
 				private:
 					std::atomic<u32> m_registers[tRegisters::Count];
@@ -254,7 +303,8 @@ namespace dragon
 					tContextDesc m_ctx;
 					const u8* m_mapBytes { nullptr };	// m_ctx.map's bytes (nullptr with a map: everything denied)
 					u32 m_table[2] { 0, 0 };			// addr, count
-					tCached m_targetCache, m_sourceCache;
+					tSurfaceDesc m_depth;					// (addr 0: none)
+					tCached m_targetCache, m_sourceCache, m_depthCache;
 					bool m_denied { false };
 					u32 m_errorRing { 0 };				// the ring's command being run: its offset
 					u32 m_errorList { 0 };				// in the list it called: the command's word offset
@@ -263,6 +313,14 @@ namespace dragon
 					i32 m_builtinCellHeight { 0 };
 					std::vector<u8> m_command;		// the command being run, its bytes as in the ring
 					u32 m_paletteCache[256];
+
+					// Shaders: the bound ones (compute, vertex, fragment), decoded, and the cache of decoded binaries.
+					struct tShaderSlot { u32 addr { 0 }, words { 0 }; std::shared_ptr<const shader::tProgram> program; };
+					tShaderSlot m_shaders[3];
+					std::map<std::pair<u32, u64>, std::shared_ptr<const shader::tProgram>> m_shaderCache;	// (addr, hash of the words)
+					u32 m_constants[2] { 0, 0 };		// addr, words
+					u32 m_buffers[2] { 0, 0 };			// addr, count
+					tWorkers m_workers;
 
 					std::mutex m_work;				// held while commands run (reset waits for them)
 					std::thread m_thread;

@@ -188,6 +188,7 @@ namespace dragon
 			ToolCheck m_gpuThread { getWindow() };
 			FieldInput m_gpuWidth { getWindow() };
 			FieldInput m_gpuHeight { getWindow() };
+			FieldInput m_gpuShaderThreads { getWindow() };
 			// Serial
 			ToolCombo m_serial { getWindow() };
 			ToolCombo m_device { getWindow() };

@@ -37,6 +37,16 @@ namespace dragon
 						case tCommands::SetSurfaces: return 3;
 						case tCommands::FillRectList: return 3;
 						case tCommands::BlitList: return 3;
+						case tCommands::SetDepth: return 6;
+						case tCommands::ClearDepth: return 2;
+						case tCommands::Triangle: return 20;
+						case tCommands::TriangleList: return 4;
+						case tCommands::StretchBlit: return 11;
+						case tCommands::SetShader: return 3;
+						case tCommands::SetConstants: return 3;
+						case tCommands::SetBuffers: return 3;
+						case tCommands::Dispatch: return 4;
+						case tCommands::DrawTriangles: return 5;
 						case tCommands::Clear: return 2;
 						case tCommands::FillRect: return 6;
 						case tCommands::Rect: return 7;
@@ -79,6 +89,7 @@ namespace dragon
 				m_config = config;
 				m_config.width = std::clamp(config.width, MinWidth, MaxWidth);
 				m_config.height = std::clamp(config.height, MinHeight, MaxHeight);
+				m_workers.setThreads(m_config.shaderThreads);
 			}
 
 
@@ -257,12 +268,15 @@ namespace dragon
 					r.store(0, std::memory_order_release);
 				m_target = {};
 				m_source = {};
+				m_depth = {};
 				std::fill(std::begin(m_clip), std::end(m_clip), 0);
 				std::fill(std::begin(m_font), std::end(m_font), 0);
 				m_ctx = {};
 				m_mapBytes = nullptr;
 				m_table[0] = m_table[1] = 0;
 				forget();
+				resetShaders();
+				m_shaderCache.clear();
 			}
 
 			void GPU::saveState(tState& out)
@@ -277,6 +291,14 @@ namespace dragon
 				out.context = m_ctx;
 				out.table[0] = m_table[0];
 				out.table[1] = m_table[1];
+				out.depth = m_depth;
+				for (int k = 0; k < 3; k++)
+				{
+					out.shaders[k][0] = m_shaders[k].addr;
+					out.shaders[k][1] = m_shaders[k].words;
+				}
+				out.constants[0] = m_constants[0]; out.constants[1] = m_constants[1];
+				out.buffers[0] = m_buffers[0]; out.buffers[1] = m_buffers[1];
 			}
 
 			void GPU::loadState(const tState& state)
@@ -292,6 +314,15 @@ namespace dragon
 				m_mapBytes = (m_ctx.map != 0 && m_memory ? m_memory(m_ctx.map, PermissionMapBytes) : nullptr);
 				m_table[0] = state.table[0];
 				m_table[1] = state.table[1];
+				m_depth = state.depth;
+				resetShaders();
+				for (int k = 0; k < 3; k++)
+					if (state.shaders[k][0] != 0)
+						setShader(state.shaders[k][0], state.shaders[k][1]);
+				m_constants[0] = state.constants[0]; m_constants[1] = state.constants[1];
+				m_buffers[0] = state.buffers[0]; m_buffers[1] = state.buffers[1];
+				for (u32 i = 0; i < tRegisters::Count; i++)			// (as saved: a shader that's gone from memory doesn't leave an error)
+					m_registers[i].store(state.registers[i], std::memory_order_release);
 				forget();
 			}
 			// ===================================================== WHERE COMMANDS RUN =====================================================
@@ -317,6 +348,7 @@ namespace dragon
 			{
 				m_targetCache.valid = false;
 				m_sourceCache.valid = false;
+				m_depthCache.valid = false;
 			}
 
 			bool GPU::allowed(u32 addr, u32 size, bool write) const
@@ -452,7 +484,7 @@ namespace dragon
 				const u32 bytes = words * 4;
 				const u8 command = static_cast<u8>(header & 0xFF);
 				const u32 flags = (header >> 8) & 0xFF;
-				const bool byIndex = (flags & tFlags::Table) != 0 && (command == tCommands::SetTarget || command == tCommands::SetSource);
+				const bool byIndex = (flags & tFlags::Table) != 0 && (command == tCommands::SetTarget || command == tCommands::SetSource || command == tCommands::SetDepth);
 				const u32 needed = (byIndex ? 2 : required_words(command));
 				if (needed == 0)
 				{
@@ -497,10 +529,12 @@ namespace dragon
 						// A context starts with nothing of the one before.
 						m_target = {};
 						m_source = {};
+						m_depth = {};
 						std::fill(std::begin(m_clip), std::end(m_clip), 0);
 						std::fill(std::begin(m_font), std::end(m_font), 0);
 						m_table[0] = m_table[1] = 0;
 						forget();
+						resetShaders();
 						return;
 					case tCommands::Call:
 					{
@@ -521,6 +555,23 @@ namespace dragon
 						return;
 					case tCommands::SetSource:
 						surface_arg(m_source);
+						return;
+					case tCommands::SetDepth:
+						surface_arg(m_depth);
+						return;
+					case tCommands::SetShader:
+						setShader(w(1), w(2));
+						return;
+					case tCommands::SetConstants:
+						m_constants[0] = w(1);
+						m_constants[1] = std::min(w(2), shader::MaxConstants);
+						return;
+					case tCommands::SetBuffers:
+						m_buffers[0] = w(1);
+						m_buffers[1] = std::min(w(2), MaxBuffers);
+						return;
+					case tCommands::Dispatch:
+						dispatch(w(1), w(2), w(3));
 						return;
 					case tCommands::SetFont:
 						m_font[0] = w(1); m_font[1] = w(2); m_font[2] = w(3);
@@ -643,6 +694,40 @@ namespace dragon
 					case tCommands::CopyRect:
 						copyRect(ctx, s(1), s(2), s(3), s(4), s(5), s(6));
 						break;
+					case tCommands::StretchBlit:
+					{
+						tSurface src;
+						if (!source(ctx, src))
+							break;
+						if (!stretchBlit(ctx, src, s(1), s(2), s(3), s(4), s(5), s(6), s(7), s(8), w(9) & 0xFF, w(10), tSampler::from((w(9) >> 8) & eSampler::Mask)))
+							fail(tErrors::Unsupported);
+						break;
+					}
+					case tCommands::Triangle:
+						triangles(ctx, m_command.data() + 8, 1, w(1), flags);
+						break;
+					case tCommands::TriangleList:
+					{
+						const u32 count = w(2);
+						if (count == 0)
+							break;
+						const u8* entries = (count <= MaxListEntries ? access(w(1), count * 72, false) : nullptr);
+						if (entries == nullptr)
+						{
+							fail(count <= MaxListEntries ? tErrors::NoAccess : tErrors::TooShort);
+							break;
+						}
+						triangles(ctx, entries, count, w(3), flags);
+						break;
+					}
+					case tCommands::ClearDepth:
+						if (depthContext(ctx, false, true))
+							clearDepth(ctx, w(1));
+						break;
+					case tCommands::DrawTriangles:
+						if (depthContext(ctx, (flags & tFlags::DepthTest) != 0, (flags & tFlags::DepthWrite) != 0))
+							drawTriangles(ctx, w(1), w(2), w(3), w(4));
+						break;
 					case tCommands::Text:
 					{
 						tFont font;
@@ -695,7 +780,7 @@ namespace dragon
 				return true;
 			}
 
-			bool GPU::resolve(const tSurfaceDesc& desc, tSurface& out, bool write)
+			bool GPU::resolve(const tSurfaceDesc& desc, tSurface& out, bool write, bool depth)
 			{
 				m_denied = false;
 				tSurfaceDesc d = desc;
@@ -709,7 +794,7 @@ namespace dragon
 					if (d.addr == 0)
 						return false;
 				}
-				if (d.width == 0 || d.height == 0 || d.width > MaxSurfaceSide || d.height > MaxSurfaceSide || d.format > eFormat::ARGB32)
+				if (d.width == 0 || d.height == 0 || d.width > MaxSurfaceSide || d.height > MaxSurfaceSide || (depth ? d.format != eFormat::Depth16 : d.format > eFormat::ARGB32))
 					return false;
 				tSurface surface { nullptr, static_cast<i32>(d.width), static_cast<i32>(d.height), d.pitch, static_cast<u8>(d.format) };
 				if (surface.pitch == 0)
@@ -726,7 +811,7 @@ namespace dragon
 				return true;
 			}
 
-			bool GPU::resolveCached(const tSurfaceDesc& desc, tSurface& out, bool write, tCached& cache)
+			bool GPU::resolveCached(const tSurfaceDesc& desc, tSurface& out, bool write, tCached& cache, bool depth)
 			{
 				// Address 0 without a context frame is the screen's registers, which change: not kept.
 				const bool keep = (desc.addr != 0 || m_ctx.frame.addr != 0);
@@ -735,7 +820,7 @@ namespace dragon
 					out = cache.surface;
 					return true;
 				}
-				if (!resolve(desc, out, write))
+				if (!resolve(desc, out, write, depth))
 					return false;
 				if (keep)
 					cache = { desc, out, true };
@@ -752,6 +837,71 @@ namespace dragon
 				ctx.setClip(m_clip[0], m_clip[1], m_clip[2], m_clip[3]);
 				ctx.blend = blend;
 				return true;
+			}
+
+			bool GPU::depthContext(tContext& ctx, bool test, bool write)
+			{
+				ctx.depthTest = test;
+				ctx.depthWrite = write;
+				if (!test && !write)
+					return true;
+				if (m_depth.addr == 0 || !resolveCached(m_depth, ctx.depth, true, m_depthCache, true))
+				{
+					fail(m_denied ? tErrors::NoAccess : tErrors::BadSurface);
+					return false;
+				}
+				return true;
+			}
+
+			bool GPU::source(tContext& ctx, tSurface& out)
+			{
+				if (!resolveCached(m_source, out, false, m_sourceCache))
+				{
+					fail(m_denied ? tErrors::NoAccess : tErrors::BadSurface);
+					return false;
+				}
+				if (out.format == eFormat::Indexed8 && ctx.target.format == eFormat::ARGB32)
+				{
+					palette(m_paletteCache);
+					ctx.palette = m_paletteCache;
+				}
+				return true;
+			}
+
+			// A corner of Triangle's: x, y (16.16, pixels), z, u, v (16.16, texels), color.
+			static tVertex corner(const u8* w)
+			{
+				auto fixed = [](u32 v) { return static_cast<double>(static_cast<i32>(v)) / 65536.0; };
+				auto word = [w](int i) { return (static_cast<u32>(w[i * 4]) << 24) | (static_cast<u32>(w[i * 4 + 1]) << 16) | (static_cast<u32>(w[i * 4 + 2]) << 8) | w[i * 4 + 3]; };
+				tVertex v;
+				v.x = fixed(word(0));
+				v.y = fixed(word(1));
+				v.z = static_cast<double>(std::min<u32>(word(2), 0xFFFF));
+				v.u = fixed(word(3));
+				v.v = fixed(word(4));
+				v.color = word(5);
+				return v;
+			}
+
+			void GPU::triangles(tContext& ctx, const u8* corners, u32 count, u32 mode, u32 flags)
+			{
+				if (!depthContext(ctx, (flags & tFlags::DepthTest) != 0, (flags & tFlags::DepthWrite) != 0))
+					return;
+				tSurface texture;
+				const bool textured = (mode & tTriangleMode::Textured) != 0;
+				if (textured && !source(ctx, texture))
+					return;
+				const tSampler sampler = tSampler::from(mode & eSampler::Mask);
+				for (u32 i = 0; i < count; i++)
+				{
+					const u8* e = corners + static_cast<size_t>(i) * 72;
+					const tVertex v[3] = { corner(e), corner(e + 24), corner(e + 48) };
+					if (!drawTriangle(ctx, v, textured ? &texture : nullptr, sampler))
+					{
+						fail(tErrors::Unsupported);
+						return;
+					}
+				}
 			}
 			// ===================================================== THE COMMANDS =====================================================
 		}

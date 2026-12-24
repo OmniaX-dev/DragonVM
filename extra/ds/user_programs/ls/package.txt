@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: ls
-version: 0.1.0-8
+version: 0.1.0-9
 summary: Shows what is in a directory
 depends: libcore, libstd
 install: programs/ls.drx -> /bin/ls

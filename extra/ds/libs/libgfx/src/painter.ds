@@ -1,12 +1,14 @@
 #import("libstd")
 #include(surface.ds)
 #include(batch.ds)
+#include(texture.ds)
+#include(shader.ds)
 
 namespace gfx {
 	enum BlitMode: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };	// (std::gpu::BlitModes)
 	const PainterFlushWords: u32 = 16384;		// a Painter's list this long is sent on the way
 	const PainterMaxCommandWords: u32 = 8192;	// its longest command (pixels() and text() split theirs)
-	const PainterStateWords: u32 = 32;			// (what a list says before a command: target, clip, font, table, source)
+	const PainterStateWords: u32 = 64;			// (what a list says before a command: target, clip, font, table, source, depth, shaders, ...)
 	const NoIndex: u32 = 0xFFFFFFFF;
 	var g_painter_sink: u32[8192 + 32];			// (a Painter without memory for its list: its commands go here, dropped)
 
@@ -52,6 +54,21 @@ namespace gfx {
 		priv var m_clip: i32[4];
 		priv var m_font: u32[3];
 		priv var m_table: u32[2];				// a SurfaceTable: address, size
+		priv var m_depth: u32[5];
+		priv var m_shaders: u32[6];				// address, words of the compute, vertex and fragment shaders (0: none)
+		priv var m_constant_words: std::Vector<u32>;	// the constants (copied into each list that uses them)
+		priv var m_buffers: u32[2];				// a BufferTable: address, size
+		priv var m_depth_index: u32 = NoIndex;
+		priv var m_depth_flags: u32 = 0;		// std::gpu::Flags.DepthTest, DepthWrite
+		priv var m_sampler: u32 = 0;			// Sampler: textured triangles'
+		priv var m_has_depth: bool = false;
+		priv var m_has_shaders: bool = false;
+		priv var m_has_constants: bool = false;
+		priv var m_has_buffers: bool = false;
+		priv var m_depth_sent: bool = false;
+		priv var m_shaders_sent: bool = false;
+		priv var m_constants_sent: bool = false;
+		priv var m_buffers_sent: bool = false;
 		priv var m_target_index: u32 = NoIndex;	// begin_at(): the table's surface
 		priv var m_source_index: u32 = NoIndex;
 		priv var m_has_target: bool = false;
@@ -66,6 +83,8 @@ namespace gfx {
 
 		sub new() {
 			this->m_font[0] = 0; this->m_font[1] = 0; this->m_font[2] = 0;
+			for (var i: u32 = 0; i < 6; i++)
+				this->m_shaders[i] = 0;
 			this->m_half_fence[0] = 0; this->m_half_fence[1] = 0;
 		}
 		priv sub new(var o: const ref Painter) { }		// (no copies)
@@ -150,6 +169,44 @@ namespace gfx {
 			return *this;
 		}
 
+		// ---- Depth ----
+		// The depth surface (Format.Depth16, the target's size or larger) of the triangles after it:
+		// with depth_test(), a pixel is drawn only where its z is nearer than (or as near as) what is
+		// there.
+		sub depth(var surface: const ref Surface) -> ref Painter {
+			surface_words(surface, &this->m_depth[0]);
+			this->m_depth_index = NoIndex;
+			this->m_has_depth = true;
+			this->m_depth_sent = false;
+			return *this;
+		}
+		sub depth_at(var index: u32) -> ref Painter {
+			this->m_depth_index = index;
+			this->m_has_depth = true;
+			this->m_depth_sent = false;
+			return *this;
+		}
+		sub no_depth() -> ref Painter {
+			for (var i: u32 = 0; i < 5; i++)
+				this->m_depth[i] = 0;
+			this->m_depth_index = NoIndex;
+			this->m_has_depth = true;
+			this->m_depth_sent = false;
+			return *this;
+		}
+		// The triangles after it: tested against the depth surface (test), and their z written there
+		// (write), or not.
+		sub depth_test(var test: bool, var write: bool = true) -> ref Painter {
+			this->m_depth_flags = (test ? std::gpu::Flags.DepthTest : 0) | (write ? std::gpu::Flags.DepthWrite : 0);
+			return *this;
+		}
+		// The depth surface, in the clip: all far (1.0), or value.
+		sub clear_depth(var value: f32 = 1.0f) -> ref Painter {
+			var z: f32 = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+			this->command(std::gpu::Commands.ClearDepth, 2, 0); this->put(cast<u32>(z * 65535.0f + 0.5f));
+			return *this;
+		}
+
 		// ---- Shapes ----
 		sub clear(var color: u32) -> ref Painter {
 			this->command(std::gpu::Commands.Clear, 2, this->m_flags); this->put(color);
@@ -222,6 +279,19 @@ namespace gfx {
 			this->source(surface);
 			return this->blit(0, 0, cast<i32>(surface.width()), cast<i32>(surface.height()), x, y, mode, key);
 		}
+		// A rectangle of the source, sx, sy, sw x sh, drawn as dx, dy, dw x dh: made larger or smaller,
+		// read through sampler (Sampler: Bilinear, smooth); sw or sh below 0: flipped. mode and key as
+		// blit()'s.
+		sub stretch(var sx: i32, var sy: i32, var sw: i32, var sh: i32, var dx: i32, var dy: i32, var dw: i32, var dh: i32, var sampler: u32 = 0, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter {
+			this->command(std::gpu::Commands.StretchBlit, 11, 0);
+			this->put4(sx, sy, sw, sh); this->put4(dx, dy, dw, dh); this->put((mode & 0xFF) | ((sampler & 0xFF) << 8)); this->put(key);
+			return *this;
+		}
+		// All of surface as x, y, w x h (it becomes the source).
+		sub draw_scaled(var surface: const ref Surface, var x: i32, var y: i32, var w: i32, var h: i32, var sampler: u32 = 0, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter {
+			this->source(surface);
+			return this->stretch(0, 0, cast<i32>(surface.width()), cast<i32>(surface.height()), x, y, w, h, sampler, mode, key);
+		}
 		// All of the batch's rectangles (blend(): with their alpha).
 		sub fill_rects(var batch: const ref RectBatch) -> ref Painter {
 			if (batch.size() == 0)
@@ -238,6 +308,118 @@ namespace gfx {
 			this->put(batch.address()); this->put(batch.size());
 			return *this;
 		}
+		// ---- Triangles ----
+		// How textured triangles read the source (Sampler).
+		sub sampler(var bits: u32) -> ref Painter {
+			this->m_sampler = bits & 0x1F;
+			return *this;
+		}
+		// A triangle whose corners' colors are mixed across it; textured: the source (its texels at
+		// the corners' u, v) times them. With depth_test() and blend() as they are.
+		sub triangle(var a: const ref Vertex, var b: const ref Vertex, var c: const ref Vertex, var textured: bool = false) -> ref Painter {
+			this->command(std::gpu::Commands.Triangle, 20, this->m_flags | this->m_depth_flags);
+			this->put(this->triangle_mode(textured));
+			var at: u32* = this->m_list + this->m_size;
+			corner_words(a, at);
+			corner_words(b, at + std::gpu::CornerWords);
+			corner_words(c, at + std::gpu::CornerWords * 2);
+			this->m_size += std::gpu::CornerWords * 3;
+			return *this;
+		}
+		// All of the batch's triangles, as triangle() would.
+		sub triangles(var batch: const ref TriangleBatch, var textured: bool = false) -> ref Painter {
+			if (batch.size() == 0)
+				return *this;
+			this->command(std::gpu::Commands.TriangleList, 4, this->m_flags | this->m_depth_flags);
+			this->put(batch.address()); this->put(batch.size()); this->put(this->triangle_mode(textured));
+			return *this;
+		}
+
+		// ---- Shaders ----
+		// A binary (dtools shader-asm's: Shader::load) as its kind's (compute, vertex or fragment) for
+		// the dispatches and draws after it.
+		sub shader_binary(var program: const ref Shader) -> ref Painter {
+			this->bind(program.kind(), program.address(), program.size());
+			return *this;
+		}
+		sub no_shaders() -> ref Painter {
+			for (var i: u32 = 0; i < 6; i++)
+				this->m_shaders[i] = 0;
+			this->m_has_shaders = true;
+			this->m_shaders_sent = false;
+			return *this;
+		}
+		// The shaders' constants (their parameter's struct; at most std::gpu::MaxConstants words), for
+		// the dispatches and draws after it: a copy (change them at once, for the next ones).
+		sub constants(var list: const ref std::Vector<u32>) -> ref Painter {
+			return this->constant_words(list.data(), list.size());
+		}
+		template(P) {
+			sub params(var p: const ref P) -> ref Painter {
+				return this->constant_words(cast<const u32*>(&p), sizeof(P) / 4);
+			}
+		}
+		// A shader sub (dsc's shader(...) sub name(var p: const ref P)) as its kind's, with its constants.
+		// The shaders of a draw (vertex and fragment) share the constants: the last ones given.
+		template(P) {
+			sub shader(var code: const ref std::gpu::ShaderOf<P>, var p: const ref P) -> ref Painter {
+				this->bind(code.kind(), code.address(), code.words());
+				return this->constant_words(cast<const u32*>(&p), sizeof(P) / 4);
+			}
+		}
+		// (the constants stay as they are: a shader without a parameter, or one that shares them)
+		template(P) {
+			sub shader(var code: const ref std::gpu::ShaderOf<P>) -> ref Painter {
+				this->bind(code.kind(), code.address(), code.words());
+				return *this;
+			}
+		}
+		priv sub constant_words(var words: const u32*, var count: u32) -> ref Painter {
+			var n: u32 = std::math::min(count, std::gpu::MaxConstants);
+			if (not this->m_constant_words.resize(n))
+				return *this;
+			for (var i: u32 = 0; i < n; i++)
+				this->m_constant_words[i] = words[i];
+			this->m_has_constants = true;
+			this->m_constants_sent = false;
+			return *this;
+		}
+		priv sub bind(var kind: u32, var address: u32, var words: u32) {
+			if (kind > ShaderKind.Fragment)
+				return;
+			this->m_shaders[kind * 2] = address;
+			this->m_shaders[kind * 2 + 1] = words;
+			this->m_has_shaders = true;
+			this->m_shaders_sent = false;
+		}
+		// The buffers the shaders read and write, by slot.
+		sub buffers(var table: const ref BufferTable) -> ref Painter {
+			this->m_buffers[0] = table.address();
+			this->m_buffers[1] = table.size();
+			this->m_has_buffers = true;
+			this->m_buffers_sent = false;
+			return *this;
+		}
+		// The compute shader on groups_x x groups_y x groups_z groups (each its group's lanes:
+		// Shader::group_x() ...).
+		sub dispatch(var groups_x: u32, var groups_y: u32 = 1, var groups_z: u32 = 1) -> ref Painter {
+			this->command(std::gpu::Commands.Dispatch, 4, 0);
+			this->put(groups_x); this->put(groups_y); this->put(groups_z);
+			return *this;
+		}
+		// vertices / 3 triangles (instances times: the vertex shader's instance number tells which),
+		// by the vertex and fragment shaders, on the target (ARGB32), with depth_test() and blend().
+		sub draw_triangles(var vertices: u32, var instances: u32 = 1) -> ref Painter {
+			return this->draw_indexed(std::gpu::NoIndex, vertices, 0, instances);
+		}
+		// The same, the vertex shader's vertex numbers from buffer slot index_slot (words, from its
+		// byte offset on).
+		sub draw_indexed(var index_slot: u32, var vertices: u32, var offset: u32 = 0, var instances: u32 = 1) -> ref Painter {
+			this->command(std::gpu::Commands.DrawTriangles, 5, this->m_flags | this->m_depth_flags);
+			this->put(vertices); this->put(instances); this->put(index_slot); this->put(offset);
+			return *this;
+		}
+
 		// The GPU's commands in list (std::gpu: made by the program itself), run from there (they stay
 		// as they are until the fence). They may change the target, source, clip, font and table: the
 		// Painter's are sent again after it.
@@ -251,6 +433,10 @@ namespace gfx {
 			this->m_clip_sent = false;
 			this->m_font_sent = false;
 			this->m_table_sent = false;
+			this->m_depth_sent = false;
+			this->m_shaders_sent = false;
+			this->m_constants_sent = false;
+			this->m_buffers_sent = false;
 			return *this;
 		}
 		// Within the target (the rectangles may overlap: a scroll).
@@ -308,6 +494,10 @@ namespace gfx {
 			this->m_source_sent = false;
 			this->m_clip_sent = false;
 			this->m_table_sent = false;
+			this->m_depth_sent = false;
+			this->m_shaders_sent = false;
+			this->m_constants_sent = false;
+			this->m_buffers_sent = false;
 			this->m_font_sent = this->m_font[0] == 0;			// (each list starts with the screen's font)
 			if (r < 0) {
 				this->m_result = r;
@@ -370,7 +560,10 @@ namespace gfx {
 					this->m_size = 0;
 				}
 			}
-			if (this->m_size + words + PainterStateWords > PainterFlushWords)
+			var room: u32 = words + PainterStateWords;
+			if ((command == std::gpu::Commands.Dispatch or command == std::gpu::Commands.DrawTriangles) and this->m_has_constants)
+				room += this->m_constant_words.size() + 4;
+			if (this->m_size + room > PainterFlushWords)
 				this->submit();
 			if (this->m_size == 0 and not this->m_dropping and this->m_half_fence[this->m_half] != 0) {
 				// This half's last list: the GPU may still read it.
@@ -400,9 +593,45 @@ namespace gfx {
 				this->put_font();
 				this->m_font_sent = true;
 			}
-			if ((command == std::gpu::Commands.Blit or command == std::gpu::Commands.BlitList) and not this->m_source_sent and this->m_has_source) {
+			var c: u32 = command;
+			var copies: bool = c == std::gpu::Commands.Blit or c == std::gpu::Commands.BlitList or c == std::gpu::Commands.StretchBlit;
+			var tris: bool = c == std::gpu::Commands.Triangle or c == std::gpu::Commands.TriangleList;
+			var shaded: bool = c == std::gpu::Commands.Dispatch or c == std::gpu::Commands.DrawTriangles;
+			if ((copies or tris) and not this->m_source_sent and this->m_has_source) {
 				this->put_surface(std::gpu::Commands.SetSource, &this->m_source[0], this->m_source_index);
 				this->m_source_sent = true;
+			}
+			if ((tris or c == std::gpu::Commands.ClearDepth or c == std::gpu::Commands.DrawTriangles) and not this->m_depth_sent and this->m_has_depth) {
+				this->put_surface(std::gpu::Commands.SetDepth, &this->m_depth[0], this->m_depth_index);
+				this->m_depth_sent = true;
+			}
+			if (shaded) {
+				if (not this->m_shaders_sent and this->m_has_shaders) {
+					this->put(std::gpu::header(std::gpu::Commands.SetShader, 3));		// (none, then this list's)
+					this->put(0); this->put(0);
+					for (var k: u32 = 0; k < 3; k++)
+						if (this->m_shaders[k * 2] != 0) {
+							this->put(std::gpu::header(std::gpu::Commands.SetShader, 3));
+							this->put(this->m_shaders[k * 2]); this->put(this->m_shaders[k * 2 + 1]);
+						}
+					this->m_shaders_sent = true;
+				}
+				if (not this->m_constants_sent and this->m_has_constants) {
+					// (in the list: a Nop's words, then SetConstants at them)
+					var n: u32 = this->m_constant_words.size();
+					this->put(std::gpu::header(std::gpu::Commands.Nop, n + 1));
+					var at: u32 = cast<u32>(this->m_list + this->m_size);
+					for (var i: u32 = 0; i < n; i++)
+						this->put(this->m_constant_words[i]);
+					this->put(std::gpu::header(std::gpu::Commands.SetConstants, 3));
+					this->put(at); this->put(n);
+					this->m_constants_sent = true;
+				}
+				if (not this->m_buffers_sent and this->m_has_buffers) {
+					this->put(std::gpu::header(std::gpu::Commands.SetBuffers, 3));
+					this->put(this->m_buffers[0]); this->put(this->m_buffers[1]);
+					this->m_buffers_sent = true;
+				}
 			}
 			this->put(std::gpu::header(command, words, flags));
 		}
@@ -424,6 +653,7 @@ namespace gfx {
 			this->put(std::gpu::header(std::gpu::Commands.SetFont, 4));
 			this->put(this->m_font[0]); this->put(this->m_font[1]); this->put(this->m_font[2]);
 		}
+		priv readonly inline sub triangle_mode(var textured: bool) -> u32 { return textured ? (std::gpu::TriangleModes.Textured | this->m_sampler) : 0; }
 		priv readonly inline sub cell_width() -> u32 { return this->m_font[0] == 0 ? FontWidth : this->m_font[1]; }
 	};
 }

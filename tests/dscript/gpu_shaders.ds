@@ -1,0 +1,173 @@
+// Shader subs (dsc's shader back end, compiled to the GPU's instructions), run on the GPU through
+// dragon-sdk's ring: compute shaders on a surface and a buffer (constants, loops, conditions,
+// floats, atomics), and a vertex and a fragment shader drawing triangles (drun runs them at once).
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+
+const W: u32 = 32;
+const H: u32 = 16;
+const Scale: f32 = 0.5;
+enum Mode: u32 { Plain = 0, Striped = 1 };
+
+struct Params {
+	var base: u32;
+	var mode: u32;
+	var step: f32;
+	var table: u32[4];
+};
+
+var g_image: u32[32 * 16];
+var g_out: u32[64];
+var g_target: u32[32 * 16];
+var g_ring: u32[256];
+var g_table: u32[16];					// the surface table: 2 entries
+var g_buffers: u32[8];					// the buffer table: 2 entries
+var g_params: Params;
+var g_verts: f32[12];					// 4 corners: x, y, then a gray
+
+// Each pixel: its x, y and the constants; lane counts and per-lane values in a buffer.
+shader(compute, 8, 4) sub fill(var p: const ref Params) {
+	var x: u32 = global_x();
+	var y: u32 = global_y();
+	var color: u32 = p.base | (x << 16) | (y << 8);
+	if (p.mode == Mode.Striped and y % 2 == 1)
+		color = p.table[y / 2 % 4];
+	image_store(0, x, y, color);
+	atomic_add(1, 0, 1);
+}
+
+// Loops, continue and break, the ternary, floats and conversions: one lane each word of g_out.
+shader(compute, 64) sub math(var p: const ref Params) {
+	var i: u32 = global_x();
+	if (i == 0 or i >= 60)
+		return;
+	var sum: u32 = 0;
+	for (var k: u32 = 0; k < 100; k++) {
+		if (k % 2 == 0)
+			continue;
+		if (k > i)
+			break;
+		sum += k;
+	}
+	var f: f32 = cast<f32>(i) * p.step * Scale;			// i * 0.25
+	var g: f32 = floor(f) + (f > 2.0 ? 100.0 : 0.0);
+	var n: i32 = -cast<i32>(i);
+	var w: u32 = 0;
+	while (true) {
+		w++;
+		if (w * w >= i)
+			break;
+	}
+	store(1, i * 4, sum + (cast<u32>(g) << 16));
+	if (i == 7) {
+		store(1, 240, bitcast<u32>(sqrt(16.0) + mix(0.0, 10.0, 0.5)));
+		store(1, 244, cast<u32>(abs(n)) + (cast<u32>(min(n, -3)) & 0xFF00));
+		store(1, 248, w);
+		store(1, 252, rgba(1.0, 0.5, 0.0, 1.0));
+	}
+}
+
+// A quad from 4 corners in buffer 0 (6 vertices by index: 0 1 2 0 2 3), a gray to the fragments.
+shader(vertex) sub quad() {
+	var corner: u32 = vertex_id();
+	if (corner == 3)
+		corner = 0;
+	else if (corner == 4)
+		corner = 2;
+	else if (corner == 5)
+		corner = 3;
+	var at: u32 = corner * 12;
+	position(loadf(0, at) + cast<f32>(instance_id()) * 16.0, loadf(0, at + 4));
+	varying(0, loadf(0, at + 8));
+}
+shader(fragment) sub gray() {
+	if (frag_x() < 2.0)
+		discard();
+	var v: f32 = varying(0);
+	color(v, v, v);
+}
+
+sub put(var ring: dr::GPURing*, var command: u32, var words: u32) { dr::gpu_ring_put(ring, std::gpu::header(command, words)); }
+sub put2(var ring: dr::GPURing*, var a: u32, var b: u32) { dr::gpu_ring_put(ring, a); dr::gpu_ring_put(ring, b); }
+sub run(var ring: dr::GPURing*) {
+	dr::gpu_wait_fence(dr::gpu_ring_fence(ring));
+}
+sub error_code() -> u32 { return *cast<u32*>(dr::GPURegisters.ErrorCode); }
+sub surface_entry(var i: u32, var address: u32) {
+	g_table[i * 8] = address; g_table[i * 8 + 1] = W; g_table[i * 8 + 2] = H; g_table[i * 8 + 3] = 0;
+	g_table[i * 8 + 4] = std::video::PixelFormats.ARGB32;
+	g_table[i * 8 + 5] = 0; g_table[i * 8 + 6] = 0; g_table[i * 8 + 7] = 0;
+}
+sub buffer_entry(var i: u32, var address: u32, var bytes: u32, var writable: bool) {
+	g_buffers[i * 4] = address; g_buffers[i * 4 + 1] = bytes; g_buffers[i * 4 + 2] = writable ? std::gpu::BufferWritable : 0; g_buffers[i * 4 + 3] = 0;
+}
+
+sub main() -> i32 {
+	// The binaries: their headers, as the struct says them.
+	check(1, fill.magic == 0x44534831 and fill.kind() == 0 and fill.group == (8 | (4 << 16)) and fill.extra == 1);
+	check(2, fill.instructions > 10 and fill.words() == 8 + fill.instructions * 2 and (fill.info >> 8) > 3);
+	check(3, math.group == (64 | (1 << 16)) and quad.kind() == 1 and (quad.extra >> 16) == 1 and gray.kind() == 2 and (gray.extra >> 16) == 1);
+	check(4, *cast<u32*>(dr::GPURegisters.Version) == std::gpu::Version);
+
+	var ring: dr::GPURing;
+	dr::gpu_ring_init(&ring, cast<u32>(&g_ring[0]), sizeof(g_ring));
+	surface_entry(0, cast<u32>(&g_image[0]));
+	surface_entry(1, cast<u32>(&g_target[0]));
+	buffer_entry(0, cast<u32>(&g_verts[0]), sizeof(g_verts), false);
+	buffer_entry(1, cast<u32>(&g_out[0]), sizeof(g_out), true);
+	g_params.base = 0xFF000005;
+	g_params.mode = Mode.Plain;
+	g_params.step = 0.5;
+	g_params.table[0] = 0xFF111111; g_params.table[1] = 0xFF222222; g_params.table[2] = 0xFF333333; g_params.table[3] = 0xFF444444;
+
+	put(&ring, std::gpu::Commands.SetSurfaces, 3); put2(&ring, cast<u32>(&g_table[0]), 2);
+	put(&ring, std::gpu::Commands.SetBuffers, 3); put2(&ring, cast<u32>(&g_buffers[0]), 2);
+	put(&ring, std::gpu::Commands.SetConstants, 3); put2(&ring, cast<u32>(&g_params), sizeof(Params) / 4);
+	put(&ring, std::gpu::Commands.SetShader, 3); put2(&ring, fill.address(), fill.words());
+	put(&ring, std::gpu::Commands.Dispatch, 4); put2(&ring, W / 8, H / 4); dr::gpu_ring_put(&ring, 1);
+	run(&ring);
+	check(10, error_code() == 0);
+	check(11, g_out[0] == W * H);
+	var all: bool = true;
+	for (var y: u32 = 0; y < H; y++)
+		for (var x: u32 = 0; x < W; x++)
+			all = all and g_image[y * W + x] == (0xFF000005 | (x << 16) | (y << 8));
+	check(12, all);
+	// Striped: the odd rows from the constants' table.
+	g_params.mode = Mode.Striped;
+	put(&ring, std::gpu::Commands.Dispatch, 4); put2(&ring, W / 8, H / 4); dr::gpu_ring_put(&ring, 1);
+	run(&ring);
+	check(13, g_image[0] == 0xFF000005 and g_image[1 * W + 3] == 0xFF111111 and g_image[3 * W] == 0xFF222222 and g_image[9 * W + 31] == 0xFF111111 and g_image[15 * W] == 0xFF444444);
+	check(14, g_out[0] == W * H * 2);
+
+	// The math: one group of 64.
+	put(&ring, std::gpu::Commands.SetShader, 3); put2(&ring, math.address(), math.words());
+	put(&ring, std::gpu::Commands.Dispatch, 4); put2(&ring, 1, 1); dr::gpu_ring_put(&ring, 1);
+	run(&ring);
+	check(20, error_code() == 0);
+	// lane i: the odd k up to i summed; floor(i / 4) (+ 100 past 2.0) in the high half
+	check(21, g_out[1] == 1 and g_out[5] == (9 | (1 << 16)) and g_out[9] == (25 | (102 << 16)) and g_out[4] == (4 | (1 << 16)));
+	check(22, g_out[0] == W * H * 2);					// (lane 0 returned at once: the count stays)
+	check(23, g_out[60] == bitcast<u32>(9.0f));			// (bytes 240 on: lane 7's)
+	check(24, (g_out[61] & 0xFF) == 7 and (g_out[61] & 0xFF00) == (cast<u32>(-7) & 0xFF00));
+	check(25, g_out[62] == 3 and g_out[63] == 0xFFFF8000);
+
+	// Triangles: 2 instances of a 16 x 16 quad, gray, the first 2 columns discarded.
+	g_verts[0] = 0.0; g_verts[1] = 0.0; g_verts[2] = 0.5;
+	g_verts[3] = 16.0; g_verts[4] = 0.0; g_verts[5] = 0.5;
+	g_verts[6] = 16.0; g_verts[7] = 16.0; g_verts[8] = 0.5;
+	g_verts[9] = 0.0; g_verts[10] = 16.0; g_verts[11] = 0.5;
+	dr::gpu_ring_put(&ring, std::gpu::header(std::gpu::Commands.SetTarget, 2, std::gpu::Flags.Table)); dr::gpu_ring_put(&ring, 1);
+	put(&ring, std::gpu::Commands.SetShader, 3); put2(&ring, quad.address(), quad.words());
+	put(&ring, std::gpu::Commands.SetShader, 3); put2(&ring, gray.address(), gray.words());
+	put(&ring, std::gpu::Commands.DrawTriangles, 5); put2(&ring, 6, 2); put2(&ring, std::gpu::NoIndex, 0);
+	run(&ring);
+	check(30, error_code() == 0);
+	var gray_count: u32 = 0;
+	for (var i: u32 = 0; i < W * H; i++)
+		if (g_target[i] == 0xFF808080)
+			gray_count++;
+	check(31, gray_count == (W - 2) * H and g_target[0] == 0 and g_target[2] == 0xFF808080 and g_target[W * H - 1] == 0xFF808080);
+	return result();
+}

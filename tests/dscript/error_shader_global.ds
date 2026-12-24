@@ -1,0 +1,8 @@
+// A shader sub (dsc's shader back end).
+// expect-error: 'g_value' is a global: a shader reads its constants, buffers and images
+#import("libcore")
+var g_value: u32 = 3;
+shader(compute) sub s() {
+	var x: u32 = g_value;
+}
+sub main() -> i32 { return 0; }

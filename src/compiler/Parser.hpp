@@ -62,6 +62,7 @@ namespace dscript
 			bool isRefDecl(size_t k = 0);		// ref x = / const ref x = (k: where it would start)
 			Node* parseRefDecl(void);
 			Node* parseFunction(int flags, const Node* owner = nullptr);
+		Node* parseShader(void);
 			std::string parseOperatorName(void);
 			bool acceptVariadicTyped(void);
 			void parseParams(Node* fn);

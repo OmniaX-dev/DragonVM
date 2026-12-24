@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstddef>
 
@@ -37,8 +39,9 @@ namespace dragon
 			{
 				inline constexpr u8 Indexed8 = 0;
 				inline constexpr u8 ARGB32 = 1;
+				inline constexpr u8 Depth16 = 2;		// a depth surface's: 2 bytes a pixel (big-endian), 0 near, 0xFFFF far
 			}
-			inline constexpr u32 bytesPerPixel(u8 format) { return format == eFormat::ARGB32 ? 4 : 1; }
+			inline constexpr u32 bytesPerPixel(u8 format) { return format == eFormat::ARGB32 ? 4 : (format == eFormat::Depth16 ? 2 : 1); }
 
 			struct tSurface
 			{
@@ -49,6 +52,7 @@ namespace dragon
 				u8 format { eFormat::Indexed8 };
 
 				inline bool valid(void) const { return base != nullptr && width > 0 && height > 0 && (format == eFormat::Indexed8 || format == eFormat::ARGB32) && pitch >= rowBytes(); }
+				inline bool validDepth(void) const { return base != nullptr && width > 0 && height > 0 && format == eFormat::Depth16 && pitch >= rowBytes(); }
 				inline u32 rowBytes(void) const { return static_cast<u32>(width) * bytesPerPixel(format); }
 				// The bytes from base that the surface covers.
 				inline u64 byteSize(void) const { return height <= 0 ? 0 : static_cast<u64>(pitch) * static_cast<u64>(height - 1) + rowBytes(); }
@@ -84,6 +88,11 @@ namespace dragon
 				tClip clip;					// inside the target
 				bool blend { false };		// ARGB32 targets: colors with alpha < 255 blended over the pixels
 				const u32* palette { nullptr };	// 256 0xAARRGGBB: Indexed8 sources onto ARGB32 targets
+				// Triangles: the depth surface (base nullptr: none), pixel for pixel with the target (pixels
+				// past its size aren't drawn while it's used). A pixel passes when its z <= the depth there.
+				tSurface depth;
+				bool depthTest { false };
+				bool depthWrite { false };
 
 				// The clip rectangle within the target (an empty clip: all of it).
 				void setClip(i32 x, i32 y, i32 w, i32 h);
@@ -118,6 +127,97 @@ namespace dragon
 			// Text: count characters, each a cell of the font, scale times its size. '\n' starts a new
 			// line at x. Without a background (transparent), only the ink is drawn.
 			void drawText(const tContext& ctx, const tFont& font, i32 x, i32 y, u32 foreground, u32 background, bool transparent, i32 scale, const u8* text, u32 count);
+
+			// ---- Textures (Texture.cpp) ----
+			// How a surface is read between and past its texels: bit 0 bilinear (else nearest), bits 1-2
+			// the wrap of u, bits 3-4 of v (0 clamp to the edge, 1 repeat, 2 mirror).
+			namespace eSampler
+			{
+				inline constexpr u32 Bilinear = 0x01;
+				inline constexpr u32 Clamp = 0, Repeat = 1, Mirror = 2;
+				inline constexpr u32 WrapUShift = 1, WrapVShift = 3;
+				inline constexpr u32 Mask = 0x1F;
+			}
+			struct tSampler
+			{
+				bool bilinear { false };
+				u8 wrapU { eSampler::Clamp };
+				u8 wrapV { eSampler::Clamp };
+				static tSampler from(u32 bits);
+			};
+			// Texel (x, y) of a surface (wrapped), as 0xAARRGGBB (Indexed8: through the palette).
+			u32 texel(const tSurface& tex, const u32* palette, i32 x, i32 y, const tSampler& sampler);
+			// At (u, v), in texels: texel i has its center at i + 0.5. Bilinear: the 4 nearest, weighted by
+			// their alpha too (no dark edges round transparent texels).
+			u32 sample(const tSurface& tex, const u32* palette, double u, double v, const tSampler& sampler);
+			// (a x b) per channel, 0 to 255 each.
+			u32 modulate(u32 a, u32 b);
+
+			// The source's rectangle (sx, sy, sw, sh: a negative size goes backwards from sx, a flip; past the source: wrapped) to
+			// the target's (dx, dy, dw, dh), scaled. Modes as blit (ColorKey: on the nearest texel).
+			// Indexed8 onto Indexed8: nearest only, Copy or ColorKey. False: formats that can't be mixed so.
+			bool stretchBlit(const tContext& ctx, const tSurface& source, i32 sx, i32 sy, i32 sw, i32 sh, i32 dx, i32 dy, i32 dw, i32 dh, u32 mode, u32 key, const tSampler& sampler);
+
+			// A triangle's corner: in pixels (center of pixel (x, y): x + 0.5, y + 0.5), z for the depth
+			// test (0 to 65535), u, v in texels, a color 0xAARRGGBB. The values between the corners are
+			// interpolated (linearly: no perspective).
+			struct tVertex
+			{
+				double x { 0 }, y { 0 }, z { 0 }, u { 0 }, v { 0 };
+				u32 color { 0xFFFFFFFF };
+			};
+			// The pixels whose centers are inside, by the top-left rule (as fillTriangleF). texture: each pixel
+			// the texel times the color (nullptr: the color). ARGB32 targets (Indexed8: only flat, untextured:
+			// the first corner's color). False: an Indexed8 target with a texture or different colors.
+			bool drawTriangle(const tContext& ctx, const tVertex v[3], const tSurface* texture, const tSampler& sampler);
+			// The depth surface's pixels in the clip, to value.
+			void clearDepth(const tContext& ctx, u32 value);
+
+			// The rows of a triangle (corners anywhere, as fillTriangleF): fn(row, x0, x1) for each row's
+			// pixels [x0, x1) whose centers are inside, clipped.
+			template <typename F>
+			void triangleSpans(const tClip& clip, const double xs[3], const double ys[3], F&& fn)
+			{
+				for (int i = 0; i < 3; i++)
+					if (!std::isfinite(xs[i]) || !std::isfinite(ys[i]))
+						return;
+				const double ymin = std::min({ ys[0], ys[1], ys[2] }), ymax = std::max({ ys[0], ys[1], ys[2] });
+				// The rows whose centers are in [ymin, ymax) (top included, bottom not).
+				const i64 r0 = std::max<i64>(static_cast<i64>(std::ceil(std::max(ymin, -1e12) - 0.5)), clip.y0);
+				const i64 r1 = std::min<i64>(static_cast<i64>(std::ceil(std::min(ymax, 1e12) - 0.5)), clip.y1);
+				for (i64 row = r0; row < r1; row++)
+				{
+					const double py = static_cast<double>(row) + 0.5;
+					double xl = 0, xr = 0;
+					int crossings = 0;
+					for (int e = 0; e < 3; e++)
+					{
+						const int a = e, b = (e + 1) % 3;
+						const double ya = ys[a], yb = ys[b];
+						if (ya == yb)
+							continue;
+						const double lo = std::min(ya, yb), hi = std::max(ya, yb);
+						if (py < lo || py >= hi)
+							continue;
+						const double x = xs[a] + (py - ya) * (xs[b] - xs[a]) / (yb - ya);
+						if (crossings == 0)
+							xl = xr = x;
+						else
+						{
+							xl = std::min(xl, x);
+							xr = std::max(xr, x);
+						}
+						crossings++;
+					}
+					if (crossings < 2)
+						continue;
+					// Pixel centers in [xl, xr): the left edge included, the right one not.
+					const i64 x0 = std::max<i64>(static_cast<i64>(std::ceil(std::max(xl, -1e12) - 0.5)), clip.x0);
+					const i64 xe = std::min<i64>(static_cast<i64>(std::ceil(std::min(xr, 1e12) - 0.5)), clip.x1);
+					if (x0 < xe)
+						fn(static_cast<i32>(row), static_cast<i32>(x0), static_cast<i32>(xe));
+				}
+			}
 		}
 	}
 }

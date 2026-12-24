@@ -65,6 +65,10 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Texture.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPUShaders.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Shader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/ShaderAsm.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
@@ -101,6 +105,10 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Texture.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPUShaders.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Shader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/ShaderAsm.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
@@ -118,6 +126,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/GlobalData.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
@@ -185,6 +194,7 @@ list(APPEND COMPILER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Parser.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/Types.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/compiler/ShaderGen.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/Assembler.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/assembler/AsmCode.cpp
@@ -222,6 +232,10 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Texture.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPUShaders.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Shader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/ShaderAsm.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
@@ -233,10 +247,12 @@ list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/ShaderAsm.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 
@@ -315,6 +331,7 @@ if(NOT WIN32)
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Parser.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/Types.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/compiler/ShaderGen.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	)
 	target_include_directories(${LSP_TARGET} PUBLIC ${INCLUDE_DIRS})
@@ -333,6 +350,10 @@ add_executable(gpu_test
 	${CMAKE_CURRENT_LIST_DIR}/tests/gpu/gpu_test.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Texture.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPUShaders.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Shader.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/ShaderAsm.cpp
 )
 
 # net_policy_test: what the network card lets the guest reach (no ostd, no network).
@@ -430,7 +451,7 @@ target_link_libraries(${DEBUGGER_TARGET} ostd ogfx osnd)
 target_link_libraries(${CLIENT_TARGET} ostd ogfx osnd)
 target_link_libraries(client_test ostd)
 target_link_libraries(${ASSEMBLER_TARGET} ostd)
-target_link_libraries(${TOOLS_TARGET} ostd osnd)
+target_link_libraries(${TOOLS_TARGET} SDL3 SDL3_image ostd osnd)
 target_link_libraries(${COMPILER_TARGET} ostd)
 target_link_libraries(${HEADLESS_TARGET} SDL3 SDL3_image ostd ogfx osnd)
 

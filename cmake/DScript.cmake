@@ -397,6 +397,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/user_programs/infofetch/logo.txt ${OUT}/infofetch/logo.txt
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/infofetch
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/infofetch/logo.txt /share/infofetch/logo.txt
+		# gfxdemo's texture, a QOI file (made by dtools image; its package takes it from here).
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/gfxdemo
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/user_programs/gfxdemo/texture.qoi ${OUT}/gfxdemo/texture.qoi
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/gfxdemo
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/gfxdemo/texture.qoi /share/gfxdemo/texture.qoi
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
 		# What arc (the package manager) knows about them.

@@ -254,43 +254,8 @@ namespace dragon
 
 			void fillTriangleF(const tContext& ctx, float x1, float y1, float x2, float y2, float x3, float y3, u32 color)
 			{
-				if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) || !std::isfinite(y2) || !std::isfinite(x3) || !std::isfinite(y3))
-					return;
 				const double xs[3] = { x1, x2, x3 }, ys[3] = { y1, y2, y3 };
-				const double ymin = std::min({ ys[0], ys[1], ys[2] }), ymax = std::max({ ys[0], ys[1], ys[2] });
-				// The rows whose centers are in [ymin, ymax) (top included, bottom not).
-				const i64 r0 = std::max<i64>(static_cast<i64>(std::ceil(std::max(ymin, -1e12) - 0.5)), ctx.clip.y0);
-				const i64 r1 = std::min<i64>(static_cast<i64>(std::ceil(std::min(ymax, 1e12) - 0.5)), ctx.clip.y1);
-				for (i64 row = r0; row < r1; row++)
-				{
-					const double py = static_cast<double>(row) + 0.5;
-					double xl = 0, xr = 0;
-					int crossings = 0;
-					for (int e = 0; e < 3; e++)
-					{
-						const int a = e, b = (e + 1) % 3;
-						const double ya = ys[a], yb = ys[b];
-						if (ya == yb)
-							continue;
-						const double lo = std::min(ya, yb), hi = std::max(ya, yb);
-						if (py < lo || py >= hi)
-							continue;
-						const double x = xs[a] + (py - ya) * (xs[b] - xs[a]) / (yb - ya);
-						if (crossings == 0)
-							xl = xr = x;
-						else
-						{
-							xl = std::min(xl, x);
-							xr = std::max(xr, x);
-						}
-						crossings++;
-					}
-					if (crossings < 2)
-						continue;
-					// Pixel centers in [xl, xr): the left edge included, the right one not.
-					const i64 x0 = static_cast<i64>(std::ceil(std::max(xl, -1e12) - 0.5)), xe = static_cast<i64>(std::ceil(std::min(xr, 1e12) - 0.5));
-					fillSpan(ctx, static_cast<i32>(row), clamp_i32(x0), clamp_i32(xe), color);
-				}
+				triangleSpans(ctx.clip, xs, ys, [&](i32 row, i32 x0, i32 xe) { fillSpan(ctx, row, x0, xe, color); });
 			}
 
 			bool blit(const tContext& ctx, const tSurface& source, i32 sx, i32 sy, i32 w, i32 h, i32 dx, i32 dy, u32 mode, u32 key)

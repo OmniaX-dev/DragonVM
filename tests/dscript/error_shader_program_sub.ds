@@ -1,0 +1,8 @@
+// A shader sub (dsc's shader back end).
+// expect-error: a shader calls only its built-ins: 'helper' is a sub of the program
+#import("libcore")
+sub helper() -> u32 { return 1; }
+shader(compute) sub s() {
+	var x: u32 = helper();
+}
+sub main() -> i32 { return 0; }

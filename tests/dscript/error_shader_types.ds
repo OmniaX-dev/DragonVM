@@ -1,0 +1,7 @@
+// A shader sub (dsc's shader back end).
+// expect-error: '+' of a f32 and a u32: convert one
+#import("libcore")
+shader(compute) sub s() {
+	var x: f32 = 1.5 + global_x();
+}
+sub main() -> i32 { return 0; }

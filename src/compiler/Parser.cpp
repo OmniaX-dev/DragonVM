@@ -755,6 +755,8 @@ namespace dscript
 			return v;
 		}
 		if (isKeyword("sub")) return parseFunction(0);
+		if (peek().kind == TokenKind::Identifier && peek().text == "shader" && isPunct("(", 1))
+			return parseShader();
 		if (isKeyword("constexpr") || isKeyword("consteval"))
 		{
 			// constexpr / consteval [inline] sub
@@ -1544,6 +1546,74 @@ namespace dscript
 		popScope();
 		m_currentFunc = outer;
 		return n;
+	}
+
+	// shader(compute [, x [, y [, z]]]) sub name([var params: const ref P]) { ... }, shader(vertex) sub
+	// ..., shader(fragment) sub ...: a sub the GPU runs (compiled to its instructions: ShaderGen.cpp).
+	// Its name is a read-only global of type std::gpu::ShaderOf<P> (std::gpu::NoParams without a
+	// parameter): the binary, which libgfx's Painter takes with a P (the shader's constants).
+	Node* Parser::parseShader(void)
+	{
+		const SourcePos pos = next().pos;		// shader
+		expectPunct("(", "after 'shader'");
+		const std::string kind = expectIdentifier("(the shader's kind: compute, vertex or fragment)");
+		const SourcePos kindPos = lastPos();
+		int k = kind == "compute" ? 0 : kind == "vertex" ? 1 : kind == "fragment" ? 2 : -1;
+		if (k < 0)
+			error(kindPos, "a shader is compute, vertex or fragment, not '" + kind + "'");
+		int group[3] = { 64, 1, 1 };
+		for (int i = 0; i < 3 && acceptPunct(","); i++)
+		{
+			if (k != 0)
+				error(peek().pos, "only a compute shader has a group size (shader(compute, x, y, z))");
+			const Token& t = peek();
+			if (t.kind != TokenKind::Integer || t.value < 1 || t.value > 1024)
+				error(t.pos, "a group size is a number from 1 to 1024");
+			group[i] = (int)t.value;
+			if (i == 0)
+				group[1] = group[2] = 1;
+			next();
+		}
+		expectPunct(")", "after the shader's kind");
+		if (!isKeyword("sub"))
+			error(peek().pos, "'sub' expected after shader(...), found " + describe(peek()));
+		Node* f = parseFunction(0);
+		f->shaderKind = k;
+		f->shaderGroup[0] = group[0]; f->shaderGroup[1] = group[1]; f->shaderGroup[2] = group[2];
+		if (f->a == nullptr)
+			error(f->namePos, "a shader sub needs its body");
+		if (f->typeSyntax != nullptr)
+			error(f->typeSyntax->pos, "a shader sub returns nothing (its results: buffers, images, position(), color(), ...)");
+		if (f->list.size() > 1)
+			error(f->list[1]->pos, "a shader sub has one parameter at most: its constants (var params: const ref P, P a struct)");
+		TypeSyntax* params = nullptr;
+		if (f->list.size() == 1)
+		{
+			TypeSyntax* t = f->list[0]->typeSyntax;
+			if (t == nullptr || t->kind != TypeSyntax::Kind::Pointer || !t->isRef || !t->constTarget || t->base->kind != TypeSyntax::Kind::Named)
+				error(f->list[0]->pos, "a shader's parameter is its constants: var " + f->list[0]->name + ": const ref P (P a struct of u32, i32, f32 and bool fields)");
+			params = new TypeSyntax(*t->base);
+		}
+		else
+		{
+			params = new TypeSyntax();
+			params->pos = pos;
+			params->name = "std::gpu::NoParams";
+			params->resolved = true;
+		}
+		Node* v = make(NodeKind::VarDecl, pos);
+		v->name = f->name;
+		v->shortName = f->shortName;
+		v->scope = f->scope;
+		v->namePos = f->namePos;
+		v->constKind = 1;
+		v->typeSyntax = new TypeSyntax();
+		v->typeSyntax->pos = pos;
+		v->typeSyntax->name = "std::gpu::ShaderOf";
+		v->typeSyntax->resolved = true;
+		v->typeSyntax->args.push_back(params);
+		v->shader = f;
+		return v;
 	}
 
 	// operator<op> (after 'sub'): the sub's name ("operator+", "operator[]", "operator()",

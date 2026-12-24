@@ -1,0 +1,6 @@
+// A shader sub (dsc's shader back end).
+// expect-error: a group of 2048 lanes: at most 1024
+#import("libcore")
+shader(compute, 64, 32) sub s() {
+}
+sub main() -> i32 { return 0; }

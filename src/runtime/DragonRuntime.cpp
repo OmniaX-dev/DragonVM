@@ -329,7 +329,7 @@ namespace dragon
 			return memMap.writableSpan(addr, size);
 		});
 		vGraphicsInterface.gpu().setInterrupt([](void) { cpu.postInterrupt(data::InterruptCodes::GPU); });
-		vGraphicsInterface.gpu().configure({ machine_config.gpu_enabled, cast<u32>(machine_config.gpu_width), cast<u32>(machine_config.gpu_height) });
+		vGraphicsInterface.gpu().configure({ machine_config.gpu_enabled, cast<u32>(machine_config.gpu_width), cast<u32>(machine_config.gpu_height), cast<u32>(machine_config.gpu_shader_threads) });
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vSerialInterface: ");

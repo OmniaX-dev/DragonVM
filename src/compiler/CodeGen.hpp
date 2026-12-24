@@ -111,6 +111,7 @@ namespace dscript
 	class CodeGen
 	{
 		friend struct ConditionEval;
+		friend struct ShaderCompiler;
 
 		public:
 			CodeGen(const CodeGenOptions& options);
@@ -193,6 +194,10 @@ namespace dscript
 			void collect(Node* program);
 			void declareName(const std::string& name, const SourcePos& pos, const std::string& what);
 			Type* resolveType(TypeSyntax* ts);
+			// ===== shaders (ShaderGen.cpp) =====
+			// A shader sub's binary for the GPU (other/info/dragon.html#vm-gpu-shaders): its header,
+			// then its instructions (big-endian words).
+			std::vector<uint8_t> compileShader(Node* decl);
 			void resolveStruct(StructInfo* info, const SourcePos& usePos);
 			int64_t resolveConst(const std::string& name, const SourcePos& usePos);
 			// A const (not constexpr): a compile-time constant if its value is one, otherwise a constant

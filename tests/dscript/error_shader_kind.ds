@@ -1,0 +1,7 @@
+// A shader sub (dsc's shader back end).
+// expect-error: frag_x() is a fragment shader's (this one is a compute shader)
+#import("libcore")
+shader(compute) sub s() {
+	var x: f32 = frag_x();
+}
+sub main() -> i32 { return 0; }

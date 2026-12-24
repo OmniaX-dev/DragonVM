@@ -1,0 +1,8 @@
+// A shader sub (dsc's shader back end).
+// expect-error: the constants are read-only
+#import("libcore")
+struct P { var a: u32; };
+shader(compute) sub s(var p: const ref P) {
+	p = p;
+}
+sub main() -> i32 { return 0; }

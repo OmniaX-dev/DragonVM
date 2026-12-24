@@ -156,6 +156,12 @@ namespace dscript
 		bool owned { false };			// a parameter declared own T: the sub owns (and destroys) its value, not the caller
 		// Call of a variadic sub's built-in (va_count, va_start, va_types): 1, 2, 3 (0: a normal call).
 		int vaBuiltin { 0 };
+		// shader(kind, x, y, z) sub name(...) { ... }: a global VarDecl (its value: the GPU's binary,
+		// type std::gpu::ShaderOf<P>) whose shader is the FuncDecl (shaderKind 0 compute, 1 vertex,
+		// 2 fragment; shaderGroup: a compute shader's group size). See ShaderGen.cpp.
+		Node* shader { nullptr };
+		int shaderKind { -1 };
+		int shaderGroup[3] { 64, 1, 1 };
 
 		// Names and scopes (namespaces, structs).
 		// Declarations: name is the full name (Bios::Text16::print), shortName the name as declared

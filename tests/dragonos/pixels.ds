@@ -16,6 +16,39 @@ sub check(var ok: bool, var what: string) {
 	}
 }
 
+// Shader subs for section 5b.
+struct FillParams { var color: u32; };
+shader(compute, 8, 8) sub fill_shader(var p: const ref FillParams) {
+	image_store(0, global_x(), global_y(), p.color + global_x());
+}
+shader(compute, 64) sub count_shader() {
+	atomic_add(0, 0, 1);
+}
+shader(vertex) sub quad_vertices() {
+	var at: u32 = vertex_id() * 8;
+	position(loadf(0, at), loadf(0, at + 4));
+}
+shader(fragment) sub red_fragments() {
+	color(1.0, 0.0, 0.0);
+}
+sub write_file(var path: string, var bytes: const u8*, var size: u32) -> bool {
+	var fd: i32 = std::fs::open(path, std::fs::OpenMode.Write | std::fs::OpenMode.Create | std::fs::OpenMode.Truncate);
+	if (fd < 0)
+		return false;
+	var n: i32 = std::fs::write(fd, cast<const void*>(bytes), size);
+	std::fs::close(fd);
+	return n == cast<i32>(size);
+}
+// Two triangles over all of s (z as given).
+sub cover(var p: ref gfx::Painter, var color: u32, var z: f32) {
+	var a: gfx::Vertex = gfx::vertex(0.0f, 0.0f, color);
+	var b: gfx::Vertex = gfx::vertex(64.0f, 0.0f, color);
+	var c: gfx::Vertex = gfx::vertex(64.0f, 48.0f, color);
+	var d: gfx::Vertex = gfx::vertex(0.0f, 48.0f, color);
+	a.z = z; b.z = z; c.z = z; d.z = z;
+	p.triangle(a, b, c).triangle(a, c, d);
+}
+
 // A list of raw words for Draw, for what the Painter wouldn't send.
 var g_words: u32[64];
 var g_count: u32 = 0;
@@ -96,7 +129,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 
 	// 1. What the card has (the test machine: no display.gpu, so 640 x 480)
 	var info: std::video::PixelInfo;
-	check(std::video::get_pixel_info(fd, info) == std::Ok and info.available == 1 and info.version == std::gpu::Version, "GetPixelInfo: a GPU, version 2");
+	check(std::video::get_pixel_info(fd, info) == std::Ok and info.available == 1 and info.version == std::gpu::Version, "GetPixelInfo: a GPU, version 3");
 	check(info.max_width == 1024 and info.max_height == 768 and info.width == 640 and info.height == 480, "GetPixelInfo: 1024 x 768 at most, 640 x 480 preferred");
 	check(info.shown_by == 0, "the text is shown");
 
@@ -164,6 +197,78 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(p.begin(sprite).surfaces(table).begin_at(5).clear(gfx::Colors.White).wait() == std::SystemErrors.InvalidArgument, "begin_at past the table: InvalidArgument");
 	check(std::video::get_draw_error(fd, g_error) == std::Ok and g_error.code == std::gpu::Errors.BadIndex and count(s, gfx::Colors.White) == 0, "GetDrawError: BadIndex");
 	check(p.begin(s).clear(gfx::Colors.Black).wait() == std::Ok, "the next wait: Ok again");
+
+	// 5b. Textures, triangles, depth, shaders and pictures (GPU version 3)
+	var tex: gfx::Surface;
+	check(tex.create(4, 4) == std::Ok, "a 4 x 4 texture");
+	for (var ty: i32 = 0; ty < 4; ty++)
+		for (var tx: i32 = 0; tx < 4; tx++)
+			tex.set_pixel(tx, ty, tx < 2 ? gfx::Colors.Red : gfx::Colors.Blue);
+	check(p.begin(s).clear(gfx::Colors.Black).source(tex).stretch(0, 0, 4, 4, 0, 0, 64, 48).wait() == std::Ok, "stretch: 4 x 4 to 64 x 48");
+	check(count(s, gfx::Colors.Red) == 32 * 48 and count(s, gfx::Colors.Blue) == 32 * 48, "stretch: nearest, each texel 16 x 12");
+	check(p.begin(s).clear(gfx::Colors.Black).draw_scaled(tex, 0, 0, -64, 48).wait() == std::Ok and count(s, gfx::Colors.Black) == 64 * 48, "draw_scaled to a width below 0: nothing");
+	p.begin(s).clear(gfx::Colors.Black).triangle(gfx::vertex(0.0f, 0.0f, gfx::Colors.White), gfx::vertex(64.0f, 0.0f, gfx::Colors.White), gfx::vertex(0.0f, 48.0f, gfx::Colors.White));
+	check(p.wait() == std::Ok and s.get_pixel(1, 1) == gfx::Colors.White and s.get_pixel(62, 46) == gfx::Colors.Black, "triangle: the corner's half");
+	var white: u32 = count(s, gfx::Colors.White);
+	check(white > 64 * 48 / 2 - 64 and white < 64 * 48 / 2 + 64, "triangle: half of the pixels");
+	var quad: gfx::TriangleBatch;
+	quad.add_quad(0.0f, 0.0f, 64.0f, 48.0f, 0.0f, 0.0f, 4.0f, 4.0f);
+	check(p.begin(s).clear(gfx::Colors.Black).source(tex).triangles(quad, true).wait() == std::Ok, "triangles: a textured quad");
+	check(count(s, gfx::Colors.Red) == 32 * 48 and count(s, gfx::Colors.Blue) == 32 * 48, "triangles: the texture, as stretch draws it");
+	var depth: gfx::Surface;
+	check(depth.create(64, 48, gfx::Format.Depth16) == std::Ok and depth.pitch() == 128, "a depth surface: 2 bytes a pixel");
+	p.begin(s).clear(gfx::Colors.Black).depth(depth).clear_depth().depth_test(true);
+	cover(p, gfx::Colors.Red, 0.25f);
+	cover(p, gfx::Colors.Blue, 0.75f);
+	check(p.wait() == std::Ok and count(s, gfx::Colors.Red) == 64 * 48, "depth: the farther triangles hidden");
+	check(depth.get_pixel(10, 10) == 16384, "depth: the nearer z kept (0.25)");
+	cover(p, gfx::Colors.Green, 0.1f);
+	p.depth_test(false);
+	check(p.wait() == std::Ok and count(s, gfx::Colors.Green) == 64 * 48, "depth: nearer ones drawn");
+
+	var shader_table: gfx::SurfaceTable;
+	shader_table.add(s);
+	var fill: FillParams;
+	fill.color = 0xFF000000;
+	p.begin(s).clear(gfx::Colors.Black).surfaces(shader_table).shader(fill_shader, fill).dispatch(8, 6);
+	fill.color = 0xFF00FF00;									// (the constants were copied)
+	check(p.wait() == std::Ok and s.get_pixel(5, 0) == 0xFF000005 and s.get_pixel(63, 47) == 0xFF00003F, "a shader sub: a lane each pixel, its constants");
+	var counter: std::Vector<u32>;
+	counter.push(0);
+	var buffers: gfx::BufferTable;
+	check(buffers.add(counter, true) == 0, "BufferTable: add");
+	check(p.buffers(buffers).shader(count_shader).dispatch(10).wait() == std::Ok and counter[0] == 640, "a shader's atomics: 10 groups of 64");
+	var corners: std::Vector<u32>;
+	const QUAD: f32[12] = { 0.0f, 0.0f, 64.0f, 0.0f, 64.0f, 48.0f, 0.0f, 0.0f, 64.0f, 48.0f, 0.0f, 48.0f };
+	for (var k: u32 = 0; k < 12; k++)
+		corners.push(bitcast<u32>(QUAD[k]));
+	var vertex_buffers: gfx::BufferTable;
+	vertex_buffers.add(corners);
+	p.begin(s).clear(gfx::Colors.Black).buffers(vertex_buffers).shader(quad_vertices).shader(red_fragments).draw_triangles(6);
+	check(p.wait() == std::Ok and count(s, 0xFFFF0000) == 64 * 48, "draw_triangles: vertex and fragment shaders");
+	check(p.no_shaders().dispatch(1).wait() == std::SystemErrors.InvalidArgument, "dispatch without a compute shader: InvalidArgument");
+	check(std::video::get_draw_error(fd, g_error) == std::Ok and g_error.code == std::gpu::Errors.BadShader, "GetDrawError: BadShader");
+	var far_buffers: gfx::BufferTable;
+	far_buffers.add_memory(0xFFFF0000, 16, true);
+	check(p.buffers(far_buffers).shader(count_shader).dispatch(1).wait() == std::SystemErrors.BadAddress, "a buffer the process doesn't have: BadAddress");
+	check(std::video::get_draw_error(fd, g_error) == std::Ok and g_error.code == std::gpu::Errors.NoAccess, "GetDrawError: NoAccess");
+	p.no_shaders();
+
+	// A picture: a QOI file of 2 x 2 (a red pixel, a run of 2, a blue one), and a broken one.
+	const QOI: u8[26] = { 'q', 'o', 'i', 'f', 0, 0, 0, 2, 0, 0, 0, 2, 4, 0, 0xFE, 255, 0, 0, 0xC1, 0xFE, 0, 0, 255, 0, 0, 0 };
+	var file: u8[34];
+	for (var k: u32 = 0; k < 26; k++)
+		file[k] = QOI[k];
+	for (var k: u32 = 26; k < 33; k++)
+		file[k] = 0;
+	file[33] = 1;
+	var picture: gfx::Surface;
+	check(write_file("/home/test/t.qoi", &file[0], 34) and gfx::load_image("/home/test/t.qoi", picture) == std::Ok, "load_image: a QOI file");
+	check(picture.width() == 2 and picture.height() == 2 and picture.get_pixel(0, 0) == 0xFFFF0000 and picture.get_pixel(0, 1) == 0xFFFF0000 and picture.get_pixel(1, 1) == 0xFF0000FF, "load_image: its pixels");
+	check(write_file("/home/test/t.qoi", &file[0], 20) and gfx::load_image("/home/test/t.qoi", picture) == std::SystemErrors.InvalidArgument and not picture.valid(), "load_image: a broken one, InvalidArgument");
+	check(gfx::load_image("/home/test/none.qoi", picture) < 0, "load_image: no such file");
+	tex.destroy();
+	depth.destroy();
 
 	// 6. What the GPU refuses (each command alone: the others run), and what the kernel does
 	target(0, 0, 0, 0, 0); clear_word(0);

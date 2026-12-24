@@ -44,6 +44,7 @@ namespace dragon
 		i64 gpuWidth { 640 };			// its size when a program doesn't set one
 		i64 gpuHeight { 480 };
 		bool gpuThread { true };		// its commands on a thread of their own (dvm)
+		i64 gpuShaderThreads { 0 };		// the host threads for its shaders (0: as many as the host's cores)
 		String serial { "none" };		// "none", "midi"
 		String serialDevice { "" };
 		String network { "off" };		// "off", "on", "folder"

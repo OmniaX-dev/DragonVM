@@ -453,6 +453,10 @@ namespace std::gpu {
 		var SetFont: u32				= 0x05;		// address, cell width, cell height (address 0: the screen's, 11 x 26)
 		var Call: u32					= 0x08;		// address, words: a command list in memory, run there (at most 4 deep)
 		var SetSurfaces: u32			= 0x09;		// address, count: the surface table, SurfaceEntryWords an entry
+		var SetDepth: u32				= 0x0A;		// address, width, height, pitch, format (Depth16; address 0: none), or flag Table
+		var SetShader: u32				= 0x0B;		// address, words: a shader binary, bound as its kind (address 0: none of them)
+		var SetConstants: u32			= 0x0C;		// address, words: the shaders' constants (at most MaxConstants)
+		var SetBuffers: u32				= 0x0D;		// address, count: the buffer table, BufferEntryWords an entry
 		var Clear: u32					= 0x10;		// color: all of the clip
 		var FillRect: u32				= 0x11;		// x, y, w, h, color
 		var Rect: u32					= 0x12;		// x, y, w, h, color, thickness (inside)
@@ -462,17 +466,49 @@ namespace std::gpu {
 		var FillTriangle: u32			= 0x16;		// x1, y1, x2, y2, x3, y3, color
 		var Pixels: u32					= 0x17;		// color, then x << 16 | y (16 bits each) for each pixel
 		var FillRectList: u32			= 0x18;		// address, count: entries of 5 words (x, y, w, h, color)
+		var Triangle: u32				= 0x19;		// mode (TriangleModes), then 3 corners of CornerWords (Corner)
+		var ClearDepth: u32				= 0x1A;		// value (0 near .. 0xFFFF far): the depth surface, in the clip
+		var TriangleList: u32			= 0x1B;		// address, count, mode: entries of 3 corners (TriangleEntryWords)
 		var Blit: u32					= 0x20;		// sx, sy, w, h, dx, dy, mode (BlitModes), key
 		var CopyRect: u32				= 0x21;		// sx, sy, w, h, dx, dy: within the target
 		var BlitList: u32				= 0x22;		// address, count: entries of 8 words (source | mode << 16, sx, sy, w, h, dx, dy, key)
+		var StretchBlit: u32			= 0x23;		// sx, sy, sw, sh, dx, dy, dw, dh, mode | sampler << 8, key (sw, sh below 0: flipped)
 		var Text: u32					= 0x30;		// x, y, fg, bg, scale (1 to 16), count, then the characters 4 a word
+		var Dispatch: u32				= 0x40;		// groups x, y, z: the compute shader
+		var DrawTriangles: u32			= 0x41;		// vertices, instances, index buffer slot (NoIndex: none), its byte offset
 	};
 	const Flags: struct {
 		var Blend: u32					= 0x01;		// ARGB32 targets: colors with alpha below 255 are mixed
 		var NoBackground: u32			= 0x02;		// Text: only the characters' ink
-		var Table: u32					= 0x04;		// SetTarget, SetSource: 2 words, an index into the surface table
+		var Table: u32					= 0x04;		// SetTarget, SetSource, SetDepth: 2 words, an index into the surface table
+		var DepthTest: u32				= 0x10;		// Triangle, TriangleList, DrawTriangles: a pixel only where its z <= the depth surface's
+		var DepthWrite: u32				= 0x20;		// ... and its z written there
 	};
 	enum BlitModes: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };
+	// How a texture is read (StretchBlit, a textured triangle, a shader's tex): bits of a sampler.
+	const Sampler: struct {
+		var Bilinear: u32				= 0x01;		// the 4 nearest texels mixed (else the nearest)
+		var ClampU: u32					= 0x00;		// u outside the texture: its edge
+		var RepeatU: u32				= 0x02;
+		var MirrorU: u32				= 0x04;
+		var ClampV: u32					= 0x00;
+		var RepeatV: u32				= 0x08;
+		var MirrorV: u32				= 0x10;
+	};
+	// Triangle's mode: the sampler in bits 0-4, and Textured: the source, times the corners' colors.
+	const TriangleModes: struct {
+		var Flat: u32					= 0x000;	// the corners' colors, mixed
+		var Textured: u32				= 0x100;
+	};
+	// A corner of Triangle and TriangleList: x, y in 16.16 pixels, z 0 (near) .. 65535, u, v in 16.16 texels.
+	struct Corner {
+		var x: i32;
+		var y: i32;
+		var z: u32;
+		var u: i32;
+		var v: i32;
+		var color: u32;
+	};
 	// The GPU's errors (WaitDraw's details: std::video::DrawError).
 	const Errors: struct {
 		var UnknownCommand: u32			= 1;
@@ -485,13 +521,43 @@ namespace std::gpu {
 		var NoAccess: u32				= 9;		// memory the process may not use so (a target must be writable)
 		var CallTooDeep: u32			= 10;
 		var BadIndex: u32				= 11;		// past the surface table
+		var BadShader: u32				= 12;		// not a shader binary, or none of the kind the command needs
+		var BadBuffer: u32				= 13;		// past the buffer table
+		var ShaderBudget: u32			= 14;		// a wave ran too long (2^24 instructions): stopped
+		var TooLarge: u32				= 15;		// a Dispatch or a draw of too many lanes
 	};
+	enum Formats: u32 { Indexed8 = 0, ARGB32 = 1, Depth16 = 2 };
 	const SurfaceEntryWords: u32 = 8;				// address, width, height, pitch, format, 3 reserved (0)
 	const RectEntryWords: u32 = 5;					// FillRectList: x, y, w, h, color
 	const BlitEntryWords: u32 = 8;					// BlitList: source (table index; NoSource: the current one) | mode << 16, sx, sy, w, h, dx, dy, key
 	const NoSource: u32 = 0xFFFF;
+	const CornerWords: u32 = 6;
+	const TriangleEntryWords: u32 = 18;				// TriangleList: 3 corners
+	const BufferEntryWords: u32 = 4;				// address, bytes, flags (BufferWritable), 0 (a shader reads and writes words: byte offsets 0, 4, ...)
+	const BufferWritable: u32 = 1;
+	const NoIndex: u32 = 0xFFFFFFFF;
+	const MaxConstants: u32 = 4096;
 	const MaxCommandWords: u32 = 65535;				// a command's length at most (the header included: 16 bits)
-	const Version: u32 = 2;
+	const Version: u32 = 3;							// 3: textures, triangles, depth, shaders
+
+	// A shader sub's binary (dsc: shader(compute, x, y) sub name(var params: const ref P) { ... }):
+	// the sub's name is one of these, its header, with the instructions after it (libgfx's Painter
+	// takes it with a P: the shader's constants). The GPU's: other/info/dragon.html#vm-gpu-shaders.
+	const ShaderHeaderWords: u32 = 8;
+	struct NoParams { var unused: u32; };		// (a shader without a parameter)
+	template(P) {
+		struct ShaderOf {
+			var magic: u32;						// "DSH1"
+			var info: u32;						// kind (0 compute, 1 vertex, 2 fragment) | registers << 8
+			var instructions: u32;
+			var group: u32;						// compute: x | y << 16
+			var extra: u32;						// compute: z; vertex, fragment: varyings << 16
+			var reserved: u32[3];
+			readonly inline sub address() -> u32 { return cast<u32>(this); }
+			readonly inline sub words() -> u32 { return ShaderHeaderWords + this->instructions * 2; }
+			readonly inline sub kind() -> u32 { return this->info & 0xFF; }
+		};
+	}
 
 	// A command's first word: words is its length, the header included.
 	inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32 {

@@ -1,0 +1,125 @@
+#import("libstd")
+#include(surface.ds)
+
+// Pictures from files: QOI ("the Quite OK Image format", qoiformat.org), lossless and about as small
+// as PNG, but a few operations a pixel to read (a 256 x 256 picture: a fraction of a second at
+// 12 MHz). dtools image makes one from a PNG, JPEG, BMP, ... on the host:
+//     ./dtools image sprite.png sprite.qoi
+namespace gfx {
+	const QoiMagic: u32 = 0x716F6966;			// "qoif"
+	const QoiHeaderBytes: u32 = 14;
+	const QoiMaxSide: u32 = 16384;
+
+	// The QOI file at path as surface (ARGB32, its size). Ok, or an error: the file's, InvalidArgument
+	// (not a QOI file, or a broken one), NoMemory; then surface is empty (not valid()).
+	sub load_image(var path: const ref std::String, var surface: ref Surface) -> i32 {
+		surface.destroy();
+		var fd: i32 = std::fs::open(path, std::fs::OpenMode.Read);
+		if (fd < 0)
+			return fd;
+		var info: std::fs::FileInfo;
+		var r: i32 = std::fs::fstat(fd, info);
+		var bytes: std::Vector<u8>;
+		if (r == std::Ok and not bytes.resize(info.size))
+			r = std::SystemErrors.NoMemory;
+		var done: u32 = 0;
+		while (r == std::Ok and done < info.size) {
+			var n: i32 = std::fs::read(fd, cast<void*>(cast<u32>(bytes.data()) + done), info.size - done);
+			if (n <= 0)
+				r = n < 0 ? n : std::SystemErrors.InvalidArgument;
+			else
+				done += cast<u32>(n);
+		}
+		std::fs::close(fd);
+		if (r != std::Ok)
+			return r;
+		return decode_qoi(bytes, surface);
+	}
+
+	// QOI bytes (a whole file) as surface.
+	sub decode_qoi(var bytes: const ref std::Vector<u8>, var surface: ref Surface) -> i32 {
+		surface.destroy();
+		var size: u32 = bytes.size();
+		var d: const u8* = bytes.data();
+		if (size < QoiHeaderBytes + 8 or qoi_word(d) != QoiMagic)
+			return std::SystemErrors.InvalidArgument;
+		var width: u32 = qoi_word(d + 4);
+		var height: u32 = qoi_word(d + 8);
+		if (width == 0 or height == 0 or width > QoiMaxSide or height > QoiMaxSide)
+			return std::SystemErrors.InvalidArgument;
+		var r: i32 = surface.create(width, height, Format.ARGB32);
+		if (r != std::Ok)
+			return r;
+		var index: u32[64];
+		for (var i: u32 = 0; i < 64; i++)
+			index[i] = 0;
+		var px: u32 = 0xFF000000;				// 0xAARRGGBB
+		var p: u32 = QoiHeaderBytes;
+		var end: u32 = size - 8;				// (the end marker)
+		for (var y: u32 = 0; y < height; y++) {
+			var out: u32* = cast<u32*>(surface.row(y));
+			var x: u32 = 0;
+			while (x < width) {
+				if (p >= end) {
+					surface.destroy();
+					return std::SystemErrors.InvalidArgument;
+				}
+				var b: u32 = d[p];
+				p++;
+				var run: u32 = 1;
+				if (b == 0xFE) {						// RGB
+					if (p + 3 > end) { surface.destroy(); return std::SystemErrors.InvalidArgument; }
+					px = (px & 0xFF000000) | (cast<u32>(d[p]) << 16) | (cast<u32>(d[p + 1]) << 8) | cast<u32>(d[p + 2]);
+					p += 3;
+				}
+				else if (b == 0xFF) {					// RGBA
+					if (p + 4 > end) { surface.destroy(); return std::SystemErrors.InvalidArgument; }
+					px = (cast<u32>(d[p + 3]) << 24) | (cast<u32>(d[p]) << 16) | (cast<u32>(d[p + 1]) << 8) | cast<u32>(d[p + 2]);
+					p += 4;
+				}
+				else if ((b >> 6) == 0)					// INDEX
+					px = index[b];
+				else if ((b >> 6) == 1) {				// DIFF: each of r, g, b -2 .. 1
+					var rr: u32 = ((px >> 16) + ((b >> 4) & 3) - 2) & 0xFF;
+					var gg: u32 = ((px >> 8) + ((b >> 2) & 3) - 2) & 0xFF;
+					var bb: u32 = (px + (b & 3) - 2) & 0xFF;
+					px = (px & 0xFF000000) | (rr << 16) | (gg << 8) | bb;
+				}
+				else if ((b >> 6) == 2) {				// LUMA: g -32 .. 31, r and b from it
+					if (p >= end) { surface.destroy(); return std::SystemErrors.InvalidArgument; }
+					var b2: u32 = d[p];
+					p++;
+					var dg: u32 = (b & 63) - 32;
+					var rr: u32 = ((px >> 16) + dg - 8 + (b2 >> 4)) & 0xFF;
+					var gg: u32 = ((px >> 8) + dg) & 0xFF;
+					var bb: u32 = (px + dg - 8 + (b2 & 15)) & 0xFF;
+					px = (px & 0xFF000000) | (rr << 16) | (gg << 8) | bb;
+				}
+				else									// RUN: 1 .. 62 times the last pixel
+					run = (b & 63) + 1;
+				var hash: u32 = (((px >> 16) & 0xFF) * 3 + ((px >> 8) & 0xFF) * 5 + (px & 0xFF) * 7 + (px >> 24) * 11) & 63;
+				index[hash] = px;
+				// (a run may go on in the next rows)
+				while (run > 0) {
+					out[x] = px;
+					x++;
+					run--;
+					if (x == width and run > 0) {
+						y++;
+						if (y == height) {
+							surface.destroy();
+							return std::SystemErrors.InvalidArgument;
+						}
+						out = cast<u32*>(surface.row(y));
+						x = 0;
+					}
+				}
+			}
+		}
+		return std::Ok;
+	}
+
+	inline sub qoi_word(var p: const u8*) -> u32 {
+		return (cast<u32>(p[0]) << 24) | (cast<u32>(p[1]) << 16) | (cast<u32>(p[2]) << 8) | cast<u32>(p[3]);
+	}
+}

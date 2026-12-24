@@ -1,0 +1,6 @@
+// A shader sub (dsc's shader back end).
+// expect-error: a shader's parameter is its constants: var n: const ref P
+#import("libcore")
+shader(compute) sub s(var n: u32) {
+}
+sub main() -> i32 { return 0; }

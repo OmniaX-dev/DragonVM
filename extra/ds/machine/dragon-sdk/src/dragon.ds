@@ -177,6 +177,10 @@ namespace dr {
 		var NoAccess: u32						= 9;		// memory the context's map doesn't allow (or not in RAM)
 		var CallTooDeep: u32					= 10;		// Calls more than 4 deep
 		var BadIndex: u32						= 11;		// past the surface table
+		var BadShader: u32						= 12;		// not a shader binary, or none of the kind the command needs
+		var BadBuffer: u32						= 13;		// past the buffer table
+		var ShaderBudget: u32					= 14;		// a wave ran more than 2^24 instructions
+		var TooLarge: u32						= 15;		// a Dispatch or a draw of too many lanes
 	};
 	// Read-only (writes are errors), except InterruptInterval in supervisor mode.
 	const TimerRegisters: struct {

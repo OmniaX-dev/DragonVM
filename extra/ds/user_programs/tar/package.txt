@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: tar
-version: 0.2.0-7
+version: 0.2.0-8
 summary: Archives: makes and unpacks .tar and .tar.lz4
 depends: libcore, libstd
 install: programs/tar.drx -> /bin/tar

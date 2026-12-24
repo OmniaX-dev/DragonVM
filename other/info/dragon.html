@@ -1495,6 +1495,56 @@ Methods can be constexpr or consteval too, and can be called on struct constants
 :::
 </script>
 
+<script type="text/x-dsdoc" data-id="shaders" data-group="Subs" data-title="Shader subs">
+A `shader sub` is run by the video card's [GPU](#vm-gpu/shaders), not the CPU: on **many lanes at once**, a lane for each pixel of an image, each item of a grid, each corner or pixel of a draw's triangles. dsc compiles it to the GPU's instructions, and its name is the binary, ready for libgfx's [Painter](#lib-gfx/shaders):
+
+```ds
+#import("libgfx")
+
+struct Waves { var time: f32; var width: f32; };     // the shader's constants
+
+shader(compute, 16, 8) sub waves(var w: const ref Waves) {
+    var x: f32 = cast<f32>(global_x());
+    var y: f32 = cast<f32>(global_y());
+    var v: f32 = sin(x * 0.03 + w.time) + sin(y * 0.02 - w.time);
+    image_store(0, global_x(), global_y(), rgb(0.5 + 0.25 * v, 0.3, 0.6));
+}
+
+sub frame(var painter: ref gfx::Painter, var table: const ref gfx::SurfaceTable, var t: f32) {
+    var p: Waves = { t, 640.0 };
+    painter.surfaces(table).shader(waves, p).dispatch(gfx::groups(640, 16), gfx::groups(480, 8));
+}
+```
+
+`shader(compute, x, y, z)` is a compute shader whose groups are x × y × z lanes (64 × 1 × 1 if not given; 1024 lanes at most). `shader(vertex)` and `shader(fragment)` are the two of a draw. The parameter, if there is one, is the shader's **constants**: `const ref` a struct of `u32`, `i32` and `f32` fields (and arrays of them), read as `p.field` and `p.list[i]`. `painter.shader(waves, p)` only compiles with a `Waves`: the shader's name has the type `std::gpu::ShaderOf<Waves>` (libcore's), the binary itself, whose fields are its header (`instructions`, `group`, ...).
+
+::: What a shader sub has
+Its locals are scalars: `u32`, `i32`, `f32` and `bool`, each in a register of its own (256 at most, with the values of its expressions). It has `if`, `else`, `while`, `for`, `do`, `break`, `continue`, `?:`, the operators, `cast<T>` and `bitcast<T>`, and `return;`, which ends the lane. It reads the program's constants (`const X: f32 = 0.5;`), enum members and `sizeof`, and its own constants. A number literal takes the type of the other side (`x * 2` is an `f32` with `x` one).
+
+It has no pointers, structs, strings, globals, calls of the program's subs, or anything else that would need the program's memory: the GPU sees only what it's given. A lane's ifs and loops mask it off while the others go on, so a shader can branch freely; a branch that no lane takes costs nothing.
+:::
+
+The built-ins:
+
+| | |
+|---|---|
+| `global_x()` .. `_z()`, `group_x()` .. `_z()`, `local_x()` .. `_z()`, `groups_x()` .. `_z()` | Compute: the lane's place in the whole grid, its group, its place in the group, the dispatch's groups (`u32`) |
+| `vertex_id()`, `instance_id()` | Vertex: the corner (or the index buffer's value for it) and its instance |
+| `position(x, y [, z])`, `varying(n, value)` | Vertex: where the corner is (pixels; z 0 near to 65535 far), and values mixed across the triangle for the fragments (`f32`, n from 0 to 15) |
+| `frag_x()`, `frag_y()`, `frag_z()`, `varying(n)` | Fragment: the pixel's center, its z, and the mixed values |
+| `color(r, g, b [, a])`, `color(c)`, `discard()` | Fragment: the pixel's color (0 to 1, or a `u32` `0xAARRGGBB`), or none |
+| `sin cos sqrt rsqrt exp2 log2 floor ceil fract round trunc`, `pow atan2 fmod`, `fma mix` | `f32` math (`fmod(a, b)`: a − b × floor(a / b); `mix(a, b, t)`: a + (b − a) × t) |
+| `abs min max clamp` | For integers and floats |
+| `rgb(r, g, b)`, `rgba(r, g, b, a)`, `red(c)`, `green(c)`, `blue(c)`, `alpha(c)` | A color `0xAARRGGBB` from parts from 0 to 1, and its parts |
+| `load(slot, byte)`, `loadi`, `loadf`, `store(slot, byte, value)`, `atomic_add(slot, byte, value)` | The words of a buffer (the [buffer table](#lib-gfx/shaders)'s slot, a constant): `u32`, `i32`, `f32`; atomic_add gives the value before |
+| `image_load(slot, x, y)`, `image_store(slot, x, y, color)` | The pixels of the surface table's entry slot |
+| `texture(slot, u, v [, sampler])`, `texture_width(slot)`, `texture_height(slot)` | A texture's color at u, v (0 to 1: all of it), through a sampler (`gfx::Sampler`'s bits, a constant) |
+
+::: The errors are the compiler's
+A shader sub is checked as it's compiled: a `f32` added to a `u32` without a cast, a vertex built-in in a compute shader, a global, a call of a program's sub, a field that isn't a word: each one is a compile error, with where. On the GPU, a shader can't do harm: memory it may not touch is the GPU's `NoAccess`, and a loop that doesn't end is stopped (`ShaderBudget`).
+:::
+</script>
+
 <script type="text/x-dsdoc" data-id="structs" data-group="Structs" data-title="Structs">
 A struct groups related values, its fields, into one type. A DScript struct is exactly its fields, packed one after the other in the order they're declared, with no hidden data and no padding. Structs can also have methods, constructors, a destructor, static members, constants and operators, but none of these change the struct's size or layout.
 
@@ -4424,7 +4474,7 @@ The screen's registers are words at `0x01000990` and on, big endian as everywher
 |---|---|---|---|
 | `0x90` | `PixelWidth` | RW | 16 to 1024 (0: the preferred width, `PreferredSize`) |
 | `0x94` | `PixelHeight` | RW | 16 to 768 (0: the preferred height) |
-| `0x98` | `PixelFormat` | RW | 0 `Indexed8`, 1 `ARGB32` |
+| `0x98` | `PixelFormat` | RW | 0 `Indexed8`, 1 `ARGB32` (any other value is shown as `Indexed8`: `Depth16` is the GPU's only) |
 | `0x9C` | `FrameAddr` | RW | Where the frame is in RAM. 0, or a frame that isn't all in RAM: the screen is black |
 | `0xA0` | `FramePitch` | RW | Bytes from one row to the next (0: width × bytes per pixel) |
 | `0xA4` | `NextFrameAddr` | RW | Not 0: at the next VSync it becomes `FrameAddr`, and goes back to 0. A *flip* |
@@ -4436,7 +4486,7 @@ Four more registers say which GPU it is. They're read only, and they're 0 on a m
 | Offset | Name | | |
 |---|---|---|---|
 | `0xD0` | `Id` | R | `0x47505530`, "GPU0": there is a GPU, and the registers above are its |
-| `0xD4` | `Version` | R | 2: the commands below (1 had no contexts, lists or batches: `0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
+| `0xD4` | `Version` | R | 3: the commands below. 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
 | `0xD8` | `MaxSize` | R | `width << 16 \| height`: the largest screen, `0x04000300` (1024 × 768) |
 | `0xDC` | `PreferredSize` | R | `width << 16 \| height`: the size the machine file asks for (`display.gpu.width` and `height`, 640 × 480 if it doesn't say) |
 
@@ -4450,6 +4500,8 @@ The two formats:
 |---|---|---|
 | 0 `Indexed8` | 1 byte | The number of a color in the palette. 1024 × 768 is 768 KiB. The default palette is the text modes' own: their 16 colors (`std::video::Colors`), a 6 × 6 × 6 cube and 24 grays, as libcore's `palette.ds` has them |
 | 1 `ARGB32` | 1 word, `0xAARRGGBB` | In memory: A, R, G, B. The screen ignores A, the GPU uses it to [blend](#vm-gpu/flags). 1024 × 768 is 3 MiB |
+
+A third format is for the GPU only, never the screen: 2 `Depth16`, 2 bytes a pixel (big endian), a [depth surface](#vm-gpu/textures-triangles-and-depth) from 0 (near) to `0xFFFF` (far).
 
 The window shows the frame up to 60 times a second, and only the 32 × 32 blocks that changed are copied, so a still picture costs nothing. The palette is read again at each frame too.
 
@@ -4498,6 +4550,10 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x07` | `SetContext` | 8 | map, status address, then a frame: address, width, height, pitch, format. See [Contexts and lists](#vm-gpu/contexts-and-lists). Only in the ring |
 | `0x08` | `Call` | 3 | address, words: runs the command list there, then goes on after the `Call` |
 | `0x09` | `SetSurfaces` | 3 | address, count: the surface table, 8 words an entry (address, width, height, pitch, format, 3 words of 0) |
+| `0x0A` | `SetDepth` | 6 | address, width, height, pitch, format (`Depth16`): the [depth surface](#vm-gpu/textures-triangles-and-depth), at least the target's size. Address 0: none. Flag `Table`: 2 words |
+| `0x0B` | `SetShader` | 3 | address, words: a [shader](#vm-gpu/shaders), bound as its kind's (compute, vertex or fragment). Address 0: none of the three |
+| `0x0C` | `SetConstants` | 3 | address, words (at most 4096): the shaders' constants, read when a `Dispatch` or a draw runs |
+| `0x0D` | `SetBuffers` | 3 | address, count: the buffer table, 4 words an entry (address, bytes, flags: bit 0 writable, 0) |
 | `0x10` | `Clear` | 2 | color: fills all of the clip |
 | `0x11` | `FillRect` | 6 | x, y, width, height, color |
 | `0x12` | `Rect` | 7 | x, y, width, height, color, thickness: the border, inside the rectangle |
@@ -4507,10 +4563,16 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x16` | `FillTriangle` | 8 | x1, y1, x2, y2, x3, y3, color |
 | `0x17` | `Pixels` | 2 or more | color, then a word for each pixel: `x << 16 \| y` (16 bits each, signed) |
 | `0x18` | `FillRectList` | 3 | address, count: that many filled rectangles, 5 words each (x, y, width, height, color), in order. Flag `Blend` for all of them |
+| `0x19` | `Triangle` | 20 | mode, then 3 corners of 6 words: x, y (16.16 pixels), z (0 to 65535), u, v (16.16 texels), color. See [Textures, triangles and depth](#vm-gpu/textures-triangles-and-depth) |
+| `0x1A` | `ClearDepth` | 2 | value: the depth surface, in the clip |
+| `0x1B` | `TriangleList` | 4 | address, count, mode: that many `Triangle`s, 18 words each (their corners) |
 | `0x20` | `Blit` | 9 | sx, sy, width, height, dx, dy, mode, key: copies a rectangle of the source to the target. Mode 0 copy, 1 color key (pixels equal to the key aren't copied; on `Indexed8` sources the key's low byte), 2 alpha (blended by the source's A) |
 | `0x21` | `CopyRect` | 7 | sx, sy, width, height, dx, dy: within the target. Overlapping is fine |
 | `0x22` | `BlitList` | 3 | address, count: that many `Blit`s, 8 words each: the source's entry in the surface table (`0xFFFF`: the current source) `\| mode << 16`, then sx, sy, width, height, dx, dy, key |
+| `0x23` | `StretchBlit` | 11 | sx, sy, sw, sh, dx, dy, dw, dh, mode `\| sampler << 8`, key: the source's rectangle made dw × dh, read through the [sampler](#vm-gpu/textures-triangles-and-depth). sw or sh below 0: flipped (from sx the other way) |
 | `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
+| `0x40` | `Dispatch` | 4 | groups x, y, z: the compute shader, a lane for each of its groups' threads |
+| `0x41` | `DrawTriangles` | 5 | vertices, instances, index buffer (a slot of the buffer table; `0xFFFFFFFF`: none), its byte offset: the vertex and fragment shaders' triangles |
 
 A color is a word `0xAARRGGBB` on an `ARGB32` target, and a palette number (its low byte) on an `Indexed8` one. Thicknesses below 1 are 1. A command longer than it needs is fine: the rest is ignored, which is how commands can get more arguments in later versions.
 
@@ -4524,7 +4586,9 @@ The pixels are those whose **centers** are inside the shape, the way 3D cards de
 |---|---|---|
 | `0x01` | `Blend` | On an `ARGB32` target: colors with an A below 255 are mixed with what's there (`Fence`: the interrupt instead) |
 | `0x02` | `NoBackground` | `Text`: only the characters' ink; the background stays |
-| `0x04` | `Table` | `SetTarget`, `SetSource`: 2 words, the second an entry of the surface table instead of the surface's words. An entry past the table: `BadIndex`, and nothing is drawn on it (or from it) until the next one |
+| `0x04` | `Table` | `SetTarget`, `SetSource`, `SetDepth`: 2 words, the second an entry of the surface table instead of the surface's words. An entry past the table: `BadIndex`, and nothing is drawn on it (or from it) until the next one |
+| `0x10` | `DepthTest` | `Triangle`, `TriangleList`, `DrawTriangles`: a pixel is drawn only where its z is at most the depth surface's there |
+| `0x20` | `DepthWrite` | ... and its z is written there |
 
 ## Fonts
 
@@ -4547,6 +4611,10 @@ When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffs
 | 9 | `NoAccess` | Memory the context's map doesn't allow that way (or not in RAM) |
 | 10 | `CallTooDeep` | A `Call` more than 4 lists deep: skipped |
 | 11 | `BadIndex` | An entry past the surface table |
+| 12 | `BadShader` | Not a shader binary, or none of the kind the command needs bound (a `DrawTriangles` whose fragment shader reads more varyings than its vertex shader writes): the command does nothing |
+| 13 | `BadBuffer` | A buffer slot past the buffer table, or a buffer not all in RAM |
+| 14 | `ShaderBudget` | A wave ran more than 2<sup>24</sup> instructions (a loop that doesn't end): stopped there, the rest of the command still runs |
+| 15 | `TooLarge` | A `Dispatch` of more than 2<sup>26</sup> lanes, or a draw of more than 2<sup>22</sup> vertices × instances |
 
 ## Contexts and lists
 
@@ -4575,6 +4643,102 @@ An error the map finds is `NoAccess`: that command does nothing (a `FillRectList
 **`SetSurfaces`** names a table of surfaces: `SetTarget` and `SetSource` with flag `Table` take an entry's number, and so do `BlitList`'s copies, so a sprite sheet and a few others are numbers instead of 5 words each time.
 
 **`FillRectList`** and **`BlitList`** draw many rectangles or copies from one command: the entries are in RAM, made once and drawn as often as needed (a checker board, a tile map, the sprites of a frame). They're drawn exactly as that many `FillRect`s or `Blit`s would be.
+
+## Textures, triangles and depth
+
+A **texture** is any surface the GPU can read: the source (`SetSource`) for `StretchBlit` and textured triangles, a surface table's entry for a shader's `tex`. It's read through a **sampler**, 5 bits:
+
+| Bits | | |
+|---|---|---|
+| 0 | `Bilinear` | The 4 nearest texels, mixed by how near (weighted by their alpha, so a transparent edge doesn't darken). 0: the nearest one |
+| 1 to 2 | U | Outside the texture across: 0 clamp (its edge), 1 repeat (tiled), 2 mirror (tiled, every other one flipped) |
+| 3 to 4 | V | The same, down |
+
+An `Indexed8` texture is read through the palette.
+
+**`Triangle`** draws a triangle whose corners have a place (x, y in 16.16 pixels: fractions too), a depth z, a place in the texture (u, v in 16.16 texels) and a color. Everything is mixed across it (in the screen's terms: there's no perspective). Its mode word: bits 0 to 4 a sampler, bit 8 `Textured`: the source at u, v times the mixed color (`0xFFFFFFFF` corners: the texture as it is). Without it the color alone (Gouraud shading). Flag `Blend` mixes by the result's alpha. The pixels are those whose centers are inside, by the same top-left rule as `FillTriangle`, so the triangles of a mesh meet exactly. An `Indexed8` target draws flat triangles only (the first corner's color).
+
+**Depth.** With `SetDepth` and flag `DepthTest`, a pixel is drawn only where its z (mixed from the corners') is at most what the depth surface has there; with `DepthWrite` too, its z goes there. `ClearDepth` sets the surface (in the clip): `0xFFFF` before a frame. So shapes drawn in any order hide each other as they should, and two that go through each other cross where their depths do.
+
+## Shaders
+
+A shader is a program that the GPU runs on **many lanes at once**: a compute shader on a grid (`Dispatch`), a vertex shader on each corner of a draw's triangles and a fragment shader on each of their pixels (`DrawTriangles`). It's scalar SIMT, as real GPUs are: each lane has its own 256 registers of 32 bits (an integer, or a float's bits: the instruction says which), and the lanes run together in **waves** of 64, the same instruction for all of them. An `if` that only some lanes take masks the others off until its `endif`, and a loop goes on while any lane is still in it: control flow is structured, there are no jumps.
+
+dsc compiles [shader subs](#shaders) to them, and `dtools shader-asm` assembles their text; the GPU doesn't care which.
+
+### The binary
+
+8 words of header, then the instructions, 2 words each (big endian, as all of the machine's words):
+
+| Word | |
+|---|---|
+| 0 | `0x44534831`, "DSH1" |
+| 1 | kind (0 compute, 1 vertex, 2 fragment) `\|` registers used `<< 8` (1 to 256) |
+| 2 | instructions (at most 65,536) |
+| 3 | compute: the group's size, x `\|` y `<< 16` (x × y × z at most 1024) |
+| 4 | compute: the group's z. Vertex: varyings written `<< 16`; fragment: varyings read `<< 16` (at most 16) |
+| 5 to 7 | 0 |
+
+An instruction is `op << 24 | d << 16 | a << 8 | b`, then a word: an immediate value (a constant, an offset, a sampler, a slot), or a third register c in its low byte. `SetShader` checks all of it once (registers, slots, the ifs and loops closed, no more than 32 deep) and keeps the decoded program by address and contents: binding it again costs nothing.
+
+| Ops | |
+|---|---|
+| `01` mov, `02` movi, `03` sel, `04` sys, `05` ldc | d = a; d = imm; d = c ? a : b; d = a lane's value (imm: which); d = constant imm (+ a, with b bit 0) |
+| `10` to `23`: iadd isub imul idiv udiv irem urem and or xor shl shr sar imin imax umin umax ineg not iabs | Integers. A division by 0 gives 0 |
+| `28` to `31`: ieq ine ilt ile ult ule feq fne flt fle | d = 1 or 0 |
+| `38` to `4E`: fadd fsub fmul fdiv fmad fmin fmax fneg fabs ffloor fceil ffract fsqrt frsq fsin fcos fexp2 flog2 fpow fatan2 fround ftrunc fmod | 32-bit floats, as the host computes them (fmad: a × b + c) |
+| `50` to `55`: itof utof ftoi ftou pack unpack | Conversions (toward 0, saturated); pack: d = `0xAARRGGBB` of a..a+3 (r, g, b, a from 0 to 1); unpack: the other way, into d..d+3 |
+| `60` ld, `61` st, `62` atomadd | The word at byte a + imm of buffer b (past its end: 0, and nothing written); atomadd: d = the word, then it + c, atomically |
+| `68` imgld, `69` imgst, `6A` tex, `6B` texsize | The pixel at a, a+1 (x, y) of the surface table's entry b, as stored; tex: r, g, b, a into d..d+3 at u, v = a, a+1 (0 to 1 is all of it), sampler imm; texsize: its width, height |
+| `70` if, `71` else, `72` endif, `73` loop, `74` endloop, `75` break, `76` cont, `77` ret, `78` discard | Control. break, cont, ret, discard: the lanes whose a isn't 0 (imm bit 0: all of the active ones) |
+| `80` in, `81` out | A fragment's varying imm, mixed; out: output imm = a (vertex: 0 x, 1 y, 2 z, 3 on the varyings; fragment: 0 to 3 r, g, b, a) |
+
+`sys`'s values: 0 to 2 the global x, y, z (group × size + local), 3 to 5 the group, 6 to 8 the local one, 9 to 11 the dispatch's groups; 12 the vertex (or the index buffer's value), 13 its instance; 14, 15 the fragment's pixel center (floats), 16 its z.
+
+### What a shader sees
+
+| | |
+|---|---|
+| Constants | `SetConstants`: up to 4096 words, read with `ldc` (past them: 0). The GPU takes a copy when the `Dispatch` or the draw starts |
+| Buffers | `SetBuffers`' table: slot n is entry n, any address, any size; `ld`, `st` and `atomadd` take a byte offset into it (whole words). A slot that isn't writable ignores `st` |
+| Images, textures | The surface table's entries (`SetSurfaces`): `imgld`, `imgst` (the target must be writable, as with `SetTarget`) and `tex` |
+
+In a context (a program's list), every buffer and surface is checked against the map, as anything else: a slot the shader uses that the program may not touch that way is `NoAccess`, and the command does nothing.
+
+### Dispatch
+
+`Dispatch` x, y, z runs x × y × z groups of the compute shader's size: each lane knows its group, its place in it and the global place (`sys`). The groups are independent: the GPU shares them among its threads.
+
+### DrawTriangles
+
+1. The vertex shader runs once for each vertex × instance (`sys` 12, 13; with an index buffer, vertex 12 is the word at its offset + 4 × the vertex's number). It writes x, y (pixels), z (0 to 65535) and its varyings.
+2. Every 3 vertices are a triangle, drawn by the same rule as `Triangle`: the pixels whose centers are inside, the varyings and z mixed across it (in the screen's terms).
+3. The depth test (flags `DepthTest`, `DepthWrite`, before the fragment shader: a hidden pixel costs nothing).
+4. The fragment shader runs once for each pixel: its varyings (`in`), its place (`sys` 14 to 16); it writes r, g, b, a (0 to 1), or `discard`s. Flag `Blend` mixes by a.
+
+The target must be `ARGB32` (`Unsupported`). Two pixels of one triangle are never in the same wave as another triangle's, so triangles are drawn in their order, as with `TriangleList`.
+
+### Where shaders run
+
+The GPU's shader threads share the groups of a `Dispatch`, the waves of vertices, and the bands of rows of a draw, then wait for all of them: the command is done when it's done everywhere. `display.gpu.shader_threads` in the [machine file](#vm-config/the-settings) says how many (0, the default: one for each of the host's cores, at most 16; 1: only the thread that runs the commands). The pixels are the same however many there are; only lanes that race (two writing one place, `atomadd`'s order) can see each other differently.
+
+### The assembler
+
+`dtools shader-asm in.dsa out.dsh` writes a binary, `dtools shader-dis out.dsh` its text back:
+
+```text
+.compute 8 8              ; or .vertex, .fragment; a group's size x [y [z]]
+    sys r0, global.x      ; global.x .. z, group.x, local.x, groups.x, vertex, instance, frag.x .. z
+    sys r1, global.y
+    ldc r2, 0             ; constant 0 (ldc r2, 1, r5: constant 1 + r5)
+    movi r3, 0.5          ; a float, or an integer: 16, -3, 0xFF000000
+    fmad r4, r3, r3, r3
+    pack r5, r6           ; r6..r9: r, g, b, a
+    imgst r5, s0, r0      ; surface 0 at r0, r1
+    if r2
+        st r4, b1, r0, 8  ; buffer 1, byte r0 + 8
+    endif
+```
 
 ## An example
 
@@ -4611,9 +4775,11 @@ A `Fence` with flag `0x01` raises interrupt `0xE1` (`GPU`) once it's reached, on
 | | |
 |---|---|
 | `hw::gpu::GPU` (`gpu/GPU.*`) | The registers, the ring, its thread, the commands, the contexts' checks (`access`, `allowed`) |
-| `hw::gpu` (`gpu/Rasterizer.*`) | The drawing on surfaces in RAM: spans clipped to rectangles, so a command could be shared by several threads, a band of rows each |
+| `hw::gpu` (`gpu/Rasterizer.*`, `gpu/Texture.cpp`) | The drawing on surfaces in RAM: spans clipped to rectangles, so a command can be shared by several threads, a band of rows each; samplers, triangles with their corners mixed, depth |
+| `hw::gpu::shader` (`gpu/ShaderISA.hpp`, `gpu/Shader.*`, `gpu/ShaderAsm.*`) | The shaders' instructions, their decoder and interpreter (a wave of 64 lanes at a time), the assembler |
+| `gpu/GPUShaders.cpp`, `gpu/Workers.hpp` | `SetShader` and its cache, the bindings, `Dispatch` and `DrawTriangles` on the shader threads |
 | `hw::VirtualDisplay` (`VirtualDisplay.*`) | Shows the frame: the blocks that changed, converted from the palette or from big endian |
-| `tests/gpu/gpu_test.cpp`, `tests/dscript/gpu_*.ds` | The tests: the shapes pixel by pixel, the ring, the errors, the same pixels from the thread and at once, the machine file's settings |
+| `tests/gpu/gpu_test.cpp`, `tests/dscript/gpu_*.ds` | The tests: the shapes pixel by pixel, the ring, the errors, the same pixels from the thread and at once, textures, depth, the shaders (the assembler, the instructions, one shader thread and four), the machine file's settings |
 | dragon-sdk's `gpu.ds` | For code that has the machine to itself: `dr::gpu_available`, a ring (`dr::GPURing`) and its fences ([dragon-sdk](#sdk-video/the-gpu)) |
 | DragonOS's `dev/gpu.ds` | The kernel's ring: programs draw through [`/dev/video`](#os-ioctl/pixels), and [libgfx](#lib-gfx) wraps that |
 :::
@@ -5434,6 +5600,7 @@ Only `cmos` and one disk are required.
 | `display.gpu.enabled` | `true` | The card's [pixel mode and GPU](#vm-gpu). `false`: a card with only the text modes, as before them |
 | `display.gpu.width`, `height` | 640, 480 | The pixel mode's preferred size (the `PreferredSize` register): what a program gets when it asks for size 0. From 16 × 16 to 1024 × 768 |
 | `display.gpu.thread` | `true` | In dvm, the GPU [draws on a host thread](#vm-gpu/where-the-commands-run) of its own while the cores run. `false`: its commands run at once, in the write that starts them, as in ddb and drun |
+| `display.gpu.shader_threads` | 0 | The host threads that [run the shaders](#vm-gpu/where-shaders-run) (and share a draw's rows): 0, as many as the host's cores (at most 16); 1, only the one that runs the commands. At most 64. The pixels are the same either way |
 | `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
 | `network.allow` | every public address | What the guest may reach |
@@ -5582,7 +5749,7 @@ When a machine doesn't start, a window shows what it printed. It's also in a `.l
 
 Everything the [machine file](#vm-config) can say, on eight pages, and the disk to boot from, which is in the [CMOS](#vm-cmos). They can be changed while the machine is off. Saving keeps the order of the file and the names that the client doesn't know, but not its comments: if there were any, the original is kept once as a `.bak` file.
 
-The Display page has the screen's settings, and under **Pixel mode** the GPU's: "A GPU: programs draw pixels" (`display.gpu.enabled`), "On a thread of its own" (`thread`), and the preferred width and height. The machine's card on the main page shows the size, or "no GPU".
+The Display page has the screen's settings, and under **Pixel mode** the GPU's: "A GPU: programs draw pixels" (`display.gpu.enabled`), "On a thread of its own" (`thread`), the preferred width and height, and "Shader threads" (`shader_threads`). The machine's card on the main page shows the size, or "no GPU".
 
 ## Disks, CMOS, packages
 
@@ -5696,6 +5863,8 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `repo <command> <folder>` | Package repositories, below |
 | `print-disassembly -d <directory>` / `-f <file>` | Shows saved debug information |
 | `midi-devices` | The MIDI inputs of this computer, ready to paste into the [machine file](#vm-serial/binding-a-device) |
+| `image <picture> <out.qoi>` | A PNG, JPEG, BMP or other picture as a QOI file, for libgfx's [`load_image`](#lib-gfx/pictures) |
+| `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
 | `dlib-strip <library.dlib> <out.dlib>` | A static library without the debugger's disassembly: a third of the size or less, and all that [DragonOS's `dsc`](#os-list/dsc) needs. The build makes them in `bin/ds-out/release/lib/guest` |
 
 ## dtools dfs
@@ -11082,7 +11251,7 @@ text = none                       the program's own color
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-gfx" data-group="libgfx" data-title="Pixels on the screen">
-libgfx gives a program the screen as pixels, drawn by the video card's [GPU](#vm-gpu): rectangles, lines, ellipses, triangles, copies with a color key or alpha, and text, each one command however many pixels it covers, and batches of rectangles or sprites, one command for all of them. Its package (`arc -i libgfx`) has `/lib/libgfx.drl` and `.dlib`; it needs kernel 0.12.0 and a machine with a GPU (`display.gpu.enabled`, the default). [gfxdemo](#os-list) shows all of it.
+libgfx gives a program the screen as pixels, drawn by the video card's [GPU](#vm-gpu): rectangles, lines, ellipses, triangles, copies with a color key or alpha, and text, each one command however many pixels it covers, and batches of rectangles or sprites, one command for all of them. Then [textures](#lib-gfx/textures-and-triangles): copies made larger or smaller, triangles with their corners' colors and a texture mixed across them, a depth test; [pictures](#lib-gfx/pictures) from QOI files; and the GPU's own programs, [shaders](#lib-gfx/shaders), written in DScript. Its package (`arc -i libgfx`) has `/lib/libgfx.drl` and `.dlib`; it needs kernel 0.12.0 and a machine with a GPU (`display.gpu.enabled`, the default). [gfxdemo](#os-list) shows all of it.
 
 ```ds
 #import("libgfx")
@@ -11112,7 +11281,7 @@ Pixels in the program's memory (its own pages), which the CPU reads and writes a
 
 | | |
 |---|---|
-| `create(width, height, format = ARGB32)` | Cleared to 0. `gfx::Format.ARGB32` (a word, `0xAARRGGBB`) or `Indexed8` (a byte, a palette's number) |
+| `create(width, height, format = ARGB32)` | Cleared to 0. `gfx::Format.ARGB32` (a word, `0xAARRGGBB`) or `Indexed8` (a byte, a palette's number); `Depth16` (2 bytes, 0 near to `0xFFFF` far) is a [depth surface](#lib-gfx/textures-and-triangles) |
 | `destroy()` | Its memory back (also when it's destroyed). The kernel waits for the GPU first |
 | `width()`, `height()`, `format()`, `pitch()`, `address()`, `size()`, `valid()` | |
 | `set_pixel(x, y, color)`, `get_pixel(x, y)`, `row(y)`, `fill(color)` | By the CPU: wait for the GPU (`Painter::wait`) before reading what it drew |
@@ -11135,11 +11304,15 @@ Collects commands and sends them with `submit()`. Each sub returns the painter, 
 | `text(x, y, str, fg, bg = 0, scale = 1, background = false)` | One line, the screen's font (11 × 26, `gfx::FontWidth`, `FontHeight`) or `font(sheet, cell_width, cell_height)`: an `Indexed8` sheet of 16 × 16 cells. `text_width(chars)`, `text_height()` |
 | `fill_rects(batch)`, `blits(batch)` | All of a `RectBatch`'s rectangles, all of a `SpriteBatch`'s copies: one command each. See [Batches](#lib-gfx/batches) |
 | `surfaces(table)`, `begin_at(i)`, `source_at(i)` | The `SurfaceTable` that numbers mean; its surface `i` as the target, as the source |
+| `stretch(sx, sy, sw, sh, dx, dy, dw, dh, sampler = 0, mode = Copy, key = 0)`, `draw_scaled(surface, x, y, w, h, sampler = 0, …)` | A rectangle of the source made dw × dh; `gfx::Sampler.Bilinear`: smooth. sw or sh below 0: flipped |
+| `triangle(a, b, c, textured = false)`, `triangles(batch, textured = false)`, `sampler(bits)` | `gfx::Vertex` corners; see [Textures and triangles](#lib-gfx/textures-and-triangles) |
+| `depth(surface)`, `depth_at(i)`, `no_depth()`, `depth_test(test, write = true)`, `clear_depth(value = 1.0)` | The depth surface and its test, for the triangles after it |
+| `shader(sub, params)`, `shader(sub)`, `shader_binary(shader)`, `no_shaders()`, `constants(words)`, `params(struct)`, `buffers(table)`, `dispatch(x, y = 1, z = 1)`, `draw_triangles(vertices, instances = 1)`, `draw_indexed(slot, vertices, offset = 0, instances = 1)` | The GPU's programs: see [Shaders](#lib-gfx/shaders) |
 | `call(list)` | GPU commands the program made itself (a `Vector<u32>` of `std::gpu` words), run from there. The Painter's target, clip and the rest are sent again after it |
 | `submit()` | The list to the GPU: a fence, or an error (`result()`). The GPU draws while the program goes on |
 | `wait()` | `submit()`, then until the GPU has drawn all of it: `Ok`, or the first error the GPU found since the last wait (`std::video::get_draw_error` says which command) |
 
-What `begin`, `source`, `clip`, `font` and `surfaces` set stays for the next lists. A long list is sent on the way by itself. The GPU reads the Painter's lists where they are, so it has two: while the GPU does one, the next is made in the other, and a third waits for the first (a Painter that's destroyed waits for its last). Colors are `gfx::argb(a, r, g, b)`, `gfx::rgb(r, g, b)` and `gfx::Colors`; on an `Indexed8` surface, numbers.
+What `begin`, `source`, `clip`, `font`, `surfaces`, `depth`, the shaders, constants and buffers set stays for the next lists. A long list is sent on the way by itself. The GPU reads the Painter's lists where they are, so it has two: while the GPU does one, the next is made in the other, and a third waits for the first (a Painter that's destroyed waits for its last). Colors are `gfx::argb(a, r, g, b)`, `gfx::rgb(r, g, b)` and `gfx::Colors`; on an `Indexed8` surface, numbers.
 
 ## Batches
 
@@ -11161,6 +11334,55 @@ for (var i: u32 = 0; i < 400; i++)
 p.begin(screen.back()).surfaces(table).fill_rects(board).blits(batch);
 p.submit();
 screen.present();                                   // (it waits: now batch.move() is safe)
+```
+
+## Textures and triangles
+
+Any surface is a texture: the `source()`, read through a **sampler**, `gfx::Sampler`'s bits: `Bilinear` (the 4 nearest texels mixed: smooth when made larger; else `Nearest`), and for each of u and v `Clamp` (its edges, the default), `Repeat` (tiled) or `Mirror` (`Sampler.Repeat` is both).
+
+A triangle's corners are `gfx::Vertex`es: x, y in pixels (fractions too), z from 0 (near) to 1 (far), u, v in texels (0 to the texture's width and height; past it, the sampler's wrap), and a color. Everything is mixed across the triangle: `triangle(a, b, c)` is a gradient of the three colors, `triangle(a, b, c, true)` the texture times them (white: as it is). `gfx::vertex(x, y, color)` and `gfx::textured_vertex(x, y, u, v, color = White)` make them. A `TriangleBatch` (`add(a, b, c)`, `add_quad(x, y, w, h, u, v, tw, th, color)`, `clear()`) is many, one command.
+
+```ds
+var tiles: gfx::Surface;
+gfx::load_image("/share/game/tiles.qoi", tiles);
+var a: gfx::Vertex = gfx::textured_vertex(100.0, 50.0, 0.0, 0.0);
+var b: gfx::Vertex = gfx::textured_vertex(300.0, 80.0, 256.0, 0.0);
+var c: gfx::Vertex = gfx::textured_vertex(150.0, 260.0, 0.0, 256.0, gfx::rgb(255, 200, 160));
+p.source(tiles).sampler(gfx::Sampler.Bilinear | gfx::Sampler.Repeat).triangle(a, b, c, true);
+```
+
+With a **depth surface** (`Format.Depth16`, as large as the target) and `depth_test(true)`, a pixel of a triangle is drawn only where it's nearer than what's there, and its z is kept: shapes hide each other whatever their order. `clear_depth()` before each frame.
+
+## Pictures
+
+`gfx::load_image(path, surface)` reads a QOI file (the "Quite OK Image" format: lossless, about as small as PNG, a few operations a pixel to decode, so a 256 × 256 picture takes a fraction of a second at 12 MHz) into an `ARGB32` surface of its size. An error: the file's, `InvalidArgument` (not a QOI file, or a broken one), `NoMemory`; the surface is then empty. `decode_qoi(bytes, surface)` does the same from memory. `dtools image picture.png picture.qoi` makes one on the host, from a PNG, JPEG, BMP or anything SDL_image reads: put it in a package with `install:`.
+
+## Shaders
+
+A shader is a program the GPU runs on many lanes at once: a [shader sub](#shaders) of the program (dsc compiles it), or a binary from `dtools shader-asm` (`gfx::Shader::load(path)`, then `shader_binary(s)`). `shader(sub, params)` binds a shader sub as its kind's (compute, vertex or fragment) and copies `params` into the list as its constants (the struct its parameter is: anything else doesn't compile), so it can change for the next one at once.
+
+| | |
+|---|---|
+| `dispatch(x, y = 1, z = 1)` | The compute shader on x × y × z groups. `gfx::groups(size, group)`: how many cover size |
+| `draw_triangles(vertices, instances = 1)`, `draw_indexed(slot, vertices, offset = 0, instances = 1)` | The vertex shader on each vertex (× instance), then the fragment shader on each pixel of each 3 of them; with an index buffer, the vertex numbers from the buffer slot. The target must be `ARGB32`; `blend`, `depth_test` apply |
+| `surfaces(table)` | The shaders' images and textures: their slots are the table's numbers |
+| `buffers(table)` | A `BufferTable`: `add(vector, writable = false)`, `add_surface(surface, writable)`, `add_memory(address, bytes, writable)`, `set(i, ...)`: the shaders' `load`, `store` and `atomic_add` slots. The GPU reads and writes them where they are: change a vector (or read what a shader wrote) after `wait()` |
+| `constants(words)`, `params(struct)` | The constants without binding a shader (a draw's vertex and fragment shaders share them) |
+
+```ds
+shader(compute, 64) sub count_bright(var p: const ref Limit) {
+    var c: u32 = image_load(0, global_x() % p.width, global_x() / p.width);
+    if (red(c) + green(c) + blue(c) > p.level)
+        atomic_add(0, 0, 1);
+}
+...
+var counter: std::Vector<u32>;
+counter.push(0);
+var buffers: gfx::BufferTable;
+buffers.add(counter, true);
+var limit: Limit = { picture.width(), 2.0 };
+p.surfaces(table).buffers(buffers).shader(count_bright, limit).dispatch(gfx::groups(picture.width() * picture.height(), 64));
+p.wait();                                           // counter[0]: the bright pixels
 ```
 
 ## Screen

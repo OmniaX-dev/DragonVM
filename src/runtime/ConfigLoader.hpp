@@ -47,6 +47,7 @@ namespace dragon
 		i32 gpu_width { 640 };			// the pixel mode's size when the program doesn't set one
 		i32 gpu_height { 480 };
 		bool gpu_thread { true };		// dvm runs the GPU's commands on a thread of their own
+		i32 gpu_shader_threads { 0 };	// the host threads that run its shaders (0: as many as the host's cores, at most 16)
 		std::vector<tConfigProblem> problems;		// found while reading the file
 		String serial { "" };		// what the serial port is bound to (hw::bindSerialBackend); empty: nothing
 		String network { "" };			// what the network card is connected to (hw::bindNetworkBackend); empty: off

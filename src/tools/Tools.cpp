@@ -81,6 +81,12 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "shader-asm" || tool == "shader-dis" || tool == "image")
+		{
+			rValue = tool == "image" ? tool_image(argc, argv) : (tool == "shader-asm" ? tool_shader_asm(argc, argv) : tool_shader_dis(argc, argv));
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
 		else if (tool == "midi-devices")
 		{
 			rValue = tool_midi_devices();
@@ -587,6 +593,12 @@ namespace dragon
 		out.fg(ostd::ConsoleColors::Green).p("A copy of a static library without the debugger's disassembly in it (a third of its size, or less): what DragonOS's dsc").nl();
 		out.p("    needs to compile with it. Each library's package puts one in /lib.").nl().nl();
 
+		out.fg(ostd::ConsoleColors::Blue).p("shader-asm <shader.dsa> <shader.dsh>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Assembles a GPU shader (the text: other/info/dragon.html#vm-gpu-shaders) into the binary SetShader takes.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("shader-dis <shader.dsh>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Prints a shader binary as text that shader-asm reads again.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("image <picture> <out.qoi>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("A PNG, JPEG, BMP (anything SDL_image reads) as a QOI file, which libgfx's gfx::load_image reads on the guest.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();

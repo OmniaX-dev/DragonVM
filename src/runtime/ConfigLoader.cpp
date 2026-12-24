@@ -294,11 +294,12 @@ namespace dragon
 		const Section effects = display.section("effects", { "crt", "bloom" });
 		effects.boolean("crt", config.crt_effect);
 		effects.boolean("bloom", config.bloom_effect);
-		const Section gpu = display.section("gpu", { "enabled", "width", "height", "thread" });
+		const Section gpu = display.section("gpu", { "enabled", "width", "height", "thread", "shader_threads" });
 		gpu.boolean("enabled", config.gpu_enabled);
 		gpu.integer("width", cast<i32>(hw::gpu::MinWidth), cast<i32>(hw::gpu::MaxWidth), config.gpu_width);
 		gpu.integer("height", cast<i32>(hw::gpu::MinHeight), cast<i32>(hw::gpu::MaxHeight), config.gpu_height);
 		gpu.boolean("thread", config.gpu_thread);
+		gpu.integer("shader_threads", 0, 64, config.gpu_shader_threads);
 
 		// What the serial port and the network are bound to is one text for the hardware
 		// ("midi:<device>", "folder:<path>": hw::bindSerialBackend, hw::bindNetworkBackend).

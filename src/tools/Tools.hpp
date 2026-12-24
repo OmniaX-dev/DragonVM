@@ -26,6 +26,9 @@ namespace dragon
 			static i32 tool_midi_devices(void);
 			static i32 tool_repo(int argc, char** argv);
 			static i32 tool_dlib_strip(int argc, char** argv);
+			static i32 tool_shader_asm(int argc, char** argv);
+			static i32 tool_shader_dis(int argc, char** argv);
+			static i32 tool_image(int argc, char** argv);
 			static void print_application_help(void);
 			static i32 get_tool(int argc, char** argv, String& outTool);
 
@@ -60,6 +63,7 @@ namespace dragon
 
 		public:
 			inline static constexpr i32 ErrorNoError = 0;
+			inline static constexpr i32 ErrorInvalidArgs = 31;		// shader-asm, shader-dis, image
 			inline static constexpr i32 ErrorTopLevelTooFewArgs = 1;
 			inline static constexpr i32 ErrorTopLevelUnknownTool = 2;
 			inline static constexpr i32 ErrorNewVDiskTooFewArgs = 3;

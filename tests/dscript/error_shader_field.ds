@@ -1,0 +1,8 @@
+// A shader sub (dsc's shader back end).
+// expect-error: the constants are read in words: this field is a u8
+#import("libcore")
+struct P { var a: u32; var b: u8; };
+shader(compute) sub s(var p: const ref P) {
+	var x: u32 = cast<u32>(p.b);
+}
+sub main() -> i32 { return 0; }

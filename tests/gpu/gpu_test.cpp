@@ -2,6 +2,10 @@
 // on memory of its own. Run: ./bin/gpu_test   (exit code 0: all passed)
 
 #include "../../src/hardware/gpu/GPU.hpp"
+#include "../../src/hardware/gpu/ShaderAsm.hpp"
+
+#include <bit>
+#include <cmath>
 
 #include <chrono>
 #include <cstdio>
@@ -617,7 +621,7 @@ static void test_contexts(void)
 	m.size = 1024;
 	m.gpu.writeRegister(tRegisters::RingSize, m.size);
 	Context c(m);
-	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 2);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), VersionValue);
 
 	// A list on the context's frame (target address 0), called from the ring.
 	c.set();
@@ -785,6 +789,568 @@ static void test_contexts(void)
 	CHECK(std::memcmp(&m.ram[Context::Frame - Machine::Base], &t.ram[Context::Frame - Machine::Base], 64 * 48 * 4) == 0);
 }
 
+// ---- Textures, scaled copies, interpolated triangles, depth (version 3) ----
+static void put_argb(Image& img, i32 x, i32 y, u32 v)
+{
+	u8* p = img.surface.row(y) + static_cast<size_t>(x) * 4;
+	p[0] = static_cast<u8>(v >> 24); p[1] = static_cast<u8>(v >> 16); p[2] = static_cast<u8>(v >> 8); p[3] = static_cast<u8>(v);
+}
+
+static void test_textures(void)
+{
+	g_test = "textures";
+	// A 2 x 2 texture: red, green / blue, white.
+	Image tex(2, 2, eFormat::ARGB32);
+	put_argb(tex, 0, 0, 0xFFFF0000); put_argb(tex, 1, 0, 0xFF00FF00);
+	put_argb(tex, 0, 1, 0xFF0000FF); put_argb(tex, 1, 1, 0xFFFFFFFF);
+	tSampler nearest, bilinear = tSampler::from(eSampler::Bilinear);
+	tSampler repeat = tSampler::from((eSampler::Repeat << eSampler::WrapUShift) | (eSampler::Repeat << eSampler::WrapVShift));
+	tSampler mirror = tSampler::from((eSampler::Mirror << eSampler::WrapUShift) | (eSampler::Mirror << eSampler::WrapVShift));
+	CHECK_EQ(sample(tex.surface, nullptr, 0.5, 0.5, nearest), 0xFFFF0000);
+	CHECK_EQ(sample(tex.surface, nullptr, 1.9, 1.1, nearest), 0xFFFFFFFF);
+	CHECK_EQ(sample(tex.surface, nullptr, -5, 0.5, nearest), 0xFFFF0000);		// clamped
+	CHECK_EQ(sample(tex.surface, nullptr, 2.5, 0.5, repeat), 0xFFFF0000);		// texel 2 is texel 0
+	CHECK_EQ(sample(tex.surface, nullptr, 2.5, 0.5, mirror), 0xFF00FF00);		// texel 2 is texel 1
+	CHECK_EQ(sample(tex.surface, nullptr, 3.5, 0.5, mirror), 0xFFFF0000);
+	CHECK_EQ(sample(tex.surface, nullptr, 1.0, 0.5, bilinear), 0xFF808000);		// half red, half green
+	CHECK_EQ(sample(tex.surface, nullptr, 0.5, 0.5, bilinear), 0xFFFF0000);		// on a center: that texel
+	CHECK_EQ(sample(tex.surface, nullptr, 1.0, 1.0, bilinear), 0xFF808080);		// the 4 mixed (127.5 each)
+	// A transparent texel next to an opaque one: no dark edge, only less alpha.
+	Image soft(2, 1, eFormat::ARGB32);
+	put_argb(soft, 0, 0, 0xFFFF0000); put_argb(soft, 1, 0, 0x00000000);
+	CHECK_EQ(sample(soft.surface, nullptr, 1.0, 0.5, bilinear), 0x80FF0000);
+	CHECK_EQ(modulate(0xFF808080, 0x80FF0000), 0x80800000);
+
+	// StretchBlit: 2 x 2 to 4 x 4 (nearest: blocks), flipped, tiled, filtered, onto Indexed8.
+	Image dst(8, 8, eFormat::ARGB32);
+	tContext ctx = dst.context();
+	CHECK(stretchBlit(ctx, tex.surface, 0, 0, 2, 2, 0, 0, 4, 4, eBlit::Copy, 0, nearest));
+	CHECK_EQ(dst.at(0, 0), 0xFFFF0000); CHECK_EQ(dst.at(1, 1), 0xFFFF0000); CHECK_EQ(dst.at(2, 0), 0xFF00FF00);
+	CHECK_EQ(dst.at(3, 3), 0xFFFFFFFF); CHECK_EQ(dst.at(0, 3), 0xFF0000FF); CHECK_EQ(dst.at(4, 0), 0);
+	CHECK(stretchBlit(ctx, tex.surface, 2, 0, -2, 2, 4, 0, 2, 2, eBlit::Copy, 0, nearest));		// mirrored left-right
+	CHECK_EQ(dst.at(4, 0), 0xFF00FF00); CHECK_EQ(dst.at(5, 0), 0xFFFF0000);
+	CHECK(stretchBlit(ctx, tex.surface, 0, 0, 8, 2, 0, 4, 8, 2, eBlit::Copy, 0, repeat));		// tiled 4 times
+	for (i32 x = 0; x < 8; x++)
+		CHECK_EQ(dst.at(x, 4), x % 2 == 0 ? 0xFFFF0000 : 0xFF00FF00);
+	CHECK(stretchBlit(ctx, tex.surface, 0, 0, 2, 1, 0, 7, 8, 1, eBlit::Copy, 0, bilinear));
+	CHECK_EQ(dst.at(0, 7), 0xFFFF0000);
+	CHECK_EQ(dst.at(7, 7), 0xFF00FF00);
+	CHECK((dst.at(3, 7) >> 16 & 0xFF) > 0x80 && (dst.at(4, 7) >> 8 & 0xFF) > 0x80);
+	CHECK(stretchBlit(ctx, tex.surface, 0, 0, 2, 2, 6, 6, 4, 4, eBlit::ColorKey, 0xFFFF0000, nearest));	// keyed, clipped
+	CHECK_EQ(dst.at(6, 6), 0);					// (texel 0, 0: red, the key)
+	Image idx(4, 4, eFormat::Indexed8);
+	tContext ictx = idx.context();
+	CHECK(!stretchBlit(ictx, tex.surface, 0, 0, 2, 2, 0, 0, 4, 4, eBlit::Copy, 0, nearest));		// ARGB32 onto Indexed8
+	Image itex(2, 1, eFormat::Indexed8);
+	itex.surface.row(0)[0] = 5; itex.surface.row(0)[1] = 9;
+	CHECK(stretchBlit(ictx, itex.surface, 0, 0, 2, 1, 0, 0, 4, 4, eBlit::ColorKey, 9, nearest));
+	CHECK_EQ(idx.count(5), 8); CHECK_EQ(idx.count(0), 8);
+	CHECK(!stretchBlit(ictx, itex.surface, 0, 0, 2, 1, 0, 0, 4, 4, eBlit::Copy, 0, bilinear));
+
+	// Triangles: a flat one covers the same pixels as fillTriangleF; colors in between; a texture.
+	Image a(32, 32, eFormat::ARGB32), b(32, 32, eFormat::ARGB32);
+	tVertex v[3];
+	v[0] = { 1.2, 2.7, 0, 0, 0, 0xFF102030 }; v[1] = { 29.5, 5.1, 0, 0, 0, 0xFF102030 }; v[2] = { 9.3, 30.8, 0, 0, 0, 0xFF102030 };
+	tContext actx = a.context(), bctx = b.context();
+	CHECK(drawTriangle(actx, v, nullptr, nearest));
+	fillTriangleF(bctx, 1.2f, 2.7f, 29.5f, 5.1f, 9.3f, 30.8f, 0xFF102030);
+	CHECK(a.bytes == b.bytes);
+	CHECK(a.count(0xFF102030) > 300);
+	v[0].color = 0xFFFF0000; v[1].color = 0xFF00FF00; v[2].color = 0xFF0000FF;
+	v[0].x = 0; v[0].y = 0; v[1].x = 32; v[1].y = 0; v[2].x = 0; v[2].y = 32;
+	CHECK(drawTriangle(actx, v, nullptr, nearest));
+	CHECK((a.at(0, 0) >> 16 & 0xFF) > 0xF0);		// near red's corner
+	CHECK((a.at(30, 0) >> 8 & 0xFF) > 0xE0);
+	CHECK((a.at(0, 30) & 0xFF) > 0xE0);
+	CHECK_EQ(a.at(31, 31), 0);					// (outside both)
+	// Two textured triangles over 8 x 8, u, v the pixel's: the same pixels as a 4x stretch of the texture.
+	Image t1(8, 8, eFormat::ARGB32), t2(8, 8, eFormat::ARGB32);
+	tContext c1 = t1.context(), c2 = t2.context();
+	tVertex q[4] = { { 0, 0, 0, 0, 0, 0xFFFFFFFF }, { 8, 0, 0, 2, 0, 0xFFFFFFFF }, { 8, 8, 0, 2, 2, 0xFFFFFFFF }, { 0, 8, 0, 0, 2, 0xFFFFFFFF } };
+	const tVertex first[3] = { q[0], q[1], q[2] }, second[3] = { q[0], q[2], q[3] };
+	CHECK(drawTriangle(c1, first, &tex.surface, nearest));
+	CHECK(drawTriangle(c1, second, &tex.surface, nearest));
+	CHECK(stretchBlit(c2, tex.surface, 0, 0, 2, 2, 0, 0, 8, 8, eBlit::Copy, 0, nearest));
+	CHECK(t1.bytes == t2.bytes);
+	CHECK(!drawTriangle(ictx, first, &tex.surface, nearest));		// Indexed8 targets: flat only
+	// The same pixels from bands of rows (what threads would do).
+	Image band(32, 32, eFormat::ARGB32);
+	tContext bc = band.context();
+	for (i32 y = 0; y < 32; y += 5)
+	{
+		bc.setClip(0, y, 32, 5);
+		CHECK(drawTriangle(bc, v, &tex.surface, bilinear));
+	}
+	Image whole(32, 32, eFormat::ARGB32);
+	tContext wc = whole.context();
+	CHECK(drawTriangle(wc, v, &tex.surface, bilinear));
+	CHECK(band.bytes == whole.bytes);
+
+	// Depth: a far triangle doesn't draw over a near one; clearDepth; no depth surface: no test.
+	Image color(16, 16, eFormat::ARGB32), depth(16, 16, eFormat::Depth16);
+	tContext dc = color.context();
+	dc.depth = depth.surface;
+	dc.depthTest = dc.depthWrite = true;
+	clearDepth(dc, 0xFFFF);
+	CHECK_EQ(depth.surface.row(15)[30], 0xFF);
+	tVertex near[3] = { { 0, 0, 100, 0, 0, 0xFFFF0000 }, { 16, 0, 100, 0, 0, 0xFFFF0000 }, { 0, 16, 100, 0, 0, 0xFFFF0000 } };
+	tVertex far[3] = { { 0, 0, 200, 0, 0, 0xFF00FF00 }, { 16, 0, 200, 0, 0, 0xFF00FF00 }, { 0, 16, 200, 0, 0, 0xFF00FF00 } };
+	Image ref(16, 16, eFormat::ARGB32);
+	tContext rc = ref.context();
+	fillTriangleF(rc, 0, 0, 16, 0, 0, 16, 1);
+	const int covered = ref.count(1);
+	CHECK(covered > 100);
+	CHECK(drawTriangle(dc, near, nullptr, nearest));
+	CHECK(drawTriangle(dc, far, nullptr, nearest));
+	CHECK_EQ(color.count(0xFF00FF00), 0);
+	CHECK_EQ(color.count(0xFFFF0000), covered);
+	for (auto& c : far) c.z = 100;		// equal: drawn (z <= depth)
+	CHECK(drawTriangle(dc, far, nullptr, nearest));
+	CHECK_EQ(color.count(0xFF00FF00), covered);
+	dc.depthTest = false;
+	for (auto& c : near) c.z = 60000;
+	CHECK(drawTriangle(dc, near, nullptr, nearest));
+	CHECK_EQ(color.count(0xFFFF0000), covered);
+	CHECK_EQ((static_cast<u32>(depth.surface.row(0)[0]) << 8) | depth.surface.row(0)[1], 60000);
+}
+
+static void test_textures_ring(void)
+{
+	g_test = "textures (commands)";
+	Machine m;
+	m.size = 1024;
+	m.gpu.writeRegister(tRegisters::RingSize, m.size);
+	const u32 target = Machine::Base + 0x100000, texture = Machine::Base + 0x110000, depth = Machine::Base + 0x120000, list = Machine::Base + 0x130000;
+	m.put32(texture, 0xFFFF0000); m.put32(texture + 4, 0xFF00FF00); m.put32(texture + 8, 0xFF0000FF); m.put32(texture + 12, 0xFFFFFFFF);
+	m.command(tCommands::SetTarget, { target, 16, 16, 0, eFormat::ARGB32 });
+	m.command(tCommands::SetSource, { texture, 2, 2, 0, eFormat::ARGB32 });
+	m.command(tCommands::StretchBlit, { 0, 0, 2, 2, 0, 0, 16, 16, eBlit::Copy, 0 });
+	CHECK_EQ(m.get32(target), 0xFFFF0000);
+	CHECK_EQ(m.get32(target + 15 * 64 + 15 * 4), 0xFFFFFFFF);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+	// A triangle without a depth surface but asking for the test: BadSurface. Then with one.
+	auto corner = [](i32 x, i32 y, u32 z, i32 u, i32 v, u32 color) { return std::vector<u32> { static_cast<u32>(x << 16), static_cast<u32>(y << 16), z, static_cast<u32>(u << 16), static_cast<u32>(v << 16), color }; };
+	auto triangle = [&](u32 mode, std::vector<u32> a, std::vector<u32> b, std::vector<u32> c) {
+		std::vector<u32> args { mode };
+		args.insert(args.end(), a.begin(), a.end()); args.insert(args.end(), b.begin(), b.end()); args.insert(args.end(), c.begin(), c.end());
+		return args;
+	};
+	m.command(tCommands::Triangle, triangle(0, corner(0, 0, 10, 0, 0, 0xFF123456), corner(16, 0, 10, 0, 0, 0xFF123456), corner(0, 16, 10, 0, 0, 0xFF123456)), tFlags::DepthTest);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::SetDepth, { depth, 16, 16, 0, eFormat::Depth16 });
+	m.command(tCommands::ClearDepth, { 0xFFFF });
+	m.command(tCommands::Triangle, triangle(0, corner(0, 0, 10, 0, 0, 0xFF123456), corner(16, 0, 10, 0, 0, 0xFF123456), corner(0, 16, 10, 0, 0, 0xFF123456)), tFlags::DepthTest | tFlags::DepthWrite);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+	CHECK_EQ(m.get32(target), 0xFF123456);
+	CHECK_EQ(m.get32(target + 15 * 64 + 15 * 4), 0xFFFFFFFF);
+	// Behind it: not drawn. A textured one in front, from a list.
+	const std::vector<u32> t = triangle(tTriangleMode::Textured, corner(0, 0, 5, 0, 0, 0xFFFFFFFF), corner(16, 0, 5, 2, 0, 0xFFFFFFFF), corner(0, 16, 5, 0, 2, 0xFFFFFFFF));
+	m.command(tCommands::Triangle, triangle(0, corner(0, 0, 20, 0, 0, 0xFF000000), corner(16, 0, 20, 0, 0, 0xFF000000), corner(0, 16, 20, 0, 0, 0xFF000000)), tFlags::DepthTest);
+	CHECK_EQ(m.get32(target), 0xFF123456);
+	for (size_t i = 1; i < t.size(); i++)
+		m.put32(list + static_cast<u32>(i - 1) * 4, t[i]);
+	m.command(tCommands::TriangleList, { list, 1, tTriangleMode::Textured }, tFlags::DepthTest | tFlags::DepthWrite);
+	CHECK_EQ(m.get32(target), 0xFFFF0000);
+	CHECK_EQ(m.get32(target + 12 * 4), 0xFF00FF00);	// (u 1.56: texel 1)
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+	// A depth surface of the wrong format: BadSurface.
+	m.command(tCommands::SetDepth, { depth, 16, 16, 0, eFormat::ARGB32 });
+	m.command(tCommands::ClearDepth, { 0 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
+}
+
+// ---- Shaders: the assembler, the interpreter, Dispatch and DrawTriangles ----
+static float fl(u32 v) { return std::bit_cast<float>(v); }
+static u32 bits(float v) { return std::bit_cast<u32>(v); }
+
+// The binary's words as the guest has them (big-endian), in a byte vector.
+static std::vector<u8> to_bytes(const std::vector<u32>& words)
+{
+	std::vector<u8> out(words.size() * 4);
+	for (size_t i = 0; i < words.size(); i++)
+	{
+		out[i * 4] = static_cast<u8>(words[i] >> 24); out[i * 4 + 1] = static_cast<u8>(words[i] >> 16);
+		out[i * 4 + 2] = static_cast<u8>(words[i] >> 8); out[i * 4 + 3] = static_cast<u8>(words[i]);
+	}
+	return out;
+}
+
+// Runs a compute program on one wave of n lanes; lane l's results: buffer 0 at l * 16 .. (4 words).
+static std::vector<u32> run_wave(const char* source, u32 n, bool* budgetOk = nullptr)
+{
+	auto r = shader::assemble(source);
+	if (!r.ok)
+	{
+		std::printf("  (assembly: %s)\n", r.error.c_str());
+		return {};
+	}
+	auto bytes = to_bytes(r.words);
+	shader::tProgram program;
+	std::string error;
+	if (!shader::decode(bytes.data(), static_cast<u32>(r.words.size()), program, error))
+	{
+		std::printf("  (decode: %s)\n", error.c_str());
+		return {};
+	}
+	std::vector<u8> buffer(n * 16, 0);
+	shader::tBindings b;
+	b.buffers.push_back({ buffer.data(), static_cast<u32>(buffer.size()), true });
+	const u32 constants[2] = { 7, bits(0.25f) };
+	b.constants = constants;
+	b.constantCount = 2;
+	static shader::tWave wave;
+	wave.lanes = n;
+	for (u32 l = 0; l < n; l++)
+		wave.sys[shader::eSys::GlobalX][l] = l;
+	std::vector<u32> regs;
+	const bool ok = shader::run(program, b, wave, regs);
+	if (budgetOk)
+		*budgetOk = ok;
+	std::vector<u32> out(n * 4);
+	for (u32 i = 0; i < n * 4; i++)
+		out[i] = (static_cast<u32>(buffer[i * 4]) << 24) | (static_cast<u32>(buffer[i * 4 + 1]) << 16) | (static_cast<u32>(buffer[i * 4 + 2]) << 8) | buffer[i * 4 + 3];
+	return out;
+}
+
+static void test_shader_isa(void)
+{
+	g_test = "shader ISA";
+	// The assembler: what it reads back from its own text is the same binary.
+	const char* text = R"(
+		.compute 8 4 1          ; a comment
+		sys r0, global.x
+		movi r1, 1.5
+		movi r2, -3
+		fmad r3, r1, r1, r1     // 1.5 * 1.5 + 1.5
+		ldc r4, 1
+		ldc r5, 0, r0
+		ld r6, b0, r0, 8
+		st r6, b1, r0
+		atomadd r7, b0, r0, r2
+		tex r8, s2, r0, bilinear repeat
+		texsize r12, s2
+		imgst r6, s3, r0
+		if r0
+			break
+		endif
+	)";
+	// (in a loop: its break is the decoder's to check)
+	const std::string wrapped = std::string(".compute 8 4 1\nloop\n") + std::string(text).substr(std::string(text).find("sys")) + "endloop\n";
+	auto a = shader::assemble(wrapped);
+	CHECK(a.ok);
+	CHECK_EQ(a.words.size(), shader::HeaderWords + 17 * 2);
+	CHECK_EQ(a.words[1] & 0xFF, shader::eKind::Compute);
+	CHECK_EQ((a.words[1] >> 8) & 0x1FF, 14);		// r0 .. r13 (texsize: 2 from r12)
+	CHECK_EQ(a.words[3], 8u | (4u << 16));
+	auto again = shader::assemble(shader::disassemble(a.words));
+	CHECK(again.ok);
+	CHECK(again.words == a.words);
+	std::string error;
+	shader::tProgram program;
+	auto bytes = to_bytes(a.words);
+	CHECK(shader::decode(bytes.data(), static_cast<u32>(a.words.size()), program, error));
+	CHECK_EQ(program.group[0], 8); CHECK_EQ(program.group[1], 4);
+	CHECK(program.bufferReads.size() == 1 && program.bufferWrites.size() == 2 && program.textures.size() == 1 && program.imageWrites.size() == 1);
+	// The assembler's errors.
+	CHECK(shader::assemble("movi r1, 1").error.find("no .compute") != std::string::npos);
+	CHECK(shader::assemble(".compute\nfrob r1").error == "line 2: unknown instruction 'frob'");
+	CHECK(shader::assemble(".compute\nfadd r1, r2").error.find("bad operands") != std::string::npos);
+	CHECK(shader::assemble(".compute\nsys r1, nothing").error.find("unknown system value") != std::string::npos);
+	CHECK(shader::assemble(".compute\nmovi r300, 1").error.find("bad operands") != std::string::npos);
+	// The decoder's.
+	auto decode_error = [&](const char* src) {
+		auto r = shader::assemble(src);
+		if (!r.ok) return std::string("asm: ") + r.error;
+		auto b = to_bytes(r.words);
+		shader::tProgram p;
+		std::string e;
+		return shader::decode(b.data(), static_cast<u32>(r.words.size()), p, e) ? std::string("ok") : e;
+	};
+	CHECK_EQ(decode_error(".compute\nif r0\nmov r1, r0").find("isn't closed") != std::string::npos, true);
+	CHECK_EQ(decode_error(".compute\nelse").find("else without") != std::string::npos, true);
+	CHECK_EQ(decode_error(".compute\nbreak").find("outside a loop") != std::string::npos, true);
+	CHECK_EQ(decode_error(".compute\ndiscard").find("discard") != std::string::npos, true);
+	CHECK_EQ(decode_error(".compute\nout 0, r1").find("out:") != std::string::npos, true);
+	CHECK_EQ(decode_error(".fragment 1\nin r0, 1").find("in:") != std::string::npos, true);
+	CHECK(decode_error(".compute 64 32 1") == "a group of more than 1024 lanes");
+	CHECK(decode_error(".registers 2\n.compute\nmov r0, r1") == "ok");
+	CHECK_EQ(decode_error(".compute\n.registers 2\nunpack r0, r1").find("asm:") != std::string::npos, true);
+	std::vector<u8> junk(64, 0);
+	CHECK(!shader::decode(junk.data(), 16, program, error) && error.find("magic") != std::string::npos);
+
+	// The interpreter: values, then control flow, on one wave.
+	CHECK(shader::assemble(".compute\nior r1, r2, r3").error.find("unknown instruction 'ior'") != std::string::npos);
+	std::vector<u32> v = run_wave(R"(
+		.compute 64
+		sys r0, global.x
+		movi r1, 16
+		imul r2, r0, r1
+		movi r3, 3
+		iadd r4, r0, r3
+		st r4, b0, r2, 0
+		itof r5, r0
+		movi r6, 0.5
+		fmul r7, r5, r6
+		st r7, b0, r2, 4
+		ldc r8, 0
+		ldc r9, 1
+		ftoi r10, r9
+		idiv r12, r8, r10
+		iadd r12, r12, r8
+		st r12, b0, r2, 8
+		ldc r13, 5
+		st r13, b0, r2, 12
+	)", 40);
+	CHECK_EQ(v.size(), 160);
+	if (v.size() == 160)
+	{
+		CHECK_EQ(v[0], 3); CHECK_EQ(v[39 * 4], 42);
+		CHECK(fl(v[11 * 4 + 1]) == 5.5f);
+		CHECK_EQ(v[5 * 4 + 2], 7);		// 7 / 0 = 0, + 7
+		CHECK_EQ(v[5 * 4 + 3], 0);		// past the constants: 0
+	}
+	// if / else, a loop with break and continue, ret, per lane.
+	v = run_wave(R"(
+		.compute 64
+		sys r0, global.x
+		movi r1, 16
+		imul r2, r0, r1
+		movi r3, 2
+		urem r4, r0, r3          ; odd?
+		movi r5, 100
+		movi r6, 200
+		if r4
+			st r5, b0, r2
+		else
+			st r6, b0, r2
+		endif
+		movi r7, 0               ; i
+		movi r8, 0               ; sum
+		movi r9, 1
+		loop
+			iadd r7, r7, r9
+			ilt r10, r0, r7      ; lane < i: break
+			break r10
+			urem r11, r7, r3
+			ieq r12, r11, r3     ; never
+			ine r13, r11, r9     ; i even: continue
+			cont r13
+			iadd r8, r8, r7      ; odd i up to lane: summed
+		endloop
+		st r8, b0, r2, 4
+		movi r14, 5
+		ilt r15, r0, r14
+		ret r15                  ; lanes 0 .. 4 end here
+		st r9, b0, r2, 8
+	)", 64);
+	if (v.size() == 256)
+	{
+		CHECK_EQ(v[0], 200); CHECK_EQ(v[4], 100); CHECK_EQ(v[63 * 4], 100);
+		// lane 9: the loop runs i = 1 .. 10 (breaks at 10): odd i <= 9: 1 + 3 + 5 + 7 + 9
+		CHECK_EQ(v[9 * 4 + 1], 25);
+		CHECK_EQ(v[0 * 4 + 1], 0);
+		CHECK_EQ(v[2 * 4 + 1], 1);
+		CHECK_EQ(v[4 * 4 + 2], 0); CHECK_EQ(v[5 * 4 + 2], 1); CHECK_EQ(v[63 * 4 + 2], 1);
+	}
+	// A loop that never ends: the budget stops it.
+	bool budgetOk = true;
+	run_wave(".compute 64\nloop\nendloop\n", 4, &budgetOk);
+	CHECK(!budgetOk);
+	// Floats: pack and unpack, the functions.
+	v = run_wave(R"(
+		.compute 64
+		sys r0, global.x
+		movi r1, 16
+		imul r2, r0, r1
+		movi r3, 1.0
+		movi r4, 0.5
+		movi r5, 0.0
+		movi r6, 1.0
+		pack r7, r3              ; r, g, b, a = 1, 0.5, 0, 1
+		st r7, b0, r2
+		unpack r8, r7
+		st r9, b0, r2, 4         ; g: 0.5 (128 / 255)
+		movi r12, 2.0
+		fsqrt r13, r12
+		st r13, b0, r2, 8
+		movi r14, -2.5
+		ftoi r15, r14
+		st r15, b0, r2, 12
+	)", 1);
+	if (v.size() == 4)
+	{
+		CHECK_EQ(v[0], 0xFFFF8000);
+		CHECK(std::fabs(fl(v[1]) - 128.0f / 255.0f) < 1e-6f);
+		CHECK(std::fabs(fl(v[2]) - 1.41421356f) < 1e-6f);
+		CHECK_EQ(static_cast<i32>(v[3]), -2);
+	}
+}
+
+static void test_shader_commands(void)
+{
+	g_test = "shader commands";
+	for (int threaded = 0; threaded < 2; threaded++)
+	{
+		Machine m;
+		m.size = 4096;
+		m.gpu.writeRegister(tRegisters::RingSize, m.size);
+		tConfig config;
+		config.shaderThreads = threaded ? 4 : 1;
+		m.gpu.configure(config);
+		const u32 code = Machine::Base + 0x200000, table = Machine::Base + 0x201000, buffers = Machine::Base + 0x202000;
+		const u32 image = Machine::Base + 0x100000, counter = Machine::Base + 0x203000, consts = Machine::Base + 0x212000;
+		auto load = [&](u32 at, const char* src) {
+			auto r = shader::assemble(src);
+			CHECK(r.ok);
+			if (!r.ok) std::printf("  (%s)\n", r.error.c_str());
+			for (size_t i = 0; i < r.words.size(); i++)
+				m.put32(at + static_cast<u32>(i) * 4, r.words[i]);
+			return static_cast<u32>(r.words.size());
+		};
+		// A compute shader: each pixel of a 64 x 48 image from its x, y and a constant; a counter of lanes.
+		const u32 words = load(code, R"(
+			.compute 8 8 1
+			sys r0, global.x
+			sys r1, global.y
+			ldc r2, 0                ; the color's blue
+			movi r3, 16
+			shl r4, r0, r3           ; x << 16
+			movi r3, 8
+			shl r5, r1, r3           ; y << 8
+			or r6, r4, r5
+			or r6, r6, r2
+			movi r7, 0xFF000000
+			or r6, r6, r7
+			imgst r6, s0, r0
+			movi r8, 0
+			movi r9, 1
+			atomadd r10, b0, r8, r9
+		)");
+		m.put32(table, image); m.put32(table + 4, 64); m.put32(table + 8, 48); m.put32(table + 12, 0); m.put32(table + 16, eFormat::ARGB32);
+		m.put32(buffers, counter); m.put32(buffers + 4, 4); m.put32(buffers + 8, 1);
+		m.put32(consts, 0x5A);
+		m.command(tCommands::SetShader, { code, words });
+		m.command(tCommands::SetSurfaces, { table, 1 });
+		m.command(tCommands::SetBuffers, { buffers, 1 });
+		m.command(tCommands::SetConstants, { consts, 1 });
+		m.command(tCommands::Dispatch, { 8, 6, 1 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+		CHECK_EQ(m.get32(counter), 64 * 48);
+		bool all = true;
+		for (u32 y = 0; y < 48; y++)
+			for (u32 x = 0; x < 64; x++)
+				all = all && m.get32(image + (y * 64 + x) * 4) == (0xFF000000 | (x << 16) | (y << 8) | 0x5A);
+		CHECK(all);
+		// A Dispatch without a shader of its kind; a bad binary; a never-ending one; too large.
+		m.command(tCommands::SetShader, { 0, 0 });
+		m.command(tCommands::Dispatch, { 1, 1, 1 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadShader);
+		m.put32(code + 4096, 0x12345678);
+		m.command(tCommands::SetShader, { code + 4096, 8 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadShader);
+		m.gpu.writeRegister(tRegisters::Status, 0);
+		const u32 forever = load(code + 8192, ".compute 64\nloop\nendloop\n");
+		m.command(tCommands::SetShader, { code + 8192, forever });
+		m.command(tCommands::Dispatch, { 2, 1, 1 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::ShaderBudget);
+		m.command(tCommands::Dispatch, { 65535, 65535, 1 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::TooLarge);
+		// A buffer slot past the table.
+		const u32 reader = load(code + 12288, ".compute 1\nmovi r0, 0\nld r1, b3, r0\n");
+		m.command(tCommands::SetShader, { code + 12288, reader });
+		m.gpu.writeRegister(tRegisters::Status, 0);
+		m.command(tCommands::Dispatch, { 1, 1, 1 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadBuffer);
+
+		// DrawTriangles: a vertex shader pulls x, y, color from a buffer (and an instance's offset),
+		// a fragment shader draws the color; indexed, 2 instances, with a discard.
+		const u32 target = Machine::Base + 0x110000, verts = Machine::Base + 0x210000, idx = Machine::Base + 0x211000;
+		for (u32 i = 0; i < 32 * 32; i++)
+			m.put32(target + i * 4, 0);
+		const u32 vw = load(code + 16384, R"(
+			.vertex 4
+			sys r0, vertex
+			movi r1, 12
+			imul r2, r0, r1          ; 3 words a vertex
+			ld r3, b0, r2, 0         ; x
+			ld r4, b0, r2, 4         ; y
+			ld r5, b0, r2, 8         ; color
+			sys r6, instance
+			movi r7, 16.0
+			itof r8, r6
+			fmul r9, r8, r7          ; instance * 16 to the right
+			fadd r3, r3, r9
+			out 0, r3
+			out 1, r4
+			movi r10, 0.0
+			out 2, r10
+			unpack r11, r5
+			out 3, r11
+			out 4, r12
+			out 5, r13
+			out 6, r14
+		)");
+		const u32 fw = load(code + 20480, R"(
+			.fragment 4
+			sys r0, frag.y
+			movi r1, 4.0
+			flt r2, r0, r1           ; the rows above y 4: discarded
+			discard r2
+			in r3, 0
+			in r4, 1
+			in r5, 2
+			in r6, 3
+			out 0, r3
+			out 1, r4
+			out 2, r5
+			out 3, r6
+		)");
+		// A 16 x 16 square from 4 corners (red) and 6 indices.
+		const float corners[4][2] = { { 0, 0 }, { 16, 0 }, { 16, 16 }, { 0, 16 } };
+		for (u32 i = 0; i < 4; i++)
+		{
+			m.put32(verts + i * 12, bits(corners[i][0]));
+			m.put32(verts + i * 12 + 4, bits(corners[i][1]));
+			m.put32(verts + i * 12 + 8, 0xFFFF0000);
+		}
+		const u32 order[6] = { 0, 1, 2, 0, 2, 3 };
+		for (u32 i = 0; i < 6; i++)
+			m.put32(idx + i * 4, order[i]);
+		m.put32(buffers, verts); m.put32(buffers + 4, 48); m.put32(buffers + 8, 0);
+		m.put32(buffers + 16, idx); m.put32(buffers + 20, 24); m.put32(buffers + 24, 0);
+		m.command(tCommands::SetBuffers, { buffers, 2 });
+		m.command(tCommands::SetTarget, { target, 32, 32, 0, eFormat::ARGB32 });
+		m.command(tCommands::SetShader, { code + 16384, vw });
+		m.command(tCommands::SetShader, { code + 20480, fw });
+		m.gpu.writeRegister(tRegisters::Status, 0);
+		m.command(tCommands::DrawTriangles, { 6, 2, 1, 0 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+		int red = 0, other = 0;
+		for (u32 y = 0; y < 32; y++)
+			for (u32 x = 0; x < 32; x++)
+			{
+				const u32 p = m.get32(target + (y * 32 + x) * 4);
+				red += p == 0xFFFF0000;
+				other += p != 0 && p != 0xFFFF0000;
+			}
+		CHECK_EQ(red, 32 * 12);		// both instances: 32 wide, rows 4 .. 15
+		CHECK_EQ(other, 0);
+		CHECK_EQ(m.get32(target + (3 * 32 + 5) * 4), 0);			// discarded
+		CHECK_EQ(m.get32(target + (4 * 32 + 31) * 4), 0xFFFF0000);	// the second instance
+		// Without a fragment shader: BadShader.
+		m.command(tCommands::SetShader, { 0, 0 });
+		m.command(tCommands::DrawTriangles, { 6, 1, 1, 0 });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadShader);
+		// The debugger's state keeps the bound shaders.
+		m.command(tCommands::SetShader, { code + 16384, vw });
+		GPU::tState st;
+		m.gpu.saveState(st);
+		CHECK_EQ(st.shaders[shader::eKind::Vertex][0], code + 16384);
+		CHECK_EQ(st.buffers[1], 2);
+	}
+}
+
 static void test_config(void)
 {
 	g_test = "config";
@@ -869,6 +1435,10 @@ int main(void)
 	test_text();
 	test_ring();
 	test_contexts();
+	test_textures();
+	test_textures_ring();
+	test_shader_isa();
+	test_shader_commands();
 	test_config();
 	test_speed();
 	if (g_failures == 0)

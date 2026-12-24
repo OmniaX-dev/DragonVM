@@ -557,6 +557,8 @@ namespace dscript
 		}
 		if (n->kind == NodeKind::LowBlock)
 			return;		// ($names: when it is generated)
+		if (n->shader != nullptr)
+			resolveNames(n->shader, scope);
 		if (n->kind == NodeKind::FuncDecl)
 		{
 			// A struct's sub: the names in its body may be its struct's members (implicitMember);
@@ -702,6 +704,7 @@ namespace dscript
 						v->external = d->external != 0;
 						v->constKind = d->constKind;
 						v->isConst = d->constKind == 1;
+						v->readOnly = d->shader != nullptr;		// (a shader sub's binary: read-only data)
 						m_globals[d->name] = v;
 						m_globalDecls.push_back(d);
 					}
@@ -11231,6 +11234,8 @@ namespace dscript
 			inferArraySize(d->typeSyntax, d->a, d->pos);
 		if (d->refKind != 0)
 			error(d->pos, "a reference is for parameters, results and locals, not globals or static variables (use a pointer)");
+		if (d->shader != nullptr && m_templates.count("std::gpu::ShaderOf") == 0)
+			error(d->pos, "a shader sub's name is a std::gpu::ShaderOf<P>: that is libcore's (#import(\"libcore\"), or a library that imports it)");
 		if (d->typeSyntax)
 			t = resolveType(d->typeSyntax);
 		else
@@ -11273,6 +11278,20 @@ namespace dscript
 				VarInfo* v = m_globals[d->name];
 				if (v->external)
 					return;		// in its library (which initializes it)
+				if (d->shader != nullptr)
+				{
+					// A shader sub: its binary (the struct is its header).
+					const std::vector<uint8_t> code = compileShader(d);
+					std::string line = "\t$" + v->symbol + " ";
+					for (size_t i = 0; i < code.size(); i++)
+					{
+						char buf[8];
+						std::snprintf(buf, sizeof(buf), "0x%02X", code[i]);
+						line += (i > 0 ? ", " : "") + std::string(buf);
+					}
+					m_data.push_back(line);
+					return;
+				}
 				Type* t = v->type;
 				std::vector<uint8_t> bytes(t->size(), 0);
 				struct Pending { uint32_t offset; Type* type; Node* init; const StructField* field; };
