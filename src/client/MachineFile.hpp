@@ -40,6 +40,10 @@ namespace dragon
 		ostd::Color background { 0x11, 0x11, 0x11, 0xFF };
 		bool crt { false };
 		bool bloom { false };
+		bool gpuEnabled { true };		// display.gpu: the pixel mode
+		i64 gpuWidth { 640 };			// its size when a program doesn't set one
+		i64 gpuHeight { 480 };
+		bool gpuThread { true };		// its commands on a thread of their own (dvm)
 		String serial { "none" };		// "none", "midi"
 		String serialDevice { "" };
 		String network { "off" };		// "off", "on", "folder"

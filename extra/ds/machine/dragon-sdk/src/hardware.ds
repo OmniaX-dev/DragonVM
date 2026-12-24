@@ -64,6 +64,7 @@ namespace dr {
 	inline sub vga_is_valid_video_mode(var mode: u8) -> bool {
 		if (mode == VGAVideoModes.TextSingleColor) return true;
 		if (mode == VGAVideoModes.Text16Color) return true;
+		if (mode == VGAVideoModes.Pixels) return *cast<u32*>(GPURegisters.Id) == GPUId;
 		return false;
 	}
 

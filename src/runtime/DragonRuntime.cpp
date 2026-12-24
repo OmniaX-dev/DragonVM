@@ -329,6 +329,7 @@ namespace dragon
 			return memMap.writableSpan(addr, size);
 		});
 		vGraphicsInterface.gpu().setInterrupt([](void) { cpu.postInterrupt(data::InterruptCodes::GPU); });
+		vGraphicsInterface.gpu().configure({ machine_config.gpu_enabled, cast<u32>(machine_config.gpu_width), cast<u32>(machine_config.gpu_height) });
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vSerialInterface: ");
@@ -893,7 +894,6 @@ namespace dragon
 		hw::MemoryMapper::DeviceLock::enable(true);
 		ram.trackDirtyPages(false);
 		hw::VirtualCPU::setWakeHook(&wake_core);
-		vGraphicsInterface.gpu().startThread();		// (the GPU's commands don't hold up the core that sends them)
 		s_parallel = true;
 		s_coreThreads.clear();
 		for (u32 c = 1; c < coreCount(); c++)
@@ -924,11 +924,28 @@ namespace dragon
 				t->thread.join();
 		}
 		s_coreThreads.clear();
-		vGraphicsInterface.gpu().stopThread();
 		s_parallel = false;
 		hw::VirtualCPU::setWakeHook(nullptr);
-		ram.trackDirtyPages(true);
+		ram.trackDirtyPages(!vGraphicsInterface.gpu().threaded());
 		hw::MemoryMapper::DeviceLock::enable(false);
+	}
+
+	void DragonRuntime::startGPUThread(void)
+	{
+		auto& gpu = vGraphicsInterface.gpu();
+		if (!machine_config.gpu_thread || !gpu.enabled() || gpu.threaded())
+			return;
+		ram.trackDirtyPages(false);
+		gpu.startThread();		// (the GPU's commands don't hold up the core that sends them)
+	}
+
+	void DragonRuntime::stopGPUThread(void)
+	{
+		auto& gpu = vGraphicsInterface.gpu();
+		if (!gpu.threaded())
+			return;
+		gpu.stopThread();
+		ram.trackDirtyPages(!s_parallel);
 	}
 
 	void DragonRuntime::shutdownMachine(void)

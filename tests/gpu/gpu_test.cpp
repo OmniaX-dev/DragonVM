@@ -462,6 +462,16 @@ static void test_ring(void)
 	e.command(tCommands::SetTarget, { 0x100, 10, 10, 10, 0 });
 	e.command(tCommands::Clear, { 1 });
 	CHECK_EQ(e.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
+	// Pitch 0: a whole row (as FramePitch 0); a pitch below it: a bad surface.
+	e.gpu.writeRegister(tRegisters::Status, 0);
+	e.command(tCommands::SetTarget, { Machine::Base + 0x30000, 8, 4, 0, 1 });
+	e.command(tCommands::FillRect, { 0, 3, 8, 1, 0xFF00FF00 });
+	CHECK_EQ(e.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+	CHECK_EQ(e.get32(Machine::Base + 0x30000 + 3 * 32 + 7 * 4), 0xFF00FF00);
+	CHECK_EQ(e.get32(Machine::Base + 0x30000 + 3 * 32 - 4), 0);
+	e.command(tCommands::SetTarget, { Machine::Base + 0x30000, 8, 4, 31, 1 });
+	e.command(tCommands::Clear, { 1 });
+	CHECK_EQ(e.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
 	// A length past RingHead: the rest dropped.
 	const u32 at = e.head;
 	e.put32(e.ring + e.head, (9u << 16) | tCommands::Fence);
@@ -548,6 +558,285 @@ static void test_ring(void)
 	CHECK_EQ(nines, 12);
 }
 
+// ---- Version 2: contexts (the map's checks, the status word), lists, the surface table ----
+struct Context
+{
+	static constexpr u32 Map = Machine::Base + 0x300000;		// the permission map (16 KiB)
+	static constexpr u32 Status = Machine::Base + 0x2F0000;	// the kernel's: not in the map
+	static constexpr u32 Frame = Machine::Base + 0x100000;		// 64 x 48 ARGB32: read and write
+	static constexpr u32 Other = Machine::Base + 0x110000;		// 16 x 16 ARGB32: read and write
+	static constexpr u32 ReadOnly = Machine::Base + 0x120000;	// 16 x 16 ARGB32: read only
+	static constexpr u32 Lists = Machine::Base + 0x200000;		// read only: lists, tables, entries
+	Machine& m;
+	explicit Context(Machine& machine) : m(machine)
+	{
+		permit(Frame, 64 * 48 * 4, 3);
+		permit(Other, 16 * 16 * 4, 3);
+		permit(ReadOnly, 16 * 16 * 4, 1);
+		permit(Lists, 0x10000, 1);
+	}
+	void permit(u32 addr, u32 size, u8 bits)
+	{
+		for (u32 page = addr >> 12; page <= (addr + size - 1) >> 12; page++)
+		{
+			u8& b = m.ram[Map - Machine::Base + (page >> 2)];
+			b = static_cast<u8>((b & ~(3u << ((page & 3) * 2))) | (bits << ((page & 3) * 2)));
+		}
+	}
+	void set(u32 map = Map) { m.command(tCommands::SetContext, { map, Status, Frame, 64, 48, 0, eFormat::ARGB32 }); }
+	// A list at addr: its commands, words as the ring has them. Its length in words.
+	u32 list(u32 addr, std::vector<std::vector<u32>> commands)
+	{
+		u32 at = addr;
+		for (auto& c : commands)
+		{
+			m.put32(at, (static_cast<u32>(c.size()) << 16) | c[0]);		// c[0]: op | flags << 8
+			at += 4;
+			for (size_t i = 1; i < c.size(); i++, at += 4)
+				m.put32(at, c[i]);
+		}
+		return (at - addr) / 4;
+	}
+	u32 pixel(u32 surface, u32 pitch, u32 x, u32 y) const { return m.get32(surface + y * pitch + x * 4); }
+	int count(u32 surface, u32 w, u32 h, u32 value) const
+	{
+		int n = 0;
+		for (u32 y = 0; y < h; y++)
+			for (u32 x = 0; x < w; x++)
+				n += (pixel(surface, w * 4, x, y) == value);
+		return n;
+	}
+	u32 status(void) const { return m.get32(Status); }
+	void clear_status(void) { m.put32(Status, 0); m.gpu.writeRegister(tRegisters::Status, 0); }
+};
+
+static void test_contexts(void)
+{
+	g_test = "contexts";
+	Machine m;
+	m.size = 1024;
+	m.gpu.writeRegister(tRegisters::RingSize, m.size);
+	Context c(m);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 2);
+
+	// A list on the context's frame (target address 0), called from the ring.
+	c.set();
+	u32 n = c.list(Context::Lists, { { tCommands::Clear, 0xFF0000FF }, { tCommands::FillRect, 0, 0, 4, 2, 0xFFFF0000 } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFFFF0000), 8);
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFF0000FF), 64 * 48 - 8);
+	CHECK_EQ(c.status(), 0);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status) & tStatus::Error, 0);
+
+	// A read-only target, one outside the map: NoAccess, nothing drawn; the status word has the
+	// first error and the offset in the list.
+	n = c.list(Context::Lists, { { tCommands::SetTarget, Context::ReadOnly, 16, 16, 0, 1 }, { tCommands::Clear, 0xFF00FF00 },
+								  { tCommands::SetTarget, Machine::Base + 0x130000, 16, 16, 0, 1 }, { tCommands::Clear, 0xFF00FF00 } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.count(Context::ReadOnly, 16, 16, 0xFF00FF00), 0);
+	CHECK_EQ(m.get32(Machine::Base + 0x130000), 0);
+	CHECK_EQ(c.status(), (tErrors::NoAccess << 24) | 6);		// the first Clear: word 6
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::NoAccess);
+	c.clear_status();
+	// ... but it may be a source.
+	n = c.list(Context::Lists, { { tCommands::SetTarget, Context::Other, 16, 16, 0, 1 }, { tCommands::SetSource, Context::ReadOnly, 16, 16, 0, 1 },
+								  { tCommands::Blit, 0, 0, 16, 16, 0, 0, 0, 0 } });
+	m.put32(Context::ReadOnly + 4 * 17, 0xFFABCDEF);
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.pixel(Context::Other, 64, 1, 1), 0xFFABCDEF);
+	CHECK_EQ(c.status(), 0);
+
+	// The ring's own commands in a list: refused, the rest runs. (The state stays from one list to
+	// the next within a context: a new context starts with the frame as the target again.)
+	c.set();
+	const u32 fence = m.gpu.readRegister(tRegisters::Fence);
+	n = c.list(Context::Lists, { { tCommands::Fence, 77 }, { tCommands::Flip, Context::Other }, { tCommands::SetContext, 0, 0, 0, 0, 0, 0, 0 },
+								  { tCommands::Clear, 0xFF123456 } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Fence), fence);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::NextFrameAddr), 0);
+	CHECK_EQ(c.status(), (tErrors::Privileged << 24) | 0);
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFF123456), 64 * 48);	// (the context's map still holds)
+	c.clear_status();
+
+	// Lists calling lists, at most MaxCallDepth deep; a list calling itself stops there.
+	const u32 inner = Context::Lists + 0x1000, self = Context::Lists + 0x2000;
+	const u32 ni = c.list(inner, { { tCommands::FillRect, 10, 10, 2, 2, 0xFF00FF00 } });
+	n = c.list(Context::Lists, { { tCommands::Call, inner, ni }, { tCommands::FillRect, 20, 20, 1, 1, 0xFF00FF00 } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFF00FF00), 5);
+	CHECK_EQ(c.status(), 0);
+	const u32 ns = c.list(self, { { tCommands::Pixels, 0xFFFFFFFF, 0 }, { tCommands::Call, self, 6 } });
+	CHECK_EQ(ns, 6);
+	m.command(tCommands::Call, { self, ns });
+	CHECK_EQ(c.status(), (tErrors::CallTooDeep << 24) | 3);
+	CHECK_EQ(c.pixel(Context::Frame, 256, 0, 0), 0xFFFFFFFF);
+	c.clear_status();
+	// A list whose last command goes past its end; a list the map doesn't allow.
+	n = c.list(Context::Lists, { { tCommands::FillRect, 30, 30, 1, 1, 0xFFFFFF00 }, { tCommands::Clear, 0xFF000000 } });
+	m.command(tCommands::Call, { Context::Lists, n - 1 });
+	CHECK_EQ(c.status(), (tErrors::Truncated << 24) | 6);
+	CHECK_EQ(c.pixel(Context::Frame, 256, 30, 30), 0xFFFFFF00);
+	c.clear_status();
+	m.command(tCommands::Call, { Context::Frame, 4 });			// (writable is readable: fine; this is pixels, not commands)
+	c.clear_status();
+	m.command(tCommands::Call, { Machine::Base + 0x130000, 2 });
+	CHECK_EQ(c.status(), (tErrors::NoAccess << 24) | 0);
+	c.clear_status();
+	// No frame in the context: address 0 isn't the screen.
+	m.gpu.writeRegister(tRegisters::PixelWidth, 16);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 16);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, Context::Other);
+	m.command(tCommands::SetContext, { Context::Map, Context::Status, 0, 0, 0, 0, 0 });
+	n = c.list(Context::Lists, { { tCommands::Clear, 0xFF0000AA } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.count(Context::Other, 16, 16, 0xFF0000AA), 0);
+	CHECK_EQ(c.status(), (tErrors::BadSurface << 24) | 0);
+	c.clear_status();
+
+	// The surface table: targets and sources by index; a bad index draws nothing.
+	c.set();
+	const u32 table = Context::Lists + 0x3000;
+	auto entry = [&](u32 i, u32 addr, u32 w, u32 h) {
+		m.put32(table + i * 32, addr); m.put32(table + i * 32 + 4, w); m.put32(table + i * 32 + 8, h);
+		m.put32(table + i * 32 + 12, 0); m.put32(table + i * 32 + 16, eFormat::ARGB32);
+	};
+	entry(0, Context::Other, 16, 16);
+	entry(1, Context::ReadOnly, 16, 16);
+	for (u32 i = 0; i < 16 * 16; i++)
+		m.put32(Context::ReadOnly + i * 4, (i % 2) ? 0xFF00FF00 : 0xFFFF00FF);		// magenta and green
+	n = c.list(Context::Lists, { { tCommands::SetSurfaces, table, 2 },
+								  { tCommands::SetTarget | (tFlags::Table << 8), 0 }, { tCommands::Clear, 0xFF000000 },
+								  { tCommands::SetSource | (tFlags::Table << 8), 1 }, { tCommands::Blit, 0, 0, 16, 16, 0, 0, eBlit::ColorKey, 0xFFFF00FF } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.count(Context::Other, 16, 16, 0xFF00FF00), 128);
+	CHECK_EQ(c.count(Context::Other, 16, 16, 0xFF000000), 128);
+	CHECK_EQ(c.status(), 0);
+	const int white = c.count(Context::Frame, 64, 48, 0xFFFFFFFF);
+	n = c.list(Context::Lists, { { tCommands::SetSurfaces, table, 2 }, { tCommands::SetTarget | (tFlags::Table << 8), 2 }, { tCommands::Clear, 0xFFFFFFFF } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.status(), (tErrors::BadIndex << 24) | 3);
+	CHECK_EQ(c.count(Context::Other, 16, 16, 0xFFFFFFFF), 0);
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFFFFFFFF), white);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);		// (then the Clear)
+	c.clear_status();
+
+	// FillRectList and BlitList.
+	c.set();
+	const u32 rects = Context::Lists + 0x4000, blits = Context::Lists + 0x5000;
+	const u32 r[] = { 0, 0, 2, 2, 0xFFFF0000,  10, 0, 3, 1, 0xFF00FF00,  60, 40, 10, 10, 0x80FFFFFF };
+	for (u32 i = 0; i < 15; i++)
+		m.put32(rects + i * 4, r[i]);
+	const u32 b[] = { 1 | (eBlit::ColorKey << 16), 0, 0, 4, 4, 0, 10, 0xFFFF00FF,
+					  NoSource | (eBlit::Copy << 16), 0, 0, 2, 1, 30, 10, 0,
+					  7, 0, 0, 4, 4, 0, 20, 0 };		// (index 7: not in the table)
+	for (u32 i = 0; i < 24; i++)
+		m.put32(blits + i * 4, b[i]);
+	n = c.list(Context::Lists, { { tCommands::Clear, 0xFF000000 }, { tCommands::FillRectList | (tFlags::Blend << 8), rects, 3 },
+								  { tCommands::SetSurfaces, table, 2 }, { tCommands::SetSource, Context::ReadOnly, 16, 16, 0, 1 },
+								  { tCommands::BlitList, blits, 3 } });
+	m.command(tCommands::Call, { Context::Lists, n });
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFFFF0000), 4);
+	CHECK_EQ(c.count(Context::Frame, 64, 48, 0xFF00FF00) >= 3, true);
+	CHECK_EQ(c.pixel(Context::Frame, 256, 63, 47), 0xFF808080);		// (blended: half white on black)
+	CHECK_EQ(c.pixel(Context::Frame, 256, 1, 10), 0xFF00FF00);			// colour-keyed: the green ones
+	CHECK_EQ(c.pixel(Context::Frame, 256, 0, 10), 0xFF000000);
+	CHECK_EQ(c.pixel(Context::Frame, 256, 30, 10), 0xFFFF00FF);		// the current source, copied
+	CHECK_EQ(c.pixel(Context::Frame, 256, 31, 10), 0xFF00FF00);
+	CHECK_EQ(c.pixel(Context::Frame, 256, 1, 20), 0xFF000000);			// (the bad index: skipped)
+	CHECK_EQ(c.status(), (tErrors::BadIndex << 24) | 14);
+	c.clear_status();
+	m.command(tCommands::FillRectList, { Machine::Base + 0x130000, 2 });		// (entries not allowed)
+	CHECK_EQ(c.status(), (tErrors::NoAccess << 24) | 0);
+	c.clear_status();
+
+	// The debugger's state has the context and the table.
+	GPU::tState st;
+	m.gpu.saveState(st);
+	CHECK_EQ(st.context.map, Context::Map);
+	CHECK_EQ(st.context.frame.addr, Context::Frame);
+	CHECK_EQ(st.table[0], table);
+	m.command(tCommands::SetContext, { 0, 0, 0, 0, 0, 0, 0 });
+	m.gpu.loadState(st);
+	m.head = m.gpu.readRegister(tRegisters::RingHead);		// (the ring as it was, too)
+	m.command(tCommands::FillRect, { 5, 5, 1, 1, 0xFF0000FF });
+	CHECK_EQ(c.pixel(Context::Frame, 256, 5, 5), 0xFF0000FF);			// (on the context's frame again)
+
+	// The same pixels from the GPU's thread.
+	Machine t;
+	t.size = 1024;
+	t.gpu.writeRegister(tRegisters::RingSize, t.size);
+	Context tc(t);
+	t.ram = m.ram;		// (the lists, tables and map as they are)
+	std::fill(t.ram.begin() + (Context::Frame - Machine::Base), t.ram.begin() + (Context::Frame - Machine::Base) + 64 * 48 * 4, 0);
+	std::fill(m.ram.begin() + (Context::Frame - Machine::Base), m.ram.begin() + (Context::Frame - Machine::Base) + 64 * 48 * 4, 0);
+	t.gpu.startThread();
+	tc.set();
+	m.command(tCommands::SetContext, { Context::Map, Context::Status, Context::Frame, 64, 48, 0, eFormat::ARGB32 });
+	for (int i = 0; i < 20; i++)
+	{
+		t.command(tCommands::Call, { Context::Lists, n }, 0, false);
+		m.command(tCommands::Call, { Context::Lists, n });
+	}
+	t.doorbell();
+	CHECK(t.wait_idle());
+	t.gpu.stopThread();
+	CHECK(std::memcmp(&m.ram[Context::Frame - Machine::Base], &t.ram[Context::Frame - Machine::Base], 64 * 48 * 4) == 0);
+}
+
+static void test_config(void)
+{
+	g_test = "config";
+	// What a program finds out first: the GPU, its version, the sizes.
+	Machine m;
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Id), IdValue);
+	CHECK_EQ(m.gpu.readRegister8(tRegisters::Id), 'G');
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), VersionValue);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::MaxSize), (1024u << 16) | 768u);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::PreferredSize), (640u << 16) | 480u);
+	m.gpu.writeRegister(tRegisters::Id, 5);					// (read-only)
+	m.gpu.writeRegister8(tRegisters::PreferredSize + 3, 1);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Id), IdValue);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::PreferredSize), (640u << 16) | 480u);
+	// The machine's size: what 0 means (clamped like the registers' sizes).
+	m.gpu.configure({ true, 800, 600 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::PreferredSize), (800u << 16) | 600u);
+	GPU::tSurfaceDesc d;
+	m.gpu.screen(d);
+	CHECK_EQ(d.width, 800);
+	CHECK_EQ(d.height, 600);
+	m.gpu.configure({ true, 4000, 2 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::PreferredSize), (MaxWidth << 16) | MinHeight);
+	m.gpu.writeRegister(tRegisters::PixelWidth, 320);
+	m.gpu.screen(d);
+	CHECK_EQ(d.width, 320);
+	CHECK_EQ(d.height, MinHeight);
+	// A reset keeps the machine's settings.
+	m.gpu.reset();
+	CHECK_EQ(m.gpu.readRegister(tRegisters::PreferredSize), (MaxWidth << 16) | MinHeight);
+
+	// The default palette: the text modes' 16 colors (Red is 3), the cube, the grays.
+	CHECK_EQ(defaultPalette()[3], 0xFFBE2633);
+	CHECK_EQ(defaultPalette()[15], 0xFFB2DCEF);
+	CHECK_EQ(defaultPalette()[16 + 36 * 5 + 6 * 1 + 2], 0xFFFF5F87);
+	CHECK_EQ(defaultPalette()[232], 0xFF080808);
+
+	// No GPU: every register reads 0, writes do nothing, the ring doesn't run.
+	Machine off;
+	off.gpu.configure({ false, 640, 480 });
+	CHECK(!off.gpu.enabled());
+	CHECK_EQ(off.gpu.readRegister(tRegisters::Id), 0);
+	CHECK_EQ(off.gpu.readRegister(tRegisters::MaxSize), 0);
+	off.gpu.writeRegister(tRegisters::FrameAddr, Machine::Base + 0x20000);
+	CHECK_EQ(off.gpu.readRegister(tRegisters::FrameAddr), 0);
+	off.put32(off.ring, (2u << 16) | tCommands::Fence);
+	off.put32(off.ring + 4, 77);
+	off.gpu.writeRegister(tRegisters::RingHead, 8);
+	off.gpu.configure({ true, 640, 480 });
+	CHECK_EQ(off.gpu.readRegister(tRegisters::Fence), 0);
+}
+
 static void test_speed(void)
 {
 	g_test = "speed";
@@ -579,6 +868,8 @@ int main(void)
 	test_blits();
 	test_text();
 	test_ring();
+	test_contexts();
+	test_config();
 	test_speed();
 	if (g_failures == 0)
 		std::printf("gpu_test: all %d checks passed\n", g_checks);

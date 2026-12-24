@@ -9,6 +9,7 @@ sub kernel_main() {
 	kernel_log(" ** Initializing Memory...");
 	init_heap();
 	vga::init_cells();
+	gpu::init();
 	kernel_log(" ** Initializing process trampoline page...");
 	proc::init_trampoline();
 	dynlink::init();

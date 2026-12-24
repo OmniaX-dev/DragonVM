@@ -4422,8 +4422,8 @@ The screen's registers are words at `0x01000990` and on, big endian as everywher
 
 | Offset | Name | | |
 |---|---|---|---|
-| `0x90` | `PixelWidth` | RW | 16 to 1024 (0: 640) |
-| `0x94` | `PixelHeight` | RW | 16 to 768 (0: 480) |
+| `0x90` | `PixelWidth` | RW | 16 to 1024 (0: the preferred width, `PreferredSize`) |
+| `0x94` | `PixelHeight` | RW | 16 to 768 (0: the preferred height) |
 | `0x98` | `PixelFormat` | RW | 0 `Indexed8`, 1 `ARGB32` |
 | `0x9C` | `FrameAddr` | RW | Where the frame is in RAM. 0, or a frame that isn't all in RAM: the screen is black |
 | `0xA0` | `FramePitch` | RW | Bytes from one row to the next (0: width × bytes per pixel) |
@@ -4431,11 +4431,24 @@ The screen's registers are words at `0x01000990` and on, big endian as everywher
 | `0xA8` | `PaletteAddr` | RW | 256 words `0xAARRGGBB` in RAM, for `Indexed8` (0: the default palette) |
 | `0xAC` | `FrameCount` | R | Adds 1 at each VSync, after the flip |
 
+Four more registers say which GPU it is. They're read only, and they're 0 on a machine without one:
+
+| Offset | Name | | |
+|---|---|---|---|
+| `0xD0` | `Id` | R | `0x47505530`, "GPU0": there is a GPU, and the registers above are its |
+| `0xD4` | `Version` | R | 2: the commands below (1 had no contexts, lists or batches: `0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
+| `0xD8` | `MaxSize` | R | `width << 16 \| height`: the largest screen, `0x04000300` (1024 × 768) |
+| `0xDC` | `PreferredSize` | R | `width << 16 \| height`: the size the machine file asks for (`display.gpu.width` and `height`, 640 × 480 if it doesn't say) |
+
+::: A machine without a GPU
+With `display.gpu.enabled` false in the [machine file](#vm-config/the-settings), the card has only the text modes: every register from `0x90` on reads 0, writes to them do nothing, and `VideoMode` 2 is refused like any unknown mode (the screen stays in the mode it had). A program checks `Id` before it uses the pixels; DragonOS does, and says so to programs (`GetPixelInfo`).
+:::
+
 The two formats:
 
 | `PixelFormat` | A pixel | |
 |---|---|---|
-| 0 `Indexed8` | 1 byte | The number of a color in the palette. 1024 × 768 is 768 KiB. The default palette is the xterm one: the 16 colors, a 6 × 6 × 6 cube, 24 grays |
+| 0 `Indexed8` | 1 byte | The number of a color in the palette. 1024 × 768 is 768 KiB. The default palette is the text modes' own: their 16 colors (`std::video::Colors`), a 6 × 6 × 6 cube and 24 grays, as libcore's `palette.ds` has them |
 | 1 `ARGB32` | 1 word, `0xAARRGGBB` | In memory: A, R, G, B. The screen ignores A, the GPU uses it to [blend](#vm-gpu/flags). 1024 × 768 is 3 MiB |
 
 The window shows the frame up to 60 times a second, and only the 32 × 32 blocks that changed are copied, so a still picture costs nothing. The palette is read again at each frame too.
@@ -4464,9 +4477,9 @@ The commands are words in a ring of memory that the program chooses: `RingAddr`,
 The ring is full when the head is 4 bytes behind the tail: there's room for `(RingTail + RingSize - RingHead - 4) % RingSize` bytes. A command may go past the end of the ring and go on at its start.
 
 ::: Where the commands run
-In `ddb`, `drun`, and `dvm` with one core (or `cpu.parallel` off), the commands run **at once**, inside the write to `RingHead`: when the next instruction runs, they're done, and `RingTail` is `RingHead`. A run is the same every time.
+In `dvm`, the GPU has a host thread of its own: the write to `RingHead` only wakes it, and the CPU goes on while it draws, on one core or many. So a program must never assume it's done: it waits for a `Fence`, either by reading `Fence` or by the interrupt.
 
-In `dvm` with the cores [at the same time](#vm-smp), the GPU has a host thread of its own: the write only wakes it, and the CPU goes on while it draws. So a program must never assume it's done: it waits for a `Fence`, either by reading `Fence` or by the interrupt. It's the same program in both cases, only faster.
+In `ddb` and `drun`, and in `dvm` with `display.gpu.thread` false in the machine file, the commands run **at once**, inside the write to `RingHead`: when the next instruction runs, they're done, and `RingTail` is `RingHead`. A run is the same every time. It's the same program in both cases; with the thread, the drawing doesn't cost the cores any of their time.
 :::
 
 ## Commands
@@ -4477,11 +4490,14 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 |---|---|---|---|
 | `0x00` | `Nop` | any | Nothing, whatever follows |
 | `0x01` | `Fence` | 2 | value: written to `Fence`. Flag `0x01`: then interrupt `0xE1` |
-| `0x02` | `SetTarget` | 6 | address, width, height, pitch, format: what the drawing commands draw on. Address 0: the screen, as its registers say when each command runs. The clip becomes all of it |
+| `0x02` | `SetTarget` | 6 | address, width, height, pitch, format: what the drawing commands draw on. Pitch 0: width × bytes per pixel. Address 0: the screen, as its registers say when each command runs. The clip becomes all of it |
 | `0x03` | `SetClip` | 5 | x, y, width, height: the drawing stays inside (and inside the target). A width or height of 0: no clip |
 | `0x04` | `SetSource` | 6 | address, width, height, pitch, format: what `Blit` copies from (address 0: the screen) |
 | `0x05` | `SetFont` | 4 | address, cell width, cell height: the font of `Text` (address 0: the screen's) |
 | `0x06` | `Flip` | 2 | address: written to `NextFrameAddr`, after the commands before it |
+| `0x07` | `SetContext` | 8 | map, status address, then a frame: address, width, height, pitch, format. See [Contexts and lists](#vm-gpu/contexts-and-lists). Only in the ring |
+| `0x08` | `Call` | 3 | address, words: runs the command list there, then goes on after the `Call` |
+| `0x09` | `SetSurfaces` | 3 | address, count: the surface table, 8 words an entry (address, width, height, pitch, format, 3 words of 0) |
 | `0x10` | `Clear` | 2 | color: fills all of the clip |
 | `0x11` | `FillRect` | 6 | x, y, width, height, color |
 | `0x12` | `Rect` | 7 | x, y, width, height, color, thickness: the border, inside the rectangle |
@@ -4490,8 +4506,10 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x15` | `Ellipse` | 7 | x, y, width, height, color, thickness: its outline, inside |
 | `0x16` | `FillTriangle` | 8 | x1, y1, x2, y2, x3, y3, color |
 | `0x17` | `Pixels` | 2 or more | color, then a word for each pixel: `x << 16 \| y` (16 bits each, signed) |
+| `0x18` | `FillRectList` | 3 | address, count: that many filled rectangles, 5 words each (x, y, width, height, color), in order. Flag `Blend` for all of them |
 | `0x20` | `Blit` | 9 | sx, sy, width, height, dx, dy, mode, key: copies a rectangle of the source to the target. Mode 0 copy, 1 color key (pixels equal to the key aren't copied; on `Indexed8` sources the key's low byte), 2 alpha (blended by the source's A) |
 | `0x21` | `CopyRect` | 7 | sx, sy, width, height, dx, dy: within the target. Overlapping is fine |
+| `0x22` | `BlitList` | 3 | address, count: that many `Blit`s, 8 words each: the source's entry in the surface table (`0xFFFF`: the current source) `\| mode << 16`, then sx, sy, width, height, dx, dy, key |
 | `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
 
 A color is a word `0xAARRGGBB` on an `ARGB32` target, and a palette number (its low byte) on an `Indexed8` one. Thicknesses below 1 are 1. A command longer than it needs is fine: the rest is ignored, which is how commands can get more arguments in later versions.
@@ -4506,6 +4524,7 @@ The pixels are those whose **centers** are inside the shape, the way 3D cards de
 |---|---|---|
 | `0x01` | `Blend` | On an `ARGB32` target: colors with an A below 255 are mixed with what's there (`Fence`: the interrupt instead) |
 | `0x02` | `NoBackground` | `Text`: only the characters' ink; the background stays |
+| `0x04` | `Table` | `SetTarget`, `SetSource`: 2 words, the second an entry of the surface table instead of the surface's words. An entry past the table: `BadIndex`, and nothing is drawn on it (or from it) until the next one |
 
 ## Fonts
 
@@ -4513,7 +4532,7 @@ A font is an `Indexed8` sheet of 16 × 16 cells, character 0 at the top left, 16
 
 ## Errors
 
-When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffset` the command's start. The commands after it still run, unless the error is in the ring itself.
+When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffset` the start of the ring's command (for a command in a list: the `Call`'s). The context's status word gets it too, with the offset in the list. The commands after it still run, unless the error is in the ring itself (a `Truncated` list: the rest of that list is dropped).
 
 | `ErrorCode` | Name | |
 |---|---|---|
@@ -4524,6 +4543,38 @@ When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffs
 | 5 | `TooShort` | Fewer words than the command's arguments: skipped |
 | 6 | `Unsupported` | Formats that can't be mixed so |
 | 7 | `BadFont` | The font isn't all in RAM, or has cells of size 0 |
+| 8 | `Privileged` | `Fence`, `Flip` or `SetContext` in a list: skipped |
+| 9 | `NoAccess` | Memory the context's map doesn't allow that way (or not in RAM) |
+| 10 | `CallTooDeep` | A `Call` more than 4 lists deep: skipped |
+| 11 | `BadIndex` | An entry past the surface table |
+
+## Contexts and lists
+
+The ring belongs to whoever runs the machine: a kernel. Version 2 lets it give a program's commands to the GPU **as they are**, without copying or checking them, and still keep the program to its own memory.
+
+**`Call`** runs a command list somewhere in RAM, then the commands after it. A list may `Call` another, at most 4 deep (`CallTooDeep`). A list can't have `Fence`, `Flip` or `SetContext`: those are skipped (`Privileged`). The GPU reads each command of a list as it gets to it, so the list must stay as it is until a fence after it.
+
+**`SetContext`** says whose the commands after it are:
+
+| Word | | |
+|---|---|---|
+| 1 | map | A permission map in the CPU's format ([the permission map](#vm-protection/the-permission-map): 2 bits a page, bit 0 read, bit 1 write; 16 KiB). The GPU checks **every** access against it: a target must be writable, a source, a font, a list, a table and a batch readable. 0: no checks |
+| 2 | status | A word that gets the first error of the lists: `code << 24 \| offset`, the offset in words of the command, in the list that the ring's `Call` named. Written only while it's 0, so the kernel reads it and writes 0. 0: none |
+| 3 to 7 | frame | The surface that address 0 means in `SetTarget` and `SetSource` (address 0: the screen's registers, and with a map not even that) |
+
+It also starts the state afresh: the target is the frame, no clip, no source, the screen's font, no surface table. That's what DragonOS does for each program's list:
+
+```text
+SetContext  the program's map, its status word, its presented frame
+Call        the program's list, its length
+Fence       the kernel's number, flag 0x01 (the interrupt: the program's WaitDraw wakes)
+```
+
+An error the map finds is `NoAccess`: that command does nothing (a `FillRectList` none of its rectangles), and the rest goes on. With the map changed while lists still wait (memory taken from a program), the GPU sees the change at once: it reads the map as it goes.
+
+**`SetSurfaces`** names a table of surfaces: `SetTarget` and `SetSource` with flag `Table` take an entry's number, and so do `BlitList`'s copies, so a sprite sheet and a few others are numbers instead of 5 words each time.
+
+**`FillRectList`** and **`BlitList`** draw many rectangles or copies from one command: the entries are in RAM, made once and drawn as often as needed (a checker board, a tile map, the sprites of a frame). They're drawn exactly as that many `FillRect`s or `Blit`s would be.
 
 ## An example
 
@@ -4559,10 +4610,12 @@ A `Fence` with flag `0x01` raises interrupt `0xE1` (`GPU`) once it's reached, on
 ::: The pieces, in the source
 | | |
 |---|---|
-| `hw::gpu::GPU` (`gpu/GPU.*`) | The registers, the ring, its thread, the commands |
+| `hw::gpu::GPU` (`gpu/GPU.*`) | The registers, the ring, its thread, the commands, the contexts' checks (`access`, `allowed`) |
 | `hw::gpu` (`gpu/Rasterizer.*`) | The drawing on surfaces in RAM: spans clipped to rectangles, so a command could be shared by several threads, a band of rows each |
 | `hw::VirtualDisplay` (`VirtualDisplay.*`) | Shows the frame: the blocks that changed, converted from the palette or from big endian |
-| `tests/gpu/gpu_test.cpp`, `tests/dscript/gpu_*.ds` | The tests: the shapes pixel by pixel, the ring, the errors, the same pixels from the thread and at once |
+| `tests/gpu/gpu_test.cpp`, `tests/dscript/gpu_*.ds` | The tests: the shapes pixel by pixel, the ring, the errors, the same pixels from the thread and at once, the machine file's settings |
+| dragon-sdk's `gpu.ds` | For code that has the machine to itself: `dr::gpu_available`, a ring (`dr::GPURing`) and its fences ([dragon-sdk](#sdk-video/the-gpu)) |
+| DragonOS's `dev/gpu.ds` | The kernel's ring: programs draw through [`/dev/video`](#os-ioctl/pixels), and [libgfx](#lib-gfx) wraps that |
 :::
 </script>
 
@@ -5340,7 +5393,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
         "redraw_rate": 30,
         "single_color": { "foreground": "#009900FF", "background": "#111111FF" },
         "palette": 1,
-        "effects": { "crt": true, "bloom": true }
+        "effects": { "crt": true, "bloom": true },
+        "gpu": { "width": 800, "height": 600 }
     },
     "serial": { "backend": "midi", "device": "Digital Piano MIDI 1" },
     "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] },
@@ -5377,6 +5431,9 @@ Only `cmos` and one disk are required.
 | `display.single_color` | green on dark gray | The teletype mode's `foreground` and `background`: `#RRGGBB` or `#RRGGBBAA` |
 | `display.palette` | 0 | The [palette](#vm-text16) the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
 | `display.effects` | `false` | `crt` and `bloom`, the look of an old monitor. They need shader support |
+| `display.gpu.enabled` | `true` | The card's [pixel mode and GPU](#vm-gpu). `false`: a card with only the text modes, as before them |
+| `display.gpu.width`, `height` | 640, 480 | The pixel mode's preferred size (the `PreferredSize` register): what a program gets when it asks for size 0. From 16 × 16 to 1024 × 768 |
+| `display.gpu.thread` | `true` | In dvm, the GPU [draws on a host thread](#vm-gpu/where-the-commands-run) of its own while the cores run. `false`: its commands run at once, in the write that starts them, as in ddb and drun |
 | `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
 | `network.allow` | every public address | What the guest may reach |
@@ -5410,6 +5467,7 @@ While a machine runs, its machine file, its CMOS and the disks it can write are 
 | Host's clipboard | yes | yes | never |
 | Shared folder | yes | yes | only `--share <folder>`, `--share-read-only <folder>` |
 | Screen settings | yes | yes | only `redraw_rate`, for VSync |
+| The GPU | yes | `enabled`, `width`, `height`; the commands run at once | the same as ddb |
 :::
 
 ::: Files from before
@@ -5523,6 +5581,8 @@ When a machine doesn't start, a window shows what it printed. It's also in a `.l
 ## Settings
 
 Everything the [machine file](#vm-config) can say, on eight pages, and the disk to boot from, which is in the [CMOS](#vm-cmos). They can be changed while the machine is off. Saving keeps the order of the file and the names that the client doesn't know, but not its comments: if there were any, the original is kept once as a `.bak` file.
+
+The Display page has the screen's settings, and under **Pixel mode** the GPU's: "A GPU: programs draw pixels" (`display.gpu.enabled`), "On a thread of its own" (`thread`), and the preferred width and height. The machine's card on the main page shows the size, or "no GPU".
 
 ## Disks, CMOS, packages
 
@@ -6970,7 +7030,7 @@ struct SysInfo {                        // 36 bytes
 struct ProcessInfo {                    // 52 bytes
     var pid: u32;           var parent: u32;
     var state: u8;                      // ProcessStates: 1 New, 2 Ready, 3 Running, 4 Blocked, 5 Zombie
-    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe, 9 Futex, 10 Join
+    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe, 9 Futex, 10 Join, 11 Video
     var stopped: u8;
     var threads: u8;                    // since kernel 0.11.0 (before: 0); 255 for 255 or more
     var exit_code: i32;                 // a zombie's
@@ -7110,6 +7170,37 @@ What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers 
 | 10 | `GetVSyncCount` | | Returns how many redraws there have been |
 | 11 | `SetForeground` | A pid, or 0 for the owner | See [The foreground](#os-jobs) |
 | 12 | `SetPaletteColors` | `PaletteColors*`: first number, how many, address | As 8, any of the 256. Since kernel 0.6.0 |
+| 13 | `GetPixelInfo` | `PixelInfo*` | Whether there is a GPU, its version, its largest and preferred sizes, whose pixels are shown. Anyone. Since kernel 0.12.0, as the four below |
+| 14 | `PresentPixels` | `PixelFrame*`: pixels, width, height, pitch, format, palette, flags | Shows the process's own frame of pixels. Width 0: the frame at that address is gone |
+| 15 | `Draw` | `DrawList*`: address, size in bytes | GPU commands, run where they are. Returns a fence. Anyone |
+| 16 | `WaitDraw` | a fence (0: the process's last) | Until the GPU has drawn that far; then the first error of the process's lists since the last time. Anyone |
+| 17 | `WaitVSync` | | Until the next redraw. Anyone |
+| 18 | `GetDrawError` | `DrawError*`: code, offset | Which command `WaitDraw`'s last error was about, and why. Anyone. Since kernel 0.12.0 |
+
+## Pixels
+
+On a machine whose card has a [GPU](#vm-gpu), a program can have the screen as pixels. It allocates its frames (`AllocPages`), draws into them, and shows one with `PresentPixels`: the screen is that frame while the program is in the [foreground](#os-jobs), and the text comes back when it ends, when it says the frame is gone (width 0), or when it presents a text frame (`PresentFrame`). Like `PresentFrame`, it's the foreground process's (or the owner's): from anyone else, `NotPermitted`. A program that isn't in the foreground any more keeps its frame, and the kernel shows it again when the program is back (after Ctrl+F1 and `fg`, say).
+
+| `PixelFrame` | |
+|---|---|
+| `pixels` | The frame's address, in the process's memory |
+| `width`, `height` | From 16 × 16 to the card's largest (`PixelInfo.max_width`, `max_height`) |
+| `pitch` | Bytes from one row to the next (0: width × bytes per pixel) |
+| `format` | `std::video::PixelFormats`: 0 `Indexed8`, 1 `ARGB32` |
+| `palette` | `Indexed8`: 256 words `0xAARRGGBB`, copied by the kernel (0: the default colors) |
+| `flags` | `PixelFlags.Flip`: show it at the next redraw, after the drawing sent before it (the frame before has the same size and format). Without it, at once |
+
+`Draw` is how a program uses the GPU: a list of [the GPU's commands](#vm-gpu/commands), words as the card has them (`std::gpu` has their numbers and `header()`). The kernel doesn't copy or read the list: it puts three commands in its own ring, a [`SetContext`](#vm-gpu/contexts-and-lists) with the process's permission map, a `Call` of the list, and a fence. The GPU runs the list where it is and checks every access itself, so programs can't draw on each other's memory, or on the kernel's, or stop the GPU:
+
+- A target (`SetTarget`) must be the caller's memory, writable; a source (`SetSource`), a font, a list it `Call`s, a surface table and a batch (`FillRectList`, `BlitList`) readable. Address 0 is the frame the process presented last.
+- A list starts afresh: the target is that frame, no clip, no source, the screen's font, no surface table.
+- `Fence`, `Flip` and `SetContext` are the kernel's (`PresentPixels` flips): skipped.
+- A list is at most 16 MiB, whole words, and in the process's memory (else `Draw` refuses it at once: `InvalidArgument`, `BadAddress`); a command at most `std::gpu::MaxCommandWords` (65535) words.
+- The list, and what it names, must stay as they are until its fence: the GPU reads them as it goes.
+
+`Draw` returns a fence, a number that `WaitDraw` takes. A command the GPU refuses does nothing, and the others are drawn. The first error is kept for the process: the next `WaitDraw` that ends returns it (`BadAddress` for memory the process may not use that way, `InvalidArgument` for the others) and forgets it, and `GetDrawError` says which: the GPU's [error code](#vm-gpu/errors) and the command's offset in words from the list's start. The drawing goes on while the program does something else: before the CPU reads the pixels, or reuses a frame or a list the GPU still uses, it waits. Freeing memory waits for the GPU on its own, and so does a process's end. The GPU's interrupt and the VSync wake the threads in `WaitDraw` and `WaitVSync`.
+
+`WaitVSync` and `WaitDraw` block the thread (top says "video"). A program that presents with `Flip` and then waits for both draws at the screen's rate (`display.redraw_rate`) without tearing: that's what [libgfx](#lib-gfx)'s `Screen::present` does.
 
 ## /dev/serial
 
@@ -7250,6 +7341,7 @@ while (running) {
 | `/bin/snake` | The game. Menus, animation, `std::video::Console` |
 | `/bin/palette` | The 256 colors with their numbers. `r`, `g`, `b` change one, `a` moves them all: an example of a program with its own [palette](#std-console) |
 | `/bin/dcdemo` | What [dcurses](#dcurses) has: every widget, the themes, the mouse. `dcdemo paper` starts with another theme |
+| `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 
@@ -7415,7 +7507,7 @@ What the machine is doing, on the whole screen: a bar for each core, for the mem
 | Space | Pauses |
 | `q`, Escape | The end |
 
-A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads.
+A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads, `video` the GPU or the next redraw (in the [pixel mode](#os-ioctl/pixels)).
 
 `top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
 
@@ -7647,7 +7739,7 @@ dsc --help
 
 The host's `dsc` does the work, through the [host call device](#vm-hostcall), so the machine file needs `"host_call": { "services": ["dsc"] }`. DragonVM's stock machine has it. A compile takes about as long as starting a program: the host's `dsc` asks for each file it needs, and DragonOS's `dsc` answers with DragonOS's own files. Paths start from the current directory, and the `#include`s and `#import`s are found as on the host.
 
-The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses and lumen. dragon-sdk, for programs without DragonOS, is a package of its own: with `arc -i dragon-sdk`, [the BIOS, Drake and the kernel](#sdk-overview/in-dragonos) compile in DragonOS too.
+The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses, lumen and libgfx. dragon-sdk, for programs without DragonOS, is a package of its own: with `arc -i dragon-sdk`, [the BIOS, Drake and the kernel](#sdk-overview/in-dragonos) compile in DragonOS too.
 
 Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a file aren't there: they would write on the host.
 </script>
@@ -7971,7 +8063,7 @@ Nothing in the source. When compiling with `--shared`, every access to a global 
 :::
 
 ::: How the build does it
-Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl`, `/lib/dcurses.drl` and `/lib/lumen.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
+Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl`, `/lib/dcurses.drl`, `/lib/lumen.drl` and `/lib/libgfx.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
 :::
 </script>
 
@@ -9223,6 +9315,35 @@ con.destroy();
 ```
 
 Its subs are nearly those of [`std::video::Console`](#std-console). The differences: pointers instead of references, `destroy()` has to be called, and the video card itself does the printing.
+
+## The GPU
+
+`gpu.ds` is the [pixel mode and its GPU](#vm-gpu) for code that has the machine to itself (DragonOS's programs use [`/dev/video`](#os-ioctl/pixels) and [libgfx](#lib-gfx) instead). The commands' numbers and `std::gpu::header(command, words, flags)` are libcore's `std::gpu`; `dr::GPUCommands` has the three that only the ring may have, `Fence`, `Flip` and `SetContext` ([contexts](#vm-gpu/contexts-and-lists): a kernel gives the GPU a program's list to run in its memory), and `dr::GPUErrors` the [error codes](#vm-gpu/errors).
+
+```ds
+if (not dr::gpu_available())                         // no GPU: dr::GPURegisters.Id isn't dr::GPUId
+    return;
+dr::gpu_set_screen(640, 480, std::video::PixelFormats.ARGB32, frame, 0);
+dr::vga_set_video_mode(dr::VGAVideoModes.Pixels);
+
+var ring: dr::GPURing;
+dr::gpu_ring_init(&ring, ring_memory, 4096);         // bytes, a multiple of 4
+dr::gpu_ring_put(&ring, std::gpu::header(std::gpu::Commands.Clear, 2));
+dr::gpu_ring_put(&ring, 0xFF101830);
+dr::gpu_wait_fence(dr::gpu_ring_fence(&ring));       // a Fence, the doorbell, and until it's reached
+```
+
+| | |
+|---|---|
+| `gpu_available()`, `gpu_preferred_width()`, `gpu_preferred_height()` | What the machine has |
+| `gpu_set_screen(width, height, format, frame, pitch)` | The screen's registers (pitch 0: a whole row) |
+| `gpu_ring_init(ring, base, size)` | The ring, empty |
+| `gpu_ring_put(ring, word)` | A word. When the ring is full, the doorbell, and it waits for room |
+| `gpu_ring_room(ring)`, `gpu_ring_submit(ring)` | Words there's room for; the doorbell |
+| `gpu_ring_fence(ring, raise = false)` | A `Fence` after what was put (`raise`: with the interrupt), and the doorbell. Its value |
+| `gpu_fence_done(fence)`, `gpu_wait_fence(fence)` | Whether the GPU is there, counting with wrapping; until it is |
+
+`dr::vga_is_valid_video_mode(dr::VGAVideoModes.Pixels)` is true only with a GPU. `tests/dscript/gpu_sdk.ds` tests all of it.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="sdk-dpt" data-group="dragon-sdk" data-title="The partition table">
@@ -10266,7 +10387,7 @@ For frames and boxes, `std::data::ASCII` has the line characters by name.
 :::
 
 ::: The device itself
-`std::video` also has a sub for each [command of /dev/video](#os-ioctl): `get_info`, `set_mode`, `clear`, `set_colors`, `set_cursor`, `put_cell`, `present_frame`, `set_palette`, `set_palette_color`, `select_palette`, `reset_palette`, `set_foreground`, `vsync_count`.
+`std::video` also has a sub for each [command of /dev/video](#os-ioctl): `get_info`, `set_mode`, `clear`, `set_colors`, `set_cursor`, `put_cell`, `present_frame`, `set_palette`, `set_palette_color`, `select_palette`, `reset_palette`, `set_foreground`, `vsync_count`, `wait_vsync`, and for the [pixels](#os-ioctl/pixels) `get_pixel_info`, `present_pixels`, `pixels_gone`, `draw`, `wait_draw`. [libgfx](#lib-gfx) is the easy way to use those.
 :::
 
 ::: Own colors
@@ -10957,6 +11078,105 @@ text = none                       the program's own color
 
 ::: The test
 `tests/dscript/lumen_highlight.ds` colors lines of a language that it parses, checks the states across lines, the edits, and the schemes. It runs without DragonOS, so it answers the two system calls that libstd needs itself (memory and exit).
+:::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="lib-gfx" data-group="libgfx" data-title="Pixels on the screen">
+libgfx gives a program the screen as pixels, drawn by the video card's [GPU](#vm-gpu): rectangles, lines, ellipses, triangles, copies with a color key or alpha, and text, each one command however many pixels it covers, and batches of rectangles or sprites, one command for all of them. Its package (`arc -i libgfx`) has `/lib/libgfx.drl` and `.dlib`; it needs kernel 0.12.0 and a machine with a GPU (`display.gpu.enabled`, the default). [gfxdemo](#os-list) shows all of it.
+
+```ds
+#import("libgfx")
+
+var screen: gfx::Screen;
+if (screen.open() < 0)                              // the machine's size, ARGB32, two frames
+    return 1;                                       // (NotSupported: no GPU; NotPermitted: not in the foreground)
+var p: gfx::Painter;
+var ball: gfx::Surface;
+ball.create(32, 32);                                // a surface of its own, for the CPU and the GPU
+...
+while (running) {
+    p.begin(screen.back()).clear(gfx::rgb(16, 20, 40));
+    p.fill_rect(10, 10, 200, 50, gfx::Colors.Red).text(20, 22, "Score: 1200", gfx::Colors.White);
+    p.blend(true).fill_circle(x, y, 20, gfx::argb(128, 255, 255, 0)).blend(false);
+    p.draw(ball, bx, by, gfx::BlitMode.Alpha);
+    p.submit();                                     // the list to the GPU: one system call
+    screen.present();                               // shown at the next redraw, without tearing
+}
+```
+
+The screen has two frames: the program draws into `back()`, and `present()` shows it at the next redraw and makes the other one `back()`. It waits until then, so a program runs at the screen's rate (`display.redraw_rate`, 30 a second on the usual machine) and draws a whole frame each time. The kernel shows the frame while the program is in the [foreground](#os-jobs), and the text again when it ends or `close()`s its screen.
+
+## Surface
+
+Pixels in the program's memory (its own pages), which the CPU reads and writes and the GPU draws on and copies from.
+
+| | |
+|---|---|
+| `create(width, height, format = ARGB32)` | Cleared to 0. `gfx::Format.ARGB32` (a word, `0xAARRGGBB`) or `Indexed8` (a byte, a palette's number) |
+| `destroy()` | Its memory back (also when it's destroyed). The kernel waits for the GPU first |
+| `width()`, `height()`, `format()`, `pitch()`, `address()`, `size()`, `valid()` | |
+| `set_pixel(x, y, color)`, `get_pixel(x, y)`, `row(y)`, `fill(color)` | By the CPU: wait for the GPU (`Painter::wait`) before reading what it drew |
+
+## Painter
+
+Collects commands and sends them with `submit()`. Each sub returns the painter, so they can be chained.
+
+| | |
+|---|---|
+| `begin(surface)` | What it draws on, from now on; the clip: all of it |
+| `clip(x, y, w, h)`, `no_clip()` | Only inside this rectangle |
+| `blend(on)` | Shapes with an alpha below 255 are mixed with what's there (ARGB32) |
+| `clear(color)`, `fill_rect`, `rect(…, thickness = 1)`, `line(x1, y1, x2, y2, color, thickness = 1)` | |
+| `fill_ellipse(x, y, w, h, color)`, `ellipse`, `fill_circle(cx, cy, r, color)`, `fill_triangle(x1, y1, x2, y2, x3, y3, color)` | Pixels whose centers are inside: triangles that share an edge leave no gap |
+| `pixel(x, y, color)`, `pixels(points, color)` | `points`: a `Vector<u32>` of `gfx::point(x, y)` |
+| `source(surface)`, `blit(sx, sy, w, h, dx, dy, mode = Copy, key = 0)` | A rectangle of the source. `BlitMode.ColorKey`: pixels equal to `key` aren't copied; `Alpha`: blended by the source's alpha |
+| `draw(surface, x, y, mode = Copy, key = 0)` | All of it |
+| `copy_rect(sx, sy, w, h, dx, dy)` | Within the target (a scroll) |
+| `text(x, y, str, fg, bg = 0, scale = 1, background = false)` | One line, the screen's font (11 × 26, `gfx::FontWidth`, `FontHeight`) or `font(sheet, cell_width, cell_height)`: an `Indexed8` sheet of 16 × 16 cells. `text_width(chars)`, `text_height()` |
+| `fill_rects(batch)`, `blits(batch)` | All of a `RectBatch`'s rectangles, all of a `SpriteBatch`'s copies: one command each. See [Batches](#lib-gfx/batches) |
+| `surfaces(table)`, `begin_at(i)`, `source_at(i)` | The `SurfaceTable` that numbers mean; its surface `i` as the target, as the source |
+| `call(list)` | GPU commands the program made itself (a `Vector<u32>` of `std::gpu` words), run from there. The Painter's target, clip and the rest are sent again after it |
+| `submit()` | The list to the GPU: a fence, or an error (`result()`). The GPU draws while the program goes on |
+| `wait()` | `submit()`, then until the GPU has drawn all of it: `Ok`, or the first error the GPU found since the last wait (`std::video::get_draw_error` says which command) |
+
+What `begin`, `source`, `clip`, `font` and `surfaces` set stays for the next lists. A long list is sent on the way by itself. The GPU reads the Painter's lists where they are, so it has two: while the GPU does one, the next is made in the other, and a third waits for the first (a Painter that's destroyed waits for its last). Colors are `gfx::argb(a, r, g, b)`, `gfx::rgb(r, g, b)` and `gfx::Colors`; on an `Indexed8` surface, numbers.
+
+## Batches
+
+Many rectangles or copies as one command: the entries are in the program's memory, and the GPU reads them there. A batch that doesn't change (a checker board, a tile map) is made once and drawn every frame; one that does (sprites) changes after the last frame's `present()` or `wait()`, which waited for the GPU, never while it may still read it.
+
+| | |
+|---|---|
+| `SurfaceTable` | `add(surface)`: its number. `set(i, surface)`, `clear()`, `size()`. The surfaces, not their pixels: those can change between lists |
+| `RectBatch` | `add(x, y, w, h, color)`, `clear()`, `size()`. `Painter::blend` applies to all of them |
+| `SpriteBatch` | `add(surface, sx, sy, w, h, dx, dy, mode = Copy, key = 0)`: the sprite's number; `surface` is a number in the Painter's `surfaces()`, or `gfx::CurrentSource` for its `source()`. `move(i, dx, dy)`, `clear()`, `size()` |
+
+```ds
+var table: gfx::SurfaceTable;
+var sheet: i32 = table.add(sprites);                // a sheet of 32 x 32 sprites
+var batch: gfx::SpriteBatch;
+for (var i: u32 = 0; i < 400; i++)
+    batch.add(cast<u32>(sheet), (i % 8) * 32, 0, 32, 32, x[i], y[i], gfx::BlitMode.Alpha);
+...
+p.begin(screen.back()).surfaces(table).fill_rects(board).blits(batch);
+p.submit();
+screen.present();                                   // (it waits: now batch.move() is safe)
+```
+
+## Screen
+
+| | |
+|---|---|
+| `open(width = 0, height = 0, format = ARGB32, frames = 2)` | The pixel mode, shown at once (black). 0: the machine's preferred size (`display.gpu.width`, `height`); at most `max_width()` × `max_height()`. One frame: what's drawn is on the screen as it's drawn |
+| `back()`, `front()` | The frame to draw in; the one on the screen |
+| `present(wait = true)` | `back()` to the screen at the next redraw, after the commands sent before it. The frames change places |
+| `wait_vsync()` | Until the next redraw |
+| `set_palette(colors, first = 0)`, `reset_palette()` | `Indexed8`: colors `0xAARRGGBB` from number `first` on; the others stay the default ones (the [text modes' 256](#vm-text16)). The screen changes at once: a palette can fade or move without drawing |
+| `close()` | The text again, and the frames freed (also when it's destroyed) |
+| `width()`, `height()`, `format()`, `is_open()`, `fd()` | |
+
+::: Under it
+libgfx is a thin layer over [/dev/video's pixel commands](#os-ioctl/pixels): a `Surface` is pages from `AllocPages`, `Painter::submit` is `std::video::draw` with the [GPU's commands](#vm-gpu/commands) as words (`std::gpu`), the batches are `FillRectList` and `BlitList`, and `Screen::present` is `present_pixels` with `PixelFlags.Flip`, then `wait_draw` and `wait_vsync`. A program can use those itself, as `tests/dragonos/pixels.ds` does to check what the GPU refuses.
 :::
 </script>
 

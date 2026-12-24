@@ -10,6 +10,8 @@
 //     the foreground process shows no frame of its own (PresentFrame). So the text a program's
 //     frame covered is back when the program ends. After a panic every line is shown at once.
 //     Double buffering stays off, so what is copied is on the screen.
+// The text mode is g_text_mode, the one the owner set (SetMode), also while the card shows a process's
+// pixels (video_dev.ds: PresentPixels): the text goes on in the cells then, and is back with the mode.
 // The card handles a signal on the next CPU cycle: still inside the system call, before the
 // process runs again, so the text, cells and frames it reads can't change under it.
 namespace vga {
@@ -22,11 +24,15 @@ namespace vga {
 	var g_cells: u32* = null;					// Text16: the text (a cell: the character, foreground, background, 0). Made by init_cells
 	var g_top: u32 = 0;							// its rows are a ring: the one at the top of the screen
 	var g_changed: bool = false;				// the screen may not show g_cells as they are: tty::flush
+	var g_text_mode: u8 = dr::VGAVideoModes.TextSingleColor;	// the text's mode (the card's, unless it shows pixels)
+
+	inline sub text16() -> bool { return g_text_mode == dr::VGAVideoModes.Text16Color; }
 
 	inline sub columns() -> u32 { return *cast<u32*>(dr::CMOSRegisters.ScreenColumns); }
 	inline sub rows() -> u32 { return *cast<u32*>(dr::CMOSRegisters.ScreenRows); }
 
 	sub init_video() {
+		g_text_mode = dr::VGAVideoModes.TextSingleColor;
 		dr::vga_enable_double_buffering(false);
 		dr::vga_set_video_mode(dr::VGAVideoModes.TextSingleColor);
 		var device = dr::vga_get_device();
@@ -50,7 +56,7 @@ namespace vga {
 
 	// The screen cleared (Text16: with the colors), the cursor at 0, 0.
 	sub clear() {
-		if (dr::vga_is_text16()) {
+		if (text16()) {
 			var n: u32 = columns() * rows();
 			var b: u32 = blank();
 			for (var i: u32 = 0; i < n; i++)
@@ -64,11 +70,15 @@ namespace vga {
 		g_y = 0;
 	}
 
-	// The card in mode (dr::VGAVideoModes, valid), the screen cleared.
+	// The text in mode (TextSingleColor or Text16Color), the screen cleared. The card too, unless it
+	// shows a process's pixels (then when they're gone).
 	sub set_mode(var mode: u8) {
-		dr::vga_set_video_mode(mode);
-		dr::vga_enable_double_buffering(false);					// (Text16 only: nothing in TextSingle)
-		video::apply_palette(true);
+		g_text_mode = mode;
+		if (not video::shows_pixels()) {
+			dr::vga_set_video_mode(mode);
+			dr::vga_enable_double_buffering(false);				// (Text16 only: nothing in TextSingle)
+			video::apply_palette(true);
+		}
 		clear();
 	}
 
@@ -121,7 +131,7 @@ namespace vga {
 	// len bytes of text (no 0 needed). Text16: '\n' a new row, '\r' the row's start, '\b' a cell
 	// back, '\t' to the next tab stop; a full row goes on in the next one.
 	sub write(var text: const u8*, var len: u32) {
-		if (not dr::vga_is_text16()) {
+		if (not text16()) {
 			var device = dr::vga_get_device();
 			for (var i: u32 = 0; i < len; i++) {
 				device->textSingleColorChar = text[i];
@@ -168,7 +178,7 @@ namespace vga {
 
 	sub kernel_print(var str: string, var nl: bool = true) {
 		if (not str) return;
-		if (dr::vga_is_text16()) {
+		if (text16()) {
 			write(str, std::strlen(str));
 			if (nl)
 				write("\n", 1);

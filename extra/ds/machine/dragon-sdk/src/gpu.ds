@@ -1,0 +1,85 @@
+#include(dragon.ds)
+
+// The video card's pixel mode and its GPU, for programs that have the machine to themselves (the BIOS,
+// a ROM, a kernel; DragonOS's programs use /dev/video instead). The screen is a frame of pixels in
+// RAM; the GPU runs commands (libcore's std::gpu, and GPUCommands) from a ring in RAM:
+//
+//     dr::gpu_set_screen(640, 480, std::video::PixelFormats.ARGB32, frame, 0);
+//     dr::vga_set_video_mode(dr::VGAVideoModes.Pixels);
+//     var ring: dr::GPURing;
+//     dr::gpu_ring_init(&ring, ring_memory, 4096);
+//     dr::gpu_ring_put(&ring, std::gpu::header(std::gpu::Commands.Clear, 2)); dr::gpu_ring_put(&ring, 0xFF000000);
+//     dr::gpu_wait_fence(dr::gpu_ring_fence(&ring));
+//
+// The commands may run on a thread of the host's while the CPU goes on: wait for a fence before
+// reading what they drew.
+namespace dr {
+	// The machine has a GPU (an older VM, or display.gpu.enabled false: no).
+	inline sub gpu_available() -> bool { return *cast<u32*>(GPURegisters.Id) == GPUId; }
+	inline sub gpu_preferred_width() -> u32 { return *cast<u32*>(GPURegisters.PreferredSize) >> 16; }
+	inline sub gpu_preferred_height() -> u32 { return *cast<u32*>(GPURegisters.PreferredSize) & 0xFFFF; }
+
+	// The pixel mode's screen (pitch 0: width x bytes per pixel). Shown once the mode is Pixels.
+	sub gpu_set_screen(var width: u32, var height: u32, var format: u32, var frame: u32, var pitch: u32) {
+		*cast<u32*>(GPURegisters.PixelWidth) = width;
+		*cast<u32*>(GPURegisters.PixelHeight) = height;
+		*cast<u32*>(GPURegisters.PixelFormat) = format;
+		*cast<u32*>(GPURegisters.FramePitch) = pitch;
+		*cast<u32*>(GPURegisters.FrameAddr) = frame;
+	}
+
+	// A command ring: words in RAM, from head on. size: bytes, a multiple of 4 (at least 16).
+	struct GPURing {
+		var base: u32;
+		var size: u32;
+		var head: u32;			// bytes from base: where the next word goes
+		var fence: u32;			// the last fence put in it
+	};
+
+	sub gpu_ring_init(var ring: GPURing*, var base: u32, var size: u32) {
+		ring->base = base;
+		ring->size = size & ~3u;
+		ring->head = 0;
+		ring->fence = *cast<u32*>(GPURegisters.Fence);
+		*cast<u32*>(GPURegisters.RingAddr) = base;
+		*cast<u32*>(GPURegisters.RingSize) = ring->size;			// (head and tail 0)
+	}
+
+	// Words there is room for (the GPU's tail isn't overtaken: one word stays free).
+	inline sub gpu_ring_room(var ring: GPURing*) -> u32 {
+		var tail: u32 = *cast<u32*>(GPURegisters.RingTail);
+		return ((tail + ring->size - ring->head - 4) % ring->size) / 4;
+	}
+
+	// The words written so far, to the GPU (the doorbell).
+	inline sub gpu_ring_submit(var ring: GPURing*) {
+		*cast<u32*>(GPURegisters.RingHead) = ring->head;
+	}
+
+	// One word. A full ring: the doorbell, then it waits for room.
+	sub gpu_ring_put(var ring: GPURing*, var word: u32) {
+		if (gpu_ring_room(ring) == 0) {
+			gpu_ring_submit(ring);
+			while (gpu_ring_room(ring) == 0) {}
+		}
+		*cast<u32*>(ring->base + ring->head) = word;
+		ring->head = (ring->head + 4) % ring->size;
+	}
+
+	// A Fence after what was put (raise: with GPUFlags.Interrupt), and the doorbell. Its value.
+	sub gpu_ring_fence(var ring: GPURing*, var raise: bool = false) -> u32 {
+		ring->fence++;
+		gpu_ring_put(ring, std::gpu::header(GPUCommands.Fence, 2, raise ? GPUFlags.Interrupt : 0));
+		gpu_ring_put(ring, ring->fence);
+		gpu_ring_submit(ring);
+		return ring->fence;
+	}
+
+	// The GPU has reached fence (counted with wrapping: up to 2^31 ahead).
+	inline sub gpu_fence_done(var fence: u32) -> bool {
+		return cast<i32>(*cast<u32*>(GPURegisters.Fence) - fence) >= 0;
+	}
+	sub gpu_wait_fence(var fence: u32) {
+		while (not gpu_fence_done(fence)) {}
+	}
+}

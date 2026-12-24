@@ -87,6 +87,7 @@ namespace dragon
 		// Cores 1, 2... in threads of their own (a dragon2 with more cores, unless the machine
 		// says otherwise): this loop then runs core 0, the window and the devices.
 		const bool parallel = DragonRuntime::startParallelCores(cycleUPS > 0.0 ? cast<u32>(cycleUPS) : 0);
+		DragonRuntime::startGPUThread();
 		if (parallel)
 		{
 			DragonRuntime::vGraphicsInterface.setSignalHandler([this](void) { m_display.processSignal(); });
@@ -151,11 +152,13 @@ namespace dragon
 			update_speed();
 			if (dragon::data::ErrorHandler::hasError())
 			{
+				DragonRuntime::stopGPUThread();
 				DragonRuntime::stopParallelCores();
 				DragonRuntime::processErrors();
 				break;
 			}
 		}
+		DragonRuntime::stopGPUThread();
 		DragonRuntime::stopParallelCores();
 		DragonRuntime::vGraphicsInterface.setSignalHandler(nullptr);
 		disk.setStepOnSignal(false);

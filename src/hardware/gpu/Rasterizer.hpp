@@ -91,7 +91,7 @@ namespace dragon
 
 			// 0xAARRGGBB a over b (straight alpha).
 			u32 blendOver(u32 src, u32 dst);
-			// The default palette: the 256 xterm colors (all opaque).
+			// The default palette (all opaque): the text modes' 16 colors, then the 256-color terminals' cube and grays.
 			const u32* defaultPalette(void);
 
 			// The pixels [x0, x1) of row y, clipped.

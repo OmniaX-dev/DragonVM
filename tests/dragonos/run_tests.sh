@@ -1,12 +1,12 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
-# scripts, threads: pipes.ds, threads.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
+# scripts, threads, the pixel mode: pipes.ds, threads.ds, pixels.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
 # language: lang.w; their output compared with shell.expected and lang.expected).
 # A copy of the build's disk gets the test programs in /home/test and a wingsh config.w that runs
 # them; dvm runs it headless (SDL's offscreen driver) until the programs say they're done, and their
 # output is read off the disk; the cores run at the same time, each on a host thread. Then threads.ds
 # once more on the 4 cores taking turns (cpu.parallel false: as in ddb and drun), and on a dragon1
-# (one core, the atomics through the kernel). Run from anywhere: tests/dragonos/run_tests.sh
+# (one core, the atomics through the kernel), where pixels.ds also checks a machine without a GPU. Run from anywhere: tests/dragonos/run_tests.sh
 # (DRAGONOS_TEST_BIN=<dir>: the build directory, if it isn't bin. It needs dvm, dsc, dtools, and the
 # guest software: the ds_env target. KEEP=1: its folder stays, for a look at dvm.log and the disk.)
 cd "$(dirname "$0")"
@@ -17,7 +17,7 @@ DVM=""
 trap '[ -n "$DVM" ] && kill "$DVM" 2> /dev/null; [ -z "$KEEP" ] && rm -rf "$OUT"' EXIT
 pass=0; fail=0
 
-for p in pipes threads; do
+for p in pipes threads pixels; do
 	"$BIN/dsc" "$HERE/$p.ds" -L "$BIN/ds-out/release/lib" --dynamic -O -o "$OUT/$p.drx" > "$OUT/dsc.log" 2>&1 || { cat "$OUT/dsc.log"; echo "FAIL: dsc $p.ds"; exit 1; }
 done
 
@@ -25,12 +25,13 @@ done
 # machine <model> <cores> [parallel]: its file.
 mkdir -p "$OUT/dragon"
 cp "$BIN/dragon/bios.bin" "$BIN/dragon/cmos.dr" "$BIN/dragon/disk.drd" "$OUT/dragon/"
+# (display.gpu: $4, if given)
 machine() {
 	cat > "$OUT/test.dvm" <<END
 { "bios": "dragon/bios.bin", "cmos": "dragon/cmos.dr",
   "cpu": { "extensions": ["extmov", "extalu", "extfpu"], "clock": { "rate": 5800000, "fixed": true }, "model": "$1", "cores": $2, "parallel": ${3:-true} },
   "memory": { "size_kb": 65536 }, "disks": [ { "file": "dragon/disk.drd" } ],
-  "display": { "columns": 110, "rows": 30, "effects": { "crt": false, "bloom": false } },
+  "display": { "columns": 110, "rows": 30, "effects": { "crt": false, "bloom": false }${4:+, \"gpu\": $4} },
   "serial": { "backend": "none" }, "network": { "mode": "off" }, "clipboard": { "shared": false } }
 END
 }
@@ -47,10 +48,10 @@ printf '#!\n' > "$OUT/s5.w"											# no interpreter
 printf '#!/home/test/not-there\n' > "$OUT/s6.w"
 printf 'TIMEOUT=0\n' > "$OUT/config.cfg"
 # (pipes.drx last: it says when everything is done)
-printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
 dfs mkdir -p /home/test
 dfs mkdir -p /home/config/wingsh
-for f in pipes.drx threads.drx s1.w s2.w s3.w s4.w s5.w s6.w; do dfs put "$OUT/$f" "/home/test/$f"; done
+for f in pipes.drx threads.drx pixels.drx s1.w s2.w s3.w s4.w s5.w s6.w; do dfs put "$OUT/$f" "/home/test/$f"; done
 dfs put "$HERE/shell.w" /home/test/shell.w
 dfs put "$HERE/lang.w" /home/test/lang.w
 dfs put "$OUT/config.cfg" /boot/drake/config.cfg
@@ -86,6 +87,7 @@ machine dragon2 4
 boot "dragon2, 4 cores"
 results pipes.txt pipes.ds
 results threads.txt threads.ds
+results pixels.txt pixels.ds
 
 # shell.w and lang.w: line by line as their .expected has it
 for t in shell lang; do
@@ -104,11 +106,12 @@ machine dragon2 4 false
 boot "dragon2, 4 cores in turn"
 results threads4.txt "threads.ds (cores in turn)"
 
-printf 'cd /home/test\n/home/test/threads.drx > /home/test/threads1.txt\n/home/test/threads.drx done\n' > "$OUT/config.w"
+printf 'cd /home/test\n/home/test/threads.drx > /home/test/threads1.txt\n/home/test/pixels.drx nogpu > /home/test/nogpu.txt\n/home/test/threads.drx done\n' > "$OUT/config.w"
 dfs put "$OUT/config.w" /home/config/wingsh/config.w
-machine dragon1 1
-boot dragon1
+machine dragon1 1 true '{ "enabled": false }'
+boot "dragon1, no GPU"
 results threads1.txt "threads.ds (dragon1)"
+results nogpu.txt "pixels.ds (no GPU)"
 
 echo "dragonos: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

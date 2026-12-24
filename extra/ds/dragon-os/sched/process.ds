@@ -52,7 +52,7 @@ namespace proc {
 		var count: u32;
 	};
 
-	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe, Futex, Join }   // (std::BlockReasons: the same values)
+	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe, Futex, Join, Video }   // (std::BlockReasons: the same values)
 	// A process's state: New (being built), Alive (its threads run, wait or are ready), Zombie (ended,
 	// not collected yet), Dead (collected: reap_dead frees its slot). Ready, Running and Blocked are
 	// its threads' (ThreadState): ProcessList shows them for the process (std::ProcessStates has
@@ -108,6 +108,8 @@ namespace proc {
 		var pipe_buffer: u32;					// ... its buffer (checked when Read or Write was called) ...
 		var pipe_size: u32;						// ... its size ...
 		var pipe_done: u32;						// ... and, writing, how much of it is in the pipe already
+		var video_vsync: bool;					// Blocked, Video (video_dev.ds): for a VSync (or for a fence) ...
+		var video_value: u32;					// ... the VSync count it waits to change, or the fence
 	};
 	struct Process {
 		var pid: u32;
@@ -135,6 +137,11 @@ namespace proc {
 		var last_frame: std::video::Frame;      // its last PresentFrame: shown again when it is the foreground process again (size 0: none)
 		var palette: u32;                       // its own palette: a page with 256 std::video::Rgbs (0: none; video_dev.ds)
 		var palette_choice: u8;                 // 0: none of its own, or the std::video::Palettes value + 1
+		var last_pixels: std::video::PixelFrame;	// its last PresentPixels (width 0: none): shown again as last_frame is (pitch filled in)
+		var pixel_palette: u32;                 // its pixels' palette: a page, 256 words the card reads (0: none, the default)
+		var gpu_fence: u32;                     // the fence of its last Draw (gpu.ds: its memory isn't freed before that)
+		var gpu_status: u32;                    // written by the GPU: its lists' first error, (code << 24) | offset (0: none; WaitDraw clears it)
+		var gpu_error: std::video::DrawError;   // what WaitDraw returned last as an error (GetDrawError)
 		var cwd: u8[dr::fs::MaxPath];           // its working directory, absolute and normalized (vfs::resolve_path; "": "/")
 		var env: u32;                           // its environment variables: a page of "NAME=value" texts, each with its 0 (env.ds; 0: none)
 		var env_size: u32;                      // the bytes used in it
@@ -237,6 +244,8 @@ namespace proc {
 				continue;
 			dr::cpu::set_page_permissions(as->map, r->start, r->pages * PAGE_SIZE, dr::cpu::Permissions.None);
 			if (r->owned)
+				gpu::drain_all();						// (the GPU may still draw in them)
+			if (r->owned)
 				g_pages.free(r->start, r->pages);
 			as->regions[i] = as->regions[as->count - 1];    // (the last one in its place)
 			as->count--;
@@ -246,6 +255,7 @@ namespace proc {
 	}
 
 	sub as_destroy(var as: AddressSpace*) {
+		gpu::drain_all();								// (the GPU may still draw in its pages)
 		for (var i: u32 = 0; i < as->count; i++) {
 			if (as->regions[i].owned)
 				g_pages.free(as->regions[i].start, as->regions[i].pages);

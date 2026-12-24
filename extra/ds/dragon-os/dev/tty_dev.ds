@@ -191,7 +191,7 @@ namespace tty {
 			return std::Ok;
 		}
 		if (command == std::tty::Commands.SetCursor) {
-			if (not dr::vga_is_text16())
+			if (not vga::text16())
 				return std::FileErrors.NotSupported;
 			var x: u32 = arg & 0xFFFF;
 			var y: u32 = arg >> 16;

@@ -257,8 +257,11 @@ namespace proc {
             i++;
         }
 
-        // 3. The pages: no access for the process any more, then back to the allocator in one go.
+        // 3. The pages: no access for the process any more, then back to the allocator in one go
+        //    (once the GPU is done with them; pixels on the screen there aren't shown any more).
         dr::cpu::set_page_permissions(as->map, start, count * PAGE_SIZE, dr::cpu::Permissions.None);
+        video::pages_freed(g_current, start, end);
+        gpu::drain_all();
         g_pages.free(start, count);
         return 0;
 	}

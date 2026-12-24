@@ -31,10 +31,18 @@ namespace dragon
 			// the screen's frame, as the registers describe it), with the source of blits
 			// (SetSource) and a font (SetFont; address 0: the screen's own font).
 			//
+			// Version 2: contexts and lists. SetContext (only from the ring) gives the commands after
+			// it a permission map (the CPU's format: 2 bits a page), so the GPU checks every access to
+			// memory itself (a target must be writable, the rest readable), and a status word that
+			// gets the first error of the lists. Call runs a command list from RAM (from the ring, and
+			// from lists: MaxCallDepth deep); a list can't have Fence, Flip or SetContext. So a kernel
+			// can hand a process's own list to the GPU without copying or reading it. SetSurfaces is a
+			// table of surfaces (SetTarget / SetSource with flag Table, BlitList take indexes), and
+			// FillRectList / BlitList draw many rectangles or copies from one command.
+			//
 			// Where commands run: at once, by the thread that writes RingHead (the CPU's core,
-			// so a run is the same every time: ddb, drun, and dvm with one core or cpu.parallel
-			// off), or by the GPU's own thread (startThread(): dvm when the cores run at the same
-			// time), while the cores go on.
+			// so a run is the same every time: ddb, drun, and dvm with display.gpu.thread off), or by
+			// the GPU's own thread (startThread(): dvm), while the cores go on.
 			//
 			// Made for more later: the drawing is clipped to rectangles (a command can be split
 			// into bands of rows for several threads), and surfaces carry their format (a depth
@@ -60,6 +68,10 @@ namespace dragon
 				inline static constexpr u32 Status = 0xC4;			// R: tStatus; writing it clears Error
 				inline static constexpr u32 ErrorCode = 0xC8;		// R: tErrors, of the last error
 				inline static constexpr u32 ErrorOffset = 0xCC;		// R: where in the ring its command was
+				inline static constexpr u32 Id = 0xD0;				// R: IdValue ("GPU0"); 0: the machine has no GPU
+				inline static constexpr u32 Version = 0xD4;			// R: the command set's version (VersionValue)
+				inline static constexpr u32 MaxSize = 0xD8;			// R: MaxWidth << 16 | MaxHeight
+				inline static constexpr u32 PreferredSize = 0xDC;	// R: width << 16 | height: the machine's (display.gpu), what 0 in PixelWidth / PixelHeight means
 				inline static constexpr u32 End = 0x100;
 				inline static constexpr u32 Count = (End - First) / 4;
 			};
@@ -78,6 +90,10 @@ namespace dragon
 				inline static constexpr u32 TooShort = 5;		// fewer arguments than the command needs
 				inline static constexpr u32 Unsupported = 6;	// formats that can't be mixed so (a blit ARGB32 onto Indexed8)
 				inline static constexpr u32 BadFont = 7;
+				inline static constexpr u32 Privileged = 8;		// Fence, Flip or SetContext in a list: skipped
+				inline static constexpr u32 NoAccess = 9;		// memory the context's map doesn't allow, or not in RAM: the command does nothing
+				inline static constexpr u32 CallTooDeep = 10;	// a Call more than MaxCallDepth deep: skipped
+				inline static constexpr u32 BadIndex = 11;		// past the surface table: nothing is drawn on or from it
 			};
 			struct tCommands
 			{
@@ -88,6 +104,9 @@ namespace dragon
 				inline static constexpr u8 SetSource = 0x04;		// addr, width, height, pitch, format (addr 0: the screen)
 				inline static constexpr u8 SetFont = 0x05;			// addr, cell width, cell height (addr 0: the screen's font)
 				inline static constexpr u8 Flip = 0x06;				// addr: NextFrameAddr
+				inline static constexpr u8 SetContext = 0x07;		// map, status addr, the frame: addr, width, height, pitch, format (only from the ring)
+				inline static constexpr u8 Call = 0x08;				// addr, words: a command list in RAM
+				inline static constexpr u8 SetSurfaces = 0x09;		// addr, count: the surface table, 8 words an entry
 				inline static constexpr u8 Clear = 0x10;			// color (all of the clip)
 				inline static constexpr u8 FillRect = 0x11;			// x, y, w, h, color
 				inline static constexpr u8 Rect = 0x12;				// x, y, w, h, color, thickness
@@ -96,8 +115,10 @@ namespace dragon
 				inline static constexpr u8 Ellipse = 0x15;			// x, y, w, h, color, thickness
 				inline static constexpr u8 FillTriangle = 0x16;		// x1, y1, x2, y2, x3, y3, color
 				inline static constexpr u8 Pixels = 0x17;			// color, then a word a pixel: x << 16 | y (16 bits each, signed)
+				inline static constexpr u8 FillRectList = 0x18;		// addr, count: entries of 5 words (x, y, w, h, color)
 				inline static constexpr u8 Blit = 0x20;				// sx, sy, w, h, dx, dy, mode (eBlit), key
 				inline static constexpr u8 CopyRect = 0x21;			// sx, sy, w, h, dx, dy (within the target)
+				inline static constexpr u8 BlitList = 0x22;			// addr, count: entries of 8 words (source index | mode << 16, sx, sy, w, h, dx, dy, key)
 				inline static constexpr u8 Text = 0x30;				// x, y, foreground, background, scale, count, then the characters (4 a word)
 			};
 			struct tFlags
@@ -105,9 +126,23 @@ namespace dragon
 				inline static constexpr u32 Blend = 0x01;			// drawing on ARGB32: alpha < 255 blended
 				inline static constexpr u32 Interrupt = 0x01;		// Fence
 				inline static constexpr u32 NoBackground = 0x02;	// Text: only the ink
+				inline static constexpr u32 Table = 0x04;			// SetTarget, SetSource: word 1 is an index into the surface table
 			};
 			// The pixel mode's screen sizes.
 			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1024, MaxHeight = 768;
+			inline constexpr u32 IdValue = 0x47505530;			// "GPU0"
+			inline constexpr u32 VersionValue = 2;
+			inline constexpr u32 MaxCallDepth = 4;				// Calls in lists in lists ...
+			inline constexpr u32 NoSource = 0xFFFF;				// BlitList: the current source (SetSource), not the table's
+			inline constexpr u32 PermissionMapBytes = 16384;	// the CPU's: 65536 pages of 4 KiB, 2 bits each
+
+			// What the machine file says (display.gpu).
+			struct tConfig
+			{
+				bool enabled { true };			// false: no pixel mode, the registers read 0
+				u32 width { 640 };				// the screen's size when PixelWidth / PixelHeight are 0
+				u32 height { 480 };
+			};
 
 			class GPU
 			{
@@ -116,7 +151,14 @@ namespace dragon
 					using MemoryFn = std::function<u8*(u32 addr, u32 size)>;
 					using InterruptFn = std::function<void(void)>;
 					// A surface as the commands give it (address 0: the screen).
-					struct tSurfaceDesc { u32 addr { 0 }, width { 0 }, height { 0 }, pitch { 0 }, format { 0 }; };
+					struct tSurfaceDesc
+					{
+						u32 addr { 0 }, width { 0 }, height { 0 }, pitch { 0 }, format { 0 };
+						inline bool operator==(const tSurfaceDesc& o) const { return addr == o.addr && width == o.width && height == o.height && pitch == o.pitch && format == o.format; }
+					};
+					// What SetContext sets: the permission map (0: no checks), where the first error of a
+					// list goes (0: nowhere), and the frame that surface address 0 is (address 0: the screen's).
+					struct tContextDesc { u32 map { 0 }, status { 0 }; tSurfaceDesc frame; };
 					// The GPU's state beside the machine's memory (for the debugger).
 					struct tState
 					{
@@ -124,6 +166,8 @@ namespace dragon
 						tSurfaceDesc target, source;
 						i32 clip[4];
 						u32 font[3];
+						tContextDesc context;
+						u32 table[2];		// the surface table: addr, count
 					};
 
 				public:
@@ -131,6 +175,9 @@ namespace dragon
 					~GPU(void);
 					inline void setMemory(MemoryFn memory) { m_memory = std::move(memory); }
 					inline void setInterrupt(InterruptFn interrupt) { m_interrupt = std::move(interrupt); }
+					// Before the machine starts (sizes clamped to MinWidth .. MaxWidth, ...).
+					void configure(const tConfig& config);
+					inline bool enabled(void) const { return m_config.enabled; }
 					// The screen's font (SetFont address 0): 16 x 16 cells, an Indexed8 sheet, a non-zero byte ink.
 					void setBuiltinFont(std::vector<u8> sheet, i32 cellWidth, i32 cellHeight);
 
@@ -169,22 +216,48 @@ namespace dragon
 					void thread_main(void);
 					// The commands from RingTail to RingHead.
 					void process(void);
+					// The ring's command at offset (copied to m_command), then run.
 					void execute(u32 offset);
-					void fail(u32 code, u32 offset);
-					bool resolve(const tSurfaceDesc& desc, tSurface& out) const;
+					// The command in m_command (words long), from the ring (depth 0) or a list.
+					void run(u32 words, u32 depth);
+					void call(u32 addr, u32 words, u32 depth);
+					// The error in the registers (the ring's command: m_errorRing), and in the context's
+					// status word if it has none yet ((code << 24) | m_errorList).
+					void fail(u32 code);
+					// Memory the context allows (write: the target), in RAM: its bytes, or nullptr
+					// (m_denied: the map said no).
+					u8* access(u32 addr, u32 size, bool write);
+					bool allowed(u32 addr, u32 size, bool write) const;
+					// A surface's bytes (address 0: the context's frame, or the screen). False: not one
+					// (m_denied: the map said no).
+					bool resolve(const tSurfaceDesc& desc, tSurface& out, bool write);
+					// As resolve, kept while the context and the description stay the same.
+					struct tCached { tSurfaceDesc desc; tSurface surface; bool valid { false }; };
+					bool resolveCached(const tSurfaceDesc& desc, tSurface& out, bool write, tCached& cache);
+					// Entry index of the surface table (false, with the error: not there).
+					bool tableEntry(u32 index, tSurfaceDesc& out);
 					// The target, the clip and the palette for a drawing command. False (with the error) if
 					// the target isn't valid.
-					bool context(tContext& ctx, bool blend, u32 offset);
+					bool context(tContext& ctx, bool blend);
+					void forget(void);		// the cached surfaces
 
 				private:
 					std::atomic<u32> m_registers[tRegisters::Count];
 					MemoryFn m_memory { nullptr };
+					tConfig m_config;
 					InterruptFn m_interrupt { nullptr };
 
 					// The drawing state: only the thread that runs the commands uses it (m_work held).
 					tSurfaceDesc m_target, m_source;
 					i32 m_clip[4] { 0, 0, 0, 0 };		// w or h 0: none
 					u32 m_font[3] { 0, 0, 0 };			// addr, cell width, cell height
+					tContextDesc m_ctx;
+					const u8* m_mapBytes { nullptr };	// m_ctx.map's bytes (nullptr with a map: everything denied)
+					u32 m_table[2] { 0, 0 };			// addr, count
+					tCached m_targetCache, m_sourceCache;
+					bool m_denied { false };
+					u32 m_errorRing { 0 };				// the ring's command being run: its offset
+					u32 m_errorList { 0 };				// in the list it called: the command's word offset
 					std::vector<u8> m_builtinFont;
 					i32 m_builtinCellWidth { 0 };
 					i32 m_builtinCellHeight { 0 };

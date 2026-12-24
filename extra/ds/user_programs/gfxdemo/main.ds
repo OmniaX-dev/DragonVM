@@ -1,0 +1,392 @@
+// gfxdemo: what the pixel mode and libgfx can do. Four pages, 1 to 4 (or Tab); Esc or q ends.
+//   1  Shapes: balls, a fan of triangles, lines and rings, all drawn by the GPU's commands
+//   2  Sprites: a sprite drawn once by the CPU, then copied by the GPU many times: one command for
+//      all of them (a SpriteBatch), on a checker board made once (a RectBatch)
+//   3  Plasma: every pixel computed by the CPU (by a thread on each core, up to 8), then copied to
+//      the screen by the GPU
+//   4  Paint: the mouse draws (left button), the right button clears, the chips choose the color
+// The top line shows the frames a second.
+#import("libstd")
+#import("libgfx")
+
+const BALLS: u32 = 24;
+const SPRITES: u32 = 40;
+const PLASMA_W: u32 = 256;
+const PLASMA_H: u32 = 160;
+const CHIPS: u32 = 8;
+const MAX_WORKERS: u32 = 8;					// the plasma's threads, main's included
+
+struct Mover {
+	var x: f32;
+	var y: f32;
+	var dx: f32;
+	var dy: f32;
+	var size: i32;
+	var color: u32;
+};
+
+var g_screen: gfx::Screen;
+var g_painter: gfx::Painter;
+var g_sprite: gfx::Surface;
+var g_plasma: gfx::Surface;
+var g_canvas: gfx::Surface;
+var g_movers: Mover[BALLS + SPRITES];
+var g_sine: i32[256];						// 0 .. 127
+var g_plasma_colors: u32[256];
+var g_chips: u32[CHIPS];
+var g_page: u32 = 1;
+var g_running: bool = true;
+var g_time: u32 = 0;						// frames so far
+var g_fps: u32 = 0;
+var g_paint_color: u32 = 0;
+var g_mouse_x: i32 = 0;
+var g_mouse_y: i32 = 0;
+var g_last_x: i32 = -1;
+var g_last_y: i32 = -1;
+var g_painting: bool = false;
+var g_board: gfx::RectBatch;				// the sprites' checker board, made once
+var g_sprite_batch: gfx::SpriteBatch;		// the sprites, moved each frame
+
+// The plasma's threads: main and the workers each do a band of rows of each frame. A frame: main
+// sets g_job (and wakes them), each worker does its band and counts itself in g_jobs_done.
+var g_workers: std::Thread[MAX_WORKERS];
+var g_worker_count: u32 = 1;				// the threads that compute (1: main alone)
+var g_job_mutex: std::Mutex;
+var g_job_start: std::CondVar;
+var g_job_end: std::CondVar;
+var g_job: u32 = 0;							// one more each frame
+var g_jobs_done: u32 = 0;
+var g_plasma_t: u32 = 0;
+var g_quit_workers: bool = false;
+
+sub main() -> i32 {
+	var r: i32 = g_screen.open();
+	if (r < 0) {
+		std::print("gfxdemo: the pixel mode isn't there: ", false);
+		std::print(std::error_name(r));
+		return 1;
+	}
+	setup();
+	var second: u32 = std::time::millis();
+	var frames: u32 = 0;
+	while (g_running) {
+		input();
+		draw();
+		g_painter.submit();
+		if (g_screen.present() < 0)
+			std::time::sleep(20);				// (not in the foreground: suspended, ...)
+		g_time++;
+		frames++;
+		var now: u32 = std::time::millis();
+		if (now - second >= 1000) {
+			g_fps = frames * 1000 / (now - second);
+			frames = 0;
+			second = now;
+		}
+	}
+	stop_workers();
+	g_painter.wait();
+	g_screen.close();
+	return 0;
+}
+
+// ---- The plasma's threads ----
+// The machine's cores: the cpu lines of /dev/stat.
+sub core_count() -> u32 {
+	var fd: i32 = std::fs::open("/dev/stat");
+	if (fd < 0)
+		return 1;
+	var text: u8[4096];
+	var n: i32 = std::fs::read(fd, &text[0], 4095);
+	std::fs::close(fd);
+	if (n <= 0)
+		return 1;
+	text[n] = 0;
+	var cores: u32 = 0;
+	var line_start: bool = true;
+	for (var i: i32 = 0; i < n; i++) {
+		if (line_start and i + 4 <= n and std::memcmp(cast<string>(&text[i]), "cpu ", 4) == 0)
+			cores++;
+		line_start = text[i] == '\n';
+	}
+	return cores == 0 ? 1 : cores;
+}
+
+sub start_workers() {
+	var wanted: u32 = std::math::min(core_count(), MAX_WORKERS);
+	g_worker_count = 1;
+	for (var k: u32 = 1; k < wanted; k++) {
+		if (g_workers[k].start(worker, k) != std::Ok)
+			break;
+		g_worker_count++;
+	}
+}
+sub stop_workers() {
+	g_job_mutex.lock();
+	g_quit_workers = true;
+	g_job_mutex.unlock();
+	g_job_start.notify_all();
+	for (var k: u32 = 1; k < g_worker_count; k++)
+		g_workers[k].join();
+}
+
+sub worker(var k: u32) -> i32 {
+	var seen: u32 = 0;
+	g_job_mutex.lock();
+	seen = g_job;
+	while (true) {
+		while (g_job == seen and not g_quit_workers)
+			g_job_start.wait(g_job_mutex);
+		if (g_quit_workers)
+			break;
+		seen = g_job;
+		g_job_mutex.unlock();
+		plasma_rows(k);
+		g_job_mutex.lock();
+		g_jobs_done++;
+		if (g_jobs_done == g_worker_count - 1)
+			g_job_end.notify_one();
+	}
+	g_job_mutex.unlock();
+	return 0;
+}
+
+// Band k of g_worker_count of the plasma's rows, at time g_plasma_t.
+sub plasma_rows(var k: u32) {
+	var first: u32 = k * PLASMA_H / g_worker_count;
+	var last: u32 = (k + 1) * PLASMA_H / g_worker_count;
+	var t: u32 = g_plasma_t;
+	for (var y: u32 = first; y < last; y++) {
+		var row: u32* = cast<u32*>(g_plasma.row(y));
+		var sy: i32 = g_sine[(y * 2 + t) & 255];
+		for (var x: u32 = 0; x < PLASMA_W; x++) {
+			var v: i32 = g_sine[(x + t) & 255] + sy + g_sine[(x + y + t / 2) & 255] + g_sine[(x * 3 - y + t * 2) & 255];
+			row[x] = g_plasma_colors[cast<u32>(v) & 255];
+		}
+	}
+}
+
+sub setup() {
+	var w: i32 = cast<i32>(g_screen.width());
+	var h: i32 = cast<i32>(g_screen.height());
+	for (var i: u32 = 0; i < 256; i++) {
+		var a: f32 = cast<f32>(i) * 6.2831853f / 256.0f;
+		g_sine[i] = cast<i32>((std::math::sin(a) + 1.0f) * 63.5f);
+		// The plasma's colors: blue, through purple and orange, to yellow and back.
+		var t: u32 = i < 128 ? i * 2 : (255 - i) * 2;
+		g_plasma_colors[i] = gfx::rgb(cast<u8>(t), cast<u8>(t * t / 400), cast<u8>(255 - t / 2));
+	}
+	for (var i: u32 = 0; i < BALLS + SPRITES; i++) {
+		var m: Mover* = &g_movers[i];
+		m->size = i < BALLS ? std::Random::get_i32(10, 40) : 32;
+		m->x = std::Random::get_f32(0.0f, cast<f32>(w - m->size));
+		m->y = std::Random::get_f32(40.0f, cast<f32>(h - m->size));
+		m->dx = std::Random::get_f32(-3.0f, 3.0f);
+		m->dy = std::Random::get_f32(-3.0f, 3.0f);
+		m->color = gfx::argb(std::Random::get_u8(140, 220), std::Random::get_u8(60, 255), std::Random::get_u8(60, 255), std::Random::get_u8(60, 255));
+	}
+	g_chips[0] = gfx::Colors.White;  g_chips[1] = gfx::Colors.Red;    g_chips[2] = gfx::Colors.Orange; g_chips[3] = gfx::Colors.Yellow;
+	g_chips[4] = gfx::Colors.Green;  g_chips[5] = gfx::Colors.Cyan;   g_chips[6] = gfx::Colors.Blue;   g_chips[7] = gfx::Colors.Magenta;
+	g_paint_color = g_chips[3];
+
+	// The sprite: a ball with soft edges (its alpha), a hole in the middle (the color key's color).
+	g_sprite.create(32, 32, gfx::Format.ARGB32);
+	for (var y: i32 = 0; y < 32; y++) {
+		for (var x: i32 = 0; x < 32; x++) {
+			var dx: i32 = x - 16;
+			var dy: i32 = y - 16;
+			var d: i32 = cast<i32>(std::math::sqrt(cast<f32>(dx * dx + dy * dy)) * 16.0f);	// 16ths of a pixel
+			var alpha: i32 = d < 13 * 16 ? 255 : (d < 16 * 16 ? (16 * 16 - d) * 255 / 48 : 0);
+			var light: i32 = 255 - (dx + dy + 32) * 3;
+			g_sprite.set_pixel(x, y, gfx::argb(cast<u8>(alpha), cast<u8>(std::math::max(light, 60)), cast<u8>(std::math::max(light - 60, 30)), 40));
+		}
+	}
+	g_plasma.create(PLASMA_W, PLASMA_H, gfx::Format.ARGB32);
+	g_canvas.create(g_screen.width(), g_screen.height(), gfx::Format.ARGB32);
+	g_painter.begin(g_canvas).clear(gfx::rgb(24, 24, 32));
+	// The checker board, so that the sprites' alpha shows; a sprite each (the Painter's source).
+	for (var y: i32 = 36; y < h; y += 32)
+		for (var x: i32 = (y / 32) % 2 * 32; x < w; x += 64)
+			g_board.add(x, y, 32, 32, gfx::rgb(28, 54, 40));
+	for (var i: u32 = BALLS; i < BALLS + SPRITES; i++)
+		g_sprite_batch.add(gfx::CurrentSource, 0, 0, 32, 32, cast<i32>(g_movers[i].x), cast<i32>(g_movers[i].y), gfx::BlitMode.Alpha);
+	start_workers();
+}
+
+// ---- The keyboard and the mouse ----
+sub input() {
+	var e: std::InputEvent;
+	while (std::read_input(e, 0) == std::Ok) {
+		if (e.kind == std::InputKinds.Text) {
+			var c: u32 = e.code;
+			if (c >= '1' and c <= '4')
+				g_page = c - '0';
+			else if (c == 'q' or c == 27)
+				g_running = false;
+			else if (c == 9)
+				g_page = g_page % 4 + 1;
+		}
+		else if (e.kind == std::InputKinds.KeyPressed and e.code == std::data::KeyCodes.Escape)
+			g_running = false;
+		else if (e.is_mouse()) {
+			g_mouse_x = cast<i32>(e.x);
+			g_mouse_y = cast<i32>(e.y);
+			if (e.kind == std::InputKinds.MousePressed and e.code == std::MouseButtons.Left) {
+				if (not pick_chip()) {
+					g_painting = true;
+					g_last_x = -1;
+				}
+			}
+			else if (e.kind == std::InputKinds.MouseReleased and e.code == std::MouseButtons.Left)
+				g_painting = false;
+			else if (e.kind == std::InputKinds.MousePressed and e.code == std::MouseButtons.Right and g_page == 4)
+				g_painter.begin(g_canvas).clear(gfx::rgb(24, 24, 32));
+			if (g_painting and g_page == 4)
+				paint();
+		}
+	}
+}
+
+// Paint: a thick line from where the mouse was, round at the ends.
+sub paint() {
+	if (g_mouse_y < 36)
+		return;
+	g_painter.begin(g_canvas);
+	if (g_last_x >= 0)
+		g_painter.line(g_last_x, g_last_y, g_mouse_x, g_mouse_y, g_paint_color, 8);
+	g_painter.fill_circle(g_mouse_x, g_mouse_y, 4, g_paint_color);
+	g_last_x = g_mouse_x;
+	g_last_y = g_mouse_y;
+}
+
+sub pick_chip() -> bool {
+	if (g_page != 4 or g_mouse_y < 38 or g_mouse_y >= 66)
+		return false;
+	var x0: i32 = cast<i32>(g_screen.width()) - cast<i32>(CHIPS) * 30 - 4;
+	if (g_mouse_x < x0)
+		return false;
+	var i: i32 = (g_mouse_x - x0) / 30;
+	if (i >= cast<i32>(CHIPS))
+		return false;
+	g_paint_color = g_chips[i];
+	return true;
+}
+
+// ---- The pages ----
+sub draw() {
+	g_painter.begin(g_screen.back());
+	if (g_page == 1) shapes();
+	else if (g_page == 2) sprites();
+	else if (g_page == 3) plasma();
+	else canvas();
+	header();
+}
+
+sub header() {
+	var w: i32 = cast<i32>(g_screen.width());
+	g_painter.blend(true).fill_rect(0, 0, w, 36, gfx::argb(200, 10, 12, 20)).blend(false);
+	const NAMES: string[] = { "Shapes", "Sprites", "Plasma", "Paint" };
+	var title: std::String = "gfxdemo  ";
+	title.add(g_page).add(" ").add(NAMES[g_page - 1]).add("   ").add(g_fps).add(" fps   1-4: pages, Esc: end");
+	g_painter.text(8, 5, title, gfx::Colors.White);
+}
+
+sub move(var m: Mover*) {
+	var w: f32 = cast<f32>(g_screen.width() - cast<u32>(m->size));
+	var h: f32 = cast<f32>(g_screen.height() - cast<u32>(m->size));
+	m->x += m->dx;
+	m->y += m->dy;
+	if (m->x < 0.0f) { m->x = 0.0f; m->dx = -m->dx; }
+	if (m->x > w) { m->x = w; m->dx = -m->dx; }
+	if (m->y < 36.0f) { m->y = 36.0f; m->dy = -m->dy; }
+	if (m->y > h) { m->y = h; m->dy = -m->dy; }
+}
+
+sub shapes() {
+	var w: i32 = cast<i32>(g_screen.width());
+	var h: i32 = cast<i32>(g_screen.height());
+	g_painter.clear(gfx::rgb(16, 20, 40));
+	// A fan of triangles that turns.
+	var cx: i32 = w / 2;
+	var cy: i32 = h / 2 + 18;
+	var radius: f32 = cast<f32>(std::math::min(w, h)) * 0.35f;
+	for (var i: u32 = 0; i < 12; i++) {
+		var a: f32 = cast<f32>(g_time) * 0.02f + cast<f32>(i) * 0.5236f;
+		var x1: i32 = cx + cast<i32>(std::math::cos(a) * radius);
+		var y1: i32 = cy + cast<i32>(std::math::sin(a) * radius);
+		var x2: i32 = cx + cast<i32>(std::math::cos(a + 0.26f) * radius);
+		var y2: i32 = cy + cast<i32>(std::math::sin(a + 0.26f) * radius);
+		g_painter.fill_triangle(cx, cy, x1, y1, x2, y2, i % 2 == 0 ? gfx::rgb(40, 60, 120) : gfx::rgb(30, 44, 90));
+	}
+	// Rings and lines.
+	for (var i: i32 = 1; i <= 4; i++)
+		g_painter.ellipse(cx - i * 30, cy - i * 30, i * 60, i * 60, gfx::rgb(70, 90, 160), 2);
+	for (var i: i32 = 0; i < 8; i++)
+		g_painter.line(0, 36 + i * (h - 36) / 8, w, h - i * (h - 36) / 8, gfx::argb(255, 60, 70, 110));
+	// The balls: blended.
+	g_painter.blend(true);
+	for (var i: u32 = 0; i < BALLS; i++) {
+		var m: Mover* = &g_movers[i];
+		move(m);
+		g_painter.fill_ellipse(cast<i32>(m->x), cast<i32>(m->y), m->size, m->size, m->color);
+	}
+	g_painter.blend(false);
+	g_painter.rect(4, 40, w - 8, h - 44, gfx::Colors.Gray, 2);
+}
+
+sub sprites() {
+	var h: i32 = cast<i32>(g_screen.height());
+	g_painter.clear(gfx::rgb(20, 40, 30));
+	g_painter.fill_rects(g_board);
+	// (The last frame is done: present() waited for it. So the batch may change now.)
+	for (var i: u32 = BALLS; i < BALLS + SPRITES; i++) {
+		var m: Mover* = &g_movers[i];
+		move(m);
+		g_sprite_batch.move(i - BALLS, cast<i32>(m->x), cast<i32>(m->y));
+	}
+	g_painter.source(g_sprite).blits(g_sprite_batch);
+	var label: std::String = "";
+	label.add(SPRITES).add(" sprites and ").add(g_board.size()).add(" squares: a command each batch, blended by their alpha");
+	g_painter.text(12, h - 34, label, gfx::Colors.White, 0, 1);
+}
+
+sub plasma() {
+	var w: i32 = cast<i32>(g_screen.width());
+	var start: u32 = std::time::millis();
+	// The workers' bands and main's (band 0), then until they're all done.
+	g_job_mutex.lock();
+	g_plasma_t = g_time * 3;
+	g_jobs_done = 0;
+	g_job++;
+	g_job_mutex.unlock();
+	g_job_start.notify_all();
+	plasma_rows(0);
+	g_job_mutex.lock();
+	while (g_jobs_done != g_worker_count - 1)
+		g_job_end.wait(g_job_mutex);
+	g_job_mutex.unlock();
+	var spent: u32 = std::time::millis() - start;
+	g_painter.clear(gfx::rgb(10, 10, 16));
+	var x0: i32 = (w - cast<i32>(PLASMA_W) * 2) / 2;
+	var y0: i32 = 60;
+	// Four copies: the GPU's blits cost the CPU nothing.
+	g_painter.draw(g_plasma, x0, y0).draw(g_plasma, x0 + cast<i32>(PLASMA_W), y0);
+	g_painter.draw(g_plasma, x0, y0 + cast<i32>(PLASMA_H)).draw(g_plasma, x0 + cast<i32>(PLASMA_W), y0 + cast<i32>(PLASMA_H));
+	g_painter.rect(x0 - 2, y0 - 2, cast<i32>(PLASMA_W) * 2 + 4, cast<i32>(PLASMA_H) * 2 + 4, gfx::Colors.Gray, 2);
+	var label: std::String = "";
+	label.add(PLASMA_W).add(" x ").add(PLASMA_H).add(" pixels by ").add(g_worker_count).add(g_worker_count == 1 ? " thread: " : " threads: ").add(spent).add(" ms");
+	g_painter.text(x0, y0 + cast<i32>(PLASMA_H) * 2 + 12, label, gfx::Colors.White);
+}
+
+sub canvas() {
+	var w: i32 = cast<i32>(g_screen.width());
+	g_painter.draw(g_canvas, 0, 0);
+	g_painter.text(12, cast<i32>(g_screen.height()) - 34, "Left button: paint   right button: clear", gfx::Colors.Gray);
+	var x0: i32 = w - cast<i32>(CHIPS) * 30 - 4;
+	for (var i: u32 = 0; i < CHIPS; i++) {
+		var x: i32 = x0 + cast<i32>(i) * 30;
+		g_painter.fill_rect(x, 40, 26, 24, g_chips[i]);
+		if (g_chips[i] == g_paint_color)
+			g_painter.rect(x - 2, 38, 30, 28, gfx::Colors.White, 2);
+	}
+}

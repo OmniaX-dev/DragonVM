@@ -1,0 +1,93 @@
+#import("libstd")
+#include(surface.ds)
+
+// What the GPU reads from the program's memory, as it is, many entries with one command (Painter's
+// surfaces(), fill_rects(), blits()). The GPU reads them after submit() returns: change or free one
+// only once the lists that use it are done (Painter::wait(), or Screen::present(), which waits).
+namespace gfx {
+	// Surfaces by number: Painter::surfaces(table), then begin_at(i), source_at(i), and a SpriteBatch's
+	// sprites. (Surfaces, not their pixels: a surface's pixels may change any time between lists.)
+	struct SurfaceTable {
+		priv var m_words: std::Vector<u32>;		// std::gpu::SurfaceEntryWords an entry
+
+		sub new() { }
+		priv sub new(var o: const ref SurfaceTable) { }		// (no copies)
+
+		// surface as the next entry: its number, or an error (NoMemory).
+		sub add(var surface: const ref Surface) -> i32 {
+			var index: u32 = this->size();
+			if (not this->m_words.resize((index + 1) * std::gpu::SurfaceEntryWords))
+				return std::SystemErrors.NoMemory;
+			this->set(index, surface);
+			return cast<i32>(index);
+		}
+		// Entry index is surface from now on (InvalidArgument: there is no such entry).
+		sub set(var index: u32, var surface: const ref Surface) -> i32 {
+			if (index >= this->size())
+				return std::SystemErrors.InvalidArgument;
+			var e: u32* = this->m_words.data() + index * std::gpu::SurfaceEntryWords;
+			e[0] = surface.address(); e[1] = surface.width(); e[2] = surface.height(); e[3] = surface.pitch(); e[4] = surface.format();
+			e[5] = 0; e[6] = 0; e[7] = 0;
+			return std::Ok;
+		}
+		sub clear() { this->m_words.resize(0); }
+		readonly inline sub size() -> u32 { return this->m_words.size() / std::gpu::SurfaceEntryWords; }
+		readonly inline sub address() -> u32 { return cast<u32>(this->m_words.data()); }
+	};
+
+	// Filled rectangles: Painter::fill_rects(batch) draws them all, in their order. Made once, it may be
+	// drawn many times.
+	struct RectBatch {
+		priv var m_words: std::Vector<u32>;		// std::gpu::RectEntryWords an entry
+
+		sub new() { }
+		priv sub new(var o: const ref RectBatch) { }
+
+		sub add(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> i32 {
+			var at: u32 = this->m_words.size();
+			if (not this->m_words.resize(at + std::gpu::RectEntryWords))
+				return std::SystemErrors.NoMemory;
+			var e: u32* = this->m_words.data() + at;
+			e[0] = cast<u32>(x); e[1] = cast<u32>(y); e[2] = cast<u32>(w); e[3] = cast<u32>(h); e[4] = color;
+			return std::Ok;
+		}
+		sub clear() { this->m_words.resize(0); }
+		readonly inline sub size() -> u32 { return this->m_words.size() / std::gpu::RectEntryWords; }
+		readonly inline sub address() -> u32 { return cast<u32>(this->m_words.data()); }
+	};
+
+	// Copies from surfaces (a SurfaceTable's, or the Painter's source()) to the target:
+	// Painter::blits(batch) draws them all, in their order. Sprites: clear() and add() each frame (after
+	// the last frame's present()), or move() the ones that moved.
+	const CurrentSource: u32 = 0xFFFF;			// add()'s surface: the Painter's source() (std::gpu::NoSource)
+	struct SpriteBatch {
+		priv var m_words: std::Vector<u32>;		// std::gpu::BlitEntryWords an entry
+
+		sub new() { }
+		priv sub new(var o: const ref SpriteBatch) { }
+
+		// From the table's surface number surface (CurrentSource: the Painter's source()), its
+		// rectangle sx, sy, w x h to dx, dy; mode and key as Painter::blit(). The sprite's number, or an
+		// error (NoMemory).
+		sub add(var surface: u32, var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32, var mode: u32 = 0, var key: u32 = 0) -> i32 {
+			var index: u32 = this->size();
+			if (not this->m_words.resize((index + 1) * std::gpu::BlitEntryWords))
+				return std::SystemErrors.NoMemory;
+			var e: u32* = this->m_words.data() + index * std::gpu::BlitEntryWords;
+			e[0] = (surface & 0xFFFF) | ((mode & 0xFF) << 16);
+			e[1] = cast<u32>(sx); e[2] = cast<u32>(sy); e[3] = cast<u32>(w); e[4] = cast<u32>(h);
+			e[5] = cast<u32>(dx); e[6] = cast<u32>(dy); e[7] = key;
+			return cast<i32>(index);
+		}
+		// Sprite index to dx, dy.
+		sub move(var index: u32, var dx: i32, var dy: i32) {
+			if (index >= this->size())
+				return;
+			var e: u32* = this->m_words.data() + index * std::gpu::BlitEntryWords;
+			e[5] = cast<u32>(dx); e[6] = cast<u32>(dy);
+		}
+		sub clear() { this->m_words.resize(0); }
+		readonly inline sub size() -> u32 { return this->m_words.size() / std::gpu::BlitEntryWords; }
+		readonly inline sub address() -> u32 { return cast<u32>(this->m_words.data()); }
+	};
+}

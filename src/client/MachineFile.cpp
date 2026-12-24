@@ -162,6 +162,10 @@ namespace dragon
 		get(document, "display.single_color.background", s.background);
 		get(document, "display.effects.crt", s.crt);
 		get(document, "display.effects.bloom", s.bloom);
+		get(document, "display.gpu.enabled", s.gpuEnabled);
+		get(document, "display.gpu.width", s.gpuWidth);
+		get(document, "display.gpu.height", s.gpuHeight);
+		get(document, "display.gpu.thread", s.gpuThread);
 		get(document, "serial.backend", s.serial);
 		get(document, "serial.device", s.serialDevice);
 		get(document, "network.mode", s.network);
@@ -234,6 +238,10 @@ namespace dragon
 		put(document, "display.single_color.background", text(s.background), text(standard.background));
 		put(document, "display.effects.crt", s.crt, false);
 		put(document, "display.effects.bloom", s.bloom, false);
+		put(document, "display.gpu.enabled", s.gpuEnabled, standard.gpuEnabled);
+		put(document, "display.gpu.width", s.gpuWidth, standard.gpuWidth);
+		put(document, "display.gpu.height", s.gpuHeight, standard.gpuHeight);
+		put(document, "display.gpu.thread", s.gpuThread, standard.gpuThread);
 		put(document, "serial.backend", s.serial.cpp_str(), standard.serial.cpp_str());
 		if (s.serialDevice == "")
 			erase(document, "serial.device");

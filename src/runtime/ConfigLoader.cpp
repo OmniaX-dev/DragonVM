@@ -7,6 +7,7 @@
 #include "ConfigLoader.hpp"
 #include "AppPaths.hpp"
 #include "../tools/HostCall.hpp"
+#include "../hardware/gpu/GPU.hpp"
 #include <ostd/vendor/nlohmann/json.hpp>
 
 // The machine file: JSON (with // and /* */ comments), described in other/info/dragon.html#vm-config.
@@ -282,7 +283,7 @@ namespace dragon
 			machine.error("disks", "at least one is needed: [ { \"file\": \"...\" } ]");
 		machine.section("disk_interface", { "block_size" }).integer("block_size", DefaultValues::MinDiskBlockSize, DefaultValues::MaxDiskBlockSize, config.disk_block_size);
 
-		const Section display = machine.section("display", { "columns", "rows", "redraw_rate", "single_color", "palette", "effects" });
+		const Section display = machine.section("display", { "columns", "rows", "redraw_rate", "single_color", "palette", "effects", "gpu" });
 		display.integer("columns", DefaultValues::MinScreenColumns, DefaultValues::MaxScreenColumns, config.screen_columns);
 		display.integer("rows", DefaultValues::MinScreenRows, DefaultValues::MaxScreenRows, config.screen_rows);
 		display.integer("redraw_rate", 1, 255, config.screen_redraw_rate_per_second);
@@ -293,6 +294,11 @@ namespace dragon
 		const Section effects = display.section("effects", { "crt", "bloom" });
 		effects.boolean("crt", config.crt_effect);
 		effects.boolean("bloom", config.bloom_effect);
+		const Section gpu = display.section("gpu", { "enabled", "width", "height", "thread" });
+		gpu.boolean("enabled", config.gpu_enabled);
+		gpu.integer("width", cast<i32>(hw::gpu::MinWidth), cast<i32>(hw::gpu::MaxWidth), config.gpu_width);
+		gpu.integer("height", cast<i32>(hw::gpu::MinHeight), cast<i32>(hw::gpu::MaxHeight), config.gpu_height);
+		gpu.boolean("thread", config.gpu_thread);
 
 		// What the serial port and the network are bound to is one text for the hardware
 		// ("midi:<device>", "folder:<path>": hw::bindSerialBackend, hw::bindNetworkBackend).

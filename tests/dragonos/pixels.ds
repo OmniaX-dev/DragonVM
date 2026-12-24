@@ -1,0 +1,260 @@
+// The pixel mode in the running DragonOS (/dev/video's pixel commands, the kernel's GPU ring,
+// libgfx): run_tests.sh puts this program in /home/test/pixels.drx and wingsh's config.w runs it
+// (wingsh gives it the foreground). The GPU draws and the CPU reads the pixels back.
+//     pixels            every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+//     pixels nogpu      on a machine without a GPU: GetPixelInfo says so, the rest is refused
+#import("libstd")
+#import("libgfx")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+
+// A list of raw words for Draw, for what the Painter wouldn't send.
+var g_words: u32[64];
+var g_count: u32 = 0;
+sub word(var w: u32) { g_words[g_count++] = w; }
+sub send(var fd: i32) -> i32 {
+	var list: std::video::DrawList = { cast<u32>(&g_words[0]), g_count * 4 };
+	g_count = 0;
+	return std::video::draw(fd, list);
+}
+// send(), then WaitDraw: its result (g_error: GetDrawError's, when it isn't Ok).
+var g_error: std::video::DrawError;
+sub run(var fd: i32) -> i32 {
+	var fence: i32 = send(fd);
+	if (fence <= 0)
+		return fence == 0 ? -1000 : fence;
+	var r: i32 = std::video::wait_draw(fd, cast<u32>(fence));
+	g_error.code = 0;
+	g_error.offset = 0;
+	if (r != std::Ok)
+		std::video::get_draw_error(fd, g_error);
+	return r;
+}
+sub refused(var fd: i32, var rv: i32, var code: u32, var offset: u32) -> bool {
+	var r: i32 = run(fd);
+	if (r == rv and g_error.code == code and g_error.offset == offset)
+		return true;
+	std::out.print("     (").print(r).print(", code ").print(g_error.code).print(" at ").print(g_error.offset).println(")");
+	return false;
+}
+sub clear_word(var color: u32) { word(std::gpu::header(std::gpu::Commands.Clear, 2)); word(color); }
+sub target(var address: u32, var w: u32, var h: u32, var pitch: u32, var format: u32) {
+	word(std::gpu::header(std::gpu::Commands.SetTarget, 6));
+	word(address); word(w); word(h); word(pitch); word(format);
+}
+
+// How many pixels of s have this color.
+sub count(var s: const ref gfx::Surface, var color: u32) -> u32 {
+	var n: u32 = 0;
+	for (var y: i32 = 0; y < cast<i32>(s.height()); y++)
+		for (var x: i32 = 0; x < cast<i32>(s.width()); x++)
+			if (s.get_pixel(x, y) == color)
+				n++;
+	return n;
+}
+
+sub no_gpu() -> i32 {
+	var fd: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	var info: std::video::PixelInfo;
+	info.available = 7;
+	check(std::video::get_pixel_info(fd, info) == std::Ok and info.available == 0 and info.max_width == 0, "no GPU: GetPixelInfo says so");
+	var screen: gfx::Screen;
+	check(screen.open() == std::FileErrors.NotSupported, "no GPU: Screen::open, NotSupported");
+	var s: gfx::Surface;
+	s.create(16, 16);
+	var frame: std::video::PixelFrame = { s.address(), 16, 16, s.pitch(), gfx::Format.ARGB32, 0, 0 };
+	check(std::video::present_pixels(fd, frame) == std::FileErrors.NotSupported, "no GPU: PresentPixels, NotSupported");
+	var p: gfx::Painter;
+	p.begin(s).clear(gfx::Colors.Red);
+	check(p.submit() == std::FileErrors.NotSupported, "no GPU: Draw, NotSupported");
+	check(std::video::wait_draw(fd, 1) == std::FileErrors.NotSupported, "no GPU: WaitDraw, NotSupported");
+	std::out.print("failures: ").print(g_fail).println("");
+	return 0;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc >= 1) {
+		var mode: std::String = cast<string>(argv[0]);
+		if (mode == "nogpu")
+			return no_gpu();
+		if (mode == "done") {
+			debug_print("DRAGONOS-TEST-DONE");
+			return 0;
+		}
+		return 1;
+	}
+	var fd: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+	check(fd >= 0, "open /dev/video");
+
+	// 1. What the card has (the test machine: no display.gpu, so 640 x 480)
+	var info: std::video::PixelInfo;
+	check(std::video::get_pixel_info(fd, info) == std::Ok and info.available == 1 and info.version == std::gpu::Version, "GetPixelInfo: a GPU, version 2");
+	check(info.max_width == 1024 and info.max_height == 768 and info.width == 640 and info.height == 480, "GetPixelInfo: 1024 x 768 at most, 640 x 480 preferred");
+	check(info.shown_by == 0, "the text is shown");
+
+	// 2. A surface of its own, drawn by the GPU, read by the CPU
+	var s: gfx::Surface;
+	check(s.create(64, 48) == std::Ok and s.valid() and s.pitch() == 256 and s.get_pixel(5, 5) == 0, "Surface::create: 64 x 48 ARGB32, cleared");
+	var p: gfx::Painter;
+	var fence: i32 = p.begin(s).clear(gfx::Colors.Blue).fill_rect(10, 10, 20, 10, gfx::Colors.Red).submit();
+	check(fence > 0, "Painter::submit: a fence");
+	check(std::video::wait_draw(fd, cast<u32>(fence)) == std::Ok, "WaitDraw");
+	check(count(s, gfx::Colors.Red) == 200 and count(s, gfx::Colors.Blue) == 64 * 48 - 200, "Clear and FillRect: their pixels");
+	p.line(0, 47, 63, 47, gfx::Colors.Green).pixel(63, 0, gfx::Colors.Yellow).wait();
+	check(count(s, gfx::Colors.Green) == 64 and s.get_pixel(63, 0) == gfx::Colors.Yellow, "Line and Pixels");
+	p.fill_ellipse(0, 0, 64, 48, gfx::Colors.White).wait();
+	check(s.get_pixel(32, 24) == gfx::Colors.White and s.get_pixel(0, 0) == gfx::Colors.Blue, "FillEllipse: inside, not the corners");
+	p.clip(0, 0, 32, 48).clear(gfx::Colors.Black).no_clip().wait();
+	check(s.get_pixel(31, 3) == gfx::Colors.Black and s.get_pixel(32, 3) != gfx::Colors.Black, "SetClip");
+	p.clear(gfx::Colors.Black).blend(true).fill_rect(0, 0, 64, 48, gfx::argb(128, 255, 255, 255)).blend(false).wait();
+	var mixed: u32 = s.get_pixel(1, 1);
+	check((mixed >> 16 & 0xFF) >= 126 and (mixed >> 16 & 0xFF) <= 129, "Blend: half white on black");
+	p.clear(gfx::Colors.Black).text(0, 0, "A", gfx::Colors.White).wait();
+	var ink: u32 = 0;
+	for (var y: i32 = 0; y < cast<i32>(gfx::FontHeight); y++)
+		for (var x: i32 = 0; x < cast<i32>(gfx::FontWidth); x++)
+			if (s.get_pixel(x, y) == gfx::Colors.White)
+				ink++;
+	check(ink > 10 and count(s, gfx::Colors.White) == ink, "Text: the screen's font, in its cell");
+
+	// 3. Copies: Blit with a color key, CopyRect
+	var sprite: gfx::Surface;
+	sprite.create(16, 16);
+	sprite.fill(gfx::Colors.Magenta);
+	sprite.set_pixel(8, 8, gfx::Colors.Cyan);
+	p.clear(gfx::Colors.Black).draw(sprite, 4, 4, gfx::BlitMode.ColorKey, gfx::Colors.Magenta).wait();
+	check(count(s, gfx::Colors.Cyan) == 1 and s.get_pixel(12, 12) == gfx::Colors.Cyan and count(s, gfx::Colors.Magenta) == 0, "Blit: ColorKey");
+	p.copy_rect(0, 0, 32, 32, 32, 16).wait();
+	check(s.get_pixel(44, 28) == gfx::Colors.Cyan, "CopyRect");
+
+	// 4. A long list: sent on the way, the target kept
+	for (var i: u32 = 0; i < 3000; i++)
+		p.pixel(cast<i32>(i % 64), cast<i32>(i / 64), gfx::Colors.Orange);
+	check(p.wait() == std::Ok and count(s, gfx::Colors.Orange) == 3000, "3000 Pixels commands: all drawn");
+
+	// 5. Batches, a surface table, a list of the program's own (Call)
+	var table: gfx::SurfaceTable;
+	check(table.add(s) == 0 and table.add(sprite) == 1 and table.size() == 2, "SurfaceTable: add");
+	var rects: gfx::RectBatch;
+	for (var i: i32 = 0; i < 8; i++)
+		rects.add(i * 8, 0, 4, 4, gfx::Colors.Red);
+	var sprites: gfx::SpriteBatch;
+	sprites.add(1, 0, 0, 16, 16, 0, 16, gfx::BlitMode.ColorKey, gfx::Colors.Magenta);
+	sprites.add(1, 0, 0, 16, 16, 20, 16, gfx::BlitMode.ColorKey, gfx::Colors.Magenta);
+	sprites.add(gfx::CurrentSource, 0, 0, 4, 4, 40, 40);
+	var red: gfx::Surface;
+	red.create(4, 4);
+	red.fill(gfx::Colors.Red);
+	check(p.surfaces(table).begin_at(0).clear(gfx::Colors.Black).fill_rects(rects).source(red).blits(sprites).wait() == std::Ok, "fill_rects, blits: drawn");
+	check(count(s, gfx::Colors.Cyan) == 2 and s.get_pixel(28, 24) == gfx::Colors.Cyan and count(s, gfx::Colors.Red) == 8 * 16 + 16, "fill_rects and blits: their pixels");
+	sprites.move(0, 40, 0);
+	check(p.blits(sprites).wait() == std::Ok and s.get_pixel(48, 8) == gfx::Colors.Cyan, "SpriteBatch::move");
+	var own: std::Vector<u32>;
+	own.push(std::gpu::header(std::gpu::Commands.Clear, 2)); own.push(gfx::Colors.Gray);
+	check(p.begin(s).call(own).fill_rect(0, 0, 1, 1, gfx::Colors.Green).wait() == std::Ok, "Painter::call");
+	check(count(s, gfx::Colors.Gray) == 64 * 48 - 1 and s.get_pixel(0, 0) == gfx::Colors.Green, "Painter::call: its commands, then the Painter's");
+	check(p.begin(sprite).surfaces(table).begin_at(5).clear(gfx::Colors.White).wait() == std::SystemErrors.InvalidArgument, "begin_at past the table: InvalidArgument");
+	check(std::video::get_draw_error(fd, g_error) == std::Ok and g_error.code == std::gpu::Errors.BadIndex and count(s, gfx::Colors.White) == 0, "GetDrawError: BadIndex");
+	check(p.begin(s).clear(gfx::Colors.Black).wait() == std::Ok, "the next wait: Ok again");
+
+	// 6. What the GPU refuses (each command alone: the others run), and what the kernel does
+	target(0, 0, 0, 0, 0); clear_word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.BadSurface, 6), "address 0 with nothing presented: BadSurface");
+	clear_word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.BadSurface, 0), "no SetTarget, nothing presented: BadSurface");
+	target(0x1000, 16, 16, 64, 1); clear_word(0);
+	check(refused(fd, std::SystemErrors.BadAddress, std::gpu::Errors.NoAccess, 6), "a target the process doesn't have: BadAddress");
+	target(cast<u32>(gfx::surface_words), 1, 1, 4, 1); clear_word(0);
+	check(refused(fd, std::SystemErrors.BadAddress, std::gpu::Errors.NoAccess, 6), "a target in a shared library's code (read only): BadAddress");
+	target(s.address(), 64, 48, 0, 1);
+	word(std::gpu::header(std::gpu::Commands.SetSource, 6)); word(cast<u32>(check)); word(1); word(1); word(4); word(1);
+	word(std::gpu::header(std::gpu::Commands.Blit, 9)); word(0); word(0); word(1); word(1); word(0); word(0); word(0); word(0);
+	check(run(fd) == std::Ok, "a source in the program's code: it may be read");
+	target(s.address(), 64, 48, 0, 1); word(std::gpu::header(1, 2)); word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.Privileged, 6), "Fence: Privileged");
+	target(s.address(), 64, 48, 0, 1); word(std::gpu::header(6, 2)); word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.Privileged, 6), "Flip: Privileged");
+	word(std::gpu::header(7, 8)); for (var i: u32 = 0; i < 7; i++) word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.Privileged, 0), "SetContext: Privileged");
+	target(s.address(), 64, 48, 0, 1); word(std::gpu::header(0x7F, 1));
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.UnknownCommand, 6), "an unknown command");
+	target(s.address(), 64, 48, 0, 1); word(std::gpu::header(std::gpu::Commands.FillRect, 3)); word(0); word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.TooShort, 6), "a command too short");
+	target(s.address(), 64, 48, 0, 1); word(std::gpu::header(std::gpu::Commands.Clear, 9)); word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.Truncated, 6), "a command longer than the list");
+	target(s.address(), 64, 48, 0, 1);
+	word(std::gpu::header(std::gpu::Commands.Blit, 9)); for (var i: u32 = 0; i < 8; i++) word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.BadSurface, 6), "Blit without SetSource");
+	target(s.address(), 65, 48, 256, 1); clear_word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.BadSurface, 6), "a pitch too small");
+	target(s.address(), 64, 48, 0, 1);
+	word(std::gpu::header(std::gpu::Commands.FillRectList, 3)); word(0x1000); word(4);
+	check(refused(fd, std::SystemErrors.BadAddress, std::gpu::Errors.NoAccess, 6), "FillRectList: entries the process doesn't have");
+	word(std::gpu::header(std::gpu::Commands.Call, 3)); word(0x1000); word(4);
+	check(refused(fd, std::SystemErrors.BadAddress, std::gpu::Errors.NoAccess, 0), "Call: a list the process doesn't have");
+	word(std::gpu::header(std::gpu::Commands.Call, 3)); word(cast<u32>(&g_words[0])); word(3);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.CallTooDeep, 0), "a list that calls itself: CallTooDeep");
+	var bad: std::video::DrawList = { cast<u32>(&g_words[0]), 6 };
+	check(std::video::draw(fd, bad) == std::SystemErrors.InvalidArgument, "a list that isn't whole words: refused (by the kernel)");
+	bad.commands = 0x1000; bad.size = 8;
+	check(std::video::draw(fd, bad) == std::SystemErrors.BadAddress, "a list the process doesn't have: refused (by the kernel)");
+	// The commands before and after a refused one are drawn; the first error is the one told
+	target(s.address(), 64, 48, 0, 1); clear_word(gfx::Colors.Gray); word(std::gpu::header(0x7F, 1));
+	word(std::gpu::header(std::gpu::Commands.FillRect, 6)); word(0); word(0); word(2); word(2); word(gfx::Colors.Red);
+	word(std::gpu::header(std::gpu::Commands.FillRect, 3)); word(0); word(0);
+	check(refused(fd, std::SystemErrors.InvalidArgument, std::gpu::Errors.UnknownCommand, 8), "two errors: the first is told");
+	check(count(s, gfx::Colors.Gray) == 64 * 48 - 4 and count(s, gfx::Colors.Red) == 4, "the commands before and after a refused one: drawn");
+	check(std::video::wait_draw(fd) == std::Ok, "WaitDraw again: Ok (the error was told)");
+	red.destroy();
+
+	// 7. On the screen: a Screen with two frames
+	var bad_frame: std::video::PixelFrame = { s.address(), 8, 8, 0, 1, 0, 0 };
+	check(std::video::present_pixels(fd, bad_frame) == std::SystemErrors.InvalidArgument, "PresentPixels 8 x 8: refused");
+	bad_frame.width = 64; bad_frame.height = 48; bad_frame.flags = 0x80;
+	check(std::video::present_pixels(fd, bad_frame) == std::SystemErrors.InvalidArgument, "PresentPixels, an unknown flag: refused");
+	bad_frame.flags = 0; bad_frame.width = 1024; bad_frame.height = 768;
+	check(std::video::present_pixels(fd, bad_frame) == std::SystemErrors.BadAddress, "PresentPixels past the surface: BadAddress");
+	var screen: gfx::Screen;
+	check(screen.open(2000, 100) == std::SystemErrors.InvalidArgument, "Screen 2000 x 100: refused");
+	check(screen.open() == std::Ok and screen.width() == 640 and screen.height() == 480, "Screen::open: 640 x 480");
+	check(std::video::get_pixel_info(fd, info) == std::Ok and info.shown_by == cast<u32>(std::get_pid()), "its pixels are shown");
+	var vsync: u32 = std::video::vsync_count(fd);
+	check(screen.wait_vsync() == std::Ok and std::video::vsync_count(fd) != vsync, "WaitVSync");
+	var front: u32 = screen.front().address();
+	p.begin(screen.back()).clear(gfx::Colors.Green).wait();
+	check(screen.present() == std::Ok and screen.front().address() != front and screen.back().address() == front, "present: the frames change places");
+	check(screen.front().get_pixel(320, 240) == gfx::Colors.Green, "the shown frame has the drawing");
+	// Address 0: the frame presented last
+	target(0, 0, 0, 0, 0); word(std::gpu::header(std::gpu::Commands.FillRect, 6)); word(0); word(0); word(2); word(2); word(gfx::Colors.Red);
+	var r: i32 = run(fd);
+	check(r == std::Ok and screen.front().get_pixel(1, 1) == gfx::Colors.Red and screen.back().get_pixel(1, 1) != gfx::Colors.Red, "SetTarget 0: the presented frame");
+	// Indexed8, its palette
+	screen.close();
+	check(std::video::get_pixel_info(fd, info) == std::Ok and info.shown_by == 0, "Screen::close: the text again");
+	check(screen.open(320, 200, gfx::Format.Indexed8, 1) == std::Ok and screen.format() == gfx::Format.Indexed8 and screen.back().pitch() == 320, "Screen: 320 x 200 Indexed8, one frame");
+	var colors: std::Vector<u32>;
+	colors.push(gfx::rgb(1, 2, 3));
+	check(screen.set_palette(colors, 200) == std::Ok, "set_palette");
+	p.begin(screen.back()).fill_rect(0, 0, 10, 10, 200).wait();
+	check(screen.back().get_pixel(5, 5) == 200 and screen.present() == std::Ok, "Indexed8: the palette's number");
+	// The frames freed: the GPU goes on with other surfaces
+	screen.close();
+	var surface_after: gfx::Surface;
+	check(surface_after.create(16, 16) == std::Ok, "a surface after the screen closed");
+	p.begin(surface_after).clear(gfx::Colors.White).wait();
+	check(count(surface_after, gfx::Colors.White) == 256, "the GPU still draws");
+	surface_after.destroy();
+	sprite.destroy();
+	s.destroy();
+
+	std::out.print("failures: ").print(g_fail).println("");
+	return 0;
+}

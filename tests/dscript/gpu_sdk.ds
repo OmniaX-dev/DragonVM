@@ -1,0 +1,68 @@
+// dragon-sdk's GPU helpers (gpu.ds: the registers, dr::GPURing and its fences) with libcore's
+// std::gpu commands, on surfaces in the program's memory (drun runs the commands at once).
+// expect-rv: 0
+#include(check.ds)
+#import("dragon-sdk")
+
+const W: u32 = 64;
+const H: u32 = 48;
+var g_surface: u32[64 * 48];
+var g_ring: u32[64];					// 256 bytes: the long run below goes round it many times
+
+inline sub pixel(var x: u32, var y: u32) -> u32 { return g_surface[y * W + x]; }
+sub count(var color: u32) -> u32 {
+	var n: u32 = 0;
+	for (var i: u32 = 0; i < W * H; i++)
+		if (g_surface[i] == color)
+			n++;
+	return n;
+}
+sub put(var ring: dr::GPURing*, var command: u32, var words: u32) { dr::gpu_ring_put(ring, std::gpu::header(command, words)); }
+
+sub main() -> i32 {
+	check(1, dr::gpu_available());
+	check(2, *cast<u32*>(dr::GPURegisters.Version) == std::gpu::Version);
+	check(3, *cast<u32*>(dr::GPURegisters.MaxSize) == ((1024u << 16) | 768));
+	check(4, dr::gpu_preferred_width() >= 16 and dr::gpu_preferred_height() >= 16);
+	check(5, dr::vga_is_valid_video_mode(dr::VGAVideoModes.Pixels));
+
+	var ring: dr::GPURing;
+	dr::gpu_ring_init(&ring, cast<u32>(&g_ring[0]), sizeof(g_ring));
+	check(10, ring.size == 256 and ring.head == 0 and dr::gpu_ring_room(&ring) == 63);
+
+	// A target, a clear and a rectangle, then a fence
+	put(&ring, std::gpu::Commands.SetTarget, 6);
+	dr::gpu_ring_put(&ring, cast<u32>(&g_surface[0])); dr::gpu_ring_put(&ring, W); dr::gpu_ring_put(&ring, H);
+	dr::gpu_ring_put(&ring, 0); dr::gpu_ring_put(&ring, std::video::PixelFormats.ARGB32);
+	put(&ring, std::gpu::Commands.Clear, 2); dr::gpu_ring_put(&ring, 0xFF000080);
+	put(&ring, std::gpu::Commands.FillRect, 6);
+	dr::gpu_ring_put(&ring, 4); dr::gpu_ring_put(&ring, 4); dr::gpu_ring_put(&ring, 8); dr::gpu_ring_put(&ring, 2); dr::gpu_ring_put(&ring, 0xFFFF0000);
+	check(11, dr::gpu_ring_room(&ring) == 63 - 14);				// (not sent yet)
+	var fence: u32 = dr::gpu_ring_fence(&ring);
+	dr::gpu_wait_fence(fence);
+	check(12, dr::gpu_fence_done(fence) and not dr::gpu_fence_done(fence + 1));
+	check(13, count(0xFFFF0000) == 16 and count(0xFF000080) == W * H - 16 and pixel(4, 4) == 0xFFFF0000);
+	check(14, (*cast<u32*>(dr::GPURegisters.Status) & dr::GPUStatus.Error) == 0);
+
+	// 200 pixels, one command each: past the ring's end, and full, again and again
+	for (var i: u32 = 0; i < 200; i++) {
+		put(&ring, std::gpu::Commands.Pixels, 3);
+		dr::gpu_ring_put(&ring, 0xFF00FF00);
+		dr::gpu_ring_put(&ring, ((i % W) << 16) | (10 + i / W));
+	}
+	fence = dr::gpu_ring_fence(&ring);
+	dr::gpu_wait_fence(fence);
+	check(20, count(0xFF00FF00) == 200 and pixel(0, 10) == 0xFF00FF00 and pixel(7, 13) == 0xFF00FF00);
+	check(21, *cast<u32*>(dr::GPURegisters.RingTail) == ring.head);
+
+	// An error: the GPU says which command, the next ones still run
+	put(&ring, 0x7F, 1);
+	put(&ring, std::gpu::Commands.Clear, 2); dr::gpu_ring_put(&ring, 0xFF123456);
+	dr::gpu_wait_fence(dr::gpu_ring_fence(&ring));
+	check(30, (*cast<u32*>(dr::GPURegisters.Status) & dr::GPUStatus.Error) != 0);
+	check(31, *cast<u32*>(dr::GPURegisters.ErrorCode) == dr::GPUErrors.UnknownCommand);
+	check(32, count(0xFF123456) == W * H);
+	*cast<u32*>(dr::GPURegisters.Status) = 0;
+	check(33, (*cast<u32*>(dr::GPURegisters.Status) & dr::GPUStatus.Error) == 0);
+	return result();
+}

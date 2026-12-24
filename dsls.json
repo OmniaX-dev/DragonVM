@@ -4,7 +4,8 @@
 		"-L", "extra/ds/machine/dragon-sdk/lib",
 		"-L", "extra/ds/libs/libstd/lib",
 	  "-L", "extra/ds/libs/dcurses/lib",
-	  "-L", "extra/ds/libs/lumen/lib"],
+	  "-L", "extra/ds/libs/lumen/lib",
+	  "-L", "extra/ds/libs/libgfx/lib"],
 	"files": {
 		"extra/ds/machine/bios/entry.ds": ["--rom"]
 	}

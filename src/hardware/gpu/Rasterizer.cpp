@@ -89,8 +89,9 @@ namespace dragon
 			{
 				static const std::array<u32, 256> palette = [](void) {
 					std::array<u32, 256> p {};
-					static const u32 standard[16] = { 0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xC0C0C0,
-													  0x808080, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF };
+					// The machine's own 16 (the text modes': data::BiosVideoDefaultPalette, libcore's std::video::Colors).
+					static const u32 standard[16] = { 0x000000, 0x9D9D9D, 0xFFFFFF, 0xBE2633, 0xE06F8B, 0x493C2B, 0xA46422, 0xEB8931,
+													  0xF7E26B, 0x2F502A, 0x44891A, 0xA3CE27, 0x1B2632, 0x005784, 0x31A2F2, 0xB2DCEF };
 					for (u32 i = 0; i < 16; i++)
 						p[i] = 0xFF000000 | standard[i];
 					static const u32 levels[6] = { 0, 95, 135, 175, 215, 255 };

@@ -121,6 +121,10 @@ namespace dragon
 			static bool startParallelCores(u32 clockRate);
 			// Stops and joins them (nothing if they don't run).
 			static void stopParallelCores(void);
+			// dvm: the GPU's commands on a thread of their own (display.gpu.thread), with the cores in
+			// parallel or not. The RAM's dirty pages aren't tracked while it runs (as with the cores).
+			static void startGPUThread(void);
+			static void stopGPUThread(void);
 			inline static bool parallelCores(void) { return s_parallel; }
 			// CPU control StartCore: core starts at ip with SP sp and a kernel stack of stackSize
 			// bytes below it (its KernelStackTop / KernelStackSize). With parallel cores its thread

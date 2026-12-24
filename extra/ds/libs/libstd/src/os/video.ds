@@ -57,4 +57,24 @@ namespace std::video {
 	//     }
 	// An error (a bad fd) comes back as a negative number cast to u32: check the fd once, at the start.
 	inline sub vsync_count(var fd: i32) -> u32 { return cast<u32>(std::fs::ioctl(fd, Commands.GetVSyncCount)); }
+	// Sleeps until the next screen redraw (any /dev/video fd).
+	inline sub wait_vsync(var fd: i32) -> i32 { return std::fs::ioctl(fd, Commands.WaitVSync); }
+
+	// The pixel mode (see system.ds; libgfx builds on these). Whether the machine has it, and its sizes.
+	inline sub get_pixel_info(var fd: i32, var out: ref PixelInfo) -> i32 { return std::fs::ioctl(fd, Commands.GetPixelInfo, cast<u32>(&out)); }
+	// The screen shows frame's pixels while this process is in the foreground.
+	inline sub present_pixels(var fd: i32, var frame: const ref PixelFrame) -> i32 { return std::fs::ioctl(fd, Commands.PresentPixels, cast<u32>(&frame)); }
+	// The pixels at that address aren't to be shown any more (before their memory is freed).
+	inline sub pixels_gone(var fd: i32, var pixels: u32) -> i32 {
+		var gone: PixelFrame = { pixels, 0, 0, 0, 0, 0, 0 };
+		return std::fs::ioctl(fd, Commands.PresentPixels, cast<u32>(&gone));
+	}
+	// GPU commands (std::gpu) to run, from where they are (they, and what they name, stay as they are
+	// until the fence is done): the list's fence (> 0), or an error.
+	inline sub draw(var fd: i32, var list: const ref DrawList) -> i32 { return std::fs::ioctl(fd, Commands.Draw, cast<u32>(&list)); }
+	// Until the GPU has done the list with this fence (0: this process's last). Then the first error
+	// of this process's lists since the last time (BadAddress, InvalidArgument): get_draw_error says
+	// which command and why.
+	inline sub wait_draw(var fd: i32, var fence: u32 = 0) -> i32 { return std::fs::ioctl(fd, Commands.WaitDraw, fence); }
+	inline sub get_draw_error(var fd: i32, var out: ref DrawError) -> i32 { return std::fs::ioctl(fd, Commands.GetDrawError, cast<u32>(&out)); }
 }

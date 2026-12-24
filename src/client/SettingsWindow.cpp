@@ -358,6 +358,13 @@ namespace dragon
 		l_check(m_bloom, "Glow (bloom)");
 		display.row("", m_crt, 260, "They need a graphics card with shaders.");
 		display.beside(m_bloom, 270, 150);
+		display.heading("Pixel mode");
+		l_check(m_gpuEnabled, "A GPU: programs draw pixels", true);
+		l_check(m_gpuThread, "On a thread of its own");
+		display.row("", m_gpuEnabled, 260, "Its own thread: the processor goes on while it draws.");
+		display.beside(m_gpuThread, 270, 200);
+		display.row("Width, height", m_gpuWidth, 70, "Until a program chooses: from 16 x 16 to 1024 x 768.");
+		display.beside(m_gpuHeight, 80, 70);
 
 		auto& serial = l_page(eSettingsPage::Serial);
 		serial.heading("Serial port");
@@ -473,6 +480,10 @@ namespace dragon
 		m_background.setColor(s.background);
 		m_crt.setChecked(s.crt);
 		m_bloom.setChecked(s.bloom);
+		m_gpuEnabled.setChecked(s.gpuEnabled);
+		m_gpuThread.setChecked(s.gpuThread);
+		m_gpuWidth.setText(String("").add(s.gpuWidth));
+		m_gpuHeight.setText(String("").add(s.gpuHeight));
 		m_serial.setSelectedItem(s.serial == "midi" ? 1 : 0);
 		load_devices();
 		m_network.setSelectedItem(s.network == "on" ? 1 : s.network == "folder" ? 2 : 0);
@@ -552,6 +563,10 @@ namespace dragon
 		s.background = m_background.getColor();
 		s.crt = m_crt.isChecked();
 		s.bloom = m_bloom.isChecked();
+		s.gpuEnabled = m_gpuEnabled.isChecked();
+		s.gpuThread = m_gpuThread.isChecked();
+		if (!l_number(m_gpuWidth, s.gpuWidth) || !l_number(m_gpuHeight, s.gpuHeight))
+			return l_wrong(eSettingsPage::Display, "The pixel mode's width and height aren't numbers.");
 		const i32 device = m_device.getSelectedEntry().id;
 		s.serial = m_serial.getSelectedEntry().id == 1 ? "midi" : "none";
 		if (device >= 0 && device < cast<i32>(m_devices.size()))
@@ -662,6 +677,9 @@ namespace dragon
 		m_filePath.enable(false);
 		m_cores.enable(m_model.getSelectedEntry().id == 1);
 		m_parallel.enable(m_model.getSelectedEntry().id == 1);
+		m_gpuThread.enable(m_gpuEnabled.isChecked());
+		m_gpuWidth.enable(m_gpuEnabled.isChecked());
+		m_gpuHeight.enable(m_gpuEnabled.isChecked());
 		if (m_model.getSelectedEntry().id != 1)
 			m_cores.setText("1");
 		m_bios.enable(m_ownBios.isChecked());

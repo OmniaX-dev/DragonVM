@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: libcore
-version: 0.8.0-1
+version: 0.9.0-1
 summary: The base library: conversions, bit fields, dates, and the system's numbers
 install: lib/libcore.drl -> /lib/libcore.drl
 install: lib/guest/libcore.dlib -> /lib/libcore.dlib

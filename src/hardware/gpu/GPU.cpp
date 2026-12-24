@@ -11,7 +11,12 @@ namespace dragon
 			namespace
 			{
 				inline u32 get32(const u8* p) { return (static_cast<u32>(p[0]) << 24) | (static_cast<u32>(p[1]) << 16) | (static_cast<u32>(p[2]) << 8) | static_cast<u32>(p[3]); }
+				inline void put32(u8* p, u32 v) { p[0] = static_cast<u8>(v >> 24); p[1] = static_cast<u8>(v >> 16); p[2] = static_cast<u8>(v >> 8); p[3] = static_cast<u8>(v); }
 				inline constexpr u32 MaxRingSize = 16u * 1024 * 1024;
+				inline constexpr u32 MaxListWords = 4u * 1024 * 1024;		// a Call's list: 16 MiB
+				inline constexpr u32 MaxListEntries = 1024 * 1024;			// FillRectList, BlitList
+				inline constexpr u32 MaxTableEntries = 65535;
+				inline constexpr u32 TableEntryBytes = 32;
 				// The most a surface may be in each direction (a surface is any block of RAM, not only a screen).
 				inline constexpr u32 MaxSurfaceSide = 16384;
 
@@ -27,6 +32,11 @@ namespace dragon
 						case tCommands::SetSource: return 6;
 						case tCommands::SetFont: return 4;
 						case tCommands::Flip: return 2;
+						case tCommands::SetContext: return 8;
+						case tCommands::Call: return 3;
+						case tCommands::SetSurfaces: return 3;
+						case tCommands::FillRectList: return 3;
+						case tCommands::BlitList: return 3;
 						case tCommands::Clear: return 2;
 						case tCommands::FillRect: return 6;
 						case tCommands::Rect: return 7;
@@ -64,21 +74,41 @@ namespace dragon
 
 
 
+			void GPU::configure(const tConfig& config)
+			{
+				m_config = config;
+				m_config.width = std::clamp(config.width, MinWidth, MaxWidth);
+				m_config.height = std::clamp(config.height, MinHeight, MaxHeight);
+			}
+
+
+
 			// ===================================================== REGISTERS =====================================================
 			u32 GPU::readRegister(u32 offset) const
 			{
-				if (!owns(offset))
+				if (!owns(offset) || !m_config.enabled)
 					return 0;
-				return reg(offset & ~3u);
+				switch (offset & ~3u)
+				{
+					case tRegisters::Id: return IdValue;
+					case tRegisters::Version: return VersionValue;
+					case tRegisters::MaxSize: return (MaxWidth << 16) | MaxHeight;
+					case tRegisters::PreferredSize: return (m_config.width << 16) | m_config.height;
+					default: return reg(offset & ~3u);
+				}
 			}
 
 			void GPU::writeRegister(u32 offset, u32 value)
 			{
-				if (!owns(offset))
+				if (!owns(offset) || !m_config.enabled)
 					return;
 				offset &= ~3u;
 				switch (offset)
 				{
+					case tRegisters::Id:
+					case tRegisters::Version:
+					case tRegisters::MaxSize:
+					case tRegisters::PreferredSize:
 					case tRegisters::FrameCount:
 					case tRegisters::RingTail:
 					case tRegisters::Fence:
@@ -142,8 +172,8 @@ namespace dragon
 			bool GPU::screen(tSurfaceDesc& out) const
 			{
 				u32 w = reg(tRegisters::PixelWidth), h = reg(tRegisters::PixelHeight);
-				w = (w == 0 ? 640 : std::clamp(w, MinWidth, MaxWidth));
-				h = (h == 0 ? 480 : std::clamp(h, MinHeight, MaxHeight));
+				w = (w == 0 ? m_config.width : std::clamp(w, MinWidth, MaxWidth));
+				h = (h == 0 ? m_config.height : std::clamp(h, MinHeight, MaxHeight));
 				const u32 format = (reg(tRegisters::PixelFormat) == eFormat::ARGB32 ? eFormat::ARGB32 : eFormat::Indexed8);
 				const u32 pitch = reg(tRegisters::FramePitch);
 				out = { reg(tRegisters::FrameAddr), w, h, pitch == 0 ? w * bytesPerPixel(static_cast<u8>(format)) : pitch, format };
@@ -229,6 +259,10 @@ namespace dragon
 				m_source = {};
 				std::fill(std::begin(m_clip), std::end(m_clip), 0);
 				std::fill(std::begin(m_font), std::end(m_font), 0);
+				m_ctx = {};
+				m_mapBytes = nullptr;
+				m_table[0] = m_table[1] = 0;
+				forget();
 			}
 
 			void GPU::saveState(tState& out)
@@ -240,6 +274,9 @@ namespace dragon
 				out.source = m_source;
 				std::copy(std::begin(m_clip), std::end(m_clip), out.clip);
 				std::copy(std::begin(m_font), std::end(m_font), out.font);
+				out.context = m_ctx;
+				out.table[0] = m_table[0];
+				out.table[1] = m_table[1];
 			}
 
 			void GPU::loadState(const tState& state)
@@ -251,17 +288,66 @@ namespace dragon
 				m_source = state.source;
 				std::copy(std::begin(state.clip), std::end(state.clip), m_clip);
 				std::copy(std::begin(state.font), std::end(state.font), m_font);
+				m_ctx = state.context;
+				m_mapBytes = (m_ctx.map != 0 && m_memory ? m_memory(m_ctx.map, PermissionMapBytes) : nullptr);
+				m_table[0] = state.table[0];
+				m_table[1] = state.table[1];
+				forget();
 			}
 			// ===================================================== WHERE COMMANDS RUN =====================================================
 
 
 
 			// ===================================================== THE COMMANDS =====================================================
-			void GPU::fail(u32 code, u32 offset)
+			void GPU::fail(u32 code)
 			{
 				set(tRegisters::ErrorCode, code);
-				set(tRegisters::ErrorOffset, offset);
+				set(tRegisters::ErrorOffset, m_errorRing);
 				m_registers[(tRegisters::Status - tRegisters::First) / 4].fetch_or(tStatus::Error, std::memory_order_acq_rel);
+				if (m_ctx.status != 0 && m_memory)
+				{
+					// (only the first: the kernel clears it when it has read it)
+					u8* word = m_memory(m_ctx.status, 4);
+					if (word != nullptr && get32(word) == 0)
+						put32(word, (code << 24) | (m_errorList & 0xFFFFFF));
+				}
+			}
+
+			void GPU::forget(void)
+			{
+				m_targetCache.valid = false;
+				m_sourceCache.valid = false;
+			}
+
+			bool GPU::allowed(u32 addr, u32 size, bool write) const
+			{
+				if (m_mapBytes == nullptr || size == 0)
+					return false;
+				const u64 last = static_cast<u64>(addr) + size - 1;
+				if ((last >> 12) >= PermissionMapBytes * 4)
+					return false;
+				const u8 need = (write ? 0x02 : 0x01);
+				for (u32 page = addr >> 12; page <= static_cast<u32>(last >> 12); page++)
+				{
+					// (the kernel may change the map on a core meanwhile)
+					const u8 bits = __atomic_load_n(&m_mapBytes[page >> 2], __ATOMIC_RELAXED);
+					if (((bits >> ((page & 3) * 2)) & need) == 0)
+						return false;
+				}
+				return true;
+			}
+
+			u8* GPU::access(u32 addr, u32 size, bool write)
+			{
+				m_denied = false;
+				if (size == 0 || !m_memory)
+					return nullptr;
+				if (m_ctx.map != 0 && !allowed(addr, size, write))
+				{
+					m_denied = true;
+					return nullptr;
+				}
+				return m_memory(addr, size);
 			}
 
 			void GPU::process(void)
@@ -281,7 +367,9 @@ namespace dragon
 					const u32 size = reg(tRegisters::RingSize), addr = reg(tRegisters::RingAddr);
 					if (size < 16 || size % 4 != 0 || size > MaxRingSize || head >= size || head % 4 != 0 || tail >= size || !m_memory || m_memory(addr, size) == nullptr)
 					{
-						fail(tErrors::BadRing, tail);
+						m_errorRing = tail;
+						m_errorList = 0;
+						fail(tErrors::BadRing);
 						set(tRegisters::RingTail, head);
 						continue;
 					}
@@ -296,9 +384,11 @@ namespace dragon
 				const u32 available = (head + size - offset) % size;
 				const u32 header = get32(ring + offset);
 				const u32 words = header >> 16;
+				m_errorRing = offset;
+				m_errorList = 0;
 				if (words == 0 || static_cast<u64>(words) * 4 > available)
 				{
-					fail(tErrors::Truncated, offset);
+					fail(tErrors::Truncated);
 					set(tRegisters::RingTail, head);
 					return;
 				}
@@ -310,22 +400,87 @@ namespace dragon
 				if (first < bytes)
 					std::memcpy(m_command.data() + first, ring, bytes - first);
 				set(tRegisters::RingTail, (offset + bytes) % size);
+				run(words, 0);
+			}
 
+			void GPU::call(u32 addr, u32 words, u32 depth)
+			{
+				if (depth >= MaxCallDepth)
+				{
+					fail(tErrors::CallTooDeep);
+					return;
+				}
+				if (words == 0)
+					return;
+				if (words > MaxListWords)
+				{
+					fail(tErrors::Truncated);
+					return;
+				}
+				const u8* list = access(addr, words * 4, false);
+				if (list == nullptr)
+				{
+					fail(tErrors::NoAccess);
+					return;
+				}
+				for (u32 at = 0; at < words;)
+				{
+					if (depth == 0)
+						m_errorList = at;
+					// A copy: the CPU may write the list meanwhile (the command is read as it was).
+					const u32 header = get32(list + static_cast<size_t>(at) * 4);
+					const u32 length = header >> 16;
+					if (length == 0 || length > words - at)
+					{
+						fail(tErrors::Truncated);
+						return;
+					}
+					m_command.assign(list + static_cast<size_t>(at) * 4, list + static_cast<size_t>(at + length) * 4);
+					if (get32(m_command.data()) != header)
+					{
+						fail(tErrors::Truncated);		// (changed while it was copied)
+						return;
+					}
+					run(length, depth + 1);
+					at += length;
+				}
+			}
+
+			void GPU::run(u32 words, u32 depth)
+			{
+				const u32 header = get32(m_command.data());
+				const u32 bytes = words * 4;
 				const u8 command = static_cast<u8>(header & 0xFF);
 				const u32 flags = (header >> 8) & 0xFF;
-				const u32 needed = required_words(command);
+				const bool byIndex = (flags & tFlags::Table) != 0 && (command == tCommands::SetTarget || command == tCommands::SetSource);
+				const u32 needed = (byIndex ? 2 : required_words(command));
 				if (needed == 0)
 				{
-					fail(tErrors::UnknownCommand, offset);
+					fail(tErrors::UnknownCommand);
 					return;
 				}
 				if (words < needed)
 				{
-					fail(tErrors::TooShort, offset);
+					fail(tErrors::TooShort);
+					return;
+				}
+				if (depth > 0 && (command == tCommands::Fence || command == tCommands::Flip || command == tCommands::SetContext))
+				{
+					fail(tErrors::Privileged);
 					return;
 				}
 				auto w = [this](u32 i) -> u32 { return get32(m_command.data() + i * 4); };
 				auto s = [&w](u32 i) -> i32 { return static_cast<i32>(w(i)); };
+				// SetTarget, SetSource: the words, or the table's entry (flag Table).
+				auto surface_arg = [&](tSurfaceDesc& out) {
+					if ((flags & tFlags::Table) == 0)
+					{
+						out = { w(1), w(2), w(3), w(4), w(5) };
+						return;
+					}
+					if (!tableEntry(w(1), out))
+						out = { 1, 0, 0, 0, 0 };		// (not a surface: nothing is drawn until another)
+				};
 				tContext ctx;
 				switch (command)
 				{
@@ -336,15 +491,36 @@ namespace dragon
 						if ((flags & tFlags::Interrupt) != 0 && m_interrupt)
 							m_interrupt();
 						return;
+					case tCommands::SetContext:
+						m_ctx = { w(1), w(2), { w(3), w(4), w(5), w(6), w(7) } };
+						m_mapBytes = (m_ctx.map != 0 && m_memory ? m_memory(m_ctx.map, PermissionMapBytes) : nullptr);
+						// A context starts with nothing of the one before.
+						m_target = {};
+						m_source = {};
+						std::fill(std::begin(m_clip), std::end(m_clip), 0);
+						std::fill(std::begin(m_font), std::end(m_font), 0);
+						m_table[0] = m_table[1] = 0;
+						forget();
+						return;
+					case tCommands::Call:
+					{
+						const u32 addr = w(1), length = w(2);
+						call(addr, length, depth);
+						return;
+					}
+					case tCommands::SetSurfaces:
+						m_table[0] = w(1);
+						m_table[1] = std::min(w(2), MaxTableEntries);
+						return;
 					case tCommands::SetTarget:
-						m_target = { w(1), w(2), w(3), w(4), w(5) };
+						surface_arg(m_target);
 						std::fill(std::begin(m_clip), std::end(m_clip), 0);
 						return;
 					case tCommands::SetClip:
 						m_clip[0] = s(1); m_clip[1] = s(2); m_clip[2] = s(3); m_clip[3] = s(4);
 						return;
 					case tCommands::SetSource:
-						m_source = { w(1), w(2), w(3), w(4), w(5) };
+						surface_arg(m_source);
 						return;
 					case tCommands::SetFont:
 						m_font[0] = w(1); m_font[1] = w(2); m_font[2] = w(3);
@@ -355,7 +531,7 @@ namespace dragon
 					default:
 						break;
 				}
-				if (!context(ctx, (flags & tFlags::Blend) != 0, offset))
+				if (!context(ctx, (flags & tFlags::Blend) != 0))
 					return;
 				switch (command)
 				{
@@ -390,12 +566,30 @@ namespace dragon
 						}
 						break;
 					}
+					case tCommands::FillRectList:
+					{
+						const u32 count = w(2);
+						if (count == 0)
+							break;
+						const u8* entries = (count <= MaxListEntries ? access(w(1), count * 20, false) : nullptr);
+						if (entries == nullptr)
+						{
+							fail(count <= MaxListEntries ? tErrors::NoAccess : tErrors::TooShort);
+							break;
+						}
+						for (u32 i = 0; i < count; i++)
+						{
+							const u8* e = entries + static_cast<size_t>(i) * 20;
+							fillRect(ctx, static_cast<i32>(get32(e)), static_cast<i32>(get32(e + 4)), static_cast<i32>(get32(e + 8)), static_cast<i32>(get32(e + 12)), get32(e + 16));
+						}
+						break;
+					}
 					case tCommands::Blit:
 					{
 						tSurface source;
-						if (!resolve(m_source, source))
+						if (!resolveCached(m_source, source, false, m_sourceCache))
 						{
-							fail(tErrors::BadSurface, offset);
+							fail(m_denied ? tErrors::NoAccess : tErrors::BadSurface);
 							break;
 						}
 						if (source.format == eFormat::Indexed8 && ctx.target.format == eFormat::ARGB32)
@@ -404,7 +598,46 @@ namespace dragon
 							ctx.palette = m_paletteCache;
 						}
 						if (!blit(ctx, source, s(1), s(2), s(3), s(4), s(5), s(6), w(7), w(8)))
-							fail(tErrors::Unsupported, offset);
+							fail(tErrors::Unsupported);
+						break;
+					}
+					case tCommands::BlitList:
+					{
+						const u32 count = w(2);
+						if (count == 0)
+							break;
+						const u8* entries = (count <= MaxListEntries ? access(w(1), count * 32, false) : nullptr);
+						if (entries == nullptr)
+						{
+							fail(count <= MaxListEntries ? tErrors::NoAccess : tErrors::TooShort);
+							break;
+						}
+						bool havePalette = false;
+						for (u32 i = 0; i < count; i++)
+						{
+							const u8* e = entries + static_cast<size_t>(i) * 32;
+							const u32 first = get32(e);
+							const u32 index = first & 0xFFFF;
+							tSurfaceDesc desc = m_source;
+							if (index != NoSource && !tableEntry(index, desc))
+								continue;
+							tSurface source;
+							if (!resolveCached(desc, source, false, m_sourceCache))
+							{
+								fail(m_denied ? tErrors::NoAccess : tErrors::BadSurface);
+								continue;
+							}
+							if (source.format == eFormat::Indexed8 && ctx.target.format == eFormat::ARGB32)
+							{
+								if (!havePalette)
+									palette(m_paletteCache);
+								havePalette = true;
+								ctx.palette = m_paletteCache;
+							}
+							auto v = [e](u32 k) { return static_cast<i32>(get32(e + k * 4)); };
+							if (!blit(ctx, source, v(1), v(2), v(3), v(4), v(5), v(6), (first >> 16) & 0xFF, get32(e + 28)))
+								fail(tErrors::Unsupported);
+						}
 						break;
 					}
 					case tCommands::CopyRect:
@@ -425,11 +658,15 @@ namespace dragon
 						{
 							font.cellWidth = static_cast<i32>(std::min<u32>(m_font[1], 256));
 							font.cellHeight = static_cast<i32>(std::min<u32>(m_font[2], 256));
-							resolve({ m_font[0], m_font[1] * 16, m_font[2] * 16, m_font[1] * 16, eFormat::Indexed8 }, font.sheet);
+							if (!resolve({ m_font[0], m_font[1] * 16, m_font[2] * 16, m_font[1] * 16, eFormat::Indexed8 }, font.sheet, false) && m_denied)
+							{
+								fail(tErrors::NoAccess);
+								break;
+							}
 						}
 						if (!font.valid())
 						{
-							fail(tErrors::BadFont, offset);
+							fail(tErrors::BadFont);
 							break;
 						}
 						const u32 count = std::min(w(6), bytes - 28);
@@ -441,35 +678,75 @@ namespace dragon
 				}
 			}
 
-			bool GPU::resolve(const tSurfaceDesc& desc, tSurface& out) const
+			bool GPU::tableEntry(u32 index, tSurfaceDesc& out)
 			{
+				if (index >= m_table[1])
+				{
+					fail(tErrors::BadIndex);
+					return false;
+				}
+				const u8* e = access(m_table[0] + index * TableEntryBytes, TableEntryBytes, false);
+				if (e == nullptr)
+				{
+					fail(tErrors::NoAccess);
+					return false;
+				}
+				out = { get32(e), get32(e + 4), get32(e + 8), get32(e + 12), get32(e + 16) };
+				return true;
+			}
+
+			bool GPU::resolve(const tSurfaceDesc& desc, tSurface& out, bool write)
+			{
+				m_denied = false;
 				tSurfaceDesc d = desc;
 				if (d.addr == 0)
 				{
-					screen(d);
+					// The context's frame; without one, the screen (a context without a map only).
+					if (m_ctx.frame.addr != 0)
+						d = m_ctx.frame;
+					else if (m_ctx.map == 0)
+						screen(d);
 					if (d.addr == 0)
 						return false;
 				}
 				if (d.width == 0 || d.height == 0 || d.width > MaxSurfaceSide || d.height > MaxSurfaceSide || d.format > eFormat::ARGB32)
 					return false;
 				tSurface surface { nullptr, static_cast<i32>(d.width), static_cast<i32>(d.height), d.pitch, static_cast<u8>(d.format) };
+				if (surface.pitch == 0)
+					surface.pitch = surface.rowBytes();				// (as FramePitch 0)
 				if (surface.pitch < surface.rowBytes() || surface.pitch > MaxSurfaceSide * 4)
 					return false;
 				const u64 bytes = surface.byteSize();
-				if (bytes > 0x10000000 || !m_memory)
+				if (bytes > 0x10000000)
 					return false;
-				surface.base = m_memory(d.addr, static_cast<u32>(bytes));
+				surface.base = access(d.addr, static_cast<u32>(bytes), write);
 				if (surface.base == nullptr)
 					return false;
 				out = surface;
 				return true;
 			}
 
-			bool GPU::context(tContext& ctx, bool blend, u32 offset)
+			bool GPU::resolveCached(const tSurfaceDesc& desc, tSurface& out, bool write, tCached& cache)
 			{
-				if (!resolve(m_target, ctx.target))
+				// Address 0 without a context frame is the screen's registers, which change: not kept.
+				const bool keep = (desc.addr != 0 || m_ctx.frame.addr != 0);
+				if (keep && cache.valid && cache.desc == desc)
 				{
-					fail(tErrors::BadSurface, offset);
+					out = cache.surface;
+					return true;
+				}
+				if (!resolve(desc, out, write))
+					return false;
+				if (keep)
+					cache = { desc, out, true };
+				return true;
+			}
+
+			bool GPU::context(tContext& ctx, bool blend)
+			{
+				if (!resolveCached(m_target, ctx.target, true, m_targetCache))
+				{
+					fail(m_denied ? tErrors::NoAccess : tErrors::BadSurface);
 					return false;
 				}
 				ctx.setClip(m_clip[0], m_clip[1], m_clip[2], m_clip[3]);

@@ -94,6 +94,7 @@ namespace dr {
 
 		var Timer: u8							= 0xC0;	// every TimerRegisters.InterruptInterval ms
 		var VSync: u8							= 0xE0;
+		var GPU: u8								= 0xE1;	// a Fence command with GPUFlags.Interrupt was reached
 	};
 	const VGARegisters: struct {
 		var VideoMode: u32 						= MemoryLayout.VGA + 0x0000;
@@ -121,7 +122,61 @@ namespace dr {
 		var MemoryControllerChar: u32			= MemoryLayout.VGA + 0x0088;
 		var MemoryControllerBGCol: u32			= MemoryLayout.VGA + 0x0089;
 		var MemoryControllerFGCol: u32			= MemoryLayout.VGA + 0x008A;
-		var BufferStart: u32					= MemoryLayout.VGA + 0x00E0;
+		var BufferStart: u32					= MemoryLayout.VGA + 0x00E0;	// (not used: the GPU's registers are there)
+	};
+	// The pixel mode's screen and the GPU (gpu.ds; other/info/dragon.html#vm-gpu). Words; R: read only.
+	const GPURegisters: struct {
+		var PixelWidth: u32						= MemoryLayout.VGA + 0x0090;	// 16 to 1024 (0: PreferredSize's)
+		var PixelHeight: u32					= MemoryLayout.VGA + 0x0094;	// 16 to 768 (0: PreferredSize's)
+		var PixelFormat: u32					= MemoryLayout.VGA + 0x0098;	// std::gpu formats: std::video::PixelFormats
+		var FrameAddr: u32						= MemoryLayout.VGA + 0x009C;	// the frame shown, in RAM
+		var FramePitch: u32						= MemoryLayout.VGA + 0x00A0;	// bytes a row (0: width x bytes per pixel)
+		var NextFrameAddr: u32					= MemoryLayout.VGA + 0x00A4;	// not 0: FrameAddr at the next VSync (a flip)
+		var PaletteAddr: u32					= MemoryLayout.VGA + 0x00A8;	// 256 words 0xAARRGGBB (0: the default)
+		var FrameCount: u32						= MemoryLayout.VGA + 0x00AC;	// R: VSyncs (after the flip)
+		var RingAddr: u32						= MemoryLayout.VGA + 0x00B0;
+		var RingSize: u32						= MemoryLayout.VGA + 0x00B4;	// bytes (writing it or RingAddr: head and tail 0)
+		var RingHead: u32						= MemoryLayout.VGA + 0x00B8;	// the doorbell: where the commands end
+		var RingTail: u32						= MemoryLayout.VGA + 0x00BC;	// R: where the next one starts
+		var Fence: u32							= MemoryLayout.VGA + 0x00C0;	// R: the last Fence command's value
+		var Status: u32							= MemoryLayout.VGA + 0x00C4;	// R: GPUStatus (a write clears Error)
+		var ErrorCode: u32						= MemoryLayout.VGA + 0x00C8;	// R: GPUErrors
+		var ErrorOffset: u32					= MemoryLayout.VGA + 0x00CC;	// R: where in the ring
+		var Id: u32								= MemoryLayout.VGA + 0x00D0;	// R: GPUId (0: no GPU)
+		var Version: u32						= MemoryLayout.VGA + 0x00D4;	// R: std::gpu::Version
+		var MaxSize: u32						= MemoryLayout.VGA + 0x00D8;	// R: width << 16 | height
+		var PreferredSize: u32					= MemoryLayout.VGA + 0x00DC;	// R: the machine's: width << 16 | height
+	};
+	const GPUId: u32							= 0x47505530;	// "GPU0"
+	// The commands only the ring may have (a list that Call runs can't: DragonOS's programs' Draw
+	// lists are such lists); the others are libcore's std::gpu::Commands.
+	const GPUCommands: struct {
+		var Fence: u32							= 0x01;		// value: written to Fence (flag GPUFlags.Interrupt: then the GPU interrupt)
+		var Flip: u32							= 0x06;		// address: written to NextFrameAddr
+		var SetContext: u32						= 0x07;		// map, status, frame address, width, height, pitch, format (8 words)
+	};
+	// SetContext: the permission map (the CPU's, dr::cpu::set_permission_map; 0: no checks), the word
+	// that gets a list's first error ((GPUErrors << 24) | the command's word offset; 0: none), and the
+	// surface that address 0 means (address 0: the screen's registers, without a map only).
+	const GPUFlags: struct {
+		var Interrupt: u32						= 0x01;		// Fence
+	};
+	const GPUStatus: struct {
+		var Busy: u32							= 0x01;
+		var Error: u32							= 0x02;
+	};
+	const GPUErrors: struct {
+		var UnknownCommand: u32					= 1;
+		var BadRing: u32						= 2;
+		var Truncated: u32						= 3;
+		var BadSurface: u32						= 4;
+		var TooShort: u32						= 5;
+		var Unsupported: u32					= 6;
+		var BadFont: u32						= 7;
+		var Privileged: u32						= 8;		// Fence, Flip or SetContext in a list
+		var NoAccess: u32						= 9;		// memory the context's map doesn't allow (or not in RAM)
+		var CallTooDeep: u32					= 10;		// Calls more than 4 deep
+		var BadIndex: u32						= 11;		// past the surface table
 	};
 	// Read-only (writes are errors), except InterruptInterval in supervisor mode.
 	const TimerRegisters: struct {
@@ -366,6 +421,7 @@ namespace dr {
 	const VGAVideoModes: struct {
 		var TextSingleColor: u8					= 0x00;
 		var Text16Color: u8						= 0x01;
+		var Pixels: u8							= 0x02;		// a machine with a GPU only (gpu_available)
 	};
 	const VGATextSingleColorSignals: struct {
 		var Continue: u8 						= 0x00;

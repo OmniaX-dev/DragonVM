@@ -1,0 +1,9 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the library does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: libgfx
+version: 0.1.0-1
+summary: Pixels on the screen: frames, and shapes, copies and text drawn by the video card's GPU
+depends: libcore >= 0.9, libstd >= 0.11, kernel >= 0.12
+install: lib/libgfx.drl -> /lib/libgfx.drl
+install: lib/guest/libgfx.dlib -> /lib/libgfx.dlib

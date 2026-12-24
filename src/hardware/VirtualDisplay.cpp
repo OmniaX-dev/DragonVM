@@ -77,7 +77,8 @@ namespace dragon
 		{
 			if (videoMode == m_videoMode)
 				return;
-			if (videoMode == tVideoModeValues::Pixels)
+			// (A machine without a GPU, display.gpu.enabled false: 2 is a mode it doesn't have.)
+			if (videoMode == tVideoModeValues::Pixels && DragonRuntime::vGraphicsInterface.gpu().enabled())
 			{
 				// A plain PixelCanvas: present_pixels() draws the frame at every canvas frame.
 				if (m_textModeActive)
@@ -388,7 +389,7 @@ namespace dragon
 						break;
 				}
 			}
-			else if (video_mode != tVideoModeValues::Pixels)
+			else if (video_mode != tVideoModeValues::Pixels || !DragonRuntime::vGraphicsInterface.gpu().enabled())
 			{
 				return;
 			}

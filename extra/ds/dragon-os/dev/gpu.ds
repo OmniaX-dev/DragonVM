@@ -1,0 +1,145 @@
+#import("dragon-sdk")
+#import("libcore")
+
+#include(../memory/memory.ds)
+#include(../sched/process.ds)
+
+// The video card's GPU (other/info/dragon.html#vm-gpu), for /dev/video's pixel mode (video_dev.ds).
+//
+// The kernel owns the command ring (RING_PAGES of its own pages) and the fences. A process's Draw
+// list isn't copied or read: the ring gets SetContext (the process's permission map, so the GPU
+// checks every access of the list itself; its status word, for the list's first error; its
+// presented frame, what address 0 is), then Call (the GPU runs the list where it is), then a fence
+// of the kernel's with the interrupt (g_fence: what Draw returns; the interrupt wakes WaitDraw).
+// The GPU may run the commands on a thread of the host's while the cores go on (dvm), so:
+//   - a process's memory isn't freed before the GPU has done its work (drain_all: FreePages, the end
+//     of the process; the pages lose their permissions first, so a list still waiting can't use them);
+//   - the screen goes to another frame only once the GPU is done with everything before (a Flip that
+//     waits in the ring would show the old one).
+// With no GPU (an older VM, display.gpu.enabled false) g_available is false and nothing here runs.
+namespace gpu {
+	const RING_PAGES: u32 = 32;									// 128 KiB
+	const RING_WORDS: u32 = RING_PAGES * PAGE_SIZE / 4;
+	const MAX_LIST: u32 = 16 * 1024 * 1024;						// a Draw list's bytes, at most (the GPU's limit)
+	const MAX_SIDE: u32 = 16384;								// a surface's width or height (the GPU's limit)
+	const MAX_PITCH: u32 = 65536;								// (so that pitch x height stays below 2^30)
+
+	var g_available: bool = false;
+	var g_ring: u32* = null;
+	var g_head: u32 = 0;										// in words: where the next one goes
+	var g_fence: u32 = 0;										// the last fence put in the ring (31 bits, never 0)
+
+	// At the start (kernel_main, before any process).
+	sub init() {
+		g_available = dr::gpu_available();
+		if (not g_available)
+			return;
+		g_ring = cast<u32*>(g_pages.alloc(RING_PAGES));
+		if (g_ring == null) {
+			g_available = false;
+			return;
+		}
+		*cast<u32*>(dr::GPURegisters.RingAddr) = cast<u32>(g_ring);
+		*cast<u32*>(dr::GPURegisters.RingSize) = RING_WORDS * 4;		// (head and tail 0)
+		g_head = 0;
+		g_fence = *cast<u32*>(dr::GPURegisters.Fence) & 0x7FFFFFFF;
+	}
+
+	// The GPU has reached fence (31 bits, counted with wrapping).
+	inline sub done(var fence: u32) -> bool {
+		var reached: u32 = *cast<u32*>(dr::GPURegisters.Fence) & 0x7FFFFFFF;
+		return cast<i32>((reached - fence) << 1) >= 0;
+	}
+
+	// ---- The ring ----
+	inline sub submit() { *cast<u32*>(dr::GPURegisters.RingHead) = g_head * 4; }
+	inline sub room() -> u32 {
+		var tail: u32 = *cast<u32*>(dr::GPURegisters.RingTail) / 4;
+		return (tail + RING_WORDS - g_head - 1) % RING_WORDS;
+	}
+	// Room for words more (the GPU is sent what is there, and the kernel waits: it's the host's speed).
+	sub reserve(var words: u32) {
+		if (room() >= words)
+			return;
+		submit();
+		while (room() < words) {}
+	}
+	inline sub put(var word: u32) {
+		g_ring[g_head] = word;
+		g_head = (g_head + 1) % RING_WORDS;
+	}
+	// A fence after what is in the ring, and the doorbell: its number. raise: the GPU interrupt when
+	// it's reached (WaitDraw's threads wake then).
+	sub fence(var raise: bool = false) -> u32 {
+		g_fence = (g_fence + 1) & 0x7FFFFFFF;
+		if (g_fence == 0)
+			g_fence = 1;
+		reserve(2);
+		put(std::gpu::header(dr::GPUCommands.Fence, 2, raise ? dr::GPUFlags.Interrupt : 0));
+		put(g_fence);
+		submit();
+		return g_fence;
+	}
+	// Waits until the GPU has done fence (0: nothing to wait for).
+	sub drain(var fence: u32) {
+		if (not g_available or fence == 0)
+			return;
+		submit();
+		while (not done(fence)) {}
+	}
+	inline sub drain_all() { drain(g_fence); }
+
+	// The screen shows address at the next VSync, after what is in the ring: a Flip command.
+	sub flip(var address: u32) -> u32 {
+		reserve(2);
+		put(std::gpu::header(dr::GPUCommands.Flip, 2));
+		put(address);
+		return fence(true);
+	}
+
+	// ---- Checking a process's commands ----
+	// A surface's bytes: pitch x (height - 1) + a row (pitch 0 becomes a row's bytes). 0: not one.
+	sub surface_bytes(var width: u32, var height: u32, var pitch: u32*, var format: u32) -> u32 {
+		if (width == 0 or height == 0 or width > MAX_SIDE or height > MAX_SIDE or format > std::video::PixelFormats.ARGB32)
+			return 0;
+		var row: u32 = format == std::video::PixelFormats.ARGB32 ? width * 4 : width;
+		if (*pitch == 0)
+			*pitch = row;
+		if (*pitch < row or *pitch > MAX_PITCH)
+			return 0;
+		return *pitch * (height - 1) + row;
+	}
+
+	// Draw(list) for p: run by the GPU where it is, in p's context (frame: what address 0 is), then a
+	// fence with the interrupt. The fence's number, or an error (the list's own errors come later, in
+	// p->gpu_status: WaitDraw).
+	sub draw(var p: proc::Process*, var frame: std::video::PixelFrame*, var list_address: u32) -> i32 {
+		if (not g_available)
+			return std::FileErrors.NotSupported;
+		if (not proc::user_readable(&p->as, list_address, sizeof(std::video::DrawList)))
+			return std::SystemErrors.BadAddress;
+		var list: std::video::DrawList = *cast<std::video::DrawList*>(list_address);
+		if (list.size % 4 != 0 or list.size > MAX_LIST)
+			return std::SystemErrors.InvalidArgument;
+		if (list.size == 0)
+			return cast<i32>(p->gpu_fence != 0 ? p->gpu_fence : g_fence);
+		if (not proc::user_readable(&p->as, list.commands, list.size))
+			return std::SystemErrors.BadAddress;				// (the GPU checks it again when it runs it)
+
+		reserve(8 + 3);
+		put(std::gpu::header(dr::GPUCommands.SetContext, 8));
+		put(cast<u32>(p->as.map));
+		put(cast<u32>(&p->gpu_status));
+		if (frame->width != 0) {
+			put(frame->pixels); put(frame->width); put(frame->height); put(frame->pitch); put(frame->format);
+		}
+		else {
+			put(0); put(0); put(0); put(0); put(0);
+		}
+		put(std::gpu::header(std::gpu::Commands.Call, 3));
+		put(list.commands);
+		put(list.size / 4);
+		p->gpu_fence = fence(true);
+		return cast<i32>(p->gpu_fence);
+	}
+}

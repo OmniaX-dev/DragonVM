@@ -184,6 +184,10 @@ namespace dragon
 			ToolColor m_background { getWindow() };
 			ToolCheck m_crt { getWindow() };
 			ToolCheck m_bloom { getWindow() };
+			ToolCheck m_gpuEnabled { getWindow() };
+			ToolCheck m_gpuThread { getWindow() };
+			FieldInput m_gpuWidth { getWindow() };
+			FieldInput m_gpuHeight { getWindow() };
 			// Serial
 			ToolCombo m_serial { getWindow() };
 			ToolCombo m_device { getWindow() };

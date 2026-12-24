@@ -1,0 +1,429 @@
+#import("libstd")
+#include(surface.ds)
+#include(batch.ds)
+
+namespace gfx {
+	enum BlitMode: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };	// (std::gpu::BlitModes)
+	const PainterFlushWords: u32 = 16384;		// a Painter's list this long is sent on the way
+	const PainterMaxCommandWords: u32 = 8192;	// its longest command (pixels() and text() split theirs)
+	const PainterStateWords: u32 = 32;			// (what a list says before a command: target, clip, font, table, source)
+	const NoIndex: u32 = 0xFFFFFFFF;
+	var g_painter_sink: u32[8192 + 32];			// (a Painter without memory for its list: its commands go here, dropped)
+
+	// A Pixels point.
+	inline sub point(var x: i32, var y: i32) -> u32 { return ((cast<u32>(x) & 0xFFFF) << 16) | (cast<u32>(y) & 0xFFFF); }
+
+	// A surface as SetTarget and SetSource say it: address, width, height, pitch, format.
+	sub surface_words(var s: const ref Surface, var out: u32*) {
+		out[0] = s.address();
+		out[1] = s.width();
+		out[2] = s.height();
+		out[3] = s.pitch();
+		out[4] = s.format();
+	}
+
+	// The GPU's commands, gathered in a list and sent with submit() (one system call for all of them).
+	// The drawing goes on the target (begin), clipped to the clip; the colors are 0xAARRGGBB on an
+	// ARGB32 target (with blend(true), alpha below 255 is mixed with what is there) and a palette's
+	// number on an Indexed8 one. The methods return the Painter: painter.clear(c).fill_rect(...).
+	//
+	// The commands run after submit() returns, from the Painter's own memory (the GPU reads them
+	// there: no copy); wait() waits for them (before the CPU reads the pixels, or frees a surface or
+	// a batch they use). The Painter has two lists: while the GPU does one, the next is made in the
+	// other (a third waits for the first). The target, source, clip, font and surface table stay as
+	// they were for the next list (they are sent with its first command that uses them); a long list
+	// is sent by itself on the way. Without begin(), a list draws on the presented frame.
+	struct Painter {
+		priv var m_fd: i32 = -1;				// /dev/video, read only
+		priv var m_words: std::Vector<u32>;		// 2 x PainterFlushWords, from the first command on ...
+		priv var m_list: u32* = null;			// ... (this list's half) ...
+		priv var m_size: u32 = 0;				// ... of which the list has this many
+		priv var m_half: u32 = 0;				// m_list: m_words' first half (0) or second (1)
+		priv var m_half_fence: u32[2];			// the fence of the list last sent from each half (0: none)
+		priv var m_dropping: bool = false;		// no memory for it: this command goes to g_painter_sink
+		priv var m_fence: u32 = 0;				// the last list's
+		priv var m_result: i32 = 0;				// the last error (0: none)
+		priv var m_draw_error: i32 = 0;			// an error the GPU found, seen when waiting for a half: wait() returns it
+		priv var m_flags: u32 = 0;				// std::gpu::Flags.Blend for the shapes
+		// What each list has to say before its commands (each starts with the presented frame as
+		// the target, nothing else set, the screen's font), and whether this one has said it:
+		priv var m_target: u32[5];
+		priv var m_source: u32[5];
+		priv var m_clip: i32[4];
+		priv var m_font: u32[3];
+		priv var m_table: u32[2];				// a SurfaceTable: address, size
+		priv var m_target_index: u32 = NoIndex;	// begin_at(): the table's surface
+		priv var m_source_index: u32 = NoIndex;
+		priv var m_has_target: bool = false;
+		priv var m_has_source: bool = false;
+		priv var m_has_clip: bool = false;
+		priv var m_has_table: bool = false;
+		priv var m_target_sent: bool = false;
+		priv var m_source_sent: bool = false;
+		priv var m_clip_sent: bool = false;
+		priv var m_font_sent: bool = true;
+		priv var m_table_sent: bool = false;
+
+		sub new() {
+			this->m_font[0] = 0; this->m_font[1] = 0; this->m_font[2] = 0;
+			this->m_half_fence[0] = 0; this->m_half_fence[1] = 0;
+		}
+		priv sub new(var o: const ref Painter) { }		// (no copies)
+		sub del() {
+			if (this->m_fd >= 0) {
+				this->m_size = 0;
+				if (this->m_fence != 0)
+					std::video::wait_draw(this->m_fd, this->m_fence);		// (its lists are in m_words)
+				std::fs::close(this->m_fd);
+			}
+			this->m_fd = -1;
+		}
+
+		// The last error (0: none): a list the kernel refused (or a command the GPU did, found by
+		// wait(): std::video::get_draw_error says which), or no GPU (NotSupported).
+		readonly inline sub result() -> i32 { return this->m_result; }
+
+		// ---- What is drawn on ----
+		// target from now on; the clip: all of it.
+		sub begin(var target: const ref Surface) -> ref Painter {
+			surface_words(target, &this->m_target[0]);
+			this->m_target_index = NoIndex;
+			this->m_has_target = true;
+			this->m_has_clip = false;
+			this->m_target_sent = false;
+			return *this;
+		}
+		// What blit() and draw() copy from.
+		sub source(var surface: const ref Surface) -> ref Painter {
+			surface_words(surface, &this->m_source[0]);
+			this->m_source_index = NoIndex;
+			this->m_has_source = true;
+			this->m_source_sent = false;
+			return *this;
+		}
+		// The surfaces that begin_at(), source_at() and blits() mean by number (see SurfaceTable).
+		sub surfaces(var table: const ref SurfaceTable) -> ref Painter {
+			this->m_table[0] = table.address();
+			this->m_table[1] = table.size();
+			this->m_has_table = true;
+			this->m_table_sent = false;
+			return *this;
+		}
+		// The table's surface index as the target, as the source.
+		sub begin_at(var index: u32) -> ref Painter {
+			this->m_target_index = index;
+			this->m_has_target = true;
+			this->m_has_clip = false;
+			this->m_target_sent = false;
+			return *this;
+		}
+		sub source_at(var index: u32) -> ref Painter {
+			this->m_source_index = index;
+			this->m_has_source = true;
+			this->m_source_sent = false;
+			return *this;
+		}
+		// Only this rectangle is drawn in (within the target).
+		sub clip(var x: i32, var y: i32, var w: i32, var h: i32) -> ref Painter {
+			this->m_clip[0] = x; this->m_clip[1] = y; this->m_clip[2] = w; this->m_clip[3] = h;
+			this->m_has_clip = true;
+			this->m_clip_sent = false;
+			return *this;
+		}
+		sub no_clip() -> ref Painter { return this->clip(0, 0, 0, 0); }
+		// text()'s font: a sheet of 16 x 16 cells (Indexed8: a byte that isn't 0 is ink), character 0 at
+		// the top left.
+		sub font(var sheet: const ref Surface, var cell_width: u32, var cell_height: u32) -> ref Painter {
+			this->m_font[0] = sheet.address(); this->m_font[1] = cell_width; this->m_font[2] = cell_height;
+			this->m_font_sent = false;
+			return *this;
+		}
+		// The screen's own font again (FontWidth x FontHeight).
+		sub default_font() -> ref Painter {
+			this->m_font[0] = 0; this->m_font[1] = 0; this->m_font[2] = 0;
+			this->m_font_sent = false;
+			return *this;
+		}
+		// The shapes after it: alpha blended (ARGB32 targets), or not.
+		sub blend(var on: bool) -> ref Painter {
+			this->m_flags = on ? std::gpu::Flags.Blend : 0;
+			return *this;
+		}
+
+		// ---- Shapes ----
+		sub clear(var color: u32) -> ref Painter {
+			this->command(std::gpu::Commands.Clear, 2, this->m_flags); this->put(color);
+			return *this;
+		}
+		sub fill_rect(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> ref Painter {
+			this->command(std::gpu::Commands.FillRect, 6, this->m_flags);
+			this->put4(x, y, w, h); this->put(color);
+			return *this;
+		}
+		// The border, thickness pixels inside the rectangle.
+		sub rect(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
+			this->command(std::gpu::Commands.Rect, 7, this->m_flags);
+			this->put4(x, y, w, h); this->put(color); this->put(cast<u32>(thickness));
+			return *this;
+		}
+		sub line(var x1: i32, var y1: i32, var x2: i32, var y2: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
+			this->command(std::gpu::Commands.Line, 7, this->m_flags);
+			this->put4(x1, y1, x2, y2); this->put(color); this->put(cast<u32>(thickness));
+			return *this;
+		}
+		// The ellipse in the rectangle (a circle: w == h).
+		sub fill_ellipse(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> ref Painter {
+			this->command(std::gpu::Commands.FillEllipse, 6, this->m_flags);
+			this->put4(x, y, w, h); this->put(color);
+			return *this;
+		}
+		sub ellipse(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
+			this->command(std::gpu::Commands.Ellipse, 7, this->m_flags);
+			this->put4(x, y, w, h); this->put(color); this->put(cast<u32>(thickness));
+			return *this;
+		}
+		sub fill_circle(var cx: i32, var cy: i32, var radius: i32, var color: u32) -> ref Painter {
+			return this->fill_ellipse(cx - radius, cy - radius, radius * 2, radius * 2, color);
+		}
+		sub fill_triangle(var x1: i32, var y1: i32, var x2: i32, var y2: i32, var x3: i32, var y3: i32, var color: u32) -> ref Painter {
+			this->command(std::gpu::Commands.FillTriangle, 8, this->m_flags);
+			this->put4(x1, y1, x2, y2); this->put(cast<u32>(x3)); this->put(cast<u32>(y3)); this->put(color);
+			return *this;
+		}
+		sub pixel(var x: i32, var y: i32, var color: u32) -> ref Painter {
+			this->command(std::gpu::Commands.Pixels, 3, this->m_flags);
+			this->put(color); this->put(point(x, y));
+			return *this;
+		}
+		// Many pixels of one color: points[i] is (x << 16) | y (point()).
+		sub pixels(var points: const ref std::Vector<u32>, var color: u32) -> ref Painter {
+			var at: u32 = 0;
+			while (at < points.size()) {
+				var n: u32 = std::math::min(points.size() - at, PainterMaxCommandWords - 2);
+				this->command(std::gpu::Commands.Pixels, n + 2, this->m_flags);
+				this->put(color);
+				for (var i: u32 = 0; i < n; i++)
+					this->put(points[at + i]);
+				at += n;
+			}
+			return *this;
+		}
+
+		// ---- Copies ----
+		// A rectangle of the source (source()) to dx, dy of the target. ColorKey: pixels equal to key
+		// (Indexed8 sources: its number) aren't copied; Alpha: blended by the source's alpha.
+		sub blit(var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter {
+			this->command(std::gpu::Commands.Blit, 9, 0);
+			this->put4(sx, sy, w, h); this->put(cast<u32>(dx)); this->put(cast<u32>(dy)); this->put(mode); this->put(key);
+			return *this;
+		}
+		// All of surface at x, y (it becomes the source).
+		sub draw(var surface: const ref Surface, var x: i32, var y: i32, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter {
+			this->source(surface);
+			return this->blit(0, 0, cast<i32>(surface.width()), cast<i32>(surface.height()), x, y, mode, key);
+		}
+		// All of the batch's rectangles (blend(): with their alpha).
+		sub fill_rects(var batch: const ref RectBatch) -> ref Painter {
+			if (batch.size() == 0)
+				return *this;
+			this->command(std::gpu::Commands.FillRectList, 3, this->m_flags);
+			this->put(batch.address()); this->put(batch.size());
+			return *this;
+		}
+		// All of the batch's copies (from the surfaces(): the table given last; CurrentSource: source()).
+		sub blits(var batch: const ref SpriteBatch) -> ref Painter {
+			if (batch.size() == 0)
+				return *this;
+			this->command(std::gpu::Commands.BlitList, 3, 0);
+			this->put(batch.address()); this->put(batch.size());
+			return *this;
+		}
+		// The GPU's commands in list (std::gpu: made by the program itself), run from there (they stay
+		// as they are until the fence). They may change the target, source, clip, font and table: the
+		// Painter's are sent again after it.
+		sub call(var list: const ref std::Vector<u32>) -> ref Painter {
+			if (list.size() == 0)
+				return *this;
+			this->command(std::gpu::Commands.Call, 3, 0);
+			this->put(cast<u32>(list.data())); this->put(list.size());
+			this->m_target_sent = false;
+			this->m_source_sent = false;
+			this->m_clip_sent = false;
+			this->m_font_sent = false;
+			this->m_table_sent = false;
+			return *this;
+		}
+		// Within the target (the rectangles may overlap: a scroll).
+		sub copy_rect(var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32) -> ref Painter {
+			this->command(std::gpu::Commands.CopyRect, 7, 0);
+			this->put4(sx, sy, w, h); this->put(cast<u32>(dx)); this->put(cast<u32>(dy));
+			return *this;
+		}
+
+		// ---- Text ----
+		// One line at x, y (its top left), each character scale times its size (1 to 16), on its
+		// background (background: false, only the ink).
+		sub text(var x: i32, var y: i32, var str: const ref std::String, var fg: u32, var bg: u32 = 0, var scale: u32 = 1, var background: bool = false) -> ref Painter {
+			var bytes: const u8* = cast<const u8*>(str.c_str());
+			var left: u32 = str.len();
+			var at: u32 = 0;
+			var max_chars: u32 = (PainterMaxCommandWords - 7) * 4;
+			while (left > 0) {
+				var n: u32 = std::math::min(left, max_chars);
+				this->command(std::gpu::Commands.Text, 7 + (n + 3) / 4, background ? 0 : std::gpu::Flags.NoBackground);
+				this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(fg); this->put(bg); this->put(scale); this->put(n);
+				for (var i: u32 = 0; i < n; i += 4) {
+					var word: u32 = 0;
+					for (var k: u32 = 0; k < 4; k++)
+						word = (word << 8) | (i + k < n ? cast<u32>(bytes[at + i + k]) : 0);
+					this->put(word);
+				}
+				x += cast<i32>(n * this->cell_width() * scale);
+				at += n;
+				left -= n;
+			}
+			return *this;
+		}
+		// How wide text() draws chars characters.
+		readonly inline sub text_width(var chars: u32, var scale: u32 = 1) -> u32 { return chars * this->cell_width() * scale; }
+		readonly inline sub text_height(var scale: u32 = 1) -> u32 { return (this->m_font[0] == 0 ? FontHeight : this->m_font[2]) * scale; }
+
+		// ---- To the GPU ----
+		// The list to the GPU: its fence (> 0), or an error (result() says it too).
+		sub submit() -> i32 {
+			if (this->m_dropping) {
+				this->m_size = 0;
+				return this->m_result;
+			}
+			if (this->m_size == 0)
+				return cast<i32>(this->m_fence);
+			if (not this->open()) {
+				this->m_size = 0;										// (dropped)
+				return this->m_result;
+			}
+			var list: std::video::DrawList = { cast<u32>(this->m_list), this->m_size * 4 };
+			var r: i32 = std::video::draw(this->m_fd, list);
+			this->m_size = 0;
+			this->m_target_sent = false;
+			this->m_source_sent = false;
+			this->m_clip_sent = false;
+			this->m_table_sent = false;
+			this->m_font_sent = this->m_font[0] == 0;			// (each list starts with the screen's font)
+			if (r < 0) {
+				this->m_result = r;
+				return r;
+			}
+			this->m_fence = cast<u32>(r);
+			this->m_result = 0;
+			// The next list in the other half (once the GPU is done with what was sent from there).
+			this->m_half_fence[this->m_half] = this->m_fence;
+			this->m_half = this->m_half ^ 1;
+			this->m_list = this->m_words.data() + this->m_half * PainterFlushWords;
+			return r;
+		}
+		// submit(), then until the GPU has drawn it all: Ok, or the first error the GPU found in this
+		// process's lists since the last wait (std::video::get_draw_error: which command).
+		sub wait() -> i32 {
+			var r: i32 = this->submit();
+			if (r < 0)
+				return r;
+			if (this->m_fence == 0)
+				return std::Ok;
+			r = std::video::wait_draw(this->m_fd, this->m_fence);
+			this->m_half_fence[0] = 0;
+			this->m_half_fence[1] = 0;
+			if (r == std::Ok)
+				r = this->m_draw_error;
+			this->m_draw_error = 0;
+			if (r < 0)
+				this->m_result = r;
+			return r;
+		}
+
+		// ---- The list ----
+		priv sub open() -> bool {
+			if (this->m_fd >= 0)
+				return true;
+			this->m_fd = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+			if (this->m_fd < 0) {
+				this->m_result = this->m_fd;
+				return false;
+			}
+			return true;
+		}
+		priv inline sub put(var word: u32) { this->m_list[this->m_size++] = word; }		// (command() made room)
+		priv inline sub put4(var a: i32, var b: i32, var c: i32, var d: i32) {
+			this->put(cast<u32>(a)); this->put(cast<u32>(b)); this->put(cast<u32>(c)); this->put(cast<u32>(d));
+		}
+		// A command's header, after what it needs that this list hasn't said yet (a long list is sent first).
+		priv sub command(var command: u32, var words: u32, var flags: u32) {
+			if (this->m_list == null or this->m_dropping) {
+				this->m_dropping = false;
+				if (this->m_words.resize(PainterFlushWords * 2)) {
+					this->m_half = 0;
+					this->m_list = this->m_words.data();
+				}
+				else {
+					this->m_list = &g_painter_sink[0];
+					this->m_dropping = true;
+					this->m_result = std::SystemErrors.NoMemory;
+					this->m_size = 0;
+				}
+			}
+			if (this->m_size + words + PainterStateWords > PainterFlushWords)
+				this->submit();
+			if (this->m_size == 0 and not this->m_dropping and this->m_half_fence[this->m_half] != 0) {
+				// This half's last list: the GPU may still read it.
+				var r: i32 = std::video::wait_draw(this->m_fd, this->m_half_fence[this->m_half]);
+				if (r < 0) {
+					this->m_result = r;
+					if (this->m_draw_error == 0)
+						this->m_draw_error = r;
+				}
+				this->m_half_fence[this->m_half] = 0;
+			}
+			if (not this->m_table_sent and this->m_has_table) {
+				this->put(std::gpu::header(std::gpu::Commands.SetSurfaces, 3));
+				this->put(this->m_table[0]); this->put(this->m_table[1]);
+				this->m_table_sent = true;
+			}
+			if (not this->m_target_sent and this->m_has_target) {
+				this->put_surface(std::gpu::Commands.SetTarget, &this->m_target[0], this->m_target_index);
+				this->m_target_sent = true;
+				this->m_clip_sent = false;						// (SetTarget: all of it)
+			}
+			if (not this->m_clip_sent and this->m_has_clip) {
+				this->put_clip();
+				this->m_clip_sent = true;
+			}
+			if (not this->m_font_sent) {
+				this->put_font();
+				this->m_font_sent = true;
+			}
+			if ((command == std::gpu::Commands.Blit or command == std::gpu::Commands.BlitList) and not this->m_source_sent and this->m_has_source) {
+				this->put_surface(std::gpu::Commands.SetSource, &this->m_source[0], this->m_source_index);
+				this->m_source_sent = true;
+			}
+			this->put(std::gpu::header(command, words, flags));
+		}
+		priv sub put_surface(var command: u32, var w: u32*, var index: u32) {
+			if (index != NoIndex) {
+				this->put(std::gpu::header(command, 2, std::gpu::Flags.Table));
+				this->put(index);
+				return;
+			}
+			this->put(std::gpu::header(command, 6));
+			for (var i: u32 = 0; i < 5; i++)
+				this->put(w[i]);
+		}
+		priv sub put_clip() {
+			this->put(std::gpu::header(std::gpu::Commands.SetClip, 5));
+			this->put4(this->m_clip[0], this->m_clip[1], this->m_clip[2], this->m_clip[3]);
+		}
+		priv sub put_font() {
+			this->put(std::gpu::header(std::gpu::Commands.SetFont, 4));
+			this->put(this->m_font[0]); this->put(this->m_font[1]); this->put(this->m_font[2]);
+		}
+		priv readonly inline sub cell_width() -> u32 { return this->m_font[0] == 0 ? FontWidth : this->m_font[1]; }
+	};
+}

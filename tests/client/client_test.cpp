@@ -69,6 +69,10 @@ static void test_machine_file(const fs::path& folder)
 	s.foreground = ostd::Color(1, 2, 3, 4);
 	s.background = ostd::Color(250, 251, 252, 253);
 	s.crt = s.bloom = true;
+	s.gpuEnabled = false;
+	s.gpuWidth = 800;
+	s.gpuHeight = 600;
+	s.gpuThread = false;
 	s.serial = "midi";
 	s.serialDevice = "A device";
 	s.network = "folder";
@@ -87,6 +91,7 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(r.extmov && !r.extalu && r.extfpu && r.clockRate == 5000000 && r.debugClockRate == 1000 && !r.fixedClock && !r.parallel);
 	CHECK(r.memoryKB == 245696 && r.disks == wanted.disks && r.diskBlockSize == 4096);
 	CHECK(r.columns == 120 && r.rows == 40 && r.redrawRate == 60 && r.palette == 1 && r.crt && r.bloom);
+	CHECK(!r.gpuEnabled && r.gpuWidth == 800 && r.gpuHeight == 600 && !r.gpuThread);
 	CHECK(r.foreground.r == 1 && r.foreground.g == 2 && r.foreground.b == 3 && r.foreground.a == 4 && r.background.a == 253);
 	CHECK(r.serial == "midi" && r.serialDevice == "A device" && r.network == "folder" && r.networkFolder == "." && r.networkAllow == wanted.networkAllow);
 	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable && r.hostServices == wanted.hostServices);
@@ -95,6 +100,7 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(config.isValid() && config.problems.empty());
 	CHECK(config.name == wanted.name && config.cpu_extensions.size() == 2 && config.vdisk_paths.size() == 2 && config.vdisk_read_only.count(1) == 1 && config.ram_size_kb == 245696 && !config.cpu_parallel);
 	CHECK(config.host_services.size() == 2 && config.host_services[1] == "my-tool");
+	CHECK(!config.gpu_enabled && config.gpu_width == 800 && config.gpu_height == 600 && !config.gpu_thread);
 
 	// Back to nothing: what is gone is gone from the file.
 	again.settings = tMachineSettings();
@@ -118,6 +124,10 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(!again.save(error) && error.contains("host_call"));
 	CHECK(read(path) == before);
 	again.settings.hostServices.clear();
+	again.settings.gpuWidth = 2000;
+	CHECK(!again.save(error) && error.contains("display.gpu.width"));
+	CHECK(read(path) == before);
+	again.settings.gpuWidth = 640;
 
 	// Names this version doesn't know stay.
 	write(path, "{ \"cmos\": \"cmos.dr\", \"bios\": \"bios.bin\", \"future\": { \"a\": [ 1 ] }, \"disks\": [ { \"file\": \"disk.drd\" } ] }");

@@ -1,0 +1,145 @@
+#import("libstd")
+#include(surface.ds)
+
+namespace gfx {
+	// The pixel mode for this program: frames of its own (Surfaces), one of them on the screen while
+	// the program is in the foreground. With two (the usual), draw into back() and present(): it is
+	// shown at the next screen redraw, and the other one becomes back(). With one, the frame drawn
+	// in is the one on the screen (present() isn't needed, but shows it again).
+	struct Screen {
+		priv var m_fd: i32 = -1;					// /dev/video, read only
+		priv var m_frame0: Surface;
+		priv var m_frame1: Surface;
+		priv var m_shown: u32 = 0;					// which of them is on the screen
+		priv var m_frames: u32 = 0;					// 0: not open
+		priv var m_info: std::video::PixelInfo;
+		priv var m_palette: std::Vector<u32>;		// Indexed8: 256 colors, sent with each present (empty: the default)
+
+		sub new() { }
+		priv sub new(var o: const ref Screen) { }		// (no copies)
+		sub del() { this->close(); }
+
+		// The pixel mode at width x height (0: the machine's size, PixelInfo's) in format, with frames
+		// frames (1 or 2), shown at once (black). Errors: NotSupported (the machine has no GPU),
+		// InvalidArgument (a size the card doesn't have: 16 x 16 to max_size()), NoMemory, NotPermitted
+		// (the program isn't in the foreground).
+		sub open(var width: u32 = 0, var height: u32 = 0, var format: u32 = Format.ARGB32, var frames: u32 = 2) -> i32 {
+			this->close();
+			this->m_fd = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+			if (this->m_fd < 0)
+				return this->m_fd;
+			var r: i32 = std::video::get_pixel_info(this->m_fd, this->m_info);
+			if (r == std::Ok and this->m_info.available == 0)
+				r = std::FileErrors.NotSupported;
+			if (r == std::Ok) {
+				if (width == 0) width = this->m_info.width;
+				if (height == 0) height = this->m_info.height;
+				if (width < 16 or height < 16 or width > this->m_info.max_width or height > this->m_info.max_height or frames < 1 or frames > 2)
+					r = std::SystemErrors.InvalidArgument;
+			}
+			if (r == std::Ok)
+				r = this->m_frame0.create(width, height, format);
+			if (r == std::Ok and frames == 2)
+				r = this->m_frame1.create(width, height, format);
+			if (r == std::Ok) {
+				this->m_frames = frames;
+				this->m_shown = 0;
+				r = this->show(this->m_frame0, false);
+			}
+			if (r != std::Ok)
+				this->close();
+			return r;
+		}
+
+		// The text back (unless another frame of the program's is shown), the frames freed.
+		sub close() {
+			if (this->m_fd >= 0) {
+				if (this->m_frame0.valid())
+					std::video::pixels_gone(this->m_fd, this->m_frame0.address());
+				if (this->m_frame1.valid())
+					std::video::pixels_gone(this->m_fd, this->m_frame1.address());
+				std::fs::close(this->m_fd);
+			}
+			this->m_fd = -1;
+			this->m_frame0.destroy();
+			this->m_frame1.destroy();
+			this->m_frames = 0;
+		}
+
+		readonly inline sub is_open() -> bool { return this->m_frames != 0; }
+		readonly inline sub width() -> u32 { return this->m_frame0.width(); }
+		readonly inline sub height() -> u32 { return this->m_frame0.height(); }
+		readonly inline sub format() -> u32 { return this->m_frame0.format(); }
+		readonly inline sub max_width() -> u32 { return this->m_info.max_width; }
+		readonly inline sub max_height() -> u32 { return this->m_info.max_height; }
+		readonly inline sub fd() -> i32 { return this->m_fd; }
+
+		// The frame to draw in: the one not shown (one frame: the one shown).
+		inline sub back() -> ref Surface {
+			if (this->m_frames == 2 and this->m_shown == 0)
+				return this->m_frame1;
+			return this->m_frame0;
+		}
+		// The frame on the screen.
+		inline sub front() -> ref Surface {
+			if (this->m_frames == 2 and this->m_shown == 1)
+				return this->m_frame1;
+			return this->m_frame0;
+		}
+
+		// back() on the screen at the next redraw (after the GPU's work that was submitted before),
+		// and the other frame is back() now. wait: until it's shown, so that back() is free to draw
+		// in (without it, the next present() can come before the screen has changed).
+		sub present(var wait: bool = true) -> i32 {
+			if (this->m_frames == 0)
+				return std::SystemErrors.InvalidArgument;		// (not open)
+			if (this->m_frames == 1)
+				return this->show(this->m_frame0, false);
+			var r: i32 = this->show(this->back(), true);
+			if (r != std::Ok)
+				return r;
+			this->m_shown = 1 - this->m_shown;
+			if (wait) {
+				std::video::wait_draw(this->m_fd);		// (the flip is set)
+				std::video::wait_vsync(this->m_fd);		// (and done)
+			}
+			return std::Ok;
+		}
+
+		// Until the next screen redraw.
+		inline sub wait_vsync() -> i32 { return std::video::wait_vsync(this->m_fd); }
+
+		// Indexed8: the palette's colors (0xAARRGGBB; colors[0] is number first), the others as they
+		// were (at first the default ones: libcore's std::video::default_color). On the screen at once.
+		sub set_palette(var colors: const ref std::Vector<u32>, var first: u32 = 0) -> i32 {
+			if (this->m_palette.empty()) {
+				this->m_palette.resize(256);
+				for (var i: u32 = 0; i < 256; i++) {
+					var c: std::video::Rgb = std::video::default_color(cast<u8>(i));
+					this->m_palette[i] = rgb(c.r, c.g, c.b);
+				}
+			}
+			for (var i: u32 = 0; i < colors.size() and first + i < 256; i++)
+				this->m_palette[first + i] = colors[i];
+			if (this->m_frames == 0)
+				return std::Ok;
+			return this->show(this->front(), false);
+		}
+		// The default palette again.
+		sub reset_palette() -> i32 {
+			this->m_palette.clear();
+			if (this->m_frames == 0)
+				return std::Ok;
+			return this->show(this->front(), false);
+		}
+
+		priv sub show(var frame: const ref Surface, var flip: bool) -> i32 {
+			var pixels: std::video::PixelFrame = {
+				frame.address(), frame.width(), frame.height(), frame.pitch(), frame.format(),
+				this->m_palette.empty() ? 0 : cast<u32>(this->m_palette.data()),
+				flip ? std::video::PixelFlags.Flip : 0
+			};
+			return std::video::present_pixels(this->m_fd, pixels);
+		}
+	};
+}

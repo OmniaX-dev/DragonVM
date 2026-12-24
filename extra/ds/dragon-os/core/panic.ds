@@ -11,6 +11,8 @@ sub panic_begin(var title: string) {
 		halt_forever();
 	// vga::init_video();
 	g_panicking = true;
+	if (dr::vga_get_video_mode() != vga::g_text_mode)		// (a program's pixels: the text again)
+		*cast<u8*>(dr::VGARegisters.VideoMode) = vga::g_text_mode;
 	smp::stop_others();
 	kernel_log("", true);
 	kernel_log("*** KERNEL PANIC: ", false);

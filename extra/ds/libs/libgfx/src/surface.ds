@@ -1,0 +1,120 @@
+#import("libstd")
+
+namespace gfx {
+	// The two formats: a byte a pixel (a palette's number: Screen::set_palette) or a word a pixel
+	// (0xAARRGGBB; the screen ignores A, the GPU blends with it).
+	enum Format: u32 { Indexed8 = 0, ARGB32 = 1 };
+
+	inline sub argb(var a: u8, var r: u8, var g: u8, var b: u8) -> u32 {
+		return (cast<u32>(a) << 24) | (cast<u32>(r) << 16) | (cast<u32>(g) << 8) | cast<u32>(b);
+	}
+	inline sub rgb(var r: u8, var g: u8, var b: u8) -> u32 { return argb(255, r, g, b); }
+	// The same color with another alpha (0: transparent, 255: opaque).
+	inline sub with_alpha(var color: u32, var a: u8) -> u32 { return (color & 0x00FFFFFF) | (cast<u32>(a) << 24); }
+
+	const Colors: struct {
+		var Transparent: u32		= 0x00000000;
+		var Black: u32				= 0xFF000000;
+		var White: u32				= 0xFFFFFFFF;
+		var Gray: u32				= 0xFF808080;
+		var DarkGray: u32			= 0xFF404040;
+		var Red: u32				= 0xFFE04040;
+		var Green: u32				= 0xFF40C060;
+		var Blue: u32				= 0xFF4070E0;
+		var Yellow: u32				= 0xFFF0D040;
+		var Orange: u32				= 0xFFF09030;
+		var Cyan: u32				= 0xFF40D0E0;
+		var Magenta: u32			= 0xFFD050D0;
+	};
+
+	// The screen's font (the text modes' own): a character's cell.
+	const FontWidth: u32 = 11;
+	const FontHeight: u32 = 26;
+
+	inline sub bytes_per_pixel(var format: u32) -> u32 { return format == Format.ARGB32 ? 4 : 1; }
+
+	// Pixels in the program's memory, in pages of their own (freed when it's destroyed, once the GPU
+	// is done with them). The CPU reads and writes them at once (set_pixel, row); the GPU draws in
+	// them with a Painter. Not copied: pass it by ref.
+	struct Surface {
+		priv var m_pixels: u32 = 0;			// the address of the first row (0: none)
+		priv var m_pages: u32 = 0;
+		priv var m_width: u32 = 0;
+		priv var m_height: u32 = 0;
+		priv var m_pitch: u32 = 0;
+		priv var m_format: u32 = Format.ARGB32;
+
+		sub new() { }
+		priv sub new(var o: const ref Surface) { }		// (no copies)
+		sub del() { this->destroy(); }
+
+		// width x height pixels (1 to 16384 each) of format, all 0 (black, or color 0). An error:
+		// InvalidArgument, NoMemory.
+		sub create(var width: u32, var height: u32, var format: u32 = Format.ARGB32) -> i32 {
+			this->destroy();
+			if (width == 0 or height == 0 or width > 16384 or height > 16384 or format > Format.ARGB32)
+				return std::SystemErrors.InvalidArgument;
+			var pitch: u32 = width * bytes_per_pixel(format);
+			var pages: u32 = (pitch * height + std::PAGE_SIZE - 1) / std::PAGE_SIZE;
+			var addr: i32 = std::syscall4(std::SystemCalls.AllocPages, pages);
+			if ((addr & 0xFFF) != 0)
+				return addr < 0 ? addr : std::SystemErrors.NoMemory;
+			std::memset(cast<void*>(addr), 0, pages * std::PAGE_SIZE);
+			this->m_pixels = cast<u32>(addr);
+			this->m_pages = pages;
+			this->m_width = width;
+			this->m_height = height;
+			this->m_pitch = pitch;
+			this->m_format = format;
+			return std::Ok;
+		}
+		sub destroy() {
+			if (this->m_pixels != 0)
+				std::syscall4(std::SystemCalls.FreePages, this->m_pixels, this->m_pages);
+			this->m_pixels = 0;
+			this->m_pages = 0;
+			this->m_width = 0;
+			this->m_height = 0;
+		}
+
+		readonly inline sub valid() -> bool { return this->m_pixels != 0; }
+		readonly inline sub width() -> u32 { return this->m_width; }
+		readonly inline sub height() -> u32 { return this->m_height; }
+		readonly inline sub format() -> u32 { return this->m_format; }
+		readonly inline sub pitch() -> u32 { return this->m_pitch; }		// bytes from a row to the next
+		readonly inline sub address() -> u32 { return this->m_pixels; }
+		readonly inline sub size() -> u32 { return this->m_pitch * this->m_height; }	// bytes
+		// Row y's first pixel, for loops that write many (y below height()).
+		inline sub row(var y: u32) -> u8* { return cast<u8*>(this->m_pixels + y * this->m_pitch); }
+
+		// One pixel (outside: nothing, or 0).
+		sub set_pixel(var x: i32, var y: i32, var color: u32) {
+			if (x < 0 or y < 0 or cast<u32>(x) >= this->m_width or cast<u32>(y) >= this->m_height)
+				return;
+			var at: u32 = this->m_pixels + cast<u32>(y) * this->m_pitch;
+			if (this->m_format == Format.ARGB32)
+				*cast<u32*>(at + cast<u32>(x) * 4) = color;
+			else
+				*cast<u8*>(at + cast<u32>(x)) = cast<u8>(color);
+		}
+		readonly sub get_pixel(var x: i32, var y: i32) -> u32 {
+			if (x < 0 or y < 0 or cast<u32>(x) >= this->m_width or cast<u32>(y) >= this->m_height)
+				return 0;
+			var at: u32 = this->m_pixels + cast<u32>(y) * this->m_pitch;
+			if (this->m_format == Format.ARGB32)
+				return *cast<u32*>(at + cast<u32>(x) * 4);
+			return *cast<u8*>(at + cast<u32>(x));
+		}
+		// All of it, by the CPU (a Painter's clear is faster: the GPU does it).
+		sub fill(var color: u32) {
+			if (this->m_format == Format.Indexed8) {
+				std::memset(cast<void*>(this->m_pixels), cast<u8>(color), this->m_pitch * this->m_height);
+				return;
+			}
+			var p: u32* = cast<u32*>(this->m_pixels);
+			var n: u32 = this->m_pitch / 4 * this->m_height;
+			for (var i: u32 = 0; i < n; i++)
+				p[i] = color;
+		}
+	};
+}

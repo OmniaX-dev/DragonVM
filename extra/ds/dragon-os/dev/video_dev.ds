@@ -20,6 +20,13 @@
 //   - Any process may have a palette of its own (SetPalette, SetPaletteColors, SelectPalette): it's
 //     kept with the process, and on the card while the process is the foreground one, or a program
 //     that it runs and that has none (palette_owner). The owner sets the system's instead.
+//   - The pixel mode (see std::video in system.ds): the foreground process may PresentPixels, a
+//     frame of pixels in its memory; it's remembered as PresentFrame's frames are, and shown again
+//     when the process is the foreground one again. While the foreground process has none, the
+//     card is in the text's mode (vga::g_text_mode). Any process may Draw with the GPU in its own
+//     memory (the GPU checks each access against the process's permission map: gpu.ds), WaitDraw
+//     and WaitVSync (BlockReason.Video: wake_waiters, from schedule(), the VSync and the GPU's
+//     interrupts).
 //   - The processes never touch the card's registers themselves (their permission maps don't
 //     have its page). That matters: the registers hold addresses the card reads and writes
 //     (frames, a palette, the Text16Console struct ConsolePrintString updates), so a process
@@ -28,6 +35,7 @@
 //     signals that write memory (ConsolePrintString, a clear with a program buffer) aren't
 //     offered at all.
 #include(video.ds)
+#include(gpu.ds)
 #include(tty_dev.ds)
 #include(../sched/process.ds)
 
@@ -38,6 +46,8 @@ namespace video {
 	var g_shows_own: bool = false;				// the card has a process's palette
 	var g_vsync_count: u32 = 0;					// VSync interrupts so far (on_vsync)
 	var g_foreground: u32 = 0;					// named by SetForeground (0: nobody named: the owner is)
+	var g_pixels_pid: u32 = 0;					// the process whose pixels the card shows (0: the text)
+	var g_waiters: u32 = 0;						// threads blocked in WaitDraw or WaitVSync
 
 	// The foreground process's pid: the one named, or the owner (0: no one controls the card).
 	inline sub foreground() -> u32 { return g_foreground != 0 ? g_foreground : g_owner; }
@@ -61,6 +71,166 @@ namespace video {
 		device->text16ColorFrameYOffset = frame->y_offset;
 		device->signal = dr::VGAText16ColorSignals.CopyFrame;	// (double buffering is off: onto the screen)
 		return std::Ok;
+	}
+
+	inline sub shows_pixels() -> bool { return g_pixels_pid != 0; }
+
+	// ---- The pixel mode ----
+	// p's last_pixels on the screen. flip: they're a frame like the one shown (p's, the same size,
+	// format and palette): at the next VSync after the GPU's work before it.
+	sub show_pixels(var p: proc::Process*, var flip: bool) {
+		var f: std::video::PixelFrame* = &p->last_pixels;
+		if (flip and g_pixels_pid == p->pid) {
+			p->gpu_fence = gpu::flip(f->pixels);				// (WaitDraw(0): until the flip is set; then a WaitVSync)
+			return;
+		}
+		gpu::drain_all();										// (no Flip of before is left to come)
+		*cast<u32*>(dr::GPURegisters.NextFrameAddr) = 0;
+		*cast<u32*>(dr::GPURegisters.PixelWidth) = f->width;
+		*cast<u32*>(dr::GPURegisters.PixelHeight) = f->height;
+		*cast<u32*>(dr::GPURegisters.PixelFormat) = f->format;
+		*cast<u32*>(dr::GPURegisters.FramePitch) = f->pitch;
+		*cast<u32*>(dr::GPURegisters.PaletteAddr) = f->palette != 0 ? p->pixel_palette : 0;
+		*cast<u32*>(dr::GPURegisters.FrameAddr) = f->pixels;
+		*cast<u8*>(dr::VGARegisters.VideoMode) = dr::VGAVideoModes.Pixels;
+		g_pixels_pid = p->pid;
+	}
+
+	// The text back on the card, in its mode (the caller shows a frame, or tty::flush the cells).
+	sub show_text() {
+		if (g_pixels_pid == 0)
+			return;
+		gpu::drain_all();
+		*cast<u32*>(dr::GPURegisters.NextFrameAddr) = 0;
+		*cast<u8*>(dr::VGARegisters.VideoMode) = vga::g_text_mode;
+		g_pixels_pid = 0;
+		dr::vga_enable_double_buffering(false);
+		apply_palette(true);
+		vga::g_changed = true;
+	}
+
+	// PresentPixels (frame: the caller's copy, width not 0), from the foreground process.
+	sub present_pixels(var p: proc::Process*, var frame: std::video::PixelFrame*) -> i32 {
+		if (not gpu::g_available)
+			return std::FileErrors.NotSupported;
+		var max: u32 = *cast<u32*>(dr::GPURegisters.MaxSize);
+		if (frame->width < 16 or frame->width > (max >> 16) or frame->height < 16 or frame->height > (max & 0xFFFF))
+			return std::SystemErrors.InvalidArgument;
+		var bytes: u32 = gpu::surface_bytes(frame->width, frame->height, &frame->pitch, frame->format);
+		if (bytes == 0 or (frame->flags & ~std::video::PixelFlags.Flip) != 0)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_readable(&p->as, frame->pixels, bytes))
+			return std::SystemErrors.BadAddress;
+		if (frame->palette != 0) {
+			if (not proc::user_readable(&p->as, frame->palette, 256 * 4))
+				return std::SystemErrors.BadAddress;
+			if (p->pixel_palette == 0) {
+				p->pixel_palette = g_pages.alloc(1);
+				if (p->pixel_palette == 0)
+					return std::SystemErrors.NoMemory;
+			}
+			std::memcpy(cast<void*>(p->pixel_palette), cast<void*>(frame->palette), 256 * 4);
+		}
+		var old: std::video::PixelFrame* = &p->last_pixels;
+		var like: bool = old->width == frame->width and old->height == frame->height and old->pitch == frame->pitch
+			and old->format == frame->format and (old->palette != 0) == (frame->palette != 0);
+		var flip: bool = like and (frame->flags & std::video::PixelFlags.Flip) != 0;
+		p->last_pixels = *frame;
+		p->last_frame.size = 0;									// (pixels, not cells, from now on)
+		if (foreground() == p->pid)
+			show_pixels(p, flip);
+		return std::Ok;
+	}
+
+	// PresentPixels with width 0: p's pixels at that address are going away.
+	sub pixels_gone(var p: proc::Process*, var address: u32) {
+		if (p->last_pixels.width == 0 or p->last_pixels.pixels != address)
+			return;
+		p->last_pixels.width = 0;
+		if (g_pixels_pid == p->pid)
+			foreground_changed();								// (the text, or its frame)
+	}
+
+	// FreePages(start .. end) of p: pixels it showed there aren't shown any more.
+	sub pages_freed(var p: proc::Process*, var start: u32, var end: u32) {
+		var f: std::video::PixelFrame* = &p->last_pixels;
+		if (f->width == 0)
+			return;
+		var last: u32 = f->pixels + f->pitch * (f->height - 1) + f->width * (f->format == std::video::PixelFormats.ARGB32 ? 4 : 1);
+		if (f->pixels < end and last > start)
+			pixels_gone(p, f->pixels);
+	}
+
+	sub pixel_info(var p: proc::Process*, var address: u32) -> i32 {
+		if (not proc::user_writable(&p->as, address, sizeof(std::video::PixelInfo)))
+			return std::SystemErrors.BadAddress;
+		var info: std::video::PixelInfo* = cast<std::video::PixelInfo*>(address);
+		std::memset(info, 0, sizeof(std::video::PixelInfo));
+		if (not gpu::g_available)
+			return std::Ok;
+		var max: u32 = *cast<u32*>(dr::GPURegisters.MaxSize);
+		var preferred: u32 = *cast<u32*>(dr::GPURegisters.PreferredSize);
+		info->available = 1;
+		info->version = *cast<u32*>(dr::GPURegisters.Version);
+		info->max_width = max >> 16;
+		info->max_height = max & 0xFFFF;
+		info->width = preferred >> 16;
+		info->height = preferred & 0xFFFF;
+		info->shown_by = g_pixels_pid;
+		return std::Ok;
+	}
+
+	// What WaitDraw returns once its fence is done: the first error of p's lists since the last time
+	// (the GPU's in p->gpu_status), kept for GetDrawError.
+	sub draw_result(var p: proc::Process*) -> i32 {
+		var status: u32 = p->gpu_status;
+		if (status == 0)
+			return std::Ok;
+		p->gpu_status = 0;
+		p->gpu_error.code = status >> 24;
+		p->gpu_error.offset = status & 0xFFFFFF;
+		if (p->gpu_error.code == std::gpu::Errors.NoAccess)
+			return std::SystemErrors.BadAddress;
+		return std::SystemErrors.InvalidArgument;
+	}
+
+	// WaitDraw(fence; 0: p's last) and WaitVSync: the thread waits (wake_waiters).
+	sub wait_draw(var p: proc::Process*, var fence: u32) -> i32 {
+		if (not gpu::g_available)
+			return std::FileErrors.NotSupported;
+		if (fence == 0)
+			fence = p->gpu_fence;
+		if (fence == 0 or gpu::done(fence))
+			return draw_result(p);
+		gpu::submit();
+		proc::g_thread->video_vsync = false;
+		proc::g_thread->video_value = fence;
+		g_waiters++;
+		proc::block_current(proc::BlockReason.Video);			// doesn't return: wake_waiters sets its rv
+		return std::Ok;
+	}
+	sub wait_vsync() -> i32 {
+		proc::g_thread->video_vsync = true;
+		proc::g_thread->video_value = g_vsync_count;
+		g_waiters++;
+		proc::block_current(proc::BlockReason.Video);
+		return std::Ok;
+	}
+	// From schedule(), the VSync and the GPU's interrupts: the waits that are over.
+	sub wake_waiters() {
+		if (g_waiters == 0)
+			return;
+		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+			var t: proc::Thread* = &proc::g_threads[i];
+			if (t->state != proc::ThreadState.Blocked or t->block != proc::BlockReason.Video)
+				continue;
+			if (t->video_vsync) {
+				if (t->video_value != g_vsync_count)
+					proc::wake(t, cast<u32>(std::Ok));				// (unblock counts it)
+			}
+			else if (gpu::done(t->video_value))
+				proc::wake(t, cast<u32>(draw_result(t->process)));
+		}
 	}
 
 	// Is the screen the foreground process's last frame (and not the text)?
@@ -171,9 +341,15 @@ namespace video {
 			proc::wake(input::g_reader, cast<u32>(std::ProcessErrors.NotPermitted));	// (wake clears g_reader)
 		var p: proc::Process* = proc::find_process(foreground());
 		tty::foreground_changed();
+		if (p != null and p->last_pixels.width != 0 and p->state != proc::ProcessState.Zombie) {
+			show_pixels(p, false);
+			return;
+		}
+		var had_pixels: bool = shows_pixels();
+		show_text();
 		if (not dr::vga_is_text16())
 			return;
-		apply_palette(false);
+		apply_palette(had_pixels);
 		if (p != null and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie) {
 			if (present(p, &p->last_frame) == std::Ok)
 				return;
@@ -183,9 +359,16 @@ namespace video {
 	}
 
 	// p ended (process_exit): see foreground_left.
-	inline sub process_ended(var p: proc::Process*) {
+	sub process_ended(var p: proc::Process*) {
+		p->last_pixels.width = 0;
 		foreground_left(p);
+		if (g_pixels_pid == p->pid)
+			foreground_changed();				// (it showed them without being the one named: the owner)
+		gpu::drain(p->gpu_fence);
 		free_palette(p);
+		if (p->pixel_palette != 0)
+			g_pages.free(p->pixel_palette, 1);
+		p->pixel_palette = 0;
 	}
 
 	// p ended or stopped: if it was the foreground process, its parent is now (a shell gets the
@@ -284,6 +467,31 @@ namespace video {
 		}
 		if (command == std::video::Commands.GetVSyncCount)
 			return cast<i32>(g_vsync_count & 0x7FFFFFFF);	// (31 bits: never mistaken for an error)
+		if (command == std::video::Commands.GetPixelInfo)
+			return pixel_info(p, arg);
+		if (command == std::video::Commands.WaitVSync)
+			return wait_vsync();
+		if (command == std::video::Commands.WaitDraw)
+			return wait_draw(p, arg);
+		if (command == std::video::Commands.GetDrawError) {
+			if (not proc::user_writable(as, arg, sizeof(std::video::DrawError)))
+				return std::SystemErrors.BadAddress;
+			*cast<std::video::DrawError*>(arg) = p->gpu_error;
+			return std::Ok;
+		}
+		if (command == std::video::Commands.Draw)
+			return gpu::draw(p, &p->last_pixels, arg);
+		// PresentPixels with width 0, as PresentFrame with size 0: from any process, for its own.
+		var pixels: std::video::PixelFrame;
+		if (command == std::video::Commands.PresentPixels) {
+			if (not proc::user_readable(as, arg, sizeof(std::video::PixelFrame)))
+				return std::SystemErrors.BadAddress;
+			pixels = *cast<std::video::PixelFrame*>(arg);			// (a copy: checked as it is used)
+			if (pixels.width == 0) {
+				pixels_gone(p, pixels.pixels);
+				return std::Ok;
+			}
+		}
 
 		// PresentFrame with no size: the frame at that address isn't there any more (its memory is
 		// about to be freed). The text is back on the screen. From any process, for its own frame.
@@ -320,8 +528,10 @@ namespace video {
 			return set_foreground(p, owner, arg);
 		if (not (command == std::video::Commands.SetMode ? owner : drawer))
 			return std::ProcessErrors.NotPermitted;
+		if (command == std::video::Commands.PresentPixels)
+			return present_pixels(p, &pixels);
 
-		var text16: bool = dr::vga_is_text16();
+		var text16: bool = vga::text16();						// (the text's mode: also while pixels are shown)
 		if (command == std::video::Commands.SetMode) {
 			if (arg != std::video::Modes.TextSingle and arg != std::video::Modes.Text16)
 				return std::SystemErrors.InvalidArgument;
@@ -367,6 +577,11 @@ namespace video {
 		if (not proc::user_readable(as, arg, sizeof(std::video::Frame)))
 			return std::SystemErrors.BadAddress;
 		var frame: std::video::Frame = *cast<std::video::Frame*>(arg);		// (a copy: checked as it is used)
+		if (p->last_pixels.width != 0) {
+			p->last_pixels.width = 0;							// (cells from now on)
+			if (g_pixels_pid == p->pid)
+				show_text();
+		}
 		var r: i32 = present(p, &frame);
 		if (r == std::Ok)
 			p->last_frame = frame;

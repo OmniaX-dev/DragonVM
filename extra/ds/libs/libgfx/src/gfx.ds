@@ -1,0 +1,28 @@
+// libgfx: pixels for DragonOS programs, drawn by the CPU and by the video card's GPU.
+//
+//     #import("libgfx")
+//     var screen: gfx::Screen;
+//     if (screen.open() < 0) ...                       // the machine's size, ARGB32, two frames
+//     var painter: gfx::Painter;
+//     while (running) {
+//         painter.begin(screen.back());                // what is drawn on: the frame not shown
+//         painter.clear(gfx::rgb(16, 24, 48)).fill_rect(20, 20, 200, 100, gfx::Colors.Red);
+//         painter.text(30, 40, "Hello", gfx::Colors.White);
+//         painter.submit();                            // to the GPU
+//         screen.present();                            // shown at the next screen redraw
+//     }
+//
+// The screen shows the pixels while the program is in the foreground; the text is back when it ends
+// (or is suspended), and its pixels when it's in the foreground again. The GPU's commands run after
+// submit() returns (on a thread of the host's, in dvm): Painter::wait() before the CPU reads what they
+// drew. The GPU reads the lists where they are and checks everything they use: a surface has to be
+// the program's own memory (wait() returns the first error).
+//
+//     surface.ds      Surface: pixels in the program's memory (CPU access)
+//     batch.ds        SurfaceTable, RectBatch, SpriteBatch: many rectangles or copies with one command
+//     painter.ds      Painter: the GPU's commands (shapes, blits, text, batches)
+//     screen.ds       Screen: the pixel mode, its frames, present() and the palette
+// The commands themselves: libcore's std::gpu; the device: other/info/dragon.html#vm-gpu.
+#include(surface.ds)
+#include(painter.ds)
+#include(screen.ds)

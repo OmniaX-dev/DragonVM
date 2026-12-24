@@ -555,6 +555,7 @@ namespace dragon
 			{ "Size", String("").add(s.columns).add(" x ").add(s.rows).add(" characters") },
 			{ "Refresh", String("").add(s.redrawRate).add(" times a second") },
 			{ "Palette", s.palette == 0 ? "Custom" : "BIOS" },
+			{ "Pixels", s.gpuEnabled ? String("").add(s.gpuWidth).add(" x ").add(s.gpuHeight).add(s.gpuThread ? "" : ", no thread") : String("no GPU") },
 			{ "Effects", s.crt && s.bloom ? "CRT, bloom" : s.crt ? "CRT" : s.bloom ? "Bloom" : "none" } } });
 		m_cards.push_back({ eSettingsPage::Firmware, "Firmware", {
 			{ "BIOS", s.bios == "" ? String("DragonVM's") : l_file(s.bios) },
