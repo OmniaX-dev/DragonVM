@@ -244,6 +244,7 @@ list(APPEND HEADLESS_SOURCE_FILES
 )
 list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/tools_main.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/HostCallClient.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp

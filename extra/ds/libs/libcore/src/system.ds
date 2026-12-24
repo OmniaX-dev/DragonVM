@@ -340,7 +340,9 @@ namespace std::video {
 	//   - ReadKey: only the foreground process gets keys (the others: NotPermitted; one blocked in
 	//     ReadKey when the foreground changes wakes up with NotPermitted). No owner at all: anyone.
 	//   - Its last PresentFrame is remembered: when a process is the foreground one again (what it
-	//     ran ended or was suspended: std::SystemKeys), the kernel shows that frame again.
+	//     ran ended or was suspended: std::SystemKeys; a shell's fg), the kernel shows that frame again.
+	//     A process in the background may PresentFrame (and PresentPixels) too: the frame is checked
+	//     and remembered, not shown, so it's on the screen at once when the process is the foreground one.
 
 	// GetVSyncCount: the card's VSync interrupt comes after each screen redraw (the machine's
 	// screen_redraw_rate times a second); the kernel counts them. A program that runs uncapped

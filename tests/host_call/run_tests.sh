@@ -31,6 +31,9 @@ check "no dsc left running" "$(pgrep -f -- "$BIN/dsc --host-call" | wc -l)" 0
 
 # dsc --host-call, without a machine: its file requests go nowhere, so it ends.
 check "dsc --host-call alone" "$("$BIN/dsc" --host-call / m.ds < /dev/null > /dev/null 2>&1; echo $?)" 1
+# dtools --host-call (libimg's service): only image and image-info; any other tool is refused.
+check "dtools --host-call: another tool" "$(cd "$OUT" && "$BIN/dtools" --host-call / new-vdisk 1024 x.drd < /dev/null > /dev/null 2>&1; echo $?; [ -e x.drd ] && echo made)" 31
+check "dtools --host-call image alone" "$("$BIN/dtools" --host-call / image a.png b.qoi < /dev/null > /dev/null 2>&1; echo $?)" 1
 
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

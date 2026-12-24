@@ -3,7 +3,9 @@
 # image has: the package stays small (.arc files aren't compressed). Its source package: source.txt.
 # DragonOS can't write the machine's ROM (a file on the host: "bios" in the machine file), so for now
 # the package only keeps the image in /boot/firmware.
+# The version is BiosVersion in data.ds, what the BIOS shows at boot (the build checks it); when it
+# was only compiled again (the SDK changed), raise the number after the "-".
 package: bios
-version: 0.1.0-4
+version: 0.8.0-1
 summary: The BIOS, as an image to flash (DragonOS can't write the ROM yet: it's kept in /boot/firmware)
 install: bios/bios.bin -> /boot/firmware/bios.bin

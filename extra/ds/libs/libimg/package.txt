@@ -1,0 +1,9 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the library does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: libimg
+version: 0.1.0-1
+summary: Pictures in the common formats (PNG, JPEG, BMP, QOI, ...), read and written by the host's dtools
+depends: libcore >= 0.10, libstd >= 0.12, libgfx >= 0.2, kernel >= 0.12
+install: lib/libimg.drl -> /lib/libimg.drl
+install: lib/guest/libimg.dlib -> /lib/libimg.dlib

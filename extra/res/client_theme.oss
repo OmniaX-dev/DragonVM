@@ -131,3 +131,27 @@ const $clientGreenDark = rgba(38, 92, 46, 255)
 	fontSize = 14
 	textColor = $clientText
 }
+(scrollbar) {
+	(thumb) {
+		color = rgba(52, 60, 54, 255)
+		borderColor = $clientLine
+		showBorder = true
+	}
+	(track) {
+		color = $clientField
+	}
+	width = 12.0
+}
+(scrollbar:hover) {
+	(thumb) {
+		color = $clientGreenDark
+	}
+}
+(scrollbar:pressed) {
+	(thumb) {
+		color = $clientGreen
+	}
+	(track) {
+		color = $clientField
+	}
+}

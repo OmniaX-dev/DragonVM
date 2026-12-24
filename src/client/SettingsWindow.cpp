@@ -17,7 +17,7 @@ namespace dragon
 
 
 	//FormPage
-	FormPage::FormPage(Window& window) : Widget({ 0, 0, 0, 0 }, window)
+	FormPage::FormPage(Window& window) : ScrollableWidget(window)
 	{
 		setTypeName("dragon::FormPage");
 		setStylesheetCategoryName("dragonFormPage");
@@ -407,7 +407,7 @@ namespace dragon
 		l_check(m_sharedWritable, "The machine can change it");
 		sharing.row("", m_sharedWritable, 380);
 		sharing.heading("Programs");
-		sharing.row("Host calls", m_hostServices, 0, "This computer's programs the machine may use, separated by commas: dsc (DragonOS's dsc is then this one). Empty: none.");
+		sharing.row("Host calls", m_hostServices, 0, "This computer's programs the machine may use, separated by commas: dsc (DragonOS's dsc is then this one), dtools (libimg's pictures). Empty: none.");
 	}
 
 	void SettingsWindow::openFor(const String& path, eSettingsPage page)

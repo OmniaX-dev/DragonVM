@@ -5,7 +5,8 @@
 		"-L", "extra/ds/libs/libstd/lib",
 	  "-L", "extra/ds/libs/dcurses/lib",
 	  "-L", "extra/ds/libs/lumen/lib",
-	  "-L", "extra/ds/libs/libgfx/lib"],
+	  "-L", "extra/ds/libs/libgfx/lib",
+	  "-L", "extra/ds/libs/libimg/lib"],
 	"files": {
 		"extra/ds/machine/bios/entry.ds": ["--rom"]
 	}

@@ -117,6 +117,13 @@ namespace std::host {
 		}
 	}
 
+	// The answer to one of the service's file requests (Stat, Read, Write, MakeDirs; message: as
+	// std::fs::read gave it, its kind first), done with this program's files: its size in answer
+	// (MaxMessage bytes of room). For a loop of one's own over open's fd (libimg's: it answers some
+	// requests itself and leaves the rest to this).
+	inline sub answer(var message: const u8*, var size: u32, var answer: u8*) -> u32 { return __internal::answer(message, size, answer); }
+	inline sub is_request(var kind: u8) -> bool { return kind == Kinds.Stat or kind == Kinds.Read or kind == Kinds.Write or kind == Kinds.MakeDirs; }
+
 	// The service, run as if it were a program of DragonOS: its exit code (>= 0), or an error
 	// (ProcessErrors.Terminated: it crashed, or was ended). The calling program waits for it.
 	sub run(var service: const ref std::String, var arguments: const ref std::Vector<std::String>) -> i32 {
@@ -143,7 +150,7 @@ namespace std::host {
 				result = code < 0 ? ProcessErrors.Terminated : code;
 				break;
 			}
-			else if (kind == Kinds.Stat or kind == Kinds.Read or kind == Kinds.Write or kind == Kinds.MakeDirs) {
+			else if (is_request(kind)) {
 				var r: i32 = std::fs::write(fd, answer, __internal::answer(message, size, answer));
 				if (r < 0) {
 					result = r;

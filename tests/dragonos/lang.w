@@ -143,6 +143,19 @@ echo script args $args
 echo $x | cat && echo and
 x=env-var
 echo $x and env $(wingsh -c "echo \$x")
+// $(...) sees the script's variables (lent as environment variables while its shell starts)
+envonly=env-only
+var words = "two words"
+echo lent $(echo $words) $(echo $envonly)
+function inner() {
+	var mine = "local"
+	echo inner $(echo $mine $words)
+}
+inner
+var pair = [1, 2]
+echo list $(echo $pair)
+// ... and puts the environment back: a command started afterwards doesn't get them
+wingsh -c "echo after [\$words] \$x"
 // Mistakes: each stops its own shell
 wingsh -c "var a = 1 +"
 wingsh -c "var a = nope"

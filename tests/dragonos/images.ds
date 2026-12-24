@@ -1,0 +1,157 @@
+// libimg in the running DragonOS: pictures read and written by the host's dtools (a host call), and
+// what it does without the service. run_tests.sh puts this program in /home/test/images.drx.
+//     images            the machine lists "dtools" in host_call: every check, then "failures: <n>"
+//     images nohost     it doesn't (on the same disk, after the first): QOI and DIMG still work
+#import("libstd")
+#import("libgfx")
+#import("libimg")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+sub check_result(var r: i32, var expected: i32, var what: string) {
+	check(r == expected, what);
+	if (r != expected)
+		std::out.print("     got ").print(r).print(" (").print(std::error_name(r)).print("), expected ").print(expected).nl();
+}
+
+// A picture with every channel changing, and alpha too.
+sub pattern(var s: ref gfx::Surface, var width: u32, var height: u32) -> i32 {
+	var r: i32 = s.create(width, height, gfx::Format.ARGB32);
+	if (r != std::Ok)
+		return r;
+	for (var y: u32 = 0; y < height; y++)
+		for (var x: u32 = 0; x < width; x++)
+			s.set_pixel(cast<i32>(x), cast<i32>(y), gfx::argb(cast<u8>((x + y) % 5 == 0 ? 128 : 255), cast<u8>(x * 7), cast<u8>(y * 11), cast<u8>(x * y)));
+	return std::Ok;
+}
+sub same(var a: const ref gfx::Surface, var b: const ref gfx::Surface) -> bool {
+	if (not a.valid() or not b.valid() or a.width() != b.width() or a.height() != b.height() or b.format() != gfx::Format.ARGB32)
+		return false;
+	for (var y: u32 = 0; y < a.height(); y++)
+		for (var x: u32 = 0; x < a.width(); x++)
+			if (a.get_pixel(cast<i32>(x), cast<i32>(y)) != b.get_pixel(cast<i32>(x), cast<i32>(y)))
+				return false;
+	return true;
+}
+sub has_size(var path: string, var width: u32, var height: u32) -> bool {
+	var info: img::Info;
+	return img::info(path, info) == std::Ok and info.width == width and info.height == height;
+}
+sub write_text(var path: string, var text: string) {
+	var fd: i32 = std::fs::open(path, std::fs::OpenMode.NewFile);
+	if (fd >= 0) {
+		std::fs::write(fd, cast<const void*>(text), std::strlen(text));
+		std::fs::close(fd);
+	}
+}
+
+sub with_host() {
+	check(img::available(), "the dtools service is there");
+	var picture: gfx::Surface;
+	check_result(pattern(picture, 37, 23), std::Ok, "a 37 x 23 picture");
+
+	// Each format the host writes, read back
+	var back: gfx::Surface;
+	check_result(img::save("/home/test/a.png", picture), std::Ok, "save .png");
+	check(has_size("/home/test/a.png", 37, 23), "info: 37 x 23");
+	check_result(img::load("/home/test/a.png", back), std::Ok, "load .png");
+	check(same(picture, back), "the PNG's pixels are the picture's, alpha too");
+	check_result(img::save("/home/test/a.qoi", picture), std::Ok, "save .qoi");
+	check_result(gfx::load_image("/home/test/a.qoi", back), std::Ok, "libgfx reads the QOI");
+	check(same(picture, back), "the QOI's pixels");
+	check_result(img::load("/home/test/a.qoi", back), std::Ok, "load .qoi through the host");
+	check(same(picture, back), "the same pixels");
+	check_result(img::save("/home/test/a.bmp", picture), std::Ok, "save .bmp");
+	check_result(img::load("/home/test/a.bmp", back), std::Ok, "load .bmp");
+	check(same(picture, back), "the BMP's pixels");
+	check_result(img::save("/home/test/a.dimg", picture), std::Ok, "save .dimg (here)");
+	check_result(img::load("/home/test/a.dimg", back), std::Ok, "load .dimg through the host");
+	check(same(picture, back), "the DIMG's pixels");
+
+	// JPEG: lossy, opaque
+	check_result(img::save("/home/test/a.jpg", picture, 95), std::Ok, "save .jpg, quality 95");
+	check_result(img::load("/home/test/a.jpg", back), std::Ok, "load .jpg");
+	check(back.width() == 37 and back.height() == 23 and (back.get_pixel(0, 0) >> 24) == 255, "the JPEG: its size, opaque");
+
+	// Relative paths: from the working directory
+	std::fs::set_cwd("/home/test");
+	check_result(img::save("rel.png", picture), std::Ok, "save to a relative path");
+	var stat: std::fs::FileInfo;
+	check(std::fs::stat("/home/test/rel.png", stat) == std::Ok and stat.size > 0, "it is in the working directory");
+	check_result(img::load("rel.png", back), std::Ok, "load from a relative path");
+	check(same(picture, back), "its pixels");
+
+	// Scaled, and converted on the host
+	check_result(img::load("/home/test/a.png", back, 10, 6), std::Ok, "load scaled to 10 x 6");
+	check(back.width() == 10 and back.height() == 6, "the scaled size");
+	check_result(img::save("/home/test/small.png", picture, 90, 12, 8), std::Ok, "save scaled to 12 x 8");
+	check(has_size("/home/test/small.png", 12, 8), "its size");
+	check_result(img::convert("/home/test/a.png", "/home/test/c.qoi", 90, 20, 10), std::Ok, "convert .png to .qoi at 20 x 10");
+	check(has_size("/home/test/c.qoi", 20, 10), "the QOI's size");
+	check_result(img::convert("/home/test/a.bmp", "/home/test/c.png"), std::Ok, "convert .bmp to .png");
+	check_result(img::load("/home/test/c.png", back), std::Ok, "load it");
+	check(same(picture, back), "the same pixels");
+
+	// A picture over several messages, both ways (300 x 200: 240000 bytes)
+	var big: gfx::Surface;
+	check_result(pattern(big, 300, 200), std::Ok, "a 300 x 200 picture");
+	check_result(img::save("/home/test/big.png", big), std::Ok, "save it");
+	check_result(img::load("/home/test/big.png", back), std::Ok, "load it");
+	check(same(big, back), "its pixels");
+
+	// Errors
+	check_result(img::load("/home/test/nope.png", back), std::FsErrors.NotFound, "load: no such file");
+	check(not back.valid(), "the surface is empty then");
+	write_text("/home/test/text.png", "not a picture\n");
+	check_result(img::load("/home/test/text.png", back), std::SystemErrors.InvalidArgument, "load: not a picture");
+	var info: img::Info;
+	check_result(img::info("/home/test/text.png", info), std::SystemErrors.InvalidArgument, "info: not a picture");
+	check_result(img::save("/home/test/a.gif", picture), std::FileErrors.NotSupported, "save: a format it doesn't write");
+	check_result(img::save("/home/test/a", picture), std::FileErrors.NotSupported, "save: no extension");
+	check_result(img::save("/home/test/q.jpg", picture, 0), std::SystemErrors.InvalidArgument, "save: quality 0");
+	var indexed: gfx::Surface;
+	indexed.create(8, 8, gfx::Format.Indexed8);
+	check_result(img::save("/home/test/i.png", indexed), std::SystemErrors.InvalidArgument, "save: not ARGB32");
+	var empty: gfx::Surface;
+	check_result(img::save("/home/test/e.png", empty), std::SystemErrors.InvalidArgument, "save: an empty surface");
+	check_result(img::save("/home/nowhere/x.png", picture), std::SystemErrors.InvalidArgument, "save: a folder that isn't there");
+	check_result(img::convert("/home/test/nope.png", "/home/test/x.png"), std::FsErrors.NotFound, "convert: no such file");
+}
+
+sub without_host() {
+	check(not img::available(), "no dtools service");
+	var picture: gfx::Surface;
+	pattern(picture, 37, 23);
+	var back: gfx::Surface;
+	check_result(img::load("/home/test/a.png", back), std::HostErrors.Disabled, "load .png: the host call's error");
+	check_result(img::load("/home/test/a.qoi", back), std::Ok, "load .qoi still (libgfx)");
+	check(same(picture, back), "its pixels");
+	check_result(img::load("/home/test/a.dimg", back), std::Ok, "load .dimg still");
+	check(same(picture, back), "its pixels");
+	check_result(img::load("/home/test/a.qoi", back, 10, 6), std::HostErrors.Disabled, "scaled: only the host");
+	check_result(img::save("/home/test/b.dimg", picture), std::Ok, "save .dimg still");
+	check_result(img::load("/home/test/b.dimg", back), std::Ok, "and read it");
+	check(same(picture, back), "its pixels");
+	check_result(img::save("/home/test/b.png", picture), std::HostErrors.Disabled, "save .png: the host call's error");
+	check(has_size("/home/test/a.qoi", 37, 23), "info of a .qoi still");
+	check(has_size("/home/test/b.dimg", 37, 23), "info of a .dimg still");
+	var info: img::Info;
+	check_result(img::info("/home/test/a.png", info), std::HostErrors.Disabled, "info of a .png: the host call's error");
+	check_result(img::load("/home/test/nope.qoi", back), std::FsErrors.NotFound, "no such file");
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc > 0 and std::strcmp(cast<string>(argv[0]), "nohost") == 0)
+		without_host();
+	else
+		with_host();
+	std::out.print("failures: ").print(g_fail).nl();
+	return 0;
+}

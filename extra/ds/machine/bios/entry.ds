@@ -239,9 +239,7 @@ sub __print_machine_info(var reserved_ram: u32) {
 			dr::raise_interrupt(0x30, INT30_INVERT_COLORS_TEXT_SINGLE);
 			dr::TextSingle::print(BiosName);
 			dr::TextSingle::print(' ');
-			dr::TextSingle::print(cast<u16>(BiosVersion >> 16));
-			dr::TextSingle::print('.');
-			dr::TextSingle::print(cast<u16>(BiosVersion & 0xFFFF));
+			dr::TextSingle::print(BiosVersion);
 			dr::raise_interrupt(0x30, INT30_INVERT_COLORS_TEXT_SINGLE);
 		}
 		else if (i == 2)

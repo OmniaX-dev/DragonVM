@@ -3,10 +3,9 @@
 //     user@host         $USER (root without it), /etc/hostname (dragonvm without it)
 //     OS                /dev/version, /dev/cpu; packages: /arc/installed (built: yes, from source), its
 //                       version: lines (the shell, Drake, the BIOS, dinit); age: when / was made
-//     Init              dinit; Drake, the BIOS, /dev/cmdline, the SysInfo system call (processes,
-//                       libraries, uptime)
+//     Init              dinit; Drake, the BIOS, the SysInfo system call (processes, libraries, uptime)
 //     PC                SysInfo (the clock, memory), std::fs::stat_fs("/"), the disks, the
-//                       screen (/dev/tty, /dev/video), the mounts (the shared folder), the serial port
+//                       screen and the GPU (/dev/video)
 #import("libstd")
 
 enum LineKinds: u8 { Title = 0, Group = 1, Item = 2, Blank = 3 };
@@ -45,7 +44,6 @@ const ICON_AGE: u8 = 0x03;			// ♥
 const ICON_INIT: u8 = 0xF0;			// ≡
 const ICON_LOADER: u8 = 0x1A;		// →
 const ICON_FIRMWARE: u8 = 0xE9;		// Θ
-const ICON_ARGUMENTS: u8 = 0xAF;	// »
 const ICON_PROCESSES: u8 = 0x05;	// ♣
 const ICON_LIBRARIES: u8 = 0xF7;	// ≈
 const ICON_UPTIME: u8 = 0xEC;		// ∞
@@ -54,9 +52,7 @@ const ICON_CPU: u8 = 0xFE;			// ■
 const ICON_MEMORY: u8 = 0xB2;		// ▓
 const ICON_DISK: u8 = 0xF0;			// ≡
 const ICON_DISPLAY: u8 = 0x7F;		// ⌂ (not 0x08: that is \b, a cell back)
-const ICON_TERMINAL: u8 = 0x10;		// ►
-const ICON_SHARED: u8 = 0x1D;		// ↔
-const ICON_SERIAL: u8 = 0x0E;		// ♫
+const ICON_GPU: u8 = 0xB1;			// ▒
 
 struct Info {
 	var lines: std::Vector<Line>;
@@ -71,8 +67,9 @@ struct Info {
 		line.value = value;
 		this->lines.push(line);
 	}
+	// (A blank line before it, but not right after the title.)
 	priv sub group(var icon: u8, var color: u8, var key: string, var value: const ref std::String) {
-		if (not this->lines.empty())
+		if (not this->lines.empty() and this->lines[this->lines.size() - 1].kind != LineKinds.Title)
 			this->add(LineKinds.Blank, 0, 0, "", "");
 		this->add(LineKinds.Group, icon, color, key, value);
 	}
@@ -122,10 +119,6 @@ struct Info {
 		if (not bios.empty())
 			firmware.add(" ").add(bios);
 		this->item(ICON_FIRMWARE, this->colors.init, "Firmware", firmware);
-		var args: std::String = first_line("/dev/cmdline");
-		if (args.empty())
-			args = "(none)";
-		this->item(ICON_ARGUMENTS, this->colors.init, "Arguments", args);
 		if (have_sys) {
 			var text: std::String;
 			this->item(ICON_PROCESSES, this->colors.init, "Processes", text.add(sys.processes).add(" of ").add(sys.max_processes));
@@ -171,9 +164,7 @@ struct Info {
 			this->item(ICON_DISK, this->colors.pc, "Disk", text);
 		}
 		this->item(ICON_DISPLAY, this->colors.pc, "Display", display_text());
-		this->item(ICON_TERMINAL, this->colors.pc, "Terminal", std::fs::exists("/dev/tty") ? "/dev/tty" : "");
-		this->item(ICON_SHARED, this->colors.pc, "Shared Folder", shared_text());
-		this->item(ICON_SERIAL, this->colors.pc, "Serial", serial_text());
+		this->item(ICON_GPU, this->colors.pc, "GPU", gpu_text());
 	}
 };
 
@@ -331,36 +322,17 @@ sub display_text() -> std::String {
 		out.add(" text, one color");
 	return out;
 }
-// "/mnt/host [Read-only]": a mount of the host's folder.
-sub shared_text() -> std::String {
+// "DragonVM GPU, version 3 (up to 1024x768)", or "None" (a kernel before 0.12.0 can't tell: "").
+sub gpu_text() -> std::String {
 	var out: std::String;
-	var mounts: std::Vector<std::fs::MountInfo>;
-	if (std::fs::list_mounts(mounts) < 0)
-		return out;
-	for (const ref m in mounts) {
-		var source: std::String = &m.source[0];
-		if (not (source == "host") or not out.empty())
-			continue;
-		out = &m.path[0];
-		if (m.read_only != 0)
-			out.add(" [Read-only]");
-	}
-	return out;
-}
-// "midimon [MIDI in]": what the serial port is (nothing: there is none).
-sub serial_text() -> std::String {
-	var out: std::String;
-	var fd: i32 = std::serial::open();
-	if (fd == std::FileErrors.Busy)
-		return out.add("in use (by a program that has it open)");
+	var fd: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
 	if (fd < 0)
 		return out;
 	defer std::fs::close(fd);
-	var info: std::serial::Info;
-	if (std::serial::get_info(fd, info) < 0 or info.backend == std::serial::Backends.None)
+	var info: std::video::PixelInfo;
+	if (std::video::get_pixel_info(fd, info) < 0)
 		return out;
-	out = &info.name[0];
-	if (info.backend == std::serial::Backends.MidiIn)
-		out.add(out.empty() ? "[MIDI in]" : " [MIDI in]");
-	return out;
+	if (info.available == 0)
+		return out.add("None");
+	return out.add("DragonVM GPU, version ").add(info.version).add(" (up to ").add(info.max_width).add("x").add(info.max_height).add(")");
 }

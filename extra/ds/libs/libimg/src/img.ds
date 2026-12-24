@@ -1,0 +1,378 @@
+// libimg: pictures in the common formats (PNG, JPEG, BMP, GIF, QOI, ...) for DragonOS programs. The
+// host's dtools reads and writes them (a host call: the machine file lists "dtools" in host_call's
+// services); the pixels come and go as gfx::Surfaces (libgfx), with no GPU needed for that.
+//
+//     #import("libimg")
+//     var picture: gfx::Surface;
+//     if (img::load("photo.jpg", picture) == std::Ok)          // ARGB32, the picture's size
+//         img::save("photo.png", picture);                      // the format: the extension
+//     img::load("photo.jpg", picture, 160, 120);                // scaled (by the host) as it's read
+//     var info: img::Info;
+//     img::info("photo.jpg", info);                             // info.width, info.height
+//     img::convert("photo.jpg", "photo.qoi");                   // file to file, on the host
+//
+// The formats it writes: .png, .jpg / .jpeg (quality 1 to 100), .bmp, .qoi, and .dimg (the guest's
+// own: "DIMG", the width and the height, then the pixels as a surface has them). Without the
+// service (img::available() is false), .qoi and .dimg are still read, .dimg still written, and the
+// rest is the host call's error (HostErrors.Disabled or NoService).
+#import("libgfx")
+
+namespace img {
+	struct Info {
+		var width: u32 = 0;
+		var height: u32 = 0;
+	};
+
+	namespace __internal {
+		// What dtools reads instead of a file when a surface is saved: libimg answers its reads.
+		const SourcePath: string = "/dev/libimg-source.dimg";
+		const DimgMagic: u32 = 0x44494D47;			// "DIMG"
+		const DimgHeader: u32 = 12;
+		const MaxSide: u32 = 16384;
+
+		inline sub get_word(var p: const u8*) -> u32 { return std::host::__internal::get_word(p); }
+		inline sub put_word(var p: u8*, var value: u32) { std::host::__internal::put_word(p, value); }
+
+		// Where the bytes go: a DIMG picture into surface (made when its header is there), or text.
+		struct Sink {
+			var surface: gfx::Surface* = null;
+			var text: std::String;
+			var header: u8[12];
+			var got: u32 = 0;						// the DIMG's bytes so far
+			var result: i32 = 0;
+
+			sub take(var p: const u8*, var n: u32) {
+				if (this->surface == null) {
+					this->text.addBytes(p, n);
+					return;
+				}
+				var i: u32 = 0;
+				while (i < n and this->got < DimgHeader) {
+					this->header[this->got] = p[i];
+					this->got++;
+					i++;
+				}
+				if (this->result != std::Ok or this->got < DimgHeader)
+					return;
+				if (not this->surface->valid()) {
+					var width: u32 = get_word(&this->header[4]);
+					var height: u32 = get_word(&this->header[8]);
+					if (get_word(&this->header[0]) != DimgMagic or width == 0 or height == 0 or width > MaxSide or height > MaxSide) {
+						this->result = std::SystemErrors.InvalidArgument;
+						return;
+					}
+					this->result = this->surface->create(width, height, gfx::Format.ARGB32);
+					if (this->result != std::Ok)
+						return;
+				}
+				var at: u32 = this->got - DimgHeader;
+				var count: u32 = std::math::min(n - i, this->surface->size() - at);
+				std::memcpy(cast<void*>(this->surface->address() + at), p + i, count);
+				this->got += count;
+			}
+			// After the last bytes: Ok if a whole picture came.
+			sub finish() -> i32 {
+				if (this->result == std::Ok and this->surface != null and (not this->surface->valid() or this->got != DimgHeader + this->surface->size()))
+					this->result = std::SystemErrors.InvalidArgument;
+				if (this->result != std::Ok and this->surface != null)
+					this->surface->destroy();
+				return this->result;
+			}
+		};
+
+		// A request for SourcePath (Stat or Read), answered from source: the answer's size, or 0
+		// (not one of those).
+		sub answer_source(var message: const u8*, var size: u32, var answer: u8*, var source: const gfx::Surface*) -> u32 {
+			var kind: u8 = message[0];
+			var at: u32 = kind == std::host::Kinds.Read ? 9 : 1;
+			if ((kind != std::host::Kinds.Read and kind != std::host::Kinds.Stat) or size < at)
+				return 0;
+			var length: u32 = std::strlen(SourcePath);
+			if (size - at != length or std::memcmp(message + at, cast<const u8*>(SourcePath), length) != 0)
+				return 0;
+			var total: u32 = DimgHeader + source->size();
+			answer[0] = std::host::Kinds.Answer;
+			if (kind == std::host::Kinds.Stat) {
+				put_word(answer + 1, 1);						// a file
+				put_word(answer + 5, total);
+				return 9;
+			}
+			var offset: u32 = get_word(message + 1);
+			var most: u32 = std::math::min(get_word(message + 5), std::host::MaxData);
+			var n: u32 = offset < total ? std::math::min(most, total - offset) : 0;
+			var header: u8[12];
+			put_word(&header[0], DimgMagic);
+			put_word(&header[4], source->width());
+			put_word(&header[8], source->height());
+			for (var i: u32 = 0; i < n; i++) {
+				var p: u32 = offset + i;
+				if (p < DimgHeader)
+					answer[5 + i] = header[p];
+				else {
+					std::memcpy(answer + 5 + i, cast<const u8*>(source->address() + (p - DimgHeader)), n - i);
+					break;
+				}
+			}
+			put_word(answer + 1, n);
+			return 5 + n;
+		}
+
+		// dtools with arguments, from this program's working directory: what it prints on stdout goes
+		// to sink (stderr's text is dropped), its reads of SourcePath are source's pixels. Ok, an
+		// InvalidArgument (dtools refused: not a picture, a format it doesn't write), or an error.
+		sub call(var arguments: const ref std::Vector<std::String>, var sink: ref Sink, var source: const gfx::Surface*) -> i32 {
+			var cwd: std::String;
+			std::fs::get_cwd(cwd);
+			var fd: i32 = std::host::open("dtools", arguments, cwd);
+			if (fd < 0)
+				return fd;
+			var message: u8* = cast<u8*>(std::malloc(std::host::MaxMessage));
+			var answer: u8* = cast<u8*>(std::malloc(std::host::MaxMessage));
+			var result: i32 = std::SystemErrors.NoMemory;
+			while (message != null and answer != null) {
+				var n: i32 = std::fs::read(fd, message, std::host::MaxMessage);
+				if (n <= 0) {
+					result = n == 0 ? std::HostErrors.BadMessage : n;
+					break;
+				}
+				var size: u32 = cast<u32>(n);
+				var kind: u8 = message[0];
+				if (kind == std::host::Kinds.Out)
+					sink.take(message + 1, size - 1);
+				else if (kind == std::host::Kinds.Err) { }
+				else if (kind == std::host::Kinds.Exit and size >= 5) {
+					var code: i32 = cast<i32>(get_word(message + 1));
+					result = code < 0 ? std::ProcessErrors.Terminated : (code == 0 ? std::Ok : std::SystemErrors.InvalidArgument);
+					break;
+				}
+				else if (std::host::is_request(kind)) {
+					var answer_size: u32 = source != null ? answer_source(message, size, answer, source) : 0;
+					if (answer_size == 0)
+						answer_size = std::host::answer(message, size, answer);
+					var w: i32 = std::fs::write(fd, answer, answer_size);
+					if (w < 0) {
+						result = w;
+						break;
+					}
+				}
+				else {
+					result = std::HostErrors.BadMessage;
+					break;
+				}
+			}
+			if (message != null)
+				std::free(message);
+			if (answer != null)
+				std::free(answer);
+			std::fs::close(fd);
+			return result;
+		}
+
+		// The file's extension, in lower case ("png"; "" for none).
+		sub extension_of(var path: const ref std::String) -> std::String {
+			var p: std::fs::Path = path;
+			var ext: std::String = p.extension().str();
+			if (not ext.empty())
+				ext.substr(1);
+			ext.toLower();
+			return ext;
+		}
+		sub writes(var ext: const ref std::String) -> bool {
+			return ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "bmp" or ext == "qoi" or ext == "dimg";
+		}
+		// Without the service: no host call there (rather than an error of the call itself).
+		inline sub no_service(var r: i32) -> bool { return r == std::HostErrors.Disabled or r == std::HostErrors.NoService; }
+
+		// A DIMG file read here (no host call).
+		sub read_dimg(var path: const ref std::String, var surface: ref gfx::Surface) -> i32 {
+			var fd: i32 = std::fs::open(path, std::fs::OpenMode.Read);
+			if (fd < 0)
+				return fd;
+			var sink: Sink;
+			sink.surface = &surface;
+			var buffer: u8* = cast<u8*>(std::malloc(4096));
+			if (buffer == null)
+				sink.result = std::SystemErrors.NoMemory;
+			while (sink.result == std::Ok) {
+				var n: i32 = std::fs::read(fd, buffer, 4096);
+				if (n < 0)
+					sink.result = n;
+				if (n <= 0)
+					break;
+				sink.take(buffer, cast<u32>(n));
+			}
+			if (buffer != null)
+				std::free(buffer);
+			std::fs::close(fd);
+			return sink.finish();
+		}
+		// And written here.
+		sub write_dimg(var path: const ref std::String, var surface: const ref gfx::Surface) -> i32 {
+			var fd: i32 = std::fs::open(path, std::fs::OpenMode.NewFile);
+			if (fd < 0)
+				return fd;
+			var header: u8[12];
+			put_word(&header[0], DimgMagic);
+			put_word(&header[4], surface.width());
+			put_word(&header[8], surface.height());
+			var r: i32 = std::fs::__internal::write_all(fd, &header[0], DimgHeader);
+			if (r >= 0)
+				r = std::fs::__internal::write_all(fd, cast<const u8*>(surface.address()), surface.size());
+			return std::fs::__internal::finish(fd, r);
+		}
+		// The picture's size from its header, here: QOI and DIMG (the same place in both).
+		sub read_size(var path: const ref std::String, var out: ref Info) -> i32 {
+			var fd: i32 = std::fs::open(path, std::fs::OpenMode.Read);
+			if (fd < 0)
+				return fd;
+			var header: u8[12];
+			var n: i32 = std::fs::read(fd, &header[0], 12);
+			std::fs::close(fd);
+			if (n < 0)
+				return n;
+			var magic: u32 = get_word(&header[0]);
+			if (n < 12 or (magic != DimgMagic and magic != gfx::QoiMagic))
+				return std::SystemErrors.InvalidArgument;
+			out.width = get_word(&header[4]);
+			out.height = get_word(&header[8]);
+			return std::Ok;
+		}
+		sub exists(var path: const ref std::String) -> i32 {
+			var stat: std::fs::FileInfo;
+			var r: i32 = std::fs::stat(path, stat);
+			return r < 0 ? r : std::Ok;
+		}
+		sub size_argument(var arguments: ref std::Vector<std::String>, var width: u32, var height: u32) {
+			if (width == 0 or height == 0)
+				return;
+			arguments.push("--size");
+			var size: std::String;
+			size.add(width).addChar('x').add(height);
+			arguments.push(size);
+		}
+	}
+
+	// Is the host's dtools there for libimg (the machine file lists it, the host has it)?
+	sub available() -> bool {
+		var arguments: std::Vector<std::String>;
+		arguments.push("image-info");
+		var sink: __internal::Sink;
+		return not __internal::no_service(__internal::call(arguments, sink, null));
+	}
+
+	// The picture at path as surface: ARGB32, its own size, or width x height (both > 0: scaled by the
+	// host). Ok, or an error: the file's (NotFound, ...), InvalidArgument (not a picture dtools reads),
+	// NoMemory, the host call's; then surface is empty (not valid()).
+	sub load(var path: const ref std::String, var surface: ref gfx::Surface, var width: u32 = 0, var height: u32 = 0) -> i32 {
+		surface.destroy();
+		var r: i32 = __internal::exists(path);
+		if (r != std::Ok)
+			return r;
+		var arguments: std::Vector<std::String>;
+		arguments.push("image");
+		arguments.push(path);
+		arguments.push("-");
+		__internal::size_argument(arguments, width, height);
+		var sink: __internal::Sink;
+		sink.surface = &surface;
+		r = __internal::call(arguments, sink, null);
+		if (r == std::Ok)
+			return sink.finish();
+		surface.destroy();
+		if (__internal::no_service(r) and (width == 0 or height == 0)) {
+			var ext: std::String = __internal::extension_of(path);
+			if (ext == "qoi")
+				return gfx::load_image(path, surface);
+			if (ext == "dimg")
+				return __internal::read_dimg(path, surface);
+		}
+		return r;
+	}
+
+	// surface (ARGB32) as a picture at path, in the format of its extension (.png, .jpg / .jpeg with
+	// quality 1 to 100, .bmp, .qoi, .dimg), width x height if both > 0 (scaled by the host). Ok, or an
+	// error: NotSupported (an extension it doesn't write), InvalidArgument (not an ARGB32 surface),
+	// the file's, the host call's.
+	sub save(var path: const ref std::String, var surface: const ref gfx::Surface, var quality: u32 = 90, var width: u32 = 0, var height: u32 = 0) -> i32 {
+		var ext: std::String = __internal::extension_of(path);
+		if (not __internal::writes(ext))
+			return std::FileErrors.NotSupported;
+		if (not surface.valid() or surface.format() != gfx::Format.ARGB32 or surface.pitch() != surface.width() * 4 or quality == 0 or quality > 100)
+			return std::SystemErrors.InvalidArgument;
+		if (ext == "dimg" and (width == 0 or height == 0))
+			return __internal::write_dimg(path, surface);
+		var arguments: std::Vector<std::String>;
+		arguments.push("image");
+		arguments.push(__internal::SourcePath);
+		arguments.push(path);
+		arguments.push("--quality");
+		var q: std::String;
+		q.add(quality);
+		arguments.push(q);
+		__internal::size_argument(arguments, width, height);
+		var sink: __internal::Sink;
+		return __internal::call(arguments, sink, &surface);
+	}
+
+	// The picture's size, without its pixels coming here. Ok, or an error as load's.
+	sub info(var path: const ref std::String, var out: ref Info) -> i32 {
+		out.width = 0;
+		out.height = 0;
+		var r: i32 = __internal::exists(path);
+		if (r != std::Ok)
+			return r;
+		var arguments: std::Vector<std::String>;
+		arguments.push("image-info");
+		arguments.push(path);
+		var sink: __internal::Sink;
+		r = __internal::call(arguments, sink, null);
+		if (__internal::no_service(r)) {
+			var ext: std::String = __internal::extension_of(path);
+			return ext == "qoi" or ext == "dimg" ? __internal::read_size(path, out) : r;
+		}
+		if (r != std::Ok)
+			return r;
+		// "<width> <height>\n"
+		var i: u32 = 0;
+		var values: u32[2];
+		for (var k: u32 = 0; k < 2; k++) {
+			values[k] = 0;
+			while (i < sink.text.len() and sink.text[i] == ' ')
+				i++;
+			var digits: u32 = 0;
+			while (i < sink.text.len() and sink.text[i] >= '0' and sink.text[i] <= '9') {
+				values[k] = values[k] * 10 + cast<u32>(sink.text[i] - '0');
+				i++;
+				digits++;
+			}
+			if (digits == 0)
+				return std::HostErrors.BadMessage;
+		}
+		out.width = values[0];
+		out.height = values[1];
+		return std::Ok;
+	}
+
+	// The picture at from as a picture at to (its format: to's extension, as save's), width x height
+	// if both > 0, all on the host: the pixels don't come here. Ok, or an error as load's and save's.
+	sub convert(var from: const ref std::String, var to: const ref std::String, var quality: u32 = 90, var width: u32 = 0, var height: u32 = 0) -> i32 {
+		if (not __internal::writes(__internal::extension_of(to)))
+			return std::FileErrors.NotSupported;
+		if (quality == 0 or quality > 100)
+			return std::SystemErrors.InvalidArgument;
+		var r: i32 = __internal::exists(from);
+		if (r != std::Ok)
+			return r;
+		var arguments: std::Vector<std::String>;
+		arguments.push("image");
+		arguments.push(from);
+		arguments.push(to);
+		arguments.push("--quality");
+		var q: std::String;
+		q.add(quality);
+		arguments.push(q);
+		__internal::size_argument(arguments, width, height);
+		var sink: __internal::Sink;
+		return __internal::call(arguments, sink, null);
+	}
+}

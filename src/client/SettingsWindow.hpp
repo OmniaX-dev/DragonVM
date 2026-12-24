@@ -2,14 +2,17 @@
 
 #include "ClientWidgets.hpp"
 #include <ogfx/gui/widgets/ColorPickerSkins.hpp>
+#include <ogfx/gui/widgets/Scrollbar.hpp>
 
 namespace dragon
 {
 	// A page of fields: each row a title, the field, sometimes a button, and a line that explains it.
-	class FormPage : public ogfx::gui::Widget
+	// Taller than the window: it scrolls (the wheel, its bar; Tab brings the field into view).
+	class FormPage : public ogfx::gui::ScrollableWidget
 	{
 		public:
 			FormPage(ogfx::gui::Window& window);
+			inline void afterDraw(ogfx::BasicRenderer2D& gfx) override { drawScrollbars(gfx); }
 			// width: 0 takes what is there.
 			void row(const String& title, ogfx::gui::Widget& field, f32 width = 0, const String& hint = "", ogfx::gui::Button* button = nullptr, ogfx::gui::Button* button2 = nullptr);
 			// Another field in the line of the last row(), at x from where its field starts.

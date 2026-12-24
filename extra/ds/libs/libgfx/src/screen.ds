@@ -21,8 +21,8 @@ namespace gfx {
 
 		// The pixel mode at width x height (0: the machine's size, PixelInfo's) in format, with frames
 		// frames (1 or 2), shown at once (black). Errors: NotSupported (the machine has no GPU),
-		// InvalidArgument (a size the card doesn't have: 16 x 16 to max_size()), NoMemory, NotPermitted
-		// (the program isn't in the foreground).
+		// InvalidArgument (a size the card doesn't have: 16 x 16 to max_size()), NoMemory. In the
+		// background it's shown when the program is the foreground one (the shell's fg).
 		sub open(var width: u32 = 0, var height: u32 = 0, var format: u32 = Format.ARGB32, var frames: u32 = 2) -> i32 {
 			this->close();
 			this->m_fd = std::fs::open("/dev/video", std::fs::OpenMode.Read);

@@ -81,8 +81,25 @@ sub parse_word(var line: const ref std::String, var i: ref u32, var status: i32,
 	return true;
 }
 
+// The script's variables that $name sees here (the function's own, then the global ones), as
+// environment variables of this process, for a shell started now to inherit: its $name then finds
+// the same values (as text). saved: the environment before (put it back with restore_environment).
+// A variable that doesn't fit (all of them: std::env::MaxSize bytes) isn't lent.
+sub lend_variables(var shell: ref Shell, var saved: u8*) -> u32 {
+	var size: u32 = std::env::__internal::read(saved);
+	for (var i: u32 = 0; i < shell.vars.size(); i++) {
+		if ((shell.vars[i].global or i >= shell.frame) and find_variable(shell, shell.vars[i].name) == cast<i32>(i))
+			std::env::set(shell.vars[i].name, value_text(shell.vars[i].value));
+	}
+	return size;
+}
+inline sub restore_environment(var saved: const u8*, var size: u32) {
+	std::syscall4(std::SystemCalls.SetEnv, cast<u32>(saved), size);
+}
+
 // What the command writes to stdout: a new shell runs it ("wingsh -c command"), so the shell's own
-// commands work in it too, and as much as it writes can come (the shell reads while it runs).
+// commands work in it too, and as much as it writes can come (the shell reads while it runs). It
+// sees the script's variables, as environment variables (lend_variables).
 // The line ends at its end go. The status is its. false: it couldn't be started (it was said why).
 sub capture(var shell: ref Shell, var command: const ref std::String, var out: ref std::String) -> bool {
 	var path: std::String;
@@ -102,7 +119,10 @@ sub capture(var shell: ref Shell, var command: const ref std::String, var out: r
 	var option: std::String = "-c";
 	args.push(option);
 	args.push(command);
+	var saved: u8[std::env::MaxSize];
+	var saved_size: u32 = lend_variables(shell, &saved[0]);
 	var pid: i32 = start_program(path, args, io, true);
+	restore_environment(&saved[0], saved_size);
 	std::fs::close(wr);						// (the end comes when the child's is closed)
 	if (pid < 0) {
 		std::fs::close(rd);

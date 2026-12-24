@@ -14,6 +14,11 @@ namespace dragon
 			static inline ostd::ConsoleOutputHandler& output(void) { return out; }
 			static bool createVirtualHardDrive(u32 sizeInBytes, const String& dataFilePath);
 			static i32 execute(int argc, char** argv);
+			// The tools a guest program may call (dtools --host-call, from libimg): only these, whose
+			// files go through files:: (the guest's then).
+			static inline bool isHostCallTool(const std::string& tool) { return tool == "image" || tool == "image-info"; }
+			// Where image's "-" and image-info write: stdout, or (a host call) the guest. nullptr: stdout.
+			inline static void (*binaryOut)(const std::string& bytes) = nullptr;
 
 		private:
 			static i32 tool_new_virtual_disk(int argc, char** argv);
@@ -29,6 +34,7 @@ namespace dragon
 			static i32 tool_shader_asm(int argc, char** argv);
 			static i32 tool_shader_dis(int argc, char** argv);
 			static i32 tool_image(int argc, char** argv);
+			static i32 tool_image_info(int argc, char** argv);
 			static void print_application_help(void);
 			static i32 get_tool(int argc, char** argv, String& outTool);
 
@@ -63,7 +69,7 @@ namespace dragon
 
 		public:
 			inline static constexpr i32 ErrorNoError = 0;
-			inline static constexpr i32 ErrorInvalidArgs = 31;		// shader-asm, shader-dis, image
+			inline static constexpr i32 ErrorInvalidArgs = 31;		// shader-asm, shader-dis, image, image-info
 			inline static constexpr i32 ErrorTopLevelTooFewArgs = 1;
 			inline static constexpr i32 ErrorTopLevelUnknownTool = 2;
 			inline static constexpr i32 ErrorNewVDiskTooFewArgs = 3;

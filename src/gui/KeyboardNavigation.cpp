@@ -58,6 +58,26 @@ namespace dragon
 				focus.requestFocus(*first);
 		}
 
+		void scrollIntoView(Widget& widget)
+		{
+			for (Widget* parent = widget.getParent(); parent != nullptr; parent = parent->getParent())
+			{
+				auto* scrollable = dynamic_cast<ScrollableWidget*>(parent);
+				if (scrollable == nullptr || !scrollable->needsVScroll())
+					continue;
+				const Rectangle view = scrollable->getGlobalPureContentBounds();
+				const Rectangle bounds = widget.getGlobalBounds();
+				const f32 margin = 8;
+				f32 delta = 0;
+				if (bounds.y - margin < view.y)
+					delta = view.y - (bounds.y - margin);
+				else if (bounds.y + bounds.h + margin > view.y + view.h)
+					delta = std::max(view.y - (bounds.y - margin), (view.y + view.h) - (bounds.y + bounds.h + margin));
+				if (delta != 0)
+					scrollable->setScrollOffset(scrollable->getScrollOffset() + Vec2 { 0, delta });
+			}
+		}
+
 		SubWindow* getFrontSubWindow(Window& window)
 		{
 			if (SubWindow* modal = window.getModalSubWindow(); modal != nullptr)
@@ -135,6 +155,8 @@ namespace dragon
 			focus.focusNext(modifiers.anyShift());
 		if (auto* field = dynamic_cast<FieldInput*>(focus.getFocused()); field != nullptr && field != focused)
 			field->selectAll();
+		if (Widget* now = focus.getFocused(); now != nullptr && now != focused)
+			disk_ui::scrollIntoView(*now);
 		return true;
 	}
 

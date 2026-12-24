@@ -17,6 +17,8 @@ namespace dragon
 		bool hasTabOrder(ogfx::gui::SubWindow& subWindow);
 		// The one in front, not minimized; or nullptr.
 		ogfx::gui::SubWindow* getFrontSubWindow(ogfx::gui::Window& window);
+		// The ScrollableWidgets around it scroll (up or down) until all of it is in view, if it fits.
+		void scrollIntoView(ogfx::gui::Widget& widget);
 	}
 
 	// ============================================================================

@@ -435,7 +435,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `src/storage` | DFS, for the host |
 | `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats. `Arcane.hpp`: the files of a [package repository](#arc-repo) |
 | `extra/ds/machine` | `bios`, `drake`, `dragon-sdk` |
-| `extra/ds/libs` | `libcore`, `libstd`, `dcurses` |
+| `extra/ds/libs` | `libcore`, `libstd`, `dcurses`, `lumen`, `libgfx`, `libimg` |
 | `extra/ds/dragon-os` | The kernel |
 | `extra/ds/user_programs` | Programs. Each folder is one. `package.txt`, here and next to the libraries: its [package's description](#arc-make/the-description) |
 | `extra/dragon` | The disk image, BIOS and CMOS that are copied to `bin` when building |
@@ -2595,7 +2595,7 @@ The options of `dsc`, grouped by purpose. Output formats and libraries have thei
 | `--save-disassembly <dir or file>` | saves the debugger's disassembly, with the source lines |
 | `--verbose` | prints the program's size and relocations |
 | `-Wa,<opt>[,<opt>...]` | passes options to the assembler |
-| `--host-call <cwd> …` | (first, and only from `dvm`) runs as a [host call](#vm-hostcall) service: every file is the guest's, asked for in messages. What [DragonOS's `dsc`](#os-list/dsc) uses |
+| `--host-call <cwd> …` | (first, and only from `dvm`) runs as a [host call](#vm-hostcall) service: every file is the guest's, asked for in messages. What [DragonOS's `dsc`](#os-list/dsc) uses. `dtools --host-call` is the same for [libimg](#lib-img), with only `image` and `image-info` |
 
 ::: -O: optimization
 With `-O`, each sub is compiled twice. The first pass finds the scalar locals and parameters (integers, bools, floats, pointers, enums) whose address is never taken, and how often each is used, counting uses inside loops more; the second pass keeps the most used ones in CPU registers instead of memory, letting variables whose lifetimes don't overlap share a register. A final pass removes copies between registers that aren't needed. Optimized programs are smaller and noticeably faster; the debugger still shows variables kept in registers. Code written in low blocks is never changed, and registers it names are never used for variables.
@@ -2690,6 +2690,8 @@ DragonVM comes with three libraries, each built into its own `lib` folder under 
 - **libcore**: freestanding utilities with no hardware access or system calls, usable by any program: [libcore](#core-overview).
 - **[dragon-sdk](#sdk-overview)**: the hardware and the BIOS services, in the namespace `dr`, for programs running in supervisor mode: the BIOS, the boot loader, kernels. It imports libcore.
 - **[libstd](#std-overview)**: the runtime of DragonOS programs, which run in user mode: files, processes, the screen, the network, and the assertion handler. It imports libcore.
+
+On top of libstd, for DragonOS programs: [dcurses](#dcurses) (text interfaces), [lumen](#lib-lumen) (colors for code), [libgfx](#lib-gfx) (pixels) and [libimg](#lib-img) (pictures).
 :::
 </script>
 
@@ -5172,7 +5174,13 @@ In the [machine file](#vm-config), the services the guest may start:
 
 A service is a program next to `dvm` (`dsc.exe` on Windows), and the guest only names it: `dsc` is allowed, `../dsc` and `/usr/bin/dsc` aren't names. Without `host_call` there are none, which is the default. The [client](#vm-client) has the list in the *Sharing* page.
 
-> A service runs as you, with your rights. Only list programs that do nothing but what the protocol below lets them: the host's files are out of their reach because they ask the guest for everything. `dsc` is one of them: its options that would write on the host (`--save-disassembly`, `-Wa,…`) are refused in this mode.
+The services DragonVM has: `dsc` (for DragonOS's [`dsc`](#os-list/dsc) and `arc`'s source packages) and `dtools` (for [libimg](#lib-img): its `image` and `image-info` only):
+
+```json
+"host_call": { "services": ["dsc", "dtools"] }
+```
+
+> A service runs as you, with your rights. Only list programs that do nothing but what the protocol below lets them: the host's files are out of their reach because they ask the guest for everything. `dsc` is one of them: its options that would write on the host (`--save-disassembly`, `-Wa,…`) are refused in this mode. So is `dtools`: in this mode it only runs `image` and `image-info`, and refuses its other tools (disks, repositories), which work with the host's files.
 
 ## How a call goes
 
@@ -5713,7 +5721,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
 | `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for |
-| `tests/dragonos/run_tests.sh` | DragonOS itself, booted headless from a copy of the build's disk: pipes between processes, and `#!` scripts. It needs the guest software (the `ds_env` target) |
+| `tests/dragonos/run_tests.sh` | DragonOS itself, booted headless from a copy of the build's disk: pipes between processes, `#!` scripts, threads, the pixel mode, [libimg](#lib-img) (with and without the `dtools` service), wingsh. It needs the guest software (the `ds_env` target) |
 | `tests/arcane/run_tests.sh` | `dtools repo`: repositories made, changed and broken, source packages, and one read by a guest program |
 | `tests/arcane/rebuild.sh` | Every package's [source package](#arc-make/source-packages) built from its files, compared with the binary package: the same, byte for byte |
 | `bin/client_test` | The client's machine files and its list of machines |
@@ -5863,7 +5871,8 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `repo <command> <folder>` | Package repositories, below |
 | `print-disassembly -d <directory>` / `-f <file>` | Shows saved debug information |
 | `midi-devices` | The MIDI inputs of this computer, ready to paste into the [machine file](#vm-serial/binding-a-device) |
-| `image <picture> <out.qoi>` | A PNG, JPEG, BMP or other picture as a QOI file, for libgfx's [`load_image`](#lib-gfx/pictures) |
+| `image <picture> <out> [--size WxH] [--quality 1-100]` | A picture (PNG, JPEG, BMP, GIF, QOI: anything SDL_image reads, or DIMG) in the format of out's extension: `.qoi` for libgfx's [`load_image`](#lib-gfx/pictures), `.png`, `.jpg` (quality 90 if not given), `.bmp`, or `.dimg`, [libimg](#lib-img)'s pixels. `-` writes DIMG to stdout; `--size` scales it. [libimg](#lib-img) calls it from the guest |
+| `image-info <picture>` | Prints the picture's width and height |
 | `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
 | `dlib-strip <library.dlib> <out.dlib>` | A static library without the debugger's disassembly: a third of the size or less, and all that [DragonOS's `dsc`](#os-list/dsc) needs. The build makes them in `bin/ds-out/release/lib/guest` |
 
@@ -6979,7 +6988,7 @@ A process that has never presented one, or whose `Console` is gone, shows the [t
 :::
 
 ::: In the background
-A background process may compute, use files and the network, and print to the terminal. If it reads a line from the terminal, it waits until it's in the foreground. If it reads a key it gets `NotPermitted`, and so does drawing. A program that was waiting for a key when it lost the foreground wakes up with that error. (A suspended one doesn't notice: libstd simply asks again after the resume.)
+A background process may compute, use files and the network, and print to the terminal. If it reads a line from the terminal, it waits until it's in the foreground. If it reads a key it gets `NotPermitted`, and so does drawing, except for presenting a whole frame (`PresentFrame`, `PresentPixels`): the kernel keeps the frame, without showing it, and it's on the screen at once when `fg` brings the program to the foreground. A program that was waiting for a key when it lost the foreground wakes up with that error. (A suspended one doesn't notice: libstd simply asks again after the resume.)
 :::
 
 ::: Stop, resume and kill from a program
@@ -7348,7 +7357,7 @@ What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers 
 
 ## Pixels
 
-On a machine whose card has a [GPU](#vm-gpu), a program can have the screen as pixels. It allocates its frames (`AllocPages`), draws into them, and shows one with `PresentPixels`: the screen is that frame while the program is in the [foreground](#os-jobs), and the text comes back when it ends, when it says the frame is gone (width 0), or when it presents a text frame (`PresentFrame`). Like `PresentFrame`, it's the foreground process's (or the owner's): from anyone else, `NotPermitted`. A program that isn't in the foreground any more keeps its frame, and the kernel shows it again when the program is back (after Ctrl+F1 and `fg`, say).
+On a machine whose card has a [GPU](#vm-gpu), a program can have the screen as pixels. It allocates its frames (`AllocPages`), draws into them, and shows one with `PresentPixels`: the screen is that frame while the program is in the [foreground](#os-jobs), and the text comes back when it ends, when it says the frame is gone (width 0), or when it presents a text frame (`PresentFrame`). Like `PresentFrame`, it's shown only for the foreground process (or the owner); from a process in the background the frame is checked and kept, not shown. A program that isn't in the foreground any more keeps its frame, and the kernel shows it again when the program is back (after Ctrl+F1 and `fg`, say).
 
 | `PixelFrame` | |
 |---|---|
@@ -7482,7 +7491,7 @@ while (running) {
 | | |
 |---|---|
 | `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs the shell |
-| `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)`, and a [language](#os-shell/the-language) for scripts |
+| `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)`, and a [language](#os-wingsh) for scripts |
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
@@ -7694,10 +7703,10 @@ infofetch -n                # without it
 |---|---|---|
 | `root@dragonvm` | | `$USER` (`root` without it), and the first line of `/etc/hostname` (`dragonvm` without it) |
 | OS | Kernel, Packages, Shell, Age | [`/dev/version`](#os-vfs/devices), `/arc/installed` (with how many were [built here](#arc/building-from-source)), when `/` was made |
-| Init | Boot Loader, Firmware, Arguments, Processes, Libraries, Uptime | The versions of `drake`, `bios` and `dinit` in `/arc/installed`, [`/dev/cmdline`](#os-vfs/dev-cmdline), `std::sys_info` |
-| PC | CPU, Memory, Disk (/), each disk, Display, Terminal, Shared Folder, Serial | [`/dev/cpu`](#os-vfs/dev-cpu), `std::sys_info`, `std::fs::stat_fs`, `std::disk::list`, `/dev/video`, the mounts, the [serial port](#vm-serial) |
+| Init | Boot Loader, Firmware, Processes, Libraries, Uptime | The versions of `drake`, `bios` and `dinit` in `/arc/installed`, `std::sys_info` |
+| PC | CPU, Memory, Disk (/), each disk, Display, GPU | [`/dev/cpu`](#os-vfs/dev-cpu), `std::sys_info`, `std::fs::stat_fs`, `std::disk::list`, `/dev/video` (and its [`GetPixelInfo`](#os-ioctl/pixels): "None" on a machine without a [GPU](#vm-gpu)) |
 
-What isn't known isn't shown: a machine without a shared folder has no Shared Folder line. The logo is drawn first, then the info next to it with [`std::tty::set_cursor`](#std-stdio), after room for both was made, so it also works at the bottom of the screen. Into a file (`infofetch > info.txt`) or on a screen that's too small, one comes after the other.
+What isn't known isn't shown: a kernel before 0.12.0 can't say what GPU there is, so it has no GPU line. The logo is drawn first, then the info next to it with [`std::tty::set_cursor`](#std-stdio), after room for both was made, so it also works at the bottom of the screen. Into a file (`infofetch > info.txt`) or on a screen that's too small, one comes after the other.
 
 ## Archives
 
@@ -7908,7 +7917,7 @@ dsc --help
 
 The host's `dsc` does the work, through the [host call device](#vm-hostcall), so the machine file needs `"host_call": { "services": ["dsc"] }`. DragonVM's stock machine has it. A compile takes about as long as starting a program: the host's `dsc` asks for each file it needs, and DragonOS's `dsc` answers with DragonOS's own files. Paths start from the current directory, and the `#include`s and `#import`s are found as on the host.
 
-The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses, lumen and libgfx. dragon-sdk, for programs without DragonOS, is a package of its own: with `arc -i dragon-sdk`, [the BIOS, Drake and the kernel](#sdk-overview/in-dragonos) compile in DragonOS too.
+The libraries are in `/lib`, which is always searched after the `-L` directories given. Each library's package puts its `.dlib` there with its `.drl`, without the debugger's part ([`dtools dlib-strip`](#vm-dtools)), so they always match: libcore, libstd, dcurses, lumen, libgfx and libimg. dragon-sdk, for programs without DragonOS, is a package of its own: with `arc -i dragon-sdk`, [the BIOS, Drake and the kernel](#sdk-overview/in-dragonos) compile in DragonOS too.
 
 Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a file aren't there: they would write on the host.
 </script>
@@ -7925,7 +7934,7 @@ Ctrl+F2 ends the compile on the host too. `--save-disassembly` and `-Wa,` with a
 /home > fg
 ```
 
-It's a small one on purpose: something to build on. `wingsh <file>` runs a file: its commands, one a line, and its [statements](#os-shell/the-language) (`var`, `if`, `for`, `function`…, a little like JavaScript). `wingsh -c "text"` runs a text in the same way. When something goes wrong, the message says where: `wingsh: t.w:2: nosuch: there is no such command`.
+It's a small one on purpose: something to build on. `wingsh <file>` runs a file: its commands, one a line, and its [statements](#os-wingsh) (`var`, `if`, `for`, `function`…, a little like JavaScript). `wingsh -c "text"` runs a text in the same way. When something goes wrong, the message says where: `wingsh: t.w:2: nosuch: there is no such command`.
 
 A file whose first line is `#!/bin/wingsh` is a [script](#os-processes/scripts): `./build.w` starts it, as if `wingsh build.w` had been typed. `chmod` isn't needed.
 
@@ -7943,7 +7952,7 @@ alias ll "ls -l"
 cd /home/projects
 ```
 
-It's a script like any other, so [the language](#os-shell/the-language) works in it: `if (exists("/home/bin")) { set PATH=/bin:/home/bin }`, and its functions become commands. As on the command line, `#` at the start of a word begins a comment. With `WINGSH_DISABLE_WELCOME` set, to anything, the shell doesn't say *type help for the commands.* when it starts. An `exit` in the file ends the shell.
+It's a script like any other, so [the language](#os-wingsh) works in it: `if (exists("/home/bin")) { set PATH=/bin:/home/bin }`, and its functions become commands. As on the command line, `#` at the start of a word begins a comment. With `WINGSH_DISABLE_WELCOME` set, to anything, the shell doesn't say *type help for the commands.* when it starts. An `exit` in the file ends the shell.
 
 ## Typing a command
 
@@ -7991,7 +8000,7 @@ Spaces and other special characters in a name get a `\`, or none if you started 
 | `echo …` | Shows the words |
 | `set`, `set NAME=value`, `unset NAME` | The [environment variables](#std-env). `NAME=value` alone works too. All of them are passed on to the programs |
 | `alias name text`, `alias`, `unalias name` | An [alias](#os-shell/aliases), all of them, and one less |
-| `type name` | What runs for that command: an alias, a [function](#os-shell/functions), one of the shell's own, or which program |
+| `type name` | What runs for that command: an alias, a [function](#os-wingsh/functions), one of the shell's own, or which program |
 | `source file` | Runs the lines of a file in this shell: a `cd`, a variable or an alias in it stays |
 | `jobs`, `fg [number]`, `bg [number]` | The [jobs](#os-shell/jobs), one in the foreground again, and a suspended one running on its own |
 | `history` | The commands typed before |
@@ -8025,7 +8034,7 @@ What the shell does with each word, when its command runs (so `cd src && ls *.ds
 | `"two words"` | One word. `$NAME` and `$(...)` still work in it |
 | `'$5'` | One word, exactly as it is |
 | `\c` | The character `c` as it is |
-| `$NAME`, `${NAME}` | The variable's value: the shell's own (made with [`var`](#os-shell/the-language)), or else the environment's. Nothing if there's no such variable. Never cut into several words, except a list alone: `$files` is one word for each item |
+| `$NAME`, `${NAME}` | The variable's value: the shell's own (made with [`var`](#os-wingsh)), or else the environment's. Nothing if there's no such variable. Never cut into several words, except a list alone: `$files` is one word for each item |
 | `$status`, `$?` | What the last command returned. 0: all went well |
 | `$(command)` | What the command writes, without the line ends at its end. Each line becomes a word, unless it's in quotes |
 | `~`, `~/notes.txt` | At the start of a word: `$HOME` |
@@ -8055,86 +8064,11 @@ Aliases belong to the shell: put them in the [config file](#os-shell/the-config-
 
 ## The language
 
-Each line of a script is a command, as above, or a statement, when it starts with one of these:
+Scripts, `config.w` and typed lines have a small language of their own, a little like JavaScript: variables, `if`, loops, lists and functions, mixed freely with commands. [Scripting with wingsh](#os-wingsh) has all of it.
 
 ```text
-var x = 5                       // a variable (without "= ...": none)
-x = x * 2 + 1                   // also x += 2, x -= 2, x++, x--
-if (x > 10) {
-    echo big
-} else if (x > 5) {
-    echo medium
-} else {
-    echo small
-}
-while (x > 0) { x-- }
-for (f in files("*.ds")) {      // a list's items, a text's lines, or 0 to n - 1: for (i in 3)
-    echo found $f
-}
-for (var i = 0; i < 3; i++) { echo $i }
-function greet(name) {
-    echo hello $name
-    return 0
-}
-greet world
-break   continue   return [value]
-// a comment (a command's # comments work too)
-```
-
-A `{` ends its line, and the `}` starts one, `} else {` too. A block can also be on one line: `if (x) { echo yes } else { echo no }`. A `;` ends a statement as it ends a command: `var n = 1; echo $n`. A statement goes on until the end of its line: there's no line that goes on in the next.
-
-`x = 5`, with spaces around the `=`, is a statement. `X=5` is still an [environment variable](#std-env), which the programs get. A shell's variables are its own: `$x` in a command finds them first, then the environment's. Variables live in the function that made them with `var` (a variable that the function uses without `var` is the one outside, as in JavaScript), and the ones outside a function in the shell, until it ends. `config.w`'s are there for each command you type.
-
-Typed, a line that opens a block goes on in the next ones, with a `  ...` prompt, until it is closed; Ctrl+D forgets it. Since the block runs once its `}` is typed, a typed `else` goes on the same line: `} else {`. In a file it may start the next line.
-
-## Values
-
-| | |
-|---|---|
-| `5`, `-3` | A number (32 bits) |
-| `"hello $name\n"` | A text. `$NAME` and `$(...)` work in it, and `\n`, `\t`, `\"`, `\$` |
-| `'C:\raw $x'` | A text, as it is |
-| `[1, "two", x]` | A list. `list[0]` is its first item, `list[-1]` its last (a text: its characters) |
-| `true`, `false`, `none` | |
-| `x`, `$x` | A variable (or an environment variable: `HOME`) |
-| `status` | The last command's status |
-| `args` | A script's arguments, as a list (`./t.w a b`: `["a", "b"]`). In a function: its own |
-| `$(ls)` | What a command writes, as a text: `var out = $(ls)` |
-
-The operators are those of JavaScript: `+ - * / %`, `== != < <= > >=`, `&& || !` (also `and`, `or`, `not`), and `( )`. `+` joins texts (`"a" + 1` is `a1`), and lists: `[1] + [2, 3]`. `==` and `<` compare numbers as numbers, the rest by their text: `"10" == 10` is true. As a condition, false, none, the number 0, `""` and `[]` are false and the rest is true (as in JavaScript, the text `"0"` too). In a command, a value becomes words: a list becomes its items with spaces, true and false are `true` and `false`.
-
-A mistake while it runs (`1 / 0`, `[1][5]`, a variable that isn't there) stops the script, with the status 2. Mistakes the shell can find before it runs (an expression that isn't one, a `{` without its `}`) stop it before its first line.
-
-## Functions
-
-`function name(a, b) { ... }` makes a command: `name one two` runs its block, with `a` and `b` as `"one"` and `"two"` (a missing one is none, and `args` has all of them). A function comes before the shell's own commands and the programs, after aliases. `name one | cat` works: its commands write where the function's output goes.
-
-In an expression, `name(1, 2)` calls it with any values, and is what it returns. As a command, its status is what it returned: a number as it is, true 0, false 1, and without a `return` the status of its last command. So a function can be used like a program: `check && echo yes`. In a statement, a status is a number, 0 when all went well: `if (run("check") == 0) ...`.
-
-Functions can call each other, and themselves, about 25 deep: the shell has the program's 64 KiB of stack for them. Deeper, the script stops with a message.
-
-| The language's own | |
-|---|---|
-| `exists(path)`, `is_dir(path)`, `is_file(path)` | true or false |
-| `files("*.ds")` | The paths that fit, in order, as a list (`[]` if none does: unlike a command's word) |
-| `len(x)` | How many items, or characters |
-| `num(x)`, `str(x)` | A number (a mistake if it isn't one), and a text |
-| `split(text, ",")`, `join(list, ", ")` | A text into a list and back. Without the second: the lines, and spaces |
-| `env("HOME")` | An environment variable (`""` if it isn't there) |
-| `run("ls \| cat")` | Runs a line, as a command, and is its status |
-
-Here's a script that does something:
-
-```text
-#!/bin/wingsh
-// backup.w <folder>: copies the .ds files of a folder into /home/backup
-if (len(args) != 1) {
-    echo "backup.w <folder>" >&2
-    exit 1
-}
-if (!is_dir("/home/backup")) { mkdir /home/backup }
 var count = 0
-for (f in files(args[0] + "/*.ds")) {
+for (f in files("*.ds")) {
     cp $f /home/backup
     if (status == 0) { count++ }
 }
@@ -8185,6 +8119,226 @@ The language is in two files. `script.ds` turns a text into a program (each line
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="os-wingsh" data-group="Programs" data-title="Scripting with wingsh">
+[wingsh](#os-shell) runs commands, and it also has a small language for scripts: variables, `if`, loops, lists and functions, a little like JavaScript, mixed freely with the commands. It's the same everywhere wingsh reads lines: a script file, `wingsh -c "text"`, the [config file](#os-shell/the-config-file), and what you type at the prompt.
+
+```text
+#!/bin/wingsh
+// tidy.w [folder]: moves the .bak files of a folder into /home/trash
+var folder = "."
+if (len(args) > 0) { folder = args[0] }
+if (!is_dir("/home/trash")) { mkdir /home/trash }
+var moved = 0
+for (f in files(folder + "/*.bak")) {
+    mv $f /home/trash
+    if (status == 0) { moved++ } else { echo "couldn't move $f" >&2 }
+}
+echo $moved files moved
+```
+
+## Running a script
+
+| | |
+|---|---|
+| `wingsh tidy.w src` | Runs the file, with the arguments after it: `args` is `["src"]` |
+| `./tidy.w src` | The same, when its first line is `#!/bin/wingsh` (a [script](#os-processes/scripts)) |
+| `wingsh -c "var x = 2; echo $x"` | Runs a text |
+| `source tidy.w` | Runs the file in this shell: its variables, functions, aliases and `cd` stay |
+
+A script runs in a new shell, which ends with it. Its status (`$?` afterwards) is the last command's, or the one `exit` gives: `exit 1`. Before a script runs, the shell reads all of it: a mistake in any line stops it before its first one (see [Mistakes](#os-wingsh/mistakes)).
+
+## Lines
+
+A line is a **statement** when it starts with one of these, and a **command** (as you'd type it at the prompt) otherwise:
+
+| Starts with | |
+|---|---|
+| `var` | `var x = 5`: a [variable](#os-wingsh/variables) (`var x` alone: one with the value none) |
+| a name and `=`, `+=`, `-=`, `++`, `--` | `x = x * 2`, `x += 1`, `x++`: changes a variable. The spaces around the `=` matter: `X=5` without them is an [environment variable](#std-env) for the programs, as at the prompt |
+| `if`, `while`, `for` | [Control flow](#os-wingsh/control-flow) |
+| `function` | A [function](#os-wingsh/functions) |
+| `return`, `break`, `continue` | |
+| `//` | A comment, to the end of the line. (In a command, a word that starts with `#` begins one too) |
+
+A statement ends at the end of its line, or at a `;` (as commands do): `var n = 1; n++; echo $n`. There's no way to go on in the next line.
+
+A block, the body of an `if`, a loop or a function, is in `{ }`. The `{` ends the line that opens it, and the `}` starts the line that closes it. `} else {` is one line. A block can also be on one line, with spaces around the braces: `if (x > 1) { echo big } else { echo small }`.
+
+```text
+if (exists("/home/bin")) {
+    set PATH=/bin:/home/bin
+}
+```
+
+## Values
+
+| | |
+|---|---|
+| `5`, `0`, `2147483647` | A number: a 32-bit integer. Written in decimal; `-5` is the minus operator on 5. There are no fractions: `7 / 2` is 3 |
+| `"hello $name\n"` | A text. `$name`, `${name}`, `$status` and `$(command)` are replaced in it, and `\n`, `\t`, `\r`; a `\` before any other character is that character (`\"`, `\$`, `\\`) |
+| `'C:\raw $x'` | A text exactly as it is |
+| `true`, `false` | |
+| `none` | No value: what `var x` has, and a function that doesn't return one |
+| `[1, "two", x]` | A list. Its items are numbers, texts, true and false: a list put into a list adds its items (`[[1, 2], 3]` is `[1, 2, 3]`) |
+| `x`, `$x` | A [variable](#os-wingsh/variables), or else an environment variable (`HOME`, `PATH`): both forms are the same in an expression |
+| `status` | The status of the last command: 0 when it went well |
+| `args` | The script's arguments as a list of texts; in a function, its own |
+| `$(ls /bin)` | What the command writes, as a text, without the line ends at its end. Its status becomes `status`. It runs in a new shell (`wingsh -c`), which has the environment variables but not this shell's own: see below |
+| `list[0]`, `text[0]` | An item, or a character as a text of one, counted from 0. `[-1]` is the last, `[-2]` the one before it |
+| `name(a, b)` | What a [function](#os-wingsh/functions) returns, the shell's or one of the [language's own](#os-wingsh/the-language-s-own-functions) |
+
+::: Variables in $(...)
+The command in `$(...)` runs in another shell (`wingsh -c`), which gets the script's variables that `$name` sees at that point, the function's own and the global ones, as environment variables: `var text = $(cat $f)` reads the file in `f`. They come as text (a list's items with spaces between them), and only for it: a command started afterwards doesn't get them. All of them together have to fit the environment's 4096 bytes; one that doesn't is left out. Before wingsh 0.8.0 they weren't passed.
+:::
+
+**As a condition** (`if`, `while`, `&&`, `!`), false, none, the number 0, the text `""` and the list `[]` are false. Everything else is true, the text `"0"` and `"false"` too, as in JavaScript.
+
+**As a text** (in `+` with a text, and in a command), a number is its digits, true and false are `true` and `false`, none is `""`, and a list is its items with spaces between them.
+
+**As a number** (in `- * / %`, `num()`), a text counts if it's a number, with spaces around it or not: `"5" * 2` is 10. Anything else is a [mistake](#os-wingsh/mistakes). true and false are 1 and 0.
+
+## Operators
+
+From the one that binds most to the one that binds least:
+
+| | | |
+|---|---|---|
+| `!x`, `-x`, `x[i]` | Not, minus, an item | `not x` is `!x` |
+| `*`, `/`, `%` | Multiply, divide (toward 0), the remainder | Numbers only. A division by 0 is a mistake |
+| `+`, `-` | Add, subtract | `+` joins when either side is a text (`"a" + 1 + 2` is `a12`; `1 + 2 + "a"` is `3a`), and adds to a list: `[1] + [2, 3]` and `[1, 2] + 3` are `[1, 2, 3]` |
+| `<`, `<=`, `>`, `>=` | Order | Numbers (and texts that are numbers) as numbers, other texts by their bytes: `"b" > "a"`, `"10" < 9` is false |
+| `==`, `!=` | Equal | Numbers as numbers, everything else by its text: `"10" == 10` and `true == "true"` are true |
+| `&&`, `\|\|` | And, or (also `and`, `or`) | The other side is only worked out when it counts: `exists(f) && len(f) > 0`. The result is true or false |
+| `( )` | | |
+
+There's no `=` in an expression (`if (x = 1)` is a mistake: `==` compares). `x += value` joins texts and adds to lists as `+` does; `++` and `--` need a number.
+
+## Variables
+
+`var name = value` makes a variable in the function it's in, or, outside any function, in the shell, where it stays until the shell ends. `name = value` changes the nearest one that there is: the function's own, then the shell's. If there's none, it makes one where it is.
+
+```text
+var total = 0
+function add(n) {
+    var doubled = n * 2           // only this call's
+    total = total + doubled       // the shell's
+}
+add 5
+echo $total $doubled              // 10, and nothing: doubled is gone
+```
+
+A function's parameters and `args` are its own variables. Variables made at the prompt or in `config.w` are there for each command you type next. `status` can't be changed: it's always the last command's.
+
+In a command, `$name` is the variable's text (a list: each item a word of its own, when the word is only `$name`). If the shell has no such variable, it's the environment variable, or nothing. The shell's variables aren't passed on to programs: `set NAME=value` (or `NAME=value`) makes an environment variable, which they get.
+
+```text
+var files = ["a.txt", "b c.txt"]
+cat $files                        // cat gets 2 arguments: a.txt, b c.txt
+echo "all: $files"                // one word: all: a.txt b c.txt
+```
+
+## Control flow
+
+```text
+if (x > 10) {
+    echo big
+} else if (x > 5) {
+    echo medium
+} else {
+    echo small
+}
+
+while (n > 0) {
+    n--
+}
+
+for (f in files("*.ds")) { echo $f }        // a list's items
+for (line in $(cat notes.txt)) { ... }      // a text's lines
+for (i in 3) { echo $i }                    // a number: 0, 1, 2
+for (var i = 0; i < 10; i += 2) { ... }     // start; condition; step
+
+break                                       // out of the loop
+continue                                    // its next round
+```
+
+In `for (x in ...)` the variable is changed as with `x = ...` (`for (var x in ...)`: made in the function, as with `var`). In `for (start; condition; step)`, the start is a `var` or an assignment, the step an assignment, `++` or `--`, and either may be left out, as may the condition: `for (;;)` goes on until a `break`. The `else` of an `if` may also start the next line in a file. At the prompt, the block runs as soon as its `}` is typed, so write `} else {` on one line there.
+
+`break` and `continue` belong to the loop they're in. Outside of one, `break` ends the function, or the script.
+
+## Functions
+
+```text
+function greet(name, greeting) {
+    if (greeting == none) { greeting = "hello" }
+    echo $greeting $name
+    return 0
+}
+greet world                       // hello world
+greet you "good morning"          // good morning you
+var r = greet("expression", "hi") // hi expression, and r is 0
+```
+
+`function name(a, b) { ... }` makes a function when the line runs: put it before the lines that use it. Made again, it replaces the one before. It belongs to the shell, like an alias, so one made in `config.w` is a command at the prompt.
+
+**As a command** (`greet world`), its words are the arguments, each a text. Its output goes where the command's goes: `greet world | cat`, `greet world > hello.txt`. Its status is what it returned: a number as it is, true 0, false 1, and otherwise (no `return`, or another value) the status of its last command. So a function works like a program in `&&`, `||` and `if (run("check") == 0)`. A function's name comes before the shell's own commands and the programs; only an alias comes before it.
+
+**In an expression** (`greet("world")`), the arguments are any values, and the call is what it returned: none without a `return`.
+
+A parameter without an argument is none, and `args` has all the arguments, also those past the parameters. `return` without a value returns none. Functions can call each other and themselves about 25 deep (wingsh has 64 KiB of stack for them); deeper, the script stops with a message.
+
+## The language's own functions
+
+| | |
+|---|---|
+| `exists(path)`, `is_dir(path)`, `is_file(path)` | true or false |
+| `files(pattern)` | The paths that fit a pattern with `*` and `?` (`"src/*.ds"`), in order, as a list. `[]` when none does (a command's word stays as it is instead) |
+| `len(x)` | A list's items, or a text's characters |
+| `num(x)` | A number (a mistake if it isn't one: `num("12")` is 12) |
+| `str(x)` | A text |
+| `split(text, separator)` | A list of the pieces between the separators (without them; empty pieces are left out). Without a separator: the lines |
+| `join(list, separator)` | The items as one text, with the separator between them (without it: a space) |
+| `env(name)` | An environment variable's value, `""` if there's none |
+| `run(line)` | Runs a line as a command (pipes, `&&`, `>`: all of it), and is its status |
+
+## Commands in a script
+
+Any line that isn't a statement is a command, exactly as at the prompt: [pipelines and lists](#os-shell/pipelines-and-lists), [redirections](#os-shell/files), `&` jobs, [aliases](#os-shell/aliases) and wildcards. After it, `status` is its status. The words are worked out when the command runs, so `$x` is the value `x` has then.
+
+```text
+grep TODO main.ds > todo.txt
+if (status != 0) { echo "no TODOs"; exit 0 }
+var n = len(split($(cat todo.txt)))
+echo $n TODOs
+```
+
+## Mistakes
+
+A mistake that the shell can see in the text (an expression that isn't one, a `{` without its `}`, an `else` that doesn't follow an `if`) stops the script before its first line. A mistake while it runs (`1 / 0`, `[1][5]`, a variable that isn't there, `"a" * 2`, `num("x")`) stops it at that line. Either way the message says where, and the script's status is 2:
+
+```text
+wingsh: tidy.w:6: the index 5 is outside (the size is 1)
+wingsh: t.w:2: x isn't a variable (var x = ... makes one)
+```
+
+A command that fails isn't a mistake: its status says so, and the script goes on. Check it with `status`, `&&` or `||`.
+
+## At the prompt
+
+The statements work when typed too. A line that opens a block goes on in the next ones, with a `  ...` prompt, until the block is closed, and then it all runs. Ctrl+D forgets an unfinished block.
+
+```text
+/home > for (i in 3) {
+  ... echo round $i
+  ... }
+round 0
+round 1
+round 2
+```
+
+::: How it's written
+`extra/ds/user_programs/wingsh`: `script.ds` reads the statements (all of the text, before anything runs) and runs them, `lang.ds` has the values, the variables and the expressions (one precedence climbing, so that functions can call each other deeply on 64 KiB of stack). `tests/dragonos/lang.w` goes through all of it in DragonOS (`lang.expected` is what it must write).
+:::
+</script>
 <script type="text/x-dsdoc" data-part="os" data-id="os-dynamic" data-group="Programs" data-title="Static and dynamic linking">
 A library can end up in a program in two ways:
 
@@ -8232,7 +8386,7 @@ Nothing in the source. When compiling with `--shared`, every access to a global 
 :::
 
 ::: How the build does it
-Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl`, `/lib/dcurses.drl`, `/lib/lumen.drl` and `/lib/libgfx.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
+Libraries: `--lib --shared -O`, installed as `/lib/libcore.drl`, `/lib/libstd.drl`, `/lib/dcurses.drl`, `/lib/lumen.drl`, `/lib/libgfx.drl` and `/lib/libimg.drl`, each with its `.dlib` for [compiling in DragonOS](#os-list/dsc). Programs: `--dynamic -O`. The dragon-sdk is only ever static.
 :::
 </script>
 
@@ -10768,7 +10922,7 @@ While `run` works, the program waits in a system call, and the others go on. A r
 | `ProcessErrors.Terminated` | The service crashed, or was ended |
 | `SystemErrors.TooMany` | 4 calls run already, in the whole system |
 
-With `open`, the descriptor is the channel: `std::fs::read` gives the service's next message (waiting for it), `std::fs::write` sends one, `std::fs::close` ends the call. The messages are in [Host calls](#vm-hostcall/the-messages); `std::host::Kinds` has their letters, and `MaxMessage` the room one needs.
+With `open`, the descriptor is the channel: `std::fs::read` gives the service's next message (waiting for it), `std::fs::write` sends one, `std::fs::close` ends the call. The messages are in [Host calls](#vm-hostcall/the-messages); `std::host::Kinds` has their letters, and `MaxMessage` the room one needs. A loop of one's own (to keep what the service prints, or answer some requests from memory: [libimg](#lib-img) does both) leaves the rest to `std::host::answer(message, size, answer)`, which does a request as `run` would and gives the answer's size, and `is_request(kind)` says which messages are requests. Since libstd 0.12.0.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="std-time" data-group="libstd" data-title="Time">
@@ -11258,7 +11412,7 @@ libgfx gives a program the screen as pixels, drawn by the video card's [GPU](#vm
 
 var screen: gfx::Screen;
 if (screen.open() < 0)                              // the machine's size, ARGB32, two frames
-    return 1;                                       // (NotSupported: no GPU; NotPermitted: not in the foreground)
+    return 1;                                       // (NotSupported: no GPU)
 var p: gfx::Painter;
 var ball: gfx::Surface;
 ball.create(32, 32);                                // a surface of its own, for the CPU and the GPU
@@ -11355,7 +11509,7 @@ With a **depth surface** (`Format.Depth16`, as large as the target) and `depth_t
 
 ## Pictures
 
-`gfx::load_image(path, surface)` reads a QOI file (the "Quite OK Image" format: lossless, about as small as PNG, a few operations a pixel to decode, so a 256 × 256 picture takes a fraction of a second at 12 MHz) into an `ARGB32` surface of its size. An error: the file's, `InvalidArgument` (not a QOI file, or a broken one), `NoMemory`; the surface is then empty. `decode_qoi(bytes, surface)` does the same from memory. `dtools image picture.png picture.qoi` makes one on the host, from a PNG, JPEG, BMP or anything SDL_image reads: put it in a package with `install:`.
+`gfx::load_image(path, surface)` reads a QOI file (the "Quite OK Image" format: lossless, about as small as PNG, a few operations a pixel to decode, so a 256 × 256 picture takes a fraction of a second at 12 MHz) into an `ARGB32` surface of its size. An error: the file's, `InvalidArgument` (not a QOI file, or a broken one), `NoMemory`; the surface is then empty. `decode_qoi(bytes, surface)` does the same from memory. `dtools image picture.png picture.qoi` makes one on the host, from a PNG, JPEG, BMP or anything SDL_image reads: put it in a package with `install:`. For the other formats in a running program, [libimg](#lib-img) has the host read and write them.
 
 ## Shaders
 
@@ -11400,6 +11554,60 @@ p.wait();                                           // counter[0]: the bright pi
 ::: Under it
 libgfx is a thin layer over [/dev/video's pixel commands](#os-ioctl/pixels): a `Surface` is pages from `AllocPages`, `Painter::submit` is `std::video::draw` with the [GPU's commands](#vm-gpu/commands) as words (`std::gpu`), the batches are `FillRectList` and `BlitList`, and `Screen::present` is `present_pixels` with `PixelFlags.Flip`, then `wait_draw` and `wait_vsync`. A program can use those itself, as `tests/dragonos/pixels.ds` does to check what the GPU refuses.
 :::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">
+libimg reads and writes pictures in the common formats: PNG, JPEG, BMP, GIF, QOI and whatever else SDL_image reads, into and out of libgfx's [`gfx::Surface`](#lib-gfx/surface). The host's `dtools` does the decoding and encoding, through a [host call](#vm-hostcall); the pixels come and go in the host call's messages, already as a surface holds them. The host decodes a PNG or a JPEG at once, where the guest's CPU would take a long time. Its package (`arc -i libimg`) has `/lib/libimg.drl` and `.dlib`, and brings libgfx. No GPU is needed: a surface is only memory.
+
+```ds
+#import("libimg")
+
+var picture: gfx::Surface;
+var r: i32 = img::load("photo.jpg", picture);         // ARGB32, the picture's size
+if (r != std::Ok)
+    std::err.print("photo.jpg: ").println(std::error_name(r));
+img::save("photo.png", picture);                       // the format: the extension
+img::load("photo.jpg", picture, 160, 120);             // scaled as it is read
+img::convert("photo.jpg", "thumb.qoi", 90, 64, 48);    // file to file: the pixels stay on the host
+```
+
+## Turning it on
+
+The machine file lists `dtools` as a service:
+
+```json
+"host_call": { "services": ["dsc", "dtools"] }
+```
+
+The [client](#vm-client) has the list in the *Sharing* page. `img::available()` says whether it's there. In this mode `dtools` only runs `image` and `image-info`, so a guest program can't reach its other tools.
+
+## The subs
+
+| `img::` | | Result |
+|---|---|---|
+| `load(path, surface, width = 0, height = 0)` | The picture as an `ARGB32` surface of its size, or `width` × `height` when both are given (scaled by the host) | `Ok`, or an error; then the surface is empty |
+| `save(path, surface, quality = 90, width = 0, height = 0)` | An `ARGB32` surface as a picture, in the format of the path's extension. `quality` (1 to 100) is JPEG's | `Ok`, or an error |
+| `info(path, info)` | `info.width`, `info.height` of an `img::Info`, without the pixels coming over | `Ok`, or an error |
+| `convert(from, to, quality = 90, width = 0, height = 0)` | A file as another, all on the host | `Ok`, or an error |
+| `available()` | Whether the machine has the service | `bool` |
+
+What it writes, by the extension: `.png`, `.jpg` or `.jpeg`, `.bmp`, `.qoi` (what libgfx's [`load_image`](#lib-gfx/pictures) reads without the host), and `.dimg`, libimg's own: `DIMG`, the width and the height as big-endian words, then each pixel as a word `0xAARRGGBB`, row by row, which is a surface's memory exactly. Paths are the program's: a relative one starts from its working directory, and the files are read and written with its permissions.
+
+| Error | |
+|---|---|
+| A file's (`FsErrors.NotFound`, …) | The picture isn't there, or can't be read |
+| `SystemErrors.InvalidArgument` | Not a picture `dtools` reads, a picture that can't be written there (a folder that isn't there), a surface that isn't `ARGB32`, a quality not in 1 to 100 |
+| `FileErrors.NotSupported` | `save` or `convert` to an extension it doesn't write (`.gif`, none) |
+| `SystemErrors.NoMemory` | No room for the surface |
+| `HostErrors.Disabled`, `NoService` | The machine doesn't have the service (below) |
+
+## Without the service
+
+With no `dtools` service, QOI and DIMG still work, because they need nothing of the host: `load` reads a `.qoi` file (with libgfx's `load_image`) or a `.dimg` file, `save` writes `.dimg`, and `info` reads either's size. Scaling, and every other format, give the host call's error, `HostErrors.Disabled` (no services at all) or `NoService`.
+
+## How it's done
+
+`load` runs `dtools image <path> - [--size WxH]`: dtools reads the file through the guest, as every host call service does, and prints the picture as DIMG, which libimg copies into the surface as it comes, message by message. `save` runs `dtools image /dev/libimg-source.dimg <path>`, and answers dtools' reads of that name itself, from the surface's memory: the pixels aren't copied first, and no file is made for them. The rest of dtools' requests (writing the picture) are answered by libstd's [`std::host::answer`](#std-host). The source is `extra/ds/libs/libimg/src/img.ds`; `tests/dragonos/images.ds` checks each format, scaling, relative paths, a picture over several messages, the errors, and a machine without the service.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="err-codes" data-group="Errors" data-title="Every error code">

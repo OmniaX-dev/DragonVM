@@ -25,4 +25,4 @@ const BiosLogo: u8[54][] = {
     "|===================================================|"
 };
 const BiosName = "DragonBIOS";
-const BiosVersion = 0x00000008;
+const BiosVersion = "0.8.0";			// package.txt's version too (the build checks it)

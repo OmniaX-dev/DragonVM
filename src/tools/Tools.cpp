@@ -81,9 +81,14 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
-		else if (tool == "shader-asm" || tool == "shader-dis" || tool == "image")
+		else if (tool == "shader-asm" || tool == "shader-dis" || tool == "image" || tool == "image-info")
 		{
-			rValue = tool == "image" ? tool_image(argc, argv) : (tool == "shader-asm" ? tool_shader_asm(argc, argv) : tool_shader_dis(argc, argv));
+			if (tool == "image")
+				rValue = tool_image(argc, argv);
+			else if (tool == "image-info")
+				rValue = tool_image_info(argc, argv);
+			else
+				rValue = tool == "shader-asm" ? tool_shader_asm(argc, argv) : tool_shader_dis(argc, argv);
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
@@ -594,11 +599,15 @@ namespace dragon
 		out.p("    needs to compile with it. Each library's package puts one in /lib.").nl().nl();
 
 		out.fg(ostd::ConsoleColors::Blue).p("shader-asm <shader.dsa> <shader.dsh>").nl();
-		out.fg(ostd::ConsoleColors::Green).p("Assembles a GPU shader (the text: other/info/dragon.html#vm-gpu-shaders) into the binary SetShader takes.").nl().nl();
+		out.fg(ostd::ConsoleColors::Green).p("Assembles a GPU shader (the text: other/info/dragon.html#vm-gpu/the-assembler) into the binary SetShader takes.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("shader-dis <shader.dsh>").nl();
 		out.fg(ostd::ConsoleColors::Green).p("Prints a shader binary as text that shader-asm reads again.").nl().nl();
-		out.fg(ostd::ConsoleColors::Blue).p("image <picture> <out.qoi>").nl();
-		out.fg(ostd::ConsoleColors::Green).p("A PNG, JPEG, BMP (anything SDL_image reads) as a QOI file, which libgfx's gfx::load_image reads on the guest.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("image <picture> <out> [--size WxH] [--quality 1-100]").nl();
+		out.fg(ostd::ConsoleColors::Green).p("A picture (PNG, JPEG, BMP, GIF, QOI, ...: anything SDL_image reads, or DIMG) in another format, by the out file's").nl();
+		out.p("    extension: .qoi (libgfx's gfx::load_image reads it on the guest), .png, .jpg (--quality, 90 if not given), .bmp, or").nl();
+		out.p("    .dimg (the guest's own pixels: libimg). - writes DIMG to stdout. --size scales it. A guest program can call it (libimg).").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("image-info <picture>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Prints the picture's width and height.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();

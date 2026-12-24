@@ -10,10 +10,11 @@
 //   - The foreground process (see std::video in system.ds) may also draw, from any fd: Clear,
 //     SetColors, SetCursor, PutCell, PresentFrame. So a program the shell runs opens the card for
 //     reading, builds a std::video::Console, and presents it while it is in the foreground. The
-//     mode (SetMode) and write() stay the owner's.
+//     mode (SetMode) and write() stay the owner's. A process in the background may PresentFrame
+//     (and PresentPixels) too: the frame is checked and remembered, not shown.
 //     The same foreground process is the one ReadKey serves (dev/keyboard.ds).
 //     Each process's last PresentFrame is remembered: when it is the foreground process again (a
-//     program it ran ended or was suspended), the kernel shows that frame again (it is still in
+//     program it ran ended or was suspended, or the shell's fg named it), the kernel shows that frame again (it is still in
 //     the process's memory), so a shell, or a resumed program, is back on the screen at once.
 //     With no frame, the screen shows the text (/dev/tty: vga's cells). Clear, SetColors,
 //     SetCursor, PutCell and write() are about that text: a frame covers it.
@@ -58,13 +59,20 @@ namespace video {
 		return fg == 0 or fg == p->pid;
 	}
 
-	// Frame's cells onto the screen (Text16), checked against p's memory: 0, or an error.
-	sub present(var p: proc::Process*, var frame: std::video::Frame*) -> i32 {
+	// Frame's cells (Text16), checked against the screen's size and p's memory: 0, or an error.
+	sub check_frame(var p: proc::Process*, var frame: std::video::Frame*) -> i32 {
 		var row_bytes: u32 = vga::columns() * 4;
 		if (frame->size == 0 or frame->size % row_bytes != 0 or frame->size > row_bytes * vga::rows() or frame->y_offset >= frame->size / row_bytes)
 			return std::SystemErrors.InvalidArgument;
 		if (not proc::user_readable(&p->as, frame->cells, frame->size))
 			return std::SystemErrors.BadAddress;
+		return std::Ok;
+	}
+	// Frame's cells onto the screen (Text16), checked: 0, or an error.
+	sub present(var p: proc::Process*, var frame: std::video::Frame*) -> i32 {
+		var r: i32 = check_frame(p, frame);
+		if (r != std::Ok)
+			return r;
 		var device = dr::vga_get_device();
 		device->text16ColorFrameAddr = frame->cells;
 		device->text16ColorFrameSize = frame->size;
@@ -523,10 +531,13 @@ namespace video {
 			return select_palette(p, owner, arg);
 
 		// Who is asking: the owner (its controlling fd), the foreground process (drawing only), or neither.
+		// PresentFrame and PresentPixels from any process: remembered, and shown only when it's the
+		// foreground one (a program in the background is on the screen as it was at once with fg).
 		var drawer: bool = owner or (g_foreground != 0 and g_foreground == p->pid);
+		var remembered: bool = command == std::video::Commands.PresentFrame or command == std::video::Commands.PresentPixels;
 		if (command == std::video::Commands.SetForeground)
 			return set_foreground(p, owner, arg);
-		if (not (command == std::video::Commands.SetMode ? owner : drawer))
+		if (not (command == std::video::Commands.SetMode ? owner : drawer or remembered))
 			return std::ProcessErrors.NotPermitted;
 		if (command == std::video::Commands.PresentPixels)
 			return present_pixels(p, &pixels);
@@ -582,7 +593,7 @@ namespace video {
 			if (g_pixels_pid == p->pid)
 				show_text();
 		}
-		var r: i32 = present(p, &frame);
+		var r: i32 = drawer ? present(p, &frame) : check_frame(p, &frame);
 		if (r == std::Ok)
 			p->last_frame = frame;
 		return r;
