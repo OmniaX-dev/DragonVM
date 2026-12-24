@@ -1,0 +1,88 @@
+// expect-rom-rv: 0
+// The pixel mode at its largest, 1024 x 768, Indexed8 (a byte a pixel) with a palette in RAM: stripes
+// by the CPU, then GPU commands: text 3 times its size, an ellipse, an 8-bit sprite with a color
+// key, and the same sprite onto an ARGB32 surface through the palette. The pixels are read back.
+
+const VGA: u32 = 0x01000900;
+const FRAME: u32 = 0x01100000;
+const PALETTE: u32 = 0x01200000;
+const SPRITE: u32 = 0x01201000;			// 16 x 16, a byte a pixel
+const SURFACE: u32 = 0x01202000;		// 16 x 16 ARGB32
+const RING: u32 = 0x01300000;
+const RING_SIZE: u32 = 512;
+const HEAD: u32 = 0x01010100;
+
+const WIDTH: u32 = 1024;
+const HEIGHT: u32 = 768;
+
+sub reg(var offset: u32, var value: u32) { *cast<u32*>(VGA + offset) = value; }
+sub get(var offset: u32) -> u32 { return *cast<u32*>(VGA + offset); }
+sub at(var x: u32, var y: u32) -> u8 { return *cast<u8*>(FRAME + y * WIDTH + x); }
+sub put(var w: u32) {
+	var head: u32* = cast<u32*>(HEAD);
+	*cast<u32*>(RING + *head) = w;
+	*head = (*head + 4) % RING_SIZE;
+}
+sub command(var op: u32, var words: u32, var flags: u32) { put((words << 16) | (flags << 8) | op); }
+sub run(var fence: u32) -> bool {
+	command(0x01, 2, 0); put(fence);
+	reg(0xB8, *cast<u32*>(HEAD));
+	for (var i: u32 = 0; i < 1000000; i++)
+		if (get(0xC0) == fence) return true;
+	return false;
+}
+
+sub main() -> i32 {
+	// A gray ramp, with 200 red and 201 a yellow; the sprite: a 16 x 16 square of 201 with a hole of 0.
+	for (var i: u32 = 0; i < 256; i++)
+		*cast<u32*>(PALETTE + i * 4) = 0xFF000000 | (i * 0x010101);
+	*cast<u32*>(PALETTE + 200 * 4) = 0xFFFF0000;
+	*cast<u32*>(PALETTE + 201 * 4) = 0xFFFFE000;
+	for (var i: u32 = 0; i < 256; i++) {
+		var x: u32 = i % 16;
+		var y: u32 = i / 16;
+		*cast<u8*>(SPRITE + i) = (x >= 4 and x < 12 and y >= 4 and y < 12) ? 0 : 201;
+	}
+	reg(0x90, WIDTH); reg(0x94, HEIGHT); reg(0x98, 0); reg(0x9C, FRAME); reg(0xA0, 0); reg(0xA8, PALETTE);
+	for (var y: u32 = 0; y < HEIGHT; y++)
+		for (var x: u32 = 0; x < WIDTH; x++)
+			*cast<u8*>(FRAME + y * WIDTH + x) = cast<u8>((x / 4) & 0x7F);
+	*cast<u8*>(VGA) = 2;
+
+	reg(0xB0, RING); reg(0xB4, RING_SIZE);
+	*cast<u32*>(HEAD) = 0;
+	command(0x02, 6, 0); put(0); put(0); put(0); put(0); put(0);						// SetTarget: the screen
+	command(0x14, 6, 0); put(600); put(300); put(300); put(200); put(200);			// FillEllipse, red
+	command(0x30, 10, 2); put(40); put(40); put(255); put(0); put(3); put(9);		// Text, x3, no background
+	put(0x494E4445); put(0x58454420); put(0x38000000);								// "INDEXED 8"
+	command(0x04, 6, 0); put(SPRITE); put(16); put(16); put(16); put(0);				// SetSource: the sprite
+	command(0x20, 9, 0); put(0); put(0); put(16); put(16); put(100); put(500); put(1); put(0);	// Blit, key 0
+	if (not run(1)) return 1;
+	if (get(0xC4) != 0) return 2;
+
+	if (at(0, 0) != 0 or at(5, 700) != 1 or at(1023, 767) != 127) return 10;		// the CPU's stripes
+	if (at(750, 400) != 200 or at(601, 301) == 200) return 11;
+	var ink: u32 = 0;
+	for (var y: u32 = 40; y < 118; y++)
+		for (var x: u32 = 40; x < 340; x++)
+			if (at(x, y) == 255) ink++;
+	if (ink < 1000) return 12;
+	if (at(280, 60) != cast<u8>((280 / 4) & 0x7F)) return 13;						// no background: the space shows the stripes
+	if (at(100, 500) != 201 or at(108, 508) != cast<u8>((108 / 4) & 0x7F)) return 14;	// the key let the hole through
+
+	// The sprite onto ARGB32: through the palette in RAM (201 is yellow); the key's color isn't copied.
+	for (var i: u32 = 0; i < 256; i++)
+		*cast<u32*>(SURFACE + i * 4) = 0xFF123456;
+	command(0x02, 6, 0); put(SURFACE); put(16); put(16); put(64); put(1);
+	command(0x20, 9, 0); put(0); put(0); put(16); put(16); put(0); put(0); put(1); put(0);
+	if (not run(2)) return 20;
+	if (*cast<u32*>(SURFACE) != 0xFFFFE000) return 21;
+	if (*cast<u32*>(SURFACE + (8 * 16 + 8) * 4) != 0xFF123456) return 22;
+	// ARGB32 onto Indexed8: not possible (the Unsupported error).
+	command(0x04, 6, 0); put(SURFACE); put(16); put(16); put(64); put(1);
+	command(0x02, 6, 0); put(0); put(0); put(0); put(0); put(0);
+	command(0x20, 9, 0); put(0); put(0); put(16); put(16); put(0); put(0); put(0); put(0);
+	if (not run(3)) return 30;
+	if ((get(0xC4) & 2) == 0 or get(0xC8) != 6) return 31;
+	return 0;
+}

@@ -1,0 +1,405 @@
+#include "Rasterizer.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+
+namespace dragon
+{
+	namespace hw
+	{
+		namespace gpu
+		{
+			namespace
+			{
+				// A word as the machine stores it (big-endian).
+				inline void put32(u8* p, u32 v) { p[0] = static_cast<u8>(v >> 24); p[1] = static_cast<u8>(v >> 16); p[2] = static_cast<u8>(v >> 8); p[3] = static_cast<u8>(v); }
+				inline u32 get32(const u8* p) { return (static_cast<u32>(p[0]) << 24) | (static_cast<u32>(p[1]) << 16) | (static_cast<u32>(p[2]) << 8) | static_cast<u32>(p[3]); }
+
+				// floor(n / d) and n / d rounded (half up), d != 0 (128 bits: a line's coordinates are
+				// any 32-bit values, their products don't fit in 64 bits).
+				using i128 = __int128;
+				inline i128 floor_div(i128 n, i128 d)
+				{
+					if (d < 0) { n = -n; d = -d; }
+					return n >= 0 ? n / d : -((-n + d - 1) / d);
+				}
+				inline i64 round_div(i128 n, i128 d)
+				{
+					if (d < 0) { n = -n; d = -d; }
+					const i128 q = floor_div(2 * n + d, 2 * d);
+					return static_cast<i64>(std::clamp<i128>(q, INT64_MIN / 4, INT64_MAX / 4));
+				}
+
+				// The pixels of row `row` whose centers are inside the ellipse in the rectangle (x, y,
+				// w, h): [x0, x1). False if none.
+				bool ellipse_span(i32 x, i32 y, i32 w, i32 h, i32 row, i64& x0, i64& x1)
+				{
+					if (w <= 0 || h <= 0)
+						return false;
+					const double rx = w / 2.0, ry = h / 2.0;
+					const double cx = x + rx, cy = y + ry;
+					const double dy = (row + 0.5 - cy) / ry;
+					if (dy <= -1.0 || dy >= 1.0)
+						return false;
+					const double half = rx * std::sqrt(1.0 - dy * dy);
+					x0 = static_cast<i64>(std::ceil(cx - half - 0.5));
+					x1 = static_cast<i64>(std::floor(cx + half - 0.5)) + 1;
+					return x0 < x1;
+				}
+
+				inline i32 clamp_i32(i64 v) { return static_cast<i32>(std::clamp<i64>(v, INT32_MIN, INT32_MAX)); }
+			}
+
+			void tContext::setClip(i32 x, i32 y, i32 w, i32 h)
+			{
+				clip = { 0, 0, target.width, target.height };
+				if (w <= 0 || h <= 0)
+					return;
+				clip.x0 = clamp_i32(std::max<i64>(x, 0));
+				clip.y0 = clamp_i32(std::max<i64>(y, 0));
+				clip.x1 = clamp_i32(std::min<i64>(static_cast<i64>(x) + w, target.width));
+				clip.y1 = clamp_i32(std::min<i64>(static_cast<i64>(y) + h, target.height));
+			}
+
+			u32 blendOver(u32 src, u32 dst)
+			{
+				const u32 sa = src >> 24;
+				if (sa == 255)
+					return src;
+				if (sa == 0)
+					return dst;
+				const u32 da = dst >> 24;
+				// out = src * sa + dst * da * (1 - sa), alpha = sa + da * (1 - sa) (in 0..255 * 255)
+				const u32 dw = da * (255 - sa);
+				const u32 oa = sa * 255 + dw;
+				if (oa == 0)
+					return 0;
+				u32 out = ((oa + 127) / 255) << 24;
+				for (u32 shift = 0; shift <= 16; shift += 8)
+				{
+					const u32 sc = (src >> shift) & 0xFF, dc = (dst >> shift) & 0xFF;
+					const u32 c = (sc * sa * 255 + dc * dw + oa / 2) / oa;
+					out |= std::min<u32>(c, 255) << shift;
+				}
+				return out;
+			}
+
+			const u32* defaultPalette(void)
+			{
+				static const std::array<u32, 256> palette = [](void) {
+					std::array<u32, 256> p {};
+					static const u32 standard[16] = { 0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xC0C0C0,
+													  0x808080, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF };
+					for (u32 i = 0; i < 16; i++)
+						p[i] = 0xFF000000 | standard[i];
+					static const u32 levels[6] = { 0, 95, 135, 175, 215, 255 };
+					for (u32 i = 0; i < 216; i++)
+						p[16 + i] = 0xFF000000 | (levels[i / 36] << 16) | (levels[(i / 6) % 6] << 8) | levels[i % 6];
+					for (u32 i = 0; i < 24; i++)
+					{
+						const u32 g = 8 + 10 * i;
+						p[232 + i] = 0xFF000000 | (g << 16) | (g << 8) | g;
+					}
+					return p;
+				}();
+				return palette.data();
+			}
+
+			void fillSpan(const tContext& ctx, i32 y, i32 x0, i32 x1, u32 color)
+			{
+				if (y < ctx.clip.y0 || y >= ctx.clip.y1)
+					return;
+				x0 = std::max(x0, ctx.clip.x0);
+				x1 = std::min(x1, ctx.clip.x1);
+				if (x0 >= x1)
+					return;
+				u8* row = ctx.target.row(y);
+				if (ctx.target.format == eFormat::Indexed8)
+				{
+					std::memset(row + x0, static_cast<int>(color & 0xFF), static_cast<std::size_t>(x1 - x0));
+					return;
+				}
+				u8* p = row + static_cast<std::size_t>(x0) * 4;
+				const u32 alpha = color >> 24;
+				if (ctx.blend && alpha < 255)
+				{
+					if (alpha == 0)
+						return;
+					for (i32 x = x0; x < x1; x++, p += 4)
+						put32(p, blendOver(color, get32(p)));
+					return;
+				}
+				u8 bytes[4];
+				put32(bytes, color);
+				for (i32 x = x0; x < x1; x++, p += 4)
+					std::memcpy(p, bytes, 4);
+			}
+
+			void plot(const tContext& ctx, i32 x, i32 y, u32 color)
+			{
+				if (x >= ctx.clip.x0 && x < ctx.clip.x1)
+					fillSpan(ctx, y, x, x + 1, color);
+			}
+
+			void fillRect(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color)
+			{
+				if (w <= 0 || h <= 0)
+					return;
+				const i32 x0 = clamp_i32(std::max<i64>(x, ctx.clip.x0)), x1 = clamp_i32(std::min<i64>(static_cast<i64>(x) + w, ctx.clip.x1));
+				const i32 y0 = clamp_i32(std::max<i64>(y, ctx.clip.y0)), y1 = clamp_i32(std::min<i64>(static_cast<i64>(y) + h, ctx.clip.y1));
+				for (i32 row = y0; row < y1; row++)
+					fillSpan(ctx, row, x0, x1, color);
+			}
+
+			void drawRect(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color, i32 thickness)
+			{
+				if (w <= 0 || h <= 0)
+					return;
+				const i32 t = std::max(thickness, 1);
+				if (static_cast<i64>(t) * 2 >= w || static_cast<i64>(t) * 2 >= h)
+				{
+					fillRect(ctx, x, y, w, h, color);
+					return;
+				}
+				fillRect(ctx, x, y, w, t, color);
+				fillRect(ctx, x, clamp_i32(static_cast<i64>(y) + h - t), w, t, color);
+				fillRect(ctx, x, clamp_i32(static_cast<i64>(y) + t), t, h - 2 * t, color);
+				fillRect(ctx, clamp_i32(static_cast<i64>(x) + w - t), clamp_i32(static_cast<i64>(y) + t), t, h - 2 * t, color);
+			}
+
+			void drawLine(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, u32 color, i32 thickness)
+			{
+				if (thickness > 1)
+				{
+					const double ax = x1 + 0.5, ay = y1 + 0.5, bx = x2 + 0.5, by = y2 + 0.5;
+					const double len = std::hypot(bx - ax, by - ay);
+					if (len == 0.0)
+					{
+						fillRect(ctx, x1 - thickness / 2, y1 - thickness / 2, thickness, thickness, color);
+						return;
+					}
+					const double nx = -(by - ay) / len * thickness / 2.0, ny = (bx - ax) / len * thickness / 2.0;
+					fillTriangleF(ctx, static_cast<float>(ax + nx), static_cast<float>(ay + ny), static_cast<float>(bx + nx), static_cast<float>(by + ny), static_cast<float>(bx - nx), static_cast<float>(by - ny), color);
+					fillTriangleF(ctx, static_cast<float>(ax + nx), static_cast<float>(ay + ny), static_cast<float>(bx - nx), static_cast<float>(by - ny), static_cast<float>(ax - nx), static_cast<float>(ay - ny), color);
+					return;
+				}
+				// One pixel a step along the longer axis (only the steps inside the clip: a line of
+				// any length costs at most the clip's size), the other coordinate rounded.
+				const i64 dx = static_cast<i64>(x2) - x1, dy = static_cast<i64>(y2) - y1;
+				if (dx == 0 && dy == 0)
+				{
+					plot(ctx, x1, y1, color);
+					return;
+				}
+				if ((dx < 0 ? -dx : dx) >= (dy < 0 ? -dy : dy))
+				{
+					const i64 lo = std::max<i64>(std::min(x1, x2), ctx.clip.x0), hi = std::min<i64>(std::max(x1, x2), static_cast<i64>(ctx.clip.x1) - 1);
+					for (i64 x = lo; x <= hi; x++)
+						plot(ctx, static_cast<i32>(x), clamp_i32(y1 + round_div(static_cast<i128>(x - x1) * dy, dx)), color);
+				}
+				else
+				{
+					const i64 lo = std::max<i64>(std::min(y1, y2), ctx.clip.y0), hi = std::min<i64>(std::max(y1, y2), static_cast<i64>(ctx.clip.y1) - 1);
+					for (i64 y = lo; y <= hi; y++)
+						plot(ctx, clamp_i32(x1 + round_div(static_cast<i128>(y - y1) * dx, dy)), static_cast<i32>(y), color);
+				}
+			}
+
+			void fillEllipse(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color)
+			{
+				if (w <= 0 || h <= 0)
+					return;
+				const i32 y0 = clamp_i32(std::max<i64>(y, ctx.clip.y0)), y1 = clamp_i32(std::min<i64>(static_cast<i64>(y) + h, ctx.clip.y1));
+				for (i32 row = y0; row < y1; row++)
+				{
+					i64 x0 = 0, xe = 0;
+					if (ellipse_span(x, y, w, h, row, x0, xe))
+						fillSpan(ctx, row, clamp_i32(x0), clamp_i32(xe), color);
+				}
+			}
+
+			void drawEllipse(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color, i32 thickness)
+			{
+				if (w <= 0 || h <= 0)
+					return;
+				const i32 t = std::max(thickness, 1);
+				const i64 iw = static_cast<i64>(w) - 2 * static_cast<i64>(t), ih = static_cast<i64>(h) - 2 * static_cast<i64>(t);
+				if (iw <= 0 || ih <= 0)
+				{
+					fillEllipse(ctx, x, y, w, h, color);
+					return;
+				}
+				const i32 y0 = clamp_i32(std::max<i64>(y, ctx.clip.y0)), y1 = clamp_i32(std::min<i64>(static_cast<i64>(y) + h, ctx.clip.y1));
+				for (i32 row = y0; row < y1; row++)
+				{
+					i64 ox0 = 0, ox1 = 0, ix0 = 0, ix1 = 0;
+					if (!ellipse_span(x, y, w, h, row, ox0, ox1))
+						continue;
+					if (ellipse_span(clamp_i32(static_cast<i64>(x) + t), clamp_i32(static_cast<i64>(y) + t), static_cast<i32>(iw), static_cast<i32>(ih), row, ix0, ix1))
+					{
+						fillSpan(ctx, row, clamp_i32(ox0), clamp_i32(ix0), color);
+						fillSpan(ctx, row, clamp_i32(ix1), clamp_i32(ox1), color);
+					}
+					else
+						fillSpan(ctx, row, clamp_i32(ox0), clamp_i32(ox1), color);
+				}
+			}
+
+			void fillTriangle(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, i32 x3, i32 y3, u32 color)
+			{
+				fillTriangleF(ctx, x1 + 0.5f, y1 + 0.5f, x2 + 0.5f, y2 + 0.5f, x3 + 0.5f, y3 + 0.5f, color);
+			}
+
+			void fillTriangleF(const tContext& ctx, float x1, float y1, float x2, float y2, float x3, float y3, u32 color)
+			{
+				if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) || !std::isfinite(y2) || !std::isfinite(x3) || !std::isfinite(y3))
+					return;
+				const double xs[3] = { x1, x2, x3 }, ys[3] = { y1, y2, y3 };
+				const double ymin = std::min({ ys[0], ys[1], ys[2] }), ymax = std::max({ ys[0], ys[1], ys[2] });
+				// The rows whose centers are in [ymin, ymax) (top included, bottom not).
+				const i64 r0 = std::max<i64>(static_cast<i64>(std::ceil(std::max(ymin, -1e12) - 0.5)), ctx.clip.y0);
+				const i64 r1 = std::min<i64>(static_cast<i64>(std::ceil(std::min(ymax, 1e12) - 0.5)), ctx.clip.y1);
+				for (i64 row = r0; row < r1; row++)
+				{
+					const double py = static_cast<double>(row) + 0.5;
+					double xl = 0, xr = 0;
+					int crossings = 0;
+					for (int e = 0; e < 3; e++)
+					{
+						const int a = e, b = (e + 1) % 3;
+						const double ya = ys[a], yb = ys[b];
+						if (ya == yb)
+							continue;
+						const double lo = std::min(ya, yb), hi = std::max(ya, yb);
+						if (py < lo || py >= hi)
+							continue;
+						const double x = xs[a] + (py - ya) * (xs[b] - xs[a]) / (yb - ya);
+						if (crossings == 0)
+							xl = xr = x;
+						else
+						{
+							xl = std::min(xl, x);
+							xr = std::max(xr, x);
+						}
+						crossings++;
+					}
+					if (crossings < 2)
+						continue;
+					// Pixel centers in [xl, xr): the left edge included, the right one not.
+					const i64 x0 = static_cast<i64>(std::ceil(std::max(xl, -1e12) - 0.5)), xe = static_cast<i64>(std::ceil(std::min(xr, 1e12) - 0.5));
+					fillSpan(ctx, static_cast<i32>(row), clamp_i32(x0), clamp_i32(xe), color);
+				}
+			}
+
+			bool blit(const tContext& ctx, const tSurface& source, i32 sx, i32 sy, i32 w, i32 h, i32 dx, i32 dy, u32 mode, u32 key)
+			{
+				const u8 sf = source.format, df = ctx.target.format;
+				if (sf == eFormat::ARGB32 && df == eFormat::Indexed8)
+					return false;
+				if (mode == eBlit::Alpha && df == eFormat::Indexed8)
+					return false;
+				// The rectangle: inside the source, then inside the clip (both corners move together).
+				i64 x = sx, y = sy, tx = dx, ty = dy, cw = w, ch = h;
+				if (x < 0) { tx -= x; cw += x; x = 0; }
+				if (y < 0) { ty -= y; ch += y; y = 0; }
+				cw = std::min<i64>(cw, source.width - x);
+				ch = std::min<i64>(ch, source.height - y);
+				if (tx < ctx.clip.x0) { const i64 d = ctx.clip.x0 - tx; x += d; cw -= d; tx = ctx.clip.x0; }
+				if (ty < ctx.clip.y0) { const i64 d = ctx.clip.y0 - ty; y += d; ch -= d; ty = ctx.clip.y0; }
+				cw = std::min<i64>(cw, ctx.clip.x1 - tx);
+				ch = std::min<i64>(ch, ctx.clip.y1 - ty);
+				if (cw <= 0 || ch <= 0)
+					return true;
+				const u32* palette = ctx.palette ? ctx.palette : defaultPalette();
+				// From the bottom when the rows would overwrite rows still to be read (the same surface).
+				const bool upwards = source.base == ctx.target.base && ty > y;
+				for (i64 i = 0; i < ch; i++)
+				{
+					const i64 r = upwards ? ch - 1 - i : i;
+					const u8* src = source.row(static_cast<i32>(y + r)) + static_cast<std::size_t>(x) * bytesPerPixel(sf);
+					u8* dst = ctx.target.row(static_cast<i32>(ty + r)) + static_cast<std::size_t>(tx) * bytesPerPixel(df);
+					if (sf == df && mode == eBlit::Copy)
+					{
+						std::memmove(dst, src, static_cast<std::size_t>(cw) * bytesPerPixel(sf));
+						continue;
+					}
+					for (i64 c = 0; c < cw; c++)
+					{
+						if (sf == eFormat::Indexed8)
+						{
+							const u8 index = src[c];
+							if (mode == eBlit::ColorKey && index == (key & 0xFF))
+								continue;
+							if (df == eFormat::Indexed8)
+								dst[c] = index;
+							else if (mode == eBlit::Alpha)
+								put32(dst + c * 4, blendOver(palette[index], get32(dst + c * 4)));
+							else
+								put32(dst + c * 4, palette[index]);
+						}
+						else
+						{
+							const u32 pixel = get32(src + c * 4);
+							if (mode == eBlit::ColorKey && pixel == key)
+								continue;
+							put32(dst + c * 4, mode == eBlit::Alpha ? blendOver(pixel, get32(dst + c * 4)) : pixel);
+						}
+					}
+				}
+				return true;
+			}
+
+			void copyRect(const tContext& ctx, i32 sx, i32 sy, i32 w, i32 h, i32 dx, i32 dy)
+			{
+				blit(ctx, ctx.target, sx, sy, w, h, dx, dy, eBlit::Copy, 0);
+			}
+
+			void drawText(const tContext& ctx, const tFont& font, i32 x, i32 y, u32 foreground, u32 background, bool transparent, i32 scale, const u8* text, u32 count)
+			{
+				if (!font.valid() || text == nullptr)
+					return;
+				const i64 s = std::clamp(scale, 1, 16);
+				const i64 cw = font.cellWidth * s, chh = font.cellHeight * s;
+				i64 cx = x, cy = y;
+				for (u32 i = 0; i < count; i++)
+				{
+					const u8 c = text[i];
+					if (c == '\n')
+					{
+						cx = x;
+						cy += chh;
+						continue;
+					}
+					const i64 left = cx;
+					cx += cw;
+					if (left >= ctx.clip.x1 || left + cw <= ctx.clip.x0 || cy >= ctx.clip.y1 || cy + chh <= ctx.clip.y0)
+						continue;
+					const i32 gx = (c % 16) * font.cellWidth, gy = (c / 16) * font.cellHeight;
+					for (i32 row = 0; row < font.cellHeight; row++)
+					{
+						const u8* ink = font.sheet.row(gy + row) + gx;
+						for (i64 sr = 0; sr < s; sr++)
+						{
+							const i64 py = cy + row * s + sr;
+							if (py < ctx.clip.y0 || py >= ctx.clip.y1)
+								continue;
+							// Runs of ink and of background, a span each.
+							i32 start = 0;
+							while (start < font.cellWidth)
+							{
+								const bool on = ink[start] != 0;
+								i32 end = start + 1;
+								while (end < font.cellWidth && (ink[end] != 0) == on)
+									end++;
+								if (on || !transparent)
+									fillSpan(ctx, static_cast<i32>(py), clamp_i32(left + start * s), clamp_i32(left + end * s), on ? foreground : background);
+								start = end;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

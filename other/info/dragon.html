@@ -3474,7 +3474,7 @@ An interrupt makes the CPU run a **handler** and then continue where it was. The
 | Numbers | Source | Examples |
 |---|---|---|
 | `0x00` – `0x0F` | Faults: an instruction that can't be executed | division by zero, access violation |
-| `0x80` – `0xE0` | Hardware: a device has something to say | timer `0xC0`, key pressed `0xA0` |
+| `0x80` – `0xE1` | Hardware: a device has something to say | timer `0xC0`, key pressed `0xA0` |
 | any other | Software: `int n` | the BIOS `0x20` and `0x30`, DragonOS's system calls `0x40` |
 
 ## The interrupt vector
@@ -3516,6 +3516,7 @@ The third parameter of `set_interrupt_vector_entry` is "user callable". The hand
 | `0xA3` | `MouseEvent` | Something in the mouse's [buffer](#vm-keyboard/the-mouse) |
 | `0xC0` | `Timer` | Every `InterruptInterval` milliseconds ([Timer](#vm-timer)) |
 | `0xE0` | `VSync` | After each timed redraw of the screen ([Redraws and VSync](#vm-redraw)) |
+| `0xE1` | `GPU` | A `Fence` command with flag `0x01` was reached ([The pixel mode](#vm-gpu/interrupt-0xe1)) |
 
 The serial port and the network card don't raise any: they're polled.
 
@@ -3993,7 +3994,7 @@ A text event carries the first byte of the typed text. For ASCII that's the char
 
 ## The mouse
 
-The mouse at `0x01000660` works in **characters of the screen**, not in pixels: column and row, from 0, 0 at the top left. The host's own pointer is the pointer, so the guest doesn't draw one. The rules are the keyboard's: reads are free, writes need supervisor mode, and a buffer keeps what happened.
+The mouse at `0x01000660` works in **characters of the screen**, not in pixels: column and row, from 0, 0 at the top left. In the [pixel mode](#vm-gpu) it's in pixels. The host's own pointer is the pointer, so the guest doesn't draw one. The rules are the keyboard's: reads are free, writes need supervisor mode, and a buffer keeps what happened.
 
 | Offset | `dr::MouseRegisters` | | |
 |---|---|---|---|
@@ -4104,14 +4105,15 @@ The interface reads and writes any address in memory, whatever the [permission m
 </script>
 
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-video" data-group="Devices" data-title="Video: how the card works">
-The screen is a grid of characters: **90 × 21** of them, unless the [machine file](#vm-config) says something else. The CPU never draws pixels, and it can't even see the video memory. What it has is 256 bytes of registers at `0x01000900`, and one of them, `Signal`, makes things happen: the program fills in the parameters, writes a signal number, and the card does the work before the next instruction runs.
+The screen is a grid of characters: **90 × 21** of them, unless the [machine file](#vm-config) says something else. In the text modes the CPU never draws pixels, and it can't even see the video memory. What it has is 256 bytes of registers at `0x01000900`, and one of them, `Signal`, makes things happen: the program fills in the parameters, writes a signal number, and the card does the work before the next instruction runs.
 
-There are two text modes:
+There are two text modes, and a mode of pixels:
 
 | `VideoMode` | Name | What it is | Use it for |
 |---|---|---|---|
 | 0 | [Single color](#vm-text-single) | A teletype: characters are added at the end, and the card wraps and scrolls by itself | Boot messages, quick output |
 | 1 | [16 colors](#vm-text16) | A grid of cells, each with a character and two colors, at any position | Everything else |
+| 2 | [Pixels](#vm-gpu) | Up to 1024 × 768 pixels in RAM, drawn by the CPU and by the GPU's commands | Graphics |
 
 ```text
  program ── writes registers, then Signal ──▶ registers, 0x01000900 (256 bytes)
@@ -4140,7 +4142,7 @@ vga->signal = dr::VGATextSingleColorSignals.PrintString;
 ::: When exactly a signal is handled
 Once per CPU cycle, the card looks at `Signal`. If it isn't 0, it runs the signal's action *for the current mode*, and writes `Signal` back to 0. This happens between the instruction that wrote it and the next one, so there's no busy flag, nothing to wait for, and back-to-back signals are fine.
 
-A signal number that means nothing in the current mode is cleared without doing anything. With a `VideoMode` other than 0 or 1, signals stay pending until the mode is valid again.
+A signal number that means nothing in the current mode is cleared without doing anything, and so is every signal in the [pixel mode](#vm-gpu). With a `VideoMode` other than 0, 1 or 2, signals stay pending until the mode is valid again.
 :::
 
 ::: The pieces, in the source
@@ -4160,7 +4162,7 @@ The card's registers, from `0x01000900`. Words are big endian, as everywhere.
 
 | Offset | Size | `dr::VGARegisters` | Mode | |
 |---|---|---|---|---|
-| `0x00` | 1 | `VideoMode` | both | 0 single color, 1 sixteen colors |
+| `0x00` | 1 | `VideoMode` | all | 0 single color, 1 sixteen colors, 2 [pixels](#vm-gpu) |
 | `0x01` | 1 | `ClearColor` | | Not used |
 | `0x02` | 1 | `Palette` | 16 | The ID of the current palette. Write an ID here, then signal `0x18`, to change it |
 | `0x03` | 1 | `Signal` | both | What to do now: the tables below |
@@ -4183,6 +4185,7 @@ The card's registers, from `0x01000900`. Words are big endian, as everywhere.
 | `0x88` | 1 | `MemoryControllerChar` | 16 | character, |
 | `0x89` | 1 | `MemoryControllerBGCol` | 16 | background, |
 | `0x8A` | 1 | `MemoryControllerFGCol` | 16 | foreground. The last three are also what `0xE1` fills the screen with |
+| `0x90` – `0xCC` | 4 each | | pixels | The pixel mode's screen and the GPU: [The pixel mode](#vm-gpu) |
 
 ## Signals in single color mode
 
@@ -4401,6 +4404,168 @@ This signal *writes to memory* at an address it's given. That's why a kernel mus
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="vm" data-id="vm-gpu" data-group="Devices" data-title="Video: the pixel mode and the GPU">
+`VideoMode` 2 is the third mode: the screen is **pixels**, up to **1024 × 768**, and they're in the machine's own RAM. The CPU draws by writing to that memory, and the card's **GPU** draws by commands: a rectangle, a line, a triangle, a copy, a string of text, each one command however many pixels it takes. A command costs the CPU the words it writes, so a 640 × 480 clear is 2 words, not 307,200.
+
+```text
+ program ── writes pixels ───────────────────────────────▶ the frame, in RAM ──▶ the window
+    │                                                           ▲              (60 times a second:
+    └── writes commands to a ring in RAM, then RingHead ──▶ the GPU              the parts that changed)
+                                                 (Fence: done up to here; an interrupt if asked)
+```
+
+Text signals do nothing in this mode (they're cleared), and the text screen stays as it was: going back to mode 0 or 1 shows it again.
+
+## The screen
+
+The screen's registers are words at `0x01000990` and on, big endian as everywhere. Set them, then `VideoMode`; they can change at any time after that, and the window follows.
+
+| Offset | Name | | |
+|---|---|---|---|
+| `0x90` | `PixelWidth` | RW | 16 to 1024 (0: 640) |
+| `0x94` | `PixelHeight` | RW | 16 to 768 (0: 480) |
+| `0x98` | `PixelFormat` | RW | 0 `Indexed8`, 1 `ARGB32` |
+| `0x9C` | `FrameAddr` | RW | Where the frame is in RAM. 0, or a frame that isn't all in RAM: the screen is black |
+| `0xA0` | `FramePitch` | RW | Bytes from one row to the next (0: width × bytes per pixel) |
+| `0xA4` | `NextFrameAddr` | RW | Not 0: at the next VSync it becomes `FrameAddr`, and goes back to 0. A *flip* |
+| `0xA8` | `PaletteAddr` | RW | 256 words `0xAARRGGBB` in RAM, for `Indexed8` (0: the default palette) |
+| `0xAC` | `FrameCount` | R | Adds 1 at each VSync, after the flip |
+
+The two formats:
+
+| `PixelFormat` | A pixel | |
+|---|---|---|
+| 0 `Indexed8` | 1 byte | The number of a color in the palette. 1024 × 768 is 768 KiB. The default palette is the xterm one: the 16 colors, a 6 × 6 × 6 cube, 24 grays |
+| 1 `ARGB32` | 1 word, `0xAARRGGBB` | In memory: A, R, G, B. The screen ignores A, the GPU uses it to [blend](#vm-gpu/flags). 1024 × 768 is 3 MiB |
+
+The window shows the frame up to 60 times a second, and only the 32 × 32 blocks that changed are copied, so a still picture costs nothing. The palette is read again at each frame too.
+
+::: Drawing without tearing
+Draw into a second frame, then write its address to `NextFrameAddr` (or send the `Flip` command after the drawing). The screen keeps the old frame until the next VSync, then shows the new one whole. Wait for `FrameCount` to change, or for `NextFrameAddr` to be 0 again, before drawing into the old one.
+
+The flip happens at the machine's VSync (the screen timer, [Redraws and VSync](#vm-redraw)), so with `display.redraw_rate` 30 the picture changes up to 30 times a second. In `ddb` and `drun` the VSync comes after a number of cycles, so a run flips at the same instruction every time.
+:::
+
+## The command ring
+
+The commands are words in a ring of memory that the program chooses: `RingAddr`, `RingSize` bytes. The program writes commands from the head on, then the new head to `RingHead`: that's the doorbell. The GPU runs them from `RingTail`, in order, moving `RingTail` as it goes.
+
+| Offset | Name | | |
+|---|---|---|---|
+| `0xB0` | `RingAddr` | RW | The ring, in RAM, at a multiple of 4 |
+| `0xB4` | `RingSize` | RW | Its size in bytes, a multiple of 4, from 16 to 16 MiB. Writing `RingAddr` or `RingSize` empties the ring: head and tail 0 |
+| `0xB8` | `RingHead` | RW | Where the commands end: the byte after the last one, from the ring's start |
+| `0xBC` | `RingTail` | R | Where the next command to run starts |
+| `0xC0` | `Fence` | R | The value of the last `Fence` command run |
+| `0xC4` | `Status` | R | Bit 0 busy (running commands), bit 1 error. Writing it clears the error |
+| `0xC8` | `ErrorCode` | R | Why the last command that failed did |
+| `0xCC` | `ErrorOffset` | R | Where in the ring it started |
+
+The ring is full when the head is 4 bytes behind the tail: there's room for `(RingTail + RingSize - RingHead - 4) % RingSize` bytes. A command may go past the end of the ring and go on at its start.
+
+::: Where the commands run
+In `ddb`, `drun`, and `dvm` with one core (or `cpu.parallel` off), the commands run **at once**, inside the write to `RingHead`: when the next instruction runs, they're done, and `RingTail` is `RingHead`. A run is the same every time.
+
+In `dvm` with the cores [at the same time](#vm-smp), the GPU has a host thread of its own: the write only wakes it, and the CPU goes on while it draws. So a program must never assume it's done: it waits for a `Fence`, either by reading `Fence` or by the interrupt. It's the same program in both cases, only faster.
+:::
+
+## Commands
+
+A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 the flags, 16 to 31 the command's length **in words, the header included**. Then its arguments, in this order. The coordinates are signed, and anything can be partly or entirely off the target: only what's inside the clip is drawn.
+
+| Command | Name | Words | Arguments |
+|---|---|---|---|
+| `0x00` | `Nop` | any | Nothing, whatever follows |
+| `0x01` | `Fence` | 2 | value: written to `Fence`. Flag `0x01`: then interrupt `0xE1` |
+| `0x02` | `SetTarget` | 6 | address, width, height, pitch, format: what the drawing commands draw on. Address 0: the screen, as its registers say when each command runs. The clip becomes all of it |
+| `0x03` | `SetClip` | 5 | x, y, width, height: the drawing stays inside (and inside the target). A width or height of 0: no clip |
+| `0x04` | `SetSource` | 6 | address, width, height, pitch, format: what `Blit` copies from (address 0: the screen) |
+| `0x05` | `SetFont` | 4 | address, cell width, cell height: the font of `Text` (address 0: the screen's) |
+| `0x06` | `Flip` | 2 | address: written to `NextFrameAddr`, after the commands before it |
+| `0x10` | `Clear` | 2 | color: fills all of the clip |
+| `0x11` | `FillRect` | 6 | x, y, width, height, color |
+| `0x12` | `Rect` | 7 | x, y, width, height, color, thickness: the border, inside the rectangle |
+| `0x13` | `Line` | 7 | x1, y1, x2, y2, color, thickness (at most 1024) |
+| `0x14` | `FillEllipse` | 6 | x, y, width, height, color: the ellipse in that rectangle |
+| `0x15` | `Ellipse` | 7 | x, y, width, height, color, thickness: its outline, inside |
+| `0x16` | `FillTriangle` | 8 | x1, y1, x2, y2, x3, y3, color |
+| `0x17` | `Pixels` | 2 or more | color, then a word for each pixel: `x << 16 \| y` (16 bits each, signed) |
+| `0x20` | `Blit` | 9 | sx, sy, width, height, dx, dy, mode, key: copies a rectangle of the source to the target. Mode 0 copy, 1 color key (pixels equal to the key aren't copied; on `Indexed8` sources the key's low byte), 2 alpha (blended by the source's A) |
+| `0x21` | `CopyRect` | 7 | sx, sy, width, height, dx, dy: within the target. Overlapping is fine |
+| `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
+
+A color is a word `0xAARRGGBB` on an `ARGB32` target, and a palette number (its low byte) on an `Indexed8` one. Thicknesses below 1 are 1. A command longer than it needs is fine: the rest is ignored, which is how commands can get more arguments in later versions.
+
+`Blit` from `Indexed8` onto `ARGB32` goes through the palette (`PaletteAddr`). The other way, and the alpha mode onto `Indexed8`, aren't possible: the error `Unsupported`.
+
+The pixels are those whose **centers** are inside the shape, the way 3D cards decide it: two triangles that share an edge never draw a pixel twice and never leave a gap, which is what a mesh of them needs. A `FillRect` at 10, 10 of 4 × 4 covers 10 to 13.
+
+## Flags
+
+| Flag | Name | |
+|---|---|---|
+| `0x01` | `Blend` | On an `ARGB32` target: colors with an A below 255 are mixed with what's there (`Fence`: the interrupt instead) |
+| `0x02` | `NoBackground` | `Text`: only the characters' ink; the background stays |
+
+## Fonts
+
+A font is an `Indexed8` sheet of 16 × 16 cells, character 0 at the top left, 16 to a row, so its pitch is 16 × cell width. A byte that isn't 0 is ink. The screen's font (`SetFont` address 0) is the text modes' own, 11 × 26.
+
+## Errors
+
+When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffset` the command's start. The commands after it still run, unless the error is in the ring itself.
+
+| `ErrorCode` | Name | |
+|---|---|---|
+| 1 | `UnknownCommand` | Skipped, by its length |
+| 2 | `BadRing` | `RingAddr`, `RingSize` or `RingHead` make no sense, or the ring isn't all in RAM: the commands are dropped (`RingTail` goes to `RingHead`) |
+| 3 | `Truncated` | A length of 0, or one past `RingHead`: the rest is dropped (`RingTail` goes to `RingHead`) |
+| 4 | `BadSurface` | A target or a source that isn't all in RAM, or with a bad size, pitch or format: nothing is drawn |
+| 5 | `TooShort` | Fewer words than the command's arguments: skipped |
+| 6 | `Unsupported` | Formats that can't be mixed so |
+| 7 | `BadFont` | The font isn't all in RAM, or has cells of size 0 |
+
+## An example
+
+A program that has the machine to itself (`drun` with `--boot` starts one after the BIOS, without DragonOS; [the tests](#vm-gpu/the-pieces-in-the-source) also run from ROM):
+
+```ds
+const VGA: u32 = 0x01000900;
+const FRAME: u32 = 0x01100000;          // 640 x 480 x 4 bytes, somewhere in RAM
+const RING: u32 = 0x01500000;
+const RING_SIZE: u32 = 1024;
+var g_head: u32 = 0;
+
+sub reg(var offset: u32, var value: u32) { *cast<u32*>(VGA + offset) = value; }
+sub put(var w: u32) { *cast<u32*>(RING + g_head) = w; g_head = (g_head + 4) % RING_SIZE; }
+
+sub main() -> void {
+    reg(0x90, 640); reg(0x94, 480); reg(0x98, 1); reg(0x9C, FRAME);   // the screen: ARGB32
+    *cast<u8*>(VGA) = 2;                                               // the pixel mode
+    reg(0xB0, RING); reg(0xB4, RING_SIZE);                             // the ring
+    put(0x00060002); put(0); put(0); put(0); put(0); put(0);           // SetTarget: the screen
+    put(0x00020010); put(0xFF101830);                                  // Clear
+    put(0x00060011); put(20); put(20); put(200); put(100); put(0xFFFF4040);   // FillRect
+    put(0x00020001); put(1);                                           // Fence 1
+    reg(0xB8, g_head);                                                 // the doorbell
+    while (*cast<u32*>(VGA + 0xC0) != 1) {}                            // done
+}
+```
+
+::: Interrupt `0xE1`
+A `Fence` with flag `0x01` raises interrupt `0xE1` (`GPU`) once it's reached, on core 0, so a program can sleep (`hlt`, `wfi`) while the GPU works instead of reading `Fence` in a loop. Several fences before the handler runs may give one interrupt: read `Fence` in the handler.
+:::
+
+::: The pieces, in the source
+| | |
+|---|---|
+| `hw::gpu::GPU` (`gpu/GPU.*`) | The registers, the ring, its thread, the commands |
+| `hw::gpu` (`gpu/Rasterizer.*`) | The drawing on surfaces in RAM: spans clipped to rectangles, so a command could be shared by several threads, a band of rows each |
+| `hw::VirtualDisplay` (`VirtualDisplay.*`) | Shows the frame: the blocks that changed, converted from the palette or from big endian |
+| `tests/gpu/gpu_test.cpp`, `tests/dscript/gpu_*.ds` | The tests: the shapes pixel by pixel, the ring, the errors, the same pixels from the thread and at once |
+:::
+</script>
+
 <script type="text/x-dsdoc" data-part="vm" data-id="vm-redraw" data-group="Devices" data-title="Video: redraws and VSync">
 What's in the card and what's in the window are two things. The window is updated in three ways:
 
@@ -4411,6 +4576,8 @@ What's in the card and what's in the window are two things. The window is update
 | A signal that asks (`0x17`, `0x18`, `0xE1`), or a change of mode | With the window's next frame |
 
 For text output, do nothing: the timer shows it soon enough. For an animation, use VSync.
+
+In the [pixel mode](#vm-gpu) the window shows the frame in RAM up to 60 times a second by itself (what changed), and the screen timer is when a flip happens and `FrameCount` grows. Bit 1 of `Flags` holds the frame back there too.
 
 ## VSync
 
@@ -5771,6 +5938,22 @@ All the device registers in one list, for looking up a number seen in the debugg
 | `0x01000988` | Video: `MemoryControllerChar` (1) |
 | `0x01000989` | Video: `MemoryControllerBGCol` (1) |
 | `0x0100098A` | Video: `MemoryControllerFGCol` (1) |
+| `0x01000990` | Video: `PixelWidth` |
+| `0x01000994` | Video: `PixelHeight` |
+| `0x01000998` | Video: `PixelFormat` |
+| `0x0100099C` | Video: `FrameAddr` |
+| `0x010009A0` | Video: `FramePitch` |
+| `0x010009A4` | Video: `NextFrameAddr` |
+| `0x010009A8` | Video: `PaletteAddr` |
+| `0x010009AC` | Video: `FrameCount` |
+| `0x010009B0` | Video: `RingAddr` |
+| `0x010009B4` | Video: `RingSize` |
+| `0x010009B8` | Video: `RingHead` |
+| `0x010009BC` | Video: `RingTail` |
+| `0x010009C0` | Video: `Fence` |
+| `0x010009C4` | Video: `Status` |
+| `0x010009C8` | Video: `ErrorCode` |
+| `0x010009CC` | Video: `ErrorOffset` |
 | `0x01000A00` | Serial: `ID` |
 | `0x01000A04` | Serial: `Status` |
 | `0x01000A08` | Serial: `Control` |
@@ -5804,6 +5987,7 @@ Registers are 4 bytes unless a size is given in parentheses.
 | `0xA3` | hardware | Mouse event |
 | `0xC0` | hardware | Timer |
 | `0xE0` | hardware | VSync |
+| `0xE1` | hardware | GPU: a fence reached |
 
 Everything else is free. How they work: [Interrupts, traps and faults](#vm-interrupts).
 </script>

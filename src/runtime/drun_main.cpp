@@ -14,6 +14,8 @@
 #include "../hardware/Text16Console.hpp"
 #include "../tools/DRX.hpp"
 #include "../tools/DynamicLinking.hpp"
+#include "AppPaths.hpp"
+#include <ogfx/render/PixelFont.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -197,7 +199,12 @@ static bool step(u64& cycles)
 		typeKeys();
 	// As VirtualDisplay raises it: skipped while the previous VSync handler is still running.
 	if (s_vsyncCycles != 0 && cycles % s_vsyncCycles == 0)
+	{
+		// (The pixel mode's flip too, as the screen does.)
+		if (DragonRuntime::memMap.peek8(data::MemoryMapAddresses::VideoCardInterface_Start + hw::VirtualDisplay::tRegisters::VideoMode) == hw::VirtualDisplay::tVideoModeValues::Pixels)
+			DragonRuntime::vGraphicsInterface.gpu().vsync();
 		DragonRuntime::raiseInterrupt(data::InterruptCodes::VSync, true);
+	}
 	if (data::ErrorHandler::hasError())
 	{
 		DragonRuntime::processErrors();
@@ -330,6 +337,12 @@ int main(int argc, char** argv)
 	{
 		std::cerr << "drun: cannot start the machine (" << config << ")\n";
 		return 1;
+	}
+	{
+		// The GPU's built-in font: the screen's, as in dvm.
+		ogfx::PixelFont font;
+		if (font.loadFromFile(AppPaths::resource("font.bmp"), 16, 16, 0))
+			hw::VirtualDisplay::giveFontToGPU(font);
 	}
 	for (const auto& problem : DragonRuntime::machine_config.problems)		// (only warnings, here)
 		std::cerr << "drun: " << config << ": " << problem.message << "\n";

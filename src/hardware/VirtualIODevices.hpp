@@ -4,6 +4,7 @@
 #include "IMemoryDevice.hpp"
 #include "../tools/GlobalData.hpp"
 #include "../tools/LegacyOstdSerial.hpp"
+#include "gpu/GPU.hpp"
 #include <fstream>
 #include <chrono>
 #include <ostd/math/Random.hpp>
@@ -684,6 +685,7 @@ namespace dragon
 				{
 					u32 currentFrameAddr;
 					u32 secondFrameAddr;
+					gpu::GPU::tState gpu;
 				};
 				public:
 					Graphics(void);
@@ -713,8 +715,10 @@ namespace dragon
 					void swapBuffers_16Colors(void);
 					void scroll_16Colors(void);
 
-					inline void saveState(tState& outState) const { outState = { m_16Color_currentFrameAddr, m_16Color_secondFrameAddr }; }
-					inline void loadState(const tState& state) { m_16Color_currentFrameAddr = state.currentFrameAddr; m_16Color_secondFrameAddr = state.secondFrameAddr; }
+					inline void saveState(tState& outState) { outState.currentFrameAddr = m_16Color_currentFrameAddr; outState.secondFrameAddr = m_16Color_secondFrameAddr; m_gpu.saveState(outState.gpu); }
+					inline void loadState(const tState& state) { m_16Color_currentFrameAddr = state.currentFrameAddr; m_16Color_secondFrameAddr = state.secondFrameAddr; m_gpu.loadState(state.gpu); }
+					// The pixel mode and the GPU: registers First .. End - 1 (see gpu::GPU).
+					inline gpu::GPU& gpu(void) { return m_gpu; }
 					// Called when a write puts a signal (not Continue) in the Signal register, by the
 					// thread that wrote it (under the device lock): the cores that run in threads of
 					// their own have their signals done before their next instruction, as the main
@@ -729,6 +733,7 @@ namespace dragon
 
 					ostd::serial::SerialIO m_videoMemory;
 					std::function<void(void)> m_signalHandler { nullptr };
+					gpu::GPU m_gpu;
 
 					u32 m_vramStart { 0 };
 					i32 m_columns { 0 };

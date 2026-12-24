@@ -17,6 +17,11 @@ namespace dragon
 		//     swaps the two colors (of the characters written while it is set).
 		//   - Text16Colors: the BIOS writes cells into VRAM through the Graphics interface;
 		//     the screen shows VRAM, colored with the configured palette.
+		//   - Pixels: the screen shows a frame in RAM (the GPU's registers say where, its size and
+		//     format: see gpu::GPU). The widget leaves text mode (a plain PixelCanvas) and, at every
+		//     canvas frame, compares the frame with the copy it showed last, 32 x 32 pixels at a
+		//     time, and converts and uploads only what changed. A flip (NextFrameAddr) happens at
+		//     the screen timer's tick, as the VSync interrupt.
 		// What is shown only changes when the screen is redrawn (a screen timer tick, vsync(), or
 		// a redraw/swap/scroll signal), unless redrawing is disabled by the ScreenRedrawDisabled
 		// flag. Every timer tick also raises the VSync interrupt (in every video mode, also while
@@ -62,6 +67,7 @@ namespace dragon
 			{
 				inline static constexpr u8 TextSingleColor = 0x00;
 				inline static constexpr u8 Text16Colors = 0x01;
+				inline static constexpr u8 Pixels = 0x02;
 			};
 			public: struct tSignalValues
 			{
@@ -95,6 +101,9 @@ namespace dragon
 				// the machine file: getColumns(), getRows().
 				inline static constexpr i32 CharWidth = 11;
 				inline static constexpr i32 CharHeight = 26;
+				// The pixel mode: the canvas frames a second, and the tiles compared and uploaded.
+				inline static constexpr f32 PixelFrameRate = 60.0f;
+				inline static constexpr i32 TileSize = 32;
 
 			public:
 				VirtualDisplay(ogfx::gui::Window& window);
@@ -109,6 +118,11 @@ namespace dragon
 				// And in pixels.
 				inline static i32 getScreenWidth(void) { return getColumns() * CharWidth; }
 				inline static i32 getScreenHeight(void) { return getRows() * CharHeight; }
+
+				// The font as the GPU's built-in one (Text with SetFont address 0): its glyphs as the text
+				// screen draws them, CharWidth x CharHeight, ink where they're at least half covered.
+				// (initialize() does it; drun, which has no screen, too.)
+				static void giveFontToGPU(const ogfx::PixelFont& font);
 
 				// Handles the pending video signal, if any (once per CPU cycle).
 				void processSignal(void);
@@ -145,7 +159,12 @@ namespace dragon
 				// characters + pending redraw / VSync (1: bit 0 redraw, bit 1 VSync)
 				inline static size_t getStateSize(void) { return 1 + cast<size_t>(getRows()) * (1 + getColumns() * 4) + 1 + getColumns() + 1; }
 
+			protected:
+				void onCanvasUpdate(f64 deltaTime) override;
+
 			private:
+				// The pixel mode: what changed in the frame, onto the canvas.
+				void present_pixels(void);
 				void mouse_move(const ogfx::gui::Event& event);
 				void mouse_button(const ogfx::gui::Event& event, bool down);
 
@@ -198,6 +217,14 @@ namespace dragon
 				bool m_redrawScreen { true };
 				bool m_vsyncPending { false };
 				bool m_autoRedraw { true };
+
+				// The pixel mode: the frame as last shown (rows of width * bytes per pixel), and with
+				// what palette.
+				stdvec<u8> m_shadow;
+				bool m_shadowValid { false };
+				u32 m_shownFormat { 0 };
+				u32 m_palette[256] {};
+				u32 m_shownPalette[256] {};
 		};
 	}
 }

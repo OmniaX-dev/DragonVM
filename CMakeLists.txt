@@ -63,6 +63,8 @@ list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
@@ -97,6 +99,8 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
@@ -216,6 +220,8 @@ list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/Text16Console.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualHardDrive.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/VirtualDisplay.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
@@ -320,6 +326,13 @@ add_executable(dfs_test
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsCore.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsCheck.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/storage/dfs/DfsResize.cpp
+)
+
+# gpu_test: the video card's GPU and its drawing (on memory of its own, no ostd).
+add_executable(gpu_test
+	${CMAKE_CURRENT_LIST_DIR}/tests/gpu/gpu_test.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/GPU.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/hardware/gpu/Rasterizer.cpp
 )
 
 # net_policy_test: what the network card lets the guest reach (no ostd, no network).

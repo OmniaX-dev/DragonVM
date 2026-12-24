@@ -1222,10 +1222,13 @@ namespace dragon
 				m_16Color_currentFrameAddr = m_vramStart;
 				m_16Color_secondFrameAddr = m_vramStart + m_16Color_frameSize;
 				m_16Color_doubleBufferingEnabled = false;
+				m_gpu.reset();
 			}
 
 			i8 Graphics::read8(u32 addr)
 			{
+				if (gpu::GPU::owns(addr))
+					return cast<i8>(m_gpu.readRegister8(addr));
 				i8 outVal = 0;
 				if (!m_videoMemory.r_Byte(addr, outVal))
 				{
@@ -1237,6 +1240,13 @@ namespace dragon
 
 			i32 Graphics::read32(u32 addr)
 			{
+				if (gpu::GPU::owns(addr) || gpu::GPU::owns(addr + 3))
+				{
+					if ((addr & 3) == 0)
+						return cast<i32>(m_gpu.readRegister(addr));
+					// (Across two registers: a byte at a time, big-endian.)
+					return cast<i32>((cast<u32>(cast<u8>(read8(addr))) << 24) | (cast<u32>(cast<u8>(read8(addr + 1))) << 16) | (cast<u32>(cast<u8>(read8(addr + 2))) << 8) | cast<u32>(cast<u8>(read8(addr + 3))));
+				}
 				i32 outVal = 0;
 				if (!m_videoMemory.r_DWord(addr, outVal))
 				{
@@ -1248,6 +1258,11 @@ namespace dragon
 
 			i8 Graphics::write8(u32 addr, i8 value)
 			{
+				if (gpu::GPU::owns(addr))
+				{
+					m_gpu.writeRegister8(addr, cast<u8>(value));
+					return value;
+				}
 				if (!m_videoMemory.w_Byte(addr, value))
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::Graphics_MemoryWriteFailed, "Failed to write byte to Graphics Memory");
@@ -1259,6 +1274,15 @@ namespace dragon
 
 			i32 Graphics::write32(u32 addr, i32 value)
 			{
+				if (gpu::GPU::owns(addr) || gpu::GPU::owns(addr + 3))
+				{
+					if ((addr & 3) == 0)
+						m_gpu.writeRegister(addr, cast<u32>(value));
+					else
+						for (u32 i = 0; i < 4; i++)
+							write8(addr + i, cast<i8>(cast<u32>(value) >> (24 - 8 * i)));
+					return value;
+				}
 				if (!m_videoMemory.w_DWord(addr, value))
 				{
 					data::ErrorHandler::pushError(data::ErrorCodes::Graphics_MemoryWriteFailed, "Failed to write word to Graphics Memory");

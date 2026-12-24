@@ -405,6 +405,8 @@ namespace dragon
 				// Raised at every tick of the screen timer (display.redraw_rate), in every
 				// video mode, unless its previous handler is still running (then that tick is skipped).
 				inline static constexpr u8 VSync = 0xE0;
+				// A GPU Fence command with the Interrupt flag (see hw::gpu::GPU) was done.
+				inline static constexpr u8 GPU = 0xE1;
 				// Every Timer InterruptInterval milliseconds (0: off), unless its previous handler
 				// is still running.
 				inline static constexpr u8 Timer = 0xC0;
@@ -419,6 +421,7 @@ namespace dragon
 						case TextEntered:                 return "Text_Entered";
 						case MouseEvent:                  return "Mouse_Event";
 						case VSync:                       return "VSync";
+						case GPU:                         return "GPU";
 						case Timer:                       return "Timer";
 						case Fault_DivisionByZero:        return "Fault_Division_By_Zero";
 						case Fault_InvalidInstruction:    return "Fault_Invalid_Instruction";

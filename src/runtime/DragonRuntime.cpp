@@ -320,6 +320,15 @@ namespace dragon
 			out.p(" (remap=true)").nl();
 		}
 		memMap.mapDevice(vGraphicsInterface, dragon::data::MemoryMapAddresses::VideoCardInterface_Start, dragon::data::MemoryMapAddresses::VideoCardInterface_End, true, "VGA");
+		// The GPU draws in RAM only (not in the BIOS or a device), and its Fence interrupt goes to
+		// core 0 at its next instruction (from the GPU's thread too).
+		vGraphicsInterface.gpu().setMemory([](u32 addr, u32 size) -> u8* {
+			const u64 ramEnd = cast<u64>(data::MemoryMapAddresses::Memory_Start) + cast<u64>(machine_config.ram_size_kb) * 1024;
+			if (addr < data::MemoryMapAddresses::Memory_Start || size == 0 || cast<u64>(addr) + size > ramEnd)
+				return nullptr;
+			return memMap.writableSpan(addr, size);
+		});
+		vGraphicsInterface.gpu().setInterrupt([](void) { cpu.postInterrupt(data::InterruptCodes::GPU); });
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vSerialInterface: ");
@@ -884,6 +893,7 @@ namespace dragon
 		hw::MemoryMapper::DeviceLock::enable(true);
 		ram.trackDirtyPages(false);
 		hw::VirtualCPU::setWakeHook(&wake_core);
+		vGraphicsInterface.gpu().startThread();		// (the GPU's commands don't hold up the core that sends them)
 		s_parallel = true;
 		s_coreThreads.clear();
 		for (u32 c = 1; c < coreCount(); c++)
@@ -914,6 +924,7 @@ namespace dragon
 				t->thread.join();
 		}
 		s_coreThreads.clear();
+		vGraphicsInterface.gpu().stopThread();
 		s_parallel = false;
 		hw::VirtualCPU::setWakeHook(nullptr);
 		ram.trackDirtyPages(true);

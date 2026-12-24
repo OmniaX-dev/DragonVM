@@ -35,10 +35,12 @@ read -r -a EXTRA_FLAGS <<< "${DSCRIPT_TEST_DSC_FLAGS:-}"
 dsc() { "$DSC" "$@" "${EXTRA_FLAGS[@]}"; }
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
-# The default machine, with the CPU and the screen that the tests expect, whatever it has at the moment.
+# The default machine, with the CPU, the clock and the screen that the tests expect, whatever it has
+# at the moment (the clock: the BIOS sleeps 3 s of machine time, 17.4 million of the 20 million
+# cycles a run may take at 5.8 MHz).
 if [ -z "$CONFIG" ]; then
 	CONFIG="$OUT/machine.dvm"
-	sed -E -e "s|\"\.\./dragon/|\"$BIN/dragon/|g" -e 's|("model": *")[^"]*"|\1dragon1"|; s|("cores": *)[0-9]+|\11|; s|("columns": *)[0-9]+|\190|; s|("rows": *)[0-9]+|\121|' \
+	sed -E -e "s|\"\.\./dragon/|\"$BIN/dragon/|g" -e 's|("model": *")[^"]*"|\1dragon1"|; s|("cores": *)[0-9]+|\11|; s|("columns": *)[0-9]+|\190|; s|("rows": *)[0-9]+|\121|; s|("rate": *)[0-9]+|\15800000|' \
 		"$BIN/config/testMachine.dvm" > "$CONFIG"
 fi
 

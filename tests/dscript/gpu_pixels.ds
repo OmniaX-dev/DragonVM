@@ -1,0 +1,112 @@
+// expect-rom-rv: 0
+// The video card's pixel mode and GPU (see other/info/dragon.html#vm-gpu), from ROM: a 640 x 480
+// ARGB32 screen in RAM, its left half drawn by the CPU, its right half by GPU commands (clipped
+// to it), then a second frame made by the GPU (a copy and a square) and flipped to. The pixels
+// are read back. In dvm it also shows them (the machine halts with the picture on the screen).
+
+const VGA: u32 = 0x01000900;
+const FRAME: u32 = 0x01100000;
+const FRAME2: u32 = 0x01300000;
+const RING: u32 = 0x01500000;
+const RING_SIZE: u32 = 1024;
+const HEAD: u32 = 0x01010100;			// where the ring's head is kept (a ROM has no variables)
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
+const CLEAR: u32 = 0xFF101830;
+
+sub reg(var offset: u32, var value: u32) { *cast<u32*>(VGA + offset) = value; }
+sub get(var offset: u32) -> u32 { return *cast<u32*>(VGA + offset); }
+sub pixel(var frame: u32, var x: u32, var y: u32) -> u32 { return *cast<u32*>(frame + (y * WIDTH + x) * 4); }
+
+// A word into the ring, a command's header (its length in words, the header included), the doorbell.
+sub put(var w: u32) {
+	var head: u32* = cast<u32*>(HEAD);
+	*cast<u32*>(RING + *head) = w;
+	*head = (*head + 4) % RING_SIZE;
+}
+sub command(var op: u32, var words: u32, var flags: u32) { put((words << 16) | (flags << 8) | op); }
+sub doorbell() { reg(0xB8, *cast<u32*>(HEAD)); }
+sub wait_fence(var value: u32) -> bool {
+	for (var i: u32 = 0; i < 1000000; i++)
+		if (get(0xC0) == value) return true;
+	return false;
+}
+sub rect(var op: u32, var x: u32, var y: u32, var w: u32, var h: u32, var color: u32) {
+	command(op, 6, 0); put(x); put(y); put(w); put(h); put(color);
+}
+sub count(var frame: u32, var x0: u32, var y0: u32, var x1: u32, var y1: u32, var color: u32) -> u32 {
+	var n: u32 = 0;
+	for (var y: u32 = y0; y < y1; y++)
+		for (var x: u32 = x0; x < x1; x++)
+			if (pixel(frame, x, y) == color) n++;
+	return n;
+}
+
+sub main() -> i32 {
+	// The screen, then the left half by the CPU: a gradient.
+	reg(0x90, WIDTH); reg(0x94, HEIGHT); reg(0x98, 1); reg(0x9C, FRAME); reg(0xA0, 0);
+	for (var y: u32 = 0; y < HEIGHT; y++)
+		for (var x: u32 = 0; x < 320; x++)
+			*cast<u32*>(FRAME + (y * WIDTH + x) * 4) = 0xFF000040 | ((x * 255 / 319) << 16) | ((y * 255 / 479) << 8);
+	*cast<u8*>(VGA) = 2;					// the pixel mode
+
+	// The right half by the GPU.
+	reg(0xB0, RING); reg(0xB4, RING_SIZE);
+	*cast<u32*>(HEAD) = 0;
+	command(0x02, 6, 0); put(0); put(0); put(0); put(0); put(0);		// SetTarget: the screen
+	command(0x03, 5, 0); put(320); put(0); put(320); put(480);		// SetClip: the right half
+	command(0x10, 2, 0); put(CLEAR);								// Clear
+	rect(0x11, 340, 20, 120, 80, 0xFFFF4040);						// FillRect
+	command(0x12, 7, 0); put(480); put(20); put(140); put(80); put(0xFF40FF40); put(4);		// Rect
+	rect(0x14, 340, 120, 120, 120, 0xFF4080FF);						// FillEllipse
+	command(0x15, 7, 0); put(480); put(120); put(140); put(120); put(0xFFFFFF40); put(6);	// Ellipse
+	command(0x16, 8, 1); put(340); put(460); put(480); put(300); put(620); put(460); put(0x80FF00FF);	// FillTriangle, blended
+	command(0x13, 7, 0); put(330); put(250); put(630); put(470); put(0xFFFFFFFF); put(1);	// Line
+	command(0x13, 7, 0); put(200); put(470); put(630); put(250); put(0xFF00FFFF); put(3);	// a thick one, from the CPU's half (clipped)
+	command(0x30, 9, 0); put(340); put(250); put(0xFFFFFFFF); put(0xFF000000); put(1); put(8);	// Text: "GPU text"
+	put(0x47505520); put(0x74657874);
+	command(0x01, 2, 0); put(1);									// Fence 1
+	doorbell();
+	if (not wait_fence(1)) return 1;
+	if (get(0xC4) != 0) return 2;									// no error, not busy
+	if (get(0xBC) != *cast<u32*>(HEAD)) return 3;					// all of the ring done
+
+	if (pixel(FRAME, 0, 0) != 0xFF000040 or pixel(FRAME, 319, 479) != 0xFFFFFF40) return 10;	// the CPU's
+	if (pixel(FRAME, 319, 0) != 0xFFFF0040) return 11;			// the clip kept the GPU out
+	if (pixel(FRAME, 400, 60) != 0xFFFF4040) return 12;
+	if (pixel(FRAME, 481, 21) != 0xFF40FF40 or pixel(FRAME, 550, 60) != CLEAR) return 13;
+	if (pixel(FRAME, 400, 180) != 0xFF4080FF) return 14;
+	if (pixel(FRAME, 482, 180) != 0xFFFFFF40 or pixel(FRAME, 550, 180) != CLEAR) return 15;
+	var blended: u32 = pixel(FRAME, 480, 440);
+	if (blended == CLEAR or blended == 0x80FF00FF or (blended >> 24) != 0xFF) return 16;
+	if (pixel(FRAME, 330, 250) != 0xFFFFFFFF or pixel(FRAME, 630, 470) != 0xFFFFFFFF) return 17;
+	if (count(FRAME, 340, 250, 428, 276, 0xFFFFFFFF) < 40 or count(FRAME, 340, 250, 428, 276, 0xFF000000) < 400) return 18;
+
+	// A second frame: the first copied by the GPU, a white square on it, and a flip to it at the next
+	// VSync. The first frame stays as it was.
+	command(0x02, 6, 0); put(FRAME2); put(WIDTH); put(HEIGHT); put(WIDTH * 4); put(1);		// SetTarget
+	command(0x04, 6, 0); put(0); put(0); put(0); put(0); put(0);		// SetSource: the screen
+	command(0x20, 9, 0); put(0); put(0); put(WIDTH); put(HEIGHT); put(0); put(0); put(0); put(0);	// Blit
+	rect(0x11, 300, 220, 40, 40, 0xFFFFFFFF);
+	command(0x06, 2, 0); put(FRAME2);								// Flip
+	command(0x01, 2, 0); put(2);
+	doorbell();
+	if (not wait_fence(2)) return 20;
+	if (pixel(FRAME2, 0, 0) != 0xFF000040 or pixel(FRAME2, 400, 60) != 0xFFFF4040) return 21;
+	if (pixel(FRAME2, 310, 230) != 0xFFFFFFFF or pixel(FRAME, 310, 230) == 0xFFFFFFFF) return 22;
+	var frames: u32 = get(0xAC);
+	for (var i: u32 = 0; i < 2000000 and get(0x9C) != FRAME2; i++) {}
+	if (get(0x9C) != FRAME2 or get(0xA4) != 0) return 23;
+	if (get(0xAC) == frames) return 24;
+
+	// A command the GPU doesn't know: the error, and the commands after it still run.
+	command(0x7E, 3, 0); put(0); put(0);
+	command(0x01, 2, 0); put(3);
+	doorbell();
+	if (not wait_fence(3)) return 30;
+	if ((get(0xC4) & 2) == 0 or get(0xC8) != 1) return 31;
+	reg(0xC4, 0);
+	if (get(0xC4) != 0) return 32;
+	return 0;
+}

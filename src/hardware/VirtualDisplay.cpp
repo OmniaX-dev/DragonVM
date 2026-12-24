@@ -42,7 +42,24 @@ namespace dragon
 			if (!m_font.loadFromFile(fontPath, 16, 16, 0))
 				return;
 			setFont(m_font);
+			giveFontToGPU(m_font);
 			enter_text_mode();
+		}
+
+		void VirtualDisplay::giveFontToGPU(const ogfx::PixelFont& font)
+		{
+			stdvec<u8> sheet(cast<size_t>(CharWidth * 16) * CharHeight * 16, 0);
+			for (u32 c = 0; c < 256; c++)
+			{
+				const u8* glyph = font.getGlyph(cast<u8>(c), CharWidth, CharHeight);
+				if (glyph == nullptr)
+					continue;
+				const i32 x0 = cast<i32>(c % 16) * CharWidth, y0 = cast<i32>(c / 16) * CharHeight;
+				for (i32 y = 0; y < CharHeight; y++)
+					for (i32 x = 0; x < CharWidth; x++)
+						sheet[cast<size_t>(y0 + y) * CharWidth * 16 + x0 + x] = (glyph[y * CharWidth + x] >= 128 ? 1 : 0);
+			}
+			DragonRuntime::vGraphicsInterface.gpu().setBuiltinFont(std::move(sheet), CharWidth, CharHeight);
 		}
 
 		void VirtualDisplay::enter_text_mode(void)
@@ -58,8 +75,31 @@ namespace dragon
 
 		void VirtualDisplay::apply_video_mode(u8 videoMode)
 		{
-			if (videoMode == m_videoMode || !m_textModeActive)
+			if (videoMode == m_videoMode)
 				return;
+			if (videoMode == tVideoModeValues::Pixels)
+			{
+				// A plain PixelCanvas: present_pixels() draws the frame at every canvas frame.
+				if (m_textModeActive)
+				{
+					exitTextConsoleMode();
+					m_textModeActive = false;
+				}
+				m_videoMode = videoMode;
+				m_shadowValid = false;
+				setFrameRate(PixelFrameRate);
+				return;
+			}
+			if (!m_textModeActive)
+			{
+				// Back from the pixel mode (or a reset in it): the text screen's size and rate.
+				if (getCanvasWidth() != getScreenWidth() || getCanvasHeight() != getScreenHeight())
+					setResolution(getScreenWidth(), getScreenHeight());
+				setFrameRate(DefaultFrameRate);
+				enter_text_mode();
+				if (!m_textModeActive)
+					return;
+			}
 			m_videoMode = videoMode;
 			auto& config = DragonRuntime::machine_config;
 			if (videoMode == tVideoModeValues::Text16Colors)
@@ -82,7 +122,7 @@ namespace dragon
 			// Shown smaller than it is (a window that has to fit on the monitor, a panel of the debugger),
 			// whole rows of pixels would be left out, and thin lines with them: smooth scaling keeps
 			// them. Otherwise the pixels stay sharp.
-			const bool smaller = getw() * getWindow().getScaleFactor() < getScreenWidth() || geth() * getWindow().getScaleFactor() < getScreenHeight();
+			const bool smaller = getw() * getWindow().getScaleFactor() < getCanvasWidth() || geth() * getWindow().getScaleFactor() < getCanvasHeight();
 			if (smaller != isSmoothScaling())
 				setSmoothScaling(smaller);
 			TextConsoleCanvas::onUpdate();
@@ -105,9 +145,12 @@ namespace dragon
 				x *= 1 + curvature * y * y;
 				y *= 1 + curvature * flatX * flatX;
 			}
-			x = (x + 1) / 2 * cast<f32>(getColumns());
-			y = (y + 1) / 2 * cast<f32>(getRows());
-			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, getColumns() - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, getRows() - 1)), VirtualKeyboard::currentModifiers());
+			// In characters, or in pixels in the pixel mode.
+			const bool pixels = (m_videoMode == tVideoModeValues::Pixels);
+			const i32 columns = (pixels ? getCanvasWidth() : getColumns()), rows = (pixels ? getCanvasHeight() : getRows());
+			x = (x + 1) / 2 * cast<f32>(columns);
+			y = (y + 1) / 2 * cast<f32>(rows);
+			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, columns - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, rows - 1)), VirtualKeyboard::currentModifiers());
 		}
 
 		void VirtualDisplay::mouse_button(const ogfx::gui::Event& event, bool down)
@@ -149,7 +192,10 @@ namespace dragon
 				// After the redraw, so the handler runs with the new frame on the screen. Skipped
 				// while the previous VSync handler is still running: a handler slower than the
 				// screen timer would otherwise be restarted (nested) at every tick, and never finish.
+				// The pixel mode's flip happens here too (the frame shown from now on).
 				m_vsyncPending = false;
+				if (m_videoMode == tVideoModeValues::Pixels)
+					DragonRuntime::vGraphicsInterface.gpu().vsync();
 				DragonRuntime::raiseInterrupt(data::InterruptCodes::VSync, true);
 			}
 		}
@@ -160,6 +206,7 @@ namespace dragon
 			m_videoMode = 0xFF;
 			apply_video_mode(DragonRuntime::memMap.peek8(data::MemoryMapAddresses::VideoCardInterface_Start + tRegisters::VideoMode));
 			to_cells();
+			m_shadowValid = false;
 			m_redrawScreen = redraw;
 		}
 
@@ -341,11 +388,115 @@ namespace dragon
 						break;
 				}
 			}
-			else
+			else if (video_mode != tVideoModeValues::Pixels)
 			{
 				return;
 			}
+			// (The pixel mode has no signals: the GPU's commands do what they did.)
 			mem.write8(vga_addr + tRegisters::Signal, tSignalValues::Continue);
+		}
+
+		void VirtualDisplay::onCanvasUpdate(f64 deltaTime)
+		{
+			(void)deltaTime;
+			if (m_videoMode == tVideoModeValues::Pixels && !DragonRuntime::vGraphicsInterface.readFlag(hw::interface::Graphics::tFlags::ScreenRedrawDisabled))
+				present_pixels();
+		}
+
+		void VirtualDisplay::present_pixels(void)
+		{
+			gpu::GPU& gpu = DragonRuntime::vGraphicsInterface.gpu();
+			gpu::GPU::tSurfaceDesc frame;
+			gpu.screen(frame);
+			const i32 width = cast<i32>(frame.width), height = cast<i32>(frame.height);
+			if (getCanvasWidth() != width || getCanvasHeight() != height)
+			{
+				setResolution(width, height);
+				m_shadowValid = false;
+			}
+			if (frame.format != m_shownFormat)
+			{
+				m_shownFormat = frame.format;
+				m_shadowValid = false;
+			}
+			if (frame.format == gpu::eFormat::Indexed8)
+			{
+				gpu.palette(m_palette);
+				if (std::memcmp(m_palette, m_shownPalette, sizeof(m_palette)) != 0)
+				{
+					std::memcpy(m_shownPalette, m_palette, sizeof(m_palette));
+					m_shadowValid = false;
+				}
+			}
+			u32* pixels = getPixels(false);
+			if (pixels == nullptr)
+				return;
+			const u32 bpp = gpu::bytesPerPixel(cast<u8>(frame.format));
+			const u32 rowBytes = frame.width * bpp;
+			const u64 frameBytes = cast<u64>(frame.pitch) * (frame.height - 1) + rowBytes;
+			// (Only RAM: the BIOS or a device isn't a frame.)
+			const u64 ramEnd = cast<u64>(data::MemoryMapAddresses::Memory_Start) + cast<u64>(DragonRuntime::machine_config.ram_size_kb) * 1024;
+			const u8* src = nullptr;
+			if (frame.addr >= data::MemoryMapAddresses::Memory_Start && frame.pitch >= rowBytes && frame.addr + frameBytes <= ramEnd)
+				src = DragonRuntime::memMap.directSpan(frame.addr, cast<u32>(frameBytes));
+			if (src == nullptr)
+			{
+				// No frame (yet): black.
+				if (m_shadowValid || m_shadow.empty())
+				{
+					std::fill(pixels, pixels + cast<size_t>(width) * height, 0xFF000000);
+					markDirty();
+				}
+				m_shadow.assign(1, 0);
+				m_shadowValid = false;
+				return;
+			}
+			const size_t shadowBytes = cast<size_t>(rowBytes) * height;
+			if (m_shadow.size() != shadowBytes)
+			{
+				m_shadow.assign(shadowBytes, 0);
+				m_shadowValid = false;
+			}
+			// A tile at a time: compared with what was shown; a changed one copied, converted, and
+			// marked (the changed tiles of a row of tiles next to each other: one rectangle).
+			for (i32 ty = 0; ty < height; ty += TileSize)
+			{
+				const i32 th = std::min(TileSize, height - ty);
+				i32 runStart = -1;
+				for (i32 tx = 0; tx < width; tx += TileSize)
+				{
+					const i32 tw = std::min(TileSize, width - tx);
+					bool changed = !m_shadowValid;
+					for (i32 y = ty; y < ty + th && !changed; y++)
+						changed = std::memcmp(src + cast<size_t>(y) * frame.pitch + cast<size_t>(tx) * bpp, m_shadow.data() + cast<size_t>(y) * rowBytes + cast<size_t>(tx) * bpp, cast<size_t>(tw) * bpp) != 0;
+					if (changed)
+					{
+						for (i32 y = ty; y < ty + th; y++)
+						{
+							const u8* in = src + cast<size_t>(y) * frame.pitch + cast<size_t>(tx) * bpp;
+							u8* copy = m_shadow.data() + cast<size_t>(y) * rowBytes + cast<size_t>(tx) * bpp;
+							std::memcpy(copy, in, cast<size_t>(tw) * bpp);
+							u32* out = pixels + cast<size_t>(y) * width + tx;
+							if (bpp == 1)
+								for (i32 x = 0; x < tw; x++)
+									out[x] = m_shownPalette[copy[x]] | 0xFF000000;
+							else
+								for (i32 x = 0; x < tw; x++)
+									out[x] = 0xFF000000 | (cast<u32>(copy[x * 4 + 1]) << 16) | (cast<u32>(copy[x * 4 + 2]) << 8) | cast<u32>(copy[x * 4 + 3]);
+						}
+						if (runStart < 0)
+							runStart = tx;
+					}
+					else if (runStart >= 0)
+					{
+						markDirty(ostd::IRect(runStart, ty, tx - runStart, th));
+						runStart = -1;
+					}
+				}
+				if (runStart >= 0)
+					markDirty(ostd::IRect(runStart, ty, width - runStart, th));
+			}
+			m_shadowValid = true;
 		}
 
 		void VirtualDisplay::__redraw_screen(void)
