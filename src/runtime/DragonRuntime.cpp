@@ -256,6 +256,9 @@ namespace dragon
 			out.p(" (remap=false)").nl();
 		}
 		memMap.mapDevice(vKeyboard, dragon::data::MemoryMapAddresses::Keyboard_Start, dragon::data::MemoryMapAddresses::Keyboard_End, true, "Keyb.");
+		vKeyboard.setMacOSMode(machine_config.macos_keyboard);
+		if (info.verboseLoad && vKeyboard.isMacOSMode())
+			out.fg(ostd::ConsoleColors::BrightYellow).p("      macOS mode: Command is Control").nl();
 		if (info.verboseLoad)
 		{
 			out.fg(ostd::ConsoleColors::Magenta).p("    vMouse: ");

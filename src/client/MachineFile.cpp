@@ -179,6 +179,7 @@ namespace dragon
 					s.networkAllow.push_back(host.get<std::string>());
 			}
 		}
+		get(document, "keyboard.mode", s.keyboard);
 		get(document, "clipboard.shared", s.clipboardShared);
 		get(document, "shared_folder.path", s.sharedFolder);
 		get(document, "shared_folder.writable", s.sharedFolderWritable);
@@ -263,6 +264,7 @@ namespace dragon
 				allow.push_back(host.cpp_str());
 			put(document, "network.allow", allow, json::array());
 		}
+		put(document, "keyboard.mode", s.keyboard.cpp_str(), standard.keyboard.cpp_str());
 		put(document, "clipboard.shared", s.clipboardShared, false);
 		if (s.sharedFolder == "")
 			erase(document, "shared_folder");

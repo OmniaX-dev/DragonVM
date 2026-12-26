@@ -79,6 +79,7 @@ static void test_machine_file(const fs::path& folder)
 	s.network = "folder";
 	s.networkFolder = ".";
 	s.networkAllow = { "*.example.org", "10.0.0.0/8" };
+	s.keyboard = "macos";
 	s.clipboardShared = true;
 	s.sharedFolder = ".";
 	s.sharedFolderWritable = true;
@@ -95,11 +96,13 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(!r.gpuEnabled && r.gpuWidth == 800 && r.gpuHeight == 600 && !r.gpuThread && r.gpuShaderThreads == 3);
 	CHECK(r.foreground.r == 1 && r.foreground.g == 2 && r.foreground.b == 3 && r.foreground.a == 4 && r.background.a == 253);
 	CHECK(r.serial == "midi" && r.serialDevice == "A device" && r.network == "folder" && r.networkFolder == "." && r.networkAllow == wanted.networkAllow);
+	CHECK(r.keyboard == "macos");
 	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable && r.hostServices == wanted.hostServices);
 	// What the runtime makes of it.
 	const tMachineConfig config = MachineConfigLoader::loadConfig(path.string());
 	CHECK(config.isValid() && config.problems.empty());
 	CHECK(config.name == wanted.name && config.cpu_extensions.size() == 2 && config.vdisk_paths.size() == 2 && config.vdisk_read_only.count(1) == 1 && config.ram_size_kb == 245696 && !config.cpu_parallel);
+	CHECK(config.macos_keyboard);
 	CHECK(config.host_services.size() == 2 && config.host_services[1] == "my-tool");
 	CHECK(!config.gpu_enabled && config.gpu_width == 800 && config.gpu_height == 600 && !config.gpu_thread && config.gpu_shader_threads == 3);
 

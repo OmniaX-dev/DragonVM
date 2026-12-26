@@ -612,6 +612,8 @@ namespace dragon
 				if (!signal.userData)
 					return;
 				ogfx::KeyEventData& ked = (ogfx::KeyEventData&)*signal.userData;
+				if (__is_macos_shortcut(ked.keyCode))
+					return;
 				m_modifiersBitFiels = __construct_modifiers_bitfield();
 				const u16 code = cast<u16>(__sdl_key_code_convert(ked.keyCode));
 				__write32(tRegisters::Modifiers, cast<i32>(cast<u16>(m_modifiersBitFiels.value)));
@@ -631,6 +633,8 @@ namespace dragon
 			{
 				if (!signal.userData)
 					return;
+				if (m_macOSMode && (SDL_GetModState() & SDL_KMOD_GUI) != 0)
+					return;		// (a shortcut, as with Control: it types nothing)
 				ogfx::KeyEventData& ked = (ogfx::KeyEventData&)*signal.userData;
 				m_modifiersBitFiels = __construct_modifiers_bitfield();
 				__write32(tRegisters::Modifiers, cast<i32>(cast<u16>(m_modifiersBitFiels.value)));
@@ -640,11 +644,19 @@ namespace dragon
 			}
 		}
 
-		ostd::BitField_16 VirtualKeyboard::__construct_modifiers_bitfield(void)
+		ostd::BitField_16 VirtualKeyboard::__construct_modifiers_bitfield(void) const
 		{
 			ostd::BitField_16 bitfield;
 			bitfield.value = 0;
 			auto mod_state = SDL_GetModState();
+			if (m_macOSMode)
+			{
+				if (mod_state & SDL_KMOD_LGUI)
+					mod_state |= SDL_KMOD_LCTRL;
+				if (mod_state & SDL_KMOD_RGUI)
+					mod_state |= SDL_KMOD_RCTRL;
+				mod_state &= ~SDL_KMOD_GUI;
+			}
 			ostd::Bits::val(bitfield, tModifierBits::LeftShift, (mod_state & SDL_KMOD_LSHIFT));
 			ostd::Bits::val(bitfield, tModifierBits::LeftControl, (mod_state & SDL_KMOD_LCTRL));
 			ostd::Bits::val(bitfield, tModifierBits::LeftAlt, (mod_state & SDL_KMOD_LALT));
@@ -657,6 +669,14 @@ namespace dragon
 			ostd::Bits::val(bitfield, tModifierBits::NumLock, (mod_state & SDL_KMOD_NUM));
 			ostd::Bits::val(bitfield, tModifierBits::ScrolLLock, (mod_state & SDL_KMOD_SCROLL));
 			return bitfield;
+		}
+
+		bool VirtualKeyboard::__is_macos_shortcut(i32 keyCode) const
+		{
+			if (!m_macOSMode || (SDL_GetModState() & SDL_KMOD_GUI) == 0)
+				return false;
+			// The application menu's: quit, close, hide, minimize.
+			return keyCode == SDLK_Q || keyCode == SDLK_W || keyCode == SDLK_H || keyCode == SDLK_M;
 		}
 
 		i8 VirtualKeyboard::__write8(u32 addr, i8 value)
@@ -676,10 +696,10 @@ namespace dragon
 				case SDLK_LCTRL: return (i16)eKeys::LeftCTRL;
 				case SDLK_LSHIFT: return (i16)eKeys::LeftShift;
 				case SDLK_LALT: return (i16)eKeys::LeftALT;
-				case SDLK_LGUI: return (i16)eKeys::LeftSuper;
+				case SDLK_LGUI: return (i16)(m_macOSMode ? eKeys::LeftCTRL : eKeys::LeftSuper);
 				case SDLK_RCTRL: return (i16)eKeys::RightCTRL;
 				case SDLK_RSHIFT: return (i16)eKeys::RightShift;
-				case SDLK_RGUI: return (i16)eKeys::RightSuper;
+				case SDLK_RGUI: return (i16)(m_macOSMode ? eKeys::RightCTRL : eKeys::RightSuper);
 				case SDLK_RALT: return (i16)eKeys::RightALT;
 				case SDLK_KP_DIVIDE: return (i16)eKeys::KeyPadDivide;
 				case SDLK_KP_MULTIPLY: return (i16)eKeys::KeyPadMultiply;

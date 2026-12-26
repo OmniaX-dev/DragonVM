@@ -192,6 +192,8 @@ namespace dragon
 			FieldInput m_gpuWidth { getWindow() };
 			FieldInput m_gpuHeight { getWindow() };
 			FieldInput m_gpuShaderThreads { getWindow() };
+			// General
+			ToolCheck m_macKeyboard { getWindow() };
 			// Serial
 			ToolCombo m_serial { getWindow() };
 			ToolCombo m_device { getWindow() };

@@ -271,7 +271,12 @@ namespace dragon
 
 				void handleSignal(ostd::Signal& signal) override;
 				// The modifier keys held now (tModifierBits).
-				inline static u16 currentModifiers(void) { return cast<u16>(__construct_modifiers_bitfield().value); }
+				inline u16 currentModifiers(void) const { return cast<u16>(__construct_modifiers_bitfield().value); }
+				// The machine config's keyboard.mode "macos": the Command keys are the Control keys for
+				// the guest (which never sees Super), so its Ctrl+C, Ctrl+V... are also Cmd+C, Cmd+V.
+				// Control still works. Command with one of macOS's own shortcuts isn't sent.
+				inline void setMacOSMode(bool enable) { m_macOSMode = enable; }
+				inline bool isMacOSMode(void) const { return m_macOSMode; }
 				// When disabled, key events are ignored (e.g. while typing in a debugger's text field).
 				inline void enableInput(bool enable = true) { m_inputEnabled = enable; }
 				inline bool isInputEnabled(void) const { return m_inputEnabled; }
@@ -279,7 +284,9 @@ namespace dragon
 				inline void pushEvent(u32 kind, u16 code, u16 modifiers) { __push_event(kind, code, modifiers); }
 
 			private:
-				static ostd::BitField_16 __construct_modifiers_bitfield(void);
+				ostd::BitField_16 __construct_modifiers_bitfield(void) const;
+				// macOS mode: Command is held, and macOS does something with the key itself.
+				bool __is_macos_shortcut(i32 keyCode) const;
 				i8 __write8(u32 addr, i8 value);
 				i32 __write32(u32 addr, i32 value);
 				i16 __sdl_key_code_convert(i32 keyCode);
@@ -292,6 +299,7 @@ namespace dragon
 				ostd::ByteStream m_data;
 				ostd::BitField_16 m_modifiersBitFiels;
 				bool m_inputEnabled { true };
+				bool m_macOSMode { false };
 		};
 		// The machine's clock: how long it has been running, and how many cycles it has executed,
 		// since it started (or was reset). Read-only for the CPU (writes are errors, also in BIOS

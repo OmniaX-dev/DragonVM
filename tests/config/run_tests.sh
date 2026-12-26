@@ -65,6 +65,8 @@ bad "network" 'network.mode: must be' '"network": { "mode": "maybe" }'
 bad "no folder" 'network.folder: is missing' '"network": { "mode": "folder" }'
 bad "allow" 'network.allow[1]: must be a host name' '"network": { "mode": "on", "allow": ["a.org", "b,c"] }'
 bad "empty allow" 'network.allow: is empty' '"network": { "mode": "on", "allow": [] }'
+test_file "keyboard" yes "" "{ $BASE, $DISK, \"keyboard\": { \"mode\": \"macos\" } }"
+bad "keyboard mode" 'keyboard.mode: must be "standard" or "macos"' '"keyboard": { "mode": "mac" }'
 test_file "clipboard" yes "" "{ $BASE, $DISK, \"clipboard\": { \"shared\": true } }"
 bad "clipboard shared" 'clipboard.shared: must be true or false' '"clipboard": { "shared": "host" }'
 test_file "read-only disk" yes "" "{ $BASE, \"disks\": [ { \"file\": \"../dragon/disk.drd\", \"read_only\": true } ] }"

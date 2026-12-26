@@ -52,6 +52,7 @@ namespace dragon
 		String serial { "" };		// what the serial port is bound to (hw::bindSerialBackend); empty: nothing
 		String network { "" };			// what the network card is connected to (hw::bindNetworkBackend); empty: off
 		String network_allow { "" };	// what it may reach (hw::NetworkPolicy); separated by commas; empty: every public address
+		bool macos_keyboard { false };		// keyboard.mode "macos": the host's Command keys are the guest's Control keys
 		bool clipboard_shared { false };	// the guest's clipboard is the host's
 		String shared_folder { "" };	// a folder of the host that the guest can use; empty: none
 		bool shared_folder_writable { false };

@@ -151,7 +151,7 @@ namespace dragon
 			const i32 columns = (pixels ? getCanvasWidth() : getColumns()), rows = (pixels ? getCanvasHeight() : getRows());
 			x = (x + 1) / 2 * cast<f32>(columns);
 			y = (y + 1) / 2 * cast<f32>(rows);
-			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, columns - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, rows - 1)), VirtualKeyboard::currentModifiers());
+			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, columns - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, rows - 1)), DragonRuntime::vKeyboard.currentModifiers());
 		}
 
 		void VirtualDisplay::mouse_button(const ogfx::gui::Event& event, bool down)
@@ -162,13 +162,13 @@ namespace dragon
 			if (button == eButton::None)
 				return;
 			const u32 number = (button == eButton::Left ? VirtualMouse::tButtons::Left : (button == eButton::Right ? VirtualMouse::tButtons::Right : VirtualMouse::tButtons::Middle));
-			DragonRuntime::vMouse.button(number, down, VirtualKeyboard::currentModifiers());
+			DragonRuntime::vMouse.button(number, down, DragonRuntime::vKeyboard.currentModifiers());
 		}
 
 		void VirtualDisplay::onMouseScrolled(const ogfx::gui::Event& event)
 		{
 			mouse_move(event);
-			DragonRuntime::vMouse.wheel(event.mouse->scrollAmount.y, VirtualKeyboard::currentModifiers());
+			DragonRuntime::vMouse.wheel(event.mouse->scrollAmount.y, DragonRuntime::vKeyboard.currentModifiers());
 		}
 
 		void VirtualDisplay::update(void)

@@ -50,6 +50,7 @@ namespace dragon
 		String network { "off" };		// "off", "on", "folder"
 		String networkFolder { "" };
 		stdvec<String> networkAllow;	// empty: every public address
+		String keyboard { "standard" };	// "standard", "macos" (Command is Control)
 		bool clipboardShared { false };
 		String sharedFolder { "" };		// empty: none
 		bool sharedFolderWritable { false };

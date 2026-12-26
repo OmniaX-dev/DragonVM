@@ -232,7 +232,7 @@ namespace dragon
 	void MachineConfigLoader::read_machine(const nlohmann::json& document, const std::filesystem::path& folder, tMachineConfig& config)
 	{
 		using data::DefaultValues;
-		const Section machine(document, "", config.problems, { "name", "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "clipboard", "shared_folder", "host_call" });
+		const Section machine(document, "", config.problems, { "name", "bios", "cmos", "cpu", "memory", "disks", "disk_interface", "display", "serial", "network", "keyboard", "clipboard", "shared_folder", "host_call" });
 
 		machine.text("name", config.name);
 		if (machine.find("bios") != nullptr)
@@ -336,6 +336,13 @@ namespace dragon
 			allowed += (allowed.empty() ? "" : ",") + entry;
 		});
 		config.network_allow = allowed;
+
+		const Section keyboard = machine.section("keyboard", { "mode" });
+		String keyboardMode = "standard";
+		keyboard.text("mode", keyboardMode);
+		if (keyboardMode != "standard" && keyboardMode != "macos")
+			keyboard.error("mode", "must be \"standard\" or \"macos\"");
+		config.macos_keyboard = (keyboardMode == "macos");
 
 		machine.section("clipboard", { "shared" }).boolean("shared", config.clipboard_shared);
 

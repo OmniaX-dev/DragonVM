@@ -252,6 +252,9 @@ namespace dragon
 		general.heading("General");
 		general.row("Name", m_name, 0, "Shown in the list and in the machine's window. Empty: the machine file's name.");
 		general.row("Machine file", m_filePath, 0, "Its folder is where the other files' relative paths start from.");
+		general.heading("Keyboard");
+		l_check(m_macKeyboard, "macOS mode: Command works as Ctrl");
+		general.row("", m_macKeyboard, 380, "Cmd+C, Cmd+V, Cmd+Z... are Ctrl+C, Ctrl+V, Ctrl+Z in the machine. Ctrl still works; Cmd+Q, W, H and M stay macOS's.");
 
 		auto& processor = l_page(eSettingsPage::Processor);
 		processor.heading("Processor");
@@ -494,6 +497,7 @@ namespace dragon
 		for (const auto& host : s.networkAllow)
 			allow.add(allow == "" ? "" : ", ").add(host);
 		m_allow.setText(allow);
+		m_macKeyboard.setChecked(s.keyboard == "macos");
 		m_clipboard.setChecked(s.clipboardShared);
 		m_share.setChecked(s.sharedFolder != "");
 		m_sharedFolder.setText(s.sharedFolder);
@@ -594,6 +598,7 @@ namespace dragon
 				host.clear();
 			}
 		}
+		s.keyboard = m_macKeyboard.isChecked() ? "macos" : "standard";
 		s.clipboardShared = m_clipboard.isChecked();
 		if (m_share.isChecked() && m_sharedFolder.getText().new_trim() == "")
 			return l_wrong(eSettingsPage::Sharing, "Which folder is shared?");

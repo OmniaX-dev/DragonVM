@@ -4044,6 +4044,18 @@ DragonOS does exactly that. It empties the hardware buffer into its own at every
 A text event carries the first byte of the typed text. For ASCII that's the character. Letters outside ASCII are several bytes in UTF-8, and only the first one gets through, so a text event above 127 isn't usable.
 :::
 
+## On a Mac
+
+Programs in the machine have their shortcuts with Ctrl: Ctrl+C, Ctrl+V, Ctrl+Z. On a Mac the same ones are done with Command. The [machine file](#vm-config) can say so:
+
+```json
+"keyboard": { "mode": "macos" }
+```
+
+Then the Command keys are the Ctrl keys, for the guest: their key codes, their bits in the modifiers (the mouse's events too), and no text events while one is held. The guest never sees Super, and needs to know nothing about it. The real Ctrl keys still work.
+
+macOS keeps some shortcuts for itself. Cmd+Q, Cmd+W, Cmd+H and Cmd+M (quit, close, hide, minimize) act on the machine's window and aren't sent to the guest: use Ctrl for those. The default is `"standard"`, where Command is Super.
+
 ## The mouse
 
 The mouse at `0x01000660` works in **characters of the screen**, not in pixels: column and row, from 0, 0 at the top left. In the [pixel mode](#vm-gpu) it's in pixels. The host's own pointer is the pointer, so the guest doesn't draw one. The rules are the keyboard's: reads are free, writes need supervisor mode, and a buffer keeps what happened.
@@ -5572,6 +5584,7 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
     },
     "serial": { "backend": "midi", "device": "Digital Piano MIDI 1" },
     "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] },
+    "keyboard": { "mode": "macos" },
     "clipboard": { "shared": true },
     "shared_folder": { "path": "../shared", "writable": true },
     "host_call": { "services": ["dsc"] }
@@ -5612,6 +5625,7 @@ Only `cmos` and one disk are required.
 | `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
 | `network.allow` | every public address | What the guest may reach |
+| `keyboard.mode` | `"standard"` | `"macos"`: the Command keys are the guest's Ctrl keys: see [On a Mac](#vm-keyboard/on-a-mac) |
 | `clipboard.shared` | `false` | `true`: the guest's [clipboard](#vm-clipboard) is the host's, in both directions |
 | `shared_folder.path` | no folder | A folder of the host that the guest can use: [Shared folder](#vm-shared) |
 | `shared_folder.writable` | `false` | `true`: the guest can also change what's in it |
@@ -5756,6 +5770,8 @@ When a machine doesn't start, a window shows what it printed. It's also in a `.l
 ## Settings
 
 Everything the [machine file](#vm-config) can say, on eight pages, and the disk to boot from, which is in the [CMOS](#vm-cmos). They can be changed while the machine is off. Saving keeps the order of the file and the names that the client doesn't know, but not its comments: if there were any, the original is kept once as a `.bak` file.
+
+The General page has the machine's name, and under **Keyboard** "macOS mode: Command works as Ctrl" ([`keyboard.mode`](#vm-keyboard/on-a-mac)).
 
 The Display page has the screen's settings, and under **Pixel mode** the GPU's: "A GPU: programs draw pixels" (`display.gpu.enabled`), "On a thread of its own" (`thread`), the preferred width and height, and "Shader threads" (`shader_threads`). The machine's card on the main page shows the size, or "no GPU".
 

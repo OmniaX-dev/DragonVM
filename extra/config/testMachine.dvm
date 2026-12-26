@@ -51,6 +51,9 @@
 	//     "allow": ["repo.example.org", "*.github.io"]
 	"network": { "mode": "on" },
 
+	// "standard", or "macos": the Command keys work as Ctrl in the machine (Cmd+C is Ctrl+C...).
+	"keyboard": { "mode": "standard" },
+
 	// true: DragonOS's clipboard is this computer's, in both directions (every program in DragonOS
 	// can read it then). false: it has its own.
 	"clipboard": { "shared": true },
