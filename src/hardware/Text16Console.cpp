@@ -1,6 +1,8 @@
 #include "Text16Console.hpp"
 #include "MemoryMapper.hpp"
+#include <cstring>
 #include <memory>
+#include <new>
 
 namespace dragon
 {
@@ -11,6 +13,18 @@ namespace dragon
 			using Errors = tLayout::Errors;
 			using VPolicy = tLayout::VOverflowPolicy;
 			using HPolicy = tLayout::HOverflowPolicy;
+
+			// The console in guest memory, as a tLayout. libc++ (macOS) doesn't have C++23's
+			// std::start_lifetime_as yet: a memmove onto itself does the same for a trivially
+			// copyable type (and compiles to nothing).
+			static tLayout& layoutAt(u8* bytes)
+			{
+				#ifdef __cpp_lib_start_lifetime_as
+					return *std::start_lifetime_as<tLayout>(bytes);
+				#else
+					return *std::launder(static_cast<tLayout*>(std::memmove(bytes, bytes, sizeof(tLayout))));
+				#endif
+			}
 
 			// Text16Console::scroll(false): the buffer is a ring of rows (m_yOffset is the row
 			// shown at the top); the row that comes in at the bottom is cleared.
@@ -62,7 +76,7 @@ namespace dragon
 				u8* conBytes = mem.writableSpan(consoleAddr, sizeof(tLayout));
 				if (conBytes == nullptr)
 					return false;
-				tLayout& con = *std::start_lifetime_as<tLayout>(conBytes);
+				tLayout& con = layoutAt(conBytes);
 				if (!con.m_initialized || con.m_error != Errors::NoError)
 					return true;
 				const u32 cols = con.m_screen_x;

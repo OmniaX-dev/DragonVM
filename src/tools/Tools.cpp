@@ -179,7 +179,7 @@ namespace dragon
 		out.p("  Data Path: ").p(data_file.cpp_str()).nl();
 		out.p("  Disk Path: ").p(vdisk_file.cpp_str()).nl();
 		out.p("  Data Address: ").p(String::getHexStr(addr, true, 4).cpp_str()).nl();
-		out.p("  Size: ").p(code.size()).reset().nl();
+		out.p("  Size: ").p(cast<u64>(code.size())).reset().nl();
 		return ErrorNoError;
 	}
 
