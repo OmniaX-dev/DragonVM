@@ -1,0 +1,103 @@
+name: dfs
+section: files
+summary: DFS, Dragon's file system: what it can do, and its format on the disk
+aliases: dfs-format, DFS1, superblock, inodes, file-system-format
+see: vfs, dr-dfs, dr-fs, disk, dpt-format, std::fs
+---
+
+# What it is
+
+DFS is the file system of DragonOS's disks: `/`, every partition [[disk]] formats, and the `ram` file systems ([[vfs#mounts]]). It's simple and close to the classic Unix ones: inodes, directories of fixed entries, a block bitmap, direct, indirect and double indirect blocks.
+
+| | |
+|---|---|
+| A name | 1 to 56 bytes, anything but `/` and 0 |
+| A path | At most 255 characters |
+| A file | What its blocks reach: about 8 MiB with 512-byte blocks, 64 MiB with 1 KiB, 513 MiB with 2 KiB, and with 4 KiB the most a u32 size says, 4 GiB less a byte |
+| Blocks | 512 bytes to 4 KiB (4 KiB by default) |
+| Inodes | Fixed when it's made: one for each 16 KiB by default |
+| Permissions | Owner, group, 12 bits, as on Unix ([[permissions]]) |
+| Times | Created, modified, changed: seconds since 1970 |
+| Links | Several names for a file (`Link`); none for directories, no symbolic links |
+
+It's made with `Format` ([[calls-disks]]), or on the host with `dtools dfs <disk> <n> mkfs`. The kernel uses it through the SDK ([[dr-fs]], [[dr-dfs]]); the host's tools are the same code in C++.
+
+# The layout
+
+Everything is **big endian**, and every position is from the start of the partition.
+
+```text
+total_blocks     = partition_size / block_size          (a rest is unused)
+inode_count      = max(partition_size / bytes_per_inode, a block full, 16), rounded up to full blocks
+inode bitmap     = from block 1
+block bitmap     = behind it: a bit for every block, those before the data too
+inode table      = behind it
+first data block = behind it
+```
+
+Bit `n` of a bitmap is bit `n % 8` of byte `n / 8`, from the lowest. The reserved inodes, the blocks before the data, and the bits past the end count as used. The first bytes of the partition, before the superblock, are free: a raw kernel's boot header goes there ([[dpt-format]]).
+
+# The superblock, at 0x20 {#superblock}
+
+| Offset | Field | |
+|---|---|---|
+| `0x00` | Magic | `0x44465331`: "DFS1" |
+| `0x04` | Version | 1 |
+| `0x08` | Block size | As a power of two: 9 (512 bytes) to 12 (4 KiB) |
+| `0x0C` | Number of blocks | |
+| `0x10` | Number of inodes | |
+| `0x14` | Size of an inode | 128 |
+| `0x18` | Size of a directory entry | 64 |
+| `0x1C`, `0x20` | Inode bitmap | First block, number of blocks |
+| `0x24`, `0x28` | Block bitmap | |
+| `0x2C`, `0x30` | Inode table | |
+| `0x34` | First data block | |
+| `0x38` | Root inode | 1 |
+| `0x3C` | First inode for files | 8 (0: none; 2 to 7 are reserved) |
+| `0x40`, `0x44` | Free blocks, free inodes | Written by `sync` and `unmount`; counted again by a mount that finds the state isn't 1 |
+| `0x48` | Features, compatible | Unknown bits may be ignored |
+| `0x4C` | Features, read-only compatible | Unknown bits: mount for reading only |
+| `0x50` | Features, incompatible | Unknown bits: don't mount (`Unsupported`) |
+| `0x54` | State | 1 clean, 2 in use or not unmounted |
+| `0x58` | How often it was mounted | |
+| `0x5C`, `0x60`, `0x64` | Created, last mounted, last written | Seconds |
+| `0x68` | Journal inode | 0, reserved |
+| `0x6C` | Checksum | 0, reserved |
+| `0x70` | UUID | 16 bytes |
+| `0x80` | Label | 16 bytes, without a 0 if it's full |
+| `0x90` | Reserved | 112 bytes |
+
+# An inode: 128 bytes {#inode}
+
+| Offset | Field | |
+|---|---|---|
+| `0x00` | Mode (u16) | The top 4 bits the type: 8 file, 4 directory, 2 device, A symbolic link (reserved). The other 12: the permissions |
+| `0x02` | Links (u16) | How many names it has. A directory: 2 + its subdirectories |
+| `0x04`, `0x06` | User, group (u16) | |
+| `0x08` | Flags | |
+| `0x0C` | Size | Bytes |
+| `0x10` | Reserved | |
+| `0x14` | Accessed | Only set when it's made |
+| `0x18`, `0x1C`, `0x20` | Modified, changed, created | Seconds |
+| `0x24` | 12 direct block numbers | |
+| `0x54` | Indirect | |
+| `0x58` | Double indirect | |
+| `0x5C` | Reserved | 36 bytes |
+
+With `P` numbers per block (block size / 4), block `i` of a file is: `direct[i]` for `i < 12`; entry `i - 12` of the indirect block for `i < 12 + P`; otherwise, with `j = i - 12 - P`, entry `j % P` of the block that entry `j / P` of the double indirect block names.
+
+# A directory entry: 64 bytes {#directory-entry}
+
+| Offset | Field | |
+|---|---|---|
+| `0x00` | Inode (u32) | 0: an empty place |
+| `0x04` | Length of the name (u8) | 1 to 56 |
+| `0x05` | Type (u8) | The top 4 bits of the inode's mode |
+| `0x06` | Reserved (u16) | |
+| `0x08` | Name | 56 bytes, without a 0 if it's full |
+
+Every directory starts with `.` and `..`; the root's `..` is the root. A new entry takes the first empty place.
+
+# Looking at one
+
+On the host, `dtools dfs <disk.drd> <n> tree /`, `ls`, `cat`, `put`, `get`, `fsck`. In DragonOS, `disk` shows the partitions and their file systems ([[disk]]); a program reads raw bytes with `DiskRead` ([[calls-disks]]).

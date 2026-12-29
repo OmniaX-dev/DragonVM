@@ -1,0 +1,64 @@
+name: drl-format
+section: files
+summary: The DRL format: a shared library, with its text, its rw part, imports and exports
+aliases: DRL1, library-format, shared-library-format
+see: drx-format, dynamic-linking, dscript-shared-libraries, dlib-format, dr-programs
+---
+
+# What a DRL is
+
+A shared library, as [[dynamic-linking|the kernel's dynamic linker]] loads it from `/lib/<name>.drl`. `dsc --lib --shared` writes it next to the library's `.dlib` ([[dlib-format]]), which is what compiling needs; the DRL is what running needs. Everything is big endian, and names are offsets into a table of strings at the end.
+
+# The header
+
+| Offset | Field |
+|---|---|
+| `0x00` | Magic, `44 52 4C 31`: "DRL1" |
+| `0x04` | Header size, `0x60` |
+| `0x08` | Image size |
+| `0x0C` | Its initialization sub (an offset in the image) |
+| `0x10`, `0x14` | The rw part: where its writable globals are in the image, and how many bytes |
+| `0x18`, `0x1C` | Build id |
+| `0x20` | Its ABI ([[dynamic-linking#the-abi]]) |
+| `0x24` | Its name |
+| `0x28`, `0x2C` | Relocations in the text: count, file offset |
+| `0x30`, `0x34` | Relocations in the rw part that point into the text |
+| `0x38`, `0x3C` | Relocations in the rw part that point into the rw part |
+| `0x40`, `0x44` | Libraries it needs: name and ABI, 8 bytes each |
+| `0x48`, `0x4C` | Imports, 12 bytes each |
+| `0x50`, `0x54` | Exports, 8 bytes each: name and offset, **sorted by name** |
+| `0x58`, `0x5C` | Strings: offset, size |
+
+# Imports {#imports}
+
+An import is a 32-bit word in the image that only the loader can fill in: `offset` (u32), `library` (u16: an index in the list of libraries), `kind` (u16), `symbol` (u32: a name).
+
+| | Kind | The word becomes | In |
+|---|---|---|---|
+| 0 | `Absolute` | The symbol's address; a writable global's in this process's copy | both |
+| 1 | `Init` | The address of the library's initialization sub | programs |
+| 2 | `SlotOf` | 4 x the other library's slot | libraries |
+| 3 | `OffsetOf` | The symbol's offset in the other library's image | libraries |
+| 4 | `SelfSlot` | 4 x this library's own slot | libraries |
+| 5 | `LibTable` | The address of the LibTable word | libraries |
+
+# What is done once, and what for each process
+
+| | When |
+|---|---|
+| The text's relocations, the imports in the text | Once, when the library is loaded |
+| Everything in the rw part: its two kinds of relocations, its imports | For each process, in its copy |
+| Everything in the program | For each process |
+
+With `text` the library's address, and `bias` the distance between a process's copy of the rw part and its place in the image (`copy - rw_start`):
+
+| Relocation | Add |
+|---|---|
+| text to text | `text` |
+| rw to text | `text` |
+| rw to rw | `bias` |
+| text to rw | Doesn't exist: shared code can't hold an address that differs between processes. The compiler refuses it (`NotShareable`) |
+
+# Reading these files
+
+In DScript: `dr::dyn`, in the SDK ([[dr-programs]]). On the host: `src/tools/DynamicLinking.hpp` in DragonVM's sources, which also has `drun`'s loader; `drun --link-log` prints what it does.

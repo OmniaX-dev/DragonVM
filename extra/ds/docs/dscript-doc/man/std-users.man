@@ -2,7 +2,7 @@ name: std::users
 section: library
 summary: Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 aliases: uid, setuid
-see: std::fs, std::process, std::crypto, login, sudo, user
+see: std::fs, std::process, std::crypto, login, sudo, user, permissions, /etc
 ---
 
 # Who a process is

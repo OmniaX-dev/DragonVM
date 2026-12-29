@@ -1,0 +1,78 @@
+name: vfs
+section: system
+summary: Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+aliases: file-descriptors, fd, paths, mounts, mount-table, working-directory, cwd, ram-disk
+see: calls-files, std::fs, pipes, devices, permissions, dfs, mount
+---
+
+# Descriptors
+
+What a process has open is a **descriptor** (fd), a small number: a file, a directory, a device, a pipe's end, a web request, a hash, a host call. Each process has **32**; each points to an open file in a table of the whole system (**512**), which holds what it is, its mode and its position.
+
+| fd | | |
+|---|---|---|
+| 0 | stdin | What the process reads |
+| 1 | stdout | Its results |
+| 2 | stderr | Its messages about problems |
+| 3 and up | | What `Open`, `OpenDir`, `Pipe`, `NetOpen`, `HashOpen` and `HostOpen` give, the lowest free one |
+
+0, 1 and 2 come from the parent, or are the ones it named in `Spawn` ([[/dev/tty]]); nothing else is handed to a child. A child and its parent then share the same open file, with one position; it's closed when its last descriptor is. When a process ends, all of its are closed.
+
+| What | Opened with | Read | Write | Seek | Ioctl |
+|---|---|---|---|---|---|
+| A file | `Open` | yes | yes | yes | |
+| A directory | `OpenDir` | `ReadDir` | | | |
+| [[/dev/tty]] | `Open` | a line | text | | yes |
+| [[/dev/video]] | `Open` | | text (its owner) | | yes |
+| [[/dev/serial]] | `Open` | yes | yes | | yes |
+| [[/dev/version]], [[/dev/cmdline]], [[/dev/cpu]], [[/dev/stat]] | `Open` | yes | | | |
+| A web request | `NetOpen` | the body | | | yes |
+| A hash | `HashOpen` | the digest | the data | | |
+| A host call | `HostOpen` | a message | a message | | |
+| A [[pipes\|pipe]] | `Pipe` | the read end | the write end | | |
+
+The others are `NotSupported` (`IsDir` on a directory). Their calls: [[calls-files]]; the devices: [[devices]].
+
+# Paths
+
+A path that starts with `/` is absolute; any other starts from the process's **working directory**, which it got from its parent and changes with `SetCwd` (`std::fs::set_cwd`, the shell's `cd`). The kernel makes every path absolute and takes out `.`, `..` and repeated slashes as text before it looks anything up: `..` at the root is the root.
+
+A path is at most 255 characters, also once made absolute (`PathTooLong`); a name at most 56 (a DFS directory entry's). Names may have anything but `/` and the 0 byte.
+
+# Mounts {#mounts}
+
+All file systems are one tree. `/` is the [[dfs|DFS]] partition the kernel was started from ([[boot]]); any other is **mounted** at a directory, and shows there instead of what the directory holds. A path belongs to the mount that fits the longest part of it: with one at `/mnt/host`, `/mnt/host/docs/a.txt` is its `/docs/a.txt`, and `/mnt` is still the root's. At most 16 at once.
+
+| Source | |
+|---|---|
+| `disk0p2` | Partition 2 of the machine's first disk (disks from 0, partitions from 1). It needs DFS |
+| `host` | The host's [[shared-folder]]. Mounted at `/mnt/host` when the machine starts, if it has one |
+| `ram` | A new, empty DFS in the memory. It takes the memory its files need, up to a quarter of the machine's; gone with `umount` or the machine. There may be several |
+| `ram:64` | The same, of up to 64 MiB |
+| `label:Files`, `uid:...` | A partition by its label or its uid, on any disk: [[mount]] and `std::fs::mount` find it, the call itself takes the others |
+
+`Mount`, `Unmount`: [[mount]], [[umount]], `std::fs::mount`. Root's only. `ReadOnly` mounts for reading; a read-only disk is always mounted so. The same partition can't be mounted twice (`AlreadyMounted`). `MountInfo` lists the mounts, `PartitionInfo` the partitions of all the disks, mounted or not.
+
+What's different from one file system:
+
+- Nothing is renamed or linked from one to another: `CrossDevice` ([[mv]] then copies and removes).
+- An inode number is only unique in its own file system: two files are the same if `FileInfo.file_system` is the same too.
+- A mount point can't be removed or renamed, nor a directory with one in it: `Busy`.
+- One can't be unmounted while something on it is open, is a process's working directory, or has another mount in it: `Busy`. `/` is never unmounted (only [[reboot]] does it).
+- To reach what's mounted, a process needs an `x` on the directories above the mount point too ([[permissions]]).
+- Shared libraries come from `/lib` only; programs run from anywhere, the shared folder too.
+
+# Rules worth knowing
+
+- A file or a directory that any process has open can't be removed: `Busy`. (DFS gives its inode to the next new file, and the descriptor would then reach that one.) `Rename` with `Replace` refuses to replace an open file the same way.
+- The device names (`/dev/...`) can't be removed, renamed or linked (`NotPermitted`), and `/dev` doesn't show in a listing ([[devices]]).
+- Nothing is cached for writing: when `Write` returns, the data is in the disk (the host's file).
+- After each call that changed a file system, the kernel writes its free-space counters to the disk, so they're right even when the machine is just closed.
+- Times are in seconds since 1970, UTC, from the machine's clock.
+- Permissions and owners are checked on every call, as the calling process ([[permissions]]).
+
+# The drivers
+
+The kernel's part (`fs/vfs.ds`) checks a call's pointers, makes the path absolute, finds the mount, and leaves the rest to that file system's driver (`fs/driver.ds`): `DfsDriver` for DFS on a partition or in the memory ([[dfs]]), `HostDriver` for the [[shared-folder]]. Their errors are passed on as they are.
+
+A system whose boot disk is read-only works: `/` is read-only, the shell's history lasts until the machine is closed, and other disks can be mounted for writing. The image needs `/mnt/host` in it already, as the live image has.

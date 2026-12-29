@@ -1,0 +1,113 @@
+name: calls-system
+section: calls
+summary: The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+see: syscalls, memory, std::memory, std::rand, std::time, std::process
+---
+
+# Memory
+
+How a process's memory is made: [[memory]].
+
+@ AllocPages: Gives the process memory
+
+```text
+0x0200  AllocPages(count) -> address
+```
+
+`count` pages of 4 KiB next to each other, zeroed, that the process may read and write; their address. `InvalidArgument`: 0, or more than the machine has. `NoMemory`: no run that long, even after unloading the unused libraries. `TooMany`: the process has 256 regions already (regions next to each other are one). libstd's `malloc` uses it for large pieces, and cuts them up: [[std::malloc]].
+
+@ FreePages: Gives memory back
+
+```text
+0x0201  FreePages(address, count) -> 0
+```
+
+Any part of what `AllocPages` gave: the range must lie inside the process's heap, whole pages (`address` aligned: `InvalidArgument`; not its heap: `BadAddress`). All or nothing. It waits for the GPU first, if a draw may still use those pages. `TooMany`: cutting a region in two needs a region slot. libstd: [[std::free]].
+
+# The system
+
+@ SysInfo: The machine's memory, uptime and processes
+
+```text
+0x0600  SysInfo(SysInfo*) -> 0
+```
+
+`std::SysInfo`: the page size, the total and free pages, the CPU's clock speed (Hz), the milliseconds since the start, the processes (zombies too, not the idle loop) and their most, the shared libraries loaded and in use. libstd: [[std::sys_info]].
+
+@ ProcessList: Every process
+
+```text
+0x0601  ProcessList(ProcessInfo*, capacity) -> how many there are
+```
+
+The first `capacity` processes go into the array (at most 256); the result is how many there are, so a bigger one means: call again with more room. `capacity` 0: only the count. `std::ProcessInfo`: the pid, the parent, the state, what it waits for, whether it's stopped, its threads, a zombie's exit code, its pages, its name ([[processes]], [[scheduler#blocking]]). libstd: [[std::process_list]]; the program: [[top]].
+
+@ Restart: Starts the machine again
+
+```text
+0x0602  Restart()
+```
+
+Unmounts the file systems (so they're clean on the disk), and resets the machine: the BIOS starts again. No program is asked: what one hasn't written is lost. Root only (`NotPermitted`): returns only then. If a new BIOS was staged by [[flash]], it's flashed now. libstd: [[std::restart]]; the program: [[reboot]].
+
+# Random numbers
+
+@ Random: A random number, from the process's own generator
+
+```text
+0x1000  Random() -> 0 to 0x7FFFFFFF
+```
+
+Each process has its own generator (xoshiro128**), seeded from the host's entropy when it starts: one process's numbers don't change another's. libstd: [[std::rand]].
+
+@ RandomF32: A random f32 in [0, 1)
+
+```text
+0x1001  RandomF32() -> the bits of an f32
+```
+
+24 random bits: every `f32` step of the range.
+
+@ SeedRandom: Starts the process's generator again from a seed
+
+```text
+0x1002  SeedRandom(seed) -> 0
+```
+
+The same seed gives the same numbers: for a game that replays, a test that repeats.
+
+@ RandomEntropy: 32 bits from the host's entropy
+
+```text
+0x1003  RandomEntropy() -> u32
+```
+
+Not from a generator: for keys and salts ([[std::users::hash_password]]). Read the result as a `u32`. libstd: [[std::sys_random_entropy]].
+
+# Time
+
+All three can't fail: read the result as a `u32`.
+
+@ TimeMillis: Milliseconds since the machine started
+
+```text
+0x1100  TimeMillis() -> u32
+```
+
+Wraps after about 49.7 days. libstd: [[std::time::millis]].
+
+@ TimeCycles: The CPU's cycles, the low 32 bits
+
+```text
+0x1101  TimeCycles() -> u32
+```
+
+For measuring short things; `SysInfo.clock_speed` says how many there are in a second. libstd: [[std::time::cycles]].
+
+@ TimeUnix: Seconds since 1970, UTC
+
+```text
+0x1102  TimeUnix() -> u32
+```
+
+The host's clock. Files' times are these too. libstd: [[std::time::unix_time]], [[std::time::now]].

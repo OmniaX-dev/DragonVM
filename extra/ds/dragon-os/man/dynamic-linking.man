@@ -1,0 +1,77 @@
+name: dynamic-linking
+section: system
+summary: How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+aliases: dynlink, dynamic-linker, shared-libraries, abi, AbiMismatch, LibraryNotFound, libtable
+see: drl-format, drx-format, dscript-shared-libraries, dr-programs, processes
+---
+
+# What it does
+
+DragonOS's programs don't contain libcore and libstd: they say which libraries they need, and the kernel connects them when the program starts. A library is in memory once, however many processes use it: a program is a few KiB on the disk instead of 60.
+
+A library is a `.drl` file in `/lib` ([[drl-format]]); a program that needs some is a DRX2 ([[drx-format]]). How to build them: [[dscript-shared-libraries]]. The kernel's part is `sched/dynlink.ds`.
+
+# Code once, data for each
+
+A library's **text** (its code, strings, constant tables) never changes and is the same at every address, so it's loaded once, and every process may read it. Its **rw part** (its global variables) can't be shared: each process gets its own copy, made from the initial values in the text.
+
+## How library code finds its data {#how-library-code-finds-its-data}
+
+The same instructions run in every process, so a variable's address can't be in them. They find it in three steps:
+
+1. A word at a fixed place, the **LibTable word**, holds the address of the *current* process's library table. The kernel changes it at each switch, with the permission map (in the trampoline page; on a dragon2 in each core's core-local page).
+2. The table has a word for each loaded library; its index is the library's **slot**, the same in all processes.
+3. That word is the distance between the process's copy and where the variables are in the text: add a variable's address in the text, and it's this process's.
+
+```text
+mov   R1, [$__ds_libtable]          # the current process's table
+movo  R1, *R1, dword $__ds_slot     # this library's word
+addip R1, $__dsrw__counter          # + where counter is in the library
+mov   R2, *R1                       # its value, in this process
+```
+
+So a global variable costs three instructions more inside a shared library; subs, strings, constants and locals cost nothing more.
+
+# Loading a library
+
+The first time a program needs it (`lib_load`):
+
+1. Reads `/lib/<name>.drl` (as the kernel: no permission is needed beyond the program's `x`), and checks its header and its ABI.
+2. Loads the libraries *it* needs, the same way. Libraries that need each other: `CircularDependency`.
+3. Gives it a free slot (256; none free: `TooManyLibraries`).
+4. Copies its image to new pages, and fixes every address in the text. Once, for everybody.
+5. Tells the debugger.
+
+# Starting a program
+
+For each library the program needs, directly or through another:
+
+1. its text is mapped, readable;
+2. if it has variables, they're copied to new pages the process may write, and the addresses in them fixed;
+3. its slot in the process's table is filled in.
+
+Then the addresses of the library subs the program calls are written into the program itself: from there, a call into a library is an ordinary `call`. The program's start code runs each library's initialization, then `main`; the kernel never runs a program's library code itself.
+
+# The ABI
+
+Each library has a number made from its interface: its subs, its structs' layouts, its constants, its inline subs and templates. A program records the number of each library it was compiled against, and only starts if the library in `/lib` still has it. Otherwise: `AbiMismatch` (the program must be compiled again). Changing only the inside of a normal sub keeps the number: the programs use the new code without being rebuilt.
+
+# The cache {#the-cache}
+
+A library no process uses stays loaded, so the next program starts faster. It goes only when its room is needed: no free slot, or no free memory; the one unused for longest first. One that another loaded library needs stays. The cache knows a library by its name *and* its ABI: when [[arc]] replaces a library with one of another ABI, both are loaded for a while, and the programs that were running keep the old one.
+
+`SysInfo` says how many are loaded, and how many in use ([[std::sys_info]]).
+
+# Errors
+
+| | |
+|---|---|
+| `LibraryNotFound` | `/lib/<name>.drl` isn't there |
+| `AbiMismatch` | The library changed its interface since the program was compiled |
+| `SymbolNotFound` | The library doesn't have a sub the program calls |
+| `TooManyLibraries` | 256 libraries loaded, all in use |
+| `CircularDependency` | Libraries that need each other |
+| `BadImport`, `NotShareable` | A broken file |
+| `NoMemory` | No room for the text or the copies |
+
+A program or a library may use up to 32 libraries, dependencies included, 8 levels deep.

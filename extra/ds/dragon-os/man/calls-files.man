@@ -1,0 +1,216 @@
+name: calls-files
+section: calls
+summary: The system calls of files and directories: Open, Read, Write, Stat, Ioctl, Pipe, Rename, Mount...
+see: syscalls, vfs, std::fs, permissions, devices
+---
+
+# The calls
+
+Descriptors, paths and mounts: [[vfs]]. Every path is made absolute from the working directory, at most 255 characters (`PathTooLong`), and checked for an `x` on each directory along it (`Denied`). The structs (`FileInfo`, `DirEntry`, `FsInfo`, `MountInfo`, `PartitionInfo`) are libcore's, in [[std::fs]].
+
+@ Open: Opens a file or a device
+
+```text
+0x0400  Open(path, mode) -> fd
+```
+
+`mode` is `std::fs::OpenMode`'s bits: `Read` 1, `Write` 2 (at least one), `Create` 4, `Truncate` 8, `Append` 16, `Exclusive` 32 (with `Create`: `Exists` if it's there); `ReadWrite` 3, `NewFile` 14, `AppendFile` 22. The lowest free descriptor from 3. A device's name opens the device ([[devices]]).
+
+| Error | |
+|---|---|
+| `NotFound` | No such file, and no `Create` |
+| `Exists` | `Create` with `Exclusive`, and it's there |
+| `IsDir` | A directory: `OpenDir` |
+| `BadMode` | Neither `Read` nor `Write`, or flags that need `Write` without it |
+| `Denied` | No `r` or `w` for what `mode` asks; no `w` on the directory to create it |
+| `ReadOnly` | Writing on a read-only file system |
+| `Busy` | `/dev/video` for writing, or `/dev/serial`, already open |
+| `TooMany` | 32 descriptors, or 512 open files in the system |
+
+libstd: [[std::fs::open]].
+
+@ Close: Closes a descriptor
+
+```text
+0x0401  Close(fd) -> 0
+```
+
+The open file goes when its last descriptor does (a child may share it). `BadHandle`: not open. libstd: [[std::fs::close]].
+
+@ Read: Reads from a descriptor
+
+```text
+0x0402  Read(fd, buffer, size, flags) -> bytes
+```
+
+The bytes read; 0 at the end (of a file, a request's body, a pipe nobody writes to, Ctrl+D at the terminal). A device with nothing yet waits; `flags` `ReadFlags.NoWait` (1) gives `WouldBlock` instead. A directory is `IsDir` (`ReadDir`); `/dev/video` `NotSupported`; opened without `Read`: `NotReadable`. libstd: [[std::fs::read]].
+
+@ Write: Writes to a descriptor
+
+```text
+0x0403  Write(fd, data, size) -> bytes
+```
+
+The bytes written, all of them (a pipe waits for room). On a file, from its position (`Append`: at the end), and it's on the disk when the call returns. `NotWritable`: opened without `Write`; `NoSpace`: the file system is full; `BrokenPipe`: nobody reads the pipe. libstd: [[std::fs::write]].
+
+@ Seek: Moves a file's position
+
+```text
+0x0404  Seek(fd, offset, from) -> position
+```
+
+`from`: 0 the start, 1 the position, 2 the end (`std::fs::SeekFrom`). Files only: a device is `NotSupported`. libstd: [[std::fs::seek]].
+
+@ Truncate: Changes a file's size
+
+```text
+0x0405  Truncate(fd, size) -> 0
+```
+
+Smaller cuts the end off; larger adds zeros. Needs `Write`. libstd: [[std::fs::truncate]].
+
+@ FStat: What an open descriptor is
+
+```text
+0x0406  FStat(fd, FileInfo*) -> 0
+```
+
+As `Stat`. A device gives a `Device` with `0666`. libstd: [[std::fs::fstat]].
+
+@ Stat: What a path is
+
+```text
+0x0407  Stat(path, FileInfo*) -> 0
+```
+
+`FileInfo`: the inode, the type (1 file, 2 directory, 3 device), which file system (0 is `/`), the size, the links, the permissions, the owner and group, and the times (created, modified, changed: seconds since 1970). Only the directories on the way need an `x`. libstd: [[std::fs::stat]].
+
+@ Ioctl: A device's command
+
+```text
+0x0408  Ioctl(fd, command, argument) -> what the command gives
+```
+
+The commands of `/dev/tty`, `/dev/video`, `/dev/serial` and the web requests: [[devices]]. A file, a directory, a pipe, a hash or a host call: `NotSupported`. libstd: [[std::fs::ioctl]], and each device's wrappers.
+
+@ Pipe: Makes a pipe
+
+```text
+0x0409  Pipe(u32[2]*) -> 0
+```
+
+The read end's descriptor goes in the first word, the write end's in the second ([[pipes]]). `TooMany`: no two free descriptors, or 64 pipes. Since kernel 0.10.0. libstd: [[std::fs::pipe]].
+
+@ OpenDir: Opens a directory to list it
+
+```text
+0x0500  OpenDir(path) -> fd
+```
+
+`NotDir`: not a directory. `Denied`: no `r` on it. `Close` closes it. libstd: [[std::fs::open_dir]], [[std::fs::list_dir]].
+
+@ ReadDir: The next name of a directory
+
+```text
+0x0501  ReadDir(fd, DirEntry*) -> 1, or 0 at the end
+```
+
+`DirEntry`: the name (up to 56 bytes, with its 0), the type, the inode, the size. Never `.` and `..`. libstd: [[std::fs::read_dir]].
+
+@ MakeDir: Makes a directory
+
+```text
+0x0502  MakeDir(path, permissions) -> 0
+```
+
+One directory, whose parent must be there (`NotFound`); `Exists` if the name is taken. The permissions less the umask. libstd: [[std::fs::make_dir]], [[std::fs::make_dirs]].
+
+@ Remove: Removes a file or an empty directory
+
+```text
+0x0503  Remove(path) -> 0
+```
+
+`NotEmpty`: a directory with something in it. `Busy`: open in some process, or a mount point. `NotPermitted`: a device's name. `Denied`: no `w` on its directory, or a sticky one that isn't yours. A file with other names (`Link`) stays under them. libstd: [[std::fs::remove]], [[std::fs::remove_all]].
+
+@ Rename: Renames or moves
+
+```text
+0x0504  Rename(from, to, flags) -> 0
+```
+
+Within one file system (`CrossDevice`). `to` must not be there (`Exists`), unless `flags` is `RenameFlags.Replace` (1) and it's a file, which is replaced (`Busy` if it's open). Open files stay open. A mount point, or a directory with one in it, is `Busy`. libstd: [[std::fs::rename]].
+
+@ Link: Gives a file a second name
+
+```text
+0x0505  Link(existing, new) -> 0
+```
+
+Files only, within one file system (`CrossDevice`). Removing one name leaves the others. libstd: [[std::fs::link]].
+
+@ StatFs: The file system a path is on
+
+```text
+0x0506  StatFs(path, FsInfo*) -> 0
+```
+
+`FsInfo`: its label, whether it's read-only, the block size, the total and free bytes, the free inodes. libstd: [[std::fs::stat_fs]].
+
+@ SetAttributes: Changes permissions or the modification time
+
+```text
+0x0507  SetAttributes(path, which, permissions, modified) -> 0
+```
+
+`which`: `Attributes.Permissions` (1), `Modified` (2), or both. Only the owner, or root (`Denied`). The shared folder keeps the host's rules. libstd: [[std::fs::set_permissions]], [[std::fs::set_last_write_time]], [[std::fs::set_attributes]].
+
+@ Mount: Mounts a file system at a directory
+
+```text
+0x0508  Mount(source, path, flags) -> 0
+```
+
+`source`: `disk0p2`, `host`, `ram`, `ram:64` ([[vfs#mounts]]); `path` an existing directory where nothing is mounted (`Busy`); `flags` `MountFlags.ReadOnly` (1). Root only (`NotPermitted`).
+
+| Error | |
+|---|---|
+| `NoPartition` | A source that isn't one, or no such partition |
+| `NoDisk` | No such disk |
+| `AlreadyMounted` | That partition is mounted somewhere |
+| `Corrupt`, `Unsupported` | Not DFS, or a newer DFS |
+| `TooMany` | 16 mounts |
+
+libstd: [[std::fs::mount]] (also `label:` and `uid:`); the program: [[mount]].
+
+@ Unmount: Unmounts what's mounted at a directory
+
+```text
+0x0509  Unmount(path) -> 0
+```
+
+`NotMounted`: nothing is mounted there. `Busy`: `/`, something of it is open, it's a process's working directory, or another mount is in it. Root only. libstd: [[std::fs::unmount]]; the program: [[umount]].
+
+@ MountInfo: The mounts, one by one
+
+```text
+0x050A  MountInfo(index, MountInfo*) -> 1, or 0 past the last
+```
+
+`MountInfo`: the directory, the source, whether it's read-only. Index 0 is `/`. libstd: [[std::fs::list_mounts]].
+
+@ PartitionInfo: The partitions of all the disks, one by one
+
+```text
+0x050B  PartitionInfo(index, PartitionInfo*) -> 1, or 0 past the last
+```
+
+`PartitionInfo`: its source name (`disk0p2`), its label, its size, whether its disk is read-only, whether it has a DFS, whether it's mounted, its flags, whether it has the boot header, its uid. Mounted or not. libstd: [[std::fs::list_partitions]].
+
+@ SetOwner: Changes a file's owner and group
+
+```text
+0x050C  SetOwner(path, uid, gid) -> 0
+```
+
+Root only (`NotPermitted`); `InvalidArgument` above `0xFFFF`; `NotSupported` on the shared folder. A file that changes hands loses setuid and setgid. Since kernel 0.13.0. libstd: [[std::fs::set_owner]]; the programs: [[chown]], [[chgrp]].

@@ -6366,7 +6366,7 @@ All under `extra/ds/dragon-os`:
 
 `main` (in `main.ds`) does what must happen before the kernel has memory of its own:
 
-1. **The interrupt vector**: handlers for the faults, the system calls (`0x40`, callable from user mode), the timer and VSync. From here on a mistake gives a readable panic instead of a stopped machine.
+1. **The interrupt vector**: handlers for the faults, the system calls (`0x40`, callable from user mode), the timer, VSync and the GPU. From here on a mistake gives a readable panic instead of a stopped machine.
 2. **The screen**: the kernel's console, in the teletype mode, and the logo.
 3. **The page allocator**: it finds out what the RAM is used for, and puts its bitmap right behind the kernel.
 4. **The arguments** are copied, because the memory they're in is about to be reused.
@@ -6590,7 +6590,7 @@ The line may have one argument after the program, which then comes first. Everyt
 | The program isn't there | `NotFound` |
 | The program is a script too | Refused, as any file that isn't a DRX is (`FileTooSmall`, `InvalidMagic`): scripts can't start each other in a circle |
 
-A `\r` before the line's end is dropped, so a script written on Windows still works. The file must be readable: whether it's executable isn't checked (there's no such permission yet).
+A `\r` before the line's end is dropped, so a script written on Windows still works. The script needs an `x` for the caller, as any program, and an `r` too: its interpreter reads it as the caller ([permissions](#os-users/permissions)).
 
 ::: The trampoline
 One page that all processes can read. It contains a few instructions, written there by the kernel:
@@ -6645,7 +6645,7 @@ The map is derived from the regions, and switching processes writes the address 
 |---|---|
 | Processes | 256 |
 | Threads, of all processes | 512 |
-| Open files per process | 16 |
+| Open files per process | 32 |
 | Stack | 64 KiB; a thread's as `ThreadStart` asks, up to 1 MiB |
 | Arguments | 128, together 16 KiB |
 | A path | 255 characters |
@@ -6785,7 +6785,8 @@ The kernel handles these vectors:
 | `0x00` – `0x05` | Faults |
 | `0x40` | [System calls](#os-syscalls). The only one a program can raise itself |
 | `0xC0` | The timer: counts the slice, and calls the scheduler when it's over |
-| `0xE0` | VSync: adds 1 to the counter that `std::video::vsync_count` reads |
+| `0xE0` | VSync: adds 1 to the counter that `std::video::vsync_count` reads, and wakes `WaitVSync` |
+| `0xE1` | The GPU reached a fence: wakes `WaitDraw` |
 | `0xF0` | [Several cores](#os-scheduler/several-cores): another core asks this one to look at its process again |
 | `0xF1` | Several cores: a panic on another core: stop |
 
@@ -7433,7 +7434,7 @@ struct Partition {                      // 76 bytes
 |---|---|
 | `BadAddress` | A pointer the program itself couldn't use |
 | `BadHandle` | Not an open descriptor |
-| `TooMany` | 16 descriptors, 256 processes, 8 web requests, 16 hashes, or a second process waiting for a key |
+| `TooMany` | 32 descriptors, 256 processes, 8 web requests, 16 hashes, or a second process waiting for a key |
 | `PathTooLong` | A path of 256 characters or more, also after making it absolute |
 | `NotPermitted` | Not in the foreground, not a descendant, or a device's name in `Remove`, `Rename`, `Link` |
 | `NoChild` | `Wait` without any matching child |
@@ -8101,6 +8102,8 @@ A page has a name, one of six sections (`programs`, `language`, `library`, `syst
 **The browser** (made with [dcurses](#dcurses)) has the pages at the side, by section and package, a search over all of them (Ctrl+K, or `/`: it looks as you type, in names, summaries, entries and headings), the page's outline under it, and the page. Ctrl+F searches in the page, F3 and Shift+F3 go to the next place and the one before. The mouse selects text (a double click a word, a triple click a line) and Ctrl+C copies it; a code block's *copy* link copies all of it; a click on an option in a synopsis goes to its description. Alt+Left and Alt+Right (or Backspace) go back and forth, F6 to the next part of the screen, Esc clears the search and then ends.
 
 **DScript** has its pages too: the package `dscript-doc` (on the live image) has the language (`man dscript`, then `dscript-structs`, `dscript-templates`, ...), dsc and its tools, and every name of libcore and libstd, with a page for each part (`man std::fs`, `man std::String`) and an entry for each name (`man std::fs::read_text`). Each other library brings its own: `dcurses`, `lumen`, `libgfx` (`man gfx::Painter`), `libimg` and `dragon-sdk` (`man dr-fs`). In the browser, a search finds any of them as you type.
+
+**The kernel** brings the system's pages (the package `kernel`, in `/share/man/kernel`): `man dragonos` for the overview, then the boot, processes, the scheduler, threads, memory, faults and panics, files and mounts, pipes, the devices and `/dev/tty`, the foreground and the system keys, permissions, the dynamic linker, the shared folder and the machine. Every system call is an entry of its own (`man Spawn`, `man FutexWait`), with its number, arguments, result, errors and who may make it, on the pages `calls-processes`, `calls-files`, `calls-devices`, `calls-threads`, `calls-system` and `calls-disks` (`man syscalls` lists them all). The files' formats are there too: `/etc`, `drx-format`, `drl-format`, `dlib-format`, `dfs` and `dpt-format`.
 
 The pages are in `/share/man/<package>`: a `.man` file for each, and the `index` that man reads. `man man` has all of man's keys and options, and `man man-format` how a page is written: a header, then a text a little like Markdown, with synopses, options and entries that man shows in colors and links. [Making a repository](#arc-make/man-pages) says how a package brings them.
 

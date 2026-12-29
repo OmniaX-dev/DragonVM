@@ -56,6 +56,12 @@ uid                         (library) Users and groups: who a process is, its id
 setuid                      (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 std::users::DefaultRounds   (library) hash_password's rounds: 1000
 arc-package                 (files) A package's description: package.txt and source.txt, for dtools repo
+/etc                        (files) The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+dfs                         (files) DFS, Dragon's file system: what it can do, and its format on the disk
+dlib-format                 (files) The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+dpt-format                  (files) The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+drl-format                  (files) The DRL format: a shared library, with its text, its rw part, imports and exports
+drx-format                  (files) The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
 lumen-files                 (files) lumen's language files (.lang) and color schemes (.colors)
 man-format                  (files) How a man page is written: the .man format
 man: no page for nothere (man -k looks for words)

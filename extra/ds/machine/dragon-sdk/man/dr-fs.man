@@ -2,7 +2,7 @@ name: dr-fs
 section: library
 summary: dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
 aliases: kernel-files
-see: dragon-sdk, dr-dfs, dr-dpt, std::fs
+see: dragon-sdk, dr-dfs, dr-dpt, dfs, std::fs
 ---
 
 # dr::fs

@@ -1,0 +1,75 @@
+name: faults
+section: system
+summary: Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+aliases: panic, kernel-panic, traps, interrupt-vector, segfault
+see: processes, scheduler, dr-interrupts, dscript-ddb
+---
+
+# When a program makes a mistake
+
+A null pointer, a write to code, a division by zero, a `hlt` in user mode, a stack that runs over its end: each raises a **fault** in the CPU. The kernel writes a line about it on the screen, and ends the process:
+
+```text
+process <42> was killed: access violation at address 0
+```
+
+Its exit code is 128 + the fault's number ([[processes#exit-codes]]), which its parent gets from `Wait`, and a shell in `$?`. A fault in any thread ends the whole process. Nothing else in the system notices.
+
+| Vector | Fault | Exit code |
+|---|---|---|
+| `0x00` | Division by zero | 128 |
+| `0x01` | Invalid instruction | 129 |
+| `0x02` | Privileged instruction: one only supervisor mode may run | 130 |
+| `0x03` | Access violation: an address the process may not read, or write | 131 |
+| `0x04` | Stack overflow | 132 |
+| `0x05` | General fault | 133 |
+
+A failed `assert` isn't a fault: libstd prints what failed and where, on stderr, and ends the program with 134.
+
+# Panics {#panics}
+
+A fault in supervisor mode, a failed `kernel_assert` or `assert` in the kernel, or something it can't go on from (process 1 ending, no root file system) is a **panic**: interrupts off, the other cores stopped, the screen back in text, and a message:
+
+```text
+*** KERNEL PANIC: access violation
+DragonOS 0.13.0
+address=4 ip=...
+IP=... SP=... FP=... FL=... mode=kernel
+R1=...  R2=...  ...
+backtrace:
+  ...
+```
+
+The registers and a backtrace of up to 16 calls follow. The machine stops there; close it and start it again.
+
+The addresses are in the running kernel, which is somewhere else at each boot. In `ddb` that doesn't matter: it knows where the kernel was loaded, and shows the source ([[dscript-ddb]]).
+
+| Panic | |
+|---|---|
+| `init exited` | Process 1 (dinit) ended |
+| `Unable to start init process` | `/boot/dinit` is missing or broken |
+| `Failed to mount root partition` | `/` couldn't be mounted ([[boot]]) |
+| `root= isn't a partition's uid`, `No disk has the partition of root=` | The kernel's arguments name no partition |
+| `assertion failed` | The condition, its file and line follow |
+| A fault's name | The kernel itself made the mistake |
+
+# The interrupt vector {#the-interrupt-vector}
+
+| Vector | | |
+|---|---|---|
+| `0x00` - `0x05` | The faults | Above |
+| `0x40` | System calls | The only vector a program may raise ([[syscalls]]) |
+| `0xC0` | The timer, every 10 ms | Counts the slice; calls the [[scheduler]] when it's over |
+| `0xE0` | VSync, after each redraw of the screen | Counts the redraws (`GetVSyncCount`), wakes `WaitVSync` |
+| `0xE1` | The GPU reached a fence | Wakes `WaitDraw` |
+| `0xF0` | Between the cores | Look at the running process again (ended, stopped) ([[scheduler#several-cores]]) |
+| `0xF1` | Between the cores | A panic on another core: stop |
+
+The keyboard, the disks, the serial port and the network have no handlers: the scheduler looks at them, at least every 10 ms.
+
+# Debugging the kernel
+
+- `debug_print` and `std::debug_printf` write to the host's terminal, from anywhere: interrupt handlers, before the screen exists, without a debugger.
+- `kernel_log` writes to the screen.
+- `./build dbg`, on the host, starts the whole system in `ddb`, with the kernel's and the programs' sources.
+- A wrong pointer in the kernel is often a silent write: supervisor mode may write anywhere. In ddb, `w <address>` stops when that place changes, and Shift+F5 runs backwards to find who did it.

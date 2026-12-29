@@ -14,3 +14,4 @@ result: dragon-os/etc/passwd -> /etc/passwd
 result: dragon-os/etc/group -> /etc/group
 result: dragon-os/etc/sudoers -> /etc/sudoers
 result: dragon-os/etc/login.cfg -> /etc/login.cfg
+result: dragon-os/man -> /share/man/kernel

@@ -1,0 +1,92 @@
+name: /etc
+section: files
+summary: The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+aliases: etc, /etc/cmdline, cmdline, /etc/welcome, /etc/hostname, system-files
+see: permissions, user, sudo, login, mount, boot, arc
+---
+
+# What's there
+
+| File | Whose | | |
+|---|---|---|---|
+| `/etc/passwd` | kernel package | The users | [[#passwd]] |
+| `/etc/group` | kernel package | The groups | [[#group]] |
+| `/etc/shadow` | [[user]], [[install]] | The passwords, root's only | [[#shadow]] |
+| `/etc/sudoers` | kernel package | Who may use [[sudo]] | [[#sudoers]] |
+| `/etc/login.cfg` | kernel package | [[login]]'s settings | [[#login-cfg]] |
+| `/etc/cmdline` | kernel package | The kernel's arguments | [[#cmdline]] |
+| `/etc/fstab` | [[mount]] | What is mounted at the start | [[mount#fstab]] |
+| `/etc/welcome` | the live image | A text [[dinit]] prints at the start | |
+| `/etc/hostname` | yours | The machine's name, for [[infofetch]] (`dragonvm` without it) | |
+
+Lines that start with `#` are comments. All but `/etc/shadow` are anyone's to read; only root changes them (`sudo`). What a package puts in `/etc` is a setting: [[arc]] never replaces one that was changed ([[arc-package]]).
+
+# /etc/passwd {#passwd}
+
+The users, a line each: `name:uid:gid:full name:home:shell`.
+
+```text
+root:0:0:Root:/root:/bin/wingsh
+dragon:1000:1000:Dragon:/home/dragon:/bin/wingsh
+```
+
+uid 0 is root. Users from 1000 up are people; each has a group of its own with the same number. `user add` writes the lines ([[user]]); `std::users::find_user` reads them.
+
+# /etc/group {#group}
+
+The groups: `name:gid:member,member`.
+
+```text
+root:0:
+sudo:10:dragon
+users:100:dragon
+dragon:1000:
+```
+
+A user's own group (its gid in passwd) needs no members. The members of `sudo` may use [[sudo]]; `user groups dragon +sudo` adds one.
+
+# /etc/shadow {#shadow}
+
+The passwords: `name:password`, root's only (`0600`).
+
+| Password | |
+|---|---|
+| `sha256$1000$<salt>$<hash>` | 1000 rounds of SHA-256 with a random salt ([[std::users::hash_password]]) |
+| empty | No password: Return logs in |
+| `!` | Locked: no password logs in (root's on an installed system: `sudo` is the way) |
+
+A user without a line can't log in with a password. [[passwd]] and `user password` change them.
+
+# /etc/sudoers {#sudoers}
+
+Who may run commands as another user with [[sudo]], a line each:
+
+```text
+group sudo              # the members of the group sudo
+user dragon nopasswd    # dragon, without typing a password
+```
+
+Root always may. The password asked for is the user's own; once right, not again for 5 minutes (`/var/sudo`).
+
+# /etc/login.cfg {#login-cfg}
+
+[[login]]'s settings, `NAME=value`:
+
+```text
+AUTOLOGIN=dragon        # logged in at the start without a password (off: login asks)
+#PROGRAM=/bin/wingsh    # what users get instead of their shell in /etc/passwd
+```
+
+`user autologin <name>` or `off` changes it ([[user]]). The kernel package's says `AUTOLOGIN=root`; [[install]] sets the first user, or off.
+
+# /etc/cmdline {#cmdline}
+
+The kernel's arguments: words separated by spaces, also on several lines; a `#` at the start of a word makes the rest of the line a comment.
+
+```text
+# /etc/cmdline
+--quiet  level=3    # a comment
+log=serial
+```
+
+[[drake]] reads it from the partition it starts the kernel from, adds the menu entry's arguments (an argument with the same name before its `=` replaces the file's), then `root=<uid>`, and gives them to the kernel. The running kernel's are in [[/dev/cmdline]]: `--quiet level=3 log=serial root=4df4...`. None of them does anything yet but `root=` ([[boot]]); they're there for what comes. `uname -c` shows them.

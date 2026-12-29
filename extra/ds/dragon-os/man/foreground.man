@@ -1,0 +1,60 @@
+name: foreground
+section: system
+summary: The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+aliases: job-control, system-keys, Ctrl+F1, Ctrl+F2, suspend, screen-owner
+see: wingsh, processes, /dev/tty, std::video, std::SystemKeys
+---
+
+# One screen, one keyboard
+
+There's one screen and one keyboard, and they belong to the **foreground process**: only it gets keys and lines, and only it draws. Everybody else may run, compute, use files and the network, and print to the terminal, but isn't seen.
+
+- The process that opened `/dev/video` for writing is the screen's **owner**: [[dinit]]. Only it changes the mode. One at a time: another `Open` for writing is `Busy`.
+- The owner names the foreground process: when it spawns one (`SpawnFlags.Foreground`, `std::spawn(path, args, true)`), or later with `SetForeground` (`std::video::set_foreground`).
+- The foreground process may pass the foreground on to itself and its own descendants, the same two ways: that's how the shell runs a program.
+- When the foreground process ends or is suspended, its **parent** is in the foreground again.
+- With no foreground process named, the owner is it.
+
+`std::video::get_info` gives the foreground process's pid (`foreground_pid`) and the owner's (`owner`).
+
+# The system keys
+
+Two keys never reach a program: the kernel takes them out when it reads the keyboard, and acts on the foreground process (never on dinit).
+
+| Key | |
+|---|---|
+| **Ctrl+F1** | It's **suspended**: it stops where it is, until something resumes it. Its parent is in the foreground again |
+| **Ctrl+F2** | It's **ended**, with exit code -100 (`ProcessErrors.Terminated`) |
+
+They're function keys so that Ctrl+C and Ctrl+Z stay free for what they mean in an editor. They work even if the program never reads keys, or is stuck in a loop. In [[wingsh]], `jobs` lists what was suspended, `fg` brings it back, `bg` lets it run in the background.
+
+# In the background
+
+| A process in the background that... | |
+|---|---|
+| Prints to the terminal | It's printed |
+| Reads a line from the terminal | Waits until it's in the foreground |
+| Reads a key (`ReadKey`, `ReadInput`) | `NotPermitted` |
+| Draws (`Clear`, `PutCell`, ...) | `NotPermitted` |
+| Presents a frame (`PresentFrame`, `PresentPixels`) | The frame is checked and kept, not shown: it's on the screen at once when the process is in the foreground again |
+| Was waiting for a key when it lost the foreground | Wakes with that error |
+
+When a process comes back to the foreground, the kernel shows its last frame again, without the program doing anything; one that never presented a frame shows the terminal's text. Its palette comes back with it: a process's palette is on the screen while it, or a program it runs that has none, is in the foreground.
+
+# What a shell does
+
+```ds
+var pid: i32 = std::spawn(path, args, true);            // in the foreground
+var code: i32 = 0;
+var stopped: bool = false;
+std::wait(pid, code, stopped);
+if (stopped) {
+    // Ctrl+F1: it's still there, suspended. The shell is in the foreground again.
+    // Later, for "fg":
+    std::video::set_foreground(video, cast<u32>(pid));
+    std::resume(cast<u32>(pid));
+    std::wait(pid, code, stopped);
+}
+```
+
+The two-argument `std::wait(pid, code)` doesn't come back when the child is suspended, only when it ends. `Stop`, `Resume` and `Kill` from a program: [[processes#stopping-resuming-killing]].

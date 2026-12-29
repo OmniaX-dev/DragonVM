@@ -2,7 +2,7 @@ name: std::thread
 section: library
 summary: Threads: std::Thread, Mutex, Lock, CondVar and Atomic
 aliases: thread, threads, mutex
-see: std::process, std::time, std::memory
+see: std::process, std::time, std::memory, kernel-threads, calls-threads
 ---
 
 # Threads

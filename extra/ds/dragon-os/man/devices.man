@@ -1,0 +1,119 @@
+name: devices
+section: system
+summary: The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+aliases: /dev, drivers, ioctl, device-commands
+see: vfs, /dev/tty, std::video, calls-devices, machine
+---
+
+# What there is
+
+Programs never touch the machine's devices themselves: their permission maps don't have the registers' pages. The kernel's drivers (`dev/`) offer the safe part, check every address a program gives against what the program itself may read or write, and make a program that has to wait block instead of spin.
+
+| Device | How | | libstd |
+|---|---|---|---|
+| The terminal | `Open("/dev/tty")`, fd 0, 1, 2 | Text and lines | [[/dev/tty]], [[std::io]] |
+| The screen | `Open("/dev/video")` | Frames of text or of pixels, palettes, the GPU | [[std::video]], [[std::gpu]] |
+| The keyboard, the mouse | `ReadKey`, `ReadInput` | Events, for the foreground process | [[std::input]] |
+| The serial port | `Open("/dev/serial")` | A stream of bytes | [[/dev/serial]] |
+| The kernel's facts | `/dev/version`, `/dev/cmdline`, `/dev/cpu`, `/dev/stat` | One read of text | [[#the-text-devices]] |
+| The network | `NetOpen` | An HTTP request | [[std::net]] |
+| Hashes, signatures | `HashOpen`, `Verify` | SHA-256, Ed25519 | [[std::crypto]] |
+| Host calls | `HostOpen` | A program of the host, with messages | [[std::host]] |
+| The clipboard | `ClipboardCopy`, `ClipboardFetch`, `ClipboardPaste` | Text, shared with the host | [[std::clipboard]] |
+| The disks | `DiskInfo`, `ReadTable`, `DiskRead`... | Root's: partitions, formatting | [[std::disk]], [[calls-disks]] |
+
+The device names aren't on a disk: the kernel knows them. `Stat` works on them (a `Device`, `0666`); they can't be removed, renamed or linked, and `/dev` isn't a directory that lists them.
+
+`Ioctl(fd, command, argument)` is how a device is asked about or told things. Its commands, for each device:
+
+| Device | Commands (libcore's `system.ds`) |
+|---|---|
+| `/dev/tty` | `std::tty::Commands`: 1 `GetInfo`, 2 `Clear`, 3 `SetColors`, 4 `SetCursor`, 5 `ShowCursor` ([[/dev/tty#commands]]) |
+| `/dev/video` | `std::video::Commands`: 1 `GetInfo` to 18 `GetDrawError` ([[std::video]]) |
+| `/dev/serial` | `std::serial::Commands`: 1 `GetInfo`, 2 `Flush` |
+| A web request | `std::net::Commands`: 1 `GetInfo`, 2 `WaitInfo` (waits for the response's header) |
+
+Any other is `NotSupported`.
+
+# The keyboard and the mouse {#keyboard}
+
+The kernel reads the keyboard at every turn of the [[scheduler]] (there's no keyboard interrupt), and keeps up to 64 events, the oldest dropped. On the way it takes out the system keys, Ctrl+F1 and Ctrl+F2, which never reach a program ([[foreground]]).
+
+- Only the **foreground process** reads; any other gets `NotPermitted`. While nobody controls the screen, anyone may.
+- One thread at a time waits for a key: a second is `TooMany`.
+- The call says which kinds it wants (pressed, released, text); the others are dropped.
+- The mouse's events are only kept while the foreground process is one that asked for them with `ReadInput`: for the others there is no mouse, and it can't push their keys out.
+- A thread that waits for a key when its process is stopped wakes with `Interrupted` (libstd asks again).
+
+An event: bits 0-15 the key code (or a text event's character), 16-26 the modifiers, 27-29 the kind (1 pressed, 2 released, 3 text; the mouse's 4 pressed, 5 released, 6 moved, 7 wheel). `ReadInput`'s second word is where the mouse was: the column in the upper half, the row in the lower. The codes: [[std::data]]; the calls: [[ReadKey]], [[ReadInput]].
+
+# The text devices {#the-text-devices}
+
+Four files of text that anybody may read, made when they're read. Writing, seeking or an `Ioctl` is `NotSupported`.
+
+@ /dev/version: The running kernel's name and version
+
+One line: `DragonOS 0.13.0`. It's `KERNEL_RELEASE` in the kernel's `core/version.ds`, and the kernel's file name in `/boot/kernels`. [[uname]] shows it.
+
+@ /dev/cmdline: The kernel's arguments, as Drake gave them
+
+One line, the words separated by spaces: those of the partition's `/etc/cmdline`, then the menu entry's, then `root=<uid>` ([[boot]], [[/etc#cmdline]]). Empty without any. `uname -c` shows them.
+
+| Argument | |
+|---|---|
+| `root=<uid>` | The partition that is `/`. Drake adds it |
+
+None of the others does anything yet: they're there for programs that look.
+
+@ /dev/cpu: The machine's CPU and its number of cores
+
+One line: `dragon2 4` or `dragon1 1`. `uname -p` shows the model, `uname -i` both; [[arc]] reads it to know which packages run here. A kernel before 0.4.0 doesn't have it: a program that can't open it can take the CPU for a dragon1.
+
+@ /dev/stat: What the cores and the processes have done since the machine started
+
+A thing per line, the words separated by spaces. [[top]] shows it.
+
+| Line | |
+|---|---|
+| `time <ms> <units>` | Now: milliseconds since the start, and the CPU's cycles in units of 1024 |
+| `cpu <core> <units> <idle ms>` | A core: how much it worked, and how long it had nothing to run |
+| `io <read> <written>` | Bytes of files read and written, by all programs |
+| `proc <pid> <core> <units>` | A process: the core it runs on (or last did), and its work (all its threads') |
+| `thread <pid> <tid> <core> <units>` | A thread of a process that has more than one, after all the `proc` lines |
+
+The numbers only grow, and wrap around at 2^32: a percentage needs two looks. Work is counted in cycles (a turn is often shorter than a millisecond), idle time in milliseconds (a sleeping core has no cycles). Read it with one `Read` into a big buffer (32 KiB is always enough, 16 KiB for all but the `thread` lines), and all of it is from one moment.
+
+# The serial port {#serial}
+
+@ /dev/serial: The serial port, as a stream of bytes
+
+Whatever the machine file binds to the port (for now a MIDI input, `std::serial::Backends.MidiIn`): the bytes come out as they went in, and the program knows their meaning ([[std::midi]] for MIDI, [[midimon]]).
+
+- One descriptor at a time: another `Open` is `Busy` (a byte read is gone). Nothing bound to the port: `NotConnected`.
+- `Open` enables the port and empties it; `Close` disables it. In between, the port's own buffer (4096 bytes) is all there is.
+- `Read` gives what's there, up to the size; nothing there: it waits (`WouldBlock` with `NoWait`). `Write` sends the bytes.
+- Any process may use it, in the foreground or not.
+
+`GetInfo` (`std::serial::Info`): what's bound, the bytes waiting, whether some were lost, the device's name. `Flush` throws away what's waiting. libstd: `std::serial::open`, `get_info`, `flush`.
+
+# The network {#network}
+
+A request is a descriptor: [[NetOpen]] with a `std::net::Request` (method, URL, headers, body). The host makes the request; the kernel only says who waits for what. There are 8 at once in the system (`TooMany`).
+
+- `Read` gives the body as it arrives, up to the size, 0 at its end; nothing yet: it waits (`WouldBlock` with `NoWait`). A request that failed gives its error once what had arrived is read.
+- `Ioctl` `GetInfo` (`std::net::Info`): the state, the status, the headers, the length; `WaitInfo` waits for the response's header first.
+- `Close`, or the process's end, drops the request, finished or not.
+
+A machine whose network is off gives `NetErrors.Disabled`. libstd: [[std::net]] (`get`, `download`, `request`); the program: [[fetch]].
+
+# Hashes and signatures {#crypto}
+
+[[HashOpen]] with `std::crypto::Algorithms.Sha256` gives a descriptor on one of the device's 16 contexts: `Write` feeds it, `Read` gives the 32-byte digest, `Close` frees it. [[Verify]] checks an Ed25519 signature of up to 4 MiB of data in one call. Nothing here ever waits. libstd: [[std::crypto]].
+
+# Host calls {#host-calls}
+
+[[HostOpen]] starts a program of the host, a *service* the machine file allows, and gives a descriptor of the call: `Write` sends a message, `Read` gives the next one, whole (`TooLong` if the buffer is too small: nothing is taken), 0 after the last. There are 4 at once (`TooMany`); a machine without host calls gives `HostErrors.Disabled`. `Close`, or the process's end, ends the host's program. libstd: [[std::host]]; what uses them: [[libimg]], [[flash]], [[dsc]].
+
+# The clipboard {#clipboard}
+
+One for the whole system, kept by the machine (it's the host's clipboard too, if the machine file says so): it stays when the program that copied ends. Any process may read and change it. [[ClipboardCopy]] puts text there (at most 1 MiB), [[ClipboardFetch]] says how long the text there is now, [[ClipboardPaste]] copies it out, from an offset. libstd: [[std::clipboard]].

@@ -1,0 +1,65 @@
+name: drx-format
+section: files
+summary: The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+aliases: DRX1, DRX2, .drx, program-format, relocations
+see: drl-format, dynamic-linking, dscript-output, dr-programs, processes
+---
+
+# What a DRX is
+
+[[dsc]] and `dasm` write programs as **DRX** files. A DRX runs at any address: it lists the places in it that hold addresses, and whoever loads it adds the real start to each of them. That's how DragonOS loads every program wherever there is room, and Drake the kernel at a random address. All numbers are big endian.
+
+| | Contains | Loaded by |
+|---|---|---|
+| DRX1 | The program and every library it uses, linked in | The BIOS, Drake, the kernel, `drun` |
+| DRX2 | The program; its libraries are [[drl-format\|DRLs]] in `/lib` | The kernel, `drun` |
+
+DragonOS's programs are DRX2 (`dsc --dynamic`); the kernel, Drake and the BIOS's loaders are DRX1. A file that is neither is `InvalidMagic`; a DRX that doesn't hold together is `TruncatedFile`, `RelocationOutOfRange`, `EntryOutOfRange` ([[std::errors]]).
+
+# DRX1
+
+```text
+0x00   the header, 32 bytes
+0x20   the image: code and data, as if loaded at address 0
+...    the relocations: a 32-bit offset for each address in the image
+```
+
+| Offset | Field | |
+|---|---|---|
+| `0x00` | Magic | `44 52 58 31`: "DRX1" |
+| `0x04` | Header size | 32: where the image starts |
+| `0x08` | Image size | Bytes |
+| `0x0C` | Entry point | An offset in the image |
+| `0x10` | Relocations | How many |
+| `0x14` | Their offset | In the file |
+| `0x18` | Build id | 64 bits, high word first: the debugger finds the program's symbols by it |
+
+Loading it:
+
+1. Check the header, and that everything it names lies inside the file.
+2. Copy the image to its address, `base`.
+3. For each relocation, add `base` to the 32-bit word at `base + offset`.
+4. Push `argc`, `argv` and the number of arguments (2), and call `base + entry`; `main`'s result comes in `RV`.
+
+In supervisor mode, `dr::drx::load` and `dr::drx::run` do it ([[dr-programs]]); `dr::drx::notify_loaded` tells the debugger where.
+
+# DRX2
+
+| Offset | Field |
+|---|---|
+| `0x00` | Magic, `44 52 58 32`: "DRX2" |
+| `0x04` | Header size, `0x40` |
+| `0x08` | Image size |
+| `0x0C` | Entry point |
+| `0x10`, `0x14` | Relocations: count, file offset |
+| `0x18`, `0x1C` | Build id |
+| `0x20`, `0x24` | The libraries it needs, in the order they're initialized: count, offset (8 bytes each: name, ABI) |
+| `0x28`, `0x2C` | Imports: count, offset (12 bytes each) |
+| `0x30`, `0x34` | Strings: offset, size |
+| `0x38`, `0x3C` | 0 |
+
+Names are offsets into the strings. It's loaded as a DRX1, then the dynamic linker fills in its imports: the addresses of the library subs it calls ([[dynamic-linking]]). The imports' format is the DRL's ([[drl-format#imports]]).
+
+# Raw programs
+
+`dsc --raw` writes only the bytes, for a fixed address given with `--load`: for the BIOS (`--rom`), and for experiments. Not a DRX: DragonOS doesn't run them ([[dscript-output]]).

@@ -1,0 +1,81 @@
+name: boot
+section: system
+summary: How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+aliases: startup, boot-process, kernel-arguments
+see: bios, drake, dinit, login, /etc, faults
+---
+
+# From power-on to the prompt
+
+Every step is the guest's own code; the machine only starts its CPU at address 0.
+
+| Step | What | Where | Does |
+|---|---|---|---|
+| 1 | The BIOS | the machine's ROM, at 0 | Finds the *init partition* of the boot disk and starts a boot loader that its `/init/boot.cfg` names ([[bios]]) |
+| 2 | Drake | `/boot/drake/drake.drx` of a system | Shows its menu, loads a kernel ([[drake]]) |
+| 3 | The kernel | `/boot/kernels/<version>` | Sets itself up, mounts `/`, starts process 1 ([[#the-kernel]]) |
+| 4 | dinit | `/boot/dinit` | The first program. Opens the screen, mounts `/etc/fstab`'s file systems, starts login ([[dinit]]) |
+| 5 | login | `/bin/login` | Logs a user in and runs their shell ([[login]]) |
+
+# The BIOS
+
+It sets up its interrupts, a stack and a 4 MiB heap, looks for the partition with the *init* flag on the boot disk (the CMOS's `BootDisk`; if that has no system, the next disk that has one), shows its logo for 3 seconds, and starts the loader that `/init/boot.cfg` names, by its partition's uid:
+
+```text
+# /init/boot.cfg, on the init partition
+@loader [ "DragonOS", 4df43a30-1a73-e0b6-1d60-27f273dc3a92, /boot/drake/drake.drx ]
+```
+
+The CMOS's `BootEntry` says which line is tried first; the others follow if it can't be started. `drake -i` writes this file. More in [[bios]].
+
+# Drake
+
+Drake reads its settings and menus from its own partition (`/boot/drake/config.cfg`, `custom.cfg`, `menu.cfg`), shows the menu, and loads the chosen kernel, a [[drx-format|DRX]], at a random 64 KiB boundary (so a kernel that wrongly holds an absolute address breaks at once). It calls the kernel's `main` with four arguments, as text:
+
+1. the address it was loaded at;
+2. its size;
+3. the number of the partition it came from (from 1);
+4. the kernel's arguments.
+
+The arguments are the words of the partition's `/etc/cmdline`, then the menu entry's (one with the same name before its `=` replaces the file's), then `root=<uid>`, the partition the kernel came from. A program reads them in [[/dev/cmdline]]. More in [[drake]].
+
+# The kernel {#the-kernel}
+
+`main` (`main.ds`) does what has to happen before the kernel has memory of its own:
+
+1. The interrupt vector: the faults, the system calls (`0x40`, callable from user mode), the timer, VSync and the GPU ([[faults#the-interrupt-vector]]). From here a mistake is a readable panic.
+2. The screen: the kernel's text, in the teletype mode, and the logo with the version and the arguments.
+3. The page allocator: what the RAM holds, and its bitmap right behind the kernel ([[memory]]).
+4. The arguments are copied: the memory they're in is about to be reused.
+5. A stack of its own, 16 pages, and on to `kernel_main` there for good.
+
+`kernel_main` (`core/kernel.ds`) builds the rest:
+
+6. The other cores' data (on a dragon2), the heap (256 pages; the boot stack and the BIOS's heap become free pages), the screen's text, the GPU's ring.
+7. The trampoline page: the code every process starts and ends through ([[processes#the-trampoline]]).
+8. The dynamic linker, and the idle process (pid 0).
+9. The file systems: `/` is the partition `root=` names by its uid, on any disk; without `root=`, the partition of the third argument on the boot disk. With a shared folder, it's mounted at `/mnt/host` ([[shared-folder]]). A `/` that can't be mounted is a panic.
+10. The keyboard: what was typed during the boot is thrown away, and ESC no longer closes the machine's window.
+11. dinit: `/boot/dinit` becomes process 1, with the terminal as its stdin, stdout and stderr.
+12. The clock: a timer interrupt every 10 ms. The other cores start, and the [[scheduler]] runs dinit. Everything the kernel does from here is an answer to an interrupt.
+
+A kernel that can't start dinit panics with the reason: `Unable to start init process`.
+
+# dinit
+
+The first process opens `/dev/video` for writing, which makes it the screen's owner for as long as it runs ([[foreground]]), switches to the 16 color mode, sets `PATH` and `HOME`, finishes an update that [[arc]] was interrupted in, mounts what `/etc/fstab` lists (`mount -a`), and starts `login --auto` in the foreground, as root. `--auto` logs in `/etc/login.cfg`'s `AUTOLOGIN` user without a question; when that user's shell ends (`exit`), dinit starts a login that asks. Without `/bin/login`, it starts the shell, as root.
+
+dinit must not end: it's the parent of the processes that lost theirs, and the kernel panics without it. Ctrl+F1 and Ctrl+F2 leave it alone.
+
+# What can go wrong
+
+| What you see | Why |
+|---|---|
+| The BIOS says there is no system | No disk has an init partition with a boot loader: [[disk]], or `dtools` on the host |
+| Drake shows a red line under the menu | That kernel couldn't be loaded: choose another entry |
+| `*** KERNEL PANIC: root= isn't a partition's uid` | A wrong `root=` in `/etc/cmdline` or the menu entry |
+| `*** KERNEL PANIC: No disk has the partition of root=` | That partition is gone |
+| `*** KERNEL PANIC: Unable to start init process` | `/boot/dinit` is missing, or not a program |
+| The shell instead of a login | `/bin/login` is missing |
+
+To go back to an older kernel: `echo 0.12.0 > /boot/kernels/default` (or a menu entry of its own in Drake's `custom.cfg`).

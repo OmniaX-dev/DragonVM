@@ -1,0 +1,64 @@
+name: /dev/tty
+section: system
+summary: The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+aliases: tty, terminal, stdin, stdout, stderr, redirection
+see: std::io, vfs, foreground, wingsh, std::tty::Commands
+---
+
+# stdin, stdout, stderr
+
+Every process starts with three open descriptors:
+
+| fd | | libstd |
+|---|---|---|
+| 0 | **stdin**: what it reads | `std::in` |
+| 1 | **stdout**: its results | `std::out` |
+| 2 | **stderr**: messages about problems | `std::err` |
+
+They're the kernel's business, not a shell's: a child gets its parent's three, or the ones its parent names in `Spawn` (a file, `/dev/tty` or a pipe's end: [[calls-processes#spawn-s-flags]]). So whoever starts a program decides where its text goes; the program doesn't notice. If nobody changes anything, all three are `/dev/tty`. That's what the shell's `>`, `<`, `2>` and `|` are ([[wingsh]]):
+
+```ds
+// program > list.txt
+var io: std::Stdio;
+io.out = std::fs::open("list.txt", std::fs::OpenMode.NewFile);
+var pid: i32 = std::spawn("/bin/program", args, io, true);
+std::fs::close(io.out);                     // the child has its own
+```
+
+Its stderr still goes to the terminal, so that an error isn't hidden in the file. `std::tty::is_tty(fd)` says whether a descriptor is the terminal.
+
+# Writing
+
+Text goes where the cursor is: `\n` starts a new row, `\r` goes to this row's start, `\b` one cell back, `\t` to the next multiple of 8. A full row goes on in the next; after the last row, everything moves up. Any process may write, in the foreground or not, and nothing waits.
+
+The text is the kernel's, not the card's: the screen shows it while the [[foreground]] process has no frame of its own (`PresentFrame`, `PresentPixels`). So when a full-screen program ends, what was on the screen before is back, with what others printed meanwhile. Writing changes the kernel's copy; at the next turn of the [[scheduler]] it goes to the screen as one frame.
+
+# Reading
+
+`Read` waits for a whole line. Until Return is pressed, the kernel shows what is typed, and Backspace takes characters back. The program gets the line with its `\n`; if its buffer is too small, the rest comes with the next `Read`. A line holds up to 1023 characters; more are ignored.
+
+**Ctrl+D** on an empty line is *the end*: `Read` gives 0 bytes, as at the end of a file. That once: the next `Read` waits for a line again.
+
+Lines are for the foreground process, as keys are: another process that reads waits until it's in the foreground (or gets `WouldBlock`, with `ReadFlags.NoWait`). When the foreground changes in the middle of a line, what was typed is dropped.
+
+A program that wants single keys, not lines, uses `ReadKey` instead ([[std::input]]).
+
+# Commands {#commands}
+
+`Ioctl(fd, command, argument)` on `/dev/tty` (`std::tty`):
+
+| | `std::tty::Commands` | Argument | |
+|---|---|---|---|
+| 1 | `GetInfo` | `std::tty::Info*` | Columns, rows, the cursor, the colors, whether the cursor is shown |
+| 2 | `Clear` | | With the colors; the cursor to 0, 0 |
+| 3 | `SetColors` | `fg \| bg << 8` | `std::video::Colors`; 255 (`SameColor`) leaves one as it is |
+| 4 | `SetCursor` | `x \| y << 16` | Where the text goes on. In the 16 color mode only |
+| 5 | `ShowCursor` | 1 or 0 | It's shown while a line is typed in any case |
+
+libstd: `std::tty::get_info`, `clear`, `set_colors`, `set_cursor`, `show_cursor` ([[std::io]]).
+
+`Open("/dev/tty")` needs `Read`, `Write` or both; `Create` and the others mean nothing there.
+
+# In the single color mode
+
+The terminal works there too, but the card keeps the text: no colors, Backspace isn't visible, and nothing is restored after a full-screen program.

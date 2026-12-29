@@ -1,0 +1,55 @@
+name: memory
+section: system
+summary: Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+aliases: pages, address-space, memory-map, permission-map
+see: processes, dynamic-linking, calls-system, std::memory, dr-registers
+---
+
+# Pages
+
+The kernel hands out memory in **pages of 4 KiB**, the size the CPU's permission map works in. The page allocator (`memory/page_alloc.ds`) has one bit for each page of the RAM, 8 KiB of them for 256 MiB, and gives out runs of pages **next to each other**: without address translation, a program of 100 KiB needs 25 pages in a row.
+
+Before an allocation for a process fails, the kernel unloads the shared libraries that no process uses any more, oldest first, and tries again ([[dynamic-linking#the-cache]]).
+
+# The kernel's own
+
+| | |
+|---|---|
+| The kernel's image | Where Drake loaded it: a random 64 KiB boundary at each boot |
+| The page bitmap | Right behind it |
+| Its stack | 16 pages |
+| Its heap | 256 pages, for its small and short-lived things |
+
+The boot stack (2 MiB at the end of the RAM) and the BIOS's heap become free pages once the kernel has its own.
+
+# A process's memory
+
+A process is a list of up to **256 regions**: a start, a number of pages, their permissions, and their kind. Its permission map (4 pages, 16 KiB) is made from them, and is what the CPU checks every access of the process against: a page that isn't in a region is forbidden, devices included.
+
+| Kind | What | The process may |
+|---|---|---|
+| `Image` | The program: code and data | read, write |
+| `Stack` | 16 pages (64 KiB) for each thread, with a page under it that nobody may touch: running over the end is a fault at once | read, write |
+| `Heap` | What `AllocPages` gave it | read, write |
+| `Library` | Its library table, its copies of the libraries' variables | read; the copies also write |
+| `Shared` | The libraries' code, the trampoline page | read. Not freed with the process |
+
+Each process also has a kernel stack (2 pages) for each thread, where its system calls and interrupts run.
+
+A process costs about 100 KiB before it does anything: 64 KiB of stack and its guard page, 16 KiB of permission map, 8 KiB of kernel stack, and its program. `ProcessInfo.pages` says how many it holds ([[top]]'s MEM), `SysInfo` the free and total pages ([[std::sys_info]]).
+
+# A program's heap
+
+A program gets memory in pages: [[AllocPages]] gives a run of them, zeroed (they could have held another program's data), and [[FreePages]] gives any part of it back. libstd's `malloc` asks for larger pieces and cuts them up, so most allocations never reach the kernel ([[std::memory]]). Regions next to each other are merged; `FreePages` checks that every page it's given is the caller's heap, so a program can't free its stack, or another's memory.
+
+Freeing waits for the GPU if it may still draw there ([[/dev/video]]), and so does a process's end.
+
+# One address space
+
+All processes and the kernel see the same addresses: a pointer is the same number everywhere, and only the permission map says who may use it. So:
+
+- programs are loaded wherever there is room, and relocated there ([[drx-format]]);
+- two processes can't have the same address for different things, and nothing is copied on a Spawn;
+- the kernel reads and writes a process's buffers where they are, once it has checked that the process itself could ([[syscalls#pointers]]).
+
+The machine's own map (where the RAM, the ROM and the devices' registers are) is in [[dr-registers]] and [[machine]].

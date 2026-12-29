@@ -1,0 +1,98 @@
+name: calls-devices
+section: calls
+summary: The system calls of the keyboard, the network, hashes, host calls and the clipboard
+see: syscalls, devices, std::input, std::net, std::crypto, std::host, std::clipboard
+---
+
+# The calls
+
+The devices themselves, and who may use them: [[devices]]. The files of `/dev` are opened with `Open` ([[calls-files]]).
+
+@ ReadKey: The next key event, for the foreground process
+
+```text
+0x0300  ReadKey(flags, kinds) -> event
+```
+
+`flags` 1: wait until there is one; 0: `WouldBlock` when there is none. `kinds`: a bit for each kind it wants, `2` pressed, `4` released, `8` text (0: pressed and text); the others are dropped. The event is above 0: bits 0-15 the key or the character, 16-26 the modifiers, 27-29 the kind ([[devices#keyboard]]).
+
+| Error | |
+|---|---|
+| `NotPermitted` | Not the foreground process |
+| `TooMany` | Another thread already waits for a key |
+| `Interrupted` | The process was stopped while it waited (ask again) |
+| `InvalidArgument` | Unknown flags or kinds |
+
+libstd: [[std::read_key]], [[std::read_char]], with [[std::KeyEvent]].
+
+@ ReadInput: The next key or mouse event, with the mouse's place
+
+```text
+0x0301  ReadInput(u32[2]*, flags, kinds, ms) -> 0
+```
+
+As `ReadKey`, with the mouse too: `kinds` bits 4-7 are the mouse's pressed, released, moved and wheel (`0xF0` all four). The first word gets the event, the second where the mouse was: the column in the upper half, the row in the lower. With `ms` not 0, a wait ends after that many milliseconds with `WouldBlock`. The mouse's events are only kept for the foreground process once it has asked for them here. libstd: [[std::read_input]] ([[std::input]]).
+
+@ NetOpen: Starts an HTTP request
+
+```text
+0x0700  NetOpen(net::Request*) -> fd
+```
+
+`std::net::Request`: the method, the URL (http or https, at most 2048 bytes), the headers (8192), the body to send (1 MiB). The descriptor reads the response's body; `Ioctl` `GetInfo` and `WaitInfo` give its state, status and headers ([[devices#network]]). `TooMany`: 8 requests at once in the system. `NetErrors.Disabled`: the machine has no network; the others (`BadUrl`, `Blocked`, `HostNotFound`, `Timeout`...) come with the request. libstd: [[std::net::open]], [[std::net::request]], [[std::net::get]].
+
+@ HashOpen: Starts a hash
+
+```text
+0x0800  HashOpen(algorithm) -> fd
+```
+
+`algorithm` 1: SHA-256 (`std::crypto::Algorithms`). `Write` feeds it data, `Read` (32 bytes of room at least) gives the digest. 16 at once in the system (`TooMany`); `NotConnected`: no crypto device. libstd: [[std::crypto::Sha256]], [[std::crypto::sha256]], [[std::crypto::sha256_file]].
+
+@ Verify: Checks an Ed25519 signature
+
+```text
+0x0801  Verify(crypto::VerifyRequest*) -> 0
+```
+
+`std::crypto::VerifyRequest`: the public key (32 bytes), the signature (64), the data and its size (at most 4 MiB: `TooLong`). 0: it's that key's signature of that data; `BadSignature`, `BadKey` otherwise. [[arc]] checks every package with it. libstd: [[std::crypto::verify]].
+
+@ ClipboardCopy: Puts a text on the clipboard
+
+```text
+0x0900  ClipboardCopy(text, size) -> size
+```
+
+The whole clipboard is replaced; at most 1 MiB (`TooLong`). It stays when the program ends. libstd: [[std::clipboard::set]].
+
+@ ClipboardFetch: How long the clipboard's text is now
+
+```text
+0x0901  ClipboardFetch() -> size
+```
+
+Takes the text there now (the host's, if it's shared) for the `ClipboardPaste`s that follow. libstd: [[std::clipboard::get]].
+
+@ ClipboardPaste: Copies the clipboard's text out
+
+```text
+0x0902  ClipboardPaste(buffer, size, offset) -> bytes
+```
+
+Up to `size` bytes of the text `ClipboardFetch` took, from `offset`; 0 past its end. libstd: [[std::clipboard::get]].
+
+@ HostOpen: Starts a host call
+
+```text
+0x0B00  HostOpen(host::Request*) -> fd
+```
+
+`std::host::Request`: the service's name (one the machine file lists, at most 32 bytes) and its arguments (16 KiB). The host starts that program; the descriptor sends it messages with `Write` and gets its answers with `Read`, a whole message each (at most 64 KiB), 0 after the last ([[devices#host-calls]]). 4 at once (`TooMany`).
+
+| Error | |
+|---|---|
+| `HostErrors.Disabled` | The machine allows no host calls |
+| `HostErrors.NoService` | Not a service it allows, or the host has no such program |
+| `HostErrors.StartFailed` | The host couldn't start it |
+
+Since kernel 0.9.0. libstd: [[std::host::open]], [[std::host::run]].

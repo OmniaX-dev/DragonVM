@@ -2,7 +2,7 @@ name: dr-dpt
 section: library
 summary: dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
 aliases: partition-table
-see: dragon-sdk, dr-dfs, disk, drake, bios
+see: dragon-sdk, dr-dfs, dpt-format, disk, drake, bios
 ---
 
 # The partition table

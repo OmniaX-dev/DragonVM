@@ -1,0 +1,70 @@
+name: machine
+section: system
+summary: The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+aliases: dragonvm, hardware, memory-layout, cmos, video-modes
+see: dragon-sdk, dr-registers, dr-cpu, dr-video, devices, uname, infofetch
+---
+
+# The parts
+
+DragonOS runs on DragonVM, a machine that exists only as a program on the host. What it has, the machine file (`.dvm`, on the host) says: the CPU, the memory, the disks, the screen, and which of the optional devices are there.
+
+| | |
+|---|---|
+| The CPU | A `dragon1` (one core) or a `dragon2` (up to several cores, atomics): [[/dev/cpu]], [[dr-cpu]]. Its clock speed is in `SysInfo` |
+| The memory | 4 KiB pages up to 256 MiB of address space, big endian, any alignment. The size is the machine file's |
+| The ROM | The BIOS, 16 MiB at address 0 ([[bios]], [[flash]]) |
+| Disks | Up to 16, each a file of the host (`.drd`), maybe read-only, with a partition table ([[dpt-format]], [[disk]]) |
+| The screen | A text card with a single color mode, a 16 color mode (256 colors in a palette), and on newer machines a pixel mode with a GPU ([[std::video]], [[std::gpu]]) |
+| The keyboard, the mouse | Polled by the kernel ([[devices#keyboard]]) |
+| A timer | Milliseconds, cycles, the time of day; an interrupt every 10 ms for the scheduler |
+| Random numbers | From the host's entropy |
+| The CMOS | 128 bytes kept in a file: the boot disk and entry, the colors, ... ([[#the-cmos]]) |
+| Optional | A serial port, a network card, a crypto device, the clipboard, a shared folder, host calls ([[devices]], [[shared-folder]]) |
+
+[[infofetch]] and [[uname]] show what this one has.
+
+# The memory map
+
+```text
+0x00000000 - 0x00FFFFFF   the BIOS ROM, read-only
+0x01000000 - 0x0100007F   the CMOS
+0x01000080 - 0x0100057F   the interrupt vector, 256 entries
+0x01000580 - 0x01000A3F   the devices' registers: keyboard, mouse, timer, random, CPU control,
+                          network, crypto, clipboard, shared folder, host calls, disks, video, serial
+0x01001000 - 0x01001FFF   the core-local page (a dragon2: each core has its own)
+0x01010000 - ...          the RAM
+```
+
+All the devices' registers are in one 4 KiB page that DragonOS never maps for a process: programs reach devices only through the kernel. Their addresses and layouts: [[dr-registers]].
+
+What the RAM holds after the boot: the kernel wherever Drake put it, its page bitmap behind it, then pages handed out to the kernel's stack and heap, the processes and the libraries ([[memory]]).
+
+# The CMOS {#the-cmos}
+
+128 bytes that the machine keeps in a file of the host, so they outlive it. The BIOS and the kernel read them; root changes some with programs:
+
+| | |
+|---|---|
+| `BootDisk`, `BootEntry` | Which disk the BIOS tries first ([[disk]]'s `boot`, `SetBootDisk`), and which line of `/init/boot.cfg` |
+| `StartedFrom` | The disk the machine started from |
+| `MemoryStart`, `MemorySize`, `HeapStart`, `StackSize` | Where the RAM is, for the BIOS and the kernel |
+| `SingleColorForeground`, `SingleColorBackground` | The single color mode's colors |
+| `BiosFlash` | Whether the BIOS was just flashed ([[flash]]) |
+| `MachineFlags` | Whether ESC closes the window (the kernel turns it off) |
+
+The full list: [[dr-registers]].
+
+# The video modes
+
+| Mode | `std::video::Modes` | |
+|---|---|---|
+| Single color | 0 `TextSingle` | A teletype: text in two colors, kept by the card. The BIOS's and the kernel's first |
+| 16 colors | 1 `Text16` | A grid of cells, a character and two colors each, from a palette of 256. dinit switches to it; frames, the terminal, dcurses |
+| Pixels | 2 `Pixels` | A frame of pixels in a process's memory, and a GPU that draws into it. Only through `PresentPixels` ([[libgfx]]) |
+
+Only the screen's owner (dinit) changes the mode; programs present frames ([[foreground]]).
+
+# Host calls and other help from the host
+
+The machine can let the guest run programs of the host, *services* named in the machine file: [[std::host]]. That's how [[dsc]] compiles fast, [[libimg]] decodes pictures, and [[flash]] checks a new BIOS. The network card makes HTTP requests through the host ([[std::net]]), and the clipboard may be the host's ([[std::clipboard]]).

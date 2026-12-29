@@ -1,0 +1,353 @@
+p	/dev/tty	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+a	tty	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+a	terminal	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+a	stdin	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+a	stdout	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+a	stderr	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+a	redirection	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+h	stdin, stdout, stderr	dev-tty.man	stdin-stdout-stderr	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+h	Writing	dev-tty.man	writing	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+h	Reading	dev-tty.man	reading	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+h	Commands	dev-tty.man	commands	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+h	In the single color mode	dev-tty.man	in-the-single-color-mode	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+p	/etc	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+a	etc	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+a	/etc/cmdline	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+a	cmdline	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+a	/etc/welcome	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+a	/etc/hostname	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+a	system-files	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	What's there	etc.man	what-s-there	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	/etc/passwd	etc.man	passwd	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	/etc/group	etc.man	group	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	/etc/shadow	etc.man	shadow	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	/etc/sudoers	etc.man	sudoers	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	/etc/login.cfg	etc.man	login-cfg	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+h	/etc/cmdline	etc.man	cmdline	files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
+p	boot	boot.man		system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+a	startup	boot.man		system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+a	boot-process	boot.man		system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+a	kernel-arguments	boot.man		system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+h	From power-on to the prompt	boot.man	from-power-on-to-the-prompt	system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+h	The BIOS	boot.man	the-bios	system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+h	Drake	boot.man	drake	system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+h	The kernel	boot.man	the-kernel	system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+h	dinit	boot.man	dinit	system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+h	What can go wrong	boot.man	what-can-go-wrong	system	How DragonOS starts: the BIOS, Drake, the kernel, dinit and login
+p	calls-devices	calls-devices.man		calls	The system calls of the keyboard, the network, hashes, host calls and the clipboard
+e	ReadKey	calls-devices.man	ReadKey	calls	The next key event, for the foreground process
+e	ReadInput	calls-devices.man	ReadInput	calls	The next key or mouse event, with the mouse's place
+e	NetOpen	calls-devices.man	NetOpen	calls	Starts an HTTP request
+e	HashOpen	calls-devices.man	HashOpen	calls	Starts a hash
+e	Verify	calls-devices.man	Verify	calls	Checks an Ed25519 signature
+e	ClipboardCopy	calls-devices.man	ClipboardCopy	calls	Puts a text on the clipboard
+e	ClipboardFetch	calls-devices.man	ClipboardFetch	calls	How long the clipboard's text is now
+e	ClipboardPaste	calls-devices.man	ClipboardPaste	calls	Copies the clipboard's text out
+e	HostOpen	calls-devices.man	HostOpen	calls	Starts a host call
+h	The calls	calls-devices.man	the-calls	calls	The system calls of the keyboard, the network, hashes, host calls and the clipboard
+p	calls-disks	calls-disks.man		calls	The system calls of disks: DiskInfo, ReadTable, WriteTable, Format, SetBootDisk, DiskRead, DiskWrite
+e	DiskInfo	calls-disks.man	DiskInfo	calls	The machine's disks, one by one
+e	ReadTable	calls-disks.man	ReadTable	calls	A disk's partitions
+e	WriteTable	calls-disks.man	WriteTable	calls	Writes a disk's partition table
+e	Format	calls-disks.man	Format	calls	Makes an empty DFS in a partition
+e	SetBootDisk	calls-disks.man	SetBootDisk	calls	The disk the BIOS looks at first
+e	DiskRead	calls-disks.man	DiskRead	calls	Reads a disk's bytes
+e	DiskWrite	calls-disks.man	DiskWrite	calls	Writes a disk's bytes
+h	The calls	calls-disks.man	the-calls	calls	The system calls of disks: DiskInfo, ReadTable, WriteTable, Format, SetBootDisk, DiskRead, DiskWrite
+p	calls-files	calls-files.man		calls	The system calls of files and directories: Open, Read, Write, Stat, Ioctl, Pipe, Rename, Mount...
+e	Open	calls-files.man	Open	calls	Opens a file or a device
+e	Close	calls-files.man	Close	calls	Closes a descriptor
+e	Read	calls-files.man	Read	calls	Reads from a descriptor
+e	Write	calls-files.man	Write	calls	Writes to a descriptor
+e	Seek	calls-files.man	Seek	calls	Moves a file's position
+e	Truncate	calls-files.man	Truncate	calls	Changes a file's size
+e	FStat	calls-files.man	FStat	calls	What an open descriptor is
+e	Stat	calls-files.man	Stat	calls	What a path is
+e	Ioctl	calls-files.man	Ioctl	calls	A device's command
+e	Pipe	calls-files.man	Pipe	calls	Makes a pipe
+e	OpenDir	calls-files.man	OpenDir	calls	Opens a directory to list it
+e	ReadDir	calls-files.man	ReadDir	calls	The next name of a directory
+e	MakeDir	calls-files.man	MakeDir	calls	Makes a directory
+e	Remove	calls-files.man	Remove	calls	Removes a file or an empty directory
+e	Rename	calls-files.man	Rename	calls	Renames or moves
+e	Link	calls-files.man	Link	calls	Gives a file a second name
+e	StatFs	calls-files.man	StatFs	calls	The file system a path is on
+e	SetAttributes	calls-files.man	SetAttributes	calls	Changes permissions or the modification time
+e	Mount	calls-files.man	Mount	calls	Mounts a file system at a directory
+e	Unmount	calls-files.man	Unmount	calls	Unmounts what's mounted at a directory
+e	MountInfo	calls-files.man	MountInfo	calls	The mounts, one by one
+e	PartitionInfo	calls-files.man	PartitionInfo	calls	The partitions of all the disks, one by one
+e	SetOwner	calls-files.man	SetOwner	calls	Changes a file's owner and group
+h	The calls	calls-files.man	the-calls	calls	The system calls of files and directories: Open, Read, Write, Stat, Ioctl, Pipe, Rename, Mount...
+p	calls-processes	calls-processes.man		calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
+e	Exit	calls-processes.man	Exit	calls	Ends the process, with an exit code
+e	Print	calls-processes.man	Print	calls	Prints a text on the screen, whatever stdout is
+e	GetPid	calls-processes.man	GetPid	calls	The caller's pid
+e	GetParentPid	calls-processes.man	GetParentPid	calls	The caller's parent's pid
+e	Yield	calls-processes.man	Yield	calls	Gives the rest of the slice to the others
+e	Spawn	calls-processes.man	Spawn	calls	Starts a program as a new process
+e	Wait	calls-processes.man	Wait	calls	Waits for a child to end, or to stop
+e	Sleep	calls-processes.man	Sleep	calls	Waits a number of milliseconds
+e	Kill	calls-processes.man	Kill	calls	Ends a process
+e	Stop	calls-processes.man	Stop	calls	Stops a process until Resume
+e	Resume	calls-processes.man	Resume	calls	Lets a stopped process go on
+e	GetCwd	calls-processes.man	GetCwd	calls	The working directory
+e	SetCwd	calls-processes.man	SetCwd	calls	Changes the working directory
+e	GetEnv	calls-processes.man	GetEnv	calls	The environment, as one block
+e	SetEnv	calls-processes.man	SetEnv	calls	Replaces the environment
+e	GetIds	calls-processes.man	GetIds	calls	The caller's user, groups and umask
+e	SetIds	calls-processes.man	SetIds	calls	Becomes another user
+e	SetGroups	calls-processes.man	SetGroups	calls	Sets the caller's other groups
+e	SetUmask	calls-processes.man	SetUmask	calls	Sets what's taken away from new files' permissions
+e	ProcessIds	calls-processes.man	ProcessIds	calls	Another process's user, groups and umask
+h	The calls	calls-processes.man	the-calls	calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
+h	Spawn's flags	calls-processes.man	spawn-s-flags	calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
+p	calls-system	calls-system.man		calls	The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+e	AllocPages	calls-system.man	AllocPages	calls	Gives the process memory
+e	FreePages	calls-system.man	FreePages	calls	Gives memory back
+e	SysInfo	calls-system.man	SysInfo	calls	The machine's memory, uptime and processes
+e	ProcessList	calls-system.man	ProcessList	calls	Every process
+e	Restart	calls-system.man	Restart	calls	Starts the machine again
+e	Random	calls-system.man	Random	calls	A random number, from the process's own generator
+e	RandomF32	calls-system.man	RandomF32	calls	A random f32 in [0, 1)
+e	SeedRandom	calls-system.man	SeedRandom	calls	Starts the process's generator again from a seed
+e	RandomEntropy	calls-system.man	RandomEntropy	calls	32 bits from the host's entropy
+e	TimeMillis	calls-system.man	TimeMillis	calls	Milliseconds since the machine started
+e	TimeCycles	calls-system.man	TimeCycles	calls	The CPU's cycles, the low 32 bits
+e	TimeUnix	calls-system.man	TimeUnix	calls	Seconds since 1970, UTC
+h	Memory	calls-system.man	memory	calls	The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+h	The system	calls-system.man	the-system	calls	The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+h	Random numbers	calls-system.man	random-numbers	calls	The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+h	Time	calls-system.man	time	calls	The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+p	calls-threads	calls-threads.man		calls	The system calls of threads: ThreadStart, ThreadJoin, the futexes, Atomic
+e	ThreadStart	calls-threads.man	ThreadStart	calls	Starts a thread in the caller's process
+e	ThreadExit	calls-threads.man	ThreadExit	calls	Ends the calling thread
+e	ThreadJoin	calls-threads.man	ThreadJoin	calls	Waits for a thread to end
+e	ThreadDetach	calls-threads.man	ThreadDetach	calls	Says nobody will join a thread
+e	ThreadId	calls-threads.man	ThreadId	calls	The calling thread's tid
+e	FutexWait	calls-threads.man	FutexWait	calls	Sleeps while a word holds a value
+e	FutexWake	calls-threads.man	FutexWake	calls	Wakes threads that sleep on a word
+e	Atomic	calls-threads.man	Atomic	calls	Atomic operations, for a CPU without them
+h	The calls	calls-threads.man	the-calls	calls	The system calls of threads: ThreadStart, ThreadJoin, the futexes, Atomic
+p	devices	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+a	/dev	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+a	drivers	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+a	ioctl	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+a	device-commands	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+e	/dev/version	devices.man	/dev/version	system	The running kernel's name and version
+e	/dev/cmdline	devices.man	/dev/cmdline	system	The kernel's arguments, as Drake gave them
+e	/dev/cpu	devices.man	/dev/cpu	system	The machine's CPU and its number of cores
+e	/dev/stat	devices.man	/dev/stat	system	What the cores and the processes have done since the machine started
+e	/dev/serial	devices.man	/dev/serial	system	The serial port, as a stream of bytes
+h	What there is	devices.man	what-there-is	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	The keyboard and the mouse	devices.man	keyboard	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	The text devices	devices.man	the-text-devices	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	The serial port	devices.man	serial	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	The network	devices.man	network	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	Hashes and signatures	devices.man	crypto	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	Host calls	devices.man	host-calls	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+h	The clipboard	devices.man	clipboard	system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
+p	dfs	dfs.man		files	DFS, Dragon's file system: what it can do, and its format on the disk
+a	dfs-format	dfs.man		files	DFS, Dragon's file system: what it can do, and its format on the disk
+a	DFS1	dfs.man		files	DFS, Dragon's file system: what it can do, and its format on the disk
+a	superblock	dfs.man		files	DFS, Dragon's file system: what it can do, and its format on the disk
+a	inodes	dfs.man		files	DFS, Dragon's file system: what it can do, and its format on the disk
+a	file-system-format	dfs.man		files	DFS, Dragon's file system: what it can do, and its format on the disk
+h	What it is	dfs.man	what-it-is	files	DFS, Dragon's file system: what it can do, and its format on the disk
+h	The layout	dfs.man	the-layout	files	DFS, Dragon's file system: what it can do, and its format on the disk
+h	The superblock, at 0x20	dfs.man	superblock	files	DFS, Dragon's file system: what it can do, and its format on the disk
+h	An inode: 128 bytes	dfs.man	inode	files	DFS, Dragon's file system: what it can do, and its format on the disk
+h	A directory entry: 64 bytes	dfs.man	directory-entry	files	DFS, Dragon's file system: what it can do, and its format on the disk
+h	Looking at one	dfs.man	looking-at-one	files	DFS, Dragon's file system: what it can do, and its format on the disk
+p	dlib-format	dlib-format.man		files	The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+a	DLB1	dlib-format.man		files	The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+a	dlib-file	dlib-format.man		files	The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+h	What a .dlib is	dlib-format.man	what-a-dlib-is	files	The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+h	The layout	dlib-format.man	the-layout	files	The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+p	dpt-format	dpt-format.man		files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+a	DPT	dpt-format.man		files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+a	partition-uids	dpt-format.man		files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+a	boot-header	dpt-format.man		files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+a	/init/boot.cfg	dpt-format.man		files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+h	What it is	dpt-format.man	what-it-is	files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+h	The table	dpt-format.man	the-table	files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+h	Uids	dpt-format.man	uids	files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+h	The init partition and /init/boot.cfg	dpt-format.man	boot-cfg	files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+h	The boot header	dpt-format.man	boot-header	files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+h	Making a disk, on the host	dpt-format.man	making-a-disk-on-the-host	files	The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+p	dragonos	dragonos.man		system	DragonOS: what kind of system it is, its parts, and where to read on
+a	os	dragonos.man		system	DragonOS: what kind of system it is, its parts, and where to read on
+a	operating-system	dragonos.man		system	DragonOS: what kind of system it is, its parts, and where to read on
+a	DragonOS	dragonos.man		system	DragonOS: what kind of system it is, its parts, and where to read on
+h	What it is	dragonos.man	what-it-is	system	DragonOS: what kind of system it is, its parts, and where to read on
+h	The layers	dragonos.man	the-layers	system	DragonOS: what kind of system it is, its parts, and where to read on
+h	What kind of system it is	dragonos.man	what-kind-of-system-it-is	system	DragonOS: what kind of system it is, its parts, and where to read on
+h	The pages about the kernel	dragonos.man	the-pages-about-the-kernel	system	DragonOS: what kind of system it is, its parts, and where to read on
+h	Where the code is	dragonos.man	where-the-code-is	system	DragonOS: what kind of system it is, its parts, and where to read on
+p	drl-format	drl-format.man		files	The DRL format: a shared library, with its text, its rw part, imports and exports
+a	DRL1	drl-format.man		files	The DRL format: a shared library, with its text, its rw part, imports and exports
+a	library-format	drl-format.man		files	The DRL format: a shared library, with its text, its rw part, imports and exports
+a	shared-library-format	drl-format.man		files	The DRL format: a shared library, with its text, its rw part, imports and exports
+h	What a DRL is	drl-format.man	what-a-drl-is	files	The DRL format: a shared library, with its text, its rw part, imports and exports
+h	The header	drl-format.man	the-header	files	The DRL format: a shared library, with its text, its rw part, imports and exports
+h	Imports	drl-format.man	imports	files	The DRL format: a shared library, with its text, its rw part, imports and exports
+h	What is done once, and what for each process	drl-format.man	what-is-done-once-and-what-for-each-process	files	The DRL format: a shared library, with its text, its rw part, imports and exports
+h	Reading these files	drl-format.man	reading-these-files	files	The DRL format: a shared library, with its text, its rw part, imports and exports
+p	drx-format	drx-format.man		files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+a	DRX1	drx-format.man		files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+a	DRX2	drx-format.man		files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+a	.drx	drx-format.man		files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+a	program-format	drx-format.man		files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+a	relocations	drx-format.man		files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+h	What a DRX is	drx-format.man	what-a-drx-is	files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+h	DRX1	drx-format.man	drx1	files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+h	DRX2	drx-format.man	drx2	files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+h	Raw programs	drx-format.man	raw-programs	files	The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+p	dynamic-linking	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	dynlink	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	dynamic-linker	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	shared-libraries	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	abi	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	AbiMismatch	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	LibraryNotFound	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+a	libtable	dynamic-linking.man		system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	What it does	dynamic-linking.man	what-it-does	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	Code once, data for each	dynamic-linking.man	code-once-data-for-each	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	How library code finds its data	dynamic-linking.man	how-library-code-finds-its-data	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	Loading a library	dynamic-linking.man	loading-a-library	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	Starting a program	dynamic-linking.man	starting-a-program	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	The ABI	dynamic-linking.man	the-abi	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	The cache	dynamic-linking.man	the-cache	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+h	Errors	dynamic-linking.man	errors	system	How programs get their shared libraries: /lib, slots, the library table, the ABI, the cache
+p	faults	faults.man		system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+a	panic	faults.man		system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+a	kernel-panic	faults.man		system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+a	traps	faults.man		system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+a	interrupt-vector	faults.man		system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+a	segfault	faults.man		system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+h	When a program makes a mistake	faults.man	when-a-program-makes-a-mistake	system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+h	Panics	faults.man	panics	system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+h	The interrupt vector	faults.man	the-interrupt-vector	system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+h	Debugging the kernel	faults.man	debugging-the-kernel	system	Faults, panics and the interrupt vector: what happens when a program or the kernel makes a mistake
+p	foreground	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+a	job-control	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+a	system-keys	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+a	Ctrl+F1	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+a	Ctrl+F2	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+a	suspend	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+a	screen-owner	foreground.man		system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+h	One screen, one keyboard	foreground.man	one-screen-one-keyboard	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+h	The system keys	foreground.man	the-system-keys	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+h	In the background	foreground.man	in-the-background	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+h	What a shell does	foreground.man	what-a-shell-does	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+p	kernel-threads	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+a	futex	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+a	futexes	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+a	atomics	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+a	tid	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+h	What a thread is	kernel-threads.man	what-a-thread-is	system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+h	Starting and ending	kernel-threads.man	starting-and-ending	system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+h	Futexes	kernel-threads.man	futexes	system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+h	Atomics	kernel-threads.man	atomics	system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+h	Where they show	kernel-threads.man	where-they-show	system	Threads in the kernel: what they share, how they start and end, futexes and atomics
+p	machine	machine.man		system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+a	dragonvm	machine.man		system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+a	hardware	machine.man		system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+a	memory-layout	machine.man		system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+a	cmos	machine.man		system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+a	video-modes	machine.man		system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+h	The parts	machine.man	the-parts	system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+h	The memory map	machine.man	the-memory-map	system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+h	The CMOS	machine.man	the-cmos	system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+h	The video modes	machine.man	the-video-modes	system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+h	Host calls and other help from the host	machine.man	host-calls-and-other-help-from-the-host	system	The Dragon machine as DragonOS sees it: the CPU, the memory map, the devices, the CMOS, the machine file
+p	memory	memory.man		system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+a	pages	memory.man		system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+a	address-space	memory.man		system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+a	memory-map	memory.man		system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+a	permission-map	memory.man		system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+h	Pages	memory.man	pages	system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+h	The kernel's own	memory.man	the-kernel-s-own	system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+h	A process's memory	memory.man	a-process-s-memory	system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+h	A program's heap	memory.man	a-program-s-heap	system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+h	One address space	memory.man	one-address-space	system	Memory in DragonOS: pages, the kernel's heap, a process's regions, what a process costs
+p	permissions	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	file-modes	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	modes	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	umask	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	setgid	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	sticky	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	root	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	uid-gid	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+a	Denied	permissions.man		system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+h	Who a process is	permissions.man	who-a-process-is	system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+h	A file's permissions	permissions.man	a-file-s-permissions	system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+h	What only some may do	permissions.man	what-only-some-may-do	system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+h	The files that say who is who	permissions.man	the-files-that-say-who-is-who	system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+h	In a program	permissions.man	in-a-program	system	Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+p	pipes	pipes.man		system	Pipes: what one program writes, another reads (a | b)
+a	pipe	pipes.man		system	Pipes: what one program writes, another reads (a | b)
+a	BrokenPipe	pipes.man		system	Pipes: what one program writes, another reads (a | b)
+h	What a pipe is	pipes.man	what-a-pipe-is	system	Pipes: what one program writes, another reads (a | b)
+h	Reading and writing	pipes.man	reading-and-writing	system	Pipes: what one program writes, another reads (a | b)
+h	In a program	pipes.man	in-a-program	system	Pipes: what one program writes, another reads (a | b)
+p	processes	processes.man		system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+a	pid	processes.man		system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+a	exit-codes	processes.man		system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+a	zombies	processes.man		system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+a	shebang	processes.man		system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	What a process is	processes.man	what-a-process-is	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Its life	processes.man	its-life	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Starting one	processes.man	spawn	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Scripts: #!	processes.man	scripts	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	The trampoline	processes.man	the-trampoline	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Ending one	processes.man	ending-one	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Exit codes	processes.man	exit-codes	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Stopping, resuming, killing	processes.man	stopping-resuming-killing	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+h	Limits	processes.man	limits	system	Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+p	scheduler	scheduler.man		system	Who runs when: time slices, blocking and waking, several cores
+a	scheduling	scheduler.man		system	Who runs when: time slices, blocking and waking, several cores
+a	multitasking	scheduler.man		system	Who runs when: time slices, blocking and waking, several cores
+a	time-slice	scheduler.man		system	Who runs when: time slices, blocking and waking, several cores
+a	cores	scheduler.man		system	Who runs when: time slices, blocking and waking, several cores
+a	block-reasons	scheduler.man		system	Who runs when: time slices, blocking and waking, several cores
+h	Taking turns	scheduler.man	taking-turns	system	Who runs when: time slices, blocking and waking, several cores
+h	Switching	scheduler.man	switching	system	Who runs when: time slices, blocking and waking, several cores
+h	Blocking and waking	scheduler.man	blocking	system	Who runs when: time slices, blocking and waking, several cores
+h	The kernel isn't preempted	scheduler.man	the-kernel-isn-t-preempted	system	Who runs when: time slices, blocking and waking, several cores
+h	Several cores	scheduler.man	several-cores	system	Who runs when: time slices, blocking and waking, several cores
+h	Seeing it	scheduler.man	seeing-it	system	Who runs when: time slices, blocking and waking, several cores
+p	shared-folder	shared-folder.man		system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+a	/mnt/host	shared-folder.man		system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+a	host-folder	shared-folder.man		system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+a	shared_folder	shared-folder.man		system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+h	What it is	shared-folder.man	what-it-is	system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+h	Turning it on	shared-folder.man	turning-it-on	system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+h	What the guest reaches	shared-folder.man	what-the-guest-reaches	system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+h	What's different	shared-folder.man	what-s-different	system	The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+p	syscalls	syscalls.man		calls	How a system call works, and every call with its number
+a	system-calls	syscalls.man		calls	How a system call works, and every call with its number
+a	int-0x40	syscalls.man		calls	How a system call works, and every call with its number
+a	call-numbers	syscalls.man		calls	How a system call works, and every call with its number
+a	NoSuchCall	syscalls.man		calls	How a system call works, and every call with its number
+h	How a call is made	syscalls.man	how-a-call-is-made	calls	How a system call works, and every call with its number
+h	Results	syscalls.man	results	calls	How a system call works, and every call with its number
+h	Pointers	syscalls.man	pointers	calls	How a system call works, and every call with its number
+h	Waiting, and the time it takes	syscalls.man	waiting-and-the-time-it-takes	calls	How a system call works, and every call with its number
+h	Every call	syscalls.man	every-call	calls	How a system call works, and every call with its number
+h	Errors that any call may give	syscalls.man	errors-that-any-call-may-give	calls	How a system call works, and every call with its number
+h	Adding a call	syscalls.man	adding-a-call	calls	How a system call works, and every call with its number
+p	vfs	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	file-descriptors	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	fd	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	paths	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	mounts	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	mount-table	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	working-directory	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	cwd	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+a	ram-disk	vfs.man		system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+h	Descriptors	vfs.man	descriptors	system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+h	Paths	vfs.man	paths	system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+h	Mounts	vfs.man	mounts	system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+h	Rules worth knowing	vfs.man	rules-worth-knowing	system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems
+h	The drivers	vfs.man	the-drivers	system	Files in the kernel: descriptors, paths, the working directory, mounts and file systems

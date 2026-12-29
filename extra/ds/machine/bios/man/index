@@ -1,6 +1,6 @@
 p	bios	bios.man		system	The machine's BIOS: what it does at the start, and how to flash a new one
 a	firmware	bios.man		system	The machine's BIOS: what it does at the start, and how to flash a new one
-a	boot	bios.man		system	The machine's BIOS: what it does at the start, and how to flash a new one
+a	rom	bios.man		system	The machine's BIOS: what it does at the start, and how to flash a new one
 h	What it is	bios.man	what-it-is	system	The machine's BIOS: what it does at the start, and how to flash a new one
 h	What it does	bios.man	what-it-does	system	The machine's BIOS: what it does at the start, and how to flash a new one
 h	/init/boot.cfg	bios.man	boot.cfg	system	The machine's BIOS: what it does at the start, and how to flash a new one

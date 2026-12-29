@@ -1,0 +1,76 @@
+name: dpt-format
+section: files
+summary: The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
+aliases: DPT, partition-uids, boot-header, /init/boot.cfg
+see: disk, dr-dpt, std::disk, calls-disks, boot, dfs
+---
+
+# What it is
+
+The Dragon Partition Table divides a disk into up to **40 partitions**. It's the first 4096 bytes of the disk; partitions start at `0x1000` or later. [[disk]] reads and changes it in DragonOS, `dtools new-dpt` and `read-dpt` on the host, [[std::disk]] in a program, `dr::dpt_*` in supervisor mode ([[dr-dpt]]).
+
+Partitions are numbered from 1 in everything a person sees (`disk0p2`, `dtools`, the kernel's third argument) and from 0 in the array.
+
+# The table
+
+Big endian.
+
+| Offset | | |
+|---|---|---|
+| `0x000` | `0xF1CA` | 2 bytes: there is a table |
+| `0x002` | Version | 2 bytes: major 0, minor 4 |
+| `0x004` | Count | 1 byte: how many partitions |
+| `0x005` | Reserved | 91 bytes |
+| `0x060` | Entries | 40 x 100 bytes |
+
+An entry:
+
+| Offset | Size | |
+|---|---|---|
+| `0x00` | 4 | Where the partition starts, in bytes from the disk's start |
+| `0x04` | 4 | Its size in bytes |
+| `0x08` | 2 | Flags: bit 0 *boot* (Drake lists it), bit 1 *init* (the BIOS looks for the boot loaders in it) |
+| `0x0A` | 16 | The uid: 16 random bytes (since 0.4) |
+| `0x1A` | 10 | Reserved |
+| `0x24` | 64 | The label, ending with a 0 |
+
+# Uids {#uids}
+
+Each partition has a uid, which names it wherever it is: on another disk, or after the partitions before it were removed. `/init/boot.cfg`, Drake's menus, the kernel's `root=` and `mount uid:...` use it. As text: `4df43a30-1a73-e0b6-1d60-27f273dc3a92`.
+
+A partition gets its uid when a table is written with it for the first time, by any of the tools (`WriteTable` included), and keeps it when it's moved, resized or labelled. A table from before 0.4 is read as it is, with no uids; written again, its partitions get them. `disk uid disk0p2` shows one.
+
+# The init partition and /init/boot.cfg {#boot-cfg}
+
+The BIOS looks for a partition with the *init* flag on the boot disk, and in it for `/init/boot.cfg`: the boot loaders it can start, a line each, by their partition's uid ([[boot]]):
+
+```text
+# /init/boot.cfg
+@loader [ "DragonOS", 4df43a30-1a73-e0b6-1d60-27f273dc3a92, /boot/drake/drake.drx ]
+@loader [ "Test system", 9a1c0e55-8d0b-4c1e-a3f2-55aa01b2c3d4, /boot/drake/drake.drx ]
+```
+
+The fields: a name, the partition's uid, the program's path in it. `#` starts a comment; a field in quotes may have commas and spaces (`\"` is a quote). `drake -i` writes it, its own Drake first ([[drake]]). A system from before Drake 0.5 has `/init/boot.img` instead, which the BIOS still starts.
+
+# The boot header {#boot-header}
+
+A partition that isn't DFS can still hold a raw kernel, if it starts with this header; Drake loads the 1 MiB after it at `0x01410000`:
+
+| Offset | | |
+|---|---|---|
+| `0x00` | `0xF1C4` | 2 bytes: this partition is bootable |
+| `0x02` | Reserved | 30 bytes |
+| `0x20` | The code | 1 MiB, raw |
+
+On a DFS partition the header isn't needed (DFS leaves those first bytes free, [[dfs]]). `PartitionInfo.boot_header` says whether one has it.
+
+# Making a disk, on the host
+
+```sh
+dtools new-vdisk disk.drd 134217728
+dtools new-dpt disk.drd -p 4194304 -l "Boot" -f boot -f init  -p 125825024 -l "System" -f boot
+dtools dfs disk.drd 1 mkfs --label Boot
+dtools dfs disk.drd 2 mkfs --label DragonOS
+```
+
+The partitions follow each other, so their sizes plus 4096 must fit the disk. In DragonOS, [[install]] does all of it.

@@ -1,0 +1,61 @@
+name: pipes
+section: system
+summary: Pipes: what one program writes, another reads (a | b)
+aliases: pipe, BrokenPipe
+see: Pipe, vfs, wingsh, std::fs::pipe, std::process
+---
+
+# What a pipe is
+
+[[Pipe]] (`std::fs::pipe`) gives two descriptors: what is written to the **write end** can be read from the **read end**, in the same order. Between them is a buffer of 4 KiB; there may be 64 pipes at once in the system.
+
+That's how the shell's `a | b` works: it makes a pipe, starts `a` with the write end as its stdout and `b` with the read end as its stdin (`Spawn`'s `Stdio` flag: [[calls-processes#spawn-s-flags]]), and closes its own copies of both ends.
+
+```sh
+ls /bin | less
+history | less
+```
+
+# Reading and writing
+
+| | |
+|---|---|
+| Reading, with something in the buffer | Gives what's there, up to the size asked for |
+| Reading an empty pipe | Waits until something is written. `WouldBlock` with `ReadFlags.NoWait` |
+| Reading, when no write end is open anywhere | 0, the end of the file, once the buffer is empty |
+| Writing, with room | Puts it in, and wakes a reader that waits |
+| Writing more than there is room for | Waits until readers have made room; returns when all of it is in |
+| Writing, when no read end is open anywhere | `BrokenPipe`. A write that had already put some in returns how much |
+
+An end stays open while any process has a descriptor of it: a child that got it shares it. So a reader sees the end only when *every* descriptor of the write end is closed, the one of the program that made the pipe too. Forgetting to close one is the usual reason a pipeline never ends.
+
+Nothing is polled: a `Read` wakes a writer that waits for room, a `Write` a reader, and a close both. A process that waits for a pipe shows as `pipe` in [[top]].
+
+# In a program
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var read_end: i32 = 0;
+    var write_end: i32 = 0;
+    if (std::fs::pipe(read_end, write_end) < 0)
+        return 1;
+    var io: std::Stdio;
+    io.out = write_end;                             // the child writes into the pipe
+    var args: std::Vector<std::String>;
+    args.push("/bin");
+    var pid: i32 = std::spawn("/bin/ls", args, io);
+    std::fs::close(write_end);                      // ours: or the reader never sees the end
+    var buffer: u8[256];
+    var n: i32 = std::fs::read(read_end, &buffer[0], 256);
+    while (n > 0) {
+        std::fs::write(1, &buffer[0], cast<u32>(n));
+        n = std::fs::read(read_end, &buffer[0], 256);
+    }
+    std::fs::close(read_end);
+    var code: i32 = 0;
+    std::wait(pid, code);
+    return code;
+}
+```

@@ -2,11 +2,12 @@
 # bin/ds-out/release. kernel/ is made by cmake/KernelPackage.cmake: in kernels/ the kernel, with its
 # version as the name, and "default", which says which one Drake starts (arc keeps the older kernels
 # too); and etc/: cmdline, the kernel's arguments, and the users' files: passwd, group, sudoers and login.cfg
-# (settings: arc never replaces one that was changed).
+# (settings: arc never replaces one that was changed); and man/, the kernel's man pages (the system, the
+# system calls and the files' formats).
 # The version is the one in core/version.ds (the build checks it); when the kernel was only compiled
 # again (a library changed), raise the number after the "-".
 package: kernel
-version: 0.13.0-1
+version: 0.13.0-2
 summary: DragonOS's kernel
 depends: drake
 install: kernel/kernels -> /boot/kernels
@@ -15,4 +16,5 @@ install: kernel/etc/passwd -> /etc/passwd
 install: kernel/etc/group -> /etc/group
 install: kernel/etc/sudoers -> /etc/sudoers
 install: kernel/etc/login.cfg -> /etc/login.cfg
+install: kernel/man -> /share/man/kernel
 after: drake -q -u

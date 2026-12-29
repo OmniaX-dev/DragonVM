@@ -1,0 +1,73 @@
+name: scheduler
+section: system
+summary: Who runs when: time slices, blocking and waking, several cores
+aliases: scheduling, multitasking, time-slice, cores, block-reasons
+see: processes, kernel-threads, faults, top, dr-cpu
+---
+
+# Taking turns
+
+One sub of the kernel decides who runs, `schedule()` (`sched/sched.ds`), and it never returns: it always ends by jumping into a thread. It runs when the running thread can't or shouldn't go on:
+
+- its slice is over: **30 ms**, 3 ticks of the 10 ms timer;
+- it blocked in a system call ([[#blocking]]);
+- it yielded (`Yield`), ended, or was stopped.
+
+Each time it:
+
+1. frees what ended threads and processes left behind;
+2. wakes the threads whose `Sleep`, or `FutexWait` with a time, is over;
+3. reads the keyboard (and acts on Ctrl+F1 and Ctrl+F2: [[foreground]]);
+4. wakes whoever waits for the serial port, the network, a host call, a line of the terminal or the screen, if what they wait for is there;
+5. puts the terminal's text on the screen, if it changed ([[/dev/tty]]);
+6. picks the next `Ready` thread after the current one, round robin over the thread table, or the idle loop;
+7. switches to it.
+
+Every ready thread gets the same share: a process with four busy threads gets four. One that waits a lot gives its time away, and gets the CPU soon after it wakes.
+
+## Switching
+
+What makes two threads different is a few registers: the permission map of its process, its user stack's bounds, the LibTable word (its process's library table), and its kernel stack. Then an `rti` from the frame on its kernel stack brings back its registers, its mode and its stack pointer. Two threads of one process differ only in their stacks.
+
+# Blocking and waking {#blocking}
+
+A system call that has to wait notes what for in its thread, makes it `Blocked`, and calls `schedule()`. Its code never goes on; the call's result is set by whatever wakes it, and the program sees its `int 0x40` return with it. The process's other threads go on.
+
+| Waiting for (`ProcessInfo.block`) | | Woken by |
+|---|---|---|
+| 1 `Sleep` | `Sleep` | Its time, checked at every `schedule()` |
+| 2 `Wait` | `Wait` | A child that ends, or stops (if asked) |
+| 3 `Key` | `ReadKey`, `ReadInput` | An event, for the foreground process; its time (`ReadInput`) |
+| 4 `Serial` | `Read` of `/dev/serial` | Bytes at the port |
+| 5 `Net` | `Read` of a request, `WaitInfo` | News on that request |
+| 6 `Tty` | `Read` of `/dev/tty` | A complete line, for the foreground process |
+| 7 `Host` | `Read`, `Write` of a host call | The host's program |
+| 8 `Pipe` | `Read`, `Write` of a pipe | The other end ([[pipes]]) |
+| 9 `Futex` | `FutexWait` | `FutexWake` on that word, or its time |
+| 10 `Join` | `ThreadJoin` | The end of that thread |
+| 11 `Video` | `WaitVSync`, `WaitDraw` | The screen's redraw, the GPU's fence |
+
+[[top]] shows them in its STATE column. Nothing waits by spinning: a thread that waits costs nothing.
+
+# The kernel isn't preempted
+
+The timer also comes while the kernel works. Then it only counts: nothing is switched. When the system call is done, it looks whether the slice is over, and calls `schedule()` then. So kernel code never sees its data change under it, and the price is that a long call (writing a megabyte to the disk) delays the others on that core.
+
+# Several cores {#several-cores}
+
+On a dragon2 with more than one core ([[dr-cpu]]), each core has its own idle thread and runs `schedule()` for itself: a `Ready` thread goes to whichever core looks first. The threads of one process may run on several cores at once.
+
+The kernel is still entered by **one core at a time**: a lock is taken at the start of each interrupt from user mode, and given back where the core leaves the kernel. Inside, everything is as on one core.
+
+- Ending or stopping a process that runs on another core is done there: the process is marked, and an interrupt between the cores (vector `0xF0`) makes that core look at it at once.
+- An idle core sleeps (`wfi`) until an interrupt; a thread that becomes `Ready` wakes one. Only core 0 looks at every tick: it reads the keyboard.
+- Each core has its process's library table in its core-local page.
+- A panic stops the other cores (vector `0xF1`).
+
+On a dragon1, or with one core, none of this costs anything.
+
+# Seeing it
+
+- [[top]]: each core's work, each process's and thread's, and what they wait for.
+- [[/dev/stat]]: the numbers top reads.
+- [[std::sys_info]]: the uptime, the processes, the memory.

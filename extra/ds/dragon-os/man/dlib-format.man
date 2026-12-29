@@ -1,0 +1,31 @@
+name: dlib-format
+section: files
+summary: The .dlib format: a compiled DScript library, with its code, its symbols and its interface
+aliases: DLB1, dlib-file
+see: dscript-static-libraries, drl-format, dsc, dscript-import
+---
+
+# What a .dlib is
+
+`dsc --lib` compiles a library into a `.dlib`: its code and data, what's needed to put them anywhere and connect them to programs and other libraries, and its **interface**, the declarations programs compile against (in place of header files). `#import("name")` reads it; programs link the parts they use ([[dscript-static-libraries]]). A shared library has a [[drl-format|.drl]] next to it, for running; the `.dlib` is still what compiling needs. `dtools dlib-interface <file>` prints the interface, on the host.
+
+DragonOS keeps them in `/lib` with the DRLs, for [[dsc]] in DragonOS.
+
+# The layout
+
+Big endian. `D L B 1` (`0x444C4231`), then each part in this order. A count, a number: a u32. A text or a byte array: a u32 length, then the bytes.
+
+| Part | | |
+|---|---|---|
+| image | bytes | The code and data, assembled at address 0 |
+| relocations | count, then offsets | The 32-bit words in the image that hold addresses inside it |
+| imports | count, then (offset, symbol) | Words that hold an address of another library's symbol |
+| exports | count, then (symbol, offset) | The library's labels and data: name to offset in the image |
+| init | number | The offset of the sub that initializes its globals (before `main`) |
+| dependencies | count, then texts | The libraries it imports, as its `#import`s name them |
+| interface | text | DScript: subs without bodies, structs, constants, enums, aliases, globals; inline subs, templates and constexpr subs with their bodies |
+| lines | count, then (line, file, source line, column change) | Where each interface line comes from, so that errors, hover and go-to-definition point at the library's own sources |
+| debug | count, then (address, size, text) | Optional: the disassembly, for the debugger |
+| pieces | count, then offsets | Optional: where the image can be cut (sorted, the first 0). `dsc` links only the pieces a program reaches; without them, the whole library |
+
+The optional parts may be missing at the end of the file. A relocation or an import outside the image makes the file invalid.

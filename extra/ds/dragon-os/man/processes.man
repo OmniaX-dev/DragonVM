@@ -1,0 +1,146 @@
+name: processes
+section: system
+summary: Processes: the table, how one starts and ends, scripts with #!, exit codes, zombies
+aliases: pid, exit-codes, zombies, shebang
+see: scheduler, kernel-threads, memory, calls-processes, std::process, top
+---
+
+# What a process is
+
+A process is a running program: its memory, its open files, its working directory, its environment, its user, and one or more threads that run its code ([[kernel-threads]]). The kernel keeps them in a table of **256 processes** (and **512 threads**, of all of them together); [[top]] shows them.
+
+Each has a **pid**, a number that is never used twice while the machine runs: pids and thread ids come from one count, so the first thread's id is the process's pid. Process 1 is [[dinit]]; pid 0 is the idle loop, which runs when nothing else can, and isn't in the table.
+
+| A process has | |
+|---|---|
+| A pid, a parent, a name | The name is its program's file name |
+| An address space | Its permission map and its memory regions ([[memory]]) |
+| Threads | The first one starts at its program's entry; more with `ThreadStart` |
+| 32 descriptors | 0, 1 and 2 are stdin, stdout and stderr ([[vfs]], [[/dev/tty]]) |
+| A working directory | From its parent; `std::fs::set_cwd` changes it |
+| An environment | From its parent, at most 4096 bytes ([[std::env]]) |
+| Its ids | Real and effective uid and gid, up to 8 other groups, a umask ([[permissions]]) |
+| A random generator | Its own: `Random`, seeded from the host's entropy |
+| Its libraries | Its library table, and its own copies of their variables ([[dynamic-linking]]) |
+| A palette, a last frame | What the screen shows while it's in the [[foreground]] |
+
+# Its life
+
+```text
+          Spawn               picked               Exit, Kill, a fault
+  New ----------> Ready <------------> Running ---------------------> Zombie --> gone
+                    ^    slice is over    |                            until the parent
+                    |                     | Sleep, Wait, Read...       has called Wait
+                    +----- Blocked <------+
+                   what it waited for came
+```
+
+These are the states `ProcessList` gives ([[std::ProcessInfo]]). `Ready`, `Running` and `Blocked` are really its threads': a process with several shows `Running` if one runs, else `Ready` if one could, else `Blocked`, with what it waits for ([[scheduler#blocking]]). Being **stopped** (Ctrl+F1, `Stop`) is apart from these: its state stays, and its threads aren't picked until `Resume`.
+
+# Starting one {#spawn}
+
+A process starts from a program file, never as a copy of another: [[Spawn]] (`std::spawn`). Before anything is started, Spawn checks:
+
+- the flags, and the descriptors that `SpawnFlags.Stdio` names ([[calls-processes#spawn-s-flags]]);
+- that the caller may give the child the [[foreground]], if it asks to;
+- the path (at most 255 characters, made absolute), an `x` on each directory along it and on the file itself (root too: a file with no `x` at all doesn't run) ([[permissions]]);
+- at most 128 arguments, 16 KiB together;
+- a `#!` line ([[#scripts]]).
+
+Then the kernel, in order, and undoing it all when a step fails:
+
+1. reads the program into new pages (as the kernel: a program may run without `r`, `0711`);
+2. relocates a [[drx-format|DRX1]] where it is, or has the dynamic linker load a DRX2's libraries and connect them ([[dynamic-linking]]);
+3. builds the permission map: the program may read and write its image, its stack and its copies of library data, read the libraries' code and the trampoline page; nothing else, no device;
+4. copies the arguments to the top of the new stack;
+5. builds a frame on its kernel stack as if it had been interrupted before its first instruction, in user mode. It's `Ready`: its first run is like any other.
+
+The child gets its parent's real ids, groups and umask; a setuid or setgid program gets its file's owner or group as its effective ids. It gets the parent's environment and working directory, and its stdin, stdout and stderr: the parent's own, or the ones it named. No other descriptor goes to a child.
+
+`argv` is what the parent passed, and nothing else: **the program's own name isn't in it**, so `argv[0]` is the first argument and `argc` may be 0.
+
+## Scripts: #! {#scripts}
+
+A file that starts with `#!` is a script: the program named on that line runs instead, with the script's path as its first argument, then the arguments Spawn was given.
+
+```text
+/home/dragon/hello.w:   #!/bin/wingsh
+                        echo Hello
+./hello.w a b           runs /bin/wingsh /home/dragon/hello.w a b
+```
+
+The line may have one argument after the program, which then comes first; everything after the program's name is that one argument, spaces included, as on Linux. The script's path is made absolute; the program's may be relative to the caller's working directory.
+
+| | |
+|---|---|
+| The script has no `r` for the caller (its interpreter reads it as the caller) | `Denied` |
+| The program on the line has no `x` | `Denied` |
+| The line is longer than 128 bytes | `TooLong` |
+| `#!` with nothing after it | `NotAFile` |
+| The program isn't there | `NotFound` |
+| The program is a script too | Refused as any file that isn't a program (`InvalidMagic`): scripts don't start each other in a circle |
+
+A `\r` before the line's end is dropped.
+
+## The trampoline {#the-trampoline}
+
+One page every process may read, written by the kernel when it starts. A program starts there:
+
+```text
+    push argc
+    push argv
+    push 2
+    call entry              # the program's start: libraries, global constructors, main
+    mov R8, RV
+    mov R9, 0x0010          # Exit(what main returned)
+    int 0x40
+```
+
+So `return 3` from `main` ends the process with exit code 3. Threads start at a second copy that ends with `ThreadExit`. The page also holds the idle loop, the LibTable word ([[dynamic-linking#how-library-code-finds-its-data]]) and, on a dragon2, the atomics for user code ([[kernel-threads#atomics]]).
+
+# Ending one
+
+However a process ends (`Exit`, returning from `main`, `Kill`, a fault in any of its threads, Ctrl+F2, its last thread ending), the kernel:
+
+1. ends its threads: those that wait stop waiting, and one that runs on another core is ended there (that core gets an interrupt);
+2. closes its files (a pipe's end, the screen it owned: [[/dev/video]] goes back to nobody);
+3. gives the foreground back to its parent, if it had it;
+4. takes it away from its libraries, and frees all its memory (its last kernel stack a moment later);
+5. gives its children to process 1;
+6. hands its exit code to its parent, if that waits for it (`Wait`); otherwise it stays a **zombie**, only an exit code in the table, until its parent asks. A child whose parent ended is waited for by dinit.
+
+Process 1 ending is a [[faults#panics|panic]]: `init exited`.
+
+## Exit codes {#exit-codes}
+
+| Code | |
+|---|---|
+| 0 and up | What `main` returned, or `exit` was given. 0: all went well |
+| 128 + n | Ended by fault n ([[faults]]): 128 division by zero, 129 invalid instruction, 130 privileged instruction, 131 access violation, 132 stack overflow, 133 general fault |
+| 134 | A failed `assert` (libstd ends the program with it) |
+| -100 | Ctrl+F2 (`ProcessErrors.Terminated`) |
+| Any | What `Kill` was given |
+
+wingsh shows the last one in `$?`.
+
+# Stopping, resuming, killing
+
+`Stop`, `Resume` and `Kill` take a pid. Kill and Stop need a process that is the caller itself or one of its descendants, and the same user (its real or effective uid is the target's real or effective one); Resume needs only a descendant. Process 1 can't be killed. Ctrl+F1 and Ctrl+F2 do the same to the [[foreground]] process.
+
+A stopped process keeps everything; a thread of it blocked in `ReadKey` wakes with `Interrupted` (libstd's `read_key` asks again after the resume). Its parent learns of the stop from a `Wait` that asked for it: that's how a shell knows a job was suspended.
+
+# Limits
+
+| | |
+|---|---|
+| Processes | 256 (zombies count) |
+| Threads, of all processes | 512 |
+| Descriptors of a process | 32 |
+| Open files of the system | 512 |
+| A stack | 64 KiB; a thread's as `ThreadStart` asks, up to 1 MiB |
+| Arguments | 128, together 16 KiB |
+| A path | 255 characters |
+| Memory regions of a process | 256 |
+| A process's name | 31 characters |
+
+They're constants at the top of `sched/process.ds`, `sched/sched.ds` and `fs/file.ds`.

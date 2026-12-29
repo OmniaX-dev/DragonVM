@@ -2,7 +2,7 @@ name: std::fs
 section: library
 summary: Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
 aliases: fs, files, filesystem
-see: std::fs::Path, std::io, std::disk, std::users, std::errors, dr-fs
+see: std::fs::Path, std::io, std::disk, std::users, std::errors, vfs, permissions, calls-files, dfs, dr-fs
 ---
 
 # Files

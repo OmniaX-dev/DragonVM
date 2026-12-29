@@ -1,0 +1,53 @@
+name: kernel-threads
+section: system
+summary: Threads in the kernel: what they share, how they start and end, futexes and atomics
+aliases: futex, futexes, atomics, tid
+see: std::thread, calls-threads, processes, scheduler
+---
+
+# What a thread is
+
+Since kernel 0.11.0 a process may have more than one thread. They share everything that is the process's: its memory, its descriptors, its working directory, its libraries, its user. Each has its own registers, its own stack (with a forbidden page under it), and its own kernel stack. Programs use them through libstd: [[std::thread]] (`std::Thread`, `Mutex`, `CondVar`, `Atomic`).
+
+| | |
+|---|---|
+| A thread blocks (`Sleep`, `Read`, `Wait`, `ReadKey`...) | Only that thread waits; the others go on |
+| `Exit`, returning from `main` | The process ends, with all its threads, wherever they run |
+| A fault in any thread | The process ends with 128 + the fault ([[faults]]) |
+| `Kill`, Ctrl+F2 | The process ends |
+| `Stop`, Ctrl+F1 | None of its threads run until `Resume` |
+| A thread returns from its sub, or calls `ThreadExit` | Only that thread ends; its exit code waits for `ThreadJoin`. The last one ends the process, with its code |
+
+On a dragon2 with several cores they really run at the same time; on a dragon1 they take turns as processes do ([[scheduler]]).
+
+# Starting and ending
+
+[[ThreadStart]]`(entry, a, b, stack_size)` takes a free slot of the thread table (512 for the whole system), gives the thread a stack, zeroed (64 KiB, or what it asks, up to 1 MiB), and a kernel stack, and builds a frame so that its first run starts at the trampoline page: that calls `entry(a, b)`, and `ThreadExit` with what it returns. Its tid comes from the same count as the pids: a tid is never another process's pid, and the first thread's tid is the pid.
+
+A thread that ended keeps its slot (`Ended`) until [[ThreadJoin]] takes its exit code, or [[ThreadDetach]] says nobody will. Its stack goes back to the process as soon as it ends. Only one thread may join a given one; a thread can't join itself.
+
+# Futexes {#futexes}
+
+A thread that waits for another mustn't use the CPU meanwhile. [[FutexWait]]`(address, value, ms)` looks at the word at `address` and, if it still holds `value`, makes the thread wait on it; [[FutexWake]]`(address, n)` wakes up to `n` of the threads that wait on that word. The look and the wait are one step (the kernel isn't entered twice at once), so a wake that comes after the word changed can't be lost. If the word isn't `value` any more, `FutexWait` returns `WouldBlock` at once: the caller looks again. With `ms`, it gives up with `TimedOut`.
+
+The words may be anywhere the process may write, unaligned too.
+
+libstd's `Mutex` is such a word: 0 free, 1 taken, 2 taken and maybe waited for. Taking a free one is one compare-and-swap in user mode, without a system call; only a thread that finds it taken calls `FutexWait`, and only an unlock that finds 2 calls `FutexWake`. `CondVar` is a counter that `notify` raises before `FutexWake`.
+
+# Atomics {#atomics}
+
+User code changes those words with the dragon2's atomic instructions (`cas`, `xchg`, `xadd`). libstd is built for a dragon1, so it can't have them itself: the kernel copies the three into the trampoline page on a dragon2, and [[Atomic]]'s operation 0 says where they are. On a dragon1 it says 0, and libstd asks `Atomic` itself for each operation (one core, interrupts off: nothing comes between).
+
+| | dragon2 | dragon1 |
+|---|---|---|
+| A `Mutex` that is free | a call into the trampoline page | two system calls (lock, unlock) |
+| A `Mutex` that is taken | `FutexWait` | `FutexWait` |
+| `malloc`, `free` | locked once the program started a thread | the same |
+
+A program that never starts a thread makes none of these calls.
+
+# Where they show
+
+- `ProcessInfo.threads`: how many a process has; [[top]]'s THR column.
+- [[/dev/stat]]: a `thread` line for each thread of a process that has more than one.
+- `ThreadId` (`std::Thread::current_id`): the calling thread's tid.

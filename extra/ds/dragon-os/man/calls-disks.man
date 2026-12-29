@@ -1,0 +1,77 @@
+name: calls-disks
+section: calls
+summary: The system calls of disks: DiskInfo, ReadTable, WriteTable, Format, SetBootDisk, DiskRead, DiskWrite
+see: syscalls, disk, std::disk, dpt-format, dfs, install
+---
+
+# The calls
+
+What a program needs to prepare a disk: [[disk]] and [[install]] use them, through [[std::disk]]. Disks are numbered from 0, partitions from 1 (`disk0p2`); the table's format: [[dpt-format]].
+
+They never touch what's in use: a mounted partition can't be formatted, a new table must leave it as it is, and `DiskWrite` doesn't write there (`Busy`). Everything else on a disk is the caller's to lose. `DiskInfo` and `ReadTable` are anyone's; the others are **root's** (`NotPermitted`): a disk's bytes are every file's, whatever their permissions. The kernel keeps no copy of a table: the next call reads it again.
+
+@ DiskInfo: The machine's disks, one by one
+
+```text
+0x0A00  DiskInfo(index, disk::Info*) -> 1, or 0 past the last
+```
+
+`std::disk::Info`: its number, its size, whether it's read-only, whether the machine started from it, whether it has a table, how many partitions and how many of them are mounted, whether the BIOS looks at it first. libstd: [[std::disk::list]], [[std::disk::get_info]].
+
+@ ReadTable: A disk's partitions
+
+```text
+0x0A01  ReadTable(disk, disk::Partition*, capacity) -> how many there are
+```
+
+The first `capacity` entries (at most 40) are copied, in their order (the first is partition 1). `std::disk::Partition`: start and size in bytes, flags (`Boot` 1, `Init` 2), uid, label. `NoDisk`: no such disk; `NoPartition`: it has no table. libstd: [[std::disk::read_table]].
+
+@ WriteTable: Writes a disk's partition table
+
+```text
+0x0A02  WriteTable(disk, disk::Partition*, count) -> 0
+```
+
+A new table, `count` partitions (at most 40: `TooMany`) in this order. What is in the partitions stays where it is on the disk: moving a partition's start doesn't move its bytes. A partition without a uid gets one. One that becomes bootable gets the boot header.
+
+| Error | |
+|---|---|
+| `Busy` | A mounted partition would change: its number, start or size |
+| `InvalidArgument` | Partitions that overlap, or aren't on the disk (the first can start at `0x1000`) |
+| `NoSpace` | They don't fit the disk |
+| `TooLong` | A label of 64 bytes or more |
+| `ReadOnly` | A read-only disk |
+
+libstd: [[std::disk::write_table]], [[std::disk::add_partition]].
+
+@ Format: Makes an empty DFS in a partition
+
+```text
+0x0A03  Format(source, label, block_size, bytes_per_inode) -> 0
+```
+
+`source` is `disk1p2`; it loses everything it had. `label` may be null (at most 16 bytes). `block_size`: 512, 1024, 2048 or 4096 (0: 4096). `bytes_per_inode`: room for a file or a directory for each so many bytes (0: 16384). `Busy`: it's mounted; `Invalid`: too small, or no such block size; `NoPartition`, `NoDisk`, `ReadOnly`. The format: [[dfs]]. libstd: [[std::disk::format]].
+
+@ SetBootDisk: The disk the BIOS looks at first
+
+```text
+0x0A04  SetBootDisk(disk) -> 0
+```
+
+From the next start on: the CMOS's `BootDisk`. If that disk has no system, the BIOS takes the next one that has. `NoDisk`. libstd: [[std::disk::set_boot_disk]].
+
+@ DiskRead: Reads a disk's bytes
+
+```text
+0x0A05  DiskRead(disk, address, buffer, size) -> size
+```
+
+From any place: for programs that look at a file system, or move one. Also of what is mounted (its files may change meanwhile). `InvalidArgument`: past the disk's end. Since kernel 0.7.0. libstd: [[std::disk::read]].
+
+@ DiskWrite: Writes a disk's bytes
+
+```text
+0x0A06  DiskWrite(disk, address, data, size) -> size
+```
+
+Not into the partition table (`InvalidArgument`: that's `WriteTable`'s), nor a mounted partition (`Busy`), nor a read-only disk (`ReadOnly`). Since kernel 0.7.0. libstd: [[std::disk::write]].

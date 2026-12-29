@@ -1,0 +1,207 @@
+name: calls-processes
+section: calls
+summary: The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
+see: syscalls, processes, std::process, std::users, std::env
+---
+
+# The calls
+
+The arguments go in `R8`, `R7`, `R6`, `R5`, the number in `R9`, the result comes in `RV` ([[syscalls]]). What the calls do to processes: [[processes]].
+
+@ Exit: Ends the process, with an exit code
+
+```text
+0x0010  Exit(code)
+```
+
+Doesn't return. The process ends, all its threads wherever they run, and its parent gets `code` from `Wait` ([[processes#exit-codes]]). Returning from `main` is the same: the trampoline calls `Exit` with what `main` returned.
+
+libstd: [[std::exit]].
+
+@ Print: Prints a text on the screen, whatever stdout is
+
+```text
+0x0011  Print(text, newline) -> 0
+```
+
+`text` ends with a 0, and is at most 511 bytes (`TooLong`); `newline` 1 adds a `\n`. It goes to the terminal's text, wherever the process's fd 1 points: for messages that must be seen. libstd's `print` writes to fd 1 instead.
+
+@ GetPid: The caller's pid
+
+```text
+0x0100  GetPid() -> pid
+```
+
+libstd: [[std::get_pid]].
+
+@ GetParentPid: The caller's parent's pid
+
+```text
+0x0101  GetParentPid() -> pid
+```
+
+0 for process 1. A process whose parent ended has 1 as its parent. libstd: [[std::get_parent_pid]].
+
+@ Yield: Gives the rest of the slice to the others
+
+```text
+0x0102  Yield() -> 0
+```
+
+The thread is `Ready` again at once, behind the others. libstd: [[std::yield]].
+
+@ Spawn: Starts a program as a new process
+
+```text
+0x0103  Spawn(path, argc, argv, flags) -> pid
+```
+
+| | |
+|---|---|
+| `path` | The program, or a `#!` script ([[processes#scripts]]). Relative: from the working directory |
+| `argc`, `argv` | The arguments: an array of `argc` addresses of texts. At most 128, 16 KiB together. The program's own name isn't one of them |
+| `flags` | `std::SpawnFlags` ([[#spawn-s-flags]]) |
+
+The new process's pid; it is `Ready`, and starts with its parent's environment, working directory, ids and stdio ([[processes#spawn]]).
+
+| Error | |
+|---|---|
+| `NotFound`, `NotDir`, `PathTooLong` | The path |
+| `Denied` | No `x` on the program or a directory on the way; a script without `r` |
+| `TooMany` | More than 128 arguments; no free process slot |
+| `InvalidArgument` | Unknown flags |
+| `BadHandle`, `NotSupported` | A descriptor of `Stdio` that isn't open, or can't be given |
+| `NotPermitted` | `Foreground` from a process that may not give it |
+| `TooLong`, `NotAFile` | A `#!` line that's too long, or empty |
+| `ExecErrors` | Not a program (`InvalidMagic`, `FileTooSmall`...), or its libraries ([[dynamic-linking]]) |
+| `NoMemory` | No room for it |
+
+libstd: [[std::spawn]], with [[std::Stdio]].
+
+## Spawn's flags {#spawn-s-flags}
+
+| Bits | `std::SpawnFlags` | |
+|---|---|---|
+| 0 | `Foreground` | The child starts in the [[foreground]]. The caller must be the screen's owner, or the foreground process |
+| 1 | `Stdio` | The child's fd 0, 1 and 2 are the caller's descriptors in the bits below. Without it: the caller's own 0, 1 and 2 |
+| 8-15 | | The descriptor for the child's stdin |
+| 16-23 | | for its stdout |
+| 24-31 | | for its stderr |
+
+A file, `/dev/tty`, a pipe's end and the text devices can be given; another device is `NotSupported`, a closed descriptor `BadHandle`.
+
+@ Wait: Waits for a child to end, or to stop
+
+```text
+0x0104  Wait(pid, code*, stopped*) -> pid
+```
+
+`pid` -1 waits for any child. When one has ended, its exit code goes to `code` (may be null), the child is gone from the table, and its pid is the result. With `stopped` not null, a child that was stopped (Ctrl+F1, `Stop`) also counts, once: `*stopped` is 1 then (and `*code` 0), 0 for one that ended. A zombie is collected at once; otherwise the thread waits.
+
+`NoChild`: no child of the caller matches. libstd: [[std::wait]].
+
+@ Sleep: Waits a number of milliseconds
+
+```text
+0x0105  Sleep(ms) -> 0
+```
+
+Only the calling thread waits, at least `ms` milliseconds (at most about 24.8 days); 0 returns at once. libstd: [[std::sleep]], [[std::time::sleep]].
+
+@ Kill: Ends a process
+
+```text
+0x0106  Kill(pid, code) -> 0
+```
+
+As if `pid` had called `Exit(code)`. The caller itself (doesn't return), or one of its descendants that runs as the same user (root: any of them). One that already ended: 0.
+
+`NoProcess`: no such process. `NotPermitted`: process 1, not a descendant, another user. libstd: [[std::kill]].
+
+@ Stop: Stops a process until Resume
+
+```text
+0x0107  Stop(pid) -> 0
+```
+
+None of its threads run until `Resume`; it keeps everything. A thread of it waiting for a key wakes with `Interrupted`. Its parent learns of it from a `Wait` that asks for stops; if it was in the foreground, its parent is again. The same rule as `Kill`: itself, or a descendant of the same user, not process 1. `NoProcess`: none, or a zombie. libstd: [[std::stop]].
+
+@ Resume: Lets a stopped process go on
+
+```text
+0x0108  Resume(pid) -> 0
+```
+
+0 also if it wasn't stopped. The caller itself or a descendant, of any user: a shell's `fg` brings back what it started under `sudo`. The foreground doesn't change: `fg` is `SetForeground`, `Resume`, `Wait`. libstd: [[std::resume]].
+
+@ GetCwd: The working directory
+
+```text
+0x0109  GetCwd(buffer, size) -> length
+```
+
+The absolute path, with its 0. `TooLong` if it doesn't fit: 256 bytes always do. libstd: [[std::fs::get_cwd]].
+
+@ SetCwd: Changes the working directory
+
+```text
+0x010A  SetCwd(path) -> 0
+```
+
+An existing directory (`NotDir`), with an `x` for the caller (`Denied`). Relative: from the old one. The children started after get it. libstd: [[std::fs::set_cwd]].
+
+@ GetEnv: The environment, as one block
+
+```text
+0x010B  GetEnv(buffer, size) -> the block's size
+```
+
+The block is the variables' texts (`NAME=value`) one after the other, each with its 0. It's copied only when all of it fits; `size` 0 asks only for the size. libstd: [[std::env::get]], [[std::env::list]].
+
+@ SetEnv: Replaces the environment
+
+```text
+0x010C  SetEnv(block, size) -> 0
+```
+
+The whole block, as `GetEnv` gives it; size 0: no variables. At most 4096 bytes (`TooLong`), ending with a 0 (`InvalidArgument`). Only the caller's: its children started later copy it. libstd: [[std::env::set]], [[std::env::unset]].
+
+@ GetIds: The caller's user, groups and umask
+
+```text
+0x010D  GetIds(Ids*) -> 0
+```
+
+`std::Ids`: the real uid and gid, the effective ones, the umask, and the other groups (count and up to 8). libstd: [[std::users::ids]], [[std::users::uid]], [[std::users::euid]].
+
+@ SetIds: Becomes another user
+
+```text
+0x010E  SetIds(uid, gid) -> 0
+```
+
+Sets the real and the effective ids, both; `std::KeepId` (`0xFFFFFFFF`) leaves one as it is. Root may give itself any; another process only one of its own real or effective ids (a setuid program going back to who started it): `NotPermitted`. Above `0xFFFF`: `InvalidArgument`. Done as root, it can't be undone. libstd: [[std::users::set_ids]].
+
+@ SetGroups: Sets the caller's other groups
+
+```text
+0x010F  SetGroups(u16* gids, count) -> 0
+```
+
+Root only (`NotPermitted`); at most 8 (`TooMany`). libstd: [[std::users::set_groups]].
+
+@ SetUmask: Sets what's taken away from new files' permissions
+
+```text
+0x0110  SetUmask(mask) -> the old one
+```
+
+`mask & 0777`: `022` makes files `0644` and directories `0755`. Its children get it. libstd: [[std::users::set_umask]].
+
+@ ProcessIds: Another process's user, groups and umask
+
+```text
+0x0111  ProcessIds(pid, Ids*) -> 0
+```
+
+As `GetIds`, for any process (anyone may look: [[top]]'s USER column); a zombie's are still there. `NoProcess`: none. Since kernel 0.13.0. libstd: [[std::users::process_ids]].

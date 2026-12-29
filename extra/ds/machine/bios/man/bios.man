@@ -1,8 +1,8 @@
 name: bios
 section: system
 summary: The machine's BIOS: what it does at the start, and how to flash a new one
-aliases: firmware, boot
-see: flash, drake, disk, reboot
+aliases: firmware, rom
+see: boot, flash, drake, disk, reboot
 ---
 
 # What it is

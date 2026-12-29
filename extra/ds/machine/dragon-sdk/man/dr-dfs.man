@@ -2,7 +2,7 @@ name: dr-dfs
 section: library
 summary: dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
 aliases: dfs-sdk
-see: dragon-sdk, dr-fs, dr-dpt
+see: dragon-sdk, dr-fs, dr-dpt, dfs, dpt-format
 ---
 
 # dr::dfs

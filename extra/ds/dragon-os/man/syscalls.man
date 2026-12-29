@@ -1,0 +1,93 @@
+name: syscalls
+section: calls
+summary: How a system call works, and every call with its number
+aliases: system-calls, int-0x40, call-numbers, NoSuchCall
+see: calls-processes, calls-files, calls-devices, calls-threads, calls-system, calls-disks, std::SystemCalls, std::syscall4
+---
+
+# How a call is made
+
+A system call is how a program asks the kernel for something it can't do itself. Programs normally use libstd, whose subs are thin wrappers with real types; this is what's below, for a runtime of your own, or a call that libstd doesn't wrap.
+
+The program puts the call's number and up to four arguments in registers, and raises interrupt `0x40`, the only one a program may raise:
+
+| Register | |
+|---|---|
+| `R9` | The call's number |
+| `R8`, `R7`, `R6`, `R5` | The arguments, in this order |
+| `RV` | The result, after the `int` |
+
+```text
+    mov R9, 0x0105          # Sleep
+    mov R8, 500             # 500 ms
+    int 0x40
+```
+
+All other registers keep their values. In DScript, `std::syscall4` does it, with the numbers in `std::SystemCalls`:
+
+```ds
+var r: i32 = std::syscall4(std::SystemCalls.Open, cast<u32>("/etc/passwd"), std::fs::OpenMode.Read);
+if (r < 0)
+    std::out.println(std::error_name(r));
+```
+
+# Results
+
+The result is an `i32`. **0 or more is success**: a descriptor, a count, a pid, or just 0. **Below 0 is an error**, from the one table of codes ([[std::errors]]): `std::error_name(r)` names it.
+
+The exceptions are calls whose answer may be any 32-bit value, and that can't fail: `RandomEntropy`, `TimeMillis`, `TimeCycles`, `TimeUnix`: read them as a `u32`. (`Random` gives 31 bits, `RandomF32` the bits of an `f32`.)
+
+An unknown number gives `NoSuchCall`: that's how a program finds out that the kernel is older than the call.
+
+# Pointers {#pointers}
+
+The kernel checks every address it's given against the caller's permission map: could the program itself read those bytes, or write them? If not, the call gives `BadAddress`, and nothing was done. So a program can't make the kernel read or write in its place.
+
+Paths and other texts are copied into the kernel first (a path at most 255 characters: `PathTooLong`); larger things, like a `Read`'s buffer, are used where they are.
+
+# Waiting, and the time it takes
+
+A call that has to wait (`Sleep`, `Wait`, `Read` of a pipe, the terminal or a request...) blocks only the calling thread; the result comes when it wakes ([[scheduler#blocking]]). The kernel isn't preempted while it works on a call, so a long one (a megabyte to the disk) is one piece. Entering and leaving the kernel saves and restores every register: reading or writing a few KiB at once is far cheaper than a byte at a time.
+
+# Every call
+
+The high byte of a number is its group, the low byte the call. Each name is an entry: `man Spawn`.
+
+| Group | Calls | Page |
+|---|---|---|
+| `0x00` | [[Exit]], [[Print]] | [[calls-processes]] |
+| `0x01` | [[GetPid]], [[GetParentPid]], [[Yield]], [[Spawn]], [[Wait]], [[Sleep]], [[Kill]], [[Stop]], [[Resume]], [[GetCwd]], [[SetCwd]], [[GetEnv]], [[SetEnv]], [[GetIds]], [[SetIds]], [[SetGroups]], [[SetUmask]], [[ProcessIds]] | [[calls-processes]] |
+| `0x02` | [[AllocPages]], [[FreePages]] | [[calls-system]] |
+| `0x03` | [[ReadKey]], [[ReadInput]] | [[calls-devices]] |
+| `0x04` | [[Open]], [[Close]], [[Read]], [[Write]], [[Seek]], [[Truncate]], [[FStat]], [[Stat]], [[Ioctl]], [[Pipe]] | [[calls-files]] |
+| `0x05` | [[OpenDir]], [[ReadDir]], [[MakeDir]], [[Remove]], [[Rename]], [[Link]], [[StatFs]], [[SetAttributes]], [[Mount]], [[Unmount]], [[MountInfo]], [[PartitionInfo]], [[SetOwner]] | [[calls-files]] |
+| `0x06` | [[SysInfo]], [[ProcessList]], [[Restart]] | [[calls-system]] |
+| `0x07` | [[NetOpen]] | [[calls-devices]] |
+| `0x08` | [[HashOpen]], [[Verify]] | [[calls-devices]] |
+| `0x09` | [[ClipboardCopy]], [[ClipboardFetch]], [[ClipboardPaste]] | [[calls-devices]] |
+| `0x0A` | [[DiskInfo]], [[ReadTable]], [[WriteTable]], [[Format]], [[SetBootDisk]], [[DiskRead]], [[DiskWrite]] | [[calls-disks]] |
+| `0x0B` | [[HostOpen]] | [[calls-devices]] |
+| `0x0C` | [[ThreadStart]], [[ThreadExit]], [[ThreadJoin]], [[ThreadDetach]], [[ThreadId]], [[FutexWait]], [[FutexWake]], [[Atomic]] | [[calls-threads]] |
+| `0x10` | [[Random]], [[RandomF32]], [[SeedRandom]], [[RandomEntropy]] | [[calls-system]] |
+| `0x11` | [[TimeMillis]], [[TimeCycles]], [[TimeUnix]] | [[calls-system]] |
+
+# Errors that any call may give
+
+| Error | When |
+|---|---|
+| `BadAddress` | A pointer the program itself couldn't use that way |
+| `BadHandle` | Not an open descriptor of the process |
+| `InvalidArgument` | Flags or a value the call doesn't know |
+| `TooMany` | A table is full: 32 descriptors, 512 open files, 256 processes, 512 threads, 8 requests, 4 host calls, 16 hashes, 64 pipes, a second reader of the keyboard |
+| `NoMemory` | No run of free pages long enough |
+| `PathTooLong` | A path of 256 characters or more, also once made absolute |
+| `Denied` | The file's permissions ([[permissions]]) |
+| `NotPermitted` | Something only root, the foreground process, or an ancestor may do |
+| `NoSuchCall` | A number the kernel doesn't know |
+
+# Adding a call
+
+1. A number in `core/syscall.ds` and a case in `on_syscall`, which calls a sub of the part of the kernel it belongs to. Keep to the groups.
+2. In that sub, **check every pointer** with `proc::user_readable` or `proc::user_writable`, over its whole size, before using it: the kernel runs in supervisor mode, and nothing else stops it.
+3. If it must wait: note what for, and `proc::block_current(reason)`. Whatever wakes it calls `proc::wake(t, result)`.
+4. The number in `std::SystemCalls` (libstd's `os/syscall.ds`), a wrapper with real types in libstd, and its entry in these pages. Structs that both sides use go to libcore's `system.ds`.

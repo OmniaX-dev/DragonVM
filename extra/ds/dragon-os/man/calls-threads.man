@@ -1,0 +1,88 @@
+name: calls-threads
+section: calls
+summary: The system calls of threads: ThreadStart, ThreadJoin, the futexes, Atomic
+see: syscalls, kernel-threads, std::thread
+---
+
+# The calls
+
+Since kernel 0.11.0; an older one gives `NoSuchCall`. What threads are: [[kernel-threads]]. Programs use [[std::thread]] (`std::Thread`, `Mutex`, `CondVar`, `Atomic`).
+
+@ ThreadStart: Starts a thread in the caller's process
+
+```text
+0x0C00  ThreadStart(entry, a, b, stack_size) -> tid
+```
+
+The new thread is `Ready`, and runs `entry(a, b)`: what that returns is its exit code. `stack_size` in bytes, rounded up to pages; 0: 64 KiB, as the first thread's; at most 1 MiB (`InvalidArgument`). `BadAddress`: `entry` isn't in the process's memory. `TooMany`: 512 threads in the system, or no room for another stack region. `NoMemory`. libstd: [[std::Thread::start]], [[std::Thread::start_with]].
+
+@ ThreadExit: Ends the calling thread
+
+```text
+0x0C01  ThreadExit(code)
+```
+
+Doesn't return. The code waits for a `ThreadJoin`, unless the thread is detached. The process's last thread: the process ends, with `code`. libstd: [[std::Thread::exit]].
+
+@ ThreadJoin: Waits for a thread to end
+
+```text
+0x0C02  ThreadJoin(tid, code*) -> 0
+```
+
+Waits until thread `tid` of the caller's process ends, and gives its exit code (`code` may be null); its slot is free then. Once per thread.
+
+| Error | |
+|---|---|
+| `NoProcess` | No such thread in the process, or it was joined |
+| `InvalidArgument` | The caller itself, or a detached thread |
+| `TooMany` | Another thread already joins it |
+
+libstd: [[std::Thread::join]].
+
+@ ThreadDetach: Says nobody will join a thread
+
+```text
+0x0C03  ThreadDetach(tid) -> 0
+```
+
+The thread is freed as soon as it ends (at once, if it has). libstd: [[std::Thread::detach]].
+
+@ ThreadId: The calling thread's tid
+
+```text
+0x0C04  ThreadId() -> tid
+```
+
+The first thread's tid is the pid. libstd: [[std::Thread::current_id]].
+
+@ FutexWait: Sleeps while a word holds a value
+
+```text
+0x0C05  FutexWait(address, expected, ms) -> 0
+```
+
+If the word at `address` still is `expected`, the thread sleeps until a `FutexWake` on that address (0), or `ms` milliseconds (not 0: `TimedOut`). `WouldBlock`: the word isn't `expected` (it changed since the caller looked). The look and the sleep are one step: a wake can't come in between. Any address the process may read, unaligned too. libstd: `std::Mutex`, `std::CondVar` ([[kernel-threads#futexes]]).
+
+@ FutexWake: Wakes threads that sleep on a word
+
+```text
+0x0C06  FutexWake(address, count) -> how many woke
+```
+
+Up to `count` threads sleeping on `address`, of any process (a word in shared memory works too).
+
+@ Atomic: Atomic operations, for a CPU without them
+
+```text
+0x0C07  Atomic(op, address, a, b) -> what the word was
+```
+
+| `op` | | |
+|---|---|---|
+| 0 | Query | On a dragon2: where the CPU's own are, in the trampoline page (compare-and-swap there, exchange at +16, fetch-add at +32), for user code to call. 0 on a dragon1 |
+| 1 | Compare and swap | If the word is `a`, `b` is written |
+| 2 | Exchange | `a` is written |
+| 3 | Fetch and add | `a` is added |
+
+Another `op`: `InvalidArgument`. On a dragon1 the kernel does them (one core, interrupts off: nothing comes in between); on a dragon2 user code calls the instructions directly ([[kernel-threads#atomics]]). libstd: [[std::Atomic::compare_exchange]], [[std::Atomic::exchange]], [[std::Atomic::fetch_add]].

@@ -1,8 +1,7 @@
 name: chmod
 section: programs
 summary: Changes the permissions of files and directories
-aliases: permissions
-see: chown, chgrp, ls, id
+see: permissions, chown, chgrp, ls, id
 ---
 
 # Synopsis

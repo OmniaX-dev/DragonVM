@@ -1,0 +1,92 @@
+name: permissions
+section: system
+summary: Users, groups and permissions: who may read, write and run what, setuid, the umask, root
+aliases: file-modes, modes, umask, setgid, sticky, root, uid-gid, Denied
+see: chmod, chown, sudo, user, std::users, /etc, login
+---
+
+# Who a process is
+
+Each process runs as a **user** and a **group**, numbers from `/etc/passwd` and `/etc/group` ([[/etc]]). It has:
+
+| | |
+|---|---|
+| A **real** uid and gid | Who started it |
+| An **effective** uid and gid | Who it acts as: what the permissions are checked against. The same as the real ones, unless it's a setuid or setgid program |
+| Up to 8 other groups | Each one counts as its group too |
+| A **umask** | What's taken away from the permissions of what it makes: `022` to start with |
+
+A child gets all of it from its parent ([[processes#spawn]]). [[id]] and [[whoami]] show them; `std::users::ids` gives them to a program ([[std::users]]).
+
+**Root** is uid 0. It may do anything, except run a file that has no `x` at all. The users from 1000 up are people; [[login]], [[su]] and [[sudo]] are how a process becomes one of them (as root: `SetGroups`, then `SetIds`, which can't be undone).
+
+# A file's permissions
+
+Every file and directory has an owner, a group, and twelve bits, written in octal as on Unix:
+
+```text
+  4000 setuid   2000 setgid   1000 sticky
+  0400 owner r  0200 owner w  0100 owner x
+  0040 group r  0020 group w  0010 group x
+  0004 other r  0002 other w  0001 other x
+```
+
+The owner gets the first three (`rwx`), a member of its group the next three, everybody else the last three: only one of them counts, the first that fits. [[ls]] shows them as `-rwxr-xr-x`; [[chmod]], [[chown]] and [[chgrp]] change them.
+
+| To | Needs |
+|---|---|
+| Read a file | `r` |
+| Write it, truncate it | `w` |
+| Run it | `x`. A program may run without `r` (`0711`): the kernel reads it. A `#!` script needs `r` too: its interpreter reads it, as the caller |
+| Use a path | `x` on each directory along it, also the ones above a mounted disk |
+| List a directory | `r` on it |
+| Make, remove or rename something | `w` and `x` on its directory |
+| Change permissions, a time | Being the owner (or root) |
+| Change the owner or group | Root: `SetOwner` |
+
+- What a process makes is its own, with `0666` (a directory `0777`) less its umask: `0644` and `0755` with `022`.
+- **setuid** and **setgid** programs run with their file's owner, or group, as their effective ids: [[sudo]], [[su]] and [[passwd]] are setuid root (`-rwsr-xr-x`). The real ids stay who started it.
+- A **setgid directory** gives what is made in it its own group.
+- In a **sticky** directory (`1777`, `drwxrwxrwt`) only a file's owner (or root, or the directory's owner) removes or renames it.
+- A file that changes hands loses setuid and setgid.
+- The [[shared-folder]]'s files look like the caller's own, and are never setuid: the host decides there.
+
+A refusal is `FsErrors.Denied` (-15): `Permission denied`.
+
+# What only some may do
+
+| | Who |
+|---|---|
+| `Kill`, `Stop` another process | Its ancestors that run as the same user (or root) |
+| `Resume` | Its ancestors, as whichever user |
+| `SetIds` | Root to any ids; the others only to their own real or effective ones |
+| `SetGroups`, `SetOwner` | Root |
+| `Mount`, `Unmount`, `Restart` | Root |
+| `WriteTable`, `Format`, `SetBootDisk`, `DiskRead`, `DiskWrite` | Root: a disk's bytes are every file's |
+| Changing the packages ([[arc]]), the users ([[user]]) | Root: `sudo` |
+
+What only root does gives `ProcessErrors.NotPermitted` to the others.
+
+# The files that say who is who
+
+`/etc/passwd`, `/etc/group`, `/etc/shadow` (the password hashes, root's only), `/etc/sudoers` and `/etc/login.cfg`: [[/etc]]. The kernel itself knows only numbers; the names are libstd's (`std::users::find_user`).
+
+# In a program
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var info: std::fs::FileInfo;
+    if (std::fs::stat("/etc/shadow", info) < 0)
+        return 1;
+    var p: u32 = info.permissions;
+    var line: std::String = "/etc/shadow: 0";
+    line.add((p >> 9) & 7).add((p >> 6) & 7).add((p >> 3) & 7).add(p & 7);   // octal, a digit each
+    line.add(", owner ").add(cast<u32>(info.uid));
+    std::out.println(line);
+    if (std::users::euid() != 0)
+        std::out.println("Not root: reading it would be Denied.");
+    return 0;
+}
+```

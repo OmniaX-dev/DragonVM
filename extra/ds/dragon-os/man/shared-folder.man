@@ -1,0 +1,55 @@
+name: shared-folder
+section: system
+summary: The host's folder at /mnt/host: turning it on, what the guest reaches, what's different
+aliases: /mnt/host, host-folder, shared_folder
+see: vfs, mount, machine, std::host
+---
+
+# What it is
+
+A folder of the host that DragonOS uses as one of its own file systems, mounted at `/mnt/host` when the machine starts:
+
+```sh
+ls /mnt/host
+cp /mnt/host/notes.txt ~
+/mnt/host/test.drx
+```
+
+Nothing is copied ahead or kept: each call is done at once with the host's own files. A file saved on the host is there for the guest at once, and the other way round. Programs run from it as from anywhere.
+
+# Turning it on
+
+In the machine file, on the host:
+
+```text
+"shared_folder": { "path": "../../shared", "writable": true }
+```
+
+Without `writable` the guest only reads. Without `shared_folder` there's none (the default), and `/mnt/host` is an empty directory. A relative path starts from the machine file's folder.
+
+> With `writable`, every program of the machine can change and delete everything in that folder. Give it a folder of its own, not your home.
+
+If it was unmounted, `sudo mount host /mnt/host` mounts it again ([[mount]]).
+
+# What the guest reaches
+
+Only what's in the folder: the device never goes above it, whatever the path, and opens only ordinary files.
+
+| On the host | In the guest |
+|---|---|
+| A link to a file in the folder | Is that file; removing it removes the link |
+| A link out of the folder, to a directory, or to nothing | Isn't listed and can't be opened |
+| A name longer than 56 bytes | Isn't listed |
+| A file of 2 GiB or more | Is listed as 2 GiB, can't be opened: `TooBig` |
+| A pipe, a device | Is listed, can't be opened |
+
+A directory with something in it that isn't listed can't be removed: `NotEmpty`. Names are bytes: accented letters look wrong.
+
+# What's different
+
+- **Permissions are the host's.** The files look like the caller's own (its uid and gid), and are never setuid; the guest sees and changes the usual nine bits, and can't do what the user who runs the machine can't. `SetOwner` is `NotSupported` ([[permissions]]).
+- Nothing is renamed or linked between it and a disk: `CrossDevice` ([[vfs#mounts]]).
+- Its `StatFs` is the host's disk.
+- The machine's network, clipboard and host calls are other devices: [[devices]].
+
+On the host, the device's registers and commands are described with the machine (`dr::SharedFolderRegisters`, [[dr-registers]]); the kernel's driver is `fs/host_driver.ds`.

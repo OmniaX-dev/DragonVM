@@ -2,7 +2,7 @@ name: std::process
 section: library
 summary: Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
 aliases: process, spawn
-see: std::thread, std::fs, std::video, std::env, std::users, std::errors
+see: std::thread, std::fs, std::video, std::env, std::users, std::errors, processes, calls-processes, foreground
 ---
 
 # Programs and processes
