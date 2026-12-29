@@ -1,0 +1,39 @@
+name: dscript-ddb
+section: language
+summary: DScript: Debugging with ddb
+aliases: ddb, debugger
+see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-static-libraries, dscript-shared-libraries
+---
+
+`ddb` is DragonVM's debugger: a machine with a window, plus views of the CPU, memory and disassembly, and a console. When a program is compiled with `--save-disassembly`, ddb shows its DScript source: each source line above the instructions generated from it, with breakpoints on lines and subs, stepping line by line, and the full history of execution, so you can step backwards too.
+
+```
+dsc program.ds --raw --save-disassembly disassembly/     // a raw binary
+dsc program.ds --save-disassembly disassembly/           // a DRX: found wherever it's loaded
+ddb config/testMachine.dvm
+```
+
+
+## Stepping and breakpoints
+
+`sl` (`step-line`, F7) goes to the next source line, entering called subs; `nl` (`next-line`, F8) runs calls, interrupts and inlined subs whole. `break <file>:<line>` stops at a line, or at the next one that has code, and at every copy of an inlined line; the file can be just the end of its path, such as `entry.ds`. `break <sub>` stops at a sub, by its full name or just its last parts when they're unique, and on all its overloads. `where` shows where execution is, and `list [file:line]` shows source. Where a program has no source lines, these commands step one instruction at a time.
+
+
+## DRX programs in the debugger
+
+A DRX's disassembly is saved at offset 0, together with the program's id. ddb keeps it aside until a loader tells it where the program was placed, and then shows it there, with its sources, breakpoints and stepping. Loaders built on the SDK do this automatically, and `ddb --force-load program.drx <offset>` does it too. A program rebuilt without saving its disassembly has a new id, so ddb shows no source rather than the wrong source.
+
+
+## Libraries in the debugger
+
+Libraries are debugged like the program: a `.dlib` keeps its own disassembly, with its source lines and files, and the program's saved disassembly includes it at the address where the library was linked.
+
+
+## Making the code easier to follow
+
+`--no-inline` compiles inline subs as real calls, and leaving out `-O` keeps every variable in memory, so both make stepping through the machine code more direct. `-g` keeps the `debug_break` instructions written in low blocks, which stop the debugger at that point.
+
+
+## debug_print
+
+`debug_print("text")` (or any `string`) prints to the host's terminal, `drun`'s or `ddb`'s output, rather than the machine's screen. It's a DragonVM instruction, always assembled, and works for tracing even in code that runs before the screen is set up. At most 4096 bytes are printed per call.

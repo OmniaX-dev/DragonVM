@@ -1,0 +1,31 @@
+name: dscript-compiling
+section: language
+summary: DScript: Compiling with dsc
+aliases: dsc-host
+see: dscript-tools, dsc-options, dscript-output, dscript-static-libraries, dscript-shared-libraries, dscript-running
+---
+
+`dsc` compiles one program, given as its main source file, into one output file. The other files of the program come in through `#include`, and compiled libraries through `#import`; `-I` and `-L` add directories to look in. By default the output is a relocatable DRX program next to the source, with the extension `.drx`.
+
+```
+dsc program.ds                                   // program.drx
+dsc program.ds -o build/program.drx -L libs      // #import finds libs/<name>.dlib
+dsc program.ds -O                                // optimized
+dsc program.ds --emit-dasm program.dasm          // also writes the generated assembly
+dsc --lib src/*.ds -o lib/mylib.dlib             // a library
+```
+
+
+## Where included and imported files are found
+
+`#include("file.ds")` looks next to the including file first, then in each `-I` directory, in order. `#import("name")` looks for `name.dlib` next to the importing file, then in each `-L` directory; a path works too (`#import("libs/gfx")`, with `.dlib` added). A library's own imports are found again from where its `.dlib` is, then in the `-L` directories. The older forms `#include(<file.ds>)` and `#import(<name>)` are still accepted and search only the `-I` and `-L` directories.
+
+
+## Errors and warnings
+
+Errors are reported with their file, line and column. Errors inside templates also say which instance they belong to and where it was made. Errors inside a define's expansion point at the place where the define is used.
+
+
+## What the compiler predefines
+
+`__DSCRIPT__` is always defined. `__RAW__` is defined when compiling with `--raw`, `__ROM__` with `--rom`, and `__DYNAMIC__` with `--dynamic` (or `--dynamic=<names>`), so the source can adapt to how it's built, or refuse it: the kernel, Drake and the BIOS have their libraries in them, and stop with an `#error` if they're built with `--dynamic`. `-D NAME` and `-D NAME=value` define more names, as `#define` would.

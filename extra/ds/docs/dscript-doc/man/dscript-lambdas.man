@@ -1,0 +1,36 @@
+name: dscript-lambdas
+section: language
+summary: DScript: Lambdas and sub pointers
+aliases: sub-pointers
+see: dscript-subs, dscript-overloading, dscript-references, dscript-inline, dscript-variadic, dscript-constexpr
+---
+
+A sub pointer is a value that holds a sub, so that code can decide at run time which sub to call. A lambda is a sub written directly where a value is expected, without a name; its value is a sub pointer. Together they let you pass behavior around: callbacks, comparison functions, tables of handlers.
+
+```ds
+var op: sub(i32, i32) -> i32 = add;                     // a named sub
+var twice = sub(var x: u32) -> u32 { return x * 2; };   // a lambda
+map(values, 3, sub(var x: u32) -> u32 { return x * x; });
+var n = sub(var a: i32, var b: i32 = 10) -> i32 { return a * b; }(4);   // called right away: 40
+op(1, 2);                                               // calls add
+```
+
+
+## Sub pointer types
+
+A sub pointer's type is written `sub(T1, T2) -> R`, or without `-> R` for a sub that returns nothing. An array of sub pointers needs parentheses around the element type: `(sub(i32) -> i32)[4]`. A sub's name and `&name` both give its pointer. Struct fields can hold sub pointers and can even have a sub as their default value: `var area: sub(Shape*) -> u32 = square_area;`.
+
+
+## Lambdas
+
+A lambda's parameters, default values and result work exactly as in a named sub. A lambda is compiled like any other sub, so it costs nothing more than one. It can be stored, passed as an argument, or called immediately where it's written.
+
+
+## Lambdas don't capture
+
+A lambda can use globals, constants, other subs and its own parameters, but not the local variables or parameters of the sub it is written in: there are no closures. Trying to use one is an error that suggests passing it as a parameter instead. A lambda can, however, use the constants and static variables of the sub around it, since those don't depend on a particular call.
+
+
+## Methods as sub pointers
+
+A method can be used as a sub pointer too: `Counter::add` is a sub whose first parameter is the struct pointer (`this`), so its type is `sub(Counter*, i32) -> i32`.

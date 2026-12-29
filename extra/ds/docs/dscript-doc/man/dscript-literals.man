@@ -1,0 +1,36 @@
+name: dscript-literals
+section: language
+summary: DScript: Literals
+see: dscript-types, dscript-variables, dscript-constants, dscript-enums, dscript-aliases, dscript-namespaces
+---
+
+Literals are the values you write directly in the source: numbers, characters, strings, the two booleans and `null`. Integer literals can be written in decimal, hexadecimal or binary, and underscores can separate groups of digits to keep long numbers readable.
+
+```ds
+42   0x2A   0b101010   1_000_000            // integers
+123u   0xFFu                                // u: unsigned (a u32)
+1.5   2.   1e-3   2.5e+4   3f   0.5f        // f32
+'a'   '\n'   '\x41'                         // characters (a u8)
+"text"   "two " "parts"                     // strings (adjacent ones are joined)
+true   false   null
+```
+
+
+## The type of an integer literal
+
+An integer literal is an `i32` if it fits in one, and a `u32` if it doesn't (so `0xFFFFFFFF` is a `u32`). With the `u` or `U` suffix, a literal is a `u32` whatever its value, just like `unsigned int` constants in C. This matters for arithmetic: `var h = 2166136261u;` gives `h` the type `u32`, and `x - 1u` stays unsigned instead of becoming signed. C code that uses `u` constants can usually be ported as it is.
+
+
+## Characters and escapes
+
+A character literal such as `'a'` is a `u8` holding that character's code. Inside character and string literals you can use these escapes: `\n` (new line), `\t` (tab), `\r` (carriage return), `\0` (zero), `\\`, `\'`, `\"`, and `\xNN` for any byte written in hexadecimal.
+
+
+## String literals
+
+A string literal is a `string` (a `const u8*`) pointing at the text, which is stored once in the program with a terminating zero. Two literals written next to each other are joined into one, which helps split long texts over several lines. String literals can also initialize `u8` arrays: `var name: u8[16] = "text";`.
+
+
+## Float literals
+
+A number with a decimal point, an exponent, or an `f` suffix is an `f32`: `1.5`, `2.`, `1e-3`, `3f`. There is no 64-bit floating point type in DScript, so there's no separate suffix for doubles. See [[dscript-floats|Floating point]].

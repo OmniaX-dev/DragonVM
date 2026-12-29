@@ -1,0 +1,56 @@
+name: dscript-shaders
+section: language
+summary: DScript: Shader subs
+aliases: shader
+see: dscript-subs, dscript-overloading, dscript-references, dscript-lambdas, dscript-inline, dscript-variadic
+---
+
+A `shader sub` is run by the video card's GPU, not the CPU: on **many lanes at once**, a lane for each pixel of an image, each item of a grid, each corner or pixel of a draw's triangles. dsc compiles it to the GPU's instructions, and its name is the binary, ready for libgfx's Painter:
+
+```ds
+#import("libgfx")
+
+struct Waves { var time: f32; var width: f32; };     // the shader's constants
+
+shader(compute, 16, 8) sub waves(var w: const ref Waves) {
+    var x: f32 = cast<f32>(global_x());
+    var y: f32 = cast<f32>(global_y());
+    var v: f32 = sin(x * 0.03 + w.time) + sin(y * 0.02 - w.time);
+    image_store(0, global_x(), global_y(), rgb(0.5 + 0.25 * v, 0.3, 0.6));
+}
+
+sub frame(var painter: ref gfx::Painter, var table: const ref gfx::SurfaceTable, var t: f32) {
+    var p: Waves = { t, 640.0 };
+    painter.surfaces(table).shader(waves, p).dispatch(gfx::groups(640, 16), gfx::groups(480, 8));
+}
+```
+
+`shader(compute, x, y, z)` is a compute shader whose groups are x x y x z lanes (64 x 1 x 1 if not given; 1024 lanes at most). `shader(vertex)` and `shader(fragment)` are the two of a draw. The parameter, if there is one, is the shader's **constants**: `const ref` a struct of `u32`, `i32` and `f32` fields (and arrays of them), read as `p.field` and `p.list[i]`. `painter.shader(waves, p)` only compiles with a `Waves`: the shader's name has the type `std::gpu::ShaderOf<Waves>` (libcore's), the binary itself, whose fields are its header (`instructions`, `group`, ...).
+
+
+## What a shader sub has
+
+Its locals are scalars: `u32`, `i32`, `f32` and `bool`, each in a register of its own (256 at most, with the values of its expressions). It has `if`, `else`, `while`, `for`, `do`, `break`, `continue`, `?:`, the operators, `cast<T>` and `bitcast<T>`, and `return;`, which ends the lane. It reads the program's constants (`const X: f32 = 0.5;`), enum members and `sizeof`, and its own constants. A number literal takes the type of the other side (`x * 2` is an `f32` with `x` one).
+
+It has no pointers, structs, strings, globals, calls of the program's subs, or anything else that would need the program's memory: the GPU sees only what it's given. A lane's ifs and loops mask it off while the others go on, so a shader can branch freely; a branch that no lane takes costs nothing.
+
+The built-ins:
+
+| | |
+|---|---|
+| `global_x()` .. `_z()`, `group_x()` .. `_z()`, `local_x()` .. `_z()`, `groups_x()` .. `_z()` | Compute: the lane's place in the whole grid, its group, its place in the group, the dispatch's groups (`u32`) |
+| `vertex_id()`, `instance_id()` | Vertex: the corner (or the index buffer's value for it) and its instance |
+| `position(x, y [, z])`, `varying(n, value)` | Vertex: where the corner is (pixels; z 0 near to 65535 far), and values mixed across the triangle for the fragments (`f32`, n from 0 to 15) |
+| `frag_x()`, `frag_y()`, `frag_z()`, `varying(n)` | Fragment: the pixel's center, its z, and the mixed values |
+| `color(r, g, b [, a])`, `color(c)`, `discard()` | Fragment: the pixel's color (0 to 1, or a `u32` `0xAARRGGBB`), or none |
+| `sin cos sqrt rsqrt exp2 log2 floor ceil fract round trunc`, `pow atan2 fmod`, `fma mix` | `f32` math (`fmod(a, b)`: a - b x floor(a / b); `mix(a, b, t)`: a + (b - a) x t) |
+| `abs min max clamp` | For integers and floats |
+| `rgb(r, g, b)`, `rgba(r, g, b, a)`, `red(c)`, `green(c)`, `blue(c)`, `alpha(c)` | A color `0xAARRGGBB` from parts from 0 to 1, and its parts |
+| `load(slot, byte)`, `loadi`, `loadf`, `store(slot, byte, value)`, `atomic_add(slot, byte, value)` | The words of a buffer (the buffer table's slot, a constant): `u32`, `i32`, `f32`; atomic_add gives the value before |
+| `image_load(slot, x, y)`, `image_store(slot, x, y, color)` | The pixels of the surface table's entry slot |
+| `texture(slot, u, v [, sampler])`, `texture_width(slot)`, `texture_height(slot)` | A texture's color at u, v (0 to 1: all of it), through a sampler (`gfx::Sampler`'s bits, a constant) |
+
+
+## The errors are the compiler's
+
+A shader sub is checked as it's compiled: a `f32` added to a `u32` without a cast, a vertex built-in in a compute shader, a global, a call of a program's sub, a field that isn't a word: each one is a compile error, with where. On the GPU, a shader can't do harm: memory it may not touch is the GPU's `NoAccess`, and a loop that doesn't end is stopped (`ShaderBudget`).

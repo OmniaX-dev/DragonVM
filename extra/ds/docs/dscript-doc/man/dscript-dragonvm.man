@@ -1,0 +1,58 @@
+name: dscript-dragonvm
+section: language
+summary: DScript: DragonVM-specific features
+see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-static-libraries, dscript-shared-libraries
+---
+
+A few language features exist only because DScript programs run on DragonVM, where they're also used to write firmware and kernels: low blocks of raw assembly, interrupt subs, atomic blocks and `debug_print`. They're part of the language as `dsc` implements it, but they tie code to DragonVM's CPU. That CPU, its registers and its instructions are described in the DragonVM part.
+
+```ds
+sub print(var text: string) {
+    low {
+        mov R9, $text
+        mov R10, 0x0C
+        int 0x30
+    }
+}
+
+interrupt sub on_timer() { g_ticks++; }        // ends with rti
+
+atomic sub take_ticks() -> u32 {               // interrupts disabled inside
+    var t: u32 = g_ticks;
+    g_ticks = 0;
+    return t;
+}
+```
+
+
+## low blocks
+
+`low { ... }` contains dasm assembly, copied line by line into the generated code, except for `$name`s that refer to DScript things: `$var` is a variable's value, loaded into S1 or S2 before the line and stored back after it if it's the line's destination; `&$var` is its address; `[$var]` or `*$var` is the memory a pointer variable points at; `$sub` is a sub's address; `$CONST` and `$Enum.Member` are values. Other `$name`s are left alone, as labels of the low code itself. At most two DScript variables can be used per line. Low blocks can be written in subs and at the top level (for helper routines with labels). The code may use every register, but with `-O` it must name every register it changes, so the compiler keeps its variables elsewhere.
+
+
+## interrupt subs
+
+`interrupt sub name() { ... }` is a sub meant to be installed as an interrupt handler: it ends with `rti` instead of `ret`, takes no parameters and returns nothing. It can't be called directly, only installed, and lambdas can be interrupt subs too (`install(0x41, interrupt sub() { ticks++; });`).
+
+
+## atomic
+
+`atomic { ... }` runs a block with interrupts disabled and restores the previous state on every way out of it: the end of the block, `return`, `break` and `continue`. Because it restores the saved state rather than simply enabling interrupts, atomic blocks can be nested and used where interrupts are already disabled. `atomic sub` makes a sub's whole body atomic. While interrupts are disabled, the CPU ignores every interrupt, software ones included, so an `int` written in a low block inside an atomic block is an error. Defers inside the block run before interrupts are restored. Atomic blocks can't be used in inline subs.
+
+
+## debug_print
+
+`debug_print(text)` prints a string to the host's terminal (drun's or ddb's output), not to the machine's screen, for tracing code that runs without any display. See [[dscript-ddb|Debugging with ddb]].
+
+
+## Assertions on DragonVM
+
+`assert` calls the global `__assert_fail` (see [[dscript-assert-handler|The failure handler]]). DragonOS programs get one by importing the libstd: it prints `Assertion failed: <condition> (<file>:<line>): <message>` and ends the process with exit code 134. libcore and the SDK deliberately don't define one. Programs without the libstd, such as a BIOS, a boot loader or a kernel, write their own, for example by calling the SDK's `dr::assert_fail_halt`, which prints to the host's terminal and stops the machine (with `-g`, ddb stops first):
+
+```ds
+sub __assert_fail(var file: string, var line: u32, var condition: string, var message: string) {
+    dr::assert_fail_halt(file, line, condition, message);
+}
+```
+
+A kernel might show its panic screen instead.

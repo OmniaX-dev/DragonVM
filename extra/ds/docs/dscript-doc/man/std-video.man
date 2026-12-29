@@ -1,0 +1,427 @@
+name: std::video
+section: library
+summary: /dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+aliases: video, /dev/video
+see: std::console, std::gpu, std::input, std::io, libgfx, dcurses
+---
+
+# /dev/video
+
+`/dev/video` is the video card, controlled through [[std::fs::ioctl]] commands; the subs here wrap them. Opened for writing, the fd controls the card: one at a time (another open for writing is `Busy` until it's closed). `dinit` opens it first, so it has it for as long as it runs. Opened for reading only, an fd can ask (GetInfo), and the foreground process can draw from it.
+
+The screen has two text modes (Text16 has 16 colors at a time, from a palette of 256) and a pixel mode, which [[libgfx]] builds on.
+
+## The foreground process
+
+The foreground process is the one on the screen and at the keyboard. The owner names it with [[std::video::set_foreground]]; the foreground process may pass it to one of its own descendants (a shell to the program it runs). When the foreground process ends, its parent is the foreground again, or the owner when there's none.
+
+- It may draw from any `/dev/video` fd: Clear, SetColors, SetCursor, PutCell, PresentFrame. The mode stays the owner's.
+- Only it gets keys ([[std::input]]): the others get `NotPermitted`.
+- Its last frame is remembered: when it's the foreground process again (what it ran ended, or was suspended), the kernel shows that frame again. A process in the background may present too: the frame is checked and kept, and it's on the screen at once when the process is in the foreground.
+
+## Colors and palettes
+
+Text16's colors are numbers from 0 to 255 in a palette: the first 16 are [[std::video::Colors]], then a cube of 216 colors, then 24 grays ([[std::video::rgb]] finds the nearest). Each process may have a palette of its own ([[std::video::set_palette]]): the screen has it while the process is in the foreground, and the colors are what they were when it ends or is suspended. A process without one has its parent's, and so on, so a shell's palette is there for what it runs too.
+
+```ds
+var video = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+var orange: std::video::Rgb = { 255, 140, 0 };
+std::video::set_palette_color(video, std::video::Colors.Orange, orange);
+var last = std::video::vsync_count(video);
+while (running) {
+    update();
+    var now = std::video::vsync_count(video);
+    if (now != last) {                  // once each screen redraw
+        last = now;
+        draw(con);
+        con.present();
+    }
+}
+```
+
+# Text
+
+@ std::video::get_info: The screen's mode, size, cursor and owners
+
+```ds
+inline sub get_info(var fd: i32, var out: ref Info) -> i32
+```
+
+Any fd.
+
+@ std::video::Info: What get_info says
+
+```ds
+struct Info {
+    var mode: u8;              // Modes
+    var foreground: u8;        // the colors Print uses (Text16)
+    var background: u8;
+    var reserved: u8;
+    var columns: u32;
+    var rows: u32;
+    var cursor_x: u32;         // where Print goes on (Text16)
+    var cursor_y: u32;
+    var owner: u32;            // the pid that controls the card (0: none)
+    var foreground_pid: u32;   // the foreground process (0: none)
+};
+```
+
+@ std::video::set_mode: The screen's mode
+
+```ds
+inline sub set_mode(var fd: i32, var mode: u8) -> i32
+```
+
+The owner's: the screen is cleared, the cursor at 0, 0.
+
+@ std::video::Modes: The screen's modes
+
+```ds
+enum Modes: u8 { TextSingle = 0, Text16 = 1, Pixels = 2 };
+```
+
+`TextSingle`: one color for all the text (the machine's settings say which). `Text16`: 16 colors at a time. `Pixels`: only through [[std::video::present_pixels]], not `set_mode`.
+
+@ std::video::clear: Clears the screen's text
+
+```ds
+inline sub clear(var fd: i32) -> i32
+inline sub set_colors(var fd: i32, var fg: u8, var bg: u8) -> i32
+inline sub set_cursor(var fd: i32, var x: u32, var y: u32) -> i32
+inline sub put_cell(var fd: i32, var cell: const ref Cell) -> i32
+```
+
+With the colors, the cursor at 0, 0. `set_colors`: the text's colors ([[std::video::Colors]]), what [[std::print]] uses. `set_cursor`: where the text goes on. `put_cell`: one character, anywhere.
+
+@ std::video::set_colors: The text's colors
+
+See [[std::video::clear]].
+
+@ std::video::set_cursor: Where the text goes on
+
+See [[std::video::clear]].
+
+@ std::video::put_cell: One character cell
+
+See [[std::video::clear]].
+
+@ std::video::Cell: PutCell's argument
+
+```ds
+struct Cell {
+    var character: u8;
+    var foreground: u8;
+    var background: u8;
+    var x: u8;
+    var y: u8;
+};
+```
+
+@ std::video::present_frame: Whole rows of cells onto the screen
+
+```ds
+inline sub present_frame(var fd: i32, var frame: const ref Frame) -> i32
+```
+
+What [[std::video::Console::present]] does.
+
+@ std::video::Frame: PresentFrame's argument
+
+```ds
+struct Frame {
+    var cells: u32;          // the address of the first cell
+    var size: u32;           // bytes
+    var y_offset: u32;
+};
+```
+
+`cells` is the program's frame, 4 bytes a cell (the character, the foreground, the background, 0), row by row; `size` a whole number of rows, at most the screen. The rows are a ring: `y_offset` is the one shown at the top (0: as they are).
+
+@ std::video::set_foreground: The process on the screen and at the keyboard
+
+```ds
+inline sub set_foreground(var fd: i32, var pid: u32) -> i32
+```
+
+The owner names any process (0: itself again); the foreground process, one of its own descendants. A shell starts the program it runs in the foreground instead (`std::spawn(path, args, true)`): `set_foreground` after `spawn` would race, since the program can run, draw or read a key before it.
+
+@ std::video::vsync_count: The screen redraws so far
+
+```ds
+inline sub vsync_count(var fd: i32) -> u32
+inline sub wait_vsync(var fd: i32) -> i32
+```
+
+The card's VSync interrupt comes after each redraw (the machine's `screen_redraw_rate` times a second), and the kernel counts them. A program that runs uncapped draws when the count changes, so it presents once per redraw and nothing is wasted. 31 bits: it wraps after 2^31 redraws, about a year at 60 a second; compare with `!=`. An error (a bad fd) comes back as a negative number cast to `u32`: check the fd once, at the start. `wait_vsync`: sleeps until the next redraw. Any fd.
+
+@ std::video::wait_vsync: Sleeps until the next redraw
+
+See [[std::video::vsync_count]].
+
+# Palettes
+
+@ std::video::Colors: Text16's 16 colors
+
+| Member | Value | | Member | Value |
+|---|---|---|---|---|
+| `Black` | 0x00 | | `Yellow` | 0x08 |
+| `Gray` | 0x01 | | `DarkGreen` | 0x09 |
+| `White` | 0x02 | | `Green` | 0x0A |
+| `Red` | 0x03 | | `Lime` | 0x0B |
+| `Pink` | 0x04 | | `DarkBlue` | 0x0C |
+| `Brown` | 0x05 | | `Blue` | 0x0D |
+| `DarkOrange` | 0x06 | | `LightBlue` | 0x0E |
+| `Orange` | 0x07 | | `Sky` | 0x0F |
+
+In the default palette. With a palette of the program's own, the numbers are its colors instead.
+
+@ std::video::set_palette: The program's own palette
+
+```ds
+inline sub set_palette(var fd: i32, var palette: const ref Palette) -> i32
+inline sub set_palette(var fd: i32, var colors: const ref std::Vector<Rgb>, var first: u8 = 0) -> i32
+inline sub set_palette_color(var fd: i32, var index: u8, var color: const ref Rgb) -> i32
+inline sub select_palette(var fd: i32, var id: u8) -> i32
+inline sub reset_palette(var fd: i32) -> i32
+```
+
+On the screen while the program is in the foreground; it starts as the default one, and the colors not set stay. From any fd, at any time. `set_palette(fd, palette)`: the first 16; with a Vector, any of the 256 (`colors[0]` is number `first`). `select_palette`: [[std::video::Palettes]]. `reset_palette`: no palette of its own any more. The owner sets the system's palette, the one of processes without one, with the same subs from its controlling fd.
+
+@ std::video::set_palette_color: One color of the program's palette
+
+See [[std::video::set_palette]].
+
+@ std::video::select_palette: Which palette the program uses
+
+See [[std::video::set_palette]]. `InvalidArgument` for `Custom` when it never set one.
+
+@ std::video::reset_palette: No palette of its own any more
+
+See [[std::video::set_palette]].
+
+@ std::video::Palettes: SelectPalette's palettes
+
+| Member | Value | |
+|---|---|---|
+| `Custom` | 0x00 | its own again |
+| `Default` | 0x01 | the card's own, whatever the parent has |
+| `Inherited` | 0xFF | its own is gone |
+
+@ std::video::Rgb: A color
+
+```ds
+struct Rgb { var r: u8; var g: u8; var b: u8; };
+struct Palette { var colors: Rgb[16]; };
+```
+
+@ std::video::Palette: The first 16 colors of a palette
+
+See [[std::video::Rgb]]. 48 bytes, as the card reads them.
+
+@ std::video::PaletteColors: SetPaletteColors' argument
+
+```ds
+struct PaletteColors {
+    var first: u32;
+    var count: u32;
+    var colors: u32;         // the address of count Rgbs
+};
+```
+
+Colors `first`, `first + 1`... (up to 255).
+
+@ std::video::rgb: The default palette's color nearest to one
+
+```ds
+sub rgb(var r: u8, var g: u8, var b: u8) -> u8
+inline sub gray(var level: u8) -> u8
+```
+
+From the cube or the grays, never one of the first 16 (nor 255, which means "as it is" where text is printed). `con.fg(std::video::rgb(255, 120, 0))`. `gray`: the gray nearest to a brightness, 0 black, 255 white.
+
+@ std::video::gray: The default palette's gray nearest to a brightness
+
+See [[std::video::rgb]].
+
+@ std::video::default_color: What a color number looks like in the default palette
+
+```ds
+sub default_color(var index: u8) -> Rgb
+```
+
+| Numbers | |
+|---|---|
+| 0 - 15 | [[std::video::Colors]] |
+| 16 - 231 | a cube: 16 + 36 x red + 6 x green + blue, each from 0 to 5 (0, 95, 135, 175, 215, 255) |
+| 232 - 255 | grays, from 8, 8, 8 to 238, 238, 238 |
+
+The same places as in the 256-color terminals.
+
+@ std::video::FIRST_CUBE_COLOR: The cube's first number: 16
+
+```ds
+const FIRST_CUBE_COLOR: u32 = 16;
+const FIRST_GRAY: u32 = 232;
+```
+
+@ std::video::FIRST_GRAY: The grays' first number: 232
+
+See [[std::video::FIRST_CUBE_COLOR]].
+
+@ std::video::cube_level: A step of the cube as the card shows it
+
+```ds
+inline sub cube_level(var step: u32) -> u8
+inline sub cube_step(var level: u32) -> u32
+inline sub distance(var a: u32, var b: u32) -> u32
+```
+
+`cube_level`: step 0 to 5 to 0, 95, 135, 175, 215, 255. `cube_step`: the step nearest to a level. `distance`: the squared difference of two levels.
+
+@ std::video::cube_step: The cube's step nearest to a level
+
+See [[std::video::cube_level]].
+
+@ std::video::distance: The squared difference of two levels
+
+See [[std::video::cube_level]].
+
+# Pixels
+
+The screen shows pixels that are in the foreground process's memory ([[std::video::present_pixels]]), checked against it. They're the program's: it writes them itself, and the GPU draws in them ([[std::video::draw]], [[std::gpu]]). The screen keeps showing them until the program presents others, or isn't in the foreground any more; then the text is back, and its pixels are shown again when it is. [[libgfx]] does all of it for a program.
+
+@ std::video::get_pixel_info: Whether the machine has the pixel mode, and its sizes
+
+```ds
+inline sub get_pixel_info(var fd: i32, var out: ref PixelInfo) -> i32
+```
+
+Any fd.
+
+@ std::video::PixelInfo: What get_pixel_info says
+
+```ds
+struct PixelInfo {
+    var available: u32;      // 1: the machine has a GPU (0: none, the rest is 0)
+    var version: u32;        // its commands' version (std::gpu)
+    var max_width: u32;      // the largest screen
+    var max_height: u32;
+    var width: u32;          // the size the machine prefers (its machine file's)
+    var height: u32;
+    var shown_by: u32;       // the pid whose pixels are on the screen (0: the text)
+};
+```
+
+@ std::video::present_pixels: The screen shows these pixels
+
+```ds
+inline sub present_pixels(var fd: i32, var frame: const ref PixelFrame) -> i32
+inline sub pixels_gone(var fd: i32, var pixels: u32) -> i32
+```
+
+While the process is in the foreground. `NotSupported`: the machine has no GPU. `pixels_gone`: the pixels at that address aren't to be shown any more (before their memory is freed).
+
+@ std::video::pixels_gone: Pixels that aren't to be shown any more
+
+See [[std::video::present_pixels]].
+
+@ std::video::PixelFrame: PresentPixels' argument
+
+```ds
+struct PixelFrame {
+    var pixels: u32;         // the address of the first row
+    var width: u32;          // 16 to max_width (0: going away)
+    var height: u32;         // 16 to max_height
+    var pitch: u32;          // bytes from a row to the next (0: width x bytes per pixel)
+    var format: u32;         // PixelFormats
+    var palette: u32;        // Indexed8: 256 words 0xAARRGGBB (0: the default)
+    var flags: u32;          // PixelFlags
+};
+```
+
+The palette is copied when presented.
+
+@ std::video::PixelFormats: The pixels' formats
+
+```ds
+enum PixelFormats: u32 { Indexed8 = 0, ARGB32 = 1 };
+```
+
+`Indexed8`: a byte a pixel, a number in a palette of 256. `ARGB32`: 4 bytes, `0xAARRGGBB`.
+
+@ std::video::PixelFlags: PresentPixels' flags
+
+| Member | Value | |
+|---|---|---|
+| `Flip` | 0x01 | the change waits for the GPU's work before it and for the next redraw, so the screen never shows half a picture |
+
+Double buffering: draw into one frame while the other is shown; after a [[std::video::wait_vsync]] the old one is free.
+
+@ std::video::draw: GPU commands to run
+
+```ds
+inline sub draw(var fd: i32, var list: const ref DrawList) -> i32
+inline sub wait_draw(var fd: i32, var fence: u32 = 0) -> i32
+inline sub get_draw_error(var fd: i32, var out: ref DrawError) -> i32
+```
+
+[[std::gpu]]'s commands, in the caller's memory, run by the GPU from there (not copied): the list, and the tables and batches it names, must stay as they are until its fence is done. Returns the list's fence (more than 0), or an error.
+
+The GPU checks each access against the process's memory (the target writable, the rest readable). Each list starts afresh: the target is the presented frame, no clip, no source, the screen's font, no surface table. `Fence`, `Flip` and `SetContext` aren't allowed (they're the kernel's). A command that fails does nothing; the others run.
+
+`wait_draw`: until the GPU has done the list with this fence (0: the process's last). Then the first error of its lists since the last time (`BadAddress`: memory the process may not use that way; `InvalidArgument`: the others), and `get_draw_error` says which command and why.
+
+@ std::video::wait_draw: Waits until the GPU has done a list
+
+See [[std::video::draw]].
+
+@ std::video::get_draw_error: Which command failed, and why
+
+See [[std::video::draw]].
+
+@ std::video::DrawList: Draw's argument
+
+```ds
+struct DrawList {
+    var commands: u32;       // the address of the first command's header
+    var size: u32;           // bytes (a multiple of 4, at most 16 MiB)
+};
+```
+
+@ std::video::DrawError: What get_draw_error says
+
+```ds
+struct DrawError {
+    var code: u32;           // the GPU's (std::gpu::Errors)
+    var offset: u32;         // the command's, in words from the list's start
+};
+```
+
+0 and 0: none yet.
+
+# Commands
+
+@ std::video::Commands: /dev/video's Ioctl commands
+
+| Command | Value | Argument |
+|---|---|---|
+| `GetInfo` | 0x01 | an `Info*` (any fd) |
+| `SetMode` | 0x02 | a `Modes` value |
+| `Clear` | 0x03 | |
+| `SetColors` | 0x04 | `fg \| (bg << 8)` |
+| `SetCursor` | 0x05 | `x \| (y << 16)` |
+| `PutCell` | 0x06 | a `Cell*` |
+| `PresentFrame` | 0x07 | a `Frame*` |
+| `SetPalette` | 0x08 | a `Palette*` |
+| `SelectPalette` | 0x09 | a `Palettes` value |
+| `GetVSyncCount` | 0x0A | (any fd) |
+| `SetForeground` | 0x0B | a pid (0: back to the owner) |
+| `SetPaletteColors` | 0x0C | a `PaletteColors*` |
+| `GetPixelInfo` | 0x0D | a `PixelInfo*` (any fd) |
+| `PresentPixels` | 0x0E | a `PixelFrame*` |
+| `Draw` | 0x0F | a `DrawList*`; returns the fence |
+| `WaitDraw` | 0x10 | a fence |
+| `WaitVSync` | 0x11 | (any fd) |
+| `GetDrawError` | 0x12 | a `DrawError*` (any fd) |
+
+The subs above call them.

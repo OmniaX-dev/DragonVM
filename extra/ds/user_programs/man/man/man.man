@@ -18,7 +18,7 @@ synopsis: man -w <name>
 Every package brings its own pages: a program says how it's used, a library describes each of its names, and the kernel the system itself. `man` finds them by a name and shows them.
 
 - `man ls` shows the page of `ls`, in the pager.
-- `man ls -l` (or `man ls#-l`) shows it from the description of `-l`: the place can be an option, a heading or an entry of the page.
+- `man cp -r` (or `man cp#-r`) shows it from the description of `-r`: the place can be an option, a heading or an entry of the page.
 - `man std::fs::read_text` shows the page of libstd's files at that sub: a library's names are each an entry of their page.
 - `man` alone opens the browser, where you look for pages, and go from one to another.
 

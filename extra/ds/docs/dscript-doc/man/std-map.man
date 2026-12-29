@@ -1,0 +1,175 @@
+name: std::Map
+section: library
+summary: libcore's keys to values in key order: set, get, remove, first, last, and for-in
+aliases: Map, std::BasicMap
+see: std::HashMap, std::Vector, dscript-containers, std::String
+---
+
+# What it is
+
+`std::Map<K, V>` keeps keys and their values in key order, in a balanced binary tree (AVL): `std::BasicMap<K, V, std::MallocAllocator>`, the template libcore's and the allocator libstd's (as [[std::Vector]]'s).
+
+```ds
+var ages: std::Map<std::String, u32>;
+ages.set("bob", 31);
+ages.set("alice", 29);
+var a: u32* = ages.get("alice");    // null when it isn't there (a pointer: there may be nothing)
+if (a != null)
+    *a += 1;
+for (ref e in ages)                 // alice, then bob
+    std::out.print(e.key).print(": ").print(e.value).nl();
+```
+
+## The rules
+
+- **The keys are ordered by [[std::less]]**: `a < b` for numbers, `strcmp` for strings, `operator<` for a struct. Two keys are the same when neither is less.
+- `set`, `get` and `remove` take O(log n) steps, and so does each step of a for-in (the next key is searched from the root: the nodes don't point at their parents). When the order doesn't matter, a [[std::HashMap]] is faster.
+- **Keys and values are values**, as a Vector's elements are: `set` takes its own, and the map destroys them.
+- **A `string` key is a pointer**: the map keeps the pointer, not a copy of the text, so the text has to live as long as the entry. `std::String` keys own their text.
+- **Don't change an entry's key** through `find` or a for-in: the map would no longer find it.
+
+@ std::MapEntry: A Map's or a HashMap's entry
+
+```ds
+struct MapEntry<K, V> {
+    var key: K;
+    var value: V;
+};
+```
+
+What `find`, `first`, `last` and a for-in give. The key must not be changed.
+
+@ std::BasicMapNode: A tree node of a Map
+
+The Map's for-in cursor (`begin`, `next` and `end` return it, and `get(node)` is its entry). A program doesn't use it by itself.
+
+# Its size
+
+@ std::Map::size: How many entries it has
+
+```ds
+readonly inline sub size() -> u32
+readonly inline sub empty() -> bool
+```
+
+@ std::Map::empty: Whether it has none
+
+See [[std::Map::size]].
+
+@ std::Map::clear: Every entry destroyed
+
+```ds
+sub clear()
+```
+
+# Entries
+
+@ std::Map::set: A key's value
+
+```ds
+sub set(var key: own K, var value: own V) -> bool
+```
+
+A new entry, or the value of the one there replaced (the new key is then destroyed: the entry keeps its own). `false`: no memory (nothing changes; the key and the value are destroyed).
+
+@ std::Map::get: A key's value, or null
+
+```ds
+inline sub get(var key: const ref K) -> V*
+readonly inline sub get(var key: const ref K) -> const V*
+```
+
+A pointer, not a reference, since there may be none: null when the key has no entry. It stays valid until that entry is removed.
+
+```ds
+var count = words.get(word);
+if (count == null)
+    words.set(word, 1);
+else
+    *count += 1;
+```
+
+(`get(node)`, with a [[std::BasicMapNode]], is the for-in's.)
+
+@ std::Map::contains: Whether a key has an entry
+
+```ds
+readonly inline sub contains(var key: const ref K) -> bool
+```
+
+@ std::Map::find: A key's entry, or null
+
+```ds
+inline sub find(var key: const ref K) -> std::MapEntry<K, V>*
+```
+
+Both the key the map keeps and its value: [[std::MapEntry]].
+
+@ std::Map::remove: A key's entry destroyed
+
+```ds
+sub remove(var key: const ref K) -> bool
+```
+
+`false`: there was none.
+
+@ std::Map::first: The entry with the smallest key
+
+```ds
+inline sub first() -> std::MapEntry<K, V>*
+sub last() -> std::MapEntry<K, V>*
+```
+
+`last`: the largest. Null when the map is empty.
+
+@ std::Map::last: The entry with the largest key
+
+See [[std::Map::first]].
+
+@ std::Map::copy_from: Copies of another map's entries
+
+```ds
+sub copy_from(var o: const ref std::Map<K, V>) -> bool
+```
+
+Its entries are replaced by copies of `o`'s. `false`: no memory (it is then empty).
+
+# for-in
+
+@ std::Map::begin: For-in over the entries, in key order
+
+```ds
+readonly inline sub begin() -> std::BasicMapNode<K, V, A>*
+readonly inline sub end() -> std::BasicMapNode<K, V, A>*
+readonly sub next(var c: std::BasicMapNode<K, V, A>*) -> std::BasicMapNode<K, V, A>*
+```
+
+`for (ref e in map)` or `for (const ref e in map)`: each [[std::MapEntry]], from the smallest key.
+
+@ std::Map::end: See std::Map::begin
+
+Part of the range.
+
+@ std::Map::next: See std::Map::begin
+
+Part of the range.
+
+# Comparing keys
+
+What the containers ask of their keys and elements: equality ([[std::HashMap]], [[std::Vector::find]]), order (Map) and a hash (HashMap). A struct key gives `operator==` (and `operator<` for a Map) and, for a HashMap, `readonly sub hash() -> u32`.
+
+@ std::less: Whether a comes before b
+
+```ds
+template(T) inline sub less(var a: const ref T, var b: const ref T) -> bool
+```
+
+`a < b`; for a `string`, `strcmp`'s order; for a struct, its `operator<`.
+
+@ std::equals: Whether a and b are the same
+
+```ds
+template(T) inline sub equals(var a: const ref T, var b: const ref T) -> bool
+```
+
+`a == b`; for a `string`, the same text (not the same pointer); for a struct, its `operator==`.

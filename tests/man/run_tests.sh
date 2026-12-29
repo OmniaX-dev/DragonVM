@@ -54,6 +54,7 @@ synopsis: demo [-x] <file>...
 | A | B |
 |---|---|
 | `a \| b` | c |
+| [[demo::thing\|the thing]] | a link with its text, in a cell |
 END
 page other.man <<'END'
 name: other
@@ -151,6 +152,37 @@ refused "an entry without a name" "needs a name" "$H
 @ : nothing"
 refused "a heading of symbols" "without letters or digits" "$H
 # ---"
+
+# --cover <library.dlib>: each public name of the library has its page or entry (dtools dlib-interface prints them)
+mkdir -p "$OUT/lib"
+cat > "$OUT/lib/demo.ds" <<'END'
+namespace demo {
+	sub thing() -> u32 { return 1; }
+	sub other() -> u32 { return 2; }
+	namespace __internal { sub inside() -> u32 { return 4; } }
+	struct Box {
+		var field: u32;
+		sub size() -> u32 { return this->field; }
+		priv sub hidden() -> u32 { return 3; }
+	};
+}
+END
+if "$BIN/dsc" --lib "$OUT/lib/demo.ds" -o "$OUT/lib/demo.dlib" > "$OUT/lib/dsc.log" 2>&1; then ok; else bad "the test library" "$(cat "$OUT/lib/dsc.log")"; fi
+iface="$("$BIN/dtools" dlib-interface "$OUT/lib/demo.dlib" 2>&1)"
+if grep -q "sub other" <<< "$iface" && grep -q "struct Box" <<< "$iface"; then ok; else bad "dlib-interface" "$iface"; fi
+log="$("$BIN/dtools" man-check "$P" --cover "$OUT/lib/demo.dlib" 2>&1)"; code=$?
+if [ $code -ne 0 ] && grep -qF "demo.dlib: demo::other has no page or entry" <<< "$log" && grep -qF "demo.dlib: demo::Box::size has no page or entry" <<< "$log" \
+	&& grep -qF "demo.dlib: demo::Box has no page or entry" <<< "$log" && ! grep -q "hidden\|inside\|field\|demo::thing " <<< "$log"; then ok; else bad "--cover: what has no entry" "$log"; fi
+cat >> "$P/demo.man" <<'END'
+
+@ demo::other: Another
+@ demo::Box: A box
+@ demo::Box::size: Its size
+END
+log="$("$BIN/dtools" man-check "$P" --cover "$OUT/lib/demo.dlib" 2>&1)"
+if [ $? -eq 0 ] && grep -q "no problems" <<< "$log"; then ok; else bad "--cover with every entry" "$log"; fi
+if ! "$BIN/dtools" man-check "$P" --cover "$OUT/lib/none.dlib" > /dev/null 2>&1; then ok; else bad "--cover of a library that isn't there" ""; fi
+
 rm "$P/../package.txt"
 if "$BIN/dtools" man-check "$P" 2>&1 | grep -qF "no package.txt next to it"; then ok; else bad "no package.txt" ""; fi
 

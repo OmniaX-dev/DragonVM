@@ -1,0 +1,41 @@
+name: libcore
+section: library
+summary: The base library: strings, containers, math, 64-bit numbers, dates, formatting, the heap, the error codes
+see: libstd, dscript, std::String, std::Vector, std::errors, dscript-import
+---
+
+# libcore
+
+libcore is the library under everything: DragonOS's programs (through [[libstd]]), its kernel, the boot loader Drake and the BIOS. It has what doesn't need an operating system: it never makes a system call, and the containers take their memory from an allocator they're given. It is in `/lib`, as `libcore.dlib` (to compile with) and `libcore.drl` (shared, loaded when a program runs).
+
+```ds
+#import("libcore")       // a program with libstd has it already
+```
+
+# What is in it
+
+| Page | |
+|---|---|
+| [[std::String]] | a text that owns its memory: building, changing, searching, converting, UTF-8 |
+| [[std::Vector]] | a growable array |
+| [[std::Map]], [[std::HashMap]] | keys to values: in order, or in a hash table |
+| [[std::Stack]], [[std::RingBuffer]] | last in first out; first in first out in memory of your own |
+| [[std::fs::Path]] | a path and its parts |
+| [[std::math]] | constants, `sqrt`, `sin`, `pow`, `min`, `clamp`... |
+| [[std::int64]] | 64-bit integers, `U64` and `I64`, and the integer limits |
+| [[std::BitField]] | flags in an integer |
+| [[std::time]] | dates and times (`DateTime`) and the calendar |
+| [[std::rand]] | random numbers: generators and engines |
+| [[libcore-format]] | `std::format`: `{}` and `%d`, and a sub's extra arguments |
+| [[libcore-text]] | zero-terminated strings, and numbers as text (`itoa`, `atoi`, `ftoa`) |
+| [[std::memory]] | `memcpy`, `memset`, and the heap allocator |
+| [[std::errors]] | the error codes of the whole system |
+| [[std::data]] | the key codes, and the screen's 256 characters by name |
+
+It also has the kernel's types and constants (what the system calls take: `std::fs::FileInfo`, `std::video::Commands`...); their subs are libstd's, and their pages are the namespaces' ([[std::fs]], [[std::video]]...).
+
+> These pages are in the package **dscript-doc** (with the language's): `arc install dscript-doc` when `man std::String` finds nothing.
+
+# The allocators
+
+libcore's containers are templates of an allocator: `std::BasicVector<T, A>`, `std::BasicString<A>`. An allocator is any struct with two static subs, `alloc(size) -> void*` and `free(p)`. libstd gives them [[std::MallocAllocator]] and the short names (`std::Vector<T>`, `std::String`); a kernel uses the SDK's `dr::SystemAllocator`, and anything else its own.

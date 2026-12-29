@@ -1,0 +1,302 @@
+name: std::users
+section: library
+summary: Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+aliases: uid, setuid
+see: std::fs, std::process, std::crypto, login, sudo, user
+---
+
+# Who a process is
+
+A process has a user and a group, as numbers: its **real** ids (who started it) and its **effective** ones (what the permissions are checked with: a setuid program's owner, a setgid one's group). Up to 8 other groups, and a umask. 0 is root, who may do anything. A spawned process gets its parent's.
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var me: std::users::User;
+    if (std::users::find_user_by_id(std::users::uid(), me) == std::Ok)
+        std::out.print("I am ").print(me.name).print(", at home in ").println(me.home);
+    if (not std::users::is_root()) {
+        std::err.println("this needs root: try sudo");
+        return 1;
+    }
+    return 0;
+}
+```
+
+The users are in `/etc/passwd` (`name:x:uid:gid:full name:home:shell`), the groups in `/etc/group` (`name:x:gid:member,member`), the passwords in `/etc/shadow` (root's to read), who may use `sudo` in `/etc/sudoers`, and what `login` does in `/etc/login.cfg`. The programs `login`, `sudo`, `su`, `user`, `passwd` and `id` use what is here.
+
+@ std::users::ids: The process's ids
+
+```ds
+inline sub ids(var out: ref std::Ids) -> i32
+inline sub process_ids(var pid: u32, var out: ref std::Ids) -> i32
+```
+
+0, or an error. `process_ids`: another process's (anyone may look); `NoProcess` when there is none.
+
+@ std::users::process_ids: Another process's ids
+
+See [[std::users::ids]].
+
+@ std::Ids: A process's ids
+
+```ds
+struct Ids {
+    var uid: u16;
+    var gid: u16;
+    var euid: u16;
+    var egid: u16;
+    var umask: u16;          // taken away from the permissions of what it makes (022: 0x12)
+    var group_count: u16;
+    var groups: u16[8];      // its other groups (std::MaxGroups)
+};
+```
+
+@ std::MaxGroups: A process's other groups, at most: 8
+
+```ds
+const MaxGroups: u32 = 8;
+const KeepId: u32 = 0xFFFFFFFF;
+```
+
+`std::KeepId`: an id that stays as it is ([[std::users::set_ids]], [[std::fs::set_owner]]).
+
+@ std::KeepId: An id that stays as it is
+
+See [[std::MaxGroups]].
+
+@ std::users::uid: The real user
+
+```ds
+sub uid() -> u32
+sub gid() -> u32
+sub euid() -> u32
+sub egid() -> u32
+inline sub is_root() -> bool
+```
+
+`euid` and `egid`: the effective ones. `is_root`: whether the effective user is root.
+
+@ std::users::gid: The real group
+
+See [[std::users::uid]].
+
+@ std::users::euid: The effective user
+
+See [[std::users::uid]].
+
+@ std::users::egid: The effective group
+
+See [[std::users::uid]].
+
+@ std::users::is_root: Whether the process is root
+
+See [[std::users::uid]].
+
+@ std::users::Root: Root's uid: 0
+
+```ds
+const Root: u32 = 0;
+const PasswdPath: string = "/etc/passwd";
+const GroupPath: string = "/etc/group";
+const ShadowPath: string = "/etc/shadow";
+const SudoersPath: string = "/etc/sudoers";
+const LoginConfigPath: string = "/etc/login.cfg";
+const DefaultShell: string = "/bin/wingsh";
+```
+
+@ std::users::groups: The process's other groups
+
+```ds
+sub groups(var out: ref std::Vector<u32>) -> i32
+```
+
+Into `out`.
+
+@ std::users::set_ids: Becomes another user
+
+```ds
+inline sub set_ids(var uid: u32, var gid: u32 = std::KeepId) -> i32
+sub set_groups(var groups: const ref std::Vector<u32>) -> i32
+```
+
+The real and the effective ids, both (`std::KeepId`: as it is). Root gives itself any; anyone else only one of its own real or effective ones (`NotPermitted`). `set_groups`: its other groups (root only; at most [[std::MaxGroups]]: `TooMany`). What `login` and `su` do, groups first:
+
+```ds
+var groups: std::Vector<u32>;
+std::users::member_of(user.name, groups);
+std::users::set_groups(groups);
+std::users::set_ids(user.uid, user.gid);
+```
+
+@ std::users::set_groups: Another set of other groups
+
+See [[std::users::set_ids]].
+
+@ std::users::set_umask: The umask
+
+```ds
+inline sub set_umask(var mask: u32) -> u32
+sub umask() -> u32
+```
+
+What is taken away from the permissions of what the process makes (022, `0x12`, to start with): a file made with 0666 is 0644. Returns the old one.
+
+@ std::users::umask: The umask now
+
+See [[std::users::set_umask]].
+
+# Users and groups
+
+@ std::users::User: A user, from /etc/passwd
+
+```ds
+struct User {
+    var name: std::String;
+    var uid: u32 = 0;
+    var gid: u32 = 0;
+    var full_name: std::String;
+    var home: std::String;
+    var shell: std::String;
+};
+```
+
+@ std::users::find_user: A user, by name
+
+```ds
+sub find_user(var name: const ref std::String, var out: ref User) -> i32
+sub find_user_by_id(var uid: u32, var out: ref User) -> i32
+sub all_users(var out: ref std::Vector<User>) -> i32
+```
+
+From `/etc/passwd` into `out`: `Ok`, `FsErrors.NotFound`, or the file's error. `all_users`: every user, in the file's order.
+
+@ std::users::find_user_by_id: A user, by uid
+
+See [[std::users::find_user]].
+
+@ std::users::all_users: Every user
+
+See [[std::users::find_user]].
+
+@ std::users::Group: A group, from /etc/group
+
+```ds
+struct Group {
+    var name: std::String;
+    var gid: u32 = 0;
+    var members: std::Vector<std::String>;
+    readonly sub has(var name: const ref std::String) -> bool;
+};
+```
+
+@ std::users::Group::has: Whether a user is a member
+
+See [[std::users::Group]]. Only the members the file lists: the users whose own gid it is aren't there.
+
+@ std::users::find_group: A group, by name
+
+```ds
+sub find_group(var name: const ref std::String, var out: ref Group) -> i32
+sub find_group_by_id(var gid: u32, var out: ref Group) -> i32
+sub all_groups(var out: ref std::Vector<Group>) -> i32
+```
+
+From `/etc/group`.
+
+@ std::users::find_group_by_id: A group, by gid
+
+See [[std::users::find_group]].
+
+@ std::users::all_groups: Every group
+
+See [[std::users::find_group]].
+
+@ std::users::member_of: The groups that list a user
+
+```ds
+sub member_of(var name: const ref std::String, var out: ref std::Vector<u32>) -> i32
+```
+
+Their gids: what `login` gives [[std::users::set_groups]].
+
+# Passwords
+
+@ std::users::hash_password: A password, as /etc/shadow keeps it
+
+```ds
+sub hash_password(var password: const ref std::String, var out: ref std::String, var rounds: u32 = DefaultRounds) -> i32
+```
+
+`sha256$<rounds>$<salt>$<hash>`: the salt is random (16 bytes), and both are in hex. The hash is SHA-256 of the salt and the password, then `rounds - 1` times of the last hash, the salt and the password. `Ok`, or an error (the crypto device's).
+
+@ std::users::DefaultRounds: hash_password's rounds: 1000
+
+```ds
+const DefaultRounds: u32 = 1000;
+const SaltBytes: u32 = 16;
+```
+
+@ std::users::SaltBytes: The salt's bytes: 16
+
+See [[std::users::DefaultRounds]].
+
+@ std::users::password_matches: Whether a password is what a hash was made of
+
+```ds
+sub password_matches(var stored: const ref std::String, var password: const ref std::String) -> bool
+```
+
+`stored` is [[std::users::hash_password]]'s text. `""` takes only an empty password; anything else that isn't such a text (`!`: a locked account) takes none.
+
+@ std::users::check_password: Whether a password is the user's
+
+```ds
+sub check_password(var name: const ref std::String, var password: const ref std::String) -> i32
+```
+
+`Ok`; `FsErrors.Denied` (it isn't, or the account is locked); `FsErrors.NotFound` (no such user in `/etc/shadow`); or the file's error (`Denied` too: only root may read it, so a program that checks passwords is setuid root, as `sudo` is).
+
+@ std::users::read_password: A password typed at the keyboard
+
+```ds
+sub read_password(var prompt: const ref std::String, var out: ref std::String) -> i32
+```
+
+After `prompt`, with a `*` for each character (Backspace takes one back), until Return. The process must be the foreground one. `Ok`, `FileErrors.EndOfFile` (Escape, or Ctrl+D with nothing typed), or [[std::read_key]]'s error.
+
+# sudo and login
+
+@ std::users::may_sudo: Whether a user may run commands as another
+
+```ds
+sub may_sudo(var name: const ref std::String, var nopasswd: ref bool) -> bool
+```
+
+From `/etc/sudoers`. Root always may. `nopasswd`: without typing their password. A group's members are `/etc/group`'s, and the users whose gid it is.
+
+@ std::users::LoginConfig: What login does
+
+```ds
+struct LoginConfig {
+    var autologin: std::String;   // AUTOLOGIN: logged in at the start without a password ("": no one)
+    var program: std::String;     // PROGRAM: started after login, instead of the user's shell ("": the shell)
+};
+```
+
+@ std::users::LoginConfig::program_for: The program a user gets after login
+
+```ds
+readonly sub program_for(var user: const ref User) -> std::String
+```
+
+`program`, or their shell, or `/bin/wingsh`.
+
+@ std::users::read_login_config: Reads /etc/login.cfg
+
+```ds
+sub read_login_config(var out: ref LoginConfig) -> i32
+```
+
+`NAME=value` lines; `#` starts a comment line. No file: `Ok`, and no autologin.

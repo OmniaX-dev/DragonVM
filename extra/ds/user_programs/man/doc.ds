@@ -34,7 +34,7 @@ struct DocLine {
 	var styles: std::Vector<u8>;
 	var flags: u8 = 0;
 };
-// Columns x0 to x1 (not included) of a line lead to target: "ls", "ls#-l", "#examples", or "!copy N"
+// Columns x0 to x1 (not included) of a line lead to target: "ls", "cp#-r", "#examples", or "!copy N"
 // (code block N's text, to the clipboard).
 struct DocLink {
 	var line: i32 = 0;
@@ -408,7 +408,7 @@ class Doc {
 		}
 	}
 
-	// What a link shows, when it doesn't say: "ls#-l" -> "ls -l", "#examples" -> "examples".
+	// What a link shows, when it doesn't say: "cp#-r" -> "cp -r", "#examples" -> "examples".
 	static sub link_text(var target: const ref std::String) -> std::String {
 		var hash: i32 = target.indexOf('#');
 		if (hash < 0) return target;

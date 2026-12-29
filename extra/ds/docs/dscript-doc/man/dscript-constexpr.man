@@ -1,0 +1,37 @@
+name: dscript-constexpr
+section: language
+summary: DScript: constexpr and consteval subs
+see: dscript-subs, dscript-overloading, dscript-references, dscript-lambdas, dscript-inline, dscript-variadic
+---
+
+A `constexpr sub` is computed by the compiler whenever all its arguments are compile-time constants: the call is replaced by its result, and no code runs at all. With arguments that aren't constants, it's an ordinary call. A `consteval sub` goes further: it is always computed while compiling (it's an error if that's not possible) and has no code in the program. This lets you compute tables, sizes and configuration values with real code instead of macros.
+
+```ds
+constexpr sub fact(var n: u32) -> u32 { return n <= 1 ? 1 : n * fact(n - 1); }
+consteval sub mask(var bits: u32) -> u32 { return (1u << bits) - 1; }
+
+var table: u8[fact(4)];                 // an array size: 24
+constexpr ORIGIN: Point = make(3, 4);   // a struct constant from a constexpr sub
+var x = fact(n);                        // n is a variable: an ordinary call
+const m = mask(4);                      // 15, computed while compiling
+```
+
+
+## What they can do while compiling
+
+While being computed by the compiler, a constexpr or consteval sub can use locals and parameters, loops, `if` and `switch`, recursion up to 256 calls deep, structs (by value, with methods and `this`), arrays, pointers to its own variables, strings, floats, constants, constant arrays and struct constants, and calls to other constexpr or consteval subs.
+
+
+## What they can't do
+
+They can't use global variables (as opposed to constants), arbitrary memory addresses, subs that aren't constexpr, sub pointers, variadic arguments, `defer`, virtual calls, or objects that have destructors or tables, and they can run at most 4 million steps. A constexpr call that needs any of these simply becomes an ordinary call at run time. For a consteval sub, it's an error that explains what couldn't be done and where.
+
+
+## Results
+
+The result of a compile-time call can be a number, a `bool`, an `f32`, `null`, or a struct, which is then stored as read-only data in the program (its pointer fields must be null). A call that returns a pointer is not replaced, since the compiler's addresses don't exist in the running program.
+
+
+## Methods and other rules
+
+Methods can be constexpr or consteval too, and can be called on struct constants. A consteval sub has no address, so it can't be used as a sub pointer, and calls to it with arguments that aren't constants are only allowed inside another consteval sub. Libraries carry the bodies of their constexpr subs, so programs can compute them too.

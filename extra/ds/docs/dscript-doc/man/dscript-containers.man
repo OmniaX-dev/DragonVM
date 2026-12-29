@@ -1,0 +1,55 @@
+name: dscript-containers
+section: language
+summary: DScript: Containers and String
+---
+
+libcore has growable containers written as templates over an allocator, so the same code works in a kernel, a user program or with an arena of your own. An allocator is any struct with `static sub alloc(var size: u32) -> void*` (null when there's no memory) and `static sub free(var p: void*)`. libstd gives them short names that use `malloc` and `free`, and the SDK's `dr::SystemAllocator` uses the system heap.
+
+| libcore | libstd | What it is |
+|---|---|---|
+| `std::BasicVector<T, A>` | `std::Vector<T>` | a growable array |
+| `std::BasicStack<T, A>` | `std::Stack<T>` | last in, first out |
+| `std::BasicMap<K, V, A>` | `std::Map<K, V>` | keys kept in order (an AVL tree) |
+| `std::BasicHashMap<K, V, A>` | `std::HashMap<K, V>` | a hash table |
+| `std::BasicString<A>` | `std::String` | a growable text that owns its memory |
+
+```ds
+var v: std::Vector<u32>;
+v.push(5);                                  // false: no memory
+for (ref x in v) { ... }                    // auto x: a copy; const x: one it can't change
+var last = v.pop();                         // moved out
+
+var ages: std::Map<std::String, u32>;
+ages.set("bob", 31);                        // a new entry, or its value replaced
+var a: u32* = ages.get("bob");              // null when it isn't there
+for (ref e in ages) { ... e.key ... e.value ... }       // in key order
+
+var s: std::String = "Hello";
+s += ", ";
+s.addf("{} times", 3).add('!');
+s.trim().toUpper();                         // ostd::String's subs: they change it, and chain
+std::print(s);                              // a String works where a string is expected
+```
+
+
+## Values in, values out
+
+Elements, keys and values are values. `push` and `set` take theirs as `own` parameters, so a call's result is moved in and a variable is copied; `pop` and `remove` give them back by moving them out; and the container destroys whatever it still holds. Growing moves elements by their bytes. A type that can't be copied works too: only copying the container itself needs copies of its elements.
+
+
+## Running out of memory
+
+When the allocator returns null, the subs that return `bool` return false and leave the container as it was (a value given to them is destroyed).
+
+
+## Keys
+
+A `Map` orders its keys with `std::less`, and a `HashMap` uses `std::equals` and `std::hash_of`. Numbers, pointers and enums work as they are. A `string` key (`const u8*`) is compared and hashed by its text, but the map keeps only the pointer, so the text must outlive the entry; `std::String` keys own their text. A struct key needs `operator<` for a `Map`, and `operator==` and `readonly sub hash() -> u32` for a `HashMap`.
+
+
+## What each one has
+
+- `BasicVector`: `size`, `capacity`, `empty`, `[i]`, `at`, `front`, `back`, `data`, `push`, `pop`, `insert(i, v)`, `remove(i)` (moved out), `erase(i)` (destroyed), `swap_remove(i)`, `resize`, `reserve`, `shrink`, `clear`, `find(v)`, `contains(v)`, `copy_from`.
+- `BasicStack`: `push`, `pop`, `top`, `size`, `empty`, `clear`, `reserve`; a for-in goes from the bottom to the top.
+- `BasicMap` and `BasicHashMap`: `set(key, value)`, `get(key) -> V*`, `find(key) -> MapEntry<K, V>*`, `contains`, `remove`, `size`, `empty`, `clear`, `copy_from`; a `Map` also has `first()` and `last()`, a `HashMap` has `reserve(n)` and `capacity()`. A for-in gives `std::MapEntry<K, V>` elements with `key` and `value` (don't change the key). A `HashMap`'s entry pointers stay valid until a new key is added.
+- `BasicString`: `ostd::String`'s subs, with the same names and meanings. Built from a `string` (implicitly), copied, assigned `= "text"`; `c_str()` (never null) and the implicit conversion to `string`; `len`, `empty`, `at(i)` and `[i]`, `==` / `!=` / `<` with a string, `+` (a new String) and `+=` with a string or a `u8`, `set`, `clr`, `clear`, a for-in over its bytes. Modifiers, which change it and return it for chaining (`s.trim().toLower()`): `ltrim`, `rtrim`, `trim`, `toLower`, `toUpper`, `addPadding(len, c, ePaddingBehavior)`, `addLeftPadding`, `addRightPadding`, `reverse`, `replaceAll`, `replaceFirst`, `put(i, c)`, `substr(start, end)` (end excluded, -1: to the end), `fixedLength(len, fill, indicator)`, `addChar`, `addPtr`, `add` (a string, or a number: every integer type, `U64` / `I64`, `f32` with a precision; a `u8` is a number, `addChar` adds a character); each also as `new_...`, which returns a changed copy. `toInt`, `toFloat`, `toBool`, `isBool`, `isNumeric(decimal)`, `isInt`, `isHex`, `isBin`, `contains`, `startsWith`, `endsWith`, `count`, `indexOf`, `lastIndexOf` (a `u8` or a string; -1: not there), `tokenize(delimiter, trim, allow_whitespace_only)` (a `Tokens`: `next`, `previous`, `hasNext`, `count`, a for-in), the static `getHexStr`, `getBinStr`, `duplicateChar`, and `utf8` (code points: `decode`, `encode`, `count_codepoints`, `is_valid`, `truncate`, ...). Beyond ostd: `addf(fmt, ...)` (std::format's syntax), `reserve`, `capacity`, `data`, `hash()`. ostd's regex subs aren't there.

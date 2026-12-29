@@ -1,0 +1,42 @@
+name: dscript-namespaces
+section: language
+summary: DScript: Namespaces
+aliases: namespace
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases
+---
+
+A namespace groups declarations under a name, so that names in different parts of a program (or in different libraries) never clash. From outside a namespace, its names are written `Namespace::name`; from inside, they can be used directly.
+
+Namespaces can be nested, and a namespace can be reopened as many times as needed, in any file, to add more declarations to it. `namespace A::B { }` opens a nested namespace in one step.
+
+```ds
+namespace Gfx {
+    const ROWS = 25;
+    enum Color: u8 { Black, White = 15 }
+    namespace Text {                            // nested: Gfx::Text
+        sub print(var s: string) { ... }
+        sub clear(var c: Color = Color.Black) { ... }
+    }
+}
+namespace Gfx::Text {                           // reopened, anywhere
+    sub lines() -> i32 { return ROWS; }         // Gfx::ROWS
+}
+
+Gfx::Text::print("hi");
+var c: Gfx::Color = Gfx::Color.White;
+```
+
+
+## How names are looked up
+
+A name is looked up starting from the innermost namespace and moving outwards, then globally. Inside `Gfx::Text`, `print` finds `Gfx::Text::print` first, then `Gfx::print`, then a global `print`. When an inner namespace has a name that hides a global one, `::name` refers explicitly to the global one.
+
+
+## :: for scopes, . for values
+
+DScript uses `::` to go into scopes (namespaces, a struct's static subs and nested types) and `.` to reach values (enum members, the fields of struct constants, a struct's static members). That's why an enum member in a namespace is written `Gfx::Color.White`: `Gfx::Color` is the enum's scope, and `.White` its member.
+
+
+## What a namespace can hold
+
+Any top-level declaration can go in a namespace: subs, globals, constants, enums, aliases, structs, classes, interfaces, templates and other namespaces. A namespace and another declaration can't share the same full name. There is no `using namespace` statement; names from other namespaces are always written with their scope.

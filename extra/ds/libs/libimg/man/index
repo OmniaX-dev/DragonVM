@@ -1,0 +1,14 @@
+p	libimg	libimg.man		library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+a	img	libimg.man		library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+a	pictures	libimg.man		library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+e	img::load	libimg.man	img::load	library	A picture as a surface
+e	img::save	libimg.man	img::save	library	A surface as a picture
+e	img::info	libimg.man	img::info	library	A picture's size
+e	img::Info	libimg.man	img::Info	library	A picture's size
+e	img::convert	libimg.man	img::convert	library	A picture file as another
+e	img::available	libimg.man	img::available	library	Whether the machine has the service
+h	libimg	libimg.man	libimg	library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+h	Turning it on	libimg.man	turning-it-on	library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+h	Formats	libimg.man	formats	library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+h	Errors	libimg.man	errors	library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+h	The subs	libimg.man	the-subs	library	Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host

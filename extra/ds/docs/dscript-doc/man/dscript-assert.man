@@ -1,0 +1,38 @@
+name: dscript-assert
+section: language
+summary: DScript: assert
+aliases: assert
+see: dscript-assert-handler, dscript-static-assert
+---
+
+`assert(condition)` states something that must be true at that point of the program. When the program runs and the condition is false, the assertion fails, and the program reports where and which condition failed instead of continuing in a broken state. Assertions document assumptions in a way the program checks, and they catch bugs close to their cause.
+
+```ds
+sub divide(var a: i32, var b: i32) -> i32 {
+    assert(b != 0, "division by zero");
+    return a / b;
+}
+
+assert(p != null);                          // the message is optional
+assert(count < MAX && ready);
+```
+
+
+## The condition and the message
+
+The condition must be an integer, a `bool` or a pointer (true when it isn't zero or null). The optional message must be a string; it's passed to the failure handler together with the condition's text exactly as written in the source, the file and the line, so a failure report can be precise without you repeating any of it.
+
+
+## Assertions are not error handling
+
+Assertions are for things that should never happen if the program is correct: violated preconditions, impossible states, broken invariants. Problems that can legitimately occur at run time, such as a missing file or invalid user input, should be handled with normal code, because assertions can be compiled out entirely (see [[dscript-assert-handler|The failure handler and NDEBUG]]).
+
+
+## Side effects in conditions
+
+Since assertions can be removed by defining `NDEBUG`, a condition shouldn't do anything the program depends on. `assert(init())` would skip the initialization in a build without assertions; call `init()` separately and assert its result instead.
+
+
+## Checking while compiling instead
+
+When the condition only involves constants, types and sizes, use [[dscript-static-assert|static_assert]], which checks it while compiling, at no cost when the program runs.

@@ -1,0 +1,43 @@
+name: dscript-methods
+section: language
+summary: DScript: Methods
+aliases: this
+see: dscript-structs, dscript-access, dscript-static, dscript-constructors, dscript-nested-structs, dscript-struct-values
+---
+
+A sub written inside a struct is a method of that struct. It's called on a struct value with `x.m()` or on a pointer with `p->m()`, and inside the method, `this` is a pointer to the struct it was called on. Methods are not stored in the struct, so adding methods never changes its size or layout.
+
+```ds
+struct Counter {
+    var value: i32;
+    var step: i32 = 1;
+    sub add(var n: i32) -> i32 { this->value += n; return this->value; }
+    sub add() -> i32 { return this->add(this->step); }     // methods can be overloaded
+    readonly sub get() -> i32 { return this->value; }      // doesn't change the struct
+}
+
+var c: Counter;
+c.add(5);
+var p: Counter* = &c;
+p->add();
+```
+
+
+## Using this
+
+Inside a method, fields and other methods are reached through `this`: `this->value`, `this->add(...)`. A struct's fields and methods can't share a name, so there's never any doubt about what `this->x` means. Methods are always defined inside the struct, and only named structs can have methods.
+
+
+## readonly methods
+
+A `readonly sub` promises not to change the struct: its `this` is a `const` pointer, so the method can't assign fields or call methods that aren't readonly. Only readonly methods can be called on a constant, or through a `const` pointer, which is why getters should be readonly. A readonly method and a normal one can even share the same name and parameters: the readonly one is used on constants, the normal one on variables.
+
+
+## Calling a method like a sub
+
+A method can also be called with its full name and an explicit `this`: `Counter::add(&c, 5)` is the same as `c.add(5)`. `Counter::add` used as a value is a sub pointer whose first parameter is the struct pointer.
+
+
+## Methods and dynamic dispatch
+
+A struct's methods are always called directly. When the method to call should depend on the object's actual type, use [[dscript-virtual|virtual subs]] in a class, or store sub pointers in fields.

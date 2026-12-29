@@ -1,0 +1,1084 @@
+name: dcurses-widgets
+section: library
+summary: dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+see: dcurses, dcurses-lists, dcurses-charts, dcurses-layout
+---
+
+# Widgets
+
+Those that hold a value tell of changes **by the user** with `on_change(target, handler)`; setting it from the program doesn't call it ([[dcurses::Widget::on_change]]). Fields and lists have `on_activate` too: Enter, or a double click.
+
+```ds
+ref name = panel.add(std::new<dcurses::TextEdit>());
+name.set_hint("Your name");
+ref admin = panel.add(std::new<dcurses::CheckBox>("May install programs"));
+ref size = panel.add(std::new<dcurses::Slider>(0, 100, 50));
+size.on_change(editor, Editor::resize);
+ref ok = panel.add(std::new<dcurses::Button>("OK"));
+ok.set_align(dcurses::Align.End);
+ok.on_click(editor, Editor::save);
+```
+
+Both text fields have a selection (Shift with the arrows, the mouse, a double click for a word, Ctrl+A), the clipboard (Ctrl+C, X, V: [[std::env]]), and Ctrl with the arrows, Backspace and Delete for whole words.
+
+# Label
+
+@ dcurses::Label: A text of one or more lines
+
+```ds
+class Label ex Widget {
+    sub new(var text: const ref std::String);
+    sub new(var text: const ref std::String, var color: u32);
+};
+```
+
+With set_markup, {name} changes the color of what follows, to one of the theme's (or a number, 0 to 255), and {} goes back:   "Disk {bad}full{}, 3 files left" From any thread: set_text.
+
+@ dcurses::Label::set_text: Changes its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+From any thread.
+
+@ dcurses::Label::text: Its text
+
+```ds
+readonly inline sub text() -> const ref std::String
+```
+
+@ dcurses::Label::set_color: Its color
+
+```ds
+sub set_color(var color: u32)
+```
+
+@ dcurses::Label::set_text_align: Where its lines go: left, center or right
+
+```ds
+sub set_text_align(var align: Align)
+```
+
+@ dcurses::Label::set_wrap: Lines that are too long go on in the next one
+
+```ds
+sub set_wrap(var wrap: bool)
+```
+
+@ dcurses::Label::set_markup: Whether {name} in the text changes the color
+
+```ds
+sub set_markup(var markup: bool)
+```
+
+@ dcurses::Label::wanted_width: Widget::wanted_width, for a Label
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::Label::wanted_height: Widget::wanted_height, for a Label
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::Label::draw: Widget::draw, for a Label
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# Separator
+
+@ dcurses::Separator: A line from side to side (in a panel of columns: from top to bottom), with a text on...
+
+```ds
+class Separator ex Widget {
+    sub new(var text: const ref std::String);
+    sub new(var vertical: bool = false);
+};
+```
+
+A line from side to side (in a panel of columns: from top to bottom), with a text on it if there is one.
+
+@ dcurses::Separator::wanted_width: Widget::wanted_width, for a Separator
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::Separator::wanted_height: Widget::wanted_height, for a Separator
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::Separator::draw: Widget::draw, for a Separator
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+@ dcurses::SpinnerStyles: A spinner's look
+
+```ds
+enum SpinnerStyles: u8 { Line, Blocks, Dots, Bounce };
+```
+
+Something is going on. It moves by itself while it is running. From any thread: all of it.
+
+# Spinner
+
+@ dcurses::Spinner: Something is going on
+
+```ds
+class Spinner ex Widget {
+    sub new(var text: const ref std::String, var style: SpinnerStyles = SpinnerStyles.Blocks);
+    sub del();
+};
+```
+
+It moves by itself while it's running; from any thread.
+
+@ dcurses::Spinner::set_text: Its text, after it
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+From any thread.
+
+@ dcurses::Spinner::set_running: Whether it moves
+
+```ds
+sub set_running(var running: bool)
+```
+
+From any thread.
+
+@ dcurses::Spinner::wanted_width: Widget::wanted_width, for a Spinner
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::Spinner::fills_width: Widget::fills_width, for a Spinner
+
+```ds
+override sub fills_width() -> bool
+```
+
+Overrides [[dcurses::Widget::fills_width]].
+
+@ dcurses::Spinner::draw: Widget::draw, for a Spinner
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# TextEdit
+
+@ dcurses::TextEdit: A line of text to type
+
+```ds
+class TextEdit ex Widget {
+    sub new();
+    sub new(var text: const ref std::String);
+};
+```
+
+Enter is `on_activate`; each change by the user is `on_change`.
+
+@ dcurses::TextEdit::text: Its text
+
+```ds
+readonly inline sub text() -> const ref std::String
+```
+
+@ dcurses::TextEdit::set_text: Changes its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+(`on_change` isn't called.)
+
+@ dcurses::TextEdit::set_hint: What it says while it is empty
+
+```ds
+sub set_hint(var hint: const ref std::String)
+```
+
+@ dcurses::TextEdit::set_password: The characters are seen as *, and can't be copied
+
+```ds
+sub set_password(var password: bool)
+```
+
+@ dcurses::TextEdit::set_max_length: How many characters it takes at most
+
+```ds
+sub set_max_length(var characters: i32)
+```
+
+@ dcurses::TextEdit::set_read_only: Seen, selected and copied, not changed
+
+```ds
+sub set_read_only(var read_only: bool)
+```
+
+@ dcurses::TextEdit::select_all: Selects all of it
+
+```ds
+sub select_all()
+```
+
+@ dcurses::TextEdit::selected_text: What is selected
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ dcurses::TextEdit::insert: Puts a text where the cursor is, instead of what is selected
+
+```ds
+sub insert(var text: const ref std::String)
+```
+
+@ dcurses::TextEdit::can_focus: Widget::can_focus, for a TextEdit
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::TextEdit::takes_text: Widget::takes_text, for a TextEdit
+
+```ds
+override sub takes_text() -> bool
+```
+
+Overrides [[dcurses::Widget::takes_text]].
+
+@ dcurses::TextEdit::on_focus: Widget::on_focus, for a TextEdit
+
+```ds
+override sub on_focus(var focused: bool)
+```
+
+Overrides [[dcurses::Widget::on_focus]].
+
+@ dcurses::TextEdit::on_text: Widget::on_text, for a TextEdit
+
+```ds
+override sub on_text(var c: u8) -> bool
+```
+
+Overrides [[dcurses::Widget::on_text]].
+
+@ dcurses::TextEdit::on_key: Widget::on_key, for a TextEdit
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::TextEdit::on_mouse: Widget::on_mouse, for a TextEdit
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::TextEdit::draw: Widget::draw, for a TextEdit
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# TextArea
+
+@ dcurses::TextArea: Many lines of text to type
+
+```ds
+class TextArea ex Widget {
+    sub new();
+    sub new(var text: const ref std::String);
+};
+```
+
+A selection, the clipboard, Ctrl with the arrows for words, line numbers.
+
+@ dcurses::TextArea::text: All of it, the lines joined by new lines
+
+```ds
+readonly sub text() -> std::String
+```
+
+@ dcurses::TextArea::set_text: Changes all of it
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+Not changed (`is_changed()` false).
+
+@ dcurses::TextArea::lines: Its lines
+
+```ds
+readonly inline sub lines() -> const ref std::Vector<std::String>
+```
+
+@ dcurses::TextArea::row: The cursor's row
+
+```ds
+readonly inline sub row() -> i32
+```
+
+@ dcurses::TextArea::column: The cursor's column
+
+```ds
+readonly inline sub column() -> i32
+```
+
+@ dcurses::TextArea::is_changed: The user changed something since set_text (or set_changed(false))
+
+```ds
+readonly inline sub is_changed() -> bool
+```
+
+@ dcurses::TextArea::set_changed: Whether it counts as changed
+
+```ds
+sub set_changed(var changed: bool)
+```
+
+`set_changed(false)` after saving.
+
+@ dcurses::TextArea::set_read_only: Seen, selected and copied, not changed
+
+```ds
+sub set_read_only(var read_only: bool)
+```
+
+@ dcurses::TextArea::set_line_numbers: Line numbers at the left
+
+```ds
+sub set_line_numbers(var shown: bool)
+```
+
+@ dcurses::TextArea::go_to: Puts the cursor there
+
+```ds
+sub go_to(var row: i32, var column: i32 = 0)
+```
+
+And scrolls to it.
+
+@ dcurses::TextArea::has_selection: Whether something is selected
+
+```ds
+readonly inline sub has_selection() -> bool
+```
+
+@ dcurses::TextArea::selected_text: What is selected
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ dcurses::TextArea::select_all: Selects all of it
+
+```ds
+sub select_all()
+```
+
+@ dcurses::TextArea::insert: Puts a text where the cursor is, instead of what is selected
+
+```ds
+sub insert(var text: const ref std::String)
+```
+
+@ dcurses::TextArea::wanted_height: Widget::wanted_height, for a TextArea
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::TextArea::can_focus: Widget::can_focus, for a TextArea
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::TextArea::takes_text: Widget::takes_text, for a TextArea
+
+```ds
+override sub takes_text() -> bool
+```
+
+Overrides [[dcurses::Widget::takes_text]].
+
+@ dcurses::TextArea::on_text: Widget::on_text, for a TextArea
+
+```ds
+override sub on_text(var c: u8) -> bool
+```
+
+Overrides [[dcurses::Widget::on_text]].
+
+@ dcurses::TextArea::on_key: Widget::on_key, for a TextArea
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::TextArea::on_mouse: Widget::on_mouse, for a TextArea
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::TextArea::draw: Widget::draw, for a TextArea
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# Button
+
+@ dcurses::Button: A button
+
+```ds
+class Button ex Widget {
+    sub new(var text: const ref std::String);
+};
+```
+
+`on_click(target, handler)`; Enter, the space bar or a click use it.
+
+@ dcurses::Button::on_click: What it does when it is used
+
+```ds
+sub on_click(var target: ref T, var handler: sub(ref T))
+sub on_click(var target: ref T, var handler: sub(T*))
+```
+
+Enter, the space bar, or a click. (The same as `on_activate`.)
+
+@ dcurses::Button::set_text: Its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ dcurses::Button::set_color: Its color
+
+```ds
+sub set_color(var color: u32)
+```
+
+(ThemeColors.Bad for one that deletes something, ...)
+
+`ThemeColors.Bad` for one that deletes something...
+
+@ dcurses::Button::click: Does what a click does
+
+```ds
+sub click()
+```
+
+Calls its handler.
+
+@ dcurses::Button::wanted_width: Widget::wanted_width, for a Button
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::Button::fills_width: Widget::fills_width, for a Button
+
+```ds
+override sub fills_width() -> bool
+```
+
+Overrides [[dcurses::Widget::fills_width]].
+
+@ dcurses::Button::can_focus: Widget::can_focus, for a Button
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::Button::on_key: Widget::on_key, for a Button
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::Button::on_mouse: Widget::on_mouse, for a Button
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::Button::draw: Widget::draw, for a Button
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# CheckBox
+
+@ dcurses::CheckBox: A check box with its text
+
+```ds
+class CheckBox ex Widget {
+    sub new(var text: const ref std::String, var checked: bool = false);
+};
+```
+
+The space bar, Enter or a click change it; `on_change` tells of it.
+
+@ dcurses::CheckBox::is_checked: Whether it is checked
+
+```ds
+readonly inline sub is_checked() -> bool
+```
+
+@ dcurses::CheckBox::set_checked: Checks it, or not
+
+```ds
+sub set_checked(var checked: bool)
+```
+
+(`on_change` isn't called: that is for the user's changes.)
+
+@ dcurses::CheckBox::wanted_width: Widget::wanted_width, for a CheckBox
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::CheckBox::fills_width: Widget::fills_width, for a CheckBox
+
+```ds
+override sub fills_width() -> bool
+```
+
+Overrides [[dcurses::Widget::fills_width]].
+
+@ dcurses::CheckBox::can_focus: Widget::can_focus, for a CheckBox
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::CheckBox::on_key: Widget::on_key, for a CheckBox
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::CheckBox::on_mouse: Widget::on_mouse, for a CheckBox
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::CheckBox::draw: Widget::draw, for a CheckBox
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# RadioGroup
+
+@ dcurses::RadioGroup: One of several
+
+```ds
+class RadioGroup ex Widget {
+};
+```
+
+@ dcurses::RadioGroup::add: Another choice
+
+```ds
+sub add(var text: const ref std::String) -> ref RadioGroup
+```
+
+It returns the group, so they can be chained: `group.add("Low").add("High")`.
+
+@ dcurses::RadioGroup::set_across: One next to the other
+
+```ds
+sub set_across(var across: bool)
+```
+
+@ dcurses::RadioGroup::selected: The chosen one (-1: none)
+
+```ds
+readonly inline sub selected() -> i32
+```
+
+@ dcurses::RadioGroup::select: Chooses one
+
+```ds
+sub select(var i: i32)
+```
+
+@ dcurses::RadioGroup::wanted_width: Widget::wanted_width, for a RadioGroup
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::RadioGroup::wanted_height: Widget::wanted_height, for a RadioGroup
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::RadioGroup::fills_width: Widget::fills_width, for a RadioGroup
+
+```ds
+override sub fills_width() -> bool
+```
+
+Overrides [[dcurses::Widget::fills_width]].
+
+@ dcurses::RadioGroup::can_focus: Widget::can_focus, for a RadioGroup
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::RadioGroup::on_key: Widget::on_key, for a RadioGroup
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::RadioGroup::on_mouse: Widget::on_mouse, for a RadioGroup
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::RadioGroup::draw: Widget::draw, for a RadioGroup
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# ComboBox
+
+@ dcurses::ComboBox: One of a list that only opens when it's needed
+
+```ds
+class ComboBox ex Widget {
+};
+```
+
+@ dcurses::ComboBox::add: Another choice
+
+```ds
+sub add(var text: const ref std::String) -> ref ComboBox
+```
+
+It returns the box, so they can be chained.
+
+@ dcurses::ComboBox::set_items: All of its choices, from a Vector
+
+```ds
+sub set_items(var items: const ref std::Vector<std::String>)
+```
+
+@ dcurses::ComboBox::selected: The chosen one (-1: none)
+
+```ds
+readonly inline sub selected() -> i32
+```
+
+@ dcurses::ComboBox::selected_text: The chosen text
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ dcurses::ComboBox::select: Chooses one
+
+```ds
+sub select(var i: i32)
+```
+
+@ dcurses::ComboBox::open: Opens its list
+
+```ds
+sub open()
+```
+
+As Enter or a click does.
+
+@ dcurses::ComboBox::wanted_width: Widget::wanted_width, for a ComboBox
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::ComboBox::fills_width: Widget::fills_width, for a ComboBox
+
+```ds
+override sub fills_width() -> bool
+```
+
+Overrides [[dcurses::Widget::fills_width]].
+
+@ dcurses::ComboBox::can_focus: Widget::can_focus, for a ComboBox
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::ComboBox::on_key: Widget::on_key, for a ComboBox
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::ComboBox::on_mouse: Widget::on_mouse, for a ComboBox
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::ComboBox::draw: Widget::draw, for a ComboBox
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# Slider
+
+@ dcurses::Slider: A value between two others, set with the mouse or the arrows
+
+```ds
+class Slider ex Widget {
+    sub new(var min: i32 = 0, var max: i32 = 100, var value: i32 = 0);
+};
+```
+
+@ dcurses::Slider::value: Its value
+
+```ds
+readonly inline sub value() -> i32
+```
+
+@ dcurses::Slider::set_value: Changes its value
+
+```ds
+sub set_value(var value: i32)
+```
+
+(`on_change` isn't called.)
+
+@ dcurses::Slider::set_step: How much an arrow changes it
+
+```ds
+sub set_step(var step: i32)
+```
+
+@ dcurses::Slider::can_focus: Widget::can_focus, for a Slider
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::Slider::on_key: Widget::on_key, for a Slider
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::Slider::on_mouse: Widget::on_mouse, for a Slider
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::Slider::draw: Widget::draw, for a Slider
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# NumberEdit
+
+@ dcurses::NumberEdit: A whole number, typed or changed one step at a time (up, down, the wheel, the arrows...
+
+```ds
+class NumberEdit ex Widget {
+    sub new(var min: i32 = 0, var max: i32 = 100, var value: i32 = 0);
+};
+```
+
+A whole number, typed or changed one step at a time (up, down, the wheel, the arrows at its sides).
+
+@ dcurses::NumberEdit::value: Its value
+
+```ds
+readonly inline sub value() -> i32
+```
+
+@ dcurses::NumberEdit::set_value: Changes its value
+
+```ds
+sub set_value(var value: i32)
+```
+
+(`on_change` isn't called.)
+
+@ dcurses::NumberEdit::set_step: How much an arrow or the wheel changes it
+
+```ds
+sub set_step(var step: i32)
+```
+
+@ dcurses::NumberEdit::wanted_width: Widget::wanted_width, for a NumberEdit
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::NumberEdit::fills_width: Widget::fills_width, for a NumberEdit
+
+```ds
+override sub fills_width() -> bool
+```
+
+Overrides [[dcurses::Widget::fills_width]].
+
+@ dcurses::NumberEdit::can_focus: Widget::can_focus, for a NumberEdit
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::NumberEdit::takes_text: Widget::takes_text, for a NumberEdit
+
+```ds
+override sub takes_text() -> bool
+```
+
+Overrides [[dcurses::Widget::takes_text]].
+
+@ dcurses::NumberEdit::on_focus: Widget::on_focus, for a NumberEdit
+
+```ds
+override sub on_focus(var focused: bool)
+```
+
+Overrides [[dcurses::Widget::on_focus]].
+
+@ dcurses::NumberEdit::on_text: Widget::on_text, for a NumberEdit
+
+```ds
+override sub on_text(var c: u8) -> bool
+```
+
+Overrides [[dcurses::Widget::on_text]].
+
+@ dcurses::NumberEdit::on_key: Widget::on_key, for a NumberEdit
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::NumberEdit::on_mouse: Widget::on_mouse, for a NumberEdit
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::NumberEdit::draw: Widget::draw, for a NumberEdit
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+@ dcurses::BarStyles: A progress bar's look
+
+```ds
+enum BarStyles: u8 { Solid, Squares, Line };
+```
+
+# ProgressBar
+
+@ dcurses::ProgressBar: How much is done
+
+```ds
+class ProgressBar ex Widget {
+    sub new(var max: i32 = 100);
+};
+```
+
+How much is done. From any thread: set_value, add.
+
+@ dcurses::ProgressBar::set_value: How much is done
+
+```ds
+sub set_value(var value: i32)
+```
+
+From any thread.
+
+@ dcurses::ProgressBar::add: More done (from any thread)
+
+```ds
+sub add(var more: i32)
+```
+
+(More than one worker at a time.)
+
+@ dcurses::ProgressBar::value: How much is done
+
+```ds
+readonly inline sub value() -> i32
+```
+
+@ dcurses::ProgressBar::set_max: All of it
+
+```ds
+sub set_max(var max: i32)
+```
+
+@ dcurses::ProgressBar::set_style: Its look
+
+```ds
+sub set_style(var style: BarStyles)
+```
+
+@ dcurses::ProgressBar::set_color: Its color
+
+```ds
+sub set_color(var color: u32)
+```
+
+@ dcurses::ProgressBar::set_gradient: Each part of the bar in the color for that much
+
+```ds
+sub set_gradient(var gradient: const ref Gradient)
+```
+
+@ dcurses::ProgressBar::set_percent_shown: Whether it says how much in %
+
+```ds
+sub set_percent_shown(var shown: bool)
+```
+
+@ dcurses::ProgressBar::set_label: A name, before the bar
+
+```ds
+sub set_label(var label: const ref std::String)
+```
+
+@ dcurses::ProgressBar::draw: Widget::draw, for a ProgressBar
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].

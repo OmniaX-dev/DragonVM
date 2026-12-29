@@ -1,0 +1,1715 @@
+p	dsc-options	dsc-options.man		language	Compiler options
+a	compiler-options	dsc-options.man		language	Compiler options
+h	-O: optimization	dsc-options.man	o-optimization	language	Compiler options
+h	--no-inline	dsc-options.man	no-inline	language	Compiler options
+h	-Wa: assembler options	dsc-options.man	wa-assembler-options	language	Compiler options
+h	Saving the disassembly for the debugger	dsc-options.man	saving-the-disassembly-for-the-debugger	language	Compiler options
+p	dscript	dscript.man		language	The DScript language: where to start, and every page about it
+a	ds	dscript.man		language	The DScript language: where to start, and every page about it
+a	dscript-language	dscript.man		language	The DScript language: where to start, and every page about it
+a	dscript-doc	dscript.man		language	The DScript language: where to start, and every page about it
+h	DScript	dscript.man	dscript	language	The DScript language: where to start, and every page about it
+h	The language	dscript.man	the-language	language	The DScript language: where to start, and every page about it
+h	Basics	dscript.man	basics	language	The DScript language: where to start, and every page about it
+h	Control flow	dscript.man	control-flow	language	The DScript language: where to start, and every page about it
+h	Subs	dscript.man	subs	language	The DScript language: where to start, and every page about it
+h	Structs	dscript.man	structs	language	The DScript language: where to start, and every page about it
+h	Classes and interfaces	dscript.man	classes-and-interfaces	language	The DScript language: where to start, and every page about it
+h	Templates	dscript.man	templates	language	The DScript language: where to start, and every page about it
+h	Library	dscript.man	library	language	The DScript language: where to start, and every page about it
+h	Assertions	dscript.man	assertions	language	The DScript language: where to start, and every page about it
+h	Source organization	dscript.man	source-organization	language	The DScript language: where to start, and every page about it
+h	Reference	dscript.man	reference	language	The DScript language: where to start, and every page about it
+h	The tools	dscript.man	the-tools	language	The DScript language: where to start, and every page about it
+h	The libraries	dscript.man	the-libraries	language	The DScript language: where to start, and every page about it
+p	dscript-access	dscript-access.man		language	DScript: Access: priv, readonly, const
+a	priv	dscript-access.man		language	DScript: Access: priv, readonly, const
+a	readonly	dscript-access.man		language	DScript: Access: priv, readonly, const
+h	priv	dscript-access.man	priv	language	DScript: Access: priv, readonly, const
+h	readonly fields	dscript-access.man	readonly-fields	language	DScript: Access: priv, readonly, const
+h	const fields	dscript-access.man	const-fields	language	DScript: Access: priv, readonly, const
+h	Private types and statics	dscript-access.man	private-types-and-statics	language	DScript: Access: priv, readonly, const
+p	dscript-aliases	dscript-aliases.man		language	DScript: Aliases
+h	Aliases of structs and enums	dscript-aliases.man	aliases-of-structs-and-enums	language	DScript: Aliases
+h	Aliases chosen while compiling	dscript-aliases.man	aliases-chosen-while-compiling	language	DScript: Aliases
+p	dscript-arrays	dscript-arrays.man		language	DScript: Arrays and initializers
+a	initializers	dscript-arrays.man		language	DScript: Arrays and initializers
+h	Initializer lists	dscript-arrays.man	initializer-lists	language	DScript: Arrays and initializers
+h	Strings in arrays	dscript-arrays.man	strings-in-arrays	language	DScript: Arrays and initializers
+h	Multidimensional arrays	dscript-arrays.man	multidimensional-arrays	language	DScript: Arrays and initializers
+h	Arrays and subs	dscript-arrays.man	arrays-and-subs	language	DScript: Arrays and initializers
+h	Looping over arrays	dscript-arrays.man	looping-over-arrays	language	DScript: Arrays and initializers
+p	dscript-assert	dscript-assert.man		language	DScript: assert
+a	assert	dscript-assert.man		language	DScript: assert
+h	The condition and the message	dscript-assert.man	the-condition-and-the-message	language	DScript: assert
+h	Assertions are not error handling	dscript-assert.man	assertions-are-not-error-handling	language	DScript: assert
+h	Side effects in conditions	dscript-assert.man	side-effects-in-conditions	language	DScript: assert
+h	Checking while compiling instead	dscript-assert.man	checking-while-compiling-instead	language	DScript: assert
+p	dscript-assert-handler	dscript-assert-handler.man		language	DScript: The failure handler and NDEBUG
+a	NDEBUG	dscript-assert-handler.man		language	DScript: The failure handler and NDEBUG
+h	What the handler receives	dscript-assert-handler.man	what-the-handler-receives	language	DScript: The failure handler and NDEBUG
+h	Who defines the handler	dscript-assert-handler.man	who-defines-the-handler	language	DScript: The failure handler and NDEBUG
+h	Asserts in libraries	dscript-assert-handler.man	asserts-in-libraries	language	DScript: The failure handler and NDEBUG
+h	NDEBUG	dscript-assert-handler.man	ndebug	language	DScript: The failure handler and NDEBUG
+p	dscript-class-casts	dscript-class-casts.man		language	DScript: Casts between classes
+a	dynamic_cast	dscript-class-casts.man		language	DScript: Casts between classes
+a	static_cast	dscript-class-casts.man		language	DScript: Casts between classes
+h	Pointers are adjusted	dscript-class-casts.man	pointers-are-adjusted	language	DScript: Casts between classes
+h	How dynamic_cast decides	dscript-class-casts.man	how-dynamic-cast-decides	language	DScript: Casts between classes
+h	Comparing pointers	dscript-class-casts.man	comparing-pointers	language	DScript: Casts between classes
+p	dscript-classes	dscript-classes.man		language	DScript: Classes
+a	class	dscript-classes.man		language	DScript: Classes
+a	ex	dscript-classes.man		language	DScript: Classes
+h	Declaring a class	dscript-classes.man	declaring-a-class	language	DScript: Classes
+h	What a class inherits	dscript-classes.man	what-a-class-inherits	language	DScript: Classes
+h	Constructors and the base's part	dscript-classes.man	constructors-and-the-base-s-part	language	DScript: Classes
+h	Calling the base's version of a sub	dscript-classes.man	calling-the-base-s-version-of-a-sub	language	DScript: Classes
+h	Values, pointers and slicing	dscript-classes.man	values-pointers-and-slicing	language	DScript: Classes
+h	The object's layout	dscript-classes.man	the-object-s-layout	language	DScript: Classes
+p	dscript-compiling	dscript-compiling.man		language	DScript: Compiling with dsc
+a	dsc-host	dscript-compiling.man		language	DScript: Compiling with dsc
+h	Where included and imported files are found	dscript-compiling.man	where-included-and-imported-files-are-found	language	DScript: Compiling with dsc
+h	Errors and warnings	dscript-compiling.man	errors-and-warnings	language	DScript: Compiling with dsc
+h	What the compiler predefines	dscript-compiling.man	what-the-compiler-predefines	language	DScript: Compiling with dsc
+p	dscript-constants	dscript-constants.man		language	DScript: Constants
+a	const	dscript-constants.man		language	DScript: Constants
+a	constexpr	dscript-constants.man		language	DScript: Constants
+a	consteval	dscript-constants.man		language	DScript: Constants
+a	constinit	dscript-constants.man		language	DScript: Constants
+h	const parameters, locals and fields	dscript-constants.man	const-parameters-locals-and-fields	language	DScript: Constants
+h	constexpr and constinit	dscript-constants.man	constexpr-and-constinit	language	DScript: Constants
+h	Struct constants	dscript-constants.man	struct-constants	language	DScript: Constants
+h	String constants	dscript-constants.man	string-constants	language	DScript: Constants
+h	Constant arrays	dscript-constants.man	constant-arrays	language	DScript: Constants
+h	Local constants	dscript-constants.man	local-constants	language	DScript: Constants
+h	Constants and pointers	dscript-constants.man	constants-and-pointers	language	DScript: Constants
+p	dscript-constexpr	dscript-constexpr.man		language	DScript: constexpr and consteval subs
+h	What they can do while compiling	dscript-constexpr.man	what-they-can-do-while-compiling	language	DScript: constexpr and consteval subs
+h	What they can't do	dscript-constexpr.man	what-they-can-t-do	language	DScript: constexpr and consteval subs
+h	Results	dscript-constexpr.man	results	language	DScript: constexpr and consteval subs
+h	Methods and other rules	dscript-constexpr.man	methods-and-other-rules	language	DScript: constexpr and consteval subs
+p	dscript-constructors	dscript-constructors.man		language	DScript: Constructors
+a	constructor	dscript-constructors.man		language	DScript: Constructors
+h	Where constructors run	dscript-constructors.man	where-constructors-run	language	DScript: Constructors
+h	T.new(args)	dscript-constructors.man	t-new-args	language	DScript: Constructors
+h	Rules	dscript-constructors.man	rules	language	DScript: Constructors
+h	Copy constructors	dscript-constructors.man	copy-constructors	language	DScript: Constructors
+h	Constructors in classes	dscript-constructors.man	constructors-in-classes	language	DScript: Constructors
+h	Implicit constructors	dscript-constructors.man	implicit-constructors	language	DScript: Constructors
+p	dscript-containers	dscript-containers.man		language	DScript: Containers and String
+h	Values in, values out	dscript-containers.man	values-in-values-out	language	DScript: Containers and String
+h	Running out of memory	dscript-containers.man	running-out-of-memory	language	DScript: Containers and String
+h	Keys	dscript-containers.man	keys	language	DScript: Containers and String
+h	What each one has	dscript-containers.man	what-each-one-has	language	DScript: Containers and String
+p	dscript-control	dscript-control.man		language	DScript: if, loops and blocks
+a	if	dscript-control.man		language	DScript: if, loops and blocks
+a	while	dscript-control.man		language	DScript: if, loops and blocks
+a	for	dscript-control.man		language	DScript: if, loops and blocks
+a	do	dscript-control.man		language	DScript: if, loops and blocks
+h	What can be a condition	dscript-control.man	what-can-be-a-condition	language	DScript: if, loops and blocks
+h	break and continue	dscript-control.man	break-and-continue	language	DScript: if, loops and blocks
+h	Blocks and scopes	dscript-control.man	blocks-and-scopes	language	DScript: if, loops and blocks
+h	return	dscript-control.man	return	language	DScript: if, loops and blocks
+h	if constexpr	dscript-control.man	if-constexpr	language	DScript: if, loops and blocks
+p	dscript-conversions	dscript-conversions.man		language	DScript: Conversions and casts
+a	cast	dscript-conversions.man		language	DScript: Conversions and casts
+h	Implicit conversions	dscript-conversions.man	implicit-conversions	language	DScript: Conversions and casts
+h	cast<T>	dscript-conversions.man	cast-t	language	DScript: Conversions and casts
+h	bitcast<T>	dscript-conversions.man	bitcast-t	language	DScript: Conversions and casts
+h	static_cast<T>	dscript-conversions.man	static-cast-t	language	DScript: Conversions and casts
+h	dynamic_cast<T*>	dscript-conversions.man	dynamic-cast-t	language	DScript: Conversions and casts
+p	dscript-ddb	dscript-ddb.man		language	DScript: Debugging with ddb
+a	ddb	dscript-ddb.man		language	DScript: Debugging with ddb
+a	debugger	dscript-ddb.man		language	DScript: Debugging with ddb
+h	Stepping and breakpoints	dscript-ddb.man	stepping-and-breakpoints	language	DScript: Debugging with ddb
+h	DRX programs in the debugger	dscript-ddb.man	drx-programs-in-the-debugger	language	DScript: Debugging with ddb
+h	Libraries in the debugger	dscript-ddb.man	libraries-in-the-debugger	language	DScript: Debugging with ddb
+h	Making the code easier to follow	dscript-ddb.man	making-the-code-easier-to-follow	language	DScript: Debugging with ddb
+h	debug_print	dscript-ddb.man	debug-print	language	DScript: Debugging with ddb
+p	dscript-defer	dscript-defer.man		language	DScript: defer
+a	defer	dscript-defer.man		language	DScript: defer
+h	When the deferred code runs	dscript-defer.man	when-the-deferred-code-runs	language	DScript: defer
+h	Rules	dscript-defer.man	rules	language	DScript: defer
+h	Defers and destructors	dscript-defer.man	defers-and-destructors	language	DScript: defer
+p	dscript-destructors	dscript-destructors.man		language	DScript: Destructors, copies and moves
+a	destructor	dscript-destructors.man		language	DScript: Destructors, copies and moves
+a	own	dscript-destructors.man		language	DScript: Destructors, copies and moves
+a	take	dscript-destructors.man		language	DScript: Destructors, copies and moves
+a	forget	dscript-destructors.man		language	DScript: Destructors, copies and moves
+h	When destructors run	dscript-destructors.man	when-destructors-run	language	DScript: Destructors, copies and moves
+h	Building and destroying any type in place	dscript-destructors.man	building-and-destroying-any-type-in-place	language	DScript: Destructors, copies and moves
+h	take(p)	dscript-destructors.man	take-p	language	DScript: Destructors, copies and moves
+h	own parameters	dscript-destructors.man	own-parameters	language	DScript: Destructors, copies and moves
+h	forget(v)	dscript-destructors.man	forget-v	language	DScript: Destructors, copies and moves
+h	Implicit destructors	dscript-destructors.man	implicit-destructors	language	DScript: Destructors, copies and moves
+h	Virtual destructors	dscript-destructors.man	virtual-destructors	language	DScript: Destructors, copies and moves
+h	Copies	dscript-destructors.man	copies	language	DScript: Destructors, copies and moves
+h	Moves	dscript-destructors.man	moves	language	DScript: Destructors, copies and moves
+h	Assignment	dscript-destructors.man	assignment	language	DScript: Destructors, copies and moves
+p	dscript-dragonvm	dscript-dragonvm.man		language	DScript: DragonVM-specific features
+h	low blocks	dscript-dragonvm.man	low-blocks	language	DScript: DragonVM-specific features
+h	interrupt subs	dscript-dragonvm.man	interrupt-subs	language	DScript: DragonVM-specific features
+h	atomic	dscript-dragonvm.man	atomic	language	DScript: DragonVM-specific features
+h	debug_print	dscript-dragonvm.man	debug-print	language	DScript: DragonVM-specific features
+h	Assertions on DragonVM	dscript-dragonvm.man	assertions-on-dragonvm	language	DScript: DragonVM-specific features
+p	dscript-dsls	dscript-dsls.man		language	DScript: Editor support (dsls)
+a	dsls	dscript-dsls.man		language	DScript: Editor support (dsls)
+h	Configuring dsls	dscript-dsls.man	configuring-dsls	language	DScript: Editor support (dsls)
+h	How analysis works	dscript-dsls.man	how-analysis-works	language	DScript: Editor support (dsls)
+h	Completion and templates	dscript-dsls.man	completion-and-templates	language	DScript: Editor support (dsls)
+h	Zed	dscript-dsls.man	zed	language	DScript: Editor support (dsls)
+p	dscript-enums	dscript-enums.man		language	DScript: Enums
+a	enum	dscript-enums.man		language	DScript: Enums
+h	An enum is its integer type	dscript-enums.man	an-enum-is-its-integer-type	language	DScript: Enums
+h	Typed enums and sizes	dscript-enums.man	typed-enums-and-sizes	language	DScript: Enums
+h	Enums in namespaces and structs	dscript-enums.man	enums-in-namespaces-and-structs	language	DScript: Enums
+p	dscript-errors	dscript-errors.man		language	DScript: Errors: throws, try, catch
+a	throws	dscript-errors.man		language	DScript: Errors: throws, try, catch
+a	try	dscript-errors.man		language	DScript: Errors: throws, try, catch
+a	catch	dscript-errors.man		language	DScript: Errors: throws, try, catch
+a	throw	dscript-errors.man		language	DScript: Errors: throws, try, catch
+h	throws	dscript-errors.man	throws	language	DScript: Errors: throws, try, catch
+h	throw	dscript-errors.man	throw	language	DScript: Errors: throws, try, catch
+h	try	dscript-errors.man	try	language	DScript: Errors: throws, try, catch
+h	catch	dscript-errors.man	catch	language	DScript: Errors: throws, try, catch
+h	What it costs	dscript-errors.man	what-it-costs	language	DScript: Errors: throws, try, catch
+p	dscript-expressions	dscript-expressions.man		language	DScript: Operators and expressions
+a	operators-precedence	dscript-expressions.man		language	DScript: Operators and expressions
+h	How integer arithmetic works	dscript-expressions.man	how-integer-arithmetic-works	language	DScript: Operators and expressions
+h	Logical operators short-circuit	dscript-expressions.man	logical-operators-short-circuit	language	DScript: Operators and expressions
+h	sizeof	dscript-expressions.man	sizeof	language	DScript: Operators and expressions
+h	Casts	dscript-expressions.man	casts	language	DScript: Operators and expressions
+h	Operators on structs	dscript-expressions.man	operators-on-structs	language	DScript: Operators and expressions
+h	Ranges	dscript-expressions.man	ranges	language	DScript: Operators and expressions
+p	dscript-floats	dscript-floats.man		language	DScript: Floating point
+a	floating-point	dscript-floats.man		language	DScript: Floating point
+h	Operators on floats	dscript-floats.man	operators-on-floats	language	DScript: Floating point
+h	Comparisons and conditions	dscript-floats.man	comparisons-and-conditions	language	DScript: Floating point
+h	Conversions to and from integers	dscript-floats.man	conversions-to-and-from-integers	language	DScript: Floating point
+h	Constants and bits	dscript-floats.man	constants-and-bits	language	DScript: Floating point
+p	dscript-for-in	dscript-for-in.man		language	DScript: for-in loops and ranges
+a	ranges	dscript-for-in.man		language	DScript: for-in loops and ranges
+h	Copies and references	dscript-for-in.man	copies-and-references	language	DScript: for-in loops and ranges
+h	Number ranges	dscript-for-in.man	number-ranges	language	DScript: for-in loops and ranges
+h	Making a struct a range	dscript-for-in.man	making-a-struct-a-range	language	DScript: for-in loops and ranges
+h	How the loop runs	dscript-for-in.man	how-the-loop-runs	language	DScript: for-in loops and ranges
+h	in is not a keyword	dscript-for-in.man	in-is-not-a-keyword	language	DScript: for-in loops and ranges
+p	dscript-if-constexpr	dscript-if-constexpr.man		language	DScript: if constexpr
+h	As a statement	dscript-if-constexpr.man	as-a-statement	language	DScript: if constexpr
+h	Around declarations	dscript-if-constexpr.man	around-declarations	language	DScript: if constexpr
+h	Conditions	dscript-if-constexpr.man	conditions	language	DScript: if constexpr
+p	dscript-implicit-conversions	dscript-implicit-conversions.man		language	DScript: Implicit conversions
+a	implicit	dscript-implicit-conversions.man		language	DScript: Implicit conversions
+h	Implicit constructors	dscript-implicit-conversions.man	implicit-constructors	language	DScript: Implicit conversions
+h	operator cast	dscript-implicit-conversions.man	operator-cast	language	DScript: Implicit conversions
+h	The rules that keep conversions predictable	dscript-implicit-conversions.man	the-rules-that-keep-conversions-predictable	language	DScript: Implicit conversions
+h	cast<S>(value)	dscript-implicit-conversions.man	cast-s-value	language	DScript: Implicit conversions
+p	dscript-import	dscript-import.man		language	DScript: Libraries (#import)
+a	import	dscript-import.man		language	DScript: Libraries (#import)
+h	What an import gives	dscript-import.man	what-an-import-gives	language	DScript: Libraries (#import)
+h	Inline subs, templates and constexpr subs	dscript-import.man	inline-subs-templates-and-constexpr-subs	language	DScript: Libraries (#import)
+h	Globals and initialization	dscript-import.man	globals-and-initialization	language	DScript: Libraries (#import)
+h	Libraries importing libraries	dscript-import.man	libraries-importing-libraries	language	DScript: Libraries (#import)
+h	Compiling and linking libraries	dscript-import.man	compiling-and-linking-libraries	language	DScript: Libraries (#import)
+p	dscript-inline	dscript-inline.man		language	DScript: inline subs
+a	inline	dscript-inline.man		language	DScript: inline subs
+h	When inline helps	dscript-inline.man	when-inline-helps	language	DScript: inline subs
+h	Inline subs as values	dscript-inline.man	inline-subs-as-values	language	DScript: inline subs
+h	Restrictions	dscript-inline.man	restrictions	language	DScript: inline subs
+p	dscript-interfaces	dscript-interfaces.man		language	DScript: Interfaces
+a	interface	dscript-interfaces.man		language	DScript: Interfaces
+a	impl	dscript-interfaces.man		language	DScript: Interfaces
+h	Extending interfaces	dscript-interfaces.man	extending-interfaces	language	DScript: Interfaces
+h	Helper subs with final	dscript-interfaces.man	helper-subs-with-final	language	DScript: Interfaces
+h	Interfaces as types	dscript-interfaces.man	interfaces-as-types	language	DScript: Interfaces
+p	dscript-keywords	dscript-keywords.man		language	DScript: Keywords
+a	keywords	dscript-keywords.man		language	DScript: Keywords
+h	Words with a meaning in one place only	dscript-keywords.man	words-with-a-meaning-in-one-place-only	language	DScript: Keywords
+h	Built-in names	dscript-keywords.man	built-in-names	language	DScript: Keywords
+p	dscript-lambdas	dscript-lambdas.man		language	DScript: Lambdas and sub pointers
+a	sub-pointers	dscript-lambdas.man		language	DScript: Lambdas and sub pointers
+h	Sub pointer types	dscript-lambdas.man	sub-pointer-types	language	DScript: Lambdas and sub pointers
+h	Lambdas	dscript-lambdas.man	lambdas	language	DScript: Lambdas and sub pointers
+h	Lambdas don't capture	dscript-lambdas.man	lambdas-don-t-capture	language	DScript: Lambdas and sub pointers
+h	Methods as sub pointers	dscript-lambdas.man	methods-as-sub-pointers	language	DScript: Lambdas and sub pointers
+p	dscript-limitations	dscript-limitations.man		language	DScript: Limitations
+p	dscript-literals	dscript-literals.man		language	DScript: Literals
+h	The type of an integer literal	dscript-literals.man	the-type-of-an-integer-literal	language	DScript: Literals
+h	Characters and escapes	dscript-literals.man	characters-and-escapes	language	DScript: Literals
+h	String literals	dscript-literals.man	string-literals	language	DScript: Literals
+h	Float literals	dscript-literals.man	float-literals	language	DScript: Literals
+p	dscript-methods	dscript-methods.man		language	DScript: Methods
+a	this	dscript-methods.man		language	DScript: Methods
+h	Using this	dscript-methods.man	using-this	language	DScript: Methods
+h	readonly methods	dscript-methods.man	readonly-methods	language	DScript: Methods
+h	Calling a method like a sub	dscript-methods.man	calling-a-method-like-a-sub	language	DScript: Methods
+h	Methods and dynamic dispatch	dscript-methods.man	methods-and-dynamic-dispatch	language	DScript: Methods
+p	dscript-namespaces	dscript-namespaces.man		language	DScript: Namespaces
+a	namespace	dscript-namespaces.man		language	DScript: Namespaces
+h	How names are looked up	dscript-namespaces.man	how-names-are-looked-up	language	DScript: Namespaces
+h	:: for scopes, . for values	dscript-namespaces.man	for-scopes-for-values	language	DScript: Namespaces
+h	What a namespace can hold	dscript-namespaces.man	what-a-namespace-can-hold	language	DScript: Namespaces
+p	dscript-nested-structs	dscript-nested-structs.man		language	DScript: Nested and nameless structs
+h	Nested types	dscript-nested-structs.man	nested-types	language	DScript: Nested and nameless structs
+h	Nameless structs	dscript-nested-structs.man	nameless-structs	language	DScript: Nested and nameless structs
+p	dscript-operators	dscript-operators.man		language	DScript: Operator overloading
+a	operator-overloading	dscript-operators.man		language	DScript: Operator overloading
+h	Which operators can be overloaded	dscript-operators.man	which-operators-can-be-overloaded	language	DScript: Operator overloading
+h	Comparisons derived for you	dscript-operators.man	comparisons-derived-for-you	language	DScript: Operator overloading
+h	++ and --	dscript-operators.man	and	language	DScript: Operator overloading
+h	Smart pointers: -> and *	dscript-operators.man	smart-pointers-and	language	DScript: Operator overloading
+h	How an operator is chosen	dscript-operators.man	how-an-operator-is-chosen	language	DScript: Operator overloading
+h	Operators are subs	dscript-operators.man	operators-are-subs	language	DScript: Operator overloading
+p	dscript-output	dscript-output.man		language	DScript: Output formats: DRX, --raw, --rom
+a	drx	dscript-output.man		language	DScript: Output formats: DRX, --raw, --rom
+a	--raw	dscript-output.man		language	DScript: Output formats: DRX, --raw, --rom
+a	--rom	dscript-output.man		language	DScript: Output formats: DRX, --raw, --rom
+h	DRX: relocatable programs	dscript-output.man	drx-relocatable-programs	language	DScript: Output formats: DRX, --raw, --rom
+h	Starting a DRX	dscript-output.man	starting-a-drx	language	DScript: Output formats: DRX, --raw, --rom
+h	--raw: bare-metal binaries	dscript-output.man	raw-bare-metal-binaries	language	DScript: Output formats: DRX, --raw, --rom
+h	--rom: programs in ROM	dscript-output.man	rom-programs-in-rom	language	DScript: Output formats: DRX, --raw, --rom
+h	The generated code	dscript-output.man	the-generated-code	language	DScript: Output formats: DRX, --raw, --rom
+p	dscript-overloading	dscript-overloading.man		language	DScript: Overloading
+h	How the best sub is chosen	dscript-overloading.man	how-the-best-sub-is-chosen	language	DScript: Overloading
+h	Overloads and sub pointers	dscript-overloading.man	overloads-and-sub-pointers	language	DScript: Overloading
+h	Variadic subs and default values	dscript-overloading.man	variadic-subs-and-default-values	language	DScript: Overloading
+h	Overloads in templates	dscript-overloading.man	overloads-in-templates	language	DScript: Overloading
+p	dscript-pointers	dscript-pointers.man		language	DScript: Pointers
+a	null	dscript-pointers.man		language	DScript: Pointers
+h	Pointer arithmetic	dscript-pointers.man	pointer-arithmetic	language	DScript: Pointers
+h	const pointers	dscript-pointers.man	const-pointers	language	DScript: Pointers
+h	void pointers	dscript-pointers.man	void-pointers	language	DScript: Pointers
+h	Pointers to pointers and to subs	dscript-pointers.man	pointers-to-pointers-and-to-subs	language	DScript: Pointers
+h	References as an alternative	dscript-pointers.man	references-as-an-alternative	language	DScript: Pointers
+p	dscript-preprocessor	dscript-preprocessor.man		language	DScript: Preprocessor
+a	define	dscript-preprocessor.man		language	DScript: Preprocessor
+a	include	dscript-preprocessor.man		language	DScript: Preprocessor
+a	ifdef	dscript-preprocessor.man		language	DScript: Preprocessor
+h	The directives	dscript-preprocessor.man	the-directives	language	DScript: Preprocessor
+h	Files are included once	dscript-preprocessor.man	files-are-included-once	language	DScript: Preprocessor
+h	#if expressions	dscript-preprocessor.man	if-expressions	language	DScript: Preprocessor
+h	Defines with parameters	dscript-preprocessor.man	defines-with-parameters	language	DScript: Preprocessor
+h	Defines or constants?	dscript-preprocessor.man	defines-or-constants	language	DScript: Preprocessor
+p	dscript-program	dscript-program.man		language	DScript: A program
+a	main	dscript-program.man		language	DScript: A program
+a	hello-world	dscript-program.man		language	DScript: A program
+h	The main sub	dscript-program.man	the-main-sub	language	DScript: A program
+h	What happens before and after main	dscript-program.man	what-happens-before-and-after-main	language	DScript: A program
+h	Comments	dscript-program.man	comments	language	DScript: A program
+h	The declarations at a glance	dscript-program.man	the-declarations-at-a-glance	language	DScript: A program
+h	The statements at a glance	dscript-program.man	the-statements-at-a-glance	language	DScript: A program
+p	dscript-prot	dscript-prot.man		language	DScript: prot and friend
+a	prot	dscript-prot.man		language	DScript: prot and friend
+a	friend	dscript-prot.man		language	DScript: prot and friend
+h	prot	dscript-prot.man	prot	language	DScript: prot and friend
+h	friend	dscript-prot.man	friend	language	DScript: prot and friend
+p	dscript-references	dscript-references.man		language	DScript: References
+a	ref	dscript-references.man		language	DScript: References
+h	What a ref T parameter takes	dscript-references.man	what-a-ref-t-parameter-takes	language	DScript: References
+h	What a const ref T parameter takes	dscript-references.man	what-a-const-ref-t-parameter-takes	language	DScript: References
+h	Using a reference in the sub	dscript-references.man	using-a-reference-in-the-sub	language	DScript: References
+h	Returning references	dscript-references.man	returning-references	language	DScript: References
+h	References and class hierarchies	dscript-references.man	references-and-class-hierarchies	language	DScript: References
+h	How references work, and their limits	dscript-references.man	how-references-work-and-their-limits	language	DScript: References
+p	dscript-running	dscript-running.man		language	DScript: Running programs
+a	drun	dscript-running.man		language	DScript: Running programs
+a	dvm	dscript-running.man		language	DScript: Running programs
+h	drun's options	dscript-running.man	drun-s-options	language	DScript: Running programs
+h	Supervisor and user mode	dscript-running.man	supervisor-and-user-mode	language	DScript: Running programs
+h	dvm	dscript-running.man	dvm	language	DScript: Running programs
+p	dscript-shaders	dscript-shaders.man		language	DScript: Shader subs
+a	shader	dscript-shaders.man		language	DScript: Shader subs
+h	What a shader sub has	dscript-shaders.man	what-a-shader-sub-has	language	DScript: Shader subs
+h	The errors are the compiler's	dscript-shaders.man	the-errors-are-the-compiler-s	language	DScript: Shader subs
+p	dscript-shared-libraries	dscript-shared-libraries.man		language	DScript: Shared libraries
+a	.drl	dscript-shared-libraries.man		language	DScript: Shared libraries
+h	Choosing static or dynamic	dscript-shared-libraries.man	choosing-static-or-dynamic	language	DScript: Shared libraries
+h	Dependencies	dscript-shared-libraries.man	dependencies	language	DScript: Shared libraries
+h	The ABI check	dscript-shared-libraries.man	the-abi-check	language	DScript: Shared libraries
+h	How writable globals stay per process	dscript-shared-libraries.man	how-writable-globals-stay-per-process	language	DScript: Shared libraries
+h	Loaders	dscript-shared-libraries.man	loaders	language	DScript: Shared libraries
+p	dscript-static	dscript-static.man		language	DScript: Static members
+a	static	dscript-static.man		language	DScript: Static members
+h	Static subs	dscript-static.man	static-subs	language	DScript: Static members
+h	Static fields	dscript-static.man	static-fields	language	DScript: Static members
+h	Static members in templates and classes	dscript-static.man	static-members-in-templates-and-classes	language	DScript: Static members
+p	dscript-static-assert	dscript-static-assert.man		language	DScript: static_assert
+a	static_assert	dscript-static-assert.man		language	DScript: static_assert
+h	Where it can be written	dscript-static-assert.man	where-it-can-be-written	language	DScript: static_assert
+h	What the condition can use	dscript-static-assert.man	what-the-condition-can-use	language	DScript: static_assert
+p	dscript-static-libraries	dscript-static-libraries.man		language	DScript: Static libraries
+a	.dlib	dscript-static-libraries.man		language	DScript: Static libraries
+h	What a .dlib contains	dscript-static-libraries.man	what-a-dlib-contains	language	DScript: Static libraries
+h	Only what's used is linked	dscript-static-libraries.man	only-what-s-used-is-linked	language	DScript: Static libraries
+h	How linking works	dscript-static-libraries.man	how-linking-works	language	DScript: Static libraries
+h	Initialization order	dscript-static-libraries.man	initialization-order	language	DScript: Static libraries
+h	DragonVM's libraries	dscript-static-libraries.man	dragonvm-s-libraries	language	DScript: Static libraries
+p	dscript-struct-values	dscript-struct-values.man		language	DScript: Structs by value
+h	The cost of copies	dscript-struct-values.man	the-cost-of-copies	language	DScript: Structs by value
+h	Where structs by value work	dscript-struct-values.man	where-structs-by-value-work	language	DScript: Structs by value
+h	Structs that own something	dscript-struct-values.man	structs-that-own-something	language	DScript: Structs by value
+p	dscript-structs	dscript-structs.man		language	DScript: Structs
+a	struct	dscript-structs.man		language	DScript: Structs
+h	Fields	dscript-structs.man	fields	language	DScript: Structs
+h	Layout and size	dscript-structs.man	layout-and-size	language	DScript: Structs
+h	How structs start	dscript-structs.man	how-structs-start	language	DScript: Structs
+h	What else a struct can contain	dscript-structs.man	what-else-a-struct-can-contain	language	DScript: Structs
+h	Constants in structs	dscript-structs.man	constants-in-structs	language	DScript: Structs
+h	Structs and classes	dscript-structs.man	structs-and-classes	language	DScript: Structs
+p	dscript-subs	dscript-subs.man		language	DScript: Subs
+a	sub	dscript-subs.man		language	DScript: Subs
+a	functions	dscript-subs.man		language	DScript: Subs
+h	Parameters	dscript-subs.man	parameters	language	DScript: Subs
+h	Default values	dscript-subs.man	default-values	language	DScript: Subs
+h	Declarations without a body	dscript-subs.man	declarations-without-a-body	language	DScript: Subs
+h	Results	dscript-subs.man	results	language	DScript: Subs
+h	The kinds of subs	dscript-subs.man	the-kinds-of-subs	language	DScript: Subs
+p	dscript-switch	dscript-switch.man		language	DScript: switch
+a	switch	dscript-switch.man		language	DScript: switch
+a	fall	dscript-switch.man		language	DScript: switch
+h	fall: C-style fallthrough	dscript-switch.man	fall-c-style-fallthrough	language	DScript: switch
+h	Case values	dscript-switch.man	case-values	language	DScript: switch
+h	The switched value	dscript-switch.man	the-switched-value	language	DScript: switch
+h	else	dscript-switch.man	else	language	DScript: switch
+h	break and continue inside a switch	dscript-switch.man	break-and-continue-inside-a-switch	language	DScript: switch
+h	Switching on enums without else	dscript-switch.man	switching-on-enums-without-else	language	DScript: switch
+h	How a switch is compiled	dscript-switch.man	how-a-switch-is-compiled	language	DScript: switch
+h	is and fall are not keywords	dscript-switch.man	is-and-fall-are-not-keywords	language	DScript: switch
+h	switch as a value	dscript-switch.man	switch-as-a-value	language	DScript: switch
+p	dscript-template-params	dscript-template-params.man		language	DScript: Template parameters
+h	Optional parameters	dscript-template-params.man	optional-parameters	language	DScript: Template parameters
+h	Defaults	dscript-template-params.man	defaults	language	DScript: Template parameters
+h	Value parameters	dscript-template-params.man	value-parameters	language	DScript: Template parameters
+h	Parameters that take types or values	dscript-template-params.man	parameters-that-take-types-or-values	language	DScript: Template parameters
+p	dscript-templates	dscript-templates.man		language	DScript: Templates
+a	template	dscript-templates.man		language	DScript: Templates
+h	When instances are made	dscript-templates.man	when-instances-are-made	language	DScript: Templates
+h	Deducing the arguments	dscript-templates.man	deducing-the-arguments	language	DScript: Templates
+h	Where templates can go	dscript-templates.man	where-templates-can-go	language	DScript: Templates
+h	Template names and >>	dscript-templates.man	template-names-and	language	DScript: Templates
+h	Templates in libraries	dscript-templates.man	templates-in-libraries	language	DScript: Templates
+h	Alias templates	dscript-templates.man	alias-templates	language	DScript: Templates
+p	dscript-tools	dscript-tools.man		language	DScript: The tools
+a	toolchain	dscript-tools.man		language	DScript: The tools
+h	How dsc works inside	dscript-tools.man	how-dsc-works-inside	language	DScript: The tools
+h	Machines	dscript-tools.man	machines	language	DScript: The tools
+p	dscript-type-functions	dscript-type-functions.man		language	DScript: Type functions
+a	value_type	dscript-type-functions.man		language	DScript: Type functions
+a	base_type	dscript-type-functions.man		language	DScript: Type functions
+h	value_type(expr)	dscript-type-functions.man	value-type-expr	language	DScript: Type functions
+h	base_type(T) and absolute_base_type(T)	dscript-type-functions.man	base-type-t-and-absolute-base-type-t	language	DScript: Type functions
+p	dscript-types	dscript-types.man		language	DScript: Types
+a	i8	dscript-types.man		language	DScript: Types
+a	u8	dscript-types.man		language	DScript: Types
+a	i16	dscript-types.man		language	DScript: Types
+a	u16	dscript-types.man		language	DScript: Types
+a	i32	dscript-types.man		language	DScript: Types
+a	u32	dscript-types.man		language	DScript: Types
+a	f32	dscript-types.man		language	DScript: Types
+a	bool	dscript-types.man		language	DScript: Types
+h	Other names for the built-in types	dscript-types.man	other-names-for-the-built-in-types	language	DScript: Types
+h	Arrays whose size comes from their value	dscript-types.man	arrays-whose-size-comes-from-their-value	language	DScript: Types
+h	Strings are pointers	dscript-types.man	strings-are-pointers	language	DScript: Types
+h	Nameless structs as types	dscript-types.man	nameless-structs-as-types	language	DScript: Types
+h	Types computed while compiling	dscript-types.man	types-computed-while-compiling	language	DScript: Types
+p	dscript-variables	dscript-variables.man		language	DScript: Variables
+a	var	dscript-variables.man		language	DScript: Variables
+h	Initial values	dscript-variables.man	initial-values	language	DScript: Variables
+h	auto	dscript-variables.man	auto	language	DScript: Variables
+h	Static local variables	dscript-variables.man	static-local-variables	language	DScript: Variables
+h	Scopes and shadowing	dscript-variables.man	scopes-and-shadowing	language	DScript: Variables
+h	Constructor calls in declarations	dscript-variables.man	constructor-calls-in-declarations	language	DScript: Variables
+p	dscript-variadic	dscript-variadic.man		language	DScript: Variadic subs
+a	va_list	dscript-variadic.man		language	DScript: Variadic subs
+a	varargs	dscript-variadic.man		language	DScript: Variadic subs
+h	Reading the extra arguments	dscript-variadic.man	reading-the-extra-arguments	language	DScript: Variadic subs
+h	How extra arguments are passed	dscript-variadic.man	how-extra-arguments-are-passed	language	DScript: Variadic subs
+h	Rules	dscript-variadic.man	rules	language	DScript: Variadic subs
+p	dscript-virtual	dscript-virtual.man		language	DScript: Virtual subs
+a	virtual	dscript-virtual.man		language	DScript: Virtual subs
+a	override	dscript-virtual.man		language	DScript: Virtual subs
+a	virt	dscript-virtual.man		language	DScript: Virtual subs
+h	virt, override, pure and final	dscript-virtual.man	virt-override-pure-and-final	language	DScript: Virtual subs
+h	When a call goes through the table	dscript-virtual.man	when-a-call-goes-through-the-table	language	DScript: Virtual subs
+h	Abstract classes	dscript-virtual.man	abstract-classes	language	DScript: Virtual subs
+h	Rules	dscript-virtual.man	rules	language	DScript: Virtual subs
+p	dscript-where	dscript-where.man		language	DScript: where conditions
+a	where	dscript-where.man		language	DScript: where conditions
+h	Writing conditions	dscript-where.man	writing-conditions	language	DScript: where conditions
+h	Built-ins about kinds of types	dscript-where.man	built-ins-about-kinds-of-types	language	DScript: where conditions
+h	Built-ins about classes	dscript-where.man	built-ins-about-classes	language	DScript: where conditions
+h	Built-ins about members	dscript-where.man	built-ins-about-members	language	DScript: where conditions
+p	libcore-format	libcore-format.man		library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
+a	printf	libcore-format.man		library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
+a	formatting	libcore-format.man		library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
+e	std::format	libcore-format.man	std::format	library	Formats a text into a buffer
+e	std::vformat	libcore-format.man	std::vformat	library	Formats with another variadic sub's arguments
+e	std::debug_printf	libcore-format.man	std::debug_printf	library	Formats to the host's terminal
+e	std::VaList	libcore-format.man	std::VaList	library	A variadic sub's extra arguments
+e	std::VaList::typed	libcore-format.man	std::VaList::typed	library	Whether the types were passed
+e	std::VaList::type_of	libcore-format.man	std::VaList::type_of	library	Argument i's type
+e	std::VaList::word	libcore-format.man	std::VaList::word	library	Argument i's slot, as it is
+e	std::VaList::get_i32	libcore-format.man	std::VaList::get_i32	library	Argument i as a value
+e	std::VaList::get_u32	libcore-format.man	std::VaList::get_u32	library	Argument i as a u32
+e	std::VaList::get_bool	libcore-format.man	std::VaList::get_bool	library	Argument i as a bool
+e	std::VaList::get_ptr	libcore-format.man	std::VaList::get_ptr	library	Argument i as a pointer
+e	std::VaList::get_string	libcore-format.man	std::VaList::get_string	library	Argument i as a string
+e	std::VaList::get_f32	libcore-format.man	std::VaList::get_f32	library	Argument i as an f32
+e	std::VaArg	libcore-format.man	std::VaArg	library	One argument, as a for-in over a VaList gives it
+e	std::VaArg::get_i32	libcore-format.man	std::VaArg::get_i32	library	The argument as an i32
+e	std::VaArg::get_u32	libcore-format.man	std::VaArg::get_u32	library	The argument as a u32
+e	std::VaArg::get_bool	libcore-format.man	std::VaArg::get_bool	library	The argument as a bool
+e	std::VaArg::get_ptr	libcore-format.man	std::VaArg::get_ptr	library	The argument as a pointer
+e	std::VaArg::get_string	libcore-format.man	std::VaArg::get_string	library	The argument as a string
+e	std::VaArg::get_f32	libcore-format.man	std::VaArg::get_f32	library	The argument as an f32
+e	std::VaTypes	libcore-format.man	std::VaTypes	library	The types ...typed passes
+h	Formats	libcore-format.man	formats	library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
+h	A sub's extra arguments	libcore-format.man	a-sub-s-extra-arguments	library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
+p	libcore-text	libcore-text.man		library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+a	strlen	libcore-text.man		library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+a	strcmp	libcore-text.man		library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+a	itoa	libcore-text.man		library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+a	atoi	libcore-text.man		library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+a	c-strings	libcore-text.man		library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+e	std::strlen	libcore-text.man	std::strlen	library	A string's length
+e	std::strcmp	libcore-text.man	std::strcmp	library	Compares two strings
+e	std::strcpy	libcore-text.man	std::strcpy	library	Copies a string into a buffer
+e	std::isprint	libcore-text.man	std::isprint	library	Whether a character is printable ASCII
+e	std::itoa	libcore-text.man	std::itoa	library	An integer as text
+e	std::utoa	libcore-text.man	std::utoa	library	An unsigned integer as text
+e	std::ftoa	libcore-text.man	std::ftoa	library	An f32 as text
+e	std::atou	libcore-text.man	std::atou	library	Text to an unsigned integer
+e	std::atoi	libcore-text.man	std::atoi	library	Text to an integer
+e	std::atof	libcore-text.man	std::atof	library	Text to an f32
+e	std::format_size	libcore-text.man	std::format_size	library	A size in bytes as text: 1.5 MiB
+h	Zero-terminated strings	libcore-text.man	zero-terminated-strings	library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+h	Numbers as text	libcore-text.man	numbers-as-text	library	libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+p	std::BitField	std-bitfield.man		library	libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+a	BitField	std-bitfield.man		library	libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+a	std::BitField8	std-bitfield.man		library	libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+a	std::BitField16	std-bitfield.man		library	libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+a	std::BitField32	std-bitfield.man		library	libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+a	std::BitField64	std-bitfield.man		library	libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+e	std::BitField::set	std-bitfield.man	std::BitField::set	library	Sets the mask's bits
+e	std::BitField::clr	std-bitfield.man	std::BitField::clr	library	Clears the mask's bits
+e	std::BitField::tgl	std-bitfield.man	std::BitField::tgl	library	Flips the mask's bits
+e	std::BitField::val	std-bitfield.man	std::BitField::val	library	Sets or clears the mask's bits
+e	std::BitField::get	std-bitfield.man	std::BitField::get	library	Whether all the mask's bits are set
+p	std::HashMap	std-hashmap.man		library	libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+a	HashMap	std-hashmap.man		library	libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+a	std::BasicHashMap	std-hashmap.man		library	libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+e	std::HashMap::size	std-hashmap.man	std::HashMap::size	library	How many entries it has
+e	std::HashMap::empty	std-hashmap.man	std::HashMap::empty	library	Whether it has none
+e	std::HashMap::capacity	std-hashmap.man	std::HashMap::capacity	library	How many slots the table has
+e	std::HashMap::reserve	std-hashmap.man	std::HashMap::reserve	library	Room for n entries without growing
+e	std::HashMap::clear	std-hashmap.man	std::HashMap::clear	library	Every entry destroyed
+e	std::HashMap::set	std-hashmap.man	std::HashMap::set	library	A key's value
+e	std::HashMap::get	std-hashmap.man	std::HashMap::get	library	A key's value, or null
+e	std::HashMap::contains	std-hashmap.man	std::HashMap::contains	library	Whether a key has an entry
+e	std::HashMap::find	std-hashmap.man	std::HashMap::find	library	A key's entry, or null
+e	std::HashMap::remove	std-hashmap.man	std::HashMap::remove	library	A key's entry destroyed
+e	std::HashMap::copy_from	std-hashmap.man	std::HashMap::copy_from	library	Copies of another map's entries
+e	std::HashMap::begin	std-hashmap.man	std::HashMap::begin	library	For-in over the entries
+e	std::HashMap::end	std-hashmap.man	std::HashMap::end	library	See std::HashMap::begin
+e	std::HashMap::next	std-hashmap.man	std::HashMap::next	library	See std::HashMap::begin
+e	std::hash_of	std-hashmap.man	std::hash_of	library	A value's hash
+e	std::hash_text	std-hashmap.man	std::hash_text	library	FNV-1a over a text
+e	std::hash_u32	std-hashmap.man	std::hash_u32	library	A number mixed so that close numbers land far apart
+h	What it is	std-hashmap.man	what-it-is	library	libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+h	The rules	std-hashmap.man	the-rules	library	libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+h	Hashes	std-hashmap.man	hashes	library	libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+p	std::Map	std-map.man		library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+a	Map	std-map.man		library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+a	std::BasicMap	std-map.man		library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+e	std::MapEntry	std-map.man	std::MapEntry	library	A Map's or a HashMap's entry
+e	std::BasicMapNode	std-map.man	std::BasicMapNode	library	A tree node of a Map
+e	std::Map::size	std-map.man	std::Map::size	library	How many entries it has
+e	std::Map::empty	std-map.man	std::Map::empty	library	Whether it has none
+e	std::Map::clear	std-map.man	std::Map::clear	library	Every entry destroyed
+e	std::Map::set	std-map.man	std::Map::set	library	A key's value
+e	std::Map::get	std-map.man	std::Map::get	library	A key's value, or null
+e	std::Map::contains	std-map.man	std::Map::contains	library	Whether a key has an entry
+e	std::Map::find	std-map.man	std::Map::find	library	A key's entry, or null
+e	std::Map::remove	std-map.man	std::Map::remove	library	A key's entry destroyed
+e	std::Map::first	std-map.man	std::Map::first	library	The entry with the smallest key
+e	std::Map::last	std-map.man	std::Map::last	library	The entry with the largest key
+e	std::Map::copy_from	std-map.man	std::Map::copy_from	library	Copies of another map's entries
+e	std::Map::begin	std-map.man	std::Map::begin	library	For-in over the entries, in key order
+e	std::Map::end	std-map.man	std::Map::end	library	See std::Map::begin
+e	std::Map::next	std-map.man	std::Map::next	library	See std::Map::begin
+e	std::less	std-map.man	std::less	library	Whether a comes before b
+e	std::equals	std-map.man	std::equals	library	Whether a and b are the same
+h	What it is	std-map.man	what-it-is	library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+h	The rules	std-map.man	the-rules	library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+h	Its size	std-map.man	its-size	library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+h	Entries	std-map.man	entries	library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+h	for-in	std-map.man	for-in	library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+h	Comparing keys	std-map.man	comparing-keys	library	libcore's keys to values in key order: set, get, remove, first, last, and for-in
+p	std::RingBuffer	std-ringbuffer.man		library	libcore's first in, first out buffer of fixed-size elements, in memory you give it
+a	RingBuffer	std-ringbuffer.man		library	libcore's first in, first out buffer of fixed-size elements, in memory you give it
+e	std::RingBuffer::init	std-ringbuffer.man	std::RingBuffer::init	library	Gives it its storage
+e	std::RingBuffer::capacity	std-ringbuffer.man	std::RingBuffer::capacity	library	How many elements fit
+e	std::RingBuffer::size	std-ringbuffer.man	std::RingBuffer::size	library	How many elements it holds
+e	std::RingBuffer::is_empty	std-ringbuffer.man	std::RingBuffer::is_empty	library	Whether it holds none
+e	std::RingBuffer::is_full	std-ringbuffer.man	std::RingBuffer::is_full	library	Whether it holds capacity elements
+e	std::RingBuffer::clear	std-ringbuffer.man	std::RingBuffer::clear	library	Empties it
+e	std::RingBuffer::push	std-ringbuffer.man	std::RingBuffer::push	library	Copies an element in
+e	std::RingBuffer::push_overwrite	std-ringbuffer.man	std::RingBuffer::push_overwrite	library	Copies an element in, dropping the oldest when full
+e	std::RingBuffer::pop	std-ringbuffer.man	std::RingBuffer::pop	library	Copies the oldest element out and removes it
+e	std::RingBuffer::peek	std-ringbuffer.man	std::RingBuffer::peek	library	Copies the oldest element out, leaving it there
+e	std::RingBuffer::skip	std-ringbuffer.man	std::RingBuffer::skip	library	Removes the oldest elements without reading them
+e	std::RingBuffer::at	std-ringbuffer.man	std::RingBuffer::at	library	The i-th oldest element, in place
+h	What it is	std-ringbuffer.man	what-it-is	library	libcore's first in, first out buffer of fixed-size elements, in memory you give it
+p	std::Stack	std-stack.man		library	libcore's last in, first out: push, pop and top
+a	Stack	std-stack.man		library	libcore's last in, first out: push, pop and top
+a	std::BasicStack	std-stack.man		library	libcore's last in, first out: push, pop and top
+e	std::Stack::push	std-stack.man	std::Stack::push	library	A value on top
+e	std::Stack::pop	std-stack.man	std::Stack::pop	library	The top value, moved out
+e	std::Stack::top	std-stack.man	std::Stack::top	library	The top value, itself
+e	std::Stack::size	std-stack.man	std::Stack::size	library	How many values it has
+e	std::Stack::empty	std-stack.man	std::Stack::empty	library	Whether it has none
+e	std::Stack::clear	std-stack.man	std::Stack::clear	library	Every value destroyed
+e	std::Stack::reserve	std-stack.man	std::Stack::reserve	library	Room for n values
+e	std::Stack::get	std-stack.man	std::Stack::get	library	Value i, from the bottom
+e	std::Stack::begin	std-stack.man	std::Stack::begin	library	For-in, bottom to top
+e	std::Stack::end	std-stack.man	std::Stack::end	library	See std::Stack::begin
+e	std::Stack::next	std-stack.man	std::Stack::next	library	See std::Stack::begin
+h	What it is	std-stack.man	what-it-is	library	libcore's last in, first out: push, pop and top
+p	std::String	std-string.man		library	libcore's text that owns its memory: building, changing, searching and converting text
+a	String	std-string.man		library	libcore's text that owns its memory: building, changing, searching and converting text
+a	std::BasicString	std-string.man		library	libcore's text that owns its memory: building, changing, searching and converting text
+a	string-class	std-string.man		library	libcore's text that owns its memory: building, changing, searching and converting text
+e	std::String::c_str	std-string.man	std::String::c_str	library	The text, as a string
+e	std::String::set	std-string.man	std::String::set	library	Replaces the text
+e	std::String::clr	std-string.man	std::String::clr	library	Empties it, and returns it
+e	std::String::clear	std-string.man	std::String::clear	library	Empties it
+e	std::String::reserve	std-string.man	std::String::reserve	library	Room for a text of n bytes
+e	std::String::capacity	std-string.man	std::String::capacity	library	How many bytes fit without allocating
+e	std::String::data	std-string.man	std::String::data	library	Its bytes, to change them
+e	std::String::len	std-string.man	std::String::len	library	Its length, in bytes
+e	std::String::empty	std-string.man	std::String::empty	library	Whether it is ""
+e	std::String::at	std-string.man	std::String::at	library	Byte i, itself
+e	std::String::hash	std-string.man	std::String::hash	library	A number made from the text
+e	std::String::begin	std-string.man	std::String::begin	library	For-in over its bytes
+e	std::String::end	std-string.man	std::String::end	library	See std::String::begin
+e	std::String::next	std-string.man	std::String::next	library	See std::String::begin
+e	std::String::getUTF8Codepoints	std-string.man	std::String::getUTF8Codepoints	library	The text's code points
+e	std::String::ltrim	std-string.man	std::String::ltrim	library	Without the spaces at the start
+e	std::String::rtrim	std-string.man	std::String::rtrim	library	Without the spaces at the end
+e	std::String::trim	std-string.man	std::String::trim	library	Without the spaces at the start and at the end
+e	std::String::toLower	std-string.man	std::String::toLower	library	In small letters
+e	std::String::toUpper	std-string.man	std::String::toUpper	library	In capitals
+e	std::String::addPadding	std-string.man	std::String::addPadding	library	Centered in a width
+e	std::String::ePaddingBehavior	std-string.man	std::String::ePaddingBehavior	library	How addPadding shares an odd number of characters
+e	std::String::addLeftPadding	std-string.man	std::String::addLeftPadding	library	Padded at the start to a length
+e	std::String::addRightPadding	std-string.man	std::String::addRightPadding	library	Padded at the end to a length
+e	std::String::fixedLength	std-string.man	std::String::fixedLength	library	Exactly a length: cut or padded
+e	std::String::reverse	std-string.man	std::String::reverse	library	The bytes in the other order
+e	std::String::replaceAll	std-string.man	std::String::replaceAll	library	Every what replaced with with
+e	std::String::replaceFirst	std-string.man	std::String::replaceFirst	library	The first what replaced with with
+e	std::String::put	std-string.man	std::String::put	library	Sets one byte
+e	std::String::substr	std-string.man	std::String::substr	library	Only the bytes from start to end
+e	std::String::add	std-string.man	std::String::add	library	Text or a number at the end
+e	std::String::addChar	std-string.man	std::String::addChar	library	One character at the end
+e	std::String::addPtr	std-string.man	std::String::addPtr	library	An address in hex
+e	std::String::addBytes	std-string.man	std::String::addBytes	library	n bytes, whatever they are
+e	std::String::addf	std-string.man	std::String::addf	library	std::format's text at the end
+e	std::String::new_ltrim	std-string.man	std::String::new_ltrim	library	A copy without the spaces at the start
+e	std::String::new_rtrim	std-string.man	std::String::new_rtrim	library	A copy without the spaces at the end
+e	std::String::new_trim	std-string.man	std::String::new_trim	library	A copy without the spaces at both ends
+e	std::String::new_toLower	std-string.man	std::String::new_toLower	library	A copy in small letters
+e	std::String::new_toUpper	std-string.man	std::String::new_toUpper	library	A copy in capitals
+e	std::String::new_addPadding	std-string.man	std::String::new_addPadding	library	A centered copy
+e	std::String::new_addLeftPadding	std-string.man	std::String::new_addLeftPadding	library	A copy padded at the start
+e	std::String::new_addRightPadding	std-string.man	std::String::new_addRightPadding	library	A copy padded at the end
+e	std::String::new_reverse	std-string.man	std::String::new_reverse	library	A reversed copy
+e	std::String::new_replaceAll	std-string.man	std::String::new_replaceAll	library	A copy with every what replaced
+e	std::String::new_replaceFirst	std-string.man	std::String::new_replaceFirst	library	A copy with the first what replaced
+e	std::String::new_put	std-string.man	std::String::new_put	library	A copy with one byte set
+e	std::String::new_substr	std-string.man	std::String::new_substr	library	A part of the text, as a new String
+e	std::String::new_fixedLength	std-string.man	std::String::new_fixedLength	library	A copy of exactly a length
+e	std::String::new_addChar	std-string.man	std::String::new_addChar	library	A copy with a character added
+e	std::String::new_addPtr	std-string.man	std::String::new_addPtr	library	A copy with an address added
+e	std::String::new_add	std-string.man	std::String::new_add	library	A copy with text or a number added
+e	std::String::contains	std-string.man	std::String::contains	library	Whether a character or a text is in it
+e	std::String::startsWith	std-string.man	std::String::startsWith	library	Whether it starts with a text
+e	std::String::endsWith	std-string.man	std::String::endsWith	library	Whether it ends with a text
+e	std::String::count	std-string.man	std::String::count	library	How many times a text is in it
+e	std::String::indexOf	std-string.man	std::String::indexOf	library	Where a character or a text first is
+e	std::String::lastIndexOf	std-string.man	std::String::lastIndexOf	library	Where a character or a text last is
+e	std::String::tokenize	std-string.man	std::String::tokenize	library	The parts between the delimiters
+e	std::String::toInt	std-string.man	std::String::toInt	library	The number in the text
+e	std::String::isInt	std-string.man	std::String::isInt	library	Whether it is a whole number
+e	std::String::isHex	std-string.man	std::String::isHex	library	Whether it is 0x and hex digits
+e	std::String::isBin	std-string.man	std::String::isBin	library	Whether it is 0b and binary digits
+e	std::String::toFloat	std-string.man	std::String::toFloat	library	The number in the text, as an f32
+e	std::String::isNumeric	std-string.man	std::String::isNumeric	library	Whether it is a number
+e	std::String::toBool	std-string.man	std::String::toBool	library	Whether it says true
+e	std::String::isBool	std-string.man	std::String::isBool	library	Whether it is true or false
+e	std::String::getHexStr	std-string.man	std::String::getHexStr	library	A number's bytes in hex
+e	std::String::getBinStr	std-string.man	std::String::getBinStr	library	A number's bytes in binary
+e	std::String::duplicateChar	std-string.man	std::String::duplicateChar	library	A character, count times
+e	std::String::Tokens	std-string.man	std::String::Tokens	library	The parts of a text
+e	std::String::Tokens::next	std-string.man	std::String::Tokens::next	library	The next part
+e	std::String::Tokens::previous	std-string.man	std::String::Tokens::previous	library	The part before
+e	std::String::Tokens::hasNext	std-string.man	std::String::Tokens::hasNext	library	Whether there is a next part
+e	std::String::Tokens::hasPrevious	std-string.man	std::String::Tokens::hasPrevious	library	Whether there is a part before
+e	std::String::Tokens::count	std-string.man	std::String::Tokens::count	library	How many parts there are
+e	std::String::Tokens::getCurrentIndex	std-string.man	std::String::Tokens::getCurrentIndex	library	Where the cursor is
+e	std::String::Tokens::cycle	std-string.man	std::String::Tokens::cycle	library	Back to the first part
+e	std::String::Tokens::getRawData	std-string.man	std::String::Tokens::getRawData	library	All the parts, as a Vector
+e	std::String::Tokens::begin	std-string.man	std::String::Tokens::begin	library	For-in over the parts
+e	std::String::Tokens::end	std-string.man	std::String::Tokens::end	library	See std::String::Tokens::begin
+e	std::String::utf8	std-string.man	std::String::utf8	library	UTF-8 code points in a String
+e	std::String::utf8::align_to_codepoint	std-string.man	std::String::utf8::align_to_codepoint	library	The start of the code point a byte is in
+e	std::String::utf8::prev_codepoint_start	std-string.man	std::String::utf8::prev_codepoint_start	library	The start of the code point before
+e	std::String::utf8::next_codepoint_start	std-string.man	std::String::utf8::next_codepoint_start	library	The start of the code point after
+e	std::String::utf8::codepoint_length	std-string.man	std::String::utf8::codepoint_length	library	The bytes of the code point at a position
+e	std::String::utf8::encode_length	std-string.man	std::String::utf8::encode_length	library	The bytes a code point takes
+e	std::String::utf8::encode	std-string.man	std::String::utf8::encode	library	Code points as text
+e	std::String::utf8::decode	std-string.man	std::String::utf8::decode	library	A text's code points
+e	std::String::utf8::count_codepoints	std-string.man	std::String::utf8::count_codepoints	library	How many characters
+e	std::String::utf8::is_valid	std-string.man	std::String::utf8::is_valid	library	Whether it is well-formed UTF-8
+e	std::String::utf8::truncate	std-string.man	std::String::utf8::truncate	library	The first code points
+h	What it is	std-string.man	what-it-is	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	The rules	std-string.man	the-rules	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Making one	std-string.man	making-one	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Looking at it	std-string.man	looking-at-it	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Changing it	std-string.man	changing-it	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Changed copies	std-string.man	changed-copies	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Searching	std-string.man	searching	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Converting	std-string.man	converting	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	Tokens	std-string.man	tokens	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	UTF-8	std-string.man	utf-8	library	libcore's text that owns its memory: building, changing, searching and converting text
+h	C strings	std-string.man	c-strings	library	libcore's text that owns its memory: building, changing, searching and converting text
+p	std::Vector	std-vector.man		library	libcore's growable array: push, pop, insert, remove, find, and for-in
+a	Vector	std-vector.man		library	libcore's growable array: push, pop, insert, remove, find, and for-in
+a	std::BasicVector	std-vector.man		library	libcore's growable array: push, pop, insert, remove, find, and for-in
+e	std::Vector::size	std-vector.man	std::Vector::size	library	How many elements it has
+e	std::Vector::empty	std-vector.man	std::Vector::empty	library	Whether it has none
+e	std::Vector::capacity	std-vector.man	std::Vector::capacity	library	How many fit without allocating
+e	std::Vector::reserve	std-vector.man	std::Vector::reserve	library	Room for n elements
+e	std::Vector::resize	std-vector.man	std::Vector::resize	library	Exactly n elements
+e	std::Vector::shrink	std-vector.man	std::Vector::shrink	library	The memory fitted to the elements
+e	std::Vector::clear	std-vector.man	std::Vector::clear	library	Every element destroyed
+e	std::Vector::at	std-vector.man	std::Vector::at	library	Element i, itself
+e	std::Vector::front	std-vector.man	std::Vector::front	library	The first element, itself
+e	std::Vector::back	std-vector.man	std::Vector::back	library	The last element, itself
+e	std::Vector::data	std-vector.man	std::Vector::data	library	The elements' memory
+e	std::Vector::push	std-vector.man	std::Vector::push	library	An element at the end
+e	std::Vector::pop	std-vector.man	std::Vector::pop	library	The last element, moved out
+e	std::Vector::insert	std-vector.man	std::Vector::insert	library	An element before element i
+e	std::Vector::remove	std-vector.man	std::Vector::remove	library	Element i, moved out
+e	std::Vector::erase	std-vector.man	std::Vector::erase	library	Element i destroyed
+e	std::Vector::swap_remove	std-vector.man	std::Vector::swap_remove	library	Element i, moved out, the last one in its place
+e	std::Vector::copy_from	std-vector.man	std::Vector::copy_from	library	Copies of another vector's elements
+e	std::Vector::find	std-vector.man	std::Vector::find	library	Where an element equal to v is
+e	std::Vector::contains	std-vector.man	std::Vector::contains	library	Whether an element equal to v is there
+e	std::Vector::begin	std-vector.man	std::Vector::begin	library	For-in over the elements
+e	std::Vector::end	std-vector.man	std::Vector::end	library	See std::Vector::begin
+e	std::Vector::next	std-vector.man	std::Vector::next	library	See std::Vector::begin
+h	What it is	std-vector.man	what-it-is	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+h	The rules	std-vector.man	the-rules	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+h	Its size	std-vector.man	its-size	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+h	Its elements	std-vector.man	its-elements	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+h	Adding and removing	std-vector.man	adding-and-removing	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+h	Searching	std-vector.man	searching	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+h	for-in	std-vector.man	for-in	library	libcore's growable array: push, pop, insert, remove, find, and for-in
+p	std::console	std-console.man		library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+a	console	std-console.man		library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+e	std::video::Console	std-console.man	std::video::Console	library	A screen of text of the program's own
+e	std::video::Console::destroy	std-console.man	std::video::Console::destroy	library	Frees the buffer
+e	std::video::Console::is_valid	std-console.man	std::video::Console::is_valid	library	Whether it has its buffer
+e	std::video::Console::present	std-console.man	std::video::Console::present	library	Shows the buffer
+e	std::video::Console::print	std-console.man	std::video::Console::print	library	Text or a number
+e	std::video::Console::println	std-console.man	std::video::Console::println	library	Text, and the next row
+e	std::video::Console::nl	std-console.man	std::video::Console::nl	library	The next row
+e	std::video::Console::scroll	std-console.man	std::video::Console::scroll	library	Everything up a row
+e	std::video::Console::clear	std-console.man	std::video::Console::clear	library	The whole buffer blank
+e	std::video::Console::xy	std-console.man	std::video::Console::xy	library	Moves the cursor
+e	std::video::Console::x	std-console.man	std::video::Console::x	library	Moves the cursor to a column
+e	std::video::Console::y	std-console.man	std::video::Console::y	library	Moves the cursor to a row
+e	std::video::Console::get_cursor_x	std-console.man	std::video::Console::get_cursor_x	library	The cursor's column
+e	std::video::Console::get_cursor_y	std-console.man	std::video::Console::get_cursor_y	library	The cursor's row
+e	std::video::Console::fg	std-console.man	std::video::Console::fg	library	The text's color from here on
+e	std::video::Console::bg	std-console.man	std::video::Console::bg	library	The background's color from here on
+e	std::video::Console::store_fg	std-console.man	std::video::Console::store_fg	library	Remembers the text's color
+e	std::video::Console::store_bg	std-console.man	std::video::Console::store_bg	library	Remembers the background's color
+e	std::video::Console::store_colors	std-console.man	std::video::Console::store_colors	library	Remembers both colors
+e	std::video::Console::store_x	std-console.man	std::video::Console::store_x	library	Remembers the cursor's column
+e	std::video::Console::store_y	std-console.man	std::video::Console::store_y	library	Remembers the cursor's row
+e	std::video::Console::store_xy	std-console.man	std::video::Console::store_xy	library	Remembers the cursor
+e	std::video::Console::restore_fg	std-console.man	std::video::Console::restore_fg	library	The remembered text color again
+e	std::video::Console::restore_bg	std-console.man	std::video::Console::restore_bg	library	The remembered background again
+e	std::video::Console::restore_colors	std-console.man	std::video::Console::restore_colors	library	The remembered colors again
+e	std::video::Console::restore_x	std-console.man	std::video::Console::restore_x	library	The remembered column again
+e	std::video::Console::restore_y	std-console.man	std::video::Console::restore_y	library	The remembered row again
+e	std::video::Console::restore_xy	std-console.man	std::video::Console::restore_xy	library	The remembered cursor again
+e	std::video::Console::set_vertical_overflow_policy	std-console.man	std::video::Console::set_vertical_overflow_policy	library	What happens past the last row
+e	std::video::Console::get_vertical_overflow_policy	std-console.man	std::video::Console::get_vertical_overflow_policy	library	The vertical policy
+e	std::video::Console::VOverflowPolicy	std-console.man	std::video::Console::VOverflowPolicy	library	Past the last row
+e	std::video::Console::set_horizontal_overflow_policy	std-console.man	std::video::Console::set_horizontal_overflow_policy	library	What happens past the right edge
+e	std::video::Console::get_horizontal_overflow_policy	std-console.man	std::video::Console::get_horizontal_overflow_policy	library	The horizontal policy
+e	std::video::Console::HOverflowPolicy	std-console.man	std::video::Console::HOverflowPolicy	library	Past the right edge
+e	std::video::Console::get_console_width	std-console.man	std::video::Console::get_console_width	library	Its columns
+e	std::video::Console::get_console_height	std-console.man	std::video::Console::get_console_height	library	Its rows
+e	std::video::Console::get_scroll_offset	std-console.man	std::video::Console::get_scroll_offset	library	The row shown at the top
+e	std::video::Console::get_fd	std-console.man	std::video::Console::get_fd	library	Its /dev/video fd
+e	std::video::Console::get_error	std-console.man	std::video::Console::get_error	library	Its error
+e	std::video::Console::has_error	std-console.man	std::video::Console::has_error	library	Whether it has an error
+e	std::video::Console::clear_error	std-console.man	std::video::Console::clear_error	library	Forgets the error
+e	std::video::Console::device_result	std-console.man	std::video::Console::device_result	library	Why a command failed
+e	std::video::Console::Errors	std-console.man	std::video::Console::Errors	library	A console's errors
+h	A screen of one's own	std-console.man	a-screen-of-one-s-own	library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+h	Printing	std-console.man	printing	library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+h	The cursor and the colors	std-console.man	the-cursor-and-the-colors	library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+h	Overflow	std-console.man	overflow	library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+h	Its state	std-console.man	its-state	library	std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+p	std::crypto	std-crypto.man		library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+a	crypto	std-crypto.man		library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+a	sha256	std-crypto.man		library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+a	ed25519	std-crypto.man		library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+e	std::crypto::sha256	std-crypto.man	std::crypto::sha256	library	The SHA-256 of bytes or a text
+e	std::crypto::sha256_file	std-crypto.man	std::crypto::sha256_file	library	The SHA-256 of a file
+e	std::crypto::Sha256	std-crypto.man	std::crypto::Sha256	library	A hash being computed, a part at a time
+e	std::crypto::Sha256::update	std-crypto.man	std::crypto::Sha256::update	library	More bytes to hash
+e	std::crypto::Sha256::finish	std-crypto.man	std::crypto::Sha256::finish	library	The digest of everything given
+e	std::crypto::Sha256::reset	std-crypto.man	std::crypto::Sha256::reset	library	Drops what it has
+e	std::crypto::Digest	std-crypto.man	std::crypto::Digest	library	A SHA-256: 32 bytes
+e	std::crypto::Digest::to_hex	std-crypto.man	std::crypto::Digest::to_hex	library	The digest as 64 hex digits
+e	std::crypto::Digest::from_hex	std-crypto.man	std::crypto::Digest::from_hex	library	A digest from 64 hex digits
+e	std::crypto::Algorithms	std-crypto.man	std::crypto::Algorithms	library	The hashes the device knows
+e	std::crypto::verify	std-crypto.man	std::crypto::verify	library	Whether a signature is a key's, of these bytes
+e	std::crypto::PublicKey	std-crypto.man	std::crypto::PublicKey	library	An Ed25519 public key: 32 bytes
+e	std::crypto::PublicKey::to_hex	std-crypto.man	std::crypto::PublicKey::to_hex	library	The key as hex digits
+e	std::crypto::PublicKey::from_hex	std-crypto.man	std::crypto::PublicKey::from_hex	library	A key from hex digits
+e	std::crypto::Signature	std-crypto.man	std::crypto::Signature	library	An Ed25519 signature: 64 bytes
+e	std::crypto::Signature::to_hex	std-crypto.man	std::crypto::Signature::to_hex	library	The signature as hex digits
+e	std::crypto::Signature::from_hex	std-crypto.man	std::crypto::Signature::from_hex	library	A signature from hex digits
+e	std::crypto::DigestSize	std-crypto.man	std::crypto::DigestSize	library	A SHA-256's bytes: 32
+e	std::crypto::KeySize	std-crypto.man	std::crypto::KeySize	library	An Ed25519 public key's bytes: 32
+e	std::crypto::SignatureSize	std-crypto.man	std::crypto::SignatureSize	library	An Ed25519 signature's bytes: 64
+e	std::crypto::MaxVerify	std-crypto.man	std::crypto::MaxVerify	library	The most data a signature is checked on: 4 MiB
+e	std::crypto::VerifyRequest	std-crypto.man	std::crypto::VerifyRequest	library	The Verify call's argument
+e	std::crypto::to_hex	std-crypto.man	std::crypto::to_hex	library	Bytes as hex digits
+e	std::crypto::from_hex	std-crypto.man	std::crypto::from_hex	library	Hex digits to bytes
+h	Hashes and signatures	std-crypto.man	hashes-and-signatures	library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+h	Hashing	std-crypto.man	hashing	library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+h	Signatures	std-crypto.man	signatures	library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+h	Hex	std-crypto.man	hex	library	Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+p	std::data	std-data.man		library	Names for the keys' codes (KeyCodes) and for the screen's 256 characters (ASCII, Code Page 437)
+a	keycodes	std-data.man		library	Names for the keys' codes (KeyCodes) and for the screen's 256 characters (ASCII, Code Page 437)
+a	ascii	std-data.man		library	Names for the keys' codes (KeyCodes) and for the screen's 256 characters (ASCII, Code Page 437)
+a	cp437	std-data.man		library	Names for the keys' codes (KeyCodes) and for the screen's 256 characters (ASCII, Code Page 437)
+e	std::data::KeyCodes	std-data.man	std::data::KeyCodes	library	The keys' codes
+e	std::data::ASCII	std-data.man	std::data::ASCII	library	Every character of the screen, by name
+h	KeyCodes	std-data.man	keycodes	library	Names for the keys' codes (KeyCodes) and for the screen's 256 characters (ASCII, Code Page 437)
+h	ASCII	std-data.man	ascii	library	Names for the keys' codes (KeyCodes) and for the screen's 256 characters (ASCII, Code Page 437)
+p	std::disk	std-disk.man		library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+a	disks	std-disk.man		library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+a	dpt	std-disk.man		library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+e	std::disk::list	std-disk.man	std::disk::list	library	The machine's disks
+e	std::disk::get_info	std-disk.man	std::disk::get_info	library	One disk
+e	std::disk::Info	std-disk.man	std::disk::Info	library	A disk
+e	std::disk::set_boot_disk	std-disk.man	std::disk::set_boot_disk	library	The disk the BIOS looks at first
+e	std::disk::read_table	std-disk.man	std::disk::read_table	library	A disk's partitions
+e	std::disk::write_table	std-disk.man	std::disk::write_table	library	Gives a disk a new partition table
+e	std::disk::Partition	std-disk.man	std::disk::Partition	library	A partition table's entry
+e	std::disk::PartitionFlags	std-disk.man	std::disk::PartitionFlags	library	A partition's flags
+e	std::disk::MaxPartitions	std-disk.man	std::disk::MaxPartitions	library	The most partitions on a disk: 40
+e	std::disk::FirstAddress	std-disk.man	std::disk::FirstAddress	library	Where the first partition can start
+e	std::disk::MaxLabel	std-disk.man	std::disk::MaxLabel	library	A partition's label, with its 0: 64 bytes
+e	std::disk::ALIGNMENT	std-disk.man	std::disk::ALIGNMENT	library	Where add_partition puts partitions: 4096
+e	std::disk::free_spaces	std-disk.man	std::disk::free_spaces	library	The parts of a disk no partition has
+e	std::disk::Space	std-disk.man	std::disk::Space	library	A part of a disk that no partition has
+e	std::disk::add_partition	std-disk.man	std::disk::add_partition	library	Adds a partition to a table
+e	std::disk::format	std-disk.man	std::disk::format	library	A new, empty file system in a partition
+e	std::disk::read	std-disk.man	std::disk::read	library	Bytes of the disk itself
+e	std::disk::write	std-disk.man	std::disk::write	library	Writes bytes of the disk itself
+e	std::disk::partition_name	std-disk.man	std::disk::partition_name	library	disk1p2
+e	std::disk::parse_name	std-disk.man	std::disk::parse_name	library	A disk's or partition's name to numbers
+e	std::disk::parse_digits	std-disk.man	std::disk::parse_digits	library	Digits in a text
+e	std::disk::Uid	std-disk.man	std::disk::Uid	library	A partition's own id
+e	std::disk::Uid::is_set	std-disk.man	std::disk::Uid::is_set	library	Whether it is an id
+e	std::disk::Uid::equals	std-disk.man	std::disk::Uid::equals	library	Whether two ids are the same
+e	std::disk::uid_text	std-disk.man	std::disk::uid_text	library	A uid as text
+e	std::disk::parse_uid	std-disk.man	std::disk::parse_uid	library	A text to a uid
+h	Disks and partitions	std-disk.man	disks-and-partitions	library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+h	Disks	std-disk.man	disks	library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+h	Partition tables	std-disk.man	partition-tables	library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+h	Formatting	std-disk.man	formatting	library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+h	Raw access	std-disk.man	raw-access	library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+h	Names and ids	std-disk.man	names-and-ids	library	The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+p	std::env	std-misc.man		library	Environment variables, the clipboard and the serial port
+a	env	std-misc.man		library	Environment variables, the clipboard and the serial port
+a	environment	std-misc.man		library	Environment variables, the clipboard and the serial port
+a	std::clipboard	std-misc.man		library	Environment variables, the clipboard and the serial port
+a	clipboard	std-misc.man		library	Environment variables, the clipboard and the serial port
+a	std::serial	std-misc.man		library	Environment variables, the clipboard and the serial port
+a	serial	std-misc.man		library	Environment variables, the clipboard and the serial port
+e	std::env::get	std-misc.man	std::env::get	library	A variable's value
+e	std::env::set	std-misc.man	std::env::set	library	Sets a variable
+e	std::env::unset	std-misc.man	std::env::unset	library	Removes a variable
+e	std::env::list	std-misc.man	std::env::list	library	Every variable
+e	std::env::is_name	std-misc.man	std::env::is_name	library	Whether a text can be a variable's name
+e	std::env::MaxSize	std-misc.man	std::env::MaxSize	library	All of a process's variables, at most: 4096 bytes
+e	std::clipboard::set	std-misc.man	std::clipboard::set	library	Puts a text on the clipboard
+e	std::clipboard::get	std-misc.man	std::clipboard::get	library	The clipboard's text
+e	std::clipboard::MaxSize	std-misc.man	std::clipboard::MaxSize	library	The clipboard's most bytes: 1 MiB
+e	std::serial::open	std-misc.man	std::serial::open	library	Opens the serial port
+e	std::serial::get_info	std-misc.man	std::serial::get_info	library	What is bound to the port, and what is waiting
+e	std::serial::flush	std-misc.man	std::serial::flush	library	Throws away what is waiting
+e	std::serial::Info	std-misc.man	std::serial::Info	library	The serial port's state
+e	std::serial::Backends	std-misc.man	std::serial::Backends	library	What is bound to the port
+e	std::serial::Commands	std-misc.man	std::serial::Commands	library	The serial port's Ioctl commands
+h	Environment variables	std-misc.man	environment-variables	library	Environment variables, the clipboard and the serial port
+h	The clipboard	std-misc.man	the-clipboard	library	Environment variables, the clipboard and the serial port
+h	The serial port	std-misc.man	the-serial-port	library	Environment variables, the clipboard and the serial port
+p	std::errors	std-errors.man		library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+a	errors	std-errors.man		library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+a	error-codes	std-errors.man		library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+a	std::ErrCode	std-errors.man		library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+e	std::Ok	std-errors.man	std::Ok	library	No error: 0
+e	std::ErrorGroupSize	std-errors.man	std::ErrorGroupSize	library	The codes in a group: 32
+e	std::error_name	std-errors.man	std::error_name	library	An error's description
+e	std::error_group_name	std-errors.man	std::error_group_name	library	The name of an error's group
+e	std::FsErrors	std-errors.man	std::FsErrors	library	Group 0: the file system on disk
+e	std::FileErrors	std-errors.man	std::FileErrors	library	Group 1: files and mounts
+e	std::SystemErrors	std-errors.man	std::SystemErrors	library	Group 2: general errors, of any layer, and the system calls' argument checks
+e	std::ProcessErrors	std-errors.man	std::ProcessErrors	library	Group 3: processes
+e	std::ExecErrors	std-errors.man	std::ExecErrors	library	Group 4: loading a program
+e	std::NetErrors	std-errors.man	std::NetErrors	library	Group 5: the network
+e	std::CryptoErrors	std-errors.man	std::CryptoErrors	library	Group 6: hashes and signatures
+e	std::HostErrors	std-errors.man	std::HostErrors	library	Group 7: host calls
+h	How errors work	std-errors.man	how-errors-work	library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+h	The groups	std-errors.man	the-groups	library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+p	std::fs	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+a	fs	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+a	files	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+a	filesystem	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+e	std::fs::open	std-fs.man	std::fs::open	library	Opens a file: its fd
+e	std::fs::OpenMode	std-fs.man	std::fs::OpenMode	library	How a file is opened
+e	std::fs::close	std-fs.man	std::fs::close	library	Closes an fd
+e	std::fs::read	std-fs.man	std::fs::read	library	Bytes at the position
+e	std::fs::ReadFlags	std-fs.man	std::fs::ReadFlags	library	Read's flags
+e	std::fs::write	std-fs.man	std::fs::write	library	Bytes at the position
+e	std::fs::seek	std-fs.man	std::fs::seek	library	Moves the position
+e	std::fs::SeekFrom	std-fs.man	std::fs::SeekFrom	library	Where seek counts from
+e	std::fs::truncate	std-fs.man	std::fs::truncate	library	Cuts or grows an open file
+e	std::fs::ioctl	std-fs.man	std::fs::ioctl	library	A device's own commands
+e	std::fs::pipe	std-fs.man	std::fs::pipe	library	A pipe: what is written to one end is read from the other
+e	std::fs::read_text	std-fs.man	std::fs::read_text	library	A file's bytes, into a String
+e	std::fs::read_bytes	std-fs.man	std::fs::read_bytes	library	A file's bytes, into a Vector
+e	std::fs::read_lines	std-fs.man	std::fs::read_lines	library	A file's lines
+e	std::fs::write_text	std-fs.man	std::fs::write_text	library	A text as a file's contents
+e	std::fs::write_bytes	std-fs.man	std::fs::write_bytes	library	Bytes as a file's contents
+e	std::fs::write_lines	std-fs.man	std::fs::write_lines	library	Lines as a file's contents
+e	std::fs::stat	std-fs.man	std::fs::stat	library	What a path is: type, size, owner, permissions, dates
+e	std::fs::fstat	std-fs.man	std::fs::fstat	library	What an open fd is
+e	std::fs::FileInfo	std-fs.man	std::fs::FileInfo	library	What stat says
+e	std::fs::FileTypes	std-fs.man	std::fs::FileTypes	library	What a path is
+e	std::fs::type_of	std-fs.man	std::fs::type_of	library	What a path is
+e	std::fs::exists	std-fs.man	std::fs::exists	library	Whether a path exists
+e	std::fs::is_file	std-fs.man	std::fs::is_file	library	Whether a path is a file
+e	std::fs::is_dir	std-fs.man	std::fs::is_dir	library	Whether a path is a directory
+e	std::fs::is_device	std-fs.man	std::fs::is_device	library	Whether a path is a device
+e	std::fs::file_size	std-fs.man	std::fs::file_size	library	A file's size in bytes
+e	std::fs::is_empty	std-fs.man	std::fs::is_empty	library	Whether a file or a directory is empty
+e	std::fs::last_write_time	std-fs.man	std::fs::last_write_time	library	When a file was last written
+e	std::fs::equivalent	std-fs.man	std::fs::equivalent	library	Whether two paths are the same file
+e	std::fs::path_status	std-fs.man	std::fs::path_status	library	What a path can be used for
+e	std::fs::PathStatus	std-fs.man	std::fs::PathStatus	library	What a path can be used for
+e	std::fs::is_valid_file_path	std-fs.man	std::fs::is_valid_file_path	library	Whether a file can be written there
+e	std::fs::is_valid_dir_path	std-fs.man	std::fs::is_valid_dir_path	library	Whether a directory can be made there
+e	std::fs::MaxName	std-fs.man	std::fs::MaxName	library	The longest name in a directory: 56 bytes
+e	std::fs::MaxPath	std-fs.man	std::fs::MaxPath	library	The longest path: 256 bytes, with its 0
+e	std::fs::list_dir	std-fs.man	std::fs::list_dir	library	A directory's entries
+e	std::fs::DirEntry	std-fs.man	std::fs::DirEntry	library	A directory's entry
+e	std::fs::list_paths	std-fs.man	std::fs::list_paths	library	The paths of what is in a directory
+e	std::fs::list_files	std-fs.man	std::fs::list_files	library	The files in a directory
+e	std::fs::list_directories	std-fs.man	std::fs::list_directories	library	The directories in a directory
+e	std::fs::open_dir	std-fs.man	std::fs::open_dir	library	Opens a directory, to read its entries
+e	std::fs::read_dir	std-fs.man	std::fs::read_dir	library	A directory's next entry
+e	std::fs::make_dir	std-fs.man	std::fs::make_dir	library	Makes a directory
+e	std::fs::make_dirs	std-fs.man	std::fs::make_dirs	library	Makes a directory and those above it
+e	std::fs::get_cwd	std-fs.man	std::fs::get_cwd	library	The working directory
+e	std::fs::set_cwd	std-fs.man	std::fs::set_cwd	library	Changes the working directory
+e	std::fs::current_path	std-fs.man	std::fs::current_path	library	The working directory, as a Path
+e	std::fs::home_path	std-fs.man	std::fs::home_path	library	The user's directory
+e	std::fs::absolute	std-fs.man	std::fs::absolute	library	A path from the root
+e	std::fs::canonical	std-fs.man	std::fs::canonical	library	A path from the root, when it exists
+e	std::fs::relative	std-fs.man	std::fs::relative	library	How to get to a path from a directory
+e	std::fs::ensure_file	std-fs.man	std::fs::ensure_file	library	Makes a file, unless it is there
+e	std::fs::copy_file	std-fs.man	std::fs::copy_file	library	Copies a file
+e	std::fs::copy_all	std-fs.man	std::fs::copy_all	library	Copies a file or a whole directory
+e	std::fs::rename	std-fs.man	std::fs::rename	library	Renames or moves a file or a directory
+e	std::fs::RenameFlags	std-fs.man	std::fs::RenameFlags	library	The Rename call's flags
+e	std::fs::link	std-fs.man	std::fs::link	library	A second name for a file
+e	std::fs::remove	std-fs.man	std::fs::remove	library	Removes a file or an empty directory
+e	std::fs::remove_all	std-fs.man	std::fs::remove_all	library	Removes a file or a directory with everything in it
+e	std::fs::delete_file	std-fs.man	std::fs::delete_file	library	Removes a file
+e	std::fs::delete_dir	std-fs.man	std::fs::delete_dir	library	Removes a directory with everything in it
+e	std::fs::resize_file	std-fs.man	std::fs::resize_file	library	Cuts or grows a file
+e	std::fs::set_permissions	std-fs.man	std::fs::set_permissions	library	A file's permissions
+e	std::fs::SpecialPermissions	std-fs.man	std::fs::SpecialPermissions	library	The bits above rwxrwxrwx
+e	std::fs::set_owner	std-fs.man	std::fs::set_owner	library	A file's owner and group
+e	std::fs::set_last_write_time	std-fs.man	std::fs::set_last_write_time	library	When a file was last written
+e	std::fs::set_attributes	std-fs.man	std::fs::set_attributes	library	A file's permissions and date at once
+e	std::fs::Attributes	std-fs.man	std::fs::Attributes	library	The SetAttributes call's flags
+e	std::fs::stat_fs	std-fs.man	std::fs::stat_fs	library	The file system a path is on
+e	std::fs::FsInfo	std-fs.man	std::fs::FsInfo	library	What stat_fs says
+e	std::fs::mount	std-fs.man	std::fs::mount	library	Mounts a file system at a directory
+e	std::fs::MountFlags	std-fs.man	std::fs::MountFlags	library	The Mount call's flags
+e	std::fs::unmount	std-fs.man	std::fs::unmount	library	Unmounts what is at a directory
+e	std::fs::find_source	std-fs.man	std::fs::find_source	library	The name the system has for a source
+e	std::fs::list_mounts	std-fs.man	std::fs::list_mounts	library	The file systems there are
+e	std::fs::MountInfo	std-fs.man	std::fs::MountInfo	library	A mounted file system
+e	std::fs::list_partitions	std-fs.man	std::fs::list_partitions	library	The partitions of the machine's disks
+e	std::fs::PartitionInfo	std-fs.man	std::fs::PartitionInfo	library	A partition, for mounting
+h	Files	std-fs.man	files	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Permissions	std-fs.man	permissions	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Opening and closing	std-fs.man	opening-and-closing	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Reading and writing	std-fs.man	reading-and-writing	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Whole files	std-fs.man	whole-files	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	What is there	std-fs.man	what-is-there	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Directories	std-fs.man	directories	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Paths	std-fs.man	paths	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Making, copying, removing	std-fs.man	making-copying-removing	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	Permissions and dates	std-fs.man	permissions-and-dates	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+h	File systems and mounts	std-fs.man	file-systems-and-mounts	library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+p	std::fs::Path	std-fs-path.man		library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+a	Path	std-fs-path.man		library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+a	std::BasicPath	std-fs-path.man		library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+a	std::Path	std-fs-path.man		library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+e	std::fs::Path::c_str	std-fs-path.man	std::fs::Path::c_str	library	The path as a string
+e	std::fs::Path::str	std-fs-path.man	std::fs::Path::str	library	The path as a String
+e	std::fs::Path::len	std-fs-path.man	std::fs::Path::len	library	Its length, in bytes
+e	std::fs::Path::empty	std-fs-path.man	std::fs::Path::empty	library	Whether it is ""
+e	std::fs::Path::clear	std-fs-path.man	std::fs::Path::clear	library	Makes it ""
+e	std::fs::Path::append	std-fs-path.man	std::fs::Path::append	library	Another part, after a /
+e	std::fs::Path::filename	std-fs-path.man	std::fs::Path::filename	library	The last part
+e	std::fs::Path::parent_path	std-fs-path.man	std::fs::Path::parent_path	library	The path without its last part
+e	std::fs::Path::extension	std-fs-path.man	std::fs::Path::extension	library	The filename's last . and what follows
+e	std::fs::Path::stem	std-fs-path.man	std::fs::Path::stem	library	The filename without its extension
+e	std::fs::Path::root_path	std-fs-path.man	std::fs::Path::root_path	library	/ when it's absolute
+e	std::fs::Path::relative_path	std-fs-path.man	std::fs::Path::relative_path	library	The path without the root
+e	std::fs::Path::components	std-fs-path.man	std::fs::Path::components	library	All its parts
+e	std::fs::Path::is_absolute	std-fs-path.man	std::fs::Path::is_absolute	library	Whether it starts with /
+e	std::fs::Path::is_relative	std-fs-path.man	std::fs::Path::is_relative	library	Whether it doesn't start with /
+e	std::fs::Path::has_root_path	std-fs-path.man	std::fs::Path::has_root_path	library	Whether it is absolute
+e	std::fs::Path::has_filename	std-fs-path.man	std::fs::Path::has_filename	library	Whether the filename isn't empty
+e	std::fs::Path::has_stem	std-fs-path.man	std::fs::Path::has_stem	library	Whether the stem isn't empty
+e	std::fs::Path::has_extension	std-fs-path.man	std::fs::Path::has_extension	library	Whether the extension isn't empty
+e	std::fs::Path::has_parent_path	std-fs-path.man	std::fs::Path::has_parent_path	library	Whether the parent path isn't empty
+e	std::fs::Path::has_relative_path	std-fs-path.man	std::fs::Path::has_relative_path	library	Whether the relative path isn't empty
+e	std::fs::Path::remove_filename	std-fs-path.man	std::fs::Path::remove_filename	library	Without the last part
+e	std::fs::Path::replace_filename	std-fs-path.man	std::fs::Path::replace_filename	library	Another last part
+e	std::fs::Path::replace_extension	std-fs-path.man	std::fs::Path::replace_extension	library	Another extension
+e	std::fs::Path::lexically_normal	std-fs-path.man	std::fs::Path::lexically_normal	library	Without ., a/.. and //
+e	std::fs::Path::lexically_relative	std-fs-path.man	std::fs::Path::lexically_relative	library	How to get from base to this path
+e	std::fs::Path::compare	std-fs-path.man	std::fs::Path::compare	library	Which path comes first, by their parts
+e	std::fs::Path::hash	std-fs-path.man	std::fs::Path::hash	library	A number made from its parts
+e	std::fs::Path::Walker	std-fs-path.man	std::fs::Path::Walker	library	Walks a path's parts
+e	std::fs::Path::Walker::next	std-fs-path.man	std::fs::Path::Walker::next	library	The next part
+e	std::fs::Path::Walker::skip_slashes	std-fs-path.man	std::fs::Path::Walker::skip_slashes	library	Past the slashes
+e	std::fs::Path::Walker::is	std-fs-path.man	std::fs::Path::Walker::is	library	Whether the part is a text
+e	std::fs::Path::Walker::same	std-fs-path.man	std::fs::Path::Walker::same	library	Whether two walkers are at the same part
+h	What it is	std-fs-path.man	what-it-is	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	The text	std-fs-path.man	the-text	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	Putting paths together	std-fs-path.man	putting-paths-together	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	Its parts	std-fs-path.man	its-parts	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	Changing it	std-fs-path.man	changing-it	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	Only from the text	std-fs-path.man	only-from-the-text	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	Comparing	std-fs-path.man	comparing	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+h	Walker	std-fs-path.man	walker	library	libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+p	std::gpu	std-gpu.man		library	The GPU's commands, for /dev/video's Draw: the command words, flags, samplers, triangles, shaders and errors
+a	gpu	std-gpu.man		library	The GPU's commands, for /dev/video's Draw: the command words, flags, samplers, triangles, shaders and errors
+e	std::gpu::header	std-gpu.man	std::gpu::header	library	A command's first word
+e	std::gpu::Commands	std-gpu.man	std::gpu::Commands	library	The GPU's commands, and their arguments
+e	std::gpu::Flags	std-gpu.man	std::gpu::Flags	library	A command's flags
+e	std::gpu::BlitModes	std-gpu.man	std::gpu::BlitModes	library	How a blit copies
+e	std::gpu::Sampler	std-gpu.man	std::gpu::Sampler	library	How a texture is read
+e	std::gpu::TriangleModes	std-gpu.man	std::gpu::TriangleModes	library	Triangle's mode
+e	std::gpu::Corner	std-gpu.man	std::gpu::Corner	library	A corner of a triangle
+e	std::gpu::Errors	std-gpu.man	std::gpu::Errors	library	The GPU's errors
+e	std::gpu::Formats	std-gpu.man	std::gpu::Formats	library	A surface's formats
+e	std::gpu::SurfaceEntryWords	std-gpu.man	std::gpu::SurfaceEntryWords	library	A surface table's entry: 8 words
+e	std::gpu::RectEntryWords	std-gpu.man	std::gpu::RectEntryWords	library	A GPU constant
+e	std::gpu::BlitEntryWords	std-gpu.man	std::gpu::BlitEntryWords	library	A GPU constant
+e	std::gpu::NoSource	std-gpu.man	std::gpu::NoSource	library	A GPU constant
+e	std::gpu::CornerWords	std-gpu.man	std::gpu::CornerWords	library	A GPU constant
+e	std::gpu::TriangleEntryWords	std-gpu.man	std::gpu::TriangleEntryWords	library	A GPU constant
+e	std::gpu::BufferEntryWords	std-gpu.man	std::gpu::BufferEntryWords	library	A GPU constant
+e	std::gpu::BufferWritable	std-gpu.man	std::gpu::BufferWritable	library	A GPU constant
+e	std::gpu::NoIndex	std-gpu.man	std::gpu::NoIndex	library	A GPU constant
+e	std::gpu::MaxConstants	std-gpu.man	std::gpu::MaxConstants	library	A GPU constant
+e	std::gpu::MaxCommandWords	std-gpu.man	std::gpu::MaxCommandWords	library	A GPU constant
+e	std::gpu::Version	std-gpu.man	std::gpu::Version	library	A GPU constant
+e	std::gpu::ShaderHeaderWords	std-gpu.man	std::gpu::ShaderHeaderWords	library	A GPU constant
+e	std::gpu::ShaderOf	std-gpu.man	std::gpu::ShaderOf	library	A shader sub's binary
+e	std::gpu::ShaderOf::address	std-gpu.man	std::gpu::ShaderOf::address	library	Where the binary is
+e	std::gpu::ShaderOf::words	std-gpu.man	std::gpu::ShaderOf::words	library	The binary's length in words
+e	std::gpu::ShaderOf::kind	std-gpu.man	std::gpu::ShaderOf::kind	library	The shader's kind
+e	std::gpu::NoParams	std-gpu.man	std::gpu::NoParams	library	A shader without a parameter
+h	The GPU	std-gpu.man	the-gpu	library	The GPU's commands, for /dev/video's Draw: the command words, flags, samplers, triangles, shaders and errors
+h	Shaders	std-gpu.man	shaders	library	The GPU's commands, for /dev/video's Draw: the command words, flags, samplers, triangles, shaders and errors
+p	std::host	std-host.man		library	Host calls: programs of the host (as dsc) that work for a DragonOS program, with its files
+a	host-call	std-host.man		library	Host calls: programs of the host (as dsc) that work for a DragonOS program, with its files
+a	host-calls	std-host.man		library	Host calls: programs of the host (as dsc) that work for a DragonOS program, with its files
+e	std::host::run	std-host.man	std::host::run	library	Runs a service as if it were a program
+e	std::host::open	std-host.man	std::host::open	library	Starts a service
+e	std::host::answer	std-host.man	std::host::answer	library	The answer to a service's file request
+e	std::host::is_request	std-host.man	std::host::is_request	library	Whether a message is a file request
+e	std::host::Kinds	std-host.man	std::host::Kinds	library	The messages' kinds (their first byte)
+e	std::host::Request	std-host.man	std::host::Request	library	The HostOpen call's argument
+e	std::host::MaxName	std-host.man	std::host::MaxName	library	A service's name, at most: 32 bytes
+e	std::host::MaxArguments	std-host.man	std::host::MaxArguments	library	A call's arguments, at most: 16 KiB
+e	std::host::MaxMessage	std-host.man	std::host::MaxMessage	library	A message, at most: 64 KiB
+e	std::host::MaxData	std-host.man	std::host::MaxData	library	A Read's or Write's bytes, at most
+e	std::host::MaxCalls	std-host.man	std::host::MaxCalls	library	Host calls at once: 4
+h	Host calls	std-host.man	host-calls	library	Host calls: programs of the host (as dsc) that work for a DragonOS program, with its files
+p	std::input	std-input.man		library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+a	input	std-input.man		library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+a	keyboard	std-input.man		library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+a	mouse	std-input.man		library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+e	std::read_key	std-input.man	std::read_key	library	The next key event
+e	std::read_char	std-input.man	std::read_char	library	The next character typed
+e	std::KeyEvent	std-input.man	std::KeyEvent	library	A key event
+e	std::KeyEvent::has	std-input.man	std::KeyEvent::has	library	Whether one of these modifiers was held
+e	std::KeyEventKinds	std-input.man	std::KeyEventKinds	library	A key event's kind
+e	std::KeyKinds	std-input.man	std::KeyKinds	library	The key events read_key gives
+e	std::KeyModifiers	std-input.man	std::KeyModifiers	library	The keys held with it
+e	std::read_input	std-input.man	std::read_input	library	The next key or mouse event
+e	std::InputEvent	std-input.man	std::InputEvent	library	A key or mouse event
+e	std::InputEvent::is_mouse	std-input.man	std::InputEvent::is_mouse	library	Whether it is the mouse's
+e	std::InputEvent::has	std-input.man	std::InputEvent::has	library	Whether one of these modifiers was held
+e	std::InputEvent::is_down	std-input.man	std::InputEvent::is_down	library	Whether a button is held, while the mouse moves
+e	std::InputEvent::wheel_steps	std-input.man	std::InputEvent::wheel_steps	library	How far the wheel turned
+e	std::InputKinds	std-input.man	std::InputKinds	library	An input event's kind
+e	std::MouseButtons	std-input.man	std::MouseButtons	library	The mouse's buttons
+e	std::InputWanted	std-input.man	std::InputWanted	library	The events read_input gives
+h	Reading input	std-input.man	reading-input	library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+h	Keys	std-input.man	keys	library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+h	Keys and the mouse	std-input.man	keys-and-the-mouse	library	The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+p	std::int64	std-int64.man		library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+a	U64	std-int64.man		library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+a	I64	std-int64.man		library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+a	int64	std-int64.man		library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+a	INT32_MAX	std-int64.man		library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+e	std::INT32_MAX	std-int64.man	std::INT32_MAX	library	The largest i32
+e	std::INT8_MIN	std-int64.man	std::INT8_MIN	library	An integer limit
+e	std::INT8_MAX	std-int64.man	std::INT8_MAX	library	An integer limit
+e	std::UINT8_MIN	std-int64.man	std::UINT8_MIN	library	An integer limit
+e	std::UINT8_MAX	std-int64.man	std::UINT8_MAX	library	An integer limit
+e	std::INT16_MIN	std-int64.man	std::INT16_MIN	library	An integer limit
+e	std::INT16_MAX	std-int64.man	std::INT16_MAX	library	An integer limit
+e	std::UINT16_MIN	std-int64.man	std::UINT16_MIN	library	An integer limit
+e	std::UINT16_MAX	std-int64.man	std::UINT16_MAX	library	An integer limit
+e	std::INT32_MIN	std-int64.man	std::INT32_MIN	library	An integer limit
+e	std::UINT32_MIN	std-int64.man	std::UINT32_MIN	library	An integer limit
+e	std::UINT32_MAX	std-int64.man	std::UINT32_MAX	library	An integer limit
+e	std::INT64_MAX	std-int64.man	std::INT64_MAX	library	An integer limit
+e	std::UINT64_MAX	std-int64.man	std::UINT64_MAX	library	An integer limit
+e	std::U64	std-int64.man	std::U64	library	An unsigned 64-bit integer
+e	std::U64::set	std-int64.man	std::U64::set	library	Another value
+e	std::U64::add	std-int64.man	std::U64::add	library	Adds
+e	std::U64::subt	std-int64.man	std::U64::subt	library	Subtracts
+e	std::U64::mul	std-int64.man	std::U64::mul	library	Multiplies
+e	std::U64::div	std-int64.man	std::U64::div	library	Divides
+e	std::U64::mod	std-int64.man	std::U64::mod	library	The remainder
+e	std::U64::divmod	std-int64.man	std::U64::divmod	library	Divides, and keeps the remainder
+e	std::U64::neg	std-int64.man	std::U64::neg	library	Its negation
+e	std::U64::inc	std-int64.man	std::U64::inc	library	One more
+e	std::U64::dec	std-int64.man	std::U64::dec	library	One less
+e	std::U64::min	std-int64.man	std::U64::min	library	The smaller of it and another
+e	std::U64::max	std-int64.man	std::U64::max	library	The larger of it and another
+e	std::U64::band	std-int64.man	std::U64::band	library	And with another, bit by bit
+e	std::U64::bor	std-int64.man	std::U64::bor	library	Or with another, bit by bit
+e	std::U64::bxor	std-int64.man	std::U64::bxor	library	Exclusive or with another, bit by bit
+e	std::U64::bnot	std-int64.man	std::U64::bnot	library	Every bit flipped
+e	std::U64::shl	std-int64.man	std::U64::shl	library	Shifted left
+e	std::U64::shr	std-int64.man	std::U64::shr	library	Shifted right
+e	std::U64::rol	std-int64.man	std::U64::rol	library	Rotated left
+e	std::U64::ror	std-int64.man	std::U64::ror	library	Rotated right
+e	std::U64::bit	std-int64.man	std::U64::bit	library	Whether bit n is set
+e	std::U64::setb	std-int64.man	std::U64::setb	library	Sets bit n
+e	std::U64::clrb	std-int64.man	std::U64::clrb	library	Clears bit n
+e	std::U64::clz	std-int64.man	std::U64::clz	library	How many zero bits lead
+e	std::U64::ctz	std-int64.man	std::U64::ctz	library	How many zero bits trail
+e	std::U64::popc	std-int64.man	std::U64::popc	library	How many bits are set
+e	std::U64::cmp	std-int64.man	std::U64::cmp	library	Compares with another
+e	std::U64::eq	std-int64.man	std::U64::eq	library	Whether it equals another
+e	std::U64::ne	std-int64.man	std::U64::ne	library	Whether it differs from another
+e	std::U64::lt	std-int64.man	std::U64::lt	library	Whether it is less than another
+e	std::U64::le	std-int64.man	std::U64::le	library	Whether it is at most another
+e	std::U64::gt	std-int64.man	std::U64::gt	library	Whether it is more than another
+e	std::U64::ge	std-int64.man	std::U64::ge	library	Whether it is at least another
+e	std::U64::is_zero	std-int64.man	std::U64::is_zero	library	Whether it is 0
+e	std::U64::fits32	std-int64.man	std::U64::fits32	library	Whether it fits in a u32
+e	std::U64::to_u32	std-int64.man	std::U64::to_u32	library	Its low word
+e	std::U64::str	std-int64.man	std::U64::str	library	The value as text
+e	std::U64::parse	std-int64.man	std::U64::parse	library	The value of a text
+e	std::U64::new_add	std-int64.man	std::U64::new_add	library	A copy, add
+e	std::U64::new_subt	std-int64.man	std::U64::new_subt	library	A copy, subt
+e	std::U64::new_mul	std-int64.man	std::U64::new_mul	library	A copy, mul
+e	std::U64::new_div	std-int64.man	std::U64::new_div	library	A copy, div
+e	std::U64::new_mod	std-int64.man	std::U64::new_mod	library	A copy, mod
+e	std::U64::new_divmod	std-int64.man	std::U64::new_divmod	library	A copy, divmod
+e	std::U64::new_neg	std-int64.man	std::U64::new_neg	library	A copy, neg
+e	std::U64::new_inc	std-int64.man	std::U64::new_inc	library	A copy, inc
+e	std::U64::new_dec	std-int64.man	std::U64::new_dec	library	A copy, dec
+e	std::U64::new_min	std-int64.man	std::U64::new_min	library	A copy, min
+e	std::U64::new_max	std-int64.man	std::U64::new_max	library	A copy, max
+e	std::U64::new_band	std-int64.man	std::U64::new_band	library	A copy, band
+e	std::U64::new_bor	std-int64.man	std::U64::new_bor	library	A copy, bor
+e	std::U64::new_bxor	std-int64.man	std::U64::new_bxor	library	A copy, bxor
+e	std::U64::new_bnot	std-int64.man	std::U64::new_bnot	library	A copy, bnot
+e	std::U64::new_shl	std-int64.man	std::U64::new_shl	library	A copy, shl
+e	std::U64::new_shr	std-int64.man	std::U64::new_shr	library	A copy, shr
+e	std::U64::new_rol	std-int64.man	std::U64::new_rol	library	A copy, rol
+e	std::U64::new_ror	std-int64.man	std::U64::new_ror	library	A copy, ror
+e	std::U64::new_setb	std-int64.man	std::U64::new_setb	library	A copy, setb
+e	std::U64::new_clrb	std-int64.man	std::U64::new_clrb	library	A copy, clrb
+e	std::I64	std-int64.man	std::I64	library	A signed 64-bit integer
+e	std::I64::u	std-int64.man	std::I64::u	library	The value as a U64
+e	std::I64::abs	std-int64.man	std::I64::abs	library	Without its sign
+e	std::I64::is_neg	std-int64.man	std::I64::is_neg	library	Whether it is negative
+e	std::I64::sign	std-int64.man	std::I64::sign	library	-1, 0 or 1
+e	std::I64::fits32	std-int64.man	std::I64::fits32	library	Whether it fits in an i32
+e	std::I64::to_i32	std-int64.man	std::I64::to_i32	library	Its low word, as an i32
+e	std::I64::str	std-int64.man	std::I64::str	library	The value as text
+e	std::I64::parse	std-int64.man	std::I64::parse	library	The value of a text
+e	std::I64::set	std-int64.man	std::I64::set	library	As U64::set, signed
+e	std::I64::add	std-int64.man	std::I64::add	library	As U64::add, signed
+e	std::I64::subt	std-int64.man	std::I64::subt	library	As U64::subt, signed
+e	std::I64::mul	std-int64.man	std::I64::mul	library	As U64::mul, signed
+e	std::I64::div	std-int64.man	std::I64::div	library	As U64::div, signed
+e	std::I64::mod	std-int64.man	std::I64::mod	library	As U64::mod, signed
+e	std::I64::divmod	std-int64.man	std::I64::divmod	library	As U64::divmod, signed
+e	std::I64::neg	std-int64.man	std::I64::neg	library	As U64::neg, signed
+e	std::I64::inc	std-int64.man	std::I64::inc	library	As U64::inc, signed
+e	std::I64::dec	std-int64.man	std::I64::dec	library	As U64::dec, signed
+e	std::I64::min	std-int64.man	std::I64::min	library	As U64::min, signed
+e	std::I64::max	std-int64.man	std::I64::max	library	As U64::max, signed
+e	std::I64::band	std-int64.man	std::I64::band	library	As U64::band, signed
+e	std::I64::bor	std-int64.man	std::I64::bor	library	As U64::bor, signed
+e	std::I64::bxor	std-int64.man	std::I64::bxor	library	As U64::bxor, signed
+e	std::I64::bnot	std-int64.man	std::I64::bnot	library	As U64::bnot, signed
+e	std::I64::shl	std-int64.man	std::I64::shl	library	As U64::shl, signed
+e	std::I64::shr	std-int64.man	std::I64::shr	library	As U64::shr, signed
+e	std::I64::rol	std-int64.man	std::I64::rol	library	As U64::rol, signed
+e	std::I64::ror	std-int64.man	std::I64::ror	library	As U64::ror, signed
+e	std::I64::bit	std-int64.man	std::I64::bit	library	As U64::bit, signed
+e	std::I64::setb	std-int64.man	std::I64::setb	library	As U64::setb, signed
+e	std::I64::clrb	std-int64.man	std::I64::clrb	library	As U64::clrb, signed
+e	std::I64::clz	std-int64.man	std::I64::clz	library	As U64::clz, signed
+e	std::I64::ctz	std-int64.man	std::I64::ctz	library	As U64::ctz, signed
+e	std::I64::popc	std-int64.man	std::I64::popc	library	As U64::popc, signed
+e	std::I64::cmp	std-int64.man	std::I64::cmp	library	As U64::cmp, signed
+e	std::I64::eq	std-int64.man	std::I64::eq	library	As U64::eq, signed
+e	std::I64::ne	std-int64.man	std::I64::ne	library	As U64::ne, signed
+e	std::I64::lt	std-int64.man	std::I64::lt	library	As U64::lt, signed
+e	std::I64::le	std-int64.man	std::I64::le	library	As U64::le, signed
+e	std::I64::gt	std-int64.man	std::I64::gt	library	As U64::gt, signed
+e	std::I64::ge	std-int64.man	std::I64::ge	library	As U64::ge, signed
+e	std::I64::is_zero	std-int64.man	std::I64::is_zero	library	As U64::is_zero, signed
+e	std::I64::new_abs	std-int64.man	std::I64::new_abs	library	A copy, abs
+e	std::I64::new_add	std-int64.man	std::I64::new_add	library	A copy, add
+e	std::I64::new_subt	std-int64.man	std::I64::new_subt	library	A copy, subt
+e	std::I64::new_mul	std-int64.man	std::I64::new_mul	library	A copy, mul
+e	std::I64::new_div	std-int64.man	std::I64::new_div	library	A copy, div
+e	std::I64::new_mod	std-int64.man	std::I64::new_mod	library	A copy, mod
+e	std::I64::new_divmod	std-int64.man	std::I64::new_divmod	library	A copy, divmod
+e	std::I64::new_neg	std-int64.man	std::I64::new_neg	library	A copy, neg
+e	std::I64::new_inc	std-int64.man	std::I64::new_inc	library	A copy, inc
+e	std::I64::new_dec	std-int64.man	std::I64::new_dec	library	A copy, dec
+e	std::I64::new_min	std-int64.man	std::I64::new_min	library	A copy, min
+e	std::I64::new_max	std-int64.man	std::I64::new_max	library	A copy, max
+e	std::I64::new_band	std-int64.man	std::I64::new_band	library	A copy, band
+e	std::I64::new_bor	std-int64.man	std::I64::new_bor	library	A copy, bor
+e	std::I64::new_bxor	std-int64.man	std::I64::new_bxor	library	A copy, bxor
+e	std::I64::new_bnot	std-int64.man	std::I64::new_bnot	library	A copy, bnot
+e	std::I64::new_shl	std-int64.man	std::I64::new_shl	library	A copy, shl
+e	std::I64::new_shr	std-int64.man	std::I64::new_shr	library	A copy, shr
+e	std::I64::new_rol	std-int64.man	std::I64::new_rol	library	A copy, rol
+e	std::I64::new_ror	std-int64.man	std::I64::new_ror	library	A copy, ror
+e	std::I64::new_setb	std-int64.man	std::I64::new_setb	library	A copy, setb
+e	std::I64::new_clrb	std-int64.man	std::I64::new_clrb	library	A copy, clrb
+e	std::int64::mul32	std-int64.man	std::int64::mul32	library	a * b, all 64 bits
+e	std::int64::add	std-int64.man	std::int64::add	library	Adds hi:lo to a U64
+e	std::int64::subt	std-int64.man	std::int64::subt	library	Subtracts hi:lo from a U64
+e	std::int64::mul	std-int64.man	std::int64::mul	library	Multiplies a U64 by hi:lo
+e	std::int64::shl	std-int64.man	std::int64::shl	library	Shifts a U64 left
+e	std::int64::shr	std-int64.man	std::int64::shr	library	Shifts a U64 right
+e	std::int64::rol	std-int64.man	std::int64::rol	library	Rotates a U64 left
+e	std::int64::clz32	std-int64.man	std::int64::clz32	library	Leading zero bits of a u32
+e	std::int64::ctz32	std-int64.man	std::int64::ctz32	library	Trailing zero bits of a u32
+e	std::int64::popc32	std-int64.man	std::int64::popc32	library	The bits set in a u32
+e	std::int64::ucmp	std-int64.man	std::int64::ucmp	library	Compares two 64-bit values, unsigned
+e	std::int64::scmp	std-int64.man	std::int64::scmp	library	Compares two 64-bit values, signed
+e	std::int64::udivmod	std-int64.man	std::int64::udivmod	library	n / d and n % d, unsigned
+e	std::int64::sdivmod	std-int64.man	std::int64::sdivmod	library	n / d and n % d, signed
+e	std::int64::to_text	std-int64.man	std::int64::to_text	library	A 64-bit magnitude as text
+e	std::int64::from_text	std-int64.man	std::int64::from_text	library	Digits to a U64
+h	What they are	std-int64.man	what-they-are	library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+h	The limits	std-int64.man	the-limits	library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+h	U64	std-int64.man	u64	library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+h	Changed copies	std-int64.man	changed-copies	library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+h	I64	std-int64.man	i64	library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+h	std::int64	std-int64.man	std-int64	library	libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+p	std::io	std-io.man		library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+a	stdio	std-io.man		library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+a	std::tty	std-io.man		library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+a	println	std-io.man		library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+a	io	std-io.man		library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+e	std::out	std-io.man	std::out	library	The program's output: fd 1
+e	std::err	std-io.man	std::err	library	The program's errors: fd 2
+e	std::in	std-io.man	std::in	library	The program's input: fd 0
+e	std::print	std-io.man	std::print	library	A text on stdout
+e	std::OutputStream	std-io.man	std::OutputStream	library	Text to an fd
+e	std::OutputStream::print	std-io.man	std::OutputStream::print	library	Text or a number
+e	std::OutputStream::println	std-io.man	std::OutputStream::println	library	A text and a new line
+e	std::OutputStream::nl	std-io.man	std::OutputStream::nl	library	A new line
+e	std::OutputStream::write	std-io.man	std::OutputStream::write	library	Bytes, all of them
+e	std::OutputStream::fg	std-io.man	std::OutputStream::fg	library	The terminal's text color from here on
+e	std::OutputStream::bg	std-io.man	std::OutputStream::bg	library	The terminal's background color from here on
+e	std::OutputStream::is_tty	std-io.man	std::OutputStream::is_tty	library	Whether the fd is the terminal
+e	std::OutputStream::fd	std-io.man	std::OutputStream::fd	library	Its fd
+e	std::OutputStream::error	std-io.man	std::OutputStream::error	library	The first write that failed
+e	std::OutputStream::clear_error	std-io.man	std::OutputStream::clear_error	library	Forgets the error
+e	std::InputStream	std-io.man	std::InputStream	library	Lines from an fd
+e	std::InputStream::read_line	std-io.man	std::InputStream::read_line	library	The next line
+e	std::InputStream::is_tty	std-io.man	std::InputStream::is_tty	library	Whether the fd is the terminal
+e	std::InputStream::fd	std-io.man	std::InputStream::fd	library	Its fd
+e	std::tty::is_tty	std-io.man	std::tty::is_tty	library	Whether an fd is the terminal
+e	std::tty::get_info	std-io.man	std::tty::get_info	library	The terminal's size, cursor and colors
+e	std::tty::Info	std-io.man	std::tty::Info	library	The terminal's size, cursor and colors
+e	std::tty::clear	std-io.man	std::tty::clear	library	Clears the terminal
+e	std::tty::set_colors	std-io.man	std::tty::set_colors	library	The colors of the text from here on
+e	std::tty::SameColor	std-io.man	std::tty::SameColor	library	A color that stays as it is
+e	std::tty::set_cursor	std-io.man	std::tty::set_cursor	library	Where the text goes on
+e	std::tty::show_cursor	std-io.man	std::tty::show_cursor	library	Shows or hides the cursor
+e	std::tty::Commands	std-io.man	std::tty::Commands	library	The terminal's Ioctl commands
+e	std::syscall4	std-io.man	std::syscall4	library	A system call with up to 4 arguments
+e	std::syscall	std-io.man	std::syscall	library	A system call with any arguments
+e	std::SystemCalls	std-io.man	std::SystemCalls	library	The kernel's calls, by number
+h	std::out, std::err and std::in	std-io.man	std-out-std-err-and-std-in	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+h	OutputStream	std-io.man	outputstream	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+h	InputStream	std-io.man	inputstream	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+h	The terminal	std-io.man	the-terminal	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+h	System calls	std-io.man	system-calls	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+p	std::math	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+a	math	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+a	sqrt	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+a	sin	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+a	cos	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+a	pow	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+e	std::math::PI	std-math.man	std::math::PI	library	pi, 3.14159265
+e	std::math::TAU	std-math.man	std::math::TAU	library	2 pi
+e	std::math::HALF_PI	std-math.man	std::math::HALF_PI	library	pi / 2
+e	std::math::E	std-math.man	std::math::E	library	e, 2.71828183
+e	std::math::LN2	std-math.man	std::math::LN2	library	The natural logarithm of 2
+e	std::math::LN10	std-math.man	std::math::LN10	library	The natural logarithm of 10
+e	std::math::SQRT2	std-math.man	std::math::SQRT2	library	The square root of 2
+e	std::math::INFINITY	std-math.man	std::math::INFINITY	library	An f32 larger than any number
+e	std::math::NAN	std-math.man	std::math::NAN	library	Not a number
+e	std::math::F32_MAX	std-math.man	std::math::F32_MAX	library	The largest f32
+e	std::math::F32_EPSILON	std-math.man	std::math::F32_EPSILON	library	From 1.0 to the next f32
+e	std::math::floor	std-math.man	std::math::floor	library	Down to a whole number
+e	std::math::ceil	std-math.man	std::math::ceil	library	Up to a whole number
+e	std::math::round	std-math.man	std::math::round	library	To the nearest whole number
+e	std::math::trunc	std-math.man	std::math::trunc	library	Toward zero
+e	std::math::fmod	std-math.man	std::math::fmod	library	The remainder of x / y
+e	std::math::sqrt	std-math.man	std::math::sqrt	library	The square root
+e	std::math::pow	std-math.man	std::math::pow	library	x to the power of y
+e	std::math::exp	std-math.man	std::math::exp	library	e to the power of x
+e	std::math::log	std-math.man	std::math::log	library	The natural logarithm
+e	std::math::log2	std-math.man	std::math::log2	library	The base 2 logarithm
+e	std::math::log10	std-math.man	std::math::log10	library	The base 10 logarithm
+e	std::math::sin	std-math.man	std::math::sin	library	The sine
+e	std::math::cos	std-math.man	std::math::cos	library	The cosine
+e	std::math::tan	std-math.man	std::math::tan	library	The tangent
+e	std::math::atan2	std-math.man	std::math::atan2	library	The angle of (x, y)
+e	std::math::atan	std-math.man	std::math::atan	library	The arc tangent
+e	std::math::asin	std-math.man	std::math::asin	library	The arc sine
+e	std::math::acos	std-math.man	std::math::acos	library	The arc cosine
+e	std::math::abs	std-math.man	std::math::abs	library	Without its sign
+e	std::math::min	std-math.man	std::math::min	library	The smaller one
+e	std::math::max	std-math.man	std::math::max	library	The larger one
+e	std::math::clamp	std-math.man	std::math::clamp	library	x, kept between lo and hi
+e	std::math::lerp	std-math.man	std::math::lerp	library	From a to b by t
+e	std::math::is_nan	std-math.man	std::math::is_nan	library	Whether it is NaN
+e	std::math::is_inf	std-math.man	std::math::is_inf	library	Whether it is infinite
+e	std::math::is_finite	std-math.man	std::math::is_finite	library	Whether it is a number, and not infinite
+e	std::math::f32_bits	std-math.man	std::math::f32_bits	library	An f32's 32 bits
+e	std::math::f32_from_bits	std-math.man	std::math::f32_from_bits	library	An f32 from its 32 bits
+h	What it is	std-math.man	what-it-is	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+h	Constants	std-math.man	constants	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+h	Rounding	std-math.man	rounding	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+h	Powers and roots	std-math.man	powers-and-roots	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+h	Angles	std-math.man	angles	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+h	Comparing and mixing	std-math.man	comparing-and-mixing	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+h	An f32's bits	std-math.man	an-f32-s-bits	library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+p	std::memory	std-memory.man		library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+a	malloc	std-memory.man		library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+a	free	std-memory.man		library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+a	memcpy	std-memory.man		library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+a	std::Heap	std-memory.man		library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+a	heap	std-memory.man		library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+e	std::malloc	std-memory.man	std::malloc	library	n bytes from the program's heap
+e	std::free	std-memory.man	std::free	library	Gives memory back to the heap
+e	std::MallocAllocator	std-memory.man	std::MallocAllocator	library	The containers' allocator: malloc and free
+e	std::MallocAllocator::alloc	std-memory.man	std::MallocAllocator::alloc	library	std::malloc
+e	std::MallocAllocator::free	std-memory.man	std::MallocAllocator::free	library	std::free
+e	std::PAGE_SIZE	std-memory.man	std::PAGE_SIZE	library	A page's size: 4096 bytes
+e	std::Ptr	std-memory.man	std::Ptr	library	Owns an object on the heap and frees it
+e	std::Ptr::get	std-memory.man	std::Ptr::get	library	The pointer it holds
+e	std::Ptr::release	std-memory.man	std::Ptr::release	library	Gives the pointer away
+e	std::Ptr::reset	std-memory.man	std::Ptr::reset	library	Frees its object, and holds another
+e	std::new	std-memory.man	std::new	library	An object on the heap, in a std::Ptr
+e	std::memcpy	std-memory.man	std::memcpy	library	Copies bytes
+e	std::memmove	std-memory.man	std::memmove	library	Copies bytes that may overlap
+e	std::memset	std-memory.man	std::memset	library	Sets bytes to a value
+e	std::memcmp	std-memory.man	std::memcmp	library	Compares bytes
+e	std::BasicHeap	std-memory.man	std::BasicHeap	library	A heap with a guard
+e	std::NoGuard	std-memory.man	std::NoGuard	library	The guard of a heap that nothing interrupts
+e	std::NoGuard::enter	std-memory.man	std::NoGuard::enter	library	Does nothing
+e	std::NoGuard::leave	std-memory.man	std::NoGuard::leave	library	Does nothing
+e	std::HeapRegion	std-memory.man	std::HeapRegion	library	A heap's region
+e	std::BasicHeap::init	std-memory.man	std::BasicHeap::init	library	Makes it an empty heap
+e	std::BasicHeap::create	std-memory.man	std::BasicHeap::create	library	A heap over a block of memory
+e	std::BasicHeap::valid	std-memory.man	std::BasicHeap::valid	library	Whether a created heap is intact
+e	std::BasicHeap::add_region	std-memory.man	std::BasicHeap::add_region	library	More memory
+e	std::BasicHeap::region_count	std-memory.man	std::BasicHeap::region_count	library	How many regions it has
+e	std::BasicHeap::first_region	std-memory.man	std::BasicHeap::first_region	library	The first region
+e	std::BasicHeap::region	std-memory.man	std::BasicHeap::region	library	The i-th region
+e	std::BasicHeap::alloc	std-memory.man	std::BasicHeap::alloc	library	size bytes
+e	std::BasicHeap::alloc_aligned	std-memory.man	std::BasicHeap::alloc_aligned	library	size bytes at a multiple of align
+e	std::BasicHeap::alloc_zeroed	std-memory.man	std::BasicHeap::alloc_zeroed	library	size bytes, zeroed
+e	std::BasicHeap::free	std-memory.man	std::BasicHeap::free	library	Gives a block back
+e	std::BasicHeap::realloc	std-memory.man	std::BasicHeap::realloc	library	A block grown or shrunk
+e	std::BasicHeap::block_size	std-memory.man	std::BasicHeap::block_size	library	The usable size of a block
+e	std::BasicHeap::owns	std-memory.man	std::BasicHeap::owns	library	Whether a pointer is in the heap's regions
+e	std::BasicHeap::total_bytes	std-memory.man	std::BasicHeap::total_bytes	library	The bytes of every region's blocks
+e	std::BasicHeap::free_bytes	std-memory.man	std::BasicHeap::free_bytes	library	The bytes in free blocks
+e	std::BasicHeap::largest_free	std-memory.man	std::BasicHeap::largest_free	library	The largest alloc that would succeed now
+e	std::BasicHeap::empty_region_count	std-memory.man	std::BasicHeap::empty_region_count	library	How many regions are all free
+e	std::BasicHeap::take_empty_region	std-memory.man	std::BasicHeap::take_empty_region	library	Takes a free region out of the heap
+e	std::BasicHeap::check	std-memory.man	std::BasicHeap::check	library	Whether the heap is consistent
+h	The program's heap	std-memory.man	the-program-s-heap	library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+h	std::Ptr	std-memory.man	std-ptr	library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+h	Copying and setting bytes	std-memory.man	copying-and-setting-bytes	library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+h	libcore's heap	std-memory.man	libcore-s-heap	library	Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+p	std::midi	std-midi.man		library	Live MIDI from the serial port: Input, events (notes, controllers, pitch bend), and a parser for MIDI bytes
+a	midi-events	std-midi.man		library	Live MIDI from the serial port: Input, events (notes, controllers, pitch bend), and a parser for MIDI bytes
+e	std::midi::Input	std-midi.man	std::midi::Input	library	The MIDI device on the serial port
+e	std::midi::Input::open	std-midi.man	std::midi::Input::open	library	Opens the device
+e	std::midi::Input::close	std-midi.man	std::midi::Input::close	library	Closes the device
+e	std::midi::Input::is_open	std-midi.man	std::midi::Input::is_open	library	Whether it is open
+e	std::midi::Input::get_fd	std-midi.man	std::midi::Input::get_fd	library	The serial port's fd
+e	std::midi::Input::read	std-midi.man	std::midi::Input::read	library	The next event
+e	std::midi::Input::flush	std-midi.man	std::midi::Input::flush	library	Forgets what is waiting
+e	std::midi::Event	std-midi.man	std::midi::Event	library	A MIDI event
+e	std::midi::Event::is_note_on	std-midi.man	std::midi::Event::is_note_on	library	Whether a key was pressed
+e	std::midi::Event::is_note_off	std-midi.man	std::midi::Event::is_note_off	library	Whether a key was released
+e	std::midi::Event::note	std-midi.man	std::midi::Event::note	library	The note
+e	std::midi::Event::velocity	std-midi.man	std::midi::Event::velocity	library	How hard the key was pressed
+e	std::midi::Event::is_control	std-midi.man	std::midi::Event::is_control	library	Whether it is this controller's change
+e	std::midi::Event::pitch_bend	std-midi.man	std::midi::Event::pitch_bend	library	The pitch wheel
+e	std::midi::EventTypes	std-midi.man	std::midi::EventTypes	library	A MIDI event's type
+e	std::midi::Controllers	std-midi.man	std::midi::Controllers	library	The most common controllers
+e	std::midi::Parser	std-midi.man	std::midi::Parser	library	MIDI bytes into events
+e	std::midi::Parser::feed	std-midi.man	std::midi::Parser::feed	library	The stream's next byte
+e	std::midi::Parser::reset	std-midi.man	std::midi::Parser::reset	library	Starts over
+h	Live MIDI	std-midi.man	live-midi	library	Live MIDI from the serial port: Input, events (notes, controllers, pitch bend), and a parser for MIDI bytes
+p	std::net	std-net.man		library	The network: HTTP requests done by the host, get, download, request, waiting and reading the response
+a	net	std-net.man		library	The network: HTTP requests done by the host, get, download, request, waiting and reading the response
+a	http	std-net.man		library	The network: HTTP requests done by the host, get, download, request, waiting and reading the response
+a	network	std-net.man		library	The network: HTTP requests done by the host, get, download, request, waiting and reading the response
+e	std::net::get	std-net.man	std::net::get	library	A URL's body, into a String
+e	std::net::download	std-net.man	std::net::download	library	A URL's body, into a file
+e	std::net::open	std-net.man	std::net::open	library	Starts a GET
+e	std::net::request	std-net.man	std::net::request	library	Any request
+e	std::net::Methods	std-net.man	std::net::Methods	library	A request's method
+e	std::net::get_info	std-net.man	std::net::get_info	library	What is known of a request now
+e	std::net::wait_info	std-net.man	std::net::wait_info	library	What is known, once the server has answered
+e	std::net::wait_ok	std-net.man	std::net::wait_ok	library	Waits for a good answer
+e	std::net::Info	std-net.man	std::net::Info	library	A request's state
+e	std::net::States	std-net.man	std::net::States	library	A request's state
+e	std::net::UnknownLength	std-net.man	std::net::UnknownLength	library	A body whose size isn't known
+e	std::net::MaxUrl	std-net.man	std::net::MaxUrl	library	The longest URL: 2048 bytes
+e	std::net::MaxHeaders	std-net.man	std::net::MaxHeaders	library	The most headers: 8192 bytes
+e	std::net::MaxBody	std-net.man	std::net::MaxBody	library	The largest body a Post sends: 1 MiB
+e	std::net::MaxRequests	std-net.man	std::net::MaxRequests	library	Requests at once: 8
+e	std::net::Request	std-net.man	std::net::Request	library	The NetOpen call's argument
+e	std::net::Commands	std-net.man	std::net::Commands	library	A request's Ioctl commands
+h	HTTP	std-net.man	http	library	The network: HTTP requests done by the host, get, download, request, waiting and reading the response
+p	std::process	std-process.man		library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+a	process	std-process.man		library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+a	spawn	std-process.man		library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+e	std::spawn	std-process.man	std::spawn	library	Starts a program as a new process
+e	std::Stdio	std-process.man	std::Stdio	library	The fds a child gets as its stdin, stdout and stderr
+e	std::SpawnFlags	std-process.man	std::SpawnFlags	library	The Spawn call's flags
+e	std::wait	std-process.man	std::wait	library	Waits for a child to end
+e	std::sleep	std-process.man	std::sleep	library	Waits at least some milliseconds
+e	std::yield	std-process.man	std::yield	library	Lets the other processes run
+e	std::exit	std-process.man	std::exit	library	Ends the program
+e	std::kill	std-process.man	std::kill	library	Ends a process
+e	std::stop	std-process.man	std::stop	library	Stops a process
+e	std::resume	std-process.man	std::resume	library	Lets a stopped process go on
+e	std::ASSERT_EXIT_CODE	std-process.man	std::ASSERT_EXIT_CODE	library	The exit code of a failed assert: 134
+e	std::SystemKeys	std-process.man	std::SystemKeys	library	The keys the kernel keeps for itself
+e	std::get_pid	std-process.man	std::get_pid	library	The process's id
+e	std::get_parent_pid	std-process.man	std::get_parent_pid	library	The parent's id
+e	std::sys_info	std-process.man	std::sys_info	library	The machine's memory, uptime and processes
+e	std::SysInfo	std-process.man	std::SysInfo	library	The machine and the kernel's memory
+e	std::process_list	std-process.man	std::process_list	library	Every process
+e	std::ProcessInfo	std-process.man	std::ProcessInfo	library	A process, in the process list
+e	std::PROCESS_NAME_MAX	std-process.man	std::PROCESS_NAME_MAX	library	A ProcessInfo's name, with its 0: 32 bytes
+e	std::ProcessStates	std-process.man	std::ProcessStates	library	A process's state
+e	std::BlockReasons	std-process.man	std::BlockReasons	library	What a blocked process waits for
+e	std::restart	std-process.man	std::restart	library	Starts the machine again
+h	Programs and processes	std-process.man	programs-and-processes	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+h	Starting processes	std-process.man	starting-processes	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+h	Waiting	std-process.man	waiting	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+h	Ending	std-process.man	ending	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+h	Ids	std-process.man	ids	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+h	The machine	std-process.man	the-machine	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+p	std::rand	std-rand.man		library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+a	random	std-rand.man		library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+a	rand	std-rand.man		library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+e	std::Random	std-rand.man	std::Random	library	The program's random numbers
+e	std::Random::seed	std-rand.man	std::Random::seed	library	Starts over from a seed
+e	std::Random::auto_seed	std-rand.man	std::Random::auto_seed	library	A seed from the machine's entropy
+e	std::Random::get_seed	std-rand.man	std::Random::get_seed	library	The last seed
+e	std::Random::get_f32	std-rand.man	std::Random::get_f32	library	An f32 in a range
+e	std::Random::get_i8	std-rand.man	std::Random::get_i8	library	An i8 in a range
+e	std::Random::get_u8	std-rand.man	std::Random::get_u8	library	A u8 in a range
+e	std::Random::get_i16	std-rand.man	std::Random::get_i16	library	An i16 in a range
+e	std::Random::get_u16	std-rand.man	std::Random::get_u16	library	A u16 in a range
+e	std::Random::get_i32	std-rand.man	std::Random::get_i32	library	An i32 in a range
+e	std::Random::get_u32	std-rand.man	std::Random::get_u32	library	A u32 in a range
+e	std::Random::get_bool	std-rand.man	std::Random::get_bool	library	true, some of the time
+e	std::sys_random_entropy	std-rand.man	std::sys_random_entropy	library	32 bits of the machine's entropy
+e	std::rand::RandomGenerator	std-rand.man	std::rand::RandomGenerator	library	A generator with an engine and a seed
+e	std::rand::RandomGenerator::seed	std-rand.man	std::rand::RandomGenerator::seed	library	Starts over from a seed
+e	std::rand::RandomGenerator::get_seed	std-rand.man	std::rand::RandomGenerator::get_seed	library	The last seed
+e	std::rand::RandomGenerator::get_i32	std-rand.man	std::rand::RandomGenerator::get_i32	library	An integer from min to max, both included
+e	std::rand::RandomGenerator::get_i8	std-rand.man	std::rand::RandomGenerator::get_i8	library	An i8 in a range
+e	std::rand::RandomGenerator::get_u8	std-rand.man	std::rand::RandomGenerator::get_u8	library	A u8 in a range
+e	std::rand::RandomGenerator::get_i16	std-rand.man	std::rand::RandomGenerator::get_i16	library	An i16 in a range
+e	std::rand::RandomGenerator::get_u16	std-rand.man	std::rand::RandomGenerator::get_u16	library	A u16 in a range
+e	std::rand::RandomGenerator::get_u32	std-rand.man	std::rand::RandomGenerator::get_u32	library	A u32 in a range
+e	std::rand::RandomGenerator::get_f32	std-rand.man	std::rand::RandomGenerator::get_f32	library	An f32 from min up to max
+e	std::rand::RandomGenerator::get_bool	std-rand.man	std::rand::RandomGenerator::get_bool	library	true, some of the time
+e	std::rand::uniform_distribution	std-rand.man	std::rand::uniform_distribution	library	A number in a range
+e	std::rand::UniformDistribution	std-rand.man	std::rand::UniformDistribution	library	Numbers in a range, from an engine
+e	std::rand::UniformDistribution::set	std-rand.man	std::rand::UniformDistribution::set	library	The range
+e	std::rand::UniformDistribution::next	std-rand.man	std::rand::UniformDistribution::next	library	A number in the range
+e	std::rand::engine::Engine	std-rand.man	std::rand::engine::Engine	library	What an engine is
+e	std::rand::engine::Engine::seed	std-rand.man	std::rand::engine::Engine::seed	library	Starts over from a seed
+e	std::rand::engine::Engine::next	std-rand.man	std::rand::engine::Engine::next	library	32 random bits
+e	std::rand::engine::Sfc32	std-rand.man	std::rand::engine::Sfc32	library	The Small Fast Counting engine
+e	std::rand::engine::Sfc32::seed	std-rand.man	std::rand::engine::Sfc32::seed	library	Starts over from a seed
+e	std::rand::engine::Sfc32::next	std-rand.man	std::rand::engine::Sfc32::next	library	32 random bits
+e	std::rand::engine::Xoshiro128ss	std-rand.man	std::rand::engine::Xoshiro128ss	library	The xoshiro128** engine
+e	std::rand::engine::Xoshiro128ss::seed	std-rand.man	std::rand::engine::Xoshiro128ss::seed	library	Starts over from a seed
+e	std::rand::engine::Xoshiro128ss::next	std-rand.man	std::rand::engine::Xoshiro128ss::next	library	32 random bits
+e	std::rand::engine::MT19937	std-rand.man	std::rand::engine::MT19937	library	The Mersenne Twister
+e	std::rand::engine::MT19937::seed	std-rand.man	std::rand::engine::MT19937::seed	library	Starts over from a seed
+e	std::rand::engine::MT19937::next	std-rand.man	std::rand::engine::MT19937::next	library	32 random bits
+e	std::rand::engine::MT19937::twist	std-rand.man	std::rand::engine::MT19937::twist	library	The next 624 numbers
+h	What there is	std-rand.man	what-there-is	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+h	std::Random	std-rand.man	std-random	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+h	Generators	std-rand.man	generators	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+h	Engines	std-rand.man	engines	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+p	std::thread	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+a	thread	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+a	threads	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+a	mutex	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+e	std::Thread	std-thread.man	std::Thread	library	A thread of the program
+e	std::Thread::start	std-thread.man	std::Thread::start	library	Runs a sub in the thread
+e	std::Thread::start_with	std-thread.man	std::Thread::start_with	library	Runs a sub with a reference, or a method
+e	std::Thread::join	std-thread.man	std::Thread::join	library	Waits until it ends
+e	std::Thread::exit_code	std-thread.man	std::Thread::exit_code	library	What its sub returned
+e	std::Thread::joinable	std-thread.man	std::Thread::joinable	library	Whether it can be joined
+e	std::Thread::detach	std-thread.man	std::Thread::detach	library	Lets it run on by itself
+e	std::Thread::id	std-thread.man	std::Thread::id	library	Its id
+e	std::Thread::current_id	std-thread.man	std::Thread::current_id	library	The calling thread's id
+e	std::Thread::exit	std-thread.man	std::Thread::exit	library	Ends the calling thread
+e	std::Mutex	std-thread.man	std::Mutex	library	One thread at a time
+e	std::Mutex::lock	std-thread.man	std::Mutex::lock	library	Takes it, waiting until it is free
+e	std::Mutex::try_lock	std-thread.man	std::Mutex::try_lock	library	Takes it if it is free
+e	std::Mutex::unlock	std-thread.man	std::Mutex::unlock	library	Lets the next thread have it
+e	std::Lock	std-thread.man	std::Lock	library	A mutex locked until the end of the scope
+e	std::CondVar	std-thread.man	std::CondVar	library	Waiting for something another thread does
+e	std::CondVar::wait	std-thread.man	std::CondVar::wait	library	Sleeps until a notify
+e	std::CondVar::wait_for	std-thread.man	std::CondVar::wait_for	library	Sleeps until a notify, at most some milliseconds
+e	std::CondVar::notify_one	std-thread.man	std::CondVar::notify_one	library	Wakes one waiting thread
+e	std::CondVar::notify_all	std-thread.man	std::CondVar::notify_all	library	Wakes every waiting thread
+e	std::Atomic	std-thread.man	std::Atomic	library	A word that threads change together
+e	std::Atomic::load	std-thread.man	std::Atomic::load	library	Its value
+e	std::Atomic::store	std-thread.man	std::Atomic::store	library	Sets it
+e	std::Atomic::exchange	std-thread.man	std::Atomic::exchange	library	Sets it, and returns what it was
+e	std::Atomic::compare_exchange	std-thread.man	std::Atomic::compare_exchange	library	Sets it, if it is what's expected
+e	std::Atomic::fetch_add	std-thread.man	std::Atomic::fetch_add	library	Adds, and returns what it was
+e	std::Atomic::fetch_sub	std-thread.man	std::Atomic::fetch_sub	library	Subtracts, and returns what it was
+e	std::Atomic::increment	std-thread.man	std::Atomic::increment	library	Adds 1, and returns the new value
+e	std::Atomic::decrement	std-thread.man	std::Atomic::decrement	library	Subtracts 1, and returns the new value
+h	Threads	std-thread.man	threads	library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+h	Mutex	std-thread.man	mutex	library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+h	CondVar	std-thread.man	condvar	library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+h	Atomic	std-thread.man	atomic	library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
+p	std::time	std-time.man		library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+a	time	std-time.man		library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+a	std::time::BasicDateTime	std-time.man		library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+a	std::DateTime	std-time.man		library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+a	sleep	std-time.man		library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+e	std::time::now	std-time.man	std::time::now	library	Now, as a DateTime
+e	std::time::unix_time	std-time.man	std::time::unix_time	library	Seconds since 1970-01-01 00:00 UTC
+e	std::time::millis	std-time.man	std::time::millis	library	Milliseconds since the machine started
+e	std::time::cycles	std-time.man	std::time::cycles	library	The CPU cycles since the machine started
+e	std::time::sleep	std-time.man	std::time::sleep	library	Waits some milliseconds
+e	std::time::Timer	std-time.man	std::time::Timer	library	Calls a sub every so many milliseconds
+e	std::time::Timer::isValid	std-time.man	std::time::Timer::isValid	library	Whether it has a sub to call
+e	std::time::Timer::start	std-time.man	std::time::Timer::start	library	Starts counting, from now
+e	std::time::Timer::stop	std-time.man	std::time::Timer::stop	library	Stops it
+e	std::time::Timer::isRunning	std-time.man	std::time::Timer::isRunning	library	Whether it is started
+e	std::time::Timer::setInterval	std-time.man	std::time::Timer::setInterval	library	Another interval
+e	std::time::Timer::getInterval	std-time.man	std::time::Timer::getInterval	library	Its interval, in milliseconds
+e	std::time::Timer::update	std-time.man	std::time::Timer::update	library	Calls the sub when it's time
+e	std::time::DateTime	std-time.man	std::time::DateTime	library	A moment in time
+e	std::time::DateTime::toString	std-time.man	std::time::DateTime::toString	library	The text, in its format
+e	std::time::DateTime::get	std-time.man	std::time::DateTime::get	library	The text, in its format
+e	std::time::DateTime::format	std-time.man	std::time::DateTime::format	library	The format toString and parsing use
+e	std::time::DateTime::new_format	std-time.man	std::time::DateTime::new_format	library	A copy with another format
+e	std::time::DateTime::getFormat	std-time.man	std::time::DateTime::getFormat	library	Its format
+e	std::time::DateTime::truncateToFormat	std-time.man	std::time::DateTime::truncateToFormat	library	Only what the format shows
+e	std::time::DateTime::new_truncateToFormat	std-time.man	std::time::DateTime::new_truncateToFormat	library	A copy with only what the format shows
+e	std::time::DateTime::isValid	std-time.man	std::time::DateTime::isValid	library	Whether it is a date
+e	std::time::DateTime::parse	std-time.man	std::time::DateTime::parse	library	Reads a text in its format
+e	std::time::DateTime::set	std-time.man	std::time::DateTime::set	library	The fields
+e	std::time::DateTime::addDays	std-time.man	std::time::DateTime::addDays	library	Adds days
+e	std::time::DateTime::addHours	std-time.man	std::time::DateTime::addHours	library	Adds hours
+e	std::time::DateTime::addMinutes	std-time.man	std::time::DateTime::addMinutes	library	Adds minutes
+e	std::time::DateTime::addSeconds	std-time.man	std::time::DateTime::addSeconds	library	Adds seconds
+e	std::time::DateTime::getYear	std-time.man	std::time::DateTime::getYear	library	The year
+e	std::time::DateTime::getMonth	std-time.man	std::time::DateTime::getMonth	library	The month, 1 to 12
+e	std::time::DateTime::getDay	std-time.man	std::time::DateTime::getDay	library	The day of the month
+e	std::time::DateTime::getHour	std-time.man	std::time::DateTime::getHour	library	The hour
+e	std::time::DateTime::getMinute	std-time.man	std::time::DateTime::getMinute	library	The minute
+e	std::time::DateTime::getSecond	std-time.man	std::time::DateTime::getSecond	library	The second
+e	std::time::DateTime::getWeekDay	std-time.man	std::time::DateTime::getWeekDay	library	The day of the week, 0 Sunday
+e	std::time::DateTime::getDayOfYear	std-time.man	std::time::DateTime::getDayOfYear	library	The day of the year, 1 to 366
+e	std::time::DateTime::getEpochSeconds	std-time.man	std::time::DateTime::getEpochSeconds	library	Seconds since 1970-01-01 00:00 UTC
+e	std::time::DateTime::setEpochSeconds	std-time.man	std::time::DateTime::setEpochSeconds	library	Another moment, in Unix seconds
+e	std::time::DateTime::setTimeZone	std-time.man	std::time::DateTime::setTimeZone	library	A fixed offset from UTC
+e	std::time::DateTime::getTimeZoneOffsetMinutes	std-time.man	std::time::DateTime::getTimeZoneOffsetMinutes	library	Its offset from UTC, in minutes
+e	std::time::DateTime::range	std-time.man	std::time::DateTime::range	library	Every moment between two
+e	std::time::DateTime::eRangeType	std-time.man	std::time::DateTime::eRangeType	library	Which ends range includes
+e	std::time::is_leap_year	std-time.man	std::time::is_leap_year	library	Whether a year has 366 days
+e	std::time::days_in_month	std-time.man	std::time::days_in_month	library	How many days a month has
+e	std::time::days_from_civil	std-time.man	std::time::days_from_civil	library	Days from 1970-01-01 to a date
+e	std::time::civil_from_days	std-time.man	std::time::civil_from_days	library	The date of a day from 1970-01-01
+h	What there is	std-time.man	what-there-is	library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+h	The clock	std-time.man	the-clock	library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+h	Timers	std-time.man	timers	library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+h	DateTime	std-time.man	datetime	library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+h	The calendar	std-time.man	the-calendar	library	Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+p	std::users	std-users.man		library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+a	uid	std-users.man		library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+a	setuid	std-users.man		library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+e	std::users::ids	std-users.man	std::users::ids	library	The process's ids
+e	std::users::process_ids	std-users.man	std::users::process_ids	library	Another process's ids
+e	std::Ids	std-users.man	std::Ids	library	A process's ids
+e	std::MaxGroups	std-users.man	std::MaxGroups	library	A process's other groups, at most: 8
+e	std::KeepId	std-users.man	std::KeepId	library	An id that stays as it is
+e	std::users::uid	std-users.man	std::users::uid	library	The real user
+e	std::users::gid	std-users.man	std::users::gid	library	The real group
+e	std::users::euid	std-users.man	std::users::euid	library	The effective user
+e	std::users::egid	std-users.man	std::users::egid	library	The effective group
+e	std::users::is_root	std-users.man	std::users::is_root	library	Whether the process is root
+e	std::users::Root	std-users.man	std::users::Root	library	Root's uid: 0
+e	std::users::groups	std-users.man	std::users::groups	library	The process's other groups
+e	std::users::set_ids	std-users.man	std::users::set_ids	library	Becomes another user
+e	std::users::set_groups	std-users.man	std::users::set_groups	library	Another set of other groups
+e	std::users::set_umask	std-users.man	std::users::set_umask	library	The umask
+e	std::users::umask	std-users.man	std::users::umask	library	The umask now
+e	std::users::User	std-users.man	std::users::User	library	A user, from /etc/passwd
+e	std::users::find_user	std-users.man	std::users::find_user	library	A user, by name
+e	std::users::find_user_by_id	std-users.man	std::users::find_user_by_id	library	A user, by uid
+e	std::users::all_users	std-users.man	std::users::all_users	library	Every user
+e	std::users::Group	std-users.man	std::users::Group	library	A group, from /etc/group
+e	std::users::Group::has	std-users.man	std::users::Group::has	library	Whether a user is a member
+e	std::users::find_group	std-users.man	std::users::find_group	library	A group, by name
+e	std::users::find_group_by_id	std-users.man	std::users::find_group_by_id	library	A group, by gid
+e	std::users::all_groups	std-users.man	std::users::all_groups	library	Every group
+e	std::users::member_of	std-users.man	std::users::member_of	library	The groups that list a user
+e	std::users::hash_password	std-users.man	std::users::hash_password	library	A password, as /etc/shadow keeps it
+e	std::users::DefaultRounds	std-users.man	std::users::DefaultRounds	library	hash_password's rounds: 1000
+e	std::users::SaltBytes	std-users.man	std::users::SaltBytes	library	The salt's bytes: 16
+e	std::users::password_matches	std-users.man	std::users::password_matches	library	Whether a password is what a hash was made of
+e	std::users::check_password	std-users.man	std::users::check_password	library	Whether a password is the user's
+e	std::users::read_password	std-users.man	std::users::read_password	library	A password typed at the keyboard
+e	std::users::may_sudo	std-users.man	std::users::may_sudo	library	Whether a user may run commands as another
+e	std::users::LoginConfig	std-users.man	std::users::LoginConfig	library	What login does
+e	std::users::LoginConfig::program_for	std-users.man	std::users::LoginConfig::program_for	library	The program a user gets after login
+e	std::users::read_login_config	std-users.man	std::users::read_login_config	library	Reads /etc/login.cfg
+h	Who a process is	std-users.man	who-a-process-is	library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+h	Users and groups	std-users.man	users-and-groups	library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+h	Passwords	std-users.man	passwords	library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+h	sudo and login	std-users.man	sudo-and-login	library	Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+p	std::video	std-video.man		library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+a	video	std-video.man		library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+a	/dev/video	std-video.man		library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+e	std::video::get_info	std-video.man	std::video::get_info	library	The screen's mode, size, cursor and owners
+e	std::video::Info	std-video.man	std::video::Info	library	What get_info says
+e	std::video::set_mode	std-video.man	std::video::set_mode	library	The screen's mode
+e	std::video::Modes	std-video.man	std::video::Modes	library	The screen's modes
+e	std::video::clear	std-video.man	std::video::clear	library	Clears the screen's text
+e	std::video::set_colors	std-video.man	std::video::set_colors	library	The text's colors
+e	std::video::set_cursor	std-video.man	std::video::set_cursor	library	Where the text goes on
+e	std::video::put_cell	std-video.man	std::video::put_cell	library	One character cell
+e	std::video::Cell	std-video.man	std::video::Cell	library	PutCell's argument
+e	std::video::present_frame	std-video.man	std::video::present_frame	library	Whole rows of cells onto the screen
+e	std::video::Frame	std-video.man	std::video::Frame	library	PresentFrame's argument
+e	std::video::set_foreground	std-video.man	std::video::set_foreground	library	The process on the screen and at the keyboard
+e	std::video::vsync_count	std-video.man	std::video::vsync_count	library	The screen redraws so far
+e	std::video::wait_vsync	std-video.man	std::video::wait_vsync	library	Sleeps until the next redraw
+e	std::video::Colors	std-video.man	std::video::Colors	library	Text16's 16 colors
+e	std::video::set_palette	std-video.man	std::video::set_palette	library	The program's own palette
+e	std::video::set_palette_color	std-video.man	std::video::set_palette_color	library	One color of the program's palette
+e	std::video::select_palette	std-video.man	std::video::select_palette	library	Which palette the program uses
+e	std::video::reset_palette	std-video.man	std::video::reset_palette	library	No palette of its own any more
+e	std::video::Palettes	std-video.man	std::video::Palettes	library	SelectPalette's palettes
+e	std::video::Rgb	std-video.man	std::video::Rgb	library	A color
+e	std::video::Palette	std-video.man	std::video::Palette	library	The first 16 colors of a palette
+e	std::video::PaletteColors	std-video.man	std::video::PaletteColors	library	SetPaletteColors' argument
+e	std::video::rgb	std-video.man	std::video::rgb	library	The default palette's color nearest to one
+e	std::video::gray	std-video.man	std::video::gray	library	The default palette's gray nearest to a brightness
+e	std::video::default_color	std-video.man	std::video::default_color	library	What a color number looks like in the default palette
+e	std::video::FIRST_CUBE_COLOR	std-video.man	std::video::FIRST_CUBE_COLOR	library	The cube's first number: 16
+e	std::video::FIRST_GRAY	std-video.man	std::video::FIRST_GRAY	library	The grays' first number: 232
+e	std::video::cube_level	std-video.man	std::video::cube_level	library	A step of the cube as the card shows it
+e	std::video::cube_step	std-video.man	std::video::cube_step	library	The cube's step nearest to a level
+e	std::video::distance	std-video.man	std::video::distance	library	The squared difference of two levels
+e	std::video::get_pixel_info	std-video.man	std::video::get_pixel_info	library	Whether the machine has the pixel mode, and its sizes
+e	std::video::PixelInfo	std-video.man	std::video::PixelInfo	library	What get_pixel_info says
+e	std::video::present_pixels	std-video.man	std::video::present_pixels	library	The screen shows these pixels
+e	std::video::pixels_gone	std-video.man	std::video::pixels_gone	library	Pixels that aren't to be shown any more
+e	std::video::PixelFrame	std-video.man	std::video::PixelFrame	library	PresentPixels' argument
+e	std::video::PixelFormats	std-video.man	std::video::PixelFormats	library	The pixels' formats
+e	std::video::PixelFlags	std-video.man	std::video::PixelFlags	library	PresentPixels' flags
+e	std::video::draw	std-video.man	std::video::draw	library	GPU commands to run
+e	std::video::wait_draw	std-video.man	std::video::wait_draw	library	Waits until the GPU has done a list
+e	std::video::get_draw_error	std-video.man	std::video::get_draw_error	library	Which command failed, and why
+e	std::video::DrawList	std-video.man	std::video::DrawList	library	Draw's argument
+e	std::video::DrawError	std-video.man	std::video::DrawError	library	What get_draw_error says
+e	std::video::Commands	std-video.man	std::video::Commands	library	/dev/video's Ioctl commands
+h	/dev/video	std-video.man	dev-video	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+h	The foreground process	std-video.man	the-foreground-process	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+h	Colors and palettes	std-video.man	colors-and-palettes	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+h	Text	std-video.man	text	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+h	Palettes	std-video.man	palettes	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+h	Pixels	std-video.man	pixels	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode
+h	Commands	std-video.man	commands	library	/dev/video: the screen's mode, colors and palettes, the foreground process, frames, vsync, and the pixel mode

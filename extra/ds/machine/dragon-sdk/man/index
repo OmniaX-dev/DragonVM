@@ -1,0 +1,600 @@
+p	dr-cpu	dr-cpu.man		library	dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+a	smp	dr-cpu.man		library	dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+e	dr::cpu::Faults	dr-cpu.man	dr::cpu::Faults	library	The fault vectors
+e	dr::cpu::PageSize	dr-cpu.man	dr::cpu::PageSize	library	A page: 4096 bytes, the unit of the permission map
+e	dr::cpu::PermissionMapSize	dr-cpu.man	dr::cpu::PermissionMapSize	library	A permission map's bytes: 16384
+e	dr::cpu::Permissions	dr-cpu.man	dr::cpu::Permissions	library	A page's permissions
+e	dr::cpu::set_permission_map	dr-cpu.man	dr::cpu::set_permission_map	library	The map user mode is checked against (null: none)
+e	dr::cpu::permission_map	dr-cpu.man	dr::cpu::permission_map	library	The permission map in use
+e	dr::cpu::set_page_permissions	dr-cpu.man	dr::cpu::set_page_permissions	library	The pages with any byte in [address, address + size) get permissions
+e	dr::cpu::page_permissions	dr-cpu.man	dr::cpu::page_permissions	library	The permissions of the page with address
+e	dr::cpu::is_supervisor	dr-cpu.man	dr::cpu::is_supervisor	library	Whether this runs in supervisor mode
+e	dr::cpu::set_kernel_stack	dr-cpu.man	dr::cpu::set_kernel_stack	library	The stack traps from user mode switch to (top: its last word; 0: they stay on the...
+e	dr::cpu::set_user_stack	dr-cpu.man	dr::cpu::set_user_stack	library	The user program's stack, for the stack check (top 0: none)
+e	dr::cpu::fault_vector	dr-cpu.man	dr::cpu::fault_vector	library	The last fault
+e	dr::cpu::fault_ip	dr-cpu.man	dr::cpu::fault_ip	library	Where the fault happened: the instruction
+e	dr::cpu::fault_address	dr-cpu.man	dr::cpu::fault_address	library	The address the faulting instruction used
+e	dr::cpu::trap_frame	dr-cpu.man	dr::cpu::trap_frame	library	The trap's frame, for the subs below
+e	dr::cpu::trap_return_address	dr-cpu.man	dr::cpu::trap_return_address	library	Where rti returns to (the frame's saved IP), and changing it
+e	dr::cpu::set_trap_return_address	dr-cpu.man	dr::cpu::set_trap_return_address	library	Where the interrupted code goes on
+e	dr::cpu::trap_from_user	dr-cpu.man	dr::cpu::trap_from_user	library	The trap came from user mode (the mode saved under the frame)
+e	dr::cpu::boot_stack_end	dr-cpu.man	dr::cpu::boot_stack_end	library	The boot stack's end
+e	dr::cpu::boot_stack_start	dr-cpu.man	dr::cpu::boot_stack_start	library	The boot stack's lowest address
+e	dr::cpu::switch_stack	dr-cpu.man	dr::cpu::switch_stack	library	Moves to a new stack for good
+e	dr::cpu::release_boot_stack	dr-cpu.man	dr::cpu::release_boot_stack	library	Gives up the boot stack (CMOS StackSize 0: SP there is a stack overflow from now on,...
+e	dr::cpu::drop_to_user	dr-cpu.man	dr::cpu::drop_to_user	library	Supervisor mode -> user mode, here (on the same stack)
+e	dr::cpu::enter_user_mode	dr-cpu.man	dr::cpu::enter_user_mode	library	Runs entry in user mode on its own stack (stack_top: the stack's last word, stack_size...
+e	dr::smp::MaxCores	dr-cpu.man	dr::smp::MaxCores	library	The most cores: 16
+e	dr::smp::CoreLocalSize	dr-cpu.man	dr::smp::CoreLocalSize	library	A core-local page's bytes: 4096
+e	dr::smp::IpiVector	dr-cpu.man	dr::smp::IpiVector	library	A vector for the interrupts the cores send each other (send_ipi)
+e	dr::smp::is_multicore_cpu	dr-cpu.man	dr::smp::is_multicore_cpu	library	A dragon2 (CPU control CoreCount isn't 0)
+e	dr::smp::core_count	dr-cpu.man	dr::smp::core_count	library	How many cores the machine has (1 on a dragon1)
+e	dr::smp::core_id	dr-cpu.man	dr::smp::core_id	library	The core this runs on (0 on a dragon1)
+e	dr::smp::core_local	dr-cpu.man	dr::smp::core_local	library	This core's page (dragon2)
+e	dr::smp::start_core	dr-cpu.man	dr::smp::start_core	library	Starts a parked core (1 and on; supervisor mode)
+e	dr::smp::send_ipi	dr-cpu.man	dr::smp::send_ipi	library	Interrupt vector on another core (supervisor mode)
+e	dr::smp::send_ipi_others	dr-cpu.man	dr::smp::send_ipi_others	library	To every other core that runs
+e	dr::smp::cas	dr-cpu.man	dr::smp::cas	library	If the word at address is expected
+e	dr::smp::exchange	dr-cpu.man	dr::smp::exchange	library	Writes value at address
+e	dr::smp::fetch_add	dr-cpu.man	dr::smp::fetch_add	library	Adds value to the word at address
+e	dr::smp::user_atomics_code	dr-cpu.man	dr::smp::user_atomics_code	library	The code of cas, exchange and fetch_add for user mode (a kernel copies it where its...
+e	dr::smp::fence	dr-cpu.man	dr::smp::fence	library	The memory accesses before it are done before the ones after it (other cores see them so)
+e	dr::smp::pause	dr-cpu.man	dr::smp::pause	library	In a loop that waits for another core
+e	dr::smp::wait_for_interrupt	dr-cpu.man	dr::smp::wait_for_interrupt	library	Sleeps until an interrupt (a core with interrupts disabled sleeps for good)
+e	dr::smp::halt_core	dr-cpu.man	dr::smp::halt_core	library	Stops this core for good (until a reset, or start_core again)
+e	dr::smp::spin_lock	dr-cpu.man	dr::smp::spin_lock	library	Waits for a lock, and takes it
+e	dr::smp::try_spin_lock	dr-cpu.man	dr::smp::try_spin_lock	library	Takes a lock if it is free
+e	dr::smp::spin_unlock	dr-cpu.man	dr::smp::spin_unlock	library	Gives a lock back
+h	The CPU	dr-cpu.man	the-cpu	library	dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+h	Several cores	dr-cpu.man	several-cores	library	dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+h	Reference: cpu.ds	dr-cpu.man	reference-cpu-ds	library	dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+h	Reference: smp.ds	dr-cpu.man	reference-smp-ds	library	dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+p	dr-dfs	dr-dfs.man		library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+a	dfs-sdk	dr-dfs.man		library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+e	dr::dfs::Magic	dr-dfs.man	dr::dfs::Magic	library	"DFS1"
+e	dr::dfs::Version	dr-dfs.man	dr::dfs::Version	library	DFS's version: 1
+e	dr::dfs::BootHeaderSize	dr-dfs.man	dr::dfs::BootHeaderSize	library	The start of the partition, never written by DFS (DPT boot header)
+e	dr::dfs::SuperblockOffset	dr-dfs.man	dr::dfs::SuperblockOffset	library	Fixed byte offset, whatever the block size
+e	dr::dfs::SuperblockSize	dr-dfs.man	dr::dfs::SuperblockSize	library	The superblock's bytes: 256
+e	dr::dfs::InodeSize	dr-dfs.man	dr::dfs::InodeSize	library	An inode's bytes, as mkfs writes them
+e	dr::dfs::DirEntrySize	dr-dfs.man	dr::dfs::DirEntrySize	library	A directory entry's bytes, as mkfs writes them
+e	dr::dfs::DirectPointers	dr-dfs.man	dr::dfs::DirectPointers	library	An inode's direct block pointers: 12
+e	dr::dfs::RootInode	dr-dfs.man	dr::dfs::RootInode	library	The root directory's inode: 1
+e	dr::dfs::FirstInode	dr-dfs.man	dr::dfs::FirstInode	library	0 is null, 1 the root, 2-7 reserved (2: future journal)
+e	dr::dfs::MinBlockSizeLog2	dr-dfs.man	dr::dfs::MinBlockSizeLog2	library	The smallest block: 2^9, 512 bytes
+e	dr::dfs::MaxBlockSizeLog2	dr-dfs.man	dr::dfs::MaxBlockSizeLog2	library	The largest block: 2^12, 4 KiB
+e	dr::dfs::MaxBlockSize	dr-dfs.man	dr::dfs::MaxBlockSize	library	The largest block: 4096 bytes
+e	dr::dfs::MaxNameLength	dr-dfs.man	dr::dfs::MaxNameLength	library	A name's most characters: 56
+e	dr::dfs::StateClean	dr-dfs.man	dr::dfs::StateClean	library	The superblock's state: unmounted cleanly
+e	dr::dfs::StateDirty	dr-dfs.man	dr::dfs::StateDirty	library	The superblock's state: mounted, or not unmounted
+e	dr::dfs::ModeTypeMask	dr-dfs.man	dr::dfs::ModeTypeMask	library	Inode modes (the Unix encoding: the type in the high 4 bits, permissions in the low 12)
+e	dr::dfs::ModeFile	dr-dfs.man	dr::dfs::ModeFile	library	An inode's mode: a file
+e	dr::dfs::ModeDir	dr-dfs.man	dr::dfs::ModeDir	library	An inode's mode: a directory
+e	dr::dfs::ModeCharDevice	dr-dfs.man	dr::dfs::ModeCharDevice	library	An inode's mode: a character device
+e	dr::dfs::ModeSymlink	dr-dfs.man	dr::dfs::ModeSymlink	library	Reserved, not implemented
+e	dr::dfs::ModePermMask	dr-dfs.man	dr::dfs::ModePermMask	library	The permission bits of a mode
+e	dr::dfs::ModeSetUid	dr-dfs.man	dr::dfs::ModeSetUid	library	setuid: 04000
+e	dr::dfs::ModeSetGid	dr-dfs.man	dr::dfs::ModeSetGid	library	setgid: 02000
+e	dr::dfs::ModeSticky	dr-dfs.man	dr::dfs::ModeSticky	library	sticky: 01000
+e	dr::dfs::Wants	dr-dfs.man	dr::dfs::Wants	library	What permits asks for (the bits of a permission digit)
+e	dr::dfs::MaxGroups	dr-dfs.man	dr::dfs::MaxGroups	library	The most other groups of an Access: 8
+e	dr::dfs::Access	dr-dfs.man	dr::dfs::Access	library	Who asks (Volume.access)
+e	dr::dfs::DirEntInode	dr-dfs.man	dr::dfs::DirEntInode	library	A directory entry's inode: at byte 0
+e	dr::dfs::DirEntNameLen	dr-dfs.man	dr::dfs::DirEntNameLen	library	A directory entry's name length: at byte 4
+e	dr::dfs::DirEntType	dr-dfs.man	dr::dfs::DirEntType	library	A directory entry's type: at byte 5
+e	dr::dfs::DirEntName	dr-dfs.man	dr::dfs::DirEntName	library	A directory entry's name: from byte 8
+e	dr::dfs::Device	dr-dfs.man	dr::dfs::Device	library	What DFS reads and writes: three subs
+e	dr::dfs::Superblock	dr-dfs.man	dr::dfs::Superblock	library	The superblock: 256 bytes, at SuperblockOffset
+e	dr::dfs::Inode	dr-dfs.man	dr::dfs::Inode	library	An inode: 128 bytes
+e	dr::dfs::DirEntry	dr-dfs.man	dr::dfs::DirEntry	library	A decoded directory entry
+e	dr::dfs::Layout	dr-dfs.man	dr::dfs::Layout	library	Where a volume's parts are
+e	dr::dfs::MkfsParams	dr-dfs.man	dr::dfs::MkfsParams	library	mkfs's parameters
+e	dr::dfs::Volume	dr-dfs.man	dr::dfs::Volume	library	The mounted volume
+e	dr::dfs::get16	dr-dfs.man	dr::dfs::get16	library	A little-endian half-word from bytes
+e	dr::dfs::get32	dr-dfs.man	dr::dfs::get32	library	A little-endian word from bytes
+e	dr::dfs::put16	dr-dfs.man	dr::dfs::put16	library	A little-endian half-word into bytes
+e	dr::dfs::put32	dr-dfs.man	dr::dfs::put32	library	A little-endian word into bytes
+e	dr::dfs::div_up	dr-dfs.man	dr::dfs::div_up	library	a / b, rounded up
+e	dr::dfs::is_dir	dr-dfs.man	dr::dfs::is_dir	library	Whether an inode is a directory
+e	dr::dfs::in_group	dr-dfs.man	dr::dfs::in_group	library	Whether an Access has a group
+e	dr::dfs::permits	dr-dfs.man	dr::dfs::permits	library	Does the one who asks have what (Wants, ORed) on node
+e	dr::dfs::check_permits	dr-dfs.man	dr::dfs::check_permits	library	0, or FsErrors.Denied
+e	dr::dfs::may_unlink	dr-dfs.man	dr::dfs::may_unlink	library	Taking node out of the directory dir (remove, rename)
+e	dr::dfs::is_owner	dr-dfs.man	dr::dfs::is_owner	library	Owner-only changes (permissions, times)
+e	dr::dfs::is_dot_name	dr-dfs.man	dr::dfs::is_dot_name	library	Whether a name is . or ..
+e	dr::dfs::now	dr-dfs.man	dr::dfs::now	library	The time, from the volume's device
+e	dr::dfs::dev_read	dr-dfs.man	dr::dfs::dev_read	library	Bytes of the volume's device
+e	dr::dfs::dev_write	dr-dfs.man	dr::dfs::dev_write	library	Every write goes through here, so a read only volume can't write anything
+e	dr::dfs::read_block	dr-dfs.man	dr::dfs::read_block	library	A block into a buffer
+e	dr::dfs::write_block	dr-dfs.man	dr::dfs::write_block	library	Every block write goes through here
+e	dr::dfs::read_pointer_block	dr-dfs.man	dr::dfs::read_pointer_block	library	The pointer block caches
+e	dr::dfs::layout_compute	dr-dfs.man	dr::dfs::layout_compute	library	A volume's layout, from its numbers
+e	dr::dfs::layout_from_params	dr-dfs.man	dr::dfs::layout_from_params	library	A Layout for a new file system
+e	dr::dfs::layout_from_superblock	dr-dfs.man	dr::dfs::layout_from_superblock	library	A Layout from a volume's superblock
+e	dr::dfs::bitmap_alloc	dr-dfs.man	dr::dfs::bitmap_alloc	library	The first clear bit of a bitmap: set
+e	dr::dfs::bitmap_free	dr-dfs.man	dr::dfs::bitmap_free	library	Clears a bit of a bitmap
+e	dr::dfs::bitmap_mark	dr-dfs.man	dr::dfs::bitmap_mark	library	Sets the bits [from, to) (mkfs)
+e	dr::dfs::alloc_block	dr-dfs.man	dr::dfs::alloc_block	library	A free block: taken
+e	dr::dfs::free_block	dr-dfs.man	dr::dfs::free_block	library	Gives a block back
+e	dr::dfs::alloc_inode	dr-dfs.man	dr::dfs::alloc_inode	library	A free inode: taken
+e	dr::dfs::free_inode	dr-dfs.man	dr::dfs::free_inode	library	Gives an inode back
+e	dr::dfs::alloc_zeroed_block	dr-dfs.man	dr::dfs::alloc_zeroed_block	library	A free block, filled with zeros
+e	dr::dfs::write_superblock	dr-dfs.man	dr::dfs::write_superblock	library	The superblock, written
+e	dr::dfs::bitmap_count_free	dr-dfs.man	dr::dfs::bitmap_count_free	library	How many of a bitmap's bits [0, count) are clear (buf_meta)
+e	dr::dfs::recount_free	dr-dfs.man	dr::dfs::recount_free	library	The free space counters, from the bitmaps
+e	dr::dfs::mount	dr-dfs.man	dr::dfs::mount	library	Opens a volume on a device
+e	dr::dfs::sync	dr-dfs.man	dr::dfs::sync	library	Writes the superblock's counters
+e	dr::dfs::unmount	dr-dfs.man	dr::dfs::unmount	library	Writes what is pending, and marks it clean
+e	dr::dfs::fill_dir_entry	dr-dfs.man	dr::dfs::fill_dir_entry	library	A directory entry, in bytes
+e	dr::dfs::make_dir_block	dr-dfs.man	dr::dfs::make_dir_block	library	A new directory's first block (. and ..) in buf_dir
+e	dr::dfs::init_inode	dr-dfs.man	dr::dfs::init_inode	library	A new inode: mode, links, the times, the owner
+e	dr::dfs::mkfs	dr-dfs.man	dr::dfs::mkfs	library	Formats the partition (and leaves vol unmounted: it is only the workspace)
+e	dr::dfs::inode_location	dr-dfs.man	dr::dfs::inode_location	library	Where an inode is: its block and offset
+e	dr::dfs::read_inode	dr-dfs.man	dr::dfs::read_inode	library	An inode, read
+e	dr::dfs::write_inode	dr-dfs.man	dr::dfs::write_inode	library	An inode, written
+e	dr::dfs::bmap	dr-dfs.man	dr::dfs::bmap	library	The disk block of the file's block index, 0 for a hole (when not allocating)
+e	dr::dfs::free_tree	dr-dfs.man	dr::dfs::free_tree	library	Frees the entries from start of a pointer block of the given depth (1: its entries are...
+e	dr::dfs::truncate	dr-dfs.man	dr::dfs::truncate	library	Frees the blocks after new_size (pointer blocks included) and writes the inode
+e	dr::dfs::inode_read	dr-dfs.man	dr::dfs::inode_read	library	Bytes of a file, at any position
+e	dr::dfs::inode_write	dr-dfs.man	dr::dfs::inode_write	library	Bytes written (fewer when the disk fills up)
+e	dr::dfs::MatchName	dr-dfs.man	dr::dfs::MatchName	library	dir_find: the entry with a name
+e	dr::dfs::MatchEmpty	dr-dfs.man	dr::dfs::MatchEmpty	library	dir_find: an empty entry
+e	dr::dfs::MatchUsed	dr-dfs.man	dr::dfs::MatchUsed	library	dir_find: a used entry
+e	dr::dfs::MatchNotDot	dr-dfs.man	dr::dfs::MatchNotDot	library	dir_find: a used entry, not . or ..
+e	dr::dfs::dir_find	dr-dfs.man	dr::dfs::dir_find	library	The one loop over a directory's entries
+e	dr::dfs::touch_dir	dr-dfs.man	dr::dfs::touch_dir	library	A directory's times: now
+e	dr::dfs::dir_lookup	dr-dfs.man	dr::dfs::dir_lookup	library	An entry of a directory by its name: its inode
+e	dr::dfs::dir_add	dr-dfs.man	dr::dfs::dir_add	library	An entry in a directory
+e	dr::dfs::dir_remove	dr-dfs.man	dr::dfs::dir_remove	library	Removes an entry from a directory
+e	dr::dfs::dir_set	dr-dfs.man	dr::dfs::dir_set	library	Points the entry to another inode (a moved directory's ..)
+e	dr::dfs::dir_next	dr-dfs.man	dr::dfs::dir_next	library	Fills out with the entry at or after *cursor (start at 0) and moves the cursor past it
+e	dr::dfs::dir_is_empty	dr-dfs.man	dr::dfs::dir_is_empty	library	Whether a directory has only . and ..
+e	dr::dfs::walk	dr-dfs.man	dr::dfs::walk	library	Goes along a path, from a directory
+e	dr::dfs::resolve	dr-dfs.man	dr::dfs::resolve	library	A path's inode
+e	dr::dfs::resolve_parent	dr-dfs.man	dr::dfs::resolve_parent	library	The parent directory of the path's last component, which is returned in out_name /...
+e	dr::dfs::release_inode	dr-dfs.man	dr::dfs::release_inode	library	An inode loses a link
+e	dr::dfs::make_node	dr-dfs.man	dr::dfs::make_node	library	A new inode at a path, of a mode
+e	dr::dfs::create	dr-dfs.man	dr::dfs::create	library	A new file
+e	dr::dfs::mkdir	dr-dfs.man	dr::dfs::mkdir	library	A new directory
+e	dr::dfs::lookup_entry	dr-dfs.man	dr::dfs::lookup_entry	library	The parent directory and the inode of the path's last component
+e	dr::dfs::unlink	dr-dfs.man	dr::dfs::unlink	library	Removes a file
+e	dr::dfs::rmdir	dr-dfs.man	dr::dfs::rmdir	library	Removes an empty directory
+e	dr::dfs::replace_file	dr-dfs.man	dr::dfs::replace_file	library	Rename, when the destination is there (entry old_ino of dst) and is to be replaced
+e	dr::dfs::rename	dr-dfs.man	dr::dfs::rename	library	The destination must not exist (replace: a file there is replaced by the file from)
+e	dr::dfs::link	dr-dfs.man	dr::dfs::link	library	Another name for a file
+e	dr::dfs::stat	dr-dfs.man	dr::dfs::stat	library	A path's inode, read
+e	dr::dfs::set_attributes	dr-dfs.man	dr::dfs::set_attributes	library	The permissions and / or the time of the last change (which: std::fs::Attributes)
+e	dr::dfs::chmod	dr-dfs.man	dr::dfs::chmod	library	A path's permission bits
+e	dr::dfs::chown	dr-dfs.man	dr::dfs::chown	library	The owner and the group
+e	dr::dfs::read_file	dr-dfs.man	dr::dfs::read_file	library	A whole file, into a buffer
+e	dr::dfs::write_file	dr-dfs.man	dr::dfs::write_file	library	Creates (or replaces the content of) the file at path
+e	dr::dfs::DiskPartition	dr-dfs.man	dr::dfs::DiskPartition	library	A partition of a disk: where it is
+e	dr::dfs::disk_transfer	dr-dfs.man	dr::dfs::disk_transfer	library	Reads or writes a partition's bytes
+e	dr::dfs::disk_read	dr-dfs.man	dr::dfs::disk_read	library	A disk Device's read
+e	dr::dfs::disk_write	dr-dfs.man	dr::dfs::disk_write	library	A disk Device's write
+e	dr::dfs::disk_now	dr-dfs.man	dr::dfs::disk_now	library	A disk Device's clock
+e	dr::dfs::disk_device	dr-dfs.man	dr::dfs::disk_device	library	Fills out with a device on part (which must live as long as the device is used)
+e	dr::dfs::dpt_partition	dr-dfs.man	dr::dfs::dpt_partition	library	The DiskPartition of a DPT entry of a disk's table (without disk: the boot disk's)
+h	dr::dfs	dr-dfs.man	dr-dfs	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+h	The device	dr-dfs.man	the-device	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+h	The buffers	dr-dfs.man	the-buffers	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+h	Writing a file, step by step	dr-dfs.man	writing-a-file-step-by-step	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+h	Reading a part of a file	dr-dfs.man	reading-a-part-of-a-file	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+h	Going through a directory	dr-dfs.man	going-through-a-directory	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+h	Reference: dfs.ds	dr-dfs.man	reference-dfs-ds	library	dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+p	dr-dpt	dr-dpt.man		library	dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
+a	partition-table	dr-dpt.man		library	dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
+e	dr::DPTBlock	dr-dpt.man	dr::DPTBlock	library	The partition table
+e	dr::DPTPartitionBlock	dr-dpt.man	dr::DPTPartitionBlock	library	A partition's entry
+e	dr::DPTStructure	dr-dpt.man	dr::DPTStructure	library	The table's layout: offsets and sizes
+e	dr::DPTBootPartStructure	dr-dpt.man	dr::DPTBootPartStructure	library	A boot partition's header: offsets
+e	dr::DPTPartFlags	dr-dpt.man	dr::DPTPartFlags	library	A partition's flags
+e	dr::dpt_load_block	dr-dpt.man	dr::dpt_load_block	library	The boot disk's table
+e	dr::dpt_save_block	dr-dpt.man	dr::dpt_save_block	library	Writes the table to the disk
+e	dr::dpt_write_partition_header	dr-dpt.man	dr::dpt_write_partition_header	library	The header that makes a partition bootable, with the Boot flag (dpt_is_partition_bootable)
+e	dr::dpt_write	dr-dpt.man	dr::dpt_write	library	Bytes to a disk
+e	dr::dpt_read_partition_header	dr-dpt.man	dr::dpt_read_partition_header	library	A partition's first 32 bytes
+e	dr::dpt_is_partition_bootable	dr-dpt.man	dr::dpt_is_partition_bootable	library	Whether Drake lists it
+e	dr::dpt_is_partition_init	dr-dpt.man	dr::dpt_is_partition_init	library	The BIOS looks for the boot loader in it (Boot isn't needed for that: it lists a...
+e	dr::UID_SIZE	dr-dpt.man	dr::UID_SIZE	library	16 random bytes, made with the partition
+e	dr::UID_TEXT_SIZE	dr-dpt.man	dr::UID_TEXT_SIZE	library	A uid's text's bytes, with the 0
+e	dr::uid_is_set	dr-dpt.man	dr::uid_is_set	library	Whether a uid is there
+e	dr::dpt_has_uid	dr-dpt.man	dr::dpt_has_uid	library	Whether a partition has a uid
+e	dr::dpt_new_uid	dr-dpt.man	dr::dpt_new_uid	library	A new random uid for a partition
+e	dr::uid_to_text	dr-dpt.man	dr::uid_to_text	library	The text into out (UID_TEXT_SIZE bytes)
+e	dr::hex_digit	dr-dpt.man	dr::hex_digit	library	A hexadecimal digit's value, or -1
+e	dr::uid_from_text	dr-dpt.man	dr::uid_from_text	library	From the text (the dashes may be left out, letters in either case), length bytes of it
+e	dr::dpt_find_uid	dr-dpt.man	dr::dpt_find_uid	library	The partition with that uid, on any of the machine's disks
+e	dr::bootcfg::MAX_SETTINGS	dr-dpt.man	dr::bootcfg::MAX_SETTINGS	library	The most settings a Config keeps: 32
+e	dr::bootcfg::MAX_ITEMS	dr-dpt.man	dr::bootcfg::MAX_ITEMS	library	The most items a Config keeps: 64
+e	dr::bootcfg::MAX_FIELDS	dr-dpt.man	dr::bootcfg::MAX_FIELDS	library	The most fields an item has: 8
+e	dr::bootcfg::Item	dr-dpt.man	dr::bootcfg::Item	library	An item: @kind [fields]
+e	dr::bootcfg::Config	dr-dpt.man	dr::bootcfg::Config	library	A parsed file: its settings and items
+e	dr::bootcfg::Config::get	dr-dpt.man	dr::bootcfg::Config::get	library	A setting's value (the last one, if it's there twice)
+e	dr::bootcfg::Config::get_bool	dr-dpt.man	dr::bootcfg::Config::get_bool	library	True/false, yes/no, on/off, 1/0
+e	dr::bootcfg::Config::get_u32	dr-dpt.man	dr::bootcfg::Config::get_u32	library	A setting as a number, or otherwise
+e	dr::bootcfg::is_space	dr-dpt.man	dr::bootcfg::is_space	library	A space or a tab
+e	dr::bootcfg::is_name	dr-dpt.man	dr::bootcfg::is_name	library	A character of a setting's name
+e	dr::bootcfg::Reader	dr-dpt.man	dr::bootcfg::Reader	library	Goes through the text
+e	dr::bootcfg::Reader::more	dr-dpt.man	dr::bootcfg::Reader::more	library	Whether there is more text
+e	dr::bootcfg::Reader::peek	dr-dpt.man	dr::bootcfg::Reader::peek	library	The next character, not taken
+e	dr::bootcfg::Reader::next	dr-dpt.man	dr::bootcfg::Reader::next	library	The next character, taken
+e	dr::bootcfg::Reader::skip	dr-dpt.man	dr::bootcfg::Reader::skip	library	Spaces and comments
+e	dr::bootcfg::Reader::skip_line	dr-dpt.man	dr::bootcfg::Reader::skip_line	library	To the start of the next line
+e	dr::bootcfg::parse	dr-dpt.man	dr::bootcfg::parse	library	Reads the text (size bytes, or up to a 0) into out
+e	dr::bootcfg::read_setting	dr-dpt.man	dr::bootcfg::read_setting	library	A setting: NAME=value
+e	dr::bootcfg::read_item	dr-dpt.man	dr::bootcfg::read_item	library	An item: @kind [fields]
+e	dr::bootcfg::read_field	dr-dpt.man	dr::bootcfg::read_field	library	A word or a text in quotes
+h	The partition table	dr-dpt.man	the-partition-table	library	dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
+h	Boot configuration files	dr-dpt.man	boot-configuration-files	library	dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
+h	Reference: dpt.ds	dr-dpt.man	reference-dpt-ds	library	dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
+h	Reference: bootcfg.ds	dr-dpt.man	reference-bootcfg-ds	library	dragon-sdk: the disks' partition table (DPT), partition ids, and the boot configuration files' format (dpt.ds, bootcfg.ds)
+p	dr-fs	dr-fs.man		library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+a	kernel-files	dr-fs.man		library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+e	dr::fs::MaxPath	dr-fs.man	dr::fs::MaxPath	library	The longest path dr::fs builds itself, with its 0
+e	dr::fs::MaxName	dr-fs.man	dr::fs::MaxName	library	The longest name in a directory
+e	dr::fs::Type	dr-fs.man	dr::fs::Type	library	What a path is
+e	dr::fs::OpenMode	dr-fs.man	dr::fs::OpenMode	library	How FileSystem.open opens a file
+e	dr::fs::SeekFrom	dr-fs.man	dr::fs::SeekFrom	library	Where File.seek counts from
+e	dr::fs::Info	dr-fs.man	dr::fs::Info	library	What FileSystem.info tells about a file or directory
+e	dr::fs::Entry	dr-fs.man	dr::fs::Entry	library	A directory entry, as Dir.next and FileSystem.list give them (never "." or "..")
+e	dr::fs::type_from_mode	dr-fs.man	dr::fs::type_from_mode	library	A Type from an inode's mode
+e	dr::fs::info_from_inode	dr-fs.man	dr::fs::info_from_inode	library	An Info from an inode
+e	dr::fs::copy_string	dr-fs.man	dr::fs::copy_string	library	Copies a 0 terminated string into buffer (capacity bytes, the 0 included)
+e	dr::fs::join_path	dr-fs.man	dr::fs::join_path	library	Buffer = dir + "/" + name (no double '/' after the root)
+e	dr::fs::FileSystem	dr-fs.man	dr::fs::FileSystem	library	A mounted DFS file system: paths, files, directories
+e	dr::fs::FileSystem::mount	dr-fs.man	dr::fs::FileSystem::mount	library	Mounts partition number (1 = the first, as dtools and read-dpt number them) of the...
+e	dr::fs::FileSystem::mount_disk	dr-fs.man	dr::fs::FileSystem::mount_disk	library	The same of any of the machine's disks (0: the first of its machine file)
+e	dr::fs::FileSystem::mount_partition	dr-fs.man	dr::fs::FileSystem::mount_partition	library	Mounts the partition at an explicit place (any disk)
+e	dr::fs::FileSystem::mount_device	dr-fs.man	dr::fs::FileSystem::mount_device	library	Mounts DFS on any device (a RAM disk, ...)
+e	dr::fs::FileSystem::unmount	dr-fs.man	dr::fs::FileSystem::unmount	library	Writes the superblock back (the free space counters, the state "clean") and frees the...
+e	dr::fs::FileSystem::sync	dr-fs.man	dr::fs::FileSystem::sync	library	Writes the superblock now (unmount does it too)
+e	dr::fs::FileSystem::format	dr-fs.man	dr::fs::FileSystem::format	library	Formats partition number of the boot disk with DFS
+e	dr::fs::FileSystem::format_device	dr-fs.man	dr::fs::FileSystem::format_device	library	Formats a device (size bytes) with DFS
+e	dr::fs::FileSystem::is_mounted	dr-fs.man	dr::fs::FileSystem::is_mounted	library	Whether a volume is mounted
+e	dr::fs::FileSystem::is_read_only	dr-fs.man	dr::fs::FileSystem::is_read_only	library	Whether it is mounted read-only
+e	dr::fs::FileSystem::last_error	dr-fs.man	dr::fs::FileSystem::last_error	library	The last error (std::Ok after a success)
+e	dr::fs::FileSystem::error_text	dr-fs.man	dr::fs::FileSystem::error_text	library	Its description ("not found")
+e	dr::fs::FileSystem::block_size	dr-fs.man	dr::fs::FileSystem::block_size	library	The partition's block size
+e	dr::fs::FileSystem::total_bytes	dr-fs.man	dr::fs::FileSystem::total_bytes	library	The file system's bytes
+e	dr::fs::FileSystem::free_bytes	dr-fs.man	dr::fs::FileSystem::free_bytes	library	Its free bytes
+e	dr::fs::FileSystem::partition_number	dr-fs.man	dr::fs::FileSystem::partition_number	library	The partition number given to mount or mount_disk (1 = the first)
+e	dr::fs::FileSystem::free_inodes	dr-fs.man	dr::fs::FileSystem::free_inodes	library	How many more files and directories fit
+e	dr::fs::FileSystem::label	dr-fs.man	dr::fs::FileSystem::label	library	The label given to format (up to 16 bytes) into buffer (17 bytes are always enough)
+e	dr::fs::FileSystem::volume	dr-fs.man	dr::fs::FileSystem::volume	library	The DFS volume underneath, for dr::dfs calls (null when not mounted)
+e	dr::fs::FileSystem::generation	dr-fs.man	dr::fs::FileSystem::generation	library	A number that changes with each mount
+e	dr::fs::FileSystem::type_of	dr-fs.man	dr::fs::FileSystem::type_of	library	What the path is
+e	dr::fs::FileSystem::exists	dr-fs.man	dr::fs::FileSystem::exists	library	Whether a path is there
+e	dr::fs::FileSystem::is_file	dr-fs.man	dr::fs::FileSystem::is_file	library	Whether a path is a file
+e	dr::fs::FileSystem::is_dir	dr-fs.man	dr::fs::FileSystem::is_dir	library	Whether a path is a directory
+e	dr::fs::FileSystem::size_of	dr-fs.man	dr::fs::FileSystem::size_of	library	A file's size in bytes (0 if it doesn't exist: see last_error)
+e	dr::fs::FileSystem::info	dr-fs.man	dr::fs::FileSystem::info	library	Everything about a file or directory
+e	dr::fs::FileSystem::read_all	dr-fs.man	dr::fs::FileSystem::read_all	library	Reads the file into buffer (at most capacity bytes)
+e	dr::fs::FileSystem::load	dr-fs.man	dr::fs::FileSystem::load	library	Reads the whole file into new memory (dr::bios_alloc, one byte more, set to 0: text...
+e	dr::fs::FileSystem::write_all	dr-fs.man	dr::fs::FileSystem::write_all	library	Creates the file, or replaces its content, with size bytes of data
+e	dr::fs::FileSystem::write_text	dr-fs.man	dr::fs::FileSystem::write_text	library	The same with a string (without its 0)
+e	dr::fs::FileSystem::append	dr-fs.man	dr::fs::FileSystem::append	library	Adds size bytes at the end of the file (created if needed)
+e	dr::fs::FileSystem::append_text	dr-fs.man	dr::fs::FileSystem::append_text	library	A text at a file's end
+e	dr::fs::FileSystem::make_dir	dr-fs.man	dr::fs::FileSystem::make_dir	library	Creates a directory (its parent must exist)
+e	dr::fs::FileSystem::make_dirs	dr-fs.man	dr::fs::FileSystem::make_dirs	library	Creates a directory and the missing ones above it ("mkdir -p")
+e	dr::fs::FileSystem::remove	dr-fs.man	dr::fs::FileSystem::remove	library	Removes a file, or an empty directory
+e	dr::fs::FileSystem::remove_all	dr-fs.man	dr::fs::FileSystem::remove_all	library	Removes a file, or a directory with everything in it ("rm -r")
+e	dr::fs::FileSystem::rename	dr-fs.man	dr::fs::FileSystem::rename	library	Renames or moves a file or directory
+e	dr::fs::FileSystem::copy	dr-fs.man	dr::fs::FileSystem::copy	library	Copies a file (the destination is created, or replaced)
+e	dr::fs::FileSystem::link	dr-fs.man	dr::fs::FileSystem::link	library	Another name for an existing file (a hard link: both names are the same file, removing...
+e	dr::fs::FileSystem::resize	dr-fs.man	dr::fs::FileSystem::resize	library	Changes a file's size
+e	dr::fs::FileSystem::set_permissions	dr-fs.man	dr::fs::FileSystem::set_permissions	library	The permissions (the low 12 bits, e.g. 0x1A4 = 0644) and the owner
+e	dr::fs::FileSystem::set_attributes	dr-fs.man	dr::fs::FileSystem::set_attributes	library	The permissions and / or the time of the last change (Unix time) at once (which:...
+e	dr::fs::FileSystem::set_owner	dr-fs.man	dr::fs::FileSystem::set_owner	library	A path's owner and group
+e	dr::fs::FileSystem::list	dr-fs.man	dr::fs::FileSystem::list	library	Calls visitor for each entry of a directory ("." and ".." skipped), in the directory's...
+e	dr::fs::FileSystem::open	dr-fs.man	dr::fs::FileSystem::open	library	Opens a file (see OpenMode) into out
+e	dr::fs::FileSystem::open_dir	dr-fs.man	dr::fs::FileSystem::open_dir	library	Opens a directory to read its entries one by one (see Dir)
+e	dr::fs::File	dr-fs.man	dr::fs::File	library	An open file
+e	dr::fs::File::read	dr-fs.man	dr::fs::File::read	library	Reads up to size bytes at the position into buffer
+e	dr::fs::File::read_line	dr-fs.man	dr::fs::File::read_line	library	Reads one line (up to and without the '\n'; a '\r' before it is dropped too) into...
+e	dr::fs::File::write	dr-fs.man	dr::fs::File::write	library	Writes size bytes at the position (at the end with OpenMode.Append)
+e	dr::fs::File::write_text	dr-fs.man	dr::fs::File::write_text	library	A string, without its 0
+e	dr::fs::File::seek	dr-fs.man	dr::fs::File::seek	library	Moves the position
+e	dr::fs::File::tell	dr-fs.man	dr::fs::File::tell	library	The position (the next byte read or written)
+e	dr::fs::File::size	dr-fs.man	dr::fs::File::size	library	The file's size now (0 on errors)
+e	dr::fs::File::eof	dr-fs.man	dr::fs::File::eof	library	True at (or past) the end of the file
+e	dr::fs::File::resize	dr-fs.man	dr::fs::File::resize	library	Cuts or grows the file (the position doesn't move)
+e	dr::fs::File::info	dr-fs.man	dr::fs::File::info	library	Everything about the file (see FileSystem.info)
+e	dr::fs::File::close	dr-fs.man	dr::fs::File::close	library	Nothing to write back (every call already reached the disk)
+e	dr::fs::File::is_open	dr-fs.man	dr::fs::File::is_open	library	Whether it is open
+e	dr::fs::File::inode	dr-fs.man	dr::fs::File::inode	library	Its inode's number (0 when closed)
+e	dr::fs::File::last_error	dr-fs.man	dr::fs::File::last_error	library	The last error's code
+e	dr::fs::File::error_text	dr-fs.man	dr::fs::File::error_text	library	The last error, as text
+e	dr::fs::File::reset	dr-fs.man	dr::fs::File::reset	library	Closed, without an error
+e	dr::fs::File::attach	dr-fs.man	dr::fs::File::attach	library	Opens it on an inode
+e	dr::fs::Dir	dr-fs.man	dr::fs::Dir	library	An open directory
+e	dr::fs::Dir::next	dr-fs.man	dr::fs::Dir::next	library	The next entry ("." and ".." skipped)
+e	dr::fs::Dir::rewind	dr-fs.man	dr::fs::Dir::rewind	library	Back to the first entry
+e	dr::fs::Dir::tell	dr-fs.man	dr::fs::Dir::tell	library	Where next() is
+e	dr::fs::Dir::seek	dr-fs.man	dr::fs::Dir::seek	library	Goes to a place tell() gave
+e	dr::fs::Dir::info	dr-fs.man	dr::fs::Dir::info	library	Everything about the directory itself (see FileSystem.info)
+e	dr::fs::Dir::close	dr-fs.man	dr::fs::Dir::close	library	Closes it
+e	dr::fs::Dir::is_open	dr-fs.man	dr::fs::Dir::is_open	library	Whether it is open
+e	dr::fs::Dir::inode	dr-fs.man	dr::fs::Dir::inode	library	Its inode's number (0 when closed)
+e	dr::fs::Dir::last_error	dr-fs.man	dr::fs::Dir::last_error	library	The last error's code
+e	dr::fs::Dir::error_text	dr-fs.man	dr::fs::Dir::error_text	library	The last error, as text
+e	dr::fs::Dir::reset	dr-fs.man	dr::fs::Dir::reset	library	Closed, without an error
+e	dr::fs::Dir::attach	dr-fs.man	dr::fs::Dir::attach	library	Opens it on an inode
+h	dr::fs	dr-fs.man	dr-fs	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+h	Errors	dr-fs.man	errors	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+h	FileSystem	dr-fs.man	filesystem	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+h	File	dr-fs.man	file	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+h	Dir	dr-fs.man	dir	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+h	Things to know	dr-fs.man	things-to-know	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+h	Reference: file.ds	dr-fs.man	reference-file-ds	library	dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+p	dr-interrupts	dr-interrupts.man		library	dragon-sdk: interrupt handlers, enabling and raising interrupts, and the numbers of the BIOS's services (int.ds)
+a	interrupts	dr-interrupts.man		library	dragon-sdk: interrupt handlers, enabling and raising interrupts, and the numbers of the BIOS's services (int.ds)
+a	bios-services	dr-interrupts.man		library	dragon-sdk: interrupt handlers, enabling and raising interrupts, and the numbers of the BIOS's services (int.ds)
+e	INT20_START_DISK_CONTROLLER	dr-interrupts.man	INT20_START_DISK_CONTROLLER	library	The BIOS's int 0x20 function: start disk controller
+e	INT20_GET_DISK_LIST	dr-interrupts.man	INT20_GET_DISK_LIST	library	The BIOS's int 0x20 function: get disk list
+e	INT20_LOAD_FROM_DDD_BLOCKING	dr-interrupts.man	INT20_LOAD_FROM_DDD_BLOCKING	library	The BIOS's int 0x20 function: load from ddd blocking
+e	INT20_SET_NEW_INT_HANDLER	dr-interrupts.man	INT20_SET_NEW_INT_HANDLER	library	The BIOS's int 0x20 function: set new int handler
+e	INT20_CLEAR_INT_HANDLER	dr-interrupts.man	INT20_CLEAR_INT_HANDLER	library	The BIOS's int 0x20 function: clear int handler
+e	INT20_ALLOC_HEAP	dr-interrupts.man	INT20_ALLOC_HEAP	library	The BIOS's int 0x20 function: alloc heap
+e	INT20_FREE_HEAP	dr-interrupts.man	INT20_FREE_HEAP	library	The BIOS's int 0x20 function: free heap
+e	INT20_RANDOM	dr-interrupts.man	INT20_RANDOM	library	The BIOS's int 0x20 function: random
+e	INT20_SEED_RANDOM	dr-interrupts.man	INT20_SEED_RANDOM	library	The BIOS's int 0x20 function: seed random
+e	INT20_RANDOM_FLOAT	dr-interrupts.man	INT20_RANDOM_FLOAT	library	The BIOS's int 0x20 function: random float
+e	INT20_REBOOT	dr-interrupts.man	INT20_REBOOT	library	The BIOS's int 0x20 function: reboot
+e	INT30_DIRECT_PRINT_CHAR_TEXT_SINGLE	dr-interrupts.man	INT30_DIRECT_PRINT_CHAR_TEXT_SINGLE	library	The BIOS's int 0x30 function: direct print char text single
+e	INT30_DIRECT_NEW_LINE_TEXT_SINGLE	dr-interrupts.man	INT30_DIRECT_NEW_LINE_TEXT_SINGLE	library	The BIOS's int 0x30 function: direct new line text single
+e	INT30_DIRECT_PRINT_STRING_TEXT_SINGLE	dr-interrupts.man	INT30_DIRECT_PRINT_STRING_TEXT_SINGLE	library	The BIOS's int 0x30 function: direct print string text single
+e	INT30_DIRECT_PRINT_INTEGER_TEXT_SINGLE	dr-interrupts.man	INT30_DIRECT_PRINT_INTEGER_TEXT_SINGLE	library	The BIOS's int 0x30 function: direct print integer text single
+e	INT30_STORE_INTEGER_TEXT_SINGLE	dr-interrupts.man	INT30_STORE_INTEGER_TEXT_SINGLE	library	The BIOS's int 0x30 function: store integer text single
+e	INT30_STORE_CHAR_TEXT_SINGLE	dr-interrupts.man	INT30_STORE_CHAR_TEXT_SINGLE	library	The BIOS's int 0x30 function: store char text single
+e	INT30_PRINT_BUFFER_NO_FLUSH_TEXT_SINGLE	dr-interrupts.man	INT30_PRINT_BUFFER_NO_FLUSH_TEXT_SINGLE	library	The BIOS's int 0x30 function: print buffer no flush text single
+e	INT30_PRINT_BUFFER_AND_FLUSH_TEXT_SINGLE	dr-interrupts.man	INT30_PRINT_BUFFER_AND_FLUSH_TEXT_SINGLE	library	The BIOS's int 0x30 function: print buffer and flush text single
+e	INT30_FLUSH_BUFFER_TEXT_SINGLE	dr-interrupts.man	INT30_FLUSH_BUFFER_TEXT_SINGLE	library	The BIOS's int 0x30 function: flush buffer text single
+e	INT30_STORE_STRING_TEXT_SINGLE	dr-interrupts.man	INT30_STORE_STRING_TEXT_SINGLE	library	The BIOS's int 0x30 function: store string text single
+e	INT30_INVERT_COLORS_TEXT_SINGLE	dr-interrupts.man	INT30_INVERT_COLORS_TEXT_SINGLE	library	The BIOS's int 0x30 function: invert colors text single
+e	INT30_PRINT_STRING_BUFFERED	dr-interrupts.man	INT30_PRINT_STRING_BUFFERED	library	The BIOS's int 0x30 function: print string buffered
+e	INT30_WRITE_VRAM_TEXT16	dr-interrupts.man	INT30_WRITE_VRAM_TEXT16	library	The BIOS's int 0x30 function: write vram text16
+e	INT30_PRINT_STRING_TEXT16	dr-interrupts.man	INT30_PRINT_STRING_TEXT16	library	The BIOS's int 0x30 function: print string text16
+e	INT30_PRINT_INTEGER_TEXT16	dr-interrupts.man	INT30_PRINT_INTEGER_TEXT16	library	The BIOS's int 0x30 function: print integer text16
+e	INT30_CLEAR_SCREEN_TEXT16	dr-interrupts.man	INT30_CLEAR_SCREEN_TEXT16	library	The BIOS's int 0x30 function: clear screen text16
+e	INT30_SCROLL_TEXT16	dr-interrupts.man	INT30_SCROLL_TEXT16	library	The BIOS's int 0x30 function: scroll text16
+e	INT30_SWAP_BUFFERS_TEXT16	dr-interrupts.man	INT30_SWAP_BUFFERS_TEXT16	library	The BIOS's int 0x30 function: swap buffers text16
+e	INT30_COPY_FRAME_TEXT16	dr-interrupts.man	INT30_COPY_FRAME_TEXT16	library	The BIOS's int 0x30 function: copy frame text16
+e	INT30_COPY_FRAME_AND_SWAP_TEXT16	dr-interrupts.man	INT30_COPY_FRAME_AND_SWAP_TEXT16	library	The BIOS's int 0x30 function: copy frame and swap text16
+e	INT30_SET_CUSTOM_PALETTE_TEXT16	dr-interrupts.man	INT30_SET_CUSTOM_PALETTE_TEXT16	library	The BIOS's int 0x30 function: set custom palette text16
+e	INT30_SELECT_PALETTE_TEXT16	dr-interrupts.man	INT30_SELECT_PALETTE_TEXT16	library	The BIOS's int 0x30 function: select palette text16
+e	INT30_CLEAR_SCREEN	dr-interrupts.man	INT30_CLEAR_SCREEN	library	The BIOS's int 0x30 function: clear screen
+e	INT30_REFRESH_SCREEN	dr-interrupts.man	INT30_REFRESH_SCREEN	library	The BIOS's int 0x30 function: refresh screen
+e	dr::IntVectorStatus	dr-interrupts.man	dr::IntVectorStatus	library	An entry's status
+e	dr::IntVectorEntry	dr-interrupts.man	dr::IntVectorEntry	library	An entry of the interrupt vector table
+e	dr::set_interrupt_vector_entry	dr-interrupts.man	dr::set_interrupt_vector_entry	library	The handler of interrupt code (null: disabled)
+e	dr::set_interrupt_user_callable	dr-interrupts.man	dr::set_interrupt_user_callable	library	Lets user mode call an enabled interrupt (or not), keeping its handler
+e	dr::clear_interrupt_vector_entry	dr-interrupts.man	dr::clear_interrupt_vector_entry	library	No handler for a vector
+e	dr::enable_interrupts	dr-interrupts.man	dr::enable_interrupts	library	Interrupts on
+e	dr::disable_interrupts	dr-interrupts.man	dr::disable_interrupts	library	Interrupts off
+e	dr::raise_interrupt	dr-interrupts.man	dr::raise_interrupt	library	int: an interrupt, with a function number
+h	Interrupts	dr-interrupts.man	interrupts	library	dragon-sdk: interrupt handlers, enabling and raising interrupts, and the numbers of the BIOS's services (int.ds)
+h	Reference: int.ds	dr-interrupts.man	reference-int-ds	library	dragon-sdk: interrupt handlers, enabling and raising interrupts, and the numbers of the BIOS's services (int.ds)
+p	dr-programs	dr-programs.man		library	dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+a	drl	dr-programs.man		library	dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+e	dr::drx::Magic	dr-programs.man	dr::drx::Magic	library	"DRX1"
+e	dr::drx::HeaderSize	dr-programs.man	dr::drx::HeaderSize	library	A DRX1 header's bytes: 32
+e	dr::drx::Program	dr-programs.man	dr::drx::Program	library	A program read out of a DRX file
+e	dr::drx::Header	dr-programs.man	dr::drx::Header	library	The header's fields, checked against the file
+e	dr::drx::notify_loaded	dr-programs.man	dr::drx::notify_loaded	library	For the debugger (source-level debugging)
+e	dr::drx::notify_unloaded	dr-programs.man	dr::drx::notify_unloaded	library	For the debugger
+e	dr::drx::read_header	dr-programs.man	dr::drx::read_header	library	A DRX1 file's header, checked
+e	dr::drx::read	dr-programs.man	dr::drx::read	library	Copies the program out of the file (image and relocations in new memory: release them...
+e	dr::drx::free_program	dr-programs.man	dr::drx::free_program	library	Releases what read() allocated (the Program is empty afterwards)
+e	dr::drx::relocate	dr-programs.man	dr::drx::relocate	library	Adjusts a program for where its image is
+e	dr::drx::load	dr-programs.man	dr::drx::load	library	Loads the DRX in file_bytes to base (at most capacity bytes)
+e	dr::drx::run	dr-programs.man	dr::drx::run	library	Starts a loaded program (load()'s out_entry) the way loaders do
+e	dr::dyn::ProgramMagic	dr-programs.man	dr::dyn::ProgramMagic	library	"DRX2"
+e	dr::dyn::LibraryMagic	dr-programs.man	dr::dyn::LibraryMagic	library	"DRL1"
+e	dr::dyn::ProgramHeaderSize	dr-programs.man	dr::dyn::ProgramHeaderSize	library	A DRX2 header's bytes: 0x40
+e	dr::dyn::LibraryHeaderSize	dr-programs.man	dr::dyn::LibraryHeaderSize	library	A DRL header's bytes: 0x60
+e	dr::dyn::NoLibrary	dr-programs.man	dr::dyn::NoLibrary	library	An import from no library: 0xFFFF
+e	dr::dyn::ImportKinds	dr-programs.man	dr::dyn::ImportKinds	library	What an import word gets (Import.kind)
+e	dr::dyn::Table	dr-programs.man	dr::dyn::Table	library	A table of the file
+e	dr::dyn::ProgramHeader	dr-programs.man	dr::dyn::ProgramHeader	library	A DRX2 program's header
+e	dr::dyn::LibraryHeader	dr-programs.man	dr::dyn::LibraryHeader	library	A DRL library's header
+e	dr::dyn::LibraryRef	dr-programs.man	dr::dyn::LibraryRef	library	A library a program needs, or a library's dependency
+e	dr::dyn::Import	dr-programs.man	dr::dyn::Import	library	An import: a name, its kind, its library
+e	dr::dyn::Export	dr-programs.man	dr::dyn::Export	library	An export: a name and its offset
+e	dr::dyn::is_program	dr-programs.man	dr::dyn::is_program	library	Whether a file is a DRX2 program
+e	dr::dyn::read_program_header	dr-programs.man	dr::dyn::read_program_header	library	A DRX2 file's header, checked
+e	dr::dyn::program_relocation	dr-programs.man	dr::dyn::program_relocation	library	Relocation i
+e	dr::dyn::program_library	dr-programs.man	dr::dyn::program_library	library	A library a program needs: its name and ABI
+e	dr::dyn::program_import	dr-programs.man	dr::dyn::program_import	library	Import i (checked: the word inside the image, a library of the program, a kind...
+e	dr::dyn::is_library	dr-programs.man	dr::dyn::is_library	library	Whether a file is a DRL library
+e	dr::dyn::read_library_header	dr-programs.man	dr::dyn::read_library_header	library	A DRL file's header, checked
+e	dr::dyn::in_rw	dr-programs.man	dr::dyn::in_rw	library	The offset is in the library's writable part
+e	dr::dyn::library_relocation	dr-programs.man	dr::dyn::library_relocation	library	Entry i of one of the three relocation tables (h->text_relocations, ...)
+e	dr::dyn::library_dependency	dr-programs.man	dr::dyn::library_dependency	library	A library a library needs: its name and ABI
+e	dr::dyn::library_import	dr-programs.man	dr::dyn::library_import	library	Import i (checked: the word inside the image; Absolute / SlotOf / OffsetOf name a...
+e	dr::dyn::library_export	dr-programs.man	dr::dyn::library_export	library	A library's export by its number
+e	dr::dyn::find_export	dr-programs.man	dr::dyn::find_export	library	The export named symbol (binary search: the exports are sorted)
+h	Programs	dr-programs.man	programs	library	dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+h	Shared libraries	dr-programs.man	shared-libraries	library	dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+h	Reference: drx.ds	dr-programs.man	reference-drx-ds	library	dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+h	Reference: dyn.ds	dr-programs.man	reference-dyn-ds	library	dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+p	dr-registers	dr-registers.man		library	dragon-sdk: the machine's registers, their bits and values, as named constants (dragon.ds)
+a	registers	dr-registers.man		library	dragon-sdk: the machine's registers, their bits and values, as named constants (dragon.ds)
+e	dr::VGAText16Cell	dr-registers.man	dr::VGAText16Cell	library	A cell of the Text16 screen
+e	dr::DiskDriverData	dr-registers.man	dr::DiskDriverData	library	The BIOS disk service's request
+e	dr::DebugProfilerTIme	dr-registers.man	dr::DebugProfilerTIme	library	The debugger's profiler registers
+e	dr::MemoryLayout	dr-registers.man	dr::MemoryLayout	library	The memory map: where the RAM, the BIOS and the devices are
+e	dr::InterruptVectorData	dr-registers.man	dr::InterruptVectorData	library	The interrupt vector table: where it is, an entry's layout
+e	dr::CMOSRegisters	dr-registers.man	dr::CMOSRegisters	library	The CMOS's registers
+e	dr::BiosFlashStates	dr-registers.man	dr::BiosFlashStates	library	CMOS BiosFlash: whether the BIOS was flashed just now
+e	dr::SystemSignals	dr-registers.man	dr::SystemSignals	library	Signals to the machine
+e	dr::MachineFlags	dr-registers.man	dr::MachineFlags	library	CMOS MachineFlags: set by the machine at start and on reset
+e	dr::CPUFlags	dr-registers.man	dr::CPUFlags	library	The CPU's flags register's bits
+e	dr::HardwareInterrupts	dr-registers.man	dr::HardwareInterrupts	library	The devices' interrupt vectors
+e	dr::VGARegisters	dr-registers.man	dr::VGARegisters	library	The video card's registers
+e	dr::GPURegisters	dr-registers.man	dr::GPURegisters	library	The pixel mode's screen and the GPU's registers
+e	dr::GPUId	dr-registers.man	dr::GPUId	library	"GPU0"
+e	dr::GPUCommands	dr-registers.man	dr::GPUCommands	library	The commands only the ring may have
+e	dr::GPUFlags	dr-registers.man	dr::GPUFlags	library	The ring's commands' flags
+e	dr::GPUStatus	dr-registers.man	dr::GPUStatus	library	The GPU's Status bits
+e	dr::GPUErrors	dr-registers.man	dr::GPUErrors	library	The GPU's error codes
+e	dr::TimerRegisters	dr-registers.man	dr::TimerRegisters	library	The timer's registers
+e	dr::RandomRegisters	dr-registers.man	dr::RandomRegisters	library	The random number generator's registers
+e	dr::CPUControlRegisters	dr-registers.man	dr::CPUControlRegisters	library	The CPU's control registers (dr::cpu)
+e	dr::KeyboardRegisters	dr-registers.man	dr::KeyboardRegisters	library	The keyboard controller's registers
+e	dr::KeyboardEventKinds	dr-registers.man	dr::KeyboardEventKinds	library	A keyboard event's kind
+e	dr::MouseRegisters	dr-registers.man	dr::MouseRegisters	library	The mouse's registers
+e	dr::MouseID	dr-registers.man	dr::MouseID	library	"MOU0"
+e	dr::MouseEventKinds	dr-registers.man	dr::MouseEventKinds	library	A mouse event's kind
+e	dr::MouseButtons	dr-registers.man	dr::MouseButtons	library	The mouse's buttons
+e	dr::SerialRegisters	dr-registers.man	dr::SerialRegisters	library	The serial port's registers
+e	dr::SerialID	dr-registers.man	dr::SerialID	library	"SER0"
+e	dr::SerialRxEmpty	dr-registers.man	dr::SerialRxEmpty	library	RxData's only bit when nothing was there
+e	dr::SerialNameSize	dr-registers.man	dr::SerialNameSize	library	The serial port's name's bytes: 32
+e	dr::SerialStatus	dr-registers.man	dr::SerialStatus	library	The serial port's Status bits
+e	dr::SerialControl	dr-registers.man	dr::SerialControl	library	The serial port's Control bits
+e	dr::SerialBackends	dr-registers.man	dr::SerialBackends	library	What the serial port is connected to
+e	dr::NetworkRegisters	dr-registers.man	dr::NetworkRegisters	library	The network card's registers
+e	dr::NetworkID	dr-registers.man	dr::NetworkID	library	"NET0"
+e	dr::NetworkStatus	dr-registers.man	dr::NetworkStatus	library	The network card's Status values
+e	dr::NetworkCommands	dr-registers.man	dr::NetworkCommands	library	The network card's commands
+e	dr::CryptoRegisters	dr-registers.man	dr::CryptoRegisters	library	The crypto device's registers
+e	dr::CryptoID	dr-registers.man	dr::CryptoID	library	"CRY0"
+e	dr::CryptoCommands	dr-registers.man	dr::CryptoCommands	library	The crypto device's commands
+e	dr::ClipboardRegisters	dr-registers.man	dr::ClipboardRegisters	library	The clipboard's registers
+e	dr::ClipboardID	dr-registers.man	dr::ClipboardID	library	"CLP0"
+e	dr::ClipboardStatus	dr-registers.man	dr::ClipboardStatus	library	The clipboard's Status values
+e	dr::ClipboardCommands	dr-registers.man	dr::ClipboardCommands	library	The clipboard's commands
+e	dr::SharedFolderRegisters	dr-registers.man	dr::SharedFolderRegisters	library	The shared folder's registers
+e	dr::SharedFolderID	dr-registers.man	dr::SharedFolderID	library	"SHF0"
+e	dr::SharedFolderStatus	dr-registers.man	dr::SharedFolderStatus	library	The shared folder's Status values
+e	dr::SharedFolderCommands	dr-registers.man	dr::SharedFolderCommands	library	The shared folder's commands
+e	dr::HostCallRegisters	dr-registers.man	dr::HostCallRegisters	library	The host call device's registers
+e	dr::HostCallID	dr-registers.man	dr::HostCallID	library	"HCL0"
+e	dr::HostCallStatus	dr-registers.man	dr::HostCallStatus	library	The host call device's Status values
+e	dr::HostCallCommands	dr-registers.man	dr::HostCallCommands	library	The host call device's commands
+e	dr::VGAVideoModes	dr-registers.man	dr::VGAVideoModes	library	The screen modes
+e	dr::VGATextSingleColorSignals	dr-registers.man	dr::VGATextSingleColorSignals	library	TextSingle: signals for the colors
+e	dr::VGAText16ColorSignals	dr-registers.man	dr::VGAText16ColorSignals	library	Text16: signals for the colors and palettes
+e	dr::VGAFlags	dr-registers.man	dr::VGAFlags	library	The video card's flags
+e	dr::DiskMode	dr-registers.man	dr::DiskMode	library	A disk request's mode: read or write
+e	dr::DiskSignals	dr-registers.man	dr::DiskSignals	library	The disk controller's signals
+e	dr::DiskStatus	dr-registers.man	dr::DiskStatus	library	The disk controller's Status values
+e	dr::DiskRegisters	dr-registers.man	dr::DiskRegisters	library	The disk controller's registers
+e	dr::DiskErrors	dr-registers.man	dr::DiskErrors	library	How a disk operation ended
+e	dr::DiskInfo	dr-registers.man	dr::DiskInfo	library	What disk_info says of a disk: its bits
+h	Registers	dr-registers.man	registers	library	dragon-sdk: the machine's registers, their bits and values, as named constants (dragon.ds)
+h	Reference: dragon.ds	dr-registers.man	reference-dragon-ds	library	dragon-sdk: the machine's registers, their bits and values, as named constants (dragon.ds)
+p	dr-video	dr-video.man		library	dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+a	text16	dr-video.man		library	dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+e	dr::TextSingle	dr-video.man	dr::TextSingle	library	Printing in the TextSingle mode
+e	dr::TextSingle::print	dr-video.man	dr::TextSingle::print	library	Prints at the end
+e	dr::TextSingle::new_line	dr-video.man	dr::TextSingle::new_line	library	A new line
+e	dr::TextSingle::clear_screen	dr-video.man	dr::TextSingle::clear_screen	library	Clears the screen
+e	dr::TextSingle::println	dr-video.man	dr::TextSingle::println	library	Prints, then a new line
+e	dr::DefaultPaletteText16	dr-video.man	dr::DefaultPaletteText16	library	The default palette's 16 colors, by name
+e	dr::Text16Flags	dr-video.man	dr::Text16Flags	library	Text16: the flags of a print
+e	dr::Text16	dr-video.man	dr::Text16	library	Printing in the Text16 mode
+e	dr::Text16::print	dr-video.man	dr::Text16::print	library	A text at x, y, in colors
+e	dr::Text16::clear_screen	dr-video.man	dr::Text16::clear_screen	library	Clears the screen in a color
+e	dr::Text16Console	dr-video.man	dr::Text16Console	library	A Text16 screen with a cursor, colors and a buffer
+e	dr::Text16Console::Errors	dr-video.man	dr::Text16Console::Errors	library	What went wrong
+e	dr::Text16Console::VOverflowPolicy	dr-video.man	dr::Text16Console::VOverflowPolicy	library	What happens at the last row
+e	dr::Text16Console::HOverflowPolicy	dr-video.man	dr::Text16Console::HOverflowPolicy	library	What happens at the end of a row
+e	dr::Text16Console::destroy	dr-video.man	dr::Text16Console::destroy	library	Frees its buffer
+e	dr::Text16Console::is_valid	dr-video.man	dr::Text16Console::is_valid	library	Whether it has its buffer
+e	dr::Text16Console::present	dr-video.man	dr::Text16Console::present	library	The buffer on the screen
+e	dr::Text16Console::print	dr-video.man	dr::Text16Console::print	library	Prints at the cursor
+e	dr::Text16Console::nl	dr-video.man	dr::Text16Console::nl	library	A new line
+e	dr::Text16Console::scroll	dr-video.man	dr::Text16Console::scroll	library	Scrolls by a row
+e	dr::Text16Console::clear	dr-video.man	dr::Text16Console::clear	library	All of it in a color
+e	dr::Text16Console::println	dr-video.man	dr::Text16Console::println	library	Prints, then a new line
+e	dr::Text16Console::xy	dr-video.man	dr::Text16Console::xy	library	Moves the cursor
+e	dr::Text16Console::x	dr-video.man	dr::Text16Console::x	library	Moves the cursor to a column
+e	dr::Text16Console::y	dr-video.man	dr::Text16Console::y	library	Moves the cursor to a row
+e	dr::Text16Console::fg	dr-video.man	dr::Text16Console::fg	library	The text's color
+e	dr::Text16Console::bg	dr-video.man	dr::Text16Console::bg	library	The background's color
+e	dr::Text16Console::store_fg	dr-video.man	dr::Text16Console::store_fg	library	Keeps the foreground, for restore_fg
+e	dr::Text16Console::store_bg	dr-video.man	dr::Text16Console::store_bg	library	Keeps the background, for restore_bg
+e	dr::Text16Console::store_colors	dr-video.man	dr::Text16Console::store_colors	library	Keeps both colors
+e	dr::Text16Console::store_x	dr-video.man	dr::Text16Console::store_x	library	Keeps the cursor's column
+e	dr::Text16Console::store_y	dr-video.man	dr::Text16Console::store_y	library	Keeps the cursor's row
+e	dr::Text16Console::store_xy	dr-video.man	dr::Text16Console::store_xy	library	Keeps the cursor
+e	dr::Text16Console::restore_bg	dr-video.man	dr::Text16Console::restore_bg	library	The background store_bg kept
+e	dr::Text16Console::restore_fg	dr-video.man	dr::Text16Console::restore_fg	library	The foreground store_fg kept
+e	dr::Text16Console::restore_colors	dr-video.man	dr::Text16Console::restore_colors	library	The colors store_colors kept
+e	dr::Text16Console::restore_x	dr-video.man	dr::Text16Console::restore_x	library	The column store_x kept
+e	dr::Text16Console::restore_y	dr-video.man	dr::Text16Console::restore_y	library	The row store_y kept
+e	dr::Text16Console::restore_xy	dr-video.man	dr::Text16Console::restore_xy	library	The cursor store_xy kept
+e	dr::Text16Console::set_vertical_overflow_policy	dr-video.man	dr::Text16Console::set_vertical_overflow_policy	library	What happens at the last row
+e	dr::Text16Console::set_horizontal_overflow_policy	dr-video.man	dr::Text16Console::set_horizontal_overflow_policy	library	What happens at the end of a row
+e	dr::Text16Console::get_console_width	dr-video.man	dr::Text16Console::get_console_width	library	Its width in characters
+e	dr::Text16Console::get_console_height	dr-video.man	dr::Text16Console::get_console_height	library	Its height in characters
+e	dr::Text16Console::get_scroll_offset	dr-video.man	dr::Text16Console::get_scroll_offset	library	How far it has scrolled
+e	dr::Text16Console::get_vertical_overflow_policy	dr-video.man	dr::Text16Console::get_vertical_overflow_policy	library	What happens at the last row
+e	dr::Text16Console::get_horizontal_overflow_policy	dr-video.man	dr::Text16Console::get_horizontal_overflow_policy	library	What happens at the end of a row
+e	dr::Text16Console::get_error	dr-video.man	dr::Text16Console::get_error	library	The last error
+e	dr::Text16Console::has_error	dr-video.man	dr::Text16Console::has_error	library	Whether there was an error
+e	dr::Text16Console::clear_error	dr-video.man	dr::Text16Console::clear_error	library	No error
+e	dr::gpu_available	dr-video.man	dr::gpu_available	library	The machine has a GPU (an older VM, or display.gpu.enabled false: no)
+e	dr::gpu_preferred_width	dr-video.man	dr::gpu_preferred_width	library	The screen size the machine prefers: its width
+e	dr::gpu_preferred_height	dr-video.man	dr::gpu_preferred_height	library	The screen size the machine prefers: its height
+e	dr::gpu_set_screen	dr-video.man	dr::gpu_set_screen	library	The pixel mode's screen (pitch 0: width x bytes per pixel)
+e	dr::GPURing	dr-video.man	dr::GPURing	library	A command ring
+e	dr::gpu_ring_init	dr-video.man	dr::gpu_ring_init	library	A ring in memory, empty
+e	dr::gpu_ring_room	dr-video.man	dr::gpu_ring_room	library	Words there is room for (the GPU's tail isn't overtaken: one word stays free)
+e	dr::gpu_ring_submit	dr-video.man	dr::gpu_ring_submit	library	The words written so far, to the GPU (the doorbell)
+e	dr::gpu_ring_put	dr-video.man	dr::gpu_ring_put	library	One word
+e	dr::gpu_ring_fence	dr-video.man	dr::gpu_ring_fence	library	A Fence after what was put (raise: with GPUFlags.Interrupt), and the doorbell
+e	dr::gpu_fence_done	dr-video.man	dr::gpu_fence_done	library	The GPU has reached fence (counted with wrapping: up to 2^31 ahead)
+e	dr::gpu_wait_fence	dr-video.man	dr::gpu_wait_fence	library	Until the GPU has reached a fence
+h	Text	dr-video.man	text	library	dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+h	The GPU	dr-video.man	the-gpu	library	dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+h	Reference: print.ds	dr-video.man	reference-print-ds	library	dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+h	Reference: gpu.ds	dr-video.man	reference-gpu-ds	library	dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+p	dragon-sdk	dragon-sdk.man		library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+a	dr	dragon-sdk.man		library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+a	sdk	dragon-sdk.man		library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+e	dr::assert_fail_halt	dragon-sdk.man	dr::assert_fail_halt	library	Prints "Assertion failed: <condition> (<file>:<line>): <message>" to the host's...
+e	dr::VGADevice	dragon-sdk.man	dr::VGADevice	library	The video card's registers, as a struct
+e	dr::get_boot_disk	dragon-sdk.man	dr::get_boot_disk	library	The disk the machine started from
+e	dr::disk_info	dragon-sdk.man	dr::disk_info	library	What there is of the machine's disk number disk (DiskInfo; 0: there is no such disk),...
+e	dr::disk_size	dragon-sdk.man	dr::disk_size	library	A disk's size in bytes
+e	dr::cpu_halt	dragon-sdk.man	dr::cpu_halt	library	hlt: until the next interrupt
+e	dr::vga_get_device	dragon-sdk.man	dr::vga_get_device	library	The video card's registers, as a struct
+e	dr::vga_is_valid_video_mode	dragon-sdk.man	dr::vga_is_valid_video_mode	library	Whether the card has a mode
+e	dr::vga_get_video_mode	dragon-sdk.man	dr::vga_get_video_mode	library	The screen mode
+e	dr::vga_set_video_mode	dragon-sdk.man	dr::vga_set_video_mode	library	Changes the screen mode
+e	dr::vga_is_text16	dragon-sdk.man	dr::vga_is_text16	library	Whether the screen is in Text16
+e	dr::vga_is_textSingle	dragon-sdk.man	dr::vga_is_textSingle	library	Whether the screen is in TextSingle
+e	dr::vga_enable_double_buffering	dragon-sdk.man	dr::vga_enable_double_buffering	library	Double buffering, or not
+e	dr::read_cmos	dragon-sdk.man	dr::read_cmos	library	A CMOS register
+e	dr::write_cmos	dragon-sdk.man	dr::write_cmos	library	Writes a CMOS register
+e	dr::set_interrupt_interval	dragon-sdk.man	dr::set_interrupt_interval	library	The Timer interrupt (HardwareInterrupts.Timer) every ms milliseconds of the timer's...
+e	dr::time_get_millis	dragon-sdk.man	dr::time_get_millis	library	Milliseconds since the machine started
+e	dr::time_get_cycles	dragon-sdk.man	dr::time_get_cycles	library	The CPU's cycles, the low 32 bits
+e	dr::time_get_unix	dragon-sdk.man	dr::time_get_unix	library	Seconds since 1970, UTC
+e	dr::time_sleep	dragon-sdk.man	dr::time_sleep	library	Waits ms milliseconds, by the timer
+e	dr::random_get_next_int	dragon-sdk.man	dr::random_get_next_int	library	A random number, 31 bits
+e	dr::random_get_next_float	dragon-sdk.man	dr::random_get_next_float	library	A random f32 in [0, 1)
+e	dr::random_set_seed	dragon-sdk.man	dr::random_set_seed	library	The same numbers every time
+e	dr::random_get_entropy	dragon-sdk.man	dr::random_get_entropy	library	32 bits of the host's entropy (a good seed: not affected by random_set_seed)
+e	dr::bios_alloc	dragon-sdk.man	dr::bios_alloc	library	The system heap through the BIOS (int 0x20)
+e	dr::bios_free	dragon-sdk.man	dr::bios_free	library	Gives memory of bios_alloc back
+e	dr::InterruptGuard	dragon-sdk.man	dr::InterruptGuard	library	The guard of a heap interrupt handlers may use (see std::BasicHeap)
+e	dr::InterruptGuard::enter	dragon-sdk.man	dr::InterruptGuard::enter	library	Interrupts off, and whether they were on
+e	dr::InterruptGuard::leave	dragon-sdk.man	dr::InterruptGuard::leave	library	Interrupts as they were
+e	dr::Heap	dragon-sdk.man	dr::Heap	library	libcore's heap, safe in interrupt handlers
+e	dr::HeapRegion	dragon-sdk.man	dr::HeapRegion	library	A heap's region
+e	dr::system_heap	dragon-sdk.man	dr::system_heap	library	The system heap
+e	dr::set_system_heap	dragon-sdk.man	dr::set_system_heap	library	Another system heap
+e	dr::SystemAllocator	dragon-sdk.man	dr::SystemAllocator	library	Libcore's containers on the system heap (a kernel's: after set_system_heap)
+e	dr::SystemAllocator::alloc	dragon-sdk.man	dr::SystemAllocator::alloc	library	Memory from the system heap
+e	dr::SystemAllocator::free	dragon-sdk.man	dr::SystemAllocator::free	library	Gives it back
+h	dragon-sdk	dragon-sdk.man	dragon-sdk	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+h	In DragonOS	dragon-sdk.man	in-dragonos	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+h	The hardware	dragon-sdk.man	the-hardware	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+h	The heap	dragon-sdk.man	the-heap	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+h	Reference: assert.ds	dragon-sdk.man	reference-assert-ds	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+h	Reference: hardware.ds	dragon-sdk.man	reference-hardware-ds	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+h	Reference: heap.ds	dragon-sdk.man	reference-heap-ds	library	The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap

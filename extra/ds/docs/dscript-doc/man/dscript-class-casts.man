@@ -1,0 +1,32 @@
+name: dscript-class-casts
+section: language
+summary: DScript: Casts between classes
+aliases: dynamic_cast, static_cast
+see: dscript-classes, dscript-virtual, dscript-interfaces, dscript-prot, dscript-destructors, dscript-operators
+---
+
+Moving up a class hierarchy is always safe, so pointers convert automatically from a class to the classes it extends and to the interfaces it implements. Moving down is only correct if the object really is of the target class, so it requires a cast: `static_cast` when you know it is, and `dynamic_cast` when you want the program to check.
+
+```ds
+var d: Dog();
+var a: Animal* = &d;                        // up the hierarchy: automatic
+var p: Pet* = &d;                           // to an interface: automatic
+var back = static_cast<Dog*>(a);            // down: unchecked
+var cat = dynamic_cast<Cat*>(a);            // checked: null, because it's a Dog
+var other = dynamic_cast<Named*>(p);        // from one interface to another
+```
+
+
+## Pointers are adjusted
+
+The parts of an object aren't all at its starting address: an interface's table pointer, or a base class placed after a table pointer, sits further in. Conversions between related classes therefore move the pointer to the right part of the object, and leave `null` as `null`. That's why a plain `cast<>` between pointers to related classes is an error: it would keep the address as it is and point at the wrong part.
+
+
+## How dynamic_cast decides
+
+`dynamic_cast<T*>(p)` reads the object's type from its table, so `p` must point at a class with virtual subs or interfaces, or at an interface. It looks for `T` among the classes of the object's chain and among its interfaces, and gives a pointer to that part, or `null`. A cast upwards is decided while compiling and costs nothing. While a base class's constructor is running, the object counts as an instance of that base class.
+
+
+## Comparing pointers
+
+Pointers to related classes can be compared directly, as in `shape == &square`: the pointer to the derived class is converted first, so the comparison is correct even when the parts are at different addresses.

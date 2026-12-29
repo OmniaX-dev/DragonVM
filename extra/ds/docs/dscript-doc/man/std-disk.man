@@ -1,0 +1,242 @@
+name: std::disk
+section: library
+summary: The machine's disks: their partition tables, formatting a partition, raw reads and writes, partition names and ids
+aliases: disks, dpt
+see: std::fs, disk, install, std::errors
+---
+
+# Disks and partitions
+
+The machine's disks count from 0; each has a partition table (the DPT) before its first partition, and its partitions count from 1. `disk1p2` is the second disk's second partition: what [[std::fs::mount]] and [[std::disk::format]] want. A partition has a label (`label:Files` names it) and its own id ([[std::disk::Uid]], `uid:...`), which stays when disks come in another order.
+
+Changing disks is root's: these subs are what the `disk` and `install` programs use.
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var disks: std::Vector<std::disk::Info>;
+    std::disk::list(disks);
+    for (const ref d in disks) {
+        std::out.print("disk").print(d.number).print(": ").print(d.size / (1024 * 1024)).println(" MiB");
+        var parts: std::Vector<std::disk::Partition>;
+        if (std::disk::read_table(d.number, parts) < 0)
+            continue;
+        for (var i: u32 = 0; i < parts.size(); i++)
+            std::out.print("  ").print(std::disk::partition_name(d.number, i + 1)).print(" ").println(&parts[i].label[0]);
+    }
+    return 0;
+}
+```
+
+# Disks
+
+@ std::disk::list: The machine's disks
+
+```ds
+sub list(var out: ref std::Vector<Info>) -> i32
+sub get_info(var disk: u32, var out: ref Info) -> i32
+```
+
+Into `out` (replacing what it had): how many, or an error. `get_info`: one of them (`NoDisk`: there is no disk with that number).
+
+@ std::disk::get_info: One disk
+
+See [[std::disk::list]].
+
+@ std::disk::Info: A disk
+
+```ds
+struct Info {
+    var number: u32;         // as in "disk0p2"
+    var size: u32;           // bytes
+    var read_only: u8;
+    var boot: u8;            // 1: the machine started from it
+    var has_table: u8;       // 0: a new disk, or one with something else on it
+    var partitions: u8;      // how many
+    var mounted: u8;         // how many of them are mounted
+    var boot_first: u8;      // 1: the BIOS looks here first (set_boot_disk)
+    var reserved: u8[2];
+};
+```
+
+@ std::disk::set_boot_disk: The disk the BIOS looks at first
+
+```ds
+inline sub set_boot_disk(var disk: u32) -> i32
+```
+
+From the next start on (`Info.boot_first`). When there's no system on it, the BIOS takes another. `NoDisk`: there is no such disk.
+
+# Partition tables
+
+@ std::disk::read_table: A disk's partitions
+
+```ds
+sub read_table(var disk: u32, var out: ref std::Vector<Partition>) -> i32
+```
+
+Into `out` (replacing what it had), partition 1 first: how many, or an error. `NoPartition`: the disk has no partition table. `NoDisk`: there is no such disk.
+
+@ std::disk::write_table: Gives a disk a new partition table
+
+```ds
+sub write_table(var disk: u32, var partitions: const ref std::Vector<Partition>) -> i32
+```
+
+None: an empty one. It changes no more than the table: a partition that keeps its place keeps what is in it. A partition without a uid gets one. `Busy`: one that is mounted isn't there any more with the same number, start and size. `InvalidArgument`: they overlap, or aren't all on the disk. `ReadOnly`: the disk is.
+
+@ std::disk::Partition: A partition table's entry
+
+```ds
+struct Partition {
+    var start: u32;          // bytes, from the start of the disk
+    var size: u32;           // bytes
+    var flags: u16;          // PartitionFlags
+    var reserved: u8[2];
+    var uid: Uid;            // its own id, which boot entries name it by (none yet: write_table makes one)
+    var label: u8[64];       // 0 terminated
+};
+```
+
+@ std::disk::PartitionFlags: A partition's flags
+
+| Member | Value | |
+|---|---|---|
+| `Boot` | 0x01 | the boot loader lists it |
+| `Init` | 0x02 | the boot loaders' list is in it (`/init/boot.cfg`): the BIOS looks there |
+
+@ std::disk::MaxPartitions: The most partitions on a disk: 40
+
+```ds
+const MaxPartitions: u32 = 40;
+const FirstAddress: u32 = 0x1000;   // where the first partition can start: the table is before it
+const MaxLabel: u32 = 64;           // a partition's label, with its 0
+const ALIGNMENT: u32 = 4096;        // where add_partition puts them, and what their sizes are multiples of
+```
+
+@ std::disk::FirstAddress: Where the first partition can start
+
+See [[std::disk::MaxPartitions]].
+
+@ std::disk::MaxLabel: A partition's label, with its 0: 64 bytes
+
+See [[std::disk::MaxPartitions]].
+
+@ std::disk::ALIGNMENT: Where add_partition puts partitions: 4096
+
+See [[std::disk::MaxPartitions]].
+
+@ std::disk::free_spaces: The parts of a disk no partition has
+
+```ds
+sub free_spaces(var size: u32, var partitions: const ref std::Vector<Partition>, var out: ref std::Vector<Space>) -> i32
+```
+
+Of a disk of `size` bytes, in their order on it, into `out`: how many. Those too small for a partition are left out.
+
+@ std::disk::Space: A part of a disk that no partition has
+
+```ds
+struct Space {
+    var start: u32;
+    var size: u32;
+};
+```
+
+@ std::disk::add_partition: Adds a partition to a table
+
+```ds
+sub add_partition(var info: const ref Info, var partitions: ref std::Vector<Partition>, var size: u32, var label: const ref std::String, var flags: u16 = 0) -> i32
+```
+
+To the table, not to the disk: [[std::disk::write_table]] does that. Returns its number. It goes to the first free part of the disk it fits in; `size` 0: it takes all of the largest one. `NoSpace`: there is none.
+
+```ds
+var parts: std::Vector<std::disk::Partition>;
+std::disk::read_table(1, parts);
+var n = std::disk::add_partition(info, parts, 0, "Files");
+if (n > 0 and std::disk::write_table(1, parts) >= 0)
+    std::disk::format(std::disk::partition_name(1, cast<u32>(n)), "Files");
+```
+
+# Formatting
+
+@ std::disk::format: A new, empty file system in a partition
+
+```ds
+sub format(var source: const ref std::String, var label: const ref std::String, var block_size: u32 = 0, var bytes_per_inode: u32 = 0) -> i32
+```
+
+DFS, in `disk1p2` or `label:<text>`, which loses everything it has. `label`: the file system's, up to 16 bytes. `block_size`: 512, 1024, 2048 or 4096 bytes (0: 4096); small ones waste less with many small files. `bytes_per_inode`: room for one file or directory for each so many bytes, from 128 on (0: 16384). `Busy`: it is mounted. `Invalid`: it is too small.
+
+# Raw access
+
+@ std::disk::read: Bytes of the disk itself
+
+```ds
+inline sub read(var disk: u32, var address: u32, var buffer: void*, var size: u32) -> i32
+inline sub write(var disk: u32, var address: u32, var data: const void*, var size: u32) -> i32
+```
+
+`size` bytes from `address` (from the disk's start): the disk below the partitions and files. `size`, or an error; `InvalidArgument`: it hasn't got all of them. `write`: what was there is lost, without asking. `Busy`: a mounted partition has some of these bytes. `InvalidArgument`: also the partition table ([[std::disk::write_table]] writes it).
+
+@ std::disk::write: Writes bytes of the disk itself
+
+See [[std::disk::read]].
+
+# Names and ids
+
+@ std::disk::partition_name: disk1p2
+
+```ds
+sub partition_name(var disk: u32, var number: u32) -> std::String
+sub parse_name(var name: const ref std::String, var disk: ref u32, var number: ref u32) -> i32
+```
+
+`parse_name`: `disk1` is 1 and 0, `disk1p2` 1 and 2, and a `label:Files` that there is. `NoPartition`: it is none of these. (Whether there is such a disk is another question: [[std::disk::get_info]].)
+
+@ std::disk::parse_name: A disk's or partition's name to numbers
+
+See [[std::disk::partition_name]].
+
+@ std::disk::parse_digits: Digits in a text
+
+```ds
+sub parse_digits(var text: const ref std::String, var i: ref u32, var out: ref u32) -> bool
+```
+
+The decimal number at `text[i]` (up to 3 digits) into `out`, with `i` moved past it. `false`: there are no digits there.
+
+@ std::disk::Uid: A partition's own id
+
+```ds
+struct Uid {
+    var bytes: u8[16];
+    readonly sub is_set() -> bool;
+    readonly sub equals(var other: const ref Uid) -> bool;
+};
+```
+
+16 random bytes, made with the partition. It stays when disks come in another order, so boot entries name partitions by it. All 0 or all 0xFF: none (a table from before DPT 0.4). As text: `3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24`.
+
+@ std::disk::Uid::is_set: Whether it is an id
+
+See [[std::disk::Uid]].
+
+@ std::disk::Uid::equals: Whether two ids are the same
+
+See [[std::disk::Uid]].
+
+@ std::disk::uid_text: A uid as text
+
+```ds
+sub uid_text(var uid: const ref Uid) -> std::String
+sub parse_uid(var text: const ref std::String, var out: ref Uid) -> bool
+```
+
+`3f2a9c1e-0b7d-4e21-9a6c-5d0f8e7b1a24`; `""` for none. `parse_uid`: the dashes may be left out, letters in either case. `false`: it isn't one.
+
+@ std::disk::parse_uid: A text to a uid
+
+See [[std::disk::uid_text]].

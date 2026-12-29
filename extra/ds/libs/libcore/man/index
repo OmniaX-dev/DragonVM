@@ -1,0 +1,4 @@
+p	libcore	libcore.man		library	The base library: strings, containers, math, 64-bit numbers, dates, formatting, the heap, the error codes
+h	libcore	libcore.man	libcore	library	The base library: strings, containers, math, 64-bit numbers, dates, formatting, the heap, the error codes
+h	What is in it	libcore.man	what-is-in-it	library	The base library: strings, containers, math, 64-bit numbers, dates, formatting, the heap, the error codes
+h	The allocators	libcore.man	the-allocators	library	The base library: strings, containers, math, 64-bit numbers, dates, formatting, the heap, the error codes

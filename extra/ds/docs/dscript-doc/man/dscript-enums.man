@@ -1,0 +1,31 @@
+name: dscript-enums
+section: language
+summary: DScript: Enums
+aliases: enum
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-aliases, dscript-namespaces
+---
+
+An enum gives names to a set of related integer constants. Its members are written `Enum.Member`, and each member's value is the previous one plus one, unless you give it a value explicitly.
+
+```ds
+enum Color { Red, Green = 5, Blue }         // Red == 0, Green == 5, Blue == 6
+enum Kind: u8 { Command, Data = 0x80 }      // a typed enum: its values are u8s
+
+var c: Color = Color.Blue;
+var k: Kind = Kind.Data;
+```
+
+
+## An enum is its integer type
+
+In DScript an enum is not a separate type that needs casts to convert: it is its integer type, `i32` by default, or the type you give after a colon (`enum E: u16 { ... }`, one of `i8`, `i16`, `i32`, `u8`, `u16` and `u32`). Every member's value must fit that type. Because of this, enum members and integers mix freely in both directions: you can store an enum member in an integer, pass an integer where an enum is expected, and use enum members as [[dscript-switch|switch]] cases on an integer, without writing a single cast.
+
+
+## Typed enums and sizes
+
+Giving an enum a type also decides its size: a variable, field or array element of type `Kind` above takes one byte. That's useful when enums are part of binary formats or tightly packed structs.
+
+
+## Enums in namespaces and structs
+
+An enum declared in a namespace or in a struct is named from there: `Gfx::Color.Red` or `List::Kind.Empty` from outside, and just `Kind.Empty` inside the struct. Declaring it `priv enum` in a struct makes it usable only by that struct.

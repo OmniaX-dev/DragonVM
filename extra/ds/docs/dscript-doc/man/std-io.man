@@ -1,0 +1,293 @@
+name: std::io
+section: library
+summary: Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+aliases: stdio, std::tty, println, io
+see: std::format, std::fs, std::console, std::input, std::String
+---
+
+# std::out, std::err and std::in
+
+Every process starts with three fds: 0 its input, 1 its output and 2 its errors. They're the terminal (`/dev/tty`), unless its parent gave others ([[std::Stdio]]: a file, a pipe). libstd wraps them:
+
+```ds
+var in: InputStream(0);
+var out: OutputStream(1);
+var err: OutputStream(2);
+```
+
+```ds
+#import("libstd")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    std::out.print("Hello, ").print(argv[0]).println("!");
+    std::out.fg(std::video::Colors.Lime).print("ok").fg(std::video::Colors.White).nl();
+    std::out.print(3.14159, 2).nl();                     // 3.14
+    var text: std::String;
+    text.addf("{} of {} done", 3, 10);                   // std::format's formats
+    std::out.println(text);
+
+    var line: std::String;
+    std::out.print("Your name? ");
+    if (std::in.read_line(line) < 0)                     // Ctrl+D: the end
+        return 1;
+    std::out.print("Hi, ").println(line);
+    return 0;
+}
+```
+
+@ std::out: The program's output: fd 1
+
+An [[std::OutputStream]] on fd 1.
+
+@ std::err: The program's errors: fd 2
+
+An [[std::OutputStream]] on fd 2. For errors and messages, so that a program's output into a file or a pipe stays its output: `std::err.print(path).print(": ").println(std::error_name(r))`.
+
+@ std::in: The program's input: fd 0
+
+An [[std::InputStream]] on fd 0.
+
+@ std::print: A text on stdout
+
+```ds
+sub print(var text: const ref std::String, var nl: bool = true) -> i32
+```
+
+And a new line, unless `nl` is `false`. 0, or the error.
+
+# OutputStream
+
+@ std::OutputStream: Text to an fd
+
+```ds
+struct OutputStream {
+    sub new(var fd: i32);
+};
+```
+
+`print` returns the stream, so calls chain. A write that fails doesn't stop the chain: [[std::OutputStream::error]] is the first one that failed (`NoSpace` when stdout is a file on a full disk).
+
+```ds
+var log: std::OutputStream(std::fs::open("/var/log/app", std::fs::OpenMode.Append));
+log.print("started at ").println(std::time::now().toString());
+```
+
+@ std::OutputStream::print: Text or a number
+
+```ds
+sub print(var text: const ref std::String) -> ref OutputStream
+sub print(var c: u8) -> ref OutputStream                  // a character
+sub print(var n: u32) -> ref OutputStream                 // in decimal; also i32, U64, I64
+sub print(var f: f32, var decimals: u32 = 6) -> ref OutputStream
+```
+
+A `u8` is a character: `print('x')`. A number of another type is converted to one of these (`print(cast<u32>(n))`).
+
+@ std::OutputStream::println: A text and a new line
+
+```ds
+sub println(var text: const ref std::String) -> ref OutputStream
+sub nl() -> ref OutputStream
+```
+
+The text and its `'\n'` in one write, so that a line of another process can't come between them. `nl`: only the new line.
+
+@ std::OutputStream::nl: A new line
+
+See [[std::OutputStream::println]].
+
+@ std::OutputStream::write: Bytes, all of them
+
+```ds
+sub write(var data: const void*, var size: u32) -> ref OutputStream
+```
+
+As they are: a file's contents to stdout (`cat`).
+
+@ std::OutputStream::fg: The terminal's text color from here on
+
+```ds
+sub fg(var color: u8) -> ref OutputStream
+sub bg(var color: u8) -> ref OutputStream
+```
+
+[[std::video::Colors]]; nothing happens when the fd isn't a terminal (a file, a pipe), so the colors don't end up in them. They stay after the program ends: set them back.
+
+@ std::OutputStream::bg: The terminal's background color from here on
+
+See [[std::OutputStream::fg]].
+
+@ std::OutputStream::is_tty: Whether the fd is the terminal
+
+```ds
+inline sub is_tty() -> bool
+inline sub fd() -> i32
+```
+
+`man` prints when stdout isn't the terminal, and pages when it is.
+
+@ std::OutputStream::fd: Its fd
+
+See [[std::OutputStream::is_tty]].
+
+@ std::OutputStream::error: The first write that failed
+
+```ds
+inline sub error() -> i32
+inline sub clear_error()
+```
+
+[[std::Ok]]: none. `clear_error` forgets it.
+
+@ std::OutputStream::clear_error: Forgets the error
+
+See [[std::OutputStream::error]].
+
+# InputStream
+
+@ std::InputStream: Lines from an fd
+
+```ds
+struct InputStream {
+    sub new(var fd: i32);
+};
+```
+
+It reads ahead: what it has taken isn't there for `std::fs::read` any more, so read an fd one way or the other.
+
+@ std::InputStream::read_line: The next line
+
+```ds
+sub read_line(var out: ref std::String) -> i32
+```
+
+Into `out` (its old text replaced), without its `'\n'` (nor `"\r\n"`): its length, or an error. `FileErrors.EndOfFile`: there is no more (Ctrl+D on an empty line at the terminal).
+
+```ds
+var line: std::String;
+while (std::in.read_line(line) >= 0)        // every line, to the end
+    count++;
+```
+
+@ std::InputStream::is_tty: Whether the fd is the terminal
+
+```ds
+inline sub is_tty() -> bool
+inline sub fd() -> i32
+```
+
+@ std::InputStream::fd: Its fd
+
+See [[std::InputStream::is_tty]].
+
+# The terminal
+
+`/dev/tty` is the terminal: text on the screen, and lines typed at the keyboard. Every process starts with it as fds 0, 1 and 2, unless it was spawned with others.
+
+- **Writing** prints at the cursor: `'\n'` a new row, `'\r'` the row's start, `'\b'` a cell back, `'\t'` to the next multiple of 8. Any process may, in the foreground or not.
+- **Reading** waits for a line and gives it with its `'\n'` (the rest of it next time, when it's longer than the buffer). 0 bytes: Ctrl+D was pressed on an empty line, the end. Only the foreground process gets lines: another one waits until it is the foreground.
+- While the foreground process shows frames ([[std::video]]), the text is covered; it is back when that process ends.
+
+For keys one at a time (and the mouse), not lines: [[std::input]]. For a screen of its own: [[std::console]].
+
+@ std::tty::is_tty: Whether an fd is the terminal
+
+```ds
+sub is_tty(var fd: i32) -> bool
+```
+
+@ std::tty::get_info: The terminal's size, cursor and colors
+
+```ds
+inline sub get_info(var fd: i32, var out: ref std::tty::Info) -> i32
+```
+
+On any fd that is `/dev/tty` (another: `NotSupported`). 0, or an error.
+
+@ std::tty::Info: The terminal's size, cursor and colors
+
+```ds
+struct Info {
+    var columns: u32;
+    var rows: u32;
+    var cursor_x: u32;          // (columns: the next character starts a new row)
+    var cursor_y: u32;
+    var foreground: u8;
+    var background: u8;
+    var cursor_shown: u8;
+    var reserved: u8;
+};
+```
+
+@ std::tty::clear: Clears the terminal
+
+```ds
+inline sub clear(var fd: i32) -> i32
+```
+
+With its colors; the cursor goes to 0, 0.
+
+@ std::tty::set_colors: The colors of the text from here on
+
+```ds
+inline sub set_colors(var fd: i32, var fg: u8, var bg: u8 = SameColor) -> i32
+```
+
+[[std::video::Colors]]. `std::tty::SameColor` (0xFF): that one doesn't change.
+
+@ std::tty::SameColor: A color that stays as it is
+
+See [[std::tty::set_colors]].
+
+@ std::tty::set_cursor: Where the text goes on
+
+```ds
+inline sub set_cursor(var fd: i32, var x: u32, var y: u32) -> i32
+inline sub show_cursor(var fd: i32, var shown: bool) -> i32
+```
+
+`show_cursor`: whether the cursor is shown (it always is while a line is typed).
+
+@ std::tty::show_cursor: Shows or hides the cursor
+
+See [[std::tty::set_cursor]].
+
+@ std::tty::Commands: The terminal's Ioctl commands
+
+| Command | Value | Argument |
+|---|---|---|
+| `GetInfo` | 0x01 | an `Info*` |
+| `Clear` | 0x02 | with the colors; the cursor at 0, 0 |
+| `SetColors` | 0x03 | `fg \| (bg << 8)` (SameColor: as it is) |
+| `SetCursor` | 0x04 | `x \| (y << 16)` |
+| `ShowCursor` | 0x05 | 1 shown, 0 not |
+
+For `std::fs::ioctl(fd, command, arg)`; the subs above call it.
+
+# System calls
+
+The kernel's calls, under everything libstd does. A program rarely needs them itself: each has a sub (`std::fs::open`, `std::spawn`...).
+
+@ std::syscall4: A system call with up to 4 arguments
+
+```ds
+sub syscall4(var function: u32, var a: u32 = 0, var b: u32 = 0, var c: u32 = 0, var d: u32 = 0) -> i32
+```
+
+The arguments go in R8, R7, R6 and R5 (the unused ones are 0), and the result comes in RV: 0 or more a value (an fd, a count, a pid), less than 0 an error. Pointers and strings go as `cast<u32>(p)`. The typed wrappers are one line on top of it:
+
+```ds
+return syscall4(SystemCalls.Open, cast<u32>(path), mode);
+```
+
+@ std::syscall: A system call with any arguments
+
+```ds
+sub syscall(var function: u32, var out_rv: u32*, ...typed) -> bool
+```
+
+The result in `*out_rv` (null: not wanted). `false`: more than 4 arguments.
+
+@ std::SystemCalls: The kernel's calls, by number
+
+`Exit` 0x0010, `Print` 0x0011, `GetPid` 0x0100, `GetParentPid` 0x0101, `Yield` 0x0102, `Spawn` 0x0103, `Wait` 0x0104, `Sleep` 0x0105, `Kill` 0x0106, `Stop` 0x0107, `Resume` 0x0108, `GetCwd` 0x0109, `SetCwd` 0x010A, `GetEnv` 0x010B, `SetEnv` 0x010C, `GetIds` 0x010D, `SetIds` 0x010E, `SetGroups` 0x010F, `SetUmask` 0x0110, `ProcessIds` 0x0111, `AllocPages` 0x0200, `FreePages` 0x0201, `ReadKey` 0x0300, `ReadInput` 0x0301, `Open` 0x0400, `Close` 0x0401, `Read` 0x0402, `Write` 0x0403, `Seek` 0x0404, `Truncate` 0x0405, `FStat` 0x0406, `Stat` 0x0407, `Ioctl` 0x0408, `Pipe` 0x0409, `OpenDir` 0x0500, `ReadDir` 0x0501, `MakeDir` 0x0502, `Remove` 0x0503, `Rename` 0x0504, `Link` 0x0505, `StatFs` 0x0506, `SetAttributes` 0x0507, `Mount` 0x0508, `Unmount` 0x0509, `MountInfo` 0x050A, `PartitionInfo` 0x050B, `SetOwner` 0x050C, `SysInfo` 0x0600, `ProcessList` 0x0601, `Restart` 0x0602, `NetOpen` 0x0700, `HashOpen` 0x0800, `Verify` 0x0801, `ClipboardCopy` 0x0900, `ClipboardFetch` 0x0901, `ClipboardPaste` 0x0902, `DiskInfo` 0x0A00, `ReadTable` 0x0A01, `WriteTable` 0x0A02, `Format` 0x0A03, `SetBootDisk` 0x0A04, `DiskRead` 0x0A05, `DiskWrite` 0x0A06, `HostOpen` 0x0B00, `ThreadStart` 0x0C00, `ThreadExit` 0x0C01, `ThreadJoin` 0x0C02, `ThreadDetach` 0x0C03, `ThreadId` 0x0C04, `FutexWait` 0x0C05, `FutexWake` 0x0C06, `Atomic` 0x0C07, `Random` 0x1000, `RandomF32` 0x1001, `SeedRandom` 0x1002, `RandomEntropy` 0x1003, `TimeMillis` 0x1100, `TimeCycles` 0x1101, `TimeUnix` 0x1102.

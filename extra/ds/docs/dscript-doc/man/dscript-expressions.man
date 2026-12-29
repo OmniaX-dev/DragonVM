@@ -1,0 +1,52 @@
+name: dscript-expressions
+section: language
+summary: DScript: Operators and expressions
+aliases: operators-precedence
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases
+---
+
+DScript has C's operators with C's precedence, so expressions read and evaluate the way a C programmer expects. In addition, the words `and`, `or` and `not` can be used for `&&`, `||` and `!`, which some find easier to read in long conditions.
+
+| Precedence (high to low) | Operators |
+|---|---|
+| postfix | `a(b)` `a[i]` `s.f` `p->f` `x++` `x--` |
+| unary | `-` `!` `not` `~` `*` `&` `++x` `--x` `cast<T>()` `sizeof` |
+| multiplicative | `*` `/` `%` |
+| additive | `+` `-` |
+| shift | `<<` `>>` |
+| comparison | `<` `<=` `>` `>=` |
+| equality | `==` `!=` |
+| bitwise | `&`, then `^`, then `\|` |
+| logical | `&&` / `and`, then `\|\|` / `or` |
+| conditional | `?:` |
+| assignment | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` |
+
+
+## How integer arithmetic works
+
+Integer arithmetic is done on 32 bits. Before an operation, smaller integers are widened to 32 bits (`i8` and `i16` keep their sign, unsigned types are zero-extended), and the result is a `u32` if either operand is a `u32`, an `i32` otherwise. When the result is stored into a smaller type, it is truncated to fit. Division, remainder, right shift and comparisons are unsigned when the operands are `u32` (or pointers), and signed otherwise, so the type of your operands decides how negative values behave.
+
+
+## Logical operators short-circuit
+
+`&&` and `||` (and their word forms `and` and `or`) evaluate their right side only when needed: in `p != null && p->ready`, the second part runs only if `p` isn't null. This is why they can't be overloaded for structs: an overloaded operator would always evaluate both sides.
+
+
+## sizeof
+
+`sizeof(x)` gives the size in bytes of a type or of a value's type, and `sizeof<T>` is another way to write it for types. Both are `u32` compile-time constants, so they can be used in array sizes and other constants.
+
+
+## Casts
+
+DScript has four casts: `cast<T>(v)` for ordinary conversions, `bitcast<T>(v)` to reinterpret the bits of a value, `static_cast<T>(v)` for conversions within a class hierarchy, and `dynamic_cast<T*>(p)` for checked conversions down a hierarchy. See [[dscript-conversions|Conversions and casts]].
+
+
+## Operators on structs
+
+Structs can be assigned and passed by value, and with [[dscript-operators|operator overloading]] any of the operators above (except the logical ones, `&` and `?:`) can be given a meaning for a struct or class.
+
+
+## Ranges
+
+`a..b` describes the numbers from `a` up to `b - 1`. It isn't a general expression, but it appears in [[dscript-for-in|for-in loops]] and in [[dscript-switch|switch]] cases.

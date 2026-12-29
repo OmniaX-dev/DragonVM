@@ -1,0 +1,47 @@
+name: dscript-types
+section: language
+summary: DScript: Types
+aliases: i8, u8, i16, u16, i32, u32, f32, bool
+see: dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases, dscript-namespaces
+---
+
+DScript's built-in types are the ones you know from C, with one important difference: their sizes are fixed and the same everywhere. An `i32` is always 4 bytes and a pointer is always 4 bytes, so a struct's layout never depends on the machine you compile for.
+
+Structs are also packed: a struct's size is exactly the sum of its fields' sizes, with no padding inserted between them. That makes structs suitable for describing binary formats and hardware registers directly, without compiler-specific attributes.
+
+| Type | Size | What it is |
+|---|---|---|
+| `i8` `u8` `i16` `u16` `i32` `u32` | 1, 2, 4 | signed and unsigned integers |
+| `f32` | 4 | an IEEE 754 single precision float |
+| `bool` | 1 | `true` or `false` |
+| `T*` | 4 | a pointer to a `T` (`void*` points to anything) |
+| `string` | 4 | the same type as `const u8*`: zero-terminated text to read |
+| `T[N]` | N x size of T | an array of N elements |
+| `struct` / `class` | the sum of its fields | see [[dscript-structs\|Structs]] and [[dscript-classes\|Classes]] |
+| `sub(T1, T2) -> R` | 4 | a pointer to a sub |
+| enums | their integer type's | `i32` unless given: `enum Kind: u8 { ... }` |
+
+
+## Other names for the built-in types
+
+For familiarity, a few other names are accepted: `char` is `u8`, `int` is `i32`, `uint` is `u32`, and `float` is `f32`. They are exactly the same types, not new ones, and you can mix them freely. To give your own names to types, use [[dscript-aliases|aliases]].
+
+
+## Arrays whose size comes from their value
+
+When a declaration has a value, an array type can leave its size out and take it from the value: `{ 1, 2, 3 }` makes an array of 3 elements, and `"text"` makes an array of 5 bytes (the four characters plus the terminating zero). This saves counting by hand and keeps the size right when the value changes. See [[dscript-arrays|Arrays and initializers]].
+
+
+## Strings are pointers
+
+`string` is not a separate string type: it is another name for `const u8*`, a pointer to zero-terminated bytes that it only reads, like `const char*` in C. A string literal gives such a pointer to text stored in the program, so the text can't be changed through it. A `u8*` (a buffer) converts to `string` for reading; a sub that writes text takes a `u8*` and returns it as a `u8*` (`strcpy`, `itoa`), so its result can be written further. Higher-level string types can be written as classes (with [[dscript-implicit-conversions|implicit conversions]] from `string`), but the language itself only knows the pointer.
+
+
+## Nameless structs as types
+
+`struct { fields }` is a complete type that can be used wherever a type goes, without declaring a name for it first, for example `var cursor: struct { var x: i32; var y: i32; };`. Each such struct is its own type. See [[dscript-nested-structs|Nested and nameless structs]].
+
+
+## Types computed while compiling
+
+A few type forms are computed by the compiler: `value_type(expr)` is the type of a value, and `base_type(T)` and `absolute_base_type(T)` find the classes a class extends. They are mostly useful in templates; see [[dscript-type-functions|Type functions]].

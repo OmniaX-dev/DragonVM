@@ -1,0 +1,343 @@
+name: libgfx
+section: library
+summary: Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+aliases: gfx, pixel-mode
+see: gfx::Painter, gfx-batches, gfx-shaders, libimg, std::video, std::gpu, gfxdemo
+---
+
+# libgfx
+
+libgfx draws pixels: a program's own frames on the screen ([[gfx::Screen]]), surfaces in its memory ([[gfx::Surface]]) that the CPU writes at once, and the video card's GPU, which draws in them with a [[gfx::Painter]]: shapes, copies, text, triangles with textures and depth, and shaders ([[gfx-shaders]]). Its package (`arc -i libgfx`) has `/lib/libgfx.drl` and `.dlib`. [[libimg]] reads pictures in the common formats into its surfaces.
+
+```ds
+#import("libgfx")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var screen: gfx::Screen;
+    if (screen.open() < 0)                            // the machine's size, ARGB32, two frames
+        return 1;
+    var painter: gfx::Painter;
+    for (var frame: u32 = 0; frame < 600; frame++) {
+        painter.begin(screen.back());                 // what is drawn on: the frame not shown
+        painter.clear(gfx::rgb(16, 24, 48)).fill_rect(20 + cast<i32>(frame), 20, 200, 100, gfx::Colors.Red);
+        painter.text(30, 40, "Hello", gfx::Colors.White);
+        painter.submit();                             // to the GPU
+        screen.present();                             // shown at the next screen redraw
+    }
+    return 0;
+}
+```
+
+The screen shows the pixels while the program is in the foreground; the text is back when it ends (or is suspended), and its pixels when it's in the foreground again. The GPU's commands run after `submit()` returns (on a thread of the host's): [[gfx::Painter::wait]] before the CPU reads what they drew. The GPU reads the lists where they are and checks everything they use: a surface has to be the program's own memory (`wait()` returns the first error). A machine without a GPU: [[gfx::Screen::open]] says `NotSupported`; a surface still works (it's only memory).
+
+| Page | |
+|---|---|
+| [[gfx::Painter]] | the GPU's commands: shapes, copies, text, triangles, depth, shaders |
+| [[gfx-batches]] | surface tables, many rectangles or sprites with one command, textures and triangles |
+| [[gfx-shaders]] | the GPU's own programs: `shader` subs, `.dsh` files, buffers |
+| [[std::gpu]] | the commands themselves, for a list of the program's own |
+
+# The screen
+
+@ gfx::Screen: The pixel mode for this program, and its frames
+
+```ds
+struct Screen {
+    sub new();
+    sub del();
+};
+```
+
+Frames of its own ([[gfx::Surface]]s), one of them on the screen while the program is in the foreground. With two (the usual), draw into `back()` and `present()`: it is shown at the next screen redraw, and the other one becomes `back()`. With one, the frame drawn in is the one on the screen (`present()` isn't needed, but shows it again). Destroyed, it closes.
+
+@ gfx::Screen::open: The pixel mode, at a size and format
+
+```ds
+sub open(var width: u32 = 0, var height: u32 = 0, var format: u32 = Format.ARGB32, var frames: u32 = 2) -> i32
+sub close()
+readonly inline sub is_open() -> bool
+```
+
+`width` x `height` (0: the machine's size), in `format` ([[gfx::Format]]), with `frames` frames (1 or 2), shown at once (black). Errors: `NotSupported` (the machine has no GPU), `InvalidArgument` (a size the card doesn't have: 16 x 16 to the largest), `NoMemory`. In the background it's shown when the program is the foreground one (the shell's `fg`). `close`: the text back (unless another frame of the program's is shown), the frames freed.
+
+@ gfx::Screen::close: The text back, the frames freed
+
+See [[gfx::Screen::open]].
+
+@ gfx::Screen::is_open: Whether the pixel mode is open
+
+See [[gfx::Screen::open]].
+
+@ gfx::Screen::width: The frames' size
+
+```ds
+readonly inline sub width() -> u32
+readonly inline sub height() -> u32
+readonly inline sub format() -> u32
+readonly inline sub max_width() -> u32
+readonly inline sub max_height() -> u32
+readonly inline sub fd() -> i32
+```
+
+`max_width`, `max_height`: the largest the card has. `fd`: its `/dev/video` ([[std::video]]).
+
+@ gfx::Screen::height: The frames' height
+
+See [[gfx::Screen::width]].
+
+@ gfx::Screen::format: The frames' format
+
+See [[gfx::Screen::width]].
+
+@ gfx::Screen::max_width: The largest width the card has
+
+See [[gfx::Screen::width]].
+
+@ gfx::Screen::max_height: The largest height the card has
+
+See [[gfx::Screen::width]].
+
+@ gfx::Screen::fd: Its /dev/video
+
+See [[gfx::Screen::width]].
+
+@ gfx::Screen::back: The frame to draw in
+
+```ds
+inline sub back() -> ref Surface
+inline sub front() -> ref Surface
+```
+
+`back`: the one not shown (one frame: the one shown). `front`: the one on the screen.
+
+@ gfx::Screen::front: The frame on the screen
+
+See [[gfx::Screen::back]].
+
+@ gfx::Screen::present: back() on the screen
+
+```ds
+sub present(var wait: bool = true) -> i32
+inline sub wait_vsync() -> i32
+```
+
+At the next redraw, after the GPU's work that was submitted before; the other frame is `back()` now. `wait`: until it's shown, so that `back()` is free to draw in (without it, the next `present()` can come before the screen has changed). `wait_vsync`: until the next screen redraw.
+
+@ gfx::Screen::wait_vsync: Until the next screen redraw
+
+See [[gfx::Screen::present]].
+
+@ gfx::Screen::set_palette: An Indexed8 screen's colors
+
+```ds
+sub set_palette(var colors: const ref std::Vector<u32>, var first: u32 = 0) -> i32
+sub reset_palette() -> i32
+```
+
+`0xAARRGGBB`; `colors[0]` is number `first`, the others as they were (at first the default ones: [[std::video::default_color]]). On the screen at once. `reset_palette`: the default palette again.
+
+@ gfx::Screen::reset_palette: The default palette again
+
+See [[gfx::Screen::set_palette]].
+
+# Surfaces
+
+@ gfx::Surface: Pixels in the program's memory
+
+```ds
+struct Surface {
+    sub new();
+    sub del();
+};
+```
+
+In pages of their own, freed when it's destroyed, once the GPU is done with them. The CPU reads and writes them at once (`set_pixel`, `row`); the GPU draws in them with a [[gfx::Painter]]. Not copied: pass it by `ref`.
+
+```ds
+var sprite: gfx::Surface;
+sprite.create(16, 16);
+for (var y: u32 = 0; y < 16; y++) {
+    var p = cast<u32*>(sprite.row(y));
+    for (var x: u32 = 0; x < 16; x++)
+        p[x] = gfx::rgb(cast<u8>(x * 16), cast<u8>(y * 16), 128);
+}
+painter.draw(sprite, 100, 100);
+```
+
+@ gfx::Surface::create: width x height pixels of a format
+
+```ds
+sub create(var width: u32, var height: u32, var format: u32 = Format.ARGB32) -> i32
+sub destroy()
+readonly inline sub valid() -> bool
+```
+
+1 to 16384 each, all 0 (black, or color 0). An error: `InvalidArgument`, `NoMemory`. `destroy`: freed (once the GPU is done with them).
+
+@ gfx::Surface::destroy: Frees its pixels
+
+See [[gfx::Surface::create]].
+
+@ gfx::Surface::valid: Whether it has pixels
+
+See [[gfx::Surface::create]].
+
+@ gfx::Surface::width: Its size
+
+```ds
+readonly inline sub width() -> u32
+readonly inline sub height() -> u32
+readonly inline sub format() -> u32
+readonly inline sub pitch() -> u32
+readonly inline sub address() -> u32
+readonly inline sub size() -> u32
+```
+
+`pitch`: bytes from a row to the next. `address`: its first pixel's. `size`: its bytes.
+
+@ gfx::Surface::height: Its height
+
+See [[gfx::Surface::width]].
+
+@ gfx::Surface::format: Its format
+
+See [[gfx::Surface::width]].
+
+@ gfx::Surface::pitch: Bytes from a row to the next
+
+See [[gfx::Surface::width]].
+
+@ gfx::Surface::address: Its first pixel's address
+
+See [[gfx::Surface::width]].
+
+@ gfx::Surface::size: Its bytes
+
+See [[gfx::Surface::width]].
+
+@ gfx::Surface::row: A row's first pixel
+
+```ds
+inline sub row(var y: u32) -> u8*
+```
+
+For loops that write many (`y` below `height()`).
+
+@ gfx::Surface::set_pixel: One pixel
+
+```ds
+sub set_pixel(var x: i32, var y: i32, var color: u32)
+readonly sub get_pixel(var x: i32, var y: i32) -> u32
+sub fill(var color: u32)
+```
+
+Outside: nothing, or 0. `fill`: all of it, by the CPU (a Painter's `clear` is faster: the GPU does it).
+
+@ gfx::Surface::get_pixel: One pixel's color
+
+See [[gfx::Surface::set_pixel]].
+
+@ gfx::Surface::fill: All of it, by the CPU
+
+See [[gfx::Surface::set_pixel]].
+
+@ gfx::Format: The pixels' formats
+
+```ds
+enum Format: u32 { Indexed8 = 0, ARGB32 = 1, Depth16 = 2 };
+inline sub bytes_per_pixel(var format: u32) -> u32
+```
+
+`Indexed8`: a byte a pixel, a palette's number ([[gfx::Screen::set_palette]]). `ARGB32`: a word a pixel, `0xAARRGGBB` (the screen ignores A, the GPU blends with it). `Depth16`: a depth surface's 2 bytes a pixel (0 near to `0xFFFF` far: [[gfx::Painter::depth]]), which isn't shown or drawn on.
+
+@ gfx::bytes_per_pixel: A format's bytes a pixel
+
+See [[gfx::Format]].
+
+# Colors
+
+@ gfx::rgb: An opaque color
+
+```ds
+inline sub rgb(var r: u8, var g: u8, var b: u8) -> u32
+inline sub argb(var a: u8, var r: u8, var g: u8, var b: u8) -> u32
+inline sub with_alpha(var color: u32, var a: u8) -> u32
+```
+
+`0xAARRGGBB`. `with_alpha`: the same color with another alpha (0: transparent, 255: opaque).
+
+@ gfx::argb: A color with its alpha
+
+See [[gfx::rgb]].
+
+@ gfx::with_alpha: The same color with another alpha
+
+See [[gfx::rgb]].
+
+@ gfx::Colors: Some colors
+
+| Member | Value |
+|---|---|
+| `Transparent` | 0x00000000 |
+| `Black` | 0xFF000000 |
+| `White` | 0xFFFFFFFF |
+| `Gray` | 0xFF808080 |
+| `DarkGray` | 0xFF404040 |
+| `Red` | 0xFFE04040 |
+| `Green` | 0xFF40C060 |
+| `Blue` | 0xFF4070E0 |
+| `Yellow` | 0xFFF0D040 |
+| `Orange` | 0xFFF09030 |
+| `Cyan` | 0xFF40D0E0 |
+| `Magenta` | 0xFFD050D0 |
+
+@ gfx::FontWidth: The screen's font: a character's cell is 11 x 26
+
+```ds
+const FontWidth: u32 = 11;
+const FontHeight: u32 = 26;
+```
+
+The text modes' own font, what [[gfx::Painter::text]] draws with unless it's given another.
+
+@ gfx::FontHeight: The screen's font's cell height: 26
+
+See [[gfx::FontWidth]].
+
+# Pictures
+
+@ gfx::load_image: A QOI picture as a surface
+
+```ds
+sub load_image(var path: const ref std::String, var surface: ref Surface) -> i32
+sub decode_qoi(var bytes: const ref std::Vector<u8>, var surface: ref Surface) -> i32
+```
+
+QOI ("the Quite OK Image format", qoiformat.org) is lossless and about as small as PNG, but a few operations a pixel to read (a 256 x 256 picture: a fraction of a second at 12 MHz). `dtools image sprite.png sprite.qoi` makes one on the host; [[libimg]] reads the other formats. `ARGB32`, its size. `Ok`, or an error: the file's, `InvalidArgument` (not a QOI file, or a broken one), `NoMemory`; then the surface is empty. `decode_qoi`: a whole file's bytes.
+
+@ gfx::decode_qoi: QOI bytes as a surface
+
+See [[gfx::load_image]].
+
+@ gfx::QoiMagic: QOI's numbers
+
+```ds
+const QoiMagic: u32 = 0x716F6966;      // "qoif"
+const QoiHeaderBytes: u32 = 14;
+const QoiMaxSide: u32 = 16384;
+inline sub qoi_word(var p: const u8*) -> u32
+```
+
+`qoi_word`: a big-endian word.
+
+@ gfx::QoiHeaderBytes: A QOI header's bytes: 14
+
+See [[gfx::QoiMagic]].
+
+@ gfx::QoiMaxSide: The largest QOI picture's side: 16384
+
+See [[gfx::QoiMagic]].
+
+@ gfx::qoi_word: A big-endian word
+
+See [[gfx::QoiMagic]].

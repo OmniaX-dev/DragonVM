@@ -1,0 +1,185 @@
+name: std::input
+section: library
+summary: The keyboard and the mouse: read_key, read_char, read_input, key events, modifiers, the key codes
+aliases: input, keyboard, mouse
+see: std::io, std::console, std::video, std::data, dcurses
+---
+
+# Reading input
+
+A program reads keys one at a time (not lines, as [[std::in]] does) with [[std::read_key]], or keys and the mouse together with [[std::read_input]]. Only the foreground process gets them (the one on the screen: [[std::video::set_foreground]]); another one gets `NotPermitted`.
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var e: std::InputEvent;
+    while (std::read_input(e) >= 0) {
+        if (e.kind == std::InputKinds.MousePressed and e.code == std::MouseButtons.Left)
+            std::out.print("click at ").print(e.x).print(", ").print(e.y).nl();
+        else if (e.kind == std::InputKinds.KeyPressed and e.code == std::data::KeyCodes.Escape)
+            break;
+        else if (e.kind == std::InputKinds.Text)
+            std::out.print(cast<u8>(e.code));
+    }
+    return 0;
+}
+```
+
+A key gives three events: **Pressed** (its code: [[std::data::KeyCodes]], for Escape, the arrows, F1...), **Text** (the character it typed, with Shift and Caps Lock applied; not every key types one), and **Released**. Text is what to use for typing, Pressed for everything else.
+
+Ctrl+F1 and Ctrl+F2 are the kernel's ([[std::SystemKeys]]): no program gets them.
+
+# Keys
+
+@ std::read_key: The next key event
+
+```ds
+sub read_key(var out: ref KeyEvent, var wait: bool = true, var kinds: u32 = 0) -> i32
+```
+
+Of these [[std::KeyKinds]] (0: Pressed and Text) into `out`. `wait`: it blocks until one comes; otherwise `SystemErrors.WouldBlock` when there is none. 0, or an error: `NotPermitted` (the process isn't the foreground one), `Interrupted` (the process was suspended while it waited: it calls again, now that it runs).
+
+```ds
+var key: std::KeyEvent;
+if (std::read_key(key) >= 0 and key.kind == std::KeyEventKinds.Pressed and key.has(std::KeyModifiers.Ctrl))
+    shortcut(key.code);
+```
+
+@ std::read_char: The next character typed
+
+```ds
+sub read_char(var wait: bool = true) -> i32
+```
+
+It waits for it (`wait` false: `WouldBlock` when there is none), or an error. "Press a key to go on".
+
+@ std::KeyEvent: A key event
+
+```ds
+struct KeyEvent {
+    var code: u32;          // std::data::KeyCodes (a Text event: the character)
+    var modifiers: u32;     // KeyModifiers
+    var kind: u32;          // KeyEventKinds
+    sub new(var word: u32 = 0);
+};
+```
+
+`new(word)` takes the kernel's word apart: bits 0-15 the code, 16-26 the modifiers, 27-28 the kind.
+
+@ std::KeyEvent::has: Whether one of these modifiers was held
+
+```ds
+readonly inline sub has(var modifiers: u32) -> bool
+```
+
+Any of them: `has(std::KeyModifiers.Ctrl)` is either Ctrl.
+
+@ std::KeyEventKinds: A key event's kind
+
+| Member | Value | |
+|---|---|---|
+| `Pressed` | 1 | the key went down (and again while it's held, repeating) |
+| `Released` | 2 | it went up |
+| `Text` | 3 | the character it typed (Shift and Caps Lock applied) |
+
+@ std::KeyKinds: The key events read_key gives
+
+| Member | Value |
+|---|---|
+| `Pressed` | 0x02 |
+| `Released` | 0x04 |
+| `Text` | 0x08 |
+| `All` | 0x0E |
+
+The others are dropped. 0: Pressed and Text.
+
+@ std::KeyModifiers: The keys held with it
+
+| Member | Value | |
+|---|---|---|
+| `LeftShift` `LeftCtrl` `LeftAlt` `LeftSuper` | 0x001, 0x002, 0x004, 0x008 | |
+| `RightShift` `RightCtrl` `RightAlt` `RightSuper` | 0x010, 0x020, 0x040, 0x080 | |
+| `CapsLock` `NumLock` `ScrollLock` | 0x100, 0x200, 0x400 | on |
+| `Shift` `Ctrl` `Alt` | 0x011, 0x022, 0x044 | either one |
+
+# Keys and the mouse
+
+@ std::read_input: The next key or mouse event
+
+```ds
+sub read_input(var out: ref InputEvent, var wait_ms: i32 = -1, var kinds: u32 = InputWanted.KeysAndMouse) -> i32
+```
+
+In the order they came. `kinds`: [[std::InputWanted]]. `wait_ms`: how long it waits for one (-1: as long as it takes, 0: not at all). 0, or an error: `WouldBlock` (there is none), `NotPermitted` (the process isn't in the foreground). A program that draws in a loop waits 0, or until its next frame.
+
+@ std::InputEvent: A key or mouse event
+
+```ds
+struct InputEvent {
+    var kind: u32;          // InputKinds
+    var code: u32;          // the key (std::data::KeyCodes), the character, the button...
+    var modifiers: u32;     // KeyModifiers: also with the mouse's events
+    var x: u32;             // the mouse's: the character of the screen it was on (column, row)
+    var y: u32;
+};
+```
+
+@ std::InputEvent::is_mouse: Whether it is the mouse's
+
+```ds
+readonly inline sub is_mouse() -> bool
+readonly inline sub has(var modifiers: u32) -> bool
+```
+
+`has`: whether one of these [[std::KeyModifiers]] was held.
+
+@ std::InputEvent::has: Whether one of these modifiers was held
+
+See [[std::InputEvent::is_mouse]].
+
+@ std::InputEvent::is_down: Whether a button is held, while the mouse moves
+
+```ds
+readonly inline sub is_down(var button: u32) -> bool
+```
+
+For `MouseMoved`: whether this [[std::MouseButtons]] button is down (dragging).
+
+@ std::InputEvent::wheel_steps: How far the wheel turned
+
+```ds
+readonly inline sub wheel_steps() -> i32
+```
+
+For `MouseWheel`: more than 0 up (away from the user), less than 0 down.
+
+@ std::InputKinds: An input event's kind
+
+| Member | Value | |
+|---|---|---|
+| `KeyPressed` `KeyReleased` `Text` | 1, 2, 3 | as [[std::KeyEventKinds]] |
+| `MousePressed` | 4 | `code`: the button ([[std::MouseButtons]]) |
+| `MouseReleased` | 5 | |
+| `MouseMoved` | 6 | to another character; `code`: the buttons down ([[std::InputEvent::is_down]]) |
+| `MouseWheel` | 7 | [[std::InputEvent::wheel_steps]] |
+
+@ std::MouseButtons: The mouse's buttons
+
+| Member | Value |
+|---|---|
+| `Left` | 1 |
+| `Right` | 2 |
+| `Middle` | 3 |
+
+@ std::InputWanted: The events read_input gives
+
+| Member | Value | |
+|---|---|---|
+| `Keys` | 0x0A | presses and text |
+| `KeyReleases` | 0x04 | |
+| `MouseButtons` | 0x30 | |
+| `MouseMoves` | 0x40 | |
+| `MouseWheel` | 0x80 | |
+| `Mouse` | 0xF0 | all of the mouse's |
+| `KeysAndMouse` | 0xFA | the default |

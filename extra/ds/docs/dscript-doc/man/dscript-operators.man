@@ -1,0 +1,62 @@
+name: dscript-operators
+section: language
+summary: DScript: Operator overloading
+aliases: operator-overloading
+see: dscript-classes, dscript-virtual, dscript-interfaces, dscript-prot, dscript-class-casts, dscript-destructors
+---
+
+Structs and classes can give a meaning to operators, so that code using them reads naturally: `a + b` for vectors, `a == b` for strings, `m[i]` for containers, `p->x` for smart pointers. An operator is declared as `sub operator<op>(...)`. Inside a struct it's a method whose first operand is `this`; at the top level it's a sub that takes all its operands, which allows forms such as `2 * v` where the struct is on the right.
+
+```ds
+struct Vec {
+    var x: i32; var y: i32;
+    sub operator+(var o: const ref Vec) -> Vec { ... }   // a + b
+    sub operator-() -> Vec { ... }                       // -a
+    readonly sub operator==(var o: Vec) -> bool { ... }  // a == b, and a != b
+    readonly sub operator<(var o: Vec) -> bool { ... }   // a < b, and >, <=, >=
+    sub operator+=(var o: Vec) { ... }                   // a += b
+    sub operator[](var i: u32) -> ref i32 { ... }        // a[i] = 5 works
+    sub operator()(var t: i32) -> i32 { ... }            // a(t)
+}
+sub operator*(var k: i32, var v: Vec) -> Vec { ... }     // 2 * v
+```
+
+
+## Which operators can be overloaded
+
+The arithmetic, bitwise, shift and comparison operators (`+ - * / % & | ^ << >> == != < <= > >=`), the unary `! ~` and `++ --`, the compound assignments, `[]`, `()` and `->`, as well as `=` (see [[dscript-destructors|Destructors, copies and moves]]) and `cast` (see [[dscript-implicit-conversions|Implicit conversions]]). `[]`, `()`, `->`, `=` and `cast` can only be methods. `-`, `+` and `*` with no operand are the unary forms. `&&` and `||` can't be overloaded, because they would lose short-circuit evaluation; `&` (address), `.`, `?:` and `sizeof` keep their built-in meaning too.
+
+
+## Comparisons derived for you
+
+When a struct defines `operator==` but not `operator!=`, `a != b` is computed as `!(a == b)`. When it defines only `operator<`, the other orderings are derived: `a > b` is `b < a`, `a <= b` is `!(b < a)`, and `a >= b` is `!(a < b)`. Compound assignments aren't derived, though: `a += b` requires `operator+=`, so that types can implement it efficiently in place.
+
+
+## ++ and --
+
+`sub operator++()` defines the prefix form `++a`, and `sub operator post++()` defines the postfix form `a++`. They're separate because the postfix form usually has to return the old value.
+
+
+## Smart pointers: -> and *
+
+A struct can behave like a pointer by defining `operator->` and the unary `operator*`:
+
+```ds
+struct Owner {
+    var p: Point*;
+    sub operator->() -> Point* { return this->p; }       // o->x, o->sum()
+    sub operator*() -> ref Point { return *this->p; }    // *o, and *o = v
+}
+```
+
+`operator->()` takes no parameters. When `s->x` is used on a struct value, the compiler calls it and continues with the result; if the result is itself a struct, its own `operator->` is applied, and so on until a pointer is reached.
+
+
+## How an operator is chosen
+
+Operators are chosen like overloaded subs: the candidates are the struct's operators (including inherited ones) and the top-level operators visible from the code or from an operand's namespace, and the best match wins. A parameter of type `T*` or `const T*` takes a struct operand by its address, which avoids copies. A top-level operator must have at least one operand that is a struct, class or interface, so the meaning of operators on built-in types can't be changed.
+
+
+## Operators are subs
+
+Everything that applies to subs applies to operators: they can be `readonly`, `inline`, `constexpr`, `virt` or `override` (an overridden operator called through a pointer runs the object's own version), and they work in interfaces, templates and libraries. They can't be `static`.

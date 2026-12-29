@@ -1,0 +1,829 @@
+name: std::int64
+section: library
+summary: libcore's 64-bit integers, U64 and I64: arithmetic, bits, comparisons and text; the integer limits
+aliases: U64, I64, int64, INT32_MAX
+see: std::math, libcore-text, std::time, std::BitField
+---
+
+# What they are
+
+DragonVM's CPU has 32-bit registers, so libcore's `std::U64` (unsigned) and `std::I64` (signed, two's complement) are structs of two words, `hi` and `lo`, with subs for what the operators would do. They're `constexpr`, so they work in constants too.
+
+```ds
+var bytes: std::U64 = std::U64.new(0);
+bytes.add(file_size);                     // u32s and i32s mix in
+bytes.mul(blocks)->add(1);                // each operation returns the value (a pointer): they chain
+var text: u8[21];
+std::out.println(bytes.str(&text[0]));    // in decimal
+if (bytes.gt(std::U64.new(1, 0)))         // more than 2^32
+    std::out.println("big");
+var half = bytes.new_shr(1);              // new_*: a changed copy; bytes stays as it is
+```
+
+The operations change the value and return a pointer to it, so they chain with `->`. Each has a `new_` twin that returns a changed copy instead: `a.new_add(b)`. `U64`'s also take a `u32` or an `i32` (an `i32` is sign-extended). Division by zero is the CPU's division by zero, as for `u32`.
+
+Both convert to each other by their bits (`std::U64.new(i)`, `std::I64.new(u)`), and a `std::String` adds them in decimal ([[std::String::add]]). The kernel's 64-bit values (the time in milliseconds, a file's size on a big disk) are U64s.
+
+# The limits
+
+@ std::INT32_MAX: The largest i32
+
+| Constant | Value |
+|---|---|
+| `std::INT8_MIN`, `std::INT8_MAX` | -128, 127 |
+| `std::UINT8_MIN`, `std::UINT8_MAX` | 0, 255 |
+| `std::INT16_MIN`, `std::INT16_MAX` | -32768, 32767 |
+| `std::UINT16_MIN`, `std::UINT16_MAX` | 0, 65535 |
+| `std::INT32_MIN`, `std::INT32_MAX` | -2147483648, 2147483647 |
+| `std::UINT32_MIN`, `std::UINT32_MAX` | 0, 4294967295 |
+| `std::INT64_MAX` | 9223372036854775807 (an I64) |
+| `std::UINT64_MAX` | 18446744073709551615 (a U64) |
+
+
+@ std::INT8_MIN: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::INT8_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT8_MIN: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT8_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::INT16_MIN: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::INT16_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT16_MIN: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT16_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::INT32_MIN: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT32_MIN: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT32_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::INT64_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+@ std::UINT64_MAX: An integer limit
+
+See [[std::INT32_MAX]].
+
+# U64
+
+@ std::U64: An unsigned 64-bit integer
+
+```ds
+struct U64 {
+    var hi: u32 = 0;
+    var lo: u32 = 0;
+    sub new(var v: u32);
+    sub new(var v: i32);                 // sign-extended
+    sub new(var hi: u32, var lo: u32);
+    sub new(var o: U64);
+    sub new(var o: I64);                 // its bits
+};
+```
+
+`var a: std::U64;` is 0. `std::U64.new(1, 0)` is 2^32.
+
+@ std::U64::set: Another value
+
+```ds
+inline constexpr sub set(var v: u32) -> U64*     // also i32, (hi, lo), U64, I64
+```
+
+@ std::U64::add: Adds
+
+```ds
+inline constexpr sub add(var o: U64) -> U64*     // also u32, i32
+inline constexpr sub subt(var o: U64) -> U64*
+inline constexpr sub mul(var o: U64) -> U64*
+inline constexpr sub div(var o: U64) -> U64*
+inline constexpr sub mod(var o: U64) -> U64*
+```
+
+Wrapping around at 2^64, as `u32` does at 2^32. `mul` keeps the low 64 bits of the product; `div` and `mod` are unsigned.
+
+@ std::U64::subt: Subtracts
+
+See [[std::U64::add]]. (`sub` is a keyword, hence `subt`.)
+
+@ std::U64::mul: Multiplies
+
+See [[std::U64::add]].
+
+@ std::U64::div: Divides
+
+See [[std::U64::add]].
+
+@ std::U64::mod: The remainder
+
+See [[std::U64::add]].
+
+@ std::U64::divmod: Divides, and keeps the remainder
+
+```ds
+inline constexpr sub divmod(var d: u32, var rem: u32*) -> U64*
+inline constexpr sub divmod(var d: U64, var rem: U64*) -> U64*
+```
+
+The value becomes `this / d`, and `*rem` gets the remainder (`rem` may be the value itself: then it gets the remainder). Writing a number in digits: `n.divmod(10, &digit)` until `n.is_zero()`.
+
+@ std::U64::neg: Its negation
+
+```ds
+inline constexpr sub neg() -> U64*
+inline constexpr sub inc() -> U64*
+inline constexpr sub dec() -> U64*
+```
+
+`neg`: 2^64 minus the value. `inc` and `dec`: one more, one less.
+
+@ std::U64::inc: One more
+
+See [[std::U64::neg]].
+
+@ std::U64::dec: One less
+
+See [[std::U64::neg]].
+
+@ std::U64::min: The smaller of it and another
+
+```ds
+inline constexpr sub min(var o: U64) -> U64*     // also u32, i32
+inline constexpr sub max(var o: U64) -> U64*
+```
+
+@ std::U64::max: The larger of it and another
+
+See [[std::U64::min]].
+
+@ std::U64::band: And with another, bit by bit
+
+```ds
+inline constexpr sub band(var o: U64) -> U64*    // also u32, i32
+inline constexpr sub bor(var o: U64) -> U64*
+inline constexpr sub bxor(var o: U64) -> U64*
+inline constexpr sub bnot() -> U64*
+```
+
+`&`, `|`, `^` and `~`.
+
+@ std::U64::bor: Or with another, bit by bit
+
+See [[std::U64::band]].
+
+@ std::U64::bxor: Exclusive or with another, bit by bit
+
+See [[std::U64::band]].
+
+@ std::U64::bnot: Every bit flipped
+
+See [[std::U64::band]].
+
+@ std::U64::shl: Shifted left
+
+```ds
+inline constexpr sub shl(var n: u32) -> U64*
+inline constexpr sub shr(var n: u32) -> U64*
+inline constexpr sub rol(var n: u32) -> U64*
+inline constexpr sub ror(var n: u32) -> U64*
+```
+
+`shl` and `shr` shift in zeros (`I64`'s `shr` shifts in its sign); `rol` and `ror` rotate.
+
+@ std::U64::shr: Shifted right
+
+See [[std::U64::shl]].
+
+@ std::U64::rol: Rotated left
+
+See [[std::U64::shl]].
+
+@ std::U64::ror: Rotated right
+
+See [[std::U64::shl]].
+
+@ std::U64::bit: Whether bit n is set
+
+```ds
+readonly inline constexpr sub bit(var n: u32) -> bool
+inline constexpr sub setb(var n: u32) -> U64*
+inline constexpr sub clrb(var n: u32) -> U64*
+```
+
+0 is the lowest bit. `setb` sets it, `clrb` clears it.
+
+@ std::U64::setb: Sets bit n
+
+See [[std::U64::bit]].
+
+@ std::U64::clrb: Clears bit n
+
+See [[std::U64::bit]].
+
+@ std::U64::clz: How many zero bits lead
+
+```ds
+readonly inline constexpr sub clz() -> u32
+readonly inline constexpr sub ctz() -> u32
+readonly inline constexpr sub popc() -> u32
+```
+
+`clz`: from the top; `ctz`: from the bottom (both 64 for 0). `popc`: how many bits are set.
+
+@ std::U64::ctz: How many zero bits trail
+
+See [[std::U64::clz]].
+
+@ std::U64::popc: How many bits are set
+
+See [[std::U64::clz]].
+
+@ std::U64::cmp: Compares with another
+
+```ds
+readonly inline constexpr sub cmp(var o: U64) -> i32      // also u32, i32
+readonly inline constexpr sub eq(var o: U64) -> bool
+readonly inline constexpr sub ne(var o: U64) -> bool
+readonly inline constexpr sub lt(var o: U64) -> bool
+readonly inline constexpr sub le(var o: U64) -> bool
+readonly inline constexpr sub gt(var o: U64) -> bool
+readonly inline constexpr sub ge(var o: U64) -> bool
+```
+
+`cmp`: -1, 0 or 1. The others are `==`, `!=`, `<`, `<=`, `>` and `>=`.
+
+@ std::U64::eq: Whether it equals another
+
+See [[std::U64::cmp]].
+
+@ std::U64::ne: Whether it differs from another
+
+See [[std::U64::cmp]].
+
+@ std::U64::lt: Whether it is less than another
+
+See [[std::U64::cmp]].
+
+@ std::U64::le: Whether it is at most another
+
+See [[std::U64::cmp]].
+
+@ std::U64::gt: Whether it is more than another
+
+See [[std::U64::cmp]].
+
+@ std::U64::ge: Whether it is at least another
+
+See [[std::U64::cmp]].
+
+@ std::U64::is_zero: Whether it is 0
+
+```ds
+readonly inline constexpr sub is_zero() -> bool
+```
+
+@ std::U64::fits32: Whether it fits in a u32
+
+```ds
+readonly inline constexpr sub fits32() -> bool
+readonly inline constexpr sub to_u32() -> u32
+```
+
+`to_u32` returns the low word either way.
+
+@ std::U64::to_u32: Its low word
+
+See [[std::U64::fits32]].
+
+@ std::U64::str: The value as text
+
+```ds
+readonly inline constexpr sub str(var buffer: u8*, var base: u32 = 10) -> u8*
+```
+
+In base 2 to 36, in small letters. `buffer` needs 21 bytes in base 10, 65 in base 2. Returns `buffer`.
+
+@ std::U64::parse: The value of a text
+
+```ds
+inline constexpr sub parse(var text: string, var base: u32 = 10) -> bool
+```
+
+Digits (base 16 also takes a `0x`). `false`, and no change, on an empty or invalid text, or over 2^64 - 1.
+
+
+# Changed copies
+
+`new_<operation>`: the operation on a copy, returned; the value stays as it is. `I64` has the same.
+
+@ std::U64::new_add: A copy, add
+
+See [[std::U64::add]].
+
+@ std::U64::new_subt: A copy, subt
+
+See [[std::U64::subt]].
+
+@ std::U64::new_mul: A copy, mul
+
+See [[std::U64::mul]].
+
+@ std::U64::new_div: A copy, div
+
+See [[std::U64::div]].
+
+@ std::U64::new_mod: A copy, mod
+
+See [[std::U64::mod]].
+
+@ std::U64::new_divmod: A copy, divmod
+
+See [[std::U64::divmod]].
+
+@ std::U64::new_neg: A copy, neg
+
+See [[std::U64::neg]].
+
+@ std::U64::new_inc: A copy, inc
+
+See [[std::U64::inc]].
+
+@ std::U64::new_dec: A copy, dec
+
+See [[std::U64::dec]].
+
+@ std::U64::new_min: A copy, min
+
+See [[std::U64::min]].
+
+@ std::U64::new_max: A copy, max
+
+See [[std::U64::max]].
+
+@ std::U64::new_band: A copy, band
+
+See [[std::U64::band]].
+
+@ std::U64::new_bor: A copy, bor
+
+See [[std::U64::bor]].
+
+@ std::U64::new_bxor: A copy, bxor
+
+See [[std::U64::bxor]].
+
+@ std::U64::new_bnot: A copy, bnot
+
+See [[std::U64::bnot]].
+
+@ std::U64::new_shl: A copy, shl
+
+See [[std::U64::shl]].
+
+@ std::U64::new_shr: A copy, shr
+
+See [[std::U64::shr]].
+
+@ std::U64::new_rol: A copy, rol
+
+See [[std::U64::rol]].
+
+@ std::U64::new_ror: A copy, ror
+
+See [[std::U64::ror]].
+
+@ std::U64::new_setb: A copy, setb
+
+See [[std::U64::setb]].
+
+@ std::U64::new_clrb: A copy, clrb
+
+See [[std::U64::clrb]].
+
+# I64
+
+@ std::I64: A signed 64-bit integer
+
+```ds
+struct I64 {
+    var hi: u32 = 0;
+    var lo: u32 = 0;
+    sub new(var hi: u32, var lo: u32);
+    sub new(var o: I64);
+    sub new(var o: U64);         // its bits
+};
+```
+
+Two's complement. It has `U64`'s operations, with an `I64` (`a.add(b)`), and these are signed: `div` and `divmod` truncate toward zero and the remainder has the dividend's sign (as for `i32`), `shr` shifts in the sign bit, `cmp` and the comparisons are signed, `min` and `max` too.
+
+@ std::I64::u: The value as a U64
+
+```ds
+inline constexpr sub u() -> U64*
+```
+
+The same bits, as a `U64` (a pointer to the value itself).
+
+@ std::I64::abs: Without its sign
+
+```ds
+inline constexpr sub abs() -> I64*
+readonly inline constexpr sub is_neg() -> bool
+readonly inline constexpr sub sign() -> i32
+```
+
+`sign`: -1, 0 or 1.
+
+@ std::I64::is_neg: Whether it is negative
+
+See [[std::I64::abs]].
+
+@ std::I64::sign: -1, 0 or 1
+
+See [[std::I64::abs]].
+
+@ std::I64::fits32: Whether it fits in an i32
+
+```ds
+readonly inline constexpr sub fits32() -> bool
+readonly inline constexpr sub to_i32() -> i32
+```
+
+`to_i32` returns the low word either way.
+
+@ std::I64::to_i32: Its low word, as an i32
+
+See [[std::I64::fits32]].
+
+@ std::I64::str: The value as text
+
+```ds
+readonly constexpr sub str(var buffer: u8*, var base: u32 = 10) -> u8*
+```
+
+With a `-`: `buffer` needs 21 bytes in base 10, 66 in base 2.
+
+@ std::I64::parse: The value of a text
+
+```ds
+constexpr sub parse(var text: string, var base: u32 = 10) -> bool
+```
+
+With an optional `-` or `+` (base 16 also takes a `0x`). `false`, and no change, on an empty or invalid text, or outside -2^63 to 2^63 - 1.
+
+
+@ std::I64::set: As U64::set, signed
+
+See [[std::U64::set]] and [[std::I64]].
+
+@ std::I64::add: As U64::add, signed
+
+See [[std::U64::add]] and [[std::I64]].
+
+@ std::I64::subt: As U64::subt, signed
+
+See [[std::U64::subt]] and [[std::I64]].
+
+@ std::I64::mul: As U64::mul, signed
+
+See [[std::U64::mul]] and [[std::I64]].
+
+@ std::I64::div: As U64::div, signed
+
+See [[std::U64::div]] and [[std::I64]].
+
+@ std::I64::mod: As U64::mod, signed
+
+See [[std::U64::mod]] and [[std::I64]].
+
+@ std::I64::divmod: As U64::divmod, signed
+
+See [[std::U64::divmod]] and [[std::I64]].
+
+@ std::I64::neg: As U64::neg, signed
+
+See [[std::U64::neg]] and [[std::I64]].
+
+@ std::I64::inc: As U64::inc, signed
+
+See [[std::U64::inc]] and [[std::I64]].
+
+@ std::I64::dec: As U64::dec, signed
+
+See [[std::U64::dec]] and [[std::I64]].
+
+@ std::I64::min: As U64::min, signed
+
+See [[std::U64::min]] and [[std::I64]].
+
+@ std::I64::max: As U64::max, signed
+
+See [[std::U64::max]] and [[std::I64]].
+
+@ std::I64::band: As U64::band, signed
+
+See [[std::U64::band]] and [[std::I64]].
+
+@ std::I64::bor: As U64::bor, signed
+
+See [[std::U64::bor]] and [[std::I64]].
+
+@ std::I64::bxor: As U64::bxor, signed
+
+See [[std::U64::bxor]] and [[std::I64]].
+
+@ std::I64::bnot: As U64::bnot, signed
+
+See [[std::U64::bnot]] and [[std::I64]].
+
+@ std::I64::shl: As U64::shl, signed
+
+See [[std::U64::shl]] and [[std::I64]].
+
+@ std::I64::shr: As U64::shr, signed
+
+See [[std::U64::shr]] and [[std::I64]].
+
+@ std::I64::rol: As U64::rol, signed
+
+See [[std::U64::rol]] and [[std::I64]].
+
+@ std::I64::ror: As U64::ror, signed
+
+See [[std::U64::ror]] and [[std::I64]].
+
+@ std::I64::bit: As U64::bit, signed
+
+See [[std::U64::bit]] and [[std::I64]].
+
+@ std::I64::setb: As U64::setb, signed
+
+See [[std::U64::setb]] and [[std::I64]].
+
+@ std::I64::clrb: As U64::clrb, signed
+
+See [[std::U64::clrb]] and [[std::I64]].
+
+@ std::I64::clz: As U64::clz, signed
+
+See [[std::U64::clz]] and [[std::I64]].
+
+@ std::I64::ctz: As U64::ctz, signed
+
+See [[std::U64::ctz]] and [[std::I64]].
+
+@ std::I64::popc: As U64::popc, signed
+
+See [[std::U64::popc]] and [[std::I64]].
+
+@ std::I64::cmp: As U64::cmp, signed
+
+See [[std::U64::cmp]] and [[std::I64]].
+
+@ std::I64::eq: As U64::eq, signed
+
+See [[std::U64::eq]] and [[std::I64]].
+
+@ std::I64::ne: As U64::ne, signed
+
+See [[std::U64::ne]] and [[std::I64]].
+
+@ std::I64::lt: As U64::lt, signed
+
+See [[std::U64::lt]] and [[std::I64]].
+
+@ std::I64::le: As U64::le, signed
+
+See [[std::U64::le]] and [[std::I64]].
+
+@ std::I64::gt: As U64::gt, signed
+
+See [[std::U64::gt]] and [[std::I64]].
+
+@ std::I64::ge: As U64::ge, signed
+
+See [[std::U64::ge]] and [[std::I64]].
+
+@ std::I64::is_zero: As U64::is_zero, signed
+
+See [[std::U64::is_zero]] and [[std::I64]].
+
+@ std::I64::new_abs: A copy, abs
+
+See [[std::I64::abs]].
+
+@ std::I64::new_add: A copy, add
+
+See [[std::I64::add]].
+
+@ std::I64::new_subt: A copy, subt
+
+See [[std::I64::subt]].
+
+@ std::I64::new_mul: A copy, mul
+
+See [[std::I64::mul]].
+
+@ std::I64::new_div: A copy, div
+
+See [[std::I64::div]].
+
+@ std::I64::new_mod: A copy, mod
+
+See [[std::I64::mod]].
+
+@ std::I64::new_divmod: A copy, divmod
+
+See [[std::I64::divmod]].
+
+@ std::I64::new_neg: A copy, neg
+
+See [[std::I64::neg]].
+
+@ std::I64::new_inc: A copy, inc
+
+See [[std::I64::inc]].
+
+@ std::I64::new_dec: A copy, dec
+
+See [[std::I64::dec]].
+
+@ std::I64::new_min: A copy, min
+
+See [[std::I64::min]].
+
+@ std::I64::new_max: A copy, max
+
+See [[std::I64::max]].
+
+@ std::I64::new_band: A copy, band
+
+See [[std::I64::band]].
+
+@ std::I64::new_bor: A copy, bor
+
+See [[std::I64::bor]].
+
+@ std::I64::new_bxor: A copy, bxor
+
+See [[std::I64::bxor]].
+
+@ std::I64::new_bnot: A copy, bnot
+
+See [[std::I64::bnot]].
+
+@ std::I64::new_shl: A copy, shl
+
+See [[std::I64::shl]].
+
+@ std::I64::new_shr: A copy, shr
+
+See [[std::I64::shr]].
+
+@ std::I64::new_rol: A copy, rol
+
+See [[std::I64::rol]].
+
+@ std::I64::new_ror: A copy, ror
+
+See [[std::I64::ror]].
+
+@ std::I64::new_setb: A copy, setb
+
+See [[std::I64::setb]].
+
+@ std::I64::new_clrb: A copy, clrb
+
+See [[std::I64::clrb]].
+
+# std::int64
+
+What `U64` and `I64` are made of: the operations on the words, which a program can use itself (they're `constexpr` too).
+
+@ std::int64::mul32: a * b, all 64 bits
+
+```ds
+constexpr sub mul32(var a: u32, var b: u32, var out: U64*)
+```
+
+The CPU's multiply keeps 32 bits: this one computes all of them, with 16-bit halves.
+
+@ std::int64::add: Adds hi:lo to a U64
+
+```ds
+constexpr sub add(var a: U64*, var h: u32, var l: u32)
+constexpr sub subt(var a: U64*, var h: u32, var l: u32)
+constexpr sub mul(var a: U64*, var h: u32, var l: u32)       // the low 64 bits (signed or not)
+```
+
+@ std::int64::subt: Subtracts hi:lo from a U64
+
+See [[std::int64::add]].
+
+@ std::int64::mul: Multiplies a U64 by hi:lo
+
+See [[std::int64::add]].
+
+@ std::int64::shl: Shifts a U64 left
+
+```ds
+constexpr sub shl(var a: U64*, var n: u32)
+constexpr sub shr(var a: U64*, var n: u32, var fill: u32)
+constexpr sub rol(var a: U64*, var n: u32)
+```
+
+`fill`: the bits that come in at the top (0, or `0xFFFFFFFF` for an arithmetic shift).
+
+@ std::int64::shr: Shifts a U64 right
+
+See [[std::int64::shl]].
+
+@ std::int64::rol: Rotates a U64 left
+
+See [[std::int64::shl]].
+
+@ std::int64::clz32: Leading zero bits of a u32
+
+```ds
+constexpr sub clz32(var x: u32) -> u32
+constexpr sub ctz32(var x: u32) -> u32
+constexpr sub popc32(var x: u32) -> u32
+```
+
+32 for 0. `ctz32`: trailing; `popc32`: the bits set.
+
+@ std::int64::ctz32: Trailing zero bits of a u32
+
+See [[std::int64::clz32]].
+
+@ std::int64::popc32: The bits set in a u32
+
+See [[std::int64::clz32]].
+
+@ std::int64::ucmp: Compares two 64-bit values, unsigned
+
+```ds
+constexpr sub ucmp(var ah: u32, var al: u32, var bh: u32, var bl: u32) -> i32
+constexpr sub scmp(var ah: u32, var al: u32, var bh: u32, var bl: u32) -> i32
+```
+
+-1, 0 or 1. `scmp`: signed.
+
+@ std::int64::scmp: Compares two 64-bit values, signed
+
+See [[std::int64::ucmp]].
+
+@ std::int64::udivmod: n / d and n % d, unsigned
+
+```ds
+constexpr sub udivmod(var nh: u32, var nl: u32, var dh: u32, var dl: u32, var q: U64*, var r: U64*)
+constexpr sub sdivmod(var nh: u32, var nl: u32, var dh: u32, var dl: u32, var q: U64*, var r: U64*)
+```
+
+`q` and `r` may be null. `sdivmod`: signed, the quotient truncated toward zero and the remainder with the dividend's sign. `d` 0: the CPU's division by zero.
+
+@ std::int64::sdivmod: n / d and n % d, signed
+
+See [[std::int64::udivmod]].
+
+@ std::int64::to_text: A 64-bit magnitude as text
+
+```ds
+constexpr sub to_text(var h: u32, var l: u32, var negative: bool, var buffer: u8*, var base: u32) -> u8*
+```
+
+In base 2 to 36, after a `-` when `negative`: `buffer` gets at most 66 bytes.
+
+@ std::int64::from_text: Digits to a U64
+
+```ds
+constexpr sub from_text(var text: string, var base: u32, var maxh: u32, var maxl: u32, var out: U64*) -> bool
+```
+
+Base 2 to 36 (base 16 also takes a `0x`), unsigned. `false` on an empty or invalid text, or a value over `maxh:maxl`.

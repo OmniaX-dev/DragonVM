@@ -1,0 +1,17 @@
+name: dscript-limitations
+section: language
+summary: DScript: Limitations
+see: dscript-keywords
+---
+
+DScript is still growing. These features don't exist yet, along with the usual way to work around their absence:
+
+- No `goto`: use loops, `break`, `continue`, `defer` and early returns.
+- No unions: use `bitcast` to reinterpret values, or a byte array with accessors.
+- No 64-bit floating point.
+- Lambdas don't capture variables of the sub around them: pass what they need as parameters.
+- `#define` has no stringizing or token pasting.
+- Arrays are passed by pointer (structs are passed by value; wrap an array in a struct to pass it by value).
+- References are only parameters and results, not variables or fields: use pointers there.
+- Destructors aren't called through interface pointers (`i->del()`): call them through a class pointer.
+- No `using namespace`.

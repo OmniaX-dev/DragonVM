@@ -1,0 +1,177 @@
+name: gfx-shaders
+section: library
+summary: libgfx: the GPU's own programs: shader subs and .dsh binaries, their constants, buffers, dispatches and draws
+aliases: shaders
+see: dscript-shaders, gfx::Painter, gfx-batches, std::gpu
+---
+
+# Shaders
+
+The GPU's programs, run by it on many lanes at once. A compute shader runs a lane for each item of a grid ([[gfx::Painter::dispatch]]); a vertex shader a lane for each corner of the triangles of [[gfx::Painter::draw_triangles]], and a fragment shader a lane for each of their pixels. They read the constants ([[gfx::Painter::constants]]), read and write buffers ([[gfx::BufferTable]]) and the surface table's surfaces (as images, and textures through samplers).
+
+A shader is a binary: a `shader` sub that dsc compiles into the program ([[gfx::Painter::shader]] (sub, params): its constants type-checked; the language: [[dscript-shaders]]), or one from `dtools shader-asm` (a `.dsh` file: [[gfx::Shader::load]], [[gfx::Painter::shader_binary]]).
+
+```ds
+struct Wave { var time: f32; };
+
+shader(compute, 8, 8) sub plasma(var p: const ref Wave) {
+    // ... image_store(0, x, y, color);
+}
+
+var wave: Wave;
+painter.surfaces(table).shader(plasma, wave).dispatch(gfx::groups(width, 8), gfx::groups(height, 8));
+```
+
+@ gfx::groups: How many groups cover a size
+
+```ds
+inline sub groups(var size: u32, var group: u32) -> u32
+```
+
+How many groups of `group` lanes cover `size` items: a dispatch's count along an axis (`(size + group - 1) / group`).
+
+@ gfx::ShaderKind: A shader's kind
+
+```ds
+enum ShaderKind: u32 { Compute = 0, Vertex = 1, Fragment = 2, None = 0xFF };
+```
+
+@ gfx::ShaderMagic: A shader binary's first word: "DSH1"
+
+```ds
+const ShaderMagic: u32 = 0x44534831;
+const ShaderHeaderWords: u32 = 8;
+```
+
+The header: [[std::gpu::ShaderOf]].
+
+@ gfx::ShaderHeaderWords: A shader binary's header: 8 words
+
+See [[gfx::ShaderMagic]].
+
+@ gfx::Shader: A shader binary in the program's memory
+
+```ds
+struct Shader {
+    sub new();
+};
+```
+
+The GPU reads it there: change or free it only once the lists that use it are done.
+
+@ gfx::Shader::load: A .dsh file
+
+```ds
+sub load(var path: const ref std::String) -> i32
+sub set(var words: const ref std::Vector<u32>) -> i32
+sub set_compiled(var address: u32, var words: u32) -> i32
+sub clear()
+```
+
+`Ok`, or an error: the file's, `InvalidArgument` (not a shader binary), `NoMemory`. `set`: the binary in words (a copy). `set_compiled`: a binary that stays where it is for as long as the Shader is used (dsc's shader subs: in the program's data).
+
+@ gfx::Shader::set: A binary in words
+
+See [[gfx::Shader::load]].
+
+@ gfx::Shader::set_compiled: A binary where it is
+
+See [[gfx::Shader::load]].
+
+@ gfx::Shader::clear: No binary
+
+See [[gfx::Shader::load]].
+
+@ gfx::Shader::valid: Whether it has a binary
+
+```ds
+readonly inline sub valid() -> bool
+readonly inline sub address() -> u32
+readonly inline sub size() -> u32
+readonly sub kind() -> u32
+readonly sub group_x() -> u32
+readonly sub group_y() -> u32
+```
+
+`size`: its words. `kind`: [[gfx::ShaderKind]] (`None` without a binary). `group_x`, `group_y`: a compute shader's group, its lanes along x and y ([[gfx::Painter::dispatch]] counts groups).
+
+@ gfx::Shader::address: Where the binary is
+
+See [[gfx::Shader::valid]].
+
+@ gfx::Shader::size: The binary's words
+
+See [[gfx::Shader::valid]].
+
+@ gfx::Shader::kind: Its kind
+
+See [[gfx::Shader::valid]].
+
+@ gfx::Shader::group_x: A compute shader's lanes along x
+
+See [[gfx::Shader::valid]].
+
+@ gfx::Shader::group_y: A compute shader's lanes along y
+
+See [[gfx::Shader::valid]].
+
+@ gfx::BufferTable: The buffers a shader reads and writes, by slot
+
+```ds
+struct BufferTable {
+    sub new();
+};
+```
+
+Slots `b0`, `b1`... ([[gfx::Painter::buffers]] (table)). An entry is memory of the program's, whole words; writable: the shader may write it (else it may only read).
+
+```ds
+var data: std::Vector<u32>;
+data.resize(1024);
+var buffers: gfx::BufferTable;
+buffers.add(data, true);                 // b0
+painter.buffers(buffers).shader(sum, params).dispatch(gfx::groups(1024, 64)).wait();
+```
+
+@ gfx::BufferTable::add: Words as the next slot
+
+```ds
+sub add(var words: const ref std::Vector<u32>, var writable: bool = false) -> i32
+sub add_surface(var surface: const ref Surface, var writable: bool = false) -> i32
+sub add_memory(var address: u32, var bytes: u32, var writable: bool = false) -> i32
+sub set(var index: u32, var words: const ref std::Vector<u32>, var writable: bool = false) -> i32
+sub set_memory(var index: u32, var address: u32, var bytes: u32, var writable: bool = false) -> i32
+sub clear()
+readonly inline sub size() -> u32
+readonly inline sub address() -> u32
+```
+
+Its number, or an error (`NoMemory`). `add_surface`: a surface's pixels as a buffer (a shader that does its own addressing). `add_memory`: `bytes` at `address`. `set`: slot `index` is `words` from now on (its address changes when a Vector grows: set it again).
+
+@ gfx::BufferTable::add_surface: A surface's pixels as a slot
+
+See [[gfx::BufferTable::add]].
+
+@ gfx::BufferTable::add_memory: Memory as a slot
+
+See [[gfx::BufferTable::add]].
+
+@ gfx::BufferTable::set: A slot is other words
+
+See [[gfx::BufferTable::add]].
+
+@ gfx::BufferTable::set_memory: A slot is other memory
+
+See [[gfx::BufferTable::add]].
+
+@ gfx::BufferTable::clear: No slots
+
+See [[gfx::BufferTable::add]].
+
+@ gfx::BufferTable::size: How many slots
+
+See [[gfx::BufferTable::add]].
+
+@ gfx::BufferTable::address: Where the GPU reads the table
+
+See [[gfx::BufferTable::add]].

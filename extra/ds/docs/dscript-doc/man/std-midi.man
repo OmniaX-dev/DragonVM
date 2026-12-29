@@ -1,0 +1,167 @@
+name: std::midi
+section: library
+summary: Live MIDI from the serial port: Input, events (notes, controllers, pitch bend), and a parser for MIDI bytes
+aliases: midi-events
+see: std::env, std::serial::open
+---
+
+# Live MIDI
+
+The events of the MIDI device bound to the serial port: the machine file's `serial` with the backend `midi` and its device (`dtools midi-devices` lists them on the host).
+
+```ds
+var midi: std::midi::Input;
+var r: i32 = midi.open();                       // NotConnected: no device is bound
+var e: std::midi::Event;
+while (midi.read(e, false) == 0) {              // everything there is now (once a frame)
+    if (e.is_note_on())
+        start(e.note(), e.velocity());
+    else if (e.is_note_off())
+        stop(e.note());
+}
+```
+
+[[std::midi::Parser]] alone turns any MIDI byte stream into events, a byte at a time.
+
+@ std::midi::Input: The MIDI device on the serial port
+
+```ds
+struct Input {
+    sub new();
+};
+```
+
+It owns the port's fd: not to be copied.
+
+@ std::midi::Input::open: Opens the device
+
+```ds
+sub open() -> i32
+sub close()
+readonly inline sub is_open() -> bool
+readonly inline sub get_fd() -> i32
+```
+
+0, or an error: `NotConnected` (nothing on the serial port), `Busy` (another program has it), `NotSupported` (what is there isn't a MIDI device). `get_fd`: for [[std::serial::get_info]] (the device's name...).
+
+@ std::midi::Input::close: Closes the device
+
+See [[std::midi::Input::open]].
+
+@ std::midi::Input::is_open: Whether it is open
+
+See [[std::midi::Input::open]].
+
+@ std::midi::Input::get_fd: The serial port's fd
+
+See [[std::midi::Input::open]].
+
+@ std::midi::Input::read: The next event
+
+```ds
+sub read(var out: ref Event, var wait: bool = true) -> i32
+sub flush() -> i32
+```
+
+Into `out`: 0, or an error. When there's none, it waits for one, or `WouldBlock` (`wait` false). `flush` forgets everything that arrived and wasn't read yet.
+
+@ std::midi::Input::flush: Forgets what is waiting
+
+See [[std::midi::Input::read]].
+
+@ std::midi::Event: A MIDI event
+
+```ds
+struct Event {
+    var type: u8 = EventTypes.None;
+    var channel: u8 = 0;      // 0-15
+    var data1: u8 = 0;        // 0-127, both
+    var data2: u8 = 0;
+};
+```
+
+@ std::midi::Event::is_note_on: Whether a key was pressed
+
+```ds
+readonly inline sub is_note_on() -> bool
+readonly inline sub is_note_off() -> bool
+```
+
+Many keyboards send a NoteOn with velocity 0 for a note off: `is_note_off` counts those, and `is_note_on` doesn't.
+
+@ std::midi::Event::is_note_off: Whether a key was released
+
+See [[std::midi::Event::is_note_on]].
+
+@ std::midi::Event::note: The note
+
+```ds
+readonly inline sub note() -> u8         // 60: middle C; a piano: 21-108
+readonly inline sub velocity() -> u8     // 0-127
+```
+
+@ std::midi::Event::velocity: How hard the key was pressed
+
+See [[std::midi::Event::note]].
+
+@ std::midi::Event::is_control: Whether it is this controller's change
+
+```ds
+readonly inline sub is_control(var controller: u8) -> bool
+```
+
+`e.is_control(std::midi::Controllers.Sustain)`: the pedal; `e.data2` is its value.
+
+@ std::midi::Event::pitch_bend: The pitch wheel
+
+```ds
+readonly inline sub pitch_bend() -> i32
+```
+
+For a PitchBend: -8192 to 8191 (0: the middle).
+
+@ std::midi::EventTypes: A MIDI event's type
+
+| Member | Value | data1, data2 |
+|---|---|---|
+| `None` | 0x00 | |
+| `NoteOff` | 0x80 | the note, the velocity |
+| `NoteOn` | 0x90 | the note, the velocity (0: a note off) |
+| `PolyPressure` | 0xA0 | the note, the pressure |
+| `ControlChange` | 0xB0 | the controller ([[std::midi::Controllers]]), the value |
+| `ProgramChange` | 0xC0 | the program |
+| `ChannelPressure` | 0xD0 | the pressure |
+| `PitchBend` | 0xE0 | the low 7 bits, the high 7 bits ([[std::midi::Event::pitch_bend]]) |
+
+@ std::midi::Controllers: The most common controllers
+
+| Member | Value | |
+|---|---|---|
+| `Modulation` | 1 | |
+| `Volume` | 7 | |
+| `Pan` | 10 | |
+| `Expression` | 11 | |
+| `Sustain` | 64 | the pedals: 0 up, 127 down (some give the positions between) |
+| `Sostenuto` | 66 | |
+| `Soft` | 67 | |
+| `AllSoundOff` | 120 | |
+| `AllNotesOff` | 123 | |
+
+@ std::midi::Parser: MIDI bytes into events
+
+```ds
+struct Parser {
+    sub feed(var byte: u8, var out: ref Event) -> bool;
+    sub reset();
+};
+```
+
+Handles running status (the same status not sent again) and skips the system messages (SysEx, clock...).
+
+@ std::midi::Parser::feed: The stream's next byte
+
+See [[std::midi::Parser]]. `true` when it completes an event, into `out`.
+
+@ std::midi::Parser::reset: Starts over
+
+See [[std::midi::Parser]].

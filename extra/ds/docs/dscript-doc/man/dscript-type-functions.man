@@ -1,0 +1,29 @@
+name: dscript-type-functions
+section: language
+summary: DScript: Type functions
+aliases: value_type, base_type
+see: dscript-templates, dscript-template-params, dscript-where, dscript-if-constexpr
+---
+
+A few type forms are computed by the compiler and can be used anywhere a type goes: in declarations, parameter and result types, `sizeof`, casts and conditions. They're mostly useful in templates, where the types involved aren't known in advance.
+
+```ds
+template(T) {
+    sub twice() -> value_type(T) { return T + T; }     // T given a value
+    sub parentSize(var x: T*) -> u32 { return sizeof(base_type(T)); }
+}
+
+twice<21>();                                    // 42, an i32
+var b: base_type(Leaf);                         // the class Leaf extends
+var root: absolute_base_type(Leaf*) = &leaf;    // a pointer to the first class of its chain
+```
+
+
+## value_type(expr)
+
+`value_type(expr)` is the type of a value. For a template parameter that was given a value, `value_type(T)` is that value's type; using it on a parameter given a type is an error. A value keeps its own type: `5` is an `i32` and `5u` is a `u32`.
+
+
+## base_type(T) and absolute_base_type(T)
+
+`base_type(T)` is the class that `T` extends; it's an error if `T` extends nothing, which `has_base(T)` can check first. `absolute_base_type(T)` is the first class of `T`'s chain, the one at the top, or `T` itself when it extends nothing. Given a pointer to a class, both give a pointer to the corresponding class.

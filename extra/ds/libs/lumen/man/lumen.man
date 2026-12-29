@@ -1,0 +1,359 @@
+name: lumen
+section: library
+summary: Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+aliases: syntax-highlighting
+see: lumen-files, hydra, phoenix, dcurses, std::video::Colors
+---
+
+# lumen
+
+lumen colors code: hydra, Phoenix and `man`'s code blocks use it. Its package (`arc -i lumen`, on every new system) has `/lib/lumen.drl` and `.dlib`, the languages in `/share/lumen/languages` (DScript, wingsh's `.w` scripts) and the color schemes in `/share/lumen/schemes`. A user's own go in `~/config/lumen/languages` and `schemes`, which come first. Their formats: [[lumen-files]].
+
+```ds
+#import("lumen")
+
+var language: lumen::Language;
+if (lumen::find_language(path, language) < 0) { }     // by the file's extension: NotFound when no language has it
+var hl: lumen::Highlighter;
+hl.set_language(language);
+hl.reset(lines.size());
+var scheme: lumen::Scheme();
+scheme.load("dark");
+
+// Drawing a line: each character's kind
+const ref kinds = hl.color(lines, row);
+for (var i: u32 = 0; i < lines[row].len(); i++)
+    fg = scheme.color(kinds[i], text_color);          // the scheme's color, or text_color when it has none
+
+// After an edit
+lines[row] = edited;   hl.changed(row);
+hl.inserted(row, 2);   hl.removed(row, 1);   hl.replaced(first, old_count, new_count);
+```
+
+The colors are numbers of the screen's 256, for a [[std::video::Console]], a cell, or a dcurses canvas.
+
+# Highlighter
+
+@ lumen::Highlighter: Colors the lines of a text, and keeps up with its edits
+
+```ds
+class Highlighter {
+    sub new();
+    sub new(var language: const ref Language);
+};
+```
+
+It keeps the state each line starts in: 0, or inside a block comment or a string that goes on. [[lumen::Highlighter::color]] only colors that line, from the state of the line before, so a program only colors what it shows. An edit doesn't color anything: it marks the lines after it as not known; [[lumen::Highlighter::update]] goes on from there. It keeps a pointer to its language, so the language has to stay where it is (a field next to it, or `std::new`).
+
+@ lumen::Highlighter::set_language: The language to color with
+
+```ds
+sub set_language(var language: const ref Language)
+readonly sub language() -> const ref Language
+```
+
+It stays the program's: it has to live as long as the highlighter does.
+
+@ lumen::Highlighter::language: Its language
+
+See [[lumen::Highlighter::set_language]].
+
+@ lumen::Highlighter::reset: A new text of count lines
+
+```ds
+sub reset(var count: u32)
+```
+
+Nothing is known of its states.
+
+@ lumen::Highlighter::changed: A line was changed
+
+```ds
+sub changed(var row: u32)
+sub inserted(var row: u32, var count: u32)
+sub removed(var row: u32, var count: u32)
+sub replaced(var first: u32, var count: u32, var new_count: u32)
+```
+
+`inserted`: `count` lines before `row`. `removed`: `count` lines from `row`. `replaced`: `count` lines from `first` became `new_count` lines (some of the others, in one).
+
+@ lumen::Highlighter::inserted: Lines were inserted
+
+See [[lumen::Highlighter::changed]].
+
+@ lumen::Highlighter::removed: Lines were removed
+
+See [[lumen::Highlighter::changed]].
+
+@ lumen::Highlighter::replaced: Lines became others
+
+See [[lumen::Highlighter::changed]].
+
+@ lumen::Highlighter::update: Makes the states right up to a row
+
+```ds
+sub update(var lines: const ref std::Vector<std::String>, var up_to: u32) -> i32
+```
+
+Up to `up_to` (and the next line's), stopping at the first line whose state is the same as before. Returns the last row whose state isn't what it was (its colors changed, though its text didn't), or -1. A program that draws only what changed draws the rows from its edit to that one again: what a `/*` typed changes.
+
+@ lumen::Highlighter::color: The kinds of a row's characters
+
+```ds
+sub color(var lines: const ref std::Vector<std::String>, var row: u32) -> const ref std::Vector<u8>
+```
+
+`kinds[i]` is the [[lumen::Kinds]] of `lines[row][i]`. It stays right until the next call.
+
+@ lumen::Highlighter::state_at: The state a row starts in
+
+```ds
+readonly sub state_at(var row: u32) -> u32
+```
+
+0: nothing; otherwise inside a comment or a string. After `update` or `color`.
+
+# Kinds
+
+@ lumen::Kinds: What a character is
+
+| Member | |
+|---|---|
+| `Text` | nothing in particular: the program's own color |
+| `Keyword` | |
+| `Type` | the language's types, and (with `capitalized_types`) names that start with a capital |
+| `Constant` | `true`, `false`, `null`... |
+| `Number` | |
+| `String` | strings and characters, their quotes too |
+| `Escape` | `\n` in a string |
+| `Comment` | |
+| `Directive` | `#include`... |
+| `Operator` | |
+| `Bracket` | `( ) [ ] { }` |
+| `Function` | a name right before `(` |
+
+From 0, in this order; `lumen::KINDS` is how many (12).
+
+@ lumen::KINDS: How many kinds there are: 12
+
+See [[lumen::Kinds]].
+
+@ lumen::kind_name: A kind's name in the files
+
+```ds
+sub kind_name(var kind: u32) -> string
+sub kind_of(var name: const ref std::String) -> i32
+```
+
+`"keyword"`. `kind_of`: the kind with that name, or -1.
+
+@ lumen::kind_of: The kind with a name
+
+See [[lumen::kind_name]].
+
+# Language
+
+@ lumen::Language: A language: what its words, comments, strings and operators are
+
+```ds
+class Language {
+    sub new();
+};
+```
+
+From a `.lang` file ([[lumen-files]]). Empty, every character is Text. The words are found in a hash table and each character's class in a table of 256, so a line is colored in one pass.
+
+@ lumen::Language::clear: Makes it empty
+
+```ds
+sub clear()
+readonly inline sub is_empty() -> bool
+```
+
+Every character is Text then.
+
+@ lumen::Language::is_empty: Whether it colors nothing
+
+See [[lumen::Language::clear]].
+
+@ lumen::Language::load: Reads a .lang file
+
+```ds
+sub load(var path: const ref std::String) -> i32
+sub parse(var text: const ref std::String) -> i32
+readonly inline sub error() -> const ref std::String
+```
+
+0, or an error. `SystemErrors.InvalidArgument`: `error()` says what is wrong in it (`"line 3: ..."`). `parse`: a file's text.
+
+@ lumen::Language::parse: Reads a .lang file's text
+
+See [[lumen::Language::load]].
+
+@ lumen::Language::error: What was wrong with the last file
+
+See [[lumen::Language::load]].
+
+@ lumen::Language::name: Its name
+
+```ds
+readonly inline sub name() -> const ref std::String
+readonly inline sub extensions() -> const ref std::Vector<std::String>
+readonly sub is_for(var path: const ref std::String) -> bool
+```
+
+`extensions`: the files it is for. `is_for`: whether it is for this file, by its extension (or its whole name).
+
+@ lumen::Language::extensions: The files it is for
+
+See [[lumen::Language::name]].
+
+@ lumen::Language::is_for: Whether it is for a file
+
+See [[lumen::Language::name]].
+
+@ lumen::Language::line_comment: Its first line comment
+
+```ds
+readonly sub line_comment() -> std::String
+readonly sub block_comment_open() -> std::String
+readonly sub block_comment_close() -> std::String
+```
+
+`""`: none. For an editor's "comment these lines".
+
+@ lumen::Language::block_comment_open: What opens a block comment
+
+See [[lumen::Language::line_comment]].
+
+@ lumen::Language::block_comment_close: What closes a block comment
+
+See [[lumen::Language::line_comment]].
+
+@ lumen::Language::pairs: What an editor closes by itself
+
+```ds
+readonly inline sub pairs() -> const ref std::String
+readonly sub closer_of(var c: u8) -> u8
+```
+
+The opening and the closing character, one after the other: `"()[]"`. `closer_of`: what closes `c` (`'('`: `')'`), or 0.
+
+@ lumen::Language::closer_of: The character that closes another
+
+See [[lumen::Language::pairs]].
+
+@ lumen::Language::color_line: The kinds of a line's characters
+
+```ds
+readonly sub color_line(var line: const ref std::String, var state: u32, var out: ref std::Vector<u8>) -> u32
+readonly sub end_state(var line: const ref std::String, var state: u32) -> u32
+```
+
+`out[i]` is the [[lumen::Kinds]] of `line[i]`, from the state it starts in (0 for the first line). Returns the state the next line starts in. `end_state`: only that (faster: nothing is colored). A [[lumen::Highlighter]] keeps the states for a whole text.
+
+@ lumen::Language::end_state: The state the next line starts in
+
+See [[lumen::Language::color_line]].
+
+@ lumen::Quote: A string's quotes
+
+```ds
+struct Quote {
+    var open: std::String;
+    var close: std::String;
+    var escape: u8 = 0;         // 0: none
+    var multiline: bool = false;
+};
+```
+
+A `string =` line of a language file.
+
+@ lumen::list_languages: The languages there are
+
+```ds
+sub list_languages() -> std::Vector<std::String>
+sub load_language(var name: const ref std::String, var out: ref Language) -> i32
+sub find_language(var path: const ref std::String, var out: ref Language) -> i32
+```
+
+Their names, from `~/config/lumen/languages` and `/share/lumen/languages`. `load_language`: one by its file's name (`"dscript"`): 0, or an error. `find_language`: the one for this file, by its extension: 0, or `FsErrors.NotFound`.
+
+@ lumen::load_language: A language by its name
+
+See [[lumen::list_languages]].
+
+@ lumen::find_language: The language for a file
+
+See [[lumen::list_languages]].
+
+# Scheme
+
+@ lumen::Scheme: The colors of the kinds
+
+```ds
+struct Scheme {
+    sub new();       // dark
+};
+```
+
+`var s: lumen::Scheme();` is `dark`. A `#rrggbb` of a file becomes the nearest color of the cube (16 to 231), which every palette has; the 24 grays after it are left to dcurses's themes.
+
+@ lumen::Scheme::color: A kind's color
+
+```ds
+readonly inline sub color(var kind: u32, var otherwise: u8) -> u8
+readonly inline sub is_set(var kind: u32) -> bool
+```
+
+One of the screen's 256, or `otherwise` when the scheme doesn't set it.
+
+@ lumen::Scheme::is_set: Whether the scheme sets a kind
+
+See [[lumen::Scheme::color]].
+
+@ lumen::Scheme::value: What the file says for a kind
+
+```ds
+readonly sub value(var kind: u32, var exact: ref bool) -> u32
+```
+
+The red, green and blue the file says (`exact` true), or a number of the screen's (`exact` false).
+
+@ lumen::Scheme::set_color: Changes a kind's color
+
+```ds
+sub set_color(var kind: u32, var color: u8)
+```
+
+From the program's settings: a number of the screen's.
+
+@ lumen::Scheme::load: A scheme by its name
+
+```ds
+sub load(var name: const ref std::String) -> i32
+sub load(var name: const ref std::String, var problem: ref std::String) -> i32
+sub parse(var text: const ref std::String) -> std::String
+```
+
+`~/config/lumen/schemes/<name>.colors`, then `/share/lumen/schemes`; or a file by its path (with a `/`). 0, or an error; `problem`: what is wrong in the file (what is right counts). `parse`: a file's text; `""` when it's done, or what is wrong (`"line 2: ..."`).
+
+@ lumen::Scheme::parse: A scheme's text
+
+See [[lumen::Scheme::load]].
+
+@ lumen::Scheme::cube_color: The cube's color nearest to an RGB
+
+```ds
+static sub cube_color(var rgb: u32) -> u8
+```
+
+`0xRRGGBB` to 16 to 231: every palette has the cube.
+
+@ lumen::list_schemes: The schemes there are
+
+```ds
+sub list_schemes() -> std::Vector<std::String>
+```
+
+`dark` always (also without its file); the package has `dark`, `light` and `green`.

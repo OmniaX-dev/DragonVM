@@ -1,0 +1,603 @@
+name: dcurses-lists
+section: library
+summary: dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+see: dcurses, dcurses-widgets, dcurses-own
+---
+
+# Lists
+
+```ds
+ref table = panel.add(std::new<dcurses::Table>());
+table.add_column("Name", dcurses::part(1));
+table.add_column("Size", dcurses::fixed(8), dcurses::Align.End);
+table.set_sortable(true);                                   // a click on a title sorts by it
+var row: u32 = table.add_row();
+table.set(row, 0, "notes.txt");
+table.set(row, 1, "1204");
+table.on_activate(viewer, Viewer::open);                    // Enter, or a double click
+```
+
+All of them are a [[dcurses::RowList]]: the chosen row, scrolling (the wheel, PgUp, PgDn, Home, End, a scroll bar), the keys and the mouse. A list whose rows come from somewhere else extends it: `row_count()` and `draw_row(...)` are enough.
+
+# RowList
+
+@ dcurses::RowList: A list of rows: the chosen one, scrolling, keys, the mouse
+
+```ds
+abstract class RowList ex Widget {
+    prot var m_row: i32 = 0;
+    prot var m_top: i32 = 0;
+    prot var m_header: i32 = 0; // rows above the others
+    prot var m_chooses: bool = true; // (false: nothing is chosen, it only scrolls)
+    prot var m_follow: bool = false; // the last row stays in sight
+    prot var m_bar: bool = false;
+    prot var m_single_click: bool = false; // one click is enough to use a row
+};
+```
+
+What they have in common: the chosen row, scrolling, the keys and the mouse. (For a list whose rows come from somewhere else, extend it: row_count and draw_row are enough.)
+
+@ dcurses::RowList::row_count: How many rows there are
+
+```ds
+pure sub row_count() -> i32
+```
+
+A list of your own says it.
+
+@ dcurses::RowList::draw_row: Row i, on the line y of the canvas, that wide
+
+```ds
+pure sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32)
+```
+
+(Its background is there.)
+
+@ dcurses::RowList::draw_header: Draws the rows above the others
+
+```ds
+virt sub draw_header(var canvas: ref Canvas, var width: i32)
+```
+
+A table's titles. (`m_header` says how many.)
+
+@ dcurses::RowList::on_header: A click on the header, at x
+
+```ds
+virt sub on_header(var x: i32)
+```
+
+A table sorts by that column.
+
+@ dcurses::RowList::selected: The chosen row (-1: there are none)
+
+```ds
+readonly virt sub selected() -> i32
+```
+
+@ dcurses::RowList::select: Chooses a row
+
+```ds
+virt sub select(var row: i32)
+```
+
+And scrolls to it. (`on_change` isn't called.)
+
+@ dcurses::RowList::shown: How many rows can be seen
+
+```ds
+prot readonly inline sub shown() -> i32
+```
+
+For subclasses.
+
+@ dcurses::RowList::go: Moves to a row
+
+```ds
+prot sub go(var row: i32, var by_user: bool)
+```
+
+`by_user`: `on_change` is called. For subclasses.
+
+@ dcurses::RowList::scroll_to: Scrolls: the first row seen
+
+```ds
+prot sub scroll_to(var top: i32)
+```
+
+For subclasses.
+
+@ dcurses::RowList::wanted_height: Widget::wanted_height, for a RowList
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::RowList::can_focus: Widget::can_focus, for a RowList
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::RowList::layout: Widget::layout, for a RowList
+
+```ds
+override sub layout()
+```
+
+Overrides [[dcurses::Widget::layout]].
+
+@ dcurses::RowList::on_key: Widget::on_key, for a RowList
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::RowList::on_row_click: A click on a row's text (Tree: opens it)
+
+```ds
+virt sub on_row_click(var i: i32, var x: i32) -> bool
+```
+
+True: that's all it does.
+
+@ dcurses::RowList::on_mouse: Widget::on_mouse, for a RowList
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::RowList::draw: Widget::draw, for a RowList
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# ListBox
+
+@ dcurses::ListBox: A list of texts
+
+```ds
+class ListBox ex RowList {
+};
+```
+
+Letters jump to the next one that starts with them; `set_multiple(true)` gives each one a mark.
+
+@ dcurses::ListBox::add: Another item, in a color
+
+```ds
+sub add(var text: const ref std::String, var color: u32 = ThemeColors.Text) -> ref ListBox
+```
+
+It returns the list, so they can be chained.
+
+@ dcurses::ListBox::set_items: All of its items, from a Vector
+
+```ds
+sub set_items(var items: const ref std::Vector<std::String>)
+```
+
+@ dcurses::ListBox::remove_at: Removes an item
+
+```ds
+sub remove_at(var i: u32)
+```
+
+@ dcurses::ListBox::remove_all: No items
+
+```ds
+sub remove_all()
+```
+
+@ dcurses::ListBox::set_item: Changes an item's text
+
+```ds
+sub set_item(var i: u32, var text: const ref std::String)
+```
+
+@ dcurses::ListBox::item: An item's text
+
+```ds
+readonly inline sub item(var i: u32) -> const ref std::String
+```
+
+@ dcurses::ListBox::selected_text: The chosen one's text ("": there is none)
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ dcurses::ListBox::set_multiple: Each one has a mark, which the space bar or a click on it changes
+
+```ds
+sub set_multiple(var multiple: bool)
+```
+
+@ dcurses::ListBox::is_marked: Whether an item is marked
+
+```ds
+readonly inline sub is_marked(var i: u32) -> bool
+```
+
+With `set_multiple(true)`.
+
+@ dcurses::ListBox::mark: Marks an item, or not
+
+```ds
+sub mark(var i: u32, var marked: bool)
+```
+
+@ dcurses::ListBox::row_count: RowList::row_count, for a ListBox
+
+```ds
+override sub row_count() -> i32
+```
+
+Overrides [[dcurses::RowList::row_count]].
+
+@ dcurses::ListBox::wanted_width: Widget::wanted_width, for a ListBox
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::ListBox::draw_row: RowList::draw_row, for a ListBox
+
+```ds
+override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32)
+```
+
+Overrides [[dcurses::RowList::draw_row]].
+
+@ dcurses::ListBox::on_key: Widget::on_key, for a ListBox
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::ListBox::on_row_click: RowList::on_row_click, for a ListBox
+
+```ds
+override sub on_row_click(var i: i32, var x: i32) -> bool
+```
+
+Overrides [[dcurses::RowList::on_row_click]].
+
+@ dcurses::ListBox::on_text: A letter: the next item that starts with it
+
+```ds
+override sub on_text(var c: u8) -> bool
+```
+
+A letter: the next one that starts with it.
+
+# Table
+
+@ dcurses::Table: Rows with columns
+
+```ds
+class Table ex RowList {
+    sub new();
+};
+```
+
+Rows with columns:
+
+```ds
+table.add_column("Name", dcurses::part(1));
+table.add_column("Size", dcurses::fixed(8), dcurses::Align.End);
+var row: u32 = table.add_row();
+table.set(row, 0, "notes.txt");
+```
+
+The rows keep their numbers, however the table is sorted.
+
+@ dcurses::Table::Column: A column
+
+```ds
+struct Column {
+};
+```
+
+@ dcurses::Table::add_column: Another column
+
+```ds
+sub add_column(var title: const ref std::String, var width: const ref Size, var align: Align = Align.Start) -> ref Table
+```
+
+Its title, its width ([[dcurses::Size]]) and where its texts go. It returns the table, so they can be chained.
+
+@ dcurses::Table::add_row: Another row: its number
+
+```ds
+sub add_row() -> u32
+```
+
+Rows keep their numbers however the table is sorted.
+
+@ dcurses::Table::set: A cell's text
+
+```ds
+sub set(var row: u32, var column: u32, var text: const ref std::String)
+```
+
+@ dcurses::Table::set_color: A cell's color
+
+```ds
+sub set_color(var row: u32, var column: u32, var color: u32)
+```
+
+@ dcurses::Table::cell: A cell's text
+
+```ds
+readonly inline sub cell(var row: u32, var column: u32) -> const ref std::String
+```
+
+@ dcurses::Table::remove_all: No rows
+
+```ds
+sub remove_all()
+```
+
+The columns stay.
+
+@ dcurses::Table::sort: The rows by this column (numbers by their value)
+
+```ds
+sub sort(var column: i32, var descending: bool = false)
+```
+
+After changing cells: again.
+
+@ dcurses::Table::set_sortable: A click on a column's title sorts by it (again: the other way round)
+
+```ds
+sub set_sortable(var sortable: bool)
+```
+
+@ dcurses::Table::selected: RowList::selected, for a Table
+
+```ds
+override readonly sub selected() -> i32
+```
+
+Overrides [[dcurses::RowList::selected]].
+
+@ dcurses::Table::select: RowList::select, for a Table
+
+```ds
+override sub select(var row: i32)
+```
+
+Overrides [[dcurses::RowList::select]].
+
+@ dcurses::Table::row_count: RowList::row_count, for a Table
+
+```ds
+override sub row_count() -> i32
+```
+
+Overrides [[dcurses::RowList::row_count]].
+
+@ dcurses::Table::layout: Its columns' widths, from all of its width
+
+```ds
+override sub layout()
+```
+
+(All of the width: fixed ones first, the others share what is left.)
+
+@ dcurses::Table::draw_header: RowList::draw_header, for a Table
+
+```ds
+override sub draw_header(var canvas: ref Canvas, var width: i32)
+```
+
+Overrides [[dcurses::RowList::draw_header]].
+
+@ dcurses::Table::on_header: RowList::on_header, for a Table
+
+```ds
+override sub on_header(var x: i32)
+```
+
+Overrides [[dcurses::RowList::on_header]].
+
+@ dcurses::Table::draw_row: RowList::draw_row, for a Table
+
+```ds
+override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32)
+```
+
+Overrides [[dcurses::RowList::draw_row]].
+
+# Tree
+
+@ dcurses::Tree: Rows with others under them, which open and close (right, left, the space bar, a click...
+
+```ds
+class Tree ex RowList {
+};
+```
+
+Rows with others under them, which open and close (right, left, the space bar, a click on the arrow).
+
+```ds
+var src: i32 = tree.add("src");
+tree.add("main.ds", src);
+```
+
+@ dcurses::Tree::Node: A node
+
+```ds
+struct Node {
+};
+```
+
+@ dcurses::Tree::add: Another node: its number
+
+```ds
+sub add(var text: const ref std::String, var parent: i32 = -1, var open: bool = true) -> i32
+```
+
+Its number. parent -1: not under another one.
+
+@ dcurses::Tree::remove_all: No nodes
+
+```ds
+sub remove_all()
+```
+
+@ dcurses::Tree::text: A node's text
+
+```ds
+readonly inline sub text(var node: i32) -> const ref std::String
+```
+
+@ dcurses::Tree::parent_of: A node's parent
+
+```ds
+readonly inline sub parent_of(var node: i32) -> i32
+```
+
+None at the top: -1.
+
+@ dcurses::Tree::is_open: Whether a node's children are seen
+
+```ds
+readonly inline sub is_open(var node: i32) -> bool
+```
+
+@ dcurses::Tree::set_open: Opens or closes a node
+
+```ds
+sub set_open(var node: i32, var open: bool)
+```
+
+@ dcurses::Tree::selected: The chosen node
+
+```ds
+override readonly sub selected() -> i32
+```
+
+The nodes, not the lines.
+
+@ dcurses::Tree::select: RowList::select, for a Tree
+
+```ds
+override sub select(var node: i32)
+```
+
+Overrides [[dcurses::RowList::select]].
+
+@ dcurses::Tree::row_count: RowList::row_count, for a Tree
+
+```ds
+override sub row_count() -> i32
+```
+
+Overrides [[dcurses::RowList::row_count]].
+
+@ dcurses::Tree::draw_row: RowList::draw_row, for a Tree
+
+```ds
+override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32)
+```
+
+Overrides [[dcurses::RowList::draw_row]].
+
+@ dcurses::Tree::on_key: Widget::on_key, for a Tree
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::Tree::on_row_click: RowList::on_row_click, for a Tree
+
+```ds
+override sub on_row_click(var i: i32, var x: i32) -> bool
+```
+
+Overrides [[dcurses::RowList::on_row_click]].
+
+# LogView
+
+@ dcurses::LogView: Lines that come one after the other
+
+```ds
+class LogView ex RowList {
+    sub new(var max_lines: u32 = 500);
+};
+```
+
+The last ones are seen, unless the user looks at others. Only the newest lines are kept (set_max_lines). From any thread: add.
+
+@ dcurses::LogView::Line: A line
+
+```ds
+struct Line {
+};
+```
+
+@ dcurses::LogView::add: Another line, in a color
+
+```ds
+sub add(var text: const ref std::String, var color: u32 = ThemeColors.Text)
+```
+
+From any thread.
+
+@ dcurses::LogView::remove_all: No lines
+
+```ds
+sub remove_all()
+```
+
+@ dcurses::LogView::set_max_lines: How many lines it keeps
+
+```ds
+sub set_max_lines(var lines: u32)
+```
+
+The oldest go.
+
+@ dcurses::LogView::row_count: RowList::row_count, for a LogView
+
+```ds
+override sub row_count() -> i32
+```
+
+Overrides [[dcurses::RowList::row_count]].
+
+@ dcurses::LogView::draw_row: RowList::draw_row, for a LogView
+
+```ds
+override sub draw_row(var canvas: ref Canvas, var i: i32, var y: i32, var width: i32, var fg: u32, var bg: u32)
+```
+
+Overrides [[dcurses::RowList::draw_row]].
+
+@ dcurses::LogView::draw: Widget::draw, for a LogView
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].

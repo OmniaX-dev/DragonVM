@@ -1,0 +1,563 @@
+name: dcurses-layout
+section: library
+summary: dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+see: dcurses, dcurses-widgets, dcurses-own, dcurses-themes
+---
+
+# Layout
+
+A screen is panels in panels. Each one puts what it holds in rows or in columns:
+
+```ds
+ref main = app.root().add_panel(dcurses::Layouts.Columns);
+main.set_height(dcurses::part(1));                          // all that the others leave
+ref files = main.add_panel(dcurses::Layouts.Rows, "Files"); // a title: it has a border
+files.set_width(dcurses::percent(30));
+ref text = main.add_panel(dcurses::Layouts.Rows, "Text");
+text.set_width(dcurses::part(1));
+main.set_joined(true);                                      // one line between the two
+main.set_resizable(true);                                   // and the mouse can move it
+ref status = app.root().add(std::new<dcurses::StatusBar>());
+```
+
+Across the layout, a widget takes all the room, except those that would look odd: buttons, check boxes, combo boxes. `set_align(dcurses::Align.Center)` places them. Every widget has `set_visible`, `set_enabled` (a panel: all that's in it), `focus()`, and `width()`, `height()`, `area()` once it's on the screen ([[dcurses::Widget]]).
+
+With `set_joined`, lines that meet become corners and crossings, whatever their styles are: the font has a character for every mix of single and double. It also works through several levels of joined panels.
+
+```ds
+ref tabs = app.root().add(std::new<dcurses::Tabs>());
+tabs.set_height(dcurses::part(1));
+ref general = tabs.add_page("General");                     // each page is a panel
+ref files = tabs.add_page("Files", dcurses::Layouts.Columns);
+```
+
+# Panel
+
+@ dcurses::Panel: A widget that holds others
+
+```ds
+class Panel ex Widget friend App {
+    prot var m_children: std::Vector<std::Ptr<Widget>>;
+    prot var m_layout: Layouts;
+    prot var m_border: Borders = Borders.None;
+    prot var m_title: std::String;
+    prot var m_footer: std::String;
+    prot var m_title_align: i32 = -1; // (-1: the theme's)
+    prot var m_background: u32 = ThemeColors.Background;
+    prot var m_inherit: bool = true; // (the background of the panel it's in)
+    prot var m_padding_x: i32 = 0;
+    prot var m_padding_y: i32 = 0;
+    prot var m_gap: i32 = 0;
+    prot var m_content_align: Align = Align.Start;
+    prot var m_joined: bool = false;
+    prot var m_resizable: bool = false;
+    prot var m_scrollable: bool = false;
+    prot var m_scroll: i32 = 0;
+    prot var m_content_h: i32 = 0;
+    sub new(var layout: Layouts, var title: const ref std::String);
+    sub new(var layout: Layouts = Layouts.Rows);
+    sub new(var title: const ref std::String);
+};
+```
+
+In rows, in columns, or where each one says; with a border, a title, padding, scrolling.
+
+@ dcurses::Panel::add: Gives a widget to the panel
+
+```ds
+sub add(var widget: own std::Ptr<T>) -> ref T
+```
+
+The panel keeps the widget, and gives it back as a reference.
+
+@ dcurses::Panel::add_panel: A panel in this one
+
+```ds
+sub add_panel(var layout: Layouts, var title: const ref std::String) -> ref Panel
+sub add_panel(var layout: Layouts = Layouts.Rows) -> ref Panel
+```
+
+@ dcurses::Panel::adopt: Takes a widget made with std::new
+
+```ds
+sub adopt(var widget: Widget*)
+```
+
+What `add` does; the panel destroys it at the end.
+
+@ dcurses::Panel::remove: Takes it out, and destroys it
+
+```ds
+sub remove(var widget: ref Widget)
+```
+
+@ dcurses::Panel::remove_all: Removes and destroys all it holds
+
+```ds
+sub remove_all()
+```
+
+@ dcurses::Panel::child_count: Widget::child_count, for a Panel
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[dcurses::Widget::child_count]].
+
+@ dcurses::Panel::child: Widget::child, for a Panel
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[dcurses::Widget::child]].
+
+@ dcurses::Panel::set_border: Its border
+
+```ds
+sub set_border(var border: Borders)
+```
+
+@ dcurses::Panel::set_title: The title on its upper border
+
+```ds
+sub set_title(var title: const ref std::String)
+```
+
+A panel with a title has a border.
+
+@ dcurses::Panel::set_title_align: Where the title goes
+
+```ds
+sub set_title_align(var align: Align)
+```
+
+@ dcurses::Panel::set_footer: A text on the lower border, at its right
+
+```ds
+sub set_footer(var footer: const ref std::String)
+```
+
+@ dcurses::Panel::set_background: Its color behind what it holds
+
+```ds
+sub set_background(var color: u32)
+```
+
+@ dcurses::Panel::set_padding: Empty columns and rows between the border and what is in it
+
+```ds
+sub set_padding(var columns: i32, var rows: i32 = 0)
+```
+
+@ dcurses::Panel::set_gap: Between one widget and the next
+
+```ds
+sub set_gap(var gap: i32)
+```
+
+@ dcurses::Panel::set_content_align: Where they go when they don't need all the room
+
+```ds
+sub set_content_align(var align: Align)
+```
+
+@ dcurses::Panel::set_joined: The panels in it share their borders
+
+```ds
+sub set_joined(var joined: bool)
+```
+
+The panels in it share their borders: one line between two of them.
+
+@ dcurses::Panel::set_resizable: The mouse can move the line between two of its panels
+
+```ds
+sub set_resizable(var resizable: bool)
+```
+
+@ dcurses::Panel::set_scrollable: Rows may hold more than fits
+
+```ds
+sub set_scrollable(var scrollable: bool)
+```
+
+Rows: it may hold more than fits, and scrolls.
+
+@ dcurses::Panel::scroll_to: Scrolls to a row
+
+```ds
+sub scroll_to(var row: i32)
+```
+
+@ dcurses::Panel::scroll: How far it is scrolled
+
+```ds
+readonly inline sub scroll() -> i32
+```
+
+In rows.
+
+@ dcurses::Panel::background: Widget::background, for a Panel
+
+```ds
+override readonly sub background() -> u32
+```
+
+Overrides [[dcurses::Widget::background]].
+
+@ dcurses::Panel::edge: 1 with a border, else 0
+
+```ds
+prot readonly inline sub edge() -> i32
+```
+
+For subclasses.
+
+@ dcurses::Panel::content_area: Where the widgets go, on the screen
+
+```ds
+readonly sub content_area() -> Rect
+```
+
+@ dcurses::Panel::between: Rows or columns between its widgets
+
+```ds
+prot inline sub between() -> i32
+```
+
+When joined: -1. For subclasses.
+
+@ dcurses::Panel::wanted_width: Widget::wanted_width, for a Panel
+
+```ds
+override sub wanted_width() -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_width]].
+
+@ dcurses::Panel::wanted_height: Widget::wanted_height, for a Panel
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::Panel::layout: Widget::layout, for a Panel
+
+```ds
+override sub layout()
+```
+
+Overrides [[dcurses::Widget::layout]].
+
+@ dcurses::Panel::draw: Widget::draw, for a Panel
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+@ dcurses::Panel::frame_color: Its border's color
+
+```ds
+prot virt sub frame_color(var active: bool) -> u32
+```
+
+`BorderFocused` while the keyboard is in it. For subclasses.
+
+@ dcurses::Panel::draw_frame: Widget::draw_frame, for a Panel
+
+```ds
+override sub draw_frame(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw_frame]].
+
+@ dcurses::Panel::draw_on_border: A text on a border row
+
+```ds
+prot static sub draw_on_border(var canvas: ref Canvas, var row: i32, var text: const ref std::String, var align: Align, var fg: u32, var bg: u32)
+```
+
+A title or a footer. For subclasses.
+
+@ dcurses::Panel::claims: Widget::claims, for a Panel
+
+```ds
+override sub claims(var x: i32, var y: i32) -> bool
+```
+
+Overrides [[dcurses::Widget::claims]].
+
+@ dcurses::Panel::on_mouse: Widget::on_mouse, for a Panel
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::Panel::reveal: Widget::reveal, for a Panel
+
+```ds
+override sub reveal(var area: const ref Rect)
+```
+
+Overrides [[dcurses::Widget::reveal]].
+
+@ dcurses::Panel::on_key: Widget::on_key, for a Panel
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::Layouts: How a panel puts what it holds
+
+```ds
+enum Layouts: u8 {
+    Rows,            // from top to bottom
+    Columns,        // from left to right
+    Free            // each one where its place() says
+};
+```
+
+@ dcurses::Borders: The kinds of border
+
+```ds
+enum Borders: u8 {
+    Theme,            // what the theme says
+    None,
+    Single,            // one stroke
+    Double,            // two strokes
+    DoubleTop,        // two at the top and bottom, one at the sides
+    DoubleSides,    // the other way round
+    Block,            // thick
+    Shade,
+    Ascii            // + - |
+};
+```
+
+`Theme` is what the theme says, which is what a panel with a title gets.
+
+# Rect
+
+@ dcurses::Rect: A rectangle of characters
+
+```ds
+struct Rect {
+    var x: i32;
+    var y: i32;
+    var w: i32;
+    var h: i32;
+    sub new(var x: i32 = 0, var y: i32 = 0, var w: i32 = 0, var h: i32 = 0);
+};
+```
+
+@ dcurses::Rect::right: The first column after it
+
+```ds
+readonly inline sub right() -> i32
+```
+
+(the first column after it)
+
+@ dcurses::Rect::bottom: y + h
+
+```ds
+readonly inline sub bottom() -> i32
+```
+
+@ dcurses::Rect::is_empty: Whether it has no width or no height
+
+```ds
+readonly inline sub is_empty() -> bool
+```
+
+@ dcurses::Rect::contains: Whether a point is in it
+
+```ds
+readonly inline sub contains(var px: i32, var py: i32) -> bool
+```
+
+@ dcurses::Rect::same_as: Whether it is the same rectangle
+
+```ds
+readonly sub same_as(var o: const ref Rect) -> bool
+```
+
+@ dcurses::Rect::common_with: The part two rectangles have in common
+
+```ds
+readonly sub common_with(var o: const ref Rect) -> Rect
+```
+
+@ dcurses::SizeKinds: The kinds of Size
+
+```ds
+enum SizeKinds: u8 { Automatic, Fixed, Percent, Part };
+```
+
+How wide or high a widget is in its panel:
+
+```ds
+panel.set_height(dcurses::fixed(3));    // 3 characters
+panel.set_width(dcurses::percent(40));    // 40 % of what the panel has
+panel.set_width(dcurses::part(2));    // 2 parts of what the others leave
+dcurses::automatic()    // what it needs (a list, a chart, ...: a part)
+```
+
+# Size
+
+@ dcurses::Size: How wide or high a widget is in its panel
+
+```ds
+struct Size {
+    var kind: SizeKinds;
+    var value: i32;
+    sub new(var kind: SizeKinds = SizeKinds.Automatic, var value: i32 = 0);
+};
+```
+
+Made by [[dcurses::fixed]], [[dcurses::percent]], [[dcurses::part]] and [[dcurses::automatic]].
+
+@ dcurses::automatic: What it needs
+
+```ds
+inline sub automatic() -> Size
+```
+
+The default. What has no size of its own (lists, text areas, most charts) takes a share.
+
+@ dcurses::fixed: A size in characters
+
+```ds
+inline sub fixed(var characters: i32) -> Size
+```
+
+@ dcurses::percent: A size in percent of the panel
+
+```ds
+inline sub percent(var value: i32) -> Size
+```
+
+@ dcurses::part: A share of what the others leave
+
+```ds
+inline sub part(var value: i32 = 1) -> Size
+```
+
+`part(2)` gets twice as much as `part(1)`.
+
+@ dcurses::Align: Left or top, the middle, right or bottom
+
+```ds
+enum Align: u8 { Start, Center, End };
+```
+
+(left or top, ..., right or bottom)
+
+# Tabs
+
+@ dcurses::Tabs: Pages, one at a time, with their titles above
+
+```ds
+class Tabs ex Panel {
+    sub new();
+};
+```
+
+Ctrl+PgUp and Ctrl+PgDn, or a click on a title.
+
+@ dcurses::Tabs::Strip: The titles' line
+
+```ds
+class Strip ex Widget {
+    var tabs: Tabs*;
+    var titles: std::Vector<std::String>;
+    sub new(var tabs: Tabs*);
+};
+```
+
+@ dcurses::Tabs::Strip::can_focus: Widget::can_focus, for a Strip
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::Tabs::Strip::wanted_height: Widget::wanted_height, for a Strip
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::Tabs::Strip::on_key: Widget::on_key, for a Strip
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].
+
+@ dcurses::Tabs::Strip::on_mouse: Widget::on_mouse, for a Strip
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::Tabs::Strip::draw: The titles, and a line below them, thick under the one that is seen
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+@ dcurses::Tabs::add_page: Another page: a panel
+
+```ds
+sub add_page(var title: const ref std::String, var layout: Layouts = Layouts.Rows) -> ref Panel
+```
+
+@ dcurses::Tabs::selected: The page that is seen
+
+```ds
+readonly inline sub selected() -> i32
+```
+
+@ dcurses::Tabs::page: A page by its number
+
+```ds
+inline sub page(var i: u32) -> ref Panel
+```
+
+@ dcurses::Tabs::select: Shows a page
+
+```ds
+sub select(var i: i32)
+```
+
+@ dcurses::Tabs::choose: Shows a page, as the user does
+
+```ds
+sub choose(var i: i32)
+```
+
+`on_change` is called.
+
+@ dcurses::Tabs::on_key: Widget::on_key, for a Tabs
+
+```ds
+override sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_key]].

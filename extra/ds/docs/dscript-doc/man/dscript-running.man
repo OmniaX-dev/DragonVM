@@ -1,0 +1,52 @@
+name: dscript-running
+section: language
+summary: DScript: Running programs
+aliases: drun, dvm
+see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-static-libraries, dscript-shared-libraries
+---
+
+`drun` runs a program on a machine without opening a window, prints what the program prints, and reports the result of `main`. It's the quickest way to try a program and the tool the test suite is built on. `dvm` runs a machine with its window, screen and keyboard, and boots it like a real computer.
+
+```
+drun config/testMachine.dvm program.drx                  // a DRX, loaded at 0x01020000
+drun config/testMachine.dvm program.drx --boot           // run the BIOS first (its services then work)
+drun config/testMachine.dvm program.drx -- one two       // arguments: argc = 3
+drun config/testMachine.dvm kernel.bin --at 0x01012000   // a raw binary needs its address
+```
+
+
+## drun's options
+
+| Option | Meaning |
+|---|---|
+| `--at <address>` | where to load the program (DRX: default `0x01020000`; required for raw binaries) |
+| `--boot` | runs the BIOS first, so its interrupts and services work |
+| `-L <dir>` | where the shared libraries (`.drl`) of a DRX2 are |
+| `-- <arguments>` | the program's arguments; `argv[0]` is the program's path |
+| `--user` | runs the program in user mode instead of supervisor mode |
+| `--net <folder>` | gives the machine a network card whose web requests are answered from a folder |
+| `--share <folder>`, `--share-read-only <folder>` | gives the machine a shared folder |
+| `--keys <text>`, `--keys-at <cycles>` | types a text, once that many cycles have passed |
+| `--mouse <what>` | plays the mouse, from the start: `m3,4` moves, `d1` and `u1` press and release a button, `w-3` turns the wheel, with `;` between them |
+| `--vsync <cycles>` | raises the VSync interrupt every so many cycles |
+| `--unix-time <seconds>` | the date the machine's clock starts with |
+| `--link-log`, `--drx-events` | shows how libraries are linked, and which programs are loaded |
+| `--max-cycles <n>` | stops after n cycles (default 50 million) |
+| `--cpu <model>[:<cores>]` | another CPU than the machine file's, such as `dragon2:4` |
+| `--file <address>:<path>` | puts a file in memory before the program runs |
+| `--dump <address>[:n]` | prints n bytes of memory at the end |
+| `--screen` | prints the text screen at the end |
+| `--quiet` | prints only the program's output |
+| `--link-log`, `--drx-events` | traces the dynamic linker, and the programs loaded and unloaded |
+
+`drun` exits with 0 when the machine halted without errors, 1 on errors, and 2 when it ran out of cycles.
+
+
+## Supervisor and user mode
+
+By default, programs run in supervisor mode, like the BIOS, a boot loader or a kernel, so privileged instructions work. `--user` runs the program in user mode, the way DragonOS runs its programs; a `hlt` there is privileged, and ends the run.
+
+
+## dvm
+
+`dvm <machine.dvm>` starts a machine with its window and boots it from its BIOS and disks. `--force-load <binary> <ram offset>` injects a binary into memory first, which also works for a DRX, which is relocated to that offset.

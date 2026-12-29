@@ -1,0 +1,10 @@
+# DScript's manual for man: the language, its tools, libcore and libstd (those two packages have only their
+# overview pages, libcore and libstd: the rest is here, so that one package has the whole language). Pages
+# only: the folder man/, with its index (dtools man-index), is all there is in it; with nothing to build, the
+# binary package is its own source (source: no).
+package: dscript-doc
+version: 0.1.0-1
+summary: DScript's manual for man: the language, the compiler and its tools, libcore and libstd
+depends: man
+install: dscript-doc/man -> /share/man/dscript-doc
+source: no

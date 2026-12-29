@@ -1,0 +1,52 @@
+name: dscript-preprocessor
+section: language
+summary: DScript: Preprocessor
+aliases: define, include, ifdef
+see: dscript-import
+---
+
+The preprocessor runs before the compiler proper and works on tokens rather than on text. It includes other source files, imports compiled libraries, replaces defined names, and keeps or drops parts of the source depending on conditions. Its directives look like calls, with their arguments in parentheses.
+
+```ds
+#include("util.ds")
+#import("gfx")
+#define(DEBUG)
+#define(MAX(a, b) = ((a) > (b) ? (a) : (b)))
+#if(defined(DEBUG) and VERSION > 2)
+    ...
+#endif
+```
+
+
+## The directives
+
+| | |
+|---|---|
+| `#include("file.ds")` | includes another source file (searched next to the including file first) |
+| `#import("name")` | imports a compiled library (see [[dscript-import\|Libraries]]) |
+| `#define(NAME = tokens)` `#define(NAME)` `#undef(NAME)` | defines or removes a name |
+| `#define(NAME(a, b) = tokens)` | a define with parameters |
+| `#if(expr)` `#ifdef(NAME)` `#ifndef(NAME)` `#elif(expr)` `#else` `#endif` | conditional parts |
+| `#multiple` | this file may be included more than once (first thing in the file) |
+| `#once` | accepted for familiarity: files are included only once by default |
+| `#error(message)` `#warning(message)` | stops the compilation, or prints a warning |
+
+
+## Files are included once
+
+Unlike C, a file included several times is only included the first time, so there's no need for include guards. A file that really must be included every time (for example, one generating code from defines) says so with `#multiple` as its first line.
+
+
+## #if expressions
+
+`#if` and `#elif` evaluate integer expressions with the C operators, `and`, `or` and `not`, and `defined(NAME)`. `__DSCRIPT__` is always defined, and the compiler can define more names (see [[dsc-options|Compiler options]]).
+
+
+## Defines with parameters
+
+A define with parameters is replaced only where its name is followed by `(`; elsewhere the name is left alone. The arguments are split on the commas that aren't inside `()`, `[]` or `{}`, and their number must match. Arguments are expanded first, then put in place of the parameters, and the result is scanned again for more defines. A define is never replaced inside its own expansion, so `#define(log(x) = log(x, 0))` ends up calling the sub `log`. As in C, parenthesize parameters in the replacement, since they're inserted as tokens, not values. There's no stringizing (`#a`) or token pasting (`a ## b`).
+
+
+## Defines or constants?
+
+For values, prefer `const` and `constexpr`: they have types, follow scopes and namespaces, and are understood by the tools. For choosing declarations at compile time, `if constexpr` uses the language's own constants and `sizeof`, which `#if` can't see. Defines remain useful for build switches and small textual helpers.

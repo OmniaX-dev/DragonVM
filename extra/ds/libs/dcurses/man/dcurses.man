@@ -1,0 +1,384 @@
+name: dcurses
+section: library
+summary: The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+aliases: tui
+see: dcurses-layout, dcurses-widgets, dcurses-lists, dcurses-charts, dcurses-windows, dcurses-themes, dcurses-own, dcdemo
+---
+
+# dcurses
+
+dcurses is the library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows. The keyboard and the mouse work in all of them without a line of code, and the user chooses the colors with a theme ([[dcurses-themes]]). Its package (`arc -i dcurses`) has `/lib/dcurses.drl` and `.dlib`, and the themes in `/share/dcurses/themes`; a package of yours says `depends: dcurses`. `/bin/dcdemo` shows everything there is, and its source is meant to be read.
+
+```ds
+#import("libstd")
+#import("dcurses")
+
+class Counter {
+    var app: dcurses::App;
+    var label: dcurses::Label*;
+    var count: u32 = 0;
+
+    sub more() {
+        var text: std::String = "Clicked ";
+        label->set_text(text.add(++count).add(" times"));
+    }
+}
+
+sub main() -> i32 {
+    var c: Counter;
+    if (c.app.open() < 0)                                   // takes the screen
+        return 1;
+    ref panel = c.app.root().add_panel(dcurses::Layouts.Rows, "Counter");
+    panel.set_padding(2, 1);
+    c.label = &panel.add(std::new<dcurses::Label>("Not clicked yet"));
+    panel.add(std::new<dcurses::Button>("Click")).on_click(c, Counter::more);
+    c.app.bind("Ctrl+Q", c.app, dcurses::App::quit);
+    c.app.run();                                            // until quit()
+    return 0;
+}
+```
+
+```sh
+dsc counter.ds --dynamic -O
+```
+
+# How it works
+
+- **[[dcurses::App]] is the program on the screen.** `open()` takes the screen, `run()` waits for the user, and the screen is given back when the App goes away. There is one at a time; [[dcurses::app]] is it, from anywhere.
+- **Everything on the screen is a [[dcurses::Widget]].** A [[dcurses::Panel]] is one that holds others. `app.root()` is the panel that fills the screen.
+- **`panel.add(std::new<...>(...))`** gives the widget to the panel, which destroys it at the end, and gives you a reference to it. Keep `&` of it where you need it later.
+- **Handlers** are a target and a sub that gets it: `button.on_click(game, Game::restart)`. The sub can be a method, or take a reference: `sub(var g: ref Game) { }`. That's how they reach your data without globals ([[dcurses::Handler]]).
+- **You never draw.** Setters notice what has changed, and only that is drawn again, when your handler returns.
+
+| Page | |
+|---|---|
+| [[dcurses-layout]] | panels, sizes, borders, tabs |
+| [[dcurses-widgets]] | labels, text fields, buttons, choices, sliders, progress bars, spinners |
+| [[dcurses-lists]] | lists, tables, trees, logs |
+| [[dcurses-charts]] | sparklines, bar and line charts, gradients |
+| [[dcurses-windows]] | dialogs, windows, menus, the status bar |
+| [[dcurses-themes]] | themes: their files, their names, colors in a program |
+| [[dcurses-own]] | widgets of your own: Widget, Canvas, the mouse |
+
+## The keys that always work
+
+| Key | |
+|---|---|
+| Tab, Shift+Tab | the next widget, the one before; arrows do it too where the widget itself doesn't need them |
+| Space, Enter | uses it |
+| Ctrl+PgUp, Ctrl+PgDn | the page before, the next one ([[dcurses::Tabs]]) |
+| Escape | closes the window or the menu |
+| F10, Alt + a letter | the menus |
+
+## Other threads
+
+A dcurses program can give long work to threads ([[std::thread]]), and keep its windows answering. Two rules:
+
+- `ProgressBar.set_value` and `add`, `Label.set_text`, `Spinner`, `Sparkline.add` and `LogView.add` can be called from any thread. They leave the new value, and the screen shows it within 100 ms.
+- For everything else, a worker calls [[dcurses::App::post]] (target, handler), and the handler runs in the thread of `run()`, as if a timer had called it.
+
+The lock behind these subs is [[dcurses::Mutex]], libstd's `std::Mutex`. The *Threads* page of `dcdemo` looks for primes with up to 4 threads, each with a bar of its own.
+
+# App
+
+@ dcurses::App: The program on the screen
+
+```ds
+class App {
+    sub del();
+};
+```
+
+`open()` takes the screen, `run()` waits for the user, and the screen is given back when the App goes away (or `close()`). There is one at a time: [[dcurses::app]] is it, from anywhere.
+
+@ dcurses::App::open: Takes the screen, with the user's theme
+
+```ds
+sub open() -> i32
+```
+
+0, or an error.
+
+@ dcurses::App::shutdown: Gives the screen back
+
+```ds
+sub shutdown()
+```
+
+(Also when the App's scope ends.)
+
+@ dcurses::App::root: The panel that is the whole screen
+
+```ds
+inline sub root() -> ref Panel
+```
+
+@ dcurses::App::width: The screen's width
+
+```ds
+readonly inline sub width() -> i32
+```
+
+@ dcurses::App::height: The screen's height
+
+```ds
+readonly inline sub height() -> i32
+```
+
+@ dcurses::App::set_theme: Another one from now on ("paper", or a file: "/home/mine.theme")
+
+```ds
+sub set_theme(var name: const ref std::String) -> i32
+```
+
+0, or an error.
+
+@ dcurses::App::theme_changed: After changing theme() itself
+
+```ds
+sub theme_changed()
+```
+
+@ dcurses::App::redraw: Draws everything again
+
+```ds
+sub redraw()
+```
+
+Sizes and all, at the next chance (after a change the widgets can't know of).
+
+@ dcurses::App::bind: A key for the whole program
+
+```ds
+sub bind(var key: const ref std::String, var target: ref T, var handler: sub(ref T))
+sub bind(var key: const ref std::String, var target: ref T, var handler: sub(T*))
+```
+
+app.bind("Ctrl+Q", app, dcurses::App::quit): whatever has the keyboard, unless it uses that key.
+
+`"Ctrl+S"`, `"F5"`, `"Alt+Enter"`, `"?"`: whatever has the keyboard, unless it uses that key (so letters are safe while the user types). `app.bind("Ctrl+Q", app, dcurses::App::quit)`.
+
+@ dcurses::App::bind_handler: A key for the whole program, with a Handler
+
+```ds
+sub bind_handler(var key: const ref std::String, var handler: const ref Handler)
+```
+
+What [[dcurses::App::bind]] does with its target and sub.
+
+@ dcurses::App::every: Calls it again and again, every so many ms
+
+```ds
+sub every(var ms: u32, var target: ref T, var handler: sub(ref T)) -> u32
+sub every(var ms: u32, var target: ref T, var handler: sub(T*)) -> u32
+```
+
+The number it gives stops it (stop_timer).
+
+@ dcurses::App::after: Once, in so many ms
+
+```ds
+sub after(var ms: u32, var target: ref T, var handler: sub(ref T)) -> u32
+sub after(var ms: u32, var target: ref T, var handler: sub(T*)) -> u32
+```
+
+@ dcurses::App::add_timer: A timer, with a Handler
+
+```ds
+sub add_timer(var ms: u32, var once: bool, var handler: const ref Handler) -> u32
+```
+
+What `every` (`once` false) and `after` (`once` true) do with their target and sub. Its number, for `stop_timer`.
+
+@ dcurses::App::stop_timer: Stops a timer
+
+```ds
+sub stop_timer(var id: u32)
+```
+
+By the number `every` or `after` gave.
+
+@ dcurses::App::post: Calls it in the thread of run(), as soon as it can
+
+```ds
+sub post(var target: ref T, var handler: sub(ref T))
+sub post(var target: ref T, var handler: sub(T*))
+```
+
+This is the one thing a worker may do with widgets that don't say otherwise (see sync.ds).
+
+@ dcurses::App::post_handler: A Handler to run in the thread of run()
+
+```ds
+sub post_handler(var handler: const ref Handler)
+```
+
+What [[dcurses::App::post]] does. From any thread.
+
+@ dcurses::App::run: Until quit()
+
+```ds
+sub run()
+```
+
+@ dcurses::App::quit: run() returns
+
+```ds
+sub quit()
+```
+
+After the handler that called it.
+
+@ dcurses::App::is_quitting: Whether quit() was called
+
+```ds
+readonly inline sub is_quitting() -> bool
+```
+
+@ dcurses::App::update: Shows what has changed, now
+
+```ds
+sub update()
+```
+
+Shows what has changed, now: a long job in a handler calls it now and then (nothing else is looked at until the handler returns).
+
+@ dcurses::App::step: One turn
+
+```ds
+sub step(var wait_ms: i32 = 0)
+```
+
+One turn: timers, drawing, and what the keyboard and the mouse say. It waits at most so many ms for them (-1: until something happens).
+
+@ dcurses::App::show: Shows a window next to everything else
+
+```ds
+sub show(var window: ref Window)
+```
+
+Returns at once; the window has to live as long as it's open. [[dcurses::App::run_modal]] waits for it instead.
+
+@ dcurses::App::run_modal: Shows it, and works only for it until it is closed
+
+```ds
+sub run_modal(var window: ref Window) -> i32
+```
+
+What close() got.
+
+@ dcurses::App::run_popup: The same for a small one at a place of the screen (a menu, a list), which a click...
+
+```ds
+sub run_popup(var window: ref Window, var x: i32, var y: i32, var owner: Widget* = null) -> i32
+```
+
+The same for a small one at a place of the screen (a menu, a list), which a click elsewhere closes.
+
+@ dcurses::App::close_popup: Closes the menu or the list that is open, if there is one
+
+```ds
+sub close_popup(var result: i32 = -1)
+```
+
+@ dcurses::App::window_count: How many windows are open
+
+```ds
+inline sub window_count() -> u32
+```
+
+@ dcurses::App::is_shown: Is it on the screen
+
+```ds
+readonly sub is_shown(var w: Widget*) -> bool
+```
+
+Is it on the screen: in the root, or in a window that is open?
+
+@ dcurses::App::focus_next: What Tab does
+
+```ds
+sub focus_next(var back: bool = false)
+```
+
+# Shortcut
+
+@ dcurses::Shortcut: Ctrl, Alt or Shift with a key, from a text
+
+```ds
+struct Shortcut {
+    var code: u32 = 0; // 0: none
+    var modifiers: u32 = 0; // 1 Ctrl, 2 Alt, 4 Shift
+    sub new();
+    implicit sub new(var text: const ref std::String);
+};
+```
+
+Ctrl, Alt or Shift with a key, from a text: "Ctrl+S", "F10", "Alt+Enter".
+
+@ dcurses::Shortcut::matches: Whether a key is this shortcut
+
+```ds
+readonly sub matches(var e: const ref std::InputEvent) -> bool
+```
+
+@ dcurses::app: The App that is open
+
+```ds
+inline sub app() -> ref App
+```
+
+@ dcurses::Mutex: The lock of what other threads may call
+
+```ds
+alias Mutex = std::Mutex;
+```
+
+libstd's `std::Mutex`.
+
+# Guard
+
+@ dcurses::Guard: Locked until the end of the scope
+
+```ds
+struct Guard {
+    sub new(var mutex: ref Mutex);
+    sub del();
+};
+```
+
+Locked until the end of the scope:   var guard: Guard(m_mutex);
+
+`var guard: dcurses::Guard(mutex);`
+
+# Handler
+
+@ dcurses::Handler: A sub to call later, and what to call it with
+
+```ds
+struct Handler {
+};
+```
+
+(Set with a sub that takes a reference, one that takes a pointer, or a method: button.on_click(game, Game::restart).)
+
+@ dcurses::Handler::set: The target and the sub
+
+```ds
+sub set(var target: ref T, var handler: sub(ref T))
+sub set(var target: ref T, var handler: sub(T*))
+```
+
+@ dcurses::Handler::is_set: Whether it has a sub
+
+```ds
+readonly inline sub is_set() -> bool
+```
+
+@ dcurses::Handler::call: Calls the sub with its target
+
+```ds
+readonly sub call()
+```
+
+Nothing when it has none.

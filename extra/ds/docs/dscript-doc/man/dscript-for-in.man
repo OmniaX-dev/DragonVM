@@ -1,0 +1,66 @@
+name: dscript-for-in
+section: language
+summary: DScript: for-in loops and ranges
+aliases: ranges
+see: dscript-control, dscript-switch, dscript-defer, dscript-errors
+---
+
+`for (auto x in range)` runs its body once for every element of a range. A range can be a span of numbers written `a..b`, an array, or any struct that provides a small set of methods (begin, end, next, get), which makes your own containers usable in for-in loops.
+
+```ds
+for (auto i in 0..10) { }          // 0 to 9 (the end is excluded); i is an i32
+for (auto i in 0..count) { }       // i has count's type
+for (auto v in values) { }         // an array: v is a copy of each element
+for (ref v in values) v *= 2;      // v is each element itself (a reference)
+for (const v in values) { }        // a copy the body can't change
+for (var p: Point in points) { }   // the element's type written out
+for (auto item in list) { }        // a struct that is a range
+```
+
+
+## Copies and references
+
+The loop variable is declared the way a local is. With `auto x`, it is a copy of each element, so changing it doesn't change the range, and `const x` (or `const x: T`) is a copy the body can't change. With `ref x`, it is a reference to the element itself, which lets the loop change elements in place (`x = ...`, or `x.field` for structs); `const ref x` refers to it without allowing changes. `for (var x: T in range)`, `for (var x: ref T in range)` and `for (var x: T* in range)` (a pointer to the element: `*x = ...`) write the type explicitly. `auto& x`, the pointer form from before references, is an error that says to write `ref x`.
+
+
+## Number ranges
+
+`a..b` goes from `a` up to `b - 1`; the end is excluded, so `0..count` visits exactly `count` values. Both ends are evaluated once, before the loop starts, and the loop variable has their integer type. The same half-open ranges are used in [[dscript-switch|switch]] cases.
+
+
+## Making a struct a range
+
+A struct is a range when it has these methods, where the cursor `C` is any integer or pointer (an index, a node pointer, ...) and `T` is the element type:
+
+```ds
+sub begin() -> C            // the cursor of the first element
+sub end() -> C              // the cursor one past the last (compared with !=)
+sub next(var c: C) -> C     // the cursor after c
+sub get(var c: C) -> ref T  // the element at c (or T*: a pointer to it)
+```
+
+The loop uses the `next` and `get` that take one cursor, so a struct can have other subs with these names (a map's `get(key)`, a token list's `next()`).
+
+For example, a linked list can be traversed with node pointers, ending at `null`:
+
+```ds
+struct Chain {
+    var head: Node*;
+    inline sub begin() -> Node* { return this->head; }
+    inline sub end() -> Node* { return null; }
+    inline sub next(var n: Node*) -> Node* { return n->next; }
+    inline sub get(var n: Node*) -> Item* { return &n->item; }
+}
+```
+
+When the cursor is itself a pointer to the elements (`begin()` and `end()` return `T*`), `next` and `get` can be left out: the loop uses `c + 1` and `c`.
+
+
+## How the loop runs
+
+A for-in loop is compiled as an ordinary `for` loop over the cursor: the range is evaluated once, `end()` is evaluated once, and `break` and `continue` work as usual. With inline methods, it costs about what a handwritten loop would. The range methods can be `priv`: a for-in loop can still use them while other code can't, which lets a container hand out cursors only through loops.
+
+
+## in is not a keyword
+
+`in` only has a meaning inside a for-in loop's parentheses, so it can still be used as a name everywhere else.

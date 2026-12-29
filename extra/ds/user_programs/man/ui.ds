@@ -48,9 +48,8 @@ class Reader {
 			}
 			this->path = file;
 			this->entry = -1;
-			for (var i: u32 = 0; i < this->lib->entries.size(); i++) {
-				const ref e = this->lib->entries[i];
-				if (e.kind == EntryKinds.Page and this->lib->path_of(e) == file) { this->entry = cast<i32>(i); break; }
+			for (var i: u32 = 0; i < this->lib->count(); i++) {
+				if (this->lib->kind(i) == EntryKinds.Page and this->lib->path_of(i) == file) { this->entry = cast<i32>(i); break; }
 			}
 			this->view->set_doc(&this->doc);
 			if (this->find_row != null and this->find_row->is_visible())
@@ -66,7 +65,7 @@ class Reader {
 		return true;
 	}
 	sub open_entry(var i: i32, var anchor: const ref std::String) -> bool {
-		const ref e = this->lib->entries[cast<u32>(i)];
+		var e: ManEntry = this->lib->entry(cast<u32>(i));
 		var place: std::String = anchor;
 		if (place.empty()) place = e.anchor;
 		return this->open_path(this->lib->path_of(e), place, true);
@@ -264,11 +263,10 @@ class Browser ex Reader {
 			var section: std::String = SECTIONS[s];
 			// Its pages, by name.
 			var pages: std::Vector<u32>;
-			for (var i: u32 = 0; i < lib.entries.size(); i++) {
-				const ref e = lib.entries[i];
-				if (e.kind != EntryKinds.Page or e.section != section) continue;
+			for (var i: u32 = 0; i < lib.count(); i++) {
+				if (lib.kind(i) != EntryKinds.Page or not lib.in_section(i, section)) continue;
 				var at: u32 = pages.size();
-				while (at > 0 and std::strcmp(lib.entries[pages[at - 1]].name.c_str(), e.name.c_str()) > 0) at--;
+				while (at > 0 and lib.compare_names(pages[at - 1], i) > 0) at--;
 				pages.insert(at, i);
 			}
 			if (pages.empty()) continue;
@@ -279,23 +277,23 @@ class Browser ex Reader {
 			var groups: std::Vector<std::String>;
 			var group_nodes: std::Vector<i32>;
 			for (const ref i in pages) {
-				const ref e = lib.entries[i];
+				const ref package = lib.package(i);
 				var count: u32 = 0;
 				for (const ref j in pages) {
-					if (lib.entries[j].package == e.package) count++;
+					if (lib.lines[j].package == lib.lines[i].package) count++;
 				}
 				var parent: i32 = node;
 				if (count > 1) {
-					var g: i32 = groups.find(e.package);
+					var g: i32 = groups.find(package);
 					if (g < 0) {
-						groups.push(e.package);
-						group_nodes.push(this->tree->add(e.package, node, false));
+						groups.push(package);
+						group_nodes.push(this->tree->add(package, node, false));
 						this->node_entries.push(-1);
 						g = cast<i32>(groups.size()) - 1;
 					}
 					parent = group_nodes[cast<u32>(g)];
 				}
-				this->tree->add(e.name, parent, false);
+				this->tree->add(lib.name(i), parent, false);
 				this->node_entries.push(cast<i32>(i));
 			}
 		}
@@ -318,21 +316,17 @@ class Browser ex Reader {
 			this->tree->set_visible(true);
 			return;
 		}
-		this->lib->search(text, this->result_entries);
-		while (this->result_entries.size() > 200) this->result_entries.pop();
+		this->lib->search(text, this->result_entries, 200);
 		for (const ref i in this->result_entries) {
-			const ref e = this->lib->entries[i];
+			var kind: u8 = this->lib->kind(i);
+			var page: i32 = this->lib->page_of(i);
 			var line: std::String;
-			if (e.kind == EntryKinds.Heading) {
-				var page: i32 = this->lib->page_of(e);
-				if (page >= 0) line.add(this->lib->entries[cast<u32>(page)].name).add(" > ");
-			}
-			line.add(e.name);
-			if (e.kind == EntryKinds.Alias) {
-				var page: i32 = this->lib->page_of(e);
-				if (page >= 0) line.add(" = ").add(this->lib->entries[cast<u32>(page)].name);
-			}
-			this->results->add(line, e.kind == EntryKinds.Heading ? cast<u32>(dcurses::ThemeColors.Dim) : cast<u32>(dcurses::ThemeColors.Text));
+			if (kind == EntryKinds.Heading and page >= 0)
+				line.add(this->lib->name(cast<u32>(page))).add(" > ");
+			line.add(this->lib->name(i));
+			if (kind == EntryKinds.Alias and page >= 0)
+				line.add(" = ").add(this->lib->name(cast<u32>(page)));
+			this->results->add(line, kind == EntryKinds.Heading ? cast<u32>(dcurses::ThemeColors.Dim) : cast<u32>(dcurses::ThemeColors.Text));
 		}
 		if (this->result_entries.empty())
 			this->results->add("Nothing has that", dcurses::ThemeColors.Dim);

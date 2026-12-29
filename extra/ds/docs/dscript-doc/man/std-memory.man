@@ -1,0 +1,362 @@
+name: std::memory
+section: library
+summary: Memory: malloc and free, std::Ptr and std::new, memcpy and memset, and libcore's heap allocator
+aliases: malloc, free, memcpy, std::Heap, heap
+see: std::Vector, dscript-destructors, dscript-pointers, std::process
+---
+
+# The program's heap
+
+A DragonOS program gets memory from libstd's heap: [[std::malloc]] and [[std::free]], or [[std::new]], which makes an object there and gives it to a [[std::Ptr]] that frees it. The containers ([[std::Vector]], [[std::String]]...) use the same heap through [[std::MallocAllocator]].
+
+The heap asks the kernel for pages (64 KiB at first, then twice as much each time, up to 1 MiB) and gives back a region when all its memory is free again (keeping one spare). Once a program has more than one thread ([[std::thread]]), a lock protects it.
+
+```ds
+#import("libstd")
+
+class Shape {
+    virt sub area() -> f32 { return 0.0; }
+};
+class Square ex Shape {
+    var side: f32;
+    sub new(var s: f32) { this->side = s; }
+    override sub area() -> f32 { return this->side * this->side; }
+};
+
+sub main() -> i32 {
+    var shape: std::Ptr<Square> = std::new<Square>(3.0);   // freed when shape ends
+    if (not shape)
+        return 1;                                           // no memory
+    std::out.print(shape->area(), 1).nl();                  // 9.0
+    var buffer: u8* = cast<u8*>(std::malloc(4096));
+    defer std::free(buffer);
+    return 0;
+}
+```
+
+@ std::malloc: n bytes from the program's heap
+
+```ds
+sub malloc(var n: u32) -> void*
+```
+
+8-byte aligned. Null: there is no memory (the kernel gave no more pages), or `n` is 0. Give it back with [[std::free]].
+
+@ std::free: Gives memory back to the heap
+
+```ds
+sub free(var p: void*)
+```
+
+What [[std::malloc]] gave; null does nothing. Freeing a pointer twice, or one the heap didn't give, is caught by the heap's tags and ignored.
+
+@ std::MallocAllocator: The containers' allocator: malloc and free
+
+```ds
+struct MallocAllocator {
+    static inline sub alloc(var size: u32) -> void* { return std::malloc(size); }
+    static inline sub free(var p: void*) { std::free(p); }
+};
+```
+
+What libstd's `std::Vector`, `std::Stack`, `std::Map`, `std::HashMap`, `std::String` and `std::fs::Path` are made with: `std::Vector<T>` is `std::BasicVector<T, std::MallocAllocator>`. Any struct with these two static subs is an allocator.
+
+@ std::MallocAllocator::alloc: std::malloc
+
+See [[std::MallocAllocator]].
+
+@ std::MallocAllocator::free: std::free
+
+See [[std::MallocAllocator]].
+
+@ std::PAGE_SIZE: A page's size: 4096 bytes
+
+```ds
+const PAGE_SIZE: u32 = 4096;
+```
+
+What the kernel gives memory in.
+
+# std::Ptr
+
+@ std::Ptr: Owns an object on the heap and frees it
+
+```ds
+template(T) struct Ptr {
+    sub new(var ptr: T*);
+    readonly sub operator->() -> T*;
+    implicit readonly sub operator cast() -> bool;    // whether it has one
+    sub release() -> T*;
+    sub reset(var ptr: T* = null);
+    readonly sub get() -> T*;
+};
+```
+
+A `std::Ptr<T>` owns an object made on the heap (by [[std::new]], or with `std::malloc` and `->new()`): when the Ptr ends, it runs the object's destructor and frees its memory. It can't be copied, only moved: a sub returns one, or takes one with `own` ([[dscript-destructors]]). `p->field` and `p->method()` reach the object; `if (p)` says whether there is one.
+
+A `Ptr<Base>` can hold a derived class (`std::Ptr<Shape> = std::new<Square>(...)`): the destructor is virtual when the class has virtual subs.
+
+@ std::Ptr::get: The pointer it holds
+
+```ds
+readonly sub get() -> T*
+```
+
+Null when it has none. The Ptr still owns it.
+
+@ std::Ptr::release: Gives the pointer away
+
+```ds
+sub release() -> T*
+```
+
+The Ptr no longer owns it (and is empty): free it yourself, or give it to another Ptr.
+
+@ std::Ptr::reset: Frees its object, and holds another
+
+```ds
+sub reset(var ptr: T* = null)
+```
+
+`reset()` frees the object and leaves it empty.
+
+@ std::new: An object on the heap, in a std::Ptr
+
+```ds
+template(T) sub new() -> std::Ptr<T>
+template(T, A) sub new(var a: const ref A) -> std::Ptr<T>
+...                                          // up to 8 arguments
+```
+
+Allocates a `T`, runs its constructor with the arguments, and returns it in a [[std::Ptr]]. Without memory, the Ptr is empty (`if (not p)`).
+
+```ds
+var conn = std::new<Connection>(host, 80);
+```
+
+# Copying and setting bytes
+
+These are libcore's, plain loads and stores, so they work anywhere: in a program, in a kernel, in a BIOS.
+
+@ std::memcpy: Copies bytes
+
+```ds
+sub memcpy(var dst: void*, var src: const void*, var size: u32) -> void*
+```
+
+Copies `size` bytes from `src` to `dst`, forward, and returns `dst`. When `dst` overlaps `src` at or below it, it works as a byte loop would; for any other overlap, [[std::memmove]]. Eight words a round (about 2.6 instructions for each 4 bytes) when `dst` isn't 1 to 31 bytes above `src`, then a word at a time, the last 0 to 3 bytes one by one.
+
+@ std::memmove: Copies bytes that may overlap
+
+```ds
+sub memmove(var dst: void*, var src: const void*, var size: u32) -> void*
+```
+
+The bytes end up as they were in `src`, however they overlap: `memcpy` when `dst` is below `src` or they don't overlap, otherwise backward. Moving the elements of an array up by one: `std::memmove(&a[i + 1], &a[i], (n - i) * sizeof(T))`.
+
+@ std::memset: Sets bytes to a value
+
+```ds
+sub memset(var dst: void*, var value: u8, var size: u32) -> void*
+```
+
+`std::memset(&info, 0, sizeof(Info))` clears a struct.
+
+@ std::memcmp: Compares bytes
+
+```ds
+sub memcmp(var a: const void*, var b: const void*, var size: u32) -> i32
+```
+
+0: the same. Less than 0: the first byte that differs is smaller in `a`; more than 0, larger.
+
+# libcore's heap
+
+A general purpose allocator over regions of memory, independent of the machine: the heap of libstd's `malloc`, of the kernel and of the SDK.
+
+```ds
+var heap: std::Heap* = std::Heap::create(cast<u8*>(0x01800000), 4 * 1024 * 1024);
+heap->add_region(cast<u8*>(more), more_size);       // more memory, anywhere
+var p: u8* = heap->alloc(100);
+var page: u8* = heap->alloc_aligned(4096, 4096);
+p = heap->realloc(p, 200);
+heap->free(p);
+
+var g_heap: std::Heap();                            // or a heap that is a variable (no regions yet)
+```
+
+- **The state is in memory, never in globals.** A heap made by `create` keeps its header at the start of its memory, so code without globals (in ROM) can have one, and it can be handed from one program to another. A heap that is a variable keeps it there.
+- **Regions**: each one starts with its [[std::HeapRegion]] (a list: no limit on how many), then its blocks, then an end marker. Memory added right after a region's end extends that region. A region whose memory is all free again can be taken back (`take_empty_region`), except the one `create` made.
+- **Blocks**: an 8-byte header (the size, a multiple of 8, and a tag: free or used, which also catches bad pointers and double frees), then the memory, 8-byte aligned. Free blocks are merged with their free neighbours at once, and kept in one list for each power of two: `alloc` takes the first that fits, from its size's class upwards.
+
+@ std::BasicHeap: A heap with a guard
+
+```ds
+template(G) where has_method(G, enter) and has_method(G, leave) struct BasicHeap
+alias Heap = BasicHeap<NoGuard>;
+```
+
+`std::Heap` is `std::BasicHeap<std::NoGuard>`: nothing protects it from being interrupted. A heap shared with interrupt handlers takes a guard that does (the SDK's `dr::Heap` is `std::BasicHeap<dr::InterruptGuard>`). A guard is a struct with two static subs:
+
+```ds
+static sub enter() -> u32           // before every operation that changes the heap
+static sub leave(var saved: u32)    // after it, with what enter returned
+```
+
+The guard doesn't change the heap's layout: heaps with different guards can use the same memory.
+
+@ std::NoGuard: The guard of a heap that nothing interrupts
+
+```ds
+struct NoGuard {
+    inline static sub enter() -> u32;
+    inline static sub leave(var saved: u32);
+};
+```
+
+For programs without interrupt handlers of their own (user mode programs), or code that disables interrupts itself. Both do nothing.
+
+@ std::NoGuard::enter: Does nothing
+
+See [[std::NoGuard]].
+
+@ std::NoGuard::leave: Does nothing
+
+See [[std::NoGuard]].
+
+@ std::HeapRegion: A heap's region
+
+At the start of the memory given to `add_region` (8-byte aligned): its size, and the next region. `first_region` and `region(i)` give them, to see where the heap's memory is.
+
+@ std::BasicHeap::init: Makes it an empty heap
+
+```ds
+sub init()
+```
+
+Whatever it was: its memory is forgotten, not freed. (`var h: std::Heap();` is empty already.)
+
+@ std::BasicHeap::create: A heap over a block of memory
+
+```ds
+static sub create(var start: u8*, var size: u32) -> std::Heap*
+static sub valid(var h: const std::Heap*) -> bool
+```
+
+The heap's header first, the rest is its first region. Null when the memory is too small. `valid`: whether a heap made by `create` is intact (its header, and it has memory).
+
+@ std::BasicHeap::valid: Whether a created heap is intact
+
+See [[std::BasicHeap::create]].
+
+@ std::BasicHeap::add_region: More memory
+
+```ds
+sub add_region(var start: u8*, var size: u32) -> bool
+```
+
+`[start, start + size)`, which must not overlap the heap's regions or its header. Right after a region (`start` is its base plus its size), it extends that region. `false`: it overlaps, or is too small for a block.
+
+@ std::BasicHeap::region_count: How many regions it has
+
+```ds
+readonly sub region_count() -> u32
+readonly sub first_region() -> const std::HeapRegion*
+readonly sub region(var i: u32) -> const std::HeapRegion*
+```
+
+`region(i)`: in the order they were added; null past the last.
+
+@ std::BasicHeap::first_region: The first region
+
+See [[std::BasicHeap::region_count]].
+
+@ std::BasicHeap::region: The i-th region
+
+See [[std::BasicHeap::region_count]].
+
+@ std::BasicHeap::alloc: size bytes
+
+```ds
+sub alloc(var size: u32) -> void*
+sub alloc_aligned(var size: u32, var align: u32) -> void*
+sub alloc_zeroed(var size: u32) -> void*
+```
+
+8-byte aligned; null when there is no room, or `size` is 0. `alloc_aligned`: at a multiple of `align`, a power of 2 (4096 for a page). `alloc_zeroed`: the bytes are 0.
+
+@ std::BasicHeap::alloc_aligned: size bytes at a multiple of align
+
+See [[std::BasicHeap::alloc]].
+
+@ std::BasicHeap::alloc_zeroed: size bytes, zeroed
+
+See [[std::BasicHeap::alloc]].
+
+@ std::BasicHeap::free: Gives a block back
+
+```ds
+sub free(var p: void*) -> bool
+```
+
+`false`: a pointer the heap didn't give, or gave and took back already. Null: `true`.
+
+@ std::BasicHeap::realloc: A block grown or shrunk
+
+```ds
+sub realloc(var p: void*, var size: u32) -> void*
+```
+
+In place when it can, else moved (the contents are copied, up to the smaller size). Null `p`: `alloc`. Size 0: `free` (and null). Null when there is no room (`p` is still valid then) or `p` isn't the heap's.
+
+@ std::BasicHeap::block_size: The usable size of a block
+
+```ds
+readonly sub block_size(var p: void*) -> u32
+readonly sub owns(var p: void*) -> bool
+```
+
+At least what was asked for; 0 when `p` isn't the heap's. `owns`: whether `p` is in one of its regions.
+
+@ std::BasicHeap::owns: Whether a pointer is in the heap's regions
+
+See [[std::BasicHeap::block_size]].
+
+@ std::BasicHeap::total_bytes: The bytes of every region's blocks
+
+```ds
+readonly sub total_bytes() -> u32
+readonly sub free_bytes() -> u32
+readonly sub largest_free() -> u32
+```
+
+`free_bytes`: in free blocks (headers included). `largest_free`: the largest `alloc` that would succeed now.
+
+@ std::BasicHeap::free_bytes: The bytes in free blocks
+
+See [[std::BasicHeap::total_bytes]].
+
+@ std::BasicHeap::largest_free: The largest alloc that would succeed now
+
+See [[std::BasicHeap::total_bytes]].
+
+@ std::BasicHeap::empty_region_count: How many regions are all free
+
+```ds
+readonly sub empty_region_count() -> u32
+sub take_empty_region(var base: u32*, var size: u32*) -> bool
+```
+
+`create`'s region isn't counted. `take_empty_region` takes one out of the heap and says which memory it was (what `add_region` was given, both parts if it was extended), to give it back to whoever gave it, such as the kernel. `false`: there is none.
+
+@ std::BasicHeap::take_empty_region: Takes a free region out of the heap
+
+See [[std::BasicHeap::empty_region_count]].
+
+@ std::BasicHeap::check: Whether the heap is consistent
+
+```ds
+readonly sub check() -> bool
+```
+
+Walks every block and every free list. For debugging: after a buffer overrun, the next block's header is usually what breaks.

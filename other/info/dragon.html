@@ -5767,7 +5767,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
 | `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for; flashing the BIOS (`dtools bios-flash`, and the start that flashes it) |
 | `tests/dragonos/run_tests.sh` | DragonOS itself, booted headless from a copy of the build's disk: pipes between processes, `#!` scripts, threads, the pixel mode, [libimg](#lib-img) (with and without the `dtools` service), wingsh, users, `flash`, and `man` with every package's pages. It needs the guest software (the `ds_env` target) |
-| `tests/man/run_tests.sh` | `dtools man-check` and `man-index`: every package's pages and their index, and pages with a mistake each, refused with the right message |
+| `tests/man/run_tests.sh` | `dtools man-check` and `man-index`: every package's pages and their index, and pages with a mistake each, refused with the right message; `--cover` and `dlib-interface` with a library made for the test (what counts as missing, and what doesn't) |
 | `tests/arcane/run_tests.sh` | `dtools repo`: repositories made, changed and broken, source packages, and one read by a guest program |
 | `tests/arcane/rebuild.sh` | Every package's [source package](#arc-make/source-packages) built from its files, compared with the binary package: the same, byte for byte |
 | `bin/client_test` | The client's machine files and its list of machines |
@@ -5923,7 +5923,8 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `image-info <picture>` | Prints the picture's width and height |
 | `bios-flash <image> --rom <bios file> [--no-screen] [--backup <file>]` | Stages a BIOS for a machine, which [flashes it](#vm-boot/flashing-the-bios) when it starts or is reset again. `--status` (exit code 0 if one is waiting, 1 if not), `--cancel`, `--quiet` |
 | `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
-| `man-check <pages folder>...` | Checks the [man pages](#os-list/man) of these packages together: the format, that every `[[link]]` and `see:` leads to a page (and its place), and that each name is there once. The build runs it over every package |
+| `man-check <pages folder>... [--cover <library.dlib>]...` | Checks the [man pages](#os-list/man) of these packages together: the format, that every `[[link]]` and `see:` leads to a page (and its place), and that each name is there once. `--cover`: and that every public name of the library is a page, an alias or an entry of them; it lists those that aren't. The build runs it over every package, with `--cover` for each library ([see Man pages](#arc-make/man-pages)) |
+| `dlib-interface <library.dlib>` | Prints a library's interface: what it declares for the programs that `#import` it, as DScript |
 | `man-index <pages folder> [<out folder>] [--package <name>]` | Checks a package's pages and writes their `index` next to them (or, with copies of them, in the out folder). Only written when it changes. The package's name is the one in the `package.txt` next to the folder |
 | `dlib-strip <library.dlib> <out.dlib>` | A static library without the debugger's disassembly: a third of the size or less, and all that [DragonOS's `dsc`](#os-list/dsc) needs. The build makes them in `bin/ds-out/release/lib/guest` |
 
@@ -7666,7 +7667,7 @@ while (running) {
 | `/bin/chown`, `/bin/chgrp` | Who owns files: `chown [-R] <user>[:<group>] <path>...`, `chgrp [-R] <group> <path>...`, names or numbers. Root only (`sudo chown ...`). A file that changes hands loses setuid and setgid |
 | `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)`, and a [language](#os-wingsh) for scripts |
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, owner, group, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
-| `/bin/man` | The manual's pages, which each package brings: `man ls`, `man ls -l` (there), `man -k copy`, and `man` alone a browser with a search. [man](#os-list/man) |
+| `/bin/man` | The manual's pages, which each package brings: `man ls`, `man cp -r` (there), `man -k copy`, and `man` alone a browser with a search. [man](#os-list/man) |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
 | `/bin/touch` | Makes empty files: `touch <file>...`. A file or directory that's there already only gets the current date |
@@ -8085,7 +8086,7 @@ Every package brings its own pages: a program says how it's used, a library desc
 
 ```text
 man ls                  the page of ls, a screen at a time
-man ls -l               there: a heading, an option or an entry of the page (also man ls#-l)
+man cp -r               there: a heading, an option or an entry of the page (also man cp#-r)
 man -p ls > ls.txt      just printed (also when the output isn't the terminal)
 man -k password         the pages, entries and headings with these words
 man -l [-s programs]    every page (of a section)
@@ -8098,6 +8099,8 @@ A page has a name, one of six sections (`programs`, `language`, `library`, `syst
 **The pager** fills the screen. Up, Down, PgUp, PgDn, Space, Home and End scroll; `/` searches the page (every place is marked, `n` and `N` go from one to the next); Tab and Shift+Tab choose a link, Enter follows it, Backspace goes back; `b` opens the browser there; `q` ends.
 
 **The browser** (made with [dcurses](#dcurses)) has the pages at the side, by section and package, a search over all of them (Ctrl+K, or `/`: it looks as you type, in names, summaries, entries and headings), the page's outline under it, and the page. Ctrl+F searches in the page, F3 and Shift+F3 go to the next place and the one before. The mouse selects text (a double click a word, a triple click a line) and Ctrl+C copies it; a code block's *copy* link copies all of it; a click on an option in a synopsis goes to its description. Alt+Left and Alt+Right (or Backspace) go back and forth, F6 to the next part of the screen, Esc clears the search and then ends.
+
+**DScript** has its pages too: the package `dscript-doc` (on the live image) has the language (`man dscript`, then `dscript-structs`, `dscript-templates`, ...), dsc and its tools, and every name of libcore and libstd, with a page for each part (`man std::fs`, `man std::String`) and an entry for each name (`man std::fs::read_text`). Each other library brings its own: `dcurses`, `lumen`, `libgfx` (`man gfx::Painter`), `libimg` and `dragon-sdk` (`man dr-fs`). In the browser, a search finds any of them as you type.
 
 The pages are in `/share/man/<package>`: a `.man` file for each, and the `index` that man reads. `man man` has all of man's keys and options, and `man man-format` how a page is written: a header, then a text a little like Markdown, with synopses, options and entries that man shows in colors and links. [Making a repository](#arc-make/man-pages) says how a package brings them.
 
@@ -8145,7 +8148,7 @@ set PATH=/bin:/home/bin
 set WINGSH_DISABLE_WELCOME=1      # no "type help for the commands."
 alias less cat
 alias .. "cd .."
-alias ll "ls -l"
+alias names "ls -n"
 cd /home/projects
 ```
 
@@ -8255,7 +8258,7 @@ Put addresses with `&` or `?` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 
 ## Aliases
 
-`alias .. "cd .."` makes `..` a command that stands for `cd ..`. `alias ll=ls -l` works too. Only the first word of a command is replaced, and only when it's a plain name, not in quotes. The text may have several commands in it (`alias up "arc -u && arc -U"`), and more words can follow: `ll /bin` is `ls -l /bin`. Inside its own text an alias isn't replaced again, so `alias ls "ls -l"` works.
+`alias .. "cd .."` makes `..` a command that stands for `cd ..`. `alias names=ls -n` works too. Only the first word of a command is replaced, and only when it's a plain name, not in quotes. The text may have several commands in it (`alias up "arc -u && arc -U"`), and more words can follow: `names /bin` is `ls -n /bin`. Inside its own text an alias isn't replaced again, so `alias ls "ls -n"` works.
 
 Aliases belong to the shell: put them in the [config file](#os-shell/the-config-file) to have them every time. `alias` alone lists them, as lines that make them again.
 
@@ -8991,6 +8994,10 @@ install: snake/man -> /share/man/snake
 ```
 
 A program has a page with its name, in the section `programs`: how it's started, its options and keys, its files, its exit codes, examples. A library has a page for each part, with an entry (`@ std::fs::read_text: The whole file, as text`) for each of its names, in `library`. How a page is written is in DragonOS: `man man-format`.
+
+**A library's pages describe all of it.** The build checks each library with `man-check --cover <library.dlib>`: every public name of its interface ([`dtools dlib-interface`](#vm-dtools)), its namespaces, structs and classes, subs and methods, enums, constants and aliases, must be a page, an alias or an entry. Private members, names with `__`, constructors, operators, fields, and the constants inside a type aren't asked for. A name added to a library without its entry stops the build, with the list of those missing.
+
+A package can be pages and nothing else, as `dscript-doc` is (`extra/ds/docs/dscript-doc`): its description installs the folder, and with nothing to build it says `source: no`, so its binary package is its source too.
 
 The build checks all the pages together ([`dtools man-check`](#vm-dtools): the format, the links, names that are there twice), and writes each folder's `index` next to its pages ([`dtools man-index`](#vm-dtools)), only when it changes. The index is a file of the sources like the pages, so `add` packs the folder as it is, and the source package has it too. `tests/man/run_tests.sh` fails when one isn't up to date: build before you commit a changed page.
 

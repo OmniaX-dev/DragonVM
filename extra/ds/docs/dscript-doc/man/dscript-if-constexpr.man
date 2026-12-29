@@ -1,0 +1,36 @@
+name: dscript-if-constexpr
+section: language
+summary: DScript: if constexpr
+see: dscript-templates, dscript-template-params, dscript-where, dscript-type-functions
+---
+
+`if constexpr (condition)` is decided while compiling. Used as a statement, only the chosen branch is compiled, and the other one isn't even checked. Used around declarations, only the declarations of the chosen branch exist. This lets a template adapt its code to its arguments, and lets any program choose declarations based on its constants.
+
+```ds
+template(K, optional V) {
+    sub kind() -> u32 {
+        if constexpr (is_given(V)) return 20;
+        return 10;
+    }
+    struct Holder {
+        var value: K;
+        if constexpr (sizeof(K) > 2) { var extra: u32; }   // fields and methods too
+    }
+}
+if constexpr (WIDE) { alias Word = u32; } else { alias Word = u16; }
+```
+
+
+## As a statement
+
+Because the branch that isn't chosen isn't checked, it can use things that don't exist for the current instance, such as a method that only some types have. `if constexpr` works outside templates too, for example `if constexpr (sizeof(Point) == 8)`.
+
+
+## Around declarations
+
+At the top level, in a namespace, in a struct's body and in a template's body, `if constexpr (c) { declarations } else if constexpr (...) { ... } else { ... }` keeps only the declarations of the chosen branch: the others have no names and no code. Outside templates, the conditions use constants and types, and they're decided in the order of the source, so a later condition can depend on what an earlier one declared. Inside a template, a sub or struct left out by its `if constexpr` simply doesn't exist for that instance.
+
+
+## Conditions
+
+The conditions are the same as for [[dscript-where|where]]: the built-ins, constants, `sizeof`, and `and`, `or` and `not`.

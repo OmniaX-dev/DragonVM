@@ -1,0 +1,274 @@
+name: std::math
+section: library
+summary: libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
+aliases: math, sqrt, sin, cos, pow
+see: dscript-floats, std::int64, std::rand, libcore-text
+---
+
+# What it is
+
+`std::math` has constants and the `f32` functions of the FPU: the `extfpu` CPU extension, which the machine's file has to have (`cpuext = ..., extfpu`; DragonOS's machines do). `min`, `max`, `abs` and `clamp` have integer versions too: an integer argument picks them.
+
+```ds
+var d = std::math::sqrt(dx * dx + dy * dy);
+var angle = std::math::atan2(dy, dx) * 180.0 / std::math::PI;
+var level = std::math::clamp(volume, 0, 100);        // the i32 one
+```
+
+`sqrt`, `floor`, `ceil`, `round`, `trunc`, `abs`, `min`, `max` and the arithmetic give the same bits on any host (IEEE 754). `sin`, `cos`, `tan`, `exp`, `log`, `pow` and `atan2` come from the host's math library, and can differ in the last bit from one host to another.
+
+# Constants
+
+@ std::math::PI: pi, 3.14159265
+
+```ds
+const PI: f32 = 3.14159265358979;
+const TAU: f32 = 6.28318530717959;          // 2 pi
+const HALF_PI: f32 = 1.57079632679490;
+```
+
+@ std::math::TAU: 2 pi
+
+See [[std::math::PI]].
+
+@ std::math::HALF_PI: pi / 2
+
+See [[std::math::PI]].
+
+@ std::math::E: e, 2.71828183
+
+```ds
+const E: f32 = 2.71828182845905;
+const LN2: f32 = 0.693147180559945;
+const LN10: f32 = 2.30258509299405;
+const SQRT2: f32 = 1.41421356237310;
+```
+
+@ std::math::LN2: The natural logarithm of 2
+
+See [[std::math::E]].
+
+@ std::math::LN10: The natural logarithm of 10
+
+See [[std::math::E]].
+
+@ std::math::SQRT2: The square root of 2
+
+See [[std::math::E]].
+
+@ std::math::INFINITY: An f32 larger than any number
+
+```ds
+const INFINITY: f32 = 1.0 / 0.0;
+const NAN: f32 = 0.0 / 0.0;
+```
+
+`NAN` is not a number: it isn't equal to anything, itself included, so check with [[std::math::is_nan]].
+
+@ std::math::NAN: Not a number
+
+See [[std::math::INFINITY]].
+
+@ std::math::F32_MAX: The largest f32
+
+```ds
+const F32_MAX: f32 = 3.40282347e38;
+const F32_EPSILON: f32 = 1.1920929e-7;      // from 1.0 to the next f32
+```
+
+@ std::math::F32_EPSILON: From 1.0 to the next f32
+
+See [[std::math::F32_MAX]].
+
+# Rounding
+
+@ std::math::floor: Down to a whole number
+
+```ds
+sub floor(var x: f32) -> f32
+sub ceil(var x: f32) -> f32
+```
+
+`floor(-2.5)` is -3, `ceil(-2.5)` is -2.
+
+@ std::math::ceil: Up to a whole number
+
+See [[std::math::floor]].
+
+@ std::math::round: To the nearest whole number
+
+```ds
+sub round(var x: f32) -> f32
+```
+
+Halves away from zero: `round(2.5)` is 3, `round(-2.5)` is -3.
+
+@ std::math::trunc: Toward zero
+
+```ds
+sub trunc(var x: f32) -> f32
+```
+
+`trunc(-2.7)` is -2: what `cast<i32>` does too.
+
+@ std::math::fmod: The remainder of x / y
+
+```ds
+inline sub fmod(var x: f32, var y: f32) -> f32
+```
+
+With the sign of `x`, as C's `fmod`; less exact for big quotients. An angle in one turn: `std::math::fmod(a, std::math::TAU)`.
+
+# Powers and roots
+
+@ std::math::sqrt: The square root
+
+```ds
+sub sqrt(var x: f32) -> f32
+```
+
+NaN for a negative `x`.
+
+@ std::math::pow: x to the power of y
+
+```ds
+sub pow(var x: f32, var y: f32) -> f32
+```
+
+@ std::math::exp: e to the power of x
+
+```ds
+sub exp(var x: f32) -> f32
+```
+
+@ std::math::log: The natural logarithm
+
+```ds
+sub log(var x: f32) -> f32
+inline sub log2(var x: f32) -> f32
+inline sub log10(var x: f32) -> f32
+```
+
+@ std::math::log2: The base 2 logarithm
+
+See [[std::math::log]].
+
+@ std::math::log10: The base 10 logarithm
+
+See [[std::math::log]].
+
+# Angles
+
+In radians: degrees times `PI / 180.0`.
+
+@ std::math::sin: The sine
+
+```ds
+sub sin(var x: f32) -> f32
+sub cos(var x: f32) -> f32
+sub tan(var x: f32) -> f32
+```
+
+@ std::math::cos: The cosine
+
+See [[std::math::sin]].
+
+@ std::math::tan: The tangent
+
+See [[std::math::sin]].
+
+@ std::math::atan2: The angle of (x, y)
+
+```ds
+sub atan2(var y: f32, var x: f32) -> f32
+```
+
+From -PI to PI: the direction from the origin to the point. Note that `y` comes first, as in C.
+
+@ std::math::atan: The arc tangent
+
+```ds
+inline sub atan(var x: f32) -> f32
+inline sub asin(var x: f32) -> f32
+inline sub acos(var x: f32) -> f32
+```
+
+@ std::math::asin: The arc sine
+
+See [[std::math::atan]].
+
+@ std::math::acos: The arc cosine
+
+See [[std::math::atan]].
+
+# Comparing and mixing
+
+@ std::math::abs: Without its sign
+
+```ds
+sub abs(var x: f32) -> f32
+inline sub abs(var x: i32) -> i32
+```
+
+@ std::math::min: The smaller one
+
+```ds
+sub min(var a: f32, var b: f32) -> f32
+inline sub min(var a: i32, var b: i32) -> i32
+inline sub min(var a: u32, var b: u32) -> u32
+sub max(var a: f32, var b: f32) -> f32       // and the same for i32 and u32
+```
+
+Both arguments must have the same type (`std::math::min(a, cast<u32>(b))`). With NaN and a number: the number.
+
+@ std::math::max: The larger one
+
+See [[std::math::min]].
+
+@ std::math::clamp: x, kept between lo and hi
+
+```ds
+inline sub clamp(var x: f32, var lo: f32, var hi: f32) -> f32
+inline sub clamp(var x: i32, var lo: i32, var hi: i32) -> i32
+```
+
+@ std::math::lerp: From a to b by t
+
+```ds
+inline sub lerp(var a: f32, var b: f32, var t: f32) -> f32
+```
+
+`a + (b - a) * t`: `t` 0 is `a`, 1 is `b`, 0.5 halfway.
+
+@ std::math::is_nan: Whether it is NaN
+
+```ds
+inline sub is_nan(var x: f32) -> bool
+inline sub is_inf(var x: f32) -> bool
+inline sub is_finite(var x: f32) -> bool
+```
+
+`is_inf`: infinite (either sign). `is_finite`: neither NaN nor infinite.
+
+@ std::math::is_inf: Whether it is infinite
+
+See [[std::math::is_nan]].
+
+@ std::math::is_finite: Whether it is a number, and not infinite
+
+See [[std::math::is_nan]].
+
+# An f32's bits
+
+@ std::math::f32_bits: An f32's 32 bits
+
+```ds
+inline sub f32_bits(var x: f32) -> u32
+inline sub f32_from_bits(var bits: u32) -> f32
+```
+
+IEEE 754 single precision, both ways: the sign in bit 31, the exponent in bits 23 to 30, the fraction below. `cast<u32>(x)` converts the value instead.
+
+@ std::math::f32_from_bits: An f32 from its 32 bits
+
+See [[std::math::f32_bits]].

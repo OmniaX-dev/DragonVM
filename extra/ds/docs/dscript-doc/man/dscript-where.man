@@ -1,0 +1,58 @@
+name: dscript-where
+section: language
+summary: DScript: where conditions
+aliases: where
+see: dscript-templates, dscript-template-params, dscript-if-constexpr, dscript-type-functions
+---
+
+A `where` condition limits which arguments a template accepts: `template(T) where condition { ... }` only creates an instance when the condition holds. Several templates can declare the same name with different conditions, and the one whose condition holds is used, which is how DScript expresses specialization.
+
+```ds
+template(T) where is_integer(T) { sub describe(var v: T) -> u32 { return 1; } }
+template(T) where is_pointer(T) { sub describe(var v: T) -> u32 { return 2; } }
+template(E) where is_base_of(Engine, E) { struct Generator { var e: E; } }
+```
+
+
+## Writing conditions
+
+A condition is an expression computed while compiling. It can use `and`, `or` and `not` (or `&&`, `||` and `!`), comparisons, arithmetic and bitwise operators, constants, `sizeof(T)`, and the built-ins listed below, whose type arguments can be any type (`T*`, `Array<u32>`). When a condition is false, the error names the part that failed, for example `four<u8>: its where is false: sizeof(T) == 4`. If more than one template's condition holds for the same name, that's an error too.
+
+
+## Built-ins about kinds of types
+
+| built-in | true when |
+|---|---|
+| `is_given(T)` | an optional parameter was given |
+| `is_value(T)` | given a value rather than a type |
+| `is_integer(T)` `is_signed(T)` `is_unsigned(T)` | an integer (not `bool`), signed, unsigned |
+| `is_float(T)` `is_numeric(T)` `is_bool(T)` | `f32`; an integer or `f32`; `bool` |
+| `is_pointer(T)` `is_array(T)` `is_struct(T)` `is_sub(T)` | the kind of type (`is_struct` includes classes) |
+| `is_scalar(T)` `is_builtin(T)` | fits in a register; a built-in type |
+| `is_type(T, U)` `is_one_of(T, A, B, ...)` | the same type; one of the listed types |
+| `is_pointer_to(T, U)` `is_convertible(T, U)` | `T` is a `U*`; a `T` converts to a `U` |
+| `is_range(T)` | a for-in loop can iterate over it |
+| `size_of(T)` `array_count(T)` | numbers: the size; an array's element count |
+
+
+## Built-ins about classes
+
+| built-in | true when |
+|---|---|
+| `is_class(T)` `is_interface(T)` `is_abstract(T)` | a class; an interface; only usable through pointers |
+| `is_base_of(B, D)` | `B` is `D`, a class `D` extends, or an interface it implements |
+| `has_base(T)` | `T` extends a class or a struct |
+| `has_parent(T, P)` | `P` is up `T`'s chain of classes (not `T` itself) |
+| `has_common_base(T, U, P)` | `P` is up the chains of both `T` and `U` |
+| `has_friend(T, F)` | `T` names `F` as a friend |
+
+
+## Built-ins about members
+
+| built-in | true when |
+|---|---|
+| `has_method(T, name)` | a method of that name (or method template; inherited ones too) |
+| `has_method(T, name, sub(u32) -> i32)` | a method with that sub type (`this` not counted) |
+| `has_field(T, name)` `has_field(T, name, u32)` | a field of that name (and type) |
+| `has_priv_method` `has_prot_method` `has_pub_method` | the same as `has_method`, for `priv`, `prot` or public members |
+| `has_priv_field` `has_prot_field` `has_pub_field` `has_readonly_field` | the same for fields |

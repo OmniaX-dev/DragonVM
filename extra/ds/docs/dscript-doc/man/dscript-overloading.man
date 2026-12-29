@@ -1,0 +1,35 @@
+name: dscript-overloading
+section: language
+summary: DScript: Overloading
+see: dscript-subs, dscript-references, dscript-lambdas, dscript-inline, dscript-variadic, dscript-constexpr
+---
+
+Several subs can share the same name as long as their parameters differ. When you call an overloaded name, the compiler picks the sub whose parameters fit the arguments best, so one name can handle several types naturally.
+
+```ds
+sub show(var n: i32) { ... }
+sub show(var s: string) { ... }
+sub show(var p: Point) { ... }
+
+show(42);   show("hi");   show(origin);
+```
+
+
+## How the best sub is chosen
+
+For each candidate, the compiler looks at how each argument converts to its parameter. An exact type is best; then comes widening with the same signedness (`u16` to `u32`); then other integer conversions; then integer to `f32`. For class pointers, the nearest base class is better than one further up the hierarchy. User-defined conversions ([[dscript-implicit-conversions|implicit constructors and operator cast]]) come after all the built-in ones. The candidate with the best conversions wins; if two candidates are equally good, the call is ambiguous and the compiler asks you to add a cast.
+
+
+## Overloads and sub pointers
+
+When an overloaded name is used as a value, such as when assigning it to a sub pointer, the pointer's type decides which overload is meant: `var f: sub(u8) -> i32 = twice;` takes the `twice` that has a `u8` parameter.
+
+
+## Variadic subs and default values
+
+A sub that takes the arguments as they are wins over a variadic sub that would put them in its `...`. Parameters with default values count as given when they're left out.
+
+
+## Overloads in templates
+
+Overloaded subs in one template are distinguished by their arguments, including their number, even when the template's parameters are given explicitly: `pick<u32>(1, 2)` and `pick<u32>(1, 2, out)` call different subs.

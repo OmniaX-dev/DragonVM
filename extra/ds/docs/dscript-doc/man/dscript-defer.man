@@ -1,0 +1,38 @@
+name: dscript-defer
+section: language
+summary: DScript: defer
+aliases: defer
+see: dscript-control, dscript-for-in, dscript-switch, dscript-errors
+---
+
+`defer statement` schedules a statement to run when the block it's in is left, whichever way it is left: by reaching its end, by `return`, by `break` or by `continue`. Several defers in the same block run in the reverse order of their declaration. This keeps cleanup code next to the code that needs it, instead of repeating it before every exit.
+
+```ds
+sub copy(var path: string) -> i32 {
+    var f: File* = open(path);
+    defer close(f);                 // runs on every way out of the sub
+    if (f->size == 0)
+        return 0;                   // close(f) runs here
+    for (var i: u32 = 0; i < f->size; i++) {
+        var b: u8* = alloc(16);
+        defer release(b);           // runs at the end of every iteration
+        ...
+    }
+    return 1;                       // and here
+}
+```
+
+
+## When the deferred code runs
+
+On `return x;`, the value `x` is computed first, then the defers run, and then the sub returns, so a defer can release something the return value was computed from. A defer sees the variables declared before it, with the values they have when the defer runs (not when it was declared).
+
+
+## Rules
+
+`return`, `break` and `continue` can't be used to jump out of a deferred statement. A defer can't be the whole body of an `if` or a loop on its own, because it would end immediately; put it in a block: `if (c) { defer ...; }`. The deferred code is generated at every exit of its block, so a long defer in a sub with many returns makes the sub bigger; for long cleanup, call a sub from the defer.
+
+
+## Defers and destructors
+
+Locals that have [[dscript-destructors|destructors]] are destroyed in exactly the same way, as if a defer calling their destructor had been written right after their declaration. Defers and destructors interleave correctly: everything runs in the reverse order of declaration.

@@ -1,0 +1,378 @@
+name: std::time
+section: library
+summary: Time: the clock (now, millis, unix_time, sleep), timers, dates and times (DateTime) and the calendar
+aliases: time, std::time::BasicDateTime, std::DateTime, sleep
+see: std::thread, std::int64, std::process, std::String
+---
+
+# What there is
+
+- **The clock** (libstd): [[std::time::now]], [[std::time::unix_time]], [[std::time::millis]], [[std::time::cycles]], and [[std::time::sleep]].
+- **[[std::time::Timer]]** (libstd): calls a sub every so many milliseconds, from a program's loop.
+- **[[std::time::DateTime]]** (libcore's `BasicDateTime`, with libstd's allocator): a moment in time, with a format, parsing, comparisons and arithmetic.
+- **The calendar** (libcore): leap years, days in a month, days from 1970.
+
+```ds
+#import("libstd")
+
+var now = std::time::now();
+now.format("YYYY-MM-DD HH:Min:SS").setTimeZone(60);    // UTC+1
+std::out.println(now.toString());                       // 2026-12-29 18:30:05
+
+var start = std::time::millis();
+work();
+std::out.print("took ").print(std::time::millis() - start).println(" ms");
+```
+
+libcore has no clock: in a kernel or a BIOS, the SDK's `dr::time_get_unix()` gives the time, and `DateTime.new(unix_seconds)` makes a date from it.
+
+# The clock
+
+@ std::time::now: Now, as a DateTime
+
+```ds
+inline sub now() -> std::time::DateTime
+```
+
+The timer's Unix time, with the format `DD.MM.YYYY` (ostd::Date's default) and UTC.
+
+@ std::time::unix_time: Seconds since 1970-01-01 00:00 UTC
+
+```ds
+inline sub unix_time() -> u32
+```
+
+From the timer device: the host's clock when the machine started, running on with it. Unsigned: right until 2106-02-07.
+
+@ std::time::millis: Milliseconds since the machine started
+
+```ds
+inline sub millis() -> u32
+```
+
+It wraps after about 49.7 days: measure intervals as `millis() - start`, which stays right across the wrap.
+
+@ std::time::cycles: The CPU cycles since the machine started
+
+```ds
+inline sub cycles() -> u32
+```
+
+The low 32 bits: for short measurements (`cycles() - start` is right up to 2^32 cycles).
+
+@ std::time::sleep: Waits some milliseconds
+
+```ds
+inline sub sleep(var ms: i32)
+```
+
+The thread sleeps: the CPU runs other processes meanwhile. The same as [[std::sleep]].
+
+# Timers
+
+@ std::time::Timer: Calls a sub every so many milliseconds
+
+```ds
+struct Timer {
+    sub new(var interval_ms: u32, var callback: sub(void*), var context: void* = null, var start: bool = false);
+};
+```
+
+A timer has no thread of its own: the program calls [[std::time::Timer::update]] in its loop, and the timer calls `callback(context)` when `interval_ms` have gone by since the last time.
+
+```ds
+var blink: std::time::Timer(500, sub(var ctx: void*) { toggle_cursor(); });
+blink.start();
+while (running) {
+    blink.update();
+    handle_input();
+}
+```
+
+@ std::time::Timer::isValid: Whether it has a sub to call
+
+```ds
+inline sub isValid() -> bool
+```
+
+A timer made with a null callback does nothing.
+
+@ std::time::Timer::start: Starts counting, from now
+
+```ds
+inline sub start()
+inline sub stop()
+inline sub isRunning() -> bool
+```
+
+@ std::time::Timer::stop: Stops it
+
+See [[std::time::Timer::start]].
+
+@ std::time::Timer::isRunning: Whether it is started
+
+See [[std::time::Timer::start]].
+
+@ std::time::Timer::setInterval: Another interval
+
+```ds
+inline sub setInterval(var interval_ms: u32)
+inline sub getInterval() -> u32
+```
+
+A running timer starts counting again from now.
+
+@ std::time::Timer::getInterval: Its interval, in milliseconds
+
+See [[std::time::Timer::setInterval]].
+
+@ std::time::Timer::update: Calls the sub when it's time
+
+```ds
+sub update()
+```
+
+Call it often (each round of the program's loop): the sub runs at most once a call.
+
+# DateTime
+
+@ std::time::DateTime: A moment in time
+
+```ds
+alias DateTime = BasicDateTime<MallocAllocator>;
+sub new();                                       // 1970-01-01 00:00 UTC, format DD.MM.YYYY
+sub new(var unix_seconds: u32);
+sub new(var dateString: string, var fmt: string = "DD.MM.YYYY");     // parsed
+sub new(var year: i32, var month: u32, var day: u32, var hour: u32 = 0, var minute: u32 = 0, var second: u32 = 0);
+```
+
+A moment as OmniaFramework's `ostd::Date` has it, with the same subs and operators: seconds since 1970-01-01 00:00 UTC (what comparisons and arithmetic work on), shown with a format and a fixed offset from UTC (no daylight saving). From 1970-01-01 00:00:00 to 2106-02-07 06:28:15 UTC (the timer's `u32` Unix time); arithmetic wraps around beyond them.
+
+```ds
+var d: std::time::DateTime(1993, 12, 19, 18, 30);       // a date (UTC), the time optional
+d.format("YYYY-MM-DD HH:Min:SS");
+std::print(d.toString());                                // "1993-12-19 18:30:00"
+var p: std::time::DateTime("01.02.2026");                // parsed (the default format DD.MM.YYYY)
+p = "02.02.2026";                                        // parsed with its format (isValid())
+if (p > d and p - d > 30) { }                            // compared; - gives whole days
+p += 7;                                                  // a week later
+```
+
+A text that isn't a date, or fields that aren't one, make a DateTime that isn't valid (and is 1970-01-01): check [[std::time::DateTime::isValid]].
+
+**Formats**: `YYYY` the year, `YY` two digits (parsed: 00 to 69 are the 2000s, 70 to 99 the 1900s), `MM` the month, `DD` the day, `HH` the hour (0 padded, 24 hours), `hh` the hour (not padded), `Min` the minute, `min` the minute (not padded), `SS` the second, `ss` the second (not padded). Anything else is literal text: written as it is, and expected as it is when parsing. The fields (the `get` subs, the constructor's and `set`'s, parsed text) are in the time zone ([[std::time::DateTime::setTimeZone]]), so what is parsed is what `toString` gives back.
+
+Comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`) compare the moments, whatever their formats and time zones; with a text, it is parsed first (`false`, or `true` for `!=`, when it isn't a date). `d + 7`, `d - 7`, `d += 7` and `d -= 7` add or subtract whole days; `d - other` is the whole days between them (truncated).
+
+@ std::time::DateTime::toString: The text, in its format
+
+```ds
+readonly sub toString() -> std::String
+readonly inline sub get() -> std::String
+```
+
+`get` is the same.
+
+@ std::time::DateTime::get: The text, in its format
+
+See [[std::time::DateTime::toString]].
+
+@ std::time::DateTime::format: The format toString and parsing use
+
+```ds
+inline sub format(var fmt: string) -> ref DateTime
+readonly sub new_format(var fmt: string) -> DateTime
+readonly inline sub getFormat() -> const ref std::String
+```
+
+The moment stays the same. `new_format`: a copy with that format.
+
+@ std::time::DateTime::new_format: A copy with another format
+
+See [[std::time::DateTime::format]].
+
+@ std::time::DateTime::getFormat: Its format
+
+See [[std::time::DateTime::format]].
+
+@ std::time::DateTime::truncateToFormat: Only what the format shows
+
+```ds
+sub truncateToFormat() -> ref DateTime
+readonly sub new_truncateToFormat() -> DateTime
+```
+
+The fields its format doesn't show are reset (the day and the month 1, the year 1970, the time 00:00:00), so that two moments that look the same are the same: a month, to group by.
+
+@ std::time::DateTime::new_truncateToFormat: A copy with only what the format shows
+
+See [[std::time::DateTime::truncateToFormat]].
+
+@ std::time::DateTime::isValid: Whether it is a date
+
+```ds
+readonly inline sub isValid() -> bool
+```
+
+`false` after a text that didn't match its format, or fields that aren't a date and time.
+
+@ std::time::DateTime::parse: Reads a text in its format
+
+```ds
+sub parse(var text: string) -> bool
+inline sub parse(var text: string, var fmt: string) -> bool
+```
+
+Strictly: the same token widths, and the same literal text. The fields the format hasn't are 1970, January, the 1st, 00:00:00. `false` (the moment unchanged, and not valid) when it doesn't match or isn't a date and time. With `fmt`, that format is kept too. `d = "text"` parses as well.
+
+@ std::time::DateTime::set: The fields
+
+```ds
+sub set(var year: i32, var month: u32, var day: u32, var hour: u32 = 0, var minute: u32 = 0, var second: u32 = 0) -> bool
+```
+
+In the time zone. `false` (the moment unchanged, and not valid) when they aren't a date and time, or the moment is out of range.
+
+@ std::time::DateTime::addDays: Adds days
+
+```ds
+inline sub addDays(var days: i32) -> ref DateTime
+inline sub addHours(var hours: i32) -> ref DateTime
+inline sub addMinutes(var minutes: i32) -> ref DateTime
+inline sub addSeconds(var seconds: i32) -> ref DateTime
+```
+
+Negative: subtracts.
+
+@ std::time::DateTime::addHours: Adds hours
+
+See [[std::time::DateTime::addDays]].
+
+@ std::time::DateTime::addMinutes: Adds minutes
+
+See [[std::time::DateTime::addDays]].
+
+@ std::time::DateTime::addSeconds: Adds seconds
+
+See [[std::time::DateTime::addDays]].
+
+@ std::time::DateTime::getYear: The year
+
+```ds
+readonly sub getYear() -> i32
+readonly sub getMonth() -> u32         // 1 to 12
+readonly sub getDay() -> u32           // 1 to 31
+readonly sub getHour() -> u32
+readonly sub getMinute() -> u32
+readonly sub getSecond() -> u32
+readonly sub getWeekDay() -> u32       // 0 Sunday to 6 Saturday
+readonly sub getDayOfYear() -> u32     // 1 to 366
+```
+
+In the time zone.
+
+@ std::time::DateTime::getMonth: The month, 1 to 12
+
+See [[std::time::DateTime::getYear]].
+
+@ std::time::DateTime::getDay: The day of the month
+
+See [[std::time::DateTime::getYear]].
+
+@ std::time::DateTime::getHour: The hour
+
+See [[std::time::DateTime::getYear]].
+
+@ std::time::DateTime::getMinute: The minute
+
+See [[std::time::DateTime::getYear]].
+
+@ std::time::DateTime::getSecond: The second
+
+See [[std::time::DateTime::getYear]].
+
+@ std::time::DateTime::getWeekDay: The day of the week, 0 Sunday
+
+See [[std::time::DateTime::getYear]]. 1970-01-01 was a Thursday.
+
+@ std::time::DateTime::getDayOfYear: The day of the year, 1 to 366
+
+See [[std::time::DateTime::getYear]].
+
+@ std::time::DateTime::getEpochSeconds: Seconds since 1970-01-01 00:00 UTC
+
+```ds
+readonly inline sub getEpochSeconds() -> u32
+inline sub setEpochSeconds(var unix_seconds: u32) -> ref DateTime
+```
+
+Whatever the time zone.
+
+@ std::time::DateTime::setEpochSeconds: Another moment, in Unix seconds
+
+See [[std::time::DateTime::getEpochSeconds]].
+
+@ std::time::DateTime::setTimeZone: A fixed offset from UTC
+
+```ds
+inline sub setTimeZone(var utcOffsetMinutes: i32) -> ref DateTime
+readonly inline sub getTimeZoneOffsetMinutes() -> i32
+```
+
+In minutes (60: UTC+1; -300: UTC-5), for the fields only: the moment stays the same.
+
+@ std::time::DateTime::getTimeZoneOffsetMinutes: Its offset from UTC, in minutes
+
+See [[std::time::DateTime::setTimeZone]].
+
+@ std::time::DateTime::range: Every moment between two
+
+```ds
+static sub range(var min: const ref DateTime, var max: const ref DateTime, var dest_fmt: string, var type: eRangeType = eRangeType.Inclusive) -> std::Vector<DateTime>
+```
+
+One for each step of the finest field `dest_fmt` shows (seconds to days; months and years by the calendar: 28 to 31 days, 365 or 366), each truncated to that field and formatted with `dest_fmt`. A format without any field steps by days. `min` and `max` are swapped when `max` comes first; `type` says which ends are included.
+
+```ds
+for (auto month in std::time::DateTime::range(start, end, "MM.YYYY"))   // every month, also empty ones
+    report(month);
+```
+
+@ std::time::DateTime::eRangeType: Which ends range includes
+
+```ds
+enum eRangeType: u8 { Inclusive = 0, Exclusive = 1, RightInclusive = 2, LeftExclusive = 2, LeftInclusive = 3, RightExclusive = 3 };
+```
+
+`[min, max]`, `(min, max)`, `(min, max]`, `[min, max)`: each half-open one has two names, one for each end.
+
+# The calendar
+
+Proleptic Gregorian: today's rules for every year.
+
+@ std::time::is_leap_year: Whether a year has 366 days
+
+```ds
+sub is_leap_year(var year: i32) -> bool
+```
+
+@ std::time::days_in_month: How many days a month has
+
+```ds
+sub days_in_month(var year: i32, var month: u32) -> u32
+```
+
+0 when `month` isn't 1 to 12.
+
+@ std::time::days_from_civil: Days from 1970-01-01 to a date
+
+```ds
+sub days_from_civil(var year: i32, var month: u32, var day: u32) -> i32
+sub civil_from_days(var days: i32, var out_year: ref i32, var out_month: ref u32, var out_day: ref u32)
+```
+
+Negative before it; for years from 1 on (H. Hinnant's algorithms, in 400-year eras). `civil_from_days` is the opposite.
+
+@ std::time::civil_from_days: The date of a day from 1970-01-01
+
+See [[std::time::days_from_civil]].

@@ -1,0 +1,93 @@
+name: std::Stack
+section: library
+summary: libcore's last in, first out: push, pop and top
+aliases: Stack, std::BasicStack
+see: std::Vector, std::RingBuffer, dscript-containers
+---
+
+# What it is
+
+`std::Stack<T>` is last in, first out: `std::BasicStack<T, std::MallocAllocator>`, a [[std::Vector]] underneath (the allocator is as there, and so are the rules about values and memory).
+
+```ds
+var s: std::Stack<u32>;
+s.push(1);
+s.push(2);
+s.pop();        // 2
+s.top();        // 1 (the element itself: s.top() = 3 changes it)
+```
+
+@ std::Stack::push: A value on top
+
+```ds
+sub push(var v: own T) -> bool
+```
+
+`false`: no memory (`v` is destroyed).
+
+@ std::Stack::pop: The top value, moved out
+
+```ds
+inline sub pop() -> T
+```
+
+The stack must not be empty.
+
+@ std::Stack::top: The top value, itself
+
+```ds
+inline sub top() -> ref T
+readonly inline sub top() -> const ref T
+```
+
+The stack must not be empty.
+
+@ std::Stack::size: How many values it has
+
+```ds
+readonly inline sub size() -> u32
+readonly inline sub empty() -> bool
+```
+
+@ std::Stack::empty: Whether it has none
+
+See [[std::Stack::size]].
+
+@ std::Stack::clear: Every value destroyed
+
+```ds
+inline sub clear()
+inline sub reserve(var n: u32) -> bool
+```
+
+`reserve`: room for `n` values (`false`: no memory).
+
+@ std::Stack::reserve: Room for n values
+
+See [[std::Stack::clear]].
+
+@ std::Stack::get: Value i, from the bottom
+
+```ds
+inline sub get(var i: u32) -> ref T
+```
+
+0 is the bottom, `size() - 1` the top.
+
+@ std::Stack::begin: For-in, bottom to top
+
+```ds
+readonly inline sub begin() -> u32
+readonly inline sub end() -> u32
+readonly inline sub next(var i: u32) -> u32
+```
+
+`for (auto x in s)`: from the bottom to the top.
+
+@ std::Stack::end: See std::Stack::begin
+
+Part of the range.
+
+@ std::Stack::next: See std::Stack::begin
+
+Part of the range.

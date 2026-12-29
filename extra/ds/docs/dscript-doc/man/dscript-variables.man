@@ -1,0 +1,53 @@
+name: dscript-variables
+section: language
+summary: DScript: Variables
+aliases: var
+see: dscript-types, dscript-literals, dscript-constants, dscript-enums, dscript-aliases, dscript-namespaces
+---
+
+A variable is declared with `var`, a name, a type and optionally a value: `var name: type = value;`. When a value is given, the type can be left out and the compiler takes it from the value. `auto` is a way to say explicitly that the type comes from the value, which some people prefer for readability.
+
+Variables declared at the top level (or inside a namespace) are globals: they exist for the whole run of the program and are set up before `main`. Variables declared inside a sub are locals: they exist from their declaration to the end of the block they're in.
+
+```ds
+var count: u32 = 0;
+var ratio = 0.5;            // f32, taken from the value
+auto name = "dscript";      // string
+var buffer: u8[64];
+var origin: Point(0, 0);    // built by Point's constructor
+```
+
+
+## Initial values
+
+A global without a value starts at zero. A local scalar (an integer, float, bool or pointer) without a value is **not** initialized: its content is whatever was in that memory, as in C, so give it a value before reading it. A local struct without a value is different: it is zeroed, and then each field gets its default value if the struct declares one. That way structs always start in a known state. A local array isn't initialized, unless its elements are structs that need it: ones with default values, a destructor or virtual subs. Constructors only run where you write them.
+
+
+## auto
+
+`auto x = value;` declares a variable whose type is exactly the value's type. It requires a value, and writing a type as well (`auto x: i32 = 5;`) is an error, because the whole point of `auto` is to say "the value decides". An integer literal gives `i32` (`auto n = 5;`), and `5u` gives a `u32`. `auto` works for locals, globals, `for` loops and static variables, but not for parameters or fields, which always need their type written.
+
+
+## Static local variables
+
+A local declared with `static var` lives for the whole program, like a global, but its name is only visible in its block. It is set once, before `main` runs (not at its first use), so its value can't use the sub's locals or parameters, though it can use constants, globals and calls to other subs. A static variable keeps its value between calls, which makes it handy for counters and caches:
+
+```ds
+sub next_id() -> u32 {
+    static var counter: u32 = 0;
+    counter++;
+    return counter;
+}
+```
+
+Each sub, and each lambda, has its own static variables. An inline sub's static variable is shared by all the places where the sub is expanded.
+
+
+## Scopes and shadowing
+
+A declaration in an inner block hides one with the same name from an outer block or from the top level: a local can hide a global or a constant, and the other way around. Declaring the same name twice in the same block, however, is an error, because that is almost always a mistake.
+
+
+## Constructor calls in declarations
+
+`var p: Point(1, 2);` declares a variable and calls the struct's constructor on it with those arguments. The fields first get their zeroes and default values, then the constructor runs. A variable with a constructor call can't also have a value. See [[dscript-constructors|Constructors]].

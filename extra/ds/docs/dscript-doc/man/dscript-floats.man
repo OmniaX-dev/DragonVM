@@ -1,0 +1,34 @@
+name: dscript-floats
+section: language
+summary: DScript: Floating point
+aliases: floating-point
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases
+---
+
+`f32` is an IEEE 754 single precision floating point number. It supports the arithmetic operators and comparisons, integers convert to it automatically, and float expressions with constants are computed while compiling.
+
+```ds
+var f: f32 = 1.5;
+var g = f * 2 + 1;              // 4.0: the integers convert to f32
+var i = cast<i32>(g / 3.0f);    // 1: the conversion truncates
+```
+
+
+## Operators on floats
+
+Floats support `+`, `-`, `*` and `/` (dividing by zero gives an infinity rather than an error), unary `-`, all the comparisons, `!`, `&&`, `||`, `?:`, `++` and `--` (which add or subtract 1.0), and the compound assignments `+=`, `-=`, `*=` and `/=`. The remainder operator, the bitwise operators and shifts don't apply to floats.
+
+
+## Comparisons and conditions
+
+Comparisons follow IEEE 754: every comparison involving NaN is false, except `!=`, which is true, and `-0.0 == 0.0` is true. Used as a condition, an `f32` is true unless it is `0.0` or `-0.0`; NaN counts as true.
+
+
+## Conversions to and from integers
+
+Integers convert to `f32` automatically, in arithmetic, assignments and arguments. Going from `f32` to an integer requires a `cast`, because it loses information: the value is truncated toward zero, out-of-range values saturate at the type's limits, and NaN gives 0. When an overloaded sub is called with an integer argument, the compiler prefers the integer overload over the float one.
+
+
+## Constants and bits
+
+Expressions made of constants are computed while compiling, also for floats (`const HALF: f32 = 1.0 / 2;`), in struct constants and in default values. To look at or build a float's bits, use `bitcast<u32>(f)` and `bitcast<f32>(bits)`.

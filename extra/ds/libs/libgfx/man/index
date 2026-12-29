@@ -1,0 +1,188 @@
+p	gfx-batches	gfx-batches.man		library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+a	sprites	gfx-batches.man		library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+a	textures	gfx-batches.man		library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+e	gfx::SurfaceTable	gfx-batches.man	gfx::SurfaceTable	library	Surfaces by number
+e	gfx::SurfaceTable::add	gfx-batches.man	gfx::SurfaceTable::add	library	A surface as the next entry
+e	gfx::SurfaceTable::set	gfx-batches.man	gfx::SurfaceTable::set	library	An entry is another surface
+e	gfx::SurfaceTable::clear	gfx-batches.man	gfx::SurfaceTable::clear	library	No entries
+e	gfx::SurfaceTable::size	gfx-batches.man	gfx::SurfaceTable::size	library	How many entries
+e	gfx::SurfaceTable::address	gfx-batches.man	gfx::SurfaceTable::address	library	Where the GPU reads it
+e	gfx::RectBatch	gfx-batches.man	gfx::RectBatch	library	Filled rectangles
+e	gfx::RectBatch::add	gfx-batches.man	gfx::RectBatch::add	library	A rectangle
+e	gfx::RectBatch::clear	gfx-batches.man	gfx::RectBatch::clear	library	No rectangles
+e	gfx::RectBatch::size	gfx-batches.man	gfx::RectBatch::size	library	How many rectangles
+e	gfx::RectBatch::address	gfx-batches.man	gfx::RectBatch::address	library	Where the GPU reads them
+e	gfx::SpriteBatch	gfx-batches.man	gfx::SpriteBatch	library	Copies from surfaces to the target
+e	gfx::SpriteBatch::add	gfx-batches.man	gfx::SpriteBatch::add	library	A copy
+e	gfx::SpriteBatch::move	gfx-batches.man	gfx::SpriteBatch::move	library	A sprite somewhere else
+e	gfx::SpriteBatch::clear	gfx-batches.man	gfx::SpriteBatch::clear	library	No sprites
+e	gfx::SpriteBatch::size	gfx-batches.man	gfx::SpriteBatch::size	library	How many sprites
+e	gfx::SpriteBatch::address	gfx-batches.man	gfx::SpriteBatch::address	library	Where the GPU reads them
+e	gfx::CurrentSource	gfx-batches.man	gfx::CurrentSource	library	A sprite from the Painter's source()
+e	gfx::Sampler	gfx-batches.man	gfx::Sampler	library	How a texture is read
+e	gfx::Vertex	gfx-batches.man	gfx::Vertex	library	A triangle's corner
+e	gfx::vertex	gfx-batches.man	gfx::vertex	library	A corner with a color
+e	gfx::textured_vertex	gfx-batches.man	gfx::textured_vertex	library	A corner with a place in the texture
+e	gfx::fixed	gfx-batches.man	gfx::fixed	library	A 16.16 number
+e	gfx::corner_words	gfx-batches.man	gfx::corner_words	library	A corner as the GPU's words
+e	gfx::TriangleBatch	gfx-batches.man	gfx::TriangleBatch	library	Triangles
+e	gfx::TriangleBatch::add	gfx-batches.man	gfx::TriangleBatch::add	library	A triangle
+e	gfx::TriangleBatch::add_quad	gfx-batches.man	gfx::TriangleBatch::add_quad	library	A rectangle as 2 triangles
+e	gfx::TriangleBatch::clear	gfx-batches.man	gfx::TriangleBatch::clear	library	No triangles
+e	gfx::TriangleBatch::size	gfx-batches.man	gfx::TriangleBatch::size	library	How many triangles
+e	gfx::TriangleBatch::address	gfx-batches.man	gfx::TriangleBatch::address	library	Where the GPU reads them
+h	Batches	gfx-batches.man	batches	library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+h	Surface tables	gfx-batches.man	surface-tables	library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+h	Rectangles	gfx-batches.man	rectangles	library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+h	Sprites	gfx-batches.man	sprites	library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+h	Textures and triangles	gfx-batches.man	textures-and-triangles	library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+p	gfx-shaders	gfx-shaders.man		library	libgfx: the GPU's own programs: shader subs and .dsh binaries, their constants, buffers, dispatches and draws
+a	shaders	gfx-shaders.man		library	libgfx: the GPU's own programs: shader subs and .dsh binaries, their constants, buffers, dispatches and draws
+e	gfx::groups	gfx-shaders.man	gfx::groups	library	How many groups cover a size
+e	gfx::ShaderKind	gfx-shaders.man	gfx::ShaderKind	library	A shader's kind
+e	gfx::ShaderMagic	gfx-shaders.man	gfx::ShaderMagic	library	A shader binary's first word: "DSH1"
+e	gfx::ShaderHeaderWords	gfx-shaders.man	gfx::ShaderHeaderWords	library	A shader binary's header: 8 words
+e	gfx::Shader	gfx-shaders.man	gfx::Shader	library	A shader binary in the program's memory
+e	gfx::Shader::load	gfx-shaders.man	gfx::Shader::load	library	A .dsh file
+e	gfx::Shader::set	gfx-shaders.man	gfx::Shader::set	library	A binary in words
+e	gfx::Shader::set_compiled	gfx-shaders.man	gfx::Shader::set_compiled	library	A binary where it is
+e	gfx::Shader::clear	gfx-shaders.man	gfx::Shader::clear	library	No binary
+e	gfx::Shader::valid	gfx-shaders.man	gfx::Shader::valid	library	Whether it has a binary
+e	gfx::Shader::address	gfx-shaders.man	gfx::Shader::address	library	Where the binary is
+e	gfx::Shader::size	gfx-shaders.man	gfx::Shader::size	library	The binary's words
+e	gfx::Shader::kind	gfx-shaders.man	gfx::Shader::kind	library	Its kind
+e	gfx::Shader::group_x	gfx-shaders.man	gfx::Shader::group_x	library	A compute shader's lanes along x
+e	gfx::Shader::group_y	gfx-shaders.man	gfx::Shader::group_y	library	A compute shader's lanes along y
+e	gfx::BufferTable	gfx-shaders.man	gfx::BufferTable	library	The buffers a shader reads and writes, by slot
+e	gfx::BufferTable::add	gfx-shaders.man	gfx::BufferTable::add	library	Words as the next slot
+e	gfx::BufferTable::add_surface	gfx-shaders.man	gfx::BufferTable::add_surface	library	A surface's pixels as a slot
+e	gfx::BufferTable::add_memory	gfx-shaders.man	gfx::BufferTable::add_memory	library	Memory as a slot
+e	gfx::BufferTable::set	gfx-shaders.man	gfx::BufferTable::set	library	A slot is other words
+e	gfx::BufferTable::set_memory	gfx-shaders.man	gfx::BufferTable::set_memory	library	A slot is other memory
+e	gfx::BufferTable::clear	gfx-shaders.man	gfx::BufferTable::clear	library	No slots
+e	gfx::BufferTable::size	gfx-shaders.man	gfx::BufferTable::size	library	How many slots
+e	gfx::BufferTable::address	gfx-shaders.man	gfx::BufferTable::address	library	Where the GPU reads the table
+h	Shaders	gfx-shaders.man	shaders	library	libgfx: the GPU's own programs: shader subs and .dsh binaries, their constants, buffers, dispatches and draws
+p	gfx::Painter	gfx-painter.man		library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+a	painter	gfx-painter.man		library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+e	gfx::Painter::begin	gfx-painter.man	gfx::Painter::begin	library	The target from now on
+e	gfx::Painter::source	gfx-painter.man	gfx::Painter::source	library	What blit() and draw() copy from
+e	gfx::Painter::surfaces	gfx-painter.man	gfx::Painter::surfaces	library	The surface table
+e	gfx::Painter::begin_at	gfx-painter.man	gfx::Painter::begin_at	library	A table's surface as the target
+e	gfx::Painter::source_at	gfx-painter.man	gfx::Painter::source_at	library	A table's surface as the source
+e	gfx::Painter::clip	gfx-painter.man	gfx::Painter::clip	library	Only this rectangle is drawn in
+e	gfx::Painter::no_clip	gfx-painter.man	gfx::Painter::no_clip	library	All of the target is drawn in
+e	gfx::Painter::font	gfx-painter.man	gfx::Painter::font	library	text()'s font
+e	gfx::Painter::default_font	gfx-painter.man	gfx::Painter::default_font	library	The screen's font again
+e	gfx::Painter::blend	gfx-painter.man	gfx::Painter::blend	library	Alpha blending, or not
+e	gfx::Painter::depth	gfx-painter.man	gfx::Painter::depth	library	The triangles' depth surface
+e	gfx::Painter::depth_at	gfx-painter.man	gfx::Painter::depth_at	library	A table's surface as the depth surface
+e	gfx::Painter::no_depth	gfx-painter.man	gfx::Painter::no_depth	library	No depth surface
+e	gfx::Painter::depth_test	gfx-painter.man	gfx::Painter::depth_test	library	The depth test, and writing z
+e	gfx::Painter::clear_depth	gfx-painter.man	gfx::Painter::clear_depth	library	The depth surface, all far
+e	gfx::Painter::clear	gfx-painter.man	gfx::Painter::clear	library	All of the clip, one color
+e	gfx::Painter::fill_rect	gfx-painter.man	gfx::Painter::fill_rect	library	A filled rectangle
+e	gfx::Painter::rect	gfx-painter.man	gfx::Painter::rect	library	A rectangle's border
+e	gfx::Painter::line	gfx-painter.man	gfx::Painter::line	library	A line
+e	gfx::Painter::fill_ellipse	gfx-painter.man	gfx::Painter::fill_ellipse	library	The filled ellipse in a rectangle
+e	gfx::Painter::ellipse	gfx-painter.man	gfx::Painter::ellipse	library	The ellipse's border
+e	gfx::Painter::fill_circle	gfx-painter.man	gfx::Painter::fill_circle	library	A filled circle
+e	gfx::Painter::fill_triangle	gfx-painter.man	gfx::Painter::fill_triangle	library	A filled triangle
+e	gfx::Painter::pixel	gfx-painter.man	gfx::Painter::pixel	library	One pixel
+e	gfx::Painter::pixels	gfx-painter.man	gfx::Painter::pixels	library	Many pixels of one color
+e	gfx::Painter::blit	gfx-painter.man	gfx::Painter::blit	library	A rectangle of the source to the target
+e	gfx::Painter::draw	gfx-painter.man	gfx::Painter::draw	library	All of a surface at x, y
+e	gfx::Painter::stretch	gfx-painter.man	gfx::Painter::stretch	library	A rectangle of the source, larger or smaller
+e	gfx::Painter::draw_scaled	gfx-painter.man	gfx::Painter::draw_scaled	library	All of a surface, scaled
+e	gfx::Painter::copy_rect	gfx-painter.man	gfx::Painter::copy_rect	library	A rectangle within the target
+e	gfx::Painter::fill_rects	gfx-painter.man	gfx::Painter::fill_rects	library	All of a RectBatch's rectangles
+e	gfx::Painter::blits	gfx-painter.man	gfx::Painter::blits	library	All of a SpriteBatch's copies
+e	gfx::Painter::sampler	gfx-painter.man	gfx::Painter::sampler	library	How textured triangles read the source
+e	gfx::Painter::triangle	gfx-painter.man	gfx::Painter::triangle	library	A triangle, its corners' colors mixed
+e	gfx::Painter::triangles	gfx-painter.man	gfx::Painter::triangles	library	All of a TriangleBatch's triangles
+e	gfx::Painter::shader	gfx-painter.man	gfx::Painter::shader	library	A shader sub, with its constants
+e	gfx::Painter::shader_binary	gfx-painter.man	gfx::Painter::shader_binary	library	A shader binary as its kind's
+e	gfx::Painter::no_shaders	gfx-painter.man	gfx::Painter::no_shaders	library	No shaders
+e	gfx::Painter::constants	gfx-painter.man	gfx::Painter::constants	library	The shaders' constants
+e	gfx::Painter::params	gfx-painter.man	gfx::Painter::params	library	A struct as the shaders' constants
+e	gfx::Painter::buffers	gfx-painter.man	gfx::Painter::buffers	library	The buffers the shaders read and write
+e	gfx::Painter::dispatch	gfx-painter.man	gfx::Painter::dispatch	library	Runs the compute shader
+e	gfx::Painter::draw_triangles	gfx-painter.man	gfx::Painter::draw_triangles	library	Triangles by the vertex and fragment shaders
+e	gfx::Painter::draw_indexed	gfx-painter.man	gfx::Painter::draw_indexed	library	Triangles from an index buffer
+e	gfx::Painter::call	gfx-painter.man	gfx::Painter::call	library	GPU commands of the program's own
+e	gfx::Painter::text	gfx-painter.man	gfx::Painter::text	library	One line of text
+e	gfx::Painter::text_width	gfx-painter.man	gfx::Painter::text_width	library	How wide text() draws
+e	gfx::Painter::text_height	gfx-painter.man	gfx::Painter::text_height	library	How tall text() draws
+e	gfx::Painter::submit	gfx-painter.man	gfx::Painter::submit	library	The list to the GPU
+e	gfx::Painter::wait	gfx-painter.man	gfx::Painter::wait	library	Until the GPU has drawn it all
+e	gfx::Painter::result	gfx-painter.man	gfx::Painter::result	library	The last error
+e	gfx::BlitMode	gfx-painter.man	gfx::BlitMode	library	How a copy copies
+e	gfx::point	gfx-painter.man	gfx::point	library	A pixels() point
+e	gfx::surface_words	gfx-painter.man	gfx::surface_words	library	A surface as SetTarget and SetSource say it
+e	gfx::PainterFlushWords	gfx-painter.man	gfx::PainterFlushWords	library	A list this long is sent on the way: 16384 words
+e	gfx::PainterMaxCommandWords	gfx-painter.man	gfx::PainterMaxCommandWords	library	A Painter's longest command: 8192 words
+e	gfx::PainterStateWords	gfx-painter.man	gfx::PainterStateWords	library	The words a list says before a command: 64
+e	gfx::NoIndex	gfx-painter.man	gfx::NoIndex	library	No index buffer
+e	gfx::g_painter_sink	gfx-painter.man	gfx::g_painter_sink	library	Where a Painter without memory writes
+h	gfx::Painter	gfx-painter.man	gfx-painter	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	What is drawn on	gfx-painter.man	what-is-drawn-on	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Depth	gfx-painter.man	depth	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Shapes	gfx-painter.man	shapes	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Copies	gfx-painter.man	copies	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Triangles	gfx-painter.man	triangles	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Shaders	gfx-painter.man	shaders	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Text	gfx-painter.man	text	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	To the GPU	gfx-painter.man	to-the-gpu	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+h	Constants	gfx-painter.man	constants	library	libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+p	libgfx	libgfx.man		library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+a	gfx	libgfx.man		library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+a	pixel-mode	libgfx.man		library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+e	gfx::Screen	libgfx.man	gfx::Screen	library	The pixel mode for this program, and its frames
+e	gfx::Screen::open	libgfx.man	gfx::Screen::open	library	The pixel mode, at a size and format
+e	gfx::Screen::close	libgfx.man	gfx::Screen::close	library	The text back, the frames freed
+e	gfx::Screen::is_open	libgfx.man	gfx::Screen::is_open	library	Whether the pixel mode is open
+e	gfx::Screen::width	libgfx.man	gfx::Screen::width	library	The frames' size
+e	gfx::Screen::height	libgfx.man	gfx::Screen::height	library	The frames' height
+e	gfx::Screen::format	libgfx.man	gfx::Screen::format	library	The frames' format
+e	gfx::Screen::max_width	libgfx.man	gfx::Screen::max_width	library	The largest width the card has
+e	gfx::Screen::max_height	libgfx.man	gfx::Screen::max_height	library	The largest height the card has
+e	gfx::Screen::fd	libgfx.man	gfx::Screen::fd	library	Its /dev/video
+e	gfx::Screen::back	libgfx.man	gfx::Screen::back	library	The frame to draw in
+e	gfx::Screen::front	libgfx.man	gfx::Screen::front	library	The frame on the screen
+e	gfx::Screen::present	libgfx.man	gfx::Screen::present	library	back() on the screen
+e	gfx::Screen::wait_vsync	libgfx.man	gfx::Screen::wait_vsync	library	Until the next screen redraw
+e	gfx::Screen::set_palette	libgfx.man	gfx::Screen::set_palette	library	An Indexed8 screen's colors
+e	gfx::Screen::reset_palette	libgfx.man	gfx::Screen::reset_palette	library	The default palette again
+e	gfx::Surface	libgfx.man	gfx::Surface	library	Pixels in the program's memory
+e	gfx::Surface::create	libgfx.man	gfx::Surface::create	library	width x height pixels of a format
+e	gfx::Surface::destroy	libgfx.man	gfx::Surface::destroy	library	Frees its pixels
+e	gfx::Surface::valid	libgfx.man	gfx::Surface::valid	library	Whether it has pixels
+e	gfx::Surface::width	libgfx.man	gfx::Surface::width	library	Its size
+e	gfx::Surface::height	libgfx.man	gfx::Surface::height	library	Its height
+e	gfx::Surface::format	libgfx.man	gfx::Surface::format	library	Its format
+e	gfx::Surface::pitch	libgfx.man	gfx::Surface::pitch	library	Bytes from a row to the next
+e	gfx::Surface::address	libgfx.man	gfx::Surface::address	library	Its first pixel's address
+e	gfx::Surface::size	libgfx.man	gfx::Surface::size	library	Its bytes
+e	gfx::Surface::row	libgfx.man	gfx::Surface::row	library	A row's first pixel
+e	gfx::Surface::set_pixel	libgfx.man	gfx::Surface::set_pixel	library	One pixel
+e	gfx::Surface::get_pixel	libgfx.man	gfx::Surface::get_pixel	library	One pixel's color
+e	gfx::Surface::fill	libgfx.man	gfx::Surface::fill	library	All of it, by the CPU
+e	gfx::Format	libgfx.man	gfx::Format	library	The pixels' formats
+e	gfx::bytes_per_pixel	libgfx.man	gfx::bytes_per_pixel	library	A format's bytes a pixel
+e	gfx::rgb	libgfx.man	gfx::rgb	library	An opaque color
+e	gfx::argb	libgfx.man	gfx::argb	library	A color with its alpha
+e	gfx::with_alpha	libgfx.man	gfx::with_alpha	library	The same color with another alpha
+e	gfx::Colors	libgfx.man	gfx::Colors	library	Some colors
+e	gfx::FontWidth	libgfx.man	gfx::FontWidth	library	The screen's font: a character's cell is 11 x 26
+e	gfx::FontHeight	libgfx.man	gfx::FontHeight	library	The screen's font's cell height: 26
+e	gfx::load_image	libgfx.man	gfx::load_image	library	A QOI picture as a surface
+e	gfx::decode_qoi	libgfx.man	gfx::decode_qoi	library	QOI bytes as a surface
+e	gfx::QoiMagic	libgfx.man	gfx::QoiMagic	library	QOI's numbers
+e	gfx::QoiHeaderBytes	libgfx.man	gfx::QoiHeaderBytes	library	A QOI header's bytes: 14
+e	gfx::QoiMaxSide	libgfx.man	gfx::QoiMaxSide	library	The largest QOI picture's side: 16384
+e	gfx::qoi_word	libgfx.man	gfx::qoi_word	library	A big-endian word
+h	libgfx	libgfx.man	libgfx	library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+h	The screen	libgfx.man	the-screen	library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+h	Surfaces	libgfx.man	surfaces	library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+h	Colors	libgfx.man	colors	library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU
+h	Pictures	libgfx.man	pictures	library	Pixels for DragonOS programs: the pixel mode (Screen), surfaces, colors, QOI pictures; drawn by the CPU and the GPU

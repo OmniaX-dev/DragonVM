@@ -1,0 +1,31 @@
+name: dscript-struct-values
+section: language
+summary: DScript: Structs by value
+see: dscript-structs, dscript-methods, dscript-access, dscript-static, dscript-constructors, dscript-nested-structs
+---
+
+Structs are values in DScript, just like integers. They can be assigned, passed to subs and returned from them. A sub that takes a struct parameter gets its own copy, so changing it doesn't affect the caller, and a sub returning a struct gives the caller a new value.
+
+```ds
+sub add(var a: Point, var b: Point) -> Point { return Point.new(a.x + b.x, a.y + b.y); }
+sub scale(var p: Point, var k: i32) -> Point { p.x *= k; p.y *= k; return p; }   // its own copy
+
+var c = add(a, b);
+var d = scale(a, 3).x;          // a field of a result
+c = a;                          // assignment copies every field
+```
+
+
+## The cost of copies
+
+Each struct passed by value or returned is a copy, which is cheap for small structs but adds up for large ones. To avoid the copy, pass `const ref T` (see [[dscript-references|References]]) or a pointer. Returning a local struct is not a copy: the local is moved into the caller's result.
+
+
+## Where structs by value work
+
+Everywhere: methods, inline subs, sub pointers (`sub(Point, Point) -> Point`), templates with struct parameters, and libraries. The only exception is the extra arguments of variadic subs, which take structs only by pointer.
+
+
+## Structs that own something
+
+When a struct has a copy constructor, a destructor or an `operator=`, copying, moving and assigning it go through them, so structs that manage memory or other resources stay correct when used by value. See [[dscript-destructors|Destructors, copies and moves]].

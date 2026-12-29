@@ -1,0 +1,30 @@
+name: dscript-nested-structs
+section: language
+summary: DScript: Nested and nameless structs
+see: dscript-structs, dscript-methods, dscript-access, dscript-static, dscript-constructors, dscript-struct-values
+---
+
+A struct can declare other structs and enums inside it, which keeps helper types next to the type that uses them and out of the global namespace. Separately, `struct { fields }` written where a type is expected is a struct type without a name, handy for one-off groupings.
+
+```ds
+struct List {
+    struct Node { var value: i32; var next: Node*; }    // List::Node
+    enum Kind: u8 { Empty, Some }                       // List::Kind
+    priv struct Cursor { var at: Node*; }               // only usable inside List
+    var head: Node*;
+    sub kind() -> Kind { return this->head == null ? Kind.Empty : Kind.Some; }
+}
+var n: List::Node;
+
+var cursor: struct { var x: i32; var y: i32; } = { 3, 4 };
+```
+
+
+## Nested types
+
+A nested struct is a separate struct, not a field: `List` above only contains `head`. From outside it's named `Outer::Inner` (`List::Node`), and inside the outer struct just `Inner`. A nested struct can have its own fields, methods and nested types, and its subs can use the private members of the structs around it. `priv` makes a nested type usable only inside the outer struct.
+
+
+## Nameless structs
+
+`struct { fields }` can be used for variables, fields, arrays, pointers, `sizeof` and aliases, with fields declared exactly as in a named struct. Every nameless struct is its own type, as in C: two variables declared with the same fields can't be assigned to each other, because each declaration creates a new type. To share one type, give it a name with `struct` or with an alias: `alias Pair = struct { ... };`.

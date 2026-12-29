@@ -4,5 +4,7 @@
 package: dragon-sdk
 build-depends: dsc
 install: machine/dragon-sdk/src
+install: machine/dragon-sdk/man
 build: dsc --lib $SOURCES(machine/dragon-sdk/src) -o dragon-sdk.dlib -O --arch dragon2 --strip-debug
 result: dragon-sdk.dlib -> /lib/dragon-sdk.dlib
+result: machine/dragon-sdk/man -> /share/man/dragon-sdk

@@ -1,0 +1,50 @@
+name: dscript-interfaces
+section: language
+summary: DScript: Interfaces
+aliases: interface, impl
+see: dscript-classes, dscript-virtual, dscript-prot, dscript-class-casts, dscript-destructors, dscript-operators
+---
+
+An interface describes a set of subs that classes promise to provide, without saying anything about how. It has no fields, and its subs are pure. A class implements interfaces with `impl` and provides their subs with `override`. Code can then work with any object through the interface, whatever its class.
+
+```ds
+interface Shape {
+    sub area() -> i32;
+}
+interface Named {
+    readonly sub name() -> string;
+}
+
+class Square impl Shape, Named {
+    var s: i32;
+    override sub area() -> i32 { return this->s * this->s; }
+    override readonly sub name() -> string { return "square"; }
+}
+
+var sq: Square;
+var shape: Shape* = &sq;                        // a class converts to its interfaces
+shape->area();
+```
+
+
+## Extending interfaces
+
+An interface can extend one other interface: `interface Scalable ex Shape { sub scale(var k: i32); }`. A class that implements `Scalable` must provide both `scale` and `area`, and is usable as a `Scalable` and as a `Shape`.
+
+
+## Helper subs with final
+
+An interface's subs normally have no body, but a `final sub` in an interface is a helper with a body. Every class implementing the interface has it. It isn't virtual and has no table entry, and it works by calling the interface's other subs on `this`. A typical use is a conversion that every implementing class gets for free:
+
+```ds
+interface Stringable {
+    readonly sub toString() -> String;
+    final implicit readonly sub operator cast() -> String { return this->toString(); }
+}
+var s: String = *shape;         // any Stringable converts to a String
+```
+
+
+## Interfaces as types
+
+An interface can only be used through pointers and references (`Shape*`, `ref Shape`); it's never a value on its own. Interfaces can contain constants (`constexpr` and `static const`). `dynamic_cast` can convert from an interface to the class behind it, or from one interface to another.

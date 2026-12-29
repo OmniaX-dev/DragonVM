@@ -37,7 +37,7 @@ set PATH=/bin:/home/bin
 set WINGSH_DISABLE_WELCOME=1      # no "type help for the commands."
 alias less cat
 alias .. "cd .."
-alias ll "ls -l"
+alias names "ls -n"
 cd /home/projects
 ```
 
@@ -147,7 +147,7 @@ Put addresses with `&` or `?` in quotes: `fetch "https://example.org/?a=1&b=2"`.
 
 # Aliases
 
-`alias .. "cd .."` makes `..` a command that stands for `cd ..`. `alias ll=ls -l` works too. Only the first word of a command is replaced, and only when it's a plain name, not in quotes. The text may have several commands in it (`alias up "arc -u && arc -U"`), and more words can follow: `ll /bin` is `ls -l /bin`. Inside its own text an alias isn't replaced again, so `alias ls "ls -l"` works.
+`alias .. "cd .."` makes `..` a command that stands for `cd ..`. `alias names=ls -n` works too. Only the first word of a command is replaced, and only when it's a plain name, not in quotes. The text may have several commands in it (`alias up "arc -u && arc -U"`), and more words can follow: `names /bin` is `ls -n /bin`. Inside its own text an alias isn't replaced again, so `alias ls "ls -n"` works.
 
 Aliases belong to the shell: put them in the config file to have them every time. `alias` alone lists them, as lines that make them again.
 

@@ -30,6 +30,7 @@ namespace dragon
 			static i32 tool_dfs(int argc, char** argv);
 			static i32 tool_midi_devices(void);
 			static i32 tool_repo(int argc, char** argv);
+			static i32 tool_dlib_interface(int argc, char** argv);
 			static i32 tool_dlib_strip(int argc, char** argv);
 			static i32 tool_shader_asm(int argc, char** argv);
 			static i32 tool_shader_dis(int argc, char** argv);

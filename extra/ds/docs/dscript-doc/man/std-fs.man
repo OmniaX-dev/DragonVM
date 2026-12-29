@@ -1,0 +1,702 @@
+name: std::fs
+section: library
+summary: Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
+aliases: fs, files, filesystem
+see: std::fs::Path, std::io, std::disk, std::users, std::errors, dr-fs
+---
+
+# Files
+
+A file is read and written through an fd, from [[std::fs::open]]: a number that stays valid until [[std::fs::close]], with a position where the next read or write happens. A process has at most 32 fds open. Devices are files too: `/dev/tty` (the terminal), `/dev/video` (the screen: [[std::video]]), `/dev/serial` ([[std::serial]]).
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var fd = std::fs::open("/home/notes.txt", std::fs::OpenMode.AppendFile);
+    if (fd < 0) {
+        std::err.print("notes.txt: ").println(std::error_name(fd));
+        return 1;
+    }
+    std::fs::write(fd, "another line\n");
+    std::fs::close(fd);
+
+    var text: std::String;
+    if (std::fs::read_text("/home/notes.txt", text) >= 0)        // all of it, at once
+        std::out.print(text);
+
+    var names: std::Vector<std::fs::Path>;
+    std::fs::list_files("/home", names);
+    for (const ref name in names)
+        std::out.println(name);
+    return 0;
+}
+```
+
+The subs return an `i32`: 0 or more for success (or a value: an fd, a count), less than 0 an error ([[std::errors]]). Paths are absolute, or relative to the working directory ([[std::fs::get_cwd]]); [[std::fs::Path]] takes them apart.
+
+## Permissions
+
+Each file and directory has an owner, a group and Unix permissions: `rwx` for the owner, the group and the others (`0755`: `0x1ED`). Reading needs `r`, writing `w`, running a program `x`, and every directory on the way needs `x`. Root may do anything, except run a file without any `x`. The permission bits above them are [[std::fs::SpecialPermissions]]: setuid, setgid and sticky. What a process makes loses its umask's bits ([[std::users::set_umask]]). `FsErrors.Denied`: the permissions don't let the caller.
+
+# Opening and closing
+
+@ std::fs::open: Opens a file: its fd
+
+```ds
+inline sub open(var path: const ref std::String, var mode: u32 = OpenMode.Read) -> i32
+```
+
+The new fd, or an error: the file system's (`NotFound`, `Denied`, `IsDir`...), `TooMany` (32 open), `Busy` (a device someone else controls), `BadMode`. The [[std::fs::OpenMode]] says how.
+
+@ std::fs::OpenMode: How a file is opened
+
+| Member | Value | |
+|---|---|---|
+| `Read` | 0x01 | `read` allowed |
+| `Write` | 0x02 | `write` and `truncate` allowed (a device: control of it) |
+| `Create` | 0x04 | create the file if it doesn't exist (needs Write) |
+| `Truncate` | 0x08 | empty the file when opening it (needs Write) |
+| `Append` | 0x10 | every `write` goes to the end (needs Write) |
+| `Exclusive` | 0x20 | with Create: fail (`Exists`) if the file exists already |
+| `ReadWrite` | 0x03 | an existing file, read and written |
+| `NewFile` | 0x0E | Write, Create and Truncate: a new, empty file (it replaces one) |
+| `AppendFile` | 0x16 | Write, Create and Append: add to the end (it creates it) |
+
+OR them together, or use the combinations.
+
+@ std::fs::close: Closes an fd
+
+```ds
+inline sub close(var fd: i32) -> i32
+```
+
+0, or an error (`BadHandle`: it isn't open). A process's fds are closed when it ends, but a file written and not closed may not be on the disk yet.
+
+# Reading and writing
+
+@ std::fs::read: Bytes at the position
+
+```ds
+inline sub read(var fd: i32, var buffer: void*, var size: u32, var flags: u32 = 0) -> i32
+```
+
+Up to `size` bytes into `buffer`: how many were read (0: the end of the file). The position moves past them. `flags`: [[std::fs::ReadFlags]].
+
+```ds
+var buffer: u8[4096];
+var n: i32;
+while ((n = std::fs::read(fd, &buffer[0], 4096)) > 0)
+    std::out.write(&buffer[0], cast<u32>(n));
+```
+
+@ std::fs::ReadFlags: Read's flags
+
+| Member | Value | |
+|---|---|---|
+| `NoWait` | 0x01 | a device with nothing to read yet (`/dev/serial`): `WouldBlock`, instead of waiting. A disk file never waits |
+
+@ std::fs::write: Bytes at the position
+
+```ds
+inline sub write(var fd: i32, var data: const void*, var size: u32) -> i32
+inline sub write(var fd: i32, var text: const ref std::String) -> i32
+```
+
+`size` bytes (or the text, without its 0) at the position, or at the end with `OpenMode.Append`: how many were written, or an error (`NoSpace`).
+
+@ std::fs::seek: Moves the position
+
+```ds
+inline sub seek(var fd: i32, var offset: i32, var from: SeekFrom = SeekFrom.Start) -> i32
+```
+
+The new position. `seek(fd, 0, SeekFrom.Current)` is the position now; `seek(fd, 0, SeekFrom.End)` the file's size.
+
+@ std::fs::SeekFrom: Where seek counts from
+
+```ds
+enum SeekFrom: u32 { Start = 0, Current = 1, End = 2 };
+```
+
+@ std::fs::truncate: Cuts or grows an open file
+
+```ds
+inline sub truncate(var fd: i32, var size: u32) -> i32
+```
+
+To `size` bytes (what is new is 0); the position stays. Needs `OpenMode.Write`.
+
+@ std::fs::ioctl: A device's own commands
+
+```ds
+inline sub ioctl(var fd: i32, var command: u32, var arg: u32 = 0) -> i32
+```
+
+`std::video::Commands` for `/dev/video`, `std::tty::Commands` for `/dev/tty`... `NotSupported` on a disk file. `arg`: a number, or a struct's address (the typed subs, as [[std::video]]'s, take refs).
+
+@ std::fs::pipe: A pipe: what is written to one end is read from the other
+
+```ds
+sub pipe(var read_fd: ref i32, var write_fd: ref i32) -> i32
+```
+
+In order, through a buffer of 4 KiB. A read waits for something to be written, and gives 0 (the end) once every fd of the write end is closed; a write waits for room, and is `FileErrors.BrokenPipe` once nobody has the read end. Give the ends to programs with [[std::Stdio]], then close them here: a reader only sees the end when the writers' fds are all closed, the caller's too. 0, or an error (`TooMany`).
+
+```ds
+var r: i32;
+var w: i32;
+std::fs::pipe(r, w);
+var to_grep: std::Stdio;  to_grep.in = r;
+var from_ls: std::Stdio;  from_ls.out = w;
+var ls = std::spawn("/bin/ls", ls_args, from_ls);
+var grep = std::spawn("/bin/grep", grep_args, to_grep, true);
+std::fs::close(r);
+std::fs::close(w);
+std::wait(ls);
+std::wait(grep);
+```
+
+# Whole files
+
+@ std::fs::read_text: A file's bytes, into a String
+
+```ds
+sub read_text(var path: const ref std::String, var out: ref std::String) -> i32
+sub read_bytes(var path: const ref std::String, var out: ref std::Vector<u8>) -> i32
+```
+
+Replacing what `out` had: how many bytes, or an error (`out` is then empty). `read_bytes`: into a Vector, for a file that isn't text.
+
+@ std::fs::read_bytes: A file's bytes, into a Vector
+
+See [[std::fs::read_text]].
+
+@ std::fs::read_lines: A file's lines
+
+```ds
+sub read_lines(var path: const ref std::String, var out: ref std::Vector<std::String>) -> i32
+```
+
+Without their `'\n'`: how many, or an error (`out` is then empty). A `'\n'` at the end of the file ends the last line; it doesn't start another: `"a\nb\n"` is `"a"`, `"b"`.
+
+@ std::fs::write_text: A text as a file's contents
+
+```ds
+inline sub write_text(var path: const ref std::String, var text: const ref std::String, var truncate: bool = true) -> i32
+sub write_bytes(var path: const ref std::String, var data: const void*, var size: u32, var truncate: bool = true) -> i32
+sub write_lines(var path: const ref std::String, var lines: const ref std::Vector<std::String>, var truncate: bool = true) -> i32
+```
+
+A new file, or instead of what it had (`truncate` false: after it). `write_lines`: each line with a `'\n'` after it. 0, or an error.
+
+To replace a file safely, write a new one and [[std::fs::rename]] it over the old one: then the file is always the old one or the new one, even if the machine stops halfway.
+
+@ std::fs::write_bytes: Bytes as a file's contents
+
+See [[std::fs::write_text]].
+
+@ std::fs::write_lines: Lines as a file's contents
+
+See [[std::fs::write_text]].
+
+# What is there
+
+@ std::fs::stat: What a path is: type, size, owner, permissions, dates
+
+```ds
+inline sub stat(var path: const ref std::String, var out: ref FileInfo) -> i32
+inline sub fstat(var fd: i32, var out: ref FileInfo) -> i32
+```
+
+0, or an error (`NotFound`). `fstat`: of an open fd.
+
+@ std::fs::fstat: What an open fd is
+
+See [[std::fs::stat]].
+
+@ std::fs::FileInfo: What stat says
+
+```ds
+struct FileInfo {
+    var inode: u32;          // its number in the file system (0: a device)
+    var type: u8;            // FileTypes
+    var file_system: u8;     // which one it is on: an inode's number is only its own there
+    var reserved: u8[2];
+    var size: u32;           // bytes
+    var links: u16;
+    var permissions: u16;    // Unix style: 0x1ED = 0755, and 04000 setuid, 02000 setgid, 01000 sticky
+    var uid: u16;
+    var gid: u16;
+    var created: u32;        // seconds (Unix time)
+    var modified: u32;
+    var changed: u32;
+};
+```
+
+@ std::fs::FileTypes: What a path is
+
+```ds
+enum FileTypes: u8 { None = 0, File = 1, Directory = 2, Device = 3 };
+```
+
+`None`: there is nothing.
+
+@ std::fs::type_of: What a path is
+
+```ds
+sub type_of(var path: const ref std::String) -> FileTypes
+inline sub exists(var path: const ref std::String) -> bool
+inline sub is_file(var path: const ref std::String) -> bool
+inline sub is_dir(var path: const ref std::String) -> bool
+inline sub is_device(var path: const ref std::String) -> bool
+```
+
+`FileTypes.None`: it doesn't exist.
+
+@ std::fs::exists: Whether a path exists
+
+See [[std::fs::type_of]].
+
+@ std::fs::is_file: Whether a path is a file
+
+See [[std::fs::type_of]].
+
+@ std::fs::is_dir: Whether a path is a directory
+
+See [[std::fs::type_of]].
+
+@ std::fs::is_device: Whether a path is a device
+
+See [[std::fs::type_of]].
+
+@ std::fs::file_size: A file's size in bytes
+
+```ds
+sub file_size(var path: const ref std::String) -> i32
+```
+
+Or an error (`IsDir`, `NotFound`).
+
+@ std::fs::is_empty: Whether a file or a directory is empty
+
+```ds
+sub is_empty(var path: const ref std::String) -> bool
+```
+
+A file of 0 bytes, or a directory with nothing in it. `false` also when it doesn't exist.
+
+@ std::fs::last_write_time: When a file was last written
+
+```ds
+sub last_write_time(var path: const ref std::String, var out: ref u32) -> i32
+```
+
+In seconds (Unix time, for [[std::time::DateTime]]), into `out`. 0, or an error.
+
+@ std::fs::equivalent: Whether two paths are the same file
+
+```ds
+sub equivalent(var a: const ref std::String, var b: const ref std::String) -> bool
+```
+
+Also two hard links of one file. `false` when one doesn't exist.
+
+@ std::fs::path_status: What a path can be used for
+
+```ds
+sub path_status(var path: const ref std::String) -> PathStatus
+inline sub is_valid_file_path(var path: const ref std::String) -> bool
+inline sub is_valid_dir_path(var path: const ref std::String) -> bool
+```
+
+`is_valid_file_path`: whether a file can be written there (a new one, or one that exists). `is_valid_dir_path`: whether a directory can be made there (nothing has the name yet).
+
+@ std::fs::PathStatus: What a path can be used for
+
+| Member | Value | |
+|---|---|---|
+| `Invalid` | 0 | nothing can be there (its directory doesn't exist, or a bad name) |
+| `ExistingDirectory` | 1 | |
+| `ExistingFile` | 2 | (or a device) |
+| `ValidNewPath` | 3 | nothing is there: a file or a directory can be made |
+
+@ std::fs::is_valid_file_path: Whether a file can be written there
+
+See [[std::fs::path_status]].
+
+@ std::fs::is_valid_dir_path: Whether a directory can be made there
+
+See [[std::fs::path_status]].
+
+@ std::fs::MaxName: The longest name in a directory: 56 bytes
+
+```ds
+const MaxName: u32 = 56;        // DirEntry.name, and its 0
+const MaxPath: u32 = 256;       // the longest path a call takes, with its 0
+```
+
+@ std::fs::MaxPath: The longest path: 256 bytes, with its 0
+
+See [[std::fs::MaxName]].
+
+# Directories
+
+@ std::fs::list_dir: A directory's entries
+
+```ds
+sub list_dir(var path: const ref std::String, var out: ref std::Vector<DirEntry>) -> i32
+```
+
+Into `out`, replacing what it had: how many, or an error. Each with its name, type and size.
+
+@ std::fs::DirEntry: A directory's entry
+
+```ds
+struct DirEntry {
+    var name: u8[57];       // 0 terminated
+    var type: u8;           // FileTypes
+    var inode: u32;
+    var size: u32;          // bytes (a directory: its entries' blocks)
+};
+```
+
+Never `.` or `..`.
+
+@ std::fs::list_paths: The paths of what is in a directory
+
+```ds
+inline sub list_paths(var dir: const ref std::String, var out: ref std::Vector<Path>, var recursive: bool = false) -> i32
+inline sub list_files(var dir: const ref std::String, var out: ref std::Vector<Path>, var recursive: bool = false) -> i32
+inline sub list_directories(var dir: const ref std::String, var out: ref std::Vector<Path>, var recursive: bool = false) -> i32
+```
+
+`dir / name`, into `out`, replacing what it had: how many, or an error. `list_files`: only the files (everything that isn't a directory); `list_directories`: only the directories. `recursive`: also what is in the directories in it, each right after its directory.
+
+@ std::fs::list_files: The files in a directory
+
+See [[std::fs::list_paths]].
+
+@ std::fs::list_directories: The directories in a directory
+
+See [[std::fs::list_paths]].
+
+@ std::fs::open_dir: Opens a directory, to read its entries
+
+```ds
+inline sub open_dir(var path: const ref std::String) -> i32
+inline sub read_dir(var fd: i32, var out: ref DirEntry) -> i32
+```
+
+The fd (close it with [[std::fs::close]]). `read_dir`: the next entry (`.` and `..` skipped): 1, or 0 at the end. [[std::fs::list_dir]] does all of it.
+
+@ std::fs::read_dir: A directory's next entry
+
+See [[std::fs::open_dir]].
+
+@ std::fs::make_dir: Makes a directory
+
+```ds
+inline sub make_dir(var path: const ref std::String, var permissions: u16 = 0x1ED) -> i32
+sub make_dirs(var path: const ref std::String, var permissions: u16 = 0x1ED) -> i32
+```
+
+`make_dir`: one (its parent must exist; `Exists` when the name is taken). `make_dirs`: it and the missing ones above it (`mkdir -p`): 0 also when it's there already, `NotDir` when a part of the path is a file. `permissions`: Unix style (0x1ED is 0755), less the process's umask.
+
+@ std::fs::make_dirs: Makes a directory and those above it
+
+See [[std::fs::make_dir]].
+
+@ std::fs::get_cwd: The working directory
+
+```ds
+sub get_cwd(var out: ref std::String) -> i32
+inline sub set_cwd(var path: const ref std::String) -> i32
+sub current_path() -> Path
+```
+
+Where relative paths start; a spawned process starts in its parent's. `get_cwd`: into `out`, its length or an error. `set_cwd` changes it (`cd`): an existing directory, absolute or relative to the current one (`..`). `current_path`: as a Path (`""` when there's no memory).
+
+@ std::fs::set_cwd: Changes the working directory
+
+See [[std::fs::get_cwd]].
+
+@ std::fs::current_path: The working directory, as a Path
+
+See [[std::fs::get_cwd]].
+
+@ std::fs::home_path: The user's directory
+
+```ds
+sub home_path() -> Path
+```
+
+The variable `HOME` (`"/"` when it isn't set).
+
+# Paths
+
+@ std::fs::absolute: A path from the root
+
+```ds
+sub absolute(var path: const ref std::String) -> Path
+sub canonical(var path: const ref std::String, var out: ref Path) -> i32
+```
+
+Without `.`, `..` and `//`, and no `/` at the end: what the kernel makes of it. It doesn't have to exist (`""` stays `""`). `canonical`: the same into `out`, when it exists: 0, or the error (`NotFound`).
+
+@ std::fs::canonical: A path from the root, when it exists
+
+See [[std::fs::absolute]].
+
+@ std::fs::relative: How to get to a path from a directory
+
+```ds
+sub relative(var path: const ref std::String, var base: const ref std::String) -> Path
+inline sub relative(var path: const ref std::String) -> Path
+```
+
+`relative("/home/a/x", "/home/b")` is `"../a/x"`. Without `base`: from the working directory.
+
+# Making, copying, removing
+
+@ std::fs::ensure_file: Makes a file, unless it is there
+
+```ds
+sub ensure_file(var path: const ref std::String, var truncate: bool = true) -> i32
+```
+
+The file exists from now on: an empty one is made if there was none. `truncate`: one that was there is emptied. Its directory must exist. 0, or an error.
+
+@ std::fs::copy_file: Copies a file
+
+```ds
+sub copy_file(var from: const ref std::String, var to: const ref std::String, var overwrite: bool = false) -> i32
+sub copy_all(var from: const ref std::String, var to: const ref std::String, var overwrite: bool = false) -> i32
+```
+
+With its permissions (the date is today's). `to` is the copy's path, not the directory to put it in. `Exists` when it's there, unless `overwrite`. A copy that fails halfway is removed.
+
+`copy_all`: a file, or a directory with everything in it (`cp -r`). A directory that is there already gets what is missing in it (the files that are there: `Exists`, unless `overwrite`). It stops at the first error; what was copied until then stays.
+
+@ std::fs::copy_all: Copies a file or a whole directory
+
+See [[std::fs::copy_file]].
+
+@ std::fs::rename: Renames or moves a file or a directory
+
+```ds
+inline sub rename(var from: const ref std::String, var to: const ref std::String, var replace: bool = false) -> i32
+```
+
+Its open fds stay open. `to` must not exist (`Exists`). With `replace`, a file that is there is replaced by `from` in one step: `to` is always the old file or the new one, even if the machine stops halfway. So this saves a file safely:
+
+```ds
+var r = std::fs::write_text("/home/a.txt.new", text);
+if (r >= 0)
+    r = std::fs::rename("/home/a.txt.new", "/home/a.txt", true);
+```
+
+`Busy`: a process has the old one open. `IsDir` or `NotDir`: only files replace files. `CrossDevice`: `to` is on another file system; copy it there, and remove the old one.
+
+@ std::fs::RenameFlags: The Rename call's flags
+
+| Member | Value | |
+|---|---|---|
+| `Replace` | 0x01 | a file that has the new name already is replaced (without it: `Exists`) |
+
+@ std::fs::link: A second name for a file
+
+```ds
+inline sub link(var existing: const ref std::String, var new_path: const ref std::String) -> i32
+```
+
+A hard link: removing one name keeps the other. Not for directories, nor on another file system (`CrossDevice`).
+
+@ std::fs::remove: Removes a file or an empty directory
+
+```ds
+inline sub remove(var path: const ref std::String) -> i32
+sub remove_all(var path: const ref std::String) -> i32
+```
+
+`remove`: `NotEmpty` for a directory with something in it. `remove_all`: a file, or a directory with everything in it (`rm -r`). Nothing asks for confirmation. It stops at the first error (what was removed until then stays removed), and never goes into another file system mounted at or in it (`Busy`, with nothing of that one removed).
+
+@ std::fs::remove_all: Removes a file or a directory with everything in it
+
+See [[std::fs::remove]].
+
+@ std::fs::delete_file: Removes a file
+
+```ds
+sub delete_file(var path: const ref std::String) -> i32
+sub delete_dir(var path: const ref std::String) -> i32
+```
+
+`delete_file`: `IsDir` for a directory. `delete_dir`: a directory with everything in it (`NotDir` when it isn't one). Nothing asks.
+
+@ std::fs::delete_dir: Removes a directory with everything in it
+
+See [[std::fs::delete_file]].
+
+@ std::fs::resize_file: Cuts or grows a file
+
+```ds
+sub resize_file(var path: const ref std::String, var size: u32) -> i32
+```
+
+To `size` bytes; what is new is 0.
+
+# Permissions and dates
+
+@ std::fs::set_permissions: A file's permissions
+
+```ds
+inline sub set_permissions(var path: const ref std::String, var permissions: u16) -> i32
+```
+
+Unix style, and [[std::fs::SpecialPermissions]]: its owner's to change, or root's (`NotPermitted`). Setgid on a file of a group the caller isn't in is left out.
+
+```ds
+std::fs::set_permissions("/home/run.w", 0x1ED);       // 0755: rwxr-xr-x
+```
+
+@ std::fs::SpecialPermissions: The bits above rwxrwxrwx
+
+| Member | Value | |
+|---|---|---|
+| `SetUid` | 0x800 (04000) | the program runs as its file's owner |
+| `SetGid` | 0x400 (02000) | it runs with its file's group; a directory: what is made in it gets its group |
+| `Sticky` | 0x200 (01000) | a directory where only a file's owner (or the directory's) removes or renames it |
+
+@ std::fs::set_owner: A file's owner and group
+
+```ds
+sub set_owner(var path: const ref std::String, var uid: u32, var gid: u32 = std::KeepId) -> i32
+```
+
+`std::KeepId`: as it is. Root only (`NotPermitted`); a file that changes hands loses its setuid and setgid bits. `NotSupported` on the shared folder.
+
+@ std::fs::set_last_write_time: When a file was last written
+
+```ds
+inline sub set_last_write_time(var path: const ref std::String, var seconds: u32) -> i32
+inline sub set_attributes(var path: const ref std::String, var permissions: u16, var modified: u32) -> i32
+```
+
+In seconds (Unix time: `std::time::unix_time()` is now). The next write changes it again; for a directory, the next entry made or removed in it. `set_attributes`: the permissions and the date at once, as a [[std::fs::FileInfo]] has them.
+
+@ std::fs::set_attributes: A file's permissions and date at once
+
+See [[std::fs::set_last_write_time]].
+
+@ std::fs::Attributes: The SetAttributes call's flags
+
+| Member | Value | |
+|---|---|---|
+| `Permissions` | 0x01 | `FileInfo.permissions` |
+| `Modified` | 0x02 | `FileInfo.modified` |
+
+# File systems and mounts
+
+A file system is mounted at a directory, which then shows what is in it. `/` is the boot partition's; other partitions (`disk0p2`, or `label:Files`, or `uid:...`) and the host's shared folder (`host`) can be mounted anywhere.
+
+@ std::fs::stat_fs: The file system a path is on
+
+```ds
+inline sub stat_fs(var path: const ref std::String, var out: ref FsInfo) -> i32
+```
+
+Its label, block size, total and free bytes, and free inodes.
+
+@ std::fs::FsInfo: What stat_fs says
+
+```ds
+struct FsInfo {
+    var label: u8[17];       // 0 terminated (up to 16 bytes)
+    var read_only: u8;       // 1: mounted read only
+    var reserved: u8[2];
+    var block_size: u32;     // bytes
+    var total_bytes: u32;
+    var free_bytes: u32;
+    var free_inodes: u32;    // how many more files and directories fit
+};
+```
+
+@ std::fs::mount: Mounts a file system at a directory
+
+```ds
+sub mount(var source: const ref std::String, var path: const ref std::String, var read_only: bool = false) -> i32
+```
+
+`path` is an existing directory, which shows what is in `source` from then on (what was in it is back after [[std::fs::unmount]]). `read_only`: nothing can change it (a read-only disk always is). Root only. `NoPartition`: there is no such source. `Unsupported`: it has no file system DragonOS knows. `AlreadyMounted`: it is, somewhere else. `Busy`: something is mounted at `path`. `Ambiguous`: more than one partition has that label.
+
+```ds
+std::fs::make_dirs("/mnt/files");
+var r = std::fs::mount("label:Files", "/mnt/files");
+```
+
+@ std::fs::MountFlags: The Mount call's flags
+
+| Member | Value | |
+|---|---|---|
+| `ReadOnly` | 0x01 | nothing can change it |
+
+@ std::fs::unmount: Unmounts what is at a directory
+
+```ds
+inline sub unmount(var path: const ref std::String) -> i32
+```
+
+`Busy`: something of it is open, or is a program's working directory.
+
+@ std::fs::find_source: The name the system has for a source
+
+```ds
+sub find_source(var source: const ref std::String, var name: ref std::String) -> i32
+```
+
+As in [[std::fs::MountInfo]]: `label:Files` and `uid:...` are `disk1p2`; the others stay as they are (wrong ones too). `NoPartition`: none has that label or uid. `Ambiguous`: several have the label. `InvalidArgument`: that isn't a uid.
+
+@ std::fs::list_mounts: The file systems there are
+
+```ds
+sub list_mounts(var out: ref std::Vector<MountInfo>) -> i32
+```
+
+`/` first, into `out` (replacing what it had): how many, or an error.
+
+@ std::fs::MountInfo: A mounted file system
+
+```ds
+struct MountInfo {
+    var path: u8[256];      // the directory it is at
+    var source: u8[16];     // what mount was given: "disk0p2", "host"
+    var read_only: u8;
+    var reserved: u8[3];
+};
+```
+
+@ std::fs::list_partitions: The partitions of the machine's disks
+
+```ds
+sub list_partitions(var out: ref std::Vector<PartitionInfo>) -> i32
+```
+
+Mounted or not.
+
+@ std::fs::PartitionInfo: A partition, for mounting
+
+```ds
+struct PartitionInfo {
+    var source: u8[16];      // what mount wants: "disk0p2" (the first disk's 2nd partition)
+    var label: u8[65];       // its name in the partition table
+    var read_only: u8;       // its disk is
+    var has_files: u8;       // 1: there is a file system in it that mount knows (DFS)
+    var mounted: u8;
+    var size: u32;           // bytes
+    var flags: u16;          // std::disk::PartitionFlags
+    var boot_header: u8;     // 1: it starts with the boot header (a raw kernel's partition has it)
+    var reserved: u8;
+    var uid: std::disk::Uid; // its own id (none on a disk from before DPT 0.4)
+};
+```

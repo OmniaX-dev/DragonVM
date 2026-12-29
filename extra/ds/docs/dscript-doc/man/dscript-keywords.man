@@ -1,0 +1,27 @@
+name: dscript-keywords
+section: language
+summary: DScript: Keywords
+aliases: keywords
+see: dscript-limitations
+---
+
+These words are reserved and can't be used as names:
+
+```ds
+var auto const constexpr consteval constinit sub template struct enum alias namespace
+return if else while do for switch break continue defer throws throw try catch
+null true false cast bitcast static_cast dynamic_cast sizeof
+inline static priv readonly operator implicit
+class interface ex impl friend prot virt pure override final abstract
+assert static_assert and or not void
+```
+
+
+## Words with a meaning in one place only
+
+Some words only mean something in a specific place and remain ordinary names everywhere else: `in` (for-in loops), `is` and `fall` (switch), `ref` (in types), `post` (`operator post++`), `optional` and `where` (template headers), `typed` (`...typed`), and `value_type`, `base_type` and `absolute_base_type` (type functions).
+
+
+## Built-in names
+
+A few names have a predefined meaning without being keywords: `va_count`, `va_start` and `va_types` in variadic subs, the condition built-ins in `where` and `if constexpr` (see [[dscript-where|where]]), `this` in methods, `main` as the program's entry, and `__assert_fail` as the assertion handler.

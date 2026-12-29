@@ -1,0 +1,170 @@
+name: dscript
+section: language
+summary: The DScript language: where to start, and every page about it
+aliases: ds, dscript-language, dscript-doc
+see: dscript-program, dscript-types, dscript-tools, libcore, libstd, dscript-keywords
+---
+
+# DScript
+
+DScript is a compiled, statically typed language in the C family. If you know C, most of it will look familiar right away: there are functions (called **subs**), structs, pointers, arrays and the usual operators, and the compiled code is as direct as what a C compiler would produce. On top of that it has namespaces, overloading, templates, classes with virtual subs and interfaces, references, operator overloading, destructors with automatic moves, compile-time evaluation, checked errors returned as values (`throws`, `try`, `catch`), a `switch` without accidental fallthrough that can also be a value, and a preprocessor that works on tokens.
+
+Its compiler, `dsc`, makes programs for DragonVM's CPU: DragonOS's programs, its kernel, its boot loader and the BIOS are all written in it. On DragonOS, `dsc` compiles too ([[dsc]]).
+
+```ds
+#import("libstd")
+
+namespace Geo {
+    struct Vec {
+        var x: i32;
+        var y: i32;
+        sub new(var x: i32, var y: i32) { this->x = x; this->y = y; }
+        sub operator+(var o: const ref Vec) -> Vec { return Vec.new(this->x + o.x, this->y + o.y); }
+    }
+}
+
+sub main() -> i32 {
+    var a = Geo::Vec.new(1, 2);
+    var b = a + Geo::Vec.new(3, 4);
+    std::out.print("x + y = ").print(b.x + b.y).nl();   // 10
+    return 0;
+}
+```
+
+```sh
+dsc vec.ds --dynamic -O
+./vec.drx
+```
+
+Every topic has a page of its own, which starts with the essentials and an example, and then goes deeper a subject at a time. `man -k <word>` finds a topic, a keyword or a library's name: `man -k switch`, `man std::fs::read_text`.
+
+# The language
+
+## Basics
+
+| Page | |
+|---|---|
+| [[dscript-types]] | Types |
+| [[dscript-literals]] | Literals |
+| [[dscript-variables]] | Variables |
+| [[dscript-constants]] | Constants |
+| [[dscript-enums]] | Enums |
+| [[dscript-aliases]] | Aliases |
+| [[dscript-namespaces]] | Namespaces |
+| [[dscript-pointers]] | Pointers |
+| [[dscript-arrays]] | Arrays and initializers |
+| [[dscript-expressions]] | Operators and expressions |
+| [[dscript-conversions]] | Conversions and casts |
+| [[dscript-floats]] | Floating point |
+
+## Control flow
+
+| Page | |
+|---|---|
+| [[dscript-control]] | if, loops and blocks |
+| [[dscript-for-in]] | for-in loops and ranges |
+| [[dscript-switch]] | switch |
+| [[dscript-defer]] | defer |
+| [[dscript-errors]] | Errors: throws, try, catch |
+
+## Subs
+
+| Page | |
+|---|---|
+| [[dscript-subs]] | Subs |
+| [[dscript-overloading]] | Overloading |
+| [[dscript-references]] | References |
+| [[dscript-lambdas]] | Lambdas and sub pointers |
+| [[dscript-inline]] | inline subs |
+| [[dscript-variadic]] | Variadic subs |
+| [[dscript-constexpr]] | constexpr and consteval subs |
+| [[dscript-shaders]] | Shader subs |
+
+## Structs
+
+| Page | |
+|---|---|
+| [[dscript-structs]] | Structs |
+| [[dscript-methods]] | Methods |
+| [[dscript-access]] | Access: priv, readonly, const |
+| [[dscript-static]] | Static members |
+| [[dscript-constructors]] | Constructors |
+| [[dscript-nested-structs]] | Nested and nameless structs |
+| [[dscript-struct-values]] | Structs by value |
+
+## Classes and interfaces
+
+| Page | |
+|---|---|
+| [[dscript-classes]] | Classes |
+| [[dscript-virtual]] | Virtual subs |
+| [[dscript-interfaces]] | Interfaces |
+| [[dscript-prot]] | prot and friend |
+| [[dscript-class-casts]] | Casts between classes |
+| [[dscript-destructors]] | Destructors, copies and moves |
+| [[dscript-operators]] | Operator overloading |
+| [[dscript-implicit-conversions]] | Implicit conversions |
+
+## Templates
+
+| Page | |
+|---|---|
+| [[dscript-templates]] | Templates |
+| [[dscript-template-params]] | Template parameters |
+| [[dscript-where]] | where conditions |
+| [[dscript-if-constexpr]] | if constexpr |
+| [[dscript-type-functions]] | Type functions |
+
+## Library
+
+| Page | |
+|---|---|
+| [[dscript-containers]] | Containers and String |
+
+## Assertions
+
+| Page | |
+|---|---|
+| [[dscript-assert]] | assert |
+| [[dscript-assert-handler]] | The failure handler and NDEBUG |
+| [[dscript-static-assert]] | static_assert |
+
+## Source organization
+
+| Page | |
+|---|---|
+| [[dscript-preprocessor]] | Preprocessor |
+| [[dscript-import]] | Libraries (#import) |
+
+## Reference
+
+| Page | |
+|---|---|
+| [[dscript-keywords]] | Keywords |
+| [[dscript-limitations]] | Limitations |
+
+# The tools
+
+
+| Page | |
+|---|---|
+| [[dscript-tools]] | The tools |
+| [[dscript-compiling]] | Compiling with dsc |
+| [[dsc-options]] | Compiler options |
+| [[dscript-output]] | Output formats: DRX, --raw, --rom |
+| [[dscript-static-libraries]] | Static libraries |
+| [[dscript-shared-libraries]] | Shared libraries |
+| [[dscript-running]] | Running programs |
+| [[dscript-ddb]] | Debugging with ddb |
+| [[dscript-dsls]] | Editor support (dsls) |
+| [[dscript-dragonvm]] | DragonVM-specific features |
+
+
+# The libraries
+
+| Page | |
+|---|---|
+| [[libcore]] | What every program has: strings, containers, math, numbers as text, the heap, dates, and the system calls under all of it |
+| [[libstd]] | DragonOS's library: files, directories, processes, threads, users, the network, the screen, the keyboard, and more |
+
+The other libraries have their own packages and pages: `man dcurses` (text windows and widgets), `man lumen` (colors for code), `man libgfx` (the pixel mode and the GPU), `man libimg` (pictures in files) and `man dragon-sdk` (programs without DragonOS).

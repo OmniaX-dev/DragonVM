@@ -1,0 +1,24 @@
+name: dscript-aliases
+section: language
+summary: DScript: Aliases
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-namespaces
+---
+
+`alias Name = type;` gives an existing type another name. The alias is the same type, not a new one, so values convert freely between the alias and the original. Aliases are typically used to shorten long types (especially sub pointer types) or to give a meaningful name to a type that may change later.
+
+```ds
+alias Handler = sub(i32) -> void;
+alias Word = u32;
+alias Pair = struct { var key: u8; var value: i32; };
+alias Con = Gfx::Console;           // aliases of structs and enums work as them
+```
+
+
+## Aliases of structs and enums
+
+An alias of a struct or enum behaves exactly like that struct or enum, including its scope. With `alias Con = Gfx::Console;`, you can write `Con::Cell` for a nested type, and `Con::make()` or `Con.make()` for a static sub. With `alias C = Gfx::Color;`, `C.White` is that enum's member.
+
+
+## Aliases chosen while compiling
+
+Combined with `if constexpr`, aliases can pick a type depending on a condition: `if constexpr (WIDE) { alias Word = u32; } else { alias Word = u16; }`. See [[dscript-if-constexpr|if constexpr]].

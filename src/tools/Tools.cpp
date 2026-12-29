@@ -75,6 +75,10 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "dlib-interface")
+		{
+			rValue = tool_dlib_interface(argc, argv);
+		}
 		else if (tool == "dlib-strip")
 		{
 			rValue = tool_dlib_strip(argc, argv);
@@ -606,6 +610,8 @@ namespace dragon
 		out.p("    -d                           Used to specify a directory path (mutually exclusive with -f).").nl();
 		out.p("    -f                           Used to specify a file path (mutually exclusive with -d).").nl().nl();
 
+		out.fg(ostd::ConsoleColors::Blue).p("dlib-interface <library.dlib>").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Prints what a library declares for the programs that #import it: its interface, DScript source.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("dlib-strip <library.dlib> <out.dlib>").nl();
 		out.fg(ostd::ConsoleColors::Green).p("A copy of a static library without the debugger's disassembly in it (a third of its size, or less): what DragonOS's dsc").nl();
 		out.p("    needs to compile with it. Each library's package puts one in /lib.").nl().nl();
@@ -630,9 +636,11 @@ namespace dragon
 		out.fg(ostd::ConsoleColors::Green).p("Checks a package's man pages (.man: DragonOS's man-format page) and writes their index, which DragonOS's man").nl();
 		out.p("    reads: next to them (the build does that, and the package installs the folder), or in the out folder, with copies").nl();
 		out.p("    of the pages. Only written when it changes. The package's name is the one in the package.txt next to the folder.").nl().nl();
-		out.fg(ostd::ConsoleColors::Blue).p("man-check <pages folder>...").nl();
+		out.fg(ostd::ConsoleColors::Blue).p("man-check <pages folder>... [--cover <library.dlib>]...").nl();
 		out.fg(ostd::ConsoleColors::Green).p("Checks the man pages of these packages together: their format, that every [[link]] and see: leads to a page").nl();
-		out.p("    (and its anchor) of one of them, and that each name is only once. Exit code 0: no problems.").nl().nl();
+		out.p("    (and its anchor) of one of them, and that each name is only once. --cover: and that every public name of the").nl();
+		out.p("    library (its interface, as dlib-interface prints it) is a page, an alias or an entry of them; the missing ones").nl();
+		out.p("    are listed. Exit code 0: no problems.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();
@@ -641,6 +649,28 @@ namespace dragon
 		print_repo_help();
 
 		out.fg(ostd::ConsoleColors::Magenta).p("Usage: ./dtools <tool_name> [...arguments...]").nl().nl().reset();
+	}
+
+	// What a library declares for the programs that #import it: the interface, DScript source (dsc writes it in the .dlib).
+	i32 Tools::tool_dlib_interface(int argc, char** argv)
+	{
+		if (argc != 3)
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: dlib-interface <library.dlib>").reset().nl();
+			return ErrorTopLevelTooFewArgs;
+		}
+		std::vector<uint8_t> bytes;
+		dlib::Library library;
+		std::string message = "can't be read";
+		if (!files::read(argv[2], bytes) || !dlib::read(bytes, library, message))
+		{
+			out.fg(ostd::ConsoleColors::Red).p("Error: ").p(argv[2]).p(": ").p(message).reset().nl();
+			return ErrorTopLevelUnknownTool;
+		}
+		std::cout << library.interface;
+		if (!library.interface.empty() && library.interface.back() != '\n')
+			std::cout << "\n";
+		return ErrorNoError;
 	}
 
 	i32 Tools::tool_dlib_strip(int argc, char** argv)

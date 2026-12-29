@@ -1,0 +1,372 @@
+name: dr-programs
+section: library
+summary: dragon-sdk: loading DRX programs (dr::drx) and reading DRX2 programs and DRL libraries (dr::dyn)
+aliases: drl
+see: dragon-sdk, dr-fs, dsc, dscript-shared-libraries
+---
+
+# Programs
+
+`dr::drx` loads DRX1 files that are already in memory.
+
+```ds
+var size: u32 = 0;
+var file: u8* = disk.load("/init/tool.drx", &size);
+var entry: u32 = 0;
+var r: i32 = dr::drx::load(file, size, cast<u8*>(0x01400000), 1024 * 1024, &entry);
+dr::bios_free(file);
+if (r == std::Ok)
+    r = dr::drx::run(entry);                // what its main returns
+```
+
+The image may be loaded over the file itself, if `base` isn't behind the place where the image is in the file. That's how the kernel does it: it reads the file once, and adjusts it where it is. It refuses a DRX2 with `InvalidMagic`.
+
+# Shared libraries
+
+`dr::dyn` reads the DRL and DRX2 formats. It only reads: what to do with the entries is up to the loader (the kernel's `sched/dynlink.ds` is one). Nothing is allocated, and names point into the file, so keep it as long as you use them.
+
+| A program | A library | |
+|---|---|---|
+| `is_program(file, size)` | `is_library(file, size)` | |
+| `read_program_header` | `read_library_header` | checks that the tables lie inside the file |
+| `program_library(file, &h, i, &ref)` | `library_dependency(file, &h, i, &ref)` | name and ABI of a needed library |
+| `program_import(file, &h, i, &import)` | `library_import(file, &h, i, &import)` | |
+| `program_relocation(file, &h, i, &offset)` | `library_relocation(file, &h, &h.text_relocations, i, &offset)` | also `data_text_relocations` and `data_data_relocations` |
+| | `library_export(file, &h, i, &export)`, `find_export(file, &h, name, &offset)` | `find_export` is a binary search |
+| | `in_rw(&h, offset)` | whether this offset is in the writable part |
+
+# Reference: drx.ds
+
+@ dr::drx::Magic: "DRX1"
+
+```ds
+const Magic: u32 = 0x44525831;
+```
+
+"DRX1"
+
+@ dr::drx::HeaderSize: A DRX1 header's bytes: 32
+
+```ds
+const HeaderSize: u32 = 32;
+```
+
+@ dr::drx::Program: A program read out of a DRX file
+
+```ds
+struct Program {
+    var image: u8* = null;
+    var image_size: u32 = 0;
+    var entry: u32 = 0;
+    var relocations: u32* = null;
+    var relocations_count: u32 = 0;
+    var id_hi: u32 = 0; // the build's id (the header's): see notify_loaded
+    var id_lo: u32 = 0;
+};
+```
+
+Errors: std::ExecErrors (libcore), plus std::SystemErrors.InvalidArgument (a null out pointer) and NoMemory (read).
+
+Its image and relocations, in new memory ([[dr::drx::read]]).
+
+@ dr::drx::Header: The header's fields, checked against the file
+
+```ds
+struct Header {
+    var header_size: u32 = 0;
+    var image_size: u32 = 0;
+    var entry: u32 = 0;
+    var reloc_count: u32 = 0;
+    var reloc_offset: u32 = 0;
+    var id_hi: u32 = 0; // 0x18: the build's id (0: none)
+    var id_lo: u32 = 0;
+};
+```
+
+The header's fields, checked against the file: std::Ok or an error.
+
+@ dr::drx::notify_loaded: For the debugger (source-level debugging)
+
+```ds
+sub notify_loaded(var base: u32, var size: u32, var id_hi: u32, var id_lo: u32)
+```
+
+For the debugger (source-level debugging): the program built with this id is at base (size bytes); ddb moves its disassembly (dsc --save-disassembly, which has the id) there. load() does it; a loader of its own calls it once the program is in place (relocated). A no-op without a debugger (one instruction).
+
+@ dr::drx::notify_unloaded: For the debugger
+
+```ds
+sub notify_unloaded(var base: u32)
+```
+
+For the debugger: the program at base is gone (its memory is used for something else). free_program() does it for read()'s programs; a program loaded with load() is unloaded with this (a new load over it unloads it too).
+
+@ dr::drx::read_header: A DRX1 file's header, checked
+
+```ds
+sub read_header(var file_bytes: u8*, var file_size: u32, var out: Header*) -> i32
+```
+
+Only looks.
+
+@ dr::drx::read: Copies the program out of the file (image and relocations in new memory: release them...
+
+```ds
+sub read(var file_bytes: u8*, var file_size: u32, var outProgram: Program*) -> i32
+```
+
+Copies the program out of the file (image and relocations in new memory: release them with free_program, also after an error).
+
+@ dr::drx::free_program: Releases what read() allocated (the Program is empty afterwards)
+
+```ds
+sub free_program(var prog: Program*)
+```
+
+@ dr::drx::relocate: Adjusts a program for where its image is
+
+```ds
+sub relocate(var prog: Program*, var base: u32)
+```
+
+This right now is destructive unlike the C++ version, to avoid copying the program. Relocated to where its image is (base == prog->image: run there), the debugger is told (notify_loaded).
+
+In place.
+
+@ dr::drx::load: Loads the DRX in file_bytes to base (at most capacity bytes)
+
+```ds
+sub load(var file_bytes: u8*, var file_size: u32, var base: u8*, var capacity: u32, var out_entry: u32* = null) -> i32
+```
+
+Loads the DRX in file_bytes to base (at most capacity bytes): copies the image there and adds base to every address in it. Nothing is allocated, and base is untouched on errors (the header and the relocations are checked first). out_entry gets the address to start the program at (base + entry: see run()). In place: base can overlap the file if it is at or below the image in the file (e.g. base == file_bytes: the file read where the program goes) and the image doesn't reach the relocation table (it is after the image in dsc's files): the image is copied forward, so every byte is read before it is overwritten. Other overlaps: std::ExecErrors.Overlap.
+
+@ dr::drx::run: Starts a loaded program (load()'s out_entry) the way loaders do
+
+```ds
+inline sub run(var entry: u32, var argc: i32 = 0, var argv: string* = null) -> i32
+```
+
+Starts a loaded program (load()'s out_entry) the way loaders do: with argc / argv, or with none (argc 0). It returns when the program's main returns, with main's value.
+
+# Reference: dyn.ds
+
+@ dr::dyn::ProgramMagic: "DRX2"
+
+```ds
+const ProgramMagic: u32 = 0x44525832;
+```
+
+"DRX2"
+
+@ dr::dyn::LibraryMagic: "DRL1"
+
+```ds
+const LibraryMagic: u32 = 0x44524C31;
+```
+
+"DRL1"
+
+@ dr::dyn::ProgramHeaderSize: A DRX2 header's bytes: 0x40
+
+```ds
+const ProgramHeaderSize: u32 = 0x40;
+```
+
+@ dr::dyn::LibraryHeaderSize: A DRL header's bytes: 0x60
+
+```ds
+const LibraryHeaderSize: u32 = 0x60;
+```
+
+@ dr::dyn::NoLibrary: An import from no library: 0xFFFF
+
+```ds
+const NoLibrary: u16 = 0xFFFF;
+```
+
+@ dr::dyn::ImportKinds: What an import word gets (Import.kind)
+
+```ds
+const ImportKinds: struct {
+    var Absolute: u16 = 0;        // the symbol's address: in its library's text, or (a writable global) in the process's copy
+    var Init: u16 = 1;            // (programs) the library's initialization routine: its text + init
+    var SlotOf: u16 = 2;        // (shared code) 4 * the slot of the symbol's library
+    var OffsetOf: u16 = 3;        // (shared code) the symbol's offset in its library's image
+    var SelfSlot: u16 = 4;        // (shared code) 4 * this library's own slot
+    var LibTable: u16 = 5;        // (shared code) the address of the system word that points at the running process's table
+};
+```
+
+@ dr::dyn::Table: A table of the file
+
+```ds
+struct Table {
+    var count: u32 = 0;
+    var offset: u32 = 0;
+};
+```
+
+A table of the file: count entries, at offset (from the file's start).
+
+@ dr::dyn::ProgramHeader: A DRX2 program's header
+
+```ds
+struct ProgramHeader {
+    var header_size: u32 = 0;
+    var image_size: u32 = 0; // the image is at file + header_size
+    var entry: u32 = 0;
+    var relocations: Table; // words: + the program's base
+    var libraries: Table; // 8 bytes each (program_library), in initialization order
+    var imports: Table; // 12 bytes each (program_import)
+    var strings: u32 = 0; // the string table (0-terminated names)
+    var strings_size: u32 = 0;
+    var id_hi: u32 = 0; // the build's id (debug_drx_load)
+    var id_lo: u32 = 0;
+};
+```
+
+@ dr::dyn::LibraryHeader: A DRL library's header
+
+```ds
+struct LibraryHeader {
+    var header_size: u32 = 0;
+    var image_size: u32 = 0; // the image (the text, with the rw template) is at file + header_size
+    var init: u32 = 0; // its initialization routine (the program's __ds_start calls it)
+    var rw_start: u32 = 0; // the writable part: [rw_start, rw_start + rw_size) of the image
+    var rw_size: u32 = 0;
+    var id_hi: u32 = 0;
+    var id_lo: u32 = 0;
+    var abi: u32 = 0; // the version of its interface (what a program / library recorded)
+    var name: string = null; // (in the file)
+    var text_relocations: Table; // words outside rw: + text base (once, shared)
+    var data_text_relocations: Table; // words inside rw pointing into the text: + text base (per process)
+    var data_data_relocations: Table; // words inside rw pointing into rw: + bias (per process)
+    var dependencies: Table; // 8 bytes each (library_dependency)
+    var imports: Table; // 12 bytes each (library_import)
+    var exports: Table; // 8 bytes each (library_export), sorted by name
+    var strings: u32 = 0;
+    var strings_size: u32 = 0;
+};
+```
+
+@ dr::dyn::LibraryRef: A library a program needs, or a library's dependency
+
+```ds
+struct LibraryRef {
+    var name: string = null; // (in the file)
+    var abi: u32 = 0;
+};
+```
+
+@ dr::dyn::Import: An import: a name, its kind, its library
+
+```ds
+struct Import {
+    var offset: u32 = 0; // the word to fill in (in the image)
+    var library: u16 = 0; // the index in the program's libraries / the library's dependencies (NoLibrary: none)
+    var kind: u16 = 0; // ImportKinds
+    var symbol: string = null; // (in the file; "" for Init, SelfSlot, LibTable)
+};
+```
+
+@ dr::dyn::Export: An export: a name and its offset
+
+```ds
+struct Export {
+    var symbol: string = null;
+    var offset: u32 = 0; // in the library's image
+};
+```
+
+@ dr::dyn::is_program: Whether a file is a DRX2 program
+
+```ds
+sub is_program(var file: u8*, var size: u32) -> bool
+```
+
+@ dr::dyn::read_program_header: A DRX2 file's header, checked
+
+```ds
+sub read_program_header(var file: u8*, var size: u32, var out: ProgramHeader*) -> i32
+```
+
+Its tables lie inside the file.
+
+@ dr::dyn::program_relocation: Relocation i
+
+```ds
+sub program_relocation(var file: u8*, var h: ProgramHeader*, var i: u32, var out_offset: u32*) -> i32
+```
+
+Relocation i: the offset of a word (checked: inside the image).
+
+@ dr::dyn::program_library: A library a program needs: its name and ABI
+
+```ds
+sub program_library(var file: u8*, var h: ProgramHeader*, var i: u32, var out: LibraryRef*) -> i32
+```
+
+@ dr::dyn::program_import: Import i (checked: the word inside the image, a library of the program, a kind...
+
+```ds
+sub program_import(var file: u8*, var h: ProgramHeader*, var i: u32, var out: Import*) -> i32
+```
+
+Import i (checked: the word inside the image, a library of the program, a kind programs have).
+
+@ dr::dyn::is_library: Whether a file is a DRL library
+
+```ds
+sub is_library(var file: u8*, var size: u32) -> bool
+```
+
+@ dr::dyn::read_library_header: A DRL file's header, checked
+
+```ds
+sub read_library_header(var file: u8*, var size: u32, var out: LibraryHeader*) -> i32
+```
+
+Its tables lie inside the file.
+
+@ dr::dyn::in_rw: The offset is in the library's writable part
+
+```ds
+inline sub in_rw(var h: LibraryHeader*, var offset: u32) -> bool
+```
+
+@ dr::dyn::library_relocation: Entry i of one of the three relocation tables (h->text_relocations, ...)
+
+```ds
+sub library_relocation(var file: u8*, var h: LibraryHeader*, var table: Table*, var i: u32, var out_offset: u32*) -> i32
+```
+
+Entry i of one of the three relocation tables (h->text_relocations, ...): the offset of a word (checked: inside the image, and inside / outside rw as the table says).
+
+@ dr::dyn::library_dependency: A library a library needs: its name and ABI
+
+```ds
+sub library_dependency(var file: u8*, var h: LibraryHeader*, var i: u32, var out: LibraryRef*) -> i32
+```
+
+@ dr::dyn::library_import: Import i (checked: the word inside the image; Absolute / SlotOf / OffsetOf name a...
+
+```ds
+sub library_import(var file: u8*, var h: LibraryHeader*, var i: u32, var out: Import*) -> i32
+```
+
+Import i (checked: the word inside the image; Absolute / SlotOf / OffsetOf name a dependency; in the writable part only Absolute).
+
+@ dr::dyn::library_export: A library's export by its number
+
+```ds
+sub library_export(var file: u8*, var h: LibraryHeader*, var i: u32, var out: Export*) -> i32
+```
+
+@ dr::dyn::find_export: The export named symbol (binary search: the exports are sorted)
+
+```ds
+sub find_export(var file: u8*, var h: LibraryHeader*, var symbol: string, var out_offset: u32*) -> i32
+```
+
+The export named symbol (binary search: the exports are sorted): std::Ok and its offset, or std::ExecErrors.SymbolNotFound.

@@ -1,0 +1,306 @@
+name: std::console
+section: library
+summary: std::video::Console: a screen of text of the program's own, printed into a buffer and shown at once
+aliases: console
+see: std::video, std::io, std::input, dcurses
+---
+
+# A screen of one's own
+
+`std::video::Console` is a screen of text that a program owns: it prints into a buffer in its own memory (no system calls), and [[std::video::Console::present]] shows the buffer at once (one call). The terminal's text ([[std::io]]) is covered while the program shows its frames, and back when it ends. For windows, widgets and the mouse, [[dcurses]] is built on top of it.
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var video: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+    var con: std::video::Console(video);
+    con.set_vertical_overflow_policy(std::video::Console::VOverflowPolicy.Scroll);
+    con.clear(std::video::Colors.Black, false);
+    con.fg(std::video::Colors.Green).println("Hello").print("x = ").print(42).nl();
+    con.present();                      // the screen shows the buffer now
+    std::read_char();                   // until a key
+    return 0;
+}
+```
+
+A program in the foreground may present frames from any `/dev/video` fd, a read-only one too (the owner, `dinit`, has the card open for writing). It's the SDK's `dr::Text16Console`, made for DragonOS: there the card writes into the console's buffer, which a process can't let it do; here the printing is done in DScript, and the card only ever reads the buffer, through the PresentFrame command, after the kernel has checked that it's the program's memory.
+
+The buffer is the card's own cell format: 4 bytes a cell (the character, the foreground, the background, 0), row after row. Its rows are a ring: scrolling moves the row shown at the top and clears one row, instead of copying all the others.
+
+@ std::video::Console: A screen of text of the program's own
+
+```ds
+struct Console {
+    sub new(var fd: i32);                  // for the card behind fd (from /dev/video)
+    sub new(var o: const ref Console);     // a copy has its own buffer, with the same text
+    sub destroy();
+};
+```
+
+The screen's size comes from the card (GetInfo). When it is destroyed, the terminal's text is on the screen again.
+
+@ std::video::Console::destroy: Frees the buffer
+
+```ds
+sub destroy()
+inline sub is_valid() -> bool
+```
+
+The destructor does it too. `is_valid`: whether it has its buffer (no memory, or a bad fd: not).
+
+@ std::video::Console::is_valid: Whether it has its buffer
+
+See [[std::video::Console::destroy]].
+
+@ std::video::Console::present: Shows the buffer
+
+```ds
+sub present() -> ref Console
+```
+
+One PresentFrame command. The kernel checks that the program is in the foreground (`NotPermitted`), that the screen is in Text16 (`NotSupported`: [[std::video::Console::Errors]]' `WrongVideoMode`), and that the whole buffer is the process's memory. Nothing reaches the screen until it's called. A program that's not in the foreground may present too: its frame is kept, and shown when it is.
+
+# Printing
+
+Into the buffer, at the cursor, with the colors.
+
+@ std::video::Console::print: Text or a number
+
+```ds
+sub print(var text: const ref std::String) -> ref Console
+sub print(var c: u8) -> ref Console
+sub print(var n: u32) -> ref Console          // also i32, U64, I64
+sub print(var f: f32, var decimals: u32 = 6) -> ref Console
+sub println(var text: const ref std::String) -> ref Console
+sub nl() -> ref Console
+```
+
+`'\n'` starts the next row. `nl`: the cursor at the start of the next row (on the last row: scrolls, or not, by the vertical policy). A `u8` is a character, any of the 256 ([[std::data::ASCII]]).
+
+@ std::video::Console::println: Text, and the next row
+
+See [[std::video::Console::print]].
+
+@ std::video::Console::nl: The next row
+
+See [[std::video::Console::print]].
+
+@ std::video::Console::scroll: Everything up a row
+
+```ds
+sub scroll(var present: bool = true) -> ref Console
+```
+
+The row that comes in at the bottom is cleared with the colors. No row is copied.
+
+@ std::video::Console::clear: The whole buffer blank
+
+```ds
+sub clear(var col: u8, var present: bool = true) -> ref Console
+```
+
+With `col` as the background (the cursor stays), and shown when `present`.
+
+# The cursor and the colors
+
+@ std::video::Console::xy: Moves the cursor
+
+```ds
+sub xy(var x: u16, var y: u16) -> ref Console
+sub x(var x: u16) -> ref Console
+sub y(var y: u16) -> ref Console
+inline sub get_cursor_x() -> u16
+inline sub get_cursor_y() -> u16
+```
+
+Columns and rows from 0.
+
+@ std::video::Console::x: Moves the cursor to a column
+
+See [[std::video::Console::xy]].
+
+@ std::video::Console::y: Moves the cursor to a row
+
+See [[std::video::Console::xy]].
+
+@ std::video::Console::get_cursor_x: The cursor's column
+
+See [[std::video::Console::xy]].
+
+@ std::video::Console::get_cursor_y: The cursor's row
+
+See [[std::video::Console::xy]].
+
+@ std::video::Console::fg: The text's color from here on
+
+```ds
+sub fg(var col: u8) -> ref Console
+sub bg(var col: u8) -> ref Console
+```
+
+A [[std::video::Colors]] value, or any of the 256 ([[std::video::rgb]]).
+
+@ std::video::Console::bg: The background's color from here on
+
+See [[std::video::Console::fg]].
+
+@ std::video::Console::store_fg: Remembers the text's color
+
+```ds
+sub store_fg() -> ref Console
+sub store_bg() -> ref Console
+sub store_colors() -> ref Console
+sub store_x() -> ref Console
+sub store_y() -> ref Console
+sub store_xy() -> ref Console
+sub restore_fg() -> ref Console        // and restore_bg, restore_colors, restore_x, restore_y, restore_xy
+```
+
+One of each is kept: `store_colors()`, print something in red, `restore_colors()`.
+
+@ std::video::Console::store_bg: Remembers the background's color
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::store_colors: Remembers both colors
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::store_x: Remembers the cursor's column
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::store_y: Remembers the cursor's row
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::store_xy: Remembers the cursor
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::restore_fg: The remembered text color again
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::restore_bg: The remembered background again
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::restore_colors: The remembered colors again
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::restore_x: The remembered column again
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::restore_y: The remembered row again
+
+See [[std::video::Console::store_fg]].
+
+@ std::video::Console::restore_xy: The remembered cursor again
+
+See [[std::video::Console::store_fg]].
+
+# Overflow
+
+@ std::video::Console::set_vertical_overflow_policy: What happens past the last row
+
+```ds
+inline sub set_vertical_overflow_policy(var policy: u8) -> ref Console
+inline sub get_vertical_overflow_policy() -> u8
+```
+
+@ std::video::Console::get_vertical_overflow_policy: The vertical policy
+
+See [[std::video::Console::set_vertical_overflow_policy]].
+
+@ std::video::Console::VOverflowPolicy: Past the last row
+
+| Member | Value | |
+|---|---|---|
+| `Ignore` | 0x00 | the text is dropped |
+| `Scroll` | 0x01 | everything moves up a row |
+| `Error` | 0x02 | `VerticalOverflow` |
+
+@ std::video::Console::set_horizontal_overflow_policy: What happens past the right edge
+
+```ds
+inline sub set_horizontal_overflow_policy(var policy: u8) -> ref Console
+inline sub get_horizontal_overflow_policy() -> u8
+```
+
+@ std::video::Console::get_horizontal_overflow_policy: The horizontal policy
+
+See [[std::video::Console::set_horizontal_overflow_policy]].
+
+@ std::video::Console::HOverflowPolicy: Past the right edge
+
+| Member | Value | |
+|---|---|---|
+| `Ignore` | 0x00 | dropped until the next `'\n'` |
+| `Wrap` | 0x01 | goes on in the next row |
+| `Error` | 0x02 | `HorizontalOverflow` |
+
+# Its state
+
+@ std::video::Console::get_console_width: Its columns
+
+```ds
+inline sub get_console_width() -> u16
+inline sub get_console_height() -> u16
+inline sub get_scroll_offset() -> u32
+inline sub get_fd() -> i32
+```
+
+`get_scroll_offset`: the buffer's row shown at the top.
+
+@ std::video::Console::get_console_height: Its rows
+
+See [[std::video::Console::get_console_width]].
+
+@ std::video::Console::get_scroll_offset: The row shown at the top
+
+See [[std::video::Console::get_console_width]].
+
+@ std::video::Console::get_fd: Its /dev/video fd
+
+See [[std::video::Console::get_console_width]].
+
+@ std::video::Console::get_error: Its error
+
+```ds
+inline sub get_error() -> u8
+inline sub has_error() -> bool
+inline sub clear_error()
+inline sub device_result() -> i32
+```
+
+[[std::video::Console::Errors]]. `device_result`: for `DeviceError`, the command's error code ([[std::error_name]] describes it).
+
+@ std::video::Console::has_error: Whether it has an error
+
+See [[std::video::Console::get_error]].
+
+@ std::video::Console::clear_error: Forgets the error
+
+See [[std::video::Console::get_error]].
+
+@ std::video::Console::device_result: Why a command failed
+
+See [[std::video::Console::get_error]].
+
+@ std::video::Console::Errors: A console's errors
+
+| Member | Value | |
+|---|---|---|
+| `NoError` | 0x00 | |
+| `ScreenBufferAllocFail` | 0x01 | no memory for the buffer |
+| `Uninitialized` | 0x02 | |
+| `WrongVideoMode` | 0x03 | the screen isn't in Text16 |
+| `VerticalOverflow` | 0x04 | past the last row, with the policy `Error` |
+| `HorizontalOverflow` | 0x05 | past the right edge, with the policy `Error` |
+| `InvalidOverflowPolicy` | 0x06 | |
+| `InvalidState` | 0x07 | |
+| `DeviceError` | 0x08 | a `/dev/video` command failed: [[std::video::Console::device_result]] |

@@ -1,0 +1,57 @@
+name: std::BitField
+section: library
+summary: libcore's flags in an unsigned integer: set, clear, toggle and test bits by mask
+aliases: BitField, std::BitField8, std::BitField16, std::BitField32, std::BitField64
+see: std::int64, dscript-enums
+---
+
+`std::BitField<T>` keeps flags in an unsigned integer (`u8`, `u16`, `u32`) or a [[std::U64]], and sets, clears and tests them by mask. `std::BitField8`, `std::BitField16`, `std::BitField32` and `std::BitField64` are its four kinds.
+
+```ds
+const Flags: struct {
+    var Dirty: u8 = 0x01;
+    var Hidden: u8 = 0x02;
+    var Locked: u8 = 0x04;
+};
+
+var f: std::BitField8;
+f.set(Flags.Dirty | Flags.Locked);
+f.clr(Flags.Locked);
+f.val(Flags.Hidden, name[0] == '.');
+if (f.get(Flags.Dirty))
+    save();
+```
+
+@ std::BitField::set: Sets the mask's bits
+
+```ds
+inline sub set(var mask: T)
+inline sub clr(var mask: T)
+inline sub tgl(var mask: T)
+```
+
+`clr` clears them; `tgl` flips them.
+
+@ std::BitField::clr: Clears the mask's bits
+
+See [[std::BitField::set]].
+
+@ std::BitField::tgl: Flips the mask's bits
+
+See [[std::BitField::set]].
+
+@ std::BitField::val: Sets or clears the mask's bits
+
+```ds
+inline sub val(var mask: T, var value: bool)
+```
+
+`set` when `value`, `clr` when not.
+
+@ std::BitField::get: Whether all the mask's bits are set
+
+```ds
+readonly inline sub get(var mask: T) -> bool
+```
+
+All of them: `get(A | B)` is `true` only when both are.

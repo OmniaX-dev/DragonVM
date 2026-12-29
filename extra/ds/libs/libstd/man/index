@@ -1,0 +1,5 @@
+p	libstd	libstd.man		library	The standard library of DragonOS programs: files, processes, threads, users, the screen, the keyboard, the network
+h	libstd	libstd.man	libstd	library	The standard library of DragonOS programs: files, processes, threads, users, the screen, the keyboard, the network
+h	What is in it	libstd.man	what-is-in-it	library	The standard library of DragonOS programs: files, processes, threads, users, the screen, the keyboard, the network
+h	Errors	libstd.man	errors	library	The standard library of DragonOS programs: files, processes, threads, users, the screen, the keyboard, the network
+h	Asserts	libstd.man	asserts	library	The standard library of DragonOS programs: files, processes, threads, users, the screen, the keyboard, the network

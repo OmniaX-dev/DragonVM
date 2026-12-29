@@ -1,0 +1,161 @@
+name: std::HashMap
+section: library
+summary: libcore's keys to values in a hash table: set, get, remove, and for-in, in no order
+aliases: HashMap, std::BasicHashMap
+see: std::Map, std::Vector, dscript-containers, std::String
+---
+
+# What it is
+
+`std::HashMap<K, V>` keeps keys and their values in a hash table, in no particular order: `std::BasicHashMap<K, V, std::MallocAllocator>`.
+
+```ds
+var ids: std::HashMap<std::String, u32>;
+ids.set("eth0", 1);
+var id: u32* = ids.get("eth0");     // null when it isn't there
+for (ref e in ids)                  // in no particular order
+    std::out.print(e.key).print(" ").print(e.value).nl();
+```
+
+## The rules
+
+- **The keys are hashed by [[std::hash_of]]** (numbers, pointers and enums; a string's text; a struct's `hash()`) and compared by [[std::equals]]. `set`, `get` and `remove` take the same time on average, however big the map is.
+- It is open addressing: one block holds the entries and a byte for each slot (empty, full, removed). The table doubles when it is 3/4 used (removed slots count until the next growth cleans them up), and growing moves the entries by their bytes.
+- **Keys and values are values**, as a Vector's elements are. A `string` key is a pointer: the map keeps the pointer, not a copy of the text. `std::String` keys own their text.
+- **Pointers to entries** (from `get`, `find` and a for-in) stay valid until the next `set` of a new key, or a growth.
+- **Don't change an entry's key**: the map would no longer find it.
+
+@ std::HashMap::size: How many entries it has
+
+```ds
+readonly inline sub size() -> u32
+readonly inline sub empty() -> bool
+readonly inline sub capacity() -> u32
+```
+
+`capacity`: how many slots the table has.
+
+@ std::HashMap::empty: Whether it has none
+
+See [[std::HashMap::size]].
+
+@ std::HashMap::capacity: How many slots the table has
+
+See [[std::HashMap::size]].
+
+@ std::HashMap::reserve: Room for n entries without growing
+
+```ds
+sub reserve(var n: u32) -> bool
+```
+
+`false`: no memory. For a map that will have many entries: they're moved once, not at each doubling.
+
+@ std::HashMap::clear: Every entry destroyed
+
+```ds
+sub clear()
+```
+
+The table stays.
+
+@ std::HashMap::set: A key's value
+
+```ds
+sub set(var key: own K, var value: own V) -> bool
+```
+
+A new entry, or the value of the one there replaced (the new key is then destroyed). `false`: no memory (nothing changes; the key and the value are destroyed).
+
+@ std::HashMap::get: A key's value, or null
+
+```ds
+inline sub get(var key: const ref K) -> V*
+readonly inline sub get(var key: const ref K) -> const V*
+```
+
+Null when the key has no entry. (`get(entry)`, with an entry pointer, is the for-in's.)
+
+@ std::HashMap::contains: Whether a key has an entry
+
+```ds
+readonly inline sub contains(var key: const ref K) -> bool
+```
+
+@ std::HashMap::find: A key's entry, or null
+
+```ds
+inline sub find(var key: const ref K) -> std::MapEntry<K, V>*
+```
+
+The key the map keeps and its value: [[std::MapEntry]].
+
+@ std::HashMap::remove: A key's entry destroyed
+
+```ds
+sub remove(var key: const ref K) -> bool
+```
+
+`false`: there was none.
+
+@ std::HashMap::copy_from: Copies of another map's entries
+
+```ds
+sub copy_from(var o: const ref std::HashMap<K, V>) -> bool
+```
+
+`false`: no memory (it is then empty).
+
+@ std::HashMap::begin: For-in over the entries
+
+```ds
+readonly sub begin() -> std::MapEntry<K, V>*
+readonly inline sub end() -> std::MapEntry<K, V>*
+readonly inline sub next(var e: std::MapEntry<K, V>*) -> std::MapEntry<K, V>*
+```
+
+`for (ref e in map)`: each full slot's [[std::MapEntry]]. The cursor is an entry pointer, so that `get(key)` with a number key isn't `get(cursor)`.
+
+@ std::HashMap::end: See std::HashMap::begin
+
+Part of the range.
+
+@ std::HashMap::next: See std::HashMap::begin
+
+Part of the range.
+
+# Hashes
+
+@ std::hash_of: A value's hash
+
+```ds
+template(T) sub hash_of(var v: const ref T) -> u32
+```
+
+Numbers, pointers and enums: [[std::hash_u32]]. A `string`: its text's ([[std::hash_text]]). A struct: its `readonly sub hash() -> u32`. Values that are equal must have the same hash.
+
+```ds
+struct Point {
+    var x: i32;
+    var y: i32;
+    readonly sub operator==(var o: const ref Point) -> bool { return this->x == o.x and this->y == o.y; }
+    readonly sub hash() -> u32 { return std::hash_u32(cast<u32>(this->x) * 31 + cast<u32>(this->y)); }
+};
+var seen: std::HashMap<Point, bool>;
+```
+
+@ std::hash_text: FNV-1a over a text
+
+```ds
+sub hash_text(var s: string) -> u32
+```
+
+Over the bytes of a zero-terminated text.
+
+@ std::hash_u32: A number mixed so that close numbers land far apart
+
+```ds
+inline sub hash_u32(var x: u32) -> u32
+```
+
+murmur3's finalizer.

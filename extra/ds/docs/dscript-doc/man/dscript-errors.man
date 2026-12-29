@@ -1,0 +1,60 @@
+name: dscript-errors
+section: language
+summary: DScript: Errors: throws, try, catch
+aliases: throws, try, catch, throw
+see: dscript-control, dscript-for-in, dscript-switch, dscript-defer
+---
+
+A sub that can fail says so in its signature with `throws E`, where `E` is an enum whose members are the errors. Every call of such a sub must handle the error right where the call is, and the compiler checks it. There are no exceptions flying around: an error is returned to the caller, and the caller decides.
+
+```ds
+enum ParseError { Empty, BadDigit };
+
+sub parse(var s: string) -> u32 throws ParseError {
+    if (s[0] == 0)
+        throw ParseError.Empty;             // leaves the sub: defers and destructors run
+    ...
+    return n;
+}
+
+sub sum(var a: string, var b: string) -> u32 throws ParseError {
+    return try parse(a) + try parse(b);     // try: an error is thrown on to our caller
+}
+
+var n: u32 = parse(s) catch 0;              // a value to use when it fails
+var k: i32 = parse(s) catch (e) switch (e) { is ParseError.Empty => -1, else => -2 };
+var m: u32 = parse(s) catch (e) {           // a block, with the error
+    log(e);
+    return 0;                               // (it must leave: the call has a value)
+};
+save(file) catch { retry(); }               // no value: the block can just end
+```
+
+
+## throws
+
+`throws E` comes after the result type (`-> T throws E`), or after the parameters when there is no result (`sub save() throws E`). It works for methods, virtual subs (an override must throw the same errors), lambdas and sub types (`sub(string) -> u32 throws E`). It is part of the sub's type, so a sub pointer's type must say it too. Constructors, destructors, operators, interrupt subs, `main`, constexpr and consteval subs can't throw, and neither can a sub that returns a reference.
+
+
+## throw
+
+`throw x;` leaves a sub that throws with the error `x`, which converts to the enum (normally `throw E.Member;`). Just like `return`, it destroys the sub's temporaries, runs its defers and destructors, and destroys its `own` parameters on the way out. It can't be used inside a defer.
+
+
+## try
+
+`try f(...)` passes an error on: when the call fails, the sub it's written in fails with the same error. That sub must throw the same enum. When the error goes through, the temporaries of the expression being computed are destroyed too, so `make().size() + try parse(s)` doesn't leak the result of `make()`.
+
+
+## catch
+
+`f(...) catch value` gives a value to use when the call fails. The value converts to the call's type, which can also be a struct. `catch (e) value` names the error first: `e` is a constant of the enum's type.
+
+`catch` binds tightly: its value is a single operand, such as `catch -1`, `catch (e) (x + 1)` or `catch switch (e) { ... }`. This way `parse(s) catch 0 == 5` compares the result with 5, as it reads. `catch (e)` names the error only when the value that follows doesn't start with an operator, so a negative value is written `catch (e) (-1)`.
+
+`f(...) catch { ... }` and `catch (e) { ... }` run a block when the call fails. If the call has a value, the block must leave at its end with `return`, `throw`, `break` or `continue`, since there would be no value to go on with. For a call without a value, the block can end normally, and the code continues after the call. A statement that ends with a catch block doesn't need a `;` after it.
+
+
+## What it costs
+
+The caller clears an 8-byte error slot in its frame and passes its address to the sub as a hidden argument. A sub that fails writes the error there and a 1, and the caller checks that 1 right after the call. That's all: there are no tables and no stack unwinding, and errors work the same in the BIOS, the kernel and user programs.

@@ -1,0 +1,55 @@
+name: dscript-classes
+section: language
+summary: DScript: Classes
+aliases: class, ex
+see: dscript-virtual, dscript-interfaces, dscript-prot, dscript-class-casts, dscript-destructors, dscript-operators
+---
+
+A class is a struct that can take part in object-oriented designs. It can extend one other class (or a struct) with `ex`, implement any number of [[dscript-interfaces|interfaces]] with `impl`, have [[dscript-virtual|virtual subs]] that derived classes override, and name [[dscript-prot|friends]]. Structs keep their guarantee of being exactly their fields; a class adds a hidden table pointer only when it actually needs one, for virtual subs or interfaces.
+
+```ds
+class Animal {
+    prot var legs: i32;
+    sub new(var legs: i32) { this->legs = legs; }
+    virt sub sound() -> string { return "..."; }
+}
+
+class Dog ex Animal {
+    sub new() { Animal::new(4); }              // build the base's part first
+    override sub sound() -> string { return "woof"; }
+}
+
+var d: Dog();
+var a: Animal* = &d;                            // a Dog is an Animal
+a->sound();                                     // "woof": the object's own version
+```
+
+
+## Declaring a class
+
+The full form is `[abstract | final] class Name ex Base impl I1, I2 friend A, f { ... }`. A class extends at most one class (there's no multiple inheritance of classes), but can implement any number of interfaces. An `abstract class` may contain pure subs without bodies and can only be used through pointers and references; a `final class` can't be extended.
+
+
+## What a class inherits
+
+A class contains its base's fields first, at the same offsets, followed by its own, and it inherits its base's methods, static subs, constants and static fields: `Derived.make()` and `Derived::KIND` work, and inside its subs `KIND` is found directly. A class can't hide anything it inherits: declaring a field with an inherited name, or a sub with the same parameters as an inherited one, is an error, unless that inherited sub is virtual and the new one is marked `override`. A sub with the same name but different parameters simply adds another overload.
+
+
+## Constructors and the base's part
+
+Constructors aren't inherited. A class's constructor must first build the part of the object that belongs to its base, by calling `Base::new(...)` (or `Base.new(...)`) as one of its statements. When it doesn't, the base's constructor without arguments is called automatically before the constructor's body, and if the base only has constructors that need arguments, that's an error. A class without any constructor gets an implicit `new()` when it needs one. While the base's constructor runs, the object counts as an instance of the base class, so virtual calls made there run the base's versions; this is safer, since the derived class's fields aren't set up yet.
+
+
+## Calling the base's version of a sub
+
+Inside a class's sub, `Base::m(args)` (or `Base.m(args)`, the form to use in templates as `Base<T>.m(args)`) calls the base class's `m` on `this`, directly rather than through the table. This is how an override extends its base's behavior instead of replacing it.
+
+
+## Values, pointers and slicing
+
+A pointer to a class converts automatically to a pointer to any class it extends, and the nearest base is preferred in overloads. A derived class's value, however, doesn't convert to a base class value: `var a: Animal = dog;` is an error, which avoids the "slicing" problem where a copy silently loses the derived part. Work with pointers or references instead. Pointers to related classes can be compared directly.
+
+
+## The object's layout
+
+A class with virtual subs starts with a table pointer (when its base has none, the base's fields come right after it), followed by one table pointer for each interface the class adds, followed by its own fields. An interface is just a table pointer. The table holds the class's type, used by `dynamic_cast`, the destructor, and one entry per virtual sub.

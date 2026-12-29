@@ -1,0 +1,689 @@
+name: std::String
+section: library
+summary: libcore's text that owns its memory: building, changing, searching and converting text
+aliases: String, std::BasicString, string-class
+see: std::Vector, std::format, dscript-containers, std::Path, std::strlen
+---
+
+# What it is
+
+`std::String` is a growable text that owns its memory. It is `std::BasicString<std::MallocAllocator>`: the template lives in libcore, and libstd gives it the allocator (the process's heap). A program that imports libstd uses `std::String`; one without libstd (a kernel, a BIOS) can make its own `BasicString` with another allocator, a struct with static `alloc(size) -> void*` and `free(p)`.
+
+```ds
+#import("libstd")
+
+var s: std::String = "  Hello";          // from a string (implicit)
+s.trim().add(", ").add("world ").add(3); // the modifiers change it, and chain: "Hello, world 3"
+var loud = s.new_toUpper();              // new_*: a changed copy; s stays as it is
+s.substr(0, 5);                          // [start, end): "Hello" (end -1: to the end)
+if (s == "Hello" and s.indexOf('l') == 2) { }
+var csv: std::String = "a, b, c";
+var words = csv.tokenize(",");          // (a for-in's range is a variable)
+for (auto word in words)
+    std::out.println(word);              // "a", "b", "c"
+std::print(s);                           // a String is a string where one is expected
+```
+
+The subs are those of OmniaFramework's `ostd::String`, with the same names and meanings, and a few more: `addf` (`std::format`'s text), `reserve`, `capacity`, `data`, `clear`, `hash`, `operator<` (so a String is a key of `std::Map` and `std::HashMap`), and `add` for the 64-bit numbers.
+
+## The rules
+
+- **Text parameters are `string`s**: a literal, or a String, which converts to its `c_str()` with no copy made.
+- **Positions and lengths count bytes**, not characters. `std::String::utf8` has the subs for UTF-8 code points.
+- **The text always ends with a 0**, so `c_str()` (and the implicit conversion) is a `string` for any sub that reads one. It stays valid until the String changes or ends. An empty String is `""`, never null.
+- **Copies copy the text.** Assigning a String or passing it by value makes another one; pass `const ref std::String` to avoid the copy.
+- **Modifiers** (`trim`, `add`, `substr`...) change the text and return it, so they chain. Each has a `new_` twin that returns a changed copy instead.
+- **Without memory**, a modifier leaves the text as it was (`reserve`, `addBytes` and `addf` say so with `false`); a constructor or an assignment leaves it empty.
+
+# Making one
+
+@ std::String::c_str: The text, as a string
+
+```ds
+readonly inline sub c_str() -> string
+implicit readonly inline sub operator cast() -> string
+```
+
+A pointer to the text and its 0. The implicit conversion does the same, so a String goes wherever a `string` does: `std::strlen(s)`, `std::out.print(s)`. Valid until the String changes or ends.
+
+The constructors: `var s: std::String;` (empty: `var` doesn't run a constructor, and an empty String needs none), `var s: std::String = "text";` (implicit, from a `string`), `std::String.new(other)` (a copy). `s = "text"` and `s = other` replace the text.
+
+@ std::String::set: Replaces the text
+
+```ds
+inline sub set(var s: string) -> ref String
+```
+
+The same as `s = "text"`, but it returns the String, to chain: `s.set("a").add(1)`.
+
+@ std::String::clr: Empties it, and returns it
+
+```ds
+inline sub clr() -> ref String
+inline sub clear()
+```
+
+The text becomes `""`. The memory stays, for what comes next.
+
+@ std::String::clear: Empties it
+
+See [[std::String::clr]]: the same, without the return value.
+
+@ std::String::reserve: Room for a text of n bytes
+
+```ds
+sub reserve(var n: u32) -> bool
+```
+
+Makes room for a text of `n` bytes (and its 0), so that adding up to that much doesn't allocate again. `false`: there's no memory for it.
+
+@ std::String::capacity: How many bytes fit without allocating
+
+```ds
+readonly inline sub capacity() -> u32
+```
+
+@ std::String::data: Its bytes, to change them
+
+```ds
+inline sub data() -> u8*
+```
+
+The text's bytes. Not past `len()`; null while it has no memory (empty and never reserved).
+
+# Looking at it
+
+@ std::String::len: Its length, in bytes
+
+```ds
+readonly inline sub len() -> u32
+```
+
+Without the 0 at the end. A character that UTF-8 writes with several bytes counts as several: [[std::String::utf8::count_codepoints]] counts characters.
+
+@ std::String::empty: Whether it is ""
+
+```ds
+readonly inline sub empty() -> bool
+```
+
+@ std::String::at: Byte i, itself
+
+```ds
+inline sub at(var i: u32) -> ref u8
+readonly inline sub at(var i: u32) -> const ref u8
+inline sub operator[](var i: u32) -> ref u8
+```
+
+`s[i]` and `s.at(i)` are the same: the byte itself, so `s[0] = 'H'` changes it. Not past `len()`.
+
+Comparing: `s == "text"`, `s != "text"` and `s < "text"` (by the bytes, as `std::strcmp`). `s + "text"` is a new String; `s += "text"` and `s += 'c'` add to it.
+
+@ std::String::hash: A number made from the text
+
+```ds
+readonly inline sub hash() -> u32
+```
+
+The same text gives the same number: what `std::HashMap` uses.
+
+@ std::String::begin: For-in over its bytes
+
+```ds
+readonly inline sub begin() -> u32
+readonly inline sub end() -> u32
+readonly inline sub next(var i: u32) -> u32
+```
+
+These make a String a range: `for (auto c in s)` gets each byte, `for (ref c in s)` changes them. `begin`, `end` and `next` are what for-in calls ([[dscript-for-in]]).
+
+@ std::String::end: See std::String::begin
+
+Part of the range: one past the last byte.
+
+@ std::String::next: See std::String::begin
+
+Part of the range: the index after i.
+
+@ std::String::getUTF8Codepoints: The text's code points
+
+```ds
+readonly inline sub getUTF8Codepoints() -> std::Vector<u32>
+```
+
+The same as [[std::String::utf8::decode]] of the text.
+
+# Changing it
+
+Each returns the String itself, so they chain: `s.trim().toLower().add("!")`.
+
+@ std::String::ltrim: Without the spaces at the start
+
+```ds
+sub ltrim() -> ref String
+sub rtrim() -> ref String
+inline sub trim() -> ref String
+```
+
+Spaces are `' '`, `\t`, `\n`, `\v`, `\f` and `\r`. `ltrim` takes them from the start, `rtrim` from the end, `trim` from both.
+
+@ std::String::rtrim: Without the spaces at the end
+
+See [[std::String::ltrim]].
+
+@ std::String::trim: Without the spaces at the start and at the end
+
+See [[std::String::ltrim]].
+
+@ std::String::toLower: In small letters
+
+```ds
+sub toLower() -> ref String
+sub toUpper() -> ref String
+```
+
+Only the ASCII letters change.
+
+@ std::String::toUpper: In capitals
+
+See [[std::String::toLower]].
+
+@ std::String::addPadding: Centered in a width
+
+```ds
+sub addPadding(var new_string_length: u32, var c: u8 = ' ', var padding_behavior: ePaddingBehavior = ePaddingBehavior.ForceEvenPositive) -> ref String
+```
+
+Adds `c` on both sides until the text is `new_string_length` long. When that takes an odd number of them, [[std::String::ePaddingBehavior]] says where the extra one goes. Nothing changes when the text is that long already.
+
+@ std::String::ePaddingBehavior: How addPadding shares an odd number of characters
+
+```ds
+enum ePaddingBehavior: u8 { ForceEvenPositive = 1, ForceEvenNegative, AllowOddExtraLeft, AllowOddExtraRight };
+```
+
+| Member | |
+|---|---|
+| `ForceEvenPositive` | One more: the text gets a character longer than asked (the default) |
+| `ForceEvenNegative` | One fewer |
+| `AllowOddExtraLeft` | The extra one on the left |
+| `AllowOddExtraRight` | The extra one on the right |
+
+@ std::String::addLeftPadding: Padded at the start to a length
+
+```ds
+sub addLeftPadding(var new_string_length: u32, var c: u8 = ' ') -> ref String
+sub addRightPadding(var new_string_length: u32, var c: u8 = ' ') -> ref String
+```
+
+Adds `c` at the start (or at the end) until the text is `new_string_length` long: columns of numbers, `n.addLeftPadding(6)`, or of names, `name.addRightPadding(16)`. A longer text stays as it is.
+
+@ std::String::addRightPadding: Padded at the end to a length
+
+See [[std::String::addLeftPadding]].
+
+@ std::String::fixedLength: Exactly a length: cut or padded
+
+```ds
+sub fixedLength(var length: u32, var fill_character: u8 = ' ', var truncate_indicator: string = "... ") -> ref String
+```
+
+A longer text is cut and ends with `truncate_indicator`; a shorter one is padded with `fill_character`. Nothing changes when `length` is less than the indicator. For table columns: `name.fixedLength(20)`.
+
+@ std::String::reverse: The bytes in the other order
+
+```ds
+sub reverse() -> ref String
+```
+
+Byte by byte: a UTF-8 character of several bytes comes out broken.
+
+@ std::String::replaceAll: Every what replaced with with
+
+```ds
+sub replaceAll(var what: string, var with: string) -> ref String
+sub replaceFirst(var what: string, var with: string, var startIndex: i32 = 0) -> ref String
+```
+
+`replaceAll` replaces them from the start, not overlapping (an empty `what` replaces nothing). `replaceFirst` only the first one at or after `startIndex`.
+
+@ std::String::replaceFirst: The first what replaced with with
+
+See [[std::String::replaceAll]].
+
+@ std::String::put: Sets one byte
+
+```ds
+sub put(var index: u32, var c: u8) -> ref String
+```
+
+Byte `index` becomes `c`; nothing changes when `index` is past the end.
+
+@ std::String::substr: Only the bytes from start to end
+
+```ds
+sub substr(var start: u32, var end: i32 = -1) -> ref String
+```
+
+Keeps the bytes from `start` up to `end` (not included; -1: to the end), and cuts the rest off. It changes the String: [[std::String::new_substr]] returns the part and leaves the text alone.
+
+```ds
+var s: std::String = "Hello, world";
+s.substr(7);          // "world"
+```
+
+@ std::String::add: Text or a number at the end
+
+```ds
+inline sub add(var s: string) -> ref String
+sub add(var i: u32) -> ref String          // also u8, i8, u16, i16, i32, U64, I64
+sub add(var f: f32, var precision: u8 = 0) -> ref String
+```
+
+Numbers are added in decimal. An `f32` gets `precision` digits after the point; with 0, as C++ streams write it (6 significant digits, no trailing zeros, `1e+06` for big and small values).
+
+```ds
+var line: std::String = "x = ";
+line.add(42).add(", y = ").add(1.5, 2);    // "x = 42, y = 1.50"
+```
+
+@ std::String::addChar: One character at the end
+
+```ds
+sub addChar(var c: u8) -> ref String
+```
+
+`add('c')` would add the number 99: a `u8` is a number. `addChar` adds the character.
+
+@ std::String::addPtr: An address in hex
+
+```ds
+sub addPtr(var p: const void*, var prefix: string = "0x") -> ref String
+```
+
+In capitals, without leading zeros, after `prefix`: `0x1A2F0`.
+
+@ std::String::addBytes: n bytes, whatever they are
+
+```ds
+inline sub addBytes(var bytes: const void*, var n: u32) -> bool
+```
+
+Also 0 bytes, which then are a part of the text (`len()` counts them, `c_str()` ends at the first). The bytes may come from this text itself. `false`: no memory. What `std::fs::read` fills goes in this way.
+
+@ std::String::addf: std::format's text at the end
+
+```ds
+sub addf(var fmt: string, ...typed) -> bool
+```
+
+`{}`, `{:spec}` and `%spec` in `fmt` take the arguments, as [[std::format]] does. `false`: no memory.
+
+```ds
+line.addf("{} of {} ({:.1}%)", done, total, percent);
+```
+
+# Changed copies
+
+Each `new_` sub returns a new String, changed as the sub without `new_` would change it; the text itself stays as it is.
+
+@ std::String::new_ltrim: A copy without the spaces at the start
+
+See [[std::String::ltrim]].
+
+@ std::String::new_rtrim: A copy without the spaces at the end
+
+See [[std::String::rtrim]].
+
+@ std::String::new_trim: A copy without the spaces at both ends
+
+See [[std::String::trim]].
+
+@ std::String::new_toLower: A copy in small letters
+
+See [[std::String::toLower]].
+
+@ std::String::new_toUpper: A copy in capitals
+
+See [[std::String::toUpper]].
+
+@ std::String::new_addPadding: A centered copy
+
+See [[std::String::addPadding]].
+
+@ std::String::new_addLeftPadding: A copy padded at the start
+
+See [[std::String::addLeftPadding]].
+
+@ std::String::new_addRightPadding: A copy padded at the end
+
+See [[std::String::addRightPadding]].
+
+@ std::String::new_reverse: A reversed copy
+
+See [[std::String::reverse]].
+
+@ std::String::new_replaceAll: A copy with every what replaced
+
+See [[std::String::replaceAll]].
+
+@ std::String::new_replaceFirst: A copy with the first what replaced
+
+See [[std::String::replaceFirst]].
+
+@ std::String::new_put: A copy with one byte set
+
+See [[std::String::put]].
+
+@ std::String::new_substr: A part of the text, as a new String
+
+```ds
+readonly sub new_substr(var start: u32, var end: i32 = -1) -> String
+```
+
+The bytes from `start` up to `end` (not included; -1: to the end). The text stays as it is.
+
+```ds
+var name = path.new_substr(cast<u32>(path.lastIndexOf('/') + 1));
+```
+
+@ std::String::new_fixedLength: A copy of exactly a length
+
+See [[std::String::fixedLength]].
+
+@ std::String::new_addChar: A copy with a character added
+
+See [[std::String::addChar]].
+
+@ std::String::new_addPtr: A copy with an address added
+
+See [[std::String::addPtr]].
+
+@ std::String::new_add: A copy with text or a number added
+
+See [[std::String::add]]. All of its kinds: `string`, the integers, `U64`, `I64`, and `f32` with a precision.
+
+# Searching
+
+@ std::String::contains: Whether a character or a text is in it
+
+```ds
+readonly inline sub contains(var c: u8) -> bool
+readonly inline sub contains(var s: string) -> bool
+```
+
+@ std::String::startsWith: Whether it starts with a text
+
+```ds
+readonly sub startsWith(var s: string) -> bool
+readonly sub endsWith(var s: string) -> bool
+```
+
+@ std::String::endsWith: Whether it ends with a text
+
+See [[std::String::startsWith]].
+
+@ std::String::count: How many times a text is in it
+
+```ds
+readonly sub count(var s: string) -> u32
+```
+
+Not overlapping: `"aaa".count("aa")` is 1. An empty `s` is 0.
+
+@ std::String::indexOf: Where a character or a text first is
+
+```ds
+readonly sub indexOf(var c: u8, var start: u32 = 0) -> i32
+readonly sub indexOf(var s: string, var start: u32 = 0) -> i32
+```
+
+The byte index of the first one at or after `start`; -1 when it isn't there. An empty `s` is found at `start`.
+
+@ std::String::lastIndexOf: Where a character or a text last is
+
+```ds
+readonly sub lastIndexOf(var c: u8) -> i32
+readonly sub lastIndexOf(var s: string) -> i32
+```
+
+-1 when it isn't there; an empty `s` is at `len()`.
+
+@ std::String::tokenize: The parts between the delimiters
+
+```ds
+readonly sub tokenize(var delimiter: string = " ", var trim_tokens: bool = true, var allow_white_space_only_tokens: bool = false) -> Tokens
+```
+
+With `trim_tokens`, each part is trimmed and the empty ones are left out. Without it, the parts are kept as they are, but those that are only spaces are left out, unless `allow_white_space_only_tokens`. The result is a [[std::String::Tokens]]: a range, or walked with `next`.
+
+```ds
+for (auto field in line.tokenize(":", false, true))     // /etc/passwd's fields, also the empty ones
+    fields.push(field);
+```
+
+# Converting
+
+@ std::String::toInt: The number in the text
+
+```ds
+readonly sub toInt() -> i32
+readonly sub isInt() -> bool
+```
+
+Decimal, `0x` hex or `0b` binary, with spaces around it allowed. 0 when it isn't one ([[std::String::isInt]] says whether it is), and for negative numbers: [[std::atoi]] reads those.
+
+@ std::String::isInt: Whether it is a whole number
+
+Decimal digits, or `0x` and hex digits ([[std::String::isHex]]), or `0b` and binary digits ([[std::String::isBin]]), with spaces around them allowed. No sign.
+
+@ std::String::isHex: Whether it is 0x and hex digits
+
+```ds
+readonly sub isHex() -> bool
+readonly sub isBin() -> bool
+```
+
+Any case, spaces around it allowed. `isBin`: `0b` and binary digits.
+
+@ std::String::isBin: Whether it is 0b and binary digits
+
+See [[std::String::isHex]].
+
+@ std::String::toFloat: The number in the text, as an f32
+
+```ds
+readonly sub toFloat() -> f32
+readonly sub isNumeric(var decimal: bool = false) -> bool
+```
+
+0 when it isn't one. `isNumeric(true)` says whether it is: a float as C++ streams read one (`-1.5`, `2e10`, `.5`; no spaces). `isNumeric()` is [[std::String::isInt]].
+
+@ std::String::isNumeric: Whether it is a number
+
+See [[std::String::toFloat]].
+
+@ std::String::toBool: Whether it says true
+
+```ds
+readonly sub toBool() -> bool
+readonly sub isBool() -> bool
+```
+
+`toBool`: `"true"`, in any case, spaces around it allowed. `isBool`: whether it is `true` or `false`.
+
+@ std::String::isBool: Whether it is true or false
+
+See [[std::String::toBool]].
+
+@ std::String::getHexStr: A number's bytes in hex
+
+```ds
+static sub getHexStr(var value: u32, var prefix: bool = true, var nbytes: u8 = 1) -> String
+static sub getBinStr(var value: u32, var prefix: bool = true, var nbytes: u8 = 1) -> String
+```
+
+The `nbytes` lowest bytes of `value` (1 to 4), from the highest: two hex digits each (capitals), or eight binary digits and a space each. `prefix`: `0x` or `0b` first. `std::String::getHexStr(0x1F, true, 2)` is `0x001F`.
+
+@ std::String::getBinStr: A number's bytes in binary
+
+See [[std::String::getHexStr]].
+
+@ std::String::duplicateChar: A character, count times
+
+```ds
+static sub duplicateChar(var c: u8, var count: u16) -> String
+```
+
+`std::String::duplicateChar('-', 40)`: a rule of 40 dashes.
+
+# Tokens
+
+@ std::String::Tokens: The parts of a text
+
+The result of [[std::String::tokenize]]: a range (`for (auto word in tokens)`), or a cursor that `next` and `previous` move.
+
+@ std::String::Tokens::next: The next part
+
+```ds
+sub next() -> String
+sub previous() -> String
+readonly inline sub hasNext() -> bool
+readonly inline sub hasPrevious() -> bool
+```
+
+`""` when there is none: check with `hasNext` and `hasPrevious`. (As a range, `next(i)` is the index after `i`.)
+
+@ std::String::Tokens::previous: The part before
+
+See [[std::String::Tokens::next]].
+
+@ std::String::Tokens::hasNext: Whether there is a next part
+
+See [[std::String::Tokens::next]].
+
+@ std::String::Tokens::hasPrevious: Whether there is a part before
+
+See [[std::String::Tokens::next]].
+
+@ std::String::Tokens::count: How many parts there are
+
+```ds
+readonly inline sub count() -> u32
+readonly inline sub getCurrentIndex() -> u32
+inline sub cycle()
+readonly inline sub getRawData() -> const ref std::Vector<String>
+```
+
+`getCurrentIndex`: where `next` is. `cycle`: back to the first part. `getRawData`: all of them, as a Vector.
+
+@ std::String::Tokens::getCurrentIndex: Where the cursor is
+
+See [[std::String::Tokens::count]].
+
+@ std::String::Tokens::cycle: Back to the first part
+
+See [[std::String::Tokens::count]].
+
+@ std::String::Tokens::getRawData: All the parts, as a Vector
+
+See [[std::String::Tokens::count]].
+
+@ std::String::Tokens::begin: For-in over the parts
+
+```ds
+readonly inline sub begin() -> u32
+readonly inline sub end() -> u32
+```
+
+What for-in calls: `for (auto word in s.tokenize())`.
+
+@ std::String::Tokens::end: See std::String::Tokens::begin
+
+Part of the range.
+
+# UTF-8
+
+The text is bytes, and DragonOS's screen has its own 256 characters, but a String can hold UTF-8 (from a file, or the network): `std::String::utf8` works with its code points. Positions and lengths are in bytes; a malformed sequence counts as one byte, decoded as U+FFFD.
+
+@ std::String::utf8: UTF-8 code points in a String
+
+A struct of static subs: `std::String::utf8::count_codepoints(s)`.
+
+@ std::String::utf8::align_to_codepoint: The start of the code point a byte is in
+
+```ds
+static sub align_to_codepoint(var s: const ref String, var byte_pos: u32) -> u32
+```
+
+`byte_pos`, or the start of the code point it is in. Past the end: `len()`.
+
+@ std::String::utf8::prev_codepoint_start: The start of the code point before
+
+```ds
+static sub prev_codepoint_start(var s: const ref String, var byte_pos: u32) -> u32
+static sub next_codepoint_start(var s: const ref String, var byte_pos: u32) -> u32
+```
+
+`prev`: 0 at the start. `next`: the one after the code point at `byte_pos`, `len()` at the end. For a cursor that moves a character at a time.
+
+@ std::String::utf8::next_codepoint_start: The start of the code point after
+
+See [[std::String::utf8::prev_codepoint_start]].
+
+@ std::String::utf8::codepoint_length: The bytes of the code point at a position
+
+```ds
+static sub codepoint_length(var s: const ref String, var byte_pos: u32) -> u8
+```
+
+From its first byte: 1 for anything else, 0 past the end.
+
+@ std::String::utf8::encode_length: The bytes a code point takes
+
+```ds
+static sub encode_length(var codepoint: u32) -> u8
+```
+
+1 to 4; 0 beyond U+10FFFF.
+
+@ std::String::utf8::encode: Code points as text
+
+```ds
+static sub encode(var codepoint: u32) -> String
+static sub encode(var codepoints: const ref std::Vector<u32>) -> String
+```
+
+`""` beyond U+10FFFF. From a Vector, surrogates and what's beyond U+10FFFF are left out.
+
+@ std::String::utf8::decode: A text's code points
+
+```ds
+static sub decode(var s: const ref String) -> std::Vector<u32>
+```
+
+@ std::String::utf8::count_codepoints: How many characters
+
+```ds
+static sub count_codepoints(var s: const ref String) -> u32
+```
+
+@ std::String::utf8::is_valid: Whether it is well-formed UTF-8
+
+```ds
+static sub is_valid(var s: const ref String) -> bool
+```
+
+No stray or missing continuation bytes, no overlong forms, no surrogates, nothing beyond U+10FFFF.
+
+@ std::String::utf8::truncate: The first code points
+
+```ds
+static sub truncate(var s: const ref String, var max_codepoints: u32) -> String
+```
+
+The first `max_codepoints` code points of `s`, never half of one.
+
+# C strings
+
+For `string`s, the zero-terminated bytes that literals are: [[std::strlen]], [[std::strcmp]], [[std::strcpy]].

@@ -42,7 +42,7 @@ A paragraph is lines that follow one another; an empty line ends it. `man` wraps
 | `*words*` | Emphasis |
 | `**words**` | Stronger |
 | `[[ls]]` | A link to another page, by its name, an alias or an entry |
-| `[[ls#-l]]`, `[[#examples]]` | To a place in a page (its heading, entry or option), or in this one |
+| `[[cp#-r]]`, `[[#examples]]` | To a place in a page (its heading, entry or option), or in this one |
 | `[[std::fs::read\|read]]` | A link with a text of its own |
 | `\` | The character after it is just a character: `` \` ``, `\*`, `\[` |
 
@@ -92,7 +92,7 @@ The first word is the program. `-x` and `--word` are options, and each one links
     Stops after count lines.
 ```
 
-The option's first word is its place in the page: `[[ls#-l]]`.
+The option's first word is its place in the page: `[[cp#-r]]`.
 
 ## Entries
 
@@ -118,4 +118,4 @@ The pages are in a folder `man` next to the package's `package.txt`, and the pac
 install: ls/man -> /share/man/ls
 ```
 
-The build checks them, copies them to `ds-out/release/man/<package>`, writes the folder's `index` for `man` (`dtools man-index`), and puts both on the disk. `dtools man-check` checks every package's pages together: the format, and that every link and every *see* leads somewhere. Every package has pages.
+The build checks them all together (`dtools man-check`: the format, and that every link and every *see* leads somewhere), writes each folder's `index` next to its pages when a page changed (`dtools man-index`: it's a file of the sources, committed with them), and puts the folder on the disk. Every package has pages. A library's package also checks that every public name of its `.dlib` has an entry (`dtools man-check --cover`).

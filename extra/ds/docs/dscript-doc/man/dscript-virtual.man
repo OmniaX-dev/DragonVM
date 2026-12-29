@@ -1,0 +1,46 @@
+name: dscript-virtual
+section: language
+summary: DScript: Virtual subs
+aliases: virtual, override, virt
+see: dscript-classes, dscript-interfaces, dscript-prot, dscript-class-casts, dscript-destructors, dscript-operators
+---
+
+A virtual sub is called through the object's table, so when you call it through a pointer or a reference, the object's actual class decides which version runs. That's the basis of polymorphism: code written for a base class works with every class derived from it.
+
+```ds
+abstract class Shape {
+    pure sub area() -> f32;                     // no body: derived classes provide one
+    virt sub name() -> string { return "shape"; }
+}
+
+class Circle ex Shape {
+    var r: f32;
+    override sub area() -> f32 { return 3.14159 * this->r * this->r; }
+    override final sub name() -> string { return "circle"; }
+}
+```
+
+
+## virt, override, pure and final
+
+- `virt sub` declares a new virtual sub, adding an entry to the class's table.
+- `override sub` replaces an inherited virtual sub: one from a base class, or one declared by an interface the class implements. It must have the same parameters and result, and be readonly if and only if the original is.
+- `pure sub ...;` declares a virtual sub without a body, which derived classes must provide. Only abstract classes can have pure subs.
+- `final`, together with `virt` or `override`, prevents derived classes from overriding the sub any further.
+
+Requiring `override` catches a classic bug: if a sub meant to override doesn't match the base's signature, the compiler reports it instead of silently creating a new, unrelated sub.
+
+
+## When a call goes through the table
+
+A call through a pointer or a reference (`p->m()`, `this->m()`, a `ref` parameter) uses the object's table. A call on a variable (`x.m()`) is direct, because a variable's type is known exactly, and so are calls on final classes and final subs. Direct calls cost nothing extra, and inline subs stay inline when called directly.
+
+
+## Abstract classes
+
+An `abstract class` may contain pure subs and can never be a value: there are no variables, fields, parameters or arrays of an abstract class, only pointers and references to it. Every class that isn't abstract must provide a body for every pure sub it inherits, whether from its own declarations, from its base classes or from its interfaces; the compiler lists any that are missing.
+
+
+## Rules
+
+Virtual subs can't be static. Constructors, consteval subs and method templates can't be virtual. A destructor is virtual automatically in a class that has a table, so destroying an object through a base pointer always runs the right destructor.

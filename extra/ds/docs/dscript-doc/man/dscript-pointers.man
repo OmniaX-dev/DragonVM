@@ -1,0 +1,50 @@
+name: dscript-pointers
+section: language
+summary: DScript: Pointers
+aliases: null
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases
+---
+
+A pointer `T*` holds the address of a `T`. As in C, `&x` takes the address of a variable, `*p` reads or writes the value a pointer points at, and `p->field` reaches a struct's field through a pointer to the struct. `null` is the pointer that points at nothing, and converts to every pointer type.
+
+```ds
+var n: i32 = 5;
+var p: i32* = &n;
+*p = 7;                     // n is now 7
+var q: void* = p;           // void* takes any pointer...
+var r: i32* = q;            // ...and converts back to any pointer
+var none: Point* = null;
+```
+
+
+## Pointer arithmetic
+
+Adding an integer to a pointer moves it by that many elements, not bytes: if `p` is an `i32*`, `p + 2` points 8 bytes further. Subtracting two pointers gives the number of elements between them, and `p[i]` means `*(p + i)`. This works the same way as in C, and it's how arrays are traversed through pointers.
+
+
+## const pointers
+
+`const T*` is a pointer through which the value can't be changed, although the pointer itself can point elsewhere. It's important to see where `const` goes: written before a declaration's name, it's about the variable; written in a type, it's about what the pointer points at.
+
+```ds
+var p: const u8* = text;    // *p = 'x' is an error; p = other is fine
+const q: u8* = buffer;      // *q = 'x' is fine; q = other is an error
+const r: const u8* = text;  // neither is allowed
+```
+
+A `T*` converts to a `const T*` automatically, since adding a restriction is always safe, but going back to `T*` needs a cast. Through a `const T*`, `*p`, `p[i]` and `p->field` can't be changed. As in C, the protection is one level deep: a pointer field reached through a const pointer can still point at something changeable. Taking the address of something that can't change (a constant, a const or readonly field, a value reached through a const pointer) gives a `const` pointer.
+
+
+## void pointers
+
+`void*` points at memory of an unknown type. Any pointer converts to `void*` and back without a cast, which makes it suitable for generic memory routines. A `void*` can't be dereferenced or indexed directly: convert it to a typed pointer first.
+
+
+## Pointers to pointers and to subs
+
+Pointers can point to pointers (`u8**`, `Point**`), and `const u8**` is a pointer to a `const u8*`. Pointers to subs have their own type syntax, `sub(i32) -> i32`; see [[dscript-lambdas|Lambdas and sub pointers]].
+
+
+## References as an alternative
+
+For parameters and results, DScript also has references: `ref T` refers to a value without writing `&` at the call and `*` in the sub. They're often clearer than pointers when a sub just needs to change or read an argument without copying it. See [[dscript-references|References]].

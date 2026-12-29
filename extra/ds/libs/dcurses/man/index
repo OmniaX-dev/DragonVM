@@ -1,0 +1,538 @@
+p	dcurses	dcurses.man		library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+a	tui	dcurses.man		library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+e	dcurses::App	dcurses.man	dcurses::App	library	The program on the screen
+e	dcurses::App::open	dcurses.man	dcurses::App::open	library	Takes the screen, with the user's theme
+e	dcurses::App::shutdown	dcurses.man	dcurses::App::shutdown	library	Gives the screen back
+e	dcurses::App::root	dcurses.man	dcurses::App::root	library	The panel that is the whole screen
+e	dcurses::App::width	dcurses.man	dcurses::App::width	library	The screen's width
+e	dcurses::App::height	dcurses.man	dcurses::App::height	library	The screen's height
+e	dcurses::App::set_theme	dcurses.man	dcurses::App::set_theme	library	Another one from now on ("paper", or a file: "/home/mine.theme")
+e	dcurses::App::theme_changed	dcurses.man	dcurses::App::theme_changed	library	After changing theme() itself
+e	dcurses::App::redraw	dcurses.man	dcurses::App::redraw	library	Draws everything again
+e	dcurses::App::bind	dcurses.man	dcurses::App::bind	library	A key for the whole program
+e	dcurses::App::bind_handler	dcurses.man	dcurses::App::bind_handler	library	A key for the whole program, with a Handler
+e	dcurses::App::every	dcurses.man	dcurses::App::every	library	Calls it again and again, every so many ms
+e	dcurses::App::after	dcurses.man	dcurses::App::after	library	Once, in so many ms
+e	dcurses::App::add_timer	dcurses.man	dcurses::App::add_timer	library	A timer, with a Handler
+e	dcurses::App::stop_timer	dcurses.man	dcurses::App::stop_timer	library	Stops a timer
+e	dcurses::App::post	dcurses.man	dcurses::App::post	library	Calls it in the thread of run(), as soon as it can
+e	dcurses::App::post_handler	dcurses.man	dcurses::App::post_handler	library	A Handler to run in the thread of run()
+e	dcurses::App::run	dcurses.man	dcurses::App::run	library	Until quit()
+e	dcurses::App::quit	dcurses.man	dcurses::App::quit	library	run() returns
+e	dcurses::App::is_quitting	dcurses.man	dcurses::App::is_quitting	library	Whether quit() was called
+e	dcurses::App::update	dcurses.man	dcurses::App::update	library	Shows what has changed, now
+e	dcurses::App::step	dcurses.man	dcurses::App::step	library	One turn
+e	dcurses::App::show	dcurses.man	dcurses::App::show	library	Shows a window next to everything else
+e	dcurses::App::run_modal	dcurses.man	dcurses::App::run_modal	library	Shows it, and works only for it until it is closed
+e	dcurses::App::run_popup	dcurses.man	dcurses::App::run_popup	library	The same for a small one at a place of the screen (a menu, a list), which a click...
+e	dcurses::App::close_popup	dcurses.man	dcurses::App::close_popup	library	Closes the menu or the list that is open, if there is one
+e	dcurses::App::window_count	dcurses.man	dcurses::App::window_count	library	How many windows are open
+e	dcurses::App::is_shown	dcurses.man	dcurses::App::is_shown	library	Is it on the screen
+e	dcurses::App::focus_next	dcurses.man	dcurses::App::focus_next	library	What Tab does
+e	dcurses::Shortcut	dcurses.man	dcurses::Shortcut	library	Ctrl, Alt or Shift with a key, from a text
+e	dcurses::Shortcut::matches	dcurses.man	dcurses::Shortcut::matches	library	Whether a key is this shortcut
+e	dcurses::app	dcurses.man	dcurses::app	library	The App that is open
+e	dcurses::Mutex	dcurses.man	dcurses::Mutex	library	The lock of what other threads may call
+e	dcurses::Guard	dcurses.man	dcurses::Guard	library	Locked until the end of the scope
+e	dcurses::Handler	dcurses.man	dcurses::Handler	library	A sub to call later, and what to call it with
+e	dcurses::Handler::set	dcurses.man	dcurses::Handler::set	library	The target and the sub
+e	dcurses::Handler::is_set	dcurses.man	dcurses::Handler::is_set	library	Whether it has a sub
+e	dcurses::Handler::call	dcurses.man	dcurses::Handler::call	library	Calls the sub with its target
+h	dcurses	dcurses.man	dcurses	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	How it works	dcurses.man	how-it-works	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	The keys that always work	dcurses.man	the-keys-that-always-work	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	Other threads	dcurses.man	other-threads	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	App	dcurses.man	app	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	Shortcut	dcurses.man	shortcut	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	Guard	dcurses.man	guard	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+h	Handler	dcurses.man	handler	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+p	dcurses-charts	dcurses-charts.man		library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
+e	dcurses::Sparkline	dcurses-charts.man	dcurses::Sparkline	library	The last values, one for each column, the newest at the right
+e	dcurses::Sparkline::add	dcurses-charts.man	dcurses::Sparkline::add	library	A new value, at the right
+e	dcurses::Sparkline::remove_all	dcurses-charts.man	dcurses::Sparkline::remove_all	library	No values
+e	dcurses::Sparkline::set_max	dcurses-charts.man	dcurses::Sparkline::set_max	library	The value of a full column
+e	dcurses::Sparkline::set_color	dcurses-charts.man	dcurses::Sparkline::set_color	library	Its color
+e	dcurses::Sparkline::set_gradient	dcurses-charts.man	dcurses::Sparkline::set_gradient	library	The higher, the further on in the gradient
+e	dcurses::Sparkline::wanted_height	dcurses-charts.man	dcurses::Sparkline::wanted_height	library	Widget::wanted_height, for a Sparkline
+e	dcurses::Sparkline::draw	dcurses-charts.man	dcurses::Sparkline::draw	library	Widget::draw, for a Sparkline
+e	dcurses::BarChart	dcurses-charts.man	dcurses::BarChart	library	A bar for each value, with its name below and the value on it
+e	dcurses::BarChart::Bar	dcurses-charts.man	dcurses::BarChart::Bar	library	A bar
+e	dcurses::BarChart::add	dcurses-charts.man	dcurses::BarChart::add	library	Another bar: its number
+e	dcurses::BarChart::set_value	dcurses-charts.man	dcurses::BarChart::set_value	library	A bar's value
+e	dcurses::BarChart::remove_all	dcurses-charts.man	dcurses::BarChart::remove_all	library	No bars
+e	dcurses::BarChart::set_max	dcurses-charts.man	dcurses::BarChart::set_max	library	What reaches the top (0: the highest value)
+e	dcurses::BarChart::set_gap	dcurses-charts.man	dcurses::BarChart::set_gap	library	Columns between the bars
+e	dcurses::BarChart::wanted_height	dcurses-charts.man	dcurses::BarChart::wanted_height	library	Widget::wanted_height, for a BarChart
+e	dcurses::BarChart::draw	dcurses-charts.man	dcurses::BarChart::draw	library	Widget::draw, for a BarChart
+e	dcurses::LineChart	dcurses-charts.man	dcurses::LineChart	library	Lines of values, from left to right, with a scale and their names
+e	dcurses::LineChart::Line	dcurses-charts.man	dcurses::LineChart::Line	library	A line
+e	dcurses::LineChart::add_line	dcurses-charts.man	dcurses::LineChart::add_line	library	Another line: its number
+e	dcurses::LineChart::add	dcurses-charts.man	dcurses::LineChart::add	library	A value of a line, at the right
+e	dcurses::LineChart::remove_values	dcurses-charts.man	dcurses::LineChart::remove_values	library	No values, the lines stay
+e	dcurses::LineChart::set_range	dcurses-charts.man	dcurses::LineChart::set_range	library	The scale's lowest and highest values
+e	dcurses::LineChart::set_history	dcurses-charts.man	dcurses::LineChart::set_history	library	Only the last so many values of each line
+e	dcurses::LineChart::set_unit	dcurses-charts.man	dcurses::LineChart::set_unit	library	After the numbers of the scale ("%", " KB")
+e	dcurses::LineChart::wanted_height	dcurses-charts.man	dcurses::LineChart::wanted_height	library	Widget::wanted_height, for a LineChart
+e	dcurses::LineChart::draw	dcurses-charts.man	dcurses::LineChart::draw	library	Widget::draw, for a LineChart
+e	dcurses::Gradient	dcurses-charts.man	dcurses::Gradient	library	Three colors, one after the other
+e	dcurses::Gradient::at	dcurses-charts.man	dcurses::Gradient::at	library	The color at step of total
+h	Charts	dcurses-charts.man	charts	library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
+h	Sparkline	dcurses-charts.man	sparkline	library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
+h	BarChart	dcurses-charts.man	barchart	library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
+h	LineChart	dcurses-charts.man	linechart	library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
+h	Gradient	dcurses-charts.man	gradient	library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
+p	dcurses-layout	dcurses-layout.man		library	dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+e	dcurses::Panel	dcurses-layout.man	dcurses::Panel	library	A widget that holds others
+e	dcurses::Panel::add	dcurses-layout.man	dcurses::Panel::add	library	Gives a widget to the panel
+e	dcurses::Panel::add_panel	dcurses-layout.man	dcurses::Panel::add_panel	library	A panel in this one
+e	dcurses::Panel::adopt	dcurses-layout.man	dcurses::Panel::adopt	library	Takes a widget made with std::new
+e	dcurses::Panel::remove	dcurses-layout.man	dcurses::Panel::remove	library	Takes it out, and destroys it
+e	dcurses::Panel::remove_all	dcurses-layout.man	dcurses::Panel::remove_all	library	Removes and destroys all it holds
+e	dcurses::Panel::child_count	dcurses-layout.man	dcurses::Panel::child_count	library	Widget::child_count, for a Panel
+e	dcurses::Panel::child	dcurses-layout.man	dcurses::Panel::child	library	Widget::child, for a Panel
+e	dcurses::Panel::set_border	dcurses-layout.man	dcurses::Panel::set_border	library	Its border
+e	dcurses::Panel::set_title	dcurses-layout.man	dcurses::Panel::set_title	library	The title on its upper border
+e	dcurses::Panel::set_title_align	dcurses-layout.man	dcurses::Panel::set_title_align	library	Where the title goes
+e	dcurses::Panel::set_footer	dcurses-layout.man	dcurses::Panel::set_footer	library	A text on the lower border, at its right
+e	dcurses::Panel::set_background	dcurses-layout.man	dcurses::Panel::set_background	library	Its color behind what it holds
+e	dcurses::Panel::set_padding	dcurses-layout.man	dcurses::Panel::set_padding	library	Empty columns and rows between the border and what is in it
+e	dcurses::Panel::set_gap	dcurses-layout.man	dcurses::Panel::set_gap	library	Between one widget and the next
+e	dcurses::Panel::set_content_align	dcurses-layout.man	dcurses::Panel::set_content_align	library	Where they go when they don't need all the room
+e	dcurses::Panel::set_joined	dcurses-layout.man	dcurses::Panel::set_joined	library	The panels in it share their borders
+e	dcurses::Panel::set_resizable	dcurses-layout.man	dcurses::Panel::set_resizable	library	The mouse can move the line between two of its panels
+e	dcurses::Panel::set_scrollable	dcurses-layout.man	dcurses::Panel::set_scrollable	library	Rows may hold more than fits
+e	dcurses::Panel::scroll_to	dcurses-layout.man	dcurses::Panel::scroll_to	library	Scrolls to a row
+e	dcurses::Panel::scroll	dcurses-layout.man	dcurses::Panel::scroll	library	How far it is scrolled
+e	dcurses::Panel::background	dcurses-layout.man	dcurses::Panel::background	library	Widget::background, for a Panel
+e	dcurses::Panel::edge	dcurses-layout.man	dcurses::Panel::edge	library	1 with a border, else 0
+e	dcurses::Panel::content_area	dcurses-layout.man	dcurses::Panel::content_area	library	Where the widgets go, on the screen
+e	dcurses::Panel::between	dcurses-layout.man	dcurses::Panel::between	library	Rows or columns between its widgets
+e	dcurses::Panel::wanted_width	dcurses-layout.man	dcurses::Panel::wanted_width	library	Widget::wanted_width, for a Panel
+e	dcurses::Panel::wanted_height	dcurses-layout.man	dcurses::Panel::wanted_height	library	Widget::wanted_height, for a Panel
+e	dcurses::Panel::layout	dcurses-layout.man	dcurses::Panel::layout	library	Widget::layout, for a Panel
+e	dcurses::Panel::draw	dcurses-layout.man	dcurses::Panel::draw	library	Widget::draw, for a Panel
+e	dcurses::Panel::frame_color	dcurses-layout.man	dcurses::Panel::frame_color	library	Its border's color
+e	dcurses::Panel::draw_frame	dcurses-layout.man	dcurses::Panel::draw_frame	library	Widget::draw_frame, for a Panel
+e	dcurses::Panel::draw_on_border	dcurses-layout.man	dcurses::Panel::draw_on_border	library	A text on a border row
+e	dcurses::Panel::claims	dcurses-layout.man	dcurses::Panel::claims	library	Widget::claims, for a Panel
+e	dcurses::Panel::on_mouse	dcurses-layout.man	dcurses::Panel::on_mouse	library	Widget::on_mouse, for a Panel
+e	dcurses::Panel::reveal	dcurses-layout.man	dcurses::Panel::reveal	library	Widget::reveal, for a Panel
+e	dcurses::Panel::on_key	dcurses-layout.man	dcurses::Panel::on_key	library	Widget::on_key, for a Panel
+e	dcurses::Layouts	dcurses-layout.man	dcurses::Layouts	library	How a panel puts what it holds
+e	dcurses::Borders	dcurses-layout.man	dcurses::Borders	library	The kinds of border
+e	dcurses::Rect	dcurses-layout.man	dcurses::Rect	library	A rectangle of characters
+e	dcurses::Rect::right	dcurses-layout.man	dcurses::Rect::right	library	The first column after it
+e	dcurses::Rect::bottom	dcurses-layout.man	dcurses::Rect::bottom	library	y + h
+e	dcurses::Rect::is_empty	dcurses-layout.man	dcurses::Rect::is_empty	library	Whether it has no width or no height
+e	dcurses::Rect::contains	dcurses-layout.man	dcurses::Rect::contains	library	Whether a point is in it
+e	dcurses::Rect::same_as	dcurses-layout.man	dcurses::Rect::same_as	library	Whether it is the same rectangle
+e	dcurses::Rect::common_with	dcurses-layout.man	dcurses::Rect::common_with	library	The part two rectangles have in common
+e	dcurses::SizeKinds	dcurses-layout.man	dcurses::SizeKinds	library	The kinds of Size
+e	dcurses::Size	dcurses-layout.man	dcurses::Size	library	How wide or high a widget is in its panel
+e	dcurses::automatic	dcurses-layout.man	dcurses::automatic	library	What it needs
+e	dcurses::fixed	dcurses-layout.man	dcurses::fixed	library	A size in characters
+e	dcurses::percent	dcurses-layout.man	dcurses::percent	library	A size in percent of the panel
+e	dcurses::part	dcurses-layout.man	dcurses::part	library	A share of what the others leave
+e	dcurses::Align	dcurses-layout.man	dcurses::Align	library	Left or top, the middle, right or bottom
+e	dcurses::Tabs	dcurses-layout.man	dcurses::Tabs	library	Pages, one at a time, with their titles above
+e	dcurses::Tabs::Strip	dcurses-layout.man	dcurses::Tabs::Strip	library	The titles' line
+e	dcurses::Tabs::Strip::can_focus	dcurses-layout.man	dcurses::Tabs::Strip::can_focus	library	Widget::can_focus, for a Strip
+e	dcurses::Tabs::Strip::wanted_height	dcurses-layout.man	dcurses::Tabs::Strip::wanted_height	library	Widget::wanted_height, for a Strip
+e	dcurses::Tabs::Strip::on_key	dcurses-layout.man	dcurses::Tabs::Strip::on_key	library	Widget::on_key, for a Strip
+e	dcurses::Tabs::Strip::on_mouse	dcurses-layout.man	dcurses::Tabs::Strip::on_mouse	library	Widget::on_mouse, for a Strip
+e	dcurses::Tabs::Strip::draw	dcurses-layout.man	dcurses::Tabs::Strip::draw	library	The titles, and a line below them, thick under the one that is seen
+e	dcurses::Tabs::add_page	dcurses-layout.man	dcurses::Tabs::add_page	library	Another page: a panel
+e	dcurses::Tabs::selected	dcurses-layout.man	dcurses::Tabs::selected	library	The page that is seen
+e	dcurses::Tabs::page	dcurses-layout.man	dcurses::Tabs::page	library	A page by its number
+e	dcurses::Tabs::select	dcurses-layout.man	dcurses::Tabs::select	library	Shows a page
+e	dcurses::Tabs::choose	dcurses-layout.man	dcurses::Tabs::choose	library	Shows a page, as the user does
+e	dcurses::Tabs::on_key	dcurses-layout.man	dcurses::Tabs::on_key	library	Widget::on_key, for a Tabs
+h	Layout	dcurses-layout.man	layout	library	dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+h	Panel	dcurses-layout.man	panel	library	dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+h	Rect	dcurses-layout.man	rect	library	dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+h	Size	dcurses-layout.man	size	library	dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+h	Tabs	dcurses-layout.man	tabs	library	dcurses: panels in panels, rows and columns, sizes, alignment, borders, scrolling, tabs
+p	dcurses-lists	dcurses-lists.man		library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+e	dcurses::RowList	dcurses-lists.man	dcurses::RowList	library	A list of rows: the chosen one, scrolling, keys, the mouse
+e	dcurses::RowList::row_count	dcurses-lists.man	dcurses::RowList::row_count	library	How many rows there are
+e	dcurses::RowList::draw_row	dcurses-lists.man	dcurses::RowList::draw_row	library	Row i, on the line y of the canvas, that wide
+e	dcurses::RowList::draw_header	dcurses-lists.man	dcurses::RowList::draw_header	library	Draws the rows above the others
+e	dcurses::RowList::on_header	dcurses-lists.man	dcurses::RowList::on_header	library	A click on the header, at x
+e	dcurses::RowList::selected	dcurses-lists.man	dcurses::RowList::selected	library	The chosen row (-1: there are none)
+e	dcurses::RowList::select	dcurses-lists.man	dcurses::RowList::select	library	Chooses a row
+e	dcurses::RowList::shown	dcurses-lists.man	dcurses::RowList::shown	library	How many rows can be seen
+e	dcurses::RowList::go	dcurses-lists.man	dcurses::RowList::go	library	Moves to a row
+e	dcurses::RowList::scroll_to	dcurses-lists.man	dcurses::RowList::scroll_to	library	Scrolls: the first row seen
+e	dcurses::RowList::wanted_height	dcurses-lists.man	dcurses::RowList::wanted_height	library	Widget::wanted_height, for a RowList
+e	dcurses::RowList::can_focus	dcurses-lists.man	dcurses::RowList::can_focus	library	Widget::can_focus, for a RowList
+e	dcurses::RowList::layout	dcurses-lists.man	dcurses::RowList::layout	library	Widget::layout, for a RowList
+e	dcurses::RowList::on_key	dcurses-lists.man	dcurses::RowList::on_key	library	Widget::on_key, for a RowList
+e	dcurses::RowList::on_row_click	dcurses-lists.man	dcurses::RowList::on_row_click	library	A click on a row's text (Tree: opens it)
+e	dcurses::RowList::on_mouse	dcurses-lists.man	dcurses::RowList::on_mouse	library	Widget::on_mouse, for a RowList
+e	dcurses::RowList::draw	dcurses-lists.man	dcurses::RowList::draw	library	Widget::draw, for a RowList
+e	dcurses::ListBox	dcurses-lists.man	dcurses::ListBox	library	A list of texts
+e	dcurses::ListBox::add	dcurses-lists.man	dcurses::ListBox::add	library	Another item, in a color
+e	dcurses::ListBox::set_items	dcurses-lists.man	dcurses::ListBox::set_items	library	All of its items, from a Vector
+e	dcurses::ListBox::remove_at	dcurses-lists.man	dcurses::ListBox::remove_at	library	Removes an item
+e	dcurses::ListBox::remove_all	dcurses-lists.man	dcurses::ListBox::remove_all	library	No items
+e	dcurses::ListBox::set_item	dcurses-lists.man	dcurses::ListBox::set_item	library	Changes an item's text
+e	dcurses::ListBox::item	dcurses-lists.man	dcurses::ListBox::item	library	An item's text
+e	dcurses::ListBox::selected_text	dcurses-lists.man	dcurses::ListBox::selected_text	library	The chosen one's text ("": there is none)
+e	dcurses::ListBox::set_multiple	dcurses-lists.man	dcurses::ListBox::set_multiple	library	Each one has a mark, which the space bar or a click on it changes
+e	dcurses::ListBox::is_marked	dcurses-lists.man	dcurses::ListBox::is_marked	library	Whether an item is marked
+e	dcurses::ListBox::mark	dcurses-lists.man	dcurses::ListBox::mark	library	Marks an item, or not
+e	dcurses::ListBox::row_count	dcurses-lists.man	dcurses::ListBox::row_count	library	RowList::row_count, for a ListBox
+e	dcurses::ListBox::wanted_width	dcurses-lists.man	dcurses::ListBox::wanted_width	library	Widget::wanted_width, for a ListBox
+e	dcurses::ListBox::draw_row	dcurses-lists.man	dcurses::ListBox::draw_row	library	RowList::draw_row, for a ListBox
+e	dcurses::ListBox::on_key	dcurses-lists.man	dcurses::ListBox::on_key	library	Widget::on_key, for a ListBox
+e	dcurses::ListBox::on_row_click	dcurses-lists.man	dcurses::ListBox::on_row_click	library	RowList::on_row_click, for a ListBox
+e	dcurses::ListBox::on_text	dcurses-lists.man	dcurses::ListBox::on_text	library	A letter: the next item that starts with it
+e	dcurses::Table	dcurses-lists.man	dcurses::Table	library	Rows with columns
+e	dcurses::Table::Column	dcurses-lists.man	dcurses::Table::Column	library	A column
+e	dcurses::Table::add_column	dcurses-lists.man	dcurses::Table::add_column	library	Another column
+e	dcurses::Table::add_row	dcurses-lists.man	dcurses::Table::add_row	library	Another row: its number
+e	dcurses::Table::set	dcurses-lists.man	dcurses::Table::set	library	A cell's text
+e	dcurses::Table::set_color	dcurses-lists.man	dcurses::Table::set_color	library	A cell's color
+e	dcurses::Table::cell	dcurses-lists.man	dcurses::Table::cell	library	A cell's text
+e	dcurses::Table::remove_all	dcurses-lists.man	dcurses::Table::remove_all	library	No rows
+e	dcurses::Table::sort	dcurses-lists.man	dcurses::Table::sort	library	The rows by this column (numbers by their value)
+e	dcurses::Table::set_sortable	dcurses-lists.man	dcurses::Table::set_sortable	library	A click on a column's title sorts by it (again: the other way round)
+e	dcurses::Table::selected	dcurses-lists.man	dcurses::Table::selected	library	RowList::selected, for a Table
+e	dcurses::Table::select	dcurses-lists.man	dcurses::Table::select	library	RowList::select, for a Table
+e	dcurses::Table::row_count	dcurses-lists.man	dcurses::Table::row_count	library	RowList::row_count, for a Table
+e	dcurses::Table::layout	dcurses-lists.man	dcurses::Table::layout	library	Its columns' widths, from all of its width
+e	dcurses::Table::draw_header	dcurses-lists.man	dcurses::Table::draw_header	library	RowList::draw_header, for a Table
+e	dcurses::Table::on_header	dcurses-lists.man	dcurses::Table::on_header	library	RowList::on_header, for a Table
+e	dcurses::Table::draw_row	dcurses-lists.man	dcurses::Table::draw_row	library	RowList::draw_row, for a Table
+e	dcurses::Tree	dcurses-lists.man	dcurses::Tree	library	Rows with others under them, which open and close (right, left, the space bar, a click...
+e	dcurses::Tree::Node	dcurses-lists.man	dcurses::Tree::Node	library	A node
+e	dcurses::Tree::add	dcurses-lists.man	dcurses::Tree::add	library	Another node: its number
+e	dcurses::Tree::remove_all	dcurses-lists.man	dcurses::Tree::remove_all	library	No nodes
+e	dcurses::Tree::text	dcurses-lists.man	dcurses::Tree::text	library	A node's text
+e	dcurses::Tree::parent_of	dcurses-lists.man	dcurses::Tree::parent_of	library	A node's parent
+e	dcurses::Tree::is_open	dcurses-lists.man	dcurses::Tree::is_open	library	Whether a node's children are seen
+e	dcurses::Tree::set_open	dcurses-lists.man	dcurses::Tree::set_open	library	Opens or closes a node
+e	dcurses::Tree::selected	dcurses-lists.man	dcurses::Tree::selected	library	The chosen node
+e	dcurses::Tree::select	dcurses-lists.man	dcurses::Tree::select	library	RowList::select, for a Tree
+e	dcurses::Tree::row_count	dcurses-lists.man	dcurses::Tree::row_count	library	RowList::row_count, for a Tree
+e	dcurses::Tree::draw_row	dcurses-lists.man	dcurses::Tree::draw_row	library	RowList::draw_row, for a Tree
+e	dcurses::Tree::on_key	dcurses-lists.man	dcurses::Tree::on_key	library	Widget::on_key, for a Tree
+e	dcurses::Tree::on_row_click	dcurses-lists.man	dcurses::Tree::on_row_click	library	RowList::on_row_click, for a Tree
+e	dcurses::LogView	dcurses-lists.man	dcurses::LogView	library	Lines that come one after the other
+e	dcurses::LogView::Line	dcurses-lists.man	dcurses::LogView::Line	library	A line
+e	dcurses::LogView::add	dcurses-lists.man	dcurses::LogView::add	library	Another line, in a color
+e	dcurses::LogView::remove_all	dcurses-lists.man	dcurses::LogView::remove_all	library	No lines
+e	dcurses::LogView::set_max_lines	dcurses-lists.man	dcurses::LogView::set_max_lines	library	How many lines it keeps
+e	dcurses::LogView::row_count	dcurses-lists.man	dcurses::LogView::row_count	library	RowList::row_count, for a LogView
+e	dcurses::LogView::draw_row	dcurses-lists.man	dcurses::LogView::draw_row	library	RowList::draw_row, for a LogView
+e	dcurses::LogView::draw	dcurses-lists.man	dcurses::LogView::draw	library	Widget::draw, for a LogView
+h	Lists	dcurses-lists.man	lists	library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+h	RowList	dcurses-lists.man	rowlist	library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+h	ListBox	dcurses-lists.man	listbox	library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+h	Table	dcurses-lists.man	table	library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+h	Tree	dcurses-lists.man	tree	library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+h	LogView	dcurses-lists.man	logview	library	dcurses: ListBox, Table, Tree, LogView, and RowList for lists of your own
+p	dcurses-own	dcurses-own.man		library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+e	dcurses::Widget	dcurses-own.man	dcurses::Widget	library	Everything on the screen
+e	dcurses::Widget::draw	dcurses-own.man	dcurses::Widget::draw	library	Draws it
+e	dcurses::Widget::wanted_width	dcurses-own.man	dcurses::Widget::wanted_width	library	The width it would like
+e	dcurses::Widget::wanted_height	dcurses-own.man	dcurses::Widget::wanted_height	library	The height it would like for a width
+e	dcurses::Widget::fills_width	dcurses-own.man	dcurses::Widget::fills_width	library	Whether it takes all of its panel's width
+e	dcurses::Widget::can_focus	dcurses-own.man	dcurses::Widget::can_focus	library	Whether it takes the keyboard
+e	dcurses::Widget::takes_text	dcurses-own.man	dcurses::Widget::takes_text	library	Whether letters are text for it, not shortcuts
+e	dcurses::Widget::on_key	dcurses-own.man	dcurses::Widget::on_key	library	A key was pressed
+e	dcurses::Widget::on_text	dcurses-own.man	dcurses::Widget::on_text	library	A character was typed
+e	dcurses::Widget::on_mouse	dcurses-own.man	dcurses::Widget::on_mouse	library	What the mouse did
+e	dcurses::Widget::on_focus	dcurses-own.man	dcurses::Widget::on_focus	library	It got the keyboard, or lost it
+e	dcurses::Widget::layout	dcurses-own.man	dcurses::Widget::layout	library	Its place has changed
+e	dcurses::Widget::child_count	dcurses-own.man	dcurses::Widget::child_count	library	How many widgets it holds
+e	dcurses::Widget::child	dcurses-own.man	dcurses::Widget::child	library	A widget it holds
+e	dcurses::Widget::draw_frame	dcurses-own.man	dcurses::Widget::draw_frame	library	Draws its border
+e	dcurses::Widget::claims	dcurses-own.man	dcurses::Widget::claims	library	Whether a press here is for the panel itself
+e	dcurses::Widget::background	dcurses-own.man	dcurses::Widget::background	library	The color behind it
+e	dcurses::Widget::reveal	dcurses-own.man	dcurses::Widget::reveal	library	Scrolls so that this part of the screen can be seen
+e	dcurses::Widget::set_width	dcurses-own.man	dcurses::Widget::set_width	library	Its width in its panel
+e	dcurses::Widget::set_height	dcurses-own.man	dcurses::Widget::set_height	library	Its height in its panel
+e	dcurses::Widget::set_size	dcurses-own.man	dcurses::Widget::set_size	library	Its width and height in its panel
+e	dcurses::Widget::set_align	dcurses-own.man	dcurses::Widget::set_align	library	Where it goes in its panel, when it doesn't take all the room (in rows: left, center...
+e	dcurses::Widget::place	dcurses-own.man	dcurses::Widget::place	library	Its place in a panel with the layout Free
+e	dcurses::Widget::area	dcurses-own.man	dcurses::Widget::area	library	Where it is on the screen
+e	dcurses::Widget::width	dcurses-own.man	dcurses::Widget::width	library	Its width, on the screen
+e	dcurses::Widget::height	dcurses-own.man	dcurses::Widget::height	library	Its height, on the screen
+e	dcurses::Widget::set_visible	dcurses-own.man	dcurses::Widget::set_visible	library	Shows it, or hides it
+e	dcurses::Widget::is_visible	dcurses-own.man	dcurses::Widget::is_visible	library	Whether it is shown
+e	dcurses::Widget::set_enabled	dcurses-own.man	dcurses::Widget::set_enabled	library	Whether it can be used
+e	dcurses::Widget::is_enabled	dcurses-own.man	dcurses::Widget::is_enabled	library	Whether it can be used
+e	dcurses::Widget::parent	dcurses-own.man	dcurses::Widget::parent	library	The panel it is in
+e	dcurses::Widget::has_focus	dcurses-own.man	dcurses::Widget::has_focus	library	Whether it has the keyboard
+e	dcurses::Widget::is_hovered	dcurses-own.man	dcurses::Widget::is_hovered	library	Whether the mouse is over it
+e	dcurses::Widget::contains_focus	dcurses-own.man	dcurses::Widget::contains_focus	library	It, or something in it, has the keyboard
+e	dcurses::Widget::focus	dcurses-own.man	dcurses::Widget::focus	library	Takes the keyboard
+e	dcurses::Widget::invalidate	dcurses-own.man	dcurses::Widget::invalidate	library	Draws it again
+e	dcurses::Widget::request_layout	dcurses-own.man	dcurses::Widget::request_layout	library	Sizes have changed: everything finds its place again
+e	dcurses::Widget::content_changed	dcurses-own.man	dcurses::Widget::content_changed	library	What it shows has changed
+e	dcurses::Widget::on_change	dcurses-own.man	dcurses::Widget::on_change	library	Its value has changed (by the user)
+e	dcurses::Widget::on_activate	dcurses-own.man	dcurses::Widget::on_activate	library	It was used
+e	dcurses::Widget::mark_frames	dcurses-own.man	dcurses::Widget::mark_frames	library	Its panels' borders are drawn again
+e	dcurses::Widget::set_area	dcurses-own.man	dcurses::Widget::set_area	library	Its place on the screen, and what of it is seen
+e	dcurses::Widget::text_color	dcurses-own.man	dcurses::Widget::text_color	library	Its text color: pale when not enabled
+e	dcurses::MouseKinds	dcurses-own.man	dcurses::MouseKinds	library	What the mouse did
+e	dcurses::MouseEvent	dcurses-own.man	dcurses::MouseEvent	library	What the mouse did, in the widget
+e	dcurses::Canvas	dcurses-own.man	dcurses::Canvas	library	Where a widget draws
+e	dcurses::Canvas::width	dcurses-own.man	dcurses::Canvas::width	library	Its width
+e	dcurses::Canvas::height	dcurses-own.man	dcurses::Canvas::height	library	Its height
+e	dcurses::Canvas::is_joining	dcurses-own.man	dcurses::Canvas::is_joining	library	Whether lines join those already there
+e	dcurses::Canvas::put	dcurses-own.man	dcurses::Canvas::put	library	One character, with its colors
+e	dcurses::Canvas::tint	dcurses-own.man	dcurses::Canvas::tint	library	Only the colors of what is there
+e	dcurses::Canvas::fill	dcurses-own.man	dcurses::Canvas::fill	library	A rectangle of one character
+e	dcurses::Canvas::clear	dcurses-own.man	dcurses::Canvas::clear	library	All of it, one background
+e	dcurses::Canvas::text	dcurses-own.man	dcurses::Canvas::text	library	Text from x on, at most width characters (-1: to the end of the area)
+e	dcurses::Canvas::text_aligned	dcurses-own.man	dcurses::Canvas::text_aligned	library	The same, in the middle or at the end of width columns
+e	dcurses::Canvas::frame	dcurses-own.man	dcurses::Canvas::frame	library	A border around a part of the area
+e	dcurses::Canvas::line	dcurses-own.man	dcurses::Canvas::line	library	A line from side to side, or from top to bottom, that joins the border at both ends
+e	dcurses::Canvas::scroll_bar	dcurses-own.man	dcurses::Canvas::scroll_bar	library	A scroll bar in a column
+e	dcurses::Canvas::shade	dcurses-own.man	dcurses::Canvas::shade	library	A shadow under something
+e	dcurses::Symbols	dcurses-own.man	dcurses::Symbols	library	Characters by name: checks, blocks, arrows, lines (code page 437)
+h	Widgets of your own	dcurses-own.man	widgets-of-your-own	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+h	Widget	dcurses-own.man	widget	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+h	MouseEvent	dcurses-own.man	mouseevent	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+h	Canvas	dcurses-own.man	canvas	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+p	dcurses-themes	dcurses-themes.man		library	dcurses: themes, their files and names, the user's choice, and colors in a program
+a	.theme	dcurses-themes.man		library	dcurses: themes, their files and names, the user's choice, and colors in a program
+e	dcurses::ThemeColors	dcurses-themes.man	dcurses::ThemeColors	library	The theme's colors, by name
+e	dcurses::FIRST_THEME_COLOR	dcurses-themes.man	dcurses::FIRST_THEME_COLOR	library	The first theme color's number: 256
+e	dcurses::THEME_COLORS	dcurses-themes.man	dcurses::THEME_COLORS	library	How many theme colors there are
+e	dcurses::Theme	dcurses-themes.man	dcurses::Theme	library	A theme
+e	dcurses::Theme::set	dcurses-themes.man	dcurses::Theme::set	library	One line of a theme: a name and its value
+e	dcurses::Theme::load_text	dcurses-themes.man	dcurses::Theme::load_text	library	The lines of a theme over what is there
+e	dcurses::Theme::load_file	dcurses-themes.man	dcurses::Theme::load_file	library	A theme's file
+e	dcurses::Theme::load	dcurses-themes.man	dcurses::Theme::load	library	One of the installed themes by its name, or a file by its path (with a "/")
+e	dcurses::theme	dcurses-themes.man	dcurses::theme	library	The theme in use
+e	dcurses::list_themes	dcurses-themes.man	dcurses::list_themes	library	The names of the themes there are
+e	dcurses::set_user_theme	dcurses-themes.man	dcurses::set_user_theme	library	The theme that every dcurses program of this user starts with
+e	dcurses::user_folder	dcurses-themes.man	dcurses::user_folder	library	The user's dcurses folder
+e	dcurses::resolve	dcurses-themes.man	dcurses::resolve	library	What the screen has to show for a color (0 to 255, or a name of the theme)
+e	dcurses::rgb	dcurses-themes.man	dcurses::rgb	library	The color nearest to this one that every theme has (the grays' numbers, 232 to 255,...
+e	dcurses::color_parts	dcurses-themes.man	dcurses::color_parts	library	What a color (a number, or a name of the theme) is made of
+e	dcurses::blend	dcurses-themes.man	dcurses::blend	library	A color on the way from one to another
+e	dcurses::choose_theme	dcurses-themes.man	dcurses::choose_theme	library	The user chooses a theme
+h	Themes	dcurses-themes.man	themes	library	dcurses: themes, their files and names, the user's choice, and colors in a program
+h	The names	dcurses-themes.man	the-names	library	dcurses: themes, their files and names, the user's choice, and colors in a program
+h	In a program	dcurses-themes.man	in-a-program	library	dcurses: themes, their files and names, the user's choice, and colors in a program
+h	Theme	dcurses-themes.man	theme	library	dcurses: themes, their files and names, the user's choice, and colors in a program
+p	dcurses-widgets	dcurses-widgets.man		library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+e	dcurses::Label	dcurses-widgets.man	dcurses::Label	library	A text of one or more lines
+e	dcurses::Label::set_text	dcurses-widgets.man	dcurses::Label::set_text	library	Changes its text
+e	dcurses::Label::text	dcurses-widgets.man	dcurses::Label::text	library	Its text
+e	dcurses::Label::set_color	dcurses-widgets.man	dcurses::Label::set_color	library	Its color
+e	dcurses::Label::set_text_align	dcurses-widgets.man	dcurses::Label::set_text_align	library	Where its lines go: left, center or right
+e	dcurses::Label::set_wrap	dcurses-widgets.man	dcurses::Label::set_wrap	library	Lines that are too long go on in the next one
+e	dcurses::Label::set_markup	dcurses-widgets.man	dcurses::Label::set_markup	library	Whether {name} in the text changes the color
+e	dcurses::Label::wanted_width	dcurses-widgets.man	dcurses::Label::wanted_width	library	Widget::wanted_width, for a Label
+e	dcurses::Label::wanted_height	dcurses-widgets.man	dcurses::Label::wanted_height	library	Widget::wanted_height, for a Label
+e	dcurses::Label::draw	dcurses-widgets.man	dcurses::Label::draw	library	Widget::draw, for a Label
+e	dcurses::Separator	dcurses-widgets.man	dcurses::Separator	library	A line from side to side (in a panel of columns: from top to bottom), with a text on...
+e	dcurses::Separator::wanted_width	dcurses-widgets.man	dcurses::Separator::wanted_width	library	Widget::wanted_width, for a Separator
+e	dcurses::Separator::wanted_height	dcurses-widgets.man	dcurses::Separator::wanted_height	library	Widget::wanted_height, for a Separator
+e	dcurses::Separator::draw	dcurses-widgets.man	dcurses::Separator::draw	library	Widget::draw, for a Separator
+e	dcurses::SpinnerStyles	dcurses-widgets.man	dcurses::SpinnerStyles	library	A spinner's look
+e	dcurses::Spinner	dcurses-widgets.man	dcurses::Spinner	library	Something is going on
+e	dcurses::Spinner::set_text	dcurses-widgets.man	dcurses::Spinner::set_text	library	Its text, after it
+e	dcurses::Spinner::set_running	dcurses-widgets.man	dcurses::Spinner::set_running	library	Whether it moves
+e	dcurses::Spinner::wanted_width	dcurses-widgets.man	dcurses::Spinner::wanted_width	library	Widget::wanted_width, for a Spinner
+e	dcurses::Spinner::fills_width	dcurses-widgets.man	dcurses::Spinner::fills_width	library	Widget::fills_width, for a Spinner
+e	dcurses::Spinner::draw	dcurses-widgets.man	dcurses::Spinner::draw	library	Widget::draw, for a Spinner
+e	dcurses::TextEdit	dcurses-widgets.man	dcurses::TextEdit	library	A line of text to type
+e	dcurses::TextEdit::text	dcurses-widgets.man	dcurses::TextEdit::text	library	Its text
+e	dcurses::TextEdit::set_text	dcurses-widgets.man	dcurses::TextEdit::set_text	library	Changes its text
+e	dcurses::TextEdit::set_hint	dcurses-widgets.man	dcurses::TextEdit::set_hint	library	What it says while it is empty
+e	dcurses::TextEdit::set_password	dcurses-widgets.man	dcurses::TextEdit::set_password	library	The characters are seen as *, and can't be copied
+e	dcurses::TextEdit::set_max_length	dcurses-widgets.man	dcurses::TextEdit::set_max_length	library	How many characters it takes at most
+e	dcurses::TextEdit::set_read_only	dcurses-widgets.man	dcurses::TextEdit::set_read_only	library	Seen, selected and copied, not changed
+e	dcurses::TextEdit::select_all	dcurses-widgets.man	dcurses::TextEdit::select_all	library	Selects all of it
+e	dcurses::TextEdit::selected_text	dcurses-widgets.man	dcurses::TextEdit::selected_text	library	What is selected
+e	dcurses::TextEdit::insert	dcurses-widgets.man	dcurses::TextEdit::insert	library	Puts a text where the cursor is, instead of what is selected
+e	dcurses::TextEdit::can_focus	dcurses-widgets.man	dcurses::TextEdit::can_focus	library	Widget::can_focus, for a TextEdit
+e	dcurses::TextEdit::takes_text	dcurses-widgets.man	dcurses::TextEdit::takes_text	library	Widget::takes_text, for a TextEdit
+e	dcurses::TextEdit::on_focus	dcurses-widgets.man	dcurses::TextEdit::on_focus	library	Widget::on_focus, for a TextEdit
+e	dcurses::TextEdit::on_text	dcurses-widgets.man	dcurses::TextEdit::on_text	library	Widget::on_text, for a TextEdit
+e	dcurses::TextEdit::on_key	dcurses-widgets.man	dcurses::TextEdit::on_key	library	Widget::on_key, for a TextEdit
+e	dcurses::TextEdit::on_mouse	dcurses-widgets.man	dcurses::TextEdit::on_mouse	library	Widget::on_mouse, for a TextEdit
+e	dcurses::TextEdit::draw	dcurses-widgets.man	dcurses::TextEdit::draw	library	Widget::draw, for a TextEdit
+e	dcurses::TextArea	dcurses-widgets.man	dcurses::TextArea	library	Many lines of text to type
+e	dcurses::TextArea::text	dcurses-widgets.man	dcurses::TextArea::text	library	All of it, the lines joined by new lines
+e	dcurses::TextArea::set_text	dcurses-widgets.man	dcurses::TextArea::set_text	library	Changes all of it
+e	dcurses::TextArea::lines	dcurses-widgets.man	dcurses::TextArea::lines	library	Its lines
+e	dcurses::TextArea::row	dcurses-widgets.man	dcurses::TextArea::row	library	The cursor's row
+e	dcurses::TextArea::column	dcurses-widgets.man	dcurses::TextArea::column	library	The cursor's column
+e	dcurses::TextArea::is_changed	dcurses-widgets.man	dcurses::TextArea::is_changed	library	The user changed something since set_text (or set_changed(false))
+e	dcurses::TextArea::set_changed	dcurses-widgets.man	dcurses::TextArea::set_changed	library	Whether it counts as changed
+e	dcurses::TextArea::set_read_only	dcurses-widgets.man	dcurses::TextArea::set_read_only	library	Seen, selected and copied, not changed
+e	dcurses::TextArea::set_line_numbers	dcurses-widgets.man	dcurses::TextArea::set_line_numbers	library	Line numbers at the left
+e	dcurses::TextArea::go_to	dcurses-widgets.man	dcurses::TextArea::go_to	library	Puts the cursor there
+e	dcurses::TextArea::has_selection	dcurses-widgets.man	dcurses::TextArea::has_selection	library	Whether something is selected
+e	dcurses::TextArea::selected_text	dcurses-widgets.man	dcurses::TextArea::selected_text	library	What is selected
+e	dcurses::TextArea::select_all	dcurses-widgets.man	dcurses::TextArea::select_all	library	Selects all of it
+e	dcurses::TextArea::insert	dcurses-widgets.man	dcurses::TextArea::insert	library	Puts a text where the cursor is, instead of what is selected
+e	dcurses::TextArea::wanted_height	dcurses-widgets.man	dcurses::TextArea::wanted_height	library	Widget::wanted_height, for a TextArea
+e	dcurses::TextArea::can_focus	dcurses-widgets.man	dcurses::TextArea::can_focus	library	Widget::can_focus, for a TextArea
+e	dcurses::TextArea::takes_text	dcurses-widgets.man	dcurses::TextArea::takes_text	library	Widget::takes_text, for a TextArea
+e	dcurses::TextArea::on_text	dcurses-widgets.man	dcurses::TextArea::on_text	library	Widget::on_text, for a TextArea
+e	dcurses::TextArea::on_key	dcurses-widgets.man	dcurses::TextArea::on_key	library	Widget::on_key, for a TextArea
+e	dcurses::TextArea::on_mouse	dcurses-widgets.man	dcurses::TextArea::on_mouse	library	Widget::on_mouse, for a TextArea
+e	dcurses::TextArea::draw	dcurses-widgets.man	dcurses::TextArea::draw	library	Widget::draw, for a TextArea
+e	dcurses::Button	dcurses-widgets.man	dcurses::Button	library	A button
+e	dcurses::Button::on_click	dcurses-widgets.man	dcurses::Button::on_click	library	What it does when it is used
+e	dcurses::Button::set_text	dcurses-widgets.man	dcurses::Button::set_text	library	Its text
+e	dcurses::Button::set_color	dcurses-widgets.man	dcurses::Button::set_color	library	Its color
+e	dcurses::Button::click	dcurses-widgets.man	dcurses::Button::click	library	Does what a click does
+e	dcurses::Button::wanted_width	dcurses-widgets.man	dcurses::Button::wanted_width	library	Widget::wanted_width, for a Button
+e	dcurses::Button::fills_width	dcurses-widgets.man	dcurses::Button::fills_width	library	Widget::fills_width, for a Button
+e	dcurses::Button::can_focus	dcurses-widgets.man	dcurses::Button::can_focus	library	Widget::can_focus, for a Button
+e	dcurses::Button::on_key	dcurses-widgets.man	dcurses::Button::on_key	library	Widget::on_key, for a Button
+e	dcurses::Button::on_mouse	dcurses-widgets.man	dcurses::Button::on_mouse	library	Widget::on_mouse, for a Button
+e	dcurses::Button::draw	dcurses-widgets.man	dcurses::Button::draw	library	Widget::draw, for a Button
+e	dcurses::CheckBox	dcurses-widgets.man	dcurses::CheckBox	library	A check box with its text
+e	dcurses::CheckBox::is_checked	dcurses-widgets.man	dcurses::CheckBox::is_checked	library	Whether it is checked
+e	dcurses::CheckBox::set_checked	dcurses-widgets.man	dcurses::CheckBox::set_checked	library	Checks it, or not
+e	dcurses::CheckBox::wanted_width	dcurses-widgets.man	dcurses::CheckBox::wanted_width	library	Widget::wanted_width, for a CheckBox
+e	dcurses::CheckBox::fills_width	dcurses-widgets.man	dcurses::CheckBox::fills_width	library	Widget::fills_width, for a CheckBox
+e	dcurses::CheckBox::can_focus	dcurses-widgets.man	dcurses::CheckBox::can_focus	library	Widget::can_focus, for a CheckBox
+e	dcurses::CheckBox::on_key	dcurses-widgets.man	dcurses::CheckBox::on_key	library	Widget::on_key, for a CheckBox
+e	dcurses::CheckBox::on_mouse	dcurses-widgets.man	dcurses::CheckBox::on_mouse	library	Widget::on_mouse, for a CheckBox
+e	dcurses::CheckBox::draw	dcurses-widgets.man	dcurses::CheckBox::draw	library	Widget::draw, for a CheckBox
+e	dcurses::RadioGroup	dcurses-widgets.man	dcurses::RadioGroup	library	One of several
+e	dcurses::RadioGroup::add	dcurses-widgets.man	dcurses::RadioGroup::add	library	Another choice
+e	dcurses::RadioGroup::set_across	dcurses-widgets.man	dcurses::RadioGroup::set_across	library	One next to the other
+e	dcurses::RadioGroup::selected	dcurses-widgets.man	dcurses::RadioGroup::selected	library	The chosen one (-1: none)
+e	dcurses::RadioGroup::select	dcurses-widgets.man	dcurses::RadioGroup::select	library	Chooses one
+e	dcurses::RadioGroup::wanted_width	dcurses-widgets.man	dcurses::RadioGroup::wanted_width	library	Widget::wanted_width, for a RadioGroup
+e	dcurses::RadioGroup::wanted_height	dcurses-widgets.man	dcurses::RadioGroup::wanted_height	library	Widget::wanted_height, for a RadioGroup
+e	dcurses::RadioGroup::fills_width	dcurses-widgets.man	dcurses::RadioGroup::fills_width	library	Widget::fills_width, for a RadioGroup
+e	dcurses::RadioGroup::can_focus	dcurses-widgets.man	dcurses::RadioGroup::can_focus	library	Widget::can_focus, for a RadioGroup
+e	dcurses::RadioGroup::on_key	dcurses-widgets.man	dcurses::RadioGroup::on_key	library	Widget::on_key, for a RadioGroup
+e	dcurses::RadioGroup::on_mouse	dcurses-widgets.man	dcurses::RadioGroup::on_mouse	library	Widget::on_mouse, for a RadioGroup
+e	dcurses::RadioGroup::draw	dcurses-widgets.man	dcurses::RadioGroup::draw	library	Widget::draw, for a RadioGroup
+e	dcurses::ComboBox	dcurses-widgets.man	dcurses::ComboBox	library	One of a list that only opens when it's needed
+e	dcurses::ComboBox::add	dcurses-widgets.man	dcurses::ComboBox::add	library	Another choice
+e	dcurses::ComboBox::set_items	dcurses-widgets.man	dcurses::ComboBox::set_items	library	All of its choices, from a Vector
+e	dcurses::ComboBox::selected	dcurses-widgets.man	dcurses::ComboBox::selected	library	The chosen one (-1: none)
+e	dcurses::ComboBox::selected_text	dcurses-widgets.man	dcurses::ComboBox::selected_text	library	The chosen text
+e	dcurses::ComboBox::select	dcurses-widgets.man	dcurses::ComboBox::select	library	Chooses one
+e	dcurses::ComboBox::open	dcurses-widgets.man	dcurses::ComboBox::open	library	Opens its list
+e	dcurses::ComboBox::wanted_width	dcurses-widgets.man	dcurses::ComboBox::wanted_width	library	Widget::wanted_width, for a ComboBox
+e	dcurses::ComboBox::fills_width	dcurses-widgets.man	dcurses::ComboBox::fills_width	library	Widget::fills_width, for a ComboBox
+e	dcurses::ComboBox::can_focus	dcurses-widgets.man	dcurses::ComboBox::can_focus	library	Widget::can_focus, for a ComboBox
+e	dcurses::ComboBox::on_key	dcurses-widgets.man	dcurses::ComboBox::on_key	library	Widget::on_key, for a ComboBox
+e	dcurses::ComboBox::on_mouse	dcurses-widgets.man	dcurses::ComboBox::on_mouse	library	Widget::on_mouse, for a ComboBox
+e	dcurses::ComboBox::draw	dcurses-widgets.man	dcurses::ComboBox::draw	library	Widget::draw, for a ComboBox
+e	dcurses::Slider	dcurses-widgets.man	dcurses::Slider	library	A value between two others, set with the mouse or the arrows
+e	dcurses::Slider::value	dcurses-widgets.man	dcurses::Slider::value	library	Its value
+e	dcurses::Slider::set_value	dcurses-widgets.man	dcurses::Slider::set_value	library	Changes its value
+e	dcurses::Slider::set_step	dcurses-widgets.man	dcurses::Slider::set_step	library	How much an arrow changes it
+e	dcurses::Slider::can_focus	dcurses-widgets.man	dcurses::Slider::can_focus	library	Widget::can_focus, for a Slider
+e	dcurses::Slider::on_key	dcurses-widgets.man	dcurses::Slider::on_key	library	Widget::on_key, for a Slider
+e	dcurses::Slider::on_mouse	dcurses-widgets.man	dcurses::Slider::on_mouse	library	Widget::on_mouse, for a Slider
+e	dcurses::Slider::draw	dcurses-widgets.man	dcurses::Slider::draw	library	Widget::draw, for a Slider
+e	dcurses::NumberEdit	dcurses-widgets.man	dcurses::NumberEdit	library	A whole number, typed or changed one step at a time (up, down, the wheel, the arrows...
+e	dcurses::NumberEdit::value	dcurses-widgets.man	dcurses::NumberEdit::value	library	Its value
+e	dcurses::NumberEdit::set_value	dcurses-widgets.man	dcurses::NumberEdit::set_value	library	Changes its value
+e	dcurses::NumberEdit::set_step	dcurses-widgets.man	dcurses::NumberEdit::set_step	library	How much an arrow or the wheel changes it
+e	dcurses::NumberEdit::wanted_width	dcurses-widgets.man	dcurses::NumberEdit::wanted_width	library	Widget::wanted_width, for a NumberEdit
+e	dcurses::NumberEdit::fills_width	dcurses-widgets.man	dcurses::NumberEdit::fills_width	library	Widget::fills_width, for a NumberEdit
+e	dcurses::NumberEdit::can_focus	dcurses-widgets.man	dcurses::NumberEdit::can_focus	library	Widget::can_focus, for a NumberEdit
+e	dcurses::NumberEdit::takes_text	dcurses-widgets.man	dcurses::NumberEdit::takes_text	library	Widget::takes_text, for a NumberEdit
+e	dcurses::NumberEdit::on_focus	dcurses-widgets.man	dcurses::NumberEdit::on_focus	library	Widget::on_focus, for a NumberEdit
+e	dcurses::NumberEdit::on_text	dcurses-widgets.man	dcurses::NumberEdit::on_text	library	Widget::on_text, for a NumberEdit
+e	dcurses::NumberEdit::on_key	dcurses-widgets.man	dcurses::NumberEdit::on_key	library	Widget::on_key, for a NumberEdit
+e	dcurses::NumberEdit::on_mouse	dcurses-widgets.man	dcurses::NumberEdit::on_mouse	library	Widget::on_mouse, for a NumberEdit
+e	dcurses::NumberEdit::draw	dcurses-widgets.man	dcurses::NumberEdit::draw	library	Widget::draw, for a NumberEdit
+e	dcurses::BarStyles	dcurses-widgets.man	dcurses::BarStyles	library	A progress bar's look
+e	dcurses::ProgressBar	dcurses-widgets.man	dcurses::ProgressBar	library	How much is done
+e	dcurses::ProgressBar::set_value	dcurses-widgets.man	dcurses::ProgressBar::set_value	library	How much is done
+e	dcurses::ProgressBar::add	dcurses-widgets.man	dcurses::ProgressBar::add	library	More done (from any thread)
+e	dcurses::ProgressBar::value	dcurses-widgets.man	dcurses::ProgressBar::value	library	How much is done
+e	dcurses::ProgressBar::set_max	dcurses-widgets.man	dcurses::ProgressBar::set_max	library	All of it
+e	dcurses::ProgressBar::set_style	dcurses-widgets.man	dcurses::ProgressBar::set_style	library	Its look
+e	dcurses::ProgressBar::set_color	dcurses-widgets.man	dcurses::ProgressBar::set_color	library	Its color
+e	dcurses::ProgressBar::set_gradient	dcurses-widgets.man	dcurses::ProgressBar::set_gradient	library	Each part of the bar in the color for that much
+e	dcurses::ProgressBar::set_percent_shown	dcurses-widgets.man	dcurses::ProgressBar::set_percent_shown	library	Whether it says how much in %
+e	dcurses::ProgressBar::set_label	dcurses-widgets.man	dcurses::ProgressBar::set_label	library	A name, before the bar
+e	dcurses::ProgressBar::draw	dcurses-widgets.man	dcurses::ProgressBar::draw	library	Widget::draw, for a ProgressBar
+h	Widgets	dcurses-widgets.man	widgets	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	Label	dcurses-widgets.man	label	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	Separator	dcurses-widgets.man	separator	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	Spinner	dcurses-widgets.man	spinner	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	TextEdit	dcurses-widgets.man	textedit	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	TextArea	dcurses-widgets.man	textarea	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	Button	dcurses-widgets.man	button	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	CheckBox	dcurses-widgets.man	checkbox	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	RadioGroup	dcurses-widgets.man	radiogroup	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	ComboBox	dcurses-widgets.man	combobox	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	Slider	dcurses-widgets.man	slider	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	NumberEdit	dcurses-widgets.man	numberedit	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+h	ProgressBar	dcurses-widgets.man	progressbar	library	dcurses: labels, separators, spinners, text fields, buttons, check boxes, radio groups, combo boxes, sliders, numbers, progress bars
+p	dcurses-windows	dcurses-windows.man		library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+e	dcurses::Window	dcurses-windows.man	dcurses::Window	library	A window over the others
+e	dcurses::Window::move_to	dcurses-windows.man	dcurses::Window::move_to	library	Its place (-1: the middle)
+e	dcurses::Window::set_closable	dcurses-windows.man	dcurses::Window::set_closable	library	Whether [x] and Escape close it
+e	dcurses::Window::set_movable	dcurses-windows.man	dcurses::Window::set_movable	library	Whether the mouse moves it by its title
+e	dcurses::Window::set_default	dcurses-windows.man	dcurses::Window::set_default	library	What Enter does when nothing else wants it
+e	dcurses::Window::set_first_focus	dcurses-windows.man	dcurses::Window::set_first_focus	library	What has the keyboard when it opens (otherwise: the first widget that takes it)
+e	dcurses::Window::close	dcurses-windows.man	dcurses::Window::close	library	Closes it, with a result
+e	dcurses::Window::is_open	dcurses-windows.man	dcurses::Window::is_open	library	Whether it is on the screen
+e	dcurses::Window::result	dcurses-windows.man	dcurses::Window::result	library	What close() said
+e	dcurses::Window::frame_color	dcurses-windows.man	dcurses::Window::frame_color	library	Its border's color
+e	dcurses::Window::draw_frame	dcurses-windows.man	dcurses::Window::draw_frame	library	Widget::draw_frame, for a Window
+e	dcurses::Window::claims	dcurses-windows.man	dcurses::Window::claims	library	Widget::claims, for a Window
+e	dcurses::Window::on_mouse	dcurses-windows.man	dcurses::Window::on_mouse	library	Widget::on_mouse, for a Window
+e	dcurses::Dialog	dcurses-windows.man	dcurses::Dialog	library	A window with buttons in its last row
+e	dcurses::Dialog::Choice	dcurses-windows.man	dcurses::Dialog::Choice	library	A button's handler
+e	dcurses::Dialog::Choice::choose	dcurses-windows.man	dcurses::Dialog::Choice::choose	library	Closes the dialog with its number
+e	dcurses::Dialog::body	dcurses-windows.man	dcurses::Dialog::body	library	Where its widgets go
+e	dcurses::Dialog::add_button	dcurses-windows.man	dcurses::Dialog::add_button	library	Another button: its number
+e	dcurses::Dialog::run	dcurses-windows.man	dcurses::Dialog::run	library	Shows it, until a button is used
+e	dcurses::message	dcurses-windows.man	dcurses::message	library	A message, with OK
+e	dcurses::error	dcurses-windows.man	dcurses::error	library	An error, with OK
+e	dcurses::confirm	dcurses-windows.man	dcurses::confirm	library	Yes or no
+e	dcurses::ask	dcurses-windows.man	dcurses::ask	library	A line of text, typed by the user
+e	dcurses::choose	dcurses-windows.man	dcurses::choose	library	One of a list
+e	dcurses::choose_file	dcurses-windows.man	dcurses::choose_file	library	A file, one that is there or a new name
+e	dcurses::Menu	dcurses-windows.man	dcurses::Menu	library	A menu
+e	dcurses::Menu::add	dcurses-windows.man	dcurses::Menu::add	library	Another item: its text, its key and what it does
+e	dcurses::Menu::add_item	dcurses-windows.man	dcurses::Menu::add_item	library	Another item, with a Handler
+e	dcurses::Menu::add_separator	dcurses-windows.man	dcurses::Menu::add_separator	library	A line between items
+e	dcurses::Menu::size	dcurses-windows.man	dcurses::Menu::size	library	How many items
+e	dcurses::Menu::open_at	dcurses-windows.man	dcurses::Menu::open_at	library	Opens it at a place of the screen, and does what is chosen (a menu for the right...
+e	dcurses::Menu::show	dcurses-windows.man	dcurses::Menu::show	library	Opens it at x, y and waits
+e	dcurses::Menu::run	dcurses-windows.man	dcurses::Menu::run	library	Runs an item by its number
+e	dcurses::MenuItem	dcurses-windows.man	dcurses::MenuItem	library	An item of a menu
+e	dcurses::MenuItem::run	dcurses-windows.man	dcurses::MenuItem::run	library	Does what it does
+e	dcurses::MenuItem::set_enabled	dcurses-windows.man	dcurses::MenuItem::set_enabled	library	Whether it can be chosen
+e	dcurses::MenuItem::set_checked	dcurses-windows.man	dcurses::MenuItem::set_checked	library	A mark before it, which changes each time it is chosen
+e	dcurses::MenuItem::is_checked	dcurses-windows.man	dcurses::MenuItem::is_checked	library	Whether it has its mark
+e	dcurses::MenuBar	dcurses-windows.man	dcurses::MenuBar	library	The menus' line
+e	dcurses::MenuBar::Entry	dcurses-windows.man	dcurses::MenuBar::Entry	library	A menu in the bar
+e	dcurses::MenuBar::Entry::show	dcurses-windows.man	dcurses::MenuBar::Entry::show	library	Opens its menu
+e	dcurses::MenuBar::add_menu	dcurses-windows.man	dcurses::MenuBar::add_menu	library	Another menu: its title, with & before its letter
+e	dcurses::MenuBar::set_text	dcurses-windows.man	dcurses::MenuBar::set_text	library	Something to read, at the right end
+e	dcurses::MenuBar::open	dcurses-windows.man	dcurses::MenuBar::open	library	Opens a menu, until one of its items is chosen or it is closed
+e	dcurses::MenuBar::on_mouse	dcurses-windows.man	dcurses::MenuBar::on_mouse	library	Widget::on_mouse, for a MenuBar
+e	dcurses::MenuBar::draw	dcurses-windows.man	dcurses::MenuBar::draw	library	Widget::draw, for a MenuBar
+e	dcurses::StatusBar	dcurses-windows.man	dcurses::StatusBar	library	The last line: keys, what they do, and a message
+e	dcurses::StatusBar::Hint	dcurses-windows.man	dcurses::StatusBar::Hint	library	A key on the bar
+e	dcurses::StatusBar::add	dcurses-windows.man	dcurses::StatusBar::add	library	A key and what it does: the key and a click on it
+e	dcurses::StatusBar::add_text	dcurses-windows.man	dcurses::StatusBar::add_text	library	Only says it
+e	dcurses::StatusBar::add_hint	dcurses-windows.man	dcurses::StatusBar::add_hint	library	A key and what it does, with a Handler
+e	dcurses::StatusBar::set_text	dcurses-windows.man	dcurses::StatusBar::set_text	library	At the right end
+e	dcurses::StatusBar::on_mouse	dcurses-windows.man	dcurses::StatusBar::on_mouse	library	Widget::on_mouse, for a StatusBar
+e	dcurses::StatusBar::draw	dcurses-windows.man	dcurses::StatusBar::draw	library	Widget::draw, for a StatusBar
+h	Dialogs	dcurses-windows.man	dialogs	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	Windows	dcurses-windows.man	windows	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	Menus	dcurses-windows.man	menus	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	Window	dcurses-windows.man	window	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	Dialog	dcurses-windows.man	dialog	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	Menu	dcurses-windows.man	menu	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	MenuItem	dcurses-windows.man	menuitem	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	MenuBar	dcurses-windows.man	menubar	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+h	StatusBar	dcurses-windows.man	statusbar	library	dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar

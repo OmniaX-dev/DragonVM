@@ -1,0 +1,38 @@
+name: dscript-access
+section: language
+summary: DScript: Access: priv, readonly, const
+aliases: priv, readonly
+see: dscript-structs, dscript-methods, dscript-static, dscript-constructors, dscript-nested-structs, dscript-struct-values
+---
+
+By default every member of a struct is public. Three words restrict that: `priv` keeps a member to the struct's own subs, `readonly` lets everyone read a field but only the struct's subs change it, and `const` makes a field unchangeable once the struct has been built. Classes add `prot` and `friend`, described in [[dscript-prot|prot and friend]].
+
+```ds
+struct Account {
+    priv var balance: i32;              // only Account's subs can use it
+    readonly var owner: string;         // everyone can read it, only Account can write it
+    const id: u32;                      // set once, when an Account is built
+    sub new(var id: u32) { this->id = id; }
+    priv sub audit() { ... }
+}
+```
+
+
+## priv
+
+A `priv` member can only be used by the struct's own subs: its methods, its static subs, and lambdas written inside them. They can use it on any instance of the struct, not just on `this`. From outside, a list initializer (`{ ... }`) can only set the fields that come before the first private one, and the private fields of a struct constant can only be read inside the struct.
+
+
+## readonly fields
+
+A readonly field can be read by everyone, but outside the struct, assigning it, using `++` or `--` on it, and changing something inside it (`s.head.x = 1`, `s.cells[0] = 1`) are errors; taking its address gives a `const` pointer. Initializing it with its default or a list, and copying the whole struct, are still allowed. The protection covers the field itself, so if the field is a pointer, what it points at can still be changed. A field is either `priv` or `readonly`, never both, because `priv` already prevents changes from outside.
+
+
+## const fields
+
+A `const` field gets its value when the struct is built, from its default value, a list initializer, or the constructor (`this->id = id;` inside `new` is the only place it can be assigned), and never changes afterwards. Because of this, a struct with a const field, even one nested inside another field or an array, can't be assigned as a whole; create a new variable instead.
+
+
+## Private types and statics
+
+The same `priv` applies to nested types and static members: `priv struct`, `priv enum`, `priv static var` and `priv constexpr` can only be used by the struct and the types nested in it.

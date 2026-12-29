@@ -1,0 +1,31 @@
+name: dscript-static-assert
+section: language
+summary: DScript: static_assert
+aliases: static_assert
+see: dscript-assert, dscript-assert-handler
+---
+
+`static_assert(condition, "message")` checks a condition while compiling. If it's false, compilation stops with `static_assert failed:` followed by the message, or by the condition's text if there's no message. It generates no code and needs no handler, which makes it ideal for checking layouts, sizes, configuration constants and template arguments.
+
+```ds
+static_assert(sizeof(u32) == 4);
+struct Header {
+    var magic: u32;
+    var size: u16;
+    static_assert(sizeof(Header) == 6, "Header must match the file format");
+}
+template(T, N: u32) {
+    static_assert(N > 0, "a ring holds at least one item");
+    struct Ring { var items: T[N]; }
+}
+```
+
+
+## Where it can be written
+
+At the top level and in namespaces, where it's checked after every declaration is known; in a struct's body, where it's checked once the struct's layout is complete, so `sizeof` of the struct itself works; in a sub, at the point where it's written; and in a template's body, where it's checked for each instance with that instance's arguments, the error saying which instance failed.
+
+
+## What the condition can use
+
+The condition must be computable while compiling: constants, `sizeof`, enum values, constexpr calls, and in templates the template's parameters and the condition built-ins (see [[dscript-where|where]]).

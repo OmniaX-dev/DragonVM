@@ -1,0 +1,236 @@
+name: dcurses-themes
+section: library
+summary: dcurses: themes, their files and names, the user's choice, and colors in a program
+aliases: .theme
+see: dcurses, dcurses-own, std::video, lumen
+---
+
+# Themes
+
+A theme says what color everything has, and what the borders look like. It's a text file, `<name>.theme`:
+
+```text
+# Like midnight, but with my colors
+base = midnight
+background = #101010
+accent = #ff8800
+title = accent
+selection = 24
+border_style = double
+```
+
+- A color is `#rrggbb`, one of the screen's 256 by its number, or another name of the theme that's above it.
+- What isn't said is as in `base`. Without a `base`: as in `midnight`, the one that's built in. `base` goes first, because it sets everything.
+- An empty line, or one that starts with `#` and a space, says nothing.
+
+They're looked for in `~/config/dcurses/themes`, for your own, then in `/share/dcurses/themes`, which has `amber`, `classic`, `ember`, `paper` and `phosphor`.
+
+**The user's choice** is in `~/config/dcurses/settings.txt`, one line: `theme = paper`. Every dcurses program starts with it. A program that lets the user choose calls [[dcurses::choose_theme]], which also writes it (in `dcdemo`: F2).
+
+## The names
+
+| Name | |
+|---|---|
+| `background`, `text`, `dim`, `accent`, `accent_text` | `dim`: what matters less; `accent`: what stands out |
+| `border`, `border_focused`, `title`, `title_focused` | of panels; `focused`: the keyboard is in it |
+| `selection`, `selection_text`, `selection_inactive` | the chosen row, and selected text; `inactive`: when the keyboard is somewhere else |
+| `field`, `field_text`, `field_focused` | where one types |
+| `button`, `button_text`, `button_focused`, `button_focused_text` | |
+| `window`, `window_text`, `window_border`, `shadow`, `shadow_back` | `shadow`: the characters that are seen in it |
+| `menu`, `menu_text`, `menu_selected`, `menu_selected_text` | |
+| `bar`, `bar_text`, `bar_key` | the status bar, and the titles of a table |
+| `track` | the empty part of progress bars, sliders and scroll bars |
+| `good`, `warning`, `bad`, `info` | |
+| `series1` ... `series6` | charts |
+| `border_style`, `window_border_style`, `menu_border_style` | `none`, `single`, `double`, `double_top`, `double_sides`, `block`, `shade`, `ascii` |
+| `title_align`, `shadows` | `start`, `center`, `end`; `true`, `false` |
+
+# In a program
+
+Wherever dcurses takes a color, `dcurses::ThemeColors.Accent` is the theme's, and follows it when it changes. A number from 0 to 255 is always the same color. [[dcurses::rgb]] finds the number for a color, [[dcurses::blend]] one in between.
+
+`app.set_theme("paper")` changes it for this program only, and takes a path as well (`"/home/mine.theme"`). [[dcurses::theme]] is the one in use: change its `colors` or `border` and call `app.theme_changed()`.
+
+The theme's exact colors take the places of the screen's grays, 232 to 255, in the program's own palette ([[std::video::set_palette]]). So these numbers aren't grays in a dcurses program, and a theme can have 24 different `#` colors; from the 25th on, the most similar one is used.
+
+@ dcurses::ThemeColors: The theme's colors, by name
+
+```ds
+enum ThemeColors: u32 {
+    Background = 256,
+    Text,
+    Dim,                // what matters less
+    Accent,                // what stands out
+    AccentText,            // text on it
+    Border,
+    BorderFocused,        // of the panel that has the keyboard
+    Title,
+    TitleFocused,
+    Selection,            // the chosen row of a list, selected text
+    SelectionText,
+    SelectionInactive,    // ... while something else has the keyboard
+    Field,                // where one types
+    FieldText,
+    FieldFocused,
+    Button,
+    ButtonText,
+    ButtonFocused,
+    ButtonFocusedText,
+    Window,                // dialogs
+    WindowText,
+    WindowBorder,
+    Shadow,                // what is seen in the shadow of a window, and the shadow itself
+    ShadowBack,
+    Menu,                // menus, and the bar that they come from
+    MenuText,
+    MenuSelected,
+    MenuSelectedText,
+    Bar,                // the status bar
+    BarText,
+    BarKey,
+    Track,                // what is empty of progress bars, sliders and scroll bars
+    Good,
+    Warning,
+    Bad,
+    Info,
+    Series1,            // charts
+    Series2,
+    Series3,
+    Series4,
+    Series5,
+    Series6,
+    End
+};
+```
+
+Wherever dcurses takes a color. They follow the theme when it changes.
+
+@ dcurses::FIRST_THEME_COLOR: The first theme color's number: 256
+
+```ds
+const FIRST_THEME_COLOR: u32 = 256;
+```
+
+[[dcurses::ThemeColors]] are from here on; 0 to 255 are the screen's.
+
+@ dcurses::THEME_COLORS: How many theme colors there are
+
+```ds
+const THEME_COLORS: u32 = cast<u32>(ThemeColors.End) - FIRST_THEME_COLOR;
+```
+
+# Theme
+
+@ dcurses::Theme: A theme
+
+```ds
+struct Theme {
+    var name: std::String;
+    var colors: u32[64]; // (by ThemeColors - FIRST_THEME_COLOR; the last ones aren't used)
+    var border: Borders = Borders.Single; // of panels
+    var window_border: Borders = Borders.Double;
+    var menu_border: Borders = Borders.Single;
+    var shadows: bool = true; // under windows
+    var title_align: Align = Align.Start;
+    sub new();
+};
+```
+
+`var t: dcurses::Theme();` is `midnight`.
+
+@ dcurses::Theme::set: One line of a theme: a name and its value
+
+```ds
+sub set(var key: const ref std::String, var value: const ref std::String) -> std::String
+```
+
+"" when it's done, or what is wrong with it.
+
+@ dcurses::Theme::load_text: The lines of a theme over what is there
+
+```ds
+sub load_text(var text: const ref std::String) -> std::String
+```
+
+"", or the first that is wrong (the others count).
+
+@ dcurses::Theme::load_file: A theme's file
+
+```ds
+sub load_file(var path: const ref std::String, var problem: ref std::String) -> i32
+```
+
+Everything it doesn't say is midnight's (or its base's). 0, or an error.
+
+@ dcurses::Theme::load: One of the installed themes by its name, or a file by its path (with a "/")
+
+```ds
+sub load(var name: const ref std::String, var problem: ref std::String) -> i32
+sub load(var name: const ref std::String) -> i32
+```
+
+@ dcurses::theme: The theme in use
+
+```ds
+inline sub theme() -> ref Theme
+```
+
+Change its `colors` or `border` and call `app.theme_changed()`.
+
+@ dcurses::list_themes: The names of the themes there are
+
+```ds
+sub list_themes() -> std::Vector<std::String>
+```
+
+@ dcurses::set_user_theme: The theme that every dcurses program of this user starts with
+
+```ds
+sub set_user_theme(var name: const ref std::String) -> i32
+```
+
+0, or an error.
+
+@ dcurses::user_folder: The user's dcurses folder
+
+```ds
+sub user_folder() -> std::String
+```
+
+`~/config/dcurses`.
+
+@ dcurses::resolve: What the screen has to show for a color (0 to 255, or a name of the theme)
+
+```ds
+inline sub resolve(var color: u32) -> u8
+```
+
+@ dcurses::rgb: The color nearest to this one that every theme has (the grays' numbers, 232 to 255,...
+
+```ds
+sub rgb(var r: u32, var g: u32, var b: u32) -> u32
+```
+
+The color nearest to this one that every theme has (the grays' numbers, 232 to 255, are the theme's).
+
+@ dcurses::color_parts: What a color (a number, or a name of the theme) is made of
+
+```ds
+sub color_parts(var color: u32) -> std::video::Rgb
+```
+
+@ dcurses::blend: A color on the way from one to another
+
+```ds
+sub blend(var from: u32, var to: u32, var at: i32, var total: i32) -> u32
+```
+
+A color on the way from one to another: at of total steps.
+
+@ dcurses::choose_theme: The user chooses a theme
+
+```ds
+sub choose_theme(var remember: bool = true) -> bool
+```
+
+Each one is seen as one goes through the list. `remember`: written in `~/config/dcurses/settings.txt`, for every dcurses program. `false`: cancelled, the theme is as it was.

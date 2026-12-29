@@ -1,0 +1,101 @@
+name: std::host
+section: library
+summary: Host calls: programs of the host (as dsc) that work for a DragonOS program, with its files
+aliases: host-call, host-calls
+see: dsc, std::process, std::fs
+---
+
+# Host calls
+
+A program of the host (a service, such as `dsc`) can work for a program of DragonOS: the machine file lists the services it allows. The service runs on the host, but every file it reads or writes is the DragonOS program's, asked for in messages; what it prints goes to the program's output. This is how DragonOS's `dsc` compiles, and libimg reads pictures.
+
+```ds
+var args: std::Vector<std::String>;
+args.push("main.ds");
+args.push("-o");
+args.push("main.drx");
+var code = std::host::run("dsc", args);      // as if dsc were a DragonOS program
+```
+
+A call is an fd: [[std::fs::read]] gives the service's next message (all of it: the buffer has [[std::host::MaxMessage]] bytes), [[std::fs::write]] sends it one, and [[std::fs::close]] ends it (and the host's program). At most 4 calls at once, in the whole system.
+
+@ std::host::run: Runs a service as if it were a program
+
+```ds
+sub run(var service: const ref std::String, var arguments: const ref std::Vector<std::String>) -> i32
+```
+
+Its exit code (0 or more), or an error (`ProcessErrors.Terminated`: it crashed, or was ended). The calling program waits for it, answers its requests with its own files, and prints what it prints.
+
+@ std::host::open: Starts a service
+
+```ds
+sub open(var service: const ref std::String, var arguments: const ref std::Vector<std::String>, var cwd: const ref std::String) -> i32
+```
+
+The fd, or an error: `NoService` (the machine file doesn't list it, or the host doesn't have it), `TooMany` (4 calls at once already). `cwd`: where its relative paths start. Then a loop of its own: read a message, answer it ([[std::host::answer]]), until `Exit`.
+
+@ std::host::answer: The answer to a service's file request
+
+```ds
+inline sub answer(var message: const u8*, var size: u32, var answer: u8*) -> u32
+inline sub is_request(var kind: u8) -> bool
+```
+
+For `Stat`, `Read`, `Write` and `MakeDirs` (the message as [[std::fs::read]] gave it, its kind first), done with this program's files: its size in `answer` (`MaxMessage` bytes of room). For a loop of one's own over [[std::host::open]]'s fd (libimg answers some requests itself and leaves the rest to this). `is_request`: whether a kind is one of those four.
+
+@ std::host::is_request: Whether a message is a file request
+
+See [[std::host::answer]].
+
+@ std::host::Kinds: The messages' kinds (their first byte)
+
+| Member | Value | |
+|---|---|---|
+| `Stat` | `'S'` | a file's size and type |
+| `Read` | `'R'` | a file's bytes |
+| `Write` | `'W'` | a file's bytes, to write |
+| `MakeDirs` | `'M'` | directories to make |
+| `Out` | `'O'` | text for the program's output |
+| `Err` | `'E'` | text for its errors |
+| `Exit` | `'X'` | the service ended, with its code |
+| `Answer` | `'a'` | an answer, from the program |
+
+@ std::host::Request: The HostOpen call's argument
+
+```ds
+struct Request {
+    var service: u32;          // its name, and how many bytes (at most MaxName - 1)
+    var service_size: u32;
+    var arguments: u32;        // each ended by a 0 (at most MaxArguments bytes in all)
+    var arguments_size: u32;
+    var cwd: u32;              // where the relative paths start
+    var cwd_size: u32;
+};
+```
+
+@ std::host::MaxName: A service's name, at most: 32 bytes
+
+```ds
+const MaxName: u32 = 32;
+const MaxArguments: u32 = 16384;
+const MaxMessage: u32 = 65536;
+const MaxData: u32 = 65024;          // a Read's or Write's bytes, at most (MaxMessage - 512)
+const MaxCalls: u32 = 4;             // at once, in the whole system
+```
+
+@ std::host::MaxArguments: A call's arguments, at most: 16 KiB
+
+See [[std::host::MaxName]].
+
+@ std::host::MaxMessage: A message, at most: 64 KiB
+
+See [[std::host::MaxName]].
+
+@ std::host::MaxData: A Read's or Write's bytes, at most
+
+See [[std::host::MaxName]].
+
+@ std::host::MaxCalls: Host calls at once: 4
+
+See [[std::host::MaxName]].

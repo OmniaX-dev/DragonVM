@@ -1,0 +1,42 @@
+name: dscript-subs
+section: language
+summary: DScript: Subs
+aliases: sub, functions
+see: dscript-overloading, dscript-references, dscript-lambdas, dscript-inline, dscript-variadic, dscript-constexpr
+---
+
+A sub is DScript's function: `sub name(parameters) -> result { body }`. Parameters are written like variable declarations, the result type comes after an arrow, and a sub without `-> type` returns nothing. Subs can be overloaded, have default values for their parameters, be called before they are declared, and be stored in sub pointers.
+
+```ds
+sub add(var a: i32, var b: i32) -> i32 { return a + b; }
+sub greet(var name: string, var times: u32 = 1) { ... }    // a default value
+sub later(var x: i32) -> i32;                               // a declaration only
+
+greet("Ada");               // times is 1
+greet("Ada", 3);
+```
+
+
+## Parameters
+
+Each parameter is written `var name: type`, or `const name: type` when the sub promises not to change it; the word `var` can be left out. Parameters can be integers, floats, bools, pointers, sub pointers, structs (which are passed by value: the sub gets its own copy, see [[dscript-struct-values|Structs by value]]) and [[dscript-references|references]]. Arrays are passed as pointers.
+
+
+## Default values
+
+A parameter with a default value can be left out by the caller. Once a parameter has a default, the parameters after it need one too, so that arguments can be matched from left to right. Default values are constants: numbers, constant expressions, enum members, `null` or string literals.
+
+
+## Declarations without a body
+
+`sub later(var x: i32) -> i32;` declares a sub whose body is somewhere else, later in the source or in a library. Because DScript lets you use anything before its declaration, you rarely need this; it's mainly useful to document an interface at the top of a file.
+
+
+## Results
+
+A sub can return an integer, float, bool, pointer, sub pointer, struct (by value: the caller gets a new value) or a [[dscript-references|reference]]. Large structs are returned efficiently: the caller provides the space for the result, and returning a local moves it there without copying.
+
+
+## The kinds of subs
+
+Beyond plain subs, DScript has [[dscript-overloading|overloads]] (one name, several parameter lists), [[dscript-inline|inline subs]] (expanded at each call), [[dscript-variadic|variadic subs]] (taking any number of extra arguments), [[dscript-constexpr|constexpr and consteval subs]] (computed while compiling), [[dscript-lambdas|lambdas]] (subs written as values), and the methods of [[dscript-methods|structs]] and [[dscript-classes|classes]].

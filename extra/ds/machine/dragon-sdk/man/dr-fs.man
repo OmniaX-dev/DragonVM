@@ -1,0 +1,790 @@
+name: dr-fs
+section: library
+summary: dragon-sdk: files and directories for a kernel or a boot loader: FileSystem, File, Dir (file.ds)
+aliases: kernel-files
+see: dragon-sdk, dr-dfs, dr-dpt, std::fs
+---
+
+# dr::fs
+
+`dr::fs` (`file.ds`) is how a kernel or boot loader uses a disk: paths, open files, `true` and `false`. DragonOS's own system calls are made with it. **Programs of DragonOS don't use it**: they have `std::fs`, which has the same names but goes through the kernel.
+
+```ds
+var disk: dr::fs::FileSystem;
+if (not disk.mount(2)) {                        // partition 2 of the boot disk
+    print(disk.error_text());
+    return;
+}
+defer disk.unmount();                           // always: it writes the free-space counters
+
+disk.make_dirs("/home/player/saves");
+disk.write_text("/home/player/name.txt", "Snake");
+
+var size: u32 = 0;
+var text: u8* = disk.load("/home/player/name.txt", &size);      // allocated, with a 0 at the end
+if (text != null) {
+    print(text);
+    dr::bios_free(text);
+}
+```
+
+It needs the BIOS's disk and heap services, so the BIOS must have run. `drun --boot` is enough.
+
+## Errors
+
+Subs return `false`, `null` or -1 on failure. Then `last_error()` has the code and `error_text()` the description. The `FileSystem`, each `File` and each `Dir` have their own.
+
+## FileSystem
+
+| | |
+|---|---|
+| `mount(n, read_only = false)` | Partition `n` of the boot disk, starting with 1 |
+| `mount_disk(disk, n, read_only = false)` | The same on any of the machine's disks, starting with 0. A read-only disk is always mounted read-only |
+| `mount_partition`, `mount_device` | Any partition, or anything that behaves like one |
+| `unmount()`, `sync()` | Write what's pending. Unmounting closes everything that was open |
+| `format(n, label, block_size)`, `format_device` | Makes a new file system |
+| `is_mounted`, `is_read_only`, `label`, `block_size`, `total_bytes`, `free_bytes`, `free_inodes`, `partition_number` | Information |
+| `type_of`, `exists`, `is_file`, `is_dir`, `size_of`, `info(path, &info)` | About a path |
+| `read_all(path, buffer, capacity)`, `load(path, &size)` | A whole file |
+| `write_all`, `write_text`, `append`, `append_text` | Create or replace, or add to the end |
+| `make_dir(path, permissions)`, `make_dirs(path)` | One directory, or all that are missing |
+| `remove(path)`, `remove_all(path)` | A file or an empty directory, or with everything in it |
+| `rename`, `copy`, `link`, `resize`, `set_permissions`, `set_attributes`, `set_owner` | `rename(from, to, true)` replaces a file that has the name `to` |
+| `list(path, visitor, context)` | Calls a sub for each entry |
+| `open(path, mode, &file)`, `open_dir(path, &dir)` | See below |
+
+## File
+
+```ds
+var file: dr::fs::File;
+if (disk.open("/data/scores", dr::fs::OpenMode.ReadWrite, &file)) {
+    file.seek(16);
+    file.read(&score, 4);                       // the bytes read, 0 at the end, -1 on an error
+    file.seek(-4, dr::fs::SeekFrom.Current);
+    file.write(&new_score, 4);
+    file.close();
+}
+```
+
+`read`, `read_line` (without the line's end, -1 when there are no more), `write`, `write_text`, `seek`, `tell`, `size`, `eof`, `resize`, `info`, `close`, `is_open`.
+
+| `OpenMode` | |
+|---|---|
+| `Read`, `Write` | At least one of them |
+| `Create` | Make it if it's missing |
+| `Truncate` | Empty it first |
+| `Append` | Every write goes to the end |
+| `Exclusive` | With `Create`: fail if it exists |
+| `ReadWrite`, `NewFile`, `AppendFile` | Useful combinations: read and write; write, create, truncate; write, create, append |
+
+## Dir
+
+```ds
+var dir: dr::fs::Dir;
+var entry: dr::fs::Entry;
+if (disk.open_dir("/bin", &dir)) {
+    while (dir.next(&entry))                    // never "." and ".."
+        print(entry.name);                      // also: type, inode, size
+    dir.close();
+}
+```
+
+## Things to know
+- Paths are absolute, and the longest is 255 characters. A working directory is the business of an operating system.
+- A `File` is only an inode's number, a position and a mode. Each call reads the inode again, so two open files on the same one always see the same.
+- **Don't remove a file that's open.** Its inode number can be given to a new file, and the old `File` would then reach that one.
+- Don't copy a `FileSystem`, and don't use one from an interrupt handler.
+- Nothing is buffered. Reading byte by byte is slow: read larger pieces.
+- File times come from the timer's `UnixTime`. For another clock, set `Device.now` yourself, and use `mount_device`.
+- It adds about 65 KiB to a program, including `dr::dfs`.
+
+# Reference: file.ds
+
+@ dr::fs::MaxPath: The longest path dr::fs builds itself, with its 0
+
+```ds
+const MaxPath: u32 = 256;
+```
+
+the longest path dr::fs builds itself, with its 0
+
+@ dr::fs::MaxName: The longest name in a directory
+
+```ds
+const MaxName: u32 = 56;
+```
+
+the longest name in a directory
+
+@ dr::fs::Type: What a path is
+
+```ds
+enum Type: u8 {
+    None,                            // doesn't exist
+    File,
+    Directory,
+    Other                            // a device or another type DFS reserves
+}
+```
+
+Errors: std::FileErrors and std::FsErrors (libcore; dr::fs passes dr::dfs's on), plus std::SystemErrors.NoMemory. std::error_name describes any of them.
+
+`None` (not there), `File`, `Directory`, `Device`.
+
+@ dr::fs::OpenMode: How FileSystem.open opens a file
+
+```ds
+const OpenMode: struct {
+    var Read: u32 = 0x01;            // read() allowed
+    var Write: u32 = 0x02;            // write() and resize() allowed
+    var Create: u32 = 0x04;            // create the file if it doesn't exist (needs Write)
+    var Truncate: u32 = 0x08;        // empty the file when opening it (needs Write)
+    var Append: u32 = 0x10;            // every write() goes to the end (needs Write)
+    var Exclusive: u32 = 0x20;        // with Create: fail (Exists) if the file already exists
+
+    var ReadWrite: u32 = 0x03;        // an existing file, read and write
+    var NewFile: u32 = 0x0E;        // Write | Create | Truncate: a new, empty file (replaces one)
+    var AppendFile: u32 = 0x16;        // Write | Create | Append: add to the end (creates it)
+};
+```
+
+How FileSystem.open opens a file: OR them together, or use the combinations at the end.
+
+@ dr::fs::SeekFrom: Where File.seek counts from
+
+```ds
+enum SeekFrom {
+    Start,
+    Current,
+    End
+}
+```
+
+@ dr::fs::Info: What FileSystem.info tells about a file or directory
+
+```ds
+struct Info {
+    var inode: u32; // its number in the file system (the same for hard links)
+    var type: Type;
+    var size: u32; // bytes (a directory: its entries' blocks)
+    var links: u16; // the names it has (a directory: 2 + its subdirectories)
+    var permissions: u16; // Unix style, e.g. 0x1ED = 0755 (checked when the volume has an access: dr::dfs::permits)
+    var uid: u16;
+    var gid: u16;
+    var created: u32; // seconds (0 when written by the VM: no clock yet)
+    var modified: u32;
+    var changed: u32;
+};
+```
+
+@ dr::fs::Entry: A directory entry, as Dir.next and FileSystem.list give them (never "." or "..")
+
+```ds
+struct Entry {
+    var name: u8[57]; // 0 terminated
+    var type: Type;
+    var inode: u32;
+    var size: u32;
+};
+```
+
+@ dr::fs::type_from_mode: A Type from an inode's mode
+
+```ds
+sub type_from_mode(var mode: u16) -> Type
+```
+
+@ dr::fs::info_from_inode: An Info from an inode
+
+```ds
+sub info_from_inode(var ino: u32, var node: dr::dfs::Inode*, var out: Info*)
+```
+
+@ dr::fs::copy_string: Copies a 0 terminated string into buffer (capacity bytes, the 0 included)
+
+```ds
+sub copy_string(var buffer: u8*, var capacity: u32, var text: string) -> bool
+```
+
+False if it doesn't fit.
+
+@ dr::fs::join_path: Buffer = dir + "/" + name (no double '/' after the root)
+
+```ds
+sub join_path(var buffer: u8*, var capacity: u32, var dir: string, var name: string) -> bool
+```
+
+False if it doesn't fit.
+
+@ dr::fs::FileSystem: A mounted DFS file system: paths, files, directories
+
+```ds
+struct FileSystem {
+};
+```
+
+Declare one (a global, or a local that outlives its files), mount it, use it, unmount it. It owns its dr::dfs::Volume (about 28 KiB, on the heap while mounted). Don't copy a FileSystem: it points into itself.
+
+Don't copy one, and don't use one from an interrupt handler.
+
+@ dr::fs::FileSystem::mount: Mounts partition number (1 = the first, as dtools and read-dpt number them) of the...
+
+```ds
+inline sub mount(var number: u32, var read_only: bool = false) -> bool
+```
+
+Mounts partition number (1 = the first, as dtools and read-dpt number them) of the boot disk. read_only: nothing can change it (and nothing is written, not even the superblock): use it when you only read.
+
+@ dr::fs::FileSystem::mount_disk: The same of any of the machine's disks (0: the first of its machine file)
+
+```ds
+sub mount_disk(var disk: u8, var number: u32, var read_only: bool = false) -> bool
+```
+
+A read-only disk is always mounted read_only.
+
+@ dr::fs::FileSystem::mount_partition: Mounts the partition at an explicit place (any disk)
+
+```ds
+sub mount_partition(var part: dr::dfs::DiskPartition*, var read_only: bool = false) -> bool
+```
+
+@ dr::fs::FileSystem::mount_device: Mounts DFS on any device (a RAM disk, ...)
+
+```ds
+sub mount_device(var dev: dr::dfs::Device*, var read_only: bool = false) -> bool
+```
+
+The device's user data must outlive the mount.
+
+@ dr::fs::FileSystem::unmount: Writes the superblock back (the free space counters, the state "clean") and frees the...
+
+```ds
+sub unmount() -> bool
+```
+
+Writes the superblock back (the free space counters, the state "clean") and frees the volume. Every File and Dir of this mount is closed by it. True if it wasn't mounted.
+
+@ dr::fs::FileSystem::sync: Writes the superblock now (unmount does it too)
+
+```ds
+sub sync() -> bool
+```
+
+For long running programs: after sync, a crash loses nothing that was already written.
+
+@ dr::fs::FileSystem::format: Formats partition number of the boot disk with DFS
+
+```ds
+sub format(var number: u32, var label: string = null, var block_size: u32 = 0) -> bool
+```
+
+Formats partition number of the boot disk with DFS: ERASES everything on it (except the DPT boot header). The FileSystem must not be mounted; it isn't mounted afterwards. block_size: 512, 1024, 2048 or 4096 (0: 4096).
+
+@ dr::fs::FileSystem::format_device: Formats a device (size bytes) with DFS
+
+```ds
+sub format_device(var dev: dr::dfs::Device*, var size: u32, var label: string = null, var block_size: u32 = 0, var bytes_per_inode: u32 = 0) -> bool
+```
+
+@ dr::fs::FileSystem::is_mounted: Whether a volume is mounted
+
+```ds
+inline sub is_mounted() -> bool
+```
+
+@ dr::fs::FileSystem::is_read_only: Whether it is mounted read-only
+
+```ds
+sub is_read_only() -> bool
+```
+
+@ dr::fs::FileSystem::last_error: The last error (std::Ok after a success)
+
+```ds
+inline sub last_error() -> i32
+```
+
+The last error (std::Ok after a success): a std::FsErrors / FileErrors / SystemErrors code.
+
+@ dr::fs::FileSystem::error_text: Its description ("not found")
+
+```ds
+sub error_text() -> string
+```
+
+@ dr::fs::FileSystem::block_size: The partition's block size
+
+```ds
+sub block_size() -> u32
+```
+
+The partition's numbers (0 when not mounted).
+
+0 when not mounted.
+
+@ dr::fs::FileSystem::total_bytes: The file system's bytes
+
+```ds
+sub total_bytes() -> u32
+```
+
+@ dr::fs::FileSystem::free_bytes: Its free bytes
+
+```ds
+sub free_bytes() -> u32
+```
+
+@ dr::fs::FileSystem::partition_number: The partition number given to mount or mount_disk (1 = the first)
+
+```ds
+inline sub partition_number() -> u32
+```
+
+The partition number given to mount or mount_disk (1 = the first): 0 when not mounted, or mounted with mount_partition / mount_device.
+
+@ dr::fs::FileSystem::free_inodes: How many more files and directories fit
+
+```ds
+sub free_inodes() -> u32
+```
+
+@ dr::fs::FileSystem::label: The label given to format (up to 16 bytes) into buffer (17 bytes are always enough)
+
+```ds
+sub label(var buffer: u8*, var capacity: u32) -> bool
+```
+
+@ dr::fs::FileSystem::volume: The DFS volume underneath, for dr::dfs calls (null when not mounted)
+
+```ds
+inline sub volume() -> dr::dfs::Volume*
+```
+
+@ dr::fs::FileSystem::generation: A number that changes with each mount
+
+```ds
+inline sub generation() -> u32
+```
+
+A File or Dir of an older one is closed.
+
+@ dr::fs::FileSystem::type_of: What the path is
+
+```ds
+sub type_of(var path: string) -> Type
+```
+
+What the path is: Type.None if it doesn't exist (or on an error: see last_error).
+
+@ dr::fs::FileSystem::exists: Whether a path is there
+
+```ds
+sub exists(var path: string) -> bool
+```
+
+@ dr::fs::FileSystem::is_file: Whether a path is a file
+
+```ds
+sub is_file(var path: string) -> bool
+```
+
+@ dr::fs::FileSystem::is_dir: Whether a path is a directory
+
+```ds
+sub is_dir(var path: string) -> bool
+```
+
+@ dr::fs::FileSystem::size_of: A file's size in bytes (0 if it doesn't exist: see last_error)
+
+```ds
+sub size_of(var path: string) -> u32
+```
+
+@ dr::fs::FileSystem::info: Everything about a file or directory
+
+```ds
+sub info(var path: string, var out: Info*) -> bool
+```
+
+@ dr::fs::FileSystem::read_all: Reads the file into buffer (at most capacity bytes)
+
+```ds
+sub read_all(var path: string, var buffer: u8*, var capacity: u32) -> i32
+```
+
+Reads the file into buffer (at most capacity bytes): the bytes read, -1 on errors. A file bigger than capacity gives its first capacity bytes.
+
+@ dr::fs::FileSystem::load: Reads the whole file into new memory (dr::bios_alloc, one byte more, set to 0: text...
+
+```ds
+sub load(var path: string, var out_size: u32* = null) -> u8*
+```
+
+Reads the whole file into new memory (dr::bios_alloc, one byte more, set to 0: text files are ready to use as strings). Free it with dr::bios_free. Null on errors; out_size gets the size (it may be null).
+
+@ dr::fs::FileSystem::write_all: Creates the file, or replaces its content, with size bytes of data
+
+```ds
+sub write_all(var path: string, var data: const void*, var size: u32) -> bool
+```
+
+@ dr::fs::FileSystem::write_text: The same with a string (without its 0)
+
+```ds
+sub write_text(var path: string, var text: string) -> bool
+```
+
+@ dr::fs::FileSystem::append: Adds size bytes at the end of the file (created if needed)
+
+```ds
+sub append(var path: string, var data: const void*, var size: u32) -> bool
+```
+
+@ dr::fs::FileSystem::append_text: A text at a file's end
+
+```ds
+sub append_text(var path: string, var text: string) -> bool
+```
+
+Made when missing.
+
+@ dr::fs::FileSystem::make_dir: Creates a directory (its parent must exist)
+
+```ds
+sub make_dir(var path: string, var permissions: u16 = 0x1ED) -> bool
+```
+
+Fails with Exists if there is already something with that name. permissions: Unix style (0x1ED = 0755; less the umask of the volume's access, if it has one).
+
+@ dr::fs::FileSystem::make_dirs: Creates a directory and the missing ones above it ("mkdir -p")
+
+```ds
+sub make_dirs(var path: string) -> bool
+```
+
+True if it already exists as a directory.
+
+@ dr::fs::FileSystem::remove: Removes a file, or an empty directory
+
+```ds
+sub remove(var path: string) -> bool
+```
+
+@ dr::fs::FileSystem::remove_all: Removes a file, or a directory with everything in it ("rm -r")
+
+```ds
+sub remove_all(var path: string) -> bool
+```
+
+"/" itself stays (it is emptied). Careful: nothing asks for confirmation.
+
+@ dr::fs::FileSystem::rename: Renames or moves a file or directory
+
+```ds
+sub rename(var from: string, var to: string, var replace: bool = false) -> bool
+```
+
+The destination must not exist, unless replace: then a file that is there is replaced by the file from (there is always one or the other).
+
+@ dr::fs::FileSystem::copy: Copies a file (the destination is created, or replaced)
+
+```ds
+sub copy(var from: string, var to: string) -> bool
+```
+
+@ dr::fs::FileSystem::link: Another name for an existing file (a hard link: both names are the same file, removing...
+
+```ds
+sub link(var existing: string, var new_path: string) -> bool
+```
+
+Another name for an existing file (a hard link: both names are the same file, removing one keeps the other). Not for directories.
+
+@ dr::fs::FileSystem::resize: Changes a file's size
+
+```ds
+sub resize(var path: string, var size: u32) -> bool
+```
+
+Changes a file's size: shorter cuts it, longer adds zeros (without using disk space until they are written).
+
+@ dr::fs::FileSystem::set_permissions: The permissions (the low 12 bits, e.g. 0x1A4 = 0644) and the owner
+
+```ds
+sub set_permissions(var path: string, var permissions: u16) -> bool
+```
+
+DFS stores them, and checks them for the volume's access if it has one (a kernel sets it: dr::dfs::permits).
+
+@ dr::fs::FileSystem::set_attributes: The permissions and / or the time of the last change (Unix time) at once (which:...
+
+```ds
+sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> bool
+```
+
+The permissions and / or the time of the last change (Unix time) at once (which: std::fs::Attributes).
+
+@ dr::fs::FileSystem::set_owner: A path's owner and group
+
+```ds
+sub set_owner(var path: string, var uid: u16, var gid: u16) -> bool
+```
+
+Root only.
+
+@ dr::fs::FileSystem::list: Calls visitor for each entry of a directory ("." and ".." skipped), in the directory's...
+
+```ds
+sub list(var path: string, var visitor: sub(Entry*, void*) -> bool, var context: void* = null) -> i32
+```
+
+Calls visitor for each entry of a directory ("." and ".." skipped), in the directory's order, until it returns false. The number of entries visited, -1 on errors.
+
+```ds
+disk.list("/", sub(var e: dr::fs::Entry*, var ctx: void*) -> bool { print(e->name); return true; });
+```
+
+@ dr::fs::FileSystem::open: Opens a file (see OpenMode) into out
+
+```ds
+sub open(var path: string, var mode: u32, var out: File*) -> bool
+```
+
+Close it with out->close() (it holds no memory, but a closed File refuses further calls, which catches mistakes).
+
+@ dr::fs::FileSystem::open_dir: Opens a directory to read its entries one by one (see Dir)
+
+```ds
+sub open_dir(var path: string, var out: Dir*) -> bool
+```
+
+@ dr::fs::File: An open file
+
+```ds
+struct File {
+};
+```
+
+Made by FileSystem.open. read and write start at the position and move it. Each call reads the file's inode again, so several Files on the same file (and the FileSystem's path subs) always agree. A File keeps no memory: it can be a local, copied, or dropped (but close() makes mistakes visible). If the file is removed while open, the File's calls fail (NotFound) or, if the inode was reused meanwhile, reach the new file: don't remove open files.
+
+An inode's number, a position and a mode.
+
+@ dr::fs::File::read: Reads up to size bytes at the position into buffer
+
+```ds
+sub read(var buffer: void*, var size: u32) -> i32
+```
+
+Reads up to size bytes at the position into buffer: the bytes read (0 at the end of the file), -1 on errors.
+
+@ dr::fs::File::read_line: Reads one line (up to and without the '\n'; a '\r' before it is dropped too) into...
+
+```ds
+sub read_line(var buffer: u8*, var capacity: u32) -> i32
+```
+
+Reads one line (up to and without the '\n'; a '\r' before it is dropped too) into buffer, 0 terminated (capacity bytes, the 0 included). The line's length, -1 at the end of the file or on errors. A longer line is returned in pieces of capacity - 1 bytes.
+
+@ dr::fs::File::write: Writes size bytes at the position (at the end with OpenMode.Append)
+
+```ds
+sub write(var data: const void*, var size: u32) -> i32
+```
+
+Writes size bytes at the position (at the end with OpenMode.Append): the bytes written (fewer when the disk is full), -1 on errors. Writing past the end grows the file (a gap reads as zeros).
+
+@ dr::fs::File::write_text: A string, without its 0
+
+```ds
+sub write_text(var text: string) -> i32
+```
+
+@ dr::fs::File::seek: Moves the position
+
+```ds
+sub seek(var offset: i32, var from: SeekFrom = SeekFrom.Start) -> bool
+```
+
+Moves the position: from the start, the current position or the end (offset can be negative). Past the end is allowed (a write there leaves a gap of zeros); before the start is an error.
+
+@ dr::fs::File::tell: The position (the next byte read or written)
+
+```ds
+inline sub tell() -> u32
+```
+
+@ dr::fs::File::size: The file's size now (0 on errors)
+
+```ds
+sub size() -> u32
+```
+
+@ dr::fs::File::eof: True at (or past) the end of the file
+
+```ds
+sub eof() -> bool
+```
+
+@ dr::fs::File::resize: Cuts or grows the file (the position doesn't move)
+
+```ds
+sub resize(var size: u32) -> bool
+```
+
+Needs OpenMode.Write.
+
+@ dr::fs::File::info: Everything about the file (see FileSystem.info)
+
+```ds
+sub info(var out: Info*) -> bool
+```
+
+@ dr::fs::File::close: Nothing to write back (every call already reached the disk)
+
+```ds
+sub close()
+```
+
+Nothing to write back (every call already reached the disk): it marks the File closed.
+
+@ dr::fs::File::is_open: Whether it is open
+
+```ds
+inline sub is_open() -> bool
+```
+
+@ dr::fs::File::inode: Its inode's number (0 when closed)
+
+```ds
+inline sub inode() -> u32
+```
+
+Its inode's number (0 when closed): the same for every name and every File of it.
+
+@ dr::fs::File::last_error: The last error's code
+
+```ds
+inline sub last_error() -> i32
+```
+
+@ dr::fs::File::error_text: The last error, as text
+
+```ds
+sub error_text() -> string
+```
+
+@ dr::fs::File::reset: Closed, without an error
+
+```ds
+sub reset()
+```
+
+@ dr::fs::File::attach: Opens it on an inode
+
+```ds
+sub attach(var fs: FileSystem*, var ino: u32, var mode: u32)
+```
+
+What FileSystem::open does.
+
+@ dr::fs::Dir: An open directory
+
+```ds
+struct Dir {
+};
+```
+
+Made by FileSystem.open_dir:
+
+```ds
+var dir: dr::fs::Dir;
+var entry: dr::fs::Entry;
+if (disk.open_dir("/games", &dir)) {
+    while (dir.next(&entry))
+        ... entry.name, entry.type, entry.size ...
+    dir.close();
+}
+```
+
+Removing entries while reading is fine (remove_all does it); entries added meanwhile may or may not be seen.
+
+`next()` gives its entries, never `.` and `..`.
+
+@ dr::fs::Dir::next: The next entry ("." and ".." skipped)
+
+```ds
+sub next(var out: Entry*) -> bool
+```
+
+The next entry ("." and ".." skipped): false at the end (last_error() is 0) or on an error.
+
+@ dr::fs::Dir::rewind: Back to the first entry
+
+```ds
+sub rewind()
+```
+
+@ dr::fs::Dir::tell: Where next() is
+
+```ds
+inline sub tell() -> u32
+```
+
+Where next() is: a position for seek (to go on later, from another Dir on the same directory).
+
+@ dr::fs::Dir::seek: Goes to a place tell() gave
+
+```ds
+inline sub seek(var position: u32)
+```
+
+@ dr::fs::Dir::info: Everything about the directory itself (see FileSystem.info)
+
+```ds
+sub info(var out: Info*) -> bool
+```
+
+@ dr::fs::Dir::close: Closes it
+
+```ds
+sub close()
+```
+
+@ dr::fs::Dir::is_open: Whether it is open
+
+```ds
+inline sub is_open() -> bool
+```
+
+@ dr::fs::Dir::inode: Its inode's number (0 when closed)
+
+```ds
+inline sub inode() -> u32
+```
+
+@ dr::fs::Dir::last_error: The last error's code
+
+```ds
+inline sub last_error() -> i32
+```
+
+@ dr::fs::Dir::error_text: The last error, as text
+
+```ds
+sub error_text() -> string
+```
+
+@ dr::fs::Dir::reset: Closed, without an error
+
+```ds
+sub reset()
+```
+
+@ dr::fs::Dir::attach: Opens it on an inode
+
+```ds
+sub attach(var fs: FileSystem*, var ino: u32)
+```
+
+What FileSystem::open_dir does.

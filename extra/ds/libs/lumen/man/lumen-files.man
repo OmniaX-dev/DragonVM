@@ -1,0 +1,71 @@
+name: lumen-files
+section: files
+summary: lumen's language files (.lang) and color schemes (.colors)
+aliases: .lang, .colors
+see: lumen, hydra
+---
+
+# Where they are
+
+Languages are in `/share/lumen/languages/<name>.lang`, schemes in `/share/lumen/schemes/<name>.colors`. A user's own go in `~/config/lumen/languages` and `~/config/lumen/schemes`, which come first: a file with the same name replaces the system's.
+
+# A language file
+
+```text
+# DScript, for lumen
+name = DScript
+extensions = ds
+line_comment = //
+block_comment = /* */
+string = " " \
+string = """ """ multiline
+directive = #
+keywords = if else while for return
+types = i32 u32 bool string
+constants = true false null
+operators = + - * / = < > ! & | ^ ~ ? :
+brackets = ( ) [ ] { }
+identifier = _
+capitalized_types = true
+functions = true
+pairs = () [] {} "" ''
+```
+
+| Line | |
+|---|---|
+| `name` | the language's name |
+| `extensions` | the files it is for (a name without a dot: the whole file name, as `Makefile`) |
+| `line_comment` | (it can be there more than once) |
+| `block_comment` | what opens it, and what closes it |
+| `string` | what opens it, what closes it, and the escape character (optional); `multiline`: a string that goes on to the next lines |
+| `directive` | at the start of a line: it and the word after it |
+| `keywords`, `types`, `constants` | words; more lines of them add up |
+| `operators` | the characters |
+| `brackets` | the characters |
+| `identifier` | what a name has besides letters and digits (the default: `_`) |
+| `capitalized_types` | `true`: a name with a capital first is a Type, all capitals a Constant |
+| `functions` | `true`: a name right before `(` is a Function |
+| `pairs` | what an editor closes by itself |
+
+`#` starts a comment line.
+
+# A color scheme
+
+```text
+# lumen colors: mine
+base = dark
+keyword = #c678dd
+comment = 244
+escape = keyword
+text = none
+```
+
+| Line | |
+|---|---|
+| `base` | what isn't said here is as in this scheme |
+| `<kind> = #rrggbb` | red, green, blue (the nearest of the color cube) |
+| `<kind> = <number>` | one of the screen's 256 |
+| `<kind> = <kind>` | as another kind |
+| `<kind> = none` | the program's own color |
+
+The kinds are [[lumen::Kinds]]' names: `text`, `keyword`, `type`, `constant`, `number`, `string`, `escape`, `comment`, `directive`, `operator`, `bracket`, `function`.

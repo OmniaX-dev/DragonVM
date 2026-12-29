@@ -1,0 +1,215 @@
+name: libcore-format
+section: library
+summary: Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
+aliases: printf, formatting
+see: std::String::addf, std::print, dscript-variadic, std::io
+---
+
+# Formats
+
+[[std::format]] writes a text with the arguments in place of:
+
+| Format | |
+|---|---|
+| `{}` | the next argument, as its type says: integers in decimal, `f32` with 6 decimals, strings, `bool` as `true` or `false`, pointers as `0x0000abcd` |
+| `{:spec}` | the same with a spec (below): `{:08x}`, `{:.2}`, `{:>8}` |
+| `%spec` | C style: `%d %i %u %x %X %b %o %c %s %f %p %B`, with the same flags: `%08x`, `%-6s`, `%.3f` |
+| `{{` `}}` `%%` | a brace, a percent sign |
+
+A spec is `[-]` (left-aligned) `[0]` (zero-padded) `[width]` `[.precision]` `[conversion]`; in braces `>` is allowed before the width too (right-aligned, the default).
+
+| Conversion | |
+|---|---|
+| `d` `i` | signed decimal |
+| `u` | unsigned decimal |
+| `x` `X` | hexadecimal, in small letters or capitals |
+| `b` | binary |
+| `o` | octal |
+| `c` | a character |
+| `s` | a string (the precision: at most that many characters) |
+| `f` | an `f32` (the precision: its decimals, 6 by default) |
+| `p` | a pointer (`0x` and 8 hex digits) |
+| `B` | a `bool`: `true` or `false` |
+
+The arguments come with their types (`...typed`), so the value is converted to what is asked: an integer for `%f`, an `f32` for `%d` (truncated). `%s` of something that isn't a string or a pointer writes `<not a string>`, a missing argument `<missing>`, and a null string `(null)`.
+
+```ds
+var line: u8[64];
+std::format(&line[0], 64, "{:>8} {:5.1}% {}", name, percent, done);
+std::format(&line[0], 64, "%-10s %08x", name, address);
+```
+
+The same formats are in [[std::String::addf]] (to a String, which `std::out.println` then prints) and [[std::debug_printf]].
+
+@ std::format: Formats a text into a buffer
+
+```ds
+sub format(var buffer: u8*, var capacity: u32, var fmt: string, ...typed) -> u32
+```
+
+The text is cut to `capacity - 1` bytes and always ends with a 0 (capacity 0: nothing is written). Returns the length the whole text has, not cut: more than `capacity - 1` means it was cut, and a buffer of the result plus one would hold it.
+
+@ std::vformat: Formats with another variadic sub's arguments
+
+```ds
+sub vformat(var buffer: u8*, var capacity: u32, var fmt: string, var args: std::VaList*) -> u32
+```
+
+For a sub of your own that takes a format and its arguments:
+
+```ds
+sub log(var fmt: string, ...typed) {
+    var args: std::VaList(va_start(), va_count(), va_types());
+    var text: u8[256];
+    std::vformat(&text[0], 256, fmt, &args);
+    write_log(&text[0]);
+}
+```
+
+@ std::debug_printf: Formats to the host's terminal
+
+```ds
+sub debug_printf(var fmt: string, ...typed)
+```
+
+[[std::format]], written with `debug_print`: to the host's terminal in `drun` (not to DragonOS's screen), up to 255 characters. For debugging code that has no terminal of its own.
+
+# A sub's extra arguments
+
+A variadic sub's extra arguments (`...`, or `...typed` with their types) are read with a [[std::VaList]]. See [[dscript-variadic]] for the language's side: `va_start()`, `va_count()` and `va_types()`.
+
+@ std::VaList: A variadic sub's extra arguments
+
+```ds
+struct VaList {
+    sub new(var start: u32, var count: u32, var types: u32 = 0);
+    ...
+};
+```
+
+Made from `va_start()`, `va_count()` and, with `...typed`, `va_types()`:
+
+```ds
+sub sum(var n: u32, ...typed) -> f32 {
+    var args: std::VaList(va_start(), va_count(), va_types());
+    var total: f32 = 0.0;
+    for (var i: u32 = 0; i < args.count; i++)
+        total += args.type_of(i) == std::VaTypes.F32 ? args.get_f32(i) : cast<f32>(args.get_i32(i));
+    return total;
+}
+```
+
+A for-in over it gives each argument as a [[std::VaArg]].
+
+@ std::VaList::typed: Whether the types were passed
+
+```ds
+sub typed() -> bool
+```
+
+`true` for `...typed`.
+
+@ std::VaList::type_of: Argument i's type
+
+```ds
+sub type_of(var i: u32) -> u8
+```
+
+One of [[std::VaTypes]]; `Unknown` without the types, or past the last argument.
+
+@ std::VaList::word: Argument i's slot, as it is
+
+```ds
+sub word(var i: u32) -> u32
+```
+
+0 past the last one. Every argument takes a 4-byte slot.
+
+@ std::VaList::get_i32: Argument i as a value
+
+```ds
+sub get_i32(var i: u32) -> i32
+sub get_u32(var i: u32) -> u32
+sub get_bool(var i: u32) -> bool
+sub get_ptr(var i: u32) -> void*
+sub get_string(var i: u32) -> string
+sub get_f32(var i: u32) -> f32
+```
+
+The slot read as that type: nothing is converted (an `f32` read with `get_i32` gives its bits).
+
+@ std::VaList::get_u32: Argument i as a u32
+
+See [[std::VaList::get_i32]].
+
+@ std::VaList::get_bool: Argument i as a bool
+
+See [[std::VaList::get_i32]].
+
+@ std::VaList::get_ptr: Argument i as a pointer
+
+See [[std::VaList::get_i32]].
+
+@ std::VaList::get_string: Argument i as a string
+
+See [[std::VaList::get_i32]].
+
+@ std::VaList::get_f32: Argument i as an f32
+
+See [[std::VaList::get_i32]].
+
+@ std::VaArg: One argument, as a for-in over a VaList gives it
+
+```ds
+struct VaArg {
+    var index: u32;     // its place in the list (0: the first extra argument)
+    var type: u8;       // VaTypes (Unknown without the types)
+    var word: u32;      // its slot as it is
+};
+```
+
+`get_i32()`, `get_u32()`, `get_bool()`, `get_ptr()`, `get_string()` and `get_f32()` read the slot as that type.
+
+```ds
+for (auto a in args)
+    if (a.type == std::VaTypes.String)
+        std::out.println(a.get_string());
+```
+
+@ std::VaArg::get_i32: The argument as an i32
+
+See [[std::VaArg]].
+
+@ std::VaArg::get_u32: The argument as a u32
+
+See [[std::VaArg]].
+
+@ std::VaArg::get_bool: The argument as a bool
+
+See [[std::VaArg]].
+
+@ std::VaArg::get_ptr: The argument as a pointer
+
+See [[std::VaArg]].
+
+@ std::VaArg::get_string: The argument as a string
+
+See [[std::VaArg]].
+
+@ std::VaArg::get_f32: The argument as an f32
+
+See [[std::VaArg]].
+
+@ std::VaTypes: The types ...typed passes
+
+| Member | Value | |
+|---|---|---|
+| `Unknown` | 0 | no types (plain `...`), or past the last argument |
+| `Bool` | 1 | |
+| `I8` `U8` | 2, 3 | |
+| `I16` `U16` | 4, 5 | |
+| `I32` `U32` | 6, 7 | |
+| `F32` | 8 | |
+| `Pointer` | 9 | |
+| `String` | 10 | `u8*` or `i8*` (`string`) |
+| `Sub` | 11 | a sub pointer |

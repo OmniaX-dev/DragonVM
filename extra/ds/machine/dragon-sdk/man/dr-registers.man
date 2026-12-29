@@ -1,0 +1,857 @@
+name: dr-registers
+section: library
+summary: dragon-sdk: the machine's registers, their bits and values, as named constants (dragon.ds)
+aliases: registers
+see: dragon-sdk, dr-interrupts, dr-cpu, dr-video, std::video, std::gpu
+---
+
+# Registers
+
+`dragon.ds` gives every register and bit of the hardware a name, as constant structs. A register is an address, so reading one is:
+
+```ds
+var ms: u32 = *cast<u32*>(dr::TimerRegisters.Milliseconds);
+*cast<u32*>(dr::SerialRegisters.Control) = dr::SerialControl.Enable | dr::SerialControl.FlushRx;
+```
+
+The structs a card reads directly from memory are in libcore's `system.ds` when programs use them too (`std::net::Request`, `std::crypto::VerifyRequest`). Each device's registers, its bits and what it does are in the manual's chapters on the machine.
+
+# Reference: dragon.ds
+
+@ dr::VGAText16Cell: A cell of the Text16 screen
+
+```ds
+struct VGAText16Cell {
+    var character: u8;
+    var foreground: u8;
+    var background: u8;
+    var x: u8;
+    var y: u8;
+};
+```
+
+Its character and colors.
+
+@ dr::DiskDriverData: The BIOS disk service's request
+
+```ds
+struct DiskDriverData {
+    var mode: u8;
+    var disk: u8;
+    var reserverd: u16;
+    var address: u32;
+    var dataSize: u32;
+    var memoryAddress: u32;
+};
+```
+
+@ dr::DebugProfilerTIme: The debugger's profiler registers
+
+```ds
+const DebugProfilerTIme: struct {
+    var Millis: u8                             = 0x00;
+    var Secs: u8                             = 0x01;
+    var Micros: u8                            = 0x02;
+    var Nanos: u8                            = 0x03;
+};
+```
+
+@ dr::MemoryLayout: The memory map: where the RAM, the BIOS and the devices are
+
+```ds
+const MemoryLayout: struct {
+    var InterruptVector: u32                 = 0x01000080;
+    var DiskInterface: u32                    = 0x01000880;
+    var RAM: u32                            = 0x01010000;
+    var CMOS: u32                            = 0x01000000;
+    var VGA: u32                            = 0x01000900;
+    var Keyboard: u32                        = 0x01000580;
+    var Mouse: u32                            = 0x01000660;
+    var Timer: u32                            = 0x01000680;
+    var Random: u32                            = 0x010006A0;
+    var CPUControl: u32                        = 0x010006B0;
+    var Serial: u32                            = 0x01000A00;
+    var Network: u32                        = 0x01000700;
+    var Crypto: u32                            = 0x01000740;
+    var Clipboard: u32                        = 0x01000760;
+    var SharedFolder: u32                    = 0x01000780;
+    var HostCall: u32                        = 0x010007C0;
+    var CoreLocal: u32                        = 0x01001000;    // dragon2: a 4 KiB page, each core its own (dr::smp)
+};
+```
+
+@ dr::InterruptVectorData: The interrupt vector table: where it is, an entry's layout
+
+```ds
+const InterruptVectorData: struct {
+    var EntrySize: u32                        = 0x5;
+};
+```
+
+@ dr::CMOSRegisters: The CMOS's registers
+
+```ds
+const CMOSRegisters: struct {
+    var MemoryStart: u32                    = MemoryLayout.CMOS + 0x0000;
+    var MemorySize: u32                        = MemoryLayout.CMOS + 0x0004;
+    var ClockSpeed: u32                        = MemoryLayout.CMOS + 0x0008;
+    var ScreenColumns: u32                    = MemoryLayout.CMOS + 0x000C;
+    var ScreenRows: u32                        = MemoryLayout.CMOS + 0x0010;
+    var StackSize: u32                        = MemoryLayout.CMOS + 0x0014;
+    var ScreenRedrawRate: u32                = MemoryLayout.CMOS + 0x0018;
+    var BootDisk: u32                        = MemoryLayout.CMOS + 0x0019;
+    var MachineFlags: u32                    = MemoryLayout.CMOS + 0x001A;    // MachineFlags (1 byte, supervisor writes)
+    var StartedFrom: u32                    = MemoryLayout.CMOS + 0x001B;    // the disk the BIOS really started from, + 1 (0: not yet). See dr::get_boot_disk
+    var BootEntry: u32                        = MemoryLayout.CMOS + 0x001C;    // the boot loader of /init/boot.cfg the BIOS tries first, from 0
+    var BiosFlash: u32                        = MemoryLayout.CMOS + 0x001D;    // BiosFlashStates: the runtime says it at every start and reset
+    var SingleColorForeground: u32            = MemoryLayout.CMOS + 0x0020;    // the single color mode's colors, 0xRRGGBBAA (0: the machine file's)
+    var SingleColorBackground: u32            = MemoryLayout.CMOS + 0x0024;
+    var SystemSignals: u32                    = MemoryLayout.CMOS + 0x0072;
+    var HeapStart: u32                        = MemoryLayout.CMOS + 0x0074;
+    var HeapEnd: u32                        = MemoryLayout.CMOS + 0x0078;
+    var DiskList: u32                        = MemoryLayout.CMOS + 0x007C;
+};
+```
+
+Kept between runs: the boot disk, the heap, the BIOS's settings, the machine's flags...
+
+@ dr::BiosFlashStates: CMOS BiosFlash: whether the BIOS was flashed just now
+
+```ds
+const BiosFlashStates: struct {
+    var None: u8                            = 0;
+    var Flashed: u8                            = 1;    // the BIOS shows its flash screen
+    var FlashedNoScreen: u8                    = 2;
+};
+```
+
+CMOS BiosFlash: whether the BIOS was flashed just now (the host's dtools bios-flash staged it).
+
+@ dr::SystemSignals: Signals to the machine
+
+```ds
+const SystemSignals: struct {
+    var Reboot: u16                            = 0b00000000_00000001;
+};
+```
+
+Reset, power off...
+
+@ dr::MachineFlags: CMOS MachineFlags: set by the machine at start and on reset
+
+```ds
+const MachineFlags: struct {
+    var EscapeQuits: u8                        = 0b00000001;    // ESC closes the VM (DragonOS clears it before starting dinit)
+};
+```
+
+CMOS MachineFlags: set by the machine at start and on reset.
+
+@ dr::CPUFlags: The CPU's flags register's bits
+
+```ds
+const CPUFlags: struct {
+    var InterruptsEnabled: u32                = 0;
+};
+```
+
+@ dr::HardwareInterrupts: The devices' interrupt vectors
+
+```ds
+const HardwareInterrupts: struct {
+    var DiskInterfaceFinished: u8            = 0x80;
+    var KeyPressed: u8                        = 0xA0;
+    var KeyReleased: u8                        = 0xA1;
+    var TextEntered: u8                        = 0xA2;
+    var MouseEvent: u8                        = 0xA3;
+
+    var Timer: u8                            = 0xC0;    // every TimerRegisters.InterruptInterval ms
+    var VSync: u8                            = 0xE0;
+    var GPU: u8                                = 0xE1;    // a Fence command with GPUFlags.Interrupt was reached
+};
+```
+
+@ dr::VGARegisters: The video card's registers
+
+```ds
+const VGARegisters: struct {
+    var VideoMode: u32                         = MemoryLayout.VGA + 0x0000;
+    var ClearColor: u32                        = MemoryLayout.VGA + 0x0001;
+    var Palette: u32                        = MemoryLayout.VGA + 0x0002;
+    var Signal: u32                            = MemoryLayout.VGA + 0x0003;
+    var TextSingleChar: u32                    = MemoryLayout.VGA + 0x0004;
+    var TextSingleInvert: u32                = MemoryLayout.VGA + 0x0005;
+    var TextSingleStr: u32                    = MemoryLayout.VGA + 0x0008;
+    var SingleColorForeground: u32            = MemoryLayout.VGA + 0x000C;    // the single color mode's colors now, 0xRRGGBBAA
+    var SingleColorBackground: u32            = MemoryLayout.VGA + 0x0010;    // (0: the CMOS's, else the machine file's; 0 at reset)
+    var Text16CustomPaletteAddr: u32        = MemoryLayout.VGA + 0x0024;
+    var Text16ConsoleAddr: u32                = MemoryLayout.VGA + 0x0028;
+    var ClearSoftwareBufferAddr: u32        = MemoryLayout.VGA + 0x002C;
+    var Text16Str: u32                        = MemoryLayout.VGA + 0x0030;
+    var Text16Cell: u32                        = MemoryLayout.VGA + 0x0034;
+    var Text16FrameAddr: u32                = MemoryLayout.VGA + 0x0038;
+    var Text16FrameSize: u32                = MemoryLayout.VGA + 0x003C;
+    var Text16FrameYOffset: u32                = MemoryLayout.VGA + 0x0040;
+    var Text16PaletteFirst: u32                = MemoryLayout.VGA + 0x0044;
+    var Text16PaletteCount: u32                = MemoryLayout.VGA + 0x0048;
+    var Flags: u32                            = MemoryLayout.VGA + 0x007C;
+    var MemoryControllerX: u32                = MemoryLayout.VGA + 0x0080;
+    var MemoryControllerXByte: u32            = MemoryLayout.VGA + 0x0080 + 3;
+    var MemoryControllerY: u32                = MemoryLayout.VGA + 0x0084;
+    var MemoryControllerYByte: u32            = MemoryLayout.VGA + 0x0084 + 3;
+    var MemoryControllerChar: u32            = MemoryLayout.VGA + 0x0088;
+    var MemoryControllerBGCol: u32            = MemoryLayout.VGA + 0x0089;
+    var MemoryControllerFGCol: u32            = MemoryLayout.VGA + 0x008A;
+    var BufferStart: u32                    = MemoryLayout.VGA + 0x00E0;    // (not used: the GPU's registers are there)
+};
+```
+
+@ dr::GPURegisters: The pixel mode's screen and the GPU's registers
+
+```ds
+const GPURegisters: struct {
+    var PixelWidth: u32                        = MemoryLayout.VGA + 0x0090;    // 16 to 1024 (0: PreferredSize's)
+    var PixelHeight: u32                    = MemoryLayout.VGA + 0x0094;    // 16 to 768 (0: PreferredSize's)
+    var PixelFormat: u32                    = MemoryLayout.VGA + 0x0098;    // std::gpu formats: std::video::PixelFormats
+    var FrameAddr: u32                        = MemoryLayout.VGA + 0x009C;    // the frame shown, in RAM
+    var FramePitch: u32                        = MemoryLayout.VGA + 0x00A0;    // bytes a row (0: width x bytes per pixel)
+    var NextFrameAddr: u32                    = MemoryLayout.VGA + 0x00A4;    // not 0: FrameAddr at the next VSync (a flip)
+    var PaletteAddr: u32                    = MemoryLayout.VGA + 0x00A8;    // 256 words 0xAARRGGBB (0: the default)
+    var FrameCount: u32                        = MemoryLayout.VGA + 0x00AC;    // R: VSyncs (after the flip)
+    var RingAddr: u32                        = MemoryLayout.VGA + 0x00B0;
+    var RingSize: u32                        = MemoryLayout.VGA + 0x00B4;    // bytes (writing it or RingAddr: head and tail 0)
+    var RingHead: u32                        = MemoryLayout.VGA + 0x00B8;    // the doorbell: where the commands end
+    var RingTail: u32                        = MemoryLayout.VGA + 0x00BC;    // R: where the next one starts
+    var Fence: u32                            = MemoryLayout.VGA + 0x00C0;    // R: the last Fence command's value
+    var Status: u32                            = MemoryLayout.VGA + 0x00C4;    // R: GPUStatus (a write clears Error)
+    var ErrorCode: u32                        = MemoryLayout.VGA + 0x00C8;    // R: GPUErrors
+    var ErrorOffset: u32                    = MemoryLayout.VGA + 0x00CC;    // R: where in the ring
+    var Id: u32                                = MemoryLayout.VGA + 0x00D0;    // R: GPUId (0: no GPU)
+    var Version: u32                        = MemoryLayout.VGA + 0x00D4;    // R: std::gpu::Version
+    var MaxSize: u32                        = MemoryLayout.VGA + 0x00D8;    // R: width << 16 | height
+    var PreferredSize: u32                    = MemoryLayout.VGA + 0x00DC;    // R: the machine's: width << 16 | height
+};
+```
+
+The pixel mode's screen and the GPU (gpu.ds; other/info/dragon.html#vm-gpu). Words; R: read only.
+
+@ dr::GPUId: "GPU0"
+
+```ds
+const GPUId: u32							= 0x47505530;
+```
+
+"GPU0"
+
+@ dr::GPUCommands: The commands only the ring may have
+
+```ds
+const GPUCommands: struct {
+    var Fence: u32                            = 0x01;        // value: written to Fence (flag GPUFlags.Interrupt: then the GPU interrupt)
+    var Flip: u32                            = 0x06;        // address: written to NextFrameAddr
+    var SetContext: u32                        = 0x07;        // map, status, frame address, width, height, pitch, format (8 words)
+};
+```
+
+The commands only the ring may have (a list that Call runs can't: DragonOS's programs' Draw lists are such lists); the others are libcore's std::gpu::Commands.
+
+`Fence`, `Flip`, `SetContext`.
+
+@ dr::GPUFlags: The ring's commands' flags
+
+```ds
+const GPUFlags: struct {
+    var Interrupt: u32                        = 0x01;        // Fence
+};
+```
+
+SetContext: the permission map (the CPU's, dr::cpu::set_permission_map; 0: no checks), the word that gets a list's first error ((GPUErrors << 24) | the command's word offset; 0: none), and the surface that address 0 means (address 0: the screen's registers, without a map only).
+
+@ dr::GPUStatus: The GPU's Status bits
+
+```ds
+const GPUStatus: struct {
+    var Busy: u32                            = 0x01;
+    var Error: u32                            = 0x02;
+};
+```
+
+@ dr::GPUErrors: The GPU's error codes
+
+```ds
+const GPUErrors: struct {
+    var UnknownCommand: u32                    = 1;
+    var BadRing: u32                        = 2;
+    var Truncated: u32                        = 3;
+    var BadSurface: u32                        = 4;
+    var TooShort: u32                        = 5;
+    var Unsupported: u32                    = 6;
+    var BadFont: u32                        = 7;
+    var Privileged: u32                        = 8;        // Fence, Flip or SetContext in a list
+    var NoAccess: u32                        = 9;        // memory the context's map doesn't allow (or not in RAM)
+    var CallTooDeep: u32                    = 10;        // Calls more than 4 deep
+    var BadIndex: u32                        = 11;        // past the surface table
+    var BadShader: u32                        = 12;        // not a shader binary, or none of the kind the command needs
+    var BadBuffer: u32                        = 13;        // past the buffer table
+    var ShaderBudget: u32                    = 14;        // a wave ran more than 2^24 instructions
+    var TooLarge: u32                        = 15;        // a Dispatch or a draw of too many lanes
+};
+```
+
+(`std::gpu::Errors` for programs.)
+
+@ dr::TimerRegisters: The timer's registers
+
+```ds
+const TimerRegisters: struct {
+    var Milliseconds: u32                    = MemoryLayout.Timer + 0x0000;    // since the machine started (wraps after ~49.7 days)
+    var CyclesHigh: u32                        = MemoryLayout.Timer + 0x0004;    // cycles executed since the machine started: high word
+    var CyclesLow: u32                        = MemoryLayout.Timer + 0x0008;    // low word
+    var UnixTime: u32                        = MemoryLayout.Timer + 0x000C;    // seconds since 1970-01-01 00:00 UTC
+    var InterruptInterval: u32                = MemoryLayout.Timer + 0x0010;    // the Timer interrupt every n ms (0: off; supervisor mode writes)
+    var NextInterrupt: u32                    = MemoryLayout.Timer + 0x0014;    // when the next one comes (ms)
+};
+```
+
+Read-only (writes are errors), except InterruptInterval in supervisor mode.
+
+Read-only (writes are errors), except InterruptInterval in supervisor mode.
+
+@ dr::RandomRegisters: The random number generator's registers
+
+```ds
+const RandomRegisters: struct {
+    var Int: u32                            = MemoryLayout.Random + 0x0000;    // a new i32 in 0..INT32_MAX
+    var Float: u32                            = MemoryLayout.Random + 0x0004;    // a new f32 in [0, 1)
+    var Seed: u32                            = MemoryLayout.Random + 0x0008;    // the last seed
+    var Entropy: u32                        = MemoryLayout.Random + 0x000C;    // 32 new bits of the host's entropy
+};
+```
+
+Reading Int / Float (a word) gives a new random number; writing Seed seeds the generator (programs use int 0x20: see dr::random). Reading Entropy gives 32 new bits from the host's entropy (never affected by Seed): a seed for other generators.
+
+@ dr::CPUControlRegisters: The CPU's control registers (dr::cpu)
+
+```ds
+const CPUControlRegisters: struct {
+    var KernelStackTop: u32                    = MemoryLayout.CPUControl + 0x0000;    // traps from user mode switch to it (0: no switch)
+    var KernelStackSize: u32                = MemoryLayout.CPUControl + 0x0004;
+    var UserStackTop: u32                    = MemoryLayout.CPUControl + 0x0008;    // another stack the stack check allows (0: none)
+    var UserStackSize: u32                    = MemoryLayout.CPUControl + 0x000C;
+    var FaultVector: u32                    = MemoryLayout.CPUControl + 0x0010;    // the last fault
+    var FaultIP: u32                        = MemoryLayout.CPUControl + 0x0014;
+    var FaultAddress: u32                    = MemoryLayout.CPUControl + 0x0018;
+    var Mode: u32                            = MemoryLayout.CPUControl + 0x001C;    // read-only: 1 supervisor, 0 user
+    var PermissionMap: u32                    = MemoryLayout.CPUControl + 0x0020;    // what user mode may access (0: everything)
+    // dragon2 (dr::smp; a dragon1 reads 0 there). Each core sees its own registers, all of them.
+    var CoreID: u32                            = MemoryLayout.CPUControl + 0x0024;    // read-only: the core that reads
+    var CoreCount: u32                        = MemoryLayout.CPUControl + 0x0028;    // read-only: 0 on a dragon1
+    var StartIP: u32                        = MemoryLayout.CPUControl + 0x002C;    // what StartCore gives the core it starts
+    var StartSP: u32                        = MemoryLayout.CPUControl + 0x0030;
+    var StartStackSize: u32                    = MemoryLayout.CPUControl + 0x0034;
+    var StartCore: u32                        = MemoryLayout.CPUControl + 0x0038;    // write a core's number: it starts
+    var SendIPI: u32                        = MemoryLayout.CPUControl + 0x003C;    // write (core << 8) | vector (core 0xFF: all others)
+};
+```
+
+Readable by everyone, writable in supervisor mode.
+
+@ dr::KeyboardRegisters: The keyboard controller's registers
+
+```ds
+const KeyboardRegisters: struct {
+    var ModifiersBitfield: u32                = MemoryLayout.Keyboard + 0x0000;
+    var KeyCode: u32                        = MemoryLayout.Keyboard + 0x0004;
+    var BufferCount: u32                    = MemoryLayout.Keyboard + 0x0008;    // events waiting (read-only)
+    var BufferPop: u32                        = MemoryLayout.Keyboard + 0x000C;    // a word read: the oldest event, removed
+    var BufferDropped: u32                    = MemoryLayout.Keyboard + 0x0010;    // events lost (the buffer was full)
+    var BufferControl: u32                    = MemoryLayout.Keyboard + 0x0014;    // write 1 (supervisor): emptied, BufferDropped 0
+};
+```
+
+The last event (ModifiersBitfield, KeyCode: what the keyboard interrupts read), and a buffer of the last 48 events (presses, releases, text characters), kept also while interrupts are disabled: read a word at BufferPop to take the oldest (0: none): bits 0-15 the key code (text: the character), 16-26 the modifiers, 27-28 the kind (KeyboardEventKinds): positive as an i32.
+
+@ dr::KeyboardEventKinds: A keyboard event's kind
+
+```ds
+const KeyboardEventKinds: struct {
+    var Pressed: u32                        = 1;
+    var Released: u32                        = 2;
+    var Text: u32                            = 3;
+};
+```
+
+@ dr::MouseRegisters: The mouse's registers
+
+```ds
+const MouseRegisters: struct {
+    var ID: u32                                = MemoryLayout.Mouse + 0x0000;    // read-only: MouseID
+    var Position: u32                        = MemoryLayout.Mouse + 0x0004;    // (column << 16) | row
+    var Buttons: u32                        = MemoryLayout.Mouse + 0x0008;    // the ones down (bit: MouseButtons - 1)
+    var EventCount: u32                        = MemoryLayout.Mouse + 0x000C;
+    var EventPop: u32                        = MemoryLayout.Mouse + 0x0010;
+    var EventPosition: u32                    = MemoryLayout.Mouse + 0x0014;
+    var EventsDropped: u32                    = MemoryLayout.Mouse + 0x0018;
+    var Control: u32                        = MemoryLayout.Mouse + 0x001C;    // write 1 (supervisor): emptied, EventsDropped 0
+};
+```
+
+The mouse, in characters of the screen. Its buffer is read as the keyboard's: a word at EventPop takes out the oldest event (0: none), and EventPosition is then where it was. An event: bits 0-15 the code, 16-26 the keyboard's modifiers, 27-29 the kind (MouseEventKinds).
+
+@ dr::MouseID: "MOU0"
+
+```ds
+const MouseID: u32							= 0x4D4F5530;
+```
+
+"MOU0"
+
+@ dr::MouseEventKinds: A mouse event's kind
+
+```ds
+const MouseEventKinds: struct {
+    var Pressed: u32                        = 1;            // the code: the button
+    var Released: u32                        = 2;
+    var Moved: u32                            = 3;            // the code: the buttons down
+    var Wheel: u32                            = 4;            // the code: steps, signed (> 0: up)
+};
+```
+
+@ dr::MouseButtons: The mouse's buttons
+
+```ds
+const MouseButtons: struct {
+    var Left: u32                            = 1;
+    var Right: u32                            = 2;
+    var Middle: u32                            = 3;
+};
+```
+
+@ dr::SerialRegisters: The serial port's registers
+
+```ds
+const SerialRegisters: struct {
+    var ID: u32                                = MemoryLayout.Serial + 0x0000;    // read-only: SerialID
+    var Status: u32                            = MemoryLayout.Serial + 0x0004;    // read-only: SerialStatus
+    var Control: u32                        = MemoryLayout.Serial + 0x0008;    // SerialControl
+    var RxData: u32                            = MemoryLayout.Serial + 0x000C;    // a word read: the oldest byte received, removed (none: SerialRxEmpty)
+    var RxCount: u32                        = MemoryLayout.Serial + 0x0010;    // read-only: the bytes waiting (4096 at most)
+    var TxData: u32                            = MemoryLayout.Serial + 0x0014;    // a word written: its low byte is sent
+    var Backend: u32                        = MemoryLayout.Serial + 0x0018;    // read-only: SerialBackends
+    var Name: u32                            = MemoryLayout.Serial + 0x0020;    // read-only: SerialNameSize bytes: the bound device's name, 0 terminated
+};
+```
+
+The serial port: a byte stream from (and to) what the machine config's "serial" binds to it (other/info/dragon.html#vm-serial). Words; writable in supervisor mode only.
+
+@ dr::SerialID: "SER0"
+
+```ds
+const SerialID: u32							= 0x53455230;
+```
+
+"SER0"
+
+@ dr::SerialRxEmpty: RxData's only bit when nothing was there
+
+```ds
+const SerialRxEmpty: u32					= 0x80000000;
+```
+
+RxData's only bit when nothing was there
+
+@ dr::SerialNameSize: The serial port's name's bytes: 32
+
+```ds
+const SerialNameSize: u32					= 32;
+```
+
+@ dr::SerialStatus: The serial port's Status bits
+
+```ds
+const SerialStatus: struct {
+    var RxAvailable: u32                    = 1 << 0;
+    var TxReady: u32                        = 1 << 1;
+    var RxOverflow: u32                        = 1 << 2;        // bytes were lost, the FIFO was full (until SerialControl.ClearOverflow)
+    var Bound: u32                            = 1 << 3;        // something is bound to the port
+};
+```
+
+@ dr::SerialControl: The serial port's Control bits
+
+```ds
+const SerialControl: struct {
+    var Enable: u32                            = 1 << 0;        // off (at power-on): what arrives is thrown away
+    var RxInterrupt: u32                    = 1 << 1;        // reserved (no receive interrupt yet)
+    var FlushRx: u32                        = 1 << 2;        // empties the FIFO (not kept)
+    var ClearOverflow: u32                    = 1 << 3;        // (not kept)
+};
+```
+
+@ dr::SerialBackends: What the serial port is connected to
+
+```ds
+const SerialBackends: struct {
+    var None: u32                            = 0;
+    var MidiIn: u32                            = 1;
+};
+```
+
+@ dr::NetworkRegisters: The network card's registers
+
+```ds
+const NetworkRegisters: struct {
+    var ID: u32                                = MemoryLayout.Network + 0x0000;    // read-only: NetworkID
+    var Status: u32                            = MemoryLayout.Network + 0x0004;    // read-only: NetworkStatus
+    var Command: u32                        = MemoryLayout.Network + 0x0008;    // NetworkCommands: writing it runs the command
+    var Channel: u32                        = MemoryLayout.Network + 0x000C;
+    var Address: u32                        = MemoryLayout.Network + 0x0010;
+    var Size: u32                            = MemoryLayout.Network + 0x0014;
+    var Result: u32                            = MemoryLayout.Network + 0x0018;    // read-only: an i32 (< 0: an error)
+    var Ready: u32                            = MemoryLayout.Network + 0x001C;    // read-only: bit n: channel n has a response (or failed)
+    var ChannelCount: u32                    = MemoryLayout.Network + 0x0020;    // read-only
+};
+```
+
+The network card: HTTP requests done by the host (other/info/dragon.html#vm-network). Words; writable in supervisor mode only. A command is done when the write to Command returns. The structs it reads and writes are libcore's std::net::Request and Info, the errors std::NetErrors.
+
+@ dr::NetworkID: "NET0"
+
+```ds
+const NetworkID: u32						= 0x4E455430;
+```
+
+"NET0"
+
+@ dr::NetworkStatus: The network card's Status values
+
+```ds
+const NetworkStatus: struct {
+    var On: u32                                = 1 << 0;        // the machine config turns the network on
+};
+```
+
+@ dr::NetworkCommands: The network card's commands
+
+```ds
+const NetworkCommands: struct {
+    var Open: u32                            = 1;    // Address: a Request -> the channel
+    var Info: u32                            = 2;    // Channel, Address: where the Info goes -> 0
+    var Read: u32                            = 3;    // Channel, Address, Size -> the bytes (0: the end; WouldBlock: nothing yet)
+    var Close: u32                            = 4;    // Channel -> 0
+};
+```
+
+@ dr::CryptoRegisters: The crypto device's registers
+
+```ds
+const CryptoRegisters: struct {
+    var ID: u32                                = MemoryLayout.Crypto + 0x0000;    // read-only: CryptoID
+    var Command: u32                        = MemoryLayout.Crypto + 0x0004;    // CryptoCommands: writing it runs the command
+    var Context: u32                        = MemoryLayout.Crypto + 0x0008;
+    var Address: u32                        = MemoryLayout.Crypto + 0x000C;
+    var Size: u32                            = MemoryLayout.Crypto + 0x0010;
+    var Result: u32                            = MemoryLayout.Crypto + 0x0014;    // read-only: an i32 (< 0: an error)
+    var ContextCount: u32                    = MemoryLayout.Crypto + 0x0018;    // read-only
+};
+```
+
+The crypto device: hashes and signature checks done by the host (other/info/dragon.html#vm-crypto). Words; writable in supervisor mode only. A command is done when the write to Command returns. The algorithms, the struct it reads and the sizes are libcore's std::crypto.
+
+@ dr::CryptoID: "CRY0"
+
+```ds
+const CryptoID: u32							= 0x43525930;
+```
+
+"CRY0"
+
+@ dr::CryptoCommands: The crypto device's commands
+
+```ds
+const CryptoCommands: struct {
+    var HashOpen: u32                        = 1;    // Size: the algorithm -> the context
+    var HashUpdate: u32                        = 2;    // Context, Address, Size -> the bytes taken (1 MiB at most)
+    var HashFinish: u32                        = 3;    // Context, Address: where the digest goes -> its size
+    var HashClose: u32                        = 4;    // Context -> 0
+    var Verify: u32                            = 5;    // Address: a VerifyRequest -> 0, or a CryptoErrors
+};
+```
+
+@ dr::ClipboardRegisters: The clipboard's registers
+
+```ds
+const ClipboardRegisters: struct {
+    var ID: u32                                = MemoryLayout.Clipboard + 0x0000;    // read-only: ClipboardID
+    var Status: u32                            = MemoryLayout.Clipboard + 0x0004;    // read-only: ClipboardStatus
+    var Command: u32                        = MemoryLayout.Clipboard + 0x0008;    // ClipboardCommands: writing it runs the command
+    var Address: u32                        = MemoryLayout.Clipboard + 0x000C;
+    var Size: u32                            = MemoryLayout.Clipboard + 0x0010;
+    var Offset: u32                            = MemoryLayout.Clipboard + 0x0014;
+    var Result: u32                            = MemoryLayout.Clipboard + 0x0018;    // read-only: an i32 (< 0: an error)
+};
+```
+
+The clipboard: the machine's own text, or the host's (other/info/dragon.html#vm-clipboard). Words; writable in supervisor mode only. A command is done when the write to Command returns.
+
+@ dr::ClipboardID: "CLP0"
+
+```ds
+const ClipboardID: u32						= 0x434C5030;
+```
+
+"CLP0"
+
+@ dr::ClipboardStatus: The clipboard's Status values
+
+```ds
+const ClipboardStatus: struct {
+    var Shared: u32                            = 1 << 0;        // it's the host's clipboard
+};
+```
+
+@ dr::ClipboardCommands: The clipboard's commands
+
+```ds
+const ClipboardCommands: struct {
+    var Copy: u32                            = 1;    // Address, Size: the new text -> its size
+    var Fetch: u32                            = 2;    // the text there is now (the host's, if shared) -> its size
+    var Paste: u32                            = 3;    // Address, Size, Offset -> the bytes of that text
+};
+```
+
+@ dr::SharedFolderRegisters: The shared folder's registers
+
+```ds
+const SharedFolderRegisters: struct {
+    var ID: u32                                = MemoryLayout.SharedFolder + 0x0000;    // read-only: SharedFolderID
+    var Status: u32                            = MemoryLayout.SharedFolder + 0x0004;    // read-only: SharedFolderStatus
+    var Command: u32                        = MemoryLayout.SharedFolder + 0x0008;    // SharedFolderCommands: writing it runs the command
+    var Path: u32                            = MemoryLayout.SharedFolder + 0x000C;    // a 0 terminated text's address ("/": the folder)
+    var Path2: u32                            = MemoryLayout.SharedFolder + 0x0010;
+    var Handle: u32                            = MemoryLayout.SharedFolder + 0x0014;
+    var Address: u32                        = MemoryLayout.SharedFolder + 0x0018;
+    var Size: u32                            = MemoryLayout.SharedFolder + 0x001C;
+    var Offset: u32                            = MemoryLayout.SharedFolder + 0x0020;
+    var Flags: u32                            = MemoryLayout.SharedFolder + 0x0024;
+    var Result: u32                            = MemoryLayout.SharedFolder + 0x0028;    // read-only: an i32 (< 0: an error)
+};
+```
+
+A folder of the host, as a file system (other/info/dragon.html#vm-shared). Words; writable in supervisor mode only. A command is done when the write to Command returns.
+
+@ dr::SharedFolderID: "SHF0"
+
+```ds
+const SharedFolderID: u32					= 0x53484630;
+```
+
+"SHF0"
+
+@ dr::SharedFolderStatus: The shared folder's Status values
+
+```ds
+const SharedFolderStatus: struct {
+    var Connected: u32                        = 1 << 0;        // there is a folder
+    var ReadOnly: u32                        = 1 << 1;
+};
+```
+
+@ dr::SharedFolderCommands: The shared folder's commands
+
+```ds
+const SharedFolderCommands: struct {
+    var Stat: u32                            = 1;    // Path, Address: a FileInfo -> 0
+    var Open: u32                            = 2;    // Path, Flags: OpenMode -> a handle
+    var OpenDir: u32                        = 3;    // Path -> a handle
+    var Close: u32                            = 4;    // Handle -> 0
+    var Read: u32                            = 5;    // Handle, Address, Size, Offset -> the bytes read (0: the end)
+    var Write: u32                            = 6;    // Handle, Address, Size, Offset -> the bytes written
+    var Truncate: u32                        = 7;    // Handle, Size -> 0
+    var StatHandle: u32                        = 8;    // Handle, Address: a FileInfo -> 0
+    var ReadDir: u32                        = 9;    // Handle, Offset: which entry, Address: a DirEntry -> 1, or 0 past the last
+    var MakeDir: u32                        = 10;    // Path, Flags: permissions -> 0
+    var Remove: u32                            = 11;    // Path -> 0
+    var Rename: u32                            = 12;    // Path, Path2, Flags: RenameFlags -> 0
+    var Link: u32                            = 13;    // Path, Path2: the new name -> 0
+    var SetAttributes: u32                    = 14;    // Path, Flags: Attributes, Size: permissions, Offset: Unix time -> 0
+    var StatFs: u32                            = 15;    // Address: a FsInfo -> 0
+};
+```
+
+(FileInfo, DirEntry, FsInfo, OpenMode, RenameFlags, Attributes: libcore's std::fs)
+
+@ dr::HostCallRegisters: The host call device's registers
+
+```ds
+const HostCallRegisters: struct {
+    var ID: u32                                = MemoryLayout.HostCall + 0x0000;    // read-only: HostCallID
+    var Status: u32                            = MemoryLayout.HostCall + 0x0004;    // read-only: HostCallStatus
+    var Command: u32                        = MemoryLayout.HostCall + 0x0008;    // HostCallCommands: writing it runs the command
+    var Channel: u32                        = MemoryLayout.HostCall + 0x000C;
+    var Address: u32                        = MemoryLayout.HostCall + 0x0010;
+    var Size: u32                            = MemoryLayout.HostCall + 0x0014;
+    var Result: u32                            = MemoryLayout.HostCall + 0x0018;    // read-only: an i32 (< 0: an error)
+    var Ready: u32                            = MemoryLayout.HostCall + 0x001C;    // read-only: bit n: channel n has a message (or its end)
+    var Writable: u32                        = MemoryLayout.HostCall + 0x0020;    // read-only: bit n: channel n takes a message
+    var ChannelCount: u32                    = MemoryLayout.HostCall + 0x0024;    // read-only
+    var MaxMessage: u32                        = MemoryLayout.HostCall + 0x0028;    // read-only
+};
+```
+
+Host calls: programs of the host (dsc, ...) that work for programs of the guest (other/info/dragon.html#vm-hostcall). Words; writable in supervisor mode only. A command is done when the write to Command returns. The struct it reads is libcore's std::host::Request, the errors std::HostErrors.
+
+@ dr::HostCallID: "HCL0"
+
+```ds
+const HostCallID: u32						= 0x48434C30;
+```
+
+"HCL0"
+
+@ dr::HostCallStatus: The host call device's Status values
+
+```ds
+const HostCallStatus: struct {
+    var On: u32                                = 1 << 0;        // the machine file lists services
+};
+```
+
+@ dr::HostCallCommands: The host call device's commands
+
+```ds
+const HostCallCommands: struct {
+    var Open: u32                            = 1;    // Address: a Request -> the channel
+    var Send: u32                            = 2;    // Channel, Address, Size: a message -> 0 (WouldBlock: no room yet)
+    var Receive: u32                        = 3;    // Channel, Address, Size -> the message's size (0: the end; WouldBlock: nothing yet; TooLong: Size is too small)
+    var Close: u32                            = 4;    // Channel -> 0 (the host's program is ended)
+};
+```
+
+@ dr::VGAVideoModes: The screen modes
+
+```ds
+const VGAVideoModes: struct {
+    var TextSingleColor: u8                    = 0x00;
+    var Text16Color: u8                        = 0x01;
+    var Pixels: u8                            = 0x02;        // a machine with a GPU only (gpu_available)
+};
+```
+
+`TextSingle`, `Text16Color`, `Pixels` (with a GPU).
+
+@ dr::VGATextSingleColorSignals: TextSingle: signals for the colors
+
+```ds
+const VGATextSingleColorSignals: struct {
+    var Continue: u8                         = 0x00;
+    var PrintChar: u8                        = 0x02;
+    var StoreChar: u8                        = 0x03;
+    var PrintFlushBuffer: u8                = 0x04;
+    var FlushBuffer: u8                        = 0x05;
+    var PrintBuffer: u8                        = 0x06;
+    var PrintString: u8                        = 0x07;
+    var RefreshScreen: u8                     = 0xE0;
+    var ClearScreen: u8                     = 0xE1;
+    var RedrawScreen: u8                     = 0xE2;
+};
+```
+
+@ dr::VGAText16ColorSignals: Text16: signals for the colors and palettes
+
+```ds
+const VGAText16ColorSignals: struct {
+    var Continue: u8                         = 0x00;
+    var SwapBuffers: u8                        = 0x10;
+    var WriteVRAM: u8                        = 0x11;
+    var Scroll: u8                            = 0x12;
+    var PrintString: u8                        = 0x13;
+    var CopyFrame: u8                        = 0x14;
+    var ConsolePrintString: u8                = 0x15;
+    var CopyFrameAndSwap: u8                = 0x16;
+    var SetCustomPalette: u8                = 0x17;        // colors 0 - 15 of the custom palette, and selects it
+    var SelectPalette: u8                    = 0x18;        // the palette whose ID is in VGADevice.palette
+    var SetPaletteColors: u8                = 0x19;        // text16ColorPaletteCount colors of the custom palette, from text16ColorPaletteFirst on, and selects it
+    var ForceRefreshScreen: u8                = 0xE0;
+    var ForceClearScreen: u8                = 0xE1;
+    var ForceRedrawScreen: u8                = 0xE2;
+};
+```
+
+@ dr::VGAFlags: The video card's flags
+
+```ds
+const VGAFlags: struct {
+    var DoubleBufferingEnabled: u8            = 0b00000000_00000000_00000000_00000001;
+    var DisableScreenRedraw: u8                = 0b00000000_00000000_00000000_00000010;
+};
+```
+
+@ dr::DiskMode: A disk request's mode: read or write
+
+```ds
+const DiskMode: struct {
+    var Read: u8                             = 0x00;
+    var Write: u8                             = 0x01;
+};
+```
+
+@ dr::DiskSignals: The disk controller's signals
+
+```ds
+const DiskSignals: struct {
+    var Start: u8                             = 0x00;
+    var Cancel: u8                             = 0x01;
+    var Ignore: u8                             = 0xFF;
+};
+```
+
+@ dr::DiskStatus: The disk controller's Status values
+
+```ds
+const DiskStatus: struct {
+    var Free: u8                             = 0x00;
+    var Waiting: u8                         = 0x01;
+    var Reading: u8                         = 0x02;
+};
+```
+
+@ dr::DiskRegisters: The disk controller's registers
+
+```ds
+const DiskRegisters: struct {
+    var Signal: u32                         = MemoryLayout.DiskInterface + 0x0000;
+    var Mode: u32                            = MemoryLayout.DiskInterface + 0x0001;
+    var Disk: u32                            = MemoryLayout.DiskInterface + 0x0002;
+    var DiskAddress: u32                    = MemoryLayout.DiskInterface + 0x0004;
+    var DataSize: u32                        = MemoryLayout.DiskInterface + 0x0008;
+    var MemoryAddress: u32                    = MemoryLayout.DiskInterface + 0x000C;
+    var Status: u32                            = MemoryLayout.DiskInterface + 0x0010;
+    var CurrentDisk: u32                    = MemoryLayout.DiskInterface + 0x0011;
+    var Error: u32                            = MemoryLayout.DiskInterface + 0x0012;    // DiskErrors: how the last operation ended
+    var CurrentDiskAddress: u32                = MemoryLayout.DiskInterface + 0x0014;
+    var RemainingDataSize: u32                = MemoryLayout.DiskInterface + 0x0018;
+    var CurrentMemoryAddress: u32            = MemoryLayout.DiskInterface + 0x001C;
+    var SelectedInfo: u32                    = MemoryLayout.DiskInterface + 0x0020;    // DiskInfo of the disk in Disk (dr::disk_info)
+    var SelectedSize: u32                    = MemoryLayout.DiskInterface + 0x0024;    // its bytes (dr::disk_size)
+    var BlockSize: u32                        = MemoryLayout.DiskInterface + 0x0050;
+};
+```
+
+@ dr::DiskErrors: How a disk operation ended
+
+```ds
+const DiskErrors: struct {
+    var None: u8                             = 0x00;
+    var ReadOnly: u8                         = 0x01;        // a write to a read-only disk: nothing was written
+};
+```
+
+@ dr::DiskInfo: What disk_info says of a disk: its bits
+
+```ds
+const DiskInfo: struct {
+    var Present: u32                        = 1 << 0;
+    var ReadOnly: u32                        = 1 << 1;
+};
+```

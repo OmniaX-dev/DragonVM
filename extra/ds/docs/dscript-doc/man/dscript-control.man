@@ -1,0 +1,41 @@
+name: dscript-control
+section: language
+summary: DScript: if, loops and blocks
+aliases: if, while, for, do
+see: dscript-for-in, dscript-switch, dscript-defer, dscript-errors
+---
+
+DScript's control flow statements are C's: `if` and `else`, `while`, `do ... while`, and the three-part `for` loop. On top of those there are the [[dscript-for-in|for-in loop]] over ranges, [[dscript-switch|switch]] (also as a value), [[dscript-defer|defer]], [[dscript-errors|errors]] (`throws`, `try`, `catch`), and `if constexpr`, which decides between branches while compiling.
+
+```ds
+if (n > 0) { ... } else if (n < 0) { ... } else { ... }
+while (running) { ... }
+do { ... } while (again);
+for (var i: u32 = 0; i < count; i++) { ... }
+for (auto x in 0..10) { ... }           // see for-in loops
+```
+
+
+## What can be a condition
+
+A condition can be an integer or a `bool`, a pointer (true when it isn't null), an `f32` (true when it isn't zero), or a struct that has an implicit conversion to `bool` (see [[dscript-implicit-conversions|Implicit conversions]]). As in C, there's no need to compare with zero explicitly.
+
+
+## break and continue
+
+`break` leaves the innermost loop, or the innermost `switch`. `continue` jumps to the next iteration of the innermost loop (for a `for` loop, it runs the step first). Both of them run the [[dscript-defer|defers]] and the destructors of the blocks they leave, so resources are released correctly however a loop is exited.
+
+
+## Blocks and scopes
+
+Braces make a block, and a block is also a scope: the locals declared in it exist until its closing brace, where their destructors run if they have any. The variable declared in a `for` loop's first part belongs to the loop and ends with it.
+
+
+## return
+
+`return value;` ends the sub and gives its result; `return;` ends a sub without a result. The value is computed first, and only then do the defers and destructors of the sub's blocks run, so the returned value can safely use locals that are about to be destroyed.
+
+
+## if constexpr
+
+`if constexpr (condition)` is evaluated while compiling: only the chosen branch is compiled, and the other branch isn't even checked. It's mainly used in templates, where a branch may use features that some instances don't have. See [[dscript-if-constexpr|if constexpr]].

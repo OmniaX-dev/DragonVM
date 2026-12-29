@@ -24,9 +24,10 @@ whoami
 chown
 chgrp
 
-# The manual: man, and its browser (dcurses)
+# The manual: man, and its browser (dcurses); DScript's pages (the language, libcore and libstd)
 dcurses
 man
+dscript-doc
 
 # The shell, and tools for the system
 wingsh

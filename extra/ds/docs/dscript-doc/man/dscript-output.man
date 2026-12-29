@@ -1,0 +1,55 @@
+name: dscript-output
+section: language
+summary: DScript: Output formats: DRX, --raw, --rom
+aliases: drx, --raw, --rom
+see: dscript-tools, dscript-compiling, dsc-options, dscript-static-libraries, dscript-shared-libraries, dscript-running
+---
+
+`dsc` produces three kinds of programs. The default, **DRX**, is a relocatable executable that a loader (an operating system, a boot loader, `drun`) can place anywhere in memory; it's called like a sub and returns when `main` returns. **`--raw`** produces a bare-metal binary that runs at one fixed address and halts the machine when `main` returns, for boot code and kernels. **`--rom`** is a raw binary meant to run from read-only memory, such as the BIOS.
+
+```
+dsc program.ds                                         // program.drx
+dsc kernel.ds --raw --load 0x01012000 --fixed 1024,0xFF --header KERNEL0_BOOT
+dsc bios.ds --rom --fixed 16777216,0xFF                // a 16 MB BIOS image
+```
+
+
+## DRX: relocatable programs
+
+A DRX is assembled at address 0 and carries a relocation table: the offsets of every 32-bit address in the program. A loader copies the image to its chosen base address, adds the base to the word at each relocation offset, and calls `base + entry`. The header is 32 bytes:
+
+```
+0x00  magic 'DRX1'   0x04  header size (32)   0x08  image size    0x0C  entry offset
+0x10  reloc count    0x14  reloc table offset 0x18  id (64 bits, high word first; 0: none)
+```
+
+The id identifies the build (a hash of the entry, the image and the relocations). The disassembly saved with the program has the same id, which lets the debugger find the right one wherever the program is loaded. A program that links shared libraries is a **DRX2**, which adds a table of the libraries to load and the symbols to fill in; see [[dscript-shared-libraries|Shared libraries]].
+
+
+## Starting a DRX
+
+The loader calls the entry with the program's arguments, or with none:
+
+```
+push argc        // the number of arguments (argv[0] is the program itself, by convention)
+push argv        // string*: argc strings, then null
+push 2
+call base + entry
+```
+
+or `push 0` then `call base + entry` when there are no arguments. The program's start code runs the global initializers and constructors, then calls `main`, passing `argc` and `argv` if `main` takes them (`0` and `null` when the program was called without arguments). `main`'s value is returned in the `RV` register.
+
+
+## --raw: bare-metal binaries
+
+A raw binary is assembled for a fixed address, given with `--load <address>` (by default `0x01010000`, the start of RAM), and is started by jumping to its first byte. When `main` returns, it halts the machine with `hlt`, since there's nobody to return to; `main(argc, argv)` always receives `0` and `null`. `--fixed <size>,<fill>` pads the binary to exactly that size with a fill byte (useful for disk sectors or ROM images), and `--header <name>` adds one of the machine's known headers, such as `KERNEL0_BOOT`, which the BIOS checks before booting. Libraries are linked into raw binaries too, before the padding.
+
+
+## --rom: programs in ROM
+
+`--rom` builds a raw binary, loaded at `0x00000000` unless `--load` says otherwise, for code that runs from read-only memory. Since nothing stored in the program can be written there, everything that would write into the program is an error: in practice, every global `var`. What remains is ROM-safe: constants, string constants, constant arrays, string literals and code. Changing state goes on the stack (locals) or in RAM through pointers (`var state: State* = cast<State*>(0x01010000);`). `__ROM__` is defined, so shared code can adapt. Low blocks and writes through pointers into the program's own data aren't checked.
+
+
+## The generated code
+
+For those reading the machine code: arguments are pushed left to right as 32-bit slots, followed by their count, and the machine's `call` saves the registers and the stack frame (`ret` restores them). Parameter `i` is at `PP - 4 * i`, locals are at negative offsets from `FP`, and the result is returned in `RV`. Registers R1 to R16 hold an expression's temporaries, R17 to R20 are scratch registers, and S1 and S2 carry the DScript variables used in low blocks. A program starts with a jump over its data to the start code, followed by the top-level low blocks, the subs, and the few runtime helpers it uses.

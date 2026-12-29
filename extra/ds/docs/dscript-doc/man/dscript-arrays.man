@@ -1,0 +1,50 @@
+name: dscript-arrays
+section: language
+summary: DScript: Arrays and initializers
+aliases: initializers
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases
+---
+
+An array `T[N]` holds `N` values of type `T` next to each other in memory. Elements are reached with `a[i]`, counting from zero, and an array converts to a pointer to its first element wherever a pointer is expected, so arrays and pointers work together the way they do in C.
+
+```ds
+var a: i32[5] = { 1, 2, 3 };            // the remaining elements are 0
+var grid: u8[4][8];                     // 4 rows of u8[8]
+var name: u8[16] = "text";
+var primes: u16[] = { 2, 3, 5 };        // 3 elements, counted from the value
+sizeof(a)                               // 20 bytes
+```
+
+
+## Initializer lists
+
+A list in braces initializes arrays and structs, and lists can be nested for arrays of structs or structs containing other structs:
+
+```ds
+var p: Point = { 10, 20 };
+var q: Point = { 5 };                   // q.y gets its default value
+var r: Rect = { { 1, 2 }, { 5, 6 } };
+var rows: Point[2] = { { 1, 2 }, { 3, 4 } };
+```
+
+Values are taken in order. Elements or fields that the list doesn't mention get their default value if they have one, or zero. Outside a struct, a list can only set the fields that come before the struct's first private field, so private state can't be set from outside.
+
+
+## Strings in arrays
+
+A string literal can initialize an array of `u8` or `i8`: `var buf: u8[16] = "text";` copies the text and fills the rest with zeros. The text must fit; the terminating zero may be left out only when the text fills the array exactly. With `u8[]`, the array is sized to fit the text and its zero.
+
+
+## Multidimensional arrays
+
+`u8[4][8]` is an array of 4 elements, each of which is a `u8[8]`. Sizes read from left to right in the declaration, and `grid[2][5]` is the sixth element of the third row. The total size is the product of the sizes times the element size.
+
+
+## Arrays and subs
+
+Arrays are passed to subs as pointers: a parameter is written `var a: i32*` (with the length passed separately if the sub needs it), and an array argument converts to that pointer automatically. Arrays can't be assigned as a whole either. Structs behave differently: they're passed and assigned by value. If you need to pass an array by value, wrap it in a struct. See [[dscript-struct-values|Structs by value]].
+
+
+## Looping over arrays
+
+`for (auto v in values)` goes through every element of an array, and `for (ref v in values)` makes `v` each element itself so the loop can change them. See [[dscript-for-in|for-in loops]].

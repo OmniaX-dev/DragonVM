@@ -1,0 +1,542 @@
+name: dcurses-own
+section: library
+summary: dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+see: dcurses, dcurses-layout, dcurses-lists, dcurses-themes
+---
+
+# Widgets of your own
+
+A new kind of widget extends [[dcurses::Widget]]. It has to say how it's drawn; the rest is there if you need it:
+
+```ds
+class Lamp ex dcurses::Widget {
+    readonly var on: bool = false;
+
+    override sub draw(var canvas: ref dcurses::Canvas) {
+        canvas.clear(on ? dcurses::ThemeColors.Warning : dcurses::ThemeColors.Track);
+    }
+    override sub wanted_width() -> i32 { return 4; }
+    override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+        if (e.kind != dcurses::MouseKinds.Pressed)
+            return false;
+        on = not on;
+        this->invalidate();                                 // draw it again
+        m_on_change.call();                                 // what on_change() set
+        return true;                                        // it was for this widget
+    }
+}
+```
+
+| To override | |
+|---|---|
+| `draw(canvas)` | all of it; the canvas starts at the widget's corner and nothing gets out of its area |
+| `wanted_width()`, `wanted_height(width)` | its automatic size; -1: all there is |
+| `can_focus()` | `true`: Tab and clicks give it the keyboard |
+| `on_key(event)` | a key was pressed; `false` when it isn't for this widget: its panel gets it, then the shortcuts |
+| `on_text(character)`, `takes_text()` | for what is typed; `takes_text() == true`: letters aren't shortcuts while it has the keyboard |
+| `on_mouse(event)` | `x`, `y` in the widget; whoever takes `Pressed` gets `Dragged` and `Released` too, wherever the mouse is; `clicks` is 2 for a double click |
+| `on_focus(focused)`, `layout()` | it got or lost the keyboard; its size has changed |
+
+Call `invalidate()` after a change, or `content_changed()` if the widget may want another size now. A list whose rows come from somewhere else extends [[dcurses::RowList]] instead.
+
+`std::new<T>(a, b)` hands its arguments on as constants: a constructor that needs something it can change takes a pointer.
+
+# Widget
+
+@ dcurses::Widget: Everything on the screen
+
+```ds
+abstract class Widget friend App, Panel, Window {
+    prot var m_parent: Widget* = null;
+    prot var m_area: Rect; // where it is on the screen
+    prot var m_clip: Rect; // the part of it that can be seen
+    prot var m_place: Rect; // in a panel with the layout Free
+    prot var m_width: Size;
+    prot var m_height: Size;
+    prot var m_align: Align = Align.Start;
+    prot var m_visible: bool = true;
+    prot var m_enabled: bool = true;
+    prot var m_dirty: bool = true;
+    prot var m_frame_dirty: bool = false; // (a panel: only its border)
+    prot var m_wanted_w: i32 = -1;
+    prot var m_wanted_h: i32 = -1;
+    prot var m_on_change: Handler;
+    prot var m_on_activate: Handler;
+    sub del();
+};
+```
+
+A widget of your own overrides `draw` and what else it needs ([[dcurses-own]]).
+
+@ dcurses::Widget::draw: Draws it
+
+```ds
+pure sub draw(var canvas: ref Canvas)
+```
+
+All of it. The canvas starts at its corner, and nothing gets out of its area.
+
+@ dcurses::Widget::wanted_width: The width it would like
+
+```ds
+virt sub wanted_width() -> i32
+```
+
+The size it would like (-1: whatever there is). Used when its size is automatic.
+
+@ dcurses::Widget::wanted_height: The height it would like for a width
+
+```ds
+virt sub wanted_height(var width: i32) -> i32
+```
+
+Whatever there is: -1.
+
+@ dcurses::Widget::fills_width: Whether it takes all of its panel's width
+
+```ds
+virt sub fills_width() -> bool
+```
+
+false: with an automatic size it is only as wide as it wants, not as its panel.
+
+@ dcurses::Widget::can_focus: Whether it takes the keyboard
+
+```ds
+virt sub can_focus() -> bool
+```
+
+`true`: Tab and clicks give it the keyboard.
+
+@ dcurses::Widget::takes_text: Whether letters are text for it, not shortcuts
+
+```ds
+virt sub takes_text() -> bool
+```
+
+true: letters are text for it, not shortcuts, while it has the keyboard.
+
+@ dcurses::Widget::on_key: A key was pressed
+
+```ds
+virt sub on_key(var e: const ref std::InputEvent) -> bool
+```
+
+A key was pressed (e.code: std::data::KeyCodes). true: that was for it; false: its panel, then the shortcuts, may use it.
+
+@ dcurses::Widget::on_text: A character was typed
+
+```ds
+virt sub on_text(var c: u8) -> bool
+```
+
+@ dcurses::Widget::on_mouse: What the mouse did
+
+```ds
+virt sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+`true`: it was for this widget. Whoever takes `Pressed` gets `Dragged` and `Released` too, wherever the mouse is.
+
+@ dcurses::Widget::on_focus: It got the keyboard, or lost it
+
+```ds
+virt sub on_focus(var focused: bool)
+```
+
+@ dcurses::Widget::layout: Its place has changed
+
+```ds
+virt sub layout()
+```
+
+@ dcurses::Widget::child_count: How many widgets it holds
+
+```ds
+virt sub child_count() -> u32
+```
+
+A panel's.
+
+@ dcurses::Widget::child: A widget it holds
+
+```ds
+virt sub child(var i: u32) -> Widget*
+```
+
+@ dcurses::Widget::draw_frame: Draws its border
+
+```ds
+virt sub draw_frame(var canvas: ref Canvas)
+```
+
+A panel's.
+
+@ dcurses::Widget::claims: Whether a press here is for the panel itself
+
+```ds
+virt sub claims(var x: i32, var y: i32) -> bool
+```
+
+(true: a press here is for the panel itself, not for what it holds)
+
+@ dcurses::Widget::background: The color behind it
+
+```ds
+virt readonly sub background() -> u32
+```
+
+@ dcurses::Widget::reveal: Scrolls so that this part of the screen can be seen
+
+```ds
+virt sub reveal(var area: const ref Rect)
+```
+
+@ dcurses::Widget::set_width: Its width in its panel
+
+```ds
+sub set_width(var width: Size)
+```
+
+[[dcurses::Size]].
+
+@ dcurses::Widget::set_height: Its height in its panel
+
+```ds
+sub set_height(var height: Size)
+```
+
+[[dcurses::Size]].
+
+@ dcurses::Widget::set_size: Its width and height in its panel
+
+```ds
+sub set_size(var width: Size, var height: Size)
+```
+
+@ dcurses::Widget::set_align: Where it goes in its panel, when it doesn't take all the room (in rows: left, center...
+
+```ds
+sub set_align(var align: Align)
+```
+
+Where it goes in its panel, when it doesn't take all the room (in rows: left, center or right).
+
+@ dcurses::Widget::place: Its place in a panel with the layout Free
+
+```ds
+sub place(var x: i32, var y: i32, var width: i32 = 0, var height: i32 = 0)
+```
+
+In a panel with the layout Free: its place there. (A width or a height of 0: what it wants.)
+
+@ dcurses::Widget::area: Where it is on the screen
+
+```ds
+readonly inline sub area() -> const ref Rect
+```
+
+(on the screen)
+
+@ dcurses::Widget::width: Its width, on the screen
+
+```ds
+readonly inline sub width() -> i32
+```
+
+@ dcurses::Widget::height: Its height, on the screen
+
+```ds
+readonly inline sub height() -> i32
+```
+
+@ dcurses::Widget::set_visible: Shows it, or hides it
+
+```ds
+sub set_visible(var visible: bool)
+```
+
+Hidden, it takes no room.
+
+@ dcurses::Widget::is_visible: Whether it is shown
+
+```ds
+readonly inline sub is_visible() -> bool
+```
+
+@ dcurses::Widget::set_enabled: Whether it can be used
+
+```ds
+sub set_enabled(var enabled: bool)
+```
+
+A panel: all that's in it. Not enabled is pale.
+
+@ dcurses::Widget::is_enabled: Whether it can be used
+
+```ds
+readonly sub is_enabled() -> bool
+```
+
+Its panels too.
+
+@ dcurses::Widget::parent: The panel it is in
+
+```ds
+readonly inline sub parent() -> Widget*
+```
+
+@ dcurses::Widget::has_focus: Whether it has the keyboard
+
+```ds
+readonly inline sub has_focus() -> bool
+```
+
+@ dcurses::Widget::is_hovered: Whether the mouse is over it
+
+```ds
+readonly inline sub is_hovered() -> bool
+```
+
+@ dcurses::Widget::contains_focus: It, or something in it, has the keyboard
+
+```ds
+readonly sub contains_focus() -> bool
+```
+
+@ dcurses::Widget::focus: Takes the keyboard
+
+```ds
+sub focus()
+```
+
+(Only for what is on the screen: in a window that isn't open yet, set_first_focus says where it starts.)
+
+@ dcurses::Widget::invalidate: Draws it again
+
+```ds
+sub invalidate()
+```
+
+Draw it again. (From any thread.)
+
+@ dcurses::Widget::request_layout: Sizes have changed: everything finds its place again
+
+```ds
+sub request_layout()
+```
+
+Sizes have changed: everything finds its place again, and is drawn. (From any thread.)
+
+@ dcurses::Widget::content_changed: What it shows has changed
+
+```ds
+sub content_changed()
+```
+
+What it shows has changed: draws it again, in a new place if it wants another size now.
+
+@ dcurses::Widget::on_change: Its value has changed (by the user)
+
+```ds
+sub on_change(var target: ref T, var handler: sub(ref T))
+sub on_change(var target: ref T, var handler: sub(T*))
+```
+
+@ dcurses::Widget::on_activate: It was used
+
+```ds
+sub on_activate(var target: ref T, var handler: sub(ref T))
+sub on_activate(var target: ref T, var handler: sub(T*))
+```
+
+It was used: a button was clicked, a row chosen with Enter or a double click.
+
+@ dcurses::Widget::mark_frames: Its panels' borders are drawn again
+
+```ds
+prot sub mark_frames()
+```
+
+For subclasses.
+
+@ dcurses::Widget::set_area: Its place on the screen, and what of it is seen
+
+```ds
+prot sub set_area(var area: const ref Rect, var clip: const ref Rect)
+```
+
+The panel's layout calls it.
+
+@ dcurses::Widget::text_color: Its text color: pale when not enabled
+
+```ds
+prot readonly sub text_color(var color: u32 = ThemeColors.Text) -> u32
+```
+
+Its text, and what is behind it: not enabled is pale.
+
+For subclasses.
+
+@ dcurses::MouseKinds: What the mouse did
+
+```ds
+enum MouseKinds: u8 {
+    Pressed,
+    Released,        // (goes to the widget that got Pressed, wherever the mouse is now)
+    Dragged,        // moved with a button down: also to that widget
+    Moved,            // over the widget
+    Left,            // not over it any more
+    Wheel
+};
+```
+
+# MouseEvent
+
+@ dcurses::MouseEvent: What the mouse did, in the widget
+
+```ds
+struct MouseEvent {
+    var kind: MouseKinds;
+    var button: u32; // std::MouseButtons
+    var x: i32; // in the widget: 0, 0 is its corner
+    var y: i32;
+    var steps: i32; // Wheel: > 0 up
+    var clicks: u32; // Pressed: 2 for a double click, 3, ...
+    var modifiers: u32; // std::KeyModifiers
+};
+```
+
+`x`, `y`: 0, 0 is its corner.
+
+# Canvas
+
+@ dcurses::Canvas: Where a widget draws
+
+```ds
+struct Canvas friend App {
+};
+```
+
+It starts at the widget's corner, and nothing gets out of its area. Colors are the screen's 256 or [[dcurses::ThemeColors]].
+
+@ dcurses::Canvas::width: Its width
+
+```ds
+readonly inline sub width() -> i32
+```
+
+@ dcurses::Canvas::height: Its height
+
+```ds
+readonly inline sub height() -> i32
+```
+
+@ dcurses::Canvas::is_joining: Whether lines join those already there
+
+```ds
+readonly inline sub is_joining() -> bool
+```
+
+While a joined panel's borders are drawn: a line meeting another becomes a corner or a crossing.
+
+@ dcurses::Canvas::put: One character, with its colors
+
+```ds
+sub put(var x: i32, var y: i32, var c: u8, var fg: u32, var bg: u32)
+```
+
+@ dcurses::Canvas::tint: Only the colors of what is there
+
+```ds
+sub tint(var x: i32, var y: i32, var width: i32, var fg: u32, var bg: u32)
+```
+
+@ dcurses::Canvas::fill: A rectangle of one character
+
+```ds
+sub fill(var x: i32, var y: i32, var width: i32, var height: i32, var bg: u32, var c: u8 = ' ', var fg: u32 = 0)
+```
+
+A space by default: a background.
+
+@ dcurses::Canvas::clear: All of it, one background
+
+```ds
+inline sub clear(var bg: u32)
+```
+
+@ dcurses::Canvas::text: Text from x on, at most width characters (-1: to the end of the area)
+
+```ds
+sub text(var x: i32, var y: i32, var text: const ref std::String, var fg: u32, var bg: u32, var width: i32 = -1) -> i32
+```
+
+A text that doesn't fit ends with "..", if there is room for that. How many columns it took.
+
+@ dcurses::Canvas::text_aligned: The same, in the middle or at the end of width columns
+
+```ds
+sub text_aligned(var x: i32, var y: i32, var width: i32, var text: const ref std::String, var align: Align, var fg: u32, var bg: u32)
+```
+
+@ dcurses::Canvas::frame: A border around a part of the area
+
+```ds
+sub frame(var x: i32, var y: i32, var width: i32, var height: i32, var style: Borders, var fg: u32, var bg: u32)
+```
+
+In a panel whose borders are joined it becomes one with the lines that are there.
+
+@ dcurses::Canvas::line: A line from side to side, or from top to bottom, that joins the border at both ends
+
+```ds
+sub line(var x: i32, var y: i32, var length: i32, var vertical: bool, var style: Borders, var fg: u32, var bg: u32)
+```
+
+@ dcurses::Canvas::scroll_bar: A scroll bar in a column
+
+```ds
+sub scroll_bar(var x: i32, var y: i32, var height: i32, var total: i32, var shown: i32, var top: i32, var bg: u32, var active: bool = false)
+```
+
+A scroll bar in a column: total rows, of which shown can be seen, the first one top.
+
+@ dcurses::Canvas::shade: A shadow under something
+
+```ds
+sub shade(var x: i32, var y: i32, var width: i32, var height: i32)
+```
+
+A shadow under something: what is there is still seen, but dark.
+
+@ dcurses::Symbols: Characters by name: checks, blocks, arrows, lines (code page 437)
+
+```ds
+const Symbols: struct {
+    var Bullet: u8 = 0x07;
+    var Circle: u8 = 0x09;
+    var Right: u8 = 0x10;
+    var Left: u8 = 0x11;
+    var ArrowUp: u8 = 0x18;
+    var ArrowDown: u8 = 0x19;
+    var ArrowRight: u8 = 0x1A;
+    var ArrowLeft: u8 = 0x1B;
+    var Up: u8 = 0x1E;
+    var Down: u8 = 0x1F;
+    var Light: u8 = 0xB0;            // shades
+    var Medium: u8 = 0xB1;
+    var Dark: u8 = 0xB2;
+    var Full: u8 = 0xDB;            // blocks
+    var LowerHalf: u8 = 0xDC;
+    var LeftHalf: u8 = 0xDD;
+    var RightHalf: u8 = 0xDE;
+    var UpperHalf: u8 = 0xDF;
+    var Menu: u8 = 0xF0;
+    var Dot: u8 = 0xFA;
+    var Check: u8 = 0xFB;
+    var Square: u8 = 0xFE;
+};
+```
+
+Characters that say more than letters (the screen's font is code page 437).

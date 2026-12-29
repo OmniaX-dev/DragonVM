@@ -1,0 +1,115 @@
+name: libcore-text
+section: library
+summary: libcore's zero-terminated strings and numbers as text: strlen, strcmp, itoa, atoi, ftoa, format_size
+aliases: strlen, strcmp, itoa, atoi, c-strings
+see: std::String, std::format, std::data, std::int64
+---
+
+# Zero-terminated strings
+
+A `string` is a `const u8*`: zero-terminated bytes, as C's ([[dscript-types]]). These are libcore's subs for them; [[std::String]] owns its text and has many more.
+
+@ std::strlen: A string's length
+
+```ds
+sub strlen(var s: string) -> u32
+```
+
+The bytes before its 0.
+
+@ std::strcmp: Compares two strings
+
+```ds
+sub strcmp(var a: string, var b: string) -> i32
+```
+
+0: the same text. Less than 0: `a` comes first (its first byte that differs is smaller); more than 0: `b` does.
+
+@ std::strcpy: Copies a string into a buffer
+
+```ds
+sub strcpy(var dst: u8*, var src: string) -> u8*
+```
+
+With its 0; returns `dst`. The buffer must be big enough: nothing is checked.
+
+@ std::isprint: Whether a character is printable ASCII
+
+```ds
+inline sub isprint(var c: u32) -> bool
+```
+
+From `' '` (0x20) to `'~'` (0x7E).
+
+# Numbers as text
+
+The buffers are the caller's, so these work anywhere (a kernel, a BIOS) and allocate nothing.
+
+@ std::itoa: An integer as text
+
+```ds
+sub itoa(var value: i32, var result: u8*, var base: i32 = 10) -> u8*
+sub utoa(var value: u32, var result: u8*, var base: i32 = 10) -> u8*
+```
+
+In a base from 2 to 36 (digits after 9 are small letters), with a `-` for a negative `itoa`. Returns `result`. `result` needs 34 bytes in base 2, 12 in base 10. Another base writes `""`.
+
+```ds
+var text: u8[12];
+std::out.println(std::itoa(-42, &text[0]));       // -42
+std::out.println(std::utoa(255, &text[0], 16));   // ff
+```
+
+@ std::utoa: An unsigned integer as text
+
+See [[std::itoa]]: `result` needs up to 33 bytes in base 2, 11 in base 10.
+
+@ std::ftoa: An f32 as text
+
+```ds
+sub ftoa(var value: f32, var result: u8*, var decimals: u32 = 6) -> u8*
+```
+
+With `decimals` digits after the point (0 to 9, rounded): `-12.500000`. From 1e9 on, in scientific notation: `1.234568e+12`. Also `inf`, `-inf`, `nan` (and `-0.000000`). `result` needs 24 bytes. An `f32` has about 7 significant digits (and this is computed in `f32`): the digits after those aren't meaningful.
+
+@ std::atou: Text to an unsigned integer
+
+```ds
+sub atou(var text: string, var out: u32*, var base: i32 = 10) -> bool
+sub atoi(var text: string, var out: i32*, var base: i32 = 10) -> bool
+sub atof(var text: string, var out: f32*) -> bool
+```
+
+The opposites of `utoa`, `itoa` and `ftoa`. `true` when the whole text is the number (spaces before and after are allowed): `*out` then has it. `false` when it isn't a number, or (`atou`, `atoi`) it doesn't fit: `*out` stays as it was.
+
+`base`: 2 to 36, or 0 to take it from a prefix (`0x` hex, `0b` binary, `0o` octal, otherwise decimal). Base 16 takes a `0x` too.
+
+| Sub | Takes |
+|---|---|
+| `atou` | `4096`, `0x1000`, `  12 ` (no sign) |
+| `atoi` | `-12`, `+7`, `-0x80000000` (-2147483648 to 2147483647) |
+| `atof` | `3.5`, `-0.25`, `.5`, `2.`, `1e9`, `1.5E-3`, `inf`, `-inf`, `nan` (what `ftoa` writes); too big is `inf`, too small 0 |
+
+```ds
+var port: u32;
+if (not std::atou(argv[1], &port) or port > 65535) {
+    std::err.println("not a port");
+    return 2;
+}
+```
+
+@ std::atoi: Text to an integer
+
+See [[std::atou]].
+
+@ std::atof: Text to an f32
+
+See [[std::atou]]. Computed in `f32` (about 7 significant digits).
+
+@ std::format_size: A size in bytes as text: 1.5 MiB
+
+```ds
+sub format_size(var bytes: u32, var out: u8*, var skipUnit: bool = false, var forceUnit: i32 = -1) -> i32
+```
+
+In the largest unit it reaches (B, KiB, MiB, GiB), with one decimal above bytes: `512 B`, `1.5 KiB`, `3.0 MiB`. `skipUnit`: without the unit. `forceUnit` 0 to 3: in that unit (B, KiB, MiB, GiB). Returns the text's length; `out` needs 16 bytes.

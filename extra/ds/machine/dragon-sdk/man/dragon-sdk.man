@@ -1,0 +1,384 @@
+name: dragon-sdk
+section: library
+summary: The SDK for code on the bare machine (the BIOS, Drake, the kernel): the hardware, the BIOS's services, the heap
+aliases: dr, sdk
+see: dr-registers, dr-interrupts, dr-cpu, dr-video, dr-dpt, dr-programs, dr-fs, dr-dfs, libcore, libstd
+---
+
+# dragon-sdk
+
+The dragon-sdk is the library for code that runs **on the bare machine, in supervisor mode**: the BIOS, Drake, the kernel, and your own experiments. Everything is in namespace `dr`. Programs of DragonOS can't use most of it, since the hardware is closed to them: they have [[libstd]]. It brings [[libcore]] with it.
+
+```ds
+#import("dragon-sdk")
+
+sub main() -> i32 {
+    dr::TextSingle::println("Hello from the machine itself");
+    dr::time_sleep(1000);
+    return 0;
+}
+sub __assert_fail(var file: string, var line: u32, var condition: string, var message: string) {
+    dr::assert_fail_halt(file, line, condition, message);
+}
+```
+
+The second sub is only needed if something uses `assert`: the SDK doesn't decide what should happen then.
+
+## In DragonOS
+
+`arc -i dragon-sdk` puts the SDK in `/lib`, next to libcore, and `dsc` finds it there. Then the BIOS, Drake and the kernel compile in DragonOS, with the same options as the build, and come out the same, byte for byte. Their sources can be in the host's folder:
+
+```sh
+cd /mnt/host/extra/ds
+dsc dragon-os/main.ds -o /home/kernel.bin --arch dragon1
+dsc machine/drake/entry.ds -o /home/drake.drx -O --arch dragon1
+dsc machine/bios/entry.ds -o /mnt/host/bios.bin -O --raw --load 0x0 --fixed 16777216,0xFF --rom --arch dragon1
+```
+
+Their source packages do the same: `arc -i --source kernel` builds the kernel and installs it. The BIOS is a package too, `bios`: `sudo flash /boot/firmware/bios.bin` flashes it ([[flash]]).
+
+| Page | File | |
+|---|---|---|
+| [[dr-registers]] | `dragon.ds` | the machine's registers and constants |
+| this page | `hardware.ds`, `heap.ds`, `assert.ds` | time, random numbers, CMOS, the screen mode, disks, the heap |
+| [[dr-interrupts]] | `int.ds` | interrupts, and the BIOS's services |
+| [[dr-cpu]] | `cpu.ds`, `smp.ds` | faults, user mode, memory protection, stacks; several cores |
+| [[dr-video]] | `print.ds`, `gpu.ds` | text output; the GPU's ring |
+| [[dr-dpt]] | `dpt.ds`, `bootcfg.ds` | the partition table; the boot configuration files |
+| [[dr-programs]] | `drx.ds`, `dyn.ds` | loading programs and libraries |
+| [[dr-fs]] | `file.ds` | files and directories, for a kernel or a boot loader |
+| [[dr-dfs]] | `dfs.ds` | the file system itself |
+
+> **In ROM.** The SDK has no global variables that it writes, because the BIOS uses it too, and the BIOS can't write to itself. Where it keeps something, it's in memory that you give it, or in the CMOS.
+
+# The hardware
+
+```ds
+var start: u32 = dr::time_get_cycles();
+work();
+std::debug_printf("{} cycles\n", dr::time_get_cycles() - start);
+```
+
+# The heap
+
+[[dr::Heap]] is libcore's heap ([[std::memory]]) with one addition: in supervisor mode, each operation runs with interrupts disabled, so that a handler can allocate memory too.
+
+```ds
+var heap: dr::Heap* = dr::Heap::create(cast<u8*>(0x01800000), 4 * 1024 * 1024);
+var p: u8* = heap->alloc(100);
+heap->free(p);
+```
+
+There's always one heap that everybody can find, because its address is in the CMOS: the system heap. The BIOS makes the first: 4 MiB below the boot stack. [[dr::bios_alloc]] and `dr::bios_free` use it, and so do the parts of the SDK that need memory. A kernel can replace it with [[dr::set_system_heap]].
+
+`bios_alloc` goes through a BIOS interrupt, and an `int` does nothing while interrupts are disabled in supervisor mode: it then returns null. Inside an `atomic` block or a handler, call the heap directly.
+
+libcore's containers take an allocator; [[dr::SystemAllocator]] uses the system heap:
+
+```ds
+var names: std::BasicVector<std::BasicString<dr::SystemAllocator>, dr::SystemAllocator>;
+```
+
+# Reference: assert.ds
+
+@ dr::assert_fail_halt: Prints "Assertion failed: <condition> (<file>:<line>): <message>" to the host's...
+
+```ds
+sub assert_fail_halt(var file: string, var line: u32, var condition: string, var message: string)
+```
+
+Prints "Assertion failed: <condition> (<file>:<line>): <message>" to the host's terminal (debug_print: it doesn't need the VGA stack) and stops the machine; with dsc -g, ddb stops first at the debug_break.
+
+# Reference: hardware.ds
+
+@ dr::VGADevice: The video card's registers, as a struct
+
+```ds
+struct VGADevice {
+    var mode: u8;
+    var clearColor: u8;
+    var palette: u8;
+    var signal: u8;
+    var textSingleColorChar: u8;
+    var textSingleColorInverted: u8;
+    var __padding0: u8[2];
+    var textSingleColorBufferStringAddr: u32;
+    var __padding1: u8[24];
+    var text16ColorCustomPaletteAddr: u32;
+    var text16ColorConsoleAddr: u32;
+    var text16ColorClearSoftwareBufferAddr: u32;
+    var text16ColorBufferStringAddr: u32;
+    var text16ColorBufferStringCellAddr: u32;
+    var text16ColorFrameAddr: u32;
+    var text16ColorFrameSize: u32;
+    var text16ColorFrameYOffset: u32;
+    var text16ColorPaletteFirst: u32;
+    var text16ColorPaletteCount: u32;
+    var __padding2: u8[48];
+    var flags: u32;
+    var text16MemoryController: struct {
+    var x: u32;
+    var y: u32;
+    var character: u8;
+    var background: u8;
+    var foreground: u8;
+    var __padding3: u8[117];
+};
+```
+
+@ dr::get_boot_disk: The disk the machine started from
+
+```ds
+sub get_boot_disk() -> u8
+```
+
+The disk the machine started from: the CMOS's BootDisk, or another one if that had nothing to start (the BIOS then takes the first disk that has). Before the BIOS has chosen: BootDisk.
+
+@ dr::disk_info: What there is of the machine's disk number disk (DiskInfo; 0: there is no such disk),...
+
+```ds
+sub disk_info(var disk: u8) -> u32
+```
+
+What there is of the machine's disk number disk (DiskInfo; 0: there is no such disk), and its size in bytes. Supervisor mode only. Look before using a disk that may not be there: an access to a missing disk, or past its end, stops the machine.
+
+@ dr::disk_size: A disk's size in bytes
+
+```ds
+sub disk_size(var disk: u8) -> u32
+```
+
+0: there is none.
+
+@ dr::cpu_halt: hlt: until the next interrupt
+
+```ds
+sub cpu_halt()
+```
+
+@ dr::vga_get_device: The video card's registers, as a struct
+
+```ds
+inline sub vga_get_device() -> VGADevice*
+```
+
+@ dr::vga_is_valid_video_mode: Whether the card has a mode
+
+```ds
+inline sub vga_is_valid_video_mode(var mode: u8) -> bool
+```
+
+`Pixels` only with a GPU.
+
+@ dr::vga_get_video_mode: The screen mode
+
+```ds
+inline sub vga_get_video_mode() -> u8
+```
+
+[[dr::VGAVideoModes]].
+
+@ dr::vga_set_video_mode: Changes the screen mode
+
+```ds
+inline sub vga_set_video_mode(var mode: u8)
+```
+
+@ dr::vga_is_text16: Whether the screen is in Text16
+
+```ds
+inline sub vga_is_text16() -> bool
+```
+
+@ dr::vga_is_textSingle: Whether the screen is in TextSingle
+
+```ds
+inline sub vga_is_textSingle() -> bool
+```
+
+@ dr::vga_enable_double_buffering: Double buffering, or not
+
+```ds
+inline sub vga_enable_double_buffering(var enable: bool = true)
+```
+
+What is drawn is seen when the buffers are swapped.
+
+@ dr::read_cmos: A CMOS register
+
+```ds
+inline sub read_cmos(var addr: u32) -> u32
+```
+
+With [[dr::CMOSRegisters]]. They're kept: a machine has them between runs.
+
+@ dr::write_cmos: Writes a CMOS register
+
+```ds
+inline sub write_cmos(var addr: u32, var value: u32)
+```
+
+Supervisor mode only.
+
+@ dr::set_interrupt_interval: The Timer interrupt (HardwareInterrupts.Timer) every ms milliseconds of the timer's...
+
+```ds
+inline sub set_interrupt_interval(var ms: u32)
+```
+
+The Timer interrupt (HardwareInterrupts.Timer) every ms milliseconds of the timer's time (0: off), e.g. a kernel's scheduler tick. A tick is skipped while its previous handler is still running. Supervisor mode only.
+
+@ dr::time_get_millis: Milliseconds since the machine started
+
+```ds
+inline sub time_get_millis() -> u32
+```
+
+@ dr::time_get_cycles: The CPU's cycles, the low 32 bits
+
+```ds
+inline sub time_get_cycles() -> u32
+```
+
+For measuring short pieces of code.
+
+@ dr::time_get_unix: Seconds since 1970, UTC
+
+```ds
+inline sub time_get_unix() -> u32
+```
+
+@ dr::time_sleep: Waits ms milliseconds, by the timer
+
+```ds
+sub time_sleep(var ms: i32)
+```
+
+Waits ms milliseconds, by the timer: right at any clock speed (also uncapped). Interrupts keep running meanwhile (their handlers' time counts as part of the wait).
+
+@ dr::random_get_next_int: A random number, 31 bits
+
+```ds
+inline sub random_get_next_int() -> i32
+```
+
+@ dr::random_get_next_float: A random f32 in [0, 1)
+
+```ds
+sub random_get_next_float() -> f32
+```
+
+@ dr::random_set_seed: The same numbers every time
+
+```ds
+inline sub random_set_seed(var seed: u32)
+```
+
+For the generator of random_get_next_int and _float.
+
+@ dr::random_get_entropy: 32 bits of the host's entropy (a good seed: not affected by random_set_seed)
+
+```ds
+inline sub random_get_entropy() -> u32
+```
+
+@ dr::bios_alloc: The system heap through the BIOS (int 0x20)
+
+```ds
+inline sub bios_alloc(var size: u32) -> void*
+```
+
+The system heap through the BIOS (int 0x20): CMOS HeapStart's dr::Heap (the BIOS's, or the kernel's after dr::set_system_heap). Null / false: no room / not the heap's. A kernel calls its heap directly where it can (int does nothing in supervisor mode while interrupts are off).
+
+@ dr::bios_free: Gives memory of bios_alloc back
+
+```ds
+sub bios_free(var ptr: void*) -> bool
+```
+
+# Reference: heap.ds
+
+@ dr::InterruptGuard: The guard of a heap interrupt handlers may use (see std::BasicHeap)
+
+```ds
+struct InterruptGuard {
+};
+```
+
+@ dr::InterruptGuard::enter: Interrupts off, and whether they were on
+
+```ds
+static sub enter() -> u32
+```
+
+Supervisor mode: disables interrupts, and says whether they were enabled. User mode: 0.
+
+Supervisor mode; user mode: 0.
+
+@ dr::InterruptGuard::leave: Interrupts as they were
+
+```ds
+static sub leave(var saved: u32)
+```
+
+@ dr::Heap: libcore's heap, safe in interrupt handlers
+
+```ds
+alias Heap = std::BasicHeap<InterruptGuard>;
+```
+
+`std::BasicHeap<InterruptGuard>`: in supervisor mode, each operation runs with interrupts disabled. `dr::Heap::create(address, size)`, `alloc`, `free`, `add_region` ([[std::memory]]).
+
+@ dr::HeapRegion: A heap's region
+
+```ds
+alias HeapRegion = std::HeapRegion;
+```
+
+libcore's `std::HeapRegion`.
+
+@ dr::system_heap: The system heap
+
+```ds
+sub system_heap() -> Heap*
+```
+
+The system heap: the one dr::bios_alloc and dr::bios_free use (through the BIOS's int 0x20), its header's address in the CMOS (HeapStart; HeapEnd: the end of its first region). The BIOS makes one (4 MiB under the stack, at the end of the RAM); a kernel can make its own and make it the system heap: from then on dr::bios_alloc serves the kernel's heap, and programs that use dr::bios_alloc need no changes. null if there is none.
+
+@ dr::set_system_heap: Another system heap
+
+```ds
+sub set_system_heap(var h: Heap*)
+```
+
+Supervisor mode only (the CMOS).
+
+From now on `bios_alloc` gives memory from it. Supervisor mode only (the CMOS).
+
+@ dr::SystemAllocator: Libcore's containers on the system heap (a kernel's: after set_system_heap)
+
+```ds
+struct SystemAllocator {
+};
+```
+
+libcore's containers on the system heap (a kernel's: after set_system_heap):
+
+```ds
+var procs: std::BasicVector<Process*, dr::SystemAllocator>;
+var name: std::BasicString<dr::SystemAllocator> = "init";
+```
+
+(null: no system heap, or no room in it.)
+
+@ dr::SystemAllocator::alloc: Memory from the system heap
+
+```ds
+static sub alloc(var size: u32) -> void*
+```
+
+@ dr::SystemAllocator::free: Gives it back
+
+```ds
+static sub free(var p: void*)
+```

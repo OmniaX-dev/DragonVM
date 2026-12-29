@@ -1,0 +1,130 @@
+name: std::env
+section: library
+summary: Environment variables, the clipboard and the serial port
+aliases: env, environment, std::clipboard, clipboard, std::serial, serial
+see: std::process, std::fs, std::midi, wingsh
+---
+
+# Environment variables
+
+A process's variables are texts, `NAME=value`, all of them together at most 4 KiB. A spawned process gets a copy of its parent's. `HOME`, `USER`, `PATH` and `SHELL` are set by `login`; wingsh's `set` and `export` change them.
+
+```ds
+var home: std::String;
+if (not std::env::get("HOME", home))
+    home = "/";
+std::env::set("EDITOR", "/bin/edit");
+```
+
+@ std::env::get: A variable's value
+
+```ds
+sub get(var name: const ref std::String, var out: ref std::String) -> bool
+```
+
+`false`: there is no such variable (`out` is then empty). One that is set to nothing gives `true`.
+
+@ std::env::set: Sets a variable
+
+```ds
+sub set(var name: const ref std::String, var value: const ref std::String) -> i32
+sub unset(var name: const ref std::String) -> i32
+```
+
+A new one, or another value for it. 0, or `InvalidArgument` (not a name), `TooLong` (no room for it). `unset`: it is gone (0 also when there was none).
+
+@ std::env::unset: Removes a variable
+
+See [[std::env::set]].
+
+@ std::env::list: Every variable
+
+```ds
+sub list(var out: ref std::Vector<std::String>) -> i32
+```
+
+As `NAME=value`, into `out` (replacing what it had): how many.
+
+@ std::env::is_name: Whether a text can be a variable's name
+
+```ds
+sub is_name(var text: const ref std::String) -> bool
+```
+
+Letters, digits and `_`, not starting with a digit.
+
+@ std::env::MaxSize: All of a process's variables, at most: 4096 bytes
+
+With their 0s.
+
+# The clipboard
+
+One text for the whole system, or for the host too, as the machine file says. dcurses's text boxes copy and paste with it.
+
+@ std::clipboard::set: Puts a text on the clipboard
+
+```ds
+sub set(var text: const ref std::String) -> i32
+```
+
+Instead of what was there (`""` empties it): 0, or an error (`TooLong`: more than [[std::clipboard::MaxSize]] bytes; then the old one stays).
+
+@ std::clipboard::get: The clipboard's text
+
+```ds
+sub get(var out: ref std::String) -> i32
+```
+
+Into `out`, replacing what it had: how many bytes (0: there is none), or an error (`out` is then empty).
+
+@ std::clipboard::MaxSize: The clipboard's most bytes: 1 MiB
+
+# The serial port
+
+`/dev/serial` is a stream of bytes from (and to) what the machine file binds to the port: a MIDI keyboard ([[std::midi]]). One fd at a time in the whole system (`Busy`); `NotConnected` when nothing is bound. A read waits for at least one byte (or `WouldBlock` with [[std::fs::ReadFlags]]' `NoWait`) and gives what there is.
+
+@ std::serial::open: Opens the serial port
+
+```ds
+inline sub open(var mode: u32 = std::fs::OpenMode.Read) -> i32
+```
+
+The fd, or an error. Only what arrives from then on is read.
+
+@ std::serial::get_info: What is bound to the port, and what is waiting
+
+```ds
+inline sub get_info(var fd: i32, var out: ref Info) -> i32
+inline sub flush(var fd: i32) -> i32
+```
+
+`flush` throws away what has arrived and wasn't read (and `Info.overflow` goes back to 0).
+
+@ std::serial::flush: Throws away what is waiting
+
+See [[std::serial::get_info]].
+
+@ std::serial::Info: The serial port's state
+
+```ds
+struct Info {
+    var backend: u32;        // Backends
+    var available: u32;      // bytes waiting to be read
+    var overflow: u32;       // 1: some were lost, the port's buffer (4096 bytes) was full
+    var name: u8[32];        // the device's name, 0 terminated
+};
+```
+
+@ std::serial::Backends: What is bound to the port
+
+| Member | Value | |
+|---|---|---|
+| `None` | 0 | |
+| `MidiIn` | 1 | a MIDI input: complete MIDI messages ([[std::midi]] reads them) |
+
+@ std::serial::Commands: The serial port's Ioctl commands
+
+| Command | Value | Argument |
+|---|---|---|
+| `GetInfo` | 1 | an `Info*` |
+| `Flush` | 2 | the bytes waiting are thrown away |

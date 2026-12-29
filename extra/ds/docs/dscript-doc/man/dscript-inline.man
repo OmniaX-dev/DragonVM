@@ -1,0 +1,28 @@
+name: dscript-inline
+section: language
+summary: DScript: inline subs
+aliases: inline
+see: dscript-subs, dscript-overloading, dscript-references, dscript-lambdas, dscript-variadic, dscript-constexpr
+---
+
+An `inline sub` behaves exactly like a normal sub, but every direct call to it is replaced by a copy of its body. There's no call and no return: the arguments are copied into hidden locals of the caller, and the body runs in place. This removes the cost of calling for small subs that are used often.
+
+```ds
+inline sub square(var x: i32) -> i32 { return x * x; }
+var y = square(a + 1);      // the parameter is a copy: a doesn't change
+```
+
+
+## When inline helps
+
+Inline subs suit small, frequently called helpers: accessors, tiny calculations, wrappers. Since every call adds a copy of the body to the program, making big subs inline mostly makes the program bigger without making it noticeably faster.
+
+
+## Inline subs as values
+
+When an inline sub is used as a sub pointer, or called through a class's table because it's virtual, it also gets a real compiled copy that can be called normally. Otherwise it has no code of its own, although the compiler still checks its body.
+
+
+## Restrictions
+
+An inline sub can't call itself, directly or through other inline subs, because expanding it would never end. `main` can't be inline. The compiler can also be told to treat every inline sub as a normal one, which makes the generated code easier to follow in a debugger (see [[dsc-options|Compiler options]]).

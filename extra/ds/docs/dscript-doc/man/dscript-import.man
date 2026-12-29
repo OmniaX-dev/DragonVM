@@ -1,0 +1,39 @@
+name: dscript-import
+section: language
+summary: DScript: Libraries (#import)
+aliases: import
+see: dscript-preprocessor
+---
+
+A library is compiled once, on its own, and then imported by programs and other libraries with `#import("name")`. There are no header files to write or keep in sync: a compiled library carries its own declarations, and importing it makes them visible as if they had been written in the program.
+
+```ds
+#import("gfx")              // gfx's declarations, as if written here
+
+sub main() -> i32 { return Gfx::width(); }
+```
+
+
+## What an import gives
+
+Importing a library makes all its declarations visible: names, namespaces, structs, classes, methods, overloads, default values, `priv` and `prot`, constants and enums, all behaving exactly as in the library. A library is imported only once, however many files import it. The importing program's own `#define`s don't affect the library's declarations.
+
+
+## Inline subs, templates and constexpr subs
+
+Some things can't be compiled once in advance, because they're compiled where they're used: inline subs (expanded at each call), templates (instantiated for each set of arguments) and constexpr subs (evaluated while compiling the program). Their bodies travel with the library, so programs compile them as needed.
+
+
+## Globals and initialization
+
+A library's globals belong to the library. Those that need code to set them up, including their constructors, are initialized before the program's own globals, and a library's own imports are initialized before it, so everything a library uses is ready when its code runs.
+
+
+## Libraries importing libraries
+
+A library can import other libraries. When a program imports it, those libraries are found and imported too.
+
+
+## Compiling and linking libraries
+
+How libraries are compiled, how only the parts a program uses are linked, and how they can be shared between programs at run time is described in the toolchain section: [[dscript-static-libraries|Static libraries]] and [[dscript-shared-libraries|Shared libraries]].

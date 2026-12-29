@@ -1,0 +1,526 @@
+name: dr-video
+section: library
+summary: dragon-sdk: text on the screen (TextSingle, Text16, Text16Console) and the GPU's command ring (print.ds, gpu.ds)
+aliases: text16
+see: dragon-sdk, dr-registers, std::console, std::gpu, std::video
+---
+
+# Text
+
+Three ways to print, from simple to comfortable. All are for supervisor mode; a DragonOS program uses [[std::console]].
+
+[[dr::TextSingle]] is the teletype mode, which the machine starts in. Text appears at the end, and the screen scrolls.
+
+```ds
+dr::TextSingle::print("The answer is ");
+dr::TextSingle::print(42);
+dr::TextSingle::new_line();
+dr::TextSingle::println("done");
+```
+
+[[dr::Text16]] is the 16 color mode, each call with its position and colors.
+
+```ds
+dr::vga_set_video_mode(dr::VGAVideoModes.Text16Color);
+dr::Text16::clear_screen(dr::DefaultPaletteText16.DarkBlue);
+dr::Text16::print("Hello", 10, 5, dr::DefaultPaletteText16.Yellow, dr::DefaultPaletteText16.DarkBlue);
+```
+
+[[dr::Text16Console]] is the same mode, with a cursor, current colors and a buffer: nothing is seen until `present()`. All subs can be chained. They return a pointer, so the first call has a `.` and the next ones `->`. Its subs are nearly those of [[std::console]]; the differences: pointers instead of references, `destroy()` has to be called, and the video card itself does the printing.
+
+```ds
+var con: dr::Text16Console();
+con.set_vertical_overflow_policy(dr::Text16Console::VOverflowPolicy.Scroll);
+con.clear(dr::DefaultPaletteText16.Black);
+con.xy(4, 2)->fg(dr::DefaultPaletteText16.Orange)->print("Score: ")->print(score)->nl()->present();
+con.destroy();
+```
+
+# The GPU
+
+`gpu.ds` is the pixel mode and its GPU for code that has the machine to itself (DragonOS's programs use [[std::video]] and [[libgfx]] instead). The commands' numbers and `std::gpu::header(command, words, flags)` are libcore's [[std::gpu]]; `dr::GPUCommands` has the three that only the ring may have, `Fence`, `Flip` and `SetContext` (a kernel gives the GPU a program's list to run in its memory), and `dr::GPUErrors` the error codes.
+
+```ds
+if (not dr::gpu_available())                         // no GPU: dr::GPURegisters.Id isn't dr::GPUId
+    return;
+dr::gpu_set_screen(640, 480, std::video::PixelFormats.ARGB32, frame, 0);
+dr::vga_set_video_mode(dr::VGAVideoModes.Pixels);
+
+var ring: dr::GPURing;
+dr::gpu_ring_init(&ring, ring_memory, 4096);         // bytes, a multiple of 4
+dr::gpu_ring_put(&ring, std::gpu::header(std::gpu::Commands.Clear, 2));
+dr::gpu_ring_put(&ring, 0xFF101830);
+dr::gpu_wait_fence(dr::gpu_ring_fence(&ring));       // a Fence, the doorbell, and until it's reached
+```
+
+`dr::vga_is_valid_video_mode(dr::VGAVideoModes.Pixels)` is true only with a GPU.
+
+# Reference: print.ds
+
+@ dr::TextSingle: Printing in the TextSingle mode
+
+```ds
+struct TextSingle {
+};
+```
+
+The teletype mode, which the machine starts in: text appears at the end, and the screen scrolls. Static subs.
+
+@ dr::TextSingle::print: Prints at the end
+
+```ds
+static sub print(var text: string)
+static sub print(var c: u8)
+static sub print(var n: u32)
+static sub print(var n: i32)
+inline static sub print(var n: const std::U64*)
+inline static sub print(var n: const std::I64*)
+static sub print(var f: f32, var decimals: u32 = 6)
+```
+
+Text, a `u8` character, `u32`, `i32`, `U64*`, `I64*`, and `f32` with a number of decimals.
+
+@ dr::TextSingle::new_line: A new line
+
+```ds
+static sub new_line()
+```
+
+@ dr::TextSingle::clear_screen: Clears the screen
+
+```ds
+static sub clear_screen()
+```
+
+@ dr::TextSingle::println: Prints, then a new line
+
+```ds
+static sub println(var text: string)
+```
+
+@ dr::DefaultPaletteText16: The default palette's 16 colors, by name
+
+```ds
+const DefaultPaletteText16: struct {
+    var Black: u8                    = 0x00;
+    var Gray: u8                    = 0x01;
+    var White: u8                    = 0x02;
+    var Red: u8                        = 0x03;
+    var Pink: u8                    = 0x04;
+    var Brown: u8                    = 0x05;
+    var DarkOrange: u8                = 0x06;
+    var Orange: u8                    = 0x07;
+    var Yellow: u8                    = 0x08;
+    var DarkGreen: u8                = 0x09;
+    var Green: u8                    = 0x0A;
+    var Lime: u8                    = 0x0B;
+    var DarkBlue: u8                = 0x0C;
+    var Blue: u8                    = 0x0D;
+    var LightBlue: u8                = 0x0E;
+    var Sky: u8                        = 0x0F;
+};
+```
+
+@ dr::Text16Flags: Text16: the flags of a print
+
+```ds
+const Text16Flags: struct {
+    var AllowXWrap: u32             = 0b00000000_00000000_00000000_00000001;
+    var AllowScroll: u32             = 0b00000000_00000000_00000000_00000010;
+};
+```
+
+@ dr::Text16: Printing in the Text16 mode
+
+```ds
+struct Text16 {
+};
+```
+
+Each call with its place and colors. Static subs.
+
+@ dr::Text16::print: A text at x, y, in colors
+
+```ds
+static sub print(var text: string, var x: u8, var y: u8, var fg: u8, var bg: u8)
+static sub print(var c: u8, var x: u8, var y: u8, var fg: u8, var bg: u8)
+static sub print(var n: u32, var x: u8, var y: u8, var fg: u8, var bg: u8)
+static sub print(var n: i32, var x: u8, var y: u8, var fg: u8, var bg: u8)
+inline static sub print(var n: const std::U64*, var x: u8, var y: u8, var fg: u8, var bg: u8)
+inline static sub print(var n: const std::I64*, var x: u8, var y: u8, var fg: u8, var bg: u8)
+static sub print(var f: f32, var x: u8, var y: u8, var fg: u8, var bg: u8, var decimals: u32 = 6)
+```
+
+@ dr::Text16::clear_screen: Clears the screen in a color
+
+```ds
+static sub clear_screen(var color: u8)
+```
+
+@ dr::Text16Console: A Text16 screen with a cursor, colors and a buffer
+
+```ds
+struct Text16Console {
+    sub new();
+};
+```
+
+Nothing is seen until `present()`. The subs return a pointer, so they can be chained: `con.xy(4, 2)->fg(c)->print("Score")->present();`.
+
+@ dr::Text16Console::Errors: What went wrong
+
+```ds
+enum Errors: u8 {
+        NoError                        = 0x00,
+        ScreenBufferAllocFail        = 0x01,
+        Uninitialized                = 0x02,
+        WrongVideoMode                = 0x03,
+        VerticalOverflow            = 0x04,
+        HorizontalOverflow            = 0x05,
+        InvalidOverflowPolicy        = 0x06,
+        InvalidState                = 0x07
+    };
+```
+
+@ dr::Text16Console::VOverflowPolicy: What happens at the last row
+
+```ds
+enum VOverflowPolicy: u8 {
+        Ignore                        = 0x00,
+        Scroll                        = 0x01,
+        Error                        = 0x02
+    };
+```
+
+Scroll, wrap to the top, ignore, or an error.
+
+@ dr::Text16Console::HOverflowPolicy: What happens at the end of a row
+
+```ds
+enum HOverflowPolicy: u8 {
+        Ignore                        = 0x00,
+        Wrap                        = 0x01,
+        Error                        = 0x02
+    };
+```
+
+Go on in the next row, ignore, or an error.
+
+@ dr::Text16Console::destroy: Frees its buffer
+
+```ds
+sub destroy()
+```
+
+It has to be called.
+
+@ dr::Text16Console::is_valid: Whether it has its buffer
+
+```ds
+sub is_valid() -> bool
+```
+
+@ dr::Text16Console::present: The buffer on the screen
+
+```ds
+sub present() -> Text16Console*
+```
+
+@ dr::Text16Console::print: Prints at the cursor
+
+```ds
+sub print(var text: string) -> Text16Console*
+sub print(var c: u8) -> Text16Console*
+sub print(var n: u32) -> Text16Console*
+sub print(var n: i32) -> Text16Console*
+inline sub print(var n: const std::U64*) -> Text16Console*
+inline sub print(var n: const std::I64*) -> Text16Console*
+sub print(var f: f32, var decimals: u32 = 6) -> Text16Console*
+```
+
+Text, characters, numbers (`u32`, `i32`, `U64*`, `I64*`, `f32` with decimals).
+
+@ dr::Text16Console::nl: A new line
+
+```ds
+sub nl() -> Text16Console*
+```
+
+@ dr::Text16Console::scroll: Scrolls by a row
+
+```ds
+sub scroll(var present: bool = true) -> Text16Console*
+```
+
+`present`: and shows it.
+
+@ dr::Text16Console::clear: All of it in a color
+
+```ds
+sub clear(var col: u8, var clear_buffer: bool = true) -> Text16Console*
+```
+
+The cursor at 0, 0.
+
+@ dr::Text16Console::println: Prints, then a new line
+
+```ds
+sub println(var text: string) -> Text16Console*
+```
+
+@ dr::Text16Console::xy: Moves the cursor
+
+```ds
+sub xy(var x: u16, var y: u16) -> Text16Console*
+```
+
+@ dr::Text16Console::x: Moves the cursor to a column
+
+```ds
+sub x(var x: u16) -> Text16Console*
+```
+
+@ dr::Text16Console::y: Moves the cursor to a row
+
+```ds
+sub y(var y: u16) -> Text16Console*
+```
+
+@ dr::Text16Console::fg: The text's color
+
+```ds
+sub fg(var col: u8) -> Text16Console*
+```
+
+@ dr::Text16Console::bg: The background's color
+
+```ds
+sub bg(var col: u8) -> Text16Console*
+```
+
+@ dr::Text16Console::store_fg: Keeps the foreground, for restore_fg
+
+```ds
+sub store_fg() -> Text16Console*
+```
+
+@ dr::Text16Console::store_bg: Keeps the background, for restore_bg
+
+```ds
+sub store_bg() -> Text16Console*
+```
+
+@ dr::Text16Console::store_colors: Keeps both colors
+
+```ds
+sub store_colors() -> Text16Console*
+```
+
+@ dr::Text16Console::store_x: Keeps the cursor's column
+
+```ds
+sub store_x() -> Text16Console*
+```
+
+@ dr::Text16Console::store_y: Keeps the cursor's row
+
+```ds
+sub store_y() -> Text16Console*
+```
+
+@ dr::Text16Console::store_xy: Keeps the cursor
+
+```ds
+sub store_xy() -> Text16Console*
+```
+
+@ dr::Text16Console::restore_bg: The background store_bg kept
+
+```ds
+sub restore_bg() -> Text16Console*
+```
+
+@ dr::Text16Console::restore_fg: The foreground store_fg kept
+
+```ds
+sub restore_fg() -> Text16Console*
+```
+
+@ dr::Text16Console::restore_colors: The colors store_colors kept
+
+```ds
+sub restore_colors() -> Text16Console*
+```
+
+@ dr::Text16Console::restore_x: The column store_x kept
+
+```ds
+sub restore_x() -> Text16Console*
+```
+
+@ dr::Text16Console::restore_y: The row store_y kept
+
+```ds
+sub restore_y() -> Text16Console*
+```
+
+@ dr::Text16Console::restore_xy: The cursor store_xy kept
+
+```ds
+sub restore_xy() -> Text16Console*
+```
+
+@ dr::Text16Console::set_vertical_overflow_policy: What happens at the last row
+
+```ds
+inline sub set_vertical_overflow_policy(var policy: u8) -> Text16Console*
+```
+
+[[dr::Text16Console::VOverflowPolicy]].
+
+@ dr::Text16Console::set_horizontal_overflow_policy: What happens at the end of a row
+
+```ds
+inline sub set_horizontal_overflow_policy(var policy: u8) -> Text16Console*
+```
+
+[[dr::Text16Console::HOverflowPolicy]].
+
+@ dr::Text16Console::get_console_width: Its width in characters
+
+```ds
+inline sub get_console_width() -> u16
+```
+
+@ dr::Text16Console::get_console_height: Its height in characters
+
+```ds
+inline sub get_console_height() -> u16
+```
+
+@ dr::Text16Console::get_scroll_offset: How far it has scrolled
+
+```ds
+inline sub get_scroll_offset() -> u32
+```
+
+@ dr::Text16Console::get_vertical_overflow_policy: What happens at the last row
+
+```ds
+inline sub get_vertical_overflow_policy() -> u8
+```
+
+@ dr::Text16Console::get_horizontal_overflow_policy: What happens at the end of a row
+
+```ds
+inline sub get_horizontal_overflow_policy() -> u8
+```
+
+@ dr::Text16Console::get_error: The last error
+
+```ds
+inline sub get_error() -> u8
+```
+
+[[dr::Text16Console::Errors]].
+
+@ dr::Text16Console::has_error: Whether there was an error
+
+```ds
+inline sub has_error() -> bool
+```
+
+@ dr::Text16Console::clear_error: No error
+
+```ds
+inline sub clear_error()
+```
+
+# Reference: gpu.ds
+
+@ dr::gpu_available: The machine has a GPU (an older VM, or display.gpu.enabled false: no)
+
+```ds
+inline sub gpu_available() -> bool
+```
+
+@ dr::gpu_preferred_width: The screen size the machine prefers: its width
+
+```ds
+inline sub gpu_preferred_width() -> u32
+```
+
+@ dr::gpu_preferred_height: The screen size the machine prefers: its height
+
+```ds
+inline sub gpu_preferred_height() -> u32
+```
+
+@ dr::gpu_set_screen: The pixel mode's screen (pitch 0: width x bytes per pixel)
+
+```ds
+sub gpu_set_screen(var width: u32, var height: u32, var format: u32, var frame: u32, var pitch: u32)
+```
+
+Shown once the mode is Pixels.
+
+@ dr::GPURing: A command ring
+
+```ds
+struct GPURing {
+    var base: u32;
+    var size: u32;
+    var head: u32; // bytes from base: where the next word goes
+    var fence: u32; // the last fence put in it
+};
+```
+
+A command ring: words in RAM, from head on. size: bytes, a multiple of 4 (at least 16).
+
+@ dr::gpu_ring_init: A ring in memory, empty
+
+```ds
+sub gpu_ring_init(var ring: GPURing*, var base: u32, var size: u32)
+```
+
+`size`: bytes, a multiple of 4.
+
+@ dr::gpu_ring_room: Words there is room for (the GPU's tail isn't overtaken: one word stays free)
+
+```ds
+inline sub gpu_ring_room(var ring: GPURing*) -> u32
+```
+
+@ dr::gpu_ring_submit: The words written so far, to the GPU (the doorbell)
+
+```ds
+inline sub gpu_ring_submit(var ring: GPURing*)
+```
+
+@ dr::gpu_ring_put: One word
+
+```ds
+sub gpu_ring_put(var ring: GPURing*, var word: u32)
+```
+
+A full ring: the doorbell, then it waits for room.
+
+@ dr::gpu_ring_fence: A Fence after what was put (raise: with GPUFlags.Interrupt), and the doorbell
+
+```ds
+sub gpu_ring_fence(var ring: GPURing*, var raise: bool = false) -> u32
+```
+
+Its value.
+
+@ dr::gpu_fence_done: The GPU has reached fence (counted with wrapping: up to 2^31 ahead)
+
+```ds
+inline sub gpu_fence_done(var fence: u32) -> bool
+```
+
+@ dr::gpu_wait_fence: Until the GPU has reached a fence
+
+```ds
+sub gpu_wait_fence(var fence: u32)
+```

@@ -1,0 +1,46 @@
+name: dsc-options
+section: language
+summary: Compiler options
+aliases: compiler-options
+see: dscript-tools, dscript-compiling, dscript-output, dscript-static-libraries, dscript-shared-libraries, dscript-running
+---
+
+The options of `dsc`, grouped by purpose. Output formats and libraries have their own topics: [[dscript-output|Output formats]], [[dscript-static-libraries|Static libraries]] and [[dscript-shared-libraries|Shared libraries]].
+
+| Option | Meaning |
+|---|---|
+| `-o <file>` | the output file (default: the source's name, with `.drx`, or `.bin` with `--raw`) |
+| `-I <dir>` | adds a directory for `#include`, after the including file's own |
+| `-L <dir>` | adds a directory for `#import` (`name.dlib`), after the importing file's own |
+| `-D <NAME>[=<value>]` | defines a name, like `#define` (`-D NDEBUG` removes asserts) |
+| `-O` | optimizes (`-O0`, the default, doesn't) |
+| `--source-root <dir>` | asserts name their source files from this directory, so the program doesn't contain the full path of where it was compiled |
+| `--strip-debug` | with `--lib`: the `.dlib` without what the debugger needs (about half of it). Programs still compile with it; they only can't be debugged inside it |
+| `--no-inline` | compiles inline subs as normal subs |
+| `--arch <dragon1\|dragon2>` | the CPU the program is for (default `dragon2`). The generated code is the same; `dragon1` refuses the extsys instructions in low blocks |
+| `--debug`, `-g` | keeps the debug instructions of low blocks (`debug_break`, ...) |
+| `--emit-dasm <file>` | also writes the generated assembly |
+| `--save-disassembly <dir or file>` | saves the debugger's disassembly, with the source lines |
+| `--verbose` | prints the program's size and relocations |
+| `-Wa,<opt>[,<opt>...]` | passes options to the assembler |
+| `--host-call <cwd> ...` | (first, and only from `dvm`) runs as a host call service: every file is the guest's, asked for in messages. What [[dsc\|DragonOS's dsc]] uses. `dtools --host-call` is the same for libimg and flash, with only `image`, `image-info` and `bios-flash` |
+
+
+## -O: optimization
+
+With `-O`, each sub is compiled twice. The first pass finds the scalar locals and parameters (integers, bools, floats, pointers, enums) whose address is never taken, and how often each is used, counting uses inside loops more; the second pass keeps the most used ones in CPU registers instead of memory, letting variables whose lifetimes don't overlap share a register. A final pass removes copies between registers that aren't needed. Optimized programs are smaller and noticeably faster; the debugger still shows variables kept in registers. Code written in low blocks is never changed, and registers it names are never used for variables.
+
+
+## --no-inline
+
+Compiles every inline sub as a normal sub, so that each call is a real call. The program behaves the same, but its machine code is easier to follow in the disassembly and the debugger, where an inlined body would otherwise be repeated at every call.
+
+
+## -Wa: assembler options
+
+`-Wa,<option>[,<option>...]` hands options to the built-in assembler, as `dasm` takes them: `-D` or `--debug` (dasm's debug mode: it keeps the `debug_*` instructions, prints the program's information and saves the disassembly), `--save-disassembly,<file>`, `--save-final-stage,<file>`, `--verbose`, `--verbose-2`, `--verbose-full`, and `-I,<dir>` for `@include` lines in low blocks. `-o` and the options disabling CPU extensions aren't allowed, since the generated code needs those extensions. Note that `dsc`'s own `-D NAME=value` is a define, unrelated to dasm's `-D`.
+
+
+## Saving the disassembly for the debugger
+
+`--save-disassembly <path>` writes what the debugger needs to show the program's source: the instructions, which source line each one comes from, and the source files' text. Given a directory, the file is named the way the debugger looks for it. For a DRX, the disassembly is saved at offset 0 together with the program's id, and the debugger moves it to wherever the program is loaded (see [[dscript-ddb|Debugging]]).

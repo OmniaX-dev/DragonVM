@@ -1,0 +1,35 @@
+name: dscript-dsls
+section: language
+summary: DScript: Editor support (dsls)
+aliases: dsls
+see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-static-libraries, dscript-shared-libraries
+---
+
+`dsls` is the DScript language server. Editors that speak the Language Server Protocol start it and get errors as you type, completion, hover information (types, signatures, constant values, struct layouts), go to definition, and document and project symbols. A Zed extension comes with the repository, along with tree-sitter grammars for DScript and dasm that provide highlighting and outlines.
+
+```
+{
+    "args": ["-L", "extra/ds/machine/dragon-sdk/lib"],
+    "files": { "extra/ds/machine/bios/entry.ds": ["--rom"] }
+}
+```
+
+
+## Configuring dsls
+
+`dsls` reads `dsls.json` from the workspace root, shown above. `args` lists `dsc` options for every program, and `files` adds options for particular programs. The useful options are `-I`, `-L` (so that `#import` finds compiled libraries), `-D`, `--rom` and `--raw`, with paths relative to the workspace root.
+
+
+## How analysis works
+
+Each analysis compiles the program that the file belongs to, without generating code, using the unsaved contents of open files. A file with a `main` sub is a program; any other file is checked as part of the closest program that includes it, or on its own. Errors are reported one per declaration or sub (the first in each). Since the line being typed rarely compiles, completion analyzes the program without it.
+
+
+## Completion and templates
+
+Completion offers the names visible where you type, from the innermost scope out, as well as the members after `.` and `->`, what a namespace or struct contains after `::`, and only types where a type is expected. `priv` members show up only inside their struct's subs. Code inside templates is understood too: dsls analyzes a template's body with stand-in arguments, so hover and completion work while writing the template itself, and instances such as `Array<u32>.` complete with their real members.
+
+
+## Zed
+
+Install the extension from `editors/zed` with the command `zed: install dev extension`; Zed needs Rust installed through rustup to build it. `.ds` files open as DScript, `.dss` files as dasm, and the inside of `low { }` blocks is highlighted as dasm. Zed finds `dsls` on the `PATH`, or through the `lsp.dsls.binary.path` setting. `editors/README.md` describes how to change the grammars.

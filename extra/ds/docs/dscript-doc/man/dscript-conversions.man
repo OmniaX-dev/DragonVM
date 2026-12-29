@@ -1,0 +1,47 @@
+name: dscript-conversions
+section: language
+summary: DScript: Conversions and casts
+aliases: cast
+see: dscript-types, dscript-literals, dscript-variables, dscript-constants, dscript-enums, dscript-aliases
+---
+
+Some conversions are so common and so safe that the compiler does them on its own: between integer types, from integers to floats, from `null` to any pointer, and from a class to a class it extends. Everything else requires a cast, which makes the conversion visible in the code.
+
+```ds
+var w: u32 = byte;                      // integer types convert freely
+var f: f32 = count;                     // integers convert to f32
+var p: Point* = null;
+var n = cast<i32>(f);                   // f32 to integer: truncates
+var bits = bitcast<u32>(1.0f);          // 0x3F800000: the same bits
+var d = static_cast<Dog*>(animal);      // down a class hierarchy (unchecked)
+var c = dynamic_cast<Cat*>(animal);     // checked: null if it isn't a Cat
+```
+
+
+## Implicit conversions
+
+These conversions happen automatically wherever a value of another type is expected:
+- between integer types and enums (the value is truncated or extended as needed), and from integers to `f32`;
+- from `null` (and the constant `0`) to any pointer, from arrays to pointers to their elements, between `void*` and any pointer, and from `T*` to `const T*`;
+- from a class pointer to a pointer to a class it extends or an interface it implements;
+- user-defined conversions: [[dscript-implicit-conversions|implicit constructors and operator cast]].
+
+
+## cast<T>
+
+`cast<T>(v)` converts between integers, `f32`, pointers and sub pointers, but not between `f32` and pointers, which would be meaningless. Converting an `f32` to an integer truncates toward zero and saturates: values out of range become the type's nearest limit, and NaN becomes 0. `cast<bool>(f)` is the same as `f != 0.0`. `cast<T*>(constant)` makes a constant address, which can even be a field's default value. For structs, `cast<T>` uses the struct's conversions (its `operator cast`), and `cast<S>(value)` builds an `S` from the value with one of its constructors.
+
+
+## bitcast<T>
+
+`bitcast<T>(v)` reads the same bits as a value of another type, without converting anything: `bitcast<f32>(0x3F800000)` is `1.0`, and `bitcast<u32>(1.0f)` is `0x3F800000`. Both types must have the same size. It works for integers, `f32`, pointers, sub pointers, and even structs and arrays as values (`bitcast<u32>(pixel)`, `bitcast<Pixel>(0xAABBCCDDu).r`). It can't produce an array or a `bool`, because a bool built from arbitrary bits might be neither true nor false. The first byte of a struct or array is the most significant one. Bitcasts of constants are constants.
+
+
+## static_cast<T>
+
+`static_cast<T>(v)` performs any conversion that would happen automatically, converts numbers to numbers, and converts a class pointer down its hierarchy: from a base class to a derived class, or from an interface to the class that implements it. It doesn't check that the object really is of that class; when you're not sure, use `dynamic_cast`. A plain `cast<>` between pointers to related classes is an error, because the classes' parts aren't always at the same address and only `static_cast` knows how to adjust the pointer.
+
+
+## dynamic_cast<T*>
+
+`dynamic_cast<T*>(p)` asks the object itself what it is, and gives a pointer to its `T` part, or `null` if it isn't a `T`. `T` can be any class up the object's chain of classes or any interface it implements, which also makes it possible to go from one interface to another. The pointer must point at a class with virtual subs or interfaces, because the information comes from the object's table. See [[dscript-class-casts|Casts between classes]].

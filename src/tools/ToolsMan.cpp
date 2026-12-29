@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include "DLIB.hpp"
+#include "../tools/Files.hpp"
 
 // dtools man-index and man-check: DragonOS's man pages (.man files, the format: the page man-format,
 // extra/ds/user_programs/man/man/man-format.man). A package's pages are a folder (its man/); its name is
@@ -15,8 +17,10 @@
 //   man-index <pages folder> <out folder> [--package <name>]: checks the folder's pages, copies them to the
 //       out folder and writes its index there, which DragonOS's man reads: a line for each name, alias,
 //       entry and heading, "<kind>\t<name>\t<file>\t<anchor>\t<section>\t<summary>" (kind: p a e h).
-//   man-check <pages folder>...: checks them all together: the format, and that every link and every
-//       "see:" leads to a page (and its anchor) of one of them, and that no name is there twice.
+//   man-check <pages folder>... [--cover <library.dlib>]...: checks them all together: the format, and that every
+//       link and every "see:" leads to a page (and its anchor) of one of them, and that no name is there twice.
+//       --cover: and that every public name of the library (its interface: dlib-interface) is a page, an alias or
+//       an entry of them.
 
 namespace dragon
 {
@@ -154,6 +158,8 @@ namespace dragon
 					if (end == std::string::npos) { c.error(p.path, n, "a [[link]] that isn't closed on its line"); return; }
 					std::string inner = line.substr(i + 2, end - i - 2);
 					std::string target = trim(inner.substr(0, inner.find('|')));
+					if (!target.empty() && target.back() == '\\')		// ([[page\|text]] in a table's cell)
+						target = trim(target.substr(0, target.size() - 1));
 					if (target.empty())
 						c.error(p.path, n, "an empty [[link]]");
 					else
@@ -390,6 +396,166 @@ namespace dragon
 		}
 	}
 
+	namespace
+	{
+		// A library's interface (DScript, its tokens separated by spaces) as the names a program can use: namespaces'
+		// types, enums, subs and methods, constants. Not what's priv, or starts with __ (anywhere in the name), nor
+		// constructors, destructors and operators, nor a struct's fields and constants (its entry says what it has). aliases:
+		// "std::String" -> "std::BasicString", which names in the pages may use instead.
+		void interface_names(const std::string& text, std::set<std::string>& names, std::map<std::string, std::string>& aliases)
+		{
+			std::vector<std::string> t;
+			for (size_t i = 0; i < text.size();)
+			{
+				const char ch = text[i];
+				if (std::isspace((unsigned char)ch)) { i++; continue; }
+				if (ch == '"' || ch == '\'')
+				{
+					size_t j = i + 1;
+					while (j < text.size() && text[j] != ch) j += text[j] == '\\' ? 2 : 1;
+					t.push_back(text.substr(i, j + 1 - i));
+					i = j + 1;
+					continue;
+				}
+				if (std::isalpha((unsigned char)ch) || ch == '_')
+				{
+					size_t j = i;
+					while (j < text.size() && (std::isalnum((unsigned char)text[j]) || text[j] == '_')) j++;
+					t.push_back(text.substr(i, j - i));
+					i = j;
+					continue;
+				}
+				if (text.compare(i, 2, "::") == 0 || text.compare(i, 2, "->") == 0) { t.push_back(text.substr(i, 2)); i += 2; continue; }
+				t.push_back(std::string(1, ch));
+				i++;
+			}
+			enum Kind { Namespace, Type, Skip, Transparent };
+			struct Scope { Kind kind; std::string name; };
+			std::vector<Scope> stack;
+			bool pending_set = false, priv = false;
+			Scope pending { Skip, "" };
+			auto scope = [&]() {
+				std::string s;
+				for (auto& e : stack)
+					if ((e.kind == Namespace || e.kind == Type) && !e.name.empty())
+						s += (s.empty() ? "" : "::") + e.name;
+				return s;
+			};
+			auto skipping = [&]() { for (auto& e : stack) if (e.kind == Skip) return true; return false; };
+			auto add = [&](const std::string& name) {
+				const std::string full = scope().empty() ? name : scope() + "::" + name;
+				if (priv || full.find("__") != std::string::npos)
+					return;
+				names.insert(full);
+			};
+			auto at = [&](size_t i) -> const std::string& { static const std::string none; return i < t.size() ? t[i] : none; };
+			for (size_t i = 0; i < t.size();)
+			{
+				const std::string& w = t[i];
+				if (w == "{") { stack.push_back(pending_set ? pending : Scope { Skip, "" }); pending_set = false; i++; continue; }
+				if (w == "}") { if (!stack.empty()) stack.pop_back(); pending_set = false; i++; continue; }
+				if (skipping()) { i++; continue; }
+				if (w == ";") { pending_set = false; priv = false; i++; continue; }
+				if (w == "priv") { priv = true; i++; continue; }
+				if (w == "namespace")
+				{
+					std::string n;
+					size_t j = i + 1;
+					for (; j < t.size() && t[j] != "{"; j++) n += t[j];
+					pending = { Namespace, n }; pending_set = true; i = j;
+					continue;
+				}
+				if (w == "template" && at(i + 1) == "(")
+				{
+					size_t j = i + 1;
+					for (int depth = 0; j < t.size(); j++)
+					{
+						if (t[j] == "(") depth++;
+						else if (t[j] == ")" && --depth == 0) break;
+					}
+					if (at(j + 1) == "where")		// (template(T) where is_integer(T) { ... })
+						for (j++; j + 1 < t.size() && t[j + 1] != "{"; j++) {}
+					if (at(j + 1) == "{") { pending = { Transparent, "" }; pending_set = true; }
+					i = j + 1;
+					continue;
+				}
+				if (w == "alias" && at(i + 2) == "=")
+				{
+					// alias String = ::std::BasicString < ... > ;
+					std::string target;
+					size_t j = i + 3;
+					if (at(j) == "::") j++;
+					for (; j < t.size() && (t[j] == "::" || std::isalpha((unsigned char)t[j][0]) || t[j][0] == '_'); j++) target += t[j];
+					if (target.find("::") == std::string::npos && !scope().empty()) target = scope() + "::" + target;
+					const std::string name = scope().empty() ? at(i + 1) : scope() + "::" + at(i + 1);
+					if (!target.empty() && target != name) aliases[name] = target;
+					for (; j < t.size() && t[j] != ";"; j++) {}
+					i = j;
+					continue;
+				}
+				if ((w == "struct" || w == "class" || w == "interface" || w == "enum") && at(i + 1) != "{" && at(i + 1) != ":")
+				{
+					add(at(i + 1));
+					pending = { w == "enum" ? Skip : Type, at(i + 1) }; pending_set = true; priv = false;
+					size_t j = i + 2;
+					for (; j < t.size() && t[j] != "{" && t[j] != ";"; j++) {}
+					i = j;
+					continue;
+				}
+				if (w == "sub")
+				{
+					const std::string n = at(i + 1);
+					if (n != "(" && n != "new" && n != "del" && n != "delete" && n != "operator" && n != "~")
+						add(n);
+					priv = false;
+					size_t j = i + 1;
+					for (int depth = 0; j < t.size(); j++)
+					{
+						if (t[j] == "(") depth++;
+						else if (t[j] == ")" && --depth == 0) break;
+					}
+					for (; j < t.size() && t[j] != "{" && t[j] != ";"; j++) {}
+					pending = { Skip, "" }; pending_set = true;
+					i = j;
+					continue;
+				}
+				if ((w == "const" || w == "var" || w == "constexpr") && at(i + 2) == ":" && (std::isalpha((unsigned char)at(i + 1)[0]) || at(i + 1)[0] == '_'))
+				{
+					const bool field = !stack.empty() && stack.back().kind == Type;
+					if (!field && at(i + 1).rfind("m_", 0) != 0)
+						add(at(i + 1));
+					size_t j = i;
+					for (int depth = 0; j < t.size(); j++)
+					{
+						if (t[j] == "{") depth++;
+						else if (t[j] == "}") depth--;
+						else if (t[j] == ";" && depth == 0) break;
+					}
+					priv = false;
+					i = j + 1;
+					continue;
+				}
+				i++;
+			}
+		}
+
+		// The name a page gives, as the interface has it: "std::String::len" -> "std::BasicString::len".
+		std::string canonical(const std::string& name, const std::map<std::string, std::string>& aliases)
+		{
+			for (size_t end = name.size(); end > 0;)
+			{
+				auto it = aliases.find(name.substr(0, end));
+				if (it != aliases.end())
+					return it->second + name.substr(end);
+				const size_t p = name.rfind("::", end - 1);
+				if (p == std::string::npos || p == 0)
+					break;
+				end = p;
+			}
+			return name;
+		}
+	}
+
 	i32 Tools::tool_man_index(int argc, char** argv)
 	{
 		std::string from, to, package;
@@ -453,16 +619,61 @@ namespace dragon
 	{
 		if (argc < 3)
 		{
-			std::cerr << "Usage: dtools man-check <pages folder>...\n";
+			std::cerr << "Usage: dtools man-check <pages folder>... [--cover <library.dlib>]...\n";
 			return ErrorInvalidArgs;
 		}
 		Checker c;
 		std::vector<Page> pages;
 		pages.reserve(4096);
 		size_t folders = 0;
-		for (int i = 2; i < argc; i++, folders++)
-			read_folder(c, argv[i], "", pages);
+		std::vector<std::string> libraries;
+		for (int i = 2; i < argc; i++)
+		{
+			if (std::string(argv[i]) == "--cover" && i + 1 < argc)
+				libraries.push_back(argv[++i]);
+			else
+			{
+				read_folder(c, argv[i], "", pages);
+				folders++;
+			}
+		}
 		check_links(c, pages);
+		// Every public name of these libraries has its page, alias or entry.
+		std::set<std::string> names;
+		std::map<std::string, std::string> aliases;
+		std::map<std::string, std::string> from;			// name -> its library
+		for (auto& l : libraries)
+		{
+			std::vector<uint8_t> bytes;
+			dlib::Library library;
+			std::string message = "can't be read";
+			if (!files::read(l, bytes) || !dlib::read(bytes, library, message)) { c.error(l, 0, message); continue; }
+			std::set<std::string> these;
+			interface_names(library.interface, these, aliases);
+			for (auto& n : these) { names.insert(n); from.emplace(n, fs::path(l).filename().string()); }
+		}
+		if (!libraries.empty())
+		{
+			std::set<std::string> documented;
+			for (auto& p : pages)
+			{
+				documented.insert(canonical(p.name, aliases));
+				for (auto& a : p.aliases) documented.insert(canonical(a, aliases));
+				for (auto& e : p.entries) documented.insert(canonical(e.name, aliases));
+			}
+			size_t missing = 0;
+			for (auto& n : names)
+			{
+				if (documented.count(n)) continue;
+				missing++;
+				std::cerr << from[n] << ": " << n << " has no page or entry\n";
+			}
+			if (missing > 0)
+			{
+				std::cerr << "dtools: man-check: " << missing << " of the libraries' " << names.size() << " names have no page or entry\n";
+				c.errors += (int)missing;
+			}
+		}
 		if (c.errors > 0)
 		{
 			std::cerr << "dtools: man-check: " << c.errors << " problem(s)\n";

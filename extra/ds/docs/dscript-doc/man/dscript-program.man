@@ -1,0 +1,79 @@
+name: dscript-program
+section: language
+summary: DScript: A program
+aliases: main, hello-world
+---
+
+A DScript program is a list of top-level declarations: subs, global variables, constants, types (structs, classes, interfaces, enums, aliases), namespaces and templates. When the program starts, its globals are set up first, and then the sub called `main` runs; the value `main` returns becomes the program's result.
+
+One thing that sets DScript apart from C is that declaration order doesn't matter. Everything can be used before it is declared, in any file of the program, so you never need to write prototypes or arrange your code so that callees come first. You can still write a declaration without a body when it helps readability, but the compiler doesn't require it.
+
+```ds
+const GREETING = "hello";
+
+sub main() -> i32 {
+    return length(GREETING);    // length is declared below, and that's fine
+}
+
+sub length(var s: string) -> i32 {
+    var n: i32 = 0;
+    while (s[n] != 0) n++;
+    return n;
+}
+```
+
+
+## The main sub
+
+`main` is where the program starts. It can take no parameters, or take the program's arguments as a count and an array of strings, and it returns either an `i32` (the program's result) or nothing:
+
+```ds
+sub main() -> i32 { ... }
+sub main() { ... }                                          // returns nothing
+sub main(var argc: u32, var argv: string*) -> i32 { ... }   // argv[argc] is null
+```
+
+By convention `argv[0]` is the program itself and the real arguments follow it. If the program was started without arguments, `argc` is 0 and `argv` is null. `main` can't be overloaded, inline, variadic, or have default values for its parameters.
+
+
+## What happens before and after main
+
+Before `main` runs, every global variable gets its value, in the order the declarations appear in the source, and the constructors of globals declared with a constructor call (`var g: Point(1, 2);`) run in that same order. Static local variables are set up at that time too, not at their first use. Libraries the program imports are initialized before the program's own globals, so a program can rely on its libraries being ready.
+
+After `main` returns, the destructors of the program's globals and static variables run, in the reverse order of their construction, and then the program ends with `main`'s value as its result.
+
+
+## Comments
+
+DScript has the two kinds of comments C has. A line comment runs to the end of the line, and a block comment can span several lines:
+
+```ds
+// to the end of the line
+/* a block
+   comment */
+```
+
+
+## The declarations at a glance
+
+This is what can appear at the top level (or inside a namespace). Each kind has its own topic:
+
+```ds
+var count: u32 = 0;                 // a global variable
+const LIMIT = 10;                   // a constant
+enum Color { Red, Green, Blue }     // an enum
+alias Handler = sub(i32) -> void;   // a name for a type
+struct Point { var x: i32; var y: i32; }
+class Dog ex Animal impl Pet { ... }
+interface Pet { sub name() -> string; }
+sub add(var a: i32, var b: i32) -> i32 { return a + b; }
+namespace Gfx { ... }
+template(T) { ... }
+```
+
+See [[dscript-variables|variables]], [[dscript-constants|constants]], [[dscript-enums|enums]], [[dscript-aliases|aliases]], [[dscript-structs|structs]], [[dscript-classes|classes]], [[dscript-interfaces|interfaces]], [[dscript-subs|subs]], [[dscript-namespaces|namespaces]] and [[dscript-templates|templates]].
+
+
+## The statements at a glance
+
+Inside subs you write statements: declarations with `var`, `auto` and `const`; `if` / `else`; the loops `while`, `do ... while`, `for` and `for (x in range)`; `switch`; `break`, `continue` and `return`; blocks; expression statements such as calls and assignments; `defer`; `assert` and `static_assert`; and `if constexpr`, which chooses a branch while compiling. They're described under [[dscript-control|Control flow]] and [[dscript-assert|Assertions]].

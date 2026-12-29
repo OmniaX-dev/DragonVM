@@ -1,0 +1,47 @@
+name: dscript-shared-libraries
+section: language
+summary: DScript: Shared libraries
+aliases: .drl
+see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-static-libraries, dscript-running
+---
+
+A library can also be compiled as a **shared library** with `dsc --lib --shared`, which writes both the usual `.dlib` and a `.drl`. A program can then link it **dynamically**: instead of copying the library in, it only records which library it needs, and its loader loads the `.drl` when the program starts. One copy of the library's code is shared by every process that uses it, while each process gets its own copy of the library's writable globals. A shell that is 32 KB when linked statically is 659 bytes when linked dynamically.
+
+```
+dsc --lib --shared src/*.ds -o lib/mylib.dlib    // lib/mylib.dlib and lib/mylib.drl
+dsc prog.ds -L lib --dynamic -o prog.drx         // a DRX2: mylib is linked when it's loaded
+drun machine.dvm prog.drx -L lib                 // drun loads lib/mylib.drl and links it
+```
+
+
+## Choosing static or dynamic
+
+Each imported library is linked either statically or dynamically, and the choice can be made in the source or on the command line:
+
+```
+#import("libstd", dynamic)       // this one dynamic
+#import("mylib", static)         // this one static, even with --dynamic
+#import("other")                 // the command line decides (static by default)
+```
+
+On the command line, `--dynamic` makes every library dynamic, `--dynamic=a,b` only those, and `--static=a,b` keeps those static even with `--dynamic`. From strongest to weakest, what decides is: `--static=` and `--dynamic=`, then the `#import`'s own word, then `--dynamic`, and finally static. With no dynamic library at all, the output is a plain DRX, byte for byte what it would be anyway; with at least one, it's a DRX2. Raw programs have no loader, so their libraries are always static.
+
+
+## Dependencies
+
+A dynamic library's own dependencies are dynamic too. Its `.drl` uses the shared copies of the libraries it imports; a static copy of one of them in the program would be a second copy with its own globals, two different states of the same library. A dependency that nobody chose explicitly is made dynamic automatically, and one chosen static is an error that explains what to change. The other direction is fine: a static library can use a dynamic one, in which case the static library's imports become the program's.
+
+
+## The ABI check
+
+Both the `.dlib` and the `.drl` record the library's ABI, a hash of its interface. A program records the ABI of each library it links dynamically, and the loader refuses a `.drl` whose ABI differs, because its structs, subs or inline subs may have changed since the program was compiled. Rebuilding the program against the new `.dlib` resolves it.
+
+
+## How writable globals stay per process
+
+The library's code, strings and constant arrays are loaded once and never written. Its writable globals are grouped together, and each process gets its own copy of them, made from the library's initial values when the process starts. Each loaded library is given a slot number, the same for every process; each process has a small table with, for each slot, where its copy of that library's globals is. Code in a shared library therefore reaches its writable globals through that table, which the kernel switches along with the running process. A library without writable globals needs no per-process copy at all.
+
+
+## Loaders
+
+`drun` contains a complete loader: `-L <dir>` says where the `.drl` files are, and `--link-log` prints what it does. The kernel of DragonOS has one as well. How to choose, how it works and what's in the files is described in Static and dynamic linking, The dynamic linker and The DRL and DRX2 formats.

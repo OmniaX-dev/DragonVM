@@ -145,7 +145,7 @@ grep -qx "key: $PUBLIC_KEY" "$DEFAULT_REPOS" || die "$DEFAULT_REPOS has another 
 # Each library and program, the SDK and the kernel, has its description, package.txt, next to its source.
 # A new program or library is picked up by itself: it only needs a package.txt.
 step "Packing..."
-descriptions=("$PROJ_DIR"/extra/ds/libs/*/package.txt "$PROJ_DIR"/extra/ds/machine/*/package.txt "$PROJ_DIR"/extra/ds/dragon-os/package.txt)
+descriptions=("$PROJ_DIR"/extra/ds/libs/*/package.txt "$PROJ_DIR"/extra/ds/machine/*/package.txt "$PROJ_DIR"/extra/ds/dragon-os/package.txt "$PROJ_DIR"/extra/ds/docs/*/package.txt)
 for main in "$PROJ_DIR"/extra/ds/user_programs/*/main.ds; do
 	folder="$(dirname "$main")"
 	name="$(basename "$folder")"

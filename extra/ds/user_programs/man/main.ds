@@ -14,7 +14,7 @@ sub usage() -> i32 {
 		.println("       man -l [-s <section>]                      every page")
 		.println("       man [-b] [<name>]                          the browser (alone: the browser)")
 		.println("       man -w <name>                              where its file is")
-		.println("  <place>: a heading, an option or an entry of the page: man ls -l, man arc#examples")
+		.println("  <place>: a heading, an option or an entry of the page: man cp -r, man arc#examples")
 		.println("  sections: programs, language, library, system, calls, files. More: man man");
 	return 2;
 }
@@ -27,15 +27,14 @@ sub terminal_width() -> i32 {
 	return cast<i32>(info.columns);
 }
 
-sub print_entry(var lib: const ref Library, var e: const ref ManEntry) {
+sub print_entry(var lib: const ref Library, var i: u32) {
+	var e: ManEntry = lib.entry(i);
 	var line: std::String;
-	line.add(e.name);
 	if (e.kind == EntryKinds.Heading) {
-		var page: i32 = lib.page_of(e);
-		line.clear();
-		if (page >= 0) line.add(lib.entries[cast<u32>(page)].name).add(" > ");
-		line.add(e.name);
+		var page: i32 = lib.page_of(i);
+		if (page >= 0) line.add(lib.name(cast<u32>(page))).add(" > ");
 	}
+	line.add(e.name);
 	var shown: std::String = line;
 	shown.addRightPadding(std::math::max(cast<u32>(line.len()) + 1, cast<u32>(28)));
 	std::out.fg(std::video::Colors.Yellow).print(shown).fg(std::video::Colors.Gray).print("(").print(e.section).print(") ")
@@ -43,7 +42,7 @@ sub print_entry(var lib: const ref Library, var e: const ref ManEntry) {
 }
 
 // The one entry a name means: its index, or -1 (and why, on stderr).
-sub resolve(var lib: const ref Library, var name: const ref std::String, var section: const ref std::String, var quiet: bool = false) -> i32 {
+sub resolve(var lib: ref Library, var name: const ref std::String, var section: const ref std::String, var quiet: bool = false) -> i32 {
 	var found: std::Vector<u32>;
 	lib.find(name, section, found);
 	if (found.empty()) {
@@ -56,20 +55,18 @@ sub resolve(var lib: const ref Library, var name: const ref std::String, var sec
 			return -1;
 		}
 		std::err.println(". Maybe:");
-		for (const ref i in like) print_entry(lib, lib.entries[i]);
+		for (const ref i in like) print_entry(lib, i);
 		return -1;
 	}
 	// The same page by several of its names is one.
-	const ref first = lib.entries[found[0]];
 	var same: bool = true;
 	for (const ref i in found) {
-		const ref e = lib.entries[i];
-		if (e.package != first.package or e.file != first.file or e.anchor != first.anchor) same = false;
+		if (not lib.same_place(found[0], i)) same = false;
 	}
 	if (same or quiet)
 		return cast<i32>(found[0]);
 	std::err.print("man: ").print(name).println(" is on several pages (-s <section> chooses):");
-	for (const ref i in found) print_entry(lib, lib.entries[i]);
+	for (const ref i in found) print_entry(lib, i);
 	return -1;
 }
 
@@ -85,7 +82,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var words: std::String;
 	for (var i: u32 = 0; i < argc; i++) {
 		var arg: std::String = argv[i];
-		if (not name.empty() and place.empty() and not search) { place = arg; continue; }		// (man ls -l)
+		if (not name.empty() and place.empty() and not search) { place = arg; continue; }		// (man cp -r)
 		if (arg == "-p") print = true;
 		else if (arg == "-b") browser = true;
 		else if (arg == "-k") search = true;
@@ -126,13 +123,13 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			std::err.print("man: nothing has ").println(words);
 			return 1;
 		}
-		for (const ref i in found) print_entry(lib, lib.entries[i]);
+		for (const ref i in found) print_entry(lib, i);
 		return 0;
 	}
 	if (list) {
-		for (const ref e in lib.entries) {
-			if (e.kind == EntryKinds.Page and (section.empty() or e.section == section))
-				print_entry(lib, e);
+		for (var i: u32 = 0; i < lib.count(); i++) {
+			if (lib.kind(i) == EntryKinds.Page and (section.empty() or lib.in_section(i, section)))
+				print_entry(lib, i);
 		}
 		return 0;
 	}
@@ -143,7 +140,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var at: i32 = resolve(lib, name, section);
 	if (at < 0)
 		return 1;
-	const ref e = lib.entries[cast<u32>(at)];
+	var e: ManEntry = lib.entry(cast<u32>(at));
 	if (where) {
 		std::out.println(lib.path_of(e));
 		return 0;

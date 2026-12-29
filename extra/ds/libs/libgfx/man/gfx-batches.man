@@ -1,0 +1,246 @@
+name: gfx-batches
+section: library
+summary: libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
+aliases: sprites, textures
+see: gfx::Painter, libgfx, gfx-shaders, std::gpu
+---
+
+# Batches
+
+What the GPU reads from the program's memory, as it is: many entries with one command ([[gfx::Painter::surfaces]], [[gfx::Painter::fill_rects]], [[gfx::Painter::blits]], [[gfx::Painter::triangles]]). The GPU reads them after `submit()` returns: change or free one only once the lists that use it are done ([[gfx::Painter::wait]], or [[gfx::Screen::present]], which waits). Made once, a batch may be drawn many times.
+
+```ds
+var table: gfx::SurfaceTable;
+var ship = table.add(ship_surface);
+var sprites: gfx::SpriteBatch;
+for (var i: u32 = 0; i < 100; i++)
+    sprites.add(cast<u32>(ship), 0, 0, 16, 16, cast<i32>(i * 20), 40, gfx::BlitMode.ColorKey, 0);
+painter.begin(screen.back()).clear(gfx::Colors.Black).surfaces(table).blits(sprites).submit();
+screen.present();
+sprites.move(0, 10, 80);           // the first one moved
+```
+
+# Surface tables
+
+@ gfx::SurfaceTable: Surfaces by number
+
+```ds
+struct SurfaceTable {
+    sub new();
+};
+```
+
+[[gfx::Painter::surfaces]] (table), then `begin_at(i)`, `source_at(i)`, `depth_at(i)`, a SpriteBatch's sprites and a shader's images. Surfaces, not their pixels: a surface's pixels may change any time between lists.
+
+@ gfx::SurfaceTable::add: A surface as the next entry
+
+```ds
+sub add(var surface: const ref Surface) -> i32
+sub set(var index: u32, var surface: const ref Surface) -> i32
+sub clear()
+readonly inline sub size() -> u32
+readonly inline sub address() -> u32
+```
+
+Its number, or an error (`NoMemory`). `set`: entry `index` is `surface` from now on (`InvalidArgument`: there is no such entry). `address`: where the GPU reads the table ([[std::gpu::SurfaceEntryWords]] words an entry).
+
+@ gfx::SurfaceTable::set: An entry is another surface
+
+See [[gfx::SurfaceTable::add]].
+
+@ gfx::SurfaceTable::clear: No entries
+
+See [[gfx::SurfaceTable::add]].
+
+@ gfx::SurfaceTable::size: How many entries
+
+See [[gfx::SurfaceTable::add]].
+
+@ gfx::SurfaceTable::address: Where the GPU reads it
+
+See [[gfx::SurfaceTable::add]].
+
+# Rectangles
+
+@ gfx::RectBatch: Filled rectangles
+
+```ds
+struct RectBatch {
+    sub new();
+    sub add(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> i32;
+    sub clear();
+    readonly inline sub size() -> u32;
+    readonly inline sub address() -> u32;
+};
+```
+
+[[gfx::Painter::fill_rects]] (batch) draws them all, in their order. `add`: the rectangle's number, or an error (`NoMemory`).
+
+@ gfx::RectBatch::add: A rectangle
+
+See [[gfx::RectBatch]].
+
+@ gfx::RectBatch::clear: No rectangles
+
+See [[gfx::RectBatch]].
+
+@ gfx::RectBatch::size: How many rectangles
+
+See [[gfx::RectBatch]].
+
+@ gfx::RectBatch::address: Where the GPU reads them
+
+See [[gfx::RectBatch]].
+
+# Sprites
+
+@ gfx::SpriteBatch: Copies from surfaces to the target
+
+```ds
+struct SpriteBatch {
+    sub new();
+};
+```
+
+From a [[gfx::SurfaceTable]]'s surfaces, or the Painter's `source()`. [[gfx::Painter::blits]] (batch) draws them all, in their order. Sprites: `clear()` and `add()` each frame (after the last frame's `present()`), or `move()` the ones that moved.
+
+@ gfx::SpriteBatch::add: A copy
+
+```ds
+sub add(var surface: u32, var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32, var mode: u32 = 0, var key: u32 = 0) -> i32
+sub move(var index: u32, var dx: i32, var dy: i32)
+sub clear()
+readonly inline sub size() -> u32
+readonly inline sub address() -> u32
+```
+
+From the table's surface number `surface` ([[gfx::CurrentSource]]: the Painter's `source()`), its rectangle `sx`, `sy`, `w` x `h` to `dx`, `dy`; `mode` and `key` as [[gfx::Painter::blit]]'s. The sprite's number, or an error (`NoMemory`). `move`: sprite `index` to `dx`, `dy`.
+
+@ gfx::SpriteBatch::move: A sprite somewhere else
+
+See [[gfx::SpriteBatch::add]].
+
+@ gfx::SpriteBatch::clear: No sprites
+
+See [[gfx::SpriteBatch::add]].
+
+@ gfx::SpriteBatch::size: How many sprites
+
+See [[gfx::SpriteBatch::add]].
+
+@ gfx::SpriteBatch::address: Where the GPU reads them
+
+See [[gfx::SpriteBatch::add]].
+
+@ gfx::CurrentSource: A sprite from the Painter's source()
+
+```ds
+const CurrentSource: u32 = 0xFFFF;
+```
+
+[[std::gpu::NoSource]].
+
+# Textures and triangles
+
+A texture is any Surface (the Painter's `source()`), read through a sampler; a triangle's corners have a place, a depth, a place in the texture and a color, mixed across it.
+
+```ds
+var tri: gfx::TriangleBatch;
+tri.add_quad(100.0f, 100.0f, 256.0f, 256.0f, 0.0f, 0.0f, 64.0f, 64.0f);   // a 64 x 64 texture, 4 times larger
+painter.source(texture).sampler(gfx::Sampler.Bilinear).triangles(tri, true);
+painter.triangle(gfx::vertex(10.0f, 10.0f, gfx::Colors.Red), gfx::vertex(200.0f, 30.0f, gfx::Colors.Green),
+                 gfx::vertex(80.0f, 180.0f, gfx::Colors.Blue));
+```
+
+@ gfx::Sampler: How a texture is read
+
+| Member | Value | |
+|---|---|---|
+| `Nearest` | 0x00 | the nearest texel |
+| `Bilinear` | 0x01 | the 4 nearest, mixed (smooth when it's made larger) |
+| `ClampU` | 0x00 | outside the texture: its edge |
+| `RepeatU` | 0x02 | tiled |
+| `MirrorU` | 0x04 | tiled, every other one flipped |
+| `ClampV` | 0x00 | |
+| `RepeatV` | 0x08 | |
+| `MirrorV` | 0x10 | |
+| `Repeat` | 0x0A | `RepeatU \| RepeatV` |
+
+Bits, or-ed: `Sampler.Bilinear | Sampler.RepeatU | Sampler.RepeatV`. For [[gfx::Painter::sampler]], [[gfx::Painter::stretch]] and a shader's `tex`.
+
+@ gfx::Vertex: A triangle's corner
+
+```ds
+struct Vertex {
+    var x: f32 = 0.0f;
+    var y: f32 = 0.0f;
+    var z: f32 = 0.0f;
+    var u: f32 = 0.0f;
+    var v: f32 = 0.0f;
+    var color: u32 = 0xFFFFFFFF;
+};
+```
+
+`x`, `y` in pixels (fractions too: pixel centers are at .5), `z` from 0 (near) to 1 (far) for the depth test, `u`, `v` the texel it shows (in texels: 0 to the texture's size), and its color (a textured triangle: the texel times it; White: the texel as it is).
+
+@ gfx::vertex: A corner with a color
+
+```ds
+inline sub vertex(var x: f32, var y: f32, var color: u32) -> Vertex
+inline sub textured_vertex(var x: f32, var y: f32, var u: f32, var v: f32, var color: u32 = 0xFFFFFFFF) -> Vertex
+```
+
+@ gfx::textured_vertex: A corner with a place in the texture
+
+See [[gfx::vertex]].
+
+@ gfx::fixed: A 16.16 number
+
+```ds
+inline sub fixed(var f: f32) -> u32
+sub corner_words(var c: const ref Vertex, var out: u32*)
+```
+
+The GPU's numbers for places. `corner_words`: a corner as the GPU's commands have it ([[std::gpu::Corner]], 6 words; z from 0 to 65535).
+
+@ gfx::corner_words: A corner as the GPU's words
+
+See [[gfx::fixed]].
+
+@ gfx::TriangleBatch: Triangles
+
+```ds
+struct TriangleBatch {
+    sub new();
+};
+```
+
+[[gfx::Painter::triangles]] (batch) draws them all, in their order, with the depth test and the texture as the Painter has them then.
+
+@ gfx::TriangleBatch::add: A triangle
+
+```ds
+sub add(var a: const ref Vertex, var b: const ref Vertex, var c: const ref Vertex) -> i32
+sub add_quad(var x: f32, var y: f32, var w: f32, var h: f32, var u: f32, var v: f32, var tw: f32, var th: f32, var color: u32 = 0xFFFFFFFF) -> i32
+sub clear()
+readonly inline sub size() -> u32
+readonly inline sub address() -> u32
+```
+
+In any order: its number, or an error (`NoMemory`). `add_quad`: a rectangle as 2 triangles: `x`, `y`, `w` x `h` showing the texture's `u`, `v`, `tw` x `th` (the colors: `color`).
+
+@ gfx::TriangleBatch::add_quad: A rectangle as 2 triangles
+
+See [[gfx::TriangleBatch::add]].
+
+@ gfx::TriangleBatch::clear: No triangles
+
+See [[gfx::TriangleBatch::add]].
+
+@ gfx::TriangleBatch::size: How many triangles
+
+See [[gfx::TriangleBatch::add]].
+
+@ gfx::TriangleBatch::address: Where the GPU reads them
+
+See [[gfx::TriangleBatch::add]].

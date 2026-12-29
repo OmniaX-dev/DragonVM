@@ -1,0 +1,98 @@
+name: dscript-destructors
+section: language
+summary: DScript: Destructors, copies and moves
+aliases: destructor, own, take, forget
+see: dscript-classes, dscript-virtual, dscript-interfaces, dscript-prot, dscript-class-casts, dscript-operators
+---
+
+A destructor, the method `sub del()`, runs automatically when a value's life ends, which lets a struct release what it owns: memory, handles, locks. Once a struct owns something, copying it byte by byte would be wrong, because two copies would both release the same thing. DScript handles this the way C++ does, but with simpler rules: copies go through the copy constructor, and temporaries are moved instead of copied automatically.
+
+```ds
+struct Buffer {
+    var data: u8*;
+    var size: u32;
+    sub new(var size: u32) { this->data = alloc(size); this->size = size; }
+    sub new(var o: const ref Buffer) { ... copy o's data ... }     // copy constructor
+    sub del() { free(this->data); }
+}
+
+sub load() -> Buffer { var b: Buffer(64); ...; return b; }         // moved out
+sub main() {
+    var b = load();             // moved in: no copy
+    var c: Buffer = b;          // copied with the copy constructor
+}                               // c, then b, are destroyed
+```
+
+
+## When destructors run
+
+- Locals are destroyed when their scope ends, at the end of their block or by `return`, `break` or `continue`, the last declared first.
+- Temporaries (call results, values passed to subs, `T.new(...)`) are destroyed at the end of their statement; inside `&&`, `||` and `?:`, only if they were actually created.
+- Globals and static locals are destroyed after `main` returns, in the reverse order of their construction.
+- The fields of a struct are destroyed after its destructor's body, the last field first; then a class's base part is destroyed by the base's destructor. Array elements are destroyed from the last to the first.
+- Memory obtained some other way (for example from an allocator) is built with `p->new(...)` and destroyed with `p->del()`. `p->new(...)` first stores the fields' default values and the class tables, exactly as a declaration would, so the memory's old contents don't matter.
+
+
+## Building and destroying any type in place
+
+`p->new(...)` and `p->del()` work for every type, so a template can build and destroy its `T` in memory it manages without asking what `T` is:
+- `p->new()` on a type without constructors gives it its default values; a number or a pointer becomes 0.
+- `p->new(value)` with a value of the type itself makes a copy, exactly as initializing a variable would (the copy constructor, the members' copies, or the bytes); a call's result is moved in instead. For a number or a pointer, `value` is anything that converts to it.
+- `p->del()` on a type without a destructor does nothing; on an array, it destroys the elements.
+
+Anything else (a constructor's arguments, a struct's own destructor) is the struct's own method, as before.
+
+
+## take(p)
+
+`take(p)` moves the value `p` points at out: its bytes are taken without the copy constructor, and what's left at `p` is no longer a value, so it isn't destroyed there. A struct comes out as a temporary, like a call's result: moved into a variable, or destroyed at the end of the statement if nothing keeps it. This is how a container hands an element back, even one that can't be copied. `p` can't be a `const T*`. `take` is a built-in only where nothing else is named `take`.
+
+```ds
+var slot: Unique* = cast<Unique*>(alloc(sizeof(Unique)));
+slot->new(make_unique(6));      // moved in
+var mine = take(slot);          // moved out: slot is raw memory again
+free(slot);                     // no destructor runs for it
+```
+
+
+## own parameters
+
+A value passed to a normal parameter belongs to the caller, which destroys it when its statement ends. An `own` parameter belongs to the sub instead: the sub destroys it when it ends, so it can keep the value somewhere (a container's `push`). A call's result is handed over without a copy; a variable is copied for the sub. Returning an own parameter moves it out. `own` is part of the sub's type (`sub(own T) -> void`), and an override must have the same own parameters. It isn't a keyword: it only means this right before a parameter's type, so `own::x` is still a name (write `own ns::T`, not `own ::ns::T`).
+
+
+## forget(v)
+
+`forget(v)` keeps a local or an own parameter from being destroyed when its scope ends, because what it held was moved somewhere else. It can be anywhere in `v`'s scope, including inside an `if`, a loop or a `defer`: a variable that `forget` takes gets a hidden drop flag, set when it's built and cleared by `forget`, which its destructor checks. On a type without a destructor it does nothing, so templates can use it for any `T`.
+
+```ds
+template(T) { struct Stack {
+    ...
+    sub push(var v: own T) { (&this->items[this->count])->new(take(&v)); forget(v); this->count++; }
+    sub pop() -> T { this->count--; return take(&this->items[this->count]); }
+} }
+```
+
+
+## Implicit destructors
+
+A struct whose fields or base class have destructors automatically gets an implicit `del()` that destroys them, so you only write a destructor for what a struct owns directly. Destructors aren't inherited (each struct has its own), are never static, and take no parameters. A value created without a constructor starts zeroed, so a destructor should accept zeroed fields, for example by checking a pointer for null before freeing it.
+
+
+## Virtual destructors
+
+In a class that has a table, the destructor is virtual automatically: `p->del()` through a base class pointer runs the destructor of the object's actual class, which then destroys the base's part. While a base class's destructor runs, the object counts as an instance of that base class again.
+
+
+## Copies
+
+A copy happens when a variable is initialized from another value, when a value is passed to a sub, or when a sub returns something other than one of its own locals. It uses the struct's copy constructor `sub new(var o: const ref T)` (or `const T*`) if there is one; otherwise, if some fields have copy constructors, the struct is copied member by member, each field in its own way; otherwise its bytes are copied. A struct that has its own destructor but no copy constructor can't be copied at all, which turns a whole class of double-free bugs into compile errors. Moving such a struct still works.
+
+
+## Moves
+
+Values that are about to disappear are moved instead of copied: their bytes are taken over and their destructor doesn't run. This happens for a call's result used to initialize a variable, passed by value or assigned; for `T.new(...)`; and for a local returned by its sub. You don't write anything for this: there's no `&&` and no `move()`. (Memory a container manages is moved out of with `take(p)`.)
+
+
+## Assignment
+
+`a = b` uses the struct's `operator=` if it has one, and `operator=` may also accept other types (`sub operator=(var s: string)`). Without one, a struct with its own destructor or copy constructor has its old value destroyed and then receives a copy; nothing happens when a value is assigned to itself, and a call's result is moved in rather than copied. A struct that merely contains such fields is assigned member by member. When a class object is assigned, it keeps its own table, so the object never changes its class.

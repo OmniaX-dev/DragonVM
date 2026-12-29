@@ -1,0 +1,1102 @@
+name: dr-dfs
+section: library
+summary: dragon-sdk: the DFS file system itself: devices, volumes, bitmaps, inodes, directories, paths (dfs.ds)
+aliases: dfs-sdk
+see: dragon-sdk, dr-fs, dr-dpt
+---
+
+# dr::dfs
+
+`dr::dfs` is the file system itself, without objects: inodes, blocks and error codes. You need it to understand `dr::fs`, to put DFS on something that isn't a disk, or to do something unusual. Every sub returns an `i32`: below 0 it's an error.
+
+| Layer | Subs | |
+|---|---|---|
+| 0: the device | `Device`, `disk_device`, `dpt_partition` | Bytes of a partition |
+| 1: the volume | `mkfs`, `mount`, `unmount`, `sync` | The superblock |
+| 2: what's free | `alloc_block`, `free_block`, `alloc_inode`, `free_inode` | The bitmaps |
+| 3: inodes | `read_inode`, `write_inode`, `bmap`, `truncate` | `bmap`: which block holds part `i` of the file |
+| 4: content | `inode_read`, `inode_write` | Bytes at any position |
+| 5: directories | `dir_lookup`, `dir_add`, `dir_remove`, `dir_next`, `dir_is_empty` | |
+| 6: paths | `resolve`, `resolve_parent` | From a path to an inode |
+| 7: operations | `create`, `mkdir`, `unlink`, `rmdir`, `rename`, `link`, `stat`, `chmod`, `chown` | |
+| Helpers | `read_file`, `write_file` | A whole file |
+
+```ds
+var dpt: dr::DPTBlock;
+if (not dr::dpt_load_block(&dpt))
+    return -1;
+var part: dr::dfs::DiskPartition;
+var dev: dr::dfs::Device;
+dr::dfs::dpt_partition(&part, &dpt.entries[1]);             // the second partition
+dr::dfs::disk_device(&dev, &part);
+
+var vol: dr::dfs::Volume* = cast<dr::dfs::Volume*>(dr::bios_alloc(sizeof(dr::dfs::Volume)));
+if (vol == null)
+    return std::SystemErrors.NoMemory;
+defer dr::bios_free(vol);
+var r: i32 = dr::dfs::mount(vol, &dev, false);              // false: for writing too
+if (r < 0)
+    return r;
+defer dr::dfs::unmount(vol);
+r = dr::dfs::write_file(vol, "/etc/motd", "hello\n", 6);
+```
+
+`vol` is about 28 KiB, which is why it isn't a local variable. It's all the memory DFS uses.
+
+## The device
+DFS knows nothing of disks. It calls three subs:
+
+```ds
+struct Device {
+    var user: void*;                                        // passed back to them
+    var read: sub(void*, u32, u8*, u32) -> i32;             // user, offset, buffer, size
+    var write: sub(void*, u32, const u8*, u32) -> i32;
+    var now: sub(void*) -> u32;                             // the time in seconds. May be null: times are 0
+};
+```
+
+`disk_device` fills it in for a partition of a real disk, with the BIOS's disk service. A piece of memory works just as well: the tests run on one.
+
+## The buffers
+A `Volume` has seven buffers of 4 KiB, each for one purpose: bitmaps, inodes, pointers, double pointers, partial data, directories, and zeros. So reading a directory while looking up a pointer never overwrites anything in use.
+
+The two for pointers also work as a cache: reading a large file in order needs each block of pointers only once.
+
+## Writing a file, step by step
+`write_file(vol, "/etc/motd", text, 6)`, for a file that doesn't exist:
+
+1. `resolve_parent` finds the inode of `/etc`, and the name `motd`.
+2. `alloc_inode` finds a 0 in the inode bitmap, and sets it.
+3. `write_inode` writes the new, empty inode.
+4. `dir_add` writes the entry in `/etc`, in the first empty place.
+5. `inode_write` asks `bmap` for the file's block 0. There's none, so `alloc_block` takes one from the block bitmap.
+6. The 6 bytes are written there, then the inode with the new pointer and size.
+7. `unmount`, later, writes the free counters and marks the file system as clean.
+
+At any point where you stop this, the disk is in a state that fsck accepts or can explain.
+
+## Reading a part of a file
+```ds
+var node: dr::dfs::Inode;
+if (dr::dfs::stat(vol, "/data/level3.map", &node) == std::Ok) {
+    var header: u8[64];
+    var n: i32 = dr::dfs::inode_read(vol, &node, 0, header, 64);    // less than 64 if it's shorter
+    n = dr::dfs::inode_read(vol, &node, 40960, chunk, 4096);        // anywhere
+}
+```
+
+## Going through a directory
+```ds
+var dir: dr::dfs::Inode;
+var r: i32 = dr::dfs::stat(vol, "/bin", &dir);
+var cursor: u32 = 0;
+var entry: dr::dfs::DirEntry;
+while (r == std::Ok) {
+    r = dr::dfs::dir_next(vol, &dir, &cursor, &entry);      // NotFound at the end
+    if (r == std::Ok)
+        print(entry.name);                                  // here "." and ".." are included
+}
+```
+
+# Reference: dfs.ds
+
+@ dr::dfs::Magic: "DFS1"
+
+```ds
+const Magic: u32 = 0x44465331;
+```
+
+'DFS1'
+
+@ dr::dfs::Version: DFS's version: 1
+
+```ds
+const Version: u32 = 1;
+```
+
+@ dr::dfs::BootHeaderSize: The start of the partition, never written by DFS (DPT boot header)
+
+```ds
+const BootHeaderSize: u32 = 0x20;
+```
+
+the start of the partition, never written by DFS (DPT boot header)
+
+@ dr::dfs::SuperblockOffset: Fixed byte offset, whatever the block size
+
+```ds
+const SuperblockOffset: u32 = 0x20;
+```
+
+fixed byte offset, whatever the block size
+
+@ dr::dfs::SuperblockSize: The superblock's bytes: 256
+
+```ds
+const SuperblockSize: u32 = 256;
+```
+
+@ dr::dfs::InodeSize: An inode's bytes, as mkfs writes them
+
+```ds
+const InodeSize: u32 = 128;
+```
+
+what mkfs writes (mount uses the superblock's)
+
+@ dr::dfs::DirEntrySize: A directory entry's bytes, as mkfs writes them
+
+```ds
+const DirEntrySize: u32 = 64;
+```
+
+same
+
+@ dr::dfs::DirectPointers: An inode's direct block pointers: 12
+
+```ds
+const DirectPointers: u32 = 12;
+```
+
+@ dr::dfs::RootInode: The root directory's inode: 1
+
+```ds
+const RootInode: u32 = 1;
+```
+
+@ dr::dfs::FirstInode: 0 is null, 1 the root, 2-7 reserved (2: future journal)
+
+```ds
+const FirstInode: u32 = 8;
+```
+
+0 is null, 1 the root, 2-7 reserved (2: future journal)
+
+@ dr::dfs::MinBlockSizeLog2: The smallest block: 2^9, 512 bytes
+
+```ds
+const MinBlockSizeLog2: u32 = 9;
+```
+
+512 B
+
+@ dr::dfs::MaxBlockSizeLog2: The largest block: 2^12, 4 KiB
+
+```ds
+const MaxBlockSizeLog2: u32 = 12;
+```
+
+4 KiB
+
+@ dr::dfs::MaxBlockSize: The largest block: 4096 bytes
+
+```ds
+const MaxBlockSize: u32 = 4096;
+```
+
+@ dr::dfs::MaxNameLength: A name's most characters: 56
+
+```ds
+const MaxNameLength: u32 = 56;
+```
+
+@ dr::dfs::StateClean: The superblock's state: unmounted cleanly
+
+```ds
+const StateClean: u32 = 1;
+```
+
+@ dr::dfs::StateDirty: The superblock's state: mounted, or not unmounted
+
+```ds
+const StateDirty: u32 = 2;
+```
+
+@ dr::dfs::ModeTypeMask: Inode modes (the Unix encoding: the type in the high 4 bits, permissions in the low 12)
+
+```ds
+const ModeTypeMask: u16 = 0xF000;
+```
+
+@ dr::dfs::ModeFile: An inode's mode: a file
+
+```ds
+const ModeFile: u16 = 0x8000;
+```
+
+@ dr::dfs::ModeDir: An inode's mode: a directory
+
+```ds
+const ModeDir: u16 = 0x4000;
+```
+
+@ dr::dfs::ModeCharDevice: An inode's mode: a character device
+
+```ds
+const ModeCharDevice: u16 = 0x2000;
+```
+
+@ dr::dfs::ModeSymlink: Reserved, not implemented
+
+```ds
+const ModeSymlink: u16 = 0xA000;
+```
+
+reserved, not implemented
+
+@ dr::dfs::ModePermMask: The permission bits of a mode
+
+```ds
+const ModePermMask: u16 = 0x0FFF;
+```
+
+0x0FFF: rwx for the owner, the group and the others, setuid, setgid, sticky.
+
+@ dr::dfs::ModeSetUid: setuid: 04000
+
+```ds
+const ModeSetUid: u16 = 0x0800;
+```
+
+04000: a program runs as its owner (a kernel does it)
+
+@ dr::dfs::ModeSetGid: setgid: 02000
+
+```ds
+const ModeSetGid: u16 = 0x0400;
+```
+
+02000: as its group; a directory: what is made in it gets its group
+
+@ dr::dfs::ModeSticky: sticky: 01000
+
+```ds
+const ModeSticky: u16 = 0x0200;
+```
+
+01000: a directory where only a file's owner removes or renames it
+
+@ dr::dfs::Wants: What permits asks for (the bits of a permission digit)
+
+```ds
+const Wants: struct {
+    var Read: u32 = 4;
+    var Write: u32 = 2;
+    var Exec: u32 = 1;                    // a file: run it; a directory: go through it
+};
+```
+
+@ dr::dfs::MaxGroups: The most other groups of an Access: 8
+
+```ds
+const MaxGroups: u32 = 8;
+```
+
+@ dr::dfs::Access: Who asks (Volume.access)
+
+```ds
+struct Access {
+    var uid: u16;
+    var gid: u16;
+    var umask: u16;
+    var group_count: u16;
+    var groups: u16[8]; // MaxGroups: its other groups
+};
+```
+
+Who asks (Volume.access): the ids its permissions are checked with, and what is taken away from the permissions of what it makes. uid 0 may do anything, except run a file that nobody may run.
+
+@ dr::dfs::DirEntInode: A directory entry's inode: at byte 0
+
+```ds
+const DirEntInode: u32 = 0;
+```
+
+Directory entry: inode (u32), name length (u8), type (u8, mode >> 12), reserved (u16), name (56).
+
+@ dr::dfs::DirEntNameLen: A directory entry's name length: at byte 4
+
+```ds
+const DirEntNameLen: u32 = 4;
+```
+
+@ dr::dfs::DirEntType: A directory entry's type: at byte 5
+
+```ds
+const DirEntType: u32 = 5;
+```
+
+@ dr::dfs::DirEntName: A directory entry's name: from byte 8
+
+```ds
+const DirEntName: u32 = 8;
+```
+
+@ dr::dfs::Device: What DFS reads and writes: three subs
+
+```ds
+struct Device {
+    var user: void*;
+    var read: sub(void*, u32, u8*, u32) -> i32; // (user, offset, buffer, size): std::Ok or std::FsErrors.IOError
+    var write: sub(void*, u32, const u8*, u32) -> i32; // same
+    var now: sub(void*) -> u32; // seconds (any epoch), may be null
+};
+```
+
+`read`, `write` and `now` (may be null), with `user` passed back to them.
+
+@ dr::dfs::Superblock: The superblock: 256 bytes, at SuperblockOffset
+
+```ds
+struct Superblock {
+    var magic: u32;
+    var version: u32;
+    var block_size_log2: u32;
+    var total_blocks: u32;
+    var inode_count: u32;
+    var inode_size: u32;
+    var dirent_size: u32;
+    var inode_bitmap_block: u32;
+    var inode_bitmap_len: u32;
+    var block_bitmap_block: u32;
+    var block_bitmap_len: u32;
+    var inode_table_block: u32;
+    var inode_table_len: u32;
+    var first_data_block: u32;
+    var root_inode: u32;
+    var first_inode: u32;
+    var free_blocks: u32;
+    var free_inodes: u32;
+    var feature_compat: u32; // unknown bits: ignored
+    var feature_ro_compat: u32; // unknown bits: mounted read only
+    var feature_incompat: u32; // unknown bits: not mounted
+    var state: u32; // StateClean / StateDirty
+    var mount_count: u32;
+    var created: u32;
+    var last_mount: u32;
+    var last_write: u32;
+    var journal_inode: u32; // 0 (reserved)
+    var checksum: u32; // 0 (reserved)
+    var uuid: u8[16];
+    var label: u8[16]; // not null terminated when 16 long
+    var reserved: u8[112];
+};
+```
+
+256 bytes, at SuperblockOffset
+
+@ dr::dfs::Inode: An inode: 128 bytes
+
+```ds
+struct Inode {
+    var mode: u16; // 0x00
+    var links: u16; // 0x02
+    var uid: u16; // 0x04
+    var gid: u16; // 0x06
+    var flags: u32; // 0x08
+    var size: u32; // 0x0C
+    var reserved0: u32; // 0x10  reserved (would be size_hi)
+    var atime: u32; // 0x14  set at creation only (reads don't write the inode)
+    var mtime: u32; // 0x18
+    var ctime: u32; // 0x1C
+    var crtime: u32; // 0x20
+    var direct: u32[12]; // 0x24
+    var indirect: u32; // 0x54
+    var dindirect: u32; // 0x58
+    var reserved1: u32; // 0x5C  reserved (would be tindirect)
+    var xattr: u32; // 0x60  reserved
+    var checksum: u32; // 0x64  reserved
+    var reserved: u8[24]; // 0x68
+};
+```
+
+128 bytes
+
+@ dr::dfs::DirEntry: A decoded directory entry
+
+```ds
+struct DirEntry {
+    var inode: u32;
+    var type: u8;
+    var name_len: u8;
+    var name: u8[57]; // null terminated
+};
+```
+
+a decoded directory entry
+
+@ dr::dfs::Layout: Where a volume's parts are
+
+```ds
+struct Layout {
+    var block_size_log2: u32;
+    var block_size: u32;
+    var block_mask: u32; // block_size - 1
+    var total_blocks: u32;
+    var inode_count: u32;
+    var inode_size: u32;
+    var dirent_size: u32;
+    var inodes_per_block: u32;
+    var pointers_per_block: u32;
+    var dirents_per_block: u32;
+    var bits_per_block: u32;
+    var inode_bitmap_block: u32;
+    var inode_bitmap_len: u32;
+    var block_bitmap_block: u32;
+    var block_bitmap_len: u32;
+    var inode_table_block: u32;
+    var inode_table_len: u32;
+    var first_data_block: u32;
+};
+```
+
+The groups, bitmaps, inode tables and data, from the superblock or from mkfs's parameters.
+
+@ dr::dfs::MkfsParams: mkfs's parameters
+
+```ds
+struct MkfsParams {
+    var partition_size: u32; // bytes
+    var block_size_log2: u32; // 9..12 (0: 12)
+    var bytes_per_inode: u32; // 0: 16384
+    var label: string; // may be null
+    var uuid: u8*; // 16 bytes, may be null
+};
+```
+
+@ dr::dfs::Volume: The mounted volume
+
+```ds
+struct Volume {
+    var dev: Device;
+    var layout: Layout;
+    var sb: Superblock;
+    var block_hint: u32; // where the next block search starts (RAM only)
+    var inode_hint: u32;
+    var ind_block: u32; // the pointer block buf_ind holds (0: none), see read_pointer_block
+    var ind2_block: u32; // the double indirect block buf_ind2 holds (0: none)
+    var access: Access*; // who asks: its permissions are checked (null: nothing is; see permits)
+    var buf_meta: u8[4096]; // bitmaps, superblock (allocators)
+    var buf_inode: u8[4096]; // inode table blocks (read_inode / write_inode)
+    var buf_ind: u8[4096]; // a pointer block (bmap, truncate): cached, ind_block says which
+    var buf_ind2: u8[4096]; // a double indirect block (bmap, truncate): cached, ind2_block says which
+    var buf_data: u8[4096]; // partial data blocks (inode_read / inode_write), truncate's scratch
+    var buf_dir: u8[4096]; // the directory block being looked at (dir_*)
+    var buf_zero: u8[4096]; // always zero
+    var read_only: bool;
+    var mounted: bool;
+    var uid: u16; // given to new inodes (with access: its uid and gid)
+    var gid: u16;
+};
+```
+
+All the memory DFS needs is in here: the block buffers have a role each (which subs use which is noted on the subs). The buffers stay 4 byte aligned (DScript structs are packed: every field before them is a multiple of 4 bytes, the bools and u16s go at the end). std::memcpy copies words at any alignment, but aligned buffers keep the on-disk structures' words aligned too.
+
+@ dr::dfs::get16: A little-endian half-word from bytes
+
+```ds
+inline sub get16(var p: u8*) -> u16
+```
+
+Big endian loads and stores (the machine's order: plain accesses).
+
+@ dr::dfs::get32: A little-endian word from bytes
+
+```ds
+inline sub get32(var p: u8*) -> u32
+```
+
+@ dr::dfs::put16: A little-endian half-word into bytes
+
+```ds
+inline sub put16(var p: u8*, var value: u16)
+```
+
+@ dr::dfs::put32: A little-endian word into bytes
+
+```ds
+inline sub put32(var p: u8*, var value: u32)
+```
+
+@ dr::dfs::div_up: a / b, rounded up
+
+```ds
+sub div_up(var a: u32, var b: u32) -> u32
+```
+
+@ dr::dfs::is_dir: Whether an inode is a directory
+
+```ds
+inline sub is_dir(var node: Inode*) -> bool
+```
+
+@ dr::dfs::in_group: Whether an Access has a group
+
+```ds
+sub in_group(var a: Access*, var gid: u16) -> bool
+```
+
+Its gid, or one of its other groups.
+
+@ dr::dfs::permits: Does the one who asks have what (Wants, ORed) on node
+
+```ds
+sub permits(var vol: Volume*, var node: Inode*, var what: u32) -> bool
+```
+
+Does the one who asks have what (Wants, ORed) on node? The owner's digit if it is theirs, else the group's if they are in it, else the others'. uid 0: always, but Exec on a file only if somebody has it.
+
+@ dr::dfs::check_permits: 0, or FsErrors.Denied
+
+```ds
+inline sub check_permits(var vol: Volume*, var node: Inode*, var what: u32) -> i32
+```
+
+[[dr::dfs::permits]] as an error code.
+
+@ dr::dfs::may_unlink: Taking node out of the directory dir (remove, rename)
+
+```ds
+sub may_unlink(var vol: Volume*, var dir: Inode*, var node: Inode*) -> i32
+```
+
+Taking node out of the directory dir (remove, rename): write and go through dir, and with its sticky bit, the file's owner or the directory's (or uid 0).
+
+@ dr::dfs::is_owner: Owner-only changes (permissions, times)
+
+```ds
+inline sub is_owner(var vol: Volume*, var node: Inode*) -> bool
+```
+
+Owner-only changes (permissions, times): the owner, or uid 0. (ProcessErrors.NotPermitted otherwise.)
+
+@ dr::dfs::is_dot_name: Whether a name is . or ..
+
+```ds
+sub is_dot_name(var name: string, var len: u32) -> bool
+```
+
+@ dr::dfs::now: The time, from the volume's device
+
+```ds
+sub now(var vol: Volume*) -> u32
+```
+
+0 without a clock.
+
+@ dr::dfs::dev_read: Bytes of the volume's device
+
+```ds
+sub dev_read(var vol: Volume*, var offset: u32, var buffer: u8*, var size: u32) -> i32
+```
+
+@ dr::dfs::dev_write: Every write goes through here, so a read only volume can't write anything
+
+```ds
+sub dev_write(var vol: Volume*, var offset: u32, var buffer: const u8*, var size: u32) -> i32
+```
+
+@ dr::dfs::read_block: A block into a buffer
+
+```ds
+sub read_block(var vol: Volume*, var block: u32, var buffer: u8*) -> i32
+```
+
+@ dr::dfs::write_block: Every block write goes through here
+
+```ds
+sub write_block(var vol: Volume*, var block: u32, var buffer: const u8*) -> i32
+```
+
+Every block write goes through here: a block the pointer caches hold, written from another buffer (e.g. freed, then reused for data), is dropped from them.
+
+@ dr::dfs::read_pointer_block: The pointer block caches
+
+```ds
+sub read_pointer_block(var vol: Volume*, var block: u32, var dindirect: bool, var out_result: i32*) -> u8*
+```
+
+The pointer block caches: buf_ind (single indirect blocks and the blocks a double indirect one points to) and buf_ind2 (double indirect blocks) keep the last block read, so reading a file in order reads each pointer block once instead of once per data block. They stay right because the blocks are only changed in these buffers (then written) or through write_block, which drops them.
+
+@ dr::dfs::layout_compute: A volume's layout, from its numbers
+
+```ds
+sub layout_compute(var l: Layout*, var log2: u32, var total_blocks: u32, var inode_count: u32, var inode_size: u32, var dirent_size: u32) -> i32
+```
+
+@ dr::dfs::layout_from_params: A Layout for a new file system
+
+```ds
+sub layout_from_params(var out: Layout*, var partition_size: u32, var block_size_log2: u32, var bytes_per_inode: u32) -> i32
+```
+
+From the partition's size, the block size and the bytes per inode.
+
+@ dr::dfs::layout_from_superblock: A Layout from a volume's superblock
+
+```ds
+sub layout_from_superblock(var out: Layout*, var sb: Superblock*) -> i32
+```
+
+@ dr::dfs::bitmap_alloc: The first clear bit of a bitmap: set
+
+```ds
+sub bitmap_alloc(var vol: Volume*, var bitmap_block: u32, var bitmap_len: u32, var count: u32, var hint: u32*, var out: u32*) -> i32
+```
+
+Finds a clear bit (searching from *hint, wrapping around), sets it and writes the bitmap.
+
+@ dr::dfs::bitmap_free: Clears a bit of a bitmap
+
+```ds
+sub bitmap_free(var vol: Volume*, var bitmap_block: u32, var n: u32) -> i32
+```
+
+@ dr::dfs::bitmap_mark: Sets the bits [from, to) (mkfs)
+
+```ds
+sub bitmap_mark(var vol: Volume*, var bitmap_block: u32, var from: u32, var to: u32) -> i32
+```
+
+@ dr::dfs::alloc_block: A free block: taken
+
+```ds
+sub alloc_block(var vol: Volume*, var out_block: u32*) -> i32
+```
+
+From the block bitmap.
+
+@ dr::dfs::free_block: Gives a block back
+
+```ds
+sub free_block(var vol: Volume*, var block: u32) -> i32
+```
+
+@ dr::dfs::alloc_inode: A free inode: taken
+
+```ds
+sub alloc_inode(var vol: Volume*, var out_ino: u32*) -> i32
+```
+
+From the inode bitmap.
+
+@ dr::dfs::free_inode: Gives an inode back
+
+```ds
+sub free_inode(var vol: Volume*, var ino: u32) -> i32
+```
+
+@ dr::dfs::alloc_zeroed_block: A free block, filled with zeros
+
+```ds
+sub alloc_zeroed_block(var vol: Volume*, var out_block: u32*) -> i32
+```
+
+@ dr::dfs::write_superblock: The superblock, written
+
+```ds
+sub write_superblock(var vol: Volume*) -> i32
+```
+
+@ dr::dfs::bitmap_count_free: How many of a bitmap's bits [0, count) are clear (buf_meta)
+
+```ds
+sub bitmap_count_free(var vol: Volume*, var bitmap_block: u32, var bitmap_len: u32, var count: u32, var out: u32*) -> i32
+```
+
+@ dr::dfs::recount_free: The free space counters, from the bitmaps
+
+```ds
+sub recount_free(var vol: Volume*) -> i32
+```
+
+The free space counters, from the bitmaps: the superblock's may be old when the volume wasn't unmounted.
+
+@ dr::dfs::mount: Opens a volume on a device
+
+```ds
+sub mount(var vol: Volume*, var dev: Device*, var read_only: bool) -> i32
+```
+
+Reads and checks the superblock. `read_only`: nothing is written. The volume is marked dirty until `unmount`.
+
+@ dr::dfs::sync: Writes the superblock's counters
+
+```ds
+sub sync(var vol: Volume*) -> i32
+```
+
+@ dr::dfs::unmount: Writes what is pending, and marks it clean
+
+```ds
+sub unmount(var vol: Volume*) -> i32
+```
+
+@ dr::dfs::fill_dir_entry: A directory entry, in bytes
+
+```ds
+sub fill_dir_entry(var entry: u8*, var size: u32, var ino: u32, var name: string, var name_len: u32, var mode: u16)
+```
+
+@ dr::dfs::make_dir_block: A new directory's first block (. and ..) in buf_dir
+
+```ds
+sub make_dir_block(var vol: Volume*, var ino: u32, var parent: u32)
+```
+
+@ dr::dfs::init_inode: A new inode: mode, links, the times, the owner
+
+```ds
+sub init_inode(var vol: Volume*, var node: Inode*, var mode: u16, var links: u16)
+```
+
+The owner and group are the volume's Access.
+
+@ dr::dfs::mkfs: Formats the partition (and leaves vol unmounted: it is only the workspace)
+
+```ds
+sub mkfs(var vol: Volume*, var dev: Device*, var params: MkfsParams*) -> i32
+```
+
+@ dr::dfs::inode_location: Where an inode is: its block and offset
+
+```ds
+sub inode_location(var vol: Volume*, var ino: u32, var out_block: u32*, var out_offset: u32*) -> i32
+```
+
+@ dr::dfs::read_inode: An inode, read
+
+```ds
+sub read_inode(var vol: Volume*, var ino: u32, var out: Inode*) -> i32
+```
+
+buf_inode
+
+Through buf_inode.
+
+@ dr::dfs::write_inode: An inode, written
+
+```ds
+sub write_inode(var vol: Volume*, var ino: u32, var node: Inode*) -> i32
+```
+
+buf_inode
+
+Through buf_inode.
+
+@ dr::dfs::bmap: The disk block of the file's block index, 0 for a hole (when not allocating)
+
+```ds
+sub bmap(var vol: Volume*, var node: Inode*, var file_block: u32, var allocate: bool, var out_block: u32*) -> i32
+```
+
+Returns 1 when the data block was just allocated (its content is garbage), 0 otherwise. May change node's pointers: the caller writes the inode. buf_ind, buf_ind2, buf_zero, buf_meta.
+
+@ dr::dfs::free_tree: Frees the entries from start of a pointer block of the given depth (1: its entries are...
+
+```ds
+sub free_tree(var vol: Volume*, var block: u32, var depth: u32, var start: u32) -> i32
+```
+
+Frees the entries from start of a pointer block of the given depth (1: its entries are data blocks, 2: they are depth 1 pointer blocks). With start 0 the block was already detached from its parent, and is freed too; otherwise it stays, and the entries are cleared on disk before their blocks are freed. depth 1: buf_ind (and buf_data when start > 0); depth 2: buf_ind2 too.
+
+@ dr::dfs::truncate: Frees the blocks after new_size (pointer blocks included) and writes the inode
+
+```ds
+sub truncate(var vol: Volume*, var ino: u32, var node: Inode*, var new_size: u32) -> i32
+```
+
+Buf_ind, buf_ind2, buf_data, buf_meta, buf_inode.
+
+@ dr::dfs::inode_read: Bytes of a file, at any position
+
+```ds
+sub inode_read(var vol: Volume*, var node: Inode*, var offset: u32, var buffer: u8*, var size: u32) -> i32
+```
+
+Bytes read (stops at the size; holes read as zeros). buf_data, buf_ind, buf_ind2.
+
+Fewer at its end.
+
+@ dr::dfs::inode_write: Bytes written (fewer when the disk fills up)
+
+```ds
+sub inode_write(var vol: Volume*, var ino: u32, var node: Inode*, var offset: u32, var buffer: const u8*, var size: u32) -> i32
+```
+
+Grows the size and writes the inode. buf_data, buf_ind, buf_ind2, buf_zero, buf_meta, buf_inode.
+
+@ dr::dfs::MatchName: dir_find: the entry with a name
+
+```ds
+const MatchName: u32 = 0;
+```
+
+@ dr::dfs::MatchEmpty: dir_find: an empty entry
+
+```ds
+const MatchEmpty: u32 = 1;
+```
+
+@ dr::dfs::MatchUsed: dir_find: a used entry
+
+```ds
+const MatchUsed: u32 = 2;
+```
+
+@ dr::dfs::MatchNotDot: dir_find: a used entry, not . or ..
+
+```ds
+const MatchNotDot: u32 = 3;
+```
+
+used, and not . or ..
+
+@ dr::dfs::dir_find: The one loop over a directory's entries
+
+```ds
+sub dir_find(var vol: Volume*, var dir: Inode*, var index: u32*, var match: u32, var name: string, var name_len: u32, var out_block: u32*, var out_offset: u32*) -> i32
+```
+
+The one loop over a directory's entries: finds the first entry at or after *index that matches. On success buf_dir holds its block, *index is the entry's index, and out_block / out_offset say where it is.
+
+@ dr::dfs::touch_dir: A directory's times: now
+
+```ds
+sub touch_dir(var vol: Volume*, var dir_ino: u32, var dir: Inode*) -> i32
+```
+
+@ dr::dfs::dir_lookup: An entry of a directory by its name: its inode
+
+```ds
+sub dir_lookup(var vol: Volume*, var dir: Inode*, var name: string, var name_len: u32, var out_ino: u32*) -> i32
+```
+
+@ dr::dfs::dir_add: An entry in a directory
+
+```ds
+sub dir_add(var vol: Volume*, var dir_ino: u32, var dir: Inode*, var name: string, var name_len: u32, var ino: u32, var mode: u16) -> i32
+```
+
+In the first empty place, or a new block.
+
+@ dr::dfs::dir_remove: Removes an entry from a directory
+
+```ds
+sub dir_remove(var vol: Volume*, var dir_ino: u32, var dir: Inode*, var name: string, var name_len: u32, var out_ino: u32*) -> i32
+```
+
+@ dr::dfs::dir_set: Points the entry to another inode (a moved directory's ..)
+
+```ds
+sub dir_set(var vol: Volume*, var dir: Inode*, var name: string, var name_len: u32, var ino: u32) -> i32
+```
+
+@ dr::dfs::dir_next: Fills out with the entry at or after *cursor (start at 0) and moves the cursor past it
+
+```ds
+sub dir_next(var vol: Volume*, var dir: Inode*, var cursor: u32*, var out: DirEntry*) -> i32
+```
+
+Std::FsErrors.NotFound at the end.
+
+@ dr::dfs::dir_is_empty: Whether a directory has only . and ..
+
+```ds
+sub dir_is_empty(var vol: Volume*, var dir: Inode*) -> i32
+```
+
+1 when only . and .. are left, 0 if not.
+
+@ dr::dfs::walk: Goes along a path, from a directory
+
+```ds
+sub walk(var vol: Volume*, var path: string, var parent: bool, var out_ino: u32*, var out_name: string*, var out_name_len: u32*) -> i32
+```
+
+@ dr::dfs::resolve: A path's inode
+
+```ds
+sub resolve(var vol: Volume*, var path: string, var out_ino: u32*) -> i32
+```
+
+Checking an x on each directory along it.
+
+@ dr::dfs::resolve_parent: The parent directory of the path's last component, which is returned in out_name /...
+
+```ds
+sub resolve_parent(var vol: Volume*, var path: string, var out_parent: u32*, var out_name: string*, var out_name_len: u32*) -> i32
+```
+
+The parent directory of the path's last component, which is returned in out_name / out_name_len (pointing into path).
+
+@ dr::dfs::release_inode: An inode loses a link
+
+```ds
+sub release_inode(var vol: Volume*, var ino: u32, var node: Inode*) -> i32
+```
+
+Frees an inode that nothing points to anymore: its blocks, its record, its bit.
+
+Freed with its blocks when it has none.
+
+@ dr::dfs::make_node: A new inode at a path, of a mode
+
+```ds
+sub make_node(var vol: Volume*, var path: string, var mode: u16, var out_ino: u32*) -> i32
+```
+
+@ dr::dfs::create: A new file
+
+```ds
+sub create(var vol: Volume*, var path: string, var perm: u16, var out_ino: u32* = null) -> i32
+```
+
+@ dr::dfs::mkdir: A new directory
+
+```ds
+sub mkdir(var vol: Volume*, var path: string, var perm: u16, var out_ino: u32* = null) -> i32
+```
+
+With `.` and `..`.
+
+@ dr::dfs::lookup_entry: The parent directory and the inode of the path's last component
+
+```ds
+sub lookup_entry(var vol: Volume*, var path: string, var out_parent: u32*, var out_parent_node: Inode*, var out_name: string*, var out_name_len: u32*, var out_ino: u32*, var out_node: Inode*) -> i32
+```
+
+@ dr::dfs::unlink: Removes a file
+
+```ds
+sub unlink(var vol: Volume*, var path: string) -> i32
+```
+
+Its inode and blocks are freed with its last link.
+
+@ dr::dfs::rmdir: Removes an empty directory
+
+```ds
+sub rmdir(var vol: Volume*, var path: string) -> i32
+```
+
+@ dr::dfs::replace_file: Rename, when the destination is there (entry old_ino of dst) and is to be replaced
+
+```ds
+sub replace_file(var vol: Volume*, var src_parent: u32, var src_node: Inode*, var src_name: string, var src_len: u32, var ino: u32, var node: Inode*, var dst_parent: u32, var dst: Inode*, var dst_name: string, var dst_len: u32, var old_ino: u32) -> i32
+```
+
+Only a file by a file. The entry changes inode in one write: there is the old file or the new one under that name at any moment, never none.
+
+@ dr::dfs::rename: The destination must not exist (replace: a file there is replaced by the file from)
+
+```ds
+sub rename(var vol: Volume*, var from: string, var to: string, var replace: bool = false) -> i32
+```
+
+A directory can't move into itself.
+
+@ dr::dfs::link: Another name for a file
+
+```ds
+sub link(var vol: Volume*, var existing: string, var new_path: string) -> i32
+```
+
+@ dr::dfs::stat: A path's inode, read
+
+```ds
+sub stat(var vol: Volume*, var path: string, var out: Inode*, var out_ino: u32* = null) -> i32
+```
+
+@ dr::dfs::set_attributes: The permissions and / or the time of the last change (which: std::fs::Attributes)
+
+```ds
+sub set_attributes(var vol: Volume*, var path: string, var which: u32, var perm: u16, var mtime: u32) -> i32
+```
+
+@ dr::dfs::chmod: A path's permission bits
+
+```ds
+inline sub chmod(var vol: Volume*, var path: string, var perm: u16) -> i32
+```
+
+Its owner, or root.
+
+@ dr::dfs::chown: The owner and the group
+
+```ds
+sub chown(var vol: Volume*, var path: string, var uid: u16, var gid: u16) -> i32
+```
+
+The owner and the group: only uid 0 changes them (with access). A file that changes hands loses its setuid and setgid bits, as in Unix.
+
+@ dr::dfs::read_file: A whole file, into a buffer
+
+```ds
+sub read_file(var vol: Volume*, var path: string, var buffer: u8*, var size: u32) -> i32
+```
+
+Reads up to size bytes of the file at path into buffer: the bytes read.
+
+@ dr::dfs::write_file: Creates (or replaces the content of) the file at path
+
+```ds
+sub write_file(var vol: Volume*, var path: string, var buffer: const u8*, var size: u32, var perm: u16 = 0x1A4) -> i32
+```
+
+Creates (or replaces the content of) the file at path: the bytes written. 0644
+
+@ dr::dfs::DiskPartition: A partition of a disk: where it is
+
+```ds
+struct DiskPartition {
+    var disk: u8; // the machine's disk number
+    var start: u32; // the partition's first byte on the disk
+    var size: u32; // bytes
+};
+```
+
+For [[dr::dfs::disk_device]].
+
+@ dr::dfs::disk_transfer: Reads or writes a partition's bytes
+
+```ds
+sub disk_transfer(var part: DiskPartition*, var mode: u8, var offset: u32, var buffer: u8*, var size: u32) -> i32
+```
+
+Through the BIOS's disk service.
+
+@ dr::dfs::disk_read: A disk Device's read
+
+```ds
+sub disk_read(var user: void*, var offset: u32, var buffer: u8*, var size: u32) -> i32
+```
+
+@ dr::dfs::disk_write: A disk Device's write
+
+```ds
+sub disk_write(var user: void*, var offset: u32, var buffer: const u8*, var size: u32) -> i32
+```
+
+@ dr::dfs::disk_now: A disk Device's clock
+
+```ds
+sub disk_now(var user: void*) -> u32
+```
+
+The timer's Unix time.
+
+@ dr::dfs::disk_device: Fills out with a device on part (which must live as long as the device is used)
+
+```ds
+sub disk_device(var out: Device*, var part: DiskPartition*)
+```
+
+Its timestamps are the machine's date (the Timer's UnixTime).
+
+@ dr::dfs::dpt_partition: The DiskPartition of a DPT entry of a disk's table (without disk: the boot disk's)
+
+```ds
+inline sub dpt_partition(var out: DiskPartition*, var entry: DPTPartitionBlock*)
+sub dpt_partition(var out: DiskPartition*, var entry: DPTPartitionBlock*, var disk: u8)
+```

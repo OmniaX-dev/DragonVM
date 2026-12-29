@@ -1,0 +1,224 @@
+name: std::Vector
+section: library
+summary: libcore's growable array: push, pop, insert, remove, find, and for-in
+aliases: Vector, std::BasicVector
+see: std::Stack, std::Map, std::HashMap, std::String, dscript-containers, std::memory
+---
+
+# What it is
+
+`std::Vector<T>` is a growable array of `T`s: `std::BasicVector<T, std::MallocAllocator>`. The template is libcore's; libstd gives it the allocator (the process's heap), and the SDK has `dr::SystemAllocator` for programs without DragonOS.
+
+```ds
+#import("libstd")
+
+var v: std::Vector<u32>;
+v.push(5);
+v.push(7);
+v[0] = 6;                       // [i], at, front, back: the element itself (a ref T)
+ref first = v.front();          // a reference to it (auto first = ...: a copy)
+for (auto x in v)               // ref x: a reference to the element; const x: a constant copy
+    std::out.print(x).nl();
+var last = v.pop();             // 7
+```
+
+An allocator is any struct with two static subs and no state (the kernel's heap, malloc, an arena of your own):
+
+```ds
+static sub alloc(var size: u32) -> void*     // null: no memory
+static sub free(var p: void*)
+```
+
+## The rules
+
+- **Elements are values.** `push` takes its own: a call's result is moved in, a variable copied. `pop` and `remove` give theirs back (moved out), and the vector destroys the ones it still has when it ends.
+- **Growing moves the elements** to the new memory by their bytes, as every move does: a pointer to an element is no longer valid after a `push`, `insert`, `reserve` or `resize`.
+- **A `T` that can't be copied** works too: only copying the vector itself (and `copy_from`) needs `T`'s copies.
+- **Without memory**, `push`, `insert`, `reserve` and `resize` return `false` and change nothing (the value given to `push` or `insert` is destroyed).
+- **Indices aren't checked**, as an array's aren't: `i < size()`.
+- Copying a Vector (`var b = a;`, or passing it by value) copies every element. Pass `const ref std::Vector<T>` to avoid it.
+
+# Its size
+
+@ std::Vector::size: How many elements it has
+
+```ds
+readonly inline sub size() -> u32
+```
+
+@ std::Vector::empty: Whether it has none
+
+```ds
+readonly inline sub empty() -> bool
+```
+
+@ std::Vector::capacity: How many fit without allocating
+
+```ds
+readonly inline sub capacity() -> u32
+```
+
+@ std::Vector::reserve: Room for n elements
+
+```ds
+sub reserve(var n: u32) -> bool
+```
+
+Makes room for `n` elements without changing any, so that pushing up to that many doesn't allocate (nor move the elements) again. `false`: no memory.
+
+@ std::Vector::resize: Exactly n elements
+
+```ds
+sub resize(var n: u32) -> bool
+```
+
+New elements get `T`'s defaults (`T.new()` for a struct with a constructor that takes nothing; 0 for numbers); the extra ones are destroyed. `false`: no memory.
+
+@ std::Vector::shrink: The memory fitted to the elements
+
+```ds
+sub shrink() -> bool
+```
+
+The memory becomes the elements' size (an empty vector frees it). `false`: no memory for the smaller block (nothing changes).
+
+@ std::Vector::clear: Every element destroyed
+
+```ds
+sub clear()
+```
+
+The memory stays: `capacity()` doesn't change.
+
+# Its elements
+
+@ std::Vector::at: Element i, itself
+
+```ds
+inline sub at(var i: u32) -> ref T
+readonly inline sub at(var i: u32) -> const ref T
+inline sub operator[](var i: u32) -> ref T
+```
+
+`v[i]` and `v.at(i)` are the same: the element, so `v[i] = x` changes it. A constant vector's can't change. The vector must have it.
+
+@ std::Vector::front: The first element, itself
+
+```ds
+inline sub front() -> ref T
+inline sub back() -> ref T
+```
+
+The vector must not be empty.
+
+@ std::Vector::back: The last element, itself
+
+See [[std::Vector::front]].
+
+@ std::Vector::data: The elements' memory
+
+```ds
+inline sub data() -> T*
+readonly inline sub data() -> const T*
+```
+
+The elements one after another, as an array: for subs that take a pointer and a count (`std::fs::write(fd, v.data(), v.size())` for a `Vector<u8>`). Valid until the vector grows.
+
+# Adding and removing
+
+@ std::Vector::push: An element at the end
+
+```ds
+sub push(var v: own T) -> bool
+```
+
+`false`: no memory (`v` is destroyed).
+
+```ds
+var names: std::Vector<std::String>;
+names.push("root");                  // a String made from the literal, moved in
+names.push(user.name);               // a copy of user.name
+```
+
+@ std::Vector::pop: The last element, moved out
+
+```ds
+sub pop() -> T
+```
+
+The vector must not be empty.
+
+@ std::Vector::insert: An element before element i
+
+```ds
+sub insert(var i: u32, var v: own T) -> bool
+```
+
+`i == size()`: at the end. The elements from `i` on move up. `false`: no memory (`v` is destroyed).
+
+@ std::Vector::remove: Element i, moved out
+
+```ds
+sub remove(var i: u32) -> T
+```
+
+The ones after it move down. To throw it away instead, [[std::Vector::erase]].
+
+@ std::Vector::erase: Element i destroyed
+
+```ds
+sub erase(var i: u32)
+```
+
+The ones after it move down.
+
+@ std::Vector::swap_remove: Element i, moved out, the last one in its place
+
+```ds
+sub swap_remove(var i: u32) -> T
+```
+
+Nothing shifts, so it takes the same time wherever `i` is; the order changes.
+
+@ std::Vector::copy_from: Copies of another vector's elements
+
+```ds
+sub copy_from(var o: const ref std::Vector<T>) -> bool
+```
+
+Its elements are replaced by copies of `o`'s. `false`: no memory (it is then empty).
+
+# Searching
+
+@ std::Vector::find: Where an element equal to v is
+
+```ds
+readonly sub find(var v: const ref T) -> i32
+readonly inline sub contains(var v: const ref T) -> bool
+```
+
+The first `i` with element `i` equal to `v` ([[std::equals]]: `==` for numbers and Strings), or -1.
+
+@ std::Vector::contains: Whether an element equal to v is there
+
+See [[std::Vector::find]].
+
+# for-in
+
+@ std::Vector::begin: For-in over the elements
+
+```ds
+readonly inline sub begin() -> u32
+readonly inline sub end() -> u32
+readonly inline sub next(var i: u32) -> u32
+```
+
+What for-in calls ([[dscript-for-in]]): `for (auto x in v)` (a copy of each), `for (ref x in v)` (the element itself, to change it), `for (const ref x in v)`.
+
+@ std::Vector::end: See std::Vector::begin
+
+Part of the range.
+
+@ std::Vector::next: See std::Vector::begin
+
+Part of the range.

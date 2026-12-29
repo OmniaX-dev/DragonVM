@@ -1,0 +1,64 @@
+name: dscript-templates
+section: language
+summary: DScript: Templates
+aliases: template
+see: dscript-template-params, dscript-where, dscript-if-constexpr, dscript-type-functions
+---
+
+A template is code written once for any type. `template(T) { ... }` contains structs, classes, interfaces and subs that use the parameter `T`, and each use with concrete types creates an instance, compiled exactly like code written by hand for those types. There's no run-time cost: `Array<u32>` is as efficient as a struct written specifically for `u32`.
+
+```ds
+template(T) {
+    struct Array {
+        var data: T[16];
+        var count: u32;
+        sub push(var v: T) { this->data[this->count] = v; this->count++; }
+    }
+    sub max(var a: T, var b: T) -> T { if (a > b) return a; return b; }
+}
+
+var a: Array<u32>;
+a.push(5);
+var m = max(3, 7);                  // T is deduced from the arguments: max<i32>
+var n = max<u32>(10, 4);            // or given explicitly
+```
+
+
+## When instances are made
+
+An instance is made the first time it's used, and only once for each combination of arguments: `Array<u32>` is the same struct everywhere in the program. An instance's subs and methods are only compiled if something uses them. So a method that doesn't make sense for some type causes no trouble as long as nothing calls it on that type; if something does, the error appears there. Errors inside a template's body say which instance they belong to and where it was made (`in Array<Point>, instantiated at main.ds:12:5`).
+
+
+## Deducing the arguments
+
+When a sub template is called without explicit arguments, they're deduced from the call's arguments: the compiler matches each parameter's type, `T`, `T*`, `T[N]`, `ref T`, `Array<T>*`, sub types, against the argument's type. A typed argument takes precedence over a literal, so `max(x_u32, 5)` deduces `T = u32`. Parameters that can't be deduced are given explicitly: `make<u32>()`.
+
+
+## Where templates can go
+
+Templates can be declared at the top level, in namespaces and in structs. In a struct they make method templates (`template(T) { sub add(var v: T) { ... } }`, called `s.add(1)` or `s.add<u8>(1)`, and also as `static` subs: `Struct.make<T>()`). Classes and interfaces can be templates too, and can extend other templates' instances: `class Box ex Base<T> impl Getter<T>`. Inside such a class, `Base<T>.m()` calls the base class's version of a sub.
+
+
+## Template names and >>
+
+Wherever a name belongs to a template, `Name<...>` is read as its arguments rather than as comparisons, and `>>` closes two argument lists at once (`Array<Array<u32>>`).
+
+
+## Templates in libraries
+
+A library's templates are part of what it exports, as source: a program that uses them creates its own instances, compiled into the program.
+
+
+## Alias templates
+
+A template can hold aliases: `Name<args>` is then the type the alias names for those arguments. When it names a struct, it's that struct itself, not a copy of it, so `Name<...>.make()` and static subs work, and both spellings are the same type. This lets a library offer a general template and a shorter name with some arguments fixed:
+
+```ds
+template(T, A) { struct BasicVector { ... } }           // any allocator
+template(T) { alias Vector = BasicVector<T, MallocAlloc>; }
+template(T) { alias PtrTo = T*; }
+
+var v: Vector<u32>;             // BasicVector<u32, MallocAlloc>
+```
+
+More on templates: [[dscript-template-params|parameters]], [[dscript-where|where conditions]], [[dscript-if-constexpr|if constexpr]] and [[dscript-type-functions|type functions]].

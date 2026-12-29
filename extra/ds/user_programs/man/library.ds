@@ -10,6 +10,7 @@ const EntryKinds: struct {
 	var Heading: u8 = 'h';
 };
 
+// An entry, with its fields: Library::entry makes one from its line.
 struct ManEntry {
 	var kind: u8 = 'p';
 	var name: std::String;
@@ -20,12 +21,26 @@ struct ManEntry {
 	var summary: std::String;
 };
 
+// A line of a package's index, where its fields are in the index's text: kind, name, file, anchor, section and
+// summary, between tabs (each field ends one byte before the next one starts; the summary at summary_end).
+// Thousands of them are read at each start, at a few MHz: no strings are made for them until they're used.
+struct IndexLine {
+	var kind: u8 = 'p';
+	var package: u32 = 0;				// in Library's packages and texts
+	var page: i32 = -1;					// the line of its page (kind Page): a page's line comes first in its index
+	var name_at: u32 = 0;
+	var file_at: u32 = 0;
+	var anchor_at: u32 = 0;
+	var section_at: u32 = 0;
+	var summary_at: u32 = 0;
+	var summary_end: u32 = 0;
+};
+
 const SECTIONS: string[] = { "programs", "language", "library", "system", "calls", "files" };
 const SECTION_TITLES: string[] = { "Programs", "The language", "Libraries", "The system", "System calls", "Files and formats" };
 const SECTION_COUNT: u32 = 6;
 
 namespace __internal {
-	sub lower(var text: const ref std::String) -> std::String { return text.new_toLower(); }
 	// The words of a text (in lower case), split at spaces.
 	sub words_of(var text: const ref std::String, var out: ref std::Vector<std::String>) {
 		out.clear();
@@ -38,33 +53,46 @@ namespace __internal {
 			start = cast<u32>(end) + 1;
 		}
 	}
-	// The fields of an index line, split at its tabs.
-	sub fields_of(var line: const ref std::String, var out: ref std::Vector<std::String>) {
-		out.clear();
-		var start: u32 = 0;
-		while (true) {
-			var end: i32 = line.indexOf('\t', start);
-			if (end < 0) {
-				out.push(line.new_substr(start));
-				return;
-			}
-			out.push(line.new_substr(start, end));
-			start = cast<u32>(end) + 1;
+	inline sub lower_byte(var c: u8) -> u8 { return c >= 'A' and c <= 'Z' ? c + 32 : c; }
+	// Whether bytes [at, at + n) of a are b's n bytes; ignore_case: in any case (b is in lower case then).
+	sub same_bytes(var a: const u8*, var b: const u8*, var n: u32, var ignore_case: bool) -> bool {
+		for (var i: u32 = 0; i < n; i++) {
+			var c: u8 = ignore_case ? lower_byte(a[i]) : a[i];
+			if (c != b[i])
+				return false;
 		}
+		return true;
+	}
+	// Whether bytes [from, to) of text (in lower case) have the n bytes of w in them.
+	sub range_contains(var text: const u8*, var from: u32, var to: u32, var w: const u8*, var n: u32) -> bool {
+		if (n == 0)
+			return true;
+		if (to < from + n)
+			return false;
+		var first: u8 = w[0];
+		for (var i: u32 = from; i + n <= to; i++) {
+			if (text[i] == first and std::memcmp(&text[i], w, n) == 0)
+				return true;
+		}
+		return false;
 	}
 }
 
 class Library {
 	var root: std::String;
-	var entries: std::Vector<ManEntry>;
 	var packages: std::Vector<std::String>;
+	var texts: std::Vector<std::String>;		// each package's index, as it was read
+	var lines: std::Vector<IndexLine>;
+	var lower_texts: std::Vector<std::String>;	// texts in lower case, for the search (lower_all): only then
 
 	sub new() { this->root = "/share/man"; }
 
 	// Reads every package's index: how many entries, or an error (no /share/man).
 	sub load() -> i32 {
-		this->entries.clear();
 		this->packages.clear();
+		this->texts.clear();
+		this->lines.clear();
+		this->lower_texts.clear();
 		var dirs: std::Vector<std::fs::DirEntry>;
 		var r: i32 = std::fs::list_dir(this->root, dirs);
 		if (r < 0)
@@ -76,35 +104,69 @@ class Library {
 				names.push(name);
 		}
 		Library::sort(names);
-		var fields: std::Vector<std::String>;
 		for (const ref package in names) {
 			var path: std::String = this->root;
 			path.add("/").add(package).add("/index");
 			var text: std::String;
 			if (std::fs::read_text(path, text) < 0)
 				continue;
+			this->read_lines(text, this->packages.size());
 			this->packages.push(package);
-			var start: u32 = 0;
-			while (start < text.len()) {
-				var end: i32 = text.indexOf('\n', start);
-				if (end < 0) end = cast<i32>(text.len());
-				var line: std::String = text.new_substr(start, end);
-				start = cast<u32>(end) + 1;
-				__internal::fields_of(line, fields);
-				if (fields.size() < 6 or fields[0].len() != 1)
-					continue;
-				var e: ManEntry;
-				e.kind = fields[0].at(0);
-				e.name = fields[1];
-				e.package = package;
-				e.file = fields[2];
-				e.anchor = fields[3];
-				e.section = fields[4];
-				e.summary = fields[5];
-				this->entries.push(e);
-			}
+			this->texts.push(take(&text));		// (moved in: the lines' places stay the same)
+			forget(text);
 		}
-		return cast<i32>(this->entries.size());
+		return cast<i32>(this->lines.size());
+	}
+	// The lines of package's index (its text): where their fields are, a byte at a time.
+	priv sub read_lines(var text: const ref std::String, var package: u32) {
+		var p: const u8* = text.c_str();
+		var n: u32 = text.len();
+		var i: u32 = 0;
+		var page: i32 = -1;
+		var page_file: u32 = 0;			// where its file field is
+		var page_file_end: u32 = 0;
+		while (i < n) {
+			var start: u32 = i;
+			var at: u32[6];
+			var tabs: u32 = 0;
+			while (i < n and p[i] != '\n') {
+				if (p[i] == '\t') {
+					at[tabs] = i + 1;
+					tabs++;
+					if (tabs == 5) {
+						i++;
+						break;			// the summary, the last field: only its end is looked for
+					}
+				}
+				i++;
+			}
+			// The summary: up to the line's end, or a tab (anything after it isn't read).
+			while (i < n and p[i] != '\n' and p[i] != '\t') i++;
+			var summary_end: u32 = i;
+			while (i < n and p[i] != '\n') i++;
+			i++;
+			if (tabs < 5 or at[0] != start + 2)
+				continue;					// not a line of the index (its kind is one letter)
+			var l: IndexLine;
+			l.kind = p[start];
+			l.package = package;
+			l.name_at = at[0];
+			l.file_at = at[1];
+			l.anchor_at = at[2];
+			l.section_at = at[3];
+			l.summary_at = at[4];
+			l.summary_end = summary_end;
+			var file_end: u32 = l.anchor_at - 1;
+			if (l.kind == EntryKinds.Page) {
+				page = cast<i32>(this->lines.size());
+				page_file = l.file_at;
+				page_file_end = file_end;
+				l.page = page;
+			}
+			else if (page >= 0 and file_end - l.file_at == page_file_end - page_file and std::memcmp(&p[l.file_at], &p[page_file], file_end - l.file_at) == 0)
+				l.page = page;
+			this->lines.push(l);
+		}
 	}
 	static sub sort(var names: ref std::Vector<std::String>) {
 		for (var i: u32 = 1; i < names.size(); i++) {
@@ -117,79 +179,167 @@ class Library {
 			}
 		}
 	}
+
+	// The entries: 0 to count() - 1.
+	readonly inline sub count() -> u32 { return this->lines.size(); }
+	readonly inline sub kind(var i: u32) -> u8 { return this->lines[i].kind; }
+	readonly sub name(var i: u32) -> std::String { const ref l = this->lines[i]; return this->field(l, l.name_at, l.file_at - 1); }
+	readonly sub section(var i: u32) -> std::String { const ref l = this->lines[i]; return this->field(l, l.section_at, l.summary_at - 1); }
+	readonly inline sub package(var i: u32) -> const ref std::String { return this->packages[this->lines[i].package]; }
+	// Entry i, with its fields.
+	readonly sub entry(var i: u32) -> ManEntry {
+		const ref l = this->lines[i];
+		var e: ManEntry;
+		e.kind = l.kind;
+		e.name = this->field(l, l.name_at, l.file_at - 1);
+		e.package = this->packages[l.package];
+		e.file = this->field(l, l.file_at, l.anchor_at - 1);
+		e.anchor = this->field(l, l.anchor_at, l.section_at - 1);
+		e.section = this->field(l, l.section_at, l.summary_at - 1);
+		e.summary = this->field(l, l.summary_at, l.summary_end);
+		return e;
+	}
+	priv readonly sub field(var l: const ref IndexLine, var from: u32, var to: u32) -> std::String {
+		return this->texts[l.package].new_substr(from, to);
+	}
+	// Whether entry i is in that section.
+	readonly sub in_section(var i: u32, var section: const ref std::String) -> bool {
+		const ref l = this->lines[i];
+		var n: u32 = l.summary_at - 1 - l.section_at;
+		return n == section.len() and __internal::same_bytes(this->texts[l.package].c_str() + l.section_at, section.c_str(), n, false);
+	}
+	// Whether entry i's name is name (ignore_case: in any case; name in lower case then).
+	readonly sub name_is(var i: u32, var name: const ref std::String, var ignore_case: bool) -> bool {
+		const ref l = this->lines[i];
+		var n: u32 = l.file_at - 1 - l.name_at;
+		return n == name.len() and __internal::same_bytes(this->texts[l.package].c_str() + l.name_at, name.c_str(), n, ignore_case);
+	}
+	// Whether entries i and j lead to the same place: the same file and anchor of a package.
+	readonly sub same_place(var i: u32, var j: u32) -> bool {
+		const ref a = this->lines[i];
+		const ref b = this->lines[j];
+		if (a.package != b.package)
+			return false;
+		var n: u32 = a.section_at - a.file_at;
+		var text: const u8* = this->texts[a.package].c_str();
+		return n == b.section_at - b.file_at and std::memcmp(text + a.file_at, text + b.file_at, n) == 0;
+	}
+	// Entry i's name against j's, as strcmp (for sorting).
+	readonly sub compare_names(var i: u32, var j: u32) -> i32 {
+		const ref a = this->lines[i];
+		const ref b = this->lines[j];
+		var x: const u8* = this->texts[a.package].c_str() + a.name_at;
+		var y: const u8* = this->texts[b.package].c_str() + b.name_at;
+		var nx: u32 = a.file_at - 1 - a.name_at;
+		var ny: u32 = b.file_at - 1 - b.name_at;
+		for (var k: u32 = 0; k < nx and k < ny; k++) {
+			if (x[k] != y[k])
+				return cast<i32>(x[k]) - cast<i32>(y[k]);
+		}
+		return cast<i32>(nx) - cast<i32>(ny);
+	}
 	readonly sub path_of(var e: const ref ManEntry) -> std::String {
 		var path: std::String = this->root;
 		path.add("/").add(e.package).add("/").add(e.file);
 		return path;
 	}
-	// The page entry (kind Page) of the page that e is in, or -1.
-	readonly sub page_of(var e: const ref ManEntry) -> i32 {
-		for (var i: u32 = 0; i < this->entries.size(); i++) {
-			const ref p = this->entries[i];
-			if (p.kind == EntryKinds.Page and p.package == e.package and p.file == e.file)
-				return cast<i32>(i);
-		}
-		return -1;
+	readonly sub path_of(var i: u32) -> std::String {
+		const ref l = this->lines[i];
+		var path: std::String = this->root;
+		path.add("/").add(this->packages[l.package]).add("/").add(this->field(l, l.file_at, l.anchor_at - 1));
+		return path;
 	}
+	// The page entry (kind Page) of the page that entry i is in, or -1.
+	readonly sub page_of(var i: u32) -> i32 { return this->lines[i].page; }
 
 	// What a name finds (not headings): the exact name, else the same in any case. section: "" for any.
 	readonly sub find(var name: const ref std::String, var section: const ref std::String, var out: ref std::Vector<u32>) {
 		out.clear();
+		var lower: std::String = name.new_toLower();
 		for (var pass: u32 = 0; pass < 2 and out.empty(); pass++) {
-			var wanted: std::String = name;
-			if (pass == 1) wanted.toLower();
-			for (var i: u32 = 0; i < this->entries.size(); i++) {
-				const ref e = this->entries[i];
-				if (e.kind == EntryKinds.Heading or (not section.empty() and e.section != section))
+			for (var i: u32 = 0; i < this->lines.size(); i++) {
+				if (this->lines[i].kind == EntryKinds.Heading or (not section.empty() and not this->in_section(i, section)))
 					continue;
-				if ((pass == 0 and e.name == wanted) or (pass == 1 and e.name.new_toLower() == wanted))
+				if (pass == 0 ? this->name_is(i, name, false) : this->name_is(i, lower, true))
 					out.push(i);
 			}
 		}
 	}
 	// Names that are like it, for "did you mean": those that contain it, or that it starts with. At most max.
-	readonly sub similar(var name: const ref std::String, var max: u32, var out: ref std::Vector<u32>) {
+	sub similar(var name: const ref std::String, var max: u32, var out: ref std::Vector<u32>) {
 		out.clear();
+		this->lower_all();
 		var wanted: std::String = name.new_toLower();
-		for (var i: u32 = 0; i < this->entries.size() and out.size() < max; i++) {
-			const ref e = this->entries[i];
-			if (e.kind == EntryKinds.Heading)
+		for (var i: u32 = 0; i < this->lines.size() and out.size() < max; i++) {
+			const ref l = this->lines[i];
+			if (l.kind == EntryKinds.Heading)
 				continue;
-			var n: std::String = e.name.new_toLower();
-			if (n.contains(wanted.c_str()) or (n.len() >= 3 and wanted.startsWith(n.c_str())))
+			var text: const u8* = this->lower_texts[l.package].c_str();
+			var n: u32 = l.file_at - 1 - l.name_at;
+			if (__internal::range_contains(text, l.name_at, l.file_at - 1, wanted.c_str(), wanted.len())
+				or (n >= 3 and n <= wanted.len() and std::memcmp(wanted.c_str(), text + l.name_at, n) == 0))
 				out.push(i);
 		}
 	}
-	// Every word in a name, a summary or a heading: pages and entries first, then headings, by how well.
-	readonly sub search(var text: const ref std::String, var out: ref std::Vector<u32>) {
+	// The indexes in lower case, once (only the search needs them: not done in load, which every start of man
+	// waits for).
+	sub lower_all() {
+		if (this->lower_texts.size() == this->texts.size())
+			return;
+		this->lower_texts.clear();
+		for (const ref t in this->texts)
+			this->lower_texts.push(t.new_toLower());
+	}
+	// Every word in a name, a summary or a heading: pages and entries first, then headings, by how well. At most
+	// max (the best ones; 0: all of them).
+	sub search(var text: const ref std::String, var out: ref std::Vector<u32>, var max: u32 = 0) {
 		out.clear();
 		var words: std::Vector<std::String>;
 		__internal::words_of(text, words);
 		if (words.empty())
 			return;
+		this->lower_all();
+		var found: std::Vector<u32>;			// the matches in the index's order, and their scores
 		var scores: std::Vector<i32>;
-		for (var i: u32 = 0; i < this->entries.size(); i++) {
-			const ref e = this->entries[i];
-			var name: std::String = e.name.new_toLower();
-			var summary: std::String = e.summary.new_toLower();
+		var best: i32 = 0;
+		for (var i: u32 = 0; i < this->lines.size(); i++) {
+			const ref l = this->lines[i];
+			var t: const u8* = this->lower_texts[l.package].c_str();
+			var name_end: u32 = l.file_at - 1;
+			var n: u32 = name_end - l.name_at;
 			var score: i32 = 0;
 			var all: bool = true;
 			for (const ref w in words) {
-				if (name == w) score += 100;
-				else if (name.startsWith(w.c_str())) score += 40;
-				else if (name.contains(w.c_str())) score += 20;
-				else if (e.kind != EntryKinds.Heading and summary.contains(w.c_str())) score += 5;	// (a heading's is its page's)
+				var wn: u32 = w.len();
+				var ws: const u8* = w.c_str();
+				var starts: bool = wn <= n and std::memcmp(t + l.name_at, ws, wn) == 0;
+				if (starts and wn == n) score += 100;
+				else if (starts) score += 40;
+				else if (__internal::range_contains(t, l.name_at, name_end, ws, wn)) score += 20;
+				else if (l.kind != EntryKinds.Heading and __internal::range_contains(t, l.summary_at, l.summary_end, ws, wn)) score += 5;	// (a heading's is its page's)
 				else { all = false; break; }
 			}
 			if (not all)
 				continue;
-			if (e.kind == EntryKinds.Heading) score -= 10;
-			else if (e.kind == EntryKinds.Page) score += 3;
-			// In order: the best first (an insertion: the lists are short).
-			var at: u32 = out.size();
-			while (at > 0 and scores[at - 1] < score) at--;
-			out.insert(at, i);
-			scores.insert(at, score);
+			if (l.kind == EntryKinds.Heading) score -= 10;
+			else if (l.kind == EntryKinds.Page) score += 3;
+			found.push(i);
+			scores.push(score);
+			if (score > best) best = score;
 		}
+		// The best first, those with the same score in the index's order: a counting sort (scores are from -10 to
+		// best), in linear time, as a letter can match most of the thousands of entries.
+		var count: u32 = cast<u32>(best + 11);
+		var starts: std::Vector<u32>;
+		starts.resize(count + 1);
+		for (const s in scores) starts[cast<u32>(best - s) + 1] += 1;
+		for (var k: u32 = 1; k <= count; k++) starts[k] += starts[k - 1];
+		out.resize(found.size());
+		for (var k: u32 = 0; k < found.size(); k++) {
+			ref at = starts[cast<u32>(best - scores[k])];
+			out[at] = found[k];
+			at += 1;
+		}
+		while (max > 0 and out.size() > max) out.pop();
 	}
 }

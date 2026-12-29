@@ -1,0 +1,52 @@
+name: dscript-structs
+section: language
+summary: DScript: Structs
+aliases: struct
+see: dscript-methods, dscript-access, dscript-static, dscript-constructors, dscript-nested-structs, dscript-struct-values
+---
+
+A struct groups related values, its fields, into one type. A DScript struct is exactly its fields, packed one after the other in the order they're declared, with no hidden data and no padding. Structs can also have methods, constructors, a destructor, static members, constants and operators, but none of these change the struct's size or layout.
+
+```ds
+struct Point {
+    var x: i32;
+    var y: i32 = 7;                     // a default value
+    sub length2() -> i32 { return this->x * this->x + this->y * this->y; }
+}
+
+var p: Point = { 3, 4 };
+var q: Point;                           // zeroed, then the defaults: q.y == 7
+p.x = 5;
+var r: Point* = &p;
+r->y = 1;
+```
+
+
+## Fields
+
+A field is declared like a variable, with `var`, a name and a type, optionally followed by a default value. A field can be any type: a number, a pointer, an array, another struct, a sub pointer. Default values must be constants (numbers, constant expressions, pointers made from constants, strings, or a sub for a sub pointer field). Fields can also be `const`, `priv` or `readonly`; see [[dscript-access|Access]].
+
+
+## Layout and size
+
+Fields are stored in declaration order without padding, so `sizeof(Point)` is exactly 8 bytes, and a struct can describe a binary format or a hardware register block field for field. To check a layout while compiling, put a `static_assert` in the struct: `static_assert(sizeof(Packet) == 6);`.
+
+
+## How structs start
+
+A local struct variable without a value is zeroed, and then every field with a default value gets it. A struct initialized with a list (`{ 3, 4 }`) takes the listed values in order, and the remaining fields get their defaults. A constructor call (`var p: Point(1, 2);`) runs after the defaults are in place. Globals start the same way.
+
+
+## What else a struct can contain
+
+Subs written in a struct are its [[dscript-methods|methods]], and `sub new(...)` is its [[dscript-constructors|constructor]]. `static` members belong to the struct as a whole ([[dscript-static|Static members]]), `sub del()` is its [[dscript-destructors|destructor]], and operators can be [[dscript-operators|overloaded]]. Structs and enums can be nested inside it ([[dscript-nested-structs|Nested and nameless structs]]).
+
+
+## Constants in structs
+
+`constexpr NAME = value;` inside a struct declares a constant that belongs to the struct and takes no memory in its instances. It can be used as `Struct.NAME`, `Struct::NAME`, `x.NAME` on an instance, or just `NAME` inside the struct's subs.
+
+
+## Structs and classes
+
+A struct can't extend another type and has no virtual subs: those are what [[dscript-classes|classes]] add, while still keeping the struct's guarantee of having no hidden data when they don't need it.

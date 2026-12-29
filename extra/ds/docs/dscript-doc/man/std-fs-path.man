@@ -1,0 +1,255 @@
+name: std::fs::Path
+section: library
+summary: libcore's file path and its parts: filename, parent, extension, joining with /, normalizing
+aliases: Path, std::BasicPath, std::Path
+see: std::fs, std::String, std::fs::Path::lexically_normal
+---
+
+# What it is
+
+`std::fs::Path` is a file's path, with subs for its parts: `std::BasicPath<std::MallocAllocator>`, the template libcore's and the allocator libstd's (as [[std::String]]'s).
+
+```ds
+var p: std::fs::Path = "/home/notes/todo.txt";
+p.parent_path();                     // "/home/notes"
+p.filename();                        // "todo.txt"
+p.stem();                            // "todo"
+p.extension();                       // ".txt"
+var q = p.parent_path() / "old" / p.filename();      // "/home/notes/old/todo.txt"
+q.replace_extension("bak");          // "/home/notes/old/todo.bak" (q itself changes)
+```
+
+It is C++'s `std::filesystem::path`, with the same names and results, as on Linux: `/` between the parts, and `/...` is absolute. It only works on the text: nothing here looks at the disk, and the file doesn't have to exist. What does look is [[std::fs]].
+
+A Path is a `string` where one is expected, and a String too (a copy), so it goes to any sub that takes a path as text: `std::fs::open(p)`, `std::print(p)`.
+
+Two paths are equal when their parts are: `"a//b" == "a/b"`. But `"a/" != "a"`: the first has an empty filename.
+
+# The text
+
+@ std::fs::Path::c_str: The path as a string
+
+```ds
+readonly inline sub c_str() -> string
+readonly inline sub str() -> const ref std::String
+```
+
+`str`: the String it keeps. The implicit conversions do the same, to `string` and to `std::String`.
+
+@ std::fs::Path::str: The path as a String
+
+See [[std::fs::Path::c_str]].
+
+@ std::fs::Path::len: Its length, in bytes
+
+```ds
+readonly inline sub len() -> u32
+readonly inline sub empty() -> bool
+inline sub clear()
+```
+
+@ std::fs::Path::empty: Whether it is ""
+
+See [[std::fs::Path::len]].
+
+@ std::fs::Path::clear: Makes it ""
+
+See [[std::fs::Path::len]].
+
+# Putting paths together
+
+@ std::fs::Path::append: Another part, after a /
+
+```ds
+sub append(var other: string) -> ref Path
+inline sub operator/=(var other: string) -> ref Path
+readonly sub operator/(var other: string) -> Path
+```
+
+With a `/` between them, if there is none yet. An absolute `other` replaces all of it (`"/home" / "/bin"` is `"/bin"`): it's what `other` is, seen from this path. `/` makes a new Path; `append` and `/=` change this one.
+
+`+=` adds the text as it is, without a `/`: `path += ".bak"`.
+
+# Its parts
+
+Each `has_` sub says whether that part isn't empty.
+
+@ std::fs::Path::filename: The last part
+
+```ds
+readonly sub filename() -> Path
+```
+
+`""` when the path ends with a `/`.
+
+@ std::fs::Path::parent_path: The path without its last part
+
+```ds
+readonly sub parent_path() -> Path
+```
+
+`"/a/b"` -> `"/a"`, `"/a"` -> `"/"`, `"/a/b/"` -> `"/a/b"`, `"a"` -> `""`.
+
+@ std::fs::Path::extension: The filename's last . and what follows
+
+```ds
+readonly sub extension() -> Path
+readonly sub stem() -> Path
+```
+
+`"a.tar.gz"` -> `".gz"`. None is `""`, also for `.`, `..` and a name that only starts with a dot (`.profile`). `stem` is the filename without it: `"a.tar"`.
+
+@ std::fs::Path::stem: The filename without its extension
+
+See [[std::fs::Path::extension]].
+
+@ std::fs::Path::root_path: / when it's absolute
+
+```ds
+readonly sub root_path() -> Path
+readonly sub relative_path() -> Path
+```
+
+`root_path`: `"/"` or `""`. `relative_path`: the path without the root, `"/a/b"` -> `"a/b"`.
+
+@ std::fs::Path::relative_path: The path without the root
+
+See [[std::fs::Path::root_path]].
+
+@ std::fs::Path::components: All its parts
+
+```ds
+readonly sub components() -> std::Vector<Path>
+```
+
+The root too: `"/a/b"` -> `"/"`, `"a"`, `"b"` (and `""` when it ends with a `/`).
+
+@ std::fs::Path::is_absolute: Whether it starts with /
+
+```ds
+readonly inline sub is_absolute() -> bool
+readonly inline sub is_relative() -> bool
+```
+
+@ std::fs::Path::is_relative: Whether it doesn't start with /
+
+See [[std::fs::Path::is_absolute]].
+
+@ std::fs::Path::has_root_path: Whether it is absolute
+
+```ds
+readonly inline sub has_root_path() -> bool
+readonly inline sub has_filename() -> bool
+readonly inline sub has_stem() -> bool
+readonly inline sub has_extension() -> bool
+readonly inline sub has_parent_path() -> bool
+readonly inline sub has_relative_path() -> bool
+```
+
+Whether that part isn't empty.
+
+@ std::fs::Path::has_filename: Whether the filename isn't empty
+
+See [[std::fs::Path::has_root_path]].
+
+@ std::fs::Path::has_stem: Whether the stem isn't empty
+
+See [[std::fs::Path::has_root_path]].
+
+@ std::fs::Path::has_extension: Whether the extension isn't empty
+
+See [[std::fs::Path::has_root_path]].
+
+@ std::fs::Path::has_parent_path: Whether the parent path isn't empty
+
+See [[std::fs::Path::has_root_path]].
+
+@ std::fs::Path::has_relative_path: Whether the relative path isn't empty
+
+See [[std::fs::Path::has_root_path]].
+
+# Changing it
+
+They return the path, to chain.
+
+@ std::fs::Path::remove_filename: Without the last part
+
+```ds
+sub remove_filename() -> ref Path
+```
+
+`"/a/b.txt"` -> `"/a/"`.
+
+@ std::fs::Path::replace_filename: Another last part
+
+```ds
+sub replace_filename(var name: string) -> ref Path
+```
+
+`"/a/b.txt"`, `"c"` -> `"/a/c"`.
+
+@ std::fs::Path::replace_extension: Another extension
+
+```ds
+sub replace_extension(var extension: string = "") -> ref Path
+```
+
+With or without its dot: `"a.txt"`, `"md"` -> `"a.md"`. `""` removes the extension.
+
+# Only from the text
+
+@ std::fs::Path::lexically_normal: Without ., a/.. and //
+
+```ds
+readonly sub lexically_normal() -> Path
+```
+
+`"/a/./b/../c"` -> `"/a/c"`. Nothing left is `"."`. A `/` at the end stays (`"a/b/.."` -> `"a/"`: it says that it's a directory). It doesn't look at the disk, so a link isn't followed: [[std::fs]] has the subs that do.
+
+@ std::fs::Path::lexically_relative: How to get from base to this path
+
+```ds
+readonly sub lexically_relative(var base: const ref Path) -> Path
+```
+
+`"/a/d"` from `"/a/b/c"` is `"../../d"`; `"."` when they're the same. `""` when there's no way to tell: one is absolute and the other isn't, or `base` goes up with a `..` that this one doesn't have.
+
+# Comparing
+
+@ std::fs::Path::compare: Which path comes first, by their parts
+
+```ds
+readonly sub compare(var other: string) -> i32
+```
+
+Less than 0, 0 or more than 0: this one comes before the other, is the same, comes after. Relative paths come before absolute ones. `==`, `!=` and `<` compare the same way.
+
+@ std::fs::Path::hash: A number made from its parts
+
+```ds
+readonly sub hash() -> u32
+```
+
+Equal paths have the same hash, so a Path is a [[std::HashMap]]'s key.
+
+# Walker
+
+@ std::fs::Path::Walker: Walks a path's parts
+
+What the Path's subs use inside: a cursor over a text's parts. `Walker.new(text)`, then `next()` moves to the next part (`false`: there are no more), `skip_slashes()` skips `/`s, `is(what)` says whether the part is `what`, and `same(other)` whether two walkers are at the same part.
+
+@ std::fs::Path::Walker::next: The next part
+
+See [[std::fs::Path::Walker]].
+
+@ std::fs::Path::Walker::skip_slashes: Past the slashes
+
+See [[std::fs::Path::Walker]].
+
+@ std::fs::Path::Walker::is: Whether the part is a text
+
+See [[std::fs::Path::Walker]].
+
+@ std::fs::Path::Walker::same: Whether two walkers are at the same part
+
+See [[std::fs::Path::Walker]].

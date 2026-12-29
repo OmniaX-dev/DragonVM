@@ -1,0 +1,441 @@
+name: gfx::Painter
+section: library
+summary: libgfx's Painter: the GPU's commands, gathered in a list and sent at once: shapes, copies, text, triangles, depth, shaders
+aliases: painter
+see: libgfx, gfx-batches, gfx-shaders, std::gpu, gfx::Surface
+---
+
+# gfx::Painter
+
+```ds
+struct Painter {
+    sub new();
+    sub del();
+};
+```
+
+The GPU's commands, gathered in a list and sent with [[gfx::Painter::submit]] (one system call for all of them). The drawing goes on the target ([[gfx::Painter::begin]]), clipped to the clip; the colors are `0xAARRGGBB` on an `ARGB32` target (with `blend(true)`, alpha below 255 is mixed with what is there) and a palette's number on an `Indexed8` one. The methods return the Painter:
+
+```ds
+painter.begin(screen.back()).clear(gfx::Colors.Black)
+       .fill_rect(10, 10, 100, 40, gfx::Colors.Blue)
+       .text(14, 18, "Score: 10", gfx::Colors.White)
+       .submit();
+```
+
+The commands run after `submit()` returns, from the Painter's own memory (the GPU reads them there: no copy); [[gfx::Painter::wait]] waits for them, before the CPU reads the pixels, or frees a surface or a batch they use. The Painter has two lists: while the GPU does one, the next is made in the other (a third waits for the first). The target, source, clip, font and surface table stay as they were for the next list (they are sent with its first command that uses them); a long list is sent by itself on the way.
+
+# What is drawn on
+
+@ gfx::Painter::begin: The target from now on
+
+```ds
+sub begin(var target: const ref Surface) -> ref Painter
+```
+
+The clip: all of it. Without `begin()`, a list draws on the presented frame.
+
+@ gfx::Painter::source: What blit() and draw() copy from
+
+```ds
+sub source(var surface: const ref Surface) -> ref Painter
+```
+
+@ gfx::Painter::surfaces: The surface table
+
+```ds
+sub surfaces(var table: const ref SurfaceTable) -> ref Painter
+```
+
+The surfaces that `begin_at()`, `source_at()` and `blits()` mean by number ([[gfx::SurfaceTable]]).
+
+@ gfx::Painter::begin_at: A table's surface as the target
+
+```ds
+sub begin_at(var index: u32) -> ref Painter
+sub source_at(var index: u32) -> ref Painter
+```
+
+`source_at`: as the source.
+
+@ gfx::Painter::source_at: A table's surface as the source
+
+See [[gfx::Painter::begin_at]].
+
+@ gfx::Painter::clip: Only this rectangle is drawn in
+
+```ds
+sub clip(var x: i32, var y: i32, var w: i32, var h: i32) -> ref Painter
+sub no_clip() -> ref Painter
+```
+
+Within the target. `no_clip`: all of it.
+
+@ gfx::Painter::no_clip: All of the target is drawn in
+
+See [[gfx::Painter::clip]].
+
+@ gfx::Painter::font: text()'s font
+
+```ds
+sub font(var sheet: const ref Surface, var cell_width: u32, var cell_height: u32) -> ref Painter
+sub default_font() -> ref Painter
+```
+
+A sheet of 16 x 16 cells (`Indexed8`: a byte that isn't 0 is ink), character 0 at the top left. `default_font`: the screen's own again ([[gfx::FontWidth]] x [[gfx::FontHeight]]).
+
+@ gfx::Painter::default_font: The screen's font again
+
+See [[gfx::Painter::font]].
+
+@ gfx::Painter::blend: Alpha blending, or not
+
+```ds
+sub blend(var on: bool) -> ref Painter
+```
+
+The shapes after it, on `ARGB32` targets: colors with alpha below 255 are mixed with what is there.
+
+# Depth
+
+@ gfx::Painter::depth: The triangles' depth surface
+
+```ds
+sub depth(var surface: const ref Surface) -> ref Painter
+sub depth_at(var index: u32) -> ref Painter
+sub no_depth() -> ref Painter
+```
+
+`Format.Depth16`, the target's size or larger, for the triangles after it: with `depth_test()`, a pixel is drawn only where its z is nearer than (or as near as) what is there. `depth_at`: a table's surface.
+
+@ gfx::Painter::depth_at: A table's surface as the depth surface
+
+See [[gfx::Painter::depth]].
+
+@ gfx::Painter::no_depth: No depth surface
+
+See [[gfx::Painter::depth]].
+
+@ gfx::Painter::depth_test: The depth test, and writing z
+
+```ds
+sub depth_test(var test: bool, var write: bool = true) -> ref Painter
+```
+
+The triangles after it: tested against the depth surface (`test`), and their z written there (`write`), or not.
+
+@ gfx::Painter::clear_depth: The depth surface, all far
+
+```ds
+sub clear_depth(var value: f32 = 1.0f) -> ref Painter
+```
+
+In the clip: 1.0 (far), or `value`.
+
+# Shapes
+
+@ gfx::Painter::clear: All of the clip, one color
+
+```ds
+sub clear(var color: u32) -> ref Painter
+```
+
+@ gfx::Painter::fill_rect: A filled rectangle
+
+```ds
+sub fill_rect(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> ref Painter
+```
+
+@ gfx::Painter::rect: A rectangle's border
+
+```ds
+sub rect(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32, var thickness: i32 = 1) -> ref Painter
+```
+
+`thickness` pixels inside the rectangle.
+
+@ gfx::Painter::line: A line
+
+```ds
+sub line(var x1: i32, var y1: i32, var x2: i32, var y2: i32, var color: u32, var thickness: i32 = 1) -> ref Painter
+```
+
+@ gfx::Painter::fill_ellipse: The filled ellipse in a rectangle
+
+```ds
+sub fill_ellipse(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> ref Painter
+sub ellipse(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32, var thickness: i32 = 1) -> ref Painter
+sub fill_circle(var cx: i32, var cy: i32, var radius: i32, var color: u32) -> ref Painter
+```
+
+A circle: `w == h`. `ellipse`: its border.
+
+@ gfx::Painter::ellipse: The ellipse's border
+
+See [[gfx::Painter::fill_ellipse]].
+
+@ gfx::Painter::fill_circle: A filled circle
+
+See [[gfx::Painter::fill_ellipse]].
+
+@ gfx::Painter::fill_triangle: A filled triangle
+
+```ds
+sub fill_triangle(var x1: i32, var y1: i32, var x2: i32, var y2: i32, var x3: i32, var y3: i32, var color: u32) -> ref Painter
+```
+
+One color; [[gfx::Painter::triangle]] mixes its corners' colors, with a texture and depth.
+
+@ gfx::Painter::pixel: One pixel
+
+```ds
+sub pixel(var x: i32, var y: i32, var color: u32) -> ref Painter
+sub pixels(var points: const ref std::Vector<u32>, var color: u32) -> ref Painter
+```
+
+`pixels`: many of one color: `points[i]` is `(x << 16) | y` ([[gfx::point]]).
+
+@ gfx::Painter::pixels: Many pixels of one color
+
+See [[gfx::Painter::pixel]].
+
+# Copies
+
+@ gfx::Painter::blit: A rectangle of the source to the target
+
+```ds
+sub blit(var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter
+sub draw(var surface: const ref Surface, var x: i32, var y: i32, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter
+```
+
+To `dx`, `dy` of the target. [[gfx::BlitMode]]: `ColorKey`, pixels equal to `key` (`Indexed8` sources: its number) aren't copied; `Alpha`: blended by the source's alpha. `draw`: all of `surface` at `x`, `y` (it becomes the source).
+
+@ gfx::Painter::draw: All of a surface at x, y
+
+See [[gfx::Painter::blit]].
+
+@ gfx::Painter::stretch: A rectangle of the source, larger or smaller
+
+```ds
+sub stretch(var sx: i32, var sy: i32, var sw: i32, var sh: i32, var dx: i32, var dy: i32, var dw: i32, var dh: i32, var sampler: u32 = 0, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter
+sub draw_scaled(var surface: const ref Surface, var x: i32, var y: i32, var w: i32, var h: i32, var sampler: u32 = 0, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter
+```
+
+`sx`, `sy`, `sw` x `sh` drawn as `dx`, `dy`, `dw` x `dh`, read through `sampler` ([[gfx::Sampler]]: `Bilinear`, smooth); `sw` or `sh` below 0: flipped. `mode` and `key` as `blit()`'s. `draw_scaled`: all of `surface` as `x`, `y`, `w` x `h` (it becomes the source).
+
+@ gfx::Painter::draw_scaled: All of a surface, scaled
+
+See [[gfx::Painter::stretch]].
+
+@ gfx::Painter::copy_rect: A rectangle within the target
+
+```ds
+sub copy_rect(var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32) -> ref Painter
+```
+
+The rectangles may overlap: a scroll.
+
+@ gfx::Painter::fill_rects: All of a RectBatch's rectangles
+
+```ds
+sub fill_rects(var batch: const ref RectBatch) -> ref Painter
+sub blits(var batch: const ref SpriteBatch) -> ref Painter
+```
+
+In their order, with one command ([[gfx::RectBatch]]; `blend()`: with their alpha). `blits`: all of a [[gfx::SpriteBatch]]'s copies, from the surface table given last (`CurrentSource`: `source()`).
+
+@ gfx::Painter::blits: All of a SpriteBatch's copies
+
+See [[gfx::Painter::fill_rects]].
+
+# Triangles
+
+@ gfx::Painter::sampler: How textured triangles read the source
+
+```ds
+sub sampler(var bits: u32) -> ref Painter
+```
+
+[[gfx::Sampler]]'s bits.
+
+@ gfx::Painter::triangle: A triangle, its corners' colors mixed
+
+```ds
+sub triangle(var a: const ref Vertex, var b: const ref Vertex, var c: const ref Vertex, var textured: bool = false) -> ref Painter
+sub triangles(var batch: const ref TriangleBatch, var textured: bool = false) -> ref Painter
+```
+
+[[gfx::Vertex]]. `textured`: the source (its texels at the corners' u, v) times the colors. With `depth_test()` and `blend()` as they are. `triangles`: all of a [[gfx::TriangleBatch]]'s.
+
+@ gfx::Painter::triangles: All of a TriangleBatch's triangles
+
+See [[gfx::Painter::triangle]].
+
+# Shaders
+
+@ gfx::Painter::shader: A shader sub, with its constants
+
+```ds
+template(P) sub shader(var code: const ref std::gpu::ShaderOf<P>, var p: const ref P) -> ref Painter
+template(P) sub shader(var code: const ref std::gpu::ShaderOf<P>) -> ref Painter
+```
+
+dsc's `shader(...) sub name(var p: const ref P)`, as its kind's (compute, vertex or fragment) for the dispatches and draws after it, its constants type-checked. The shaders of a draw (vertex and fragment) share the constants: the last ones given. Without `p`, the constants stay as they are (a shader without a parameter, or one that shares them). [[gfx-shaders]].
+
+@ gfx::Painter::shader_binary: A shader binary as its kind's
+
+```ds
+sub shader_binary(var program: const ref Shader) -> ref Painter
+sub no_shaders() -> ref Painter
+```
+
+dtools shader-asm's ([[gfx::Shader::load]]). `no_shaders`: none of them.
+
+@ gfx::Painter::no_shaders: No shaders
+
+See [[gfx::Painter::shader_binary]].
+
+@ gfx::Painter::constants: The shaders' constants
+
+```ds
+sub constants(var list: const ref std::Vector<u32>) -> ref Painter
+template(P) sub params(var p: const ref P) -> ref Painter
+```
+
+Their parameter's struct; at most `std::gpu::MaxConstants` words, for the dispatches and draws after it: a copy (change them at once, for the next ones). `params`: a struct's words.
+
+@ gfx::Painter::params: A struct as the shaders' constants
+
+See [[gfx::Painter::constants]].
+
+@ gfx::Painter::buffers: The buffers the shaders read and write
+
+```ds
+sub buffers(var table: const ref BufferTable) -> ref Painter
+```
+
+By slot ([[gfx::BufferTable]]).
+
+@ gfx::Painter::dispatch: Runs the compute shader
+
+```ds
+sub dispatch(var groups_x: u32, var groups_y: u32 = 1, var groups_z: u32 = 1) -> ref Painter
+```
+
+On `groups_x` x `groups_y` x `groups_z` groups, each the shader's group of lanes ([[gfx::Shader::group_x]]; [[gfx::groups]] counts them).
+
+@ gfx::Painter::draw_triangles: Triangles by the vertex and fragment shaders
+
+```ds
+sub draw_triangles(var vertices: u32, var instances: u32 = 1) -> ref Painter
+sub draw_indexed(var index_slot: u32, var vertices: u32, var offset: u32 = 0, var instances: u32 = 1) -> ref Painter
+```
+
+`vertices / 3` triangles (`instances` times: the vertex shader's instance number tells which), on the target (`ARGB32`), with `depth_test()` and `blend()`. `draw_indexed`: the vertex shader's vertex numbers from buffer slot `index_slot` (words, from its byte `offset` on).
+
+@ gfx::Painter::draw_indexed: Triangles from an index buffer
+
+See [[gfx::Painter::draw_triangles]].
+
+@ gfx::Painter::call: GPU commands of the program's own
+
+```ds
+sub call(var list: const ref std::Vector<u32>) -> ref Painter
+```
+
+[[std::gpu]]'s, made by the program itself, run from there: they stay as they are until the fence. They may change the target, source, clip, font and table: the Painter's are sent again after it.
+
+# Text
+
+@ gfx::Painter::text: One line of text
+
+```ds
+sub text(var x: i32, var y: i32, var str: const ref std::String, var fg: u32, var bg: u32 = 0, var scale: u32 = 1, var background: bool = false) -> ref Painter
+readonly inline sub text_width(var chars: u32, var scale: u32 = 1) -> u32
+readonly inline sub text_height(var scale: u32 = 1) -> u32
+```
+
+At `x`, `y` (its top left), each character `scale` times its size (1 to 16), on `bg` with `background` (false: only the ink). `text_width`: how wide `text()` draws `chars` characters.
+
+@ gfx::Painter::text_width: How wide text() draws
+
+See [[gfx::Painter::text]].
+
+@ gfx::Painter::text_height: How tall text() draws
+
+See [[gfx::Painter::text]].
+
+# To the GPU
+
+@ gfx::Painter::submit: The list to the GPU
+
+```ds
+sub submit() -> i32
+sub wait() -> i32
+readonly inline sub result() -> i32
+```
+
+Its fence (more than 0), or an error. `wait`: `submit()`, then until the GPU has drawn it all: `Ok`, or the first error the GPU found in this process's lists since the last wait ([[std::video::get_draw_error]]: which command). `result`: the last error (0: none): a list the kernel refused, a command the GPU did (found by `wait()`), or no GPU (`NotSupported`).
+
+@ gfx::Painter::wait: Until the GPU has drawn it all
+
+See [[gfx::Painter::submit]].
+
+@ gfx::Painter::result: The last error
+
+See [[gfx::Painter::submit]].
+
+# Constants
+
+@ gfx::BlitMode: How a copy copies
+
+```ds
+enum BlitMode: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };
+```
+
+`ColorKey`: the pixels equal to the key aren't copied. `Alpha`: blended by the source's alpha. ([[std::gpu::BlitModes]].)
+
+@ gfx::point: A pixels() point
+
+```ds
+inline sub point(var x: i32, var y: i32) -> u32
+```
+
+`(x << 16) | y`, 16 bits each.
+
+@ gfx::surface_words: A surface as SetTarget and SetSource say it
+
+```ds
+sub surface_words(var s: const ref Surface, var out: u32*)
+```
+
+5 words: address, width, height, pitch, format. For a list of the program's own ([[gfx::Painter::call]]).
+
+@ gfx::PainterFlushWords: A list this long is sent on the way: 16384 words
+
+| Constant | Value | |
+|---|---|---|
+| `PainterFlushWords` | 16384 | a Painter's list this long is sent on the way |
+| `PainterMaxCommandWords` | 8192 | its longest command (`pixels()` and `text()` split theirs) |
+| `PainterStateWords` | 64 | what a list says before a command: target, clip, font, table, source, depth, shaders... |
+| `NoIndex` | 0xFFFFFFFF | no index buffer |
+
+@ gfx::PainterMaxCommandWords: A Painter's longest command: 8192 words
+
+See [[gfx::PainterFlushWords]].
+
+@ gfx::PainterStateWords: The words a list says before a command: 64
+
+See [[gfx::PainterFlushWords]].
+
+@ gfx::NoIndex: No index buffer
+
+See [[gfx::PainterFlushWords]].
+
+@ gfx::g_painter_sink: Where a Painter without memory writes
+
+```ds
+var g_painter_sink: u32[8192 + 32];
+```
+
+A Painter that has no memory for its list writes its commands here, and they're dropped ([[gfx::Painter::result]] says `NoMemory`). Not for programs.

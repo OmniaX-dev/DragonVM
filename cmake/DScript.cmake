@@ -280,7 +280,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/libs/libgfx/package.txt ${DS_SOURCE_DIR}/libs/libimg/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/libs/libgfx/package.txt ${DS_SOURCE_DIR}/libs/libimg/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt ${DS_SOURCE_DIR}/docs/dscript-doc/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -375,8 +375,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 				COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/${PACKAGE_NAME}/man /share/man/${PACKAGE_NAME})
 		endif()
 	endforeach()
+	# --cover: every public name of the libraries has its page or entry (a library's package has them in its man/;
+	# libcore's and libstd's are in docs/dscript-doc, with the language's).
 	if(MAN_FOLDERS)
-		list(PREPEND MAN_STEPS COMMAND ${DTOOLS} man-check ${MAN_FOLDERS})
+		list(PREPEND MAN_STEPS COMMAND ${DTOOLS} man-check ${MAN_FOLDERS} --cover ${LIBCORE} --cover ${LIBSTD} --cover ${SDK}
+			--cover ${DCURSES} --cover ${LUMEN} --cover ${LIBGFX} --cover ${LIBIMG})
 	endif()
 
 	# Always: the results where the runtime and the debugger look for them.

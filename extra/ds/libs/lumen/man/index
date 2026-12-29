@@ -1,0 +1,57 @@
+p	lumen	lumen.man		library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+a	syntax-highlighting	lumen.man		library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+e	lumen::Highlighter	lumen.man	lumen::Highlighter	library	Colors the lines of a text, and keeps up with its edits
+e	lumen::Highlighter::set_language	lumen.man	lumen::Highlighter::set_language	library	The language to color with
+e	lumen::Highlighter::language	lumen.man	lumen::Highlighter::language	library	Its language
+e	lumen::Highlighter::reset	lumen.man	lumen::Highlighter::reset	library	A new text of count lines
+e	lumen::Highlighter::changed	lumen.man	lumen::Highlighter::changed	library	A line was changed
+e	lumen::Highlighter::inserted	lumen.man	lumen::Highlighter::inserted	library	Lines were inserted
+e	lumen::Highlighter::removed	lumen.man	lumen::Highlighter::removed	library	Lines were removed
+e	lumen::Highlighter::replaced	lumen.man	lumen::Highlighter::replaced	library	Lines became others
+e	lumen::Highlighter::update	lumen.man	lumen::Highlighter::update	library	Makes the states right up to a row
+e	lumen::Highlighter::color	lumen.man	lumen::Highlighter::color	library	The kinds of a row's characters
+e	lumen::Highlighter::state_at	lumen.man	lumen::Highlighter::state_at	library	The state a row starts in
+e	lumen::Kinds	lumen.man	lumen::Kinds	library	What a character is
+e	lumen::KINDS	lumen.man	lumen::KINDS	library	How many kinds there are: 12
+e	lumen::kind_name	lumen.man	lumen::kind_name	library	A kind's name in the files
+e	lumen::kind_of	lumen.man	lumen::kind_of	library	The kind with a name
+e	lumen::Language	lumen.man	lumen::Language	library	A language: what its words, comments, strings and operators are
+e	lumen::Language::clear	lumen.man	lumen::Language::clear	library	Makes it empty
+e	lumen::Language::is_empty	lumen.man	lumen::Language::is_empty	library	Whether it colors nothing
+e	lumen::Language::load	lumen.man	lumen::Language::load	library	Reads a .lang file
+e	lumen::Language::parse	lumen.man	lumen::Language::parse	library	Reads a .lang file's text
+e	lumen::Language::error	lumen.man	lumen::Language::error	library	What was wrong with the last file
+e	lumen::Language::name	lumen.man	lumen::Language::name	library	Its name
+e	lumen::Language::extensions	lumen.man	lumen::Language::extensions	library	The files it is for
+e	lumen::Language::is_for	lumen.man	lumen::Language::is_for	library	Whether it is for a file
+e	lumen::Language::line_comment	lumen.man	lumen::Language::line_comment	library	Its first line comment
+e	lumen::Language::block_comment_open	lumen.man	lumen::Language::block_comment_open	library	What opens a block comment
+e	lumen::Language::block_comment_close	lumen.man	lumen::Language::block_comment_close	library	What closes a block comment
+e	lumen::Language::pairs	lumen.man	lumen::Language::pairs	library	What an editor closes by itself
+e	lumen::Language::closer_of	lumen.man	lumen::Language::closer_of	library	The character that closes another
+e	lumen::Language::color_line	lumen.man	lumen::Language::color_line	library	The kinds of a line's characters
+e	lumen::Language::end_state	lumen.man	lumen::Language::end_state	library	The state the next line starts in
+e	lumen::Quote	lumen.man	lumen::Quote	library	A string's quotes
+e	lumen::list_languages	lumen.man	lumen::list_languages	library	The languages there are
+e	lumen::load_language	lumen.man	lumen::load_language	library	A language by its name
+e	lumen::find_language	lumen.man	lumen::find_language	library	The language for a file
+e	lumen::Scheme	lumen.man	lumen::Scheme	library	The colors of the kinds
+e	lumen::Scheme::color	lumen.man	lumen::Scheme::color	library	A kind's color
+e	lumen::Scheme::is_set	lumen.man	lumen::Scheme::is_set	library	Whether the scheme sets a kind
+e	lumen::Scheme::value	lumen.man	lumen::Scheme::value	library	What the file says for a kind
+e	lumen::Scheme::set_color	lumen.man	lumen::Scheme::set_color	library	Changes a kind's color
+e	lumen::Scheme::load	lumen.man	lumen::Scheme::load	library	A scheme by its name
+e	lumen::Scheme::parse	lumen.man	lumen::Scheme::parse	library	A scheme's text
+e	lumen::Scheme::cube_color	lumen.man	lumen::Scheme::cube_color	library	The cube's color nearest to an RGB
+e	lumen::list_schemes	lumen.man	lumen::list_schemes	library	The schemes there are
+h	lumen	lumen.man	lumen	library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+h	Highlighter	lumen.man	highlighter	library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+h	Kinds	lumen.man	kinds	library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+h	Language	lumen.man	language	library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+h	Scheme	lumen.man	scheme	library	Colors code for any program, from language files and color schemes: Highlighter, Language, Scheme
+p	lumen-files	lumen-files.man		files	lumen's language files (.lang) and color schemes (.colors)
+a	.lang	lumen-files.man		files	lumen's language files (.lang) and color schemes (.colors)
+a	.colors	lumen-files.man		files	lumen's language files (.lang) and color schemes (.colors)
+h	Where they are	lumen-files.man	where-they-are	files	lumen's language files (.lang) and color schemes (.colors)
+h	A language file	lumen-files.man	a-language-file	files	lumen's language files (.lang) and color schemes (.colors)
+h	A color scheme	lumen-files.man	a-color-scheme	files	lumen's language files (.lang) and color schemes (.colors)

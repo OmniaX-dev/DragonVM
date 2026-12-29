@@ -1,0 +1,511 @@
+name: dcurses-windows
+section: library
+summary: dcurses: dialogs (message, confirm, ask, choose, choose_file), windows, menus, the menu bar, the status bar
+see: dcurses, dcurses-layout, dcurses-themes
+---
+
+# Dialogs
+
+They wait for the answer, so the program reads from top to bottom. Meanwhile, timers and the rest of the screen go on.
+
+```ds
+if (dcurses::confirm("Delete", "Delete notes.txt?"))
+    remove_it();
+
+var name: std::String = "untitled.txt";
+if (dcurses::ask("Save as", "The name of the file:", name))
+    save(name);
+```
+
+Your own, with what you like in it:
+
+```ds
+var d: dcurses::Dialog("New user", 50);
+ref name = d.body().add(std::new<dcurses::TextEdit>());
+ref admin = d.body().add(std::new<dcurses::CheckBox>("May install programs"));
+d.add_button("Create");                                     // the first one: Enter does it too
+d.add_button("Cancel");
+if (d.run() == 0)                                           // the button's number; -1: closed
+    create(name.text(), admin.is_checked());
+```
+
+# Windows
+
+A [[dcurses::Window]] is a panel over the others, with a shadow. The mouse moves it by its title, and `[x]` or Escape closes it.
+
+- [[dcurses::App::run_modal]] (window) shows it, and comes back when it's closed, with what `window.close(result)` said. Until then nothing else gets the keyboard or the mouse.
+- [[dcurses::App::show]] (window) shows it next to everything else and returns at once. The window has to live as long as it's open.
+
+A widget's `focus()` only works once it's on the screen: `set_first_focus` says what has the keyboard when it opens.
+
+# Menus
+
+```ds
+ref bar = app.root().add(std::new<dcurses::MenuBar>());
+ref file = bar.add_menu("&File");                           // Alt+F, or F10
+file.add("Open...", "Ctrl+O", editor, Editor::open);
+file.add_separator();
+file.add("Quit", "Ctrl+Q", app, dcurses::App::quit);
+ref numbers = bar.add_menu("&View").add("Line numbers", "F7", editor, Editor::numbers);
+numbers.set_checked(true);                                  // a mark, which each use changes
+```
+
+The key works without the menu too. Add the bar and its menus **after** `app.open()`, because the keys belong to the open App. A [[dcurses::Menu]] of your own opens anywhere with `menu.open_at(x, y)`: for the right button of the mouse.
+
+```ds
+ref status = app.root().add(std::new<dcurses::StatusBar>());
+status.add("F1", "Help", editor, Editor::help);             // the key, and a click
+status.add_text("F10", "Menu");                             // only says so
+status.set_text("Saved");                                   // at the right
+```
+
+# Window
+
+@ dcurses::Window: A window over the others
+
+```ds
+class Window ex Panel friend App {
+    prot var m_result: i32 = -1;
+    prot var m_open: bool = false;
+    prot var m_modal: bool = false;
+    prot var m_popup: bool = false; // a click somewhere else closes it
+    prot var m_closable: bool = true;
+    prot var m_movable: bool = true;
+    prot var m_owner: Widget* = null; // a popup's: gets the mouse where the popup isn't
+    prot var m_wanted: Rect; // x, y < 0: in the middle; w, h 0: what it needs
+    prot var m_last_focus: Widget* = null;
+    prot var m_first_focus: Widget* = null; // what gets the keyboard when it opens
+    prot var m_default: Widget* = null;
+    sub new(var title: const ref std::String, var width: i32 = 0, var height: i32 = 0);
+    sub new();
+};
+```
+
+A window over the others: it has a border, a title and a shadow, and the mouse can move it. App.show shows one next to the rest; App.run_modal waits until it is closed (the dialogs are made with it):
+
+```ds
+var w: dcurses::Window("Name", 40, 10);
+...
+if (app.run_modal(w) == 1) ...              // what close() was called with; -1: it was just closed
+```
+
+@ dcurses::Window::move_to: Its place (-1: the middle)
+
+```ds
+sub move_to(var x: i32, var y: i32)
+```
+
+(-1: in the middle)
+
+@ dcurses::Window::set_closable: Whether [x] and Escape close it
+
+```ds
+sub set_closable(var closable: bool)
+```
+
+`false`: only the program closes it.
+
+@ dcurses::Window::set_movable: Whether the mouse moves it by its title
+
+```ds
+sub set_movable(var movable: bool)
+```
+
+@ dcurses::Window::set_default: What Enter does when nothing else wants it
+
+```ds
+sub set_default(var widget: ref Widget)
+```
+
+What Enter does when nothing else wants it: a button's click.
+
+@ dcurses::Window::set_first_focus: What has the keyboard when it opens (otherwise: the first widget that takes it)
+
+```ds
+sub set_first_focus(var widget: ref Widget)
+```
+
+@ dcurses::Window::close: Closes it, with a result
+
+```ds
+sub close(var result: i32 = -1)
+```
+
+What [[dcurses::App::run_modal]] returns (-1: closed by the user).
+
+@ dcurses::Window::is_open: Whether it is on the screen
+
+```ds
+readonly inline sub is_open() -> bool
+```
+
+@ dcurses::Window::result: What close() said
+
+```ds
+readonly inline sub result() -> i32
+```
+
+Closed by the user, or not closed yet: -1.
+
+@ dcurses::Window::frame_color: Its border's color
+
+```ds
+prot override sub frame_color(var active: bool) -> u32
+```
+
+`WindowBorder` while it's active, `Border` otherwise. For subclasses.
+
+@ dcurses::Window::draw_frame: Widget::draw_frame, for a Window
+
+```ds
+override sub draw_frame(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw_frame]].
+
+@ dcurses::Window::claims: Widget::claims, for a Window
+
+```ds
+override sub claims(var x: i32, var y: i32) -> bool
+```
+
+Overrides [[dcurses::Widget::claims]].
+
+@ dcurses::Window::on_mouse: Widget::on_mouse, for a Window
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+# Dialog
+
+@ dcurses::Dialog: A window with buttons in its last row
+
+```ds
+class Dialog ex Window {
+    sub new(var title: const ref std::String, var width: i32 = 0, var height: i32 = 0);
+};
+```
+
+Run() gives the number of the one that was used (-1: closed).
+
+@ dcurses::Dialog::Choice: A button's handler
+
+```ds
+class Choice {
+};
+```
+
+(Closes the dialog with the button's number.)
+
+@ dcurses::Dialog::Choice::choose: Closes the dialog with its number
+
+```ds
+sub choose()
+```
+
+@ dcurses::Dialog::body: Where its widgets go
+
+```ds
+inline sub body() -> ref Panel
+```
+
+@ dcurses::Dialog::add_button: Another button: its number
+
+```ds
+sub add_button(var text: const ref std::String) -> ref Button
+```
+
+The first one is what Enter does.
+
+@ dcurses::Dialog::run: Shows it, until a button is used
+
+```ds
+sub run() -> i32
+```
+
+The button's number (0: the first); -1: closed with Escape or [x].
+
+@ dcurses::message: A message, with OK
+
+```ds
+sub message(var title: const ref std::String, var text: const ref std::String)
+```
+
+@ dcurses::error: An error, with OK
+
+```ds
+sub error(var title: const ref std::String, var text: const ref std::String)
+```
+
+In the theme's Bad color.
+
+@ dcurses::confirm: Yes or no
+
+```ds
+sub confirm(var title: const ref std::String, var text: const ref std::String) -> bool
+sub confirm(var title: const ref std::String, var text: const ref std::String, var yes: const ref std::String, var no: const ref std::String) -> bool
+```
+
+true: yes.
+
+@ dcurses::ask: A line of text, typed by the user
+
+```ds
+sub ask(var title: const ref std::String, var question: const ref std::String, var value: ref std::String, var password: bool = false) -> bool
+```
+
+A line of text; value is what it starts with. false: Cancel, and value is as it was.
+
+@ dcurses::choose: One of a list
+
+```ds
+sub choose(var title: const ref std::String, var items: const ref std::Vector<std::String>, var selected: i32 = 0) -> i32
+```
+
+One of a list: its number, or -1.
+
+@ dcurses::choose_file: A file, one that is there or a new name
+
+```ds
+sub choose_file(var title: const ref std::String, var path: ref std::String) -> bool
+```
+
+Path: where it starts (a folder or a file), and what was chosen. false: Cancel.
+
+# Menu
+
+@ dcurses::Menu: A menu
+
+```ds
+class Menu {
+};
+```
+
+In a [[dcurses::MenuBar]], or of your own, opened anywhere with `open_at(x, y)`.
+
+@ dcurses::Menu::add: Another item: its text, its key and what it does
+
+```ds
+sub add(var text: const ref std::String, var key: const ref std::String, var target: ref T, var handler: sub(ref T)) -> ref MenuItem
+sub add(var text: const ref std::String, var key: const ref std::String, var target: ref T, var handler: sub(T*)) -> ref MenuItem
+```
+
+key: what does the same without the menu ("": nothing).
+
+@ dcurses::Menu::add_item: Another item, with a Handler
+
+```ds
+sub add_item(var text: const ref std::String, var key: const ref std::String, var handler: const ref Handler) -> ref MenuItem
+```
+
+What `add` does with its target and sub.
+
+@ dcurses::Menu::add_separator: A line between items
+
+```ds
+sub add_separator()
+```
+
+@ dcurses::Menu::size: How many items
+
+```ds
+readonly inline sub size() -> u32
+```
+
+@ dcurses::Menu::open_at: Opens it at a place of the screen, and does what is chosen (a menu for the right...
+
+```ds
+sub open_at(var x: i32, var y: i32) -> bool
+```
+
+Opens it at a place of the screen, and does what is chosen (a menu for the right button of the mouse).
+
+@ dcurses::Menu::show: Opens it at x, y and waits
+
+```ds
+sub show(var x: i32, var y: i32, var owner: Widget*) -> i32
+```
+
+The chosen item's number, or -1. (`open_at` runs it too.)
+
+@ dcurses::Menu::run: Runs an item by its number
+
+```ds
+sub run(var item: i32)
+```
+
+Nothing for -1.
+
+# MenuItem
+
+@ dcurses::MenuItem: An item of a menu
+
+```ds
+class MenuItem {
+    var text: std::String;
+    var key: std::String;
+    var handler: Handler;
+    var separator: bool = false;
+    var enabled: bool = true;
+    var has_check: bool = false;
+    var checked: bool = false;
+};
+```
+
+What `Menu::add` returns: `set_enabled`, `set_checked`, `is_checked`.
+
+@ dcurses::MenuItem::run: Does what it does
+
+```ds
+sub run()
+```
+
+Changes its mark first, when it has one.
+
+@ dcurses::MenuItem::set_enabled: Whether it can be chosen
+
+```ds
+sub set_enabled(var enabled: bool)
+```
+
+@ dcurses::MenuItem::set_checked: A mark before it, which changes each time it is chosen
+
+```ds
+sub set_checked(var checked: bool)
+```
+
+@ dcurses::MenuItem::is_checked: Whether it has its mark
+
+```ds
+readonly inline sub is_checked() -> bool
+```
+
+# MenuBar
+
+@ dcurses::MenuBar: The menus' line
+
+```ds
+class MenuBar ex Widget {
+    sub new();
+};
+```
+
+At the top; F10 or Alt with a letter opens a menu.
+
+@ dcurses::MenuBar::Entry: A menu in the bar
+
+```ds
+class Entry {
+};
+```
+
+@ dcurses::MenuBar::Entry::show: Opens its menu
+
+```ds
+sub show()
+```
+
+@ dcurses::MenuBar::add_menu: Another menu: its title, with & before its letter
+
+```ds
+sub add_menu(var title: const ref std::String) -> ref Menu
+```
+
+"&File": Alt+F opens it.
+
+@ dcurses::MenuBar::set_text: Something to read, at the right end
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ dcurses::MenuBar::open: Opens a menu, until one of its items is chosen or it is closed
+
+```ds
+sub open(var i: i32)
+```
+
+Until one of them is chosen, or it is closed.
+
+@ dcurses::MenuBar::on_mouse: Widget::on_mouse, for a MenuBar
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::MenuBar::draw: Widget::draw, for a MenuBar
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].
+
+# StatusBar
+
+@ dcurses::StatusBar: The last line: keys, what they do, and a message
+
+```ds
+class StatusBar ex Widget {
+    sub new();
+};
+```
+
+The last line: keys, what they do, and a message.
+
+@ dcurses::StatusBar::Hint: A key on the bar
+
+```ds
+class Hint {
+};
+```
+
+@ dcurses::StatusBar::add: A key and what it does: the key and a click on it
+
+```ds
+sub add(var key: const ref std::String, var text: const ref std::String, var target: ref T, var handler: sub(ref T))
+sub add(var key: const ref std::String, var text: const ref std::String, var target: ref T, var handler: sub(T*))
+```
+
+The key does it, and a click on it too.
+
+@ dcurses::StatusBar::add_text: Only says it
+
+```ds
+sub add_text(var key: const ref std::String, var text: const ref std::String)
+```
+
+@ dcurses::StatusBar::add_hint: A key and what it does, with a Handler
+
+```ds
+sub add_hint(var key: const ref std::String, var text: const ref std::String, var handler: const ref Handler)
+```
+
+What `add` does with its target and sub.
+
+@ dcurses::StatusBar::set_text: At the right end
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ dcurses::StatusBar::on_mouse: Widget::on_mouse, for a StatusBar
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::StatusBar::draw: Widget::draw, for a StatusBar
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].

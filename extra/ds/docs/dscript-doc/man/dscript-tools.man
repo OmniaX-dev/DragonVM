@@ -1,0 +1,35 @@
+name: dscript-tools
+section: language
+summary: DScript: The tools
+aliases: toolchain
+see: dscript-compiling, dsc-options, dscript-output, dscript-static-libraries, dscript-shared-libraries, dscript-running
+---
+
+DScript programs are compiled by `dsc` and run on **DragonVM**, a virtual machine with its own 32-bit CPU, memory map, devices and firmware. This section describes the toolchain around the language: how to compile programs and libraries, the formats they're written in, how libraries are linked statically or shared at run time, how to run and debug programs, and how editors get language support. It is the only part of this reference that is specific to DragonVM.
+
+| Tool | What it does |
+|---|---|
+| `dsc` | the DScript compiler: sources to a program (DRX or raw binary) or a library (`.dlib`, `.drl`) |
+| `dasm` | the DragonVM assembler; `dsc` contains it, so it's only needed for hand-written assembly (`.dss`) |
+| `dsls` | the DScript language server: errors, completion, hover and navigation in editors |
+| `drun` | runs a program on a machine without a window, for scripts and tests |
+| `dvm` | runs a machine with its window (screen, keyboard) |
+| `ddb` | the debugger: a machine with source-level stepping, breakpoints and history |
+| `dtools` | utilities for virtual disks and debugger files |
+
+A typical session compiles a program and runs it:
+
+```
+dsc hello.ds -L extra/ds/libs/libstd/lib -o hello.drx
+drun config/testMachine.dvm hello.drx --boot
+```
+
+
+## How dsc works inside
+
+`dsc` reads the source, runs the preprocessor, parses the program, checks it, and generates dasm assembly; then the assembler built into it turns that into machine code, and the linker adds the libraries the program imports. All of this happens in one command, and no intermediate files are written unless you ask for them (`--emit-dasm` saves the generated assembly).
+
+
+## Machines
+
+Every DragonVM tool that runs code takes a machine configuration file (`.dvm`) first: it describes the CPU (its clock and its extensions), the memory, the devices and the disks. DScript's generated code needs the CPU extensions `extmov` and `extalu`, and `extfpu` for programs using `f32` (`"extensions": ["extmov", "extalu", "extfpu"]` in the configuration).

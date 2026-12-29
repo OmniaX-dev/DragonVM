@@ -1,0 +1,49 @@
+name: dscript-references
+section: language
+summary: DScript: References
+aliases: ref
+see: dscript-subs, dscript-overloading, dscript-lambdas, dscript-inline, dscript-variadic, dscript-constexpr
+---
+
+A reference, written `ref T` in a parameter or result type, refers to a `T` that lives somewhere else. The sub works directly on the caller's value, without a copy and without the `&` and `*` that a pointer would need. `const ref T` is the read-only version, which also accepts plain values, making it the natural way to pass big structs without copying them.
+
+```ds
+sub bump(var x: ref i32) { x++; }                   // changes the caller's variable
+sub area(var r: const ref Rect) -> u32 { ... }      // no copy, and r can't change
+sub at(var i: u32) -> ref i32 { return g_cells[i]; }
+
+var n: i32 = 1;
+bump(n);                    // n is now 2 (no & needed)
+area(Rect.new(2, 3));       // const ref also takes values
+at(4) = 7;                  // the call is what it refers to
+```
+
+
+## What a ref T parameter takes
+
+A `ref T` parameter takes a variable of type `T`, or of a class derived from `T`: something in memory that may be changed, such as a variable, a field, an array element, `*p`, or another reference. Literals, call results and constants are errors, because changing them would make no sense; the error message suggests `const ref` when that's what you need.
+
+
+## What a const ref T parameter takes
+
+A `const ref T` parameter takes everything a `ref T` takes, plus constants and values: literals, call results, `T.new(...)`, and anything that converts to `T`. When the argument is a value rather than something in memory, it is placed in a temporary that lives until the end of the statement, and the reference refers to that temporary.
+
+
+## Using a reference in the sub
+
+Inside the sub, a reference parameter behaves exactly as the `T` it refers to. Reading it reads the caller's value, assigning it (`x = 5`) changes the caller's value, `&x` gives the caller's address, and calling methods on it works as usual. For a class, virtual subs called through a reference run the object's own version, just as through a pointer.
+
+
+## Returning references
+
+A sub returning `ref T` gives back what the result refers to, so the call can be assigned, changed and have its address taken. This is what makes `sub operator[](var i: u32) -> ref T` work for `a[i] = x`. The result must refer to something that still exists after the sub returns: a global, a field reached through `this` or a pointer, `*p`, or a reference parameter. Returning a reference to a local, a by-value parameter or a computed value is an error, because it would refer to something that no longer exists.
+
+
+## References and class hierarchies
+
+A `ref Base` parameter takes an object of any class derived from `Base`, either through `ex` or through `impl`, and refers to the object's `Base` part. Virtual subs called through it run the object's own versions.
+
+
+## How references work, and their limits
+
+Underneath, a reference is passed as a pointer, so it costs the same as passing a `T*`. `ref T` and `T*` are still different parameter types, which matters for overloads and for sub pointer types (`sub(ref i32)`). Templates deduce `T` from the argument of a `ref T` parameter. References exist only as parameters and results: there are no reference variables, reference fields or arrays of references, and reference parameters can't have default values. `ref` is a keyword only in types, so it can still be used as a name.

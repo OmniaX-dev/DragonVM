@@ -1,0 +1,256 @@
+name: std::gpu
+section: library
+summary: The GPU's commands, for /dev/video's Draw: the command words, flags, samplers, triangles, shaders and errors
+aliases: gpu
+see: std::video, libgfx, dscript-shaders
+---
+
+# The GPU
+
+The video card's GPU draws into the program's pixels: rectangles, lines, ellipses, triangles (flat, textured, with depth), copies between surfaces (blits, stretched), text, and shaders written in DScript ([[dscript-shaders]]). A program gives it a list of commands with [[std::video::draw]]. [[libgfx]] writes these lists: this page is what's under it.
+
+A list is words in the program's memory: each command starts with a header ([[std::gpu::header]]: the command, its flags, and its length in words), then its arguments in order. Coordinates and sizes are signed; colors are `0xAARRGGBB` (a palette number on an `Indexed8` surface).
+
+```ds
+var list: u32[16];
+var n: u32 = 0;
+list[n++] = std::gpu::header(std::gpu::Commands.Clear, 2);
+list[n++] = 0xFF102030;
+list[n++] = std::gpu::header(std::gpu::Commands.FillRect, 6);
+list[n++] = 10; list[n++] = 10; list[n++] = 100; list[n++] = 50;
+list[n++] = 0xFFFF8000;
+var dl: std::video::DrawList = { cast<u32>(&list[0]), n * 4 };
+var fence = std::video::draw(video, dl);
+std::video::wait_draw(video, fence);
+```
+
+@ std::gpu::header: A command's first word
+
+```ds
+inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32
+```
+
+`words` is the command's length, the header included: `(words << 16) | (flags << 8) | command`.
+
+@ std::gpu::Commands: The GPU's commands, and their arguments
+
+| Member | Value | |
+|---|---|---|
+| `Nop` | 0x00 | any length |
+| `SetTarget` | 0x02 | address, width, height, pitch, format: what is drawn on (the clip: all of it) |
+| `SetClip` | 0x03 | x, y, width, height (0 x 0: none) |
+| `SetSource` | 0x04 | address, width, height, pitch, format: what Blit copies |
+| `SetFont` | 0x05 | address, cell width, cell height (address 0: the screen's, 11 x 26) |
+| `Call` | 0x08 | address, words: a command list in memory, run there (at most 4 deep) |
+| `SetSurfaces` | 0x09 | address, count: the surface table, SurfaceEntryWords an entry |
+| `SetDepth` | 0x0A | address, width, height, pitch, format (Depth16; address 0: none), or flag Table |
+| `SetShader` | 0x0B | address, words: a shader binary, bound as its kind (address 0: none of them) |
+| `SetConstants` | 0x0C | address, words: the shaders' constants (at most MaxConstants) |
+| `SetBuffers` | 0x0D | address, count: the buffer table, BufferEntryWords an entry |
+| `Clear` | 0x10 | color: all of the clip |
+| `FillRect` | 0x11 | x, y, w, h, color |
+| `Rect` | 0x12 | x, y, w, h, color, thickness (inside) |
+| `Line` | 0x13 | x1, y1, x2, y2, color, thickness |
+| `FillEllipse` | 0x14 | x, y, w, h, color |
+| `Ellipse` | 0x15 | x, y, w, h, color, thickness |
+| `FillTriangle` | 0x16 | x1, y1, x2, y2, x3, y3, color |
+| `Pixels` | 0x17 | color, then x << 16 \| y (16 bits each) for each pixel |
+| `FillRectList` | 0x18 | address, count: entries of 5 words (x, y, w, h, color) |
+| `Triangle` | 0x19 | mode (TriangleModes), then 3 corners of CornerWords (Corner) |
+| `ClearDepth` | 0x1A | value (0 near .. 0xFFFF far): the depth surface, in the clip |
+| `TriangleList` | 0x1B | address, count, mode: entries of 3 corners (TriangleEntryWords) |
+| `Blit` | 0x20 | sx, sy, w, h, dx, dy, mode (BlitModes), key |
+| `CopyRect` | 0x21 | sx, sy, w, h, dx, dy: within the target |
+| `BlitList` | 0x22 | address, count: entries of 8 words (source \| mode << 16, sx, sy, w, h, dx, dy, key) |
+| `StretchBlit` | 0x23 | sx, sy, sw, sh, dx, dy, dw, dh, mode \| sampler << 8, key (sw, sh below 0: flipped) |
+| `Text` | 0x30 | x, y, fg, bg, scale (1 to 16), count, then the characters 4 a word |
+| `Dispatch` | 0x40 | groups x, y, z: the compute shader |
+| `DrawTriangles` | 0x41 | vertices, instances, index buffer slot (NoIndex: none), its byte offset |
+
+@ std::gpu::Flags: A command's flags
+
+| Member | Value | |
+|---|---|---|
+| `Blend` | 0x01 | ARGB32 targets: colors with alpha below 255 are mixed |
+| `NoBackground` | 0x02 | Text: only the characters' ink |
+| `Table` | 0x04 | SetTarget, SetSource, SetDepth: 2 words, an index into the surface table |
+| `DepthTest` | 0x10 | Triangle, TriangleList, DrawTriangles: a pixel only where its z <= the depth surface's |
+| `DepthWrite` | 0x20 | ... and its z written there |
+
+@ std::gpu::BlitModes: How a blit copies
+
+```ds
+enum BlitModes: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };
+```
+
+`ColorKey`: the pixels of the key's color aren't copied. `Alpha`: mixed by their alpha.
+
+@ std::gpu::Sampler: How a texture is read
+
+| Member | Value | |
+|---|---|---|
+| `Bilinear` | 0x01 | the 4 nearest texels mixed (else the nearest) |
+| `ClampU` | 0x00 | u outside the texture: its edge |
+| `RepeatU` | 0x02 |  |
+| `MirrorU` | 0x04 |  |
+| `ClampV` | 0x00 |  |
+| `RepeatV` | 0x08 |  |
+| `MirrorV` | 0x10 |  |
+
+For StretchBlit, a textured triangle, and a shader's `tex`.
+
+@ std::gpu::TriangleModes: Triangle's mode
+
+| Member | Value | |
+|---|---|---|
+| `Flat` | 0x000 | the corners' colors, mixed |
+| `Textured` | 0x100 |  |
+
+The sampler goes in bits 0-4. `Textured`: the source, times the corners' colors.
+
+@ std::gpu::Corner: A corner of a triangle
+
+```ds
+struct Corner {
+    var x: i32;          // 16.16 pixels
+    var y: i32;
+    var z: u32;          // 0 (near) .. 65535
+    var u: i32;          // 16.16 texels
+    var v: i32;
+    var color: u32;
+};
+```
+
+@ std::gpu::Errors: The GPU's errors
+
+| Member | Value | |
+|---|---|---|
+| `UnknownCommand` | 1 |  |
+| `Truncated` | 3 | a length of 0, or past the list's end: the rest of the list is dropped |
+| `BadSurface` | 4 | a bad size, pitch or format |
+| `TooShort` | 5 |  |
+| `Unsupported` | 6 | formats that can't be mixed so |
+| `BadFont` | 7 |  |
+| `Privileged` | 8 | Fence, Flip, SetContext |
+| `NoAccess` | 9 | memory the process may not use so (a target must be writable) |
+| `CallTooDeep` | 10 |  |
+| `BadIndex` | 11 | past the surface table |
+| `BadShader` | 12 | not a shader binary, or none of the kind the command needs |
+| `BadBuffer` | 13 | past the buffer table |
+| `ShaderBudget` | 14 | a wave ran too long (2^24 instructions): stopped |
+| `TooLarge` | 15 | a Dispatch or a draw of too many lanes |
+
+[[std::video::get_draw_error]] gives them, with the command's place in the list.
+
+@ std::gpu::Formats: A surface's formats
+
+```ds
+enum Formats: u32 { Indexed8 = 0, ARGB32 = 1, Depth16 = 2 };
+```
+
+@ std::gpu::SurfaceEntryWords: A surface table's entry: 8 words
+
+| Constant | Value | |
+|---|---|---|
+| `SurfaceEntryWords` | 8 | address, width, height, pitch, format, 3 reserved (0) |
+| `RectEntryWords` | 5 | FillRectList: x, y, w, h, color |
+| `BlitEntryWords` | 8 | BlitList: source (table index; NoSource: the current one) \| mode << 16, sx, sy, w, h, dx, dy, key |
+| `NoSource` | 0xFFFF | |
+| `CornerWords` | 6 | |
+| `TriangleEntryWords` | 18 | TriangleList: 3 corners |
+| `BufferEntryWords` | 4 | address, bytes, flags (BufferWritable), 0 |
+| `BufferWritable` | 1 | a shader may write the buffer |
+| `NoIndex` | 0xFFFFFFFF | DrawTriangles without an index buffer |
+| `MaxConstants` | 4096 | the shaders' constants, in words |
+| `MaxCommandWords` | 65535 | a command's length at most (16 bits) |
+| `Version` | 3 | the commands' version: 3 has textures, triangles, depth and shaders |
+| `ShaderHeaderWords` | 8 | a shader binary's header |
+
+@ std::gpu::RectEntryWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::BlitEntryWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::NoSource: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::CornerWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::TriangleEntryWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::BufferEntryWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::BufferWritable: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::NoIndex: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::MaxConstants: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::MaxCommandWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::Version: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+@ std::gpu::ShaderHeaderWords: A GPU constant
+
+See [[std::gpu::SurfaceEntryWords]].
+
+# Shaders
+
+@ std::gpu::ShaderOf: A shader sub's binary
+
+```ds
+template(P) struct ShaderOf {
+    var magic: u32;          // "DSH1"
+    var info: u32;           // kind (0 compute, 1 vertex, 2 fragment) | registers << 8
+    var instructions: u32;
+    var group: u32;          // compute: x | y << 16
+    var extra: u32;          // compute: z; vertex, fragment: varyings << 16
+    var reserved: u32[3];
+};
+```
+
+`dsc` makes one of each shader sub (`shader(compute, x, y) sub name(var params: const ref P) { }`): the sub's name is its header, with the instructions after it. libgfx's Painter takes it with a `P`, the shader's constants. See [[dscript-shaders]].
+
+@ std::gpu::ShaderOf::address: Where the binary is
+
+```ds
+readonly inline sub address() -> u32
+readonly inline sub words() -> u32
+readonly inline sub kind() -> u32
+```
+
+`words`: its length, the header included. `kind`: 0 compute, 1 vertex, 2 fragment. What SetShader takes.
+
+@ std::gpu::ShaderOf::words: The binary's length in words
+
+See [[std::gpu::ShaderOf::address]].
+
+@ std::gpu::ShaderOf::kind: The shader's kind
+
+See [[std::gpu::ShaderOf::address]].
+
+@ std::gpu::NoParams: A shader without a parameter
+
+```ds
+struct NoParams { var unused: u32; };
+```

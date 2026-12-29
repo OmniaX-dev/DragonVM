@@ -1,0 +1,104 @@
+name: std::RingBuffer
+section: library
+summary: libcore's first in, first out buffer of fixed-size elements, in memory you give it
+aliases: RingBuffer
+see: std::Vector, std::Stack
+---
+
+# What it is
+
+A `std::RingBuffer` is first in, first out, for elements of one size. It doesn't allocate: you give it the storage (any array), the size of an element and the capacity in elements, which must be a power of two (the indices are masked, not taken modulo).
+
+```ds
+var storage: Event[64];
+var rb: std::RingBuffer;
+rb.init(&storage[0], sizeof(Event), 64);
+rb.push(&ev);              // false: full
+rb.pop(&ev);               // false: empty
+```
+
+The head and the tail are counters that run freely: they're never wrapped, only masked when a slot is used. So the size is `head - tail` (right across the `u32`'s overflow too) and all the slots are usable: no empty slot tells full from empty.
+
+> One producer and one consumer, such as an interrupt sub pushing and the main code popping, can share a buffer without disabling interrupts: `push` only writes the head, after the element is copied, and `pop` only writes the tail, after the element is read. `push_overwrite` and `clear` write both, so they aren't safe that way.
+
+@ std::RingBuffer::init: Gives it its storage
+
+```ds
+sub init(var storage: void*, var elem_size: u32, var capacity: u32) -> bool
+```
+
+`storage` holds `capacity * elem_size` bytes; `capacity` is a power of two, at most 2^31. `false`: the arguments aren't valid, and the buffer can't be used.
+
+@ std::RingBuffer::capacity: How many elements fit
+
+```ds
+sub capacity() -> u32
+sub size() -> u32
+sub is_empty() -> bool
+sub is_full() -> bool
+```
+
+`size`: how many it holds now.
+
+@ std::RingBuffer::size: How many elements it holds
+
+See [[std::RingBuffer::capacity]].
+
+@ std::RingBuffer::is_empty: Whether it holds none
+
+See [[std::RingBuffer::capacity]].
+
+@ std::RingBuffer::is_full: Whether it holds capacity elements
+
+See [[std::RingBuffer::capacity]].
+
+@ std::RingBuffer::clear: Empties it
+
+```ds
+sub clear()
+```
+
+@ std::RingBuffer::push: Copies an element in
+
+```ds
+sub push(var item: void*) -> bool
+```
+
+Copies `elem_size` bytes from `item`. `false`: the buffer is full, and nothing is written.
+
+@ std::RingBuffer::push_overwrite: Copies an element in, dropping the oldest when full
+
+```ds
+sub push_overwrite(var item: void*) -> bool
+```
+
+`true`: an element was dropped to make room. A log of the last events: it always has the newest.
+
+@ std::RingBuffer::pop: Copies the oldest element out and removes it
+
+```ds
+sub pop(var out: void*) -> bool
+sub peek(var out: void*) -> bool
+```
+
+`peek` doesn't remove it. `false`: the buffer is empty.
+
+@ std::RingBuffer::peek: Copies the oldest element out, leaving it there
+
+See [[std::RingBuffer::pop]].
+
+@ std::RingBuffer::skip: Removes the oldest elements without reading them
+
+```ds
+sub skip(var n: u32) -> u32
+```
+
+Up to `n` of them; returns how many it removed.
+
+@ std::RingBuffer::at: The i-th oldest element, in place
+
+```ds
+sub at(var i: u32) -> void*
+```
+
+0 is what the next `pop` gives. Null when `i >= size()`. Valid until that element is popped or overwritten.

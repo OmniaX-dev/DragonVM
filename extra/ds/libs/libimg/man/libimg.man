@@ -1,0 +1,101 @@
+name: libimg
+section: library
+summary: Pictures in files (PNG, JPEG, BMP, GIF, QOI...) to and from libgfx's surfaces, decoded by the host
+aliases: img, pictures
+see: libgfx, gfx::Surface, std::host
+---
+
+# libimg
+
+libimg reads and writes pictures in the common formats: PNG, JPEG, BMP, GIF, QOI and whatever else SDL_image reads, into and out of libgfx's [[gfx::Surface]]. The host's `dtools` decodes and encodes them, through a host call ([[std::host]]); the pixels come and go in the host call's messages, already as a surface holds them, so a PNG or a JPEG is read at once, where the guest's CPU would take a long time. Its package (`arc -i libimg`) has `/lib/libimg.drl` and `.dlib`, and brings libgfx. No GPU is needed: a surface is only memory.
+
+```ds
+#import("libimg")
+
+var picture: gfx::Surface;
+var r: i32 = img::load("photo.jpg", picture);         // ARGB32, the picture's size
+if (r != std::Ok)
+    std::err.print("photo.jpg: ").println(std::error_name(r));
+img::save("photo.png", picture);                       // the format: the extension
+img::load("photo.jpg", picture, 160, 120);             // scaled as it is read
+img::convert("photo.jpg", "thumb.qoi", 90, 64, 48);    // file to file: the pixels stay on the host
+```
+
+Paths are the program's: a relative one starts from its working directory, and the files are read and written with its permissions.
+
+## Turning it on
+
+The machine file lists `dtools` as a service:
+
+```text
+"host_call": { "services": ["dsc", "dtools"] }
+```
+
+The client has the list in its *Sharing* page. [[img::available]] says whether it's there. In this mode `dtools` only runs `image`, `image-info` and `bios-flash`, so a guest program can't reach its other tools.
+
+Without the service, QOI and DIMG still work, since they need nothing of the host: `load` reads a `.qoi` file (with libgfx's `load_image`) or a `.dimg` file, `save` writes `.dimg`, and `info` reads either's size. Scaling, and every other format, give the host call's error: `HostErrors.Disabled` (no services at all) or `NoService`.
+
+## Formats
+
+What it writes, by the extension: `.png`, `.jpg` or `.jpeg` (with a quality from 1 to 100), `.bmp`, `.qoi` (what libgfx reads without the host), and `.dimg`, libimg's own: `DIMG`, the width and the height as big-endian words, then each pixel as a word `0xAARRGGBB`, row by row, which is a surface's memory exactly.
+
+## Errors
+
+| Error | |
+|---|---|
+| a file's (`FsErrors.NotFound`...) | the picture isn't there, or can't be read |
+| `SystemErrors.InvalidArgument` | not a picture `dtools` reads, a picture that can't be written there (a folder that isn't there), a surface that isn't `ARGB32`, a quality not in 1 to 100 |
+| `FileErrors.NotSupported` | `save` or `convert` to an extension it doesn't write (`.gif`, none) |
+| `SystemErrors.NoMemory` | no room for the surface |
+| `HostErrors.Disabled`, `NoService` | the machine doesn't have the service |
+
+# The subs
+
+@ img::load: A picture as a surface
+
+```ds
+sub load(var path: const ref std::String, var surface: ref gfx::Surface, var width: u32 = 0, var height: u32 = 0) -> i32
+```
+
+`ARGB32`, its own size, or `width` x `height` when both are more than 0 (scaled by the host). `Ok`, or an error; the surface is then empty (not `valid()`). It runs `dtools image <path> -`: dtools reads the file through the guest, and prints the picture as DIMG, which libimg copies into the surface as it comes.
+
+@ img::save: A surface as a picture
+
+```ds
+sub save(var path: const ref std::String, var surface: const ref gfx::Surface, var quality: u32 = 90, var width: u32 = 0, var height: u32 = 0) -> i32
+```
+
+An `ARGB32` surface, in the format of the path's extension, `width` x `height` when both are more than 0. `quality`: JPEG's. `Ok`, or an error. dtools reads the pixels from the surface's memory through the host call: they aren't copied first, and no file is made for them.
+
+@ img::info: A picture's size
+
+```ds
+sub info(var path: const ref std::String, var out: ref Info) -> i32
+```
+
+Without the pixels coming over. `Ok`, or an error as `load`'s.
+
+@ img::Info: A picture's size
+
+```ds
+struct Info {
+    var width: u32;
+    var height: u32;
+};
+```
+
+@ img::convert: A picture file as another
+
+```ds
+sub convert(var from: const ref std::String, var to: const ref std::String, var quality: u32 = 90, var width: u32 = 0, var height: u32 = 0) -> i32
+```
+
+Its format is `to`'s extension (as `save`'s), `width` x `height` when both are more than 0; all of it on the host: the pixels don't come here. `Ok`, or an error as `load`'s and `save`'s.
+
+@ img::available: Whether the machine has the service
+
+```ds
+sub available() -> bool
+```
+
+Whether the host's `dtools` is there for libimg: the machine file lists it, and the host has it.

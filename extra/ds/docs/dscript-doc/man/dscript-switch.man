@@ -1,0 +1,89 @@
+name: dscript-switch
+section: language
+summary: DScript: switch
+aliases: switch, fall
+see: dscript-control, dscript-for-in, dscript-defer, dscript-errors
+---
+
+`switch` chooses which block to run depending on a value. Each case lists the values it handles, case values are known while compiling, and each case has its own block. By default a case ends the switch when its block ends, so there's no accidental fallthrough of the kind that causes so many bugs in C. If you want C's behavior, write `fall` after the value.
+
+```ds
+switch (key) {
+    is 'q' or 27 { quit(); }                // several values
+    is 'a'..'z' + 1 { letter(key); }        // a range (end excluded)
+    is Keys.Enter { enter(); }              // constants, enum members, constexpr calls
+    else { other(); }                       // when no case matches
+}
+```
+
+
+## fall: C-style fallthrough
+
+With `fall`, a case runs into the next case's block when it ends, unless it uses `break`:
+
+```ds
+switch (n) fall {
+    is 1 { setup(); }                       // then continues into is 2's block
+    is 2 { run(); break; }                  // break stops here
+    else { idle(); }
+}
+```
+
+Because every case has its own block, the locals of one case end at its closing brace, even when execution continues into the next case. This removes the classic C problem of variables declared in one case being visible, but uninitialized, in the next.
+
+
+## Case values
+
+The values of a case can be literals, constants, enum members, or calls to constexpr or consteval subs. A constexpr call that can't be computed while compiling is an error. Each value must be a valid value of the switched type (`is 300` on a `u8` is an error), and a value can appear in only one case; overlapping ranges are errors too. The word `or` separates a case's values, so a value is an expression without `||` or `or`: if you really need one, put it in parentheses.
+
+
+## The switched value
+
+The value of a switch can be an integer, a character, a `bool` or an enum. Since enums are their integer type, enum members and integers mix freely: `switch (n) { is Color.Red { } }` works on an integer `n`, and integer cases work on an enum value, without casts.
+
+
+## else
+
+`else` handles every value that no case lists. It must be the last case. Without `else`, values that no case handles simply skip the switch.
+
+
+## break and continue inside a switch
+
+`break` leaves the switch, as in C. `continue` belongs to the loop around the switch, if there is one, and goes to that loop's next iteration.
+
+
+## Switching on enums without else
+
+When every case value of a switch is a member of the same enum and there is no `else`, the compiler warns about the enum's members that no case handles. This catches the common mistake of adding a member to an enum and forgetting to handle it in a switch.
+
+
+## How a switch is compiled
+
+The compiler chooses the best code for each switch. A few values are compared one after the other. When the values are dense (they fill at least half of the range between the smallest and the largest), the switch jumps through a table, which takes the same time whatever the value. Sparse values are found with a binary search. Switches also work inside constexpr subs.
+
+
+## is and fall are not keywords
+
+`is` and `fall` only mean something inside a switch, so they remain usable as names everywhere else.
+
+
+## switch as a value
+
+Where an expression is expected, a switch gives a value: each case writes its value after `=>`, and the cases are separated by commas.
+
+```ds
+var name: string = switch (c) {
+    is Color.Red => "red",
+    is Color.Green or Color.Blue => "cool",
+};                                          // every member of the enum: no else needed
+
+var width: i32 = switch (ch) {
+    is 'a'..'z' + 1 => 1,
+    is '\n' => { return 0; },               // a block instead of a value: it must leave
+    else => -1
+};
+```
+
+The values must have one type, with the same rules as the two values of `?:`: numbers of different types give the wider type, two pointers must point at the same type, and `null` goes with any pointer. Struct values work too, as long as every case gives the same struct. Instead of a value, a case can have a block, which must leave at its end with `return`, `throw`, `break` or `continue`; `break` and `continue` belong to the loop around the switch.
+
+A switch used as a value needs `else`, unless its cases cover every member of an enum (a value that is none of them gets the last case's value). It can't use `fall`, and unlike a switch statement it isn't evaluated inside constexpr subs.

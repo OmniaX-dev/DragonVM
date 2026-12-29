@@ -1,0 +1,397 @@
+name: dr-cpu
+section: library
+summary: dragon-sdk: supervisor and user mode, faults, memory protection, stacks; several cores, atomics, spin locks (cpu.ds, smp.ds)
+aliases: smp
+see: dragon-sdk, dr-interrupts, dr-registers
+---
+
+# The CPU
+
+`dr::cpu` is what an operating system is made of. The BIOS, the boot loader and the kernel run in supervisor mode; a kernel runs programs in user mode ([[dr::cpu::enter_user_mode]]), where privileged instructions (`hlt`, `rti`, `umode`, the interrupt flag, `int` to a fault vector) and writes to the protected device registers (CMOS, keyboard controller, CPU control, the timer's interval) are faults, and so are the accesses the permission map denies ([[dr::cpu::set_permission_map]]). Traps from user mode (`int`: system calls, hardware interrupts, faults) run their handler in supervisor mode, on the kernel stack ([[dr::cpu::set_kernel_stack]]); `rti` goes back.
+
+```ds
+dr::set_interrupt_vector_entry(dr::cpu::Faults.AccessViolation, &on_fault);
+dr::set_interrupt_vector_entry(0x40, &on_syscall, true);            // programs may call this one
+
+dr::cpu::set_kernel_stack(kernel_stack + SIZE - 4, SIZE);           // where interrupts land
+var map: u8* = cast<u8*>(pages.alloc(4));                           // 16 KiB, all forbidden
+std::memset(map, 0, dr::cpu::PermissionMapSize);
+dr::cpu::set_page_permissions(map, program, size, dr::cpu::Permissions.ReadWrite);
+dr::cpu::set_page_permissions(map, stack, SIZE, dr::cpu::Permissions.ReadWrite);
+dr::cpu::set_permission_map(map);
+dr::cpu::enter_user_mode(entry, stack + SIZE - 4, SIZE);            // doesn't return
+```
+
+In a fault's handler:
+
+```ds
+interrupt sub on_fault() {
+    var frame: u32 = dr::cpu::trap_frame();                         // only directly in the interrupt sub
+    if (dr::cpu::trap_from_user(frame))
+        end_program(dr::cpu::fault_vector());
+    std::debug_printf("kernel bug at {:08x}, address {:08x}\n", dr::cpu::fault_ip(), dr::cpu::fault_address());
+    dr::cpu_halt();
+}
+```
+
+A handler that just returns tries the same instruction again. That's useful after allowing the page, and an endless loop otherwise.
+
+Leaving the boot stack:
+
+```ds
+dr::cpu::switch_stack(top, size, kernel_main);      // never returns: kernel_main runs on the new stack
+// in kernel_main:
+var start: u32 = dr::cpu::boot_stack_start();
+var end: u32 = dr::cpu::boot_stack_end();
+dr::cpu::release_boot_stack();                      // false if SP is still on it
+heap->add_region(cast<u8*>(start), end - start);
+```
+
+Read the limits before releasing it: afterwards its size is 0.
+
+# Several cores
+
+A dragon2 machine (the machine file's `cpu.model` `"dragon2"`, `cpu.cores`) has several cores. Core 0 starts at the BIOS; the others are parked until a core starts them ([[dr::smp::start_core]]). They share the memory and the devices, and each has its own registers, its own CPU control registers (the kernel stack, the permission map, the fault registers...) and its own core-local page. The devices' interrupts go to core 0, the timer's to every core that runs.
+
+The atomics, `fence`, `pause` and `wait_for_interrupt` are dragon2 instructions: on a dragon1 they stop the machine (an unsupported extension). [[dr::smp::is_multicore_cpu]] tells the two apart; the spin locks work on both (a dragon1 has one core: nothing to wait for).
+
+# Reference: cpu.ds
+
+@ dr::cpu::Faults: The fault vectors
+
+```ds
+const Faults: struct {
+    var DivisionByZero: u8                    = 0x00;
+    var InvalidInstruction: u8                = 0x01;
+    var PrivilegedInstruction: u8            = 0x02;
+    var AccessViolation: u8                    = 0x03;    // a protected, read-only or missing address
+    var StackOverflow: u8                    = 0x04;
+    var General: u8                            = 0x05;
+    var Last: u8                            = 0x0F;    // 0x00 - 0x0F: the CPU's (int can't use them in user mode)
+};
+```
+
+The fault vectors: an instruction that fails raises its fault when the vector is enabled (set_interrupt_vector_entry); otherwise the machine stops with the error. In supervisor mode too (the kernel's own bugs), except a stack overflow (the handler would run on the same stack) and a fault while a fault handler is running (a double fault): those stop the machine. trap_from_user tells the two apart. The handler returns to the faulting instruction, unless it changes the return address (set_trap_return_address) or doesn't return.
+
+@ dr::cpu::PageSize: A page: 4096 bytes, the unit of the permission map
+
+```ds
+const PageSize: u32 = 4096;
+```
+
+Memory protection: the permission map has 2 bits for each 4 KiB page of the address space (bit 0: user mode may read and execute it, bit 1: write it); 16 KiB in the RAM, read in place (changes count at once). Without a map (0), user mode may access everything. A denied access is an access violation fault (fault_address: where).
+
+@ dr::cpu::PermissionMapSize: A permission map's bytes: 16384
+
+```ds
+const PermissionMapSize: u32 = 16384;
+```
+
+2 bits for each 4 KiB page of the 32-bit address space.
+
+@ dr::cpu::Permissions: A page's permissions
+
+```ds
+const Permissions: struct {
+    var None: u8                            = 0x00;
+    var Read: u8                            = 0x01;    // read and execute
+    var Write: u8                            = 0x02;
+    var ReadWrite: u8                        = 0x03;
+};
+```
+
+`None`, `Read` (also execute), `Write`, `ReadWrite`.
+
+@ dr::cpu::set_permission_map: The map user mode is checked against (null: none)
+
+```ds
+sub set_permission_map(var map: u8*)
+```
+
+Supervisor mode only.
+
+@ dr::cpu::permission_map: The permission map in use
+
+```ds
+inline sub permission_map() -> u8*
+```
+
+Null: everything is allowed.
+
+@ dr::cpu::set_page_permissions: The pages with any byte in [address, address + size) get permissions
+
+```ds
+sub set_page_permissions(var map: u8*, var address: u32, var size: u32, var permissions: u8)
+```
+
+@ dr::cpu::page_permissions: The permissions of the page with address
+
+```ds
+sub page_permissions(var map: u8*, var address: u32) -> u8
+```
+
+@ dr::cpu::is_supervisor: Whether this runs in supervisor mode
+
+```ds
+inline sub is_supervisor() -> bool
+```
+
+@ dr::cpu::set_kernel_stack: The stack traps from user mode switch to (top: its last word; 0: they stay on the...
+
+```ds
+sub set_kernel_stack(var top: u32, var size: u32)
+```
+
+The stack traps from user mode switch to (top: its last word; 0: they stay on the user's stack). Each trap from user mode starts it again from the top.
+
+@ dr::cpu::set_user_stack: The user program's stack, for the stack check (top 0: none)
+
+```ds
+sub set_user_stack(var top: u32, var size: u32)
+```
+
+@ dr::cpu::fault_vector: The last fault
+
+```ds
+inline sub fault_vector() -> u8
+```
+
+The last fault: its vector, the faulting instruction, the address it accessed (memory faults; the instruction's otherwise).
+
+@ dr::cpu::fault_ip: Where the fault happened: the instruction
+
+```ds
+inline sub fault_ip() -> u32
+```
+
+@ dr::cpu::fault_address: The address the faulting instruction used
+
+```ds
+inline sub fault_address() -> u32
+```
+
+@ dr::cpu::trap_frame: The trap's frame, for the subs below
+
+```ds
+sub trap_frame() -> u32
+```
+
+Called directly from an interrupt sub: its frame (the trap's), for the subs below.
+
+Only directly from an interrupt sub.
+
+@ dr::cpu::trap_return_address: Where rti returns to (the frame's saved IP), and changing it
+
+```ds
+sub trap_return_address(var frame: u32) -> u32
+```
+
+Where rti returns to (the frame's saved IP), and changing it: e.g. past a faulting instruction, or to another program (a task switch also needs its registers and stack).
+
+@ dr::cpu::set_trap_return_address: Where the interrupted code goes on
+
+```ds
+sub set_trap_return_address(var frame: u32, var address: u32)
+```
+
+In the trap frame.
+
+@ dr::cpu::trap_from_user: The trap came from user mode (the mode saved under the frame)
+
+```ds
+sub trap_from_user(var frame: u32) -> bool
+```
+
+@ dr::cpu::boot_stack_end: The boot stack's end
+
+```ds
+inline sub boot_stack_end() -> u32
+```
+
+The boot stack: where the CPU starts (SP at the RAM's last word, CMOS StackSize bytes below it). The BIOS, the boot loader and the kernel's main all run on it, one call inside the other.
+
+@ dr::cpu::boot_stack_start: The boot stack's lowest address
+
+```ds
+inline sub boot_stack_start() -> u32
+```
+
+@ dr::cpu::switch_stack: Moves to a new stack for good
+
+```ds
+sub switch_stack(var top: u32, var size: u32, var continuation: sub())
+```
+
+Moves to a new stack for good: it becomes the kernel stack (set_kernel_stack(top, size): the stack check accepts it, and traps from user mode use it), SP goes to its top and continuation runs there (called with FP 0: a backtrace ends there). It never returns: whatever was on the old stack (this caller's locals too) is not used again, and if continuation returns, the machine halts. Supervisor mode only. Then release_boot_stack can give the boot stack's memory away. (Traps from user mode start the kernel stack again from its top, so once the kernel runs user programs, what continuation was doing before can't continue: as with enter_user_mode.)
+
+@ dr::cpu::release_boot_stack: Gives up the boot stack (CMOS StackSize 0: SP there is a stack overflow from now on,...
+
+```ds
+sub release_boot_stack() -> bool
+```
+
+Gives up the boot stack (CMOS StackSize 0: SP there is a stack overflow from now on, so a stray use of it stops the machine instead of writing over what the memory is used for then). The memory is [boot_stack_start(), boot_stack_end()): read them first. False (and nothing changes) while SP is still on it: call it after switch_stack. Supervisor mode only; a reset gives the stack back.
+
+@ dr::cpu::drop_to_user: Supervisor mode -> user mode, here (on the same stack)
+
+```ds
+sub drop_to_user()
+```
+
+Privileged.
+
+@ dr::cpu::enter_user_mode: Runs entry in user mode on its own stack (stack_top: the stack's last word, stack_size...
+
+```ds
+sub enter_user_mode(var entry: sub(), var stack_top: u32, var stack_size: u32)
+```
+
+Runs entry in user mode on its own stack (stack_top: the stack's last word, stack_size bytes): it never returns here. If entry returns, the next instruction is a hlt: a privileged instruction fault (the kernel's handler ends the program). From supervisor mode only. entry is called with FP 0: its frame's saved FP is 0, which ends a backtrace (following the saved FPs) there, instead of going on into the kernel's stack.
+
+# Reference: smp.ds
+
+@ dr::smp::MaxCores: The most cores: 16
+
+```ds
+const MaxCores: u32 = 16;
+```
+
+@ dr::smp::CoreLocalSize: A core-local page's bytes: 4096
+
+```ds
+const CoreLocalSize: u32 = 4096;
+```
+
+@ dr::smp::IpiVector: A vector for the interrupts the cores send each other (send_ipi)
+
+```ds
+const IpiVector: u8 = 0xF0;
+```
+
+A vector for the interrupts the cores send each other (send_ipi): any vector works.
+
+@ dr::smp::is_multicore_cpu: A dragon2 (CPU control CoreCount isn't 0)
+
+```ds
+inline sub is_multicore_cpu() -> bool
+```
+
+@ dr::smp::core_count: How many cores the machine has (1 on a dragon1)
+
+```ds
+sub core_count() -> u32
+```
+
+@ dr::smp::core_id: The core this runs on (0 on a dragon1)
+
+```ds
+inline sub core_id() -> u32
+```
+
+@ dr::smp::core_local: This core's page (dragon2)
+
+```ds
+inline sub core_local() -> u8*
+```
+
+This core's page (dragon2): the same address on every core, different memory.
+
+@ dr::smp::start_core: Starts a parked core (1 and on; supervisor mode)
+
+```ds
+sub start_core(var core: u32, var entry: sub(), var stack_top: u32, var stack_size: u32) -> bool
+```
+
+Starts a parked core (1 and on; supervisor mode): it calls entry, in supervisor mode with interrupts disabled, on the stack [stack_top - stack_size + 4, stack_top + 4) (its kernel stack: set_kernel_stack). entry must never return (end it with halt_core()). A core that runs is started again. False on a dragon1, or without such a core.
+
+@ dr::smp::send_ipi: Interrupt vector on another core (supervisor mode)
+
+```ds
+sub send_ipi(var core: u32, var vector: u8)
+```
+
+Interrupt vector on another core (supervisor mode): taken before that core's next instruction, once its interrupts are enabled (a waiting core wakes up). Nothing on a dragon1.
+
+@ dr::smp::send_ipi_others: To every other core that runs
+
+```ds
+sub send_ipi_others(var vector: u8)
+```
+
+@ dr::smp::cas: If the word at address is expected
+
+```ds
+sub cas(var address: u32*, var expected: u32, var desired: u32) -> u32
+```
+
+If the word at address is expected: desired is written there. Returns what was there.
+
+@ dr::smp::exchange: Writes value at address
+
+```ds
+sub exchange(var address: u32*, var value: u32) -> u32
+```
+
+Returns what was there.
+
+@ dr::smp::fetch_add: Adds value to the word at address
+
+```ds
+sub fetch_add(var address: u32*, var value: u32) -> u32
+```
+
+Returns what was there.
+
+@ dr::smp::user_atomics_code: The code of cas, exchange and fetch_add for user mode (a kernel copies it where its...
+
+```ds
+sub user_atomics_code(var out_cas: u32*, var out_exchange: u32*, var out_fetch_add: u32*, var out_end: u32*)
+```
+
+The code of cas, exchange and fetch_add for user mode (a kernel copies it where its programs can call it: DragonOS's trampoline page, for libstd's std::Atomic): three routines, each called with "push 0" and "call", R1 the word's address and R2 (cas: R2 expected, R3 desired) the value, what was there in RV. Without jumps or addresses: they run wherever they are copied. Each one's start, and where the last one ends.
+
+@ dr::smp::fence: The memory accesses before it are done before the ones after it (other cores see them so)
+
+```ds
+sub fence()
+```
+
+@ dr::smp::pause: In a loop that waits for another core
+
+```ds
+sub pause()
+```
+
+@ dr::smp::wait_for_interrupt: Sleeps until an interrupt (a core with interrupts disabled sleeps for good)
+
+```ds
+sub wait_for_interrupt()
+```
+
+In user mode too.
+
+@ dr::smp::halt_core: Stops this core for good (until a reset, or start_core again)
+
+```ds
+sub halt_core()
+```
+
+@ dr::smp::spin_lock: Waits for a lock, and takes it
+
+```ds
+sub spin_lock(var lock: u32*)
+```
+
+On a dragon1: takes it.
+
+@ dr::smp::try_spin_lock: Takes a lock if it is free
+
+```ds
+sub try_spin_lock(var lock: u32*) -> bool
+```
+
+@ dr::smp::spin_unlock: Gives a lock back
+
+```ds
+sub spin_unlock(var lock: u32*)
+```

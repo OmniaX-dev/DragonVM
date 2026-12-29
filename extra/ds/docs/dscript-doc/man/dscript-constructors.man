@@ -1,0 +1,52 @@
+name: dscript-constructors
+section: language
+summary: DScript: Constructors
+aliases: constructor
+see: dscript-structs, dscript-methods, dscript-access, dscript-static, dscript-nested-structs, dscript-struct-values
+---
+
+A struct's constructor is the method `sub new(...)`. It runs when a variable is declared with arguments in parentheses (`var p: Point(1, 2);`), after the fields have received their zeroes and default values, so the constructor only needs to set what differs. `Point.new(...)` builds a value with the constructor, usable anywhere an expression is.
+
+```ds
+struct Point {
+    var x: i32;
+    var y: i32 = 7;
+    sub new(var x: i32, var y: i32) { this->x = x; this->y = y; }
+    sub new(var v: i32 = 0) { this->x = v; }        // constructors can be overloaded
+}
+
+var p: Point(1, 2);
+var q: Point();                     // q.x == 0, q.y == 7
+var r = Point.new(3, 4);            // a value
+draw(Point.new(5));                 // as an argument
+```
+
+
+## Where constructors run
+
+A constructor runs only where it's asked for. `var p: Point;` without parentheses, list initializers, arrays of structs and struct fields don't call a constructor; they rely on zeroes and default values. A variable declared with a constructor call can't also have a value. Global variables with a constructor call are built before `main` in the order of the source, and `static var s: Point(5);` builds its variable once, before `main`.
+
+
+## T.new(args)
+
+`Point.new(args)` is an expression that builds a temporary `Point` with the matching constructor. It behaves like a call's result: it's moved into a variable it initializes, passed directly to a sub, returned, or destroyed at the end of its statement if nothing keeps it. For a struct without constructors, `Plain.new()` gives a value with only its default values.
+
+
+## Rules
+
+The arguments of a declaration's constructor call see the names around the declaration, so in `var x: Point(x);`, the `x` in the arguments is the outer one. `priv sub new` makes a struct that only its own subs can build, which is useful for factories. `new` is otherwise a method like the others and can even be called again on an existing value (`p.new(3)`), which builds it again: the fields get their default values back, then the constructor runs. A constructor can't be `static` and doesn't return a value.
+
+
+## Copy constructors
+
+A constructor taking a reference or pointer to its own type, `sub new(var o: const ref T)`, is the copy constructor, used whenever a value of the struct is copied. See [[dscript-destructors|Destructors, copies and moves]].
+
+
+## Constructors in classes
+
+Constructors aren't inherited: each class has its own. A derived class's constructor first builds the part of the object that belongs to the class it extends; see [[dscript-classes|Classes]].
+
+
+## Implicit constructors
+
+A constructor marked `implicit`, such as `implicit sub new(var s: string)`, can also convert a value of its parameter's type into the struct automatically, wherever the struct is expected. See [[dscript-implicit-conversions|Implicit conversions]].

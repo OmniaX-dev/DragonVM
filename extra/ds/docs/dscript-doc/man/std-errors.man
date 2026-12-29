@@ -1,0 +1,193 @@
+name: std::errors
+section: library
+summary: The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+aliases: errors, error-codes, std::ErrCode
+see: dscript-errors, std::fs, std::process, std::net
+---
+
+# How errors work
+
+One set of codes covers everything: the libraries, the BIOS, Drake, the kernel and its system calls, and the programs.
+
+A sub that can fail returns an `i32`: 0 or more for success (or a value: a count, an fd, a pid), less than 0 for an error. [[std::Ok]] (0) is "no error".
+
+```ds
+var fd = std::fs::open("/etc/motd", std::fs::OpenMode.Read);
+if (fd < 0) {
+    std::err.print("motd: ").println(std::error_name(fd));      // motd: not found
+    return 1;
+}
+```
+
+Every code is unique in the whole system, so an error can be passed up through any number of layers unchanged (a file system's error out of a system call, out of libstd, into a program), and [[std::error_name]] always knows what it means. No layer needs its own names, and nobody adds offsets to tell layers apart.
+
+The codes are in groups of 32: group `g` has the codes from `-(32 * g + 1)` to `-(32 * g + 31)`. Each group is a constant struct (`std::FsErrors.NotFound`), and a list of names in the same order. A code is never reused or renumbered, since programs compare against them.
+
+The language's own errors (`throws`, `try`, `catch`: [[dscript-errors]]) carry the same codes.
+
+@ std::Ok: No error: 0
+
+```ds
+const Ok: i32 = 0;
+alias ErrCode = i32;
+const ErrorGroupSize: u32 = 32;
+```
+
+`std::ErrCode` is another name for `i32`, for what is an error code. `ErrorGroupSize`: the codes in a group.
+
+@ std::ErrorGroupSize: The codes in a group: 32
+
+See [[std::Ok]].
+
+@ std::error_name: An error's description
+
+```ds
+sub error_name(var error: i32) -> string
+sub error_group_name(var error: i32) -> string
+```
+
+`error_name`: "not found"; "ok" for 0 (and for the values of 0 and more that some subs return on success). `error_group_name`: the group's name ("file system", "process"...), "ok" for 0 and more. Together, `<group>: <name>` says exactly what failed and where.
+
+@ std::error_group_name: The name of an error's group
+
+See [[std::error_name]].
+
+# The groups
+
+@ std::FsErrors: Group 0: the file system on disk
+
+Group 0: the file system on disk (DFS: the same numbers as the C++ DfsCore).
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `NotFound` | -1 | not found |  |
+| `Exists` | -2 | already exists |  |
+| `NoSpace` | -3 | no space left |  |
+| `NotDir` | -4 | not a directory |  |
+| `IsDir` | -5 | is a directory |  |
+| `NotEmpty` | -6 | directory not empty |  |
+| `Invalid` | -7 | invalid argument | an argument DFS can't use (a bad name, block size, ...) |
+| `IOError` | -8 | I/O error |  |
+| `Corrupt` | -9 | corrupted file system |  |
+| `TooBig` | -10 | file too big | past the largest file DFS can address |
+| `NameTooLong` | -11 | name too long |  |
+| `ReadOnly` | -12 | read only file system |  |
+| `Unsupported` | -13 | unsupported file system | not DFS (or a version this code doesn't know) |
+| `TooManyLinks` | -14 | too many links |  |
+| `Denied` | -15 | permission denied | its permissions don't let the caller (FileInfo.permissions) |
+
+@ std::FileErrors: Group 1: files and mounts
+
+Group 1: files and mounts.
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `NotMounted` | -33 | not mounted | the FileSystem isn't mounted |
+| `AlreadyMounted` | -34 | already mounted | mount / format on a mounted FileSystem |
+| `NoPartition` | -35 | no such partition | no DPT, or no partition with that number |
+| `NotOpen` | -36 | not open | a closed File / Dir (or its FileSystem was unmounted) |
+| `NotReadable` | -37 | not open for reading | reading a File opened without OpenMode.Read |
+| `NotWritable` | -38 | not open for writing | writing a File opened without OpenMode.Write |
+| `PathTooLong` | -39 | path too long | longer than dr::fs::MaxPath - 1 |
+| `BadMode` | -40 | invalid open mode | an OpenMode combination that makes no sense |
+| `Busy` | -41 | device busy | a device another process controls (/dev/video opened for writing) |
+| `NotSupported` | -42 | not supported | not something this file does (Ioctl on a disk file, Seek on a device, a mode it isn't in) |
+| `NotConnected` | -43 | no device connected | a device with nothing behind it (/dev/serial: the machine config binds nothing to the port) |
+| `EndOfFile` | -44 | end of file | nothing more to read (std::in.read_line; a Read itself returns 0 bytes) |
+| `CrossDevice` | -45 | on another file system | Rename, Link: from one file system to another (copy it instead) |
+| `Ambiguous` | -46 | more than one has that name | mount: more than one partition has that label |
+| `NoDisk` | -47 | no such disk | the machine has no disk with that number |
+| `BrokenPipe` | -48 | broken pipe | Write to a pipe whose read end is closed: nobody reads it any more |
+
+@ std::SystemErrors: Group 2: general errors, of any layer, and the system calls' argument checks
+
+Group 2: general errors, of any layer, and the system calls' argument checks.
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `NoMemory` | -65 | out of memory | an allocation failed |
+| `InvalidArgument` | -66 | invalid argument | an argument out of its range (a null out pointer, ...) |
+| `BadAddress` | -67 | bad address | a pointer from a process failed its check |
+| `BadHandle` | -68 | bad handle | not an open handle (fd, ...) |
+| `TooMany` | -69 | too many | a full table (processes, arguments, fds, ...) |
+| `TooLong` | -70 | argument too long | a string argument longer than its limit |
+| `WouldBlock` | -71 | would block | nothing there yet, and the call was asked not to wait |
+| `NoSuchCall` | -72 | no such system call | an unknown system call number |
+| `Interrupted` | -73 | interrupted | a blocking call cut short (ReadKey: the process was suspended): call it again |
+| `TimedOut` | -74 | timed out | its time ran out first (FutexWait with a timeout: std::Mutex::lock_for, ...) |
+
+@ std::ProcessErrors: Group 3: processes
+
+Group 3: processes.
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `NoChild` | -97 | no such child | Wait: no such child (or no children at all) |
+| `NoProcess` | -98 | no such process | no process with that pid |
+| `NotPermitted` | -99 | not permitted | the caller may not do that (Kill: not its own descendant; a device it doesn't control) |
+| `Terminated` | -100 | terminated | an exit code: the kernel ended the process (std::SystemKeys.Terminate) |
+
+@ std::ExecErrors: Group 4: loading a program
+
+Group 4: loading a program (a DRX: the BIOS, Drake, the kernel's Spawn), and linking it with its shared libraries.
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `NotAFile` | -129 | not a file | the path is a directory (or another non-file type) |
+| `Empty` | -130 | empty file |  |
+| `TooBig` | -131 | too big | over the loader's size limit |
+| `NoRoom` | -132 | no room to load it | no free memory where it would be loaded |
+| `FileTooSmall` | -133 | too small for a DRX file | shorter than a DRX header |
+| `InvalidMagic` | -134 | not a DRX file | not a DRX file |
+| `TruncatedFile` | -135 | truncated DRX file | the header promises more than the file has |
+| `RelocationOutOfRange` | -136 | relocation out of range |  |
+| `ImageTooBig` | -137 | image too big for its place | the image doesn't fit the place given to load it |
+| `Overlap` | -138 | image overlaps its file | the load destination overlaps the file the wrong way |
+| `EntryOutOfRange` | -139 | entry point outside the image | the entry point isn't in the image |
+| `LibraryNotFound` | -140 | shared library not found | a shared library it needs isn't there (/lib/<name>.drl) |
+| `SymbolNotFound` | -141 | symbol not found in its library | an import its library doesn't export |
+| `AbiMismatch` | -142 | library version mismatch (ABI) | compiled against another version of the library |
+| `TooManyLibraries` | -143 | too many shared libraries | no free slot for another shared library |
+| `CircularDependency` | -144 | shared libraries need each other | shared libraries that need each other |
+| `BadImport` | -145 | invalid import | an import entry that makes no sense (kind, library, place) |
+| `NotShareable` | -146 | address not shareable | shared code would hold an address that differs per process |
+
+@ std::NetErrors: Group 5: the network
+
+Group 5: the network ([[std::net]]: the network card gives them itself).
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `Disabled` | -161 | the network is off | the machine config doesn't turn the network on |
+| `BadUrl` | -162 | not a valid URL | not an http(s) URL |
+| `Blocked` | -163 | address not allowed | the machine config doesn't allow that host (network.allow), or it is a private address |
+| `HostNotFound` | -164 | host not found | no such name (DNS) |
+| `ConnectFailed` | -165 | unable to connect | nobody answers there |
+| `TlsFailed` | -166 | no secure connection (TLS) | https: no secure connection, or a certificate that isn't valid |
+| `Timeout` | -167 | timed out |  |
+| `ConnectionLost` | -168 | connection lost | it ended before the whole response had arrived |
+| `TooManyRedirects` | -169 | too many redirects |  |
+| `BadResponse` | -170 | invalid response | not HTTP, or something in it that can't be decoded |
+| `BadStatus` | -171 | the server answered with an error | the server answered with an error (std::net::get / download: not a 2xx status) |
+
+@ std::CryptoErrors: Group 6: hashes and signatures
+
+Group 6: hashes and signatures ([[std::crypto]]: the crypto device gives them itself).
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `BadSignature` | -193 | wrong signature | not that key's signature of that data |
+| `BadKey` | -194 | not a valid public key | not a public key |
+| `Failed` | -195 | the crypto device failed | the device couldn't do it (the host's library) |
+
+@ std::HostErrors: Group 7: host calls
+
+Group 7: host calls ([[std::host]]: the host call device gives them itself).
+
+| Member | Code | Name | |
+|---|---|---|---|
+| `Disabled` | -225 | no host calls (the machine file's host_call) | the machine file lists no services ("host_call") |
+| `NoService` | -226 | no such service on the host | not one of them, or the host has no such program |
+| `StartFailed` | -227 | the host couldn't start it | the host couldn't start it |
+| `BadMessage` | -228 | not a host call message | a message that isn't one (std::host::run) |
+

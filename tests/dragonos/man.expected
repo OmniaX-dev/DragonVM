@@ -42,10 +42,21 @@ See also
 /share/man/ls/ls.man
 /share/man/cat/cat.man
 /share/man/sudo/sudo.man
+std::users > Passwords      (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+dcurses::TextEdit::set_password (library) The characters are seen as *, and can't be copied
+std::users::hash_password   (library) A password, as /etc/shadow keeps it
+std::users::password_matches (library) Whether a password is what a hash was made of
+std::users::check_password  (library) Whether a password is the user's
+std::users::read_password   (library) A password typed at the keyboard
 user > user password        (programs) Lists, adds, removes and changes users
+std::users                  (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 passwd                      (programs) Changes a password
 su                          (programs) Becomes another user, with their password
+uid                         (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+setuid                      (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+std::users::DefaultRounds   (library) hash_password's rounds: 1000
 arc-package                 (files) A package's description: package.txt and source.txt, for dtools repo
+lumen-files                 (files) lumen's language files (.lang) and color schemes (.colors)
 man-format                  (files) How a man page is written: the .man format
 man: no page for nothere (man -k looks for words)
 1

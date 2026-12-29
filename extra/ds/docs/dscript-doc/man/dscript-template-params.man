@@ -1,0 +1,50 @@
+name: dscript-template-params
+section: language
+summary: DScript: Template parameters
+see: dscript-templates, dscript-where, dscript-if-constexpr, dscript-type-functions
+---
+
+Template parameters are more flexible than simple type placeholders. A parameter can be optional, it can have a default, and it can be a value known while compiling rather than a type, which lets a template take sizes, flags and even whole configuration structs.
+
+```ds
+template(K, optional V) { struct Entry { var key: K; var value: V; } }
+template(T, U = T*, N: u32 = 16) { struct Box { ... } }     // Box<u8> is Box<u8, u8*, 16>
+template(T, N: u32 = 8) {
+    struct Ring { var items: T[N]; readonly sub capacity() -> u32 { return N; } }
+}
+
+var r: Ring<u16, 4>;
+var e: Entry<u32, i8>;
+```
+
+
+## Optional parameters
+
+The word `optional` appears once in a parameter list, and every parameter after it is optional too. An instance gives the arguments it needs; using a parameter that wasn't given is an error at the point where it's used. `is_given(V)` tells whether it was given, in a `where` condition or an `if constexpr`, so a template can adapt.
+
+
+## Defaults
+
+A parameter with a default value is optional, and an instance that leaves it out gets the default. Writing the default explicitly makes the same instance: `Box<u8>` and `Box<u8, u8*, 16>` are one type. A default can use the parameters before it, as in `N: u32 = sizeof(T) * 4`.
+
+
+## Value parameters
+
+A parameter written `name: type` is a value known while compiling: a number, a `bool`, an `f32` or a struct value. It's given like a type (`Ring<u8, 16>`, `Grid<SMALL>`, `Grid<config(3, 3)>`), and inside the template it's a constant, usable in array sizes, conditions and expressions (`C.width`). The argument can be any constant expression, though a comparison must be in parentheses (`B<(A > 2)>`) so its `>` isn't taken as the end of the argument list.
+
+```ds
+struct Config { var width: u32; var height: u32; }
+constexpr SMALL: Config = { 4, 2 };
+template(C: Config) { struct Grid { var cells: u8[C.width * C.height]; } }
+template(T, N: u32) { sub count(var a: T[N]*) -> u32 { return N; } }
+
+var g: Grid<SMALL>;
+count(&arr);                    // N is deduced from the array's size
+```
+
+There's one instance per value: `Ring<u16, 4>` and `Ring<u16, 4u>` are the same type, since the value is converted to the parameter's type first. Value parameters can be deduced from an array's size (`T[N]`) or from an instance's arguments (`Ring<T, N>*`).
+
+
+## Parameters that take types or values
+
+A parameter without a type, as in `template(T)`, accepts either a type or a value: both `describe<u8>()` and `describe<5>()` work. `is_value(T)` tells which one was given, and `value_type(T)` is the value's type. See [[dscript-type-functions|Type functions]].

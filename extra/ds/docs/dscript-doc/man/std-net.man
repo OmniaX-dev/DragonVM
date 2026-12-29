@@ -1,0 +1,180 @@
+name: std::net
+section: library
+summary: The network: HTTP requests done by the host, get, download, request, waiting and reading the response
+aliases: net, http, network
+see: std::fs, std::host, std::errors, arc
+---
+
+# HTTP
+
+DragonOS reaches the network through the machine's network card: the host does HTTP and HTTPS requests for it (the machine file has to allow it). A request is an fd: [[std::fs::read]] gives the response's body, and [[std::fs::close]] ends it, also before it's finished. At most 8 requests at once, in the whole system.
+
+```ds
+#import("libstd")
+
+sub main() -> i32 {
+    var page: std::String;
+    var r = std::net::get("https://example.com/", page);
+    if (r < 0) {
+        std::err.print("example.com: ").println(std::error_name(r));
+        return 1;
+    }
+    std::out.print(page);
+
+    r = std::net::download("https://example.com/data.bin", "/home/data.bin");
+    return r < 0 ? 1 : 0;
+}
+```
+
+For more control, [[std::net::open]] starts a request and returns its fd; [[std::net::wait_ok]] waits for the answer, and the body is read from the fd as it arrives.
+
+```ds
+var fd = std::net::open(url);
+var info: std::net::Info;
+var r = std::net::wait_ok(fd, info);
+if (r >= 0) {
+    var buffer: u8[4096];
+    var n: i32;
+    while ((n = std::fs::read(fd, &buffer[0], 4096)) > 0)
+        save(&buffer[0], cast<u32>(n));
+}
+std::fs::close(fd);
+```
+
+@ std::net::get: A URL's body, into a String
+
+```ds
+sub get(var url: const ref std::String, var out: ref std::String, var max_size: u32 = 1048576) -> i32
+```
+
+Replacing what `out` had, at most `max_size` bytes (more: `TooLong`). Its size, or an error: the `NetErrors`, or the status when it isn't a good one.
+
+@ std::net::download: A URL's body, into a file
+
+```ds
+sub download(var url: const ref std::String, var path: const ref std::String) -> i32
+```
+
+The file is replaced once the server has given a good answer, and removed again if the rest doesn't arrive. Its size, or an error.
+
+@ std::net::open: Starts a GET
+
+```ds
+inline sub open(var url: const ref std::String) -> i32
+inline sub open(var url: const ref std::String, var headers: const ref std::String) -> i32
+```
+
+It doesn't wait for the response: the fd, or an error.
+
+@ std::net::request: Any request
+
+```ds
+sub request(var method: Methods, var url: const ref std::String, var headers: const ref std::String,
+            var body: const void* = null, var body_size: u32 = 0) -> i32
+```
+
+`headers`: `Name: value` lines, each ended by a `'\n'` (Host and the ones about the message's size are the host's: `InvalidArgument`). `body`: a Post's. The fd, or an error.
+
+```ds
+var json: std::String = "{\"name\": \"dragon\"}";
+var fd = std::net::request(std::net::Methods.Post, url, "Content-Type: application/json\n", json.c_str(), json.len());
+```
+
+@ std::net::Methods: A request's method
+
+```ds
+enum Methods: u32 { Get = 0, Head = 1, Post = 2 };
+```
+
+@ std::net::get_info: What is known of a request now
+
+```ds
+inline sub get_info(var fd: i32, var out: ref Info) -> i32
+inline sub wait_info(var fd: i32, var out: ref Info) -> i32
+sub wait_ok(var fd: i32, var out: ref Info) -> i32
+```
+
+`wait_info`: the same, once the server has answered (or the request failed: `info.state`, `info.error`). `wait_ok`: waits for the response: 0 when it is a good one (a 2xx status), or why not.
+
+@ std::net::wait_info: What is known, once the server has answered
+
+See [[std::net::get_info]].
+
+@ std::net::wait_ok: Waits for a good answer
+
+See [[std::net::get_info]].
+
+@ std::net::Info: A request's state
+
+```ds
+struct Info {
+    var state: u32;          // States
+    var status: u32;         // the HTTP status: 200, 404... (0: no response)
+    var length: u32;         // the body's bytes (UnknownLength: the server didn't say, or sent it compressed)
+    var available: u32;      // bytes waiting to be read
+    var received: u32;       // bytes that have arrived so far
+    var error: i32;          // Failed: a NetErrors
+    var type: u8[64];        // the Content-Type, 0 terminated
+};
+```
+
+A progress bar: `received` of `length`, unless it's [[std::net::UnknownLength]].
+
+@ std::net::States: A request's state
+
+| Member | Value | |
+|---|---|---|
+| `Waiting` | 1 | no response yet |
+| `Receiving` | 2 | the body is arriving |
+| `Done` | 3 | all of it has arrived (some may still be unread) |
+| `Failed` | 4 | `Info.error` says why |
+
+@ std::net::UnknownLength: A body whose size isn't known
+
+```ds
+const UnknownLength: u32 = 0xFFFFFFFF;
+```
+
+@ std::net::MaxUrl: The longest URL: 2048 bytes
+
+```ds
+const MaxUrl: u32 = 2048;
+const MaxHeaders: u32 = 8192;
+const MaxBody: u32 = 1048576;       // a Post's
+const MaxRequests: u32 = 8;         // at once, in the whole system
+```
+
+@ std::net::MaxHeaders: The most headers: 8192 bytes
+
+See [[std::net::MaxUrl]].
+
+@ std::net::MaxBody: The largest body a Post sends: 1 MiB
+
+See [[std::net::MaxUrl]].
+
+@ std::net::MaxRequests: Requests at once: 8
+
+See [[std::net::MaxUrl]].
+
+@ std::net::Request: The NetOpen call's argument
+
+```ds
+struct Request {
+    var method: u32;         // Methods
+    var url: u32;            // an address, and how many bytes (at most MaxUrl)
+    var url_size: u32;
+    var headers: u32;        // "Name: value\n" lines (at most MaxHeaders)
+    var headers_size: u32;
+    var body: u32;           // Post's (at most MaxBody)
+    var body_size: u32;
+};
+```
+
+The card reads it as it is; [[std::net::request]] fills it.
+
+@ std::net::Commands: A request's Ioctl commands
+
+| Command | Value | Argument |
+|---|---|---|
+| `GetInfo` | 1 | an `Info*`, as it is now |
+| `WaitInfo` | 2 | an `Info*`, once there is a response |

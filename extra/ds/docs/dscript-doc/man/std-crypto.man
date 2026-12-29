@@ -1,0 +1,197 @@
+name: std::crypto
+section: library
+summary: Hashes and signatures: SHA-256 of bytes, texts and files, Ed25519 signatures, hex
+aliases: crypto, sha256, ed25519
+see: std::users, arc, std::rand, std::errors
+---
+
+# Hashes and signatures
+
+The machine's crypto device does them: SHA-256 hashes, and checking Ed25519 signatures (what `arc` checks packages with). Signing is the host's (`dtools`): DragonOS only checks.
+
+```ds
+#import("libstd")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var digest: std::crypto::Digest;
+    var r = std::crypto::sha256_file(argv[1], digest);
+    if (r < 0) {
+        std::err.println(std::error_name(r));
+        return 1;
+    }
+    std::out.println(digest.to_hex());
+    return 0;
+}
+```
+
+# Hashing
+
+@ std::crypto::sha256: The SHA-256 of bytes or a text
+
+```ds
+sub sha256(var data: const void*, var size: u32, var out: ref Digest) -> i32
+inline sub sha256(var text: const ref std::String, var out: ref Digest) -> i32
+sub sha256_file(var path: const ref std::String, var out: ref Digest) -> i32
+```
+
+0, or an error. `sha256_file`: a whole file's.
+
+@ std::crypto::sha256_file: The SHA-256 of a file
+
+See [[std::crypto::sha256]].
+
+@ std::crypto::Sha256: A hash being computed, a part at a time
+
+```ds
+struct Sha256 {
+    sub new();
+    sub update(var data: const void*, var size: u32) -> i32;
+    inline sub update(var text: const ref std::String) -> i32;
+    sub finish(var out: ref Digest) -> i32;
+    sub reset();
+};
+```
+
+From the first `update` it holds an fd of the process's (at most 16 in the whole system). `finish` ends it: the next `update` starts another.
+
+```ds
+var h: std::crypto::Sha256;
+h.update(header);
+h.update(body);
+var d: std::crypto::Digest;
+h.finish(d);
+```
+
+@ std::crypto::Sha256::update: More bytes to hash
+
+See [[std::crypto::Sha256]]. 0, or the error (the same one from then on, until `finish` or `reset`).
+
+@ std::crypto::Sha256::finish: The digest of everything given
+
+See [[std::crypto::Sha256]]. 0, or the first error there was.
+
+@ std::crypto::Sha256::reset: Drops what it has
+
+See [[std::crypto::Sha256]].
+
+@ std::crypto::Digest: A SHA-256: 32 bytes
+
+```ds
+struct Digest {
+    var bytes: u8[DigestSize];
+    readonly inline sub to_hex() -> std::String;
+    inline sub from_hex(var text: const ref std::String) -> bool;
+};
+```
+
+`==` and `!=` compare two.
+
+@ std::crypto::Digest::to_hex: The digest as 64 hex digits
+
+See [[std::crypto::to_hex]].
+
+@ std::crypto::Digest::from_hex: A digest from 64 hex digits
+
+See [[std::crypto::from_hex]].
+
+@ std::crypto::Algorithms: The hashes the device knows
+
+| Member | Value |
+|---|---|
+| `Sha256` | 1 |
+
+# Signatures
+
+@ std::crypto::verify: Whether a signature is a key's, of these bytes
+
+```ds
+sub verify(var key: const ref PublicKey, var signature: const ref Signature, var data: const void*, var size: u32) -> i32
+inline sub verify(var key: const ref PublicKey, var signature: const ref Signature, var text: const ref std::String) -> i32
+```
+
+At most [[std::crypto::MaxVerify]] bytes. 0: it is. `CryptoErrors.BadSignature`: it isn't. Any other error: nobody knows (treat it as not).
+
+@ std::crypto::PublicKey: An Ed25519 public key: 32 bytes
+
+```ds
+struct PublicKey {
+    var bytes: u8[KeySize];
+    readonly inline sub to_hex() -> std::String;
+    inline sub from_hex(var text: const ref std::String) -> bool;
+};
+```
+
+@ std::crypto::PublicKey::to_hex: The key as hex digits
+
+See [[std::crypto::to_hex]].
+
+@ std::crypto::PublicKey::from_hex: A key from hex digits
+
+See [[std::crypto::from_hex]].
+
+@ std::crypto::Signature: An Ed25519 signature: 64 bytes
+
+```ds
+struct Signature {
+    var bytes: u8[SignatureSize];
+    readonly inline sub to_hex() -> std::String;
+    inline sub from_hex(var text: const ref std::String) -> bool;
+};
+```
+
+@ std::crypto::Signature::to_hex: The signature as hex digits
+
+See [[std::crypto::to_hex]].
+
+@ std::crypto::Signature::from_hex: A signature from hex digits
+
+See [[std::crypto::from_hex]].
+
+@ std::crypto::DigestSize: A SHA-256's bytes: 32
+
+```ds
+const DigestSize: u32 = 32;          // a SHA-256
+const KeySize: u32 = 32;             // an Ed25519 public key
+const SignatureSize: u32 = 64;       // an Ed25519 signature
+const MaxVerify: u32 = 4194304;      // the most data a signature is checked on
+```
+
+@ std::crypto::KeySize: An Ed25519 public key's bytes: 32
+
+See [[std::crypto::DigestSize]].
+
+@ std::crypto::SignatureSize: An Ed25519 signature's bytes: 64
+
+See [[std::crypto::DigestSize]].
+
+@ std::crypto::MaxVerify: The most data a signature is checked on: 4 MiB
+
+See [[std::crypto::DigestSize]].
+
+@ std::crypto::VerifyRequest: The Verify call's argument
+
+```ds
+struct VerifyRequest {
+    var key: u32;            // the address of the public key
+    var signature: u32;
+    var data: u32;           // what was signed
+    var data_size: u32;
+};
+```
+
+The device reads it as it is; [[std::crypto::verify]] fills it.
+
+# Hex
+
+@ std::crypto::to_hex: Bytes as hex digits
+
+```ds
+sub to_hex(var bytes: const u8*, var size: u32) -> std::String
+sub from_hex(var text: const ref std::String, var out: u8*, var size: u32) -> bool
+```
+
+`size` bytes as `2 * size` small-letter digits. `from_hex`: exactly `2 * size` hex digits (either case); `false`, with `out` as it was, when it isn't.
+
+@ std::crypto::from_hex: Hex digits to bytes
+
+See [[std::crypto::to_hex]].

@@ -1,0 +1,37 @@
+name: dscript-static
+section: language
+summary: DScript: Static members
+aliases: static
+see: dscript-structs, dscript-methods, dscript-access, dscript-constructors, dscript-nested-structs, dscript-struct-values
+---
+
+Static members belong to the struct itself rather than to each instance. A static sub has no `this` and is called through the struct's name, which makes structs useful as groups of related functions. A static field exists exactly once, shared by every instance, which suits counters, registries and caches.
+
+```ds
+struct Counter {
+    static var count: u32 = 0;
+    readonly static var created: u32;
+    var id: u32;
+    sub new() { count++; created++; this->id = created; }
+    static sub reset() { Counter.count = 0; }
+}
+
+Counter.reset();            // or Counter::reset()
+Counter.count += 1;
+var a: Counter();           // a.count is the same variable as Counter.count
+```
+
+
+## Static subs
+
+A static sub is called as `Struct.name(...)` or `Struct::name(...)`. This also applies inside the struct's own subs, because a struct's subs aren't found by their name alone. A struct can contain nothing but static subs, acting as a named group of functions.
+
+
+## Static fields
+
+A `static var` or `static const` in a struct is a single variable for the whole struct, reachable as `Struct.count`, `Struct::count`, `x.count` or `p->count` (where `x` only provides the type), or just `count` inside the struct's subs. Static fields aren't part of the struct's size, of list initializers or of copies. `priv` and `readonly static var` restrict them the same way as fields, and `static var p: Point(1, 2)` calls a constructor before `main`.
+
+
+## Static members in templates and classes
+
+Each instance of a struct template has its own static fields, so `Pool<u8>.made` and `Pool<u32>.made` are different variables. A class inherits the static subs, static fields and constants of the class it extends, so `Derived.make()` works when `make` is declared in the base.

@@ -1,0 +1,42 @@
+name: dscript-implicit-conversions
+section: language
+summary: DScript: Implicit conversions
+aliases: implicit
+see: dscript-classes, dscript-virtual, dscript-interfaces, dscript-prot, dscript-class-casts, dscript-destructors
+---
+
+A struct can define its own conversions in both directions: from other types, with an `implicit` constructor, and to other types, with an `operator cast`. Conversions marked `implicit` happen automatically wherever the target type is expected; the others only happen when you write `cast<T>(...)`, which is the safer default.
+
+```ds
+class String {
+    var text: string;
+    implicit sub new(var s: string) { this->text = s; }               // string -> String
+    implicit readonly sub operator cast() -> string { return this->text; }   // String -> string
+    readonly sub operator cast() -> u32 { ... }                       // only with cast<u32>(s)
+}
+
+var s: String = "hello";        // uses the implicit constructor
+s = "hi";                       // builds a temporary and moves it in
+var t: string = s;              // uses the implicit operator cast
+var n = cast<u32>(s);           // an explicit conversion
+```
+
+
+## Implicit constructors
+
+`implicit sub new(var x: T)`, a constructor taking a single value (any other parameters must have defaults), converts a `T` into the struct wherever the struct is expected: in a variable's value, an argument, a returned value, an assignment, or an operator's operand, including operator parameters of type `const ref S` or `const S*`.
+
+
+## operator cast
+
+`sub operator cast() -> T` converts the struct to a `T`, by writing `cast<T>(x)` or `static_cast<T>(x)`. Marked `implicit`, it also converts automatically wherever a `T` is expected, and a conversion to `bool` makes the struct usable in conditions and with `!`, `&&` and `||`. A struct can have one operator cast for each target type.
+
+
+## The rules that keep conversions predictable
+
+Only one user-defined conversion is applied at a time; they never chain. A built-in conversion may follow one, so an `operator cast() -> u32` can also produce an `i32`. When two different conversions could apply (a constructor of the target and an operator cast of the source), the compiler reports an ambiguity rather than guessing. Overload resolution always prefers built-in conversions over user-defined ones.
+
+
+## cast<S>(value)
+
+`cast<S>(value)` builds an `S` from the value with any of its constructors that takes one value, whether marked `implicit` or not. The result is a temporary, like a call's result.

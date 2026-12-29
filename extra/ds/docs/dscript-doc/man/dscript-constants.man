@@ -1,0 +1,75 @@
+name: dscript-constants
+section: language
+summary: DScript: Constants
+aliases: const, constexpr, consteval, constinit
+see: dscript-types, dscript-literals, dscript-variables, dscript-enums, dscript-aliases, dscript-namespaces
+---
+
+`const` declares something whose value never changes once it is set. DScript makes a useful distinction here: if the value is known while compiling, the constant is a true **compile-time constant**, usable in array sizes, enum values, template arguments and other constants, and it costs nothing at run time. If the value is only known when the program runs (because it calls a sub, for example), the constant is a variable that simply can't be changed after its declaration.
+
+When you want to be sure that a constant is computed while compiling, write `constexpr` instead: the compiler then reports an error if the value isn't a compile-time constant.
+
+```ds
+const LIMIT = 10;                       // a compile-time constant
+const MASK: u32 = 0xFF;
+const VERSION = "1.4";                  // a string constant
+const START = read_clock();             // computed when the program runs
+constexpr SIZE = 4 * 1024;              // must be known while compiling
+constinit g_hits: u32 = SIZE;           // a variable whose initial value is known while compiling
+```
+
+
+## const parameters, locals and fields
+
+`const` can be written anywhere `var` can: for globals, locals, parameters and struct fields. A `const` parameter (`sub f(const n: u32)`) tells the reader and the compiler that the sub never changes it. A local `const` whose value isn't a compile-time constant is computed each time its declaration runs, for example on every iteration of a loop. For `const` fields of structs, see [[dscript-access|Access]].
+
+
+## constexpr and constinit
+
+`constexpr NAME = value;` is a `const` that must be a compile-time constant. Use it for values that should never cost anything when the program runs, so that a mistake (such as calling a sub that can't be evaluated while compiling) is caught immediately.
+
+`constinit` is meant for globals that do change, but whose initial value must be known while compiling. Such a global is stored in the program with its initial value, so no code runs before `main` to set it up. Changing it later is allowed, unlike a `const`.
+
+
+## Struct constants
+
+A `const` with a struct type is a group of compile-time values. Reading one of its fields is like reading a constant, with no memory access involved, so struct constants are a convenient way to group related configuration values:
+
+```ds
+const Origin: Point = { 3, 4 };             // the fields in order (the rest: defaults, then 0)
+const Layout: struct {                      // no value: the fields' defaults
+    var base: u32 = 0x1000;
+    var size: u32 = 0x400;
+};
+const END = Layout.base + Layout.size;      // usable in other constants, array sizes...
+```
+
+The fields of a struct constant can be integers, floats, pointers (`null` or `cast<T*>(constant)`) and nested structs, but not arrays or strings, which would need memory. When a struct constant is used as a whole value (copied into a variable, passed to a sub, or when you take its address or call one of its readonly methods), the compiler stores one read-only copy of it in the program and uses that. A struct constant whose values aren't all constants is simply a variable that can't change.
+
+
+## String constants
+
+`const NAME = "text";` declares a string constant that is used exactly like the literal: in values, default values, `u8` array initializers and other constants (`const ALSO = VERSION;`). The text is stored once in the program and no code runs to set it up. Because its address is only decided when the program is assembled, it can't be used in integer constant expressions.
+
+
+## Constant arrays
+
+`const Name: T[N] = { ... }` (or `T[]`, sized by the value) is an array stored in the program and never written. It's the right way to declare lookup tables, names and similar fixed data:
+
+```ds
+const Primes: u16[] = { 2, 3, 5, 7, 11 };
+const Names: string[] = { "red", "green", "blue" };
+const Table: Entry[] = { { 'a', "alpha" }, { 'b', "beta" } };
+```
+
+Assigning to an element of a constant array is an error. If some values are only known when the program runs, a `const` array becomes a constant variable, set before `main` (or, for a local one, each time its declaration runs). `constexpr` arrays must be entirely made of constants.
+
+
+## Local constants
+
+A `const` declared in a sub with a compile-time value is stored just like a top-level constant, only with its name visible in its block. `static const` is a `const` whose value is computed once, before `main`, like a static variable, which is useful for values that are expensive to compute but don't change.
+
+
+## Constants and pointers
+
+Taking the address of a constant gives a `const` pointer (`&START` is a `const u32*`), so the constant can't be changed through it either. See [[dscript-pointers|Pointers]].

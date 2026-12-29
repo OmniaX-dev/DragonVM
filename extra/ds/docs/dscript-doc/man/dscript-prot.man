@@ -1,0 +1,29 @@
+name: dscript-prot
+section: language
+summary: DScript: prot and friend
+aliases: prot, friend
+see: dscript-classes, dscript-virtual, dscript-interfaces, dscript-class-casts, dscript-destructors, dscript-operators
+---
+
+Classes add two ways to control access on top of `priv` and `readonly`. `prot` makes a member usable by the class and by the classes derived from it, which is how a base class shares internals with its descendants without making them public. `friend` gives specific other structs, classes or subs the same access as the class's own subs.
+
+```ds
+class Secret friend Spy, peek {
+    priv var hidden: i32 = 42;
+    prot var half: i32 = 21;            // Secret and its derived classes
+}
+class Spy {
+    static sub look(var s: Secret*) -> i32 { return s->hidden + s->half; }
+}
+sub peek(var s: Secret*) -> i32 { return s->hidden; }
+```
+
+
+## prot
+
+`prot` applies to fields, subs, static fields and constants. A protected member can be used by the class's own subs, by the subs of every class derived from it, and by its friends. `priv` stays strictly private: even a derived class's subs can't use their base's `priv` members, so a base class decides exactly what its descendants may touch.
+
+
+## friend
+
+`friend A, B::C, f` lists structs, classes and subs that get full access: they can use `priv` and `prot` members and change `readonly` fields, exactly like the class's own subs. Structs can declare friends too. Friendship isn't inherited: a friend of a base class has no special access to its derived classes, and a class derived from a friend isn't a friend.

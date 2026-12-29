@@ -1,0 +1,63 @@
+name: libstd
+section: library
+summary: The standard library of DragonOS programs: files, processes, threads, users, the screen, the keyboard, the network
+see: libcore, dscript, std::fs, std::process, std::io, std::errors
+---
+
+# libstd
+
+libstd is what a DragonOS program uses to reach the system: it wraps the kernel's calls in subs, and gives [[libcore]]'s containers the program's heap. It is in `/lib`, as `libstd.dlib` and `libstd.drl` (shared, loaded when a program runs).
+
+```ds
+#import("libstd")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    std::out.println("Hello, DragonOS");
+    return 0;
+}
+```
+
+```sh
+dsc hello.ds --dynamic -O
+```
+
+`--dynamic` links libstd and libcore as shared libraries: a small program, which shares them with every other one. Without it they're copied into the program (the parts it uses).
+
+# What is in it
+
+| Page | |
+|---|---|
+| [[std::io]] | `std::out`, `std::err`, `std::in`: printing and reading lines; the terminal |
+| [[std::fs]] | files and directories, mounts, pipes |
+| [[std::process]] | starting programs, waiting, ending; the process list |
+| [[std::thread]] | threads, mutexes, condition variables, atomics |
+| [[std::users]] | users and groups, passwords, sudo |
+| [[std::input]] | keys and the mouse |
+| [[std::console]] | a screen of text of the program's own |
+| [[std::video]] | `/dev/video`: modes, palettes, the foreground, pixels |
+| [[std::gpu]] | the GPU's commands |
+| [[std::time]] | the clock, timers, dates |
+| [[std::memory]] | `malloc`, `free`, `std::Ptr`, `std::new` |
+| [[std::rand]] | `std::Random` |
+| [[std::disk]] | disks and partition tables |
+| [[std::net]] | HTTP requests |
+| [[std::crypto]] | SHA-256 and signatures |
+| [[std::env]] | environment variables, the clipboard, the serial port |
+| [[std::midi]] | MIDI keyboards |
+| [[std::host]] | host calls |
+
+> These pages are in the package **dscript-doc**, with the language's and libcore's: `arc install dscript-doc` when `man std::fs` finds nothing.
+
+# Errors
+
+The subs that can fail return an `i32`: 0 or more for success (or a value), less than 0 an error, one of the system's codes ([[std::errors]]): `std::error_name(r)` says what it is.
+
+```ds
+var r = std::fs::remove(path);
+if (r < 0)
+    std::err.print(path).print(": ").println(std::error_name(r));
+```
+
+# Asserts
+
+A program with libstd has `__assert_fail`: a failed `assert` prints `Assertion failed: <condition> (<file>:<line>): <message>` and ends the program with the exit code 134 ([[dscript-assert]]).

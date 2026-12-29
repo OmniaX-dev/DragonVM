@@ -1,0 +1,259 @@
+name: std::process
+section: library
+summary: Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
+aliases: process, spawn
+see: std::thread, std::fs, std::video, std::env, std::users, std::errors
+---
+
+# Programs and processes
+
+A DragonOS program is a DRX file: the kernel loads it as a new process, links its shared libraries and calls its `main` with its arguments. `main` returns the exit code, which the parent gets from [[std::wait]].
+
+```ds
+#import("libstd")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    if (argc < 2) {
+        std::err.println("usage: run <program> [<argument>...]");
+        return 2;
+    }
+    var args: std::Vector<std::String>;
+    for (var i: u32 = 2; i < argc; i++)
+        args.push(argv[i]);
+    var pid = std::spawn(argv[1], args, true);          // in the foreground: on the screen
+    if (pid < 0) {
+        std::err.print(argv[1]).print(": ").println(std::error_name(pid));
+        return 1;
+    }
+    var code: i32;
+    std::wait(pid, code);
+    return code;
+}
+```
+
+`argv[0]` is the program's path, as its parent gave it. Each process has its own memory, its own fds (0, 1 and 2 are the terminal, unless its parent gave others: [[std::Stdio]]), its environment ([[std::env]]), its user ([[std::users]]) and its threads ([[std::thread]]).
+
+# Starting processes
+
+@ std::spawn: Starts a program as a new process
+
+```ds
+inline sub spawn(var path: const ref std::String, var foreground: bool = false) -> i32
+sub spawn(var path: const ref std::String, var args: const ref std::Vector<std::String>, var foreground: bool = false) -> i32
+sub spawn(var path: const ref std::String, var args: const ref std::Vector<std::String>, var io: const ref std::Stdio, var foreground: bool = false) -> i32
+```
+
+The caller goes on. Returns the new process's pid, or an error: `FsErrors.NotFound`, `FsErrors.Denied` (no `x` permission, or a directory on the way without one), the `ExecErrors` (not a program, a library that's missing...).
+
+`args` are its `main`'s arguments after `argv[0]` (the kernel copies them, at most 128). `foreground`: it starts as the foreground process, on the screen and at the keyboard. The caller must be `/dev/video`'s owner or the foreground process (`NotPermitted` otherwise); the child gives the foreground back when it ends. A shell runs a program with it, then waits.
+
+A setuid program runs as its file's owner, a setgid one as its group ([[std::users]]).
+
+@ std::Stdio: The fds a child gets as its stdin, stdout and stderr
+
+```ds
+struct Stdio {
+    var in: i32 = 0;
+    var out: i32 = 1;
+    var err: i32 = 2;
+};
+```
+
+The caller's own, unless changed: a disk file, `/dev/tty` or a pipe (`NotSupported` for another device, `BadHandle` for an fd that isn't open). They stay open in the caller too, and share the position. `program > list.txt`:
+
+```ds
+var io: std::Stdio;
+io.out = std::fs::open("list.txt", std::fs::OpenMode.NewFile);
+var pid: i32 = std::spawn("/bin/program", args, io, true);
+std::fs::close(io.out);              // the child has its own
+```
+
+@ std::SpawnFlags: The Spawn call's flags
+
+| Member | Value | |
+|---|---|---|
+| `Foreground` | 0x01 | the child starts as the foreground process (before it runs: no race with SetForeground) |
+| `Stdio` | 0x02 | the child's fds 0, 1 and 2 are the caller's fds in the flags' upper bytes: bits 8-15 its stdin, 16-23 its stdout, 24-31 its stderr |
+
+For the system call itself; [[std::spawn]] sets them.
+
+# Waiting
+
+@ std::wait: Waits for a child to end
+
+```ds
+inline sub wait(var pid: i32 = -1) -> i32
+inline sub wait(var pid: i32, var out_code: ref i32) -> i32
+sub wait(var pid: i32, var out_code: ref i32, var stopped: ref bool) -> i32
+```
+
+`pid` -1: any child. Returns its pid, or `ProcessErrors.NoChild`. `out_code`: its exit code (`main`'s value, [[std::exit]]'s, [[std::kill]]'s).
+
+With `stopped`, a child that stopped ([[std::stop]], or Ctrl+F1: [[std::SystemKeys]]) counts too: `stopped` is `true` for it (`out_code` 0: it is still there, and [[std::resume]] lets it go on), `false` for one that ended. A shell runs a program in the foreground with it:
+
+```ds
+var pid: i32 = std::spawn(path, args, true);
+var code: i32;
+var stopped: bool;
+std::wait(pid, code, stopped);          // back in the foreground either way
+if (stopped) { }                        // a job: later std::video::set_foreground(fd, pid), std::resume(pid), and wait again
+```
+
+@ std::sleep: Waits at least some milliseconds
+
+```ds
+inline sub sleep(var ms: u32) -> i32
+```
+
+The process blocks, and others run. 0 when it wakes.
+
+@ std::yield: Lets the other processes run
+
+```ds
+inline sub yield() -> i32
+```
+
+The rest of its time slice goes to the next process that's ready.
+
+# Ending
+
+@ std::exit: Ends the program
+
+```ds
+sub exit(var code: i32 = 0)
+```
+
+With `code`, as `main` returning it: all of its threads, from whichever calls it. Its files are closed, its memory freed, and its parent's [[std::wait]] gets the code.
+
+@ std::kill: Ends a process
+
+```ds
+inline sub kill(var pid: u32, var code: i32 = -1) -> i32
+```
+
+The caller, or a process it started, directly or not, as if it called `exit(code)`. 0, or an error (`ProcessErrors.NotPermitted`: not one of its own, or another user's).
+
+@ std::stop: Stops a process
+
+```ds
+inline sub stop(var pid: u32) -> i32
+inline sub resume(var pid: u32) -> i32
+```
+
+The caller, or a process it started, directly or not (not init): it doesn't run until `resume(pid)`. Its parent learns of it from [[std::wait]] with `stopped`; when it was the foreground process, its parent is again. `resume` lets it go on (0 also when it wasn't stopped). The foreground doesn't change: `fg` is `std::video::set_foreground(fd, pid)`, then `resume(pid)`, then wait.
+
+@ std::resume: Lets a stopped process go on
+
+See [[std::stop]].
+
+@ std::ASSERT_EXIT_CODE: The exit code of a failed assert: 134
+
+```ds
+const ASSERT_EXIT_CODE: i32 = 134;
+```
+
+A program that imports libstd gets its `__assert_fail`: it prints `Assertion failed: <condition> (<file>:<line>): <message>` and ends the process with this code ([[dscript-assert]]).
+
+@ std::SystemKeys: The keys the kernel keeps for itself
+
+| Member | Key | |
+|---|---|---|
+| `Suspend` | Ctrl+F1 | the foreground process stops ([[std::stop]]) and its parent is the foreground again |
+| `Terminate` | Ctrl+F2 | the foreground process ends, as `std::kill(pid, ProcessErrors.Terminated)` |
+
+With either Ctrl. No program ever gets them (nor their releases). They act on the foreground process, not on `/dev/video`'s owner or init. They're F-keys so that Ctrl+Z, Ctrl+C and the others stay the programs' (undo, copy).
+
+# Ids
+
+@ std::get_pid: The process's id
+
+```ds
+inline sub get_pid() -> i32
+inline sub get_parent_pid() -> i32
+```
+
+`get_parent_pid`: the process that started it (0: none, for init).
+
+@ std::get_parent_pid: The parent's id
+
+See [[std::get_pid]].
+
+# The machine
+
+@ std::sys_info: The machine's memory, uptime and processes
+
+```ds
+inline sub sys_info(var out: ref std::SysInfo) -> i32
+```
+
+0, or an error.
+
+@ std::SysInfo: The machine and the kernel's memory
+
+```ds
+struct SysInfo {
+    var page_size: u32;           // bytes
+    var total_pages: u32;         // all of the RAM (the kernel's own pages are used ones)
+    var free_pages: u32;
+    var clock_speed: u32;         // the CPU's, in Hz
+    var uptime_ms: u32;           // since the machine started (wraps after about 49.7 days)
+    var processes: u32;           // running, waiting or ended (zombies), not the idle loop
+    var max_processes: u32;
+    var libraries: u32;           // shared libraries loaded (in use, or kept until their room is needed)
+    var libraries_in_use: u32;    // of them, the ones some process uses
+};
+```
+
+@ std::process_list: Every process
+
+```ds
+sub process_list(var out: ref std::Vector<std::ProcessInfo>) -> i32
+```
+
+Into `out` (its old contents replaced). How many, or an error. What `top` shows.
+
+@ std::ProcessInfo: A process, in the process list
+
+```ds
+struct ProcessInfo {
+    var pid: u32;
+    var parent: u32;              // 0: none (init)
+    var state: u8;                // std::ProcessStates
+    var block: u8;                // std::BlockReasons (when Blocked)
+    var stopped: u8;              // 1: stopped: it doesn't run until std::resume
+    var threads: u8;              // its threads that haven't ended (255: that many or more)
+    var exit_code: i32;           // a Zombie's
+    var pages: u32;               // the memory it holds: image, stack, heap, permission map, kernel stack
+    var name: u8[PROCESS_NAME_MAX];   // its program's file name
+};
+```
+
+[[std::users::process_ids]] says whose it is.
+
+@ std::PROCESS_NAME_MAX: A ProcessInfo's name, with its 0: 32 bytes
+
+See [[std::ProcessInfo]].
+
+@ std::ProcessStates: A process's state
+
+```ds
+enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
+```
+
+`Blocked`: it waits for something ([[std::BlockReasons]]). `Zombie`: it ended, and its parent hasn't waited for it yet.
+
+@ std::BlockReasons: What a blocked process waits for
+
+```ds
+enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8, Futex = 9, Join = 10, Video = 11 };
+```
+
+`Sleep`: [[std::sleep]]. `Wait`: [[std::wait]]. `Key`: a key ([[std::input]]). `Tty`: a line typed at the terminal. `Futex`: a [[std::Mutex]] or a [[std::CondVar]]. `Join`: a thread ([[std::Thread::join]]). `Video`: the screen's next redraw.
+
+@ std::restart: Starts the machine again
+
+```ds
+inline sub restart() -> i32
+```
+
+At once: the files are safe, but no program is asked whether it has something to save. Root only. It only returns when it can't (`ProcessErrors.NotPermitted`).

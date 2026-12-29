@@ -1,0 +1,44 @@
+name: dscript-static-libraries
+section: language
+summary: DScript: Static libraries
+aliases: .dlib
+see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-shared-libraries, dscript-running
+---
+
+A library is compiled once, on its own, into a `.dlib` file, with `dsc --lib`. A library has no `main`, and can be made from several source files compiled together. Programs and other libraries then use it with `#import("name")`, and by default `dsc` links it **statically**: the parts of the library that the program uses are copied into the program, which remains a single self-contained file.
+
+```
+dsc gfx.ds --lib -o build/gfx.dlib           // a library: no main
+dsc src/*.ds --lib -o build/gfx.dlib         // several files, compiled as one, in order
+dsc game.ds -L build -o game.drx             // game.ds says #import("gfx")
+```
+
+
+## What a .dlib contains
+
+A `.dlib` holds the library's code and data (assembled at address 0) and its relocations, the addresses it needs from other libraries (imports), its own symbols (exports), the list of libraries it imports, and its declarations as DScript source, together with where each one is in the library's original files. That last part is what replaces header files: importing the library compiles those declarations, and errors, hover and go-to-definition in the editor point at the library's real sources. The bodies of inline subs, templates and constexpr subs are part of these declarations, since programs compile them.
+
+
+## Only what's used is linked
+
+A `.dlib` records where its image can be cut: each sub, global, string and constant array is a separate piece. When linking, `dsc` keeps only the pieces reachable from what the program uses: its calls, the addresses it takes, every library's initialization code, and then whatever those pieces call or point to, in the same library or in another one. Since every address inside a library is a relocation, the kept pieces can be moved together and their addresses fixed. The savings are large: a small shell that links the core libraries is 1.5 KB instead of 32 KB. `--whole-libraries` links libraries entirely instead.
+
+
+## How linking works
+
+The program is first assembled with made-up addresses for the library symbols it uses, then assembled again with those addresses moved, which reveals exactly which words hold them. The libraries' kept pieces are then placed after the program (aligned to 16 bytes), and those words are set to the real addresses, becoming relocations in a DRX. The result is still one DRX or raw binary, so nothing changes for loaders, the BIOS or `drun`.
+
+
+## Initialization order
+
+Each library's globals are its own. Those that need code to set them up, including constructors, are initialized before the program's globals, and a library's own imports are initialized before the library, so every library is ready by the time anything uses it.
+
+
+## DragonVM's libraries
+
+DragonVM comes with three libraries, each built into its own `lib` folder under `extra/ds/libs` or `extra/ds/machine`:
+- **libcore**: freestanding utilities with no hardware access or system calls, usable by any program: libcore.
+- **dragon-sdk**: the hardware and the BIOS services, in the namespace `dr`, for programs running in supervisor mode: the BIOS, the boot loader, kernels. It imports libcore.
+- **libstd**: the runtime of DragonOS programs, which run in user mode: files, processes, the screen, the network, and the assertion handler. It imports libcore.
+
+On top of libstd, for DragonOS programs: dcurses (text interfaces), lumen (colors for code), libgfx (pixels) and libimg (pictures).

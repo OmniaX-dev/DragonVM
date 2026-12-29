@@ -1,0 +1,282 @@
+name: std::rand
+section: library
+summary: Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+aliases: random, rand
+see: std::math, std::crypto, std::time
+---
+
+# What there is
+
+- **[[std::Random]]** (libstd): the program's generator, seeded from the machine's entropy when the program starts. What most programs want: `std::Random::get_i32(1, 6)`.
+- **[[std::rand::RandomGenerator]]** (libcore): a generator of your own, with an engine and a seed of your choosing: the same seed gives the same numbers, for a game's levels or a test.
+- **The engines** ([[std::rand::engine::Engine]]): the algorithms, which give 32 random bits at a time.
+- **[[std::rand::UniformDistribution]]** and [[std::rand::uniform_distribution]]: numbers in a range, evenly, from an engine's bits.
+
+None of these is for secrets (keys, passwords' salts): [[std::sys_random_entropy]] is the machine's entropy, and [[std::crypto]] has the rest.
+
+```ds
+#import("libstd")
+
+var dice = std::Random::get_i32(1, 6);                 // 1 to 6, both included
+var x = std::Random::get_f32(0.0, 320.0);              // 0 up to 320, not included
+if (std::Random::get_bool(0.1))                        // true one time in ten
+    spawn_enemy();
+
+var level: std::rand::RandomGenerator<std::rand::engine::Xoshiro128ss>(1234);
+var w = level.get_u32(10, 40);                         // the same for seed 1234, every time
+```
+
+# std::Random
+
+@ std::Random: The program's random numbers
+
+```ds
+struct Random {
+    inline static sub get_i32(var min: i32 = std::INT32_MIN, var max: i32 = std::INT32_MAX) -> i32;
+    ...
+};
+```
+
+Static subs over one [[std::rand::RandomGenerator]] with the [[std::rand::engine::Sfc32]] engine, seeded from [[std::sys_random_entropy]] when the program starts: each run gives other numbers. Its subs are the generator's: `get_f32`, `get_i8`, `get_u8`, `get_i16`, `get_u16`, `get_i32`, `get_u32` and `get_bool`, as static subs (`std::Random::get_u8()`).
+
+@ std::Random::seed: Starts over from a seed
+
+```ds
+inline static sub seed(var seed: i32)
+inline static sub auto_seed()
+inline static sub get_seed() -> i32
+```
+
+`seed`: the same numbers each run, after the same seed. `auto_seed`: from the machine's entropy again. `get_seed`: the last one.
+
+@ std::Random::auto_seed: A seed from the machine's entropy
+
+See [[std::Random::seed]].
+
+@ std::Random::get_seed: The last seed
+
+See [[std::Random::seed]].
+
+@ std::Random::get_f32: An f32 in a range
+
+See [[std::rand::RandomGenerator::get_f32]].
+
+@ std::Random::get_i8: An i8 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::Random::get_u8: A u8 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::Random::get_i16: An i16 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::Random::get_u16: A u16 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::Random::get_i32: An i32 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::Random::get_u32: A u32 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::Random::get_bool: true, some of the time
+
+See [[std::rand::RandomGenerator::get_bool]].
+
+@ std::sys_random_entropy: 32 bits of the machine's entropy
+
+```ds
+inline sub sys_random_entropy() -> u32
+```
+
+From the kernel (the `RandomEntropy` call), which takes it from the host. Slower than an engine, and not repeatable: for seeds, and for what has to be unpredictable.
+
+# Generators
+
+@ std::rand::RandomGenerator: A generator with an engine and a seed
+
+```ds
+template(E) where is_base_of(engine::Engine, E) struct RandomGenerator {
+    sub new(var seed: u32);
+    ...
+};
+```
+
+`E` is one of the [[std::rand::engine::Engine]]s. `var g: std::rand::RandomGenerator<std::rand::engine::Sfc32>(seed);`
+
+@ std::rand::RandomGenerator::seed: Starts over from a seed
+
+```ds
+inline sub seed(var seed: u32)
+inline sub get_seed() -> u32
+```
+
+@ std::rand::RandomGenerator::get_seed: The last seed
+
+See [[std::rand::RandomGenerator::seed]].
+
+@ std::rand::RandomGenerator::get_i32: An integer from min to max, both included
+
+```ds
+inline sub get_i8(var min: i8 = std::INT8_MIN, var max: i8 = std::INT8_MAX) -> i8
+inline sub get_u8(var min: u8 = std::UINT8_MIN, var max: u8 = std::UINT8_MAX) -> u8
+inline sub get_i16(var min: i16 = std::INT16_MIN, var max: i16 = std::INT16_MAX) -> i16
+inline sub get_u16(var min: u16 = std::UINT16_MIN, var max: u16 = std::UINT16_MAX) -> u16
+inline sub get_i32(var min: i32 = std::INT32_MIN, var max: i32 = std::INT32_MAX) -> i32
+inline sub get_u32(var min: u32 = std::UINT32_MIN, var max: u32 = std::UINT32_MAX) -> u32
+```
+
+Every value from `min` to `max` (both included) is as likely. Without arguments: any value of the type. `min` bigger than `max`: they're swapped.
+
+@ std::rand::RandomGenerator::get_i8: An i8 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::rand::RandomGenerator::get_u8: A u8 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::rand::RandomGenerator::get_i16: An i16 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::rand::RandomGenerator::get_u16: A u16 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::rand::RandomGenerator::get_u32: A u32 in a range
+
+See [[std::rand::RandomGenerator::get_i32]].
+
+@ std::rand::RandomGenerator::get_f32: An f32 from min up to max
+
+```ds
+inline sub get_f32(var min: f32 = 0.0f, var max: f32 = 1.0f) -> f32
+```
+
+`max` itself is never given. Without arguments: from 0 up to 1.
+
+@ std::rand::RandomGenerator::get_bool: true, some of the time
+
+```ds
+inline sub get_bool(var true_percentage: f32 = 0.5f) -> bool
+```
+
+`true_percentage` from 0 (never) to 1 (always); 0.5 by default: a coin.
+
+@ std::rand::uniform_distribution: A number in a range
+
+```ds
+template(T, Seed: u32 = 0) sub uniform_distribution(var min: T, var max: T) -> T
+template(T, Seed: u32 = 0) sub uniform_distribution(var min: T, var max: T, var rng: ref engine::Engine) -> T
+```
+
+An integer type of up to 4 bytes (from `min` to `max`, both included) or an `f32` (from `min` up to `max`). Without an engine, it uses its own [[std::rand::engine::Sfc32]] seeded with `Seed`, one for each `T` and `Seed`: the same numbers in every run.
+
+@ std::rand::UniformDistribution: Numbers in a range, from an engine
+
+```ds
+template(T) struct UniformDistribution {
+    sub set(var lo: T, var hi: T);
+    readonly sub next(var rng: ref engine::Engine) -> T;
+};
+```
+
+`set` the range once, then `next` with an engine for each number. Integers are taken from the engine's bits by masking and trying again, so that every value is as likely (no modulo bias); `f32`s from 23 random bits.
+
+@ std::rand::UniformDistribution::set: The range
+
+See [[std::rand::UniformDistribution]].
+
+@ std::rand::UniformDistribution::next: A number in the range
+
+See [[std::rand::UniformDistribution]].
+
+# Engines
+
+@ std::rand::engine::Engine: What an engine is
+
+```ds
+interface Engine {
+    sub seed(var s: u32);
+    sub next() -> u32;
+};
+```
+
+`seed` starts it over; `next` gives 32 random bits. The three engines below have it; another class with `impl Engine` works with the generators too.
+
+| Engine | State | |
+|---|---|---|
+| [[std::rand::engine::Sfc32]] | 16 bytes | fast and good: [[std::Random]]'s |
+| [[std::rand::engine::Xoshiro128ss]] | 16 bytes | xoshiro128**: fast and good too |
+| [[std::rand::engine::MT19937]] | 2.5 KiB | the Mersenne Twister: the same numbers as C++'s `std::mt19937` |
+
+@ std::rand::engine::Engine::seed: Starts over from a seed
+
+See [[std::rand::engine::Engine]].
+
+@ std::rand::engine::Engine::next: 32 random bits
+
+See [[std::rand::engine::Engine]].
+
+@ std::rand::engine::Sfc32: The Small Fast Counting engine
+
+```ds
+class Sfc32 impl Engine
+```
+
+The seed goes through SplitMix32 into its four words, and the first 12 numbers are thrown away.
+
+@ std::rand::engine::Sfc32::seed: Starts over from a seed
+
+See [[std::rand::engine::Sfc32]].
+
+@ std::rand::engine::Sfc32::next: 32 random bits
+
+See [[std::rand::engine::Sfc32]].
+
+@ std::rand::engine::Xoshiro128ss: The xoshiro128** engine
+
+```ds
+class Xoshiro128ss impl Engine
+```
+
+The seed goes through SplitMix32 into its four words.
+
+@ std::rand::engine::Xoshiro128ss::seed: Starts over from a seed
+
+See [[std::rand::engine::Xoshiro128ss]].
+
+@ std::rand::engine::Xoshiro128ss::next: 32 random bits
+
+See [[std::rand::engine::Xoshiro128ss]].
+
+@ std::rand::engine::MT19937: The Mersenne Twister
+
+```ds
+class MT19937 impl Engine {
+    constexpr N: i32 = 624;
+    constexpr M: i32 = 397;
+    sub twist();
+};
+```
+
+The standard MT19937: from the same seed, the same numbers as C++'s `std::mt19937`. `twist` makes the next 624 numbers; `next` calls it when they're used up.
+
+@ std::rand::engine::MT19937::seed: Starts over from a seed
+
+See [[std::rand::engine::MT19937]].
+
+@ std::rand::engine::MT19937::next: 32 random bits
+
+See [[std::rand::engine::MT19937]].
+
+@ std::rand::engine::MT19937::twist: The next 624 numbers
+
+See [[std::rand::engine::MT19937]].

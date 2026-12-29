@@ -1,0 +1,36 @@
+name: dscript-assert-handler
+section: language
+summary: DScript: The failure handler and NDEBUG
+aliases: NDEBUG
+see: dscript-assert, dscript-static-assert
+---
+
+DScript doesn't decide what a failed assertion does: the program decides. When an assertion fails, the code calls a global sub named `__assert_fail`, which is defined by the program itself or by a library it imports. A program for an operating system might print a message and exit, a kernel might show a panic screen, and firmware might halt the machine. Defining `NDEBUG` removes assertions from a build entirely.
+
+```ds
+sub __assert_fail(var file: string, var line: u32, var condition: string, var message: string) {
+    print("assertion failed: ");
+    print(condition);
+    ... report file, line and message, then stop ...
+}
+```
+
+
+## What the handler receives
+
+The handler gets four arguments: the source file, the line number, the condition as it was written in the source, and the assertion's message, or an empty string when the assertion has none. What happens after the handler is up to it; typically it doesn't return, but stops the program.
+
+
+## Who defines the handler
+
+The handler is an ordinary global sub, so it can be written in the program, or come from a library the program imports. A platform's runtime library is the natural place for it: it knows how to report an error and end a program on that platform. Freestanding libraries, which can run anywhere, should not define one, so that each program keeps the choice. The handler must be visible wherever `assert` is used: an `assert` with no `__assert_fail` in sight is a compile error, so a missing handler is never discovered at run time. On DragonVM, the DragonOS libstd provides one; see [[dscript-dragonvm|Assertions on DragonVM]].
+
+
+## Asserts in libraries
+
+A library can use `assert` only if it can see an `__assert_fail` when it is compiled: one it defines itself, or one from a library it imports. Its assertions then call that handler, for every program that uses the library. A library meant to be used by any program, with any handler, should therefore avoid `assert` (or use `static_assert`, which needs no handler).
+
+
+## NDEBUG
+
+When `NDEBUG` is defined, either in the source with `#define(NDEBUG)` or with the compiler option `-D NDEBUG`, assertions are only checked by the compiler for correctness. They generate no code, their conditions never run, and no `__assert_fail` is needed. This is how assertions are removed from release builds.

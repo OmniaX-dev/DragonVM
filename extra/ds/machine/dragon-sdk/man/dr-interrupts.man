@@ -1,0 +1,299 @@
+name: dr-interrupts
+section: library
+summary: dragon-sdk: interrupt handlers, enabling and raising interrupts, and the numbers of the BIOS's services (int.ds)
+aliases: interrupts, bios-services
+see: dragon-sdk, dr-cpu, dr-registers, bios
+---
+
+# Interrupts
+
+```ds
+interrupt sub on_timer() {
+    g_ticks++;
+}
+
+dr::set_interrupt_vector_entry(dr::HardwareInterrupts.Timer, &on_timer);
+dr::set_interrupt_interval(10);             // every 10 ms
+dr::enable_interrupts();
+```
+
+A handler runs in the middle of something else. Keep it short, don't wait for anything, and protect variables that normal code also uses with `atomic` in that code. [[dr::Heap]] is safe to use. The file system isn't.
+
+The BIOS's services are interrupts 0x20 (the system: disks, the heap, random numbers, handlers, rebooting) and 0x30 (the screen), with the function's number in `R10` and up to three arguments in `R9`, `R8` and `R11`: [[dr::raise_interrupt]] calls them, and the `INT20_...` and `INT30_...` constants name the functions.
+
+# Reference: int.ds
+
+@ INT20_START_DISK_CONTROLLER: The BIOS's int 0x20 function: start disk controller
+
+```ds
+const INT20_START_DISK_CONTROLLER: u8 				= 0x10;
+```
+
+@ INT20_GET_DISK_LIST: The BIOS's int 0x20 function: get disk list
+
+```ds
+const INT20_GET_DISK_LIST: u8 						= 0x11;
+```
+
+@ INT20_LOAD_FROM_DDD_BLOCKING: The BIOS's int 0x20 function: load from ddd blocking
+
+```ds
+const INT20_LOAD_FROM_DDD_BLOCKING: u8 				= 0x12;
+```
+
+@ INT20_SET_NEW_INT_HANDLER: The BIOS's int 0x20 function: set new int handler
+
+```ds
+const INT20_SET_NEW_INT_HANDLER: u8 				= 0x00;
+```
+
+@ INT20_CLEAR_INT_HANDLER: The BIOS's int 0x20 function: clear int handler
+
+```ds
+const INT20_CLEAR_INT_HANDLER: u8 					= 0x01;
+```
+
+@ INT20_ALLOC_HEAP: The BIOS's int 0x20 function: alloc heap
+
+```ds
+const INT20_ALLOC_HEAP: u8							= 0x20;
+```
+
+@ INT20_FREE_HEAP: The BIOS's int 0x20 function: free heap
+
+```ds
+const INT20_FREE_HEAP: u8 							= 0x21;
+```
+
+@ INT20_RANDOM: The BIOS's int 0x20 function: random
+
+```ds
+const INT20_RANDOM: u8 								= 0x22;
+```
+
+@ INT20_SEED_RANDOM: The BIOS's int 0x20 function: seed random
+
+```ds
+const INT20_SEED_RANDOM: u8 						= 0x23;
+```
+
+@ INT20_RANDOM_FLOAT: The BIOS's int 0x20 function: random float
+
+```ds
+const INT20_RANDOM_FLOAT: u8 						= 0x24;
+```
+
+@ INT20_REBOOT: The BIOS's int 0x20 function: reboot
+
+```ds
+const INT20_REBOOT: u8	 							= 0xE0;
+```
+
+@ INT30_DIRECT_PRINT_CHAR_TEXT_SINGLE: The BIOS's int 0x30 function: direct print char text single
+
+```ds
+const INT30_DIRECT_PRINT_CHAR_TEXT_SINGLE: u8 		= 0x01;
+```
+
+@ INT30_DIRECT_NEW_LINE_TEXT_SINGLE: The BIOS's int 0x30 function: direct new line text single
+
+```ds
+const INT30_DIRECT_NEW_LINE_TEXT_SINGLE: u8 		= 0x02;
+```
+
+@ INT30_DIRECT_PRINT_STRING_TEXT_SINGLE: The BIOS's int 0x30 function: direct print string text single
+
+```ds
+const INT30_DIRECT_PRINT_STRING_TEXT_SINGLE: u8 	= 0x03;
+```
+
+@ INT30_DIRECT_PRINT_INTEGER_TEXT_SINGLE: The BIOS's int 0x30 function: direct print integer text single
+
+```ds
+const INT30_DIRECT_PRINT_INTEGER_TEXT_SINGLE: u8 	= 0x04;
+```
+
+@ INT30_STORE_INTEGER_TEXT_SINGLE: The BIOS's int 0x30 function: store integer text single
+
+```ds
+const INT30_STORE_INTEGER_TEXT_SINGLE: u8 			= 0x05;
+```
+
+@ INT30_STORE_CHAR_TEXT_SINGLE: The BIOS's int 0x30 function: store char text single
+
+```ds
+const INT30_STORE_CHAR_TEXT_SINGLE: u8 				= 0x06;
+```
+
+@ INT30_PRINT_BUFFER_NO_FLUSH_TEXT_SINGLE: The BIOS's int 0x30 function: print buffer no flush text single
+
+```ds
+const INT30_PRINT_BUFFER_NO_FLUSH_TEXT_SINGLE: u8 	= 0x07;
+```
+
+@ INT30_PRINT_BUFFER_AND_FLUSH_TEXT_SINGLE: The BIOS's int 0x30 function: print buffer and flush text single
+
+```ds
+const INT30_PRINT_BUFFER_AND_FLUSH_TEXT_SINGLE: u8 	= 0x08;
+```
+
+@ INT30_FLUSH_BUFFER_TEXT_SINGLE: The BIOS's int 0x30 function: flush buffer text single
+
+```ds
+const INT30_FLUSH_BUFFER_TEXT_SINGLE: u8 			= 0x09;
+```
+
+@ INT30_STORE_STRING_TEXT_SINGLE: The BIOS's int 0x30 function: store string text single
+
+```ds
+const INT30_STORE_STRING_TEXT_SINGLE: u8 			= 0x0A;
+```
+
+@ INT30_INVERT_COLORS_TEXT_SINGLE: The BIOS's int 0x30 function: invert colors text single
+
+```ds
+const INT30_INVERT_COLORS_TEXT_SINGLE: u8 			= 0x0B;
+```
+
+@ INT30_PRINT_STRING_BUFFERED: The BIOS's int 0x30 function: print string buffered
+
+```ds
+const INT30_PRINT_STRING_BUFFERED: u8 				= 0x0C;
+```
+
+@ INT30_WRITE_VRAM_TEXT16: The BIOS's int 0x30 function: write vram text16
+
+```ds
+const INT30_WRITE_VRAM_TEXT16: u8 					= 0x21;
+```
+
+@ INT30_PRINT_STRING_TEXT16: The BIOS's int 0x30 function: print string text16
+
+```ds
+const INT30_PRINT_STRING_TEXT16: u8 				= 0x22;
+```
+
+@ INT30_PRINT_INTEGER_TEXT16: The BIOS's int 0x30 function: print integer text16
+
+```ds
+const INT30_PRINT_INTEGER_TEXT16: u8 				= 0x23;
+```
+
+@ INT30_CLEAR_SCREEN_TEXT16: The BIOS's int 0x30 function: clear screen text16
+
+```ds
+const INT30_CLEAR_SCREEN_TEXT16: u8 				= 0x24;
+```
+
+@ INT30_SCROLL_TEXT16: The BIOS's int 0x30 function: scroll text16
+
+```ds
+const INT30_SCROLL_TEXT16: u8 						= 0x25;
+```
+
+@ INT30_SWAP_BUFFERS_TEXT16: The BIOS's int 0x30 function: swap buffers text16
+
+```ds
+const INT30_SWAP_BUFFERS_TEXT16: u8 				= 0x26;
+```
+
+@ INT30_COPY_FRAME_TEXT16: The BIOS's int 0x30 function: copy frame text16
+
+```ds
+const INT30_COPY_FRAME_TEXT16: u8 					= 0x27;
+```
+
+@ INT30_COPY_FRAME_AND_SWAP_TEXT16: The BIOS's int 0x30 function: copy frame and swap text16
+
+```ds
+const INT30_COPY_FRAME_AND_SWAP_TEXT16: u8 			= 0x28;
+```
+
+@ INT30_SET_CUSTOM_PALETTE_TEXT16: The BIOS's int 0x30 function: set custom palette text16
+
+```ds
+const INT30_SET_CUSTOM_PALETTE_TEXT16: u8 			= 0x29;
+```
+
+@ INT30_SELECT_PALETTE_TEXT16: The BIOS's int 0x30 function: select palette text16
+
+```ds
+const INT30_SELECT_PALETTE_TEXT16: u8 				= 0x2A;
+```
+
+@ INT30_CLEAR_SCREEN: The BIOS's int 0x30 function: clear screen
+
+```ds
+const INT30_CLEAR_SCREEN: u8 						= 0xE0;
+```
+
+@ INT30_REFRESH_SCREEN: The BIOS's int 0x30 function: refresh screen
+
+```ds
+const INT30_REFRESH_SCREEN: u8 						= 0xE1;
+```
+
+@ dr::IntVectorStatus: An entry's status
+
+```ds
+const IntVectorStatus: struct {
+    var Enabled: u8                            = 0x01;
+    var UserCallable: u8                    = 0x02;    // int in user mode may call it (a system call)
+};
+```
+
+An entry's status: bits (0: disabled).
+
+@ dr::IntVectorEntry: An entry of the interrupt vector table
+
+```ds
+struct IntVectorEntry {
+};
+```
+
+The handler's address and its flags.
+
+@ dr::set_interrupt_vector_entry: The handler of interrupt code (null: disabled)
+
+```ds
+sub set_interrupt_vector_entry(var code: u8, var handler_addr: sub(), var user_callable: bool = false)
+```
+
+User_callable: user mode may raise it with int (a system call); otherwise that's a privileged instruction fault. Hardware interrupts and faults don't need it.
+
+@ dr::set_interrupt_user_callable: Lets user mode call an enabled interrupt (or not), keeping its handler
+
+```ds
+sub set_interrupt_user_callable(var code: u8, var user_callable: bool)
+```
+
+@ dr::clear_interrupt_vector_entry: No handler for a vector
+
+```ds
+inline sub clear_interrupt_vector_entry(var code: u8)
+```
+
+@ dr::enable_interrupts: Interrupts on
+
+```ds
+sub enable_interrupts()
+```
+
+Better in pairs with disable_interrupts, or as an `atomic` block.
+
+@ dr::disable_interrupts: Interrupts off
+
+```ds
+sub disable_interrupts()
+```
+
+@ dr::raise_interrupt: int: an interrupt, with a function number
+
+```ds
+sub raise_interrupt(var code: u8, var func: u8)
+sub raise_interrupt(var code: u8, var func: u8, var __r9: u32)
+sub raise_interrupt(var code: u8, var func: u8, var __r9: u32, var __r8: u32)
+sub raise_interrupt(var code: u8, var func: u8, var __r9: u32, var __r8: u32, var __r11: u32)
+```
+
+`function` goes in `R10`, and up to three more arguments in `R9`, `R8` and `R11`: how the BIOS's services are called.
