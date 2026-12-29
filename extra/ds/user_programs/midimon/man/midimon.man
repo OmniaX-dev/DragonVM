@@ -1,0 +1,15 @@
+name: midimon
+section: programs
+summary: Shows what a MIDI keyboard on the serial port plays
+aliases: midi
+---
+
+# Synopsis
+
+synopsis: midimon
+
+# What it does
+
+Shows the events of the MIDI device on the serial port as they come: notes on (with their velocity) and off, and the sustain, sostenuto and soft pedals. The machine file's `"serial"` needs the backend `"midi"`; `dtools midi-devices` lists the host's devices.
+
+Escape quits.

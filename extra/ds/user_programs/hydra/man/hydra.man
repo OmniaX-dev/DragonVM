@@ -1,0 +1,98 @@
+name: hydra
+section: programs
+summary: The text editor, with vim's modes
+aliases: vi, vim, editor, edit
+see: phoenix, cat
+---
+
+# Synopsis
+
+synopsis: hydra [<file>]
+
+# What it does
+
+hydra edits a text file, with vim's modes and the most used of vim's commands. If the file doesn't exist, the first save makes it.
+
+It starts in *command mode*, where keys are commands. `i` starts *insert mode*, where they're text, and Escape goes back. The status bar shows the mode, and the cursor is yellow in insert mode. A number before a command repeats it: `3dd`, `d2w`, `5j`.
+
+# To type
+
+| Key | |
+|---|---|
+| i, a | Before, after the cursor |
+| I, A | At the start, at the end of the line |
+| o, O | In a new line below, above |
+
+# To move
+
+| Key | |
+|---|---|
+| h j k l, arrows | Left, down, up, right |
+| w, b, e | The next word, the one before, the end of the word |
+| 0, ^, $ | The line's start, its first character that isn't a space, its end |
+| gg, G, 5G | The first line, the last one, line 5 |
+| /text, n, N | Searches, then the next one, the one before. Upper and lower case are different |
+| PgUp, PgDn | A page |
+
+# To change
+
+| Key | |
+|---|---|
+| x, X | Deletes the character there, the one before |
+| d, c, y with a movement | Deletes, changes (deletes, then insert mode), copies: `dw`, `c$`, `yG` |
+| dd, cc, yy | The same with whole lines |
+| D, C, S, s, Y | As `d$`, `c$`, `cc`, a character and insert mode, `yy` |
+| p, P | Pastes after, before the cursor. Whole lines go below, above |
+| J, r | Joins the next line, replaces a character |
+| u, Ctrl+R | Undoes, does it again |
+
+What `d`, `c` and `y` take goes to the clipboard, so other programs can paste it. `x`, `X` and `s` leave the clipboard alone.
+
+# Commands
+
+| Command | |
+|---|---|
+| `:w`, `:w path` | Saves. With a path: writes a copy there |
+| `:q`, `:q!` | Quits. With `!`, also when there are unsaved changes |
+| `:wq`, `:x` | Saves and quits. `:x` saves only if something changed |
+| `:e path`, `:e!` | Opens another file. Reads this one again, without the changes |
+| `:42`, `:$` | Goes to a line, to the last one |
+| `:set line_numbers=false` | Changes a setting until hydra ends |
+
+# In both modes
+
+| Key | |
+|---|---|
+| Ctrl+S, Ctrl+Shift+S | Saves. With Shift, or without a path yet, it asks for one, and that's the file being edited from then on |
+| Ctrl+V | Pastes at the cursor, as if it was typed |
+| Ctrl+Q | Quits (twice when there are unsaved changes) |
+| Ctrl+O | A new line below |
+| Ctrl+Left, Ctrl+Right, Ctrl+Backspace, Ctrl+Delete | A word at a time |
+| Home, End | The line's start and end. With Ctrl: the text's |
+
+While hydra asks for a path, Return saves and Escape cancels. It asks before replacing another file.
+
+# Settings
+
+hydra reads them when it starts, from `~/config/hydra/settings.txt`: one a line, `#` for comments. Without the file, or for what isn't in it, the defaults count.
+
+```text
+# hydra's settings
+line_numbers = false
+```
+
+| Setting | Default | |
+|---|---|---|
+| `line_numbers` | `true` | The number of each line, before it |
+| `syntax` | `true` | Colors for code, from the file's extension: lumen's language files |
+| `colors` | `dark` | lumen's color scheme: `dark`, `light`, `green`, or one of yours in `~/config/lumen/schemes` |
+
+`:set name=value` changes one until hydra ends, and doesn't write to the file. If something in the file is wrong, hydra skips it and says which line it is.
+
+::: How it saves
+A save writes to `.hydra-save` in the same directory, which then takes the file's place: if the disk is full, the old file is still there. A file with several names (`ln`) is written directly, so they all stay the same file. The last line always gets a newline. Files with a 0 byte in them aren't text, and hydra doesn't open them.
+:::
+
+::: What vim has and this doesn't
+Visual mode, registers, macros, `.`, `:s`, and settings of vim's own.
+:::

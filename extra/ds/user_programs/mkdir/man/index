@@ -1,0 +1,7 @@
+p	mkdir	mkdir.man		programs	Makes directories
+a	md	mkdir.man		programs	Makes directories
+h	Synopsis	mkdir.man	synopsis	programs	Makes directories
+h	What it does	mkdir.man	what-it-does	programs	Makes directories
+h	Options	mkdir.man	options	programs	Makes directories
+h	Exit codes	mkdir.man	exit-codes	programs	Makes directories
+h	Examples	mkdir.man	examples	programs	Makes directories

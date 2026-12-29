@@ -1,0 +1,37 @@
+name: fetch
+section: programs
+summary: Downloads files from the web
+aliases: wget, curl, download
+see: ping, arc
+---
+
+# Synopsis
+
+synopsis: fetch [-q] [-O <file>] [-P <dir>] <url>...
+
+# What it does
+
+`fetch` downloads each URL into the working directory, with the name the URL ends with, as `wget` does. A name that is there already isn't replaced: the new file is `<name>.1`, `.2`, ... While it works, it shows how much has come. The messages go to stderr, so that stdout is only the file.
+
+It needs the network in the machine file: `"network": { "mode": "on" }`, and `allow` there says what may be reached. The network card does HTTP and HTTPS.
+
+# Options
+
+-O <file>
+    Into this file, which is replaced. `-` is stdout: `fetch -q -O - <url> | cat`.
+-P <dir>
+    Into this directory.
+-q
+    Says nothing but errors.
+
+# Exit codes
+
+0 when everything came, otherwise the last error's code. 2 for wrong options.
+
+# Examples
+
+```sh
+fetch https://example.com/notes.txt
+fetch -P /home/dragon/docs https://example.com/a.txt https://example.com/b.txt
+fetch -q -O - https://example.com | cat
+```

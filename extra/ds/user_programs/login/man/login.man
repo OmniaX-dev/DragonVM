@@ -1,0 +1,41 @@
+name: login
+section: programs
+summary: Asks who uses the system, and starts their shell
+aliases: login.cfg, /etc/login.cfg
+see: sudo, su, user, passwd, dinit
+---
+
+# Synopsis
+
+synopsis: login [--auto]
+
+# What it does
+
+[[dinit]] starts `login` as root, and again each time it ends. It asks for a name and a password, with a `*` for each character typed; a wrong one makes it wait a moment before it asks again. Then it becomes the user, and that can't be undone:
+
+1. It sets the groups that `/etc/group` lists the user in, then the user's uid and gid.
+2. It goes to the user's home, and sets `HOME`, `USER`, `LOGNAME` and `SHELL`.
+3. It runs `/etc/login.cfg`'s `PROGRAM`, or else the user's shell from `/etc/passwd` (`/bin/wingsh`).
+
+When that ends (`exit` in the shell), login ends too, and dinit starts another, which asks: that's how you change users.
+
+A user without a line in `/etc/shadow`, or with a `!` there, can't log in by typing a password. An empty one in `/etc/shadow` takes an empty password: just Return.
+
+# Options
+
+--auto
+    Logs in `/etc/login.cfg`'s `AUTOLOGIN` user without asking, if it names one; otherwise it asks. dinit uses it the first time, at the start of the machine.
+
+# /etc/login.cfg {#login.cfg}
+
+```text
+# /etc/login.cfg
+AUTOLOGIN=dragon        # logged in at the start, without a password (off: login asks)
+#PROGRAM=/bin/wingsh    # what a user gets, instead of their shell in /etc/passwd
+```
+
+`sudo user autologin <name>` (or `off`) changes `AUTOLOGIN`. The kernel's package brings one with `AUTOLOGIN=root`; `install` sets it to the first user.
+
+# Exit codes
+
+The exit code of the user's program; 1 when login isn't root, or `/etc/passwd` can't be read.

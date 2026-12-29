@@ -130,6 +130,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsBios.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsMan.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
@@ -255,6 +256,7 @@ list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsBios.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsMan.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp

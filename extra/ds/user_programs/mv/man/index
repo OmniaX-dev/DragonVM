@@ -1,0 +1,8 @@
+p	mv	mv.man		programs	Moves files and directories, or gives them another name
+a	move	mv.man		programs	Moves files and directories, or gives them another name
+a	rename	mv.man		programs	Moves files and directories, or gives them another name
+h	Synopsis	mv.man	synopsis	programs	Moves files and directories, or gives them another name
+h	What it does	mv.man	what-it-does	programs	Moves files and directories, or gives them another name
+h	Options	mv.man	options	programs	Moves files and directories, or gives them another name
+h	Exit codes	mv.man	exit-codes	programs	Moves files and directories, or gives them another name
+h	Examples	mv.man	examples	programs	Moves files and directories, or gives them another name

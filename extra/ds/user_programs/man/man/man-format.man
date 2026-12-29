@@ -1,0 +1,121 @@
+name: man-format
+section: files
+summary: How a man page is written: the .man format
+aliases: man-pages, .man
+see: man, arc-package
+---
+
+# The format
+
+A man page is a text file, `<name>.man`, in plain ASCII. It starts with a header of `key: value` lines, which ends with a line `---`, and the page itself comes after it:
+
+```text
+name: ls
+section: programs
+summary: Shows what is in a directory
+aliases: dir
+see: cp, mv, chmod
+---
+# What it does
+...
+```
+
+| Key | |
+|---|---|
+| `name` | What `man` finds it by. Letters, digits, and `_ - : . / +`. Each name is on one page only |
+| `section` | `programs`, `language`, `library`, `system`, `calls` or `files` |
+| `summary` | One line: what `man -k` and the browser's lists show |
+| `aliases` | Other names that find it, separated by commas (optional) |
+| `see` | Pages to read next, separated by commas: the *See also* at the end (optional) |
+
+A header line that starts with `#` is a comment.
+
+# The page
+
+## Text
+
+A paragraph is lines that follow one another; an empty line ends it. `man` wraps it to the screen's width, so the lines in the file can be as long as you like. In the text:
+
+| | |
+|---|---|
+| `` `code` `` | A name, a value, something typed. It ends on the line it starts on |
+| `*words*` | Emphasis |
+| `**words**` | Stronger |
+| `[[ls]]` | A link to another page, by its name, an alias or an entry |
+| `[[ls#-l]]`, `[[#examples]]` | To a place in a page (its heading, entry or option), or in this one |
+| `[[std::fs::read\|read]]` | A link with a text of its own |
+| `\` | The character after it is just a character: `` \` ``, `\*`, `\[` |
+
+## Headings
+
+`#`, `##` and `###`, and a space. They make the page's outline, and each is a place that a link can name: its letters and digits in lower case, with `-` for everything else (`## Exit codes` is `#exit-codes`). Give it another with `{#name}` at its end: `## What -l shows {#long}`.
+
+## Lists, tables, notes
+
+```text
+- an item
+  more of the same item, indented
+1. a numbered one
+
+| Key | What it does |
+|---|---|
+| Ctrl+C | Copies |
+
+> A note: shown apart from the text.
+```
+
+Every row of a table has as many cells as its first, and ends with `|`. A `|` in a cell is written `\|`, in `code` too (as in GitHub's tables). Elsewhere, in code, every character is itself.
+
+## Code
+
+Between two lines of three backticks. The first may name its language: `ds` (DScript), `sh` (wingsh) or `text`. DScript and wingsh are colored as the editors color them.
+
+## Commands
+
+What makes a program's page more than text.
+
+**A synopsis** shows how the program is called:
+
+```text
+synopsis: ls [-l] [-a] [<path>...]
+synopsis: ls --help
+```
+
+The first word is the program. `-x` and `--word` are options, and each one links to its description below; `<name>` is something you give; `[...]` may be left out; `...` may be repeated; `|` is one or the other. Each gets its own color.
+
+**Options** are described each in a line that starts with `-`, followed by lines indented by at least two spaces:
+
+```text
+-l, --long
+    Shows the owner, the group, the size and the permissions.
+-n <count>
+    Stops after count lines.
+```
+
+The option's first word is its place in the page: `[[ls#-l]]`.
+
+## Entries
+
+A library's page describes many names. Each has a line `@ <name>: <summary>`, and what follows (its signature, in a code block, and the text) belongs to it until the next entry or heading:
+
+````text
+@ std::fs::read_text: The whole file, as text
+
+```ds
+sub read_text(var path: const ref std::String, var out: ref std::String) -> i32
+```
+
+0, or an error of `std::FsErrors`.
+````
+
+`man std::fs::read_text` opens that page there, and `[[std::fs::read_text]]` links to it. An entry's name is a name like a page's, and is unique the same way.
+
+# In a package
+
+The pages are in a folder `man` next to the package's `package.txt`, and the package installs it:
+
+```text
+install: ls/man -> /share/man/ls
+```
+
+The build checks them, copies them to `ds-out/release/man/<package>`, writes the folder's `index` for `man` (`dtools man-index`), and puts both on the disk. `dtools man-check` checks every package's pages together: the format, and that every link and every *see* leads somewhere. Every package has pages.

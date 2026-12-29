@@ -1,0 +1,50 @@
+name: drake
+section: programs
+summary: Makes Drake's boot menu, and the BIOS's list of boot loaders
+aliases: boot.cfg, menu.cfg
+see: disk, install, arc, flash
+---
+
+# Synopsis
+
+synopsis: drake -u [-r <root>] [-q]
+synopsis: drake -i [<partition>] [-q]
+synopsis: drake -l
+
+# What it does
+
+Drake is DragonOS's boot loader: the BIOS starts it, and it shows a menu of systems and kernels, then loads the one chosen. The `drake` program writes its files.
+
+# Options
+
+-u
+    Looks at all the disks and writes `/boot/drake/menu.cfg`. `arc` does it after it installed a new kernel or Drake, and so does `install`.
+-r <root>
+    With `-u`: for the system whose root is mounted there, not this one: `drake -u -r /mnt/new`.
+-i
+    Puts this system's Drake first in `/init/boot.cfg`, on the init partition of its disk; or that of the system in the partition given (`drake -i disk1p2`). The other boot loaders stay after it.
+-l
+    Shows both lists, and `custom.cfg`.
+-q
+    Says nothing unless something goes wrong.
+
+# The menu
+
+The menu has the system's own kernels first, then those of the other partitions with the *boot* flag, in the order of the disks:
+
+- for each DFS partition, the kernel in `/boot/kernels` that `/boot/kernels/default` names, and `/boot/kernel0` (a DRX, or a raw one);
+- each partition that isn't DFS but has the boot header.
+
+Entries of your own, and older kernels, go in `/boot/drake/custom.cfg`, which `drake -u` never changes. The settings, like the countdown, are in `/boot/drake/config.cfg`.
+
+# The list of boot loaders
+
+The BIOS reads `/init/boot.cfg` on the disk's *init* partition and starts the first loader in it, unless the CMOS's `BootEntry` says another. `drake -i` needs the partition to have a uid (`disk uid`), and Drake in `/boot/drake` (`sudo arc -i drake`).
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Written (or shown) |
+| 1 | Something couldn't be read or written, no init partition, no uid |
+| 2 | Wrong options |

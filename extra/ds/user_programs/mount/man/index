@@ -1,0 +1,10 @@
+p	mount	mount.man		programs	Shows the file systems, and puts another one at a directory
+a	fstab	mount.man		programs	Shows the file systems, and puts another one at a directory
+a	/etc/fstab	mount.man		programs	Shows the file systems, and puts another one at a directory
+h	Synopsis	mount.man	synopsis	programs	Shows the file systems, and puts another one at a directory
+h	What it does	mount.man	what-it-does	programs	Shows the file systems, and puts another one at a directory
+h	Sources	mount.man	sources	programs	Shows the file systems, and puts another one at a directory
+h	Options	mount.man	options	programs	Shows the file systems, and puts another one at a directory
+h	/etc/fstab	mount.man	fstab	programs	Shows the file systems, and puts another one at a directory
+h	Exit codes	mount.man	exit-codes	programs	Shows the file systems, and puts another one at a directory
+h	Examples	mount.man	examples	programs	Shows the file systems, and puts another one at a directory

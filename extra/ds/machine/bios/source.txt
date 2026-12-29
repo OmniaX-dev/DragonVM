@@ -6,3 +6,4 @@ build-depends: dsc, dragon-sdk
 install: machine/bios
 build: dsc machine/bios/entry.ds -o bios.bin -O --raw --load 0x0 --rom --arch dragon1
 result: bios.bin -> /boot/firmware/bios.bin
+result: machine/bios/man -> /share/man/bios

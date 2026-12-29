@@ -1,0 +1,158 @@
+name: arc
+section: programs
+summary: The package manager: installs programs and libraries, and keeps them up to date
+aliases: arcane, packages, pacman, apt
+see: arc-package, dsc, drake
+---
+
+# Synopsis
+
+synopsis: sudo arc -i|-r|-u <name>... [-y | -n]
+synopsis: sudo arc -U [-y | -n]
+synopsis: arc -s [<text>...]
+synopsis: arc -l|-q|-d|-w|-f|-c [<name>...]
+synopsis: arc -o <path>...
+synopsis: arc -g <name> [<folder>]
+synopsis: sudo arc --add-url <url>
+
+# What it does
+
+Arcane is DragonOS's package manager, and `arc` is its program. It gets programs and libraries from a repository, with everything they need, and keeps all of it up to date. `arc` shows what will change before it asks.
+
+DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and others can be added. The machine needs the network; without it, a repository can be a folder too, for example in the shared folder: `arc --add-url /mnt/host/myrepo`.
+
+Everything that changes what is installed, or the repositories, needs root: `sudo arc -i snake`. Searching and looking is anyone's, and so is `-g`, whose files are then yours.
+
+# Changing what's installed {#changing}
+
+-i, --install <name>...
+    Installs packages, or groups. `snake=1.2` is the newest 1.2.
+-r, --remove <name>...
+    Removes them. If other packages need one of them, it asks whether those go too; then it offers to remove what was only there for them. `kernel`, `drake`, `arc`, `dinit`, `wingsh` and the libraries they need are never removed.
+-u, --update <name>...
+    Updates these.
+-U, --update-all
+    Updates everything.
+--orphans
+    Removes what was only needed by others, and isn't any more.
+-y, --yes
+    Yes to every question.
+-n, --no
+    No to every question: `arc -U -n` shows the updates there are, and changes nothing.
+--again
+    With `-i`: also if it's installed already, to repair it.
+--source
+    With `-i` or `-u`: builds them here, from their source packages.
+--with <a,b>
+    With `-i` or `-u`: a source package's options on (and builds it).
+--without <a,b>
+    The same, off.
+
+# Looking
+
+-s, --search [<text>...]
+    Searches names and summaries, also with a typing mistake or with letters left out. Without a text: everything there is.
+-l, --list [<name>...]
+    What is installed.
+-q, --info <name>...
+    Everything about a package: its version, arch, size, what it needs, its options, whether it was built here.
+-d, --depends <name>...
+    What it needs, as a tree.
+-w, --needed-by <name>...
+    The other way round: what needs it.
+-f, --files [<name>...]
+    Its files.
+-o, --owner <path>...
+    Which package a file belongs to.
+-c, --check [<name>...]
+    Whether the files are still what was installed, and whether everything they need is there.
+-g, --get-source <name> [<folder>]
+    Only unpacks its source package, into `<folder>/<name>-<version>` (`.` without one), and shows how it's built. The description is at the top, as `source.txt`: [[phoenix]] builds the folder with it.
+
+# Repositories
+
+--add-url <url>
+    Adds one. It must be a repository, with a good signature.
+--remove-url <url>
+    Forgets it. What was installed from it stays.
+--urls
+    Lists them.
+
+`--add-url` shows the **fingerprint** of the repository's key. Compare it with the one its owner tells you: from then on, `arc` only accepts what is signed with this key. A server that was broken into, or somebody between you and the server, can't give you changed packages, or hide updates by showing you an old index.
+
+If two repositories have the same package, the first one counts. Updates come from the repository that a package was installed from.
+
+# The kernel
+
+The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. Besides it, two stay: the one it replaces, and the one that is running. Older ones are removed; `arc -f kernel` shows which there are. A kernel you put there yourself, with a name of your own (`0.9.0-mod`), is never removed.
+
+After the update, `arc` runs `drake -u`, so the boot menu has what's there now. Drake itself is the package `drake`, updated the same way.
+
+```sh
+sudo arc -i kernel=0.1.0      # back to an older one, also as the one Drake starts
+```
+
+# Building from source {#source}
+
+Every package in a repository can also come as a source package: its DScript sources, and how to build them. `arc` builds it with [[dsc]], so the machine needs the host call service `dsc`, and the package `dsc`.
+
+```sh
+sudo arc -i --source snake       # built here, instead of the binary
+sudo arc -i snake --with wrap    # with an option (and so from its source)
+arc -q snake                     # its options, and whether it was built here
+arc -g lumen                     # only the sources, in ./lumen-0.2.0-1
+```
+
+A source package can have **options**, which `arc -q` lists with what they do. Each one that's on is defined for `dsc` with its name in capitals (`-D WRAP`). An option may need another package, which is only installed when the option is on.
+
+`arc -i` takes the binary when there is one. It builds from source with `--source`, `--with` or `--without`, when there's only the source package, and for a package that was built here before: `arc -u` and `arc -U` build it again, with the options it had. To go back to the binary, `arc -r` it and `arc -i` it.
+
+1. It installs the binaries of the change first, so also what building needs.
+2. It unpacks the source package into `/arc/build/<name>`, and runs its build commands there, with what they write in `build.log`.
+3. It installs what they made like any package's files.
+
+If a command fails, `arc` shows the end of the log, and the folder stays, to look at. Nothing of that package is installed.
+
+::: Groups
+A group is a name for several packages. `arc -i games` installs what's in it, `arc -r games` removes it. When a new package is added to the group later, `arc -U` installs it too. One that you removed doesn't come back.
+:::
+
+::: When something can't be updated
+A program only starts with exactly the library interface it was built with. So when a library gets a new one, `arc` updates all the programs that use it along with it. If one of them hasn't been built again yet, the library and everything that needs the new one wait, and a note says for which program. Programs that are running during the update go on with the old library.
+:::
+
+::: Settings
+A file in `/etc` that you changed is never replaced or removed: the package's new one is put next to it, with `.new` at the end of its name. The same for a package's settings elsewhere, which its description lists in `config:`.
+:::
+
+::: If the machine is closed in the middle
+The system is either the old one or the new one, whatever the moment. `arc` first writes all the new files to `/arc/stage`, then in one step the list of what to do with them, `/arc/pending`. Only then it starts to replace files. If it's interrupted after that, [[dinit]] runs `arc --finish` at the next start, and the rest of the list is done, with the packages' `after:` commands.
+:::
+
+# The files in /arc {#files}
+
+| | |
+|---|---|
+| `/arc/repos` | The repositories, with their names and keys |
+| `/arc/installed/<name>` | A package: what the index said about it, then `reason:` (`asked`, or `needed`), `repo:`, and a `path:` for each file, with its SHA-256. One built here has `built: yes` and `options:` |
+| `/arc/groups` | The groups, with what was in them when they were installed |
+| `/arc/cache` | The last good index of each repository, and downloads |
+| `/arc/stage`, `/arc/pending` | A change that's being made |
+| `/arc/build/<name>` | A source package that's being built, or one that failed |
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Done, or nothing to do |
+| 1 | Something went wrong, or the answer was no |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+arc -s game                 # what is there?
+sudo arc -i snake midimon   # install
+sudo arc -U                 # update everything
+arc -o /bin/ls              # whose file is it?
+```

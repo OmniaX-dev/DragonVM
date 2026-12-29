@@ -1,0 +1,57 @@
+name: flash
+section: programs
+summary: Puts a new BIOS in the machine
+aliases: bios-flash
+see: bios, reboot, sudo
+---
+
+# Synopsis
+
+synopsis: sudo flash <image> [--no-screen]
+synopsis: flash --status
+synopsis: sudo flash --cancel
+
+# What it does
+
+`flash` stages a new BIOS: the host checks the image (at most 16 MiB, made for address 0, not a program, a library or an archive) and keeps it next to the machine's ROM. The machine flashes it the next time it starts or is reset (`sudo reboot`), with the BIOS's flash screen in yellow on blue. Only root flashes.
+
+Before it stages one, `flash` keeps the machine's BIOS as it is now in `/boot/firmware/backup.bin` (and the one that was there in `backup.old.bin`), so `sudo flash /boot/firmware/backup.bin` goes back. The host keeps the old ROM too, as `<rom>.old`.
+
+The bios package puts its newest image in `/boot/firmware/bios.bin`, and says how to flash it after an update.
+
+# Options
+
+--no-screen
+    Flashes without the flash screen.
+--status
+    Whether a BIOS is waiting for the next start.
+--cancel
+    Not after all: the staged image is thrown away.
+--notice
+    What the bios package's install says (arc runs it).
+
+# What the machine needs
+
+The host's `dtools` does the work, through the host call device. The machine file needs a `"bios"` of its own, and:
+
+```json
+"host_call": { "services": ["dtools"], "flash_bios": true }
+```
+
+Without it, `flash` says so and does nothing.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Staged, cancelled, or shown |
+| 1 | A broken image, the machine doesn't allow it, or not root |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+sudo flash /boot/firmware/bios.bin
+sudo reboot
+sudo flash /boot/firmware/backup.bin     # the one before
+```

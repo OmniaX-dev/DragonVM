@@ -24,6 +24,10 @@ whoami
 chown
 chgrp
 
+# The manual: man, and its browser (dcurses)
+dcurses
+man
+
 # The shell, and tools for the system
 wingsh
 arc

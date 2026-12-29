@@ -1,0 +1,7 @@
+p	ls	ls.man		programs	Shows what is in a directory
+a	dir	ls.man		programs	Shows what is in a directory
+h	Synopsis	ls.man	synopsis	programs	Shows what is in a directory
+h	What it does	ls.man	what-it-does	programs	Shows what is in a directory
+h	Options	ls.man	options	programs	Shows what is in a directory
+h	Exit codes	ls.man	exit-codes	programs	Shows what is in a directory
+h	Examples	ls.man	examples	programs	Shows what is in a directory

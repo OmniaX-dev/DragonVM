@@ -1,0 +1,22 @@
+name: snake
+section: programs
+summary: The game: a snake that grows
+aliases: game
+see: palette, dcdemo
+---
+
+# Synopsis
+
+synopsis: snake
+
+# What it does
+
+The snake moves by itself, and grows each time it eats. It must not hit itself. Every few pieces of food it reaches the next level, and gets faster. The menu starts a new game or shows the score board: each game's score, level, length and date, kept in `/home/snake/score.txt`.
+
+| Key | |
+|---|---|
+| Arrows | Where the snake goes; in the menu, chooses |
+| Return | Starts what the menu has chosen |
+| Escape | A menu in the game (go on, or leave it); in the main menu, the end |
+
+It's also an example: menus, animation, and `std::video::Console`, in `extra/ds/user_programs/snake`.

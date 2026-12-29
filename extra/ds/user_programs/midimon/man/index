@@ -1,0 +1,4 @@
+p	midimon	midimon.man		programs	Shows what a MIDI keyboard on the serial port plays
+a	midi	midimon.man		programs	Shows what a MIDI keyboard on the serial port plays
+h	Synopsis	midimon.man	synopsis	programs	Shows what a MIDI keyboard on the serial port plays
+h	What it does	midimon.man	what-it-does	programs	Shows what a MIDI keyboard on the serial port plays

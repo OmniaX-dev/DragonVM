@@ -1,0 +1,8 @@
+p	flash	flash.man		programs	Puts a new BIOS in the machine
+a	bios-flash	flash.man		programs	Puts a new BIOS in the machine
+h	Synopsis	flash.man	synopsis	programs	Puts a new BIOS in the machine
+h	What it does	flash.man	what-it-does	programs	Puts a new BIOS in the machine
+h	Options	flash.man	options	programs	Puts a new BIOS in the machine
+h	What the machine needs	flash.man	what-the-machine-needs	programs	Puts a new BIOS in the machine
+h	Exit codes	flash.man	exit-codes	programs	Puts a new BIOS in the machine
+h	Examples	flash.man	examples	programs	Puts a new BIOS in the machine

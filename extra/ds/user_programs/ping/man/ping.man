@@ -1,0 +1,33 @@
+name: ping
+section: programs
+summary: Whether a web server answers, and how fast
+see: fetch
+---
+
+# Synopsis
+
+synopsis: ping [-c <count>] [-i <milliseconds>] <host or url>
+
+# What it does
+
+`ping` asks a web server 4 times, once a second, and shows how long each answer took, then a summary. The network card only does HTTP and HTTPS, so this isn't the ICMP echo of other systems: each one is a HEAD request, the headers only. Any answer counts, also an error like 404: the server is there.
+
+The first one takes longer (the name, the connection, TLS); the later ones use the same connection when the server keeps it open. The times are exact to about 10 ms, the kernel's timer.
+
+# Options
+
+-c <count>
+    This many; 0 is until Ctrl+F2.
+-i <milliseconds>
+    This long between one and the next.
+
+# Exit codes
+
+0 if a server answered, otherwise the last error's code. 2 for wrong options.
+
+# Examples
+
+```sh
+ping example.com
+ping -c 10 -i 200 https://example.com
+```

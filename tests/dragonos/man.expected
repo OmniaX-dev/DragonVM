@@ -1,0 +1,124 @@
+whoami  (programs)
+The name of the user this process is
+--------------------------------------------------------------------------------
+
+Synopsis
+========
+
+    whoami
+
+What it does
+============
+
+    Prints the name of the effective user: who the permissions are checked for.
+    Under sudo, that's root. The same as id -un. A uid without a name is printed
+    as its number.
+
+Examples
+========
+
+    sh
+    whoami          # dragon
+    sudo whoami     # root
+
+See also
+========
+
+    id, sudo
+
+0
+Examples
+========
+
+    sh
+    whoami          # dragon
+    sudo whoami     # root
+
+See also
+========
+
+    id, sudo
+
+/share/man/ls/ls.man
+/share/man/cat/cat.man
+/share/man/sudo/sudo.man
+user > user password        (programs) Lists, adds, removes and changes users
+passwd                      (programs) Changes a password
+su                          (programs) Becomes another user, with their password
+arc-package                 (files) A package's description: package.txt and source.txt, for dtools repo
+man-format                  (files) How a man page is written: the .man format
+man: no page for nothere (man -k looks for words)
+1
+man: ls has no nowhere
+1
+man: nosection isn't a section: programs, language, library, system, calls or files
+2
+  user autologin
+
+    Who logs in at the start. Sets AUTOLOGIN in /etc/login.cfg; off takes it
+    away, and login asks.
+
+The files in /etc
+=================
+
+    Lines of fields separated by :; a line that starts with # is a comment. All
+    but /etc/shadow are anyone's to read; only root changes them.
+
+    File            A line
+    --------------  -----------------------------  -----------------------------
+    /etc/passwd     name:uid:gid:full              The users:
+                    name:home:shell                root:0:0:Root:/root:/bin/wing
+                                                   sh
+
+    /etc/group      name:gid:member,member         The groups. A user's own
+                                                   group (its gid in passwd)
+                                                   needs no members
+
+    /etc/shadow     name:password                  0600.
+                                                   sha256$1000$<salt>$<hash>;
+                                                   empty: none; !: locked.
+                                                   Without a line, nobody logs
+                                                   in with a password
+
+    /etc/sudoers    user <name> [nopasswd], group  Who may use sudo
+                    <name> [nopasswd]
+
+    /etc/login.cfg  NAME=value                     AUTOLOGIN and PROGRAM: login
+
+    Users from 1000 up are people. A user's home is /home/<name> (root's is
+    /root), and their programs' settings are in config there:
+    ~/config/wingsh/config.w.
+
+    The kernel package brings all of them but /etc/shadow, with root as the only
+    user, locked; an /etc file that was changed is never replaced by arc.
+    install adds the first user.
+
+Exit codes
+==========
+
+    0  Done
+
+    1  Not root, no such user or group, a name that is taken, or a file in /etc
+       that can't be written
+
+    2  Wrong options
+
+Examples
+========
+
+    sh
+    user list
+    user info
+    sudo user add alice --full "Alice B." --sudo
+    sudo user groups alice +users
+    sudo user password alice --lock
+    sudo user remove alice --home
+    sudo user autologin off
+
+See also
+========
+
+    passwd, login, sudo, id, chown
+
+every page is listed
+done

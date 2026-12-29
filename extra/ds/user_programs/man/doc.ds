@@ -1,0 +1,880 @@
+// doc.ds - a man page (the .man format: man/man-format.man) laid out for a width: lines of characters, each with
+// its style (Styles), and where the links, the anchors and the headings are. The pager, the browser and the
+// printing all show a Doc; only the colors differ (view.ds, print.ds).
+#import("libstd")
+#import("lumen")
+
+// What a character is. The code of a block: CodeKinds + lumen's kind.
+const Styles: struct {
+	var Text: u8 = 0;
+	var Dim: u8 = 1;
+	var Heading1: u8 = 2;
+	var Heading2: u8 = 3;
+	var Heading3: u8 = 4;
+	var Code: u8 = 5;				// `code`, and a block without a language
+	var Emphasis: u8 = 6;
+	var Strong: u8 = 7;
+	var Link: u8 = 8;
+	var Program: u8 = 9;			// a synopsis's first word
+	var Option: u8 = 10;			// -l, --long
+	var Placeholder: u8 = 11;		// <path>
+	var Punctuation: u8 = 12;		// [ ] | ... of a synopsis
+	var Bar: u8 = 13;				// a note's line at its left
+	var TableHead: u8 = 14;
+	var Entry: u8 = 15;				// @ std::fs::read
+	var Title: u8 = 16;				// the page's name, at the top
+	var CodeKinds: u8 = 32;
+};
+const LineFlags: struct {
+	var Code: u8 = 1;				// in a code block: it has a background
+};
+
+struct DocLine {
+	var text: std::String;
+	var styles: std::Vector<u8>;
+	var flags: u8 = 0;
+};
+// Columns x0 to x1 (not included) of a line lead to target: "ls", "ls#-l", "#examples", or "!copy N"
+// (code block N's text, to the clipboard).
+struct DocLink {
+	var line: i32 = 0;
+	var x0: i32 = 0;
+	var x1: i32 = 0;
+	var target: std::String;
+};
+// A place in the page: a heading (level 1 to 3: the outline), an option or an entry (level 0).
+struct DocMark {
+	var name: std::String;
+	var title: std::String;
+	var line: i32 = 0;
+	var level: i32 = 0;
+};
+
+// Text with a style (and a link: an index of Span's targets, or -1) for each character: what wrap breaks into lines.
+struct Span {
+	var chars: std::String;
+	var styles: std::Vector<u8>;
+	var links: std::Vector<i32>;
+	sub add(var c: u8, var style: u8, var link: i32 = -1) {
+		this->chars.addChar(c);
+		this->styles.push(style);
+		this->links.push(link);
+	}
+	sub add_text(var text: const ref std::String, var style: u8, var link: i32 = -1) {
+		for (var i: u32 = 0; i < text.len(); i++)
+			this->add(text.at(i), style, link);
+	}
+	readonly inline sub len() -> i32 { return cast<i32>(this->chars.len()); }
+};
+
+namespace __internal {
+	inline sub is_space(var c: u8) -> bool { return c == ' ' or c == '\t'; }
+	inline sub is_alnum(var c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9'); }
+	sub indent_of(var line: const ref std::String) -> i32 {
+		var n: u32 = 0;
+		while (n < line.len() and is_space(line.at(n)))
+			n++;
+		return cast<i32>(n);
+	}
+	// A `code` span that starts at i (a run of backticks): the index after the run that closes it, or -1.
+	sub code_end(var line: const ref std::String, var i: i32) -> i32 {
+		var n: i32 = cast<i32>(line.len());
+		var k: i32 = 0;
+		while (i + k < n and line.at(cast<u32>(i + k)) == '`') k++;
+		var j: i32 = i + k;
+		while (j < n) {
+			if (line.at(cast<u32>(j)) != '`') { j++; continue; }
+			var r: i32 = 0;
+			while (j + r < n and line.at(cast<u32>(j + r)) == '`') r++;
+			if (r == k) return j + r;
+			j += r;
+		}
+		return -1;
+	}
+	// As dtools man-check says: a line starting with -x or --word.
+	sub is_option_term(var line: const ref std::String) -> bool {
+		if (line.len() < 2 or line.at(0) != '-')
+			return false;
+		var c: u8 = line.at(1);
+		if (is_alnum(c) or c == '?')
+			return true;
+		return c == '-' and line.len() >= 3 and is_alnum(line.at(2));
+	}
+	sub option_anchor(var line: const ref std::String) -> std::String {
+		var end: u32 = 0;
+		while (end < line.len() and line.at(end) != ' ' and line.at(end) != ',' and line.at(end) != '=' and line.at(end) != '\t')
+			end++;
+		return line.new_substr(0, cast<i32>(end));
+	}
+	sub slug(var text: const ref std::String) -> std::String {
+		var out: std::String;
+		for (var i: u32 = 0; i < text.len(); i++) {
+			var c: u8 = text.at(i);
+			if (is_alnum(c))
+				out.addChar(c >= 'A' and c <= 'Z' ? c + 32 : c);
+			else if (not out.empty() and out.at(out.len() - 1) != '-')
+				out.addChar('-');
+		}
+		while (not out.empty() and out.at(out.len() - 1) == '-')
+			out.substr(0, cast<i32>(out.len()) - 1);
+		return out;
+	}
+	sub is_list_item(var line: const ref std::String, var marker: ref i32) -> bool {
+		var t: std::String = line.new_trim();
+		if (t.startsWith("- ") or t.startsWith("* ")) { marker = 2; return true; }
+		var n: u32 = 0;
+		while (n < t.len() and t.at(n) >= '0' and t.at(n) <= '9') n++;
+		if (n > 0 and n + 1 < t.len() and t.at(n) == '.' and t.at(n + 1) == ' ') { marker = cast<i32>(n) + 2; return true; }
+		return false;
+	}
+	sub is_rule_row(var line: const ref std::String) -> bool {
+		for (var i: u32 = 0; i < line.len(); i++) {
+			var c: u8 = line.at(i);
+			if (c != '|' and c != '-' and c != ':' and c != ' ')
+				return false;
+		}
+		return true;
+	}
+	// A table row's cells (between its | that aren't in code or after a \).
+	sub cells_of(var line: const ref std::String) -> std::Vector<std::String> {
+		var out: std::Vector<std::String>;
+		var cell: std::String;
+		var n: i32 = cast<i32>(line.len());
+		var started: bool = false;
+		var i: i32 = 0;
+		while (i < n) {
+			var c: u8 = line.at(cast<u32>(i));
+			if (c == '\\' and i + 1 < n) {
+				if (line.at(cast<u32>(i + 1)) != '|') cell.addChar(c);
+				cell.addChar(line.at(cast<u32>(i + 1)));
+				i += 2;
+				continue;
+			}
+			if (c == '`') {
+				var e: i32 = code_end(line, i);
+				if (e < 0) e = n;
+				// (A \| in it is a | too, as in a table's text: the cells are split first.)
+				for (var k: i32 = i; k < e; k++) {
+					if (line.at(cast<u32>(k)) == '\\' and k + 1 < e and line.at(cast<u32>(k + 1)) == '|')
+						continue;
+					cell.addChar(line.at(cast<u32>(k)));
+				}
+				i = e;
+				continue;
+			}
+			if (c == '|') {
+				if (started) out.push(cell.new_trim());
+				cell.clear();
+				started = true;
+				i++;
+				continue;
+			}
+			cell.addChar(c);
+			i++;
+		}
+		return out;
+	}
+}
+
+class Doc {
+	var name: std::String;
+	var section: std::String;
+	var summary: std::String;
+	var aliases: std::Vector<std::String>;
+	var see: std::Vector<std::String>;
+	var lines: std::Vector<DocLine>;
+	var links: std::Vector<DocLink>;
+	var marks: std::Vector<DocMark>;
+	var codes: std::Vector<std::String>;		// each code block's text, for its copy link
+	var width: i32 = 80;
+	var copy_links: bool = true;				// a code block's [copy] (not when printed)
+
+	priv var m_body: std::Vector<std::String>;	// the page after its header
+	priv var m_options: std::Vector<std::String>;	// its options' anchors (a synopsis links to them)
+	priv var m_targets: std::Vector<std::String>;	// the links of the span being made
+	priv var m_ds: lumen::Language;
+	priv var m_sh: lumen::Language;
+	priv var m_languages: bool = false;
+	priv var m_list_line: i32 = -1;				// (the line after the last list item)
+
+	// Reads a page: 0, or an error (std::FsErrors).
+	sub load(var path: const ref std::String) -> i32 {
+		var text: std::String;
+		var r: i32 = std::fs::read_text(path, text);
+		if (r < 0)
+			return r;
+		this->parse(text);
+		return 0;
+	}
+	sub parse(var text: const ref std::String) {
+		this->name.clear(); this->section.clear(); this->summary.clear();
+		this->aliases.clear(); this->see.clear(); m_body.clear(); m_options.clear();
+		var header: bool = true;
+		var start: u32 = 0;
+		while (start <= text.len()) {
+			var end: i32 = text.indexOf('\n', start);
+			if (end < 0) end = cast<i32>(text.len());
+			var line: std::String = text.new_substr(start, end);
+			if (not line.empty() and line.at(line.len() - 1) == '\r')
+				line.substr(0, cast<i32>(line.len()) - 1);
+			start = cast<u32>(end) + 1;
+			if (header) {
+				var t: std::String = line.new_trim();
+				if (t == "---") { header = false; continue; }
+				var colon: i32 = t.indexOf(':');
+				if (colon < 0 or t.startsWith("#")) continue;
+				var key: std::String = t.new_substr(0, colon).trim();
+				var value: std::String = t.new_substr(cast<u32>(colon) + 1).trim();
+				if (key == "name") this->name = value;
+				else if (key == "section") this->section = value;
+				else if (key == "summary") this->summary = value;
+				else if (key == "aliases") Doc::split_list(value, this->aliases);
+				else if (key == "see") Doc::split_list(value, this->see);
+				continue;
+			}
+			m_body.push(line);
+			if (__internal::is_option_term(line))
+				m_options.push(__internal::option_anchor(line));
+		}
+	}
+	static sub split_list(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+		var start: u32 = 0;
+		while (start < text.len()) {
+			var comma: i32 = text.indexOf(',', start);
+			if (comma < 0) comma = cast<i32>(text.len());
+			var item: std::String = text.new_substr(start, comma).trim();
+			if (not item.empty()) out.push(item);
+			start = cast<u32>(comma) + 1;
+		}
+	}
+
+	// ---- Places ----
+	// The line of an anchor ("" or not there: -1).
+	readonly sub find_mark(var anchor: const ref std::String) -> i32 {
+		for (const ref m in this->marks) {
+			if (m.name == anchor)
+				return m.line;
+		}
+		return -1;
+	}
+	readonly sub has_option(var anchor: const ref std::String) -> bool {
+		for (const ref o in m_options) {
+			if (o == anchor) return true;
+		}
+		return false;
+	}
+	// The page as text, lines from first to last (and the columns), for the clipboard.
+	readonly sub text_of(var y0: i32, var x0: i32, var y1: i32, var x1: i32) -> std::String {
+		var out: std::String;
+		for (var y: i32 = y0; y <= y1 and y < cast<i32>(this->lines.size()); y++) {
+			const ref t = this->lines[cast<u32>(y)].text;
+			var a: i32 = y == y0 ? x0 : 0;
+			var b: i32 = y == y1 ? std::math::min(x1, cast<i32>(t.len())) : cast<i32>(t.len());
+			var part: std::String;
+			if (a < b) part = t.new_substr(cast<u32>(a), b);
+			part.rtrim();
+			out.add(part);
+			if (y < y1) out.addChar('\n');
+		}
+		return out;
+	}
+
+	// ---- Laying it out ----
+	sub layout(var width: i32) {
+		this->width = std::math::max(width, 30);
+		this->lines.clear(); this->links.clear(); this->marks.clear(); this->codes.clear();
+		this->title();
+		var i: u32 = 0;
+		var n: u32 = m_body.size();
+		while (i < n) {
+			const ref raw = m_body[i];
+			var line: std::String = raw.new_trim();
+			var indented: bool = __internal::indent_of(raw) > 0;
+			if (line.empty()) { i++; continue; }
+			if (line.startsWith("```")) { i = this->code_block(i); continue; }
+			if (not indented and line.startsWith("#")) { this->heading(line); i++; continue; }
+			if (not indented and line.startsWith("@ ")) { this->entry(line); i++; continue; }
+			if (not indented and line.startsWith("synopsis:")) { this->synopsis(line.new_substr(9).trim()); i++; continue; }
+			if (not indented and __internal::is_option_term(line)) { i = this->option(i); continue; }
+			if (not indented and line.startsWith("|")) { i = this->table(i); continue; }
+			if (line.startsWith(">")) { i = this->note(i); continue; }
+			var marker: i32 = 0;
+			if (__internal::is_list_item(raw, marker)) { i = this->list_item(i, marker); continue; }
+			i = this->paragraph(i);
+		}
+		if (not this->see.empty()) {
+			this->heading("# See also");
+			var span: Span;
+			m_targets.clear();
+			for (var k: u32 = 0; k < this->see.size(); k++) {
+				if (k > 0) span.add_text(", ", Styles.Text);
+				m_targets.push(this->see[k]);
+				span.add_text(Doc::link_text(this->see[k]), Styles.Link, cast<i32>(m_targets.size()) - 1);
+			}
+			this->gap();
+			this->wrap(span, 4, 4);
+		}
+		this->gap();
+	}
+
+	priv sub new_line(var flags: u8 = 0) -> u32 {
+		var l: DocLine;
+		l.flags = flags;
+		this->lines.push(l);
+		return this->lines.size() - 1;
+	}
+	// Text at column x of line y (spaces before it, if the line is shorter).
+	priv sub put(var y: u32, var x: i32, var text: const ref std::String, var style: u8) {
+		ref l = this->lines[y];
+		while (cast<i32>(l.text.len()) < x) { l.text.addChar(' '); l.styles.push(Styles.Text); }
+		for (var i: u32 = 0; i < text.len(); i++) {
+			l.text.addChar(text.at(i));
+			l.styles.push(style);
+		}
+	}
+	priv sub put_char(var y: u32, var x: i32, var c: u8, var style: u8, var count: i32 = 1) {
+		var s: std::String;
+		for (var i: i32 = 0; i < count; i++) s.addChar(c);
+		this->put(y, x, s, style);
+	}
+	// Span's characters a to b at column x of line y, and their links.
+	priv sub put_span(var y: u32, var x: i32, var span: const ref Span, var a: i32, var b: i32) {
+		ref l = this->lines[y];
+		while (cast<i32>(l.text.len()) < x) { l.text.addChar(' '); l.styles.push(Styles.Text); }
+		var link: i32 = -1;
+		var from: i32 = 0;
+		for (var i: i32 = a; i <= b; i++) {
+			var here: i32 = i < b ? span.links[cast<u32>(i)] : -1;
+			if (here != link) {
+				if (link >= 0) this->add_link(cast<i32>(y), x + from - a, x + i - a, m_targets[cast<u32>(link)]);
+				link = here;
+				from = i;
+			}
+			if (i < b) {
+				this->lines[y].text.addChar(span.chars.at(cast<u32>(i)));
+				this->lines[y].styles.push(span.styles[cast<u32>(i)]);
+			}
+		}
+	}
+	priv sub add_link(var y: i32, var x0: i32, var x1: i32, var target: const ref std::String) {
+		var k: DocLink;
+		k.line = y; k.x0 = x0; k.x1 = x1; k.target = target;
+		this->links.push(k);
+	}
+	priv sub mark(var name: const ref std::String, var title: const ref std::String, var level: i32) {
+		var m: DocMark;
+		m.name = name; m.title = title; m.level = level;
+		m.line = cast<i32>(this->lines.size());
+		this->marks.push(m);
+	}
+	// An empty line, unless the last one is.
+	priv sub gap() {
+		if (this->lines.empty() or this->lines.back().text.empty())
+			return;
+		this->new_line();
+	}
+
+	// Where a span breaks into lines of at most width: pairs of (start, end).
+	static sub breaks(var span: const ref Span, var width: i32, var out: ref std::Vector<i32>) {
+		out.clear();
+		var n: i32 = span.len();
+		var at: i32 = 0;
+		width = std::math::max(width, 8);
+		while (at < n) {
+			while (at < n and span.chars.at(cast<u32>(at)) == ' ') at++;
+			if (at >= n) break;
+			var end: i32 = n;
+			if (n - at > width) {
+				end = at + width;
+				var cut: i32 = end;
+				while (cut > at and span.chars.at(cast<u32>(cut)) != ' ') cut--;
+				if (cut > at) end = cut;
+			}
+			var last: i32 = end;
+			while (last > at and span.chars.at(cast<u32>(last - 1)) == ' ') last--;
+			out.push(at);
+			out.push(last);
+			at = end;
+		}
+	}
+	// A span on new lines: the first at column first, the others at rest.
+	priv sub wrap(var span: const ref Span, var first: i32, var rest: i32, var flags: u8 = 0) {
+		var cuts: std::Vector<i32>;
+		var w: i32 = this->width - std::math::max(first, rest);
+		Doc::breaks(span, w, cuts);
+		for (var k: u32 = 0; k < cuts.size(); k += 2) {
+			var y: u32 = this->new_line(flags);
+			this->put_span(y, k == 0 ? first : rest, span, cuts[k], cuts[k + 1]);
+		}
+	}
+
+	// What a link shows, when it doesn't say: "ls#-l" -> "ls -l", "#examples" -> "examples".
+	static sub link_text(var target: const ref std::String) -> std::String {
+		var hash: i32 = target.indexOf('#');
+		if (hash < 0) return target;
+		if (hash == 0) return target.new_substr(1);
+		var out: std::String = target.new_substr(0, hash);
+		return out.addChar(' ').add(target.new_substr(cast<u32>(hash) + 1));
+	}
+
+	// The text of a paragraph (or a cell, a heading ...) into a span: `code`, *emphasis*, **strong**, [[links]], \x.
+	priv sub markup(var text: const ref std::String, var base: u8, var span: ref Span) {
+		var n: i32 = cast<i32>(text.len());
+		var em: bool = false;
+		var strong: bool = false;
+		var i: i32 = 0;
+		while (i < n) {
+			var c: u8 = text.at(cast<u32>(i));
+			var style: u8 = strong ? Styles.Strong : (em ? Styles.Emphasis : base);
+			if (c == '\\' and i + 1 < n) {
+				span.add(text.at(cast<u32>(i + 1)), style);
+				i += 2;
+				continue;
+			}
+			if (c == '`') {
+				var e: i32 = __internal::code_end(text, i);
+				if (e > 0) {
+					var k: i32 = 0;
+					while (text.at(cast<u32>(i + k)) == '`') k++;
+					var inner: std::String = text.new_substr(cast<u32>(i + k), e - k);
+					if (k > 1 and inner.len() >= 2 and inner.at(0) == ' ' and inner.at(inner.len() - 1) == ' ')
+						inner = inner.new_substr(1, cast<i32>(inner.len()) - 1);
+					span.add_text(inner, Styles.Code);
+					i = e;
+					continue;
+				}
+			}
+			if (c == '[' and i + 1 < n and text.at(cast<u32>(i + 1)) == '[') {
+				var end: i32 = text.indexOf("]]", cast<u32>(i + 2));
+				if (end > 0) {
+					var inside: std::String = text.new_substr(cast<u32>(i + 2), end);
+					var bar: i32 = inside.indexOf('|');
+					var target: std::String = inside;
+					var shown: std::String;
+					if (bar >= 0) {
+						target = inside.new_substr(0, bar);
+						shown = inside.new_substr(cast<u32>(bar) + 1);
+						shown.trim();
+					}
+					target.trim();
+					if (bar < 0) shown = Doc::link_text(target);
+					m_targets.push(target);
+					span.add_text(shown, Styles.Link, cast<i32>(m_targets.size()) - 1);
+					i = end + 2;
+					continue;
+				}
+			}
+			if (c == '*') {
+				var twice: bool = i + 1 < n and text.at(cast<u32>(i + 1)) == '*';
+				var at: i32 = twice ? i + 2 : i + 1;
+				var opens: bool = at < n and text.at(cast<u32>(at)) != ' ';
+				var closes: bool = i > 0 and text.at(cast<u32>(i - 1)) != ' ';
+				if (twice and (strong ? closes : opens)) { strong = not strong; i += 2; continue; }
+				if (not twice and (em ? closes : opens)) { em = not em; i++; continue; }
+			}
+			span.add(c == '\t' ? ' ' : c, style);
+			i++;
+		}
+	}
+
+	// ---- The blocks ----
+	priv sub title() {
+		var y: u32 = this->new_line();
+		this->put(y, 0, this->name, Styles.Title);
+		var where: std::String = "  (";
+		where.add(this->section).add(")");
+		this->put(y, cast<i32>(this->name.len()), where, Styles.Dim);
+		if (not this->summary.empty()) {
+			var span: Span;
+			m_targets.clear();
+			this->markup(this->summary, Styles.Text, span);
+			this->wrap(span, 0, 0);
+		}
+		y = this->new_line();
+		this->put_char(y, 0, 0xC4, Styles.Dim, this->width);
+	}
+	priv sub heading(var line: const ref std::String) {
+		var level: i32 = 0;
+		while (cast<u32>(level) < line.len() and line.at(cast<u32>(level)) == '#') level++;
+		var text: std::String = line.new_substr(cast<u32>(level)).trim();
+		var anchor: std::String;
+		var brace: i32 = text.lastIndexOf("{#");
+		if (brace >= 0 and text.endsWith("}")) {
+			anchor = text.new_substr(cast<u32>(brace) + 2, cast<i32>(text.len()) - 1);
+			text = text.new_substr(0, brace).trim();
+		}
+		else
+			anchor = __internal::slug(text);
+		this->gap();
+		var span: Span;
+		m_targets.clear();
+		var style: u8 = level == 1 ? Styles.Heading1 : (level == 2 ? Styles.Heading2 : Styles.Heading3);
+		this->markup(text, style, span);
+		var plain: std::String = span.chars;
+		this->mark(anchor, plain, level);
+		var x: i32 = level == 1 ? 0 : 2;
+		this->wrap(span, x, x);
+		if (level == 1) {
+			var y: u32 = this->new_line();
+			this->put_char(y, 0, 0xCD, Styles.Heading1, std::math::min(span.len(), this->width));
+		}
+	}
+	priv sub entry(var line: const ref std::String) {
+		var rest: std::String = line.new_substr(2).trim();
+		var name: std::String = rest;
+		var summary: std::String;
+		var sep: i32 = rest.indexOf(": ");
+		if (sep >= 0) {
+			name = rest.new_substr(0, sep).trim();
+			summary = rest.new_substr(cast<u32>(sep) + 2).trim();
+		}
+		this->gap();
+		var y: u32 = this->new_line();
+		this->put_char(y, 2, 0xC4, Styles.Dim, this->width - 2);
+		this->mark(name, name, 0);
+		y = this->new_line();
+		this->put(y, 2, name, Styles.Entry);
+		if (not summary.empty()) {
+			var span: Span;
+			m_targets.clear();
+			this->markup(summary, Styles.Dim, span);
+			var x: i32 = 2 + cast<i32>(name.len()) + 3;
+			if (x + span.len() <= this->width)
+				this->put_span(y, x, span, 0, span.len());
+			else
+				this->wrap(span, 4, 4);
+		}
+		this->new_line();
+	}
+	// A synopsis's or an option's words, colored: options, <placeholders>, [ ] | ...; the first a program's.
+	priv sub command_words(var text: const ref std::String, var program: bool, var span: ref Span) {
+		m_targets.clear();
+		var n: i32 = cast<i32>(text.len());
+		var i: i32 = 0;
+		var first: bool = program;
+		while (i < n) {
+			var c: u8 = text.at(cast<u32>(i));
+			if (c == ' ') { span.add(c, Styles.Text); i++; continue; }
+			if (c == '[' or c == ']' or c == '|' or c == ',' or c == '=' or c == '(' or c == ')') { span.add(c, Styles.Punctuation); i++; continue; }
+			if (c == '.' and i + 2 < n and text.at(cast<u32>(i + 1)) == '.' and text.at(cast<u32>(i + 2)) == '.') {
+				span.add_text("...", Styles.Punctuation);
+				i += 3;
+				continue;
+			}
+			if (c == '<') {
+				var end: i32 = text.indexOf('>', cast<u32>(i));
+				if (end < 0) end = n - 1;
+				span.add_text(text.new_substr(cast<u32>(i), end + 1), Styles.Placeholder);
+				i = end + 1;
+				continue;
+			}
+			var j: i32 = i;
+			while (j < n) {
+				var d: u8 = text.at(cast<u32>(j));
+				if (d == ' ' or d == '[' or d == ']' or d == '|' or d == ',' or d == '=' or d == '<' or d == '(' or d == ')') break;
+				if (d == '.' and j + 2 < n and text.at(cast<u32>(j + 1)) == '.' and text.at(cast<u32>(j + 2)) == '.') break;
+				j++;
+			}
+			var word: std::String = text.new_substr(cast<u32>(i), j);
+			if (first) {
+				span.add_text(word, Styles.Program);
+				first = false;
+			}
+			else if (word.startsWith("-") and word.len() > 1) {
+				var link: i32 = -1;
+				if (program and this->has_option(word)) {
+					var target: std::String = "#";
+					m_targets.push(target.add(word));
+					link = cast<i32>(m_targets.size()) - 1;
+				}
+				span.add_text(word, Styles.Option, link);
+			}
+			else
+				span.add_text(word, Styles.Text);
+			i = j;
+		}
+	}
+	priv sub synopsis(var text: const ref std::String) {
+		if (this->lines.empty() or not this->lines.back().text.startsWith("    "))
+			this->gap();
+		var span: Span;
+		this->command_words(text, true, span);
+		var program: i32 = text.indexOf(' ');
+		this->wrap(span, 4, 4 + (program > 0 ? program + 1 : 2));
+	}
+	priv sub option(var i: u32) -> u32 {
+		var term: std::String = m_body[i].new_trim();
+		this->gap();
+		this->mark(__internal::option_anchor(term), term, 0);
+		var words: Span;
+		this->command_words(term, false, words);
+		var y: u32 = this->new_line();
+		this->put_span(y, 4, words, 0, words.len());
+		var same_line: bool = words.len() <= 14;
+		// The description: the indented lines after it (an empty line between two of them: paragraphs).
+		i++;
+		var first: bool = true;
+		while (i < m_body.size()) {
+			var para: std::String;
+			while (i < m_body.size() and not m_body[i].new_trim().empty() and __internal::indent_of(m_body[i]) >= 2) {
+				if (not para.empty()) para.addChar(' ');
+				para.add(m_body[i].new_trim());
+				i++;
+			}
+			if (para.empty())
+				break;
+			var span: Span;
+			m_targets.clear();
+			this->markup(para, Styles.Text, span);
+			var cuts: std::Vector<i32>;
+			Doc::breaks(span, this->width - 20, cuts);
+			for (var k: u32 = 0; k < cuts.size(); k += 2) {
+				var row: u32 = (first and k == 0 and same_line) ? y : this->new_line();
+				this->put_span(row, 20, span, cuts[k], cuts[k + 1]);
+			}
+			first = false;
+			// Another paragraph of it?
+			var next: u32 = i;
+			while (next < m_body.size() and m_body[next].new_trim().empty()) next++;
+			if (next < m_body.size() and __internal::indent_of(m_body[next]) >= 2 and next > i) {
+				this->new_line();
+				i = next;
+			}
+			else
+				break;
+		}
+		return i;
+	}
+	priv sub paragraph(var i: u32) -> u32 {
+		var text: std::String;
+		while (i < m_body.size()) {
+			const ref raw = m_body[i];
+			var line: std::String = raw.new_trim();
+			var marker: i32 = 0;
+			if (line.empty() or line.startsWith("```") or line.startsWith(">") or __internal::is_list_item(raw, marker))
+				break;
+			if (not text.empty() and __internal::indent_of(raw) == 0 and (line.startsWith("#") or line.startsWith("@ ")
+				or line.startsWith("synopsis:") or line.startsWith("|") or __internal::is_option_term(line)))
+				break;
+			if (not text.empty()) text.addChar(' ');
+			text.add(line);
+			i++;
+		}
+		this->gap();
+		var span: Span;
+		m_targets.clear();
+		this->markup(text, Styles.Text, span);
+		this->wrap(span, 4, 4);
+		return i;
+	}
+	priv sub list_item(var i: u32, var marker: i32) -> u32 {
+		const ref raw = m_body[i];
+		var indent: i32 = __internal::indent_of(raw);
+		var t: std::String = raw.new_trim();
+		var mark: std::String = t.new_substr(0, marker - 1);
+		var text: std::String = t.new_substr(cast<u32>(marker)).trim();
+		i++;
+		// Its other lines: indented more than its marker, until an empty line or another item.
+		while (i < m_body.size()) {
+			const ref next = m_body[i];
+			var m: i32 = 0;
+			if (next.new_trim().empty() or __internal::is_list_item(next, m) or __internal::indent_of(next) <= indent)
+				break;
+			text.addChar(' ').add(next.new_trim());
+			i++;
+		}
+		// The first item of a list comes after a gap; the next ones right below.
+		var last_was_item: bool = not this->lines.empty() and m_list_line == cast<i32>(this->lines.size());
+		if (not last_was_item)
+			this->gap();
+		var x: i32 = 4 + (indent / 2) * 2;
+		var span: Span;
+		m_targets.clear();
+		this->markup(text, Styles.Text, span);
+		var y0: u32 = this->lines.size();
+		var bullet: bool = mark == "-" or mark == "*";
+		var at: i32 = x + (bullet ? 2 : cast<i32>(mark.len()) + 1);
+		this->wrap(span, at, at);
+		if (this->lines.size() == y0) this->new_line();
+		if (bullet) this->put_char_at(y0, x, 0x07, Styles.Heading2);
+		else this->put_char_text(y0, x, mark, Styles.Heading2);
+		m_list_line = cast<i32>(this->lines.size());
+		return i;
+	}
+	// (Over the spaces that wrap left at the line's start.)
+	priv sub put_char_at(var y: u32, var x: i32, var c: u8, var style: u8) {
+		ref l = this->lines[y];
+		while (cast<i32>(l.text.len()) <= x) { l.text.addChar(' '); l.styles.push(Styles.Text); }
+		l.text.at(cast<u32>(x)) = c;
+		l.styles[cast<u32>(x)] = style;
+	}
+	priv sub put_char_text(var y: u32, var x: i32, var text: const ref std::String, var style: u8) {
+		for (var i: u32 = 0; i < text.len(); i++)
+			this->put_char_at(y, x + cast<i32>(i), text.at(i), style);
+	}
+	priv sub note(var i: u32) -> u32 {
+		var text: std::String;
+		while (i < m_body.size() and m_body[i].new_trim().startsWith(">")) {
+			var line: std::String = m_body[i].new_trim().new_substr(1).trim();
+			if (not text.empty()) text.addChar(' ');
+			text.add(line);
+			i++;
+		}
+		this->gap();
+		var span: Span;
+		m_targets.clear();
+		this->markup(text, Styles.Text, span);
+		var y0: u32 = this->lines.size();
+		this->wrap(span, 6, 6);
+		for (var y: u32 = y0; y < this->lines.size(); y++)
+			this->put_char_at(y, 4, 0xB3, Styles.Bar);
+		return i;
+	}
+	priv sub code_block(var i: u32) -> u32 {
+		var fence: std::String = m_body[i].new_trim();
+		var k: u32 = 0;
+		while (k < fence.len() and fence.at(k) == '`') k++;
+		var language: std::String = fence.new_substr(k).trim();
+		fence = fence.new_substr(0, cast<i32>(k));
+		i++;
+		var code: std::Vector<std::String>;
+		while (i < m_body.size() and m_body[i].new_trim() != fence) {
+			code.push(m_body[i]);
+			i++;
+		}
+		i++;
+		// Its text, for the copy link.
+		var all: std::String;
+		for (var j: u32 = 0; j < code.size(); j++) {
+			if (j > 0) all.addChar('\n');
+			all.add(code[j]);
+		}
+		this->codes.push(all);
+		this->gap();
+		var head: u32 = this->new_line(LineFlags.Code);
+		this->put(head, 4, language, Styles.Dim);
+		if (this->copy_links) {
+			var copy: std::String = "[copy]";
+			var cx: i32 = this->width - 2 - cast<i32>(copy.len());
+			this->put(head, cx, copy, Styles.Link);
+			var target: std::String = "!copy ";
+			target.add(this->codes.size() - 1);
+			this->add_link(cast<i32>(head), cx, cx + cast<i32>(copy.len()), target);
+		}
+		// The colors: lumen's DScript or wingsh.
+		var lang: lumen::Language* = null;
+		if (language == "ds" or language == "sh") {
+			if (not m_languages) {
+				var ds: std::String = "dscript";
+				var sh: std::String = "wingsh";
+				lumen::load_language(ds, m_ds);
+				lumen::load_language(sh, m_sh);
+				m_languages = true;
+			}
+			lang = language == "ds" ? &m_ds : &m_sh;
+			if (lang->is_empty()) lang = null;
+		}
+		var state: u32 = 0;
+		var kinds: std::Vector<u8>;
+		var w: i32 = this->width - 6;
+		for (const ref text in code) {
+			kinds.clear();
+			if (lang != null)
+				state = lang->color_line(text, state, kinds);
+			var n: i32 = cast<i32>(text.len());
+			var at: i32 = 0;
+			while (true) {
+				var y: u32 = this->new_line(LineFlags.Code);
+				var end: i32 = std::math::min(at + w, n);
+				for (var x: i32 = at; x < end; x++) {
+					var c: u8 = text.at(cast<u32>(x));
+					var style: u8 = lang != null and cast<u32>(x) < kinds.size() ? cast<u8>(Styles.CodeKinds + kinds[cast<u32>(x)]) : Styles.Code;
+					this->put_char(y, 4 + x - at, c == '\t' ? ' ' : c, style);
+				}
+				at = end;
+				if (at >= n) break;
+			}
+		}
+		this->new_line(LineFlags.Code);
+		return i;
+	}
+	priv sub table(var i: u32) -> u32 {
+		var rows: std::Vector<std::Vector<std::String>>;
+		while (i < m_body.size() and m_body[i].new_trim().startsWith("|")) {
+			var line: std::String = m_body[i].new_trim();
+			if (not __internal::is_rule_row(line) or rows.empty())
+				rows.push(__internal::cells_of(line));
+			i++;
+		}
+		if (rows.empty())
+			return i;
+		var columns: u32 = rows[0].size();
+		var head: bool = false;
+		for (const ref cell in rows[0]) {
+			if (not cell.empty()) head = true;
+		}
+		// Each cell's span, and each column's width: what its longest cell needs, less if they don't fit.
+		var spans: std::Vector<Span>;
+		var targets: std::Vector<std::Vector<std::String>>;
+		var widths: std::Vector<i32>;
+		for (var c: u32 = 0; c < columns; c++) widths.push(0);
+		for (var r: u32 = 0; r < rows.size(); r++) {
+			for (var c: u32 = 0; c < columns; c++) {
+				var span: Span;
+				m_targets.clear();
+				if (c < rows[r].size())
+					this->markup(rows[r][c], r == 0 ? Styles.TableHead : Styles.Text, span);
+				if (r > 0 or head)
+					widths[c] = std::math::max(widths[c], span.len());
+				spans.push(span);
+				targets.push(m_targets);
+			}
+		}
+		var room: i32 = this->width - 4 - 2 * (cast<i32>(columns) - 1);
+		var total: i32 = 0;
+		for (const ref w in widths) total += w;
+		while (total > room) {
+			var widest: u32 = 0;
+			for (var c: u32 = 1; c < columns; c++) {
+				if (widths[c] > widths[widest]) widest = c;
+			}
+			if (widths[widest] <= 8) break;
+			widths[widest]--;
+			total--;
+		}
+		this->gap();
+		var many: bool = false;			// (a row on several lines: lines between the rows)
+		var cuts: std::Vector<std::Vector<i32>>;
+		for (var k: u32 = 0; k < spans.size(); k++) {
+			var cut: std::Vector<i32>;
+			Doc::breaks(spans[k], widths[k % columns], cut);
+			if (k >= columns and cut.size() > 2) many = true;
+			cuts.push(cut);
+		}
+		for (var r: u32 = head ? 0 : 1; r < rows.size(); r++) {
+			var height: u32 = 1;
+			for (var c: u32 = 0; c < columns; c++) height = std::math::max(height, cuts[r * columns + c].size() / 2);
+			var y0: u32 = this->lines.size();
+			for (var h: u32 = 0; h < height; h++) this->new_line();
+			var x: i32 = 4;
+			for (var c: u32 = 0; c < columns; c++) {
+				const ref cut = cuts[r * columns + c];
+				m_targets.copy_from(targets[r * columns + c]);
+				for (var h: u32 = 0; h * 2 < cut.size(); h++)
+					this->put_span(y0 + h, x, spans[r * columns + c], cut[h * 2], cut[h * 2 + 1]);
+				x += widths[c] + 2;
+			}
+			if (r == 0 and head) {
+				var y: u32 = this->new_line();
+				var rx: i32 = 4;
+				for (var c: u32 = 0; c < columns; c++) {
+					this->put_char(y, rx, 0xC4, Styles.Dim, widths[c]);
+					rx += widths[c] + 2;
+				}
+			}
+			else if (many and r + 1 < rows.size())
+				this->new_line();
+		}
+		return i;
+	}
+}

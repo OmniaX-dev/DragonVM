@@ -1,0 +1,20 @@
+p	disk	disk.man		programs	The disks: their partitions and file systems
+a	partitions	disk.man		programs	The disks: their partitions and file systems
+a	fdisk	disk.man		programs	The disks: their partitions and file systems
+a	format	disk.man		programs	The disks: their partitions and file systems
+h	Synopsis	disk.man	synopsis	programs	The disks: their partitions and file systems
+h	What it does	disk.man	what-it-does	programs	The disks: their partitions and file systems
+h	disk new	disk.man	disk-new	programs	The disks: their partitions and file systems
+h	disk add	disk.man	disk-add	programs	The disks: their partitions and file systems
+h	disk remove	disk.man	disk-remove	programs	The disks: their partitions and file systems
+h	disk label	disk.man	disk-label	programs	The disks: their partitions and file systems
+h	disk flags	disk.man	disk-flags	programs	The disks: their partitions and file systems
+h	disk resize	disk.man	disk-resize	programs	The disks: their partitions and file systems
+h	disk move	disk.man	disk-move	programs	The disks: their partitions and file systems
+h	disk format	disk.man	disk-format	programs	The disks: their partitions and file systems
+h	disk check	disk.man	disk-check	programs	The disks: their partitions and file systems
+h	disk uid	disk.man	disk-uid	programs	The disks: their partitions and file systems
+h	Options	disk.man	options	programs	The disks: their partitions and file systems
+h	On the screen: disk edit	disk.man	edit	programs	The disks: their partitions and file systems
+h	Exit codes	disk.man	exit-codes	programs	The disks: their partitions and file systems
+h	Examples	disk.man	examples	programs	The disks: their partitions and file systems

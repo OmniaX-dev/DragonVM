@@ -1,0 +1,93 @@
+name: user
+section: programs
+summary: Lists, adds, removes and changes users
+aliases: useradd, adduser, usermod, users, groups, /etc/passwd, /etc/group, /etc/shadow
+see: passwd, login, sudo, id, chown
+---
+
+# Synopsis
+
+synopsis: user list
+synopsis: user info [<name>]
+synopsis: sudo user add <name> [--full <text>] [--uid <n>] [--sudo] [--home <dir>] [--shell <path>] [--no-password]
+synopsis: sudo user remove <name> [--home]
+synopsis: sudo user password <name> [--none | --lock]
+synopsis: sudo user groups <name> [+<group> | -<group>]...
+synopsis: sudo user autologin <name>|off
+
+# What it does
+
+One program for the users and their groups. Looking is anyone's; changing them is root's: `sudo user ...`. `-S`, anywhere, reads the passwords from stdin, a line each, instead of the keyboard.
+
+## user list
+
+Every user. A line each: the uid, the name, the full name and the home.
+
+## user info
+
+One user. Its name, uid, gid, full name, home, shell and groups, whether it may use `sudo` (and without a password), and for root whether it has a password, none, or is locked. Without a name: you.
+
+## user add
+
+A new user. Asks for its password, twice. It gets the next free uid from 1000, a group of its own with the same number, is in the group `users`, and has a home in `/home/<name>`, `0700` and its own.
+
+| | |
+|---|---|
+| `--full <text>` | Its full name |
+| `--uid <n>` | This uid (and gid) |
+| `--sudo` | Also in the group `sudo` |
+| `--home <dir>` | Another home |
+| `--shell <path>` | Another program than `/bin/wingsh` |
+| `--no-password` | No question: locked until it gets one |
+
+## user remove
+
+Takes a user away. Its lines in `/etc/passwd` and `/etc/shadow`, its name in the groups, and its own group when nobody else is in it. With `--home`, its home too, if it's in `/home`. Its files elsewhere keep its uid.
+
+## user password
+
+A new password. Asked twice. `--none` gives it none (Return logs in), `--lock` locks it (no password logs in; `sudo -u` still works).
+
+## user groups
+
+Its groups. Without more, lists them. `+group` puts it in, `-group` takes it out: `user groups dragon +sudo -users`. A change counts from the user's next login.
+
+## user autologin
+
+Who logs in at the start. Sets `AUTOLOGIN` in `/etc/login.cfg`; `off` takes it away, and login asks.
+
+# The files in /etc
+
+Lines of fields separated by `:`; a line that starts with `#` is a comment. All but `/etc/shadow` are anyone's to read; only root changes them.
+
+| File | A line | |
+|---|---|---|
+| `/etc/passwd` | `name:uid:gid:full name:home:shell` | The users: `root:0:0:Root:/root:/bin/wingsh` |
+| `/etc/group` | `name:gid:member,member` | The groups. A user's own group (its gid in passwd) needs no members |
+| `/etc/shadow` | `name:password` | `0600`. `sha256$1000$<salt>$<hash>`; empty: none; `!`: locked. Without a line, nobody logs in with a password |
+| `/etc/sudoers` | `user <name> [nopasswd]`, `group <name> [nopasswd]` | Who may use [[sudo]] |
+| `/etc/login.cfg` | `NAME=value` | `AUTOLOGIN` and `PROGRAM`: [[login]] |
+
+Users from 1000 up are people. A user's home is `/home/<name>` (root's is `/root`), and their programs' settings are in `config` there: `~/config/wingsh/config.w`.
+
+The kernel package brings all of them but `/etc/shadow`, with root as the only user, locked; an `/etc` file that was changed is never replaced by `arc`. `install` adds the first user.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Done |
+| 1 | Not root, no such user or group, a name that is taken, or a file in `/etc` that can't be written |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+user list
+user info
+sudo user add alice --full "Alice B." --sudo
+sudo user groups alice +users
+sudo user password alice --lock
+sudo user remove alice --home
+sudo user autologin off
+```

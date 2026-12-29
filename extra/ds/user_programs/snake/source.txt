@@ -6,3 +6,4 @@ option: wrap off  The snake comes out on the other side, instead of hitting the 
 install: user_programs/snake
 build: dsc user_programs/snake/main.ds -o snake.drx --dynamic -O --arch $ARCH
 result: snake.drx -> /bin/snake
+result: user_programs/snake/man -> /share/man/snake

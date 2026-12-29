@@ -1,0 +1,47 @@
+name: ls
+section: programs
+summary: Shows what is in a directory
+aliases: dir
+see: chmod, chown, cp, mv, rm, mkdir
+---
+
+# Synopsis
+
+synopsis: ls [-n] [<path>...]
+
+# What it does
+
+`ls` lists each directory it's given, or the working directory without one: one entry a line, the directories first, then the files, each in the order of their names (upper and lower case are the same for it). A path that is a file shows only that file. With more than one path, each directory's list comes after its name.
+
+Each line has, from left to right:
+
+| Column | |
+|---|---|
+| Permissions | `d` for a directory, `c` for a device, `-` for a file, then `rwx` for the owner, the group and the others (a `-` where one is missing). `s` or `S` in the owner's or the group's `x` is setuid or setgid, `t` or `T` in the others' is sticky (the capital: without the `x`) |
+| Owner, group | Their names, from `/etc/passwd` and `/etc/group`, or their numbers when they have none |
+| Size | `1.2 KiB`, `40 B`. A directory has `-`: its size would only be its list of names |
+| Date | When it was last changed, `YYYY-MM-DD HH:MM`, in UTC. `-` when it isn't known |
+| Name | Directories in another color |
+
+Names that start with a dot are shown like any other. `.` and `..` aren't.
+
+# Options
+
+-n
+    Only the names, one a line: for scripts and pipes.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything was shown |
+| 1 | A path isn't there, or couldn't be read (the others were shown) |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+ls                  # the working directory
+ls /bin /etc/passwd # a directory and a file
+ls -n /bin | cat    # only the names
+```

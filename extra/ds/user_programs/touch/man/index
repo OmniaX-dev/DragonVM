@@ -1,0 +1,5 @@
+p	touch	touch.man		programs	Makes empty files, or gives files the current date
+h	Synopsis	touch.man	synopsis	programs	Makes empty files, or gives files the current date
+h	What it does	touch.man	what-it-does	programs	Makes empty files, or gives files the current date
+h	Exit codes	touch.man	exit-codes	programs	Makes empty files, or gives files the current date
+h	Examples	touch.man	examples	programs	Makes empty files, or gives files the current date

@@ -1,0 +1,8 @@
+p	rm	rm.man		programs	Removes files and directories
+a	delete	rm.man		programs	Removes files and directories
+a	del	rm.man		programs	Removes files and directories
+h	Synopsis	rm.man	synopsis	programs	Removes files and directories
+h	What it does	rm.man	what-it-does	programs	Removes files and directories
+h	Options	rm.man	options	programs	Removes files and directories
+h	Exit codes	rm.man	exit-codes	programs	Removes files and directories
+h	Examples	rm.man	examples	programs	Removes files and directories

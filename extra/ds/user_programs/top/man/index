@@ -1,0 +1,9 @@
+p	top	top.man		programs	The cores, memory, disks and processes, live
+a	ps	top.man		programs	The cores, memory, disks and processes, live
+a	processes	top.man		programs	The cores, memory, disks and processes, live
+a	htop	top.man		programs	The cores, memory, disks and processes, live
+h	Synopsis	top.man	synopsis	programs	The cores, memory, disks and processes, live
+h	What it does	top.man	what-it-does	programs	The cores, memory, disks and processes, live
+h	The columns	top.man	the-columns	programs	The cores, memory, disks and processes, live
+h	Options	top.man	options	programs	The cores, memory, disks and processes, live
+h	The keys	top.man	the-keys	programs	The cores, memory, disks and processes, live

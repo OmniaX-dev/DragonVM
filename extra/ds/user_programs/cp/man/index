@@ -1,0 +1,7 @@
+p	cp	cp.man		programs	Copies files and directories
+a	copy	cp.man		programs	Copies files and directories
+h	Synopsis	cp.man	synopsis	programs	Copies files and directories
+h	What it does	cp.man	what-it-does	programs	Copies files and directories
+h	Options	cp.man	options	programs	Copies files and directories
+h	Exit codes	cp.man	exit-codes	programs	Copies files and directories
+h	Examples	cp.man	examples	programs	Copies files and directories

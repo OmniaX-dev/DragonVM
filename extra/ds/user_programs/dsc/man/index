@@ -1,0 +1,7 @@
+p	dsc	dsc.man		programs	The DScript compiler, in DragonOS
+a	compiler	dsc.man		programs	The DScript compiler, in DragonOS
+a	compile	dsc.man		programs	The DScript compiler, in DragonOS
+h	Synopsis	dsc.man	synopsis	programs	The DScript compiler, in DragonOS
+h	What it does	dsc.man	what-it-does	programs	The DScript compiler, in DragonOS
+h	Options	dsc.man	options	programs	The DScript compiler, in DragonOS
+h	Examples	dsc.man	examples	programs	The DScript compiler, in DragonOS

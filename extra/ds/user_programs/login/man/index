@@ -1,0 +1,8 @@
+p	login	login.man		programs	Asks who uses the system, and starts their shell
+a	login.cfg	login.man		programs	Asks who uses the system, and starts their shell
+a	/etc/login.cfg	login.man		programs	Asks who uses the system, and starts their shell
+h	Synopsis	login.man	synopsis	programs	Asks who uses the system, and starts their shell
+h	What it does	login.man	what-it-does	programs	Asks who uses the system, and starts their shell
+h	Options	login.man	options	programs	Asks who uses the system, and starts their shell
+h	/etc/login.cfg	login.man	login.cfg	programs	Asks who uses the system, and starts their shell
+h	Exit codes	login.man	exit-codes	programs	Asks who uses the system, and starts their shell

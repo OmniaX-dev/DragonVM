@@ -1,0 +1,9 @@
+p	drake	drake.man		programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+a	boot.cfg	drake.man		programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+a	menu.cfg	drake.man		programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+h	Synopsis	drake.man	synopsis	programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+h	What it does	drake.man	what-it-does	programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+h	Options	drake.man	options	programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+h	The menu	drake.man	the-menu	programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+h	The list of boot loaders	drake.man	the-list-of-boot-loaders	programs	Makes Drake's boot menu, and the BIOS's list of boot loaders
+h	Exit codes	drake.man	exit-codes	programs	Makes Drake's boot menu, and the BIOS's list of boot loaders

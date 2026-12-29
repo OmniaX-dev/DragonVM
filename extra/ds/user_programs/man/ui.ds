@@ -1,0 +1,484 @@
+// ui.ds - the pager (man <name>) and the browser (man alone). Both are a Reader: a PageView with its page, where
+// links lead (another page, a place in this one), the pages before and after (history), and Find.
+#import("libstd")
+#import("dcurses")
+#include(view.ds)
+
+struct Visit {
+	var path: std::String;
+	var top: i32 = 0;
+};
+
+class Reader {
+	var app: dcurses::App;
+	var lib: Library* = null;
+	var doc: Doc;
+	var view: PageView* = null;
+	var status: dcurses::StatusBar* = null;
+	var find_row: dcurses::Panel* = null;
+	var find_edit: dcurses::TextEdit* = null;
+	var find_count: dcurses::Label* = null;
+	var path: std::String;					// the page that's shown
+	var entry: i32 = -1;					// its Page entry in lib
+	var back: std::Vector<Visit>;
+	var forward: std::Vector<Visit>;
+	var problem: std::String;				// the last thing that didn't work, for the status line
+
+	// ---- Pages ----
+	// Opens a page's file at an anchor ("": its top). remember: the one before goes into the history.
+	sub open_path(var file: const ref std::String, var anchor: const ref std::String, var remember: bool) -> bool {
+		if (file != this->path) {
+			if (not std::fs::is_file(file)) {
+				this->problem = file;
+				this->problem.add(": not there");
+				this->update_status();
+				return false;
+			}
+			if (remember and not this->path.empty()) {
+				var v: Visit;
+				v.path = this->path;
+				v.top = this->view->top();
+				this->back.push(v);
+				this->forward.clear();
+			}
+			var r: i32 = this->doc.load(file);
+			if (r < 0) {
+				this->problem = file;
+				this->problem.add(": ").add(std::error_name(r));
+			}
+			this->path = file;
+			this->entry = -1;
+			for (var i: u32 = 0; i < this->lib->entries.size(); i++) {
+				const ref e = this->lib->entries[i];
+				if (e.kind == EntryKinds.Page and this->lib->path_of(e) == file) { this->entry = cast<i32>(i); break; }
+			}
+			this->view->set_doc(&this->doc);
+			if (this->find_row != null and this->find_row->is_visible())
+				this->view->set_find(this->find_edit->text());
+			this->page_opened();
+		}
+		this->problem.clear();
+		if (not anchor.empty() and not this->view->go_to(anchor)) {
+			this->problem = this->doc.name;
+			this->problem.add(" has no ").add(anchor);
+		}
+		this->update_status();
+		return true;
+	}
+	sub open_entry(var i: i32, var anchor: const ref std::String) -> bool {
+		const ref e = this->lib->entries[cast<u32>(i)];
+		var place: std::String = anchor;
+		if (place.empty()) place = e.anchor;
+		return this->open_path(this->lib->path_of(e), place, true);
+	}
+	// A link's target: "name", "name#anchor" or "#anchor".
+	sub open_target(var target: const ref std::String) {
+		var name: std::String = target;
+		var anchor: std::String;
+		var hash: i32 = target.indexOf('#');
+		if (hash >= 0) {
+			name = target.new_substr(0, hash);
+			anchor = target.new_substr(cast<u32>(hash) + 1);
+		}
+		if (name.empty()) {
+			if (not this->view->go_to(anchor)) { this->problem = "No "; this->problem.add(anchor).add(" here"); }
+			this->update_status();
+			return;
+		}
+		var found: std::Vector<u32>;
+		var any: std::String;
+		this->lib->find(name, any, found);
+		if (found.empty()) {
+			this->problem = "No page for ";
+			this->problem.add(name).add(" (its package isn't installed?)");
+			this->update_status();
+			return;
+		}
+		this->open_entry(cast<i32>(found[0]), anchor);
+	}
+	sub follow() { this->open_target(this->view->target()); }
+	sub go_back() {
+		if (this->back.empty()) return;
+		var v: Visit = this->back.pop();
+		var here: Visit;
+		here.path = this->path;
+		here.top = this->view->top();
+		this->forward.push(here);
+		var none: std::String;
+		this->open_path(v.path, none, false);
+		this->view->scroll_to(v.top);
+	}
+	sub go_forward() {
+		if (this->forward.empty()) return;
+		var v: Visit = this->forward.pop();
+		var here: Visit;
+		here.path = this->path;
+		here.top = this->view->top();
+		this->back.push(here);
+		var none: std::String;
+		this->open_path(v.path, none, false);
+		this->view->scroll_to(v.top);
+	}
+	sub quit() { this->app.quit(); }
+
+	// ---- Find ----
+	// The row under the page: "Find:", the field, how many.
+	sub add_find_row(var panel: ref dcurses::Panel) {
+		ref row = panel.add_panel(dcurses::Layouts.Columns);
+		row.set_height(dcurses::fixed(1));
+		row.set_gap(1);
+		row.add(std::new<dcurses::Label>("Find:", dcurses::ThemeColors.Accent)).set_width(dcurses::fixed(5));
+		this->find_edit = &row.add(std::new<dcurses::TextEdit>());
+		this->find_edit->set_width(dcurses::part(1));
+		this->find_edit->on_change(*this, Reader::find_changed);
+		this->find_edit->on_activate(*this, Reader::find_enter);
+		this->find_count = &row.add(std::new<dcurses::Label>(""));
+		this->find_count->set_width(dcurses::fixed(14));
+		this->find_row = &row;
+		row.set_visible(false);
+	}
+	sub show_find() {
+		this->find_row->set_visible(true);
+		this->app.update();
+		this->find_edit->focus();
+		this->view->set_find(this->find_edit->text());
+		this->update_status();
+	}
+	sub hide_find() {
+		this->find_row->set_visible(false);
+		var none: std::String;
+		this->view->set_find(none);
+		this->view->focus();
+		this->update_status();
+	}
+	sub find_changed() { this->view->set_find(this->find_edit->text()); this->update_status(); }
+	sub find_enter() { this->view->next_found(false); this->update_status(); }
+	sub find_next() { this->view->next_found(false); this->update_status(); }
+	sub find_back() { this->view->next_found(true); this->update_status(); }
+	// Escape: Find first, then (pager) the program.
+	sub escape() {
+		if (this->find_row->is_visible()) { this->hide_find(); return; }
+		this->escaped();
+	}
+	sub view_changed() { this->update_status(); }
+
+	// ---- What the two do differently ----
+	virt sub page_opened() { }
+	virt sub escaped() { this->app.quit(); }
+	virt sub status_text(var out: ref std::String) { }
+	sub update_status() {
+		if (this->status == null) return;
+		var text: std::String;
+		if (not this->problem.empty())
+			text = this->problem;
+		else if (not this->view->notice().empty())
+			text = this->view->notice();
+		else if (this->find_row != null and this->find_row->is_visible() and not this->find_edit->text().empty()) {
+			var n: i32 = this->view->found_count();
+			if (n == 0) text = "Not found";
+			else text.add(this->view->found_current() + 1).add(" of ").add(n);
+		}
+		else
+			this->status_text(text);
+		this->status->set_text(text);
+		if (this->find_count != null) {
+			var count: std::String;
+			if (this->find_row->is_visible() and not this->find_edit->text().empty())
+				count.add(this->view->found_count()).add(" found");
+			this->find_count->set_text(count);
+		}
+	}
+}
+
+// ---- The pager ----
+class Pager ex Reader {
+	var to_browser: bool = false;
+
+	override sub status_text(var out: ref std::String) {
+		out.add(this->doc.name).add(" (").add(this->doc.section).add(")  ").add(this->view->percent()).add("%");
+	}
+	sub browser() { this->to_browser = true; this->app.quit(); }
+}
+
+// The page in the pager. 0, 1 (it couldn't), or 3: the user wants the browser, on the page browse says.
+sub run_pager(var lib: ref Library, var at: i32, var place: const ref std::String, var browse: ref i32) -> i32 {
+	var p: Pager;
+	var r: ref Reader = p;
+	p.lib = &lib;
+	if (p.app.open() < 0) {
+		std::err.println("man: the screen is in use");
+		return 1;
+	}
+	ref root = p.app.root();
+	p.view = &root.add(std::new<PageView>());
+	p.view->set_height(dcurses::part(1));
+	p.view->on_activate(r, Reader::follow);
+	p.view->on_change(r, Reader::view_changed);
+	p.add_find_row(root);
+	p.status = &root.add(std::new<dcurses::StatusBar>());
+	p.status->add("q", "Quit", r, Reader::quit);
+	p.status->add("/", "Find", r, Reader::show_find);
+	p.status->add_text("Tab", "Links");
+	p.status->add_text("Bksp", "Back");
+	p.status->add("b", "Browser", p, Pager::browser);
+	p.app.bind("q", r, Reader::quit);
+	p.app.bind("Esc", r, Reader::escape);
+	p.app.bind("/", r, Reader::show_find);
+	p.app.bind("n", r, Reader::find_next);
+	p.app.bind("Shift+N", r, Reader::find_back);
+	p.app.bind("F3", r, Reader::find_next);
+	p.app.bind("Shift+F3", r, Reader::find_back);
+	p.app.bind("Backspace", r, Reader::go_back);
+	p.app.bind("Alt+Left", r, Reader::go_back);
+	p.app.bind("Alt+Right", r, Reader::go_forward);
+	p.app.bind("b", p, Pager::browser);
+	p.app.update();
+	if (not p.open_entry(at, place)) {
+		std::err.print("man: ").println(p.problem);
+		return 1;
+	}
+	p.view->focus();
+	p.app.run();
+	if (p.to_browser) {
+		browse = p.entry >= 0 ? p.entry : at;
+		return 3;
+	}
+	return 0;
+}
+
+// ---- The browser ----
+class Browser ex Reader {
+	var search: dcurses::TextEdit* = null;
+	var tree: dcurses::Tree* = null;
+	var results: dcurses::ListBox* = null;
+	var outline: dcurses::ListBox* = null;
+	var page_panel: dcurses::Panel* = null;
+	var node_entries: std::Vector<i32>;		// the tree's node -> the entry it opens (-1: a group)
+	var result_entries: std::Vector<u32>;
+	var outline_lines: std::Vector<i32>;
+
+	// The tree: each section, its pages (a package with several in a section: a node of its own).
+	sub build_tree() {
+		ref lib = *this->lib;
+		for (var s: u32 = 0; s < SECTION_COUNT; s++) {
+			var section: std::String = SECTIONS[s];
+			// Its pages, by name.
+			var pages: std::Vector<u32>;
+			for (var i: u32 = 0; i < lib.entries.size(); i++) {
+				const ref e = lib.entries[i];
+				if (e.kind != EntryKinds.Page or e.section != section) continue;
+				var at: u32 = pages.size();
+				while (at > 0 and std::strcmp(lib.entries[pages[at - 1]].name.c_str(), e.name.c_str()) > 0) at--;
+				pages.insert(at, i);
+			}
+			if (pages.empty()) continue;
+			var title: std::String = SECTION_TITLES[s];
+			var node: i32 = this->tree->add(title, -1, s == 0);
+			this->node_entries.push(-1);
+			// The packages with several pages here.
+			var groups: std::Vector<std::String>;
+			var group_nodes: std::Vector<i32>;
+			for (const ref i in pages) {
+				const ref e = lib.entries[i];
+				var count: u32 = 0;
+				for (const ref j in pages) {
+					if (lib.entries[j].package == e.package) count++;
+				}
+				var parent: i32 = node;
+				if (count > 1) {
+					var g: i32 = groups.find(e.package);
+					if (g < 0) {
+						groups.push(e.package);
+						group_nodes.push(this->tree->add(e.package, node, false));
+						this->node_entries.push(-1);
+						g = cast<i32>(groups.size()) - 1;
+					}
+					parent = group_nodes[cast<u32>(g)];
+				}
+				this->tree->add(e.name, parent, false);
+				this->node_entries.push(cast<i32>(i));
+			}
+		}
+	}
+	sub tree_open() {
+		var node: i32 = this->tree->selected();
+		if (node < 0) return;
+		var i: i32 = this->node_entries[cast<u32>(node)];
+		if (i < 0) { this->tree->set_open(node, not this->tree->is_open(node)); return; }
+		var none: std::String;
+		if (this->open_entry(i, none)) this->view->focus();
+	}
+	sub search_changed() {
+		var text: std::String = this->search->text();
+		text.trim();
+		this->results->remove_all();
+		this->result_entries.clear();
+		if (text.empty()) {
+			this->results->set_visible(false);
+			this->tree->set_visible(true);
+			return;
+		}
+		this->lib->search(text, this->result_entries);
+		while (this->result_entries.size() > 200) this->result_entries.pop();
+		for (const ref i in this->result_entries) {
+			const ref e = this->lib->entries[i];
+			var line: std::String;
+			if (e.kind == EntryKinds.Heading) {
+				var page: i32 = this->lib->page_of(e);
+				if (page >= 0) line.add(this->lib->entries[cast<u32>(page)].name).add(" > ");
+			}
+			line.add(e.name);
+			if (e.kind == EntryKinds.Alias) {
+				var page: i32 = this->lib->page_of(e);
+				if (page >= 0) line.add(" = ").add(this->lib->entries[cast<u32>(page)].name);
+			}
+			this->results->add(line, e.kind == EntryKinds.Heading ? cast<u32>(dcurses::ThemeColors.Dim) : cast<u32>(dcurses::ThemeColors.Text));
+		}
+		if (this->result_entries.empty())
+			this->results->add("Nothing has that", dcurses::ThemeColors.Dim);
+		this->tree->set_visible(false);
+		this->results->set_visible(true);
+		this->results->select(0);
+	}
+	sub search_enter() {
+		if (this->results->is_visible()) {
+			if (this->result_entries.size() == 1) { this->result_open(); return; }
+			this->results->focus();
+		}
+		else
+			this->tree->focus();
+	}
+	sub result_open() {
+		var row: i32 = this->results->selected();
+		if (row < 0 or row >= cast<i32>(this->result_entries.size())) return;
+		var none: std::String;
+		if (this->open_entry(cast<i32>(this->result_entries[cast<u32>(row)]), none)) this->view->focus();
+	}
+	sub outline_go() {
+		var row: i32 = this->outline->selected();
+		if (row < 0 or row >= cast<i32>(this->outline_lines.size())) return;
+		this->view->show_line(this->outline_lines[cast<u32>(row)], true);
+	}
+	sub outline_open() { this->outline_go(); this->view->focus(); }
+	override sub page_opened() {
+		this->outline->remove_all();
+		this->outline_lines.clear();
+		for (const ref m in this->doc.marks) {
+			if (m.level < 1) continue;
+			var line: std::String;
+			for (var k: i32 = 1; k < m.level; k++) line.add("  ");
+			line.add(m.title);
+			this->outline->add(line, m.level == 1 ? cast<u32>(dcurses::ThemeColors.Text) : cast<u32>(dcurses::ThemeColors.Dim));
+			this->outline_lines.push(m.line);
+		}
+		var title: std::String = this->doc.name;
+		title.add(" (").add(this->doc.section).add(")");
+		this->page_panel->set_title(title);
+		// The page in the tree.
+		for (var n: u32 = 0; n < this->node_entries.size(); n++) {
+			if (this->node_entries[n] == this->entry) { this->tree->select(cast<i32>(n)); break; }
+		}
+	}
+	override sub escaped() {
+		if (not this->search->text().empty()) {
+			var none: std::String;
+			this->search->set_text(none);
+			this->search_changed();
+			return;
+		}
+		this->app.quit();
+	}
+	override sub status_text(var out: ref std::String) {
+		if (not this->path.empty())
+			out.add(this->view->percent()).add("%");
+	}
+	sub to_search() { this->search->focus(); }
+	// F6: the search field, the list, the page.
+	sub next_part() {
+		if (this->search->has_focus()) {
+			if (this->results->is_visible()) this->results->focus(); else this->tree->focus();
+		}
+		else if (this->view->has_focus())
+			this->search->focus();
+		else
+			this->view->focus();
+	}
+}
+
+sub run_browser(var lib: ref Library, var at: i32, var place: const ref std::String) -> i32 {
+	var b: Browser;
+	var r: ref Reader = b;
+	b.lib = &lib;
+	if (b.app.open() < 0) {
+		std::err.println("man: the screen is in use");
+		return 1;
+	}
+	ref root = b.app.root();
+	ref main = root.add_panel(dcurses::Layouts.Columns);
+	main.set_height(dcurses::part(1));
+	main.set_joined(true);
+	main.set_resizable(true);
+	ref side = main.add_panel(dcurses::Layouts.Rows, "Pages");
+	side.set_width(dcurses::fixed(32));
+	b.search = &side.add(std::new<dcurses::TextEdit>());
+	b.search->set_hint("Search (Ctrl+K)");
+	b.search->on_change(b, Browser::search_changed);
+	b.search->on_activate(b, Browser::search_enter);
+	b.tree = &side.add(std::new<dcurses::Tree>());
+	b.tree->set_height(dcurses::part(2));
+	b.tree->on_activate(b, Browser::tree_open);
+	b.results = &side.add(std::new<dcurses::ListBox>());
+	b.results->set_height(dcurses::part(2));
+	b.results->on_activate(b, Browser::result_open);
+	b.results->set_visible(false);
+	side.add(std::new<dcurses::Separator>("On this page"));
+	b.outline = &side.add(std::new<dcurses::ListBox>());
+	b.outline->set_height(dcurses::part(1));
+	b.outline->on_change(b, Browser::outline_go);
+	b.outline->on_activate(b, Browser::outline_open);
+	ref page = main.add_panel(dcurses::Layouts.Rows, "man");
+	page.set_width(dcurses::part(1));
+	b.page_panel = &page;
+	b.view = &page.add(std::new<PageView>());
+	b.view->set_height(dcurses::part(1));
+	b.view->on_activate(r, Reader::follow);
+	b.view->on_change(r, Reader::view_changed);
+	b.add_find_row(page);
+	b.status = &root.add(std::new<dcurses::StatusBar>());
+	b.status->add("Ctrl+K", "Search", b, Browser::to_search);
+	b.status->add("Ctrl+F", "Find", r, Reader::show_find);
+	b.status->add("Alt+Left", "Back", r, Reader::go_back);
+	b.status->add_text("Tab", "Links");
+	b.status->add_text("F6", "Next part");
+	b.status->add("Ctrl+Q", "Quit", r, Reader::quit);
+	b.app.bind("Ctrl+Q", r, Reader::quit);
+	b.app.bind("Esc", r, Reader::escape);
+	b.app.bind("Ctrl+K", b, Browser::to_search);
+	b.app.bind("/", b, Browser::to_search);
+	b.app.bind("Ctrl+F", r, Reader::show_find);
+	b.app.bind("F3", r, Reader::find_next);
+	b.app.bind("Shift+F3", r, Reader::find_back);
+	b.app.bind("Shift+Enter", r, Reader::find_back);
+	b.app.bind("Alt+Left", r, Reader::go_back);
+	b.app.bind("Alt+Right", r, Reader::go_forward);
+	b.app.bind("Backspace", r, Reader::go_back);
+	b.app.bind("F6", b, Browser::next_part);
+	b.build_tree();
+	b.app.update();
+	// Without a name: man's own page, the start.
+	if (at < 0) {
+		var found: std::Vector<u32>;
+		var name: std::String = "man";
+		var any: std::String;
+		lib.find(name, any, found);
+		if (not found.empty()) at = cast<i32>(found[0]);
+	}
+	if (at >= 0) {
+		b.open_entry(at, place);
+		b.view->focus();
+	}
+	else
+		b.search->focus();
+	b.app.run();
+	return 0;
+}

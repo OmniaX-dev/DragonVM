@@ -1,0 +1,29 @@
+name: gfxdemo
+section: programs
+summary: What the pixel mode and libgfx can do
+see: palette, dcdemo
+---
+
+# Synopsis
+
+synopsis: gfxdemo
+
+# What it does
+
+Six pages of the pixel mode and libgfx; the top line shows the frames a second.
+
+| Page | |
+|---|---|
+| 1 Shapes | Balls, a fan of triangles, lines and rings, all drawn by the GPU's commands |
+| 2 Sprites | A sprite drawn once by the CPU, then copied by the GPU many times: one command for all of them (a SpriteBatch), on a checker board made once (a RectBatch) |
+| 3 Plasma | Every pixel computed by the CPU, by a thread on each core (up to 8), then copied to the screen by the GPU |
+| 4 Shader | A plasma of the whole screen computed by the GPU, a lane each pixel |
+| 5 Textures | A picture made larger, nearest and smooth; a turning quad of textured triangles; colors mixed across a triangle; the depth test |
+| 6 Paint | The mouse draws (left button), the right button clears, the chips choose the color |
+
+| Key | |
+|---|---|
+| 1 to 6, Tab | The pages |
+| Esc, q | The end |
+
+It needs a machine with a GPU. Not on a new system: `sudo arc -i gfxdemo`.

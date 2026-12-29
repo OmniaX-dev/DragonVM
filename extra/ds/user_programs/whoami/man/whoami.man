@@ -1,0 +1,20 @@
+name: whoami
+section: programs
+summary: The name of the user this process is
+see: id, sudo
+---
+
+# Synopsis
+
+synopsis: whoami
+
+# What it does
+
+Prints the name of the effective user: who the permissions are checked for. Under `sudo`, that's `root`. The same as `id -un`. A uid without a name is printed as its number.
+
+# Examples
+
+```sh
+whoami          # dragon
+sudo whoami     # root
+```

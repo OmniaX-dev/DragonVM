@@ -1,0 +1,43 @@
+name: su
+section: programs
+summary: Becomes another user, with their password
+see: sudo, login, user
+---
+
+# Synopsis
+
+synopsis: su [-] [-S] [-c <command>] [<user>]
+
+# What it does
+
+`su` runs another user's shell, as that user: root's without a name. It asks for **that user's** password, not yours (root is asked none). When the shell ends, you're back.
+
+On an installed system root's account is locked, so `su` alone doesn't get there; `sudo su` does, since sudo asks for your password.
+
+The environment stays, with the other user's `HOME`, `USER`, `LOGNAME` and `SHELL`. su is setuid root, as [[sudo]] is.
+
+# Options
+
+-
+    Also goes to the user's home, as a login would. `-l` is the same.
+-c <command>
+    Only runs that command, through the user's shell (`wingsh -c`), instead of the shell.
+-S
+    The password from stdin's first line.
+
+# Exit codes
+
+| | |
+|---|---|
+| the shell's | It ran |
+| 1 | A wrong password, no such user, or a locked account |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+su                       # root (if root has a password)
+su - dragon              # dragon, in /home/dragon
+su -c "ls /root" root
+sudo su                  # root's shell with your password
+```

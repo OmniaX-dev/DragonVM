@@ -1,0 +1,128 @@
+name: disk
+section: programs
+summary: The disks: their partitions and file systems
+aliases: partitions, fdisk, format
+see: crystal, mount, install, drake
+---
+
+# Synopsis
+
+synopsis: disk
+synopsis: disk edit [<disk>]
+synopsis: disk new <disk>
+synopsis: disk add <disk> [<size>] [<label>]
+synopsis: disk remove <partition>
+synopsis: disk label <partition> <text>
+synopsis: disk flags <partition> boot|init|none...
+synopsis: disk resize <partition> [<size>]
+synopsis: disk move <partition> [<start>]
+synopsis: disk format <partition> [<label> [<block size> [<bytes for each file>]]]
+synopsis: disk check <partition>
+synopsis: disk uid <disk or partition>
+
+# What it does
+
+`disk` shows and changes the machine's disks: their partition table (DPT), the partitions in it, and the file systems (DFS) in those. Disks are `disk0`, `disk1`...; their partitions `disk0p1`, `disk0p2`... Without a command, it lists every disk with its partitions and free space.
+
+Sizes are like `512K`, `64M` or `1.5G`. `disk` asks before something is lost, unless it's given `-y`. It can't change anything about a partition that is mounted, so the running system is safe; everything else on the boot disk isn't. Changes are root's: `sudo disk ...`.
+
+## disk new
+
+A new, empty partition table. Everything on the disk is lost.
+
+## disk add
+
+A new partition. Of that size, or all of the largest free part. It gets no file system: `disk format` next.
+
+## disk remove
+
+Takes a partition out of the table. The ones after it move up: `disk1p3` is then called `disk1p2`. Check `/etc/fstab` afterwards, or use `uid:` there.
+
+## disk label
+
+Its name in the table. What `mount label:...` means. The file system has a label of its own, which the boot menu shows: `disk format` sets that one.
+
+## disk flags
+
+What the boot looks for. `boot`: a partition with a system, which Drake's menu shows. `init`: the one with the list of boot loaders, `/init/boot.cfg`, which the BIOS reads. `none`: neither.
+
+## disk resize
+
+A new size, with its files. Without a size: all the room after it. A file system shrinks as far as its files allow.
+
+## disk move
+
+To another place, with its files. Without a start: as far down as it goes, right after the one before it.
+
+## disk format
+
+A new, empty file system. After the label: the size of a block (512, 1024, 2048 or 4096 bytes: small ones waste less with many small files), and for how many bytes there is room for one file (16384): `disk format disk1p2 Music 1024 4096`.
+
+## disk check
+
+Is its file system all right? Changes nothing, and works on what's mounted too: if a program writes there meanwhile, that can look like an error.
+
+## disk uid
+
+The uids. Of a partition, or of all of a disk's. A partition table from before DPT 0.4 has none: this gives them, which writes the table again and changes nothing else.
+
+# Options
+
+-y
+    Without asking before something is lost: for scripts.
+
+# On the screen: disk edit {#edit}
+
+`disk edit` shows a disk with its partitions at the top, and how much of each has files. Everything is a plan at first: the list below says what is going to happen, with a `!` in front of what can't be. Only `w` writes it, after you type `yes`.
+
+| Key | |
+|---|---|
+| Up, Down | Chooses a partition, or free space |
+| n | A new partition in the free space. It gets an empty file system, unless you change that with f |
+| d | Removes the partition |
+| s, m | Its size, and where it starts. Enter alone: all the room there is, and right after the partition before it |
+| l, b, i | Its label, and the flags boot and init |
+| f | A new file system: label, size of the blocks, room for how many files |
+| c | Checks its file system, as it is on the disk now |
+| t | A new, empty table |
+| k | Only the table: what's in the partitions isn't moved or resized with them. Again: it is |
+| u | Forgets all the changes |
+| w | Writes them |
+| Tab | The next disk |
+| q | The end. It asks first if something isn't written |
+
+Partitions can go anywhere, also where another one is that moves away. If they're in each other's way, one of them goes to free space for a while. [[crystal]] is the same editor with windows and the mouse.
+
+> The machine must stay on until it's done: a file system that's half moved is lost. Copy what you can't lose first.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Done |
+| 1 | It couldn't be done, or the answer was no |
+| 2 | Wrong command or options |
+
+# Examples
+
+A new disk, from nothing to a directory that is there at every start:
+
+```sh
+sudo disk new disk1
+sudo disk add disk1 Files
+sudo disk format disk1p1 Files
+sudo mkdir -p /mnt/files
+sudo mount --save label:Files /mnt/files
+```
+
+A disk that starts: an *init* partition with the boot loader, a *boot* one with the system. [[install]] does all of this.
+
+```sh
+disk new disk1
+disk add disk1 4M Boot
+disk add disk1 System
+disk flags disk1p1 init
+disk flags disk1p2 boot
+disk format disk1p1 Boot
+disk format disk1p2 DragonOS
+```

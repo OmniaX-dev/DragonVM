@@ -1,0 +1,98 @@
+name: arc-package
+section: files
+summary: A package's description: package.txt and source.txt, for dtools repo
+aliases: package.txt, source.txt, arc-make, repository
+see: arc, man-format, dsc
+---
+
+# What it is
+
+Arcane's packages are made on the host with `dtools repo`, from a description: a text file of `field: value` lines. A repository is a folder of ordinary files that any web server can publish.
+
+```sh
+dtools repo new myrepo --key arcane-key.pem --name "My packages"
+dtools repo add myrepo snake.txt --from dragon --key arcane-key.pem
+dtools repo check myrepo
+```
+
+`new` makes the private key if the file doesn't exist. It's what proves the packages are yours: keep a copy, and never put it on the server.
+
+# The description
+
+```text
+package: snake
+version: 1.2.0-1
+summary: The classic
+depends: libstd >= 0.3
+install: programs/snake.drx -> /bin/snake
+install: snake/man -> /share/man/snake
+```
+
+| Field | |
+|---|---|
+| `package` | Its name: `a-z`, `0-9`, and `+ - . _`, up to 40 characters |
+| `version` | Always all four numbers: `major.minor.patch-build` |
+| `kind` | `binary` (without it), `source` or `group` |
+| `summary` | One line about it. Searching looks in here too |
+| `arch` | Only for `binary`: `dvm32` (without it: every CPU) or `dragon2` (only a dragon2) |
+| `depends` | Other packages, separated by commas. Each may have a condition: `=`, `>=`, `>`, `<=` or `<` |
+| `install` | What's in it, as often as you like: a file or a folder here, `->`, and its place in DragonOS |
+| `config` | Its settings outside `/etc`, separated by commas: `arc` never replaces one that was changed |
+| `after` | A command that `arc` runs after the files are in place (`drake -q -u`): a program in `/bin` and its arguments |
+| `mode` | A file's permissions: its place and an octal number, `mode: /bin/sudo 4755`. Without it a program is `0755`, anything else `0644`, and all of it is root's |
+| `source` | Only for `binary`: `no`, and it gets no source package |
+| `linking` | Only for `binary`: `static` for programs with their libraries built in |
+| `members` | Only for `group`: the packages it stands for |
+
+Which libraries the programs need isn't in there: `add` reads it from them. A file can have several descriptions, with an empty line between them; `#` starts a comment.
+
+# Versions
+
+Raise the **build** number when the program is the same but the package isn't: a file was forgotten, or a library it uses changed and it had to be compiled again. Raise the version when its sources changed.
+
+**What's published never changes.** The index has each file's hash, and `add` refuses a version that exists with other content.
+
+# Man pages {#man}
+
+Every package brings its own pages for [[man]]: a `man/` folder next to its `package.txt`, with a `.man` file for each page ([[man-format]] says how they're written), and one more `install:` line:
+
+```text
+install: snake/man -> /share/man/snake
+```
+
+The build checks the pages (`dtools man-check`) and makes the folder's `index` (`dtools man-index`), which is what `man` reads. A program has a page with its name in the section `programs`; a library has a page for each of its names, in `library`.
+
+# Source packages
+
+With `--sources <folder>`, each binary package also gets a source package: the same name and version, `kind: source`, and the sources to build it. For most packages `add` writes it from the `install:` lines; for anything else, a `source.txt` next to the `package.txt` says how:
+
+```text
+package: snake
+build-depends: dsc
+option: wrap off  The snake comes out on the other side
+install: user_programs/snake
+build: dsc user_programs/snake/main.ds -o snake.drx --dynamic -O --arch $ARCH
+result: snake.drx -> /bin/snake
+```
+
+| Field | |
+|---|---|
+| `install` | The sources: a file or a folder, relative to where it's unpacked |
+| `build` | A command, as often as you like: a program in `/bin` with its arguments (not a shell). `$ARCH`, `$VERSION`, `$RELEASE` (without the build number), `$SOURCES(folder)`: all `.ds` files there, sorted |
+| `result` | What the commands made, `->`, and its place in DragonOS |
+| `build-depends` | The packages building needs, as `depends` |
+| `option` | A name, `on` or `off`, and what it does: `dsc` gets `-D` and the name in capitals |
+| `optional` | A package that an option needs: `libmidi >= 0.2 for midi` |
+| `build-dir` | Where the commands run, if not at the top |
+| `text` | A small file made by `add`: `kernel/default = $RELEASE` |
+
+# A group
+
+```text
+package: games
+kind: group
+summary: All the games
+members: snake, midimon
+```
+
+A group has no version. Adding it again replaces it.

@@ -1,0 +1,6 @@
+p	chgrp	chgrp.man		programs	Changes the group of files and directories
+h	Synopsis	chgrp.man	synopsis	programs	Changes the group of files and directories
+h	What it does	chgrp.man	what-it-does	programs	Changes the group of files and directories
+h	Options	chgrp.man	options	programs	Changes the group of files and directories
+h	Exit codes	chgrp.man	exit-codes	programs	Changes the group of files and directories
+h	Examples	chgrp.man	examples	programs	Changes the group of files and directories

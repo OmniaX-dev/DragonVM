@@ -1,0 +1,43 @@
+name: rm
+section: programs
+summary: Removes files and directories
+aliases: delete, del
+see: mv, mkdir
+---
+
+# Synopsis
+
+synopsis: rm [-r] [-i] [-f] <path>...
+
+# What it does
+
+`rm` removes files. They are gone: there is no bin to take them back from. A file with several names ([[ln]]) is only gone when the last one is.
+
+- A directory is only removed with `-r`, with everything in it.
+- `rm` never removes `/`, nor the directory you are in, and never goes into what is mounted somewhere: `rm -r /mnt` leaves the disks mounted there alone.
+- Without the permission to write in the directory, a file can't be removed, and in a sticky directory only its owner removes it.
+
+# Options
+
+-r
+    Directories too, with everything in them.
+-i
+    Asks before each one (y or n, on stderr).
+-f
+    Says nothing about what doesn't exist.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything was removed |
+| 1 | Something couldn't be removed, or isn't there (not with `-f`) |
+| 2 | Wrong options, or no path |
+
+# Examples
+
+```sh
+rm notes.txt old.txt     # files
+rm -r docs               # a directory, with everything in it
+rm -ri photos            # asks about each one
+```

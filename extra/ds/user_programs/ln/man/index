@@ -1,0 +1,6 @@
+p	ln	ln.man		programs	Gives a file a second name (a hard link)
+a	link	ln.man		programs	Gives a file a second name (a hard link)
+h	Synopsis	ln.man	synopsis	programs	Gives a file a second name (a hard link)
+h	What it does	ln.man	what-it-does	programs	Gives a file a second name (a hard link)
+h	Exit codes	ln.man	exit-codes	programs	Gives a file a second name (a hard link)
+h	Examples	ln.man	examples	programs	Gives a file a second name (a hard link)

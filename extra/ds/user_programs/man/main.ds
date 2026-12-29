@@ -1,0 +1,183 @@
+// man: the manual's pages. man <name> shows one in a pager (or prints it, into a pipe or with -p); man alone opens
+// the browser, with a search, the pages by section and package, and the page's outline. The pages are each
+// package's, in /share/man/<package> (the format: man/man-format.man).
+#import("libstd")
+#import("dcurses")
+#import("lumen")
+#include(library.ds)
+#include(print.ds)
+#include(ui.ds)
+
+sub usage() -> i32 {
+	std::err.println("Usage: man [-p] [-s <section>] <name> [<place>]   a page (a program, a library's name, a topic)")
+		.println("       man -k <words>...                          the pages whose name, summary or headings have them")
+		.println("       man -l [-s <section>]                      every page")
+		.println("       man [-b] [<name>]                          the browser (alone: the browser)")
+		.println("       man -w <name>                              where its file is")
+		.println("  <place>: a heading, an option or an entry of the page: man ls -l, man arc#examples")
+		.println("  sections: programs, language, library, system, calls, files. More: man man");
+	return 2;
+}
+
+// The terminal's width (80 if stdout isn't one).
+sub terminal_width() -> i32 {
+	var info: std::tty::Info;
+	if (std::tty::get_info(1, info) < 0)
+		return 80;
+	return cast<i32>(info.columns);
+}
+
+sub print_entry(var lib: const ref Library, var e: const ref ManEntry) {
+	var line: std::String;
+	line.add(e.name);
+	if (e.kind == EntryKinds.Heading) {
+		var page: i32 = lib.page_of(e);
+		line.clear();
+		if (page >= 0) line.add(lib.entries[cast<u32>(page)].name).add(" > ");
+		line.add(e.name);
+	}
+	var shown: std::String = line;
+	shown.addRightPadding(std::math::max(cast<u32>(line.len()) + 1, cast<u32>(28)));
+	std::out.fg(std::video::Colors.Yellow).print(shown).fg(std::video::Colors.Gray).print("(").print(e.section).print(") ")
+		.fg(std::video::Colors.White).println(e.summary);
+}
+
+// The one entry a name means: its index, or -1 (and why, on stderr).
+sub resolve(var lib: const ref Library, var name: const ref std::String, var section: const ref std::String, var quiet: bool = false) -> i32 {
+	var found: std::Vector<u32>;
+	lib.find(name, section, found);
+	if (found.empty()) {
+		if (quiet) return -1;
+		std::err.print("man: no page for ").print(name);
+		var like: std::Vector<u32>;
+		lib.similar(name, 8, like);
+		if (like.empty()) {
+			std::err.println(" (man -k looks for words)");
+			return -1;
+		}
+		std::err.println(". Maybe:");
+		for (const ref i in like) print_entry(lib, lib.entries[i]);
+		return -1;
+	}
+	// The same page by several of its names is one.
+	const ref first = lib.entries[found[0]];
+	var same: bool = true;
+	for (const ref i in found) {
+		const ref e = lib.entries[i];
+		if (e.package != first.package or e.file != first.file or e.anchor != first.anchor) same = false;
+	}
+	if (same or quiet)
+		return cast<i32>(found[0]);
+	std::err.print("man: ").print(name).println(" is on several pages (-s <section> chooses):");
+	for (const ref i in found) print_entry(lib, lib.entries[i]);
+	return -1;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var print: bool = false;
+	var browser: bool = false;
+	var search: bool = false;
+	var list: bool = false;
+	var where: bool = false;
+	var section: std::String;
+	var name: std::String;
+	var place: std::String;
+	var words: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (not name.empty() and place.empty() and not search) { place = arg; continue; }		// (man ls -l)
+		if (arg == "-p") print = true;
+		else if (arg == "-b") browser = true;
+		else if (arg == "-k") search = true;
+		else if (arg == "-l") list = true;
+		else if (arg == "-w") where = true;
+		else if (arg == "-s" and i + 1 < argc) section = argv[++i];
+		else if (arg == "-h" or arg == "--help") { usage(); return 0; }
+		else if (arg.startsWith("-") and arg.len() > 1) return usage();
+		else if (search) { if (not words.empty()) words.addChar(' '); words.add(arg); }
+		else name = arg;
+	}
+	var hash: i32 = name.indexOf('#');
+	if (hash > 0) {
+		place = name.new_substr(cast<u32>(hash) + 1);
+		name = name.new_substr(0, hash);
+	}
+	if (not section.empty()) {
+		var known: bool = false;
+		for (var k: u32 = 0; k < SECTION_COUNT; k++) {
+			if (section == SECTIONS[k])
+				known = true;
+		}
+		if (not known) {
+			std::err.print("man: ").print(section).println(" isn't a section: programs, language, library, system, calls or files");
+			return 2;
+		}
+	}
+	var lib: Library();
+	if (lib.load() <= 0) {
+		std::err.println("man: there are no pages (/share/man): arc -i man");
+		return 1;
+	}
+	if (search) {
+		if (words.empty()) return usage();
+		var found: std::Vector<u32>;
+		lib.search(words, found);
+		if (found.empty()) {
+			std::err.print("man: nothing has ").println(words);
+			return 1;
+		}
+		for (const ref i in found) print_entry(lib, lib.entries[i]);
+		return 0;
+	}
+	if (list) {
+		for (const ref e in lib.entries) {
+			if (e.kind == EntryKinds.Page and (section.empty() or e.section == section))
+				print_entry(lib, e);
+		}
+		return 0;
+	}
+	if (name.empty()) {
+		if (where or print) return usage();
+		return run_browser(lib, -1, place);
+	}
+	var at: i32 = resolve(lib, name, section);
+	if (at < 0)
+		return 1;
+	const ref e = lib.entries[cast<u32>(at)];
+	if (where) {
+		std::out.println(lib.path_of(e));
+		return 0;
+	}
+	if (place.empty())
+		place = e.anchor;
+	if (browser)
+		return run_browser(lib, at, place);
+	var tty: bool = std::out.is_tty();
+	if (print or not tty) {
+		var doc: Doc;
+		var r: i32 = doc.load(lib.path_of(e));
+		if (r < 0) {
+			std::err.print("man: ").print(lib.path_of(e)).print(": ").println(std::error_name(r));
+			return 1;
+		}
+		doc.copy_links = false;
+		doc.layout(tty ? terminal_width() - 1 : 80);
+		var from: i32 = 0;
+		if (not place.empty()) {
+			from = doc.find_mark(place);
+			if (from < 0) {
+				std::err.print("man: ").print(doc.name).print(" has no ").println(place);
+				return 1;
+			}
+		}
+		print_doc(doc, tty, from);
+		return 0;
+	}
+	var browse: i32 = -1;
+	var r: i32 = run_pager(lib, at, place, browse);
+	if (r == 3) {						// (b: the same page in the browser, once the pager is gone)
+		var none: std::String;
+		return run_browser(lib, browse, none);
+	}
+	return r;
+}

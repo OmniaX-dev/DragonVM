@@ -1,0 +1,13 @@
+p	hydra	hydra.man		programs	The text editor, with vim's modes
+a	vi	hydra.man		programs	The text editor, with vim's modes
+a	vim	hydra.man		programs	The text editor, with vim's modes
+a	editor	hydra.man		programs	The text editor, with vim's modes
+a	edit	hydra.man		programs	The text editor, with vim's modes
+h	Synopsis	hydra.man	synopsis	programs	The text editor, with vim's modes
+h	What it does	hydra.man	what-it-does	programs	The text editor, with vim's modes
+h	To type	hydra.man	to-type	programs	The text editor, with vim's modes
+h	To move	hydra.man	to-move	programs	The text editor, with vim's modes
+h	To change	hydra.man	to-change	programs	The text editor, with vim's modes
+h	Commands	hydra.man	commands	programs	The text editor, with vim's modes
+h	In both modes	hydra.man	in-both-modes	programs	The text editor, with vim's modes
+h	Settings	hydra.man	settings	programs	The text editor, with vim's modes

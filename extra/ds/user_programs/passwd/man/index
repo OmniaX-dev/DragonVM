@@ -1,0 +1,5 @@
+p	passwd	passwd.man		programs	Changes a password
+h	Synopsis	passwd.man	synopsis	programs	Changes a password
+h	What it does	passwd.man	what-it-does	programs	Changes a password
+h	Options	passwd.man	options	programs	Changes a password
+h	Exit codes	passwd.man	exit-codes	programs	Changes a password

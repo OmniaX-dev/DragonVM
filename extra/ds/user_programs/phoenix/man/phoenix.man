@@ -1,0 +1,85 @@
+name: phoenix
+section: programs
+summary: A code editor with the mouse, tabs and the project's files, which builds with F5
+aliases: ide, phoenix.proj
+see: hydra, dsc, arc
+---
+
+# Synopsis
+
+synopsis: phoenix [<file or folder>...]
+
+# What it does
+
+A code editor made with dcurses. The files of the folder are at the side (Ctrl+B), each open file has a tab, and the colors are lumen's. Files that start with a `.` aren't shown at the side.
+
+```text
+phoenix                     the files of this folder
+phoenix main.ds util.ds     these files
+phoenix projects/hello      that folder
+```
+
+Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
+
+# The keys
+
+| Key | |
+|---|---|
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W, Ctrl+Q | New, open, save, save as, close, quit. It asks about changes that aren't saved |
+| Ctrl+PgUp, Ctrl+PgDn | The tab before, the next one. A click on a tab chooses it, the middle button closes it |
+| Shift with the arrows, Home, End, PgUp, PgDn | Select. Ctrl+arrows go by words. Home goes to the line's indent, and again to its start |
+| Ctrl+Z, Ctrl+Y | Undo, redo. Typing, Backspace and Delete are undone a run at a time |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, all, with the clipboard. With nothing selected, Ctrl+X and Ctrl+C take the line |
+| Tab, Shift+Tab | Indent: with lines selected, all of them |
+| Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up, Alt+Down | Comments on or off, duplicate, delete the lines, move them |
+| Ctrl+Backspace, Ctrl+Delete | A word |
+| Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
+| F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back |
+| F7, F8 | Builds here: what `dsc` says is in Output (F8), where Enter on an error goes to its line |
+| Esc | Closes Find, then Output |
+| F1 | The keys |
+
+The mouse: a click puts the cursor, a drag selects (past the edge, it scrolls), a double click takes a word, a triple click or the line numbers take lines, Shift+click selects up to it. The wheel scrolls (with Shift: across), and so do the bars. The right button has the Edit menu.
+
+`(`, `[`, `{`, `"` and `'` close by themselves, and typing the closer steps over it. Return keeps the line's indent, and between `{` and `}` puts the `}` on a line of its own. The bracket at the cursor and the one that matches it are marked.
+
+# The project: phoenix.proj {#project}
+
+Without one, F5 builds the file being edited: `dsc file.ds -o file.drx -O --dynamic`, then runs it. Build > Project settings writes `phoenix.proj` in the folder; Phoenix looks for one from the folder it opened, then above it.
+
+```text
+# Phoenix project
+main = main.ds          what dsc compiles (from the project's folder)
+output = hello.drx      "" : main's name, with .drx
+optimize = true         -O
+dynamic = true          --dynamic: the libraries in /lib
+options = -I include    more for dsc
+run = true              F5 runs it after a build
+arguments = a b         for it
+```
+
+`dsc` runs in the project's folder, so its errors' paths start there.
+
+# A source package's folder
+
+A folder with a `source.txt`, or one below it, builds as `arc` would build the package: F5 and F7 run its `build:` lines, one after the other, with the options that are on by default, and F5 doesn't run anything after them. `arc -g` puts the description at the top of what it unpacks, so this works for every package:
+
+```sh
+arc -g kernel $HOME
+phoenix $HOME/kernel-0.13.0-1
+```
+
+That's the way to build the kernel, Drake and the BIOS in Phoenix. A `phoenix.proj` in the same folder, or closer, comes first.
+
+# Settings
+
+`~/config/phoenix/settings.txt`, which the menus change too:
+
+| Setting | Default | |
+|---|---|---|
+| `tab_width` | `4` | 1 to 16 |
+| `use_tabs` | `true` | Tab and Return indent with tabs (`false`: spaces) |
+| `line_numbers` | `true` | |
+| `auto_close` | `true` | Brackets and quotes close by themselves |
+| `sidebar` | `true` | The files at the side, when it starts |
+| `colors` | `auto` | lumen's scheme: `auto` is `light` with a light dcurses theme, otherwise `dark` |

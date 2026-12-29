@@ -1,0 +1,35 @@
+name: ln
+section: programs
+summary: Gives a file a second name (a hard link)
+aliases: link
+see: cp, mv, rm
+---
+
+# Synopsis
+
+synopsis: ln <file>... <to>
+
+# What it does
+
+`ln` gives a file another name. From then on both names are the same file: what is written to one is in the other, the permissions and the owner are the same, and the file is there until all of its names are removed. `ls` can't tell which one was first.
+
+When the last argument is a directory, each file gets a name there, its own.
+
+- These are *hard links*. DFS has no symbolic links, so there is no `-s`.
+- A directory has only one name: it can't be linked.
+- Both names must be on the same file system.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Every name was made |
+| 1 | One couldn't be made (it's there already, another disk, a directory) |
+| 2 | Too few names |
+
+# Examples
+
+```sh
+ln notes.txt todo.txt      # another name for it
+ln a.txt b.txt docs        # the same names, in a directory
+```

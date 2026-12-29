@@ -1,0 +1,9 @@
+p	fetch	fetch.man		programs	Downloads files from the web
+a	wget	fetch.man		programs	Downloads files from the web
+a	curl	fetch.man		programs	Downloads files from the web
+a	download	fetch.man		programs	Downloads files from the web
+h	Synopsis	fetch.man	synopsis	programs	Downloads files from the web
+h	What it does	fetch.man	what-it-does	programs	Downloads files from the web
+h	Options	fetch.man	options	programs	Downloads files from the web
+h	Exit codes	fetch.man	exit-codes	programs	Downloads files from the web
+h	Examples	fetch.man	examples	programs	Downloads files from the web

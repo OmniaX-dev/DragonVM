@@ -1,0 +1,30 @@
+name: passwd
+section: programs
+summary: Changes a password
+see: user, login, sudo
+---
+
+# Synopsis
+
+synopsis: passwd [-S] [<user>]
+
+# What it does
+
+Without a name, `passwd` changes your own password: it asks for the old one, then the new one twice, with a `*` for each character. Root changes anybody's, without the old one: `sudo passwd dragon`.
+
+Passwords are kept in `/etc/shadow`, root's only: `sha256$1000$<salt>$<hash>`, 1000 rounds of SHA-256 with a random salt, so a check takes about a second. An empty new password means none: Return logs in. To lock an account, or take its password away, use `sudo user password <name> --lock` or `--none`.
+
+passwd is setuid root, so that it may write `/etc/shadow`.
+
+# Options
+
+-S
+    The passwords from stdin, a line each (the old one first, when it's asked), without the keyboard.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | The password is changed |
+| 1 | A wrong old password, the two new ones differ, no such user, or not root for another user |
+| 2 | Wrong options |

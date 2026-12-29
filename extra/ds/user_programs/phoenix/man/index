@@ -1,0 +1,9 @@
+p	phoenix	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+a	ide	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+a	phoenix.proj	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	Synopsis	phoenix.man	synopsis	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	What it does	phoenix.man	what-it-does	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	The keys	phoenix.man	the-keys	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	The project: phoenix.proj	phoenix.man	project	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	A source package's folder	phoenix.man	a-source-package-s-folder	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	Settings	phoenix.man	settings	programs	A code editor with the mouse, tabs and the project's files, which builds with F5

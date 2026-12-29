@@ -1,0 +1,34 @@
+name: mkdir
+section: programs
+summary: Makes directories
+aliases: md
+see: rm, ls, touch
+---
+
+# Synopsis
+
+synopsis: mkdir [-p] <path>...
+
+# What it does
+
+`mkdir` makes each directory it's given. A new directory gets the permissions `rwxr-xr-x` (755) less the umask (022 takes nothing more away), and belongs to whoever makes it; in a setgid directory, it gets that directory's group, and is setgid too.
+
+# Options
+
+-p
+    Also makes the missing directories above it, and isn't an error when the directory is there already.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Every directory is there |
+| 1 | One couldn't be made: it's there already (not with `-p`), the one above it is missing, or it may not be written |
+| 2 | Wrong options, or no path |
+
+# Examples
+
+```sh
+mkdir docs photos          # in the working directory
+mkdir -p docs/2026/may     # and docs, docs/2026
+```

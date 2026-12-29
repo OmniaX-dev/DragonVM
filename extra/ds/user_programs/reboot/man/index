@@ -1,0 +1,5 @@
+p	reboot	reboot.man		programs	Starts the machine again
+a	restart	reboot.man		programs	Starts the machine again
+h	Synopsis	reboot.man	synopsis	programs	Starts the machine again
+h	What it does	reboot.man	what-it-does	programs	Starts the machine again
+h	Exit codes	reboot.man	exit-codes	programs	Starts the machine again

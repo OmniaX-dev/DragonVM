@@ -1,0 +1,197 @@
+name: wingsh
+section: programs
+summary: The shell: commands, pipelines, jobs, aliases, and a language for scripts
+aliases: shell, sh, config.w, cd, echo, alias, jobs, fg, bg, source, history
+see: wingsh-language, login
+---
+
+# Synopsis
+
+synopsis: wingsh [<file> [<argument>...]]
+synopsis: wingsh -c <text>
+
+# What it does
+
+`wingsh` is what you see when DragonOS has started. It waits for a line, and does what it says:
+
+```text
+/home > ls /bin | less
+/home > cd /home/src && ls *.ds
+/home > alias .. "cd .."
+/home > snake
+[1] suspended: snake   (fg goes on with it, bg lets it run on its own)
+/home > fg
+```
+
+It's a small one on purpose: something to build on. `wingsh <file>` runs a file: its commands, one a line, and its statements (`var`, `if`, `for`, `function`..., a little like JavaScript). `wingsh -c "text"` runs a text in the same way. When something goes wrong, the message says where: `wingsh: t.w:2: nosuch: there is no such command`.
+
+A file whose first line is `#!/bin/wingsh` is a script: `./build.w` starts it, as if `wingsh build.w` had been typed. `chmod` isn't needed.
+
+# The config file
+
+Before its first prompt, a shell that you type into runs `$HOME/config/wingsh/config.w` (`/home/dragon/config/wingsh/config.w` for the user `dragon`): commands, one a line, as if you had typed them. If it isn't there, the shell makes it, with its folders, and with one line: `alias less cat`. `wingsh <file>` doesn't run it.
+
+```text
+# /home/dragon/config/wingsh/config.w
+set PATH=/bin:/home/bin
+set WINGSH_DISABLE_WELCOME=1      # no "type help for the commands."
+alias less cat
+alias .. "cd .."
+alias ll "ls -l"
+cd /home/projects
+```
+
+It's a script like any other, so the language works in it: `if (exists("/home/bin")) { set PATH=/bin:/home/bin }`, and its functions become commands. As on the command line, `#` at the start of a word begins a comment. With `WINGSH_DISABLE_WELCOME` set, to anything, the shell doesn't say *type help for the commands.* when it starts. An `exit` in the file ends the shell.
+
+# Typing a command
+
+| | |
+|---|---|
+| Left, Right, Home, End | Move in the line. Ctrl+Left and Ctrl+Right go a word at a time |
+| Backspace, Delete | Erase a character. With Ctrl: a word |
+| Up, Down | The commands before this one, and back. If you typed something, only those with it in them: `log` and Up finds `cat /home/log.txt` |
+| Right, End | At the end of the line: takes the hint. Ctrl+Right takes a word of it |
+| Escape | An empty line |
+| Tab | Completes the word |
+| Ctrl+V | Pastes the clipboard. Several lines become one, with spaces, so nothing runs until you press Return |
+
+The commands are kept in `$HOME/.wingsh_history`, so they're still there the next time. The same command twice in a row is kept once, and one that starts with a space isn't kept. Once there are more than 500, the next shell that starts keeps the last 300.
+
+# Hints
+
+While you type, the rest of the last command that started like this is there in gray, as in fish. Right or End takes it, Ctrl+Right only its next word. If you don't want it, go on typing: Return runs only what is in white. A hint that is too long for the row ends in `...`, but Right takes all of it.
+
+Up and Down only look for what you typed yourself. Once you change a command that they found, that is what the next Up looks for. Each command comes up once, however often you ran it.
+
+# Tab
+
+Tab completes the word at the cursor: the shell's own commands and the programs in `$PATH` for the first word, then files and directories. After `cd` it's only directories. A word that starts with `$`, or comes after `unset`, is a variable. Names that start with a `.` are only offered once you typed the `.`.
+
+If only one thing fits, it's put in the line. If there are several, the line goes on as far as they are the same, and a list of them appears below it:
+
+| In the list | |
+|---|---|
+| Tab, Shift+Tab | The next one, and the one before. It's put in the line as you go |
+| The arrows | The same, also up and down (Down goes into the list) |
+| Return | Takes the chosen one. Another Return runs the command |
+| Escape | The line as it was before the list |
+| Any other key | Goes on typing after the chosen one |
+
+The list uses the rows that are free below the line. If there aren't enough, the screen scrolls up to make room for a third of it, and a longer list scrolls in there: the last row then says where you are.
+
+Spaces and other special characters in a name get a `\`, or none if you started the word with a quote. If nothing starts with what you typed, small and capital letters count as the same: `cat read` finds `README.md`.
+
+# Its own commands
+
+| | |
+|---|---|
+| `cd [dir]`, `pwd` | Changes the working directory (without a directory: `$HOME`), and shows it. `cd -` goes back to the one before, and says which |
+| `echo ...` | Shows the words |
+| `set`, `set NAME=value`, `unset NAME` | The environment variables. `NAME=value` alone works too. All of them are passed on to the programs |
+| `alias name text`, `alias`, `unalias name` | An alias, all of them, and one less |
+| `type name` | What runs for that command: an alias, a function, one of the shell's own, or which program |
+| `source file` | Runs the lines of a file in this shell: a `cd`, a variable or an alias in it stays |
+| `jobs`, `fg [number]`, `bg [number]` | The jobs, one in the foreground again, and a suspended one running on its own |
+| `history` | The commands typed before |
+| `true`, `false` | Nothing, with the status 0 and 1 (for `&&` and `||`) |
+| `clear`, `help` | |
+| `exit [status]` | Or Ctrl+D. Ends the jobs too, after a warning |
+
+Any other word is a program. A name with a `/` in it is a path. Any other is looked for in the directories of `$PATH`, which are separated by `:`.
+
+# Pipelines and lists
+
+| | |
+|---|---|
+| `a \| b \| c` | They start together. What `a` writes, `b` reads, through a pipe. The status is `c`'s |
+| `a ; b` | One after the other |
+| `a && b` | `b` only if `a` went well (its status is 0) |
+| `a \|\| b` | `b` only if it didn't |
+| `not a`, `! a` | The status turned around: 1 if `a` went well, 0 if it didn't |
+| `a &` | `a` runs on its own, as a job. The shell goes on at once |
+
+`false && echo yes || echo no` says `no`: a pipeline that is skipped leaves the status as it was. The last program of a pipeline gets the keyboard, so `ls /bin | less` pages, and Ctrl+F1 suspends the whole pipeline as one job.
+
+The shell's own commands work in a pipeline too (`history | less`, `alias | cat`), but they run in the shell itself, after the programs have started: `cd x | cat` does change the directory.
+
+# Words
+
+What the shell does with each word, when its command runs (so `cd src && ls *.ds` finds the files of `src`):
+
+| | |
+|---|---|
+| `"two words"` | One word. `$NAME` and `$(...)` still work in it |
+| `'$5'` | One word, exactly as it is |
+| `\c` | The character `c` as it is |
+| `$NAME`, `${NAME}` | The variable's value: the shell's own (made with `var`), or else the environment's. Nothing if there's no such variable. Never cut into several words, except a list alone: `$files` is one word for each item |
+| `$status`, `$?` | What the last command returned. 0: all went well |
+| `$(command)` | What the command writes, without the line ends at its end. Each line becomes a word, unless it's in quotes |
+| `~`, `~/notes.txt` | At the start of a word: `$HOME` |
+| `*`, `?` | Any text, any one character: `*.txt` becomes the files that fit, in order. Names that start with a `.` only when the word does too. If nothing fits, the word stays as it is |
+| `# ...` | At the start of a word: a comment |
+
+`$(...)` runs in a new shell (`wingsh -c`), so the shell's own commands work in it, but a `cd` in it doesn't change this shell's directory. Its status becomes `$status`.
+
+# Files
+
+| | |
+|---|---|
+| `< file` | The program reads from the file |
+| `> file`, `>> file` | Its stdout goes to the file: a new one, or at the end |
+| `2> file`, `2>> file` | The same for its stderr |
+| `2>&1` | Its stderr goes where its stdout goes: `make 2>&1 \| less` |
+| `>&2` | Its stdout goes where its stderr goes |
+| `> file` alone | An empty file |
+
+Put addresses with `&` or `?` in quotes: `fetch "https://example.org/?a=1&b=2"`.
+
+# Aliases
+
+`alias .. "cd .."` makes `..` a command that stands for `cd ..`. `alias ll=ls -l` works too. Only the first word of a command is replaced, and only when it's a plain name, not in quotes. The text may have several commands in it (`alias up "arc -u && arc -U"`), and more words can follow: `ll /bin` is `ls -l /bin`. Inside its own text an alias isn't replaced again, so `alias ls "ls -l"` works.
+
+Aliases belong to the shell: put them in the config file to have them every time. `alias` alone lists them, as lines that make them again.
+
+# The language
+
+Scripts, `config.w` and typed lines have a small language of their own, a little like JavaScript: variables, `if`, loops, lists and functions, mixed freely with commands. [[wingsh-language]] has all of it.
+
+# Jobs
+
+A job is a pipeline that runs without the shell waiting for it: started with `&`, or suspended with Ctrl+F1.
+
+```text
+/home > tar -cf all.tar /home/src &
+[1] tar -cf all.tar /home/src &
+/home > cat | cat
+[2] suspended: cat | cat
+/home > jobs
+[1] running:   tar -cf all.tar /home/src
+[2] suspended: cat | cat
+/home >
+[1] done: tar -cf all.tar /home/src
+```
+
+Before each prompt, the shell says which jobs have ended (`done`, and the status if it isn't 0). `fg` puts one in the foreground again, `bg` lets a suspended one run on its own. A job's programs still write to the screen, but they get no keys: a line they read waits until they are in the foreground. Ctrl+F2 ends the program that has the keyboard, and in a pipeline the next one then gets it.
+
+# The system keys
+
+Two keys never reach a program: the kernel takes them out when it reads the keyboard.
+
+| Key | What happens to the program in the foreground |
+|---|---|
+| Ctrl+F1 | It's **suspended**: it stops where it is, and the shell is back. `fg` goes on with it, `bg` lets it run on its own |
+| Ctrl+F2 | It's **ended**, with exit code -100 |
+
+They're function keys so that Ctrl+C and Ctrl+Z stay free for what they mean in an editor, and they work even if the program never reads keys. A program in the background may compute, use files and print, but a line it reads waits until it's in the foreground again.
+
+# Exit codes {#status}
+
+What `$?` is after a command:
+
+| | |
+|---|---|
+| 1 | One of its own commands failed, or a file couldn't be opened |
+| 2 | The line can't be understood, or a mistake stopped the script (`1 / 0`) |
+| 126 | The program is there, but doesn't start |
+| 127 | There's no such program |
+| 128 + n | It crashed: fault n. (134: an assertion) |

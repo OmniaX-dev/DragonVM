@@ -1,0 +1,23 @@
+p	man	man.man		programs	Reads the manual's pages, in the terminal or in a browser with a search
+a	help	man.man		programs	Reads the manual's pages, in the terminal or in a browser with a search
+a	manual	man.man		programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	Synopsis	man.man	synopsis	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	What it does	man.man	what-it-does	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	Options	man.man	options	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	The pager	man.man	the-pager	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	The browser	man.man	the-browser	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	Where the pages are	man.man	where-the-pages-are	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	Exit codes	man.man	exit-codes	programs	Reads the manual's pages, in the terminal or in a browser with a search
+h	Examples	man.man	examples	programs	Reads the manual's pages, in the terminal or in a browser with a search
+p	man-format	man-format.man		files	How a man page is written: the .man format
+a	man-pages	man-format.man		files	How a man page is written: the .man format
+a	.man	man-format.man		files	How a man page is written: the .man format
+h	The format	man-format.man	the-format	files	How a man page is written: the .man format
+h	The page	man-format.man	the-page	files	How a man page is written: the .man format
+h	Text	man-format.man	text	files	How a man page is written: the .man format
+h	Headings	man-format.man	headings	files	How a man page is written: the .man format
+h	Lists, tables, notes	man-format.man	lists-tables-notes	files	How a man page is written: the .man format
+h	Code	man-format.man	code	files	How a man page is written: the .man format
+h	Commands	man-format.man	commands	files	How a man page is written: the .man format
+h	Entries	man-format.man	entries	files	How a man page is written: the .man format
+h	In a package	man-format.man	in-a-package	files	How a man page is written: the .man format

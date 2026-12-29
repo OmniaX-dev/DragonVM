@@ -1,0 +1,47 @@
+name: id
+section: programs
+summary: Who this process is (its user and groups), or a user
+see: whoami, user, sudo, su
+---
+
+# Synopsis
+
+synopsis: id [-u | -g] [-n] [<user>]
+
+# What it does
+
+Without a user, `id` says who it runs as:
+
+```text
+uid=1000(dragon) gid=1000(dragon) groups=1000(dragon),10(sudo),100(users)
+```
+
+Each id has its name after it, from `/etc/passwd` and `/etc/group`. A process also has *effective* ids, which are what permissions are checked with; they're shown as `euid=` and `egid=` only when they aren't the same, as in a setuid program. Under `sudo` (and `su`) both are root's.
+
+With a user, it says what that user would be: their uid, their gid and the groups they're a member of, from the files.
+
+# Options
+
+-u
+    Only the uid's number (the effective one).
+-g
+    Only the gid's number (the effective one).
+-n
+    With `-u` or `-g`: its name instead of its number. `-un` and `-gn` are the same.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It said it |
+| 1 | No such user |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+id                # uid=1000(dragon) gid=1000(dragon) groups=...
+id -un            # dragon
+sudo id -u        # 0
+id root           # uid=0(root) gid=0(root) groups=0(root)
+```

@@ -1,0 +1,71 @@
+name: mount
+section: programs
+summary: Shows the file systems, and puts another one at a directory
+aliases: fstab, /etc/fstab
+see: umount, disk, crystal
+---
+
+# Synopsis
+
+synopsis: mount
+synopsis: mount [-r] [--save] <source> <directory>
+synopsis: mount -a
+
+# What it does
+
+Without arguments, `mount` lists what is mounted, and the partitions that aren't, with their labels. With a source and a directory, it puts that file system's tree at the directory: what was in the directory is hidden until [[umount]].
+
+The directory must exist (`mkdir -p /mnt/cd`). At the next start there are only `/`, `/mnt/host`, and what is in `/etc/fstab`. Only root mounts: `sudo mount ...`.
+
+## Sources
+
+| Source | |
+|---|---|
+| `disk1p2` | The machine's 2nd disk (they count from 0), its 2nd partition |
+| `label:Files` | The partition with that label in its partition table |
+| `uid:4df43a30-...` | The partition with that uid: `disk uid` shows them |
+| `host` | The host's shared folder. It is at `/mnt/host` at every start by itself |
+| `ram` | A new, empty one in the memory, gone with `umount`. `ram:64`: of 64 MiB |
+
+A read-only disk is mounted read-only by itself.
+
+# Options
+
+-r
+    So that nothing can change it.
+--save
+    Also at every start from now on: a line in `/etc/fstab`. It works for something that is mounted already, too. `-s` is the same.
+-a
+    Mounts everything in `/etc/fstab` that isn't mounted yet. [[dinit]] does it at the start; what can't be mounted gives a message, and the rest goes on.
+
+# /etc/fstab {#fstab}
+
+What is mounted at every start, one mount a line: the source, the directory, and `ro` for read-only. Quotes for what has spaces; `#` for comments.
+
+```text
+# source         directory      options
+disk1p2          /mnt/data
+"label:My CD"    "/mnt/my cd"   ro
+```
+
+`mount --save` and `umount --save` change it for you: a line for the same source or directory is replaced, and the rest of the file stays as it is. `host` can't be saved: it's always there.
+
+> `disk1p2` depends on the order of the disks in the machine file: a disk added before it makes the line mean another partition. A `label:` doesn't have that problem, but must be unique; a `uid:` always is, and stays the same when the partition is moved, resized or labelled.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Mounted (or shown) |
+| 1 | It couldn't be: no such source, a directory that isn't there, a file system that isn't DFS, not root |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+mount                               # what there is
+sudo mkdir -p /mnt/cd
+sudo mount -r disk1p2 /mnt/cd       # read-only
+sudo mount --save label:Files /mnt/files
+sudo mount ram:16 /mnt/scratch      # 16 MiB in the memory
+```

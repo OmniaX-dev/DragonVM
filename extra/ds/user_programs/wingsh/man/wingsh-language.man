@@ -1,0 +1,223 @@
+name: wingsh-language
+section: language
+summary: Scripting with wingsh: variables, if, loops, lists and functions
+aliases: wingsh-script, .w, scripts
+see: wingsh
+---
+
+# What it is
+
+wingsh runs commands, and it also has a small language for scripts: variables, `if`, loops, lists and functions, a little like JavaScript, mixed freely with the commands. It's the same everywhere wingsh reads lines: a script file, `wingsh -c "text"`, the config file, and what you type at the prompt.
+
+```sh
+#!/bin/wingsh
+// tidy.w [folder]: moves the .bak files of a folder into /home/trash
+var folder = "."
+if (len(args) > 0) { folder = args[0] }
+if (!is_dir("/home/trash")) { mkdir /home/trash }
+var moved = 0
+for (f in files(folder + "/*.bak")) {
+    mv $f /home/trash
+    if (status == 0) { moved++ } else { echo "couldn't move $f" >&2 }
+}
+echo $moved files moved
+```
+
+# Running a script
+
+| | |
+|---|---|
+| `wingsh tidy.w src` | Runs the file, with the arguments after it: `args` is `["src"]` |
+| `./tidy.w src` | The same, when its first line is `#!/bin/wingsh` (a script) |
+| `wingsh -c "var x = 2; echo $x"` | Runs a text |
+| `source tidy.w` | Runs the file in this shell: its variables, functions, aliases and `cd` stay |
+
+A script runs in a new shell, which ends with it. Its status (`$?` afterwards) is the last command's, or the one `exit` gives: `exit 1`. Before a script runs, the shell reads all of it: a mistake in any line stops it before its first one (see Mistakes).
+
+# Lines
+
+A line is a **statement** when it starts with one of these, and a **command** (as you'd type it at the prompt) otherwise:
+
+| Starts with | |
+|---|---|
+| `var` | `var x = 5`: a variable (`var x` alone: one with the value none) |
+| a name and `=`, `+=`, `-=`, `++`, `--` | `x = x * 2`, `x += 1`, `x++`: changes a variable. The spaces around the `=` matter: `X=5` without them is an environment variable for the programs, as at the prompt |
+| `if`, `while`, `for` | Control flow |
+| `function` | A function |
+| `return`, `break`, `continue` | |
+| `//` | A comment, to the end of the line. (In a command, a word that starts with `#` begins one too) |
+
+A statement ends at the end of its line, or at a `;` (as commands do): `var n = 1; n++; echo $n`. There's no way to go on in the next line.
+
+A block, the body of an `if`, a loop or a function, is in `{ }`. The `{` ends the line that opens it, and the `}` starts the line that closes it. `} else {` is one line. A block can also be on one line, with spaces around the braces: `if (x > 1) { echo big } else { echo small }`.
+
+```sh
+if (exists("/home/bin")) {
+    set PATH=/bin:/home/bin
+}
+```
+
+# Values
+
+| | |
+|---|---|
+| `5`, `0`, `2147483647` | A number: a 32-bit integer. Written in decimal; `-5` is the minus operator on 5. There are no fractions: `7 / 2` is 3 |
+| `"hello $name\n"` | A text. `$name`, `${name}`, `$status` and `$(command)` are replaced in it, and `\n`, `\t`, `\r`; a `\` before any other character is that character (`\"`, `\$`, `\\`) |
+| `'C:\raw $x'` | A text exactly as it is |
+| `true`, `false` | |
+| `none` | No value: what `var x` has, and a function that doesn't return one |
+| `[1, "two", x]` | A list. Its items are numbers, texts, true and false: a list put into a list adds its items (`[[1, 2], 3]` is `[1, 2, 3]`) |
+| `x`, `$x` | A variable, or else an environment variable (`HOME`, `PATH`): both forms are the same in an expression |
+| `status` | The status of the last command: 0 when it went well |
+| `args` | The script's arguments as a list of texts; in a function, its own |
+| `$(ls /bin)` | What the command writes, as a text, without the line ends at its end. Its status becomes `status`. It runs in a new shell (`wingsh -c`), which has the environment variables but not this shell's own: see below |
+| `list[0]`, `text[0]` | An item, or a character as a text of one, counted from 0. `[-1]` is the last, `[-2]` the one before it |
+| `name(a, b)` | What a function returns, the shell's or one of the language's own |
+
+::: Variables in $(...)
+The command in `$(...)` runs in another shell (`wingsh -c`), which gets the script's variables that `$name` sees at that point, the function's own and the global ones, as environment variables: `var text = $(cat $f)` reads the file in `f`. They come as text (a list's items with spaces between them), and only for it: a command started afterwards doesn't get them. All of them together have to fit the environment's 4096 bytes; one that doesn't is left out. Before wingsh 0.8.0 they weren't passed.
+:::
+
+**As a condition** (`if`, `while`, `&&`, `!`), false, none, the number 0, the text `""` and the list `[]` are false. Everything else is true, the text `"0"` and `"false"` too, as in JavaScript.
+
+**As a text** (in `+` with a text, and in a command), a number is its digits, true and false are `true` and `false`, none is `""`, and a list is its items with spaces between them.
+
+**As a number** (in `- * / %`, `num()`), a text counts if it's a number, with spaces around it or not: `"5" * 2` is 10. Anything else is a mistake. true and false are 1 and 0.
+
+# Operators
+
+From the one that binds most to the one that binds least:
+
+| | | |
+|---|---|---|
+| `!x`, `-x`, `x[i]` | Not, minus, an item | `not x` is `!x` |
+| `*`, `/`, `%` | Multiply, divide (toward 0), the remainder | Numbers only. A division by 0 is a mistake |
+| `+`, `-` | Add, subtract | `+` joins when either side is a text (`"a" + 1 + 2` is `a12`; `1 + 2 + "a"` is `3a`), and adds to a list: `[1] + [2, 3]` and `[1, 2] + 3` are `[1, 2, 3]` |
+| `<`, `<=`, `>`, `>=` | Order | Numbers (and texts that are numbers) as numbers, other texts by their bytes: `"b" > "a"`, `"10" < 9` is false |
+| `==`, `!=` | Equal | Numbers as numbers, everything else by its text: `"10" == 10` and `true == "true"` are true |
+| `&&`, `\|\|` | And, or (also `and`, `or`) | The other side is only worked out when it counts: `exists(f) && len(f) > 0`. The result is true or false |
+| `( )` | | |
+
+There's no `=` in an expression (`if (x = 1)` is a mistake: `==` compares). `x += value` joins texts and adds to lists as `+` does; `++` and `--` need a number.
+
+# Variables
+
+`var name = value` makes a variable in the function it's in, or, outside any function, in the shell, where it stays until the shell ends. `name = value` changes the nearest one that there is: the function's own, then the shell's. If there's none, it makes one where it is.
+
+```sh
+var total = 0
+function add(n) {
+    var doubled = n * 2           // only this call's
+    total = total + doubled       // the shell's
+}
+add 5
+echo $total $doubled              // 10, and nothing: doubled is gone
+```
+
+A function's parameters and `args` are its own variables. Variables made at the prompt or in `config.w` are there for each command you type next. `status` can't be changed: it's always the last command's.
+
+In a command, `$name` is the variable's text (a list: each item a word of its own, when the word is only `$name`). If the shell has no such variable, it's the environment variable, or nothing. The shell's variables aren't passed on to programs: `set NAME=value` (or `NAME=value`) makes an environment variable, which they get.
+
+```sh
+var files = ["a.txt", "b c.txt"]
+cat $files                        // cat gets 2 arguments: a.txt, b c.txt
+echo "all: $files"                // one word: all: a.txt b c.txt
+```
+
+# Control flow
+
+```sh
+if (x > 10) {
+    echo big
+} else if (x > 5) {
+    echo medium
+} else {
+    echo small
+}
+
+while (n > 0) {
+    n--
+}
+
+for (f in files("*.ds")) { echo $f }        // a list's items
+for (line in $(cat notes.txt)) { ... }      // a text's lines
+for (i in 3) { echo $i }                    // a number: 0, 1, 2
+for (var i = 0; i < 10; i += 2) { ... }     // start; condition; step
+
+break                                       // out of the loop
+continue                                    // its next round
+```
+
+In `for (x in ...)` the variable is changed as with `x = ...` (`for (var x in ...)`: made in the function, as with `var`). In `for (start; condition; step)`, the start is a `var` or an assignment, the step an assignment, `++` or `--`, and either may be left out, as may the condition: `for (;;)` goes on until a `break`. The `else` of an `if` may also start the next line in a file. At the prompt, the block runs as soon as its `}` is typed, so write `} else {` on one line there.
+
+`break` and `continue` belong to the loop they're in. Outside of one, `break` ends the function, or the script.
+
+# Functions
+
+```sh
+function greet(name, greeting) {
+    if (greeting == none) { greeting = "hello" }
+    echo $greeting $name
+    return 0
+}
+greet world                       // hello world
+greet you "good morning"          // good morning you
+var r = greet("expression", "hi") // hi expression, and r is 0
+```
+
+`function name(a, b) { ... }` makes a function when the line runs: put it before the lines that use it. Made again, it replaces the one before. It belongs to the shell, like an alias, so one made in `config.w` is a command at the prompt.
+
+**As a command** (`greet world`), its words are the arguments, each a text. Its output goes where the command's goes: `greet world | cat`, `greet world > hello.txt`. Its status is what it returned: a number as it is, true 0, false 1, and otherwise (no `return`, or another value) the status of its last command. So a function works like a program in `&&`, `||` and `if (run("check") == 0)`. A function's name comes before the shell's own commands and the programs; only an alias comes before it.
+
+**In an expression** (`greet("world")`), the arguments are any values, and the call is what it returned: none without a `return`.
+
+A parameter without an argument is none, and `args` has all the arguments, also those past the parameters. `return` without a value returns none. Functions can call each other and themselves about 25 deep (wingsh has 64 KiB of stack for them); deeper, the script stops with a message.
+
+# The language's own functions
+
+| | |
+|---|---|
+| `exists(path)`, `is_dir(path)`, `is_file(path)` | true or false |
+| `files(pattern)` | The paths that fit a pattern with `*` and `?` (`"src/*.ds"`), in order, as a list. `[]` when none does (a command's word stays as it is instead) |
+| `len(x)` | A list's items, or a text's characters |
+| `num(x)` | A number (a mistake if it isn't one: `num("12")` is 12) |
+| `str(x)` | A text |
+| `split(text, separator)` | A list of the pieces between the separators (without them; empty pieces are left out). Without a separator: the lines |
+| `join(list, separator)` | The items as one text, with the separator between them (without it: a space) |
+| `env(name)` | An environment variable's value, `""` if there's none |
+| `run(line)` | Runs a line as a command (pipes, `&&`, `>`: all of it), and is its status |
+
+# Commands in a script
+
+Any line that isn't a statement is a command, exactly as at the prompt: pipelines and lists, redirections, `&` jobs, aliases and wildcards. After it, `status` is its status. The words are worked out when the command runs, so `$x` is the value `x` has then.
+
+```sh
+grep TODO main.ds > todo.txt
+if (status != 0) { echo "no TODOs"; exit 0 }
+var n = len(split($(cat todo.txt)))
+echo $n TODOs
+```
+
+# Mistakes
+
+A mistake that the shell can see in the text (an expression that isn't one, a `{` without its `}`, an `else` that doesn't follow an `if`) stops the script before its first line. A mistake while it runs (`1 / 0`, `[1][5]`, a variable that isn't there, `"a" * 2`, `num("x")`) stops it at that line. Either way the message says where, and the script's status is 2:
+
+```sh
+wingsh: tidy.w:6: the index 5 is outside (the size is 1)
+wingsh: t.w:2: x isn't a variable (var x = ... makes one)
+```
+
+A command that fails isn't a mistake: its status says so, and the script goes on. Check it with `status`, `&&` or `||`.
+
+# At the prompt
+
+The statements work when typed too. A line that opens a block goes on in the next ones, with a `  ...` prompt, until the block is closed, and then it all runs. Ctrl+D forgets an unfinished block.
+
+```sh
+/home > for (i in 3) {
+  ... echo round $i
+  ... }
+round 0
+round 1
+round 2
+```

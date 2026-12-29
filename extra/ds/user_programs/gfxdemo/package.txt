@@ -2,8 +2,9 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: gfxdemo
-version: 0.2.0-2
+version: 0.2.0-3
 summary: Shows the pixel mode: shapes, sprites, textures and text by the GPU, a plasma by the CPU and by a GPU shader, painting with the mouse
 depends: libcore >= 0.10, libstd >= 0.11, libgfx >= 0.2, kernel >= 0.12
 install: programs/gfxdemo.drx -> /bin/gfxdemo
 install: gfxdemo/texture.qoi -> /share/gfxdemo/texture.qoi
+install: gfxdemo/man -> /share/man/gfxdemo

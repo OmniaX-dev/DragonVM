@@ -1,0 +1,7 @@
+p	umount	umount.man		programs	Takes a mounted file system away from its directory
+a	unmount	umount.man		programs	Takes a mounted file system away from its directory
+h	Synopsis	umount.man	synopsis	programs	Takes a mounted file system away from its directory
+h	What it does	umount.man	what-it-does	programs	Takes a mounted file system away from its directory
+h	Options	umount.man	options	programs	Takes a mounted file system away from its directory
+h	Exit codes	umount.man	exit-codes	programs	Takes a mounted file system away from its directory
+h	Examples	umount.man	examples	programs	Takes a mounted file system away from its directory

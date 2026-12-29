@@ -1,0 +1,98 @@
+name: man
+section: programs
+summary: Reads the manual's pages, in the terminal or in a browser with a search
+aliases: help, manual
+see: man-format, arc
+---
+
+# Synopsis
+
+synopsis: man [-p] [-s <section>] <name> [<place>]
+synopsis: man -k <words>...
+synopsis: man -l [-s <section>]
+synopsis: man [-b] [<name>]
+synopsis: man -w <name>
+
+# What it does
+
+Every package brings its own pages: a program says how it's used, a library describes each of its names, and the kernel the system itself. `man` finds them by a name and shows them.
+
+- `man ls` shows the page of `ls`, in the pager.
+- `man ls -l` (or `man ls#-l`) shows it from the description of `-l`: the place can be an option, a heading or an entry of the page.
+- `man std::fs::read_text` shows the page of libstd's files at that sub: a library's names are each an entry of their page.
+- `man` alone opens the browser, where you look for pages, and go from one to another.
+
+A name that isn't found is looked for in any case (`man LS`), and then `man` suggests names that look like it. A name that is on several pages (a program and a topic) needs `-s <section>`, and `man` lists them.
+
+# Options
+
+-p
+    Prints the page instead of showing it in the pager. That's also what happens when stdout isn't the terminal (`man ls > ls.txt`, or a pipe): then without colors, 80 characters wide.
+-s <section>
+    Only pages of this section: `programs`, `language`, `library`, `system`, `calls` or `files`.
+-k <words>...
+    Lists the pages, entries and headings that have every word in their name, their summary or their heading, the best first. `man -k copy file`.
+-l
+    Lists every page (of a section, with `-s`).
+-b
+    The browser, on the page if one is named.
+-w <name>
+    Prints where the page's file is.
+-h, --help
+    A short help.
+
+# The pager
+
+The page fills the screen. The keys:
+
+| Key | |
+|---|---|
+| Up, Down, PgUp, PgDn, Space, Home, End | Scroll. The wheel of the mouse too |
+| / | Search in the page: every place is marked, Enter goes to the first |
+| n, N | The next place, the one before |
+| Tab, Shift+Tab | The next link, the one before |
+| Enter | Follows the link (a link to a code block's *copy*: its text to the clipboard) |
+| Backspace | The page before |
+| b | The same page in the browser |
+| q, Escape | Quits |
+
+The mouse selects text, and Ctrl+C copies it to the clipboard; a click on a link follows it.
+
+# The browser
+
+On the left, a field to search and the pages, by section and package; under them, the headings of the page that's open. On the right, the page.
+
+| Key | |
+|---|---|
+| Ctrl+K, / | To the search field: what you type finds pages at once, Enter (or Down) goes to the list |
+| Ctrl+F | Search in the page: every place is marked, with how many there are. Enter: the next, Shift+Enter: the one before |
+| Tab, Shift+Tab | In the page: the next link, the one before. Elsewhere: the next field |
+| Enter, a click | Follows a link, opens a page of the list, goes to a heading |
+| Alt+Left, Alt+Right, Backspace | Back and forward |
+| F6 | The page, the list, the search field in turn |
+| Ctrl+C, Ctrl+A | Copies what is selected, selects the whole page |
+| Ctrl+Q, Escape | Quits |
+
+In a synopsis, a click on an option goes to its description. A code block has a *copy* link that puts its text on the clipboard.
+
+# Where the pages are
+
+Each package's in `/share/man/<package>`: the pages (`.man` files) and an index, which the build writes and `arc` installs with the package. [[man-format]] says how a page is written.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It was shown |
+| 1 | No such page, or several (the list is on stderr), or no pages at all |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+man ls                     # the page of ls
+man -k partition           # what talks about partitions
+man -s library String      # String, the library's
+man arc -i > arc.txt       # from arc's -i, as text
+man                        # the browser
+```

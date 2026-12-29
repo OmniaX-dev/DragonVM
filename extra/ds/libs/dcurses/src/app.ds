@@ -528,7 +528,10 @@ namespace dcurses {
 			var f: Widget* = __internal::g_focus;
 			if (plain and f != null and f->takes_text() and e.code >= ' ' and e.code < 0x7F)
 				return;											// (its Text event comes next)
-			m_skip_text = this->handle_key(e);
+			// (A key that types is followed by its Text event, which it was: not one with Ctrl or Alt, or one that types
+			// nothing (F3, Esc), whose next Text is what comes next.)
+			var types: bool = plain and e.code >= ' ' and e.code < 0x7F;
+			m_skip_text = this->handle_key(e) and types;
 		}
 		priv sub handle_key(var e: const ref std::InputEvent) -> bool {
 			for (var w: Widget* = __internal::g_focus; w != null; w = w->m_parent) {

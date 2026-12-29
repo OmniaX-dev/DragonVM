@@ -1,0 +1,36 @@
+name: infofetch
+section: programs
+summary: The system and the machine next to a logo
+aliases: fastfetch, neofetch
+see: uname, top
+---
+
+# Synopsis
+
+synopsis: infofetch [-n] [<logo file>]
+
+# What it does
+
+`infofetch` shows the system and the machine next to a logo in the colors of fire, as fastfetch shows Linux. The logo is `~/config/infofetch/logo.txt`, or the package's dragon without it; any text file can be given.
+
+| Group | Lines | From |
+|---|---|---|
+| `dragon@dragonvm` | | The name of the user who runs it (its real uid, so `sudo infofetch` still says yours), and the first line of `/etc/hostname` (`dragonvm` without it) |
+| OS | Kernel, Packages, Shell, Age | `/dev/version`, `/arc/installed` (with how many were built here), when `/` was made |
+| Init | Boot Loader, Firmware, Processes, Libraries, Uptime | The versions of `drake`, `bios` and `dinit` in `/arc/installed`, and the kernel |
+| PC | CPU, Memory, Disk (/), each disk, Display, GPU | `/dev/cpu`, the kernel, the disks, `/dev/video` |
+
+What isn't known isn't shown. Into a file (`infofetch > info.txt`), or on a screen that's too small, the logo and the info come one after the other.
+
+# Options
+
+-n
+    Without the logo. `--no-logo` is the same.
+
+# Examples
+
+```sh
+infofetch
+infofetch mylogo.txt
+infofetch -n > info.txt
+```

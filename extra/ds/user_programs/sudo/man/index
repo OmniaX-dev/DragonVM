@@ -1,0 +1,9 @@
+p	sudo	sudo.man		programs	Runs a command as root, or as another user
+a	sudoers	sudo.man		programs	Runs a command as root, or as another user
+a	/etc/sudoers	sudo.man		programs	Runs a command as root, or as another user
+h	Synopsis	sudo.man	synopsis	programs	Runs a command as root, or as another user
+h	What it does	sudo.man	what-it-does	programs	Runs a command as root, or as another user
+h	Options	sudo.man	options	programs	Runs a command as root, or as another user
+h	/etc/sudoers	sudo.man	etc-sudoers	programs	Runs a command as root, or as another user
+h	Exit codes	sudo.man	exit-codes	programs	Runs a command as root, or as another user
+h	Examples	sudo.man	examples	programs	Runs a command as root, or as another user

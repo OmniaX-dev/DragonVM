@@ -1,0 +1,71 @@
+name: chmod
+section: programs
+summary: Changes the permissions of files and directories
+aliases: permissions
+see: chown, chgrp, ls, id
+---
+
+# Synopsis
+
+synopsis: chmod [-R] <mode> <path>...
+
+# What it does
+
+Every file and directory has permissions for three kinds of users: its *owner*, its *group*'s members, and the *others*. Each may read (`r`), write (`w`) and execute (`x`) it; for a directory, `r` lists its names, `w` makes and removes things in it, and `x` goes through it (to reach what's inside, whatever its own permissions say). `ls` shows them as `rwxr-xr-x`.
+
+Only a file's owner, or root, changes its permissions.
+
+## As a number
+
+Three octal digits, for the owner, the group and the others, each the sum of 4 (read), 2 (write) and 1 (execute):
+
+| Mode | | |
+|---|---|---|
+| `755` | `rwxr-xr-x` | Programs, directories |
+| `644` | `rw-r--r--` | Files |
+| `700` | `rwx------` | Only the owner: a home |
+| `600` | `rw-------` | A private file |
+
+A fourth digit first is for the special bits:
+
+| | | |
+|---|---|---|
+| 4 | setuid | A program runs as its file's owner, not as who starts it (`sudo` is `4755`, owned by root) |
+| 2 | setgid | A program runs with its file's group. A directory: what's made in it gets its group |
+| 1 | sticky | A directory where only a file's owner (or the directory's, or root) removes or renames it |
+
+## As changes
+
+`[ugoa][+-=][rwxX]`, several separated by commas. Whose: `u` the owner, `g` the group, `o` the others, `a` (or nothing) all three. Then `+` adds, `-` takes away, `=` sets exactly these. `X` is `x`, but only for directories and for files that somebody may execute already: `chmod -R a+X` makes a tree's directories reachable without making every file a program.
+
+| | |
+|---|---|
+| `+x` | Everybody may execute it |
+| `go-w` | Only the owner writes it |
+| `u=rw,go=r` | 644 |
+| `o-rwx` | Nothing for the others |
+
+A mode that starts with `-` (`-x`) is a mode, not an option.
+
+# Options
+
+-R
+    Also everything in the directories, all the way down.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Every path has its new permissions |
+| 1 | One couldn't be changed: not there, or not yours |
+| 2 | Wrong options, or a mode that isn't one |
+
+# Examples
+
+```sh
+chmod 755 run.sh             # rwxr-xr-x
+chmod +x run.sh              # adds x for all
+chmod u+w,go-w notes.txt     # only for some
+chmod -R go-rwx docs         # private, all of it
+sudo chmod 4755 /bin/tool    # setuid
+```

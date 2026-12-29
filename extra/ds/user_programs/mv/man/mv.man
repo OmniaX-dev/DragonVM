@@ -1,0 +1,40 @@
+name: mv
+section: programs
+summary: Moves files and directories, or gives them another name
+aliases: move, rename
+see: cp, rm, ln
+---
+
+# Synopsis
+
+synopsis: mv [-i] <from>... <to>
+
+# What it does
+
+`mv` gives a file or a directory another name, or puts it somewhere else. When the last argument is a directory, everything goes into it with its own name.
+
+- Only the names change: what is in the files isn't copied, so a big file takes as long as a small one.
+- To another file system (another disk, the host's folder, `ram`), it's a copy, and the original is removed once all of it is there.
+- A file that is there already is replaced; `-i` asks first. A directory is never replaced.
+- A directory can't go into itself, and the working directory (or one that has it) can't be moved: the shell would be somewhere that isn't there any more.
+
+# Options
+
+-i
+    Asks before replacing a file (y or n, on stderr).
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything was moved |
+| 1 | Something couldn't be moved (the rest was) |
+| 2 | Wrong options, or too few names |
+
+# Examples
+
+```sh
+mv notes.txt old.txt       # another name
+mv a.txt docs backup       # into a directory
+mv /home/big.tar /mnt/data # to another disk: copied, then removed here
+```

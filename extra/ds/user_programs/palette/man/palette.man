@@ -1,0 +1,24 @@
+name: palette
+section: programs
+summary: The 256 colors of the screen, with their numbers
+aliases: colors
+see: snake
+---
+
+# Synopsis
+
+synopsis: palette
+
+# What it does
+
+Shows the 256 colors with their numbers: a color's number is what goes in `Console.fg()` and `bg()`, or `std::out.fg()`. It's also an example of a program with a palette of its own.
+
+| Key | |
+|---|---|
+| Arrows | Choose a color |
+| r, g, b | More red, green or blue in it (R, G, B: less) |
+| a | Moves all the colors of the cube, until the next a |
+| d | The default colors again |
+| q, Escape | The end |
+
+The changes are only this program's: when it ends, or is suspended (Ctrl+F1), the screen has the colors it had before. The kernel does that.

@@ -1,0 +1,45 @@
+name: cp
+section: programs
+summary: Copies files and directories
+aliases: copy
+see: mv, rm, ln, tar
+---
+
+# Synopsis
+
+synopsis: cp [-r] [-i] <from>... <to>
+
+# What it does
+
+`cp` copies files. With one file and a name that isn't a directory, the copy gets that name. When the last argument is a directory, every file goes into it with its own name.
+
+- A file that is there already is replaced, as on Linux; `-i` asks first.
+- A directory is copied only with `-r`, with everything in it. A directory that is there already isn't replaced: it gets what's missing in it, and its files are replaced (or asked about).
+- A copy keeps the permissions and the date of the last change. Its owner is the user who copies.
+- `cp` doesn't copy a directory into itself (`cp -r docs docs/old`), and two arguments with the same name don't go to the same place (`cp a/x b/x dir`).
+
+The options can be together (`-ri`) or apart (`-r -i`). After `--`, everything is a name, also what starts with `-`.
+
+# Options
+
+-r
+    Directories too, with everything in them.
+-i
+    Asks before replacing a file (y or n, on stderr).
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything was copied |
+| 1 | Something couldn't be copied, and says why in red (the rest was) |
+| 2 | Wrong options, or too few names |
+
+# Examples
+
+```sh
+cp notes.txt old.txt       # a copy with another name
+cp a.txt b.txt docs        # into a directory
+cp -r docs backup          # a directory, with everything in it
+cp -i *.txt /mnt/host      # asks before replacing
+```

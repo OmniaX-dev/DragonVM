@@ -1,0 +1,9 @@
+p	chmod	chmod.man		programs	Changes the permissions of files and directories
+a	permissions	chmod.man		programs	Changes the permissions of files and directories
+h	Synopsis	chmod.man	synopsis	programs	Changes the permissions of files and directories
+h	What it does	chmod.man	what-it-does	programs	Changes the permissions of files and directories
+h	As a number	chmod.man	as-a-number	programs	Changes the permissions of files and directories
+h	As changes	chmod.man	as-changes	programs	Changes the permissions of files and directories
+h	Options	chmod.man	options	programs	Changes the permissions of files and directories
+h	Exit codes	chmod.man	exit-codes	programs	Changes the permissions of files and directories
+h	Examples	chmod.man	examples	programs	Changes the permissions of files and directories

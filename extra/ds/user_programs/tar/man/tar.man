@@ -1,0 +1,50 @@
+name: tar
+section: programs
+summary: Puts many files in one archive, also compressed
+aliases: archive, lz4
+see: cp, fetch
+---
+
+# Synopsis
+
+synopsis: tar -c [-v] -f <archive> [-C <dir>] [--lz4] <path>...
+synopsis: tar -x [-v] -f <archive> [-C <dir>] [<name>...]
+synopsis: tar -t [-v] -f <archive> [<name>...]
+
+# What it does
+
+`tar` makes archives, unpacks them, and lists what's in them. After the archive, `-x` and `-t` take the names of the entries you want (a directory: with everything in it). Unpacking replaces the files that are there, and never writes outside the directory it unpacks in.
+
+The formats are the usual ones: `ustar` (with a `pax` entry for a name that's too long for it), in an LZ4 frame when it's compressed. On the host, plain archives open with any `tar`; for compressed ones, `bsdtar -xf docs.tar.lz4` or `tar -I lz4 -xf docs.tar.lz4`.
+
+Symbolic links, pipes and devices are left out, with a message, and so are the names of owners and groups. Permissions, dates and hard links are kept.
+
+# Options
+
+-c
+    Makes an archive.
+-x
+    Unpacks it.
+-t
+    Lists what is in it.
+-f <archive>
+    The archive. `-` is stdin or stdout.
+-v
+    The names while it works. With `-t`: also the permissions, the size and the date.
+-C <dir>
+    The directory to take the files from, or to unpack in.
+--lz4
+    Compresses, whatever the name. A name that ends with `.lz4` is enough; reading finds out by itself.
+
+# Exit codes
+
+0 when everything was done; 1 when something couldn't be read or written; 2 for wrong options.
+
+# Examples
+
+```sh
+tar -cf docs.tar.lz4 docs notes.txt      # makes an archive
+tar -tvf docs.tar.lz4                    # what is in it
+tar -xf docs.tar.lz4 -C /home/dragon     # unpacks it there
+tar -xf docs.tar.lz4 docs/a.txt          # only that one
+```

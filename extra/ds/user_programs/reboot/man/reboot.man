@@ -1,0 +1,27 @@
+name: reboot
+section: programs
+summary: Starts the machine again
+aliases: restart
+see: flash, sudo
+---
+
+# Synopsis
+
+synopsis: sudo reboot
+
+# What it does
+
+Starts the machine again, at once, as the reset button would: the BIOS, Drake, and the system. Only root may: `sudo reboot`.
+
+Files that were written are safe: every write is on the disk when it returns. But programs aren't asked whether they have something to save, so what an editor hasn't saved is lost.
+
+A BIOS that [[flash]] staged is flashed now, before the BIOS starts.
+
+# Exit codes
+
+It doesn't come back when it works. Otherwise:
+
+| | |
+|---|---|
+| 1 | Not root, or the kernel refused |
+| 2 | It was given arguments |

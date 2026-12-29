@@ -1,0 +1,75 @@
+name: sudo
+section: programs
+summary: Runs a command as root, or as another user
+aliases: sudoers, /etc/sudoers
+see: su, login, user, id, chmod
+---
+
+# Synopsis
+
+synopsis: sudo [-u <user>] [-S] <command> [<argument>...]
+synopsis: sudo [-u <user>] [-S] -s
+synopsis: sudo -k
+
+# What it does
+
+`sudo` runs a command as root, for the users that `/etc/sudoers` names. It asks for **your** password, not root's, with a `*` for each character.
+
+- After a right password, it isn't asked again for 5 minutes, until `sudo -k` or the machine starts again. Three wrong ones and sudo gives up.
+- The command keeps the working directory and the environment, but `HOME`, `USER`, `LOGNAME` and `SHELL` are the other user's. Its groups are the ones `/etc/group` gives the other user.
+- The command is looked for in `PATH` as the shell would, so `sudo arc -U` works.
+- Ctrl+F1 suspends the command and sudo with it; `fg` brings both back.
+- sudo's exit code is the command's.
+
+sudo is setuid root (`-rwsr-xr-x`, the package's `mode: /bin/sudo 4755`). If it isn't, it says so and does nothing.
+
+# Options
+
+-u <user>
+    As that user, not root. A name, from `/etc/passwd`.
+-s
+    The user's shell, from `/etc/passwd`, instead of a command.
+-S
+    The password from stdin's first line, without the keyboard: for scripts.
+-k
+    Forgets the password, so the next sudo asks again.
+
+# /etc/sudoers
+
+Who may use sudo, a rule a line. A line that starts with `#` is a comment.
+
+```text
+# /etc/sudoers
+group sudo              # the members of the group sudo
+user dragon nopasswd    # dragon, without a password
+```
+
+| Rule | |
+|---|---|
+| `user <name>` | That user |
+| `group <name>` | Every member of that group |
+| `nopasswd` after it | Without asking for a password |
+
+Only root changes it: `sudo hydra /etc/sudoers`. The usual way in is the group `sudo`: `sudo user groups me +sudo`.
+
+::: Where it remembers
+`/var/sudo/<uid>`, root's only: when the machine started, and when the password was right. A new start of the machine makes it count for nothing.
+:::
+
+# Exit codes
+
+| | |
+|---|---|
+| the command's | It ran |
+| 1 | No right password, the user may not, no such user or command, or sudo isn't setuid root |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+sudo arc -i snake           # as root
+sudo -u dragon id           # as dragon
+sudo -s                     # root's shell
+echo "$PW" | sudo -S ls     # the password from a script
+sudo -k                     # ask again next time
+```

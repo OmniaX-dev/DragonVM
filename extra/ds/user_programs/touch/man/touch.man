@@ -1,0 +1,27 @@
+name: touch
+section: programs
+summary: Makes empty files, or gives files the current date
+see: mkdir, ls
+---
+
+# Synopsis
+
+synopsis: touch <file>...
+
+# What it does
+
+A file that isn't there is made, empty, with the permissions `rw-rw-rw-` (666) less the umask: `rw-r--r--` (644) with the usual umask, 022. The directory it goes in must be there. A file or a directory that is there only gets the current date as the date of its last change: what is in it stays as it is.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Every file is there, with the date |
+| 1 | One couldn't be made or changed |
+| 2 | No file |
+
+# Examples
+
+```sh
+touch notes.txt todo.txt
+```

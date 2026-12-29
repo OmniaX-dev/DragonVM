@@ -1,0 +1,33 @@
+name: chgrp
+section: programs
+summary: Changes the group of files and directories
+see: chown, chmod, id, user
+---
+
+# Synopsis
+
+synopsis: sudo chgrp [-R] <group> <path>...
+
+# What it does
+
+`chgrp` gives files another group: a name from `/etc/group`, or a number. The group's members then have the group's permissions (the middle `rwx` of `ls`). As with [[chown]], only root changes it, and a file that changes group loses its setuid and setgid bits.
+
+# Options
+
+-R
+    Also everything in the directories, all the way down.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything has its new group |
+| 1 | Something couldn't be changed, a group that isn't there, or not root |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+sudo chgrp users notes.txt
+sudo chgrp -R users /share/x
+```

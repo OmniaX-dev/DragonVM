@@ -1,0 +1,43 @@
+p	wingsh	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	shell	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	sh	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	config.w	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	cd	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	echo	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	alias	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	jobs	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	fg	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	bg	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	source	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+a	history	wingsh.man		programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Synopsis	wingsh.man	synopsis	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	What it does	wingsh.man	what-it-does	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	The config file	wingsh.man	the-config-file	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Typing a command	wingsh.man	typing-a-command	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Hints	wingsh.man	hints	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Tab	wingsh.man	tab	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Its own commands	wingsh.man	its-own-commands	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Pipelines and lists	wingsh.man	pipelines-and-lists	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Words	wingsh.man	words	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Files	wingsh.man	files	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Aliases	wingsh.man	aliases	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	The language	wingsh.man	the-language	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Jobs	wingsh.man	jobs	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	The system keys	wingsh.man	the-system-keys	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+h	Exit codes	wingsh.man	status	programs	The shell: commands, pipelines, jobs, aliases, and a language for scripts
+p	wingsh-language	wingsh-language.man		language	Scripting with wingsh: variables, if, loops, lists and functions
+a	wingsh-script	wingsh-language.man		language	Scripting with wingsh: variables, if, loops, lists and functions
+a	.w	wingsh-language.man		language	Scripting with wingsh: variables, if, loops, lists and functions
+a	scripts	wingsh-language.man		language	Scripting with wingsh: variables, if, loops, lists and functions
+h	What it is	wingsh-language.man	what-it-is	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Running a script	wingsh-language.man	running-a-script	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Lines	wingsh-language.man	lines	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Values	wingsh-language.man	values	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Operators	wingsh-language.man	operators	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Variables	wingsh-language.man	variables	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Control flow	wingsh-language.man	control-flow	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Functions	wingsh-language.man	functions	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	The language's own functions	wingsh-language.man	the-language-s-own-functions	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Commands in a script	wingsh-language.man	commands-in-a-script	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	Mistakes	wingsh-language.man	mistakes	language	Scripting with wingsh: variables, if, loops, lists and functions
+h	At the prompt	wingsh-language.man	at-the-prompt	language	Scripting with wingsh: variables, if, loops, lists and functions

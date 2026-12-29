@@ -1,0 +1,35 @@
+name: crystal
+section: programs
+summary: A disk's partitions in windows, with the mouse
+see: disk, mount, dcdemo
+---
+
+# Synopsis
+
+synopsis: sudo crystal [<disk>]
+
+# What it does
+
+`crystal` is `disk edit` made with dcurses: the same plan, the same order of the steps, the same checks, with windows and the mouse. Nothing is written before Write; until then everything is a plan, whose steps are in the list at the bottom. Without a disk, the first one.
+
+- The **map** at the top: click a partition to choose it, drag it to move it, drag its right end to resize it. Each drag is one step of Undo.
+- A partition's **settings in one window** (Enter, or a double click): label, start, size, flags, and whether it keeps its files or gets a new file system.
+- **Undo** a step at a time, not only all of it.
+- The right button: a menu with what can be done to the partition.
+
+A question that loses something starts on its harmless answer, so Enter alone loses nothing.
+
+| Key | |
+|---|---|
+| Ins, Del | A new partition in the free space; removes the partition |
+| Enter | Its settings |
+| Ctrl+B, Ctrl+I | The flags boot and init |
+| Ctrl+K | Checks its files |
+| Ctrl+Z | Undoes a step |
+| Ctrl+W | Writes it all, after showing the steps once more |
+| F5 | Reads the disk again, forgetting the plan |
+| F6 | The next disk |
+| F1, F2 | The keys; the theme |
+| Ctrl+Q | Quits (it asks if something isn't written) |
+
+Not on a new system: `sudo arc -i crystal`.

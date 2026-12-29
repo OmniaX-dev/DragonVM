@@ -2,7 +2,8 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: rm
-version: 0.2.0-9
+version: 0.2.0-10
 summary: Removes files and directories
 depends: libcore, libstd
 install: programs/rm.drx -> /bin/rm
+install: rm/man -> /share/man/rm

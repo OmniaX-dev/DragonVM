@@ -1,0 +1,37 @@
+name: chown
+section: programs
+summary: Changes who owns files and directories
+see: chgrp, chmod, ls, user, sudo
+---
+
+# Synopsis
+
+synopsis: sudo chown [-R] <user>[:<group>] <path>...
+
+# What it does
+
+`chown` gives files another owner, and with `:<group>` another group too (`chown :users notes.txt` changes only the group, as [[chgrp]] does). A user and a group can be a name, from `/etc/passwd` and `/etc/group`, or a number.
+
+Only root changes a file's owner: `sudo chown ...`. A file that changes hands loses its setuid and setgid bits, so that nobody can give a program of theirs to root.
+
+# Options
+
+-R
+    Also everything in the directories, all the way down.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything has its new owner |
+| 1 | Something couldn't be changed, a user or group that isn't there, or not root |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+sudo chown dragon notes.txt          # its owner
+sudo chown dragon:users notes.txt    # and its group
+sudo chown -R dragon /home/dragon    # all of it
+sudo chown 1000:100 /share/x         # by numbers
+```

@@ -1,0 +1,53 @@
+name: cat
+section: programs
+summary: Shows files, a page at a time when they don't fit on the screen
+aliases: less, more
+see: man, hydra, ls
+---
+
+# Synopsis
+
+synopsis: cat [-p] [<file>...]
+
+# What it does
+
+`cat` shows what is in files. When it fits on the screen, it's just printed, as with any other program. When it doesn't, it fills the screen and shows it a page at a time, as `less` does on Linux, and when you leave, the shell looks as it did before.
+
+Several files are shown one after the other, as one text. Without a file, or with `-`, it's what comes from stdin: `cat < notes.txt`, `ls | cat`. While stdin is the terminal, what you type is printed line by line, as you type it, until Ctrl+D.
+
+When stdout isn't the terminal (`cat a.txt b.txt > both.txt`), the files are only printed, one after the other: that's how files are joined.
+
+# Options
+
+-p
+    Only prints, without pages, also on the terminal.
+-
+    stdin, in its place among the files: `cat head.txt - tail.txt`.
+
+# The keys
+
+| Key | |
+|---|---|
+| Up, Down, Return | A row |
+| PgUp, PgDn, Space, b | A page (b: up) |
+| Home, End, g, G | The start, the end |
+| q, Escape | Back to the shell |
+
+A line that is too long goes on in the next row. Where each row starts is only worked out as far as you've looked, so a big file shows at once, and only End has to go through all of it.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Everything was shown |
+| 1 | A file couldn't be read (the others were shown) |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+cat notes.txt                # the file
+cat a.txt b.txt > both.txt   # one file of two
+cat -p /etc/passwd           # just printed
+ls /bin | cat                # what comes from a pipe
+```

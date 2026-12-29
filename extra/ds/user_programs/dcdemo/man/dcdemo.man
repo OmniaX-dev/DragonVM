@@ -1,0 +1,25 @@
+name: dcdemo
+section: programs
+summary: What dcurses has: every widget, the themes, the mouse
+see: crystal, phoenix, man
+---
+
+# Synopsis
+
+synopsis: dcdemo [<theme>]
+
+# What it does
+
+A tour of the dcurses library, on six pages: Dashboard, Widgets, Text, Data, Borders and Threads. Each page is a class with its widgets and what they do, in `extra/ds/user_programs/dcdemo`: the places to look at when writing a program with dcurses.
+
+With a theme's name, it starts with that one instead of the user's: `dcdemo paper`.
+
+| Key | |
+|---|---|
+| F1 | The keys |
+| F2 | Chooses the theme |
+| F5 | The dashboard moves, or stops |
+| F10 | The menu |
+| Ctrl+Q | Quits |
+
+The mouse works on everything: tabs, buttons, lists, the scroll bars, the splitters.

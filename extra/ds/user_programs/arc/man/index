@@ -1,0 +1,26 @@
+p	arc	arc.man		programs	The package manager: installs programs and libraries, and keeps them up to date
+a	arcane	arc.man		programs	The package manager: installs programs and libraries, and keeps them up to date
+a	packages	arc.man		programs	The package manager: installs programs and libraries, and keeps them up to date
+a	pacman	arc.man		programs	The package manager: installs programs and libraries, and keeps them up to date
+a	apt	arc.man		programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Synopsis	arc.man	synopsis	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	What it does	arc.man	what-it-does	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Changing what's installed	arc.man	changing	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Looking	arc.man	looking	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Repositories	arc.man	repositories	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	The kernel	arc.man	the-kernel	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Building from source	arc.man	source	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	The files in /arc	arc.man	files	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Exit codes	arc.man	exit-codes	programs	The package manager: installs programs and libraries, and keeps them up to date
+h	Examples	arc.man	examples	programs	The package manager: installs programs and libraries, and keeps them up to date
+p	arc-package	arc-package.man		files	A package's description: package.txt and source.txt, for dtools repo
+a	package.txt	arc-package.man		files	A package's description: package.txt and source.txt, for dtools repo
+a	source.txt	arc-package.man		files	A package's description: package.txt and source.txt, for dtools repo
+a	arc-make	arc-package.man		files	A package's description: package.txt and source.txt, for dtools repo
+a	repository	arc-package.man		files	A package's description: package.txt and source.txt, for dtools repo
+h	What it is	arc-package.man	what-it-is	files	A package's description: package.txt and source.txt, for dtools repo
+h	The description	arc-package.man	the-description	files	A package's description: package.txt and source.txt, for dtools repo
+h	Versions	arc-package.man	versions	files	A package's description: package.txt and source.txt, for dtools repo
+h	Man pages	arc-package.man	man	files	A package's description: package.txt and source.txt, for dtools repo
+h	Source packages	arc-package.man	source-packages	files	A package's description: package.txt and source.txt, for dtools repo
+h	A group	arc-package.man	a-group	files	A package's description: package.txt and source.txt, for dtools repo

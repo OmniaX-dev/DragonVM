@@ -98,6 +98,12 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "man-index" || tool == "man-check")
+		{
+			rValue = tool == "man-index" ? tool_man_index(argc, argv) : tool_man_check(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
 		else if (tool == "midi-devices")
 		{
 			rValue = tool_midi_devices();
@@ -620,6 +626,13 @@ namespace dragon
 		out.p("    --backup writes the BIOS as it is now, without its padding. A guest program can call it (DragonOS's flash), for its own").nl();
 		out.p("    machine only, if the machine file allows it (\"host_call\": { \"flash_bios\": true }). --status: exit code 0 if one is").nl();
 		out.p("    waiting, 1 if not. --quiet: nothing printed.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("man-index <pages folder> [<out folder>] [--package <name>]").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Checks a package's man pages (.man: DragonOS's man-format page) and writes their index, which DragonOS's man").nl();
+		out.p("    reads: next to them (the build does that, and the package installs the folder), or in the out folder, with copies").nl();
+		out.p("    of the pages. Only written when it changes. The package's name is the one in the package.txt next to the folder.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("man-check <pages folder>...").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Checks the man pages of these packages together: their format, that every [[link]] and see: leads to a page").nl();
+		out.p("    (and its anchor) of one of them, and that each name is only once. Exit code 0: no problems.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();

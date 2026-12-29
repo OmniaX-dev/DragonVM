@@ -1,0 +1,8 @@
+p	tar	tar.man		programs	Puts many files in one archive, also compressed
+a	archive	tar.man		programs	Puts many files in one archive, also compressed
+a	lz4	tar.man		programs	Puts many files in one archive, also compressed
+h	Synopsis	tar.man	synopsis	programs	Puts many files in one archive, also compressed
+h	What it does	tar.man	what-it-does	programs	Puts many files in one archive, also compressed
+h	Options	tar.man	options	programs	Puts many files in one archive, also compressed
+h	Exit codes	tar.man	exit-codes	programs	Puts many files in one archive, also compressed
+h	Examples	tar.man	examples	programs	Puts many files in one archive, also compressed

@@ -1,0 +1,48 @@
+name: uname
+section: programs
+summary: About the running kernel and the machine
+see: infofetch, top
+---
+
+# Synopsis
+
+synopsis: uname [-a] [-s] [-r] [-m] [-p] [-c] [-i]
+
+# What it does
+
+Without options, `uname` prints the kernel's name: `DragonOS`. The options choose what else, on one line in this order: name, version, machine, CPU, arguments. They can be together (`-sr`).
+
+The kernel says its name and version in `/dev/version` (`DragonOS 0.13.0`), its arguments (from `/etc/cmdline`) in `/dev/cmdline`, and the CPU in `/dev/cpu` (`dragon2 4`: the model and the cores). The machine is always `dvm32`, what packages call their `arch`.
+
+# Options
+
+-s
+    The kernel's name (as without options).
+-r
+    Its version.
+-m
+    The machine: `dvm32`.
+-a
+    All three: `DragonOS 0.13.0 dvm32`.
+-p
+    The CPU: `dragon1` or `dragon2`.
+-c
+    The kernel's arguments.
+-i
+    Everything, one thing a line: the kernel, the machine and its clock, the CPU and its cores, the memory, how long it has been up, the processes, the libraries loaded and the arguments.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It said it |
+| 1 | A device of the kernel couldn't be read |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+uname -a        # DragonOS 0.13.0 dvm32
+uname -p        # dragon2
+uname -i
+```

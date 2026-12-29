@@ -1,0 +1,70 @@
+// print.ds - a Doc on stdout: in the terminal's colors, or as plain text when stdout is a file or a pipe.
+#import("libstd")
+#include(doc.ds)
+
+// A style's color in the terminal (std::video::Colors).
+sub terminal_color(var style: u8) -> u8 {
+	if (style >= Styles.CodeKinds) {
+		var kind: u8 = style - Styles.CodeKinds;
+		switch (kind) {
+			is lumen::Kinds.Text or lumen::Kinds.Operator or lumen::Kinds.Bracket or lumen::Kinds.End { return std::video::Colors.White; }
+			is lumen::Kinds.Keyword { return std::video::Colors.Orange; }
+			is lumen::Kinds.Type { return std::video::Colors.Sky; }
+			is lumen::Kinds.Constant or lumen::Kinds.Number or lumen::Kinds.Directive { return std::video::Colors.Pink; }
+			is lumen::Kinds.String or lumen::Kinds.Escape { return std::video::Colors.Green; }
+			is lumen::Kinds.Comment { return std::video::Colors.Gray; }
+			is lumen::Kinds.Function { return std::video::Colors.Yellow; }
+		}
+		return std::video::Colors.White;
+	}
+	switch (style) {
+		is Styles.Dim or Styles.Punctuation { return std::video::Colors.Gray; }
+		is Styles.Heading1 or Styles.Title or Styles.Program or Styles.TableHead { return std::video::Colors.Yellow; }
+		is Styles.Heading2 or Styles.Strong { return std::video::Colors.Orange; }
+		is Styles.Heading3 or Styles.Placeholder { return std::video::Colors.Sky; }
+		is Styles.Code or Styles.Option or Styles.Entry { return std::video::Colors.Lime; }
+		is Styles.Emphasis { return std::video::Colors.Pink; }
+		is Styles.Link { return std::video::Colors.LightBlue; }
+		is Styles.Bar { return std::video::Colors.Blue; }
+	}
+	return std::video::Colors.White;
+}
+
+// Into a file or a pipe: ASCII for the screen's own characters (lines, bullets).
+sub plain_char(var c: u8) -> u8 {
+	switch (c) {
+		is 0xC4 { return '-'; }
+		is 0xCD { return '='; }
+		is 0xB3 { return '|'; }
+		is 0x07 { return '*'; }
+		is 0xFA { return '.'; }
+	}
+	return c < 0x80 ? c : '?';
+}
+
+// Lines first to last (not included; -1: to the end).
+sub print_doc(var doc: const ref Doc, var colors: bool, var first: i32 = 0, var last: i32 = -1) {
+	var n: i32 = last < 0 ? cast<i32>(doc.lines.size()) : std::math::min(last, cast<i32>(doc.lines.size()));
+	var color: u8 = std::video::Colors.White;
+	for (var y: i32 = first; y < n; y++) {
+		const ref line = doc.lines[cast<u32>(y)];
+		// Each run of one color in one print (a line in a String: one write each when there are no colors).
+		var run: std::String;
+		for (var x: u32 = 0; x < line.text.len(); x++) {
+			var c: u8 = colors ? terminal_color(line.styles[x]) : color;
+			if (c != color and not run.empty()) {
+				std::out.print(run);
+				run.clear();
+			}
+			if (c != color) {
+				std::out.fg(c);
+				color = c;
+			}
+			run.addChar(colors ? line.text.at(x) : plain_char(line.text.at(x)));
+		}
+		run.addChar('\n');
+		std::out.print(run);
+	}
+	if (colors)
+		std::out.fg(std::video::Colors.White);
+}

@@ -1,0 +1,3 @@
+p	dinit	dinit.man		programs	The first process: mounts the disks and starts login
+a	init	dinit.man		programs	The first process: mounts the disks and starts login
+h	What it does	dinit.man	what-it-does	programs	The first process: mounts the disks and starts login

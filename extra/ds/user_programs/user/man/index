@@ -1,0 +1,21 @@
+p	user	user.man		programs	Lists, adds, removes and changes users
+a	useradd	user.man		programs	Lists, adds, removes and changes users
+a	adduser	user.man		programs	Lists, adds, removes and changes users
+a	usermod	user.man		programs	Lists, adds, removes and changes users
+a	users	user.man		programs	Lists, adds, removes and changes users
+a	groups	user.man		programs	Lists, adds, removes and changes users
+a	/etc/passwd	user.man		programs	Lists, adds, removes and changes users
+a	/etc/group	user.man		programs	Lists, adds, removes and changes users
+a	/etc/shadow	user.man		programs	Lists, adds, removes and changes users
+h	Synopsis	user.man	synopsis	programs	Lists, adds, removes and changes users
+h	What it does	user.man	what-it-does	programs	Lists, adds, removes and changes users
+h	user list	user.man	user-list	programs	Lists, adds, removes and changes users
+h	user info	user.man	user-info	programs	Lists, adds, removes and changes users
+h	user add	user.man	user-add	programs	Lists, adds, removes and changes users
+h	user remove	user.man	user-remove	programs	Lists, adds, removes and changes users
+h	user password	user.man	user-password	programs	Lists, adds, removes and changes users
+h	user groups	user.man	user-groups	programs	Lists, adds, removes and changes users
+h	user autologin	user.man	user-autologin	programs	Lists, adds, removes and changes users
+h	The files in /etc	user.man	the-files-in-etc	programs	Lists, adds, removes and changes users
+h	Exit codes	user.man	exit-codes	programs	Lists, adds, removes and changes users
+h	Examples	user.man	examples	programs	Lists, adds, removes and changes users

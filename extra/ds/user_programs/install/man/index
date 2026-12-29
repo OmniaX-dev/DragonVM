@@ -1,0 +1,6 @@
+p	install	install.man		programs	Puts DragonOS on a disk
+a	installer	install.man		programs	Puts DragonOS on a disk
+h	Synopsis	install.man	synopsis	programs	Puts DragonOS on a disk
+h	What it does	install.man	what-it-does	programs	Puts DragonOS on a disk
+h	Options	install.man	options	programs	Puts DragonOS on a disk
+h	Examples	install.man	examples	programs	Puts DragonOS on a disk

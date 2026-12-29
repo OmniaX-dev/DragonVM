@@ -1,0 +1,64 @@
+name: bios
+section: system
+summary: The machine's BIOS: what it does at the start, and how to flash a new one
+aliases: firmware, boot
+see: flash, drake, disk, reboot
+---
+
+# What it is
+
+The BIOS is the first code the machine runs, from its ROM: it finds a boot loader on the disks and starts it. The package `bios` keeps the newest image in `/boot/firmware/bios.bin`; it's only in the machine once it's flashed: `sudo flash /boot/firmware/bios.bin`, then `sudo reboot`. `arc` never flashes by itself.
+
+# What it does
+
+1. Switches the screen to the teletype mode and enables interrupts.
+2. Installs its services, `int 0x20` and `int 0x30`, callable from user mode too.
+3. Makes the **system heap**: 4 MiB right below the boot stack. Its address goes into the CMOS (`HeapStart`).
+4. Reads the partition table of the boot disk, and looks for a partition with the *init* flag whose file system has `/init/boot.cfg`. If the CMOS's `BootDisk` has none, it takes the first other disk that has one, and says so. `StartedFrom` in the CMOS then has the disk it chose.
+5. Waits 3 seconds, with the logo, the clock speed, the memory and the CPU on the screen. After a flash, it shows the flash screen first, in yellow on blue.
+6. Reads the list of boot loaders in `/init/boot.cfg`, and starts the one whose number (from 0) is in the CMOS's `BootEntry`. If that one can't be started, it tries the others in their order.
+7. Loads it (10 MiB at most) to `0x01010000`, relocates it there, and calls its `main` with four arguments as text: the address, its size, the disk and the partition it came from (from 1).
+
+If nothing can be started, the screen says why: no such disk, no partitions, no boot loader, or a boot loader that isn't a program. Each loader that couldn't be started is listed with its reason, on the host's terminal too. Then the machine stops.
+
+# /init/boot.cfg {#boot.cfg}
+
+The boot loaders the BIOS can start: a name, the partition's uid, and the program's path in it. `#` starts a comment; a field in quotes may have commas and spaces.
+
+```text
+# /init/boot.cfg
+@loader [ "DragonOS", 4df43a30-1a73-e0b6-1d60-27f273dc3a92, /boot/drake/drake.drx ]
+@loader [ "Test system", 9a1c0e55-8d0b-4c1e-a3f2-55aa01b2c3d4, /boot/drake/drake.drx ]
+```
+
+DragonOS writes it with `drake -i`, which puts its own Drake first and keeps the others.
+
+# Flashing {#flashing}
+
+The BIOS is a file of the host: the machine file's `bios`, 16 MiB. A machine that allows it has:
+
+```json
+"bios": "../dragon/bios.bin",
+"host_call": { "services": ["dtools"], "flash_bios": true }
+```
+
+1. [[flash]] has the host's `dtools` check the image: at most 16 MiB, made for address 0, not a program, a library, a package or a picture. It's padded to 16 MiB and kept next to the ROM as `<rom>.new`. The BIOS as it is now goes into `/boot/firmware/backup.bin`.
+2. The next time the machine starts, or is reset, before the BIOS runs: the ROM becomes `<rom>.old`, and the new one takes its place. It's tried once.
+3. The new BIOS (0.9.0 or newer) finds 1 in the CMOS's `BiosFlash`, and shows its flash screen for a while. It's only for show: the flash is done by then. `flash --no-screen` leaves it out.
+
+A machine without `"bios"` uses the one that comes with DragonVM, which other machines share: it can't be flashed.
+
+# The CMOS {#cmos}
+
+What the BIOS reads and writes there:
+
+| Register | |
+|---|---|
+| `BootDisk` | The disk to start from |
+| `BootEntry` | Which loader of `/init/boot.cfg` (from 0) |
+| `StartedFrom` | The disk it did start from |
+| `HeapStart` | Where the system heap is |
+| `BiosFlash` | 1 after a flash, 2 after one without the screen |
+| `SingleColorForeground`, `SingleColorBackground` | The colors of the single color mode (`#RRGGBB`; 0: the machine file's) |
+
+The host's client (DragonVM's GUI) and the debugger's CMOS manager change them while the machine is off.

@@ -3,11 +3,12 @@
 # and its settings). A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: drake
-version: 0.6.2-5
+version: 0.6.2-6
 summary: The boot loader, and drake, which makes its menu
 depends: libcore, libstd
 install: programs/drake.drx -> /bin/drake
 install: drake/drake.drx -> /boot/drake/drake.drx
 install: drake/config.cfg -> /boot/drake/config.cfg
+install: drake/man -> /share/man/drake
 config: /boot/drake/config.cfg
 after: drake -q -u

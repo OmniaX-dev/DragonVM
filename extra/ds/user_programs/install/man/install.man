@@ -1,0 +1,38 @@
+name: install
+section: programs
+summary: Puts DragonOS on a disk
+aliases: installer
+see: disk, drake, user, arc
+---
+
+# Synopsis
+
+synopsis: sudo install
+synopsis: sudo install -y <disk or partition> [<name>]
+
+# What it does
+
+`install` puts DragonOS on a disk, from the system that is running: the live image, or an installed one. It needs root. It asks for:
+
+1. The disk. It can't be read-only.
+2. If there's something on it: what the system gets. That's the free space, one of the partitions (what's in it is lost), or the whole disk. Only what's large enough and not mounted is in the list. `e` opens `disk edit` first, to make room.
+3. The name of the system in the boot menu.
+4. The first user: a name, a full name and a password (typed twice), and whether they are logged in at the start. They are in the groups `users` and `sudo`. Root has no password: its account is locked, and `sudo` is the way to it.
+
+Then it shows what it's going to do. Nothing is changed before you type `yes`.
+
+The disk gets a partition of 1 MiB for the list of boot loaders (`/init/boot.cfg`) and one with the rest for the system. An init partition that is there already is used. Then `install` makes the new system's Drake menu (`drake -u`), with all the systems on the disks, and puts its Drake first in `/init/boot.cfg` (`drake -i`). The new system can only be started when everything is on it.
+
+From an installed system, it puts a copy of the system on another disk, or next to the running one, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin`, `/lib` and `/share`. The new system has the same repositories for [[arc]], but not `install` itself: `sudo arc -i install` gets it.
+
+# Options
+
+-y <disk or partition>
+    All of that disk, or that partition, without a question: for scripts. The name is the boot menu's. It adds no user: the new system has only root, as the kernel's package brings it.
+
+# Examples
+
+```sh
+sudo install
+sudo install -y disk0 "My DragonOS"
+```

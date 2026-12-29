@@ -1,0 +1,396 @@
+// view.ds - PageView: a Doc on the screen, read-only. It scrolls (the keys, the wheel, its bar), the mouse selects
+// text (a double click: a word) and Ctrl+C copies it, Tab and Shift+Tab go through the links and Enter or a click
+// follows one (on_activate: target() says where), and what Find looks for is marked everywhere.
+#import("libstd")
+#import("dcurses")
+#import("lumen")
+#include(doc.ds)
+
+namespace __internal {
+	inline sub ctrl_letter(var e: const ref std::InputEvent, var c: u32) -> bool {
+		return e.has(std::KeyModifiers.Ctrl) and (e.code == c or e.code == c - 32);
+	}
+	inline sub is_word_char(var c: u8) -> bool {
+		return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c == '-' or c == ':';
+	}
+}
+
+class PageView ex dcurses::Widget {
+	priv var m_doc: Doc* = null;
+	priv var m_scheme: lumen::Scheme;
+	priv var m_top: i32 = 0;
+	priv var m_ay: i32 = 0;					// the selection: from (m_ax, m_ay) to (m_cx, m_cy)
+	priv var m_ax: i32 = 0;
+	priv var m_cy: i32 = 0;
+	priv var m_cx: i32 = 0;
+	priv var m_drag: i32 = 0;				// 1: selecting, 2: the bar
+	priv var m_moved: bool = false;			// (since the press: a click, or a selection)
+	priv var m_link: i32 = -1;				// the link Tab is on
+	priv var m_target: std::String;			// the last one followed
+	priv var m_notice: std::String;			// what happened, for the status line ("Copied")
+	priv var m_find: std::String;
+	priv var m_found: std::Vector<i32>;		// each place: line, column
+	priv var m_current: i32 = -1;			// the one Enter and n went to
+
+	sub new() {
+		// lumen's colors: dark, or light on a light theme.
+		var bg: std::video::Rgb = dcurses::color_parts(dcurses::ThemeColors.Background);
+		var name: std::String = cast<u32>(bg.r) + cast<u32>(bg.g) + cast<u32>(bg.b) > 384 ? "light" : "dark";
+		m_scheme.load(name);
+	}
+	sub set_doc(var doc: Doc*) {
+		m_doc = doc;
+		m_top = 0;
+		m_link = -1;
+		m_ay = 0; m_ax = 0; m_cy = 0; m_cx = 0;
+		if (m_doc != null and m_area.w > 0)
+			m_doc->layout(this->text_width());
+		this->find_all();
+		this->invalidate();
+	}
+	readonly inline sub doc() -> Doc* { return m_doc; }
+	readonly inline sub target() -> const ref std::String { return m_target; }
+	readonly inline sub notice() -> const ref std::String { return m_notice; }
+	readonly inline sub top() -> i32 { return m_top; }
+	readonly inline sub text_width() -> i32 { return std::math::max(m_area.w - 2, 20); }
+	readonly inline sub line_count() -> i32 { return m_doc == null ? 0 : cast<i32>(m_doc->lines.size()); }
+	readonly sub percent() -> i32 {
+		var n: i32 = this->line_count() - m_area.h;
+		if (n <= 0) return 100;
+		return std::math::min(m_top * 100 / n, 100);
+	}
+
+	// ---- Scrolling ----
+	sub scroll_to(var top: i32) {
+		m_top = std::math::clamp(top, 0, std::math::max(this->line_count() - m_area.h, 0));
+		this->invalidate();
+		m_notice.clear();
+		m_on_change.call();
+	}
+	// A line in view: near the top (a heading, a place), or only if it isn't seen yet.
+	sub show_line(var y: i32, var at_top: bool) {
+		if (at_top)
+			this->scroll_to(y - 1);
+		else if (y < m_top)
+			this->scroll_to(y);
+		else if (y >= m_top + m_area.h)
+			this->scroll_to(y - m_area.h + 1);
+	}
+	// An anchor of the page: true if it's there.
+	sub go_to(var anchor: const ref std::String) -> bool {
+		if (m_doc == null) return false;
+		var y: i32 = m_doc->find_mark(anchor);
+		if (y < 0) return false;
+		this->show_line(y, true);
+		return true;
+	}
+
+	// ---- Find ----
+	sub set_find(var text: const ref std::String) {
+		m_find = text.new_toLower();
+		this->find_all();
+		m_current = -1;
+		this->next_found(false, true);
+		this->invalidate();
+	}
+	readonly inline sub found_count() -> i32 { return cast<i32>(m_found.size()) / 2; }
+	readonly inline sub found_current() -> i32 { return m_current; }
+	priv sub find_all() {
+		m_found.clear();
+		if (m_doc == null or m_find.empty())
+			return;
+		for (var y: u32 = 0; y < m_doc->lines.size(); y++) {
+			var line: std::String = m_doc->lines[y].text.new_toLower();
+			var at: i32 = line.indexOf(m_find.c_str(), 0);
+			while (at >= 0) {
+				m_found.push(cast<i32>(y));
+				m_found.push(at);
+				at = line.indexOf(m_find.c_str(), cast<u32>(at) + m_find.len());
+			}
+		}
+	}
+	// The next place (or the one before), from the one it's on (from the top of the view: from_view).
+	sub next_found(var back: bool, var from_view: bool = false) {
+		var n: i32 = this->found_count();
+		if (n == 0) { m_current = -1; m_on_change.call(); return; }
+		if (from_view or m_current < 0) {
+			m_current = 0;
+			while (m_current < n and m_found[cast<u32>(m_current * 2)] < m_top) m_current++;
+			if (m_current >= n) m_current = 0;
+			if (back) m_current = (m_current + n - 1) % n;
+		}
+		else
+			m_current = back ? (m_current + n - 1) % n : (m_current + 1) % n;
+		this->show_line(m_found[cast<u32>(m_current * 2)], false);
+		this->invalidate();
+		m_on_change.call();
+	}
+
+	// ---- Links ----
+	priv sub follow(var link: i32) {
+		const ref target = m_doc->links[cast<u32>(link)].target;
+		if (target.startsWith("!copy ")) {
+			var n: i32 = target.new_substr(6).toInt();
+			std::clipboard::set(m_doc->codes[cast<u32>(n)]);
+			m_notice = "Copied";
+			m_on_change.call();
+			return;
+		}
+		m_target = target;
+		m_on_activate.call();
+	}
+	priv readonly sub link_at(var x: i32, var y: i32) -> i32 {
+		if (m_doc == null) return -1;
+		for (var i: u32 = 0; i < m_doc->links.size(); i++) {
+			const ref k = m_doc->links[i];
+			if (k.line == y and x >= k.x0 and x < k.x1)
+				return cast<i32>(i);
+		}
+		return -1;
+	}
+	// The next link after the one it's on (in view, or after the view's top), or the one before.
+	priv sub next_link(var back: bool) {
+		var n: i32 = m_doc == null ? 0 : cast<i32>(m_doc->links.size());
+		if (n == 0) return;
+		var in_view: bool = m_link >= 0 and m_doc->links[cast<u32>(m_link)].line >= m_top and m_doc->links[cast<u32>(m_link)].line < m_top + m_area.h;
+		if (not in_view) {
+			m_link = 0;
+			while (m_link < n and m_doc->links[cast<u32>(m_link)].line < m_top) m_link++;
+			if (back) m_link--;
+			if (m_link >= n) m_link = n - 1;
+			if (m_link < 0) m_link = n - 1;
+		}
+		else
+			m_link = back ? (m_link + n - 1) % n : (m_link + 1) % n;
+		this->show_line(m_doc->links[cast<u32>(m_link)].line, false);
+		this->invalidate();
+	}
+
+	// ---- The selection ----
+	readonly inline sub has_selection() -> bool { return m_ay != m_cy or m_ax != m_cx; }
+	priv readonly sub ordered(var y0: ref i32, var x0: ref i32, var y1: ref i32, var x1: ref i32) {
+		var first: bool = m_ay < m_cy or (m_ay == m_cy and m_ax <= m_cx);
+		y0 = first ? m_ay : m_cy; x0 = first ? m_ax : m_cx;
+		y1 = first ? m_cy : m_ay; x1 = first ? m_cx : m_ax;
+	}
+	readonly sub selected_text() -> std::String {
+		var y0: i32 = 0; var x0: i32 = 0; var y1: i32 = 0; var x1: i32 = 0;
+		this->ordered(y0, x0, y1, x1);
+		if (m_doc == null) { var none: std::String; return none; }
+		return m_doc->text_of(y0, x0, y1, x1);
+	}
+	sub select_all() {
+		if (m_doc == null) return;
+		m_ay = 0; m_ax = 0;
+		m_cy = this->line_count() - 1;
+		m_cx = cast<i32>(m_doc->lines.back().text.len());
+		this->invalidate();
+	}
+	sub copy() {
+		if (not this->has_selection()) return;
+		std::clipboard::set(this->selected_text());
+		m_notice = "Copied";
+		m_on_change.call();
+	}
+	priv sub point(var x: i32, var y: i32, var py: ref i32, var px: ref i32) {
+		py = std::math::clamp(m_top + y, 0, std::math::max(this->line_count() - 1, 0));
+		px = std::math::max(x, 0);
+		if (m_doc != null and not m_doc->lines.empty())
+			px = std::math::min(px, cast<i32>(m_doc->lines[cast<u32>(py)].text.len()));
+	}
+	priv sub select_word(var y: i32, var x: i32) {
+		const ref t = m_doc->lines[cast<u32>(y)].text;
+		var a: i32 = x;
+		var b: i32 = x;
+		while (a > 0 and __internal::is_word_char(t.at(cast<u32>(a - 1)))) a--;
+		while (b < cast<i32>(t.len()) and __internal::is_word_char(t.at(cast<u32>(b)))) b++;
+		m_ay = y; m_ax = a; m_cy = y; m_cx = b;
+	}
+
+	// ---- The widget ----
+	override sub can_focus() -> bool { return true; }
+	override sub wanted_height(var width: i32) -> i32 { return -1; }
+	override sub layout() {
+		if (m_doc != null and m_area.w > 0 and m_doc->width != this->text_width()) {
+			// The same heading at the top again, after the new width.
+			var mark: i32 = -1;
+			for (var i: u32 = 0; i < m_doc->marks.size(); i++) {
+				if (m_doc->marks[i].line <= m_top) mark = cast<i32>(i);
+			}
+			var name: std::String;
+			if (mark >= 0) name = m_doc->marks[cast<u32>(mark)].name;
+			m_doc->layout(this->text_width());
+			m_link = -1;
+			m_ay = 0; m_ax = 0; m_cy = 0; m_cx = 0;
+			this->find_all();
+			m_current = -1;
+			if (mark >= 0) {
+				var y: i32 = m_doc->find_mark(name);
+				m_top = std::math::max(y - 1, 0);
+			}
+			m_top = std::math::clamp(m_top, 0, std::math::max(this->line_count() - m_area.h, 0));
+		}
+	}
+	priv readonly sub color_of(var style: u8) -> u32 {
+		if (style >= Styles.CodeKinds) {
+			var kind: u32 = cast<u32>(style - Styles.CodeKinds);
+			return m_scheme.is_set(kind) ? cast<u32>(m_scheme.color(kind, 0)) : cast<u32>(dcurses::ThemeColors.Text);
+		}
+		switch (style) {
+			is Styles.Dim or Styles.Punctuation { return dcurses::ThemeColors.Dim; }
+			is Styles.Heading1 or Styles.Title or Styles.Entry { return dcurses::ThemeColors.Accent; }
+			is Styles.Heading2 or Styles.TableHead { return dcurses::ThemeColors.Title; }
+			is Styles.Heading3 { return dcurses::ThemeColors.Series3; }
+			is Styles.Code or Styles.Option { return dcurses::ThemeColors.Good; }
+			is Styles.Emphasis { return dcurses::ThemeColors.Series5; }
+			is Styles.Strong { return dcurses::ThemeColors.Warning; }
+			is Styles.Link { return dcurses::ThemeColors.Info; }
+			is Styles.Program { return dcurses::ThemeColors.Warning; }
+			is Styles.Placeholder { return dcurses::ThemeColors.Series2; }
+			is Styles.Bar { return dcurses::ThemeColors.Accent; }
+		}
+		return dcurses::ThemeColors.Text;
+	}
+	override sub draw(var canvas: ref dcurses::Canvas) {
+		var bg: u32 = dcurses::ThemeColors.Background;
+		canvas.clear(bg);
+		if (m_doc == null) {
+			canvas.text_aligned(0, m_area.h / 2, m_area.w, "No page", dcurses::Align.Center, dcurses::ThemeColors.Dim, bg);
+			return;
+		}
+		var active: bool = this->has_focus();
+		var y0: i32 = 0; var x0: i32 = 0; var y1: i32 = 0; var x1: i32 = 0;
+		this->ordered(y0, x0, y1, x1);
+		var selecting: bool = this->has_selection();
+		var sel_bg: u32 = active ? cast<u32>(dcurses::ThemeColors.Selection) : cast<u32>(dcurses::ThemeColors.SelectionInactive);
+		var tw: i32 = m_area.w - 1;
+		var f: u32 = 0;						// (the first place of Find that may be on this line)
+		for (var row: i32 = 0; row < m_area.h; row++) {
+			var y: i32 = m_top + row;
+			if (y >= this->line_count())
+				break;
+			const ref line = m_doc->lines[cast<u32>(y)];
+			var code: bool = (line.flags & LineFlags.Code) != 0;
+			var row_bg: u32 = bg;
+			if (code)
+				canvas.fill(2, row, tw - 3, 1, dcurses::ThemeColors.Field);
+			while (f < m_found.size() and m_found[f] < y) f += 2;
+			var n: i32 = cast<i32>(line.text.len());
+			for (var x: i32 = 0; x < n and x < tw; x++) {
+				var c: u8 = line.text.at(cast<u32>(x));
+				var fg: u32 = this->color_of(line.styles[cast<u32>(x)]);
+				var cell_bg: u32 = code and x >= 2 and x < tw - 1 ? cast<u32>(dcurses::ThemeColors.Field) : row_bg;
+				// Find's places on this line.
+				for (var k: u32 = f; k < m_found.size() and m_found[k] == y; k += 2) {
+					var at: i32 = m_found[k + 1];
+					if (x >= at and x < at + cast<i32>(m_find.len())) {
+						var current: bool = cast<i32>(k / 2) == m_current;
+						cell_bg = current ? cast<u32>(dcurses::ThemeColors.Warning) : cast<u32>(dcurses::ThemeColors.Track);
+						if (current) fg = dcurses::ThemeColors.AccentText;
+					}
+				}
+				if (selecting and (y > y0 or (y == y0 and x >= x0)) and (y < y1 or (y == y1 and x < x1))) {
+					fg = dcurses::ThemeColors.SelectionText;
+					cell_bg = sel_bg;
+				}
+				canvas.put(x, row, c, fg, cell_bg);
+			}
+			// The selection goes on to the next line: a cell for the end of this one.
+			if (selecting and y >= y0 and y < y1 and n < tw)
+				canvas.put(n, row, ' ', dcurses::ThemeColors.SelectionText, sel_bg);
+		}
+		// The link Tab is on.
+		if (m_link >= 0 and m_link < cast<i32>(m_doc->links.size())) {
+			const ref k = m_doc->links[cast<u32>(m_link)];
+			if (k.line >= m_top and k.line < m_top + m_area.h)
+				canvas.tint(k.x0, k.line - m_top, k.x1 - k.x0, dcurses::ThemeColors.AccentText, active ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Track));
+		}
+		canvas.scroll_bar(m_area.w - 1, 0, m_area.h, this->line_count(), m_area.h, m_top, bg, active);
+	}
+	override sub on_key(var e: const ref std::InputEvent) -> bool {
+		if (m_doc == null) return false;
+		var page: i32 = std::math::max(m_area.h - 2, 1);
+		var shift: bool = e.has(std::KeyModifiers.Shift);
+		if (__internal::ctrl_letter(e, 'c')) { this->copy(); return true; }
+		if (__internal::ctrl_letter(e, 'a')) { this->select_all(); return true; }
+		if (e.has(std::KeyModifiers.Ctrl) or e.has(std::KeyModifiers.Alt))
+			return false;
+		switch (e.code) {
+			is std::data::KeyCodes.UpArrow { this->scroll_to(m_top - 1); }
+			is std::data::KeyCodes.DownArrow { this->scroll_to(m_top + 1); }
+			is std::data::KeyCodes.PageUp { this->scroll_to(m_top - page); }
+			is std::data::KeyCodes.PageDown { this->scroll_to(m_top + page); }
+			is std::data::KeyCodes.Spacebar { this->scroll_to(shift ? m_top - page : m_top + page); }
+			is std::data::KeyCodes.Home { this->scroll_to(0); }
+			is std::data::KeyCodes.End { this->scroll_to(this->line_count()); }
+			is std::data::KeyCodes.Tab { this->next_link(shift); }
+			is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+				if (m_link < 0) return false;
+				this->follow(m_link);
+			}
+			else { return false; }
+		}
+		return true;
+	}
+	override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+		if (m_doc == null) return false;
+		var bar: bool = e.x == m_area.w - 1;
+		switch (e.kind) {
+			is dcurses::MouseKinds.Wheel { this->scroll_to(m_top - e.steps * 3); }
+			is dcurses::MouseKinds.Pressed {
+				this->focus();
+				if (e.button != std::MouseButtons.Left) return false;
+				if (bar) {
+					m_drag = 2;
+					this->bar_to(e.y);
+					return true;
+				}
+				m_drag = 1;
+				m_moved = false;
+				var py: i32 = 0; var px: i32 = 0;
+				this->point(e.x, e.y, py, px);
+				if (e.clicks == 2)
+					this->select_word(py, px);
+				else if (e.clicks >= 3) {
+					m_ay = py; m_ax = 0; m_cy = py; m_cx = cast<i32>(m_doc->lines[cast<u32>(py)].text.len());
+				}
+				else {
+					if ((e.modifiers & std::KeyModifiers.Shift) == 0) { m_ay = py; m_ax = px; }
+					m_cy = py; m_cx = px;
+				}
+				this->invalidate();
+			}
+			is dcurses::MouseKinds.Dragged {
+				if (m_drag == 2) { this->bar_to(e.y); return true; }
+				if (m_drag != 1) return false;
+				if (e.y < 0) this->scroll_to(m_top - 1);
+				else if (e.y >= m_area.h) this->scroll_to(m_top + 1);
+				var py: i32 = 0; var px: i32 = 0;
+				this->point(e.x, std::math::clamp(e.y, 0, m_area.h - 1), py, px);
+				m_cy = py; m_cx = px;
+				m_moved = true;
+				this->invalidate();
+			}
+			is dcurses::MouseKinds.Released {
+				var was: i32 = m_drag;
+				m_drag = 0;
+				// A click on a link (not a selection) follows it.
+				if (was == 1 and not m_moved and not this->has_selection()) {
+					var link: i32 = this->link_at(e.x, m_top + e.y);
+					if (link >= 0) {
+						m_link = link;
+						this->invalidate();
+						this->follow(link);
+					}
+				}
+			}
+			else { return false; }
+		}
+		return true;
+	}
+	priv sub bar_to(var y: i32) {
+		var n: i32 = this->line_count() - m_area.h;
+		if (n <= 0 or m_area.h <= 1) return;
+		this->scroll_to(y * n / (m_area.h - 1));
+	}
+}

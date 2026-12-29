@@ -1,0 +1,37 @@
+name: umount
+section: programs
+summary: Takes a mounted file system away from its directory
+aliases: unmount
+see: mount
+---
+
+# Synopsis
+
+synopsis: umount [--save] <directory>...
+
+# What it does
+
+`umount` takes away what [[mount]] put at each directory, which shows what it had before again. A `ram` file system is gone with it, with all its files. Only root unmounts.
+
+It says *in use* while a program has a file of it open, or is in one of its directories. That includes the shell, so `cd` out of it first.
+
+# Options
+
+--save
+    Not at the next start either: also takes its line out of `/etc/fstab`. `-s` is the same.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | Unmounted |
+| 1 | Not mounted, in use, or not root |
+| 2 | Wrong options |
+
+# Examples
+
+```sh
+cd /
+sudo umount /mnt/cd
+sudo umount --save /mnt/data
+```

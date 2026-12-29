@@ -350,6 +350,35 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		endif()
 	endforeach()
 
+	# The man pages: each package's man/ folder (next to its package.txt), checked together (every link leads
+	# somewhere: dtools man-check), then indexed into man/<package> for its package (install: man/<package> ->
+	# /share/man/<package>) and the disk. The format: user_programs/man/man/man-format.man.
+	set(MAN_FOLDERS "")
+	set(MAN_PAGES "")
+	# Each package's pages (its man/ folder) get their index there, next to them, when a page changed: the folder,
+	# index and all, is what the package installs (install: <package>/man -> /share/man/<package>), so that its
+	# source package has it as it is (dtools repo add copies it from the package's folder).
+	set(MAN_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/man)
+	foreach(PACKAGE_TXT ${PACKAGES})
+		get_filename_component(PACKAGE_DIR ${PACKAGE_TXT} DIRECTORY)
+		if(IS_DIRECTORY ${PACKAGE_DIR}/man)
+			file(STRINGS ${PACKAGE_TXT} PACKAGE_LINE REGEX "^package:")
+			string(REGEX REPLACE "^package:[ \t]*" "" PACKAGE_NAME "${PACKAGE_LINE}")
+			string(STRIP "${PACKAGE_NAME}" PACKAGE_NAME)
+			file(GLOB PACKAGE_PAGES CONFIGURE_DEPENDS ${PACKAGE_DIR}/man/*.man)
+			list(APPEND MAN_PAGES ${PACKAGE_PAGES})
+			list(APPEND MAN_FOLDERS ${PACKAGE_DIR}/man)
+			list(APPEND MAN_STEPS
+				COMMAND ${DTOOLS} man-index ${PACKAGE_DIR}/man
+				COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/${PACKAGE_NAME}/man
+				COMMAND ${CMAKE_COMMAND} -E copy_directory ${PACKAGE_DIR}/man ${OUT}/${PACKAGE_NAME}/man
+				COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/${PACKAGE_NAME}/man /share/man/${PACKAGE_NAME})
+		endif()
+	endforeach()
+	if(MAN_FOLDERS)
+		list(PREPEND MAN_STEPS COMMAND ${DTOOLS} man-check ${MAN_FOLDERS})
+	endif()
+
 	# Always: the results where the runtime and the debugger look for them.
 	add_custom_target(${TARGET}
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${DS_RUN_DIR}/ds/libs/libcore/lib ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib ${DS_RUN_DIR}/ds/libs/libstd/lib ${DS_RUN_DIR}/ds/libs/dcurses/lib ${DS_RUN_DIR}/ds/libs/lumen/lib ${DS_RUN_DIR}/ds/libs/libgfx/lib ${DS_RUN_DIR}/ds/libs/libimg/lib
@@ -437,6 +466,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/gfxdemo/texture.qoi /share/gfxdemo/texture.qoi
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
+		${MAN_STEPS}
 		# What arc (the package manager) knows about them.
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/packages
 		COMMAND ${DTOOLS} repo unpack ${OUT}/packages ${PACKAGES} --from ${OUT}

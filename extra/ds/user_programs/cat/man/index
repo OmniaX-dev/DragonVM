@@ -1,0 +1,9 @@
+p	cat	cat.man		programs	Shows files, a page at a time when they don't fit on the screen
+a	less	cat.man		programs	Shows files, a page at a time when they don't fit on the screen
+a	more	cat.man		programs	Shows files, a page at a time when they don't fit on the screen
+h	Synopsis	cat.man	synopsis	programs	Shows files, a page at a time when they don't fit on the screen
+h	What it does	cat.man	what-it-does	programs	Shows files, a page at a time when they don't fit on the screen
+h	Options	cat.man	options	programs	Shows files, a page at a time when they don't fit on the screen
+h	The keys	cat.man	the-keys	programs	Shows files, a page at a time when they don't fit on the screen
+h	Exit codes	cat.man	exit-codes	programs	Shows files, a page at a time when they don't fit on the screen
+h	Examples	cat.man	examples	programs	Shows files, a page at a time when they don't fit on the screen

@@ -1,0 +1,44 @@
+name: top
+section: programs
+summary: The cores, memory, disks and processes, live
+aliases: ps, processes, htop
+see: uname, infofetch
+---
+
+# Synopsis
+
+synopsis: top [-1]
+
+# What it does
+
+`top` shows what the machine is doing, on the whole screen: a bar for each core, for the memory and for each mounted file system, then what is read from and written to files per second, and the processes. It looks again every second, at the file systems every 5.
+
+## The columns
+
+| Column | |
+|---|---|
+| `PID` | The process's number |
+| `PARENT` | The one that started it |
+| `USER` | Who it runs as: its effective uid, so `root` for a `sudo` command |
+| `CPU%` | Of one core: a process with threads can have more than 100%, up to 100% for each core it uses |
+| `MEM` | The memory it has |
+| `CORE` | The core it runs on, or did last |
+| `THR` | How many threads it has |
+| `TIME` | How long it has worked, at the CPU's set speed |
+| `STATE` | What it waits for, when it isn't running: `child` a program it started (as the shell does), `lock` a Mutex or a CondVar, `thread` the end of one of its threads, `video` the GPU or the next redraw |
+| `NAME` | Its program |
+
+# Options
+
+-1
+    Writes everything once, as text, after looking for half a second: `top -1 > processes.txt`.
+
+# The keys
+
+| Key | |
+|---|---|
+| c, m, t, p, n | Sorts the processes by CPU, memory, CPU time, pid or name. The same key again turns the order around |
+| Up, Down, PgUp, PgDn, Home, End | Scroll the processes |
+| +, - | Looks more often, or less: from every 250 ms to every 10 s |
+| Space | Pauses |
+| q, Escape | The end |

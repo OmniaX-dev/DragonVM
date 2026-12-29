@@ -1,0 +1,46 @@
+name: dsc
+section: programs
+summary: The DScript compiler, in DragonOS
+aliases: compiler, compile
+see: phoenix, hydra, arc
+---
+
+# Synopsis
+
+synopsis: dsc <source> [-o <output>] [-O] [--dynamic] [-I <dir>] [-L <dir>] [<option>...]
+synopsis: dsc --help
+
+# What it does
+
+DScript programs are compiled in DragonOS too, with the same options as on the host. The host's `dsc` does the work, through the host call device, with DragonOS's files: the sources, the libraries it imports and what it writes are all here, and paths start from the current directory. The `#include`s and `#import`s are found as on the host.
+
+The machine file needs `"host_call": { "services": ["dsc"] }`; DragonVM's stock machine has it. A compile takes about as long as starting a program.
+
+The libraries are in `/lib`, searched after the `-L` directories given: each library's package puts its `.dlib` there with its `.drl`, so they always match.
+
+# Options
+
+-o <output>
+    The program's name: without it, the source's with `.drx`.
+-O
+    Optimizes.
+--dynamic
+    Uses the libraries in `/lib` instead of putting them in the program: small, as DragonOS's programs are.
+-I <dir>
+    Another directory for `#include`.
+-L <dir>
+    Another directory for `#import`'s libraries.
+--help
+    All the options, from the host's dsc.
+
+`--save-disassembly` and `-Wa,` with a file aren't there: they would write on the host. Ctrl+F2 ends the compile on the host too.
+
+# Examples
+
+```sh
+dsc hello.ds                     # hello.drx, with the libraries in it
+dsc hello.ds --dynamic -O        # small: it uses /lib/libstd.drl
+dsc main.ds -o /mnt/host/x.drx   # anywhere
+```
+
+Not on a new system: `sudo arc -i dsc`. With `sudo arc -i dragon-sdk`, the BIOS, Drake and the kernel compile in DragonOS too.

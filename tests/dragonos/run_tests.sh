@@ -1,8 +1,9 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
 # scripts, threads, the pixel mode, libimg, users and permissions: pipes.ds, threads.ds, pixels.ds, images.ds, users.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
-# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; flash: flash.w; their output
-# compared with shell.expected, lang.expected, accounts.expected and flash.expected).
+# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; flash: flash.w; man and the pages:
+# man.w; their output compared with shell.expected, lang.expected, accounts.expected, flash.expected and
+# man.expected).
 # A copy of the build's disk gets the test programs in /home/test (dragon's: the build's user, logged in
 # at the start) and a wingsh config.w in dragon's home that runs them (users.ds through sudo: as root); dvm runs it headless (SDL's offscreen driver) until the programs say they're done, and their
 # output is read off the disk; the cores run at the same time, each on a host thread. Then threads.ds
@@ -50,7 +51,7 @@ printf '#!\n' > "$OUT/s5.w"											# no interpreter
 printf '#!/home/test/not-there\n' > "$OUT/s6.w"
 printf 'TIMEOUT=0\n' > "$OUT/config.cfg"
 # (pipes.drx last: it says when everything is done)
-printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\nwingsh flash.w > flash.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\nwingsh flash.w > flash.txt 2>&1\nwingsh man.w > man.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
 CONFIG=/home/dragon/config/wingsh/config.w
 dfs mkdir -p /home/test
 dfs chown 1000:1000 /home/test
@@ -62,14 +63,16 @@ dfs put "$HERE/shell.w" /home/test/shell.w
 dfs put "$HERE/lang.w" /home/test/lang.w
 dfs put "$HERE/accounts.w" /home/test/accounts.w
 dfs put "$HERE/flash.w" /home/test/flash.w
+dfs put "$HERE/man.w" /home/test/man.w
 dfs put "$OUT/config.cfg" /boot/drake/config.cfg
 dfs put "$OUT/config.w" "$CONFIG"
 
-# Boots, until the programs are done (at most three minutes: each password takes about a second)
+# Boots, until the programs are done (at most five minutes: each password takes about a second, and man.w reads
+# every package's pages)
 boot() {
 	(cd "$OUT" && SDL_VIDEODRIVER=offscreen exec "$BIN/dvm" test.dvm > "$OUT/dvm.log" 2>&1) &
 	DVM=$!
-	for i in $(seq 1 360); do
+	for i in $(seq 1 600); do
 		grep -q "DRAGONOS-TEST-DONE" "$OUT/dvm.log" 2> /dev/null && break
 		kill -0 "$DVM" 2> /dev/null || break
 		sleep 0.5
@@ -99,8 +102,8 @@ results pixels.txt pixels.ds
 results images.txt images.ds
 results users.txt users.ds
 
-# shell.w, lang.w, accounts.w and flash.w: line by line as their .expected has it
-for t in shell lang accounts flash; do
+# shell.w, lang.w, accounts.w, flash.w and man.w: line by line as their .expected has it
+for t in shell lang accounts flash man; do
 	"$BIN/dtools" dfs "$OUT/dragon/disk.drd" 2 cat /home/test/$t.txt > "$OUT/$t.txt" 2> /dev/null
 	if diff -u "$HERE/$t.expected" "$OUT/$t.txt" > "$OUT/$t.diff"; then
 		pass=$((pass + 1))

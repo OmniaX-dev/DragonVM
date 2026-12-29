@@ -1,0 +1,4 @@
+p	palette	palette.man		programs	The 256 colors of the screen, with their numbers
+a	colors	palette.man		programs	The 256 colors of the screen, with their numbers
+h	Synopsis	palette.man	synopsis	programs	The 256 colors of the screen, with their numbers
+h	What it does	palette.man	what-it-does	programs	The 256 colors of the screen, with their numbers

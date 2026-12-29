@@ -2,10 +2,11 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dinit
-version: 0.2.0-1
+version: 0.2.0-2
 # linking: static: it starts whatever is in /lib, and can finish an update that the machine's end interrupted.
 linking: static
 summary: The first process: starts login
 # (what it starts: without login, wingsh as root)
 depends: login
 install: programs/dinit.drx -> /boot/dinit
+install: dinit/man -> /share/man/dinit
