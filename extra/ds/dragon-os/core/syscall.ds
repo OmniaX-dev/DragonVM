@@ -28,6 +28,10 @@ const SYSCALL_GET_CWD: u32 								= 0x01_09;
 const SYSCALL_SET_CWD: u32 								= 0x01_0A;
 const SYSCALL_GET_ENV: u32 								= 0x01_0B;
 const SYSCALL_SET_ENV: u32 								= 0x01_0C;
+const SYSCALL_GET_IDS: u32 								= 0x01_0D;
+const SYSCALL_SET_IDS: u32 								= 0x01_0E;
+const SYSCALL_SET_GROUPS: u32 							= 0x01_0F;
+const SYSCALL_SET_UMASK: u32 							= 0x01_10;
 
 const SYSCALL_ALLOC_PAGES: u32							= 0x02_00;
 const SYSCALL_FREE_PAGES: u32							= 0x02_01;
@@ -58,6 +62,7 @@ const SYSCALL_MOUNT: u32 								= 0x05_08;
 const SYSCALL_UNMOUNT: u32 								= 0x05_09;
 const SYSCALL_MOUNT_INFO: u32 							= 0x05_0A;
 const SYSCALL_PARTITION_INFO: u32 						= 0x05_0B;
+const SYSCALL_SET_OWNER: u32 							= 0x05_0C;
 
 const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
@@ -210,6 +215,10 @@ namespace __internal {
 			is SYSCALL_SET_CWD 							{ rv = vfs::sys_set_cwd(f->regs.R(8)); }									// path
 			is SYSCALL_GET_ENV 							{ rv = proc::sys_get_env(f->regs.R(8), f->regs.R(7)); }						// out, capacity
 			is SYSCALL_SET_ENV 							{ rv = proc::sys_set_env(f->regs.R(8), f->regs.R(7)); }						// block, size
+			is SYSCALL_GET_IDS 							{ rv = proc::sys_get_ids(f->regs.R(8)); }									// out
+			is SYSCALL_SET_IDS 							{ rv = proc::sys_set_ids(f->regs.R(8), f->regs.R(7)); }						// uid, gid
+			is SYSCALL_SET_GROUPS 						{ rv = proc::sys_set_groups(f->regs.R(8), f->regs.R(7)); }					// groups, count
+			is SYSCALL_SET_UMASK 						{ rv = proc::sys_set_umask(f->regs.R(8)); }									// mask
 // ===========================================================================
 			is SYSCALL_ALLOC_PAGES 						{ rv = proc::sys_alloc_pages(f->regs.R(8)); }
 			is SYSCALL_FREE_PAGES 						{ rv = proc::sys_free_pages(f->regs.R(8), f->regs.R(7)); }
@@ -240,6 +249,7 @@ namespace __internal {
 			is SYSCALL_UNMOUNT 							{ rv = vfs::sys_unmount(f->regs.R(8)); }									// path
 			is SYSCALL_MOUNT_INFO 						{ rv = vfs::sys_mount_info(f->regs.R(8), f->regs.R(7)); }					// index, out
 			is SYSCALL_PARTITION_INFO 					{ rv = vfs::sys_partition_info(f->regs.R(8), f->regs.R(7)); }				// index, out
+			is SYSCALL_SET_OWNER 						{ rv = vfs::sys_set_owner(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }		// path, uid, gid
 // ===========================================================================
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }

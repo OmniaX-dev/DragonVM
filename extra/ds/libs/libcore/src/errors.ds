@@ -40,6 +40,7 @@ namespace std {
 		var ReadOnly: i32 = -12;
 		var Unsupported: i32 = -13;			// not DFS (or a version this code doesn't know)
 		var TooManyLinks: i32 = -14;
+		var Denied: i32 = -15;				// its permissions don't let the caller (FileInfo.permissions)
 	};
 
 	// Group 1: files and mounts (dr::fs, and later the kernel's file system calls).
@@ -170,7 +171,7 @@ namespace std {
 			"not found", "already exists", "no space left", "not a directory", "is a directory",
 			"directory not empty", "invalid argument", "I/O error", "corrupted file system",
 			"file too big", "name too long", "read only file system", "unsupported file system",
-			"too many links"
+			"too many links", "permission denied"
 		};
 		const FileErrorNames: string[] = {
 			"not mounted", "already mounted", "no such partition", "not open", "not open for reading",

@@ -18,6 +18,11 @@
 // directory links, so this is the same as following the ".." entries; and the host's shared folder
 // never gets a ".." to leave it with).
 //
+// Permissions: each call is checked as the calling process (its Process.access: caller_access), by
+// the file system (DFS: dr::dfs::permits; every directory along the path needs Exec, also the ones on
+// the file systems a path crosses into: reach). The kernel's own reads (a program's file and its
+// libraries, once Spawn has checked Exec) aren't (g_as_kernel). Mount and Unmount: root only.
+//
 // Files are read and written straight from / into the process's memory, once the whole range has
 // passed its check (user_writable / user_readable): the kernel isn't preempted, so the memory can't
 // change hands meanwhile.
@@ -39,6 +44,59 @@ namespace vfs {
 	var g_path: u8[dr::fs::MaxPath];			// the path of the call being handled (one at a time)
 	var g_path2: u8[dr::fs::MaxPath];			// its second path (Rename, Link)
 	var g_resolved: u8[dr::fs::MaxPath];		// resolve_path's work buffer
+	var g_as_kernel: bool = false;				// the kernel's own file reads: no permissions checked (caller_access)
+	var g_reach: u8[dr::fs::MaxPath];			// reach's work buffer
+
+	// Whose permissions a file system checks now: the calling process's (null: none, the kernel's).
+	sub caller_access() -> dr::dfs::Access* {
+		if (g_as_kernel or proc::g_current == null)
+			return null;
+		return &proc::g_current->access;
+	}
+	inline sub is_root() -> bool { var a: dr::dfs::Access* = caller_access(); return a == null or a->uid == 0; }
+
+	// Does the caller have what (dr::dfs::Wants) on the file info is about? (dr::dfs::permits, for a
+	// FileInfo: Spawn's Exec, and what is on another file system than DFS.)
+	sub permits_info(var info: std::fs::FileInfo*, var what: u32) -> bool {
+		var a: dr::dfs::Access* = caller_access();
+		if (a == null)
+			return true;
+		var perm: u32 = info->permissions;
+		if (a->uid == 0)
+			return (what & dr::dfs::Wants.Exec) == 0 or info->type == std::fs::FileTypes.Directory or (perm & 0x49) != 0;
+		var digit: u32 = perm & 7;
+		if (a->uid == info->uid)
+			digit = (perm >> 6) & 7;
+		else if (dr::dfs::in_group(a, info->gid))
+			digit = (perm >> 3) & 7;
+		return (digit & what) == what;
+	}
+
+	// May the caller get to what is mounted where path is? Each file system checks the directories of
+	// the path on it; this checks the ones above a mount: up to its mount point's directory, which
+	// needs Exec (on the file system it is in: and so on, for a mount in a mount). Ok, or an error.
+	sub reach(var path: string) -> i32 {
+		if (caller_access() == null or is_root())
+			return std::Ok;
+		var rest: string = null;
+		var m: Mount* = find_mount(path, &rest);
+		while (m != &g_mounts[0]) {
+			// The mount point's parent directory ("/mnt/host": "/mnt")
+			var n: u32 = std::strlen(&m->path[0]);
+			std::memcpy(&g_reach[0], &m->path[0], n + 1);
+			while (n > 1 and g_reach[n - 1] != '/')
+				n--;
+			g_reach[n > 1 ? n - 1 : 1] = 0;
+			var info: std::fs::FileInfo;
+			var r: i32 = stat_path(&g_reach[0], &info);			// (its file system checks the path to it)
+			if (r < 0)
+				return r;
+			if (not permits_info(&info, dr::dfs::Wants.Exec))
+				return std::FsErrors.Denied;
+			m = find_mount(&g_reach[0], &rest);
+		}
+		return std::Ok;
+	}
 
 	// The process's open file fd (null: not open).
 	sub get_file(var p: proc::Process*, var fd: u32) -> OpenFile* {
@@ -104,7 +162,11 @@ namespace vfs {
 			return std::FileErrors.PathTooLong;
 		if (r < 0)
 			return r;
-		return resolve_path(proc::g_current, buffer);
+		r = resolve_path(proc::g_current, buffer);
+		if (r < 0 or device_of(buffer) != Devices.None)
+			return r;
+		var reached: i32 = reach(buffer);
+		return reached < 0 ? reached : r;
 	}
 
 	// GetCwd(out: u8*, capacity) -> its length: the working directory (0 terminated; TooLong if it
@@ -136,6 +198,8 @@ namespace vfs {
 			return found;
 		if (info.type != std::fs::FileTypes.Directory)
 			return std::FsErrors.NotDir;
+		if (not permits_info(&info, dr::dfs::Wants.Exec))
+			return std::FsErrors.Denied;
 		std::memcpy(&proc::g_current->cwd[0], &g_path[0], cast<u32>(r) + 1);
 		return std::Ok;
 	}
@@ -666,6 +730,22 @@ namespace vfs {
 		return find_mount(&g_path[0], &rest)->driver->set_attributes(rest, which, cast<u16>(permissions & 0xFFF), modified);
 	}
 
+	// SetOwner(path, uid, gid) -> 0: a file's or a directory's owner and group (root only: NotPermitted).
+	// A file that changes hands loses its setuid and setgid bits.
+	sub sys_set_owner(var path: u32, var uid: u32, var gid: u32) -> i32 {
+		if (uid > 0xFFFF or gid > 0xFFFF)
+			return std::SystemErrors.InvalidArgument;
+		var r: i32 = copy_path(path);
+		if (r < 0)
+			return r;
+		if (device_of(&g_path[0]) != Devices.None)
+			return std::ProcessErrors.NotPermitted;
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;
+		var rest: string = null;
+		return find_mount(&g_path[0], &rest)->driver->set_owner(rest, cast<u16>(uid), cast<u16>(gid));
+	}
+
 	// StatFs(path, out: FsInfo*) -> 0: the file system the path is on (a device: the root one).
 	sub sys_stat_fs(var path: u32, var out: u32) -> i32 {
 		var r: i32 = copy_path(path);
@@ -686,6 +766,8 @@ namespace vfs {
 	sub sys_mount(var source: u32, var path: u32, var flags: u32) -> i32 {
 		if ((flags & ~std::fs::MountFlags.ReadOnly) != 0)
 			return std::SystemErrors.InvalidArgument;
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;
 		var name: u8[16];
 		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, source, &name[0], 16);
 		if (r == std::SystemErrors.TooLong)
@@ -713,6 +795,8 @@ namespace vfs {
 	// Unmount(path) -> 0: what is mounted at path. Busy while something of it is open, is a process's
 	// working directory, or has another mount in it.
 	sub sys_unmount(var path: u32) -> i32 {
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;
 		var r: i32 = copy_path(path);
 		if (r < 0)
 			return r;

@@ -1,5 +1,5 @@
 # The kernel package's files, in the folder OUT: kernels/ is /boot/kernels, with the file <version> and
-# "default" with that name, and cmdline is /etc/cmdline.
+# "default" with that name, and etc/ is /etc: cmdline, and the users' files (passwd, group, sudoers, login.cfg).
 #   cmake -DKERNEL=dragon-os.bin -DSOURCE=extra/ds/dragon-os -DOUT=.../kernel -P KernelPackage.cmake
 file(STRINGS ${SOURCE}/core/version.ds LINE REGEX "KERNEL_RELEASE: string = ")
 string(REGEX MATCH "DragonOS ([0-9]+\\.[0-9]+\\.[0-9]+)\"" FOUND "${LINE}")
@@ -16,4 +16,6 @@ file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT}/kernels)
 configure_file(${KERNEL} ${OUT}/kernels/${VERSION} COPYONLY)
 file(WRITE ${OUT}/kernels/default "${VERSION}\n")
-configure_file(${SOURCE}/cmdline ${OUT}/cmdline COPYONLY)
+foreach(NAME cmdline passwd group sudoers login.cfg)
+	configure_file(${SOURCE}/etc/${NAME} ${OUT}/etc/${NAME} COPYONLY)
+endforeach()

@@ -42,6 +42,20 @@ namespace std {
 											// files or /dev/tty). Without it: the caller's own 0, 1 and 2
 	};
 
+	// GetIds(out): who the calling process is. The real ids are who started it; the effective ones are
+	// what the permissions are checked with (a setuid program's owner, a setgid one's group). 0 is root.
+	const MaxGroups: u32 = 8;
+	const KeepId: u32 = 0xFFFFFFFF;			// SetIds: this one as it is
+	struct Ids {
+		var uid: u16;
+		var gid: u16;
+		var euid: u16;
+		var egid: u16;
+		var umask: u16;						// taken away from the permissions of what it makes (022: 0x12)
+		var group_count: u16;
+		var groups: u16[8];					// its other groups (MaxGroups)
+	};
+
     // ProcessList(out, capacity): one per process.
     struct ProcessInfo {
         var pid: u32;
@@ -105,6 +119,13 @@ namespace std::fs {
 											// waiting (a disk file never waits: no effect)
 	};
 
+	// The permission bits above rwxrwxrwx (FileInfo.permissions).
+	const SpecialPermissions: struct {
+		var SetUid: u16 = 0x800;			// 04000: the program runs as its file's owner
+		var SetGid: u16 = 0x400;			// 02000: with its group; a directory: what is made in it gets its group
+		var Sticky: u16 = 0x200;			// 01000: a directory where only a file's owner (or the directory's) removes or renames it
+	};
+
 	// Rename's flags (its 3rd argument).
 	const RenameFlags: struct {
 		var Replace: u32 = 0x01;			// a file that has the new name already is replaced (without it: Exists)
@@ -130,7 +151,7 @@ namespace std::fs {
 		var reserved: u8[2];
 		var size: u32;						// bytes
 		var links: u16;
-		var permissions: u16;				// Unix style, e.g. 0x1ED = 0755 (stored, not enforced)
+		var permissions: u16;				// Unix style, e.g. 0x1ED = 0755, and 04000 setuid, 02000 setgid, 01000 sticky
 		var uid: u16;
 		var gid: u16;
 		var created: u32;					// seconds (Unix time)

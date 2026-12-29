@@ -1,0 +1,5 @@
+# Who may run commands as another user with sudo (root always may), one on each line:
+#   user <name>          that user
+#   group <name>         the members of that group (/etc/group)
+# "nopasswd" after it: without typing their password.
+group sudo

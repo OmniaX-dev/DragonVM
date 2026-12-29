@@ -1,0 +1,341 @@
+// Users and permissions in the running DragonOS (kernel 0.13.0): run_tests.sh puts this program in
+// /home/test/users.drx. Root makes the files in /home/test/u and checks std::users with /etc's files
+// (the shipped ones first; they are put back at the end), then runs this program again as user 1000
+// (it gives itself the ids), which checks what it may do and what not.
+//     users              root: the setup, the root checks, then the user's
+//     users user         (as root, then set_ids: the user's checks)
+//     users euid         prints its ids as the exit code: 1 if euid 0 and uid 1000
+//     users hold         sets its real id to root (it is euid 0), then sleeps
+#import("libstd")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+sub check_result(var r: i32, var expected: i32, var what: string) {
+	check(r == expected, what);
+	if (r != expected)
+		std::out.print("     got ").print(r).print(" (").print(std::error_name(r)).print("), expected ").print(expected).nl();
+}
+sub put(var path: string, var mode: u16, var uid: u32, var gid: u32) {
+	var p: std::String(path);
+	var text: std::String("hello\n");
+	check_result(std::fs::write_text(p, text), std::Ok, path);
+	check_result(std::fs::set_owner(p, uid, gid), std::Ok, "set_owner");
+	check_result(std::fs::set_permissions(p, mode), std::Ok, "set_permissions");
+}
+sub dir(var path: string, var mode: u16, var uid: u32, var gid: u32) {
+	var p: std::String(path);
+	check_result(std::fs::make_dir(p, 0x1FF), std::Ok, path);
+	check_result(std::fs::set_owner(p, uid, gid), std::Ok, "set_owner");
+	check_result(std::fs::set_permissions(p, mode), std::Ok, "set_permissions");
+}
+sub mode_of(var path: string) -> u32 {
+	var info: std::fs::FileInfo;
+	var p: std::String(path);
+	if (std::fs::stat(p, info) < 0)
+		return 0xFFFF;
+	return info.permissions & 0xFFF;
+}
+sub can_read(var path: string) -> i32 {
+	var text: std::String;
+	var p: std::String(path);
+	var r: i32 = std::fs::read_text(p, text);
+	return r < 0 ? r : std::Ok;
+}
+sub run(var path: string, var arg: string, var code: ref i32) -> i32 {
+	var args: std::Vector<std::String>;
+	var a: std::String(arg);
+	args.push(a);
+	var p: std::String(path);
+	var pid: i32 = std::spawn(p, args);
+	if (pid < 0)
+		return pid;
+	var r: i32 = std::wait(pid, code);
+	return r < 0 ? r : std::Ok;
+}
+
+sub as_root() -> i32 {
+	var ids: std::Ids;
+	check_result(std::users::ids(ids), std::Ok, "ids");
+	check(ids.uid == 0 and ids.euid == 0 and ids.gid == 0, "root: uid, euid, gid 0");
+	check(ids.umask == 0x12, "umask 022 to start with");
+
+	std::fs::remove_all("/home/test/u");
+	dir("/home/test/u", 0x1ED, 0, 0);								// 0755
+	dir("/home/test/u/mine", 0x1ED, 1000, 1000);
+	dir("/home/test/u/closed", 0x1C0, 0, 0);						// 0700
+	dir("/home/test/u/through", 0x1C9, 0, 0);						// 0711: in, but no list
+	dir("/home/test/u/sticky", 0x3FF, 0, 0);						// 01777
+	dir("/home/test/u/shared", 0x5FD, 0, 2000);						// 02775: its group for what is made in it
+	put("/home/test/u/public", 0x1A4, 0, 0);						// 0644
+	put("/home/test/u/secret", 0x180, 0, 0);						// 0600
+	put("/home/test/u/group", 0x1A0, 0, 2000);						// 0640, group 2000
+	put("/home/test/u/notgroup", 0x184, 0, 2000);					// 0604: others may, group 2000 not
+	put("/home/test/u/closed/inside", 0x1A4, 0, 0);
+	put("/home/test/u/through/inside", 0x1A4, 0, 0);
+	put("/home/test/u/sticky/roots", 0x1B6, 0, 0);					// 0666
+	put("/home/test/u/sticky/users", 0x1B6, 1000, 1000);
+	put("/home/test/u/mine/his", 0x1A4, 1000, 1000);
+	check_result(std::fs::copy_file("/home/test/users.drx", "/home/test/u/prog"), std::Ok, "copy the program");
+	check_result(std::fs::set_permissions("/home/test/u/prog", 0x1ED), std::Ok, "0755");
+	check_result(std::fs::copy_file("/home/test/users.drx", "/home/test/u/noexec"), std::Ok, "copy the program");
+	check_result(std::fs::set_permissions("/home/test/u/noexec", 0x1A4), std::Ok, "0644");
+	check_result(std::fs::copy_file("/home/test/users.drx", "/home/test/u/xonly"), std::Ok, "copy the program");
+	check_result(std::fs::set_permissions("/home/test/u/xonly", 0x1C9), std::Ok, "0711");
+	check_result(std::fs::copy_file("/home/test/users.drx", "/home/test/u/suid"), std::Ok, "copy the program");
+	check_result(std::fs::set_permissions("/home/test/u/suid", 0x9ED), std::Ok, "04755");
+	check(mode_of("/home/test/u/suid") == 0x9ED, "setuid kept by set_permissions");
+	check_result(std::fs::make_dir("/home/test/u/closed/ram"), std::Ok, "mount point");
+	check_result(std::fs::mount("ram", "/home/test/u/closed/ram"), std::Ok, "mount a RAM disk (root)");
+	check_result(std::fs::write_text("/home/test/u/script", "#!/home/test/u/prog euid\n"), std::Ok, "a script");
+	check_result(std::fs::set_permissions("/home/test/u/script", 0x1ED), std::Ok, "0755");
+	check_result(std::fs::write_text("/home/test/u/xscript", "#!/home/test/u/prog euid\n"), std::Ok, "a script");
+	check_result(std::fs::set_permissions("/home/test/u/xscript", 0x1C9), std::Ok, "0711");
+	put("/home/test/u/closed/ram/file", 0x1B6, 1000, 1000);			// 0666, the user's: but under closed
+
+	// Root: anything, but a program needs an x bit
+	var code: i32 = 0;
+	check_result(run("/home/test/u/noexec", "euid", code), std::FsErrors.Denied, "root: no x bit, no run");
+	check_result(can_read("/home/test/u/secret"), std::Ok, "root reads 0600");
+	put("/home/test/u/root-made", 0x1A4, 1000, 1000);
+	check_result(std::fs::set_owner("/home/test/u/root-made", 1000), std::Ok, "chown");
+
+	// The shipped /etc (kept, to put back)
+	var kept: std::Vector<std::String>;
+	var names: std::Vector<std::String>;
+	names.push("/etc/passwd"); names.push("/etc/group"); names.push("/etc/sudoers"); names.push("/etc/login.cfg");
+	for (ref name in names) {
+		var text: std::String;
+		check(std::fs::read_text(name, text) > 0, "shipped /etc file");
+		kept.push(text);
+	}
+	var u: std::users::User;
+	check_result(std::users::find_user_by_id(0, u), std::Ok, "shipped passwd: root");
+	check(u.name == "root" and u.home == "/home" and u.shell == "/bin/wingsh", "root's fields");
+	var g: std::users::Group;
+	check_result(std::users::find_group("sudo", g), std::Ok, "shipped group: sudo");
+	var config: std::users::LoginConfig;
+	check_result(std::users::read_login_config(config), std::Ok, "shipped login.cfg");
+	check(config.autologin == "root" and config.program.empty(), "autologin root, no program");
+	check(config.program_for(u) == "/bin/wingsh", "root's program: its shell");
+	var nopasswd: bool = false;
+	check(std::users::may_sudo("root", nopasswd) and nopasswd, "root may sudo");
+
+	// /etc's lists and a password
+	check_result(std::fs::write_text("/etc/passwd", "root:0:0:Root:/home/root:/bin/wingsh\n# a comment\n\ntester:1000:1000:Test User:/home/tester:/bin/wingsh\nbad:x:1:::\n"), std::Ok, "/etc/passwd");
+	check_result(std::fs::write_text("/etc/group", "root:0:\nusers:100:tester,other\nstaff:2000:tester\nnone:3000:other\n"), std::Ok, "/etc/group");
+	var hash: std::String;
+	var info: std::SysInfo;
+	std::sys_info(info);
+	var start: u32 = info.uptime_ms;
+	check_result(std::users::hash_password("secret", hash), std::Ok, "hash_password");
+	std::sys_info(info);
+	std::out.print("     (1000 rounds: ").print(info.uptime_ms - start).println(" ms)");
+	check(hash.startsWith("sha256$1000$") and hash.len() == 12 + 32 + 1 + 64, "hash's form");
+	var other: std::String;
+	std::users::hash_password("secret", other);
+	check(other != hash.c_str(), "a new salt each time");
+	var shadow: std::String("root:\ntester:");
+	shadow.add(hash.c_str()).add("\nlocked:!\n");
+	check_result(std::fs::write_text("/etc/shadow", shadow), std::Ok, "/etc/shadow");
+	check_result(std::fs::set_permissions("/etc/shadow", 0x180), std::Ok, "0600");
+	check_result(std::users::check_password("tester", "secret"), std::Ok, "the right password");
+	check_result(std::users::check_password("tester", "Secret"), std::FsErrors.Denied, "a wrong one");
+	check_result(std::users::check_password("tester", ""), std::FsErrors.Denied, "an empty one");
+	check_result(std::users::check_password("root", ""), std::Ok, "no password: empty");
+	check_result(std::users::check_password("root", "x"), std::FsErrors.Denied, "no password: not x");
+	check_result(std::users::check_password("locked", ""), std::FsErrors.Denied, "locked");
+	check_result(std::users::check_password("nobody", ""), std::FsErrors.NotFound, "no such user");
+
+	check_result(std::users::find_user("tester", u), std::Ok, "find_user");
+	check(u.uid == 1000 and u.gid == 1000 and u.full_name == "Test User" and u.home == "/home/tester" and u.shell == "/bin/wingsh", "its fields");
+	check_result(std::users::find_user_by_id(0, u), std::Ok, "find_user_by_id");
+	check(u.name == "root", "root's name");
+	check_result(std::users::find_user("bad", u), std::FsErrors.NotFound, "a bad line is skipped");
+	var all: std::Vector<std::users::User>;
+	check_result(std::users::all_users(all), std::Ok, "all_users");
+	check(all.size() == 2, "2 users");
+	check_result(std::users::find_group("users", g), std::Ok, "find_group");
+	check(g.gid == 100 and g.members.size() == 2 and g.has("other") and not g.has("root"), "its members");
+	check_result(std::users::find_group_by_id(0, g), std::Ok, "find_group_by_id");
+	check(g.name == "root" and g.members.empty(), "root's group, no members");
+	var groups: std::Vector<u32>;
+	check_result(std::users::member_of("tester", groups), std::Ok, "member_of");
+	check(groups.size() == 2 and groups[0] == 100 and groups[1] == 2000, "tester's groups");
+
+	// sudoers and login.cfg
+	check(not std::users::may_sudo("tester", nopasswd), "tester: not in sudoers");
+	check_result(std::fs::write_text("/etc/sudoers", "# who\ngroup staff   # tester's\nuser other nopasswd\nuser bad words here\n"), std::Ok, "/etc/sudoers");
+	check(std::users::may_sudo("tester", nopasswd) and not nopasswd, "tester: by its group, with a password");
+	check_result(std::fs::write_text("/etc/sudoers", "group tester\nuser tester nopasswd\n"), std::Ok, "/etc/sudoers");
+	check(std::users::may_sudo("tester", nopasswd) and nopasswd, "tester: nopasswd");
+	check(not std::users::may_sudo("nobody", nopasswd), "no such user");
+	check_result(std::fs::write_text("/etc/login.cfg", "# x\nAUTOLOGIN = off\nPROGRAM=/bin/other\n"), std::Ok, "/etc/login.cfg");
+	check_result(std::users::read_login_config(config), std::Ok, "read it");
+	check(config.autologin.empty() and config.program == "/bin/other" and config.program_for(u) == "/bin/other", "off, and a program");
+	check_result(std::fs::remove("/etc/login.cfg"), std::Ok, "no login.cfg");
+	check_result(std::users::read_login_config(config), std::Ok, "read: Ok");
+	check(config.autologin.empty() and config.program.empty(), "no autologin then");
+
+	// The user's checks
+	check_result(run("/home/test/users.drx", "user", code), std::Ok, "the user's run");
+	g_fail += cast<u32>(code);
+	check_result(std::fs::unmount("/home/test/u/closed/ram"), std::Ok, "unmount (root)");
+	for (var i: u32 = 0; i < names.size(); i++)
+		check_result(std::fs::write_text(names[i], kept[i]), std::Ok, "put back");
+	check_result(std::fs::remove("/etc/shadow"), std::Ok, "no /etc/shadow");
+	check_result(std::fs::remove_all("/home/test/u"), std::Ok, "remove the files");
+	std::out.print("failures: ").print(g_fail).println("");
+	return 0;
+}
+
+sub as_user() -> i32 {
+	var groups: std::Vector<u32>;
+	groups.push(2000);
+	check_result(std::users::set_groups(groups), std::Ok, "set_groups (root)");
+	check_result(std::users::set_ids(1000, 1000), std::Ok, "set_ids 1000 (root)");
+	var ids: std::Ids;
+	std::users::ids(ids);
+	check(ids.uid == 1000 and ids.euid == 1000 and ids.gid == 1000 and ids.egid == 1000, "user: 1000");
+	check(ids.group_count == 1 and ids.groups[0] == 2000, "its group 2000");
+	check_result(std::users::set_ids(0), std::ProcessErrors.NotPermitted, "set_ids 0: not any more");
+	check_result(std::users::set_ids(1000), std::Ok, "set_ids to its own");
+	check_result(std::users::set_groups(groups), std::ProcessErrors.NotPermitted, "set_groups: root only");
+
+	// Reading and writing
+	check_result(can_read("/home/test/u/public"), std::Ok, "reads 0644");
+	check_result(can_read("/home/test/u/secret"), std::FsErrors.Denied, "not 0600 of root's");
+	check_result(can_read("/home/test/u/group"), std::Ok, "0640 of its group");
+	check_result(can_read("/home/test/u/notgroup"), std::FsErrors.Denied, "0604 of its group: the group's digit");
+	check_result(can_read("/etc/shadow"), std::FsErrors.Denied, "/etc/shadow");
+	check_result(std::users::check_password("tester", "secret"), std::FsErrors.Denied, "check_password: root's");
+	check_result(std::fs::open("/home/test/u/public", std::fs::OpenMode.Write), std::FsErrors.Denied, "no write to 0644 of root's");
+	check_result(std::fs::write_text("/home/test/u/new", "x"), std::FsErrors.Denied, "no new file in root's 0755");
+	check_result(std::fs::make_dir("/home/test/u/newdir"), std::FsErrors.Denied, "no new dir there");
+	check_result(std::fs::remove("/home/test/u/public"), std::FsErrors.Denied, "no remove there");
+	check_result(std::fs::rename("/home/test/u/mine/his", "/home/test/u/his"), std::FsErrors.Denied, "no rename into it");
+	check_result(std::fs::rename("/home/test/u/public", "/home/test/u/mine/public"), std::FsErrors.Denied, "no rename out of it");
+	check_result(std::fs::link("/home/test/u/public", "/home/test/u/mine/link"), std::Ok, "a link to a file it reads, in its dir");
+	check_result(std::fs::write_text("/home/test/u/mine/made", "x"), std::Ok, "a new file in its own dir");
+	check(mode_of("/home/test/u/mine/made") == 0x1A4, "0666 less the umask: 0644");
+	check_result(cast<i32>(std::users::set_umask(0x3F)), 0x12, "set_umask: the old one");
+	check_result(std::fs::write_text("/home/test/u/mine/made2", "x"), std::Ok, "another");
+	check(mode_of("/home/test/u/mine/made2") == 0x180, "umask 077: 0600");
+	check_result(std::fs::make_dir("/home/test/u/mine/sub"), std::Ok, "a dir");
+	check(mode_of("/home/test/u/mine/sub") == 0x1C0, "0755 less 077: 0700");
+	std::users::set_umask(0x12);
+	var info: std::fs::FileInfo;
+	check_result(std::fs::stat("/home/test/u/mine/made", info), std::Ok, "stat");
+	check(info.uid == 1000 and info.gid == 1000, "made: its owner");
+	check_result(std::fs::set_permissions("/home/test/u/mine/made", 0x1C0), std::Ok, "chmod its own");
+	check_result(std::fs::set_permissions("/home/test/u/public", 0x1B6), std::ProcessErrors.NotPermitted, "not root's");
+	check_result(std::fs::set_owner("/home/test/u/mine/made", 0, 0), std::ProcessErrors.NotPermitted, "chown: root only");
+	check_result(std::fs::set_permissions("/home/test/u/mine/made", 0xDC0), std::Ok, "setuid and setgid on its own");
+	check(mode_of("/home/test/u/mine/made") == 0xDC0, "setgid of its own group: kept");
+	check_result(std::fs::set_permissions("/home/test/u/mine/sub", 0x5C0), std::Ok, "setgid on its dir");
+	check(mode_of("/home/test/u/mine/sub") == 0x5C0, "kept on a dir");
+
+	// Directories along the way
+	check_result(can_read("/home/test/u/closed/inside"), std::FsErrors.Denied, "a file in a 0700 dir");
+	check_result(std::fs::stat("/home/test/u/closed/inside", info), std::FsErrors.Denied, "stat there");
+	check_result(std::fs::open_dir("/home/test/u/closed"), std::FsErrors.Denied, "list 0700");
+	check_result(std::fs::set_cwd("/home/test/u/closed"), std::FsErrors.Denied, "cd 0700");
+	check_result(can_read("/home/test/u/through/inside"), std::Ok, "a file in a 0711 dir");
+	check_result(std::fs::open_dir("/home/test/u/through"), std::FsErrors.Denied, "list 0711");
+	check_result(std::fs::set_cwd("/home/test/u/through"), std::Ok, "cd 0711");
+	check_result(can_read("inside"), std::Ok, "a file there, by its name");
+	check_result(std::fs::set_cwd("/home/test"), std::Ok, "cd back");
+	check_result(can_read("/home/test/u/closed/ram/file"), std::FsErrors.Denied, "a mount under a 0700 dir: not reached");
+	check_result(std::fs::write_text("/home/test/u/closed/ram/file", "x"), std::FsErrors.Denied, "nor written");
+
+	// The sticky dir
+	check_result(std::fs::write_text("/home/test/u/sticky/roots", "changed\n"), std::Ok, "sticky: writes root's 0666");
+	check_result(std::fs::remove("/home/test/u/sticky/roots"), std::FsErrors.Denied, "but doesn't remove it");
+	check_result(std::fs::rename("/home/test/u/sticky/roots", "/home/test/u/sticky/moved"), std::FsErrors.Denied, "nor rename it");
+	check_result(std::fs::write_text("/home/test/u/sticky/new", "x"), std::Ok, "makes its own");
+	check_result(std::fs::rename("/home/test/u/sticky/users", "/home/test/u/sticky/users2"), std::Ok, "renames its own");
+	check_result(std::fs::rename("/home/test/u/sticky/new", "/home/test/u/sticky/roots", true), std::FsErrors.Denied, "doesn't replace root's");
+	check_result(std::fs::remove("/home/test/u/sticky/users2"), std::Ok, "removes its own");
+
+	// setgid dir: its group (the user is in it)
+	check_result(std::fs::write_text("/home/test/u/shared/x", "x"), std::Ok, "02775 of its group: writes");
+	check_result(std::fs::stat("/home/test/u/shared/x", info), std::Ok, "stat");
+	check(info.uid == 1000 and info.gid == 2000, "the dir's group");
+	check_result(std::fs::make_dir("/home/test/u/shared/d"), std::Ok, "a dir there");
+	check(mode_of("/home/test/u/shared/d") == 0x5ED, "it keeps setgid");
+
+	// Programs
+	var code: i32 = 0;
+	check_result(run("/home/test/u/noexec", "euid", code), std::FsErrors.Denied, "0644: no run");
+	check_result(run("/home/test/u/prog", "euid", code), std::Ok, "0755: runs");
+	check_result(code, 0, "as itself");
+	check_result(run("/home/test/u/xonly", "euid", code), std::Ok, "0711: runs without r");
+	check_result(run("/home/test/u/suid", "euid", code), std::Ok, "04755 of root's: runs");
+	check_result(code, 1, "as euid 0, uid 1000");
+	check_result(run("/home/test/u/script", "euid", code), std::Ok, "a 0755 script runs");
+	check_result(code, 0, "its interpreter as itself");
+	check_result(run("/home/test/u/xscript", "euid", code), std::FsErrors.Denied, "a 0711 script: no r, no run");
+	check_result(run("/home/test/u/closed/ram/file", "euid", code), std::FsErrors.Denied, "not reached");
+
+	// A setuid child it may stop, and one that made itself root, it may not
+	var args: std::Vector<std::String>;
+	var hold: std::String("hold");
+	args.push(hold);
+	var pid: i32 = std::spawn("/home/test/u/suid", args);
+	check(pid > 0, "spawn a setuid one");
+	std::sleep(100);
+	check_result(std::kill(cast<u32>(pid), 0), std::ProcessErrors.NotPermitted, "it is root's now: no kill");
+	check_result(std::stop(cast<u32>(pid)), std::ProcessErrors.NotPermitted, "no stop");
+	std::wait(pid, code);
+	check_result(code, 7, "it ended on its own");
+	args.clear();
+	pid = std::spawn("/home/test/u/prog", args);					// (no arguments: as root, but it isn't)
+	check(pid > 0, "a child of its own");
+	check_result(std::kill(cast<u32>(pid), 3), std::Ok, "kill it");
+	std::wait(pid, code);
+	check_result(code, 3, "its code");
+	check_result(std::kill(1, 0), std::ProcessErrors.NotPermitted, "not init");
+	check_result(std::kill(cast<u32>(std::get_parent_pid()), 0), std::ProcessErrors.NotPermitted, "not its parent");
+
+	// Root's calls
+	check_result(std::fs::mount("ram", "/home/test/u/mine/sub"), std::ProcessErrors.NotPermitted, "mount: root only");
+	check_result(std::fs::unmount("/home/test/u/closed/ram"), std::ProcessErrors.NotPermitted, "unmount");
+	var buffer: u8[512];
+	check_result(std::disk::read(0, 0, &buffer[0], 512), std::ProcessErrors.NotPermitted, "DiskRead");
+	check_result(std::disk::write(0, 0, &buffer[0], 512), std::ProcessErrors.NotPermitted, "DiskWrite");
+	check_result(std::disk::format("d0p9", "x"), std::ProcessErrors.NotPermitted, "Format");
+	check_result(std::disk::set_boot_disk(0), std::ProcessErrors.NotPermitted, "SetBootDisk");
+	var parts: std::Vector<std::disk::Partition>;
+	check_result(std::disk::write_table(0, parts), std::ProcessErrors.NotPermitted, "WriteTable");
+	check_result(std::restart(), std::ProcessErrors.NotPermitted, "Restart");
+	var disks: std::Vector<std::disk::Info>;
+	check(std::disk::list(disks) > 0, "the disks' list: anyone's");
+	return cast<i32>(g_fail);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc == 0) {
+		var ids: std::Ids;
+		std::users::ids(ids);
+		if (ids.euid != 0)				// (prog with no arguments, from the user: waits to be killed)
+			std::sleep(5000);
+		return as_root();
+	}
+	var mode: std::String(cast<string>(argv[0]));
+	if (mode == "user")
+		return as_user();
+	if (mode == "euid")
+		return std::users::euid() == 0 and std::users::uid() == 1000 ? 1 : 0;
+	if (mode == "hold") {
+		std::users::set_ids(0);
+		std::sleep(300);
+		return 7;
+	}
+	return 99;
+}

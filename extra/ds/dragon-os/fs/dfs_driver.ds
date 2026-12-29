@@ -1,5 +1,6 @@
 // DFS on a partition of one of the machine's disks, or in the memory (ram_disk.ds), through the SDK's dr::fs (its errors are passed on
-// as they are).
+// as they are). Each call that names a path is the caller's (ask: the volume's access, and the owner of
+// what it makes), so DFS checks the permissions; calls on an open file were checked when it was opened.
 #import("dragon-sdk")
 #include(file.ds)
 #include(ram_disk.ds)
@@ -57,6 +58,7 @@ namespace vfs {
 		}
 
 		override sub stat(var path: string, var out: std::fs::FileInfo*) -> i32 {
+			ask();
 			var info: dr::fs::Info;
 			if (not m_fs.info(path, &info))
 				return m_fs.last_error();
@@ -75,12 +77,14 @@ namespace vfs {
 		}
 
 		override sub open(var path: string, var mode: u32, var f: OpenFile*) -> i32 {
+			ask();
 			if (not m_fs.open(path, mode, &f->file))
 				return m_fs.last_error();
 			f->inode = f->file.inode();
 			return std::Ok;
 		}
 		override sub open_dir(var path: string, var f: OpenFile*) -> i32 {
+			ask();
 			var dir: dr::fs::Dir;
 			if (not m_fs.open_dir(path, &dir))
 				return m_fs.last_error();
@@ -133,19 +137,31 @@ namespace vfs {
 			return 1;
 		}
 
-		override sub make_dir(var path: string, var permissions: u16) -> i32 { return result(m_fs.make_dir(path, permissions)); }
-		override sub remove(var path: string) -> i32 { return result(m_fs.remove(path)); }
-		override sub rename(var from: string, var to: string, var replace: bool) -> i32 { return result(m_fs.rename(from, to, replace)); }
-		override sub link(var existing: string, var new_path: string) -> i32 { return result(m_fs.link(existing, new_path)); }
+		override sub make_dir(var path: string, var permissions: u16) -> i32 { ask(); return result(m_fs.make_dir(path, permissions)); }
+		override sub remove(var path: string) -> i32 { ask(); return result(m_fs.remove(path)); }
+		override sub rename(var from: string, var to: string, var replace: bool) -> i32 { ask(); return result(m_fs.rename(from, to, replace)); }
+		override sub link(var existing: string, var new_path: string) -> i32 { ask(); return result(m_fs.link(existing, new_path)); }
 		override sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> i32 {
+			ask();
 			return result(m_fs.set_attributes(path, which, permissions, modified));
 		}
+		override sub set_owner(var path: string, var uid: u16, var gid: u16) -> i32 { ask(); return result(m_fs.set_owner(path, uid, gid)); }
 		override sub read_all(var path: string, var buffer: u8*, var size: u32) -> i32 {
+			ask();
 			var n: i32 = m_fs.read_all(path, buffer, size);
 			return n < 0 ? m_fs.last_error() : n;
 		}
 
 		priv sub result(var done: bool) -> i32 { return done ? std::Ok : m_fs.last_error(); }
+		// The call is the caller's: its permissions are checked, and what it makes is its own.
+		priv sub ask() {
+			var vol: dr::dfs::Volume* = m_fs.volume();
+			if (vol == null)
+				return;
+			vol->access = caller_access();
+			vol->uid = vol->access != null ? vol->access->uid : 0;
+			vol->gid = vol->access != null ? vol->access->gid : 0;
+		}
 		// A directory fd's directory, at its ReadDir position (the fd keeps only its inode and that).
 		priv sub dir_of(var f: OpenFile*, var out: dr::fs::Dir*) {
 			out->attach(&m_fs, f->inode);

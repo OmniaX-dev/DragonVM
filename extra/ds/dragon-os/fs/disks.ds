@@ -3,7 +3,8 @@
 //
 // They never touch what is in use: a partition that is mounted can't be formatted, and a new table
 // must leave it as it is (the same number, start and size), and DiskWrite doesn't write there. Everything else on a disk is the caller's
-// to lose: there are no users yet, so any process may.
+// to lose. WriteTable, Format, SetBootDisk, DiskRead and DiskWrite are root's only (a disk's bytes have every
+// file's, whatever its permissions); DiskInfo and ReadTable anyone's.
 //
 // The kernel keeps no copy of a table (the mounts remember where their partitions are), so there is
 // nothing to be told about a new one: the next call reads it.
@@ -57,6 +58,8 @@ namespace vfs {
 
 	// SetBootDisk(disk) -> 0: the disk the BIOS looks at first, from the next start on.
 	sub sys_set_boot_disk(var disk: u32) -> i32 {
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;		// (root only)
 		if (not has_disk(disk))
 			return std::FileErrors.NoDisk;
 		*cast<u8*>(dr::CMOSRegisters.BootDisk) = cast<u8>(disk);
@@ -94,6 +97,8 @@ namespace vfs {
 	// One that wasn't marked as bootable before and now is gets the boot header, which the boot loader
 	// wants to see as well.
 	sub sys_write_table(var disk: u32, var partitions: u32, var count: u32) -> i32 {
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;		// (root only)
 		if (count > std::disk::MaxPartitions)
 			return std::SystemErrors.TooMany;
 		if (count > 0 and not proc::user_readable(&proc::g_current->as, partitions, count * sizeof(std::disk::Partition)))
@@ -186,6 +191,8 @@ namespace vfs {
 	// DiskRead(disk, address, buffer, size) -> size: the disk's bytes, wherever they are: for programs that look
 	// at a file system, or move one (disk). Also of what is mounted: the files in it may change meanwhile.
 	sub sys_disk_read(var disk: u32, var address: u32, var buffer: u32, var size: u32) -> i32 {
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;		// (root only)
 		var r: i32 = check_transfer(disk, address, size);
 		if (r < 0)
 			return r;
@@ -196,6 +203,8 @@ namespace vfs {
 	// DiskWrite(disk, address, data, size) -> size. Not to the partition table (WriteTable's: InvalidArgument),
 	// nor to a partition that is mounted (Busy).
 	sub sys_disk_write(var disk: u32, var address: u32, var data: u32, var size: u32) -> i32 {
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;		// (root only)
 		var r: i32 = check_transfer(disk, address, size);
 		if (r < 0)
 			return r;
@@ -240,6 +249,8 @@ namespace vfs {
 	// loses what it has. The label may be null; block_size: 512, 1024, 2048 or 4096 (0: 4096).
 	// bytes_per_inode: room for a file or directory for each so many bytes (0: 16384). Busy: it is mounted. Invalid: it is too small, or no such block size.
 	sub sys_format(var source: u32, var label: u32, var block_size: u32, var bytes_per_inode: u32) -> i32 {
+		if (not is_root())
+			return std::ProcessErrors.NotPermitted;		// (root only)
 		var name: u8[16];
 		var r: i32 = proc::__internal::copy_user_string(&proc::g_current->as, source, &name[0], 16);
 		if (r == std::SystemErrors.TooLong)

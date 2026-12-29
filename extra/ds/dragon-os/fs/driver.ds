@@ -5,6 +5,7 @@
 //
 // Paths are from the file system's own root ("/": the root itself), absolute and normalized
 // (vfs::resolve_path). Pointers were checked already. Everything returns an i32: an error < 0.
+// Permissions are the driver's to check, for vfs::caller_access() (null: the kernel's, nothing checked).
 #import("dragon-sdk")
 
 namespace vfs {
@@ -28,6 +29,7 @@ namespace vfs {
 		sub rename(var from: string, var to: string, var replace: bool) -> i32;
 		sub link(var existing: string, var new_path: string) -> i32;
 		sub set_attributes(var path: string, var which: u32, var permissions: u16, var modified: u32) -> i32;
+		sub set_owner(var path: string, var uid: u16, var gid: u16) -> i32;
 
 		// A whole file (its first size bytes) into buffer: the bytes read.
 		sub read_all(var path: string, var buffer: u8*, var size: u32) -> i32;

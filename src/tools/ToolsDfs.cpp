@@ -514,7 +514,7 @@ namespace dragon
 		return dfs_write_data(vol, data, path);
 	}
 
-	// Creates the file, or replaces an existing file's content.
+	// Creates the file, or replaces an existing file's content (a program: 0755).
 	i32 Tools::dfs_write_data(dfs::Volume* vol, const stdvec<u8>& data, const String& path)
 	{
 		u32 ino = 0;
@@ -542,6 +542,11 @@ namespace dragon
 			if (cast<size_t>(r) != data.size())
 				return dfs_fail(String(path).add(": only ").add(r).add(" of ").add(cast<u64>(data.size())).add(" bytes written"), dfs::NoSpace);
 		}
+		// A program (DRX1, DRX2) may be run: 0755, as a package has it (dtools repo); anything else 0644
+		// when it is new, and what it was when it is replaced.
+		const auto word = [&]() { return (u32(data[0]) << 24) | (u32(data[1]) << 16) | (u32(data[2]) << 8) | u32(data[3]); };
+		if (data.size() >= 4 && (word() == 0x44525831 || word() == 0x44525832) && (r = dfs::chmod(vol, cpath(path), 0755)) < 0)
+			return dfs_fail(path, r);
 		out.fg(ConsoleColors::Green).p(path).reset().p(" (").p(storage::formatSize(data.size())).p(")").nl();
 		return ErrorNoError;
 	}

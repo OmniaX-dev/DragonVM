@@ -13,6 +13,7 @@
 #include(file.ds)
 #include(dir.ds)
 #include(filesystem.ds)
+#include(users.ds)
 
 namespace std::host {
 	// Starts the service: the fd, or an error (NoService: the machine file doesn't list it, or the
@@ -42,6 +43,10 @@ namespace std::host {
 			p[1] = cast<u8>(value >> 16);
 			p[2] = cast<u8>(value >> 8);
 			p[3] = cast<u8>(value);
+		}
+		inline sub is_program(var p: const u8*) -> bool {
+			var magic: u32 = get_word(p);
+			return magic == 0x44525831 or magic == 0x44525832;		// "DRX1", "DRX2"
 		}
 		sub text_of(var p: const u8*, var size: u32, var out: ref std::String) {
 			out.clear();
@@ -102,6 +107,9 @@ namespace std::host {
 						if (result >= 0)
 							result = std::fs::__internal::write_all(fd, message + 9 + path_size, data_size);
 						result = std::fs::__internal::finish(fd, result);
+						// A program (DRX1, DRX2: dsc's) may be run, as a compiler's output on Unix: 0777 less the umask
+						if (result >= 0 and offset == 0 and data_size >= 4 and is_program(message + 9 + path_size))
+							std::fs::set_permissions(path, cast<u16>(0x1FF & ~std::users::umask()));
 						if (result >= 0)
 							result = cast<i32>(data_size);
 					}

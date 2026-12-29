@@ -6,6 +6,6 @@
 # The version is BiosVersion in data.ds, what the BIOS shows at boot (the build checks it); when it
 # was only compiled again (the SDK changed), raise the number after the "-".
 package: bios
-version: 0.8.0-1
+version: 0.8.0-2
 summary: The BIOS, as an image to flash (DragonOS can't write the ROM yet: it's kept in /boot/firmware)
 install: bios/bios.bin -> /boot/firmware/bios.bin

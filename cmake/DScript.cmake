@@ -433,7 +433,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/packages/arc /arc
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${DS_SOURCE_DIR}/user_programs/arc/repos.txt -DTARGET=/arc/repos -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /etc
-		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/cmdline -DTARGET=/etc/cmdline -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/cmdline -DTARGET=/etc/cmdline -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/passwd -DTARGET=/etc/passwd -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/group -DTARGET=/etc/group -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/sudoers -DTARGET=/etc/sudoers -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/login.cfg -DTARGET=/etc/login.cfg -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${LIBGFX} ${LIBGFX_DRL} ${LIBIMG} ${LIBIMG_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/bios/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}

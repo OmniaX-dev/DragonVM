@@ -1,0 +1,498 @@
+// Users and groups: who a process is (the kernel's GetIds, SetIds, SetGroups, SetUmask), and the
+// system's lists of them in /etc.
+//
+//     var me: std::users::User;
+//     if (std::users::find_user_by_id(std::users::uid(), me) == std::Ok)
+//         std::out.print("hello, ").println(me.name);
+//
+//     var password: std::String;
+//     std::users::read_password("Password: ", password);              // shows a * for each character
+//     if (std::users::check_password("dragon", password) == std::Ok) ...  // (root only: /etc/shadow)
+//
+// The files, a line each, its fields separated by ':' (lines starting with '#' and empty ones are skipped):
+//     /etc/passwd   name:uid:gid:full name:home:shell     anyone may read it (0644)
+//     /etc/group    name:gid:member,member,...             anyone may read it (0644)
+//     /etc/shadow   name:password                          root only (0600): the password as hash_password
+//                                                          makes it, "" for none, "!" (or anything else) locked;
+//                                                          a user without a line can't log in with a password
+//     /etc/sudoers  user <name> [nopasswd]                 who may use sudo (may_sudo), words separated by spaces
+//                   group <name> [nopasswd]
+//     /etc/login.cfg  NAME=value                           login's settings (LoginConfig)
+// A process's real ids are who started it, its effective ones what its permissions are checked with:
+// a setuid program runs as its file's owner (std::fs::SpecialPermissions). 0 is root, which may do anything.
+#include(syscall.ds)
+#include(filesystem.ds)
+#include(crypto.ds)
+#include(input.ds)
+#include(stdio.ds)
+#include(../containers.ds)
+
+namespace std::users {
+	const Root: u32 = 0;
+	const PasswdPath: string = "/etc/passwd";
+	const GroupPath: string = "/etc/group";
+	const ShadowPath: string = "/etc/shadow";
+	const SudoersPath: string = "/etc/sudoers";
+	const LoginConfigPath: string = "/etc/login.cfg";
+	const DefaultShell: string = "/bin/wingsh";
+	const DefaultRounds: u32 = 1000;			// hash_password's SHA-256 rounds
+	const SaltBytes: u32 = 16;
+
+	// ---- Who this process is ----
+
+	inline sub ids(var out: ref std::Ids) -> i32 { return syscall4(SystemCalls.GetIds, cast<u32>(&out)); }
+	sub uid() -> u32 { var i: std::Ids; ids(i); return i.uid; }
+	sub gid() -> u32 { var i: std::Ids; ids(i); return i.gid; }
+	sub euid() -> u32 { var i: std::Ids; ids(i); return i.euid; }
+	sub egid() -> u32 { var i: std::Ids; ids(i); return i.egid; }
+	inline sub is_root() -> bool { return euid() == Root; }
+	// Its other groups, into out.
+	sub groups(var out: ref std::Vector<u32>) -> i32 {
+		out.clear();
+		var i: std::Ids;
+		var r: i32 = ids(i);
+		for (var k: u32 = 0; r >= 0 and k < i.group_count and k < std::MaxGroups; k++)
+			out.push(cast<u32>(i.groups[k]));
+		return r;
+	}
+	// The real and the effective ids, both (std::KeepId: as it is). Root gives itself any; anyone else
+	// only one of its own real or effective ones (NotPermitted).
+	inline sub set_ids(var uid: u32, var gid: u32 = std::KeepId) -> i32 { return syscall4(SystemCalls.SetIds, uid, gid); }
+	// Its other groups (root only; std::MaxGroups at most: TooMany).
+	sub set_groups(var groups: const ref std::Vector<u32>) -> i32 {
+		if (groups.size() > std::MaxGroups)
+			return std::SystemErrors.TooMany;
+		var list: u16[8];
+		for (var i: u32 = 0; i < groups.size(); i++) {
+			if (groups[i] > 0xFFFF)
+				return std::SystemErrors.InvalidArgument;
+			list[i] = cast<u16>(groups[i]);
+		}
+		return syscall4(SystemCalls.SetGroups, cast<u32>(&list[0]), groups.size());
+	}
+	// The umask (what is taken away from the permissions of what it makes; 022 = 0x12 to start with):
+	// the old one.
+	inline sub set_umask(var mask: u32) -> u32 { return cast<u32>(syscall4(SystemCalls.SetUmask, mask & 0x1FF)); }
+	sub umask() -> u32 { var i: std::Ids; ids(i); return i.umask; }
+
+	// ---- The lists in /etc ----
+
+	struct User {
+		var name: std::String;
+		var uid: u32 = 0;
+		var gid: u32 = 0;
+		var full_name: std::String;
+		var home: std::String;
+		var shell: std::String;
+	};
+	struct Group {
+		var name: std::String;
+		var gid: u32 = 0;
+		var members: std::Vector<std::String>;
+		readonly sub has(var name: const ref std::String) -> bool {
+			for (ref m in this->members) {
+				if (m == name.c_str())
+					return true;
+			}
+			return false;
+		}
+	};
+
+	namespace __internal {
+		// line's fields, separated by c (empty ones too), into out.
+		sub split(var line: const ref std::String, var c: u8, var out: ref std::Vector<std::String>) {
+			out.clear();
+			var field: std::String;
+			for (var i: u32 = 0; i < line.len(); i++) {
+				if (line[i] == c) {
+					out.push(field);
+					field.clear();
+				}
+				else if (line[i] != '\r')
+					field.addChar(line[i]);
+			}
+			out.push(field);
+		}
+		sub number(var text: const ref std::String, var out: ref u32) -> bool {
+			if (text.empty() or text.len() > 5)
+				return false;
+			var n: u32 = 0;
+			for (var i: u32 = 0; i < text.len(); i++) {
+				if (text[i] < '0' or text[i] > '9')
+					return false;
+				n = n * 10 + cast<u32>(text[i] - '0');
+			}
+			if (n > 0xFFFF)
+				return false;
+			out = n;
+			return true;
+		}
+		// The file's lines with at least count fields: each one's fields to visit, until it returns
+		// true (found). Ok (found), NotFound, or the file's error.
+		sub each_line(var path: string, var count: u32, var visit: sub(const ref std::Vector<std::String>, void*) -> bool, var context: void*) -> i32 {
+			var text: std::String;
+			var r: i32 = std::fs::read_text(path, text);
+			if (r < 0)
+				return r;
+			var line: std::String;
+			var fields: std::Vector<std::String>;
+			for (var i: u32 = 0; i <= text.len(); i++) {
+				if (i < text.len() and text[i] != '\n') {
+					line.addChar(text[i]);
+					continue;
+				}
+				if (not line.empty() and line[0] != '#') {
+					split(line, ':', fields);
+					if (fields.size() >= count and visit(fields, context))
+						return std::Ok;
+				}
+				line.clear();
+			}
+			return std::FsErrors.NotFound;
+		}
+		sub user_of(var f: const ref std::Vector<std::String>, var out: ref User) -> bool {
+			var uid: u32 = 0;
+			var gid: u32 = 0;
+			if (not number(f[1], uid) or not number(f[2], gid))
+				return false;
+			out.name = f[0];
+			out.uid = uid;
+			out.gid = gid;
+			out.full_name = f[3];
+			out.home = f[4];
+			out.shell = f[5];
+			return true;
+		}
+		sub group_of(var f: const ref std::Vector<std::String>, var out: ref Group) -> bool {
+			var gid: u32 = 0;
+			if (not number(f[1], gid))
+				return false;
+			out.name = f[0];
+			out.gid = gid;
+			out.members.clear();
+			if (f.size() > 2 and not f[2].empty())
+				split(f[2], ',', out.members);
+			return true;
+		}
+
+		// What the visitors look for, and where they put it.
+		struct Search {
+			var name: std::String;
+			var id: u32 = 0;
+			var by_id: bool = false;
+			var user: User*;
+			var group: Group*;
+			var users: std::Vector<User>*;
+			var groups: std::Vector<Group>*;
+			var text: std::String*;
+		};
+		sub visit_user(var f: const ref std::Vector<std::String>, var context: void*) -> bool {
+			var s: Search* = cast<Search*>(context);
+			var u: User;
+			if (not user_of(f, u))
+				return false;
+			if (s->users != null) {
+				s->users->push(u);
+				return false;
+			}
+			if (s->by_id ? u.uid != s->id : u.name != s->name.c_str())
+				return false;
+			*s->user = u;
+			return true;
+		}
+		sub visit_group(var f: const ref std::Vector<std::String>, var context: void*) -> bool {
+			var s: Search* = cast<Search*>(context);
+			var g: Group;
+			if (not group_of(f, g))
+				return false;
+			if (s->groups != null) {
+				s->groups->push(g);
+				return false;
+			}
+			if (s->by_id ? g.gid != s->id : g.name != s->name.c_str())
+				return false;
+			*s->group = g;
+			return true;
+		}
+		sub visit_shadow(var f: const ref std::Vector<std::String>, var context: void*) -> bool {
+			var s: Search* = cast<Search*>(context);
+			if (f[0] != s->name.c_str())
+				return false;
+			*s->text = f[1];
+			return true;
+		}
+	}
+
+	// The user with that name (or uid) from /etc/passwd into out: Ok, FsErrors.NotFound, or the file's error.
+	sub find_user(var name: const ref std::String, var out: ref User) -> i32 {
+		var s: __internal::Search;
+		s.name = name;
+		s.user = &out;
+		return __internal::each_line(PasswdPath, 6, __internal::visit_user, &s);
+	}
+	sub find_user_by_id(var uid: u32, var out: ref User) -> i32 {
+		var s: __internal::Search;
+		s.id = uid;
+		s.by_id = true;
+		s.user = &out;
+		return __internal::each_line(PasswdPath, 6, __internal::visit_user, &s);
+	}
+	// Every user, in the file's order.
+	sub all_users(var out: ref std::Vector<User>) -> i32 {
+		out.clear();
+		var s: __internal::Search;
+		s.users = &out;
+		var r: i32 = __internal::each_line(PasswdPath, 6, __internal::visit_user, &s);
+		return r == std::FsErrors.NotFound ? std::Ok : r;
+	}
+	// The group with that name (or gid) from /etc/group.
+	sub find_group(var name: const ref std::String, var out: ref Group) -> i32 {
+		var s: __internal::Search;
+		s.name = name;
+		s.group = &out;
+		return __internal::each_line(GroupPath, 3, __internal::visit_group, &s);
+	}
+	sub find_group_by_id(var gid: u32, var out: ref Group) -> i32 {
+		var s: __internal::Search;
+		s.id = gid;
+		s.by_id = true;
+		s.group = &out;
+		return __internal::each_line(GroupPath, 3, __internal::visit_group, &s);
+	}
+	sub all_groups(var out: ref std::Vector<Group>) -> i32 {
+		out.clear();
+		var s: __internal::Search;
+		s.groups = &out;
+		var r: i32 = __internal::each_line(GroupPath, 3, __internal::visit_group, &s);
+		return r == std::FsErrors.NotFound ? std::Ok : r;
+	}
+	// The gids of the groups that list name as a member (what login gives set_groups).
+	sub member_of(var name: const ref std::String, var out: ref std::Vector<u32>) -> i32 {
+		out.clear();
+		var all: std::Vector<Group>;
+		var r: i32 = all_groups(all);
+		for (ref g in all) {
+			if (g.has(name))
+				out.push(g.gid);
+		}
+		return r;
+	}
+
+	// ---- Passwords ----
+
+	// The password as /etc/shadow keeps it: "sha256$<rounds>$<salt>$<hash>", the salt random (16 bytes)
+	// and both in hex; the hash is SHA-256 of salt and password, then rounds - 1 times of the last hash,
+	// the salt and the password. Ok, or an error (the crypto device's).
+	sub hash_password(var password: const ref std::String, var out: ref std::String, var rounds: u32 = DefaultRounds) -> i32 {
+		var salt: u8[16];
+		for (var i: u32 = 0; i < SaltBytes; i += 4) {
+			var word: u32 = cast<u32>(syscall4(SystemCalls.RandomEntropy));
+			salt[i] = cast<u8>(word >> 24);
+			salt[i + 1] = cast<u8>(word >> 16);
+			salt[i + 2] = cast<u8>(word >> 8);
+			salt[i + 3] = cast<u8>(word);
+		}
+		var digest: std::crypto::Digest;
+		var r: i32 = __internal::hash_with(password, &salt[0], rounds, digest);
+		if (r < 0)
+			return r;
+		out = "sha256$";
+		out.add(rounds).add("$").add(std::crypto::to_hex(&salt[0], SaltBytes).c_str()).add("$").add(digest.to_hex().c_str());
+		return std::Ok;
+	}
+	namespace __internal {
+		sub hash_with(var password: const ref std::String, var salt: const u8*, var rounds: u32, var out: ref std::crypto::Digest) -> i32 {
+			if (rounds == 0)
+				return std::SystemErrors.InvalidArgument;
+			for (var i: u32 = 0; i < rounds; i++) {
+				var hash: std::crypto::Sha256;
+				var r: i32 = 0;
+				if (i > 0)
+					r = hash.update(&out.bytes[0], std::crypto::DigestSize);
+				if (r >= 0)
+					r = hash.update(salt, SaltBytes);
+				if (r >= 0)
+					r = hash.update(password);
+				if (r >= 0)
+					r = hash.finish(out);
+				if (r < 0)
+					return r;
+			}
+			return std::Ok;
+		}
+	}
+	// Is password what stored (hash_password's text) was made of? "" takes only an empty password;
+	// anything else that isn't a hash_password text (as "!"): none.
+	sub password_matches(var stored: const ref std::String, var password: const ref std::String) -> bool {
+		if (stored.empty())
+			return password.empty();
+		var parts: std::Vector<std::String>;
+		__internal::split(stored, '$', parts);
+		var rounds: u32 = 0;
+		var salt: u8[16];
+		var expected: std::crypto::Digest;
+		if (parts.size() != 4 or parts[0] != "sha256" or not __internal::number(parts[1], rounds) or rounds == 0
+			or not std::crypto::from_hex(parts[2], &salt[0], SaltBytes) or not expected.from_hex(parts[3]))
+			return false;
+		var digest: std::crypto::Digest;
+		if (__internal::hash_with(password, &salt[0], rounds, digest) < 0)
+			return false;
+		var diff: u8 = 0;						// (all of it compared, whatever differs first)
+		for (var i: u32 = 0; i < std::crypto::DigestSize; i++)
+			diff = diff | (digest.bytes[i] ^ expected.bytes[i]);
+		return diff == 0;
+	}
+	// Is password the user's? Ok, FsErrors.Denied (it isn't, or the account is locked), FsErrors.NotFound
+	// (no such user in /etc/shadow), or the file's error (Denied too: only root may read it).
+	sub check_password(var name: const ref std::String, var password: const ref std::String) -> i32 {
+		var stored: std::String;
+		var s: __internal::Search;
+		s.name = name;
+		s.text = &stored;
+		var r: i32 = __internal::each_line(ShadowPath, 2, __internal::visit_shadow, &s);
+		if (r < 0)
+			return r;
+		return password_matches(stored, password) ? std::Ok : std::FsErrors.Denied;
+	}
+
+	// A password typed at the keyboard into out, after prompt: a * for each character (Backspace takes
+	// one back), until Return. The process must be the foreground one. Ok, FileErrors.EndOfFile (Escape,
+	// or Ctrl+D: nothing typed then), or read_key's error.
+	sub read_password(var prompt: const ref std::String, var out: ref std::String) -> i32 {
+		out.clear();
+		std::out.print(prompt);
+		var key: std::KeyEvent;
+		var r: i32 = std::Ok;
+		while (true) {
+			r = std::read_key(key);
+			if (r < 0)
+				break;
+			if (key.kind == std::KeyEventKinds.Text) {
+				if (key.code >= 32 and key.code != 127 and key.code <= 255 and out.len() < 255) {
+					out.addChar(cast<u8>(key.code));
+					std::out.print(cast<u8>('*'));
+				}
+				continue;
+			}
+			if (key.code == std::data::KeyCodes.Return or key.code == std::data::KeyCodes.KeyPadEnter)
+				break;
+			if (key.code == std::data::KeyCodes.Backspace and not out.empty()) {
+				out.substr(0, cast<i32>(out.len()) - 1);
+				std::out.print("\b \b");
+			}
+			else if (key.code == std::data::KeyCodes.Escape or (key.has(std::KeyModifiers.Ctrl) and key.code == std::data::KeyCodes.LowerCase_d and out.empty())) {
+				out.clear();
+				r = std::FileErrors.EndOfFile;
+				break;
+			}
+		}
+		std::out.nl();
+		return r;
+	}
+
+	// ---- sudo and login ----
+
+	namespace __internal {
+		// line's words (spaces and tabs between them), without what follows a '#'.
+		sub words(var line: const ref std::String, var out: ref std::Vector<std::String>) {
+			out.clear();
+			var word: std::String;
+			for (var i: u32 = 0; i <= line.len(); i++) {
+				var c: u8 = i < line.len() ? line[i] : ' ';
+				if (c == '#')
+					c = ' ';
+				if (c == ' ' or c == '\t' or c == '\r') {
+					if (not word.empty())
+						out.push(word);
+					word.clear();
+					if (i < line.len() and line[i] == '#')
+						return;
+				}
+				else
+					word.addChar(c);
+			}
+		}
+	}
+
+	// May the user with that name run commands as another (sudo)? Root always may. nopasswd: without
+	// typing their password. A group's members are /etc/group's, and the users whose gid it is.
+	sub may_sudo(var name: const ref std::String, var nopasswd: ref bool) -> bool {
+		nopasswd = false;
+		var user: User;
+		if (find_user(name, user) != std::Ok)
+			return false;
+		if (user.uid == Root) {
+			nopasswd = true;
+			return true;
+		}
+		var lines: std::Vector<std::String>;
+		if (std::fs::read_lines(SudoersPath, lines) < 0)
+			return false;
+		var words: std::Vector<std::String>;
+		var allowed: bool = false;
+		for (ref line in lines) {
+			__internal::words(line, words);
+			if (words.size() < 2 or words.size() > 3 or (words.size() == 3 and words[2] != "nopasswd"))
+				continue;
+			var match: bool = false;
+			if (words[0] == "user")
+				match = words[1] == name.c_str();
+			else if (words[0] == "group") {
+				var g: Group;
+				match = find_group(words[1], g) == std::Ok and (g.has(name) or g.gid == user.gid);
+			}
+			if (match) {
+				allowed = true;
+				if (words.size() == 3)
+					nopasswd = true;
+			}
+		}
+		return allowed;
+	}
+
+	// /etc/login.cfg: what login does.
+	struct LoginConfig {
+		var autologin: std::String;					// AUTOLOGIN: logged in at the start without a password ("": no one; "off" in the file)
+		var program: std::String;					// PROGRAM: started after login, instead of the user's shell ("": the shell)
+
+		// The program for that user: program, or their shell, or DefaultShell.
+		readonly sub program_for(var user: const ref User) -> std::String {
+			if (not this->program.empty())
+				return this->program;
+			if (not user.shell.empty())
+				return user.shell;
+			var shell: std::String(DefaultShell);
+			return shell;
+		}
+	};
+	// /etc/login.cfg into out (NAME=value lines; '#' starts a comment line). No file: Ok, and no autologin.
+	sub read_login_config(var out: ref LoginConfig) -> i32 {
+		out.autologin.clear();
+		out.program.clear();
+		var lines: std::Vector<std::String>;
+		var r: i32 = std::fs::read_lines(LoginConfigPath, lines);
+		if (r == std::FsErrors.NotFound)
+			return std::Ok;
+		if (r < 0)
+			return r;
+		for (ref line in lines) {
+			var at: i32 = line.indexOf('=');
+			if (line.empty() or line[0] == '#' or at <= 0)
+				continue;
+			var name: std::String(line);
+			name.substr(0, at);
+			name.trim();
+			var value: std::String(line);
+			value.substr(cast<u32>(at) + 1);
+			value.trim();
+			if (name == "AUTOLOGIN") {
+				out.autologin = value;
+				if (value == "off")
+					out.autologin.clear();
+			}
+			else if (name == "PROGRAM")
+				out.program = value;
+		}
+		return std::Ok;
+	}
+}

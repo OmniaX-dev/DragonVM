@@ -1,0 +1,5 @@
+# The groups (std::users): name:gid:members (user names, separated by commas). Anyone may read it.
+# The members of sudo may run commands as root (/etc/sudoers).
+root:0:
+sudo:10:
+users:100:

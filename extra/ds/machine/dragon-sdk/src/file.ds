@@ -75,7 +75,7 @@ namespace dr::fs {
 		var type: Type;
 		var size: u32;					// bytes (a directory: its entries' blocks)
 		var links: u16;					// the names it has (a directory: 2 + its subdirectories)
-		var permissions: u16;			// Unix style, e.g. 0x1ED = 0755 (stored, not enforced)
+		var permissions: u16;			// Unix style, e.g. 0x1ED = 0755 (checked when the volume has an access: dr::dfs::permits)
 		var uid: u16;
 		var gid: u16;
 		var created: u32;				// seconds (0 when written by the VM: no clock yet)
@@ -340,6 +340,10 @@ namespace dr::fs {
 				this->fail(std::FsErrors.IsDir);
 				return null;
 			}
+			if (not dr::dfs::permits(this->m_vol, &node, dr::dfs::Wants.Read)) {
+				this->fail(std::FsErrors.Denied);
+				return null;
+			}
 			var data: u8* = cast<u8*>(dr::bios_alloc(node.size + 1));
 			if (data == null) {
 				this->fail(std::SystemErrors.NoMemory);
@@ -393,7 +397,7 @@ namespace dr::fs {
 		// ---- Directories and names ----
 
 		// Creates a directory (its parent must exist). Fails with Exists if there is already
-		// something with that name. permissions: Unix style (0x1ED = 0755; stored, not enforced).
+		// something with that name. permissions: Unix style (0x1ED = 0755; less the umask of the volume's access, if it has one).
 		sub make_dir(var path: string, var permissions: u16 = 0x1ED) -> bool {
 			if (this->m_vol == null)
 				return this->fail(std::FileErrors.NotMounted);
@@ -531,11 +535,13 @@ namespace dr::fs {
 				return false;
 			if (type_from_mode(node.mode) != Type.File)
 				return this->fail(std::FsErrors.IsDir);
+			if (not dr::dfs::permits(this->m_vol, &node, dr::dfs::Wants.Write))
+				return this->fail(std::FsErrors.Denied);
 			return this->check(dr::dfs::truncate(this->m_vol, ino, &node, size));
 		}
 
-		// The permissions (the low 12 bits, e.g. 0x1A4 = 0644) and the owner. DFS stores them;
-		// enforcing them is up to the OS.
+		// The permissions (the low 12 bits, e.g. 0x1A4 = 0644) and the owner. DFS stores them, and checks
+		// them for the volume's access if it has one (a kernel sets it: dr::dfs::permits).
 		sub set_permissions(var path: string, var permissions: u16) -> bool {
 			if (this->m_vol == null)
 				return this->fail(std::FileErrors.NotMounted);
@@ -592,8 +598,11 @@ namespace dr::fs {
 			var node: dr::dfs::Inode;
 			var ino: u32 = 0;
 			var r: i32 = dr::dfs::stat(this->m_vol, path, &node, &ino);
+			var created: bool = false;
 			if (r == std::FsErrors.NotFound and (mode & OpenMode.Create) != 0) {
-				r = dr::dfs::create(this->m_vol, path, 0x1A4, &ino);		// 0644
+				// 0644; for one who asks (Volume.access) 0666 less its umask, as in Unix
+				r = dr::dfs::create(this->m_vol, path, this->m_vol->access != null ? 0x1B6 : 0x1A4, &ino);
+				created = true;
 				if (r < 0) return this->fail(r);
 				r = dr::dfs::read_inode(this->m_vol, ino, &node);
 			}
@@ -605,6 +614,10 @@ namespace dr::fs {
 				return this->fail(std::FsErrors.IsDir);
 			if (type_from_mode(node.mode) != Type.File)
 				return this->fail(std::FsErrors.Invalid);
+			// (a file it just made: whatever its permissions, as in Unix)
+			var wants: u32 = ((mode & OpenMode.Read) != 0 ? dr::dfs::Wants.Read : 0) | ((mode & OpenMode.Write) != 0 ? dr::dfs::Wants.Write : 0);
+			if (not created and not dr::dfs::permits(this->m_vol, &node, wants))
+				return this->fail(std::FsErrors.Denied);
 			if ((mode & OpenMode.Truncate) != 0 and node.size != 0) {
 				r = dr::dfs::truncate(this->m_vol, ino, &node, 0);
 				if (r < 0) return this->fail(r);
@@ -622,6 +635,8 @@ namespace dr::fs {
 				return false;
 			if (type_from_mode(node.mode) != Type.Directory)
 				return this->fail(std::FsErrors.NotDir);
+			if (not dr::dfs::permits(this->m_vol, &node, dr::dfs::Wants.Read))
+				return this->fail(std::FsErrors.Denied);
 			out->attach(this, ino);
 			return true;
 		}

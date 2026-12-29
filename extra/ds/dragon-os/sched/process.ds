@@ -146,6 +146,12 @@ namespace proc {
 		var env: u32;                           // its environment variables: a page of "NAME=value" texts, each with its 0 (env.ds; 0: none)
 		var env_size: u32;                      // the bytes used in it
 
+		// Who it is (sys.ds: GetIds, SetIds, SetGroups, SetUmask): the parent's, and a setuid / setgid
+		// program's owner / group as its effective ids. The file systems check access (dr::dfs::permits).
+		var ruid: u16;                          // the real ids: who started it
+		var rgid: u16;
+		var access: dr::dfs::Access;            // the effective ids, the other groups and the umask
+
 		// Its end (process_exit): its threads end where they run (smp::check_current for one on
 		// another core), the process with the last one.
 		var kill_pending: bool;
@@ -533,6 +539,19 @@ namespace proc {
 
 		__internal::path_basename(path, p->name, PROC_NAME_MAX_LEN);
 		p->parent = parent;
+		// Who it is: its parent (the one starting it), or root with umask 022 (init); a setuid program
+		// runs as its owner, a setgid one with its group.
+		if (g_current != null) {
+			p->ruid = g_current->ruid;
+			p->rgid = g_current->rgid;
+			p->access = g_current->access;
+		}
+		else
+			p->access.umask = 0x12;
+		if ((info.permissions & dr::dfs::ModeSetUid) != 0)
+			p->access.uid = info.uid;
+		if ((info.permissions & dr::dfs::ModeSetGid) != 0)
+			p->access.gid = info.gid;
 		p->entry = entry_addr;
 		p->random.seed(*cast<u32*>(dr::RandomRegisters.Entropy));
 

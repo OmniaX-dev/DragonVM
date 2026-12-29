@@ -5902,7 +5902,7 @@ Partitions count from 1. All paths are absolute.
 | `info` | The superblock and the layout |
 | `ls [-l] [path]`, `tree [path]`, `stat <path>` | |
 | `cat <path>` | Prints a file |
-| `put [-r] <host path> <path>` | Copies a file in (`-r`: a directory) |
+| `put [-r] <host path> <path>` | Copies a file in (`-r`: a directory). A new file is `0644`, a program (DRX) `0755` |
 | `get <path> <host file>` | Copies a file out |
 | `mkdir [-p] <path>`, `rm <path>`, `rmdir <path>` | |
 | `mv <from> <to>` | The destination must not exist |
@@ -6880,7 +6880,7 @@ The text is made while it's read. Read it with one `std::fs::read` into a big bu
 ::: Rules worth knowing
 - A file or directory that any process has open can't be removed: `Busy`. (DFS gives the freed inode to the next new file, and the old descriptor would suddenly point to that one.)
 - Nothing is cached for writing. When `Write` returns, the data is on the disk, or rather in the host's file.
-- Permissions and owners are stored but not checked: there are no users yet.
+- Permissions and owners are checked, as on Unix, since kernel 0.13.0: read, write and run, for the owner, the group and the others, and an x on every directory along the path (a mounted disk's too). Root (uid 0) may do anything, except run a file with no x at all. A program may run without r (`0711`); a `#!` script needs r. setuid and setgid programs run as their file's owner and group, a setgid directory gives what is made in it its group, and in a sticky one (`01777`) only a file's owner removes or renames it. What a process makes gets `0666` (a directory `0777`) less its umask, `022` to start with. Only root changes owners (`std::fs::set_owner`), and a file that changes hands loses setuid and setgid. The shared folder's files look like the caller's own, and are never setuid. `Denied` is the error.
 - File times come from the machine's clock, in seconds since 1970 (UTC).
 - The file system is marked as *in use* on the disk while it's mounted, and DragonOS only unmounts it for [`reboot`](#os-list), because otherwise the machine is just closed. The free-space counters are still right: after each call that changed them, the kernel writes them to the disk (`vfs::sync_mounts`). Disks you mounted yourself are marked as clean by `umount`.
 :::
@@ -7085,6 +7085,10 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x010A` | `SetCwd` | path | 0 | `fs::set_cwd` |
 | `0x010B` | `GetEnv` | buffer, its size | the size of [all the variables](#std-env/in-the-kernel). They're copied only if all of them fit | `env::get`, `env::list` |
 | `0x010C` | `SetEnv` | all the variables, their size | 0. `TooLong` above 4096 bytes | `env::set`, `env::unset` |
+| `0x010D` | `GetIds` | `Ids*` | 0: the real and effective uid and gid, the umask and the other groups | `users::ids`, `users::uid`, ... |
+| `0x010E` | `SetIds` | uid, gid (`KeepId`: as it is) | 0. Root may give itself any; anyone else only its own real or effective ones (`NotPermitted`) | `users::set_ids` |
+| `0x010F` | `SetGroups` | `u16` gids, how many (at most 8) | 0. Root only | `users::set_groups` |
+| `0x0110` | `SetUmask` | the mask | the old one | `users::set_umask` |
 
 ::: Spawn's flags
 | Bits | `std::SpawnFlags` | |
@@ -7145,6 +7149,7 @@ Files, `/dev/tty` and [pipes](#os-vfs/pipes) can be given. Another device is `No
 | `0x0509` | `Unmount` | the directory | 0 | `fs::unmount` |
 | `0x050A` | `MountInfo` | which one (0: `/`), `MountInfo*` | 1, or 0 when there are no more | `fs::list_mounts` |
 | `0x050B` | `PartitionInfo` | which one, `PartitionInfo*` | 1, or 0 when there are no more | `fs::list_partitions` |
+| `0x050C` | `SetOwner` | path, uid, gid | 0. Root only; `NotSupported` on the shared folder. Since kernel 0.13.0 | `fs::set_owner` |
 
 ## The system
 
@@ -7193,7 +7198,7 @@ Since kernel 0.11.0. What they do: [threads](#os-threads).
 | `0x0A05` | `DiskRead` | disk, address, buffer, size | size | `disk::read` |
 | `0x0A06` | `DiskWrite` | disk, address, data, size | size | `disk::write` |
 
-They refuse to change what's mounted: `Busy`. `DiskWrite` doesn't write to the partition table either (`InvalidArgument`): that's `WriteTable`'s. The last two are there since kernel 0.7.0. Any process may use them, because there are no users yet.
+They refuse to change what's mounted: `Busy`. `DiskWrite` doesn't write to the partition table either (`InvalidArgument`): that's `WriteTable`'s. The last two are there since kernel 0.7.0. Since kernel 0.13.0 all five are root's only (`NotPermitted`), since a disk's bytes are every file's, whatever its permissions. So are `Mount`, `Unmount` and `Restart`.
 
 ## Random numbers and time
 
@@ -8860,7 +8865,8 @@ text: kernel/default = $RELEASE
 build: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
 result: kernel.bin -> /boot/kernels/$RELEASE
 result: kernel/default -> /boot/kernels/default
-result: dragon-os/cmdline -> /etc/cmdline
+result: dragon-os/etc/cmdline -> /etc/cmdline
+result: dragon-os/etc/passwd -> /etc/passwd
 ```
 
 `arc -g name` only unpacks one, to build it by hand.
@@ -10254,7 +10260,8 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 | `remove(path)`, `remove_all(path)` | A file or an empty directory. `remove_all` takes everything in it along, without asking |
 | `rename(from, to, replace)` | Also moves, but not to [another file system](#std-dirs/other-file-systems) (`CrossDevice`). `to` must not exist, unless `replace` is `true`: then a file there is [replaced](#std-dirs/saving-a-file-safely) |
 | `link(existing, new_path)` | A second name for a file |
-| `set_permissions(path, permissions)` | Unix style, as in `FileInfo`. Kept, but not enforced |
+| `set_permissions(path, permissions)` | Unix style, as in `FileInfo`, and `SpecialPermissions` (setuid, setgid, sticky). The owner's or root's to change (`NotPermitted`) |
+| `set_owner(path, uid, gid)` | Root only. `std::KeepId` leaves one as it is |
 | `set_last_write_time(path, seconds)` | The date, in Unix time. `std::time::unix_time()` is now |
 | `set_attributes(path, permissions, seconds)` | Both at once |
 | `get_cwd(out)`, `set_cwd(path)` | The working directory, which relative paths start from |
@@ -11652,6 +11659,7 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 | −12 | `ReadOnly` | Mounted for reading only |
 | −13 | `Unsupported` | Not DFS, or a newer version |
 | −14 | `TooManyLinks` | |
+| −15 | `Denied` | Its permissions don't let the caller. Since kernel 0.13.0 |
 
 ## FileErrors: open files and devices
 

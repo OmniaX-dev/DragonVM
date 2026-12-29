@@ -16,6 +16,9 @@
 //     stack). No globals: the SDK stays usable in ROM.
 //   - On disk integers are big endian, like the machine: the on disk structures are copied as
 //     they are.
+//   - Permissions: with Volume.access set (a kernel does it for the process that asks), every
+//     operation checks them as Unix does (permits); without it (the BIOS, Drake, tools) nothing is
+//     checked. This part is the SDK's only: the C++ core has no one who asks.
 #include(dragon.ds)
 #include(int.ds)
 #include(dpt.ds)
@@ -48,6 +51,27 @@ namespace dr::dfs {
 	const ModeCharDevice: u16 = 0x2000;
 	const ModeSymlink: u16 = 0xA000;		// reserved, not implemented
 	const ModePermMask: u16 = 0x0FFF;
+	const ModeSetUid: u16 = 0x0800;			// 04000: a program runs as its owner (a kernel does it)
+	const ModeSetGid: u16 = 0x0400;			// 02000: as its group; a directory: what is made in it gets its group
+	const ModeSticky: u16 = 0x0200;			// 01000: a directory where only a file's owner removes or renames it
+
+	// What permits asks for (the bits of a permission digit).
+	const Wants: struct {
+		var Read: u32 = 4;
+		var Write: u32 = 2;
+		var Exec: u32 = 1;					// a file: run it; a directory: go through it
+	};
+	const MaxGroups: u32 = 8;
+
+	// Who asks (Volume.access): the ids its permissions are checked with, and what is taken away from
+	// the permissions of what it makes. uid 0 may do anything, except run a file that nobody may run.
+	struct Access {
+		var uid: u16;
+		var gid: u16;
+		var umask: u16;
+		var group_count: u16;
+		var groups: u16[8];					// MaxGroups: its other groups
+	};
 
 	// Directory entry: inode (u32), name length (u8), type (u8, mode >> 12), reserved (u16), name (56).
 	const DirEntInode: u32 = 0;
@@ -168,6 +192,7 @@ namespace dr::dfs {
 		var inode_hint: u32;
 		var ind_block: u32;				// the pointer block buf_ind holds (0: none), see read_pointer_block
 		var ind2_block: u32;			// the double indirect block buf_ind2 holds (0: none)
+		var access: Access*;			// who asks: its permissions are checked (null: nothing is; see permits)
 
 		var buf_meta: u8[4096];			// bitmaps, superblock (allocators)
 		var buf_inode: u8[4096];		// inode table blocks (read_inode / write_inode)
@@ -179,7 +204,7 @@ namespace dr::dfs {
 
 		var read_only: bool;
 		var mounted: bool;
-		var uid: u16;					// given to new inodes
+		var uid: u16;					// given to new inodes (with access: its uid and gid)
 		var gid: u16;
 	};
 
@@ -198,6 +223,51 @@ namespace dr::dfs {
 
 	inline sub is_dir(var node: Inode*) -> bool {
 		return (node->mode & ModeTypeMask) == ModeDir;
+	}
+
+	// ---- Permissions (Volume.access) ----
+	sub in_group(var a: Access*, var gid: u16) -> bool {
+		if (a->gid == gid)
+			return true;
+		for (var i: u32 = 0; i < a->group_count and i < MaxGroups; i++) {
+			if (a->groups[i] == gid)
+				return true;
+		}
+		return false;
+	}
+	// Does the one who asks have what (Wants, ORed) on node? The owner's digit if it is theirs, else the
+	// group's if they are in it, else the others'. uid 0: always, but Exec on a file only if somebody
+	// has it.
+	sub permits(var vol: Volume*, var node: Inode*, var what: u32) -> bool {
+		var a: Access* = vol->access;
+		if (a == null)
+			return true;
+		var perm: u32 = node->mode;
+		if (a->uid == 0)
+			return (what & Wants.Exec) == 0 or is_dir(node) or (perm & 0x49) != 0;		// (0111)
+		var digit: u32 = perm & 7;
+		if (a->uid == node->uid)
+			digit = (perm >> 6) & 7;
+		else if (in_group(a, node->gid))
+			digit = (perm >> 3) & 7;
+		return (digit & what) == what;
+	}
+	inline sub check_permits(var vol: Volume*, var node: Inode*, var what: u32) -> i32 {
+		return permits(vol, node, what) ? std::Ok : std::FsErrors.Denied;
+	}
+	// Taking node out of the directory dir (remove, rename): write and go through dir, and with its
+	// sticky bit, the file's owner or the directory's (or uid 0).
+	sub may_unlink(var vol: Volume*, var dir: Inode*, var node: Inode*) -> i32 {
+		if (not permits(vol, dir, Wants.Write | Wants.Exec))
+			return std::FsErrors.Denied;
+		var a: Access* = vol->access;
+		if (a == null or a->uid == 0 or (dir->mode & ModeSticky) == 0 or a->uid == node->uid or a->uid == dir->uid)
+			return std::Ok;
+		return std::FsErrors.Denied;
+	}
+	// Owner-only changes (permissions, times): the owner, or uid 0. (ProcessErrors.NotPermitted otherwise.)
+	inline sub is_owner(var vol: Volume*, var node: Inode*) -> bool {
+		return vol->access == null or vol->access->uid == 0 or vol->access->uid == node->uid;
 	}
 
 	sub is_dot_name(var name: string, var len: u32) -> bool {
@@ -506,6 +576,7 @@ namespace dr::dfs {
 		vol->inode_hint = 0;
 		vol->ind_block = 0;
 		vol->ind2_block = 0;
+		vol->access = null;
 		std::memset(vol->buf_zero, 0, MaxBlockSize);
 		var r: i32 = dev_read(vol, SuperblockOffset, cast<u8*>(&vol->sb), SuperblockSize);
 		if (r < 0) return r;
@@ -1182,12 +1253,14 @@ namespace dr::dfs {
 			if (r < 0) return r;
 			if (not is_dir(&node))
 				return std::FsErrors.NotDir;
-			if (parent and *next == 0) {
+			if (parent and *next == 0) {		// (the caller checks what it needs of the parent)
 				*out_ino = ino;
 				*out_name = name;
 				*out_name_len = len;
 				return std::Ok;
 			}
+			if (not permits(vol, &node, Wants.Exec))
+				return std::FsErrors.Denied;		// (each directory gone through: Exec)
 			r = dir_lookup(vol, &node, name, len, &ino);
 			if (r < 0) return r;
 			p = next;
@@ -1231,18 +1304,29 @@ namespace dr::dfs {
 		var node: Inode;
 		r = read_inode(vol, parent, &parent_node);
 		if (r < 0) return r;
+		if (not permits(vol, &parent_node, Wants.Exec))
+			return std::FsErrors.Denied;
 		r = dir_lookup(vol, &parent_node, name, name_len, &ino);
 		if (r == std::Ok)
 			return std::FsErrors.Exists;
 		if (r != std::FsErrors.NotFound)
 			return r;
+		if (not permits(vol, &parent_node, Wants.Write))
+			return std::FsErrors.Denied;
 		var dir: bool = ((mode & ModeTypeMask) == ModeDir);
+		if (vol->access != null)
+			mode = cast<u16>(mode & ~(vol->access->umask & ModePermMask));
 		if (dir and parent_node.links == 0xFFFF)
 			return std::FsErrors.TooManyLinks;
 
 		r = alloc_inode(vol, &ino);
 		if (r < 0) return r;
 		init_inode(vol, &node, mode, cast<u16>(dir ? 2 : 1));
+		if ((parent_node.mode & ModeSetGid) != 0) {		// (a setgid directory: its group, and a directory keeps the bit)
+			node.gid = parent_node.gid;
+			if (dir)
+				node.mode = cast<u16>(node.mode | ModeSetGid);
+		}
 		if (dir) {
 			make_dir_block(vol, ino, parent);
 			r = inode_write(vol, ino, &node, 0, vol->buf_dir, vol->layout.block_size);
@@ -1281,6 +1365,8 @@ namespace dr::dfs {
 		if (r < 0) return r;
 		r = read_inode(vol, *out_parent, out_parent_node);
 		if (r < 0) return r;
+		if (not permits(vol, out_parent_node, Wants.Exec))
+			return std::FsErrors.Denied;
 		r = dir_lookup(vol, out_parent_node, *out_name, *out_name_len, out_ino);
 		if (r < 0) return r;
 		return read_inode(vol, *out_ino, out_node);
@@ -1299,6 +1385,8 @@ namespace dr::dfs {
 		if (r < 0) return r;
 		if (is_dir(&node))
 			return std::FsErrors.IsDir;
+		r = may_unlink(vol, &parent_node, &node);
+		if (r < 0) return r;
 		r = dir_remove(vol, parent, &parent_node, name, name_len, &ino);
 		if (r < 0) return r;
 		if (node.links > 0)
@@ -1324,6 +1412,8 @@ namespace dr::dfs {
 			return std::FsErrors.Invalid;
 		if (not is_dir(&node))
 			return std::FsErrors.NotDir;
+		r = may_unlink(vol, &parent_node, &node);
+		if (r < 0) return r;
 		r = dir_is_empty(vol, &node);
 		if (r < 0) return r;
 		if (r == 0)
@@ -1417,10 +1507,26 @@ namespace dr::dfs {
 			if (r < 0) return r;
 			dst = &dst_node;
 		}
+		// Taken out of the one, put in the other (and a directory that moves: its ".." changes)
+		r = may_unlink(vol, &src_node, &node);
+		if (r < 0) return r;
+		r = check_permits(vol, dst, Wants.Write | Wants.Exec);
+		if (r < 0) return r;
+		if (is_dir(&node) and dst_parent != src_parent) {
+			r = check_permits(vol, &node, Wants.Write);
+			if (r < 0) return r;
+		}
 		r = dir_lookup(vol, dst, dst_name, dst_len, &other);
 		if (r == std::Ok) {
 			if (not replace)
 				return std::FsErrors.Exists;
+			if (vol->access != null) {		// (the file replaced goes from dst: its sticky bit counts too)
+				var old: Inode;
+				r = read_inode(vol, other, &old);
+				if (r < 0) return r;
+				r = may_unlink(vol, dst, &old);
+				if (r < 0) return r;
+			}
 			return replace_file(vol, src_parent, &src_node, src_name, src_len, ino, &node, dst_parent, dst, dst_name, dst_len, other);
 		}
 		if (r != std::FsErrors.NotFound)
@@ -1494,6 +1600,8 @@ namespace dr::dfs {
 		if (r < 0) return r;
 		r = read_inode(vol, parent, &parent_node);
 		if (r < 0) return r;
+		r = check_permits(vol, &parent_node, Wants.Write | Wants.Exec);
+		if (r < 0) return r;
 		// The link count first (a crash can only leak it).
 		node.links++;
 		node.ctime = now(vol);
@@ -1524,6 +1632,11 @@ namespace dr::dfs {
 		var node: Inode;
 		var r: i32 = stat(vol, path, &node, &ino);
 		if (r < 0) return r;
+		if (not is_owner(vol, &node))
+			return std::ProcessErrors.NotPermitted;
+		// (setgid on a file of a group one isn't in: not given, as in Unix)
+		if (vol->access != null and vol->access->uid != 0 and not is_dir(&node) and not in_group(vol->access, node.gid))
+			perm = cast<u16>(perm & ~ModeSetGid);
 		if ((which & std::fs::Attributes.Permissions) != 0)
 			node.mode = cast<u16>((node.mode & ModeTypeMask) | (perm & ModePermMask));
 		if ((which & std::fs::Attributes.Modified) != 0)
@@ -1535,6 +1648,8 @@ namespace dr::dfs {
 		return set_attributes(vol, path, std::fs::Attributes.Permissions, perm, 0);
 	}
 
+	// The owner and the group: only uid 0 changes them (with access). A file that changes hands loses
+	// its setuid and setgid bits, as in Unix.
 	sub chown(var vol: Volume*, var path: string, var uid: u16, var gid: u16) -> i32 {
 		if (vol->read_only)
 			return std::FsErrors.ReadOnly;
@@ -1542,6 +1657,10 @@ namespace dr::dfs {
 		var node: Inode;
 		var r: i32 = stat(vol, path, &node, &ino);
 		if (r < 0) return r;
+		if (vol->access != null and vol->access->uid != 0)
+			return std::ProcessErrors.NotPermitted;
+		if (vol->access != null and not is_dir(&node) and (node.uid != uid or node.gid != gid))
+			node.mode = cast<u16>(node.mode & ~(ModeSetUid | ModeSetGid));
 		node.uid = uid;
 		node.gid = gid;
 		node.ctime = now(vol);
@@ -1558,6 +1677,8 @@ namespace dr::dfs {
 		if (r < 0) return r;
 		if (is_dir(&node))
 			return std::FsErrors.IsDir;
+		r = check_permits(vol, &node, Wants.Read);
+		if (r < 0) return r;
 		return inode_read(vol, &node, 0, buffer, size);
 	}
 
@@ -1573,6 +1694,8 @@ namespace dr::dfs {
 		}
 		else if (r == std::Ok and is_dir(&node))
 			return std::FsErrors.IsDir;
+		else if (r == std::Ok and not permits(vol, &node, Wants.Write))
+			return std::FsErrors.Denied;
 		else if (r == std::Ok)
 			r = truncate(vol, ino, &node, 0);
 		if (r < 0) return r;

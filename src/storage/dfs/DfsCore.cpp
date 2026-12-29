@@ -139,6 +139,7 @@ namespace dfs
 			case ReadOnly: return "read only file system";
 			case Unsupported: return "unsupported file system";
 			case TooManyLinks: return "too many links";
+			case Denied: return "permission denied";
 			default: return "unknown error";
 		}
 	}

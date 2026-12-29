@@ -21,8 +21,10 @@ namespace vfs {
 		override sub unmount() -> i32 { return std::Ok; }
 		override sub sync() -> void {}
 
+		// Its files are the host's: whoever asks sees them as their own (the host's permissions are the
+		// owner's digit then), never setuid or setgid. The host checks what it lets the machine do.
 		override sub stat(var path: string, var out: std::fs::FileInfo*) -> i32 {
-			return run(dr::SharedFolderCommands.Stat, path, cast<u32>(out));
+			return as_callers(run(dr::SharedFolderCommands.Stat, path, cast<u32>(out)), out);
 		}
 		override sub stat_fs(var out: std::fs::FsInfo*) -> i32 {
 			var r: i32 = run(dr::SharedFolderCommands.StatFs, null, cast<u32>(out));
@@ -41,7 +43,7 @@ namespace vfs {
 		}
 		override sub close(var f: OpenFile*) -> void { run_on(f, dr::SharedFolderCommands.Close); }
 		override sub fstat(var f: OpenFile*, var out: std::fs::FileInfo*) -> i32 {
-			return run_on(f, dr::SharedFolderCommands.StatHandle, cast<u32>(out));
+			return as_callers(run_on(f, dr::SharedFolderCommands.StatHandle, cast<u32>(out)), out);
 		}
 		override sub read(var f: OpenFile*, var buffer: u8*, var size: u32) -> i32 {
 			if ((f->mode & std::fs::OpenMode.Read) == 0)
@@ -100,6 +102,8 @@ namespace vfs {
 			return change(dr::SharedFolderCommands.SetAttributes, path, 0, permissions, modified, which);
 		}
 
+		override sub set_owner(var path: string, var uid: u16, var gid: u16) -> i32 { return std::FileErrors.NotSupported; }
+
 		override sub read_all(var path: string, var buffer: u8*, var size: u32) -> i32 {
 			var f: OpenFile;
 			var r: i32 = open(path, std::fs::OpenMode.Read, &f);
@@ -141,6 +145,15 @@ namespace vfs {
 			if (r < 0)
 				close(f);
 			f->inode = info.inode;
+			return r;
+		}
+		priv sub as_callers(var r: i32, var out: std::fs::FileInfo*) -> i32 {
+			if (r >= 0) {
+				var a: dr::dfs::Access* = caller_access();
+				out->uid = a != null ? a->uid : 0;
+				out->gid = a != null ? a->gid : 0;
+				out->permissions = cast<u16>(out->permissions & ~(dr::dfs::ModeSetUid | dr::dfs::ModeSetGid));
+			}
 			return r;
 		}
 		priv sub moved(var f: OpenFile*, var r: i32) -> i32 {

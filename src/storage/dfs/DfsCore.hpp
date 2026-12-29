@@ -43,7 +43,8 @@ namespace dfs
 		NameTooLong = -11,
 		ReadOnly = -12,
 		Unsupported = -13,
-		TooManyLinks = -14
+		TooManyLinks = -14,
+		Denied = -15			// (DragonOS's permissions: the SDK's DFS only; the host's tools check none)
 	};
 
 	// ---- Fixed format constants ----

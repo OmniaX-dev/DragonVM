@@ -26,7 +26,7 @@ namespace std::fs {
 		return syscall4(SystemCalls.ReadDir, cast<u32>(fd), cast<u32>(&out));
 	}
 	// One directory (its parent must exist; Exists if the name is taken). permissions: Unix style
-	// (0x1ED = 0755; stored, not enforced).
+	// (0x1ED = 0755), less the process's umask (std::users::set_umask).
 	inline sub make_dir(var path: const ref std::String, var permissions: u16 = 0x1ED) -> i32 {
 		return syscall4(SystemCalls.MakeDir, cast<u32>(path.c_str()), permissions);
 	}
@@ -49,9 +49,25 @@ namespace std::fs {
 	inline sub link(var existing: const ref std::String, var new_path: const ref std::String) -> i32 {
 		return syscall4(SystemCalls.Link, cast<u32>(existing.c_str()), cast<u32>(new_path.c_str()));
 	}
-	// A file's or a directory's permissions (Unix style; stored, not enforced).
+	// A file's or a directory's permissions (Unix style, and SpecialPermissions): its owner's, or root's to
+	// change (NotPermitted). setgid on a file of a group the caller isn't in is left out.
 	inline sub set_permissions(var path: const ref std::String, var permissions: u16) -> i32 {
 		return syscall4(SystemCalls.SetAttributes, cast<u32>(path.c_str()), Attributes.Permissions, permissions);
+	}
+	// A file's or a directory's owner and group (std::KeepId: as it is). Root only (NotPermitted); a file
+	// that changes hands loses its setuid and setgid bits. NotSupported on the shared folder.
+	sub set_owner(var path: const ref std::String, var uid: u32, var gid: u32 = std::KeepId) -> i32 {
+		if (uid == std::KeepId or gid == std::KeepId) {
+			var info: FileInfo;
+			var r: i32 = stat(path, info);
+			if (r < 0)
+				return r;
+			if (uid == std::KeepId)
+				uid = info.uid;
+			if (gid == std::KeepId)
+				gid = info.gid;
+		}
+		return syscall4(SystemCalls.SetOwner, cast<u32>(path.c_str()), uid, gid);
 	}
 	// When it was last written, in seconds (Unix time: std::time::unix_time() is now). The next
 	// write changes it again, and for a directory, the next entry made or removed in it.

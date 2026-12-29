@@ -22,12 +22,12 @@ sub main() -> i32 {
 	check(2, same(std::error_group_name(std::Ok), "ok"));
 
 	// File system (group 0): the same numbers as the C++ DfsCore.
-	check(10, std::FsErrors.NotFound == -1 and std::FsErrors.TooManyLinks == -14);
+	check(10, std::FsErrors.NotFound == -1 and std::FsErrors.TooManyLinks == -14 and std::FsErrors.Denied == -15);
 	check(11, same(std::error_name(std::FsErrors.NotFound), "not found"));
-	check(12, same(std::error_name(std::FsErrors.TooManyLinks), "too many links"));
+	check(12, same(std::error_name(std::FsErrors.TooManyLinks), "too many links") and same(std::error_name(std::FsErrors.Denied), "permission denied"));
 	check(13, same(std::error_name(std::FsErrors.NotEmpty), "directory not empty"));
 	check(14, same(std::error_group_name(std::FsErrors.IOError), "file system"));
-	check(15, all_named(std::FsErrors.NotFound, std::FsErrors.TooManyLinks));
+	check(15, all_named(std::FsErrors.NotFound, std::FsErrors.Denied));
 
 	// Files (group 1).
 	check(20, same(std::error_name(std::FileErrors.NotMounted), "not mounted"));
@@ -75,7 +75,7 @@ sub main() -> i32 {
 	check(61, std::ProcessErrors.NoChild == -97 and std::ExecErrors.NotAFile == -129);
 
 	// Unknown codes: a gap inside a group, between groups, and a group that doesn't exist.
-	check(70, same(std::error_name(-15), "unknown error") and same(std::error_group_name(-15), "file system"));
+	check(70, same(std::error_name(-16), "unknown error") and same(std::error_group_name(-16), "file system"));
 	check(71, same(std::error_name(-32), "unknown error"));
 	check(72, same(std::error_name(-1000), "unknown error") and same(std::error_group_name(-1000), "unknown"));
 	check(73, same(std::error_name(cast<i32>(0x80000000)), "unknown error"));

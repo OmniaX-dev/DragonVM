@@ -55,11 +55,17 @@ namespace proc {
 		// strings' bytes so far). Any other file stays as it is: 0. An error: the line is too long or
 		// there's no room for the arguments. (An interpreter that is a script itself isn't a DRX:
 		// process_start refuses it, so scripts can't start each other in a circle.)
-		sub check_interpreter(var argc: u32*, var used: u32) -> i32 {
+		sub check_interpreter(var argc: u32*, var used: u32, var script: bool*) -> i32 {
 			var head: u8[SHEBANG_MAX + 1];
+			vfs::g_as_kernel = true;					// (a program may run without r: 0711)
 			var n: i32 = vfs::read_head(g_spawn_path, &head[0], SHEBANG_MAX);
+			vfs::g_as_kernel = false;
 			if (n < 2 or head[0] != '#' or head[1] != '!')
 				return std::Ok;							// (not a script, or not there: process_start says so)
+			*script = true;
+			var info: std::fs::FileInfo;				// a script is read by its interpreter, as the caller: r too
+			if (vfs::stat_path(g_spawn_path, &info) >= 0 and not vfs::permits_info(&info, dr::dfs::Wants.Read))
+				return std::FsErrors.Denied;
 			var end: u32 = 2;
 			while (end < cast<u32>(n) and head[end] != '\n')
 				end++;
@@ -134,6 +140,9 @@ namespace proc {
         r = vfs::resolve_path(g_current, g_spawn_path);         // (relative to its working directory)
         if (r < 0)
             return r;
+        r = may_run(g_spawn_path);                              // (a script: it, and then its interpreter)
+        if (r < 0)
+            return r;
         if (argc > MAX_ARGS)
             return std::SystemErrors.TooMany;
         if (argc > 0 and not user_readable(as, argv, argc * 4))
@@ -146,14 +155,20 @@ namespace proc {
             g_spawn_argv[i] = &g_spawn_strings[used];
             used += cast<u32>(r) + 1;
         }
-        r = __internal::check_interpreter(&argc, used);         // (#!: a script's interpreter starts instead)
+        var script: bool = false;
+        r = __internal::check_interpreter(&argc, used, &script);    // (#!: a script's interpreter starts instead)
+        if (r >= 0 and script)
+            r = may_run(g_spawn_path);
         if (r < 0)
             return r;
         var err: i32 = 0;
         var env: u32 = copy_env(g_current);                     // (before anything is started: it may fail)
         if (env == 0 and g_current->env_size != 0)
             return std::SystemErrors.NoMemory;
+        // (the file and its libraries are read by the kernel: Exec is what the caller needs, not Read)
+        vfs::g_as_kernel = true;
         var child: Process* = process_start(g_spawn_path, argc, g_spawn_argv, g_current->pid, &err);
+        vfs::g_as_kernel = false;
         if (not child) {
             if (env != 0)
                 g_pages.free(env, 1);
@@ -166,6 +181,93 @@ namespace proc {
         if (foreground)
             video::give_foreground(child);
         return cast<i32>(child->pid);
+	}
+
+	// May the caller start the program at path (a file it may execute, reached through directories it
+	// may go through)? Ok, or an error.
+	sub may_run(var path: string) -> i32 {
+		var r: i32 = vfs::reach(path);
+		if (r < 0)
+			return r;
+		var info: std::fs::FileInfo;
+		r = vfs::stat_path(path, &info);
+		if (r < 0)
+			return r;
+		if (info.type == std::fs::FileTypes.File and not vfs::permits_info(&info, dr::dfs::Wants.Exec))
+			return std::FsErrors.Denied;
+		return std::Ok;
+	}
+
+	// ---- Who a process is ----
+
+	// GetIds(out: std::Ids*) -> 0: the caller's real and effective ids, its other groups and its umask.
+	sub sys_get_ids(var out: u32) -> i32 {
+		if (not user_writable(&g_current->as, out, sizeof(std::Ids)))
+			return std::SystemErrors.BadAddress;
+		var ids: std::Ids* = cast<std::Ids*>(out);
+		var a: dr::dfs::Access* = &g_current->access;
+		ids->uid = g_current->ruid;
+		ids->gid = g_current->rgid;
+		ids->euid = a->uid;
+		ids->egid = a->gid;
+		ids->umask = a->umask;
+		ids->group_count = a->group_count;
+		for (var i: u32 = 0; i < dr::dfs::MaxGroups; i++)
+			ids->groups[i] = i < a->group_count ? a->groups[i] : 0;
+		return std::Ok;
+	}
+
+	// SetIds(uid, gid) -> 0: the real and the effective ids, both (std::KeepId: as they are). Root (an
+	// effective uid 0) gives itself any; anyone else only one of its own real or effective ones (a
+	// setuid program going back to who started it). NotPermitted otherwise.
+	sub sys_set_ids(var uid: u32, var gid: u32) -> i32 {
+		var a: dr::dfs::Access* = &g_current->access;
+		var new_uid: u32 = uid == std::KeepId ? a->uid : uid;
+		var new_gid: u32 = gid == std::KeepId ? a->gid : gid;
+		if (new_uid > 0xFFFF or new_gid > 0xFFFF)
+			return std::SystemErrors.InvalidArgument;
+		if (a->uid != 0) {
+			if (new_uid != g_current->ruid and new_uid != a->uid)
+				return std::ProcessErrors.NotPermitted;
+			if (new_gid != g_current->rgid and new_gid != a->gid)
+				return std::ProcessErrors.NotPermitted;
+		}
+		g_current->ruid = cast<u16>(new_uid);
+		a->uid = cast<u16>(new_uid);
+		g_current->rgid = cast<u16>(new_gid);
+		a->gid = cast<u16>(new_gid);
+		return std::Ok;
+	}
+
+	// SetGroups(groups: u16*, count) -> 0: the caller's other groups (root only; at most MaxGroups).
+	sub sys_set_groups(var groups: u32, var count: u32) -> i32 {
+		var a: dr::dfs::Access* = &g_current->access;
+		if (a->uid != 0)
+			return std::ProcessErrors.NotPermitted;
+		if (count > dr::dfs::MaxGroups)
+			return std::SystemErrors.TooMany;
+		if (count > 0 and not user_readable(&g_current->as, groups, count * 2))
+			return std::SystemErrors.BadAddress;
+		for (var i: u32 = 0; i < dr::dfs::MaxGroups; i++)
+			a->groups[i] = i < count ? *cast<u16*>(groups + i * 2) : 0;
+		a->group_count = cast<u16>(count);
+		return std::Ok;
+	}
+
+	// SetUmask(mask) -> the old one: the permissions taken away from what the caller makes (0777 at most).
+	sub sys_set_umask(var mask: u32) -> i32 {
+		var old: u32 = g_current->access.umask;
+		g_current->access.umask = cast<u16>(mask & 0x1FF);
+		return cast<i32>(old);
+	}
+
+	// May the caller end, stop or resume p? Root may; anyone else only a process of its own user (its
+	// real or effective uid is p's real or effective one). (And only its own descendants: job_target.)
+	sub same_user(var p: Process*) -> bool {
+		var mine: dr::dfs::Access* = &g_current->access;
+		if (mine->uid == 0)
+			return true;
+		return mine->uid == p->ruid or mine->uid == p->access.uid or g_current->ruid == p->ruid or g_current->ruid == p->access.uid;
 	}
 
 	// Sleep(ms): the thread waits at least ms milliseconds. 0 when it wakes.
@@ -291,7 +393,7 @@ namespace proc {
             return std::ProcessErrors.NoProcess;
         if (p->pid == 1)
             return std::ProcessErrors.NotPermitted;                 // (init ending is a panic)
-        if (p != g_current and not descends_from(p, g_current->pid))
+        if (p != g_current and (not descends_from(p, g_current->pid) or not same_user(p)))
             return std::ProcessErrors.NotPermitted;
         if (p->state == ProcessState.Zombie)
             return std::Ok;     // it ended already (its parent hasn't collected it)
@@ -306,7 +408,7 @@ namespace proc {
         var p: Process* = find_process(pid);
         if (p == null or p->state == ProcessState.Zombie)
             return std::ProcessErrors.NoProcess;
-        if (p->pid == 1 or (p != g_current and not descends_from(p, g_current->pid)))
+        if (p->pid == 1 or (p != g_current and (not descends_from(p, g_current->pid) or not same_user(p))))
             return std::ProcessErrors.NotPermitted;
         *out = p;
         return std::Ok;

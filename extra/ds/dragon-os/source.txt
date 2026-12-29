@@ -9,4 +9,8 @@ text: kernel/default = $RELEASE
 build: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
 result: kernel.bin -> /boot/kernels/$RELEASE
 result: kernel/default -> /boot/kernels/default
-result: dragon-os/cmdline -> /etc/cmdline
+result: dragon-os/etc/cmdline -> /etc/cmdline
+result: dragon-os/etc/passwd -> /etc/passwd
+result: dragon-os/etc/group -> /etc/group
+result: dragon-os/etc/sudoers -> /etc/sudoers
+result: dragon-os/etc/login.cfg -> /etc/login.cfg
