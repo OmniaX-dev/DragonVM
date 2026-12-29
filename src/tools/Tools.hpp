@@ -16,7 +16,7 @@ namespace dragon
 			static i32 execute(int argc, char** argv);
 			// The tools a guest program may call (dtools --host-call, from libimg): only these, whose
 			// files go through files:: (the guest's then).
-			static inline bool isHostCallTool(const std::string& tool) { return tool == "image" || tool == "image-info"; }
+			static inline bool isHostCallTool(const std::string& tool) { return tool == "image" || tool == "image-info" || tool == "bios-flash"; }
 			// Where image's "-" and image-info write: stdout, or (a host call) the guest. nullptr: stdout.
 			inline static void (*binaryOut)(const std::string& bytes) = nullptr;
 
@@ -35,6 +35,7 @@ namespace dragon
 			static i32 tool_shader_dis(int argc, char** argv);
 			static i32 tool_image(int argc, char** argv);
 			static i32 tool_image_info(int argc, char** argv);
+			static i32 tool_bios_flash(int argc, char** argv);
 			static void print_application_help(void);
 			static i32 get_tool(int argc, char** argv, String& outTool);
 

@@ -78,5 +78,8 @@ test_file "host call" yes "" "{ $BASE, $DISK, \"host_call\": { \"services\": [\"
 bad "host call path" 'host_call.services[0]: must be a program'"'"'s name (a-z, 0-9, - and _), as dsc' '"host_call": { "services": ["../dsc"] }'
 bad "host call capitals" 'host_call.services[1]: must be a program'"'"'s name (a-z, 0-9, - and _), as dsc' '"host_call": { "services": ["dsc", "DSC"] }'
 bad "host call not a list" 'host_call.services: must be' '"host_call": { "services": "dsc" }'
+test_file "host call: flash_bios" yes "" "{ $BASE, $DISK, \"host_call\": { \"services\": [\"dtools\"], \"flash_bios\": true } }"
+bad "host call: flash_bios not a bool" 'host_call.flash_bios: must be true or false' '"host_call": { "flash_bios": "yes" }'
+test_file "host call: flash_bios, the program's BIOS" yes "its BIOS can't be flashed" "{ \"cmos\": \"../dragon/cmos.dr\", \"cpu\": { \"extensions\": [\"extmov\", \"extalu\"] }, $DISK, \"host_call\": { \"flash_bios\": true } }"
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

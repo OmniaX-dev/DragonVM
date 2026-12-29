@@ -84,6 +84,7 @@ static void test_machine_file(const fs::path& folder)
 	s.sharedFolder = ".";
 	s.sharedFolderWritable = true;
 	s.hostServices = { "dsc", "my-tool" };
+	s.hostFlashBios = true;
 	const tMachineSettings wanted = s;
 	CHECK(file.save(error));
 	MachineFile again;
@@ -97,13 +98,13 @@ static void test_machine_file(const fs::path& folder)
 	CHECK(r.foreground.r == 1 && r.foreground.g == 2 && r.foreground.b == 3 && r.foreground.a == 4 && r.background.a == 253);
 	CHECK(r.serial == "midi" && r.serialDevice == "A device" && r.network == "folder" && r.networkFolder == "." && r.networkAllow == wanted.networkAllow);
 	CHECK(r.keyboard == "macos");
-	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable && r.hostServices == wanted.hostServices);
+	CHECK(r.clipboardShared && r.sharedFolder == "." && r.sharedFolderWritable && r.hostServices == wanted.hostServices && r.hostFlashBios);
 	// What the runtime makes of it.
 	const tMachineConfig config = MachineConfigLoader::loadConfig(path.string());
 	CHECK(config.isValid() && config.problems.empty());
 	CHECK(config.name == wanted.name && config.cpu_extensions.size() == 2 && config.vdisk_paths.size() == 2 && config.vdisk_read_only.count(1) == 1 && config.ram_size_kb == 245696 && !config.cpu_parallel);
 	CHECK(config.macos_keyboard);
-	CHECK(config.host_services.size() == 2 && config.host_services[1] == "my-tool");
+	CHECK(config.host_services.size() == 2 && config.host_services[1] == "my-tool" && config.host_flash_bios && config.bios_own);
 	CHECK(!config.gpu_enabled && config.gpu_width == 800 && config.gpu_height == 600 && !config.gpu_thread && config.gpu_shader_threads == 3);
 
 	// Back to nothing: what is gone is gone from the file.

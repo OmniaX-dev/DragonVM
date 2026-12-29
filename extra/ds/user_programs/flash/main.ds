@@ -1,0 +1,130 @@
+// flash: puts a new BIOS in the machine. The host's dtools does it (a host call: the machine file needs
+// "host_call": { "services": ["dtools"], "flash_bios": true }, and a "bios" of its own): it checks the
+// image and keeps it ready, and the machine flashes it when it starts again (reboot), with the BIOS's
+// flash screen. Only root flashes (sudo flash ...).
+//
+//     sudo flash /boot/firmware/bios.bin       the BIOS package's image (arc puts the newest one there)
+//     sudo flash my-bios.bin --no-screen        without the flash screen
+//     flash --status                            whether one is waiting for the next start
+//     sudo flash --cancel                       not after all
+//
+// Before it, the machine's BIOS as it is now is kept in /boot/firmware/backup.bin (the one there before
+// in backup.old.bin): sudo flash /boot/firmware/backup.bin goes back. flash --notice is what the bios
+// package's install says (arc runs it: "after:").
+#import("libstd")
+
+const Firmware: string = "/boot/firmware";
+const Image: string = "/boot/firmware/bios.bin";
+const Backup: string = "/boot/firmware/backup.bin";
+const OlderBackup: string = "/boot/firmware/backup.old.bin";
+const NewBackup: string = "/boot/firmware/backup.new.bin";			// (until the flash is staged)
+const NotAllowed: i32 = 31;							// dtools' ErrorInvalidArgs: the machine can't be flashed
+
+sub usage() -> i32 {
+	std::err.println("Usage: flash <image> [--no-screen], flash --status, flash --cancel");
+	return 2;
+}
+
+sub argument(var text: string) -> std::String {
+	var s: std::String(text);
+	return s;
+}
+
+// dtools bios-flash with these arguments: its exit code, or an error of the call itself (said here,
+// unless quiet).
+sub dtools(var arguments: const ref std::Vector<std::String>, var quiet: bool = false) -> i32 {
+	var all: std::Vector<std::String>;
+	all.push(argument("bios-flash"));
+	for (const ref a in arguments)
+		all.push(a);
+	var r: i32 = std::host::run("dtools", all);
+	if (quiet)
+		return r;
+	if (r == std::HostErrors.Disabled or r == std::HostErrors.NoService)
+		std::err.println("flash: the machine file needs \"host_call\": { \"services\": [\"dtools\"], \"flash_bios\": true }");
+	else if (r < 0)
+		std::err.print("flash: ").println(std::error_name(r));
+	return r;
+}
+
+// Whether a BIOS is waiting already (its backup was made then: it's the machine's BIOS still).
+sub is_waiting() -> bool {
+	var arguments: std::Vector<std::String>;
+	arguments.push(argument("--status"));
+	arguments.push(argument("--quiet"));
+	return dtools(arguments, true) == 0;
+}
+
+sub notice() -> i32 {
+	std::out.print("The new BIOS is in ").print(Image).println(", ready to flash. To flash it:");
+	std::out.print("    sudo flash ").println(Image);
+	var arguments: std::Vector<std::String>;
+	arguments.push(argument("--status"));
+	arguments.push(argument("--quiet"));
+	var r: i32 = dtools(arguments, true);
+	if (r < 0 or r == NotAllowed)
+		std::out.println("(This machine doesn't let DragonOS flash its BIOS: its machine file needs \"host_call\": { \"services\": [\"dtools\"], \"flash_bios\": true }.)");
+	return 0;
+}
+
+// (argv: the arguments, without the program's name)
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var image: std::String;
+	var screen: bool = true;
+	var action: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var a: std::String(cast<string>(argv[i]));
+		if (a == "--no-screen")
+			screen = false;
+		else if (a == "--status" or a == "--cancel" or a == "--notice")
+			action = a;
+		else if (a == "-h" or a == "--help")
+			return usage();
+		else if (not a.startsWith("-") and image.empty())
+			image = a;
+		else
+			return usage();
+	}
+	if (action == "--notice")
+		return notice();
+	if (action == "--status") {
+		var arguments: std::Vector<std::String>;
+		arguments.push(argument("--status"));
+		var r: i32 = dtools(arguments);
+		return r == 0 or r == 1 ? 0 : 1;
+	}
+	if (not std::users::is_root()) {
+		std::err.println("flash: only root flashes the BIOS: sudo flash ...");
+		return 1;
+	}
+	if (action == "--cancel") {
+		var arguments: std::Vector<std::String>;
+		arguments.push(argument("--cancel"));
+		return dtools(arguments) == 0 ? 0 : 1;
+	}
+	if (image.empty())
+		return usage();
+
+	// The machine's BIOS now, into the backup (the one before it: the older backup), once it's staged.
+	// Not again while one is waiting: the backup is the machine's BIOS already.
+	var arguments: std::Vector<std::String>;
+	arguments.push(image);
+	if (not screen)
+		arguments.push(argument("--no-screen"));
+	var backup: bool = not is_waiting();
+	if (backup) {
+		std::fs::make_dirs(argument(Firmware));
+		arguments.push(argument("--backup"));
+		arguments.push(argument(NewBackup));
+	}
+	var r: i32 = dtools(arguments);
+	if (backup and r == 0) {
+		if (std::fs::exists(argument(Backup)))
+			std::fs::rename(argument(Backup), argument(OlderBackup), true);
+		std::fs::rename(argument(NewBackup), argument(Backup), true);
+		std::out.print("The machine's BIOS as it is now: ").print(Backup).println(" (to go back to it: sudo flash it).");
+	}
+	else if (backup)
+		std::fs::remove(argument(NewBackup));
+	return r == 0 ? 0 : 1;
+}

@@ -450,7 +450,8 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 |---|---|
 | `/boot/kernels` | [The kernels](#arc/the-kernel), each with its version as the name |
 | `/boot/dinit` | [The first process](#os-boot/dinit) |
-| `/boot/firmware/bios.bin` | The BIOS, from the package `bios`, to [flash](#sdk-overview/in-dragonos) one day |
+| `/boot/firmware/bios.bin` | The BIOS, from the package `bios`, ready to [flash](#vm-boot/flashing-the-bios): `sudo flash /boot/firmware/bios.bin` |
+| `/boot/firmware/backup.bin`, `backup.old.bin` | The machine's BIOS before the last flash, and the one before it: `flash` keeps them |
 | `/bin` | Programs |
 | `/lib` | [Shared libraries](#os-dynamic) (`.drl`), and the same libraries for [`dsc`](#os-list/dsc) (`.dlib`) |
 | `/home` | Files of programs |
@@ -2595,7 +2596,7 @@ The options of `dsc`, grouped by purpose. Output formats and libraries have thei
 | `--save-disassembly <dir or file>` | saves the debugger's disassembly, with the source lines |
 | `--verbose` | prints the program's size and relocations |
 | `-Wa,<opt>[,<opt>...]` | passes options to the assembler |
-| `--host-call <cwd> …` | (first, and only from `dvm`) runs as a [host call](#vm-hostcall) service: every file is the guest's, asked for in messages. What [DragonOS's `dsc`](#os-list/dsc) uses. `dtools --host-call` is the same for [libimg](#lib-img), with only `image` and `image-info` |
+| `--host-call <cwd> …` | (first, and only from `dvm`) runs as a [host call](#vm-hostcall) service: every file is the guest's, asked for in messages. What [DragonOS's `dsc`](#os-list/dsc) uses. `dtools --host-call` is the same for [libimg](#lib-img) and [`flash`](#vm-boot/flashing-the-bios), with only `image`, `image-info` and `bios-flash` |
 
 ::: -O: optimization
 With `-O`, each sub is compiled twice. The first pass finds the scalar locals and parameters (integers, bools, floats, pointers, enums) whose address is never taken, and how often each is used, counting uses inside loops more; the second pass keeps the most used ones in CPU registers instead of memory, letting variables whose lifetimes don't overlap share a register. A final pass removes copies between registers that aren't needed. Optimized programs are smaller and noticeably faster; the debugger still shows variables kept in registers. Code written in low blocks is never changed, and registers it names are never used for variables.
@@ -3869,6 +3870,9 @@ The registers marked *live* are written by the machine itself at every start and
 | `0x1A` | 1 | `MachineFlags` | live | Below |
 | `0x1B` | 1 | `StartedFrom` | live | The disk the BIOS really started from, plus 1. 0: it hasn't chosen yet |
 | `0x1C` | 1 | `BootEntry` | kept | Which boot loader of [`/init/boot.cfg`](#vm-boot/what-the-bios-does) the BIOS tries first, from 0. If it can't be started, the others are tried in their order |
+| `0x1D` | 1 | `BiosFlash` | live | 1: the BIOS was [flashed](#vm-boot/flashing-the-bios) just now, and shows its flash screen; 2: flashed, without the screen; 0: not (`dr::BiosFlashStates`) |
+| `0x20` | 4 | `SingleColorForeground` | kept | The [single color mode](#vm-text-single)'s text color, `0xRRGGBBAA`. 0: the machine file's |
+| `0x24` | 4 | `SingleColorBackground` | kept | Its background, the same way |
 | `0x72` | 2 | `SystemSignals` | | Below |
 | `0x74` | 4 | `HeapStart` | | The system heap's address: the BIOS writes it. `dr::system_heap()` reads it, and the BIOS allocation services use it |
 | `0x78` | 4 | `HeapEnd` | | The end of that heap's first region |
@@ -4233,6 +4237,8 @@ The card's registers, from `0x01000900`. Words are big endian, as everywhere.
 | `0x04` | 1 | `TextSingleChar` | single | The character for signals `0x02` and `0x03` |
 | `0x05` | 1 | `TextSingleInvert` | single | Not 0: characters are added with their two colors swapped |
 | `0x08` | 4 | `TextSingleStr` | single | The string for signal `0x07` |
+| `0x0C` | 4 | `SingleColorForeground` | single | The text color now, `0xRRGGBBAA`: the whole screen changes. 0 (as after a reset): the CMOS's, else the machine file's |
+| `0x10` | 4 | `SingleColorBackground` | single | The background, the same way |
 | `0x24` | 4 | `Text16CustomPaletteAddr` | 16 | The colors for signals `0x17` and `0x19`: 3 bytes each |
 | `0x28` | 4 | `Text16ConsoleAddr` | 16 | A `Text16Console` for signal `0x15` |
 | `0x2C` | 4 | `ClearSoftwareBufferAddr` | 16 | A frame in RAM that signal `0xE1` clears too. 0: none |
@@ -4310,7 +4316,7 @@ dr::TextSingle::new_line();
 
 Printing a string with signal `0x07` is one instruction plus two register writes, whatever its length. Printing it character by character with `0x02` takes several instructions each.
 
-The two colors come from the machine file (`display.single_color`). The guest can't change them, only swap them per character with the `TextSingleInvert` register, which is looked at when a character is *added*. The BIOS uses it for its name in the logo.
+The two colors come from the machine file (`display.single_color`), unless the CMOS has others (`SingleColorForeground` and `SingleColorBackground`, kept: the [client](#vm-client)'s and the debugger's CMOS manager take `#RRGGBB`). The guest can change them for a while too, with the VGA registers of the same names: the whole screen takes the new colors at once, and 0 gives back the CMOS's (or the machine file's). A reset makes them 0. The BIOS's [flash screen](#vm-boot/flashing-the-bios) is blue and yellow this way. Per character, the `TextSingleInvert` register swaps the two, and is looked at when a character is *added*. The BIOS uses it for its name in the logo.
 
 ::: The line buffer
 `StoreChar` collects characters in a separate buffer of 90, to build a line from pieces and decide later whether to print it (`0x04`, `0x06`) or to forget it (`0x05`). Two cases print by themselves:
@@ -5184,15 +5190,15 @@ In the [machine file](#vm-config), the services the guest may start:
 "host_call": { "services": ["dsc"] }
 ```
 
-A service is a program next to `dvm` (`dsc.exe` on Windows), and the guest only names it: `dsc` is allowed, `../dsc` and `/usr/bin/dsc` aren't names. Without `host_call` there are none, which is the default. The [client](#vm-client) has the list in the *Sharing* page.
+A service is a program next to `dvm` (`dsc.exe` on Windows), and the guest only names it: `dsc` is allowed, `../dsc` and `/usr/bin/dsc` aren't names. Without `host_call` there are none, which is the default. The [client](#vm-client) has the list in the *Sharing* page, and *The machine can flash its BIOS* for `flash_bios`.
 
-The services DragonVM has: `dsc` (for DragonOS's [`dsc`](#os-list/dsc) and `arc`'s source packages) and `dtools` (for [libimg](#lib-img): its `image` and `image-info` only):
+The services DragonVM has: `dsc` (for DragonOS's [`dsc`](#os-list/dsc) and `arc`'s source packages) and `dtools` (for [libimg](#lib-img) and DragonOS's [`flash`](#vm-boot/flashing-the-bios): its `image`, `image-info` and `bios-flash` only):
 
 ```json
 "host_call": { "services": ["dsc", "dtools"] }
 ```
 
-> A service runs as you, with your rights. Only list programs that do nothing but what the protocol below lets them: the host's files are out of their reach because they ask the guest for everything. `dsc` is one of them: its options that would write on the host (`--save-disassembly`, `-Wa,…`) are refused in this mode. So is `dtools`: in this mode it only runs `image` and `image-info`, and refuses its other tools (disks, repositories), which work with the host's files.
+> A service runs as you, with your rights. Only list programs that do nothing but what the protocol below lets them: the host's files are out of their reach because they ask the guest for everything. `dsc` is one of them: its options that would write on the host (`--save-disassembly`, `-Wa,…`) are refused in this mode. So is `dtools`: in this mode it only runs `image`, `image-info` and `bios-flash`, and refuses its other tools (disks, repositories), which work with the host's files. `bios-flash` is the one exception to "the guest's files only": it writes next to the machine's BIOS, but only if the machine file says `"flash_bios": true`. Then `dvm` gives its services the BIOS's path in the environment variable `DRAGON_BIOS_FLASH`; the guest never names a path of the host.
 
 ## How a call goes
 
@@ -5298,6 +5304,30 @@ From power-on to the first program. Every step is guest code; the machine's only
 ```
 
 The fields: a name, the partition's uid, the path of the program in it. DragonOS writes this file with [`drake -i`](#os-list/drake), which puts its own Drake first and keeps the others. The format is the same as Drake's (below): `#` starts a comment, a field in quotes may have commas and spaces, `\"` is a quote in it, and an item may go over several lines.
+
+## Flashing the BIOS
+
+The BIOS is a file of the host: the machine file's `bios`, 16 MiB. DragonOS can put a new one there, for a machine that allows it:
+
+```json
+"bios": "../dragon/bios.bin",
+"host_call": { "services": ["dtools"], "flash_bios": true }
+```
+
+```sh
+sudo flash /boot/firmware/bios.bin       # the newest from the package bios (arc -U puts it there)
+reboot
+```
+
+1. `flash` has the host's `dtools` (a [host call](#vm-hostcall)) check the image: at most 16 MiB, made for address 0 (`dsc --rom`: it starts with a `jmp` into itself), and not a program, a library, a package or a picture. It pads it to 16 MiB with `0xFF`, and keeps it next to the machine's BIOS as `bios.bin.new`, with an empty `bios.bin.flash` beside it. The machine's BIOS as it is now goes into `/boot/firmware/backup.bin` (the one before it into `backup.old.bin`), so `sudo flash /boot/firmware/backup.bin` goes back.
+2. The next time the machine starts, or is reset (`reboot`), and before the BIOS runs: the BIOS becomes `bios.bin.old`, the new one takes its place, and `bios.bin.flash` is gone. `dvm` says so on its terminal. It's tried once: an image that went bad is left out, and said so.
+3. The new BIOS (0.9.0 or newer) finds 1 in the CMOS's `BiosFlash`, and shows its flash screen for a while, in blue and yellow, before it goes on as always. It's only for show: the flash is done by then. `flash ... --no-screen` leaves it out.
+
+`flash --status` says whether one is waiting, and `sudo flash --cancel` takes it back. Only root flashes. On the host, the same with `dtools bios-flash <image> --rom <the bios file>`.
+
+A machine without `"bios"` uses the one that comes with DragonVM, which other machines use too: it can't be flashed. `./build` makes `bin/dragon/bios.bin` again when the BIOS's sources change, over a flashed one.
+
+[`arc`](#arc) never flashes: installing a new `bios` package says how (`flash --notice`, its [`after`](#arc-make/the-description) line).
 
 Without `/init/boot.cfg`, the BIOS loads `/init/boot.img` of the init partition, as it did before, with only the first two arguments.
 
@@ -5615,7 +5645,7 @@ Only `cmos` and one disk are required.
 | `display.columns` | 90 | The characters in a line of the [screen](#vm-video): from 80 to 240 |
 | `display.rows` | 21 | The lines of text: from 20 to 100. If the whole screen is larger than your monitor, the window shows it smaller |
 | `display.redraw_rate` | 10 | Redraws, and [VSync](#vm-redraw) interrupts, per second: from 1 to 255 |
-| `display.single_color` | green on dark gray | The teletype mode's `foreground` and `background`: `#RRGGBB` or `#RRGGBBAA` |
+| `display.single_color` | green on dark gray | The teletype mode's `foreground` and `background`: `#RRGGBB` or `#RRGGBBAA`. The CMOS can have others ([`SingleColorForeground`](#vm-cmos)) |
 | `display.palette` | 0 | The [palette](#vm-text16) the machine starts with: 0 the custom one (which starts as a copy of the default), 1 the default |
 | `display.effects` | `false` | `crt` and `bloom`, the look of an old monitor. They need shader support |
 | `display.gpu.enabled` | `true` | The card's [pixel mode and GPU](#vm-gpu). `false`: a card with only the text modes, as before them |
@@ -5630,6 +5660,7 @@ Only `cmos` and one disk are required.
 | `shared_folder.path` | no folder | A folder of the host that the guest can use: [Shared folder](#vm-shared) |
 | `shared_folder.writable` | `false` | `true`: the guest can also change what's in it |
 | `host_call.services` | none | Programs next to `dvm` that the guest may start, by name (`a`-`z`, `0`-`9`, `-`, `_`): see [Host calls](#vm-hostcall) |
+| `host_call.flash_bios` | `false` | `true`: the services may put a new BIOS in the machine's `bios` (DragonOS's [`flash`](#vm-boot/flashing-the-bios), through `dtools`). Only with a `bios` of the machine's own |
 
 ::: When something is wrong
 All problems are printed at once, each with its place:
@@ -5734,7 +5765,7 @@ A C++23 compiler (clang), CMake, SDL3 and SDL3_image, the Omnia framework (`ostd
 | `bin/dfs_test` | The file system, on the host |
 | `tests/dfs/vm_test.sh` | The file system written by the host and read by the guest, and the other way around |
 | `tests/shared_folder/run_tests.sh` | The shared folder, also with links that lead out of it, and machines with more than one disk |
-| `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for |
+| `tests/host_call/run_tests.sh` | The host call device, with the host's `dsc` compiling a source that the guest answers for; flashing the BIOS (`dtools bios-flash`, and the start that flashes it) |
 | `tests/dragonos/run_tests.sh` | DragonOS itself, booted headless from a copy of the build's disk: pipes between processes, `#!` scripts, threads, the pixel mode, [libimg](#lib-img) (with and without the `dtools` service), wingsh. It needs the guest software (the `ds_env` target) |
 | `tests/arcane/run_tests.sh` | `dtools repo`: repositories made, changed and broken, source packages, and one read by a guest program |
 | `tests/arcane/rebuild.sh` | Every package's [source package](#arc-make/source-packages) built from its files, compared with the binary package: the same, byte for byte |
@@ -5889,6 +5920,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `midi-devices` | The MIDI inputs of this computer, ready to paste into the [machine file](#vm-serial/binding-a-device) |
 | `image <picture> <out> [--size WxH] [--quality 1-100]` | A picture (PNG, JPEG, BMP, GIF, QOI: anything SDL_image reads, or DIMG) in the format of out's extension: `.qoi` for libgfx's [`load_image`](#lib-gfx/pictures), `.png`, `.jpg` (quality 90 if not given), `.bmp`, or `.dimg`, [libimg](#lib-img)'s pixels. `-` writes DIMG to stdout; `--size` scales it. [libimg](#lib-img) calls it from the guest |
 | `image-info <picture>` | Prints the picture's width and height |
+| `bios-flash <image> --rom <bios file> [--no-screen] [--backup <file>]` | Stages a BIOS for a machine, which [flashes it](#vm-boot/flashing-the-bios) when it starts or is reset again. `--status` (exit code 0 if one is waiting, 1 if not), `--cancel`, `--quiet` |
 | `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
 | `dlib-strip <library.dlib> <out.dlib>` | A static library without the debugger's disassembly: a third of the size or less, and all that [DragonOS's `dsc`](#os-list/dsc) needs. The build makes them in `bin/ds-out/release/lib/guest` |
 
@@ -7644,6 +7676,7 @@ while (running) {
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
+| `/bin/flash` | Puts a new BIOS in the machine: `sudo flash /boot/firmware/bios.bin [--no-screen]`, `flash --status`, `sudo flash --cancel`. [Flashing the BIOS](#vm-boot/flashing-the-bios) |
 | `/bin/top` | The cores, memory, disks and processes, live: [top](#os-list/top) |
 | `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-p` the [CPU](#os-vfs/dev-cpu), `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
 | `/bin/infofetch` | The system and the machine next to a logo, as fastfetch: [infofetch](#os-list/infofetch) |
@@ -9548,7 +9581,7 @@ dsc machine/bios/entry.ds -o /mnt/host/bios.bin -O --raw --load 0x0 --fixed 1677
 
 The kernel takes the `--arch` of its [package](#arc-make/the-cpu) (`dragon1` for a `dvm32` one). The BIOS is 16 MiB: the host's folder has room for it, DragonOS's disk may not. It isn't on a new system.
 
-Their [source packages](#arc-make/source-packages) do the same: `arc -i --source kernel` builds the kernel and installs it, and `arc -g drake` gives Drake's sources. The BIOS is a package too, `bios`, with the image without the padding to 16 MiB in `/boot/firmware/bios.bin`. DragonOS can't write the machine's ROM yet, so it only keeps it there.
+Their [source packages](#arc-make/source-packages) do the same: `arc -i --source kernel` builds the kernel and installs it, and `arc -g drake` gives Drake's sources. The BIOS is a package too, `bios`, with the image without the padding to 16 MiB in `/boot/firmware/bios.bin`. `arc` doesn't flash it: it says how, and `sudo flash /boot/firmware/bios.bin` does, [if the machine allows it](#vm-boot/flashing-the-bios). A BIOS of your own, too: `sudo flash /mnt/host/bios.bin`.
 
 ## What's in it
 
@@ -11759,7 +11792,7 @@ The machine file lists `dtools` as a service:
 "host_call": { "services": ["dsc", "dtools"] }
 ```
 
-The [client](#vm-client) has the list in the *Sharing* page. `img::available()` says whether it's there. In this mode `dtools` only runs `image` and `image-info`, so a guest program can't reach its other tools.
+The [client](#vm-client) has the list in the *Sharing* page. `img::available()` says whether it's there. In this mode `dtools` only runs `image`, `image-info` and [`bios-flash`](#vm-boot/flashing-the-bios), so a guest program can't reach its other tools.
 
 ## The subs
 

@@ -74,6 +74,9 @@ namespace dragon
 			// keep their contents. Requested by the Reboot system signal (CMOS), checked before
 			// every instruction.
 			static void resetMachine(void);
+			// A BIOS staged for flashing (src/tools/BiosFlash.hpp), at the start and at a reset, before
+			// the ROM is read: data::BiosFlashStates, for the CMOS. Says what it did on the terminal.
+			static u8 flashStagedBios(void);
 			// Incremented by every resetMachine(): lets the views (the window's display) notice.
 			inline static u32 getResetCount(void) { return s_resetCount; }
 			// The CMOS MachineFlags' EscapeQuits: whether ESC closes the window (the windows' handleSignal).

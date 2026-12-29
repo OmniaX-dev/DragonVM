@@ -60,6 +60,7 @@ namespace dragon
 
 		void VirtualBIOS::init(const String& biosFilePath)
 		{
+			m_bios.clear();					// (loaded again after a flash: ostd adds to what is there)
 			bool loaded = ostd::Memory::loadByteStreamFromFile(biosFilePath, m_bios);
 			if (!loaded)
 				data::ErrorHandler::pushError(data::ErrorCodes::BIOS_FailedToLoad, "Failed to load BIOS data.");

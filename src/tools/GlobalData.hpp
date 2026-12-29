@@ -452,6 +452,15 @@ namespace dragon
 				inline static constexpr u8 Default               = (1 << EscapeQuits);
 		};
 
+		// CMOS BiosFlash: what the runtime says at every start and reset (src/tools/BiosFlash.hpp).
+		class BiosFlashStates
+		{
+			public:
+				inline static constexpr u8 None                  = 0;
+				inline static constexpr u8 Flashed               = 1;		// the BIOS shows its flash screen
+				inline static constexpr u8 FlashedNoScreen       = 2;
+		};
+
 		class CMOSRegisters
 		{
 			public:
@@ -466,6 +475,9 @@ namespace dragon
 				inline static constexpr u8 MachineFlags           = 0x1A;
 				inline static constexpr u8 StartedFrom            = 0x1B;
 				inline static constexpr u8 BootEntry              = 0x1C;
+				inline static constexpr u8 BiosFlash              = 0x1D;	// BiosFlashStates
+				inline static constexpr u8 SingleColorForeground  = 0x20;	// 0xRRGGBBAA, 0: the machine file's
+				inline static constexpr u8 SingleColorBackground  = 0x24;
 				inline static constexpr u8 SystemSignals          = 0x72;
 				inline static constexpr u8 HeapStart              = 0x74;
 				inline static constexpr u8 HeapEnd                = 0x78;
@@ -495,6 +507,9 @@ namespace dragon
 					{ MachineFlags,        1, "MachineFlags",        true,    "Machine properties (bit 0: ESC closes the VM)" },
 					{ StartedFrom,        1, "StartedFrom",        true,    "Disk the BIOS really started from, + 1 (0: none yet)" },
 					{ BootEntry,        1, "BootEntry",            false,    "Boot loader of /init/boot.cfg the BIOS tries first (from 0)" },
+					{ BiosFlash,        1, "BiosFlash",            true,    "1: the BIOS was just flashed (it shows its screen), 2: without the screen, 0: not" },
+					{ SingleColorForeground, 4, "SingleColorFg",   false,    "The single color mode's text color, 0xRRGGBBAA (0: the machine file's)" },
+					{ SingleColorBackground, 4, "SingleColorBg",   false,    "The single color mode's background, 0xRRGGBBAA (0: the machine file's)" },
 					{ SystemSignals,            2, "SystemSignals",            false,    "Bitfield for system-wide signals" },
 					{ HeapStart,            4, "HeapStart",            false,    "BIOS Heap start address" },
 					{ HeapEnd,            4, "HeapEnd",            false,    "BIOS Heap end address" },

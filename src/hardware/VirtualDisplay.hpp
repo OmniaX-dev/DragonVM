@@ -42,6 +42,8 @@ namespace dragon
 				inline static constexpr u8 TextSingleCharacter = 0x04;
 				inline static constexpr u8 TextSingleInvertColors = 0x05;
 				inline static constexpr u8 TextSingleString = 0x08;        // 4 bytes (address)
+				inline static constexpr u8 SingleColorForeground = 0x0C;   // 4 bytes, 0xRRGGBBAA: the single color mode's colors now
+				inline static constexpr u8 SingleColorBackground = 0x10;   // (0: the CMOS's, else the machine file's; 0 at reset)
 
 				inline static constexpr u8 Text16CustomPaletteAddr = 0x24;        // 4 bytes (address pointing to u8[n*(r,g,b)])
 				inline static constexpr u8 Text16ConsoleAddr = 0x28;        // 4 bytes (address of a dr::Text16Console)
@@ -180,6 +182,9 @@ namespace dragon
 				void single_text_print_buffer_no_flush(void);
 				void single_text_clear_screen(void);
 				void single_text_to_cells(void);
+				// The single color mode's colors: the VGA registers', else the CMOS's, else the machine
+				// file's. Looked at for every frame; when they change, the whole screen gets them.
+				void single_update_colors(void);
 
 				void text16_to_cells(void);
 				void text16_load_palettes(void);
@@ -204,6 +209,8 @@ namespace dragon
 				u8 m_videoMode { 0xFF };
 
 				ColorPalette256 m_singlePalette;
+				u32 m_singleForeground { 0 };	// (0xRRGGBBAA, as m_singlePalette has them now; 0: not yet)
+				u32 m_singleBackground { 0 };
 				ColorPalette256 m_text16Palette;
 
 				// Single color mode: the lines of text, as cells (character + colors).

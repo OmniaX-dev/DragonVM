@@ -42,6 +42,7 @@ list(APPEND GUI_TOOLS_SOURCE_FILES
 list(APPEND RUNTIME_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/runtime_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/BiosFlash.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
@@ -112,6 +113,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/hardware/CPUExtensions.cpp
 
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/BiosFlash.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
@@ -127,6 +129,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsBios.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp
@@ -210,6 +213,7 @@ list(APPEND COMPILER_SOURCE_FILES
 list(APPEND HEADLESS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/drun_main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/DragonRuntime.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/BiosFlash.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/ConfigLoader.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/AppPaths.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/runtime/MachineLock.cpp
@@ -244,11 +248,13 @@ list(APPEND HEADLESS_SOURCE_FILES
 )
 list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/tools_main.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/BiosFlash.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/HostCallClient.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsBios.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsRepo.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Arcane.cpp

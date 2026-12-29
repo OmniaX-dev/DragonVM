@@ -183,6 +183,7 @@ namespace dragon
 		get(document, "clipboard.shared", s.clipboardShared);
 		get(document, "shared_folder.path", s.sharedFolder);
 		get(document, "shared_folder.writable", s.sharedFolderWritable);
+		get(document, "host_call.flash_bios", s.hostFlashBios);
 		if (const json* services = find(document, "host_call.services"); services != nullptr && services->is_array())
 		{
 			for (const auto& service : *services)
@@ -273,7 +274,7 @@ namespace dragon
 			put(document, "shared_folder.path", s.sharedFolder.cpp_str(), "");
 			put(document, "shared_folder.writable", s.sharedFolderWritable, false);
 		}
-		if (s.hostServices.empty())
+		if (s.hostServices.empty() && !s.hostFlashBios)
 			erase(document, "host_call");
 		else
 		{
@@ -281,6 +282,7 @@ namespace dragon
 			for (const auto& service : s.hostServices)
 				services.push_back(service.cpp_str());
 			put(document, "host_call.services", services, json::array());
+			put(document, "host_call.flash_bios", s.hostFlashBios, false);
 		}
 		return document.dump(1, '\t') + "\n";
 	}

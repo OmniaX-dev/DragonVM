@@ -111,9 +111,38 @@ namespace dragon
 			else
 			{
 				setPalette(m_singlePalette);
-				setDefaultColors(config.singleColor_foreground, config.singleColor_background);
+				setDefaultColors(m_singlePalette.getColor(SingleForeground), m_singlePalette.getColor(SingleBackground));
 			}
 			m_redrawScreen = true;
+		}
+
+		void VirtualDisplay::single_update_colors(void)
+		{
+			auto& mem = DragonRuntime::memMap;
+			auto& config = DragonRuntime::machine_config;
+			const auto pick = [&](u8 vgaRegister, u8 cmosRegister, const ostd::Color& standard) -> u32 {
+				u32 value = cast<u32>(mem.read32(data::MemoryMapAddresses::VideoCardInterface_Start + vgaRegister));
+				if (value == 0)
+					value = cast<u32>(mem.read32(data::MemoryMapAddresses::CMOS_Start + cmosRegister));
+				if (value != 0)
+					return value;
+				return (cast<u32>(cast<u8>(standard.r)) << 24) | (cast<u32>(cast<u8>(standard.g)) << 16) | (cast<u32>(cast<u8>(standard.b)) << 8) | cast<u32>(cast<u8>(standard.a));
+			};
+			const u32 foreground = pick(tRegisters::SingleColorForeground, data::CMOSRegisters::SingleColorForeground, config.singleColor_foreground);
+			const u32 background = pick(tRegisters::SingleColorBackground, data::CMOSRegisters::SingleColorBackground, config.singleColor_background);
+			if (foreground == m_singleForeground && background == m_singleBackground)
+				return;
+			m_singleForeground = foreground;
+			m_singleBackground = background;
+			const auto color = [](u32 v) { return ostd::Color(cast<u8>(v >> 24), cast<u8>(v >> 16), cast<u8>(v >> 8), cast<u8>(v)); };
+			m_singlePalette.setColor(SingleForeground, color(foreground));
+			m_singlePalette.setColor(SingleBackground, color(background));
+			if (m_textModeActive && m_videoMode == tVideoModeValues::TextSingleColor)
+			{
+				setPalette(m_singlePalette);
+				setDefaultColors(color(foreground), color(background));
+				m_redrawScreen = true;
+			}
 		}
 
 		void VirtualDisplay::onUpdate(void)
@@ -185,6 +214,7 @@ namespace dragon
 				m_redrawScreen = true;
 			}
 			apply_video_mode(mem.read8(vga_addr + tRegisters::VideoMode));
+			single_update_colors();
 			m_redrawScreen = m_redrawScreen && !DragonRuntime::vGraphicsInterface.readFlag(hw::interface::Graphics::tFlags::ScreenRedrawDisabled);
 			if (m_redrawScreen)
 				__redraw_screen();

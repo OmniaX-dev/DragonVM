@@ -210,5 +210,6 @@ namespace dragon
 			ToolButton m_sharedBrowse { getWindow() };
 			ToolCheck m_sharedWritable { getWindow() };
 			FieldInput m_hostServices { getWindow() };
+			ToolCheck m_flashBios { getWindow() };
 	};
 }

@@ -35,8 +35,9 @@ namespace dragon
 					HostCallSession& operator=(const HostCallSession&) = delete;
 					~HostCallSession(void);
 
-					// program: its path; arguments: after it. false: it didn't start (error says why).
-					bool start(const std::string& program, const std::vector<std::string>& arguments, std::string& error);
+					// program: its path; arguments: after it; biosFlash: the ROM it may stage a BIOS for ("":
+					// none), in its environment. false: it didn't start (error says why).
+					bool start(const std::string& program, const std::vector<std::string>& arguments, const std::string& biosFlash, std::string& error);
 					// The program is ended (if it still runs), and nothing more comes.
 					void stop(void);
 
@@ -133,6 +134,9 @@ namespace dragon
 					// The services the guest may use (empty: none, the device is off). Ends every call.
 					void setServices(const std::vector<std::string>& services);
 					inline const std::vector<std::string>& getServices(void) const { return m_services; }
+					// The machine's ROM, if its services may stage a new BIOS for it (host_call.flash_bios):
+					// they get its path in bios::EnvironmentVariable. "": they may not.
+					inline void setBiosFlash(const std::string& rom) { m_biosFlash = rom; }
 					// Power-on state: every call ended. The services stay.
 					void reset(void);
 
@@ -161,6 +165,7 @@ namespace dragon
 				private:
 					MemoryMapper& m_memory;
 					std::vector<std::string> m_services;
+					std::string m_biosFlash;
 					std::array<std::unique_ptr<HostCallSession>, Channels> m_sessions;
 					u32 m_channel { 0 };
 					u32 m_address { 0 };

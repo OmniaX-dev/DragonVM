@@ -8,7 +8,7 @@
 
 int main(int argc, char** argv)
 {
-	// dtools --host-call <cwd> <tool> <arguments>: started by dvm for a guest program (libimg). Only the
+	// dtools --host-call <cwd> <tool> <arguments>: started by dvm for a guest program (libimg, flash). Only the
 	// tools whose files go through files:: (Tools::isHostCallTool): their files are the guest's, and so
 	// is what they print. Nothing else of dtools can be reached from the guest.
 	if (argc >= 3 && std::string(argv[1]) == "--host-call")
@@ -23,7 +23,7 @@ int main(int argc, char** argv)
 		if (args.size() >= 2 && dragon::Tools::isHostCallTool(args[1]))
 			r = dragon::Tools::execute((int)args.size(), args.data());
 		else
-			std::cerr << "dtools: a guest program may only call image and image-info\n";
+			std::cerr << "dtools: a guest program may only call image, image-info and bios-flash\n";
 		dragon::hostcall::Client::flush();
 		return r;
 	}

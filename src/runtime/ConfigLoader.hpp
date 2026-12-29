@@ -34,6 +34,7 @@ namespace dragon
 		bool fixed_clock { true };
 		// (Paths: as the program can open them. In the file they start from its own folder.)
 		String bios_path;				// without one in the file: the BIOS that comes with the program
+		bool bios_own { false };		// the file names it (only then can the guest flash it)
 		String cmos_path;
 		ostd::Color singleColor_background { 0x11, 0x11, 0x11, 0xFF };
 		ostd::Color singleColor_foreground { 0x00, 0x99, 0x00, 0xFF };
@@ -57,6 +58,7 @@ namespace dragon
 		String shared_folder { "" };	// a folder of the host that the guest can use; empty: none
 		bool shared_folder_writable { false };
 		stdvec<String> host_services;	// the host call device's: programs next to dvm the guest may use (dsc, ...)
+		bool host_flash_bios { false };	// its services may stage a new BIOS (src/tools/BiosFlash.hpp)
 
 		// The debugger's clock: cpu.clock.debug_rate when set, cpu.clock.rate otherwise. The
 		// debugger runs far slower than the runtime, and its time is machine time (cycles / this

@@ -1,5 +1,8 @@
 #include "CMOSManager.hpp"
 #include "../tools/GlobalData.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 namespace dragon
 {
@@ -59,7 +62,13 @@ namespace dragon
 			{
 				const u32 value = valueOf(row);
 				String str = String::getHexStr(value, true, reg.size).add("  ").add(value);
-				if (reg.address == CMOS::DiskList)
+				if (reg.address == CMOS::SingleColorForeground || reg.address == CMOS::SingleColorBackground)
+				{
+					char hex[16];
+					std::snprintf(hex, sizeof(hex), "#%08X", value);
+					str = value == 0 ? String("0  (the machine file's)") : String(hex);
+				}
+				else if (reg.address == CMOS::DiskList)
 				{
 					String disks = "";
 					for (u8 bit = 0; bit < 16; bit++)
@@ -303,7 +312,15 @@ namespace dragon
 		m_hex.setUnitSize(reg.size);
 		m_hex.select(reg.address);
 		m_hex.ensureVisible(reg.address, reg.size);
-		m_valueInput.setText(String("").add(m_registers.valueOf(m_selected)));
+		const u32 shown = m_registers.valueOf(m_selected);
+		if ((reg.address == CMOS::SingleColorForeground || reg.address == CMOS::SingleColorBackground) && shown != 0)
+		{
+			char hex[16];
+			std::snprintf(hex, sizeof(hex), "#%08X", shown);
+			m_valueInput.setText(hex);
+		}
+		else
+			m_valueInput.setText(String("").add(shown));
 		if (reg.liveData)
 			m_hintLine.setMessage(String(reg.name).add(" is live data: the runtime writes it at every start."), LiveColor);
 		else
@@ -316,9 +333,25 @@ namespace dragon
 			return;
 		const auto& reg = CMOS::List[m_selected];
 		u64 value = 0;
-		if (!storage::parseSize(m_valueInput.getText(), value))
+		const std::string typed = m_valueInput.getText().cpp_str();
+		const bool color = reg.address == CMOS::SingleColorForeground || reg.address == CMOS::SingleColorBackground;
+		if (color && !typed.empty() && typed[0] == '#')
 		{
-			set_status(String("'").add(m_valueInput.getText()).add("' isn't a number (decimal or 0x hex)."), ErrorColor);
+			// #RRGGBB or #RRGGBBAA
+			const std::string digits = typed.substr(1);
+			char* end = nullptr;
+			value = std::strtoull(digits.c_str(), &end, 16);
+			if ((digits.size() != 6 && digits.size() != 8) || end == nullptr || *end != 0)
+			{
+				set_status(String("'").add(typed).add("' isn't a color: #RRGGBB or #RRGGBBAA."), ErrorColor);
+				return;
+			}
+			if (digits.size() == 6)
+				value = (value << 8) | 0xFF;
+		}
+		else if (!storage::parseSize(m_valueInput.getText(), value))
+		{
+			set_status(String("'").add(m_valueInput.getText()).add(color ? "' isn't a color (#RRGGBB, #RRGGBBAA, or 0 for the machine file's)." : "' isn't a number (decimal or 0x hex)."), ErrorColor);
 			return;
 		}
 		const u64 max = (reg.size >= 4 ? 0xFFFFFFFFull : (1ull << (8 * reg.size)) - 1);

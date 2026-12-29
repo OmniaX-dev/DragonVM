@@ -3,6 +3,8 @@
 #include "../runtime/DragonRuntime.hpp"
 #include "../runtime/AppPaths.hpp"
 #include "../tools/HostCall.hpp"
+#include "../tools/BiosFlash.hpp"
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_process.h>
 #include <algorithm>
@@ -30,7 +32,7 @@ namespace dragon
 				stop();
 			}
 
-			bool HostCallSession::start(const std::string& program, const std::vector<std::string>& arguments, std::string& error)
+			bool HostCallSession::start(const std::string& program, const std::vector<std::string>& arguments, const std::string& biosFlash, std::string& error)
 			{
 				std::vector<const char*> args { program.c_str() };
 				for (const auto& argument : arguments)
@@ -41,8 +43,19 @@ namespace dragon
 				SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
 				SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
 				SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP);
+				// dvm's own environment, without the ROM's path (unless this machine allows flashing).
+				SDL_Environment* environment = SDL_CreateEnvironment(true);
+				if (environment != nullptr)
+				{
+					SDL_UnsetEnvironmentVariable(environment, bios::EnvironmentVariable);
+					if (!biosFlash.empty())
+						SDL_SetEnvironmentVariable(environment, bios::EnvironmentVariable, biosFlash.c_str(), true);
+					SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, environment);
+				}
 				m_process = SDL_CreateProcessWithProperties(properties);
 				SDL_DestroyProperties(properties);
+				if (environment != nullptr)
+					SDL_DestroyEnvironment(environment);
 				if (m_process == nullptr)
 				{
 					error = SDL_GetError();
@@ -337,7 +350,7 @@ namespace dragon
 				}
 				auto session = std::make_unique<HostCallSession>();
 				std::string why;
-				if (!session->start(program, args, why))
+				if (!session->start(program, args, m_biosFlash, why))
 					return tErrors::StartFailed;
 				m_sessions[free] = std::move(session);
 				return (i32)free;

@@ -8,6 +8,8 @@
 #include "../hardware/NetworkBackends.hpp"
 #include "../tools/DRX.hpp"
 #include "../tools/HostCall.hpp"
+#include "../tools/BiosFlash.hpp"
+#include <filesystem>
 #include <ostd/io/Memory.hpp>
 #include <ostd/utils/Time.hpp>
 
@@ -201,11 +203,13 @@ namespace dragon
 
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Loading vBIOS file: ").fg(ostd::ConsoleColors::BrightYellow).p(machine_config.bios_path.cpp_str()).nl();
+		const u8 flashed = flashStagedBios();
 		vBIOS.init(machine_config.bios_path);
 
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Loading vCMOS file: ").fg(ostd::ConsoleColors::BrightYellow).p(machine_config.cmos_path.cpp_str()).nl();
 		vCMOS.init(machine_config.cmos_path);
+		vCMOS.write8(data::CMOSRegisters::BiosFlash, cast<i8>(flashed));
 
 		const u32 ram_size = machine_config.ram_size_kb * 1024;
 		const u32 ram_end = data::MemoryMapAddresses::Memory_Start + ram_size - 1;
@@ -411,6 +415,17 @@ namespace dragon
 					services.push_back(service.cpp_str());
 			}
 			vHostCall.setServices(services);
+			// Flashing: only the machine's own ROM (not the one that comes with the program, which other
+			// machines use too), and only if the file says so.
+			std::string rom;
+			if (machine_config.host_flash_bios && !machine_config.bios_own)
+				std::cerr << "Warning: host_call.flash_bios: the machine file has no \"bios\" of its own, so its BIOS can't be flashed\n";
+			else if (machine_config.host_flash_bios)
+			{
+				std::error_code ec;
+				rom = std::filesystem::absolute(machine_config.bios_path.cpp_str(), ec).string();
+			}
+			vHostCall.setBiosFlash(rom);
 			if (info.verboseLoad && !services.empty())
 			{
 				out.fg(ostd::ConsoleColors::BrightYellow).p("      Services:");
@@ -571,12 +586,32 @@ namespace dragon
 		vClipboardDevice.reset();
 		vSharedFolder.reset();
 		vHostCall.reset();
+		const u8 flashed = flashStagedBios();
+		if (flashed != data::BiosFlashStates::None)
+			vBIOS.init(machine_config.bios_path);
+		vCMOS.write8(data::CMOSRegisters::BiosFlash, cast<i8>(flashed));
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
 		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
 		vCMOS.write32(data::CMOSRegisters::StackSize, cast<i32>(std::min<u32>(data::DefaultValues::DefaultStackSize, cast<u32>(ram.getSize()) / 2)));
 		s_resetCount++;
+	}
+
+	u8 DragonRuntime::flashStagedBios(void)
+	{
+		const std::string rom = machine_config.bios_path.cpp_str();
+		std::string error;
+		const bios::eApplied applied = bios::apply(rom, error);
+		if (applied == bios::eApplied::Nothing)
+			return data::BiosFlashStates::None;
+		if (applied == bios::eApplied::Failed)
+		{
+			std::cerr << "Error: the BIOS wasn't flashed: " << error << "\n";
+			return data::BiosFlashStates::None;
+		}
+		std::cerr << "The BIOS was flashed: " << rom << " (the one before it: " << bios::oldPath(rom) << ")\n";
+		return applied == bios::eApplied::Flashed ? data::BiosFlashStates::Flashed : data::BiosFlashStates::FlashedNoScreen;
 	}
 
 	bool DragonRuntime::cycle(void)

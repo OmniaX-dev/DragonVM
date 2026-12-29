@@ -1,8 +1,8 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
 # scripts, threads, the pixel mode, libimg, users and permissions: pipes.ds, threads.ds, pixels.ds, images.ds, users.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
-# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; their output compared with
-# shell.expected, lang.expected and accounts.expected).
+# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; flash: flash.w; their output
+# compared with shell.expected, lang.expected, accounts.expected and flash.expected).
 # A copy of the build's disk gets the test programs in /home/test (dragon's: the build's user, logged in
 # at the start) and a wingsh config.w in dragon's home that runs them (users.ds through sudo: as root); dvm runs it headless (SDL's offscreen driver) until the programs say they're done, and their
 # output is read off the disk; the cores run at the same time, each on a host thread. Then threads.ds
@@ -26,14 +26,15 @@ done
 # machine <model> <cores> [parallel]: its file.
 mkdir -p "$OUT/dragon"
 cp "$BIN/dragon/bios.bin" "$BIN/dragon/cmos.dr" "$BIN/dragon/disk.drd" "$OUT/dragon/"
-# (display.gpu: $4, if given; the host's dtools as a service (libimg), unless HOST_CALL=off)
+# (display.gpu: $4, if given; the host's dtools as a service (libimg, flash: the BIOS copy here), unless
+# HOST_CALL=off)
 machine() {
 	cat > "$OUT/test.dvm" <<END
 { "bios": "dragon/bios.bin", "cmos": "dragon/cmos.dr",
   "cpu": { "extensions": ["extmov", "extalu", "extfpu"], "clock": { "rate": 5800000, "fixed": true }, "model": "$1", "cores": $2, "parallel": ${3:-true} },
   "memory": { "size_kb": 65536 }, "disks": [ { "file": "dragon/disk.drd" } ],
   "display": { "columns": 110, "rows": 30, "effects": { "crt": false, "bloom": false }${4:+, \"gpu\": $4} },
-  "serial": { "backend": "none" }, "network": { "mode": "off" }, "clipboard": { "shared": false }$([ "$HOST_CALL" != off ] && printf ', "host_call": { "services": ["dtools"] }') }
+  "serial": { "backend": "none" }, "network": { "mode": "off" }, "clipboard": { "shared": false }$([ "$HOST_CALL" != off ] && printf ', "host_call": { "services": ["dtools"], "flash_bios": true }') }
 END
 }
 cp "$BIN/font.bmp" "$BIN/icon.png" "$OUT/" 2> /dev/null
@@ -49,7 +50,7 @@ printf '#!\n' > "$OUT/s5.w"											# no interpreter
 printf '#!/home/test/not-there\n' > "$OUT/s6.w"
 printf 'TIMEOUT=0\n' > "$OUT/config.cfg"
 # (pipes.drx last: it says when everything is done)
-printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\nwingsh flash.w > flash.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
 CONFIG=/home/dragon/config/wingsh/config.w
 dfs mkdir -p /home/test
 dfs chown 1000:1000 /home/test
@@ -60,6 +61,7 @@ for f in s1.w s2.w s3.w s4.w s5.w s6.w; do dfs chmod 755 "/home/test/$f"; done		
 dfs put "$HERE/shell.w" /home/test/shell.w
 dfs put "$HERE/lang.w" /home/test/lang.w
 dfs put "$HERE/accounts.w" /home/test/accounts.w
+dfs put "$HERE/flash.w" /home/test/flash.w
 dfs put "$OUT/config.cfg" /boot/drake/config.cfg
 dfs put "$OUT/config.w" "$CONFIG"
 
@@ -97,8 +99,8 @@ results pixels.txt pixels.ds
 results images.txt images.ds
 results users.txt users.ds
 
-# shell.w, lang.w and accounts.w: line by line as their .expected has it
-for t in shell lang accounts; do
+# shell.w, lang.w, accounts.w and flash.w: line by line as their .expected has it
+for t in shell lang accounts flash; do
 	"$BIN/dtools" dfs "$OUT/dragon/disk.drd" 2 cat /home/test/$t.txt > "$OUT/$t.txt" 2> /dev/null
 	if diff -u "$HERE/$t.expected" "$OUT/$t.txt" > "$OUT/$t.diff"; then
 		pass=$((pass + 1))
@@ -106,6 +108,13 @@ for t in shell lang accounts; do
 		echo "FAIL: $t.w's output (- expected, + what came):"; cat "$OUT/$t.diff"; fail=$((fail + 1))
 	fi
 done
+
+# flash.w cancelled what it staged: the machine's BIOS (the copy here) stays as it is
+if [ ! -e "$OUT/dragon/bios.bin.flash" ] && [ ! -e "$OUT/dragon/bios.bin.new" ] && cmp -s "$BIN/dragon/bios.bin" "$OUT/dragon/bios.bin"; then
+	pass=$((pass + 1))
+else
+	echo "FAIL: flash.w left a BIOS staged, or the BIOS changed"; fail=$((fail + 1))
+fi
 
 # threads.ds on the cores taking turns, then on a dragon1: then the machine stops
 printf 'cd /home/test\n/home/test/threads.drx > /home/test/threads4.txt\n/home/test/threads.drx done\n' > "$OUT/config.w"

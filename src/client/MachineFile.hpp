@@ -55,6 +55,7 @@ namespace dragon
 		String sharedFolder { "" };		// empty: none
 		bool sharedFolderWritable { false };
 		stdvec<String> hostServices;	// host_call.services: programs next to dvm the machine may use (dsc)
+		bool hostFlashBios { false };	// host_call.flash_bios: they may stage a new BIOS (needs bios)
 	};
 
 	// A machine file (.dvm) that is edited: reads the settings, writes them back. What the settings don't

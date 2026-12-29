@@ -92,6 +92,12 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "bios-flash")
+		{
+			rValue = tool_bios_flash(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
 		else if (tool == "midi-devices")
 		{
 			rValue = tool_midi_devices();
@@ -608,6 +614,12 @@ namespace dragon
 		out.p("    .dimg (the guest's own pixels: libimg). - writes DIMG to stdout. --size scales it. A guest program can call it (libimg).").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("image-info <picture>").nl();
 		out.fg(ostd::ConsoleColors::Green).p("Prints the picture's width and height.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("bios-flash <image> --rom <machine's bios file> [--no-screen] [--backup <file>] [--quiet], or --status, --cancel").nl();
+		out.fg(ostd::ConsoleColors::Green).p("Stages a BIOS (dsc --rom, up to 16 MiB: padded with 0xFF here) for a machine, which flashes it when it starts or is").nl();
+		out.p("    reset again: the old one is kept as <bios file>.old, and the BIOS shows its flash screen (not with --no-screen).").nl();
+		out.p("    --backup writes the BIOS as it is now, without its padding. A guest program can call it (DragonOS's flash), for its own").nl();
+		out.p("    machine only, if the machine file allows it (\"host_call\": { \"flash_bios\": true }). --status: exit code 0 if one is").nl();
+		out.p("    waiting, 1 if not. --quiet: nothing printed.").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("midi-devices").nl();
 		out.fg(ostd::ConsoleColors::Green).p("The <midi-devices> tool lists the MIDI input devices of this computer, as the machine config file names them").nl();
 		out.p("    (\"serial\": { \"backend\": \"midi\", \"device\": \"<device name>\" }: the machine's serial port receives the device's messages).").nl().nl();

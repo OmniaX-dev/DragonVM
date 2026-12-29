@@ -1,0 +1,18 @@
+No BIOS is waiting to be flashed.
+0
+flash: only root flashes the BIOS: sudo flash ...
+1
+The BIOS is ready to flash: it's flashed when the machine starts again (reboot).
+The machine's BIOS as it is now: /boot/firmware/backup.bin (to go back to it: sudo flash it).
+0
+A BIOS is ready to flash: when the machine starts again (without the screen).
+backup.bin
+bios.bin
+dtools: bios-flash: /bin/ls: it's a program (a DRX), not a BIOS
+1
+backup.bin
+bios.bin
+The BIOS that was waiting won't be flashed.
+No BIOS is waiting to be flashed.
+The new BIOS is in /boot/firmware/bios.bin, ready to flash. To flash it:
+    sudo flash /boot/firmware/bios.bin

@@ -410,7 +410,9 @@ namespace dragon
 		l_check(m_sharedWritable, "The machine can change it");
 		sharing.row("", m_sharedWritable, 380);
 		sharing.heading("Programs");
-		sharing.row("Host calls", m_hostServices, 0, "This computer's programs the machine may use, separated by commas: dsc (DragonOS's dsc is then this one), dtools (libimg's pictures). Empty: none.");
+		sharing.row("Host calls", m_hostServices, 0, "This computer's programs the machine may use, separated by commas: dsc (DragonOS's dsc is then this one), dtools (libimg's pictures, DragonOS's flash). Empty: none.");
+		l_check(m_flashBios, "The machine can flash its BIOS");
+		sharing.row("", m_flashBios, 380, "DragonOS's flash (through dtools) replaces the machine's BIOS file when it starts again; the old one is kept as .old. Only for a machine with a BIOS file of its own (General).");
 	}
 
 	void SettingsWindow::openFor(const String& path, eSettingsPage page)
@@ -506,6 +508,7 @@ namespace dragon
 		for (const auto& service : s.hostServices)
 			services.add(services == "" ? "" : ", ").add(service);
 		m_hostServices.setText(services);
+		m_flashBios.setChecked(s.hostFlashBios);
 
 		m_bootCMOS = m_file.resolve(s.cmos);
 		stdvec<u8> cmos;
@@ -604,6 +607,7 @@ namespace dragon
 			return l_wrong(eSettingsPage::Sharing, "Which folder is shared?");
 		s.sharedFolder = m_share.isChecked() ? m_sharedFolder.getText().new_trim() : String("");
 		s.sharedFolderWritable = m_sharedWritable.isChecked();
+		s.hostFlashBios = m_flashBios.isChecked();
 		s.hostServices.clear();
 		std::string service;
 		for (const char c : m_hostServices.getText().cpp_str() + ",")

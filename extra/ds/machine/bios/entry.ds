@@ -17,6 +17,56 @@ sub __assert_fail(var file: string, var line: u32, var condition: string, var me
 	dr::assert_fail_halt(file, line, condition, message);
 }
 
+sub flash_progress_bar() {
+	var rng: std::rand::RandomGenerator<std::rand::engine::Sfc32>(dr::random_get_entropy());
+
+	var cols: u32 = *cast<u32*>(dr::CMOSRegisters.ScreenColumns);
+	const spacing = 10;
+	const y = 10;
+	const steps = 30;
+	const space = cols - (spacing * 2);
+	const rem = space % steps;
+	const width = space - rem;
+	const step_width = (width / steps) - 1;
+
+	for (var i: i32 = 0; i < y; i++)
+		dr::TextSingle::new_line();
+	for (var i: i32 = 0; i < spacing; i++)
+		dr::TextSingle::print(' ');
+
+	dr::TextSingle::print("Flashing new BIOS...");
+	dr::TextSingle::new_line();
+	for (var i: i32 = 0; i < spacing; i++)
+		dr::TextSingle::print(' ');
+	for (var i: i32 = 0; i < steps; i++)
+	{
+		dr::raise_interrupt(0x30, INT30_INVERT_COLORS_TEXT_SINGLE);
+		for (var j: i32 = 0; j < step_width; j++)
+			dr::TextSingle::print(' ');
+		dr::raise_interrupt(0x30, INT30_INVERT_COLORS_TEXT_SINGLE);
+		dr::TextSingle::print(' ');
+		dr::time_sleep(rng.get_u32(700, 2000));
+	}
+
+	dr::time_sleep(rng.get_u32(1500, 3000));
+	dr::TextSingle::clear_screen();
+	dr::time_sleep(rng.get_u32(2000, 3000));
+}
+
+// The flash screen, after a flash (the runtime says so in the CMOS: dtools bios-flash staged it, and
+// --no-screen leaves it out): in blue and yellow, as the BIOS updaters of old, then the usual colors
+// again (0: the CMOS's, or the machine file's).
+const FlashForeground: u32 = 0xFFFF55FF;
+const FlashBackground: u32 = 0x0000AAFF;
+sub show_flash_screen() {
+	*cast<u32*>(dr::VGARegisters.SingleColorForeground) = FlashForeground;
+	*cast<u32*>(dr::VGARegisters.SingleColorBackground) = FlashBackground;
+	dr::TextSingle::clear_screen();
+	flash_progress_bar();
+	*cast<u32*>(dr::VGARegisters.SingleColorForeground) = 0;
+	*cast<u32*>(dr::VGARegisters.SingleColorBackground) = 0;
+}
+
 sub main() {
 	*cast<u8*>(dr::VGARegisters.VideoMode) = dr::VGAVideoModes.TextSingleColor;
 	dr::enable_interrupts();
@@ -25,6 +75,9 @@ sub main() {
 	// dr::set_interrupt_user_callable).
 	dr::set_interrupt_vector_entry(0x20, &__int_20_handler, true);
 	dr::set_interrupt_vector_entry(0x30, &__int_30_handler, true);
+
+	if (*cast<u8*>(dr::CMOSRegisters.BiosFlash) == dr::BiosFlashStates.Flashed)
+		show_flash_screen();
 
 	var stack_size: u32 = dr::read_cmos(dr::CMOSRegisters.StackSize);
 	var heap_size: u32 = 4*1024*1024;

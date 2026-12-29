@@ -236,7 +236,10 @@ namespace dragon
 
 		machine.text("name", config.name);
 		if (machine.find("bios") != nullptr)
+		{
 			machine.path("bios", folder, config.bios_path, true);
+			config.bios_own = true;
+		}
 		else
 		{
 			config.bios_path = AppPaths::defaultBIOS();
@@ -353,7 +356,8 @@ namespace dragon
 			shared.boolean("writable", config.shared_folder_writable);
 		}
 
-		const Section hostCall = machine.section("host_call", { "services" });
+		const Section hostCall = machine.section("host_call", { "services", "flash_bios" });
+		hostCall.boolean("flash_bios", config.host_flash_bios);
 		hostCall.array("services", [&](const json& value, const std::string& name) {
 			const std::string service = (value.is_string() ? value.get<std::string>() : "");
 			if (!hostcall::isServiceName(service))

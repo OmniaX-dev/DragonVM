@@ -68,7 +68,9 @@
 
 	// Programs of this computer (next to dvm) that DragonOS's programs may use: with dsc, DragonOS's
 	// /bin/dsc compiles there, with DragonOS's files. Only these names; the guest can't name a path.
-	"host_call": { "services": ["dsc", "dtools"] }
+	// flash_bios: DragonOS's flash (through dtools) may put a new BIOS in "bios" above, which happens
+	// when the machine starts again (the one before it stays as bios.bin.old).
+	"host_call": { "services": ["dsc", "dtools"], "flash_bios": true }
 
 	// A folder of this computer that DragonOS sees as /mnt/host. Without "writable" it can only read.
 	// (Not a folder in bin/: "./build release" deletes that. From bin/config, this is next to bin/.)
