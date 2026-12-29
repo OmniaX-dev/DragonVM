@@ -5902,12 +5902,12 @@ Partitions count from 1. All paths are absolute.
 | `info` | The superblock and the layout |
 | `ls [-l] [path]`, `tree [path]`, `stat <path>` | |
 | `cat <path>` | Prints a file |
-| `put [-r] <host path> <path>` | Copies a file in (`-r`: a directory). A new file is `0644`, a program (DRX) `0755` |
+| `put [-r] [--owner uid:gid] [--mode octal] <host path> <path>` | Copies a file in (`-r`: a directory). A new file is `0644`, a program (DRX) `0755`, and root's (`0:0`). `--owner` and `--mode` give it, and with `-r` everything in it, others: `--mode 4755` for a setuid program |
 | `get <path> <host file>` | Copies a file out |
 | `mkdir [-p] <path>`, `rm <path>`, `rmdir <path>` | |
 | `mv <from> <to>` | The destination must not exist |
 | `ln <existing> <new>` | Another name for the same file |
-| `chmod <octal> <path>`, `chown <uid:gid> <path>` | |
+| `chmod <octal> <path>`, `chown <uid:gid> <path>` | `ls -l` shows setuid and setgid as `s`, sticky as `t` (`S`, `T` without the x under them) |
 | `install-kernel <kernel.bin> [path]` | Puts a kernel at `/boot/kernel0`, and marks the partition as bootable |
 | `resize [bytes]` | Makes the file system as large as its partition, or smaller |
 | `fsck` | Checks it. Changes nothing |
@@ -6349,9 +6349,9 @@ All under `extra/ds/dragon-os`:
 Everything the kernel does afterwards is an answer to an interrupt.
 
 ::: dinit
-The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH` and `HOME`), finishes an [interrupted update](#arc/if-the-machine-is-closed-in-the-middle) if there is one, mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), goes to `/home`, and starts the [shell](#os-shell) in the foreground. If the shell ends, it starts a new one. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to.
+The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH`, and `HOME` as `/root`), finishes an [interrupted update](#arc/if-the-machine-is-closed-in-the-middle) if there is one, mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), and starts [`login`](#os-users/logging-in) in the foreground, as root: the first time with `--auto`, which logs in `/etc/login.cfg`'s `AUTOLOGIN` user without asking. When login ends (its user typed `exit`), it starts a new one, which asks. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to. Without `/bin/login` it starts the [shell](#os-shell) instead, as root (dinit 0.2.0; the ones before always started the shell).
 
-Which program it starts is the constant `PROGRAM` in `extra/ds/user_programs/dinit/main.ds`.
+Which programs these are is the constants `PROGRAM` and `FALLBACK` in `extra/ds/user_programs/dinit/main.ds`.
 
 dinit must not end: it's the parent of processes that lost theirs, and the kernel panics without it.
 :::
@@ -6391,18 +6391,19 @@ Start the machine from the live image, with the disk for the system as another o
 
 Then it shows what it's going to do. Nothing is changed before you type `yes`.
 
-The disk gets a partition of 1 MiB for the list of boot loaders (`/init/boot.cfg`), and one with all the rest for the system. If the disk has an init partition already, that one is used. If you choose a partition and there's no room for another one, the system's own is the init partition too. Then `install` makes the new system's [Drake menu](#vm-boot/what-drake-does) (`drake -u`), which has all the systems on the disks, and puts the new system's Drake first in `/init/boot.cfg` (`drake -i`), before the boot loaders that were there. `/home` starts empty, and `/etc/fstab` has no lines. The new system can only be started when everything is on it, so a machine never starts half a system.
+The disk gets a partition of 1 MiB for the list of boot loaders (`/init/boot.cfg`), and one with all the rest for the system. If the disk has an init partition already, that one is used. If you choose a partition and there's no room for another one, the system's own is the init partition too. Then `install` makes the new system's [Drake menu](#vm-boot/what-drake-does) (`drake -u`), which has all the systems on the disks, and puts the new system's Drake first in `/init/boot.cfg` (`drake -i`), before the boot loaders that were there. `install` asks for the first user too: a name, a full name and a password (typed twice). The user gets a home in `/home/<name>`, is in the groups `users` and `sudo` (so may use [`sudo`](#os-users/sudo)), and is logged in at the start if you say so (`AUTOLOGIN`). Root has no password: its account is locked, and `sudo` is the way to it. Apart from that user, `/home` starts empty, and `/etc/fstab` has no lines. `install` itself needs root: `sudo install`. The new system can only be started when everything is on it, so a machine never starts half a system.
 
 `install` works from an installed system too: it puts a copy of the system on another disk, or next to the running one on the same disk, without `/home`, `/etc`, or what other programs put outside of `/boot`, `/bin`, `/lib` and `/share`. The new system has the same repositories for [`arc`](#arc).
 
-The new system doesn't have `install` itself. `arc -i install` gets it.
+The new system doesn't have `install` itself. `sudo arc -i install` gets it.
 
 For scripts, `install -y disk0 [name]` takes the whole disk without a question, and `install -y disk0p2 [name]` that partition.
 
 ## What's different from an installed system
 
 - Nothing on it can be changed, `/etc` and `/bin` included.
-- `/home` is in the memory ([`ram`](#os-vfs/mounts)). Programs can write there as always, but it's all gone when the machine is closed. To keep something, copy it to the [shared folder](#vm-shared), or to a disk.
+- `/home` and `/root` are in the memory ([`ram`](#os-vfs/mounts)). Programs can write there as always, but it's all gone when the machine is closed. To keep something, copy it to the [shared folder](#vm-shared), or to a disk.
+- It has no users but root, whom [`login`](#os-users/logging-in) logs in at the start (`AUTOLOGIN=root`, the kernel package's `/etc/login.cfg`).
 - `/mnt/disk` is there to [mount](#os-list/mounting) a disk at, because no directories can be made in `/mnt`. `/home` is a good place for more of them.
 
 ## What's on it
@@ -6414,7 +6415,7 @@ The list has one package name a line, and `#` for comments. A program in `extra/
 | Partition | Label | |
 |---|---|---|
 | 1 | `DragonOS Live Boot` | `/init/boot.cfg`, which names the Drake of partition 2 |
-| 2 | `DragonOS Live` | The system, with Drake in `/boot/drake` and no `menu.cfg`: Drake finds the systems on the disks by itself. `/etc/fstab` has the line `ram /home`, and `/etc/welcome` the text that dinit shows at the start |
+| 2 | `DragonOS Live` | The system, with Drake in `/boot/drake` and no `menu.cfg`: Drake finds the systems on the disks by itself. `/etc/fstab` has the lines `ram /home` and `ram /root`, and `/etc/welcome` the text that dinit shows at the start. The files get the modes of their packages' [`mode`](#arc-make/the-description) lines |
 
 ::: Options
 `other/make_live_image.sh [--no-build] [output]`. `--no-build` takes what is already compiled in `bin/ds-out/release`.
@@ -7012,6 +7013,118 @@ A background process may compute, use files and the network, and print to the te
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="os-users" data-group="DragonOS" data-title="Users, login and sudo">
+DragonOS has users and groups, as Unix does, since kernel 0.13.0. Each process runs as a user, and the kernel checks what it may read, write and run. Root (uid 0) may do anything. The others change only their own files, and use `sudo` for the rest.
+
+```sh
+dragon /home/dragon > whoami
+dragon
+dragon /home/dragon > id
+uid=1000(dragon) gid=1000(dragon) groups=10(sudo),100(users)
+dragon /home/dragon > arc -i snake
+arc: only root changes the packages: sudo arc ...
+dragon /home/dragon > sudo arc -i snake
+[sudo] password for dragon: ******
+```
+
+The shell's prompt starts with who you are, and ends with `#` instead of `>` for root.
+
+## Logging in
+
+[dinit](#os-boot/dinit) starts `/bin/login`, as root. Login reads `/etc/login.cfg`:
+
+```text
+# /etc/login.cfg
+AUTOLOGIN=dragon        # logged in at the start, without a password (off: login asks)
+#PROGRAM=/bin/wingsh    # what a user gets, instead of their shell in /etc/passwd
+```
+
+At the start, the `AUTOLOGIN` user is logged in without a question. Otherwise login asks for a name and a password, with a `*` for each character typed. A wrong one makes it wait a moment. Then login becomes the user, goes to their home, sets `HOME`, `USER`, `LOGNAME` and `SHELL`, and runs their shell. When it ends (`exit`), dinit starts login again, and that one asks: that's how you change users.
+
+| | |
+|---|---|
+| `login` | Asks |
+| `login --auto` | `AUTOLOGIN`, if it names a user. Otherwise it asks |
+
+## sudo
+
+A command as root, for a user that `/etc/sudoers` names. It asks for **your** password, not root's.
+
+```sh
+sudo arc -U                 # as root
+sudo -u dragon id           # as another user
+sudo -s                     # root's shell
+echo "$PW" | sudo -S ls     # the password from stdin's first line, for scripts
+sudo -k                     # ask again next time
+```
+
+After a right password, it isn't asked again for 5 minutes, until `sudo -k` or the machine starts again. Three wrong ones and sudo gives up. The command keeps the working directory and the environment, but `HOME`, `USER`, `LOGNAME` and `SHELL` are the other user's. Ctrl+F1 [suspends](#os-jobs) the command and sudo with it, and `fg` brings both back.
+
+```text
+# /etc/sudoers
+group sudo              # the members of the group sudo
+user dragon nopasswd    # dragon, without a password
+```
+
+`su` is the other way to root: `su [-] [user]`, with **that** user's password (root types none). `-` (or `-l`) also goes to their home, `-c "command"` runs one command through their shell, and `-S` reads the password from stdin. Root's account is locked on an installed system, so `su` doesn't get you there, but `sudo su` does.
+
+## The user tool
+
+One program for the users. Looking is anyone's; changing them is root's: `sudo user ...`.
+
+| | |
+|---|---|
+| `user list` | Every user |
+| `user info [name]` | One: its ids, groups, home and shell, and (for root) whether it has a password. Without a name: you |
+| `user add <name>` | A new user, then its password, asked twice. It gets the next free uid from 1000 and a group of its own with the same number, is in the group `users`, and has a home in `/home/<name>` (`0700`, its own). `--full "Full Name"`, `--uid 1005`, `--sudo` (in the group `sudo`), `--home <dir>`, `--shell <path>`, `--no-password` (locked until it gets one) |
+| `user remove <name> [--home]` | Its lines in `/etc`, its own group if nobody else is in it, and with `--home` its home |
+| `user password <name> [--none \| --lock]` | A new password (asked twice), none (an empty one logs in), or locked (it can't log in with one) |
+| `user groups <name> [+group] [-group] ...` | Its groups, or into and out of them: `user groups dragon +sudo` |
+| `user autologin <name> \| off` | Who `/etc/login.cfg` logs in at the start |
+
+`-S` reads the passwords from stdin instead of the keyboard, a line each. `passwd` is the short way to change your own: it asks for the old one first (root: for anybody's, without the old one).
+
+## The files in /etc
+
+Lines with fields separated by `:`. Lines that start with `#` are comments. All but `/etc/shadow` are anyone's to read; only root changes them.
+
+| File | A line | |
+|---|---|---|
+| `/etc/passwd` | `name:uid:gid:full name:home:shell` | The users. `root:0:0:Root:/root:/bin/wingsh` |
+| `/etc/group` | `name:gid:member,member` | The groups. A user's own group (its gid in passwd) needs no members |
+| `/etc/shadow` | `name:password` | Root's only (`0600`). The password is `sha256$1000$<salt>$<hash>`: 1000 rounds of SHA-256 with a random salt, about a second to check at 5.8 MHz. Empty: no password. `!`: locked. A user without a line can't log in with a password |
+| `/etc/sudoers` | `user <name> [nopasswd]`, `group <name> [nopasswd]` | Who may use `sudo` |
+| `/etc/login.cfg` | `NAME=value` | `AUTOLOGIN` and `PROGRAM` |
+
+The kernel package brings all but `/etc/shadow`, with root as the only user, locked, and `AUTOLOGIN=root`. An `/etc` file that was changed is never replaced by [arc](#arc). [`install`](#os-live/installing) adds the first user, and the build adds `dragon` to the test machine's disk ([below](#os-users/on-the-test-machine)).
+
+Users from 1000 up are people. A user's home is `/home/<name>`, root's is `/root`, and their settings are in `config` there: `~/config/wingsh/config.w`, `~/config/hydra/settings.txt`.
+
+## Permissions
+
+What a process may do with a file depends on who it is: its **effective** uid and gid, and up to 8 other groups. The file's owner gets the first three bits (`rwx`), a member of its group the next three, everybody else the last three. Root may do anything, but runs only a file with an x somewhere.
+
+- A file needs `r` to be read, `w` to be written, `x` to be run. A program may run without `r` (`0711`); a `#!` script needs it.
+- A path needs an `x` on each directory along it, the ones above a mounted disk included. Making, removing and renaming something needs a `w` and `x` on its directory.
+- What a process makes is its own, with `0666` (a directory `0777`) less its **umask**, `022` to start with: `0644` and `0755`.
+- **setuid** (`4000`) and **setgid** (`2000`) programs run as their file's owner and group: `sudo`, `su` and `passwd` are setuid root (`-rwsr-xr-x`). The **real** ids stay who started it.
+- A setgid directory gives what is made in it its group. In a sticky one (`1000`, `drwxrwxrwt`) only a file's owner removes or renames it.
+- Only the owner (or root) changes permissions. Only root changes owners, and a file that changes hands loses setuid and setgid.
+- `kill` and `stop` work on your own processes only; `resume` on any you started.
+- [`Mount`, `Unmount`, `Restart`](#os-calls) and the disk calls are root's.
+- The [shared folder](#vm-shared)'s files look like the caller's own, and are never setuid: the host decides there.
+
+The error is `FsErrors.Denied` (−15), and `NotPermitted` for what only root does.
+
+## On the test machine
+
+The build gives the test machine's disk a user `dragon` (uid and gid 1000), with no password, in the groups `sudo` and `users`, logged in at the start: `sudo` takes an empty password (Return). Another name: `cmake -DDS_DISK_USER=me bin`. The user is only added if it isn't there, so what you changed on the disk stays.
+
+::: How a process becomes a user
+login, sudo and su all do it the same way (`extra/ds/user_programs/common/session.ds`), as root: `std::users::set_groups` with the groups that `/etc/group` lists the user in, then `set_ids(uid, gid)`, which changes the real and the effective ids. From then on the process can't go back. Then they spawn the program, which inherits all of it, and wait. Spawn copies the ids, the groups and the umask to each child, and the setuid bit of the program changes only the effective ones.
+:::
+</script>
+
 <script type="text/x-dsdoc" data-part="os" data-id="os-syscalls" data-group="System calls" data-title="How a system call works">
 A system call is how a program asks the kernel for something it can't do itself. You'll normally use the [libstd](#std-overview), whose subs are thin wrappers with proper types. This section is for when you want to know what's below, write a language runtime of your own, or add a call.
 
@@ -7089,6 +7202,7 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x010E` | `SetIds` | uid, gid (`KeepId`: as it is) | 0. Root may give itself any; anyone else only its own real or effective ones (`NotPermitted`) | `users::set_ids` |
 | `0x010F` | `SetGroups` | `u16` gids, how many (at most 8) | 0. Root only | `users::set_groups` |
 | `0x0110` | `SetUmask` | the mask | the old one | `users::set_umask` |
+| `0x0111` | `ProcessIds` | pid, `Ids*` | 0: another process's ids, as `GetIds` gives its own (anyone may look). Since kernel 0.13.0 | `users::process_ids` |
 
 ::: Spawn's flags
 | Bits | `std::SpawnFlags` | |
@@ -7511,9 +7625,12 @@ while (running) {
 <script type="text/x-dsdoc" data-part="os" data-id="os-list" data-group="Programs" data-title="The programs there are">
 | | |
 |---|---|
-| `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs the shell |
+| `/boot/dinit` | [The first process](#os-boot/dinit). Owns the screen, and runs `login` |
+| `/bin/login`, `/bin/sudo`, `/bin/su`, `/bin/user`, `/bin/passwd` | Who uses the system, and commands as root: [Users, login and sudo](#os-users) |
+| `/bin/id`, `/bin/whoami` | Who you are: `id` with the uid, the gid and the groups (`id dragon`: a user's), `-u`, `-g`, `-n` for one of them. `whoami` the name. Under [`sudo`](#os-users/sudo), `root` |
+| `/bin/chown`, `/bin/chgrp` | Who owns files: `chown [-R] <user>[:<group>] <path>...`, `chgrp [-R] <group> <path>...`, names or numbers. Root only (`sudo chown ...`). A file that changes hands loses setuid and setgid |
 | `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)`, and a [language](#os-wingsh) for scripts |
-| `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
+| `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, owner, group, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
 | `/bin/touch` | Makes empty files: `touch <file>...`. A file or directory that's there already only gets the current date |
@@ -7532,7 +7649,7 @@ while (running) {
 | `/bin/infofetch` | The system and the machine next to a logo, as fastfetch: [infofetch](#os-list/infofetch) |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
 | `/bin/ln` | Gives a file a second name: `ln <file>... <to>`. These are hard links: [DFS](#dfs) has no symbolic ones |
-| `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. DragonOS keeps the permissions, but doesn't enforce them |
+| `/bin/chmod` | Changes permissions: `chmod [-R] <mode> <path>...`. The mode is a number (`755`), or changes like `+x` and `u=rw,go-w`. `-R`: also everything in the directories. A fourth digit first is setuid (4), setgid (2) and sticky (1): `chmod 4755`. Only a file's owner, or root, changes them. [The rules](#os-users/permissions) |
 | `/bin/tar` | Puts many files in one, also compressed: [Archives](#os-list/archives) |
 | `/bin/fetch` | Downloads files: `fetch <url>...`. `-O file` chooses the name (`-`: stdout), `-P directory` the place, `-q` says nothing but errors. A good example of `std::net` and `std::err` |
 | `/bin/ping` | Whether a web server answers, and how fast: `ping [-c count] [-i milliseconds] <host>`. It sends HTTP requests, not ICMP echoes, because HTTP is all the [network card](#vm-network) does |
@@ -7706,7 +7823,7 @@ What the machine is doing, on the whole screen: a bar for each core, for the mem
 | Space | Pauses |
 | `q`, Escape | The end |
 
-A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads, `video` the GPU or the next redraw (in the [pixel mode](#os-ioctl/pixels)).
+A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `USER` is who it runs as (its effective uid: `root` for a [`sudo`](#os-users/sudo) command), from kernel 0.13.0. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads, `video` the GPU or the next redraw (in the [pixel mode](#os-ioctl/pixels)).
 
 `top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
 
@@ -7715,14 +7832,14 @@ A process's `CPU%` is of one core, so all of them together can reach 100% for ea
 The system and the machine, next to a logo in the colors of fire, as fastfetch shows Linux:
 
 ```sh
-infofetch                   # with /home/config/infofetch/logo.txt, or the package's dragon
+infofetch                   # with ~/config/infofetch/logo.txt, or the package's dragon
 infofetch mylogo.txt        # another logo: any text file
 infofetch -n                # without it
 ```
 
 | Group | Lines | From |
 |---|---|---|
-| `root@dragonvm` | | `$USER` (`root` without it), and the first line of `/etc/hostname` (`dragonvm` without it) |
+| `dragon@dragonvm` | | The name of the user who runs it (its real uid, so `sudo infofetch` still says yours), and the first line of `/etc/hostname` (`dragonvm` without it) |
 | OS | Kernel, Packages, Shell, Age | [`/dev/version`](#os-vfs/devices), `/arc/installed` (with how many were [built here](#arc/building-from-source)), when `/` was made |
 | Init | Boot Loader, Firmware, Processes, Libraries, Uptime | The versions of `drake`, `bios` and `dinit` in `/arc/installed`, `std::sys_info` |
 | PC | CPU, Memory, Disk (/), each disk, Display, GPU | [`/dev/cpu`](#os-vfs/dev-cpu), `std::sys_info`, `std::fs::stat_fs`, `std::disk::list`, `/dev/video` (and its [`GetPixelInfo`](#os-ioctl/pixels): "None" on a machine without a [GPU](#vm-gpu)) |
@@ -7825,7 +7942,7 @@ While hydra asks for a path, Return saves and Escape cancels. It asks before rep
 
 ## The settings of hydra
 
-hydra reads them when it starts, from `config/hydra/settings.txt` in the `HOME` directory: `/home/config/hydra/settings.txt`. There's one on each line, and a line that starts with `#` is a comment. Without the file, or for what isn't in it, the defaults count.
+hydra reads them when it starts, from `config/hydra/settings.txt` in the `HOME` directory: `/home/dragon/config/hydra/settings.txt` for the user `dragon`. There's one on each line, and a line that starts with `#` is a comment. Without the file, or for what isn't in it, the defaults count.
 
 ```
 # hydra's settings
@@ -7836,7 +7953,7 @@ line_numbers = false
 |---|---|---|
 | `line_numbers` | `true` | The number of each line, before it |
 | `syntax` | `true` | Colors for code, from the file's extension: [lumen](#lib-lumen)'s language files. A file it has no language for stays as it was |
-| `colors` | `dark` | lumen's color scheme: `dark`, `light`, `green`, or one of yours in `/home/config/lumen/schemes` |
+| `colors` | `dark` | lumen's color scheme: `dark`, `light`, `green`, or one of yours in `~/config/lumen/schemes` (in `HOME`) |
 
 `:set name=value` changes one until hydra ends, and doesn't write to the file. If something in the file is wrong, hydra skips it and says which line it is.
 
@@ -7905,8 +8022,8 @@ arguments = a b         for it
 A folder with a `source.txt`, or one below it, builds as [`arc`](#arc/building-from-source) would build the package: F5 and F7 run its `build:` lines, one after the other, with the options that are on by default (`-D WRAP`), and F5 doesn't run anything after them. They run from the folder that its paths start from, so in `extra/ds/dragon-os` (`install: dragon-os`) they run in `extra/ds`, and Enter on an error still opens its file. [`arc -g`](#arc/looking) puts the index's description at the top of what it unpacks as `source.txt`, so this works for every package:
 
 ```sh
-arc -g kernel /home
-phoenix /home/kernel-0.9.0-1        # F7: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
+arc -g kernel $HOME
+phoenix $HOME/kernel-0.9.0-1        # F7: dsc dragon-os/main.ds -o kernel.bin --arch dragon1
 ```
 
 That's the way to build the kernel, Drake and the BIOS in Phoenix: its own default, `-O --dynamic`, is for programs, and they [refuse](#tc-dsc/what-the-compiler-predefines) `--dynamic`. A `phoenix.proj` in the same folder, or closer, comes first.
@@ -7961,10 +8078,10 @@ A file whose first line is `#!/bin/wingsh` is a [script](#os-processes/scripts):
 
 ## The config file
 
-Before its first prompt, a shell that you type into runs `$HOME/config/wingsh/config.w` (`/home/config/wingsh/config.w`): commands, one a line, as if you had typed them. If it isn't there, the shell makes it, with its folders, and with one line: `alias less cat`. `wingsh <file>` doesn't run it.
+Before its first prompt, a shell that you type into runs `$HOME/config/wingsh/config.w` (`/home/dragon/config/wingsh/config.w` for the user `dragon`): commands, one a line, as if you had typed them. If it isn't there, the shell makes it, with its folders, and with one line: `alias less cat`. `wingsh <file>` doesn't run it.
 
 ```text
-# /home/config/wingsh/config.w
+# /home/dragon/config/wingsh/config.w
 set PATH=/bin:/home/bin
 set WINGSH_DISABLE_WELCOME=1      # no "type help for the commands."
 alias less cat
@@ -8651,6 +8768,8 @@ DragonOS knows one repository from the start, `https://repo.dragonvm.org`, and y
 
 `arc` shows what will change before it asks. It doesn't remove `kernel`, `drake`, `arc`, `dinit` and `wingsh`, or the libraries they need.
 
+Everything that changes what's installed, or the repositories, needs root: `sudo arc -i snake`. Searching and looking (`-s`, `-l`, `-q` and the like) is anyone's, and so is `-g`, whose files are then yours.
+
 ## The kernel
 
 The kernel is the package `kernel`, and `arc -U` updates it like the others. The new one is used from the next start on. The old one isn't removed, so if the new one doesn't work, you can [go back to it](#vm-boot/what-drake-does).
@@ -8677,7 +8796,7 @@ arc -i kernel=0.1.0         # back to an older one, also as the one Drake starts
 | `-f`, `--files [name...]` | Its files |
 | `-o`, `--owner path...` | Which package a file belongs to |
 | `-c`, `--check [name...]` | Whether the files are still what was installed, and whether everything they need is there |
-| `-g`, `--get-source name [folder]` | Only unpacks its source package, into `folder/name-version` (`.` if you leave it out), and shows how it's built. The index's description of it is at the top, as `source.txt`: [Phoenix](#os-list/a-source-package-s-folder) builds the folder with it |
+| `-g`, `--get-source name [folder]` | Only unpacks its source package, into `folder/name-version` (`.` if you leave it out), and shows how it's built. No `sudo`: the files are yours. The index's description of it is at the top, as `source.txt`: [Phoenix](#os-list/a-source-package-s-folder) builds the folder with it |
 
 ## Building from source
 
@@ -8787,6 +8906,7 @@ install: levels -> /share/snake/levels
 | `install` | What's in it, as often as you like: a file or a folder here, `->`, and its place in DragonOS. The path here starts from `--from`, or else from the description's folder |
 | `config` | Not for `group`: its settings outside `/etc`, separated by commas. [`arc`](#arc) never replaces or removes one that was changed, as with those in `/etc` |
 | `after` | Not for `group`: a command that `arc` runs when the package was installed or updated, after all files are in place (`drake -q -u`). A program in `/bin` with its arguments, separated by spaces. The same command runs once, also when several packages have it |
+| `mode` | Not for `group`: a file's permissions, as often as you like: its place in DragonOS and an octal number, `mode: /bin/sudo 4755` (setuid root). Without it a program is `0755`, anything else `0644`, and all of it is root's. A source package keeps it, and `arc` gives the built file that mode |
 | `source` | Only for `binary`: `no`, and it gets no [source package](#arc-make/source-packages) |
 | `linking` | Only for `binary`: `static` for programs that have their libraries built in (`arc` and `dinit`). Its source package builds them without `--dynamic` |
 | `members` | Only for `group`: the packages it stands for |
@@ -10518,7 +10638,7 @@ std::wait(pid, code);
 | `wait(pid)`, `wait(pid, code)` | Until it ends. −1: any child. Returns the pid |
 | `wait(pid, code, stopped)` | Also returns when it's [suspended](#os-jobs) |
 | `exit(code)` | Ends the program at once, as `main` returning `code` would: all of its threads, from whichever calls it. Since libstd 0.10.0 |
-| `kill(pid, code)`, `stop(pid)`, `resume(pid)` | Itself and its descendants only |
+| `kill(pid, code)`, `stop(pid)`, `resume(pid)` | Itself and its descendants only; `kill` and `stop` also only those of its own user (root: any), so a program can't end what it started with [`sudo`](#os-users/sudo). `resume` works for any descendant, as `fg` needs |
 | `get_pid()`, `get_parent_pid()` | |
 | `sleep(ms)`, `yield()` | Let the others run |
 | `sys_info(info)` | Memory, uptime, number of processes |
@@ -10640,6 +10760,43 @@ All the variables of a process together have at most 4096 bytes (`std::env::MaxS
 ::: In the kernel
 The kernel keeps them as one block: the texts `NAME=value` one after another, each with a 0 at its end, in a page of their own. `Spawn` copies it for the child. `GetEnv` and `SetEnv` ([system calls](#os-calls)) read and replace the whole block, and `std::env` does the rest. The kernel's part is `dragon-os/sched/env.ds`.
 :::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="std-users" data-group="libstd" data-title="Users and groups">
+Who a process is, and the system's [users and groups](#os-users), from `/etc`. Since libstd 0.13.0, for kernel 0.13.0.
+
+```ds
+var me: std::users::User;
+if (std::users::find_user_by_id(std::users::uid(), me) == std::Ok)
+    std::out.print("hello, ").println(me.name);
+
+var password: std::String;
+std::users::read_password("Password: ", password);              // a * for each character
+if (std::users::check_password("dragon", password) == std::Ok)   // (root only: /etc/shadow)
+    ...
+```
+
+| | |
+|---|---|
+| `ids(out)` | A `std::Ids`: `uid`, `gid` (the real ones), `euid`, `egid` (the effective ones, what permissions are checked with), `umask`, `group_count` and `groups` |
+| `process_ids(pid, out)` | The same for another process |
+| `uid()`, `gid()`, `euid()`, `egid()`, `umask()`, `is_root()` | One of them. `is_root` is about the effective uid |
+| `groups(out)` | The other groups, in a `Vector<u32>` |
+| `set_ids(uid, gid)` | Becomes another user: both the real and the effective ids. Root may give itself any; anyone else only its own real or effective ones. `std::KeepId` keeps one as it is |
+| `set_groups(gids)` | The other groups, at most 8 (`std::MaxGroups`). Root only |
+| `set_umask(mask)` | Returns the old one |
+| `find_user(name, out)`, `find_user_by_id(uid, out)` | A `User` from `/etc/passwd`: `name`, `uid`, `gid`, `full_name`, `home`, `shell`. `FsErrors.NotFound` if there's none |
+| `find_group(name, out)`, `find_group_by_id(gid, out)` | A `Group` from `/etc/group`: `name`, `gid`, `members`, and `has(name)` |
+| `all_users(out)`, `all_groups(out)` | All of them |
+| `member_of(name, out)` | The gids of the groups in `/etc/group` that list a user as a member (what login gives `set_groups`; the user's own gid is `set_ids`') |
+| `hash_password(password, out)` | A text for `/etc/shadow`: `sha256$1000$<salt>$<hash>`, with a random salt |
+| `password_matches(stored, password)` | Whether a password is that one. An empty `stored` takes an empty password; `!` none |
+| `check_password(name, password)` | The same, with the user's line in `/etc/shadow`: `Ok`, or `Denied` |
+| `read_password(prompt, out)` | Reads a password from the keyboard, with a `*` for each character. `EndOfFile` for Escape |
+| `may_sudo(name, nopasswd)` | Whether `/etc/sudoers` lets a user use `sudo`, and whether without a password |
+| `read_login_config(out)` | `/etc/login.cfg` as a `LoginConfig`: `autologin`, `program`, and `program_for(user)` |
+
+`std::fs::set_owner(path, uid, gid)` changes who owns a file (root only), and `std::fs::SpecialPermissions` has `SetUid`, `SetGid` and `Sticky`.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="std-input" data-group="libstd" data-title="The keyboard and the mouse">

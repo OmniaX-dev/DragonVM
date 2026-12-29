@@ -84,10 +84,13 @@ struct Info {
 		var sys: std::SysInfo;
 		var have_sys: bool = std::sys_info(sys) >= 0;
 
-		// user@host (the key is the user, the value the host)
+		// user@host (the key is the user, the value the host): who runs it (the real uid's name in /etc/passwd)
 		var user: std::String;
-		if (not std::env::get("USER", user) or user.empty())
-			user = "root";
+		var who: std::users::User;
+		if (std::users::find_user_by_id(std::users::uid(), who) == std::Ok)
+			user = who.name;
+		else if (not std::env::get("USER", user) or user.empty())
+			user.add(std::users::uid());
 		var host: std::String = first_line("/etc/hostname");
 		if (host.empty())
 			host = "dragonvm";

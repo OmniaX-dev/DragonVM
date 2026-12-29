@@ -9,9 +9,20 @@
 kernel
 drake
 dinit
+login
 libcore
 libstd
 lumen
+
+# Users
+sudo
+su
+user
+passwd
+id
+whoami
+chown
+chgrp
 
 # The shell, and tools for the system
 wingsh

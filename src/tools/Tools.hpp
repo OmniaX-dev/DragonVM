@@ -46,6 +46,7 @@ namespace dragon
 			static i32 dfs_tree(dfs::Volume* vol, const String& path);
 			static i32 dfs_cat(dfs::Volume* vol, const String& path);
 			static i32 dfs_put(dfs::Volume* vol, const String& hostPath, const String& path, bool recursive);
+			static i32 dfs_set_owner_mode(dfs::Volume* vol, const String& path, i32 uid, i32 gid, i32 mode, bool recursive);
 			static i32 dfs_put_file(dfs::Volume* vol, const String& hostPath, const String& path);
 			static i32 dfs_write_data(dfs::Volume* vol, const stdvec<u8>& data, const String& path);
 			static i32 dfs_resize(dfs::Volume* vol, const dfs::Device& dev, u64 partitionSize, const stdvec<String>& args);

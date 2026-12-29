@@ -1,5 +1,5 @@
 // Users and permissions in the running DragonOS (kernel 0.13.0): run_tests.sh puts this program in
-// /home/test/users.drx. Root makes the files in /home/test/u and checks std::users with /etc's files
+// /home/test/users.drx, and runs it as root (sudo). Root makes the files in /home/test/u and checks std::users with /etc's files
 // (the shipped ones first; they are put back at the end), then runs this program again as user 1000
 // (it gives itself the ids), which checks what it may do and what not.
 //     users              root: the setup, the root checks, then the user's
@@ -109,7 +109,7 @@ sub as_root() -> i32 {
 	// The shipped /etc (kept, to put back)
 	var kept: std::Vector<std::String>;
 	var names: std::Vector<std::String>;
-	names.push("/etc/passwd"); names.push("/etc/group"); names.push("/etc/sudoers"); names.push("/etc/login.cfg");
+	names.push("/etc/passwd"); names.push("/etc/group"); names.push("/etc/sudoers"); names.push("/etc/login.cfg"); names.push("/etc/shadow");
 	for (ref name in names) {
 		var text: std::String;
 		check(std::fs::read_text(name, text) > 0, "shipped /etc file");
@@ -117,12 +117,12 @@ sub as_root() -> i32 {
 	}
 	var u: std::users::User;
 	check_result(std::users::find_user_by_id(0, u), std::Ok, "shipped passwd: root");
-	check(u.name == "root" and u.home == "/home" and u.shell == "/bin/wingsh", "root's fields");
+	check(u.name == "root" and u.home == "/root" and u.shell == "/bin/wingsh", "root's fields");
 	var g: std::users::Group;
 	check_result(std::users::find_group("sudo", g), std::Ok, "shipped group: sudo");
 	var config: std::users::LoginConfig;
 	check_result(std::users::read_login_config(config), std::Ok, "shipped login.cfg");
-	check(config.autologin == "root" and config.program.empty(), "autologin root, no program");
+	check(config.autologin == "dragon" and config.program.empty(), "autologin dragon (the build's user), no program");
 	check(config.program_for(u) == "/bin/wingsh", "root's program: its shell");
 	var nopasswd: bool = false;
 	check(std::users::may_sudo("root", nopasswd) and nopasswd, "root may sudo");
@@ -189,7 +189,7 @@ sub as_root() -> i32 {
 	check_result(std::fs::unmount("/home/test/u/closed/ram"), std::Ok, "unmount (root)");
 	for (var i: u32 = 0; i < names.size(); i++)
 		check_result(std::fs::write_text(names[i], kept[i]), std::Ok, "put back");
-	check_result(std::fs::remove("/etc/shadow"), std::Ok, "no /etc/shadow");
+	check(mode_of("/etc/shadow") == 0x180, "/etc/shadow: 0600 still");
 	check_result(std::fs::remove_all("/home/test/u"), std::Ok, "remove the files");
 	std::out.print("failures: ").print(g_fail).println("");
 	return 0;

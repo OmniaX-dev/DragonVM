@@ -1,0 +1,46 @@
+// chown: who owns files and directories (root only: sudo chown ...).
+//
+//     chown dragon notes.txt          its owner (a name, or a number)
+//     chown dragon:users notes.txt    and its group (chown :users is chgrp)
+//     chown -R dragon /home/dragon    also everything in it
+//
+// A file that changes hands loses its setuid and setgid bits.
+#include(../common/owners.ds)
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "chown";
+	var owner: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-R")
+			g_recursive = true;
+		else if (owner.empty())
+			owner = arg;
+		else
+			g_args.names.push(std::fs::Path.new(arg));
+	}
+	if (g_args.names.empty()) {
+		std::err.println("Usage: chown [-R] <user>[:<group>] <path> ...").println("  -R     also everything in the directories");
+		return 2;
+	}
+	var uid: u32 = std::KeepId;
+	var gid: u32 = std::KeepId;
+	var colon: i32 = owner.indexOf(':');
+	var user_part: std::String = owner;
+	if (colon >= 0)
+		user_part = owner.new_substr(0, colon);
+	var group_part: std::String;
+	if (colon >= 0)
+		group_part = owner.new_substr(cast<u32>(colon) + 1);
+	if (not user_part.empty() and not id_of(user_part, false, uid)) {
+		complain(user_part, "no such user");
+		return 1;
+	}
+	if (not group_part.empty() and not id_of(group_part, true, gid)) {
+		complain(group_part, "no such group");
+		return 1;
+	}
+	for (const ref path in g_args.names)
+		change_owner(path, uid, gid);
+	return g_status;
+}

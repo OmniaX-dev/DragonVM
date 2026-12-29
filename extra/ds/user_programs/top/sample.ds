@@ -3,6 +3,9 @@
 // The kernel's /dev/stat (its text: extra/ds/dragon-os/dev/stat_dev.ds) counts since the start, so
 // a percentage always needs two looks.
 #import("libstd")
+#include(../common/permissions.ds)
+
+var g_owners: OwnerNames;					// (the USER column's names)
 
 struct CoreUse {
 	var units: u32 = 0;					// its work, in 1024 cycles
@@ -12,6 +15,7 @@ struct CoreUse {
 
 struct ProcessUse {
 	var info: std::ProcessInfo;
+	var user: std::String;				// who it runs as (its effective uid's name)
 	var core: u32 = 0;
 	var units: u32 = 0;
 	var percent: f32 = 0;				// of one core (a process with threads: up to 100 for each core it uses)
@@ -87,6 +91,11 @@ struct Sample {
 		for (const ref info in infos) {
 			var p: ProcessUse;
 			p.info = info;
+			var ids: std::Ids;
+			if (std::users::process_ids(info.pid, ids) == std::Ok)
+				p.user = g_owners.user(ids.euid);
+			else
+				p.user = "?";
 			this->processes.push(p);
 		}
 		var at: u32 = 0;

@@ -131,6 +131,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	if (a == 0 or (takes_none and not names.empty()) or (needs_some and names.empty()) or (g_again and a != 'i') or (builds and a != 'i' and a != 'u'))
 		return usage();
 
+	// Changing the installed packages or the repositories is root's (the files are root's: sudo arc -i ...).
+	var changes: bool = not (a == 's' or a == 'l' or a == 'q' or a == 'd' or a == 'w' or a == 'f' or a == 'o' or a == 'c' or a == 'g' or a == '/');
+	if (changes and not std::users::is_root()) {
+		std::err.fg(std::video::Colors.Red).println("arc: only root changes the packages: sudo arc ...").fg(std::video::Colors.White);
+		return 1;
+	}
 	if (a == '!') {									// (from dinit)
 		if (is_pending()) {
 			heading("Finishing a change of the installed packages, which was interrupted...");

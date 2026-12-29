@@ -1,7 +1,11 @@
+// dinit: the first process. It finishes what arc left, mounts /etc/fstab's disks, and then runs login
+// (as root: it becomes the user), the first time with --auto (/etc/login.cfg's AUTOLOGIN), and again
+// each time it ends (logged out: login asks).
 #import("libstd")
 
-// What runs on the screen ("/bin/snake": only the game).
-const PROGRAM: string = "/bin/wingsh";
+// What runs on the screen. Without it: wingsh, as root (a system from before login).
+const PROGRAM: string = "/bin/login";
+const FALLBACK: string = "/bin/wingsh";
 
 // A program with one argument, until it ends. Whatever goes wrong is said, and the start goes on.
 sub run(var program: const ref std::String, var argument: const ref std::String) {
@@ -28,19 +32,27 @@ sub main() -> i32 {
 	std::video::set_mode(video_device, std::video::Modes.Text16);
 	// What every process starts with (each one gets a copy from the one that starts it).
 	std::env::set("PATH", "/bin");
-	std::env::set("HOME", "/home");
+	std::env::set("HOME", "/root");			// (login gives each user their own)
 	// The machine ended while arc was changing the installed packages: first that has to be finished. (The
 	// libraries may not fit the programs until then. arc and dinit have theirs built in.)
 	if (std::fs::exists("/arc/pending"))
 		run("/bin/arc", "--finish");
 	run("/bin/mount", "-a");			// what /etc/fstab says
-	std::fs::set_cwd("/home");			// (after it: /home may be one of them)
+	std::fs::set_cwd("/");
 	welcome();
 
+	var first: bool = true;
 	while (true) {
-		var pid: i32 = std::spawn(PROGRAM, std::Vector<std::String>.new(), true);
+		var args: std::Vector<std::String>;
+		var program: std::String(PROGRAM);
+		if (not std::fs::exists(program))
+			program = FALLBACK;
+		else if (first)
+			args.push("--auto");
+		first = false;
+		var pid: i32 = std::spawn(program, args, true);
 		if (pid < 0) {
-			std::err.print("dinit: ").print(PROGRAM).print(": ").println(std::error_name(pid));
+			std::err.print("dinit: ").print(program).print(": ").println(std::error_name(pid));
 			std::sleep(5000);
 			continue;
 		}
@@ -60,31 +72,4 @@ sub main() -> i32 {
 				ended = true;								// ("exit", Ctrl+F2, a crash: a new one)
 		}
 	}
-
-
-	// std::Random::auto_seed();
-	// var args: std::Vector<std::String>;
-	// args.push("42");
-	// var arg: u8[12];
-	// std::spawn("/bin/wingsh", args);
-	// std::spawn("/bin/wingsh", args);
-	// var buff: u8[12];
-	// var child_count: u32 = 2;
- //    while (true) {
- //        var code: i32;
- //        var pid: i32 = std::wait(-1, code);     // any child
- //        if (child_count > 0) child_count--;
- //        if (pid > 0)
- //        {
-	//         std::print("Process ", false); std::print(std::itoa(pid, buff), false);
-	//         std::print(" exited with code ", false); std::print(std::itoa(code, buff));
- //        }
- //        var j: i32 = std::Random::get_i32(0, 32 - child_count);
- //        for (var i: i32 = 0; i < j; i++)
- //        {
-	//         args[0] = std::itoa(std::Random::get_i32(0, 100), arg);
-	//         var rv: i32 = std::spawn("/bin/wingsh", args);
-	// 		if (rv > 0) child_count++;
- //        }
- //    }
 }

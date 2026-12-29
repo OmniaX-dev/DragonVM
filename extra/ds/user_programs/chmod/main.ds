@@ -5,9 +5,10 @@
 //     chmod +x run.sh            adds one (-x takes it away, =rx sets exactly these)
 //     chmod u+w,go-w notes.txt   only for some: u the owner, g the group, o the others, a all
 //     chmod -R go-rwx docs       also everything in it
+//     chmod 4755 /bin/tool       with a 4th digit first: 4 setuid, 2 setgid, 1 sticky
 //
-// X is x, but only for directories, and for files that somebody may execute already. (DragonOS
-// keeps the permissions, and doesn't enforce them yet.)
+// X is x, but only for directories, and for files that somebody may execute already. Only a file's
+// owner (or root) changes its permissions.
 #include(../common/file_args.ds)
 
 var g_mode: std::String;

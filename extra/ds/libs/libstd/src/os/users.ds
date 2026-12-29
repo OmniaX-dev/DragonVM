@@ -41,6 +41,8 @@ namespace std::users {
 	// ---- Who this process is ----
 
 	inline sub ids(var out: ref std::Ids) -> i32 { return syscall4(SystemCalls.GetIds, cast<u32>(&out)); }
+	// Another process's (anyone may look): NoProcess if there is none.
+	inline sub process_ids(var pid: u32, var out: ref std::Ids) -> i32 { return syscall4(SystemCalls.ProcessIds, pid, cast<u32>(&out)); }
 	sub uid() -> u32 { var i: std::Ids; ids(i); return i.uid; }
 	sub gid() -> u32 { var i: std::Ids; ids(i); return i.gid; }
 	sub euid() -> u32 { var i: std::Ids; ids(i); return i.euid; }

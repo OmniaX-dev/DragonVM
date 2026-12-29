@@ -1,0 +1,101 @@
+// id: who a process is, or a user.
+//
+//     id           this one: uid=1000(dragon) gid=1000(dragon) groups=100(users),10(sudo), and euid=, egid=
+//                  when they aren't the same (a setuid program, sudo)
+//     id dragon    a user, from /etc/passwd and /etc/group
+//     id -u        only the (effective) uid's number; -un its name, -g and -gn the gid's
+#import("libstd")
+
+sub user_text(var uid: u32) -> std::String {
+	var text: std::String;
+	text.add(uid);
+	var u: std::users::User;
+	if (std::users::find_user_by_id(uid, u) == std::Ok)
+		text.add("(").add(u.name.c_str()).add(")");
+	return text;
+}
+sub group_text(var gid: u32) -> std::String {
+	var text: std::String;
+	text.add(gid);
+	var g: std::users::Group;
+	if (std::users::find_group_by_id(gid, g) == std::Ok)
+		text.add("(").add(g.name.c_str()).add(")");
+	return text;
+}
+sub name_of(var id: u32, var group: bool) -> std::String {
+	var text: std::String;
+	if (group) {
+		var g: std::users::Group;
+		if (std::users::find_group_by_id(id, g) == std::Ok)
+			return g.name;
+	}
+	else {
+		var u: std::users::User;
+		if (std::users::find_user_by_id(id, u) == std::Ok)
+			return u.name;
+	}
+	text.add(id);
+	return text;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var only: u8 = 0;						// 'u' or 'g'
+	var names: bool = false;
+	var who: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String(cast<string>(argv[i]));
+		if (arg == "-u" or arg == "-un" or arg == "-nu") { only = 'u'; names = arg.len() == 3; }
+		else if (arg == "-g" or arg == "-gn" or arg == "-ng") { only = 'g'; names = arg.len() == 3; }
+		else if (arg == "-n") names = true;
+		else if (arg.startsWith("-") or not who.empty()) {
+			std::err.println("Usage: id [-u | -g] [-n] [<user>]   who this process is, or a user");
+			return 2;
+		}
+		else
+			who = arg;
+	}
+	var ids: std::Ids;
+	var groups: std::Vector<u32>;
+	if (who.empty()) {
+		std::users::ids(ids);
+		for (var k: u32 = 0; k < ids.group_count; k++)
+			groups.push(cast<u32>(ids.groups[k]));
+	}
+	else {
+		var u: std::users::User;
+		var r: i32 = std::users::find_user(who, u);
+		if (r < 0) {
+			std::err.print("id: ").print(who).println(": no such user");
+			return 1;
+		}
+		ids.uid = cast<u16>(u.uid);
+		ids.euid = ids.uid;
+		ids.gid = cast<u16>(u.gid);
+		ids.egid = ids.gid;
+		std::users::member_of(u.name, groups);
+	}
+	if (only != 0) {
+		var id: u32 = only == 'u' ? ids.euid : ids.egid;
+		if (names)
+			std::out.println(name_of(id, only == 'g'));
+		else
+			std::out.print(id).nl();
+		return 0;
+	}
+	var line: std::String("uid=");
+	line.add(user_text(ids.uid).c_str()).add(" gid=").add(group_text(ids.gid).c_str());
+	if (ids.euid != ids.uid)
+		line.add(" euid=").add(user_text(ids.euid).c_str());
+	if (ids.egid != ids.gid)
+		line.add(" egid=").add(group_text(ids.egid).c_str());
+	if (not groups.empty()) {
+		line.add(" groups=");
+		for (var k: u32 = 0; k < groups.size(); k++) {
+			if (k > 0)
+				line.add(",");
+			line.add(group_text(groups[k]).c_str());
+		}
+	}
+	std::out.println(line);
+	return 0;
+}

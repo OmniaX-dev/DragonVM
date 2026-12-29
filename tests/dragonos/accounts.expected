@@ -1,0 +1,60 @@
+dragon
+uid=1000(dragon) gid=1000(dragon) groups=10(sudo),100(users)
+dragon
+[sudo] password for dragon: 
+root
+uid=0(root) gid=0(root)
+New password for tester: 
+Again: 
+user tester: uid 1001, home /home/tester
+uid=1001(tester) gid=1001(tester) groups=100(users)
+name       tester
+uid        1001
+gid        1001 (tester)
+full name  Test User
+home       /home/tester
+shell      /bin/wingsh
+groups     users
+sudo       no
+name       tester
+uid        1001
+gid        1001 (tester)
+full name  Test User
+home       /home/tester
+shell      /bin/wingsh
+groups     users
+sudo       no
+password   set
+sudo users
+users
+user: nope: no such group (/etc/group)
+Password: 
+su: wrong password
+1
+Password: 
+tester
+Password: 
+Your password now: 
+New password: 
+Again: 
+The password is changed.
+Password: 
+tester
+0
+root
+New password for dragon: 
+Again: 
+[sudo] password for dragon: 
+Wrong password.
+sudo: no right password
+1
+[sudo] password for dragon: 
+root
+user: only root changes users: sudo user ...
+user: only root changes users: sudo user ...
+arc: only root changes the packages: sudo arc ...
+chown: pw.txt: only root changes owners (sudo)
+passwd: only root changes another user's password
+id: tester: no such user
+[sudo] password for dragon: 
+dragon

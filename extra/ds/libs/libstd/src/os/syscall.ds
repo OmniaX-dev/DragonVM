@@ -24,6 +24,7 @@ namespace std {
 		SetIds = 0x010E,
 		SetGroups = 0x010F,
 		SetUmask = 0x0110,
+		ProcessIds = 0x0111,
 
 		AllocPages = 0x0200,
 		FreePages = 0x0201,

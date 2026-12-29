@@ -1,0 +1,31 @@
+// chgrp: the group of files and directories (root only: sudo chgrp ...).
+//
+//     chgrp users notes.txt       (a name, or a number)
+//     chgrp -R users /share/x     also everything in it
+#include(../common/owners.ds)
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	g_args.program = "chgrp";
+	var group: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-R")
+			g_recursive = true;
+		else if (group.empty())
+			group = arg;
+		else
+			g_args.names.push(std::fs::Path.new(arg));
+	}
+	if (g_args.names.empty()) {
+		std::err.println("Usage: chgrp [-R] <group> <path> ...").println("  -R     also everything in the directories");
+		return 2;
+	}
+	var gid: u32 = 0;
+	if (not id_of(group, true, gid)) {
+		complain(group, "no such group");
+		return 1;
+	}
+	for (const ref path in g_args.names)
+		change_owner(path, std::KeepId, gid);
+	return g_status;
+}

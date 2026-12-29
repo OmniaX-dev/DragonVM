@@ -1,6 +1,6 @@
 // settings.ds - what can be set: in the settings file when hydra starts, with :set while it runs.
 //
-//     # /home/config/hydra/settings.txt
+//     # ~/config/hydra/settings.txt
 //     line_numbers = false
 //     syntax = true             colors for the language of the file (lumen: by its extension)
 //     colors = dark             lumen's color scheme (/share/lumen/schemes: dark, light, green, or yours)

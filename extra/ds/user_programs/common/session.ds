@@ -1,0 +1,105 @@
+// session.ds - what login, su and sudo have in common: becoming a user (its groups, its ids, its variables),
+// finding a program on $PATH, and running one in the foreground until it ends.
+#import("libstd")
+
+namespace session {
+	// The process becomes user (root only: login and the setuid su and sudo are): /etc/group's groups,
+	// then its uid and gid, real and effective, and its variables HOME, USER, LOGNAME and SHELL. cd: the
+	// working directory is the home too (/ if it isn't there). 0, or an error.
+	sub become(var user: const ref std::users::User, var cd: bool) -> i32 {
+		var groups: std::Vector<u32>;
+		std::users::member_of(user.name, groups);
+		while (groups.size() > std::MaxGroups)
+			groups.pop();
+		var r: i32 = std::users::set_groups(groups);
+		if (r >= 0)
+			r = std::users::set_ids(user.uid, user.gid);
+		if (r < 0)
+			return r;
+		std::env::set("HOME", user.home);
+		std::env::set("USER", user.name);
+		std::env::set("LOGNAME", user.name);
+		var shell: std::String(std::users::DefaultShell);
+		if (not user.shell.empty())
+			shell = user.shell;
+		std::env::set("SHELL", shell);
+		if (cd and std::fs::set_cwd(user.home) < 0)
+			std::fs::set_cwd("/");
+		return std::Ok;
+	}
+
+	// name as a path: as it is if it has a '/', else the first directory of $PATH that has it (NotFound).
+	sub find_program(var name: const ref std::String, var out: ref std::String) -> i32 {
+		out = name;
+		if (name.indexOf('/') >= 0)
+			return std::fs::exists(name) ? std::Ok : std::FsErrors.NotFound;
+		var path: std::String;
+		if (not std::env::get("PATH", path))
+			path = "/bin";
+		var dir: std::String;
+		for (var i: u32 = 0; i <= path.len(); i++) {
+			if (i < path.len() and path[i] != ':') {
+				dir.addChar(path[i]);
+				continue;
+			}
+			if (not dir.empty()) {
+				var candidate: std::String(dir);
+				candidate.add("/").add(name.c_str());
+				if (std::fs::is_file(candidate)) {
+					out = candidate;
+					return std::Ok;
+				}
+			}
+			dir.clear();
+		}
+		return std::FsErrors.NotFound;
+	}
+
+	// program with args, in the foreground, until it ends: its exit code, or the error that kept it from
+	// starting (negative). When it stops (Ctrl+F1), this process stops too, so that the shell that started it
+	// gets its prompt back; when that one says fg, it gets the foreground back and goes on.
+	// keep_going: there is no one to give it back to (login): it goes on at once.
+	sub run(var program: const ref std::String, var args: const ref std::Vector<std::String>, var keep_going: bool) -> i32 {
+		var pid: i32 = std::spawn(program, args, true);
+		if (pid < 0)
+			return pid;
+		var video: i32 = -1;
+		while (true) {
+			var code: i32 = 0;
+			var stopped: bool = false;
+			var r: i32 = std::wait(pid, code, stopped);
+			if (r < 0)
+				return r;
+			if (not stopped)
+				return code;
+			if (not keep_going)
+				std::stop(cast<u32>(std::get_pid()));		// (runs on after the shell's fg)
+			if (video < 0)
+				video = std::fs::open("/dev/video");		// (reading is enough to name a child)
+			std::video::set_foreground(video, cast<u32>(pid));
+			std::resume(cast<u32>(pid));
+		}
+		return 0;
+	}
+
+	// A password typed at the keyboard, or, with from_stdin, a line of stdin (sudo -S: a pipe in a script).
+	sub ask_password(var prompt: const ref std::String, var from_stdin: bool, var out: ref std::String) -> i32 {
+		if (not from_stdin)
+			return std::users::read_password(prompt, out);
+		std::err.print(prompt);
+		out.clear();
+		var c: u8 = 0;
+		var r: i32 = 0;
+		while (true) {								// (a byte at a time: the rest of stdin is the command's)
+			r = std::fs::read(0, &c, 1);
+			if (r <= 0 or c == '\n')
+				break;
+			if (c != '\r')
+				out.addChar(c);
+		}
+		std::err.nl();
+		if (r < 0)
+			return r;
+		return r == 0 and out.empty() ? std::FileErrors.EndOfFile : std::Ok;
+	}
+}

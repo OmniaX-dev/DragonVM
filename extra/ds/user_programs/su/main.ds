@@ -1,0 +1,81 @@
+// su: another user's shell, after that user's password (root types none). It is setuid root (its
+// package says mode 4755), and becomes the other user (common/session.ds).
+//
+//     su                  root's shell
+//     su dragon           dragon's
+//     su - dragon         and in their home (-l is the same)
+//     su -c "ls -l" root  a command, through their shell (-c)
+//     su -S dragon        the password from stdin's first line
+//
+// HOME, USER, LOGNAME and SHELL are the other user's; the rest of the environment stays.
+#include(../common/session.ds)
+
+sub fail(var text: const ref std::String) -> i32 {
+	std::err.fg(std::video::Colors.Red).print("su: ").println(text).fg(std::video::Colors.White);
+	return 1;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var name: std::String("root");
+	var command: std::String;
+	var has_command: bool = false;
+	var home: bool = false;
+	var from_stdin: bool = false;
+	var named: bool = false;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String(cast<string>(argv[i]));
+		if (arg == "-" or arg == "-l")
+			home = true;
+		else if (arg == "-S")
+			from_stdin = true;
+		else if (arg == "-c" and i + 1 < argc) {
+			i++;
+			command = cast<string>(argv[i]);
+			has_command = true;
+		}
+		else if (arg.startsWith("-") or named) {
+			std::err.println("Usage: su [-] [-S] [-c <command>] [<user>]   another user's shell (root's without a name)");
+			return 2;
+		}
+		else {
+			name = arg;
+			named = true;
+		}
+	}
+	var ids: std::Ids;
+	std::users::ids(ids);
+	if (ids.euid != std::users::Root)
+		return fail("it must be root's and setuid (as root: chmod 4755 /bin/su)");
+	var target: std::users::User;
+	if (std::users::find_user(name, target) != std::Ok) {
+		var text: std::String(name);
+		return fail(text.add(": no such user"));
+	}
+	if (ids.uid != std::users::Root) {
+		var prompt: std::String("Password: ");
+		var password: std::String;
+		if (session::ask_password(prompt, from_stdin, password) < 0)
+			return 1;
+		if (std::users::check_password(name, password) != std::Ok) {
+			std::sleep(1000);
+			return fail("wrong password");
+		}
+	}
+	var r: i32 = session::become(target, home);
+	if (r < 0)
+		return fail(std::String.new(std::error_name(r)));
+	var shell: std::String(std::users::DefaultShell);
+	if (not target.shell.empty())
+		shell = target.shell;
+	var args: std::Vector<std::String>;
+	if (has_command) {
+		args.push("-c");
+		args.push(command);
+	}
+	r = session::run(shell, args, false);
+	if (r < 0) {
+		var text: std::String(shell);
+		return fail(text.add(": ").add(std::error_name(r)));
+	}
+	return r;
+}

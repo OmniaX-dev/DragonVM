@@ -1,0 +1,53 @@
+// owners.ds - what chown and chgrp have in common: a user or a group by its name or number, and the
+// change of a file (and with -R everything in a directory). Only root changes owners (std::fs::set_owner).
+#include(file_args.ds)
+
+var g_recursive: bool = false;
+
+// A user's (or, with group, a group's) id from its name or its number into out. false: there is none.
+sub id_of(var text: const ref std::String, var group: bool, var out: ref u32) -> bool {
+	var n: i32 = 0;
+	if (not text.empty() and text[0] >= '0' and text[0] <= '9' and std::atoi(text.c_str(), &n) and n >= 0 and n <= 0xFFFF) {
+		out = cast<u32>(n);
+		return true;
+	}
+	if (group) {
+		var g: std::users::Group;
+		if (std::users::find_group(text, g) != std::Ok)
+			return false;
+		out = g.gid;
+		return true;
+	}
+	var u: std::users::User;
+	if (std::users::find_user(text, u) != std::Ok)
+		return false;
+	out = u.uid;
+	return true;
+}
+
+// path's owner and group (std::KeepId: as it is), and everything in it with -R.
+sub change_owner(var path: const ref std::fs::Path, var uid: u32, var gid: u32) {
+	var info: std::fs::FileInfo;
+	var r: i32 = std::fs::stat(path, info);
+	if (r < 0) {
+		complain(path, r);
+		return;
+	}
+	r = std::fs::set_owner(path, uid, gid);
+	if (r == std::ProcessErrors.NotPermitted) {
+		complain(path, "only root changes owners (sudo)");
+		return;
+	}
+	if (r < 0)
+		complain(path, r);
+	if (info.type != std::fs::FileTypes.Directory or not g_recursive)
+		return;
+	var entries: std::Vector<std::fs::DirEntry>;
+	r = std::fs::list_dir(path, entries);
+	if (r < 0)
+		complain(path, r);
+	for (const ref e in entries) {
+		var name: string = &e.name[0];
+		change_owner(path / name, uid, gid);
+	}
+}

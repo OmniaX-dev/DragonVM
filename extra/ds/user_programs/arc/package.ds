@@ -218,6 +218,7 @@ struct Package {
 	var build_depends: std::Vector<Dependency>;
 	var builds: std::Vector<std::String>;		// the commands, in order
 	var results: std::Vector<std::String>;		// "snake.drx -> /bin/snake"
+	var modes: std::Vector<std::String>;		// "/bin/sudo 4755": a result's permissions (else 0755 for a program, 0644)
 	var options: std::Vector<BuildOption>;
 	var optionals: std::Vector<Optional>;
 	var build_dir: std::String;
@@ -380,6 +381,7 @@ sub read_package(var text: const ref std::String, var at: ref u32, var out: ref 
 			else if (name == "build-depends") read_dependencies(value, out.build_depends);
 			else if (name == "build") out.builds.push(value);
 			else if (name == "result") out.results.push(value);
+			else if (name == "mode") out.modes.push(value);
 			else if (name == "build-dir") out.build_dir = value;
 			else if (name == "option") {
 				var o: BuildOption;

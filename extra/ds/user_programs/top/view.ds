@@ -1,7 +1,7 @@
 // view.ds - the screen: bars for the cores, the memory and the file systems, then the processes.
 #include(sample.ds)
 
-const PROCESS_HEADER: string = "   PID PARENT CORE THR  STATE       CPU%        MEM       TIME  NAME";
+const PROCESS_HEADER: string = "   PID PARENT USER     CORE THR  STATE       CPU%        MEM       TIME  NAME";
 const LABEL_WIDTH: u32 = 8;			// before a bar
 const MOUNTS_MAX: u32 = 6;			// file systems shown (fewer on a small screen)
 
@@ -78,7 +78,11 @@ sub process_text(var sample: const ref Sample, var p: const ref ProcessUse) -> s
 	var out: std::String;
 	var part: std::String;
 	out.add(p.info.pid).addLeftPadding(6);
-	out.add(part.add(p.info.parent).addLeftPadding(7));
+	out.add(part.add(p.info.parent).addLeftPadding(7)).add(" ");
+	part = p.user;
+	if (part.len() > 8)
+		part.substr(0, 8);
+	out.add(part.addRightPadding(8));
 	part.clear();
 	out.add(part.add(p.core).addLeftPadding(5));
 	part.clear();

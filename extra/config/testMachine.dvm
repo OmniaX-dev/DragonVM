@@ -7,7 +7,7 @@
 	"cpu": {
 		"extensions": ["extmov", "extalu", "extfpu"],
 		"clock": {
-			"rate": 10000000,
+			"rate": 12000000,
 			// The clock in the debugger (ddb), which runs far slower: its time is cycles / this rate,
 			// so a rate it can reach keeps its milliseconds (time_sleep, the timer) close to real ones.
 			// Leave it out to use "rate".
@@ -15,7 +15,7 @@
 			"fixed": true
 		},
 		"model": "dragon2",
-		"cores": 4
+		"cores": 8
 	},
 
 	// All that fits: from 20480 to 245696
@@ -35,7 +35,11 @@
 		"single_color": { "foreground": "#009900FF", "background": "#111111FF" },
 		"palette": 1,
 		// The look of an old monitor (needs GPU shader support)
-		"effects": { "crt": false, "bloom": false }
+		"effects": { "crt": false, "bloom": false },
+		"gpu": {
+			"width": 640,
+			"height": 480
+		}
 	},
 
 	// What the serial port is bound to: "none", or "midi" and the "device" (a MIDI input device of
@@ -51,7 +55,6 @@
 	//     "allow": ["repo.example.org", "*.github.io"]
 	"network": { "mode": "on" },
 
-	// "standard", or "macos": the Command keys work as Ctrl in the machine (Cmd+C is Ctrl+C...).
 	"keyboard": { "mode": "standard" },
 
 	// true: DragonOS's clipboard is this computer's, in both directions (every program in DragonOS
@@ -65,7 +68,7 @@
 
 	// Programs of this computer (next to dvm) that DragonOS's programs may use: with dsc, DragonOS's
 	// /bin/dsc compiles there, with DragonOS's files. Only these names; the guest can't name a path.
-	"host_call": { "services": ["dsc"] }
+	"host_call": { "services": ["dsc", "dtools"] }
 
 	// A folder of this computer that DragonOS sees as /mnt/host. Without "writable" it can only read.
 	// (Not a folder in bin/: "./build release" deletes that. From bin/config, this is next to bin/.)

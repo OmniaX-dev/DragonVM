@@ -5,7 +5,7 @@
 //                            as its first line, and ./script.w starts it)
 //     wingsh -c <command>    runs that one line ($(...) does that)
 //
-// An interactive shell first runs ~/config/wingsh/config.w (/home/config/wingsh/config.w), made
+// An interactive shell first runs ~/config/wingsh/config.w ($HOME/config/wingsh/config.w), made
 // when it isn't there (with "alias less cat"): commands, one a line, as if they were typed (set,
 // cd, alias, ...). With WINGSH_DISABLE_WELCOME set (to anything), it doesn't say "type help" when
 // it starts.
@@ -87,12 +87,26 @@ sub fresh_row() {
 		std::out.nl();
 }
 
-// "/home/snake > "
+// "dragon /home/dragon > ", and for root "root /etc # " (who the shell runs as: its effective uid).
+var g_prompt_uid: u32 = 0xFFFFFFFF;
+var g_prompt_user: std::String;
 sub show_prompt() {
 	fresh_row();
 	var cwd: std::String;
 	std::fs::get_cwd(cwd);
-	std::out.fg(std::video::Colors.Lime).print(cwd).fg(std::video::Colors.Yellow).print(" > ").fg(std::video::Colors.White);
+	var euid: u32 = std::users::euid();
+	if (euid != g_prompt_uid) {						// (looked up once: su and sudo start a new shell)
+		var u: std::users::User;
+		g_prompt_user.clear();
+		if (std::users::find_user_by_id(euid, u) == std::Ok)
+			g_prompt_user = u.name;
+		else
+			g_prompt_user.add(euid);
+		g_prompt_uid = euid;
+	}
+	var root: bool = euid == std::users::Root;
+	std::out.fg(root ? std::video::Colors.Red : std::video::Colors.Sky).print(g_prompt_user).print(" ");
+	std::out.fg(std::video::Colors.Lime).print(cwd).fg(std::video::Colors.Yellow).print(root ? " # " : " > ").fg(std::video::Colors.White);
 }
 
 // A block goes on: "  ... "
@@ -203,7 +217,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_stack_base = cast<u32>(&stack_base);
 	g_shell = &shell;
 	default_variable("PATH", "/bin");
-	default_variable("HOME", "/home");
+	default_variable("HOME", "/");
 
 	if (argc > 0 and std::strcmp(argv[0], "-c") == 0) {
 		if (argc != 2) {

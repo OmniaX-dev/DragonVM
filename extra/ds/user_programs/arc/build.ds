@@ -255,6 +255,26 @@ struct BuiltFile {
 	var from: std::String;				// in /arc/build/<name>
 	var path: std::String;
 };
+
+// What b gets: its mode: line's ("/bin/sudo 4755"), else 0755 for a program (DRX1, DRX2), else 0644.
+sub permissions_of(var p: const ref Package, var b: const ref BuiltFile) -> u16 {
+	for (const ref m in p.modes) {
+		var space: i32 = m.lastIndexOf(" ");
+		if (space <= 0 or m.new_substr(0, space) != b.path.c_str())
+			continue;
+		var digits: std::String = m.new_substr(cast<u32>(space) + 1);
+		var mode: i32 = 0;
+		if (std::atoi(digits.c_str(), &mode, 8) and mode >= 0 and mode <= 0xFFF)
+			return cast<u16>(mode);
+	}
+	var head: u8[4];
+	var fd: i32 = std::fs::open(b.from);
+	var n: i32 = fd >= 0 ? std::fs::read(fd, &head[0], 4) : 0;
+	if (fd >= 0)
+		std::fs::close(fd);
+	var program: bool = n == 4 and head[0] == 'D' and head[1] == 'R' and head[2] == 'X' and (head[3] == '1' or head[3] == '2');
+	return program ? 0x1ED : 0x1A4;
+}
 // p's results, each file of a folder by itself. false: one isn't there (it was said).
 sub list_results(var p: const ref Package, var folder: const ref std::String, var out: ref std::Vector<BuiltFile>) -> bool {
 	var root: std::String = folder;
@@ -370,7 +390,7 @@ sub install_built(var p: const ref Package, var built: const ref std::Vector<Bui
 			std::fs::close(fd);
 		}
 		if (r >= 0)
-			r = std::fs::set_permissions(staged, b.path.endsWith(".drx") ? 0x1ED : 0x1A4);
+			r = std::fs::set_permissions(staged, permissions_of(p, b));
 		if (r < 0) {
 			complain(b.path, r);
 			return false;
@@ -527,13 +547,21 @@ sub get_source(var names: const ref std::Vector<std::String>) {
 		complain(folder, "is there already");
 		return;
 	}
-	var r: i32 = std::fs::make_dirs(CACHE);
-	if (r < 0) {
-		complain(CACHE, r);
-		return;
+	// Root's download goes to the cache. Anyone else may not write there (-g needs no sudo, so that the
+	// sources are the user's own): next to the folder, for as long as it's unpacked.
+	var archive: std::String;
+	var r: i32 = 0;
+	if (std::users::is_root()) {
+		r = std::fs::make_dirs(CACHE);
+		if (r < 0) {
+			complain(CACHE, r);
+			return;
+		}
+		archive.add(CACHE).add("/");
 	}
-	var archive: std::String = CACHE;
-	archive.add("/").add(best->full_name()).add(".src.arc");
+	else
+		archive.add(place).add("/.");
+	archive.add(best->full_name()).add(".src.arc");
 	if (not get_archive(*best, archive))
 		return;
 	r = std::fs::make_dirs(folder);

@@ -1,0 +1,13 @@
+// whoami: the name of the user this process is (the effective one: "root" under sudo).
+#import("libstd")
+
+sub main() -> i32 {
+	var euid: u32 = std::users::euid();
+	var u: std::users::User;
+	if (std::users::find_user_by_id(euid, u) != std::Ok) {
+		std::err.print("whoami: uid ").print(euid).println(" isn't in /etc/passwd");
+		return 1;
+	}
+	std::out.println(u.name);
+	return 0;
+}

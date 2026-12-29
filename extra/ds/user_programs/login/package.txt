@@ -1,0 +1,8 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: login
+version: 0.1.0-1
+summary: Asks who uses the system, and starts their shell
+depends: libcore, libstd >= 0.13, kernel >= 0.13, wingsh
+install: programs/login.drx -> /bin/login

@@ -490,6 +490,11 @@ namespace dragon
 			add("build-depends", "dsc");
 			add("after", binary.get("after"));
 			add("config", binary.get("config"));
+			for (const auto& f : binary.fields)
+			{
+				if (f.name == "mode")
+					add("mode", f.value);
+			}
 			const std::string arch = binary.get("arch") == ArchDragon2 ? "dragon2" : "$ARCH";
 			const std::string linking = binary.get("linking") == "static" ? "" : " --dynamic";
 			bool library = false;
@@ -590,12 +595,28 @@ namespace dragon
 			return true;
 		}
 
+		// A mode: line, "/bin/sudo 4755": the path and the permissions (octal, at most 07777).
+		bool parseMode(const std::string& value, std::string& path, uint16_t& permissions)
+		{
+			const size_t space = value.find_last_of(' ');
+			if (space == std::string::npos || space == 0 || value[0] != '/')
+				return false;
+			path = value.substr(0, space);
+			while (!path.empty() && path.back() == ' ')
+				path.pop_back();
+			const std::string digits = value.substr(space + 1);
+			if (digits.empty() || digits.size() > 4 || digits.find_first_not_of("01234567") != std::string::npos)
+				return false;
+			permissions = (uint16_t)std::stoul(digits, nullptr, 8);
+			return true;
+		}
+
 		// A description's block: the index entry, and for a package its .arc.
 		bool pack(const Block& description, const fs::path& base, Block& entry, Bytes& bytes, Strings& notes, std::string& error)
 		{
 			static const std::set<std::string> known { "package", "version", "kind", "arch", "summary", "depends", "build-depends", "build", "members", "install", "after", "config",
-				"source", "linking", "option", "optional", "result", "build-dir", "text" };
-			static const std::set<std::string> repeated { "install", "build", "option", "optional", "result", "text" };
+				"source", "linking", "option", "optional", "result", "build-dir", "text", "mode" };
+			static const std::set<std::string> repeated { "install", "build", "option", "optional", "result", "text", "mode" };
 			auto at = [](const Field& f) { return "line " + std::to_string(f.line) + ": " + f.name + ": "; };
 			std::set<std::string> seen;
 			for (const auto& f : description.fields)
@@ -628,8 +649,12 @@ namespace dragon
 					error = at(f) + error;
 					return false;
 				}
-				if (f.name == "option" || f.name == "optional" || f.name == "build" || f.name == "result")
+				if (f.name == "option" || f.name == "optional" || f.name == "build" || f.name == "result" || (f.name == "mode" && source))
 					entry.fields.push_back({ f.name, value, 0 });
+				std::string path;
+				uint16_t permissions = 0;
+				if (f.name == "mode" && error.empty() && !parseMode(value, path, permissions))
+					error = at(f) + "must be as \"/bin/sudo 4755\": a path in DragonOS and its permissions in octal (at most 7777)";
 			}
 			auto onlyFor = [&](const char* name, bool allowed) {
 				if (error.empty() && !allowed && description.find(name) != nullptr)
@@ -638,6 +663,7 @@ namespace dragon
 			onlyFor("members", group);
 			onlyFor("version", !group);
 			onlyFor("install", !group);
+			onlyFor("mode", !group);
 			onlyFor("depends", !group);
 			onlyFor("arch", binary);
 			onlyFor("after", !group);
@@ -681,6 +707,22 @@ namespace dragon
 					error = at(f) + error;
 					return false;
 				}
+			}
+			// mode: the permissions of a file it has (setuid root: sudo's 4755).
+			for (const auto& f : description.fields)
+			{
+				std::string path;
+				uint16_t permissions = 0;
+				if (f.name != "mode" || source)
+					continue;
+				parseMode(f.value, path, permissions);
+				const auto file = std::find_if(arc.files.begin(), arc.files.end(), [&](const File& o) { return o.path == path; });
+				if (file == arc.files.end())
+				{
+					error = at(f) + "the package has no " + path;
+					return false;
+				}
+				file->permissions = permissions;
 			}
 			if (source && !addIncludes(base, arc, error))
 			{

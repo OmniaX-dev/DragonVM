@@ -1,0 +1,334 @@
+// accounts.ds - what user, passwd and install have in common: /etc's files about users changed, a line at a
+// time (std::users reads them; the formats are in libstd's users.ds). Each sub takes the system's root: ""
+// for this one, or where another one is mounted ("/mnt/target": install). A file is written next to
+// itself first (".new") and then put in its place, so a full disk doesn't leave half of one; /etc/shadow
+// is root's only (0600), the others anyone's to read (0644). They change what root may change: the
+// caller must be root (as user is, under sudo; passwd is setuid).
+#import("libstd")
+
+namespace accounts {
+	const FirstUid: u32 = 1000;					// the first user's; below it: the system's
+	const UsersGid: u32 = 100;					// "users", everyone's group (/etc/group as shipped)
+	const SudoGroup: string = "sudo";
+
+	sub path_in(var root: const ref std::String, var path: string) -> std::String {
+		var p: std::String(root);
+		p.add(path);
+		return p;
+	}
+
+	// A file's lines (none if it isn't there).
+	sub read(var root: const ref std::String, var path: string, var out: ref std::Vector<std::String>) -> i32 {
+		out.clear();
+		var r: i32 = std::fs::read_lines(path_in(root, path), out);
+		return r == std::FsErrors.NotFound ? std::Ok : r;
+	}
+	// The lines, in place of the file's, with those permissions.
+	sub write(var root: const ref std::String, var path: string, var lines: const ref std::Vector<std::String>, var permissions: u16) -> i32 {
+		var target: std::String = path_in(root, path);
+		var temporary: std::String = target;
+		temporary.add(".new");
+		std::fs::remove(temporary);
+		var fd: i32 = std::fs::open(temporary, std::fs::OpenMode.NewFile);
+		if (fd < 0)
+			return fd;
+		var r: i32 = std::fs::set_permissions(temporary, permissions);		// (before there is anything in it)
+		for (const ref line in lines) {
+			if (r >= 0)
+				r = std::fs::write(fd, line);
+			if (r >= 0)
+				r = std::fs::write(fd, "\n");
+		}
+		std::fs::close(fd);
+		if (r >= 0)
+			r = std::fs::rename(temporary, target, true);
+		if (r < 0)
+			std::fs::remove(temporary);
+		return r < 0 ? r : std::Ok;
+	}
+
+	// The fields of a line (separated by c), and the other way round.
+	sub split(var line: const ref std::String, var c: u8, var out: ref std::Vector<std::String>) {
+		out.clear();
+		var field: std::String;
+		for (var i: u32 = 0; i < line.len(); i++) {
+			if (line[i] == c) {
+				out.push(field);
+				field.clear();
+			}
+			else
+				field.addChar(line[i]);
+		}
+		out.push(field);
+	}
+	sub join(var fields: const ref std::Vector<std::String>, var c: u8) -> std::String {
+		var line: std::String;
+		for (var i: u32 = 0; i < fields.size(); i++) {
+			if (i > 0)
+				line.addChar(c);
+			line.add(fields[i].c_str());
+		}
+		return line;
+	}
+	// The line whose first field is name, or -1. (Comments and empty lines are no one's.)
+	sub find(var lines: const ref std::Vector<std::String>, var name: const ref std::String) -> i32 {
+		for (var i: u32 = 0; i < lines.size(); i++) {
+			var line: const ref std::String = lines[i];
+			if (line.len() > name.len() and line.startsWith(name.c_str()) and line[name.len()] == ':')
+				return cast<i32>(i);
+		}
+		return -1;
+	}
+	// The value of field `field` of name's line ("" if none).
+	sub field_of(var lines: const ref std::Vector<std::String>, var name: const ref std::String, var field: u32) -> std::String {
+		var at: i32 = find(lines, name);
+		var fields: std::Vector<std::String>;
+		if (at >= 0)
+			split(lines[cast<u32>(at)], ':', fields);
+		var value: std::String;
+		if (at >= 0 and field < fields.size())
+			value = fields[field];
+		return value;
+	}
+	sub number(var text: const ref std::String, var out: ref u32) -> bool {
+		if (text.empty() or text.len() > 5)
+			return false;
+		var n: u32 = 0;
+		for (var i: u32 = 0; i < text.len(); i++) {
+			if (text[i] < '0' or text[i] > '9')
+				return false;
+			n = n * 10 + cast<u32>(text[i] - '0');
+		}
+		out = n;
+		return n <= 0xFFFF;
+	}
+
+	// A user's or a group's name: a small letter or _ first, then small letters, digits, _ and -, 32 at most.
+	sub valid_name(var name: const ref std::String) -> bool {
+		if (name.empty() or name.len() > 32)
+			return false;
+		for (var i: u32 = 0; i < name.len(); i++) {
+			var c: u8 = name[i];
+			var letter: bool = (c >= 'a' and c <= 'z') or c == '_';
+			if (not letter and (i == 0 or not ((c >= '0' and c <= '9') or c == '-')))
+				return false;
+		}
+		return true;
+	}
+	// A full name: anything but ':' and line ends.
+	sub valid_text(var text: const ref std::String) -> bool {
+		for (var i: u32 = 0; i < text.len(); i++) {
+			if (text[i] == ':' or text[i] == '\n' or text[i] == '\r')
+				return false;
+		}
+		return true;
+	}
+
+	// The lowest id from first on that no line of the file (passwd's field 2, group's field 2) has.
+	sub free_id(var lines: const ref std::Vector<std::String>, var first: u32) -> u32 {
+		var id: u32 = first;
+		var fields: std::Vector<std::String>;
+		var taken: bool = true;
+		while (taken and id < 0xFFFF) {
+			taken = false;
+			for (const ref line in lines) {
+				split(line, ':', fields);
+				var n: u32 = 0;
+				if (fields.size() > 2 and number(fields[1], n) and n == id)
+					taken = true;
+			}
+			if (taken)
+				id++;
+		}
+		return id;
+	}
+
+	// A new user, with a group of the same name (its gid the same as the uid, if that one is free), in the
+	// groups "users" and, if sudo, "sudo"; no password yet (a "!" in /etc/shadow: set_password). uid 0:
+	// the next free one from FirstUid. Exists, InvalidArgument (a name or text it can't be).
+	sub add_user(var root: const ref std::String, var name: const ref std::String, var full_name: const ref std::String, var home: const ref std::String,
+				 var shell: const ref std::String, var uid: u32, var sudo: bool) -> i32 {
+		if (not valid_name(name) or not valid_text(full_name) or not valid_text(home) or not valid_text(shell))
+			return std::SystemErrors.InvalidArgument;
+		var passwd: std::Vector<std::String>;
+		var group: std::Vector<std::String>;
+		var shadow: std::Vector<std::String>;
+		var r: i32 = read(root, "/etc/passwd", passwd);
+		if (r >= 0) r = read(root, "/etc/group", group);
+		if (r >= 0) r = read(root, "/etc/shadow", shadow);
+		if (r < 0)
+			return r;
+		if (find(passwd, name) >= 0 or find(group, name) >= 0)
+			return std::FsErrors.Exists;
+		if (uid == 0)
+			uid = free_id(passwd, FirstUid);
+		var gid: u32 = free_id(group, uid) == uid ? uid : free_id(group, FirstUid);
+		var line: std::String(name);
+		line.add(":").add(uid).add(":").add(gid).add(":").add(full_name.c_str()).add(":").add(home.c_str()).add(":").add(shell.c_str());
+		passwd.push(line);
+		var own: std::String(name);
+		own.add(":").add(gid).add(":");
+		group.push(own);
+		var none: std::String(name);
+		none.add(":!");
+		var at: i32 = find(shadow, name);
+		if (at >= 0)
+			shadow[cast<u32>(at)] = none;
+		else
+			shadow.push(none);
+		r = write(root, "/etc/group", group, 0x1A4);
+		if (r >= 0) r = write(root, "/etc/shadow", shadow, 0x180);
+		if (r >= 0) r = write(root, "/etc/passwd", passwd, 0x1A4);
+		if (r >= 0) r = join_group(root, name, "users", true);
+		if (r >= 0 and sudo) r = join_group(root, name, SudoGroup, true);
+		return r;
+	}
+
+	// name in (or out of) the group's members. NotFound: no such group.
+	sub join_group(var root: const ref std::String, var name: const ref std::String, var group_name: const ref std::String, var member: bool) -> i32 {
+		var group: std::Vector<std::String>;
+		var r: i32 = read(root, "/etc/group", group);
+		if (r < 0)
+			return r;
+		var at: i32 = find(group, group_name);
+		if (at < 0)
+			return std::FsErrors.NotFound;
+		var fields: std::Vector<std::String>;
+		split(group[cast<u32>(at)], ':', fields);
+		while (fields.size() < 3)
+			fields.push(std::String.new());
+		var members: std::Vector<std::String>;
+		if (not fields[2].empty())
+			split(fields[2], ',', members);
+		var kept: std::Vector<std::String>;
+		var there: bool = false;
+		for (const ref m in members) {
+			if (m == name.c_str())
+				there = true;
+			if (m != name.c_str() or member)
+				kept.push(m);
+		}
+		if (member and not there)
+			kept.push(name);
+		if (there == member)
+			return std::Ok;
+		fields[2] = join(kept, ',');
+		group[cast<u32>(at)] = join(fields, ':');
+		return write(root, "/etc/group", group, 0x1A4);
+	}
+
+	// The groups that list name as a member.
+	sub groups_of(var root: const ref std::String, var name: const ref std::String, var out: ref std::Vector<std::String>) -> i32 {
+		out.clear();
+		var group: std::Vector<std::String>;
+		var r: i32 = read(root, "/etc/group", group);
+		var fields: std::Vector<std::String>;
+		var members: std::Vector<std::String>;
+		for (const ref line in group) {
+			if (line.empty() or line[0] == '#')
+				continue;
+			split(line, ':', fields);
+			if (fields.size() < 3 or fields[2].empty())
+				continue;
+			split(fields[2], ',', members);
+			for (const ref m in members) {
+				if (m == name.c_str())
+					out.push(fields[0]);
+			}
+		}
+		return r;
+	}
+
+	// The user's lines gone: passwd's, shadow's, its own group (if no one else is in it) and its places in the others.
+	sub remove_user(var root: const ref std::String, var name: const ref std::String) -> i32 {
+		var passwd: std::Vector<std::String>;
+		var shadow: std::Vector<std::String>;
+		var r: i32 = read(root, "/etc/passwd", passwd);
+		if (r >= 0) r = read(root, "/etc/shadow", shadow);
+		if (r < 0)
+			return r;
+		var at: i32 = find(passwd, name);
+		if (at < 0)
+			return std::FsErrors.NotFound;
+		passwd.erase(cast<u32>(at));
+		at = find(shadow, name);
+		if (at >= 0)
+			shadow.erase(cast<u32>(at));
+		var memberships: std::Vector<std::String>;
+		r = groups_of(root, name, memberships);
+		for (const ref g in memberships) {
+			if (r >= 0)
+				r = join_group(root, name, g, false);
+		}
+		var group: std::Vector<std::String>;
+		if (r >= 0) r = read(root, "/etc/group", group);
+		at = find(group, name);
+		if (r >= 0 and at >= 0 and field_of(group, name, 2).empty()) {
+			group.erase(cast<u32>(at));
+			r = write(root, "/etc/group", group, 0x1A4);
+		}
+		if (r >= 0) r = write(root, "/etc/shadow", shadow, 0x180);
+		if (r >= 0) r = write(root, "/etc/passwd", passwd, 0x1A4);
+		return r;
+	}
+
+	// The user's password (std::users::hash_password's text; "" none: anyone may log in as it; "!" locked).
+	sub set_stored_password(var root: const ref std::String, var name: const ref std::String, var stored: const ref std::String) -> i32 {
+		var shadow: std::Vector<std::String>;
+		var r: i32 = read(root, "/etc/shadow", shadow);
+		if (r < 0)
+			return r;
+		var line: std::String(name);
+		line.add(":").add(stored.c_str());
+		var at: i32 = find(shadow, name);
+		if (at >= 0)
+			shadow[cast<u32>(at)] = line;
+		else
+			shadow.push(line);
+		return write(root, "/etc/shadow", shadow, 0x180);
+	}
+	sub set_password(var root: const ref std::String, var name: const ref std::String, var password: const ref std::String) -> i32 {
+		var stored: std::String;
+		var r: i32 = std::users::hash_password(password, stored);
+		return r < 0 ? r : set_stored_password(root, name, stored);
+	}
+
+	// /etc/login.cfg's AUTOLOGIN (a user's name, or "off"), the rest of the file as it is.
+	sub set_autologin(var root: const ref std::String, var name: const ref std::String) -> i32 {
+		var lines: std::Vector<std::String>;
+		var r: i32 = read(root, "/etc/login.cfg", lines);
+		if (r < 0)
+			return r;
+		var line: std::String("AUTOLOGIN=");
+		line.add(name.c_str());
+		var done: bool = false;
+		for (var i: u32 = 0; i < lines.size(); i++) {
+			var text: std::String = lines[i];
+			text.trim();
+			if (text.startsWith("AUTOLOGIN") and text.indexOf('=') > 0) {
+				lines[i] = line;
+				done = true;
+			}
+		}
+		if (not done)
+			lines.push(line);
+		return write(root, "/etc/login.cfg", lines, 0x1A4);
+	}
+
+	// A home: the directory (and its config), the user's, rwx for them only.
+	sub make_home(var root: const ref std::String, var home: const ref std::String, var uid: u32, var gid: u32) -> i32 {
+		var dir: std::String(root);
+		dir.add(home.c_str());
+		var r: i32 = std::fs::make_dirs(dir, 0x1C0);
+		var config: std::String(dir);
+		config.add("/config");
+		if (r >= 0 or r == std::FsErrors.Exists)
+			r = std::fs::make_dirs(config, 0x1ED);
+		if (r == std::FsErrors.Exists)
+			r = std::Ok;
+		if (r >= 0) r = std::fs::set_owner(config, uid, gid);
+		if (r >= 0) r = std::fs::set_owner(dir, uid, gid);
+		if (r >= 0) r = std::fs::set_permissions(dir, 0x1C0);
+		return r;
+	}
+}

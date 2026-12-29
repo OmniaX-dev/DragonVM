@@ -4,7 +4,7 @@
 //     ls /bin notes.txt      these
 //     ls -n                  only the names
 //
-// One entry a line, directories first: permissions, size, when it was last changed, name. Names
+// One entry a line, directories first: permissions, owner, group, size, when it was last changed, name. Names
 // that start with a dot are like any other; "." and ".." aren't shown.
 #import("libstd")
 #include(../common/permissions.ds)
@@ -14,6 +14,7 @@ const DIR_COLOR: u8 = std::video::Colors.Sky;
 const INFO_COLOR: u8 = std::video::Colors.Gray;
 
 var g_names_only: bool = false;			// -n
+var g_owners: OwnerNames;
 var g_status: i32 = 0;					// 1: something couldn't be shown
 
 sub complain(var path: const ref std::String, var error: i32) {
@@ -29,6 +30,7 @@ sub show(var name: const ref std::String, var info: const ref std::fs::FileInfo)
 	if (not g_names_only) {
 		var line: std::String;
 		add_permissions(line, directory ? 'd' : (info.type == std::fs::FileTypes.Device ? 'c' : '-'), info.permissions);
+		line.add("  ").add(g_owners.user(info.uid).addRightPadding(9).c_str()).add(g_owners.group(info.gid).addRightPadding(9).c_str());
 
 		var size: u8[24];
 		std::format_size(info.size, &size[0]);

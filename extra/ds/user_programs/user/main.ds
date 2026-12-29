@@ -1,0 +1,290 @@
+// user: the system's users, in one tool. Looking is anyone's; changing is root's (sudo user ...).
+//
+//     user list                          every user
+//     user info [<name>]                 one (you, without a name)
+//     user add <name> [options]          a new one, with its home; then its password (asked twice)
+//         --full <text>  the full name   --uid <n>  (else the next free one from 1000)
+//         --sudo         in the group sudo (may use sudo)
+//         --home <dir>   (else /home/<name>)   --shell <path>  (else /bin/wingsh)
+//         --no-password  without one for now: locked (user password later)
+//     user remove <name> [--home]        its lines in /etc (--home: its home too)
+//     user password <name> [--none | --lock]   a new password (asked twice), none at all, or locked
+//     user groups <name> [+<group> | -<group> ...]   its groups, or into and out of them
+//     user autologin <name> | off        who /etc/login.cfg logs in at the start
+//
+// -S: the passwords from stdin's lines instead of the keyboard (a script). The files: libstd's users.ds;
+// common/accounts.ds changes them.
+#include(../common/accounts.ds)
+#include(../common/session.ds)
+
+var g_stdin: bool = false;
+var g_none: std::String;					// ("": this system's files, not another's (accounts.ds's root))
+
+sub fail(var text: const ref std::String) -> i32 {
+	std::err.fg(std::video::Colors.Red).print("user: ").println(text).fg(std::video::Colors.White);
+	return 1;
+}
+sub failed(var what: const ref std::String, var r: i32) -> i32 {
+	var text: std::String(what);
+	return fail(text.add(": ").add(std::error_name(r)));
+}
+sub must_be_root() -> bool {
+	if (std::users::is_root())
+		return true;
+	fail("only root changes users: sudo user ...");
+	return false;
+}
+
+sub usage() -> i32 {
+	std::err.println("Usage: user list | info [<name>] | add <name> [--full <text>] [--uid <n>] [--sudo] [--home <dir>] [--shell <path>] [--no-password]");
+	std::err.println("            | remove <name> [--home] | password <name> [--none | --lock] | groups <name> [+<group> | -<group> ...]");
+	std::err.println("            | autologin <name> | off          (-S: passwords from stdin)");
+	return 2;
+}
+
+// A new password, typed twice (the same both times): Ok, or an error (EndOfFile: given up).
+sub new_password(var name: const ref std::String, var out: ref std::String) -> i32 {
+	var prompt: std::String("New password for ");
+	prompt.add(name.c_str()).add(": ");
+	var again: std::String;
+	var r: i32 = session::ask_password(prompt, g_stdin, out);
+	if (r >= 0)
+		r = session::ask_password("Again: ", g_stdin, again);
+	if (r < 0)
+		return r;
+	if (out != again.c_str()) {
+		fail("the two aren't the same");
+		return std::SystemErrors.InvalidArgument;
+	}
+	return std::Ok;
+}
+
+sub show(var u: const ref std::users::User, var long: bool) {
+	if (not long) {
+		var id: std::String;
+		id.add(u.uid);
+		std::out.print(id.new_fixedLength(6).c_str()).print(u.name.new_fixedLength(16).c_str()).print(u.full_name.new_fixedLength(24).c_str()).println(u.home);
+		return;
+	}
+	var g: std::users::Group;
+	var gid: std::String;
+	gid.add(u.gid);
+	if (std::users::find_group_by_id(u.gid, g) == std::Ok)
+		gid.add(" (").add(g.name.c_str()).add(")");
+	var groups: std::Vector<std::String>;
+	accounts::groups_of(g_none, u.name, groups);
+	var nopasswd: bool = false;
+	var sudo: bool = std::users::may_sudo(u.name, nopasswd);
+	std::out.print("name       ").println(u.name);
+	std::out.print("uid        ").print(u.uid).nl();
+	std::out.print("gid        ").println(gid);
+	std::out.print("full name  ").println(u.full_name);
+	std::out.print("home       ").println(u.home);
+	std::out.print("shell      ").println(u.shell);
+	std::out.print("groups     ").println(accounts::join(groups, ','));
+	std::out.print("sudo       ").println(sudo ? (nopasswd ? "yes, without a password" : "yes") : "no");
+	if (std::users::is_root()) {
+		var shadow: std::Vector<std::String>;
+		accounts::read(g_none, "/etc/shadow", shadow);
+		var at: i32 = accounts::find(shadow, u.name);
+		var stored: std::String = accounts::field_of(shadow, u.name, 1);
+		std::out.print("password   ").println(at < 0 or stored == "!" ? "locked" : (stored.empty() ? "none (an empty one logs in)" : "set"));
+	}
+}
+
+sub list() -> i32 {
+	var all: std::Vector<std::users::User>;
+	var r: i32 = std::users::all_users(all);
+	if (r < 0)
+		return failed("/etc/passwd", r);
+	std::out.println("uid   name            full name               home");
+	for (const ref u in all)
+		show(u, false);
+	return 0;
+}
+
+sub info(var name: const ref std::String) -> i32 {
+	var u: std::users::User;
+	var r: i32 = name.empty() ? std::users::find_user_by_id(std::users::uid(), u) : std::users::find_user(name, u);
+	if (r < 0)
+		return failed(name.empty() ? "you" : name.c_str(), r);
+	show(u, true);
+	return 0;
+}
+
+sub add(var name: const ref std::String, var options: const ref std::Vector<std::String>) -> i32 {
+	if (not must_be_root())
+		return 1;
+	var full: std::String;
+	var home: std::String("/home/");
+	home.add(name.c_str());
+	var shell: std::String(std::users::DefaultShell);
+	var uid: u32 = 0;
+	var sudo: bool = false;
+	var password: bool = true;
+	for (var i: u32 = 0; i < options.size(); i++) {
+		var o: const ref std::String = options[i];
+		var has_value: bool = i + 1 < options.size();
+		if (o == "--full" and has_value) full = options[++i];
+		else if (o == "--home" and has_value) home = options[++i];
+		else if (o == "--shell" and has_value) shell = options[++i];
+		else if (o == "--uid" and has_value) {
+			if (not accounts::number(options[++i], uid) or uid == 0)
+				return fail("--uid: a number from 1 to 65535");
+		}
+		else if (o == "--sudo") sudo = true;
+		else if (o == "--no-password") password = false;
+		else
+			return usage();
+	}
+	if (not accounts::valid_name(name))
+		return fail("a name is small letters, digits, _ and -, starting with a letter or _ (32 at most)");
+	var pw: std::String;
+	if (password and new_password(name, pw) < 0)
+		return 1;
+	var r: i32 = accounts::add_user(g_none, name, full, home, shell, uid, sudo);
+	if (r == std::FsErrors.Exists)
+		return fail(std::String.new(name.c_str()).add(": there is one with that name"));
+	if (r < 0)
+		return failed("/etc", r);
+	var u: std::users::User;
+	r = std::users::find_user(name, u);
+	if (r >= 0)
+		r = accounts::make_home(g_none, u.home, u.uid, u.gid);
+	if (r < 0)
+		failed(u.home, r);
+	if (password) {
+		r = accounts::set_password(g_none, name, pw);
+		if (r < 0)
+			return failed("/etc/shadow", r);
+	}
+	std::out.print("user ").print(name).print(": uid ").print(u.uid).print(", home ").println(u.home);
+	return 0;
+}
+
+sub remove(var name: const ref std::String, var options: const ref std::Vector<std::String>) -> i32 {
+	if (not must_be_root())
+		return 1;
+	var with_home: bool = options.size() == 1 and options[0] == "--home";
+	if (options.size() > 1 or (options.size() == 1 and not with_home))
+		return usage();
+	var u: std::users::User;
+	var r: i32 = std::users::find_user(name, u);
+	if (r < 0)
+		return failed(name, r);
+	if (u.uid == std::users::Root)
+		return fail("root stays");
+	r = accounts::remove_user(g_none, name);
+	if (r < 0)
+		return failed("/etc", r);
+	if (with_home) {
+		if (not u.home.startsWith("/home/") or u.home.len() <= 6)
+			return fail(std::String.new(u.home.c_str()).add(": not in /home: left as it is"));
+		r = std::fs::remove_all(u.home);
+		if (r < 0)
+			return failed(u.home, r);
+	}
+	var config: std::users::LoginConfig;
+	if (std::users::read_login_config(config) >= 0 and config.autologin == name.c_str()) {
+		accounts::set_autologin(g_none, "off");
+		std::out.println("(it was the one logged in at the start: now no one is)");
+	}
+	return 0;
+}
+
+sub password(var name: const ref std::String, var options: const ref std::Vector<std::String>) -> i32 {
+	if (not must_be_root())
+		return 1;
+	var u: std::users::User;
+	var r: i32 = std::users::find_user(name, u);
+	if (r < 0)
+		return failed(name, r);
+	if (options.size() > 1)
+		return usage();
+	var stored: std::String;
+	if (options.size() == 1 and options[0] == "--none")
+		r = accounts::set_stored_password(g_none, name, stored);
+	else if (options.size() == 1 and options[0] == "--lock") {
+		stored = "!";
+		r = accounts::set_stored_password(g_none, name, stored);
+	}
+	else if (options.empty()) {
+		var pw: std::String;
+		if (new_password(name, pw) < 0)
+			return 1;
+		r = accounts::set_password(g_none, name, pw);
+	}
+	else
+		return usage();
+	return r < 0 ? failed("/etc/shadow", r) : 0;
+}
+
+sub groups(var name: const ref std::String, var changes: const ref std::Vector<std::String>) -> i32 {
+	var u: std::users::User;
+	var r: i32 = std::users::find_user(name, u);
+	if (r < 0)
+		return failed(name, r);
+	if (not changes.empty() and not must_be_root())
+		return 1;
+	for (const ref c in changes) {
+		if (c.len() < 2 or (c[0] != '+' and c[0] != '-'))
+			return usage();
+		var group: std::String = c.new_substr(1);
+		r = accounts::join_group(g_none, name, group, c[0] == '+');
+		if (r == std::FsErrors.NotFound)
+			return fail(group.add(": no such group (/etc/group)"));
+		if (r < 0)
+			return failed("/etc/group", r);
+	}
+	var list: std::Vector<std::String>;
+	accounts::groups_of(g_none, name, list);
+	std::out.println(accounts::join(list, ' '));
+	return 0;
+}
+
+sub autologin(var name: const ref std::String) -> i32 {
+	if (not must_be_root())
+		return 1;
+	var u: std::users::User;
+	if (name != "off" and std::users::find_user(name, u) != std::Ok)
+		return fail(std::String.new(name.c_str()).add(": no such user"));
+	var r: i32 = accounts::set_autologin(g_none, name);
+	return r < 0 ? failed("/etc/login.cfg", r) : 0;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var words: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String(cast<string>(argv[i]));
+		if (arg == "-S")
+			g_stdin = true;
+		else
+			words.push(arg);
+	}
+	if (words.empty())
+		return usage();
+	var command: std::String = words[0];
+	var name: std::String;
+	if (words.size() > 1)
+		name = words[1];
+	var rest: std::Vector<std::String>;
+	for (var i: u32 = 2; i < words.size(); i++)
+		rest.push(words[i]);
+	if (command == "list" and words.size() == 1)
+		return list();
+	if (command == "info" and words.size() <= 2)
+		return info(name);
+	if (name.empty())
+		return usage();
+	if (command == "add")
+		return add(name, rest);
+	if (command == "remove")
+		return remove(name, rest);
+	if (command == "password")
+		return password(name, rest);
+	if (command == "groups")
+		return groups(name, rest);
+	if (command == "autologin" and rest.empty())
+		return autologin(name);
+	return usage();
+}

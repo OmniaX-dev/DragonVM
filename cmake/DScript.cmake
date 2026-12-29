@@ -75,6 +75,9 @@ file(GLOB_RECURSE DS_BIOS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/bio
 file(GLOB_RECURSE DS_DRAKE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/drake/*.ds)
 file(GLOB_RECURSE DS_DRAGON_OS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/dragon-os/*.ds)
 
+# The test machine's disk gets this user (cmake/DiskUser.cmake), logged in at the start, if it has none by that name.
+set(DS_DISK_USER "dragon" CACHE STRING "The user that the build puts on bin/dragon/disk.drd")
+
 # The user programs: the folders of user_programs with a main.ds (DS_USER_PROGRAMS, their names),
 # and each one's sources (DS_USER_PROGRAM_SOURCES_<name>: every .ds in its folder, and in
 # user_programs/common, which has what several of them include, for the rebuilds).
@@ -337,6 +340,14 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DRX} ${DS_RUN_DIR}/dragon/${NAME}.drx
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/disassembly/${DDS}.dds ${DS_RUN_DIR}/disassembly/
 			COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put dragon/${NAME}.drx ${DISK_PATH})
+		# Its package's "mode: /bin/sudo 4755" lines (setuid root), as arc would install it.
+		if(EXISTS ${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt)
+			file(STRINGS ${DS_SOURCE_DIR}/user_programs/${NAME}/package.txt MODE_LINES REGEX "^mode:")
+			foreach(MODE_LINE ${MODE_LINES})
+				string(REGEX MATCH "^mode:[ \t]*([^ \t]+)[ \t]+([0-7]+)" FOUND "${MODE_LINE}")
+				list(APPEND USER_PROGRAM_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 chmod ${CMAKE_MATCH_2} ${CMAKE_MATCH_1})
+			endforeach()
+		endif()
 	endforeach()
 
 	# Always: the results where the runtime and the debugger look for them.
@@ -438,6 +449,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/group -DTARGET=/etc/group -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/sudoers -DTARGET=/etc/sudoers -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/login.cfg -DTARGET=/etc/login.cfg -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
+		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DUSER=${DS_DISK_USER} -DWORK=${OUT} -P ${CMAKE_SOURCE_DIR}/cmake/DiskUser.cmake
 		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${LIBGFX} ${LIBGFX_DRL} ${LIBIMG} ${LIBIMG_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/bios/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}

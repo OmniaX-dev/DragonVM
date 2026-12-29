@@ -7,7 +7,9 @@
 // The disk gets two partitions: a small one with the boot loader, and the system. They can have the whole
 // disk, or only what is free on it. Or the system goes in a partition that is there already, instead of what it
 // has. Everything else stays then, and the boot menu shows all the systems. That also works on the disk
-// that the running system is on. /home starts empty. target.ds does the work.
+// that the running system is on. /home starts empty, but for the first user's home: install asks for their
+// name and password (in the group sudo: they may use sudo), and whether they are logged in at the start
+// (/etc/login.cfg). target.ds does the work.
 #include(target.ds)
 
 const TEXT: u8 = std::video::Colors.White;
@@ -228,8 +230,43 @@ sub choose_name(var target: ref Target) -> bool {
 	return false;
 }
 
+// The first user: a name, the full name, a password (twice, a * for each character), and logging in by
+// themselves at the start or not.
+sub choose_user(var target: ref Target) -> bool {
+	std::out.nl().println("The first user of the new system (they may use sudo, to do what only root may):");
+	while (true) {
+		if (not ask_text("Their name (small letters, digits, _ -)", "", target.user))
+			return false;
+		if (accounts::valid_name(target.user) and target.user != "root")
+			break;
+		std::out.println("A small letter or _ first, then small letters, digits, _ and -, up to 32 (and not root).");
+	}
+	while (true) {
+		if (not ask_text("Their full name", "", target.full_name))
+			return false;
+		if (accounts::valid_text(target.full_name))
+			break;
+		std::out.println("Without a ':', please.");
+	}
+	while (true) {
+		var again: std::String;
+		if (std::users::read_password("Their password: ", target.password) < 0 or std::users::read_password("Again: ", again) < 0)
+			return false;
+		if (target.password == again.c_str())
+			break;
+		std::out.println("The two aren't the same.");
+	}
+	var answer: std::String;
+	if (not ask_text("Log them in at the start, without the password? (y/n)", "n", answer))
+		return false;
+	target.autologin = answer.startsWith("y");
+	return true;
+}
+
 sub confirm(var target: ref Target) -> bool {
 	std::out.nl().print("DragonOS will be installed on ").print(target.place_name()).print(", as \"").print(target.name).println("\".");
+	if (not target.user.empty())
+		std::out.print("Its first user is ").print(target.user).println(target.autologin ? ", logged in at the start." : ".");
 	if (target.space == Spaces.Partition) {
 		std::out.fg(std::video::Colors.Red).print("Everything in ").print(target.place_name()).println(" will be lost.").fg(TEXT);
 		if (target.info.partitions > 1)
@@ -274,6 +311,10 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		std::err.println("       install -y <disk or partition> [name]   on all of it, without a question");
 		return 2;
 	}
+	if (not std::users::is_root()) {
+		complain("install", "only root installs a system: sudo install");
+		return 1;
+	}
 	var target: Target;
 	var source: Source;
 	if (not source.open())
@@ -282,7 +323,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 
 	if (asks) {
 		std::out.fg(std::video::Colors.Green).println("Installing DragonOS").fg(TEXT).nl();
-		if (not choose_disk(needed, target) or not choose_space(needed, target) or not choose_name(target) or not confirm(target)) {
+		if (not choose_disk(needed, target) or not choose_space(needed, target) or not choose_name(target) or not choose_user(target) or not confirm(target)) {
 			std::out.println("Nothing was changed.");
 			return 1;
 		}

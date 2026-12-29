@@ -12,8 +12,9 @@
 #                becomes a link to it, for machines that use the newest one
 # Normally run by ./build live. (Not while the test machine is running: compiling also updates its disk.)
 #
-# How it differs from an installed system: /home is in the memory (a line in /etc/fstab), and the rest
-# can't be changed, because the file is write-protected. See other/info/dragon.html#os-live
+# How it differs from an installed system: /home and /root (root's home) are in the memory (lines in
+# /etc/fstab), and the rest can't be changed, because the file is write-protected. It has no users but root,
+# whom login logs in at the start (the kernel package's /etc/login.cfg). See other/info/dragon.html#os-live
 #
 # Must stay compatible with bash 3.2 (macOS's /bin/bash).
 
@@ -65,7 +66,7 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 ROOT="$WORK/root"
-mkdir -p "$ROOT"/{boot,bin,lib,etc,home} "$ROOT"/mnt/{host,disk}
+mkdir -p "$ROOT"/{boot,bin,lib,etc,home,root} "$ROOT"/mnt/{host,disk}
 
 # The libraries, the kernel and the programs, as packages: arc then knows what is installed (/arc/installed).
 # Which ones: the names in the list.
@@ -95,9 +96,10 @@ done
 cp "$PROGRAMS/arc/repos.txt" "$ROOT/arc/repos"
 cat > "$ROOT/etc/fstab" <<'END'
 # What is mounted at every start: source, directory, options (ro: read only)
-# This system runs from a read-only disk, so /home is in the memory: what is in it is gone when the
-# machine is closed.
+# This system runs from a read-only disk, so /home and root's /root are in the memory: what is in them is
+# gone when the machine is closed.
 ram /home
+ram /root
 END
 cat > "$ROOT/etc/welcome" <<'END'
 This is DragonOS's live system: nothing you do here is kept when the machine is closed.
@@ -129,6 +131,12 @@ done
 # uid. Without a menu.cfg Drake finds the systems on the disks by itself.
 SYSTEM_UID="$("$DTOOLS" part-uid "$IMAGE" 2)"
 printf '# The boot loaders the BIOS can start: @loader [ "name", the partition'"'"'s uid, the path of a DRX on it ]\n@loader [ "DragonOS Live", %s, /boot/drake/drake.drx ]\n' "$SYSTEM_UID" > "$WORK/boot.cfg"
+# The modes that packages give their files ("mode: /bin/sudo 4755": setuid root), as arc would.
+for description in "${PACKAGES[@]}"; do
+	field mode "$description" | while read -r path mode; do
+		disk dfs "$IMAGE" 2 chmod "$mode" "$path"
+	done
+done
 disk dfs "$IMAGE" 1 mkdir /init
 disk dfs "$IMAGE" 1 put "$WORK/boot.cfg" /init/boot.cfg
 disk dfs "$IMAGE" 1 fsck

@@ -1,0 +1,10 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: su
+version: 0.1.0-1
+summary: Another user's shell, after their password
+depends: libcore, libstd >= 0.13, kernel >= 0.13
+install: programs/su.drx -> /bin/su
+# setuid root: it becomes another user
+mode: /bin/su 4755

@@ -1,13 +1,51 @@
-// permissions.ds - Unix permissions as text (ls and tar show them).
+// permissions.ds - Unix permissions as text (ls and tar show them), and owners' names (ls).
 #import("libstd")
 
 // "drwxr-xr-x" at the end of line: the type (d: a directory, c: a device, -: a file), then what the
-// owner, the group and the others may do: read, write, execute. (DragonOS keeps them, and doesn't
-// enforce them yet.)
+// owner, the group and the others may do: read, write, execute. setuid and setgid are an s in the
+// owner's and the group's x (S without the x), sticky a t in the others' (T).
 sub add_permissions(var line: ref std::String, var type: u8, var permissions: u32) {
 	line.addChar(type);
 	for (var bit: i32 = 8; bit >= 0; bit--) {
 		var allowed: bool = ((permissions >> bit) & 1) != 0;
-		line.addChar(allowed ? "xwr"[bit % 3] : '-');
+		var c: u8 = allowed ? "xwr"[bit % 3] : '-';
+		if (bit % 3 == 0) {
+			var special: u32 = 0x200 << cast<u32>(bit / 3);		// (x of the others: sticky; the group's: setgid; the owner's: setuid)
+			if ((permissions & special) != 0)
+				c = bit == 0 ? (allowed ? 't' : 'T') : (allowed ? 's' : 'S');
+		}
+		line.addChar(c);
 	}
 }
+
+// The names of uids and gids, each one looked up once (/etc/passwd, /etc/group); a number when there is none.
+struct OwnerNames {
+	priv var m_ids: std::Vector<u32>;			// (a gid: with 0x10000 added)
+	priv var m_names: std::Vector<std::String>;
+
+	priv sub name_of(var id: u32, var group: bool) -> std::String {
+		var key: u32 = group ? id | 0x10000 : id;
+		for (var i: u32 = 0; i < this->m_ids.size(); i++) {
+			if (this->m_ids[i] == key)
+				return this->m_names[i];
+		}
+		var name: std::String;
+		if (group) {
+			var g: std::users::Group;
+			if (std::users::find_group_by_id(id, g) == std::Ok)
+				name = g.name;
+		}
+		else {
+			var u: std::users::User;
+			if (std::users::find_user_by_id(id, u) == std::Ok)
+				name = u.name;
+		}
+		if (name.empty())
+			name.add(id);
+		this->m_ids.push(key);
+		this->m_names.push(name);
+		return name;
+	}
+	sub user(var uid: u32) -> std::String { return this->name_of(uid, false); }
+	sub group(var gid: u32) -> std::String { return this->name_of(gid, true); }
+};

@@ -217,6 +217,27 @@ namespace proc {
 		return std::Ok;
 	}
 
+	// ProcessIds(pid, out: std::Ids*) -> 0: another process's ids, as GetIds gives the caller's (anyone may
+	// look: top's user column). NoProcess: there is none (a zombie's are still there).
+	sub sys_process_ids(var pid: u32, var out: u32) -> i32 {
+		var p: Process* = find_process(pid);
+		if (p == null)
+			return std::ProcessErrors.NoProcess;
+		if (not user_writable(&g_current->as, out, sizeof(std::Ids)))
+			return std::SystemErrors.BadAddress;
+		var ids: std::Ids* = cast<std::Ids*>(out);
+		var a: dr::dfs::Access* = &p->access;
+		ids->uid = p->ruid;
+		ids->gid = p->rgid;
+		ids->euid = a->uid;
+		ids->egid = a->gid;
+		ids->umask = a->umask;
+		ids->group_count = a->group_count;
+		for (var i: u32 = 0; i < dr::dfs::MaxGroups; i++)
+			ids->groups[i] = i < a->group_count ? a->groups[i] : 0;
+		return std::Ok;
+	}
+
 	// SetIds(uid, gid) -> 0: the real and the effective ids, both (std::KeepId: as they are). Root (an
 	// effective uid 0) gives itself any; anyone else only one of its own real or effective ones (a
 	// setuid program going back to who started it). NotPermitted otherwise.
@@ -403,12 +424,14 @@ namespace proc {
         return std::Ok;
     }
 
-    // The caller itself, or a process it started (directly or not); not init.
-    sub job_target(var pid: u32, var out: Process**) -> i32 {
+    // The caller itself, or a process it started (directly or not); not init. any_user: whoever it runs
+    // as (Resume: as SIGCONT in a Unix session, so that "fg" brings back what sudo started); else the
+    // same user (same_user).
+    sub job_target(var pid: u32, var out: Process**, var any_user: bool = false) -> i32 {
         var p: Process* = find_process(pid);
         if (p == null or p->state == ProcessState.Zombie)
             return std::ProcessErrors.NoProcess;
-        if (p->pid == 1 or (p != g_current and (not descends_from(p, g_current->pid) or not same_user(p))))
+        if (p->pid == 1 or (p != g_current and (not descends_from(p, g_current->pid) or (not any_user and not same_user(p)))))
             return std::ProcessErrors.NotPermitted;
         *out = p;
         return std::Ok;
@@ -426,10 +449,11 @@ namespace proc {
     }
 
     // Resume(pid): a stopped process runs again (Ok also if it wasn't stopped). The foreground
-    // stays where it is: "fg" is SetForeground(pid), then Resume(pid), then Wait.
+    // stays where it is: "fg" is SetForeground(pid), then Resume(pid), then Wait. Any process the
+    // caller started, whoever it runs as.
     sub sys_resume(var pid: u32) -> i32 {
         var p: Process* = null;
-        var r: i32 = job_target(pid, &p);
+        var r: i32 = job_target(pid, &p, true);
         if (r < 0)
             return r;
         resume_process(p);

@@ -1,0 +1,171 @@
+// sudo: a command as root (or another user), for the users that /etc/sudoers names. It is setuid root
+// (its package says mode 4755): it asks for the password of the user who runs it (with a * for each
+// character), then becomes the other one (common/session.ds) and runs the command.
+//
+//     sudo arc -i snake        as root
+//     sudo -u dragon id        as dragon
+//     sudo -s                  root's shell
+//     sudo -S whoami           the password from stdin's first line (echo "..." | sudo -S ...: a script)
+//     sudo -k                  the password is asked again next time
+//
+// After a right password it isn't asked again for 5 minutes (until the machine starts again, or sudo -k):
+// /var/sudo/<uid>, root's only. Three wrong ones and it gives up. In /etc/sudoers: "user <name>" or
+// "group <name>", and nopasswd after it (std::users::may_sudo). The command keeps the working directory
+// and the environment, but HOME, USER, LOGNAME and SHELL are the other user's.
+#include(../common/session.ds)
+
+const STAMP_DIR: string = "/var/sudo";
+const STAMP_SECONDS: u32 = 300;
+const TRIES: u32 = 3;
+
+sub fail(var text: const ref std::String) -> i32 {
+	std::err.fg(std::video::Colors.Red).print("sudo: ").println(text).fg(std::video::Colors.White);
+	return 1;
+}
+
+// /var/sudo/<uid>: "<when this start of the machine was> <when the password was right>", in Unix time.
+sub stamp_path(var uid: u32) -> std::String {
+	var path: std::String(STAMP_DIR);
+	path.add("/").add(uid);
+	return path;
+}
+sub booted_at() -> u32 {
+	var info: std::SysInfo;
+	std::sys_info(info);
+	return std::time::unix_time() - info.uptime_ms / 1000;
+}
+sub fresh(var uid: u32) -> bool {
+	var text: std::String;
+	if (std::fs::read_text(stamp_path(uid), text) <= 0)
+		return false;
+	var space: i32 = text.indexOf(' ');
+	if (space <= 0)
+		return false;
+	var boot: i32 = 0;
+	var when_i: i32 = 0;
+	var first: std::String = text.new_substr(0, space);
+	var second: std::String = text.new_substr(cast<u32>(space) + 1);
+	second.trim();
+	if (not std::atoi(first.c_str(), &boot) or not std::atoi(second.c_str(), &when_i))
+		return false;
+	var when: u32 = cast<u32>(when_i);
+	var now: u32 = std::time::unix_time();
+	var started: u32 = booted_at();
+	var b: u32 = cast<u32>(boot);
+	var same_start: bool = (b > started ? b - started : started - b) <= 2;
+	return same_start and when <= now and now - when < STAMP_SECONDS;
+}
+sub stamp(var uid: u32) {
+	std::fs::make_dirs(STAMP_DIR, 0x1C0);
+	std::fs::set_permissions(STAMP_DIR, 0x1C0);
+	var text: std::String;
+	text.add(booted_at()).add(" ").add(std::time::unix_time());
+	std::fs::write_text(stamp_path(uid), text);
+}
+
+sub usage() -> i32 {
+	std::err.println("Usage: sudo [-u <user>] [-S] <command> [arguments ...]   a command as root, or as that user");
+	std::err.println("       sudo [-u <user>] -s                              their shell");
+	std::err.println("       sudo -k                                          the password is asked again next time");
+	return 2;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var target_name: std::String("root");
+	var from_stdin: bool = false;
+	var shell: bool = false;
+	var i: u32 = 0;
+	while (i < argc) {
+		var arg: std::String(cast<string>(argv[i]));
+		if (arg == "-u" and i + 1 < argc) {
+			i++;
+			target_name = cast<string>(argv[i]);
+		}
+		else if (arg == "-S")
+			from_stdin = true;
+		else if (arg == "-s")
+			shell = true;
+		else if (arg == "-k") {
+			std::fs::remove(stamp_path(std::users::uid()));
+			return 0;
+		}
+		else if (arg == "--help" or arg == "-h")
+			return usage();
+		else if (arg == "--") {
+			i++;
+			break;
+		}
+		else if (arg.startsWith("-"))
+			return usage();
+		else
+			break;
+		i++;
+	}
+	if (i >= argc and not shell)
+		return usage();
+
+	var ids: std::Ids;
+	std::users::ids(ids);
+	if (ids.euid != std::users::Root)
+		return fail("it must be root's and setuid (as root: chmod 4755 /bin/sudo)");
+	var me: std::users::User;
+	if (std::users::find_user_by_id(ids.uid, me) != std::Ok) {
+		var text: std::String("you (uid ");
+		return fail(text.add(cast<u32>(ids.uid)).add(") aren't in /etc/passwd"));
+	}
+	var target: std::users::User;
+	if (std::users::find_user(target_name, target) != std::Ok) {
+		var text: std::String(target_name);
+		return fail(text.add(": no such user"));
+	}
+	var nopasswd: bool = false;
+	if (not std::users::may_sudo(me.name, nopasswd)) {
+		var text: std::String(me.name);
+		return fail(text.add(" may not use sudo (/etc/sudoers)"));
+	}
+	if (not nopasswd and not fresh(ids.uid)) {
+		var prompt: std::String("[sudo] password for ");
+		prompt.add(me.name.c_str()).add(": ");
+		var right: bool = false;
+		for (var t: u32 = 0; t < TRIES and not right; t++) {
+			var password: std::String;
+			if (session::ask_password(prompt, from_stdin, password) < 0)
+				return 1;
+			right = std::users::check_password(me.name, password) == std::Ok;
+			if (not right) {
+				std::sleep(1000);
+				std::err.println("Wrong password.");
+				if (from_stdin)
+					break;
+			}
+		}
+		if (not right)
+			return fail("no right password");
+		stamp(ids.uid);
+	}
+
+	var r: i32 = session::become(target, false);
+	if (r < 0)
+		return fail(std::String.new(std::error_name(r)));
+	var program: std::String;
+	var args: std::Vector<std::String>;
+	if (shell)
+		program = target.shell.empty() ? std::users::DefaultShell : target.shell.c_str();
+	else {
+		var name: std::String(cast<string>(argv[i]));
+		if (session::find_program(name, program) < 0) {
+			var text: std::String(name);
+			return fail(text.add(": not found"));
+		}
+		for (i++; i < argc; i++) {
+			var arg: std::String(cast<string>(argv[i]));
+			args.push(arg);
+		}
+	}
+	r = session::run(program, args, false);
+	if (r < 0) {
+		var text: std::String(program);
+		return fail(text.add(": ").add(std::error_name(r)));
+	}
+	return r;
+}

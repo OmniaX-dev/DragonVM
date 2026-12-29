@@ -108,6 +108,13 @@ t "arch: dragon2" 0 "hook-1.0.0-1.dragon2.arc" add repo hook2.txt --key key.pem
 sed 's/^summary: H$/summary: H2/' hook2.txt > hook3.txt
 t "arch: dragon2, changed" 30 "is already published" add repo hook3.txt --key key.pem
 t "check: two arches" 0 "The repository is good." check repo
+# mode: a file's permissions (setuid root), in the binary package's .arc and in a source package's index entry
+printf 'package: suid\nversion: 1.0.0-1\nsummary: S\ninstall: hello.drx -> /bin/suid\nmode: /bin/suid 4755\n' > suid.txt
+t "mode: setuid" 0 "Added suid 1.0.0-1" add repo suid.txt --key key.pem
+t "mode: in the .arc" 0 "4755 " show repo/packages/suid/suid-1.0.0-1.dvm32.arc
+printf 'package: suid\nversion: 1.0.1-1\nkind: source\nsummary: S\nbuild: dsc hello.ds -o x.drx\nresult: x.drx -> /bin/suid\nmode: /bin/suid 4755\ninstall: hello.ds\n' > suid-src.txt
+t "mode: a source package" 0 "Added suid 1.0.1-1 (source)" add repo suid-src.txt --key key.pem
+[ "$(field suid mode)" = "/bin/suid 4755" ] && ok || bad "mode in the source package's entry: $(field suid mode)"
 
 # Descriptions that are wrong
 P=$'package: x\nversion: 1.0.0-1\nsummary: X\n'
@@ -128,6 +135,10 @@ d "out of the root" '".."' "${P}install: hello.drx -> /bin/../../x"
 d "Arcane's files" "packages can't put files in /arc" "${P}install: hello.drx -> /arc/repos"
 d "a target twice" "is written twice" "${P}install: hello.drx -> /bin/x"$'\ninstall: hello.ds -> /bin/x'
 d "a missing file" "unable to read" "${P}install: nothing -> /bin/x"
+d "a mode for no file" "the package has no /bin/y" "${P}install: hello.drx -> /bin/x"$'\nmode: /bin/y 4755'
+d "a mode that isn't octal" "must be as \"/bin/sudo 4755\"" "${P}install: hello.drx -> /bin/x"$'\nmode: /bin/x 4759'
+d "a mode without a path" "must be as \"/bin/sudo 4755\"" "${P}install: hello.drx -> /bin/x"$'\nmode: 4755'
+d "a mode too big" "must be as \"/bin/sudo 4755\"" "${P}install: hello.drx -> /bin/x"$'\nmode: /bin/x 17777'
 S="${P}kind: source"$'\nbuild: dsc hello.ds -o x.drx\nresult: x.drx -> /bin/x\n'
 d "an absolute source" "don't start with '/'" "${S}install: hello.ds -> /hello.ds"
 d "a source package without build" "build: is missing" "${P}kind: source"$'\nresult: x.drx -> /bin/x\ninstall: hello.ds'

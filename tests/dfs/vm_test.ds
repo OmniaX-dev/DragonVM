@@ -43,6 +43,31 @@ sub main() -> i32 {
 	check(18, dr::dfs::link(vol, "/hello.txt", "/vm/hello2.txt") == 0);
 	var node: dr::dfs::Inode;
 	check(19, dr::dfs::stat(vol, "/vm/out.bin", &node) == 0 and node.dindirect != 0);
+
+	// Permissions (DragonOS's, the SDK's only): what dtools put with --owner and --mode, and a user (1000)
+	// who may do some things. Without Volume.access nothing is checked (the BIOS, Drake, this test so far).
+	check(21, dr::dfs::stat(vol, "/suid.bin", &node) == 0 and (node.mode & dr::dfs::ModePermMask) == 0x9E8 and node.uid == 1000 and node.gid == 100);
+	check(22, dr::dfs::mkdir(vol, "/home", 0x1FF) == 0 and dr::dfs::chmod(vol, "/home", 0x1FF) == 0);
+	var user: dr::dfs::Access;
+	user.uid = 1000;
+	user.gid = 1000;
+	user.umask = 0x12;
+	user.group_count = 1;
+	user.groups[0] = 100;
+	vol->access = &user;
+	vol->uid = 1000;
+	vol->gid = 1000;
+	check(23, dr::dfs::read_file(vol, "/secret.txt", a, 64) == std::FsErrors.Denied);
+	check(24, dr::dfs::read_file(vol, "/hello.txt", a, 64) == 13 and dr::dfs::write_file(vol, "/hello.txt", a, 4) == std::FsErrors.Denied);
+	check(25, dr::dfs::read_file(vol, "/suid.bin", a, 64) >= 0);					// (its own: 4750)
+	check(26, dr::dfs::mkdir(vol, "/vm/mine", 0x1ED) == std::FsErrors.Denied and dr::dfs::unlink(vol, "/vm/hello2.txt") == std::FsErrors.Denied);
+	check(27, dr::dfs::write_file(vol, "/home/mine.txt", a, 4, 0x1B6) == 4 and dr::dfs::stat(vol, "/home/mine.txt", &node) == 0
+		and node.uid == 1000 and (node.mode & dr::dfs::ModePermMask) == 0x1A4);	// (0666 less the umask)
+	check(28, dr::dfs::chown(vol, "/home/mine.txt", 0, 0) == std::ProcessErrors.NotPermitted and dr::dfs::chmod(vol, "/secret.txt", 0x1FF) == std::ProcessErrors.NotPermitted);
+	vol->access = null;
+	vol->uid = 0;
+	vol->gid = 0;
+	check(29, dr::dfs::read_file(vol, "/secret.txt", a, 64) == 7);
 	check(20, dr::dfs::unmount(vol) == 0);
 
 	// Partition 2: formatted here (4 KiB blocks, the defaults).

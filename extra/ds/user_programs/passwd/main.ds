@@ -1,0 +1,70 @@
+// passwd: a new password for yourself (user password, the short way). It is setuid root (its package
+// says mode 4755), to write /etc/shadow, which only root may.
+//
+//     passwd           yours: the one you have first, then the new one twice (a * for each character)
+//     passwd dragon    someone else's (root only: no old one asked)
+//     passwd -S        the passwords from stdin's lines (a script)
+#include(../common/accounts.ds)
+#include(../common/session.ds)
+
+sub fail(var text: const ref std::String) -> i32 {
+	std::err.fg(std::video::Colors.Red).print("passwd: ").println(text).fg(std::video::Colors.White);
+	return 1;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var from_stdin: bool = false;
+	var name: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String(cast<string>(argv[i]));
+		if (arg == "-S")
+			from_stdin = true;
+		else if (arg.startsWith("-") or not name.empty()) {
+			std::err.println("Usage: passwd [-S] [<user>]   a new password: yours, or (root) another user's");
+			return 2;
+		}
+		else
+			name = arg;
+	}
+	var ids: std::Ids;
+	std::users::ids(ids);
+	if (ids.euid != std::users::Root)
+		return fail("it must be root's and setuid (as root: chmod 4755 /bin/passwd)");
+	var me: std::users::User;
+	if (std::users::find_user_by_id(ids.uid, me) != std::Ok)
+		return fail("you aren't in /etc/passwd");
+	if (name.empty())
+		name = me.name;
+	var caller_is_root: bool = ids.uid == std::users::Root;
+	if (name != me.name.c_str() and not caller_is_root)
+		return fail("only root changes another user's password");
+	var target: std::users::User;
+	if (std::users::find_user(name, target) != std::Ok)
+		return fail(std::String.new(name.c_str()).add(": no such user"));
+	var none: std::String;
+	if (not caller_is_root) {
+		var shadow: std::Vector<std::String>;
+		accounts::read(none, "/etc/shadow", shadow);
+		if (accounts::find(shadow, name) >= 0 and not accounts::field_of(shadow, name, 1).empty()) {
+			var old: std::String;
+			if (session::ask_password("Your password now: ", from_stdin, old) < 0)
+				return 1;
+			if (std::users::check_password(name, old) != std::Ok) {
+				std::sleep(1000);
+				return fail("wrong password");
+			}
+		}
+	}
+	var prompt: std::String("New password: ");
+	var pw: std::String;
+	var again: std::String;
+	if (session::ask_password(prompt, from_stdin, pw) < 0 or session::ask_password("Again: ", from_stdin, again) < 0)
+		return 1;
+	if (pw != again.c_str())
+		return fail("the two aren't the same: nothing changed");
+	var r: i32 = accounts::set_password(none, name, pw);
+	if (r < 0)
+		return fail(std::String.new("/etc/shadow: ").add(std::error_name(r)));
+	std::out.println("The password is changed.");
+	return 0;
+}

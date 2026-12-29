@@ -3,6 +3,7 @@
 // The order matters: the new system is marked as bootable at the very end, when all of it is there. If
 // something goes wrong before, the machine doesn't start half a system.
 #include(../common/file_args.ds)
+#include(../common/accounts.ds)
 
 const BOOT_SIZE: u32 = 0x100000;			// the boot loader's partition (it is much smaller)
 const MAX_NAME: u32 = 16;					// a file system's label
@@ -138,6 +139,11 @@ struct Target {
 	var boot: u32 = 0;						// the number of the new boot loader's partition. 0: the disk has one already,
 	var is_init: bool = false;				// or (true) there is no room for one: the system's own partition is it
 	var system: u32 = 0;					// the number of the system's
+	// The first user (install asks; -y: none, and the system logs in as /etc/login.cfg says).
+	var user: std::String;
+	var full_name: std::String;
+	var password: std::String;
+	var autologin: bool = false;
 
 	readonly sub disk_name() -> std::String {
 		var text: std::String = "disk";
@@ -251,9 +257,71 @@ struct Target {
 		if (r >= 0)
 			r = std::fs::write_text(place.path / "etc/fstab", "# What is mounted at every start: source, directory, options (ro: read only)\n");
 		if (r >= 0)
+			r = this->copy_accounts(place.path.str());
+		if (r >= 0)
+			r = std::fs::make_dirs(place.path / "root", 0x1C0);			// (root's home)
+		if (r >= 0 and not this->user.empty())
+			r = this->add_first_user(place.path.str());
+		if (r >= 0)
 			r = place.unmount();
 		std::out.print('\r').print(TITLE);
 		return step_done(r, this->disk_name());
+	}
+
+	// /etc's users and groups (the kernel package's), without this system's own: those of the system (below
+	// uid and gid 1000), the groups without members; sudoers and login.cfg as they are; no passwords.
+	priv sub copy_accounts(var root: const ref std::String) -> i32 {
+		var none: std::String;
+		var lines: std::Vector<std::String>;
+		var kept: std::Vector<std::String>;
+		var fields: std::Vector<std::String>;
+		var r: i32 = accounts::read(none, "/etc/passwd", lines);
+		for (const ref line in lines) {
+			accounts::split(line, ':', fields);
+			var id: u32 = 0;
+			if (line.empty() or line[0] == '#' or (fields.size() > 2 and accounts::number(fields[1], id) and id < accounts::FirstUid))
+				kept.push(line);
+		}
+		if (r >= 0) r = accounts::write(root, "/etc/passwd", kept, 0x1A4);
+		kept.clear();
+		if (r >= 0) r = accounts::read(none, "/etc/group", lines);
+		for (const ref line in lines) {
+			accounts::split(line, ':', fields);
+			var id: u32 = 0;
+			if (line.empty() or line[0] == '#')
+				kept.push(line);
+			else if (fields.size() > 2 and accounts::number(fields[1], id) and id < accounts::FirstUid) {
+				var group: std::String(fields[0]);
+				group.add(":").add(fields[1].c_str()).add(":");
+				kept.push(group);
+			}
+		}
+		if (r >= 0) r = accounts::write(root, "/etc/group", kept, 0x1A4);
+		const COPIED: string[] = { "/etc/sudoers", "/etc/login.cfg" };
+		for (var i: u32 = 0; i < sizeof(COPIED) / sizeof(string) and r >= 0; i++) {
+			if (r >= 0) r = accounts::read(none, COPIED[i], lines);
+			if (r >= 0 and not lines.empty()) r = accounts::write(root, COPIED[i], lines, 0x1A4);
+		}
+		return r;
+	}
+
+	// The user install asked for: in the group sudo, with their home and password, and logged in at the
+	// start or not (/etc/login.cfg).
+	priv sub add_first_user(var root: const ref std::String) -> i32 {
+		var home: std::String("/home/");
+		home.add(this->user.c_str());
+		var r: i32 = accounts::add_user(root, this->user, this->full_name, home, std::String.new(std::users::DefaultShell), 0, true);
+		var passwd: std::Vector<std::String>;
+		if (r >= 0) r = accounts::read(root, "/etc/passwd", passwd);
+		var uid: u32 = 0;
+		var gid: u32 = 0;
+		if (r >= 0 and (not accounts::number(accounts::field_of(passwd, this->user, 1), uid) or not accounts::number(accounts::field_of(passwd, this->user, 2), gid)))
+			r = std::FsErrors.Corrupt;
+		if (r >= 0) r = accounts::make_home(root, home, uid, gid);
+		if (r >= 0) r = accounts::set_password(root, this->user, this->password);
+		var who: std::String(this->autologin ? this->user.c_str() : "off");
+		if (r >= 0) r = accounts::set_autologin(root, who);
+		return r;
 	}
 
 	// The last step: from here on the machine starts from it.

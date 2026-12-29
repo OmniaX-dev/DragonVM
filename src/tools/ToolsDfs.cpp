@@ -56,7 +56,14 @@ namespace dragon
 			text += (type == dfs::ModeDir ? 'd' : (type == dfs::ModeCharDevice ? 'c' : (type == dfs::ModeSymlink ? 'l' : '-')));
 			const char* letters = "rwxrwxrwx";
 			for (i32 i = 0; i < 9; i++)
-				text += ((mode >> (8 - i)) & 1) ? letters[i] : '-';
+			{
+				const bool allowed = ((mode >> (8 - i)) & 1) != 0;
+				char c = allowed ? letters[i] : '-';
+				const u16 special = (i == 2 ? 0x800 : (i == 5 ? 0x400 : (i == 8 ? 0x200 : 0)));	// setuid, setgid, sticky
+				if (special != 0 && (mode & special) != 0)
+					c = (i == 8 ? (allowed ? 't' : 'T') : (allowed ? 's' : 'S'));
+				text += c;
+			}
 			return text;
 		}
 
@@ -177,12 +184,51 @@ namespace dragon
 		}
 		if (command == "put")
 		{
-			const bool recursive = (!args.empty() && args[0] == "-r");
-			if (recursive)
+			// -r, --owner <uid:gid> and --mode <octal>, before the paths (the owner and the mode: the
+			// file's, or with -r the directory's and each of the files').
+			bool recursive = false;
+			i32 uid = -1, gid = -1, mode = -1;
+			while (!args.empty() && (args[0] == "-r" || args[0] == "--owner" || args[0] == "--mode"))
+			{
+				const String option = args[0];
 				args.erase(args.begin());
-			if (!need(2, "put [-r] <host_path> <path>"))
+				if (option == "-r")
+				{
+					recursive = true;
+					continue;
+				}
+				if (args.empty())
+					return dfs_fail(option + " needs a value");
+				const std::string value = args[0].cpp_str();
+				args.erase(args.begin());
+				try
+				{
+					size_t used = 0;
+					if (option == "--mode")
+					{
+						mode = cast<i32>(std::stoul(value, &used, 8));
+						if (used != value.size() || mode > 07777)
+							throw 0;
+					}
+					else
+					{
+						const size_t colon = value.find(':');
+						if (colon == std::string::npos)
+							throw 0;
+						uid = cast<i32>(std::stoul(value.substr(0, colon)));
+						gid = cast<i32>(std::stoul(value.substr(colon + 1)));
+						if (uid > 0xFFFF || gid > 0xFFFF)
+							throw 0;
+					}
+				}
+				catch (...) { return dfs_fail(option == "--mode" ? "--mode must be octal, at most 7777 (e.g. 4755)" : "--owner must be <uid:gid> (e.g. 1000:1000)"); }
+			}
+			if (!need(2, "put [-r] [--owner <uid:gid>] [--mode <octal>] <host_path> <path>"))
 				return ErrorDfsTooFewArgs;
-			return dfs_put(vol, args[0], args[1], recursive);
+			r = dfs_put(vol, args[0], args[1], recursive);
+			if (r != ErrorNoError || (uid < 0 && mode < 0))
+				return r;
+			return dfs_set_owner_mode(vol, args[1], uid, gid, mode, recursive);
 		}
 		if (command == "install-kernel")
 		{
@@ -584,6 +630,39 @@ namespace dragon
 		return ErrorNoError;
 	}
 
+	// The owner (uid < 0: as it is) and the mode (mode < 0: as it is) of path, and with recursive of
+	// everything in it.
+	i32 Tools::dfs_set_owner_mode(dfs::Volume* vol, const String& path, i32 uid, i32 gid, i32 mode, bool recursive)
+	{
+		dfs::i32 r = dfs::Ok;
+		if (uid >= 0 && (r = dfs::chown(vol, cpath(path), cast<u16>(uid), cast<u16>(gid))) < 0)
+			return dfs_fail("chown " + path, r);
+		if (mode >= 0 && (r = dfs::chmod(vol, cpath(path), cast<u16>(mode))) < 0)
+			return dfs_fail("chmod " + path, r);
+		dfs::Inode node;
+		u32 ino = 0;
+		if (!recursive || dfs::stat(vol, cpath(path), &node, &ino) < 0 || (node.mode & dfs::ModeTypeMask) != dfs::ModeDir)
+			return ErrorNoError;
+		std::vector<std::string> names;			// (first all of them: the walk below reuses the volume's buffer)
+		u32 cursor = 0;
+		dfs::DirEntry entry;
+		while ((r = dfs::dir_next(vol, &node, &cursor, &entry)) == dfs::Ok)
+		{
+			const std::string name = reinterpret_cast<const char*>(entry.name);
+			if (name != "." && name != "..")
+				names.push_back(name);
+		}
+		if (r != dfs::NotFound)
+			return dfs_fail("ls " + path, r);
+		for (const auto& name : names)
+		{
+			const i32 result = dfs_set_owner_mode(vol, String(path).add(path.cpp_str().back() == '/' ? "" : "/").add(name), uid, gid, mode, true);
+			if (result != ErrorNoError)
+				return result;
+		}
+		return ErrorNoError;
+	}
+
 	i32 Tools::dfs_put(dfs::Volume* vol, const String& hostPath, const String& path, bool recursive)
 	{
 		std::error_code ec;
@@ -736,7 +815,9 @@ namespace dragon
 		out.p("    ls [-l] [path]               A directory's entries (or a file).").nl();
 		out.p("    tree [path]").nl();
 		out.p("    cat <path>                   A file's content, to stdout.").nl();
-		out.p("    put [-r] <host_path> <path>  Copies a host file (or directory, with -r) in.").nl();
+		out.p("    put [-r] [--owner <uid:gid>] [--mode <octal>] <host_path> <path>").nl();
+		out.p("                                 Copies a host file (or directory, with -r) in. New files are").nl();
+		out.p("                                 0644, programs 0755; --owner and --mode: its own (-r: of all).").nl();
 		out.p("    get <path> <host_file>       Copies a file out.").nl();
 		out.p("    install-kernel <kernel.bin> [/boot/kernel0]").nl();
 		out.p("                                 The kernel as a file (without a KERNEL0_BOOT header), and the").nl();

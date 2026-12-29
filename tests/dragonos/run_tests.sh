@@ -1,9 +1,10 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
 # scripts, threads, the pixel mode, libimg, users and permissions: pipes.ds, threads.ds, pixels.ds, images.ds, users.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
-# language: lang.w; their output compared with shell.expected and lang.expected).
-# A copy of the build's disk gets the test programs in /home/test and a wingsh config.w that runs
-# them; dvm runs it headless (SDL's offscreen driver) until the programs say they're done, and their
+# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; their output compared with
+# shell.expected, lang.expected and accounts.expected).
+# A copy of the build's disk gets the test programs in /home/test (dragon's: the build's user, logged in
+# at the start) and a wingsh config.w in dragon's home that runs them (users.ds through sudo: as root); dvm runs it headless (SDL's offscreen driver) until the programs say they're done, and their
 # output is read off the disk; the cores run at the same time, each on a host thread. Then threads.ds
 # once more on the 4 cores taking turns (cpu.parallel false: as in ddb and drun), and on a dragon1
 # (one core, the atomics through the kernel), where pixels.ds also checks a machine without a GPU, and images.ds one without the dtools service. Run from anywhere: tests/dragonos/run_tests.sh
@@ -48,21 +49,25 @@ printf '#!\n' > "$OUT/s5.w"											# no interpreter
 printf '#!/home/test/not-there\n' > "$OUT/s6.w"
 printf 'TIMEOUT=0\n' > "$OUT/config.cfg"
 # (pipes.drx last: it says when everything is done)
-printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\n/home/test/users.drx > /home/test/users.txt\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+CONFIG=/home/dragon/config/wingsh/config.w
 dfs mkdir -p /home/test
-dfs mkdir -p /home/config/wingsh
+dfs chown 1000:1000 /home/test
+dfs mkdir -p /home/dragon/config/wingsh
+dfs chown 1000:1000 /home/dragon/config/wingsh
 for f in pipes.drx threads.drx pixels.drx images.drx users.drx s1.w s2.w s3.w s4.w s5.w s6.w; do dfs put "$OUT/$f" "/home/test/$f"; done
 for f in s1.w s2.w s3.w s4.w s5.w s6.w; do dfs chmod 755 "/home/test/$f"; done		# (run by their #!: x, as on Unix)
 dfs put "$HERE/shell.w" /home/test/shell.w
 dfs put "$HERE/lang.w" /home/test/lang.w
+dfs put "$HERE/accounts.w" /home/test/accounts.w
 dfs put "$OUT/config.cfg" /boot/drake/config.cfg
-dfs put "$OUT/config.w" /home/config/wingsh/config.w
+dfs put "$OUT/config.w" "$CONFIG"
 
-# Boots, until the programs are done (at most a minute)
+# Boots, until the programs are done (at most three minutes: each password takes about a second)
 boot() {
 	(cd "$OUT" && SDL_VIDEODRIVER=offscreen exec "$BIN/dvm" test.dvm > "$OUT/dvm.log" 2>&1) &
 	DVM=$!
-	for i in $(seq 1 120); do
+	for i in $(seq 1 360); do
 		grep -q "DRAGONOS-TEST-DONE" "$OUT/dvm.log" 2> /dev/null && break
 		kill -0 "$DVM" 2> /dev/null || break
 		sleep 0.5
@@ -92,8 +97,8 @@ results pixels.txt pixels.ds
 results images.txt images.ds
 results users.txt users.ds
 
-# shell.w and lang.w: line by line as their .expected has it
-for t in shell lang; do
+# shell.w, lang.w and accounts.w: line by line as their .expected has it
+for t in shell lang accounts; do
 	"$BIN/dtools" dfs "$OUT/dragon/disk.drd" 2 cat /home/test/$t.txt > "$OUT/$t.txt" 2> /dev/null
 	if diff -u "$HERE/$t.expected" "$OUT/$t.txt" > "$OUT/$t.diff"; then
 		pass=$((pass + 1))
@@ -104,13 +109,13 @@ done
 
 # threads.ds on the cores taking turns, then on a dragon1: then the machine stops
 printf 'cd /home/test\n/home/test/threads.drx > /home/test/threads4.txt\n/home/test/threads.drx done\n' > "$OUT/config.w"
-dfs put "$OUT/config.w" /home/config/wingsh/config.w
+dfs put "$OUT/config.w" "$CONFIG"
 machine dragon2 4 false
 boot "dragon2, 4 cores in turn"
 results threads4.txt "threads.ds (cores in turn)"
 
 printf 'cd /home/test\n/home/test/threads.drx > /home/test/threads1.txt\n/home/test/pixels.drx nogpu > /home/test/nogpu.txt\n/home/test/images.drx nohost > /home/test/nohost.txt\n/home/test/threads.drx done\n' > "$OUT/config.w"
-dfs put "$OUT/config.w" /home/config/wingsh/config.w
+dfs put "$OUT/config.w" "$CONFIG"
 HOST_CALL=off machine dragon1 1 true '{ "enabled": false }'
 boot "dragon1, no GPU"
 results threads1.txt "threads.ds (dragon1)"

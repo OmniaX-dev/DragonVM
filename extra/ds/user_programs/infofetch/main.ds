@@ -1,6 +1,6 @@
 // infofetch: the system and the machine, next to a logo (as fastfetch).
 //
-//     infofetch               with the logo: /home/config/infofetch/logo.txt if there is one, or
+//     infofetch               with the logo: ~/config/infofetch/logo.txt if there is one, or
 //                             /share/infofetch/logo.txt (the package's dragon)
 //     infofetch logo.txt      with another one
 //     infofetch -n            without a logo
@@ -15,7 +15,7 @@
 #include(logo.ds)
 #include(info.ds)
 
-const USER_LOGO: string = "/home/config/infofetch/logo.txt";
+const USER_LOGO: string = "config/infofetch/logo.txt";			// (in $HOME)
 const PACKAGE_LOGO: string = "/share/infofetch/logo.txt";
 const GAP: u32 = 2;							// between the logo and the info
 
@@ -56,7 +56,7 @@ sub is_last(var lines: const ref std::Vector<Line>, var i: u32) -> bool {
 
 sub usage() -> i32 {
 	std::err.println("usage: infofetch [-n] [logo.txt]");
-	std::err.println("  The system and the machine, next to a logo (/home/config/infofetch/logo.txt, or the package's).");
+	std::err.println("  The system and the machine, next to a logo (~/config/infofetch/logo.txt, or the package's).");
 	std::err.println("  -n, --no-logo   only the info");
 	return 2;
 }
@@ -77,8 +77,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	var logo: Logo;
 	if (with_logo) {
-		if (path.empty())
-			path = std::fs::exists(USER_LOGO) ? USER_LOGO : PACKAGE_LOGO;
+		if (path.empty()) {
+			var mine: std::fs::Path = std::fs::home_path() / USER_LOGO;
+			path = PACKAGE_LOGO;
+			if (std::fs::exists(mine))
+				path = mine.str();
+		}
 		if (not logo.load(path)) {
 			std::err.print("infofetch: ").print(path).println(": no logo in it");
 			with_logo = false;
