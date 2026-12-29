@@ -4,6 +4,7 @@
 //     arc -r snake               removes them
 //     arc -u snake, arc -U       updates some, or all
 //     arc -s text                searches the repositories
+//     arc -H snake               every version of it that they have
 //     arc -i --source snake      builds it from its source package (--with wrap: with that option)
 //     arc -g snake               only unpacks its source package, here
 //
@@ -30,6 +31,7 @@ sub usage() -> i32 {
 	e.println("  -u, --update name...      updates them");
 	e.println("  -U, --update-all          updates everything (-n: only shows what there is)");
 	e.println("  -s, --search [text...]    searches the repositories (no text: lists everything)");
+	e.println("  -H, --history name...     every version of them in the repositories");
 	e.println("  -l, --list [name...]      what is installed");
 	e.println("  -q, --info name...        all about a package");
 	e.println("  -d, --depends name...     what it needs, as a tree");
@@ -55,6 +57,7 @@ sub letter_of(var name: const ref std::String) -> u8 {
 	if (name == "--update") return 'u';
 	if (name == "--update-all") return 'U';
 	if (name == "--search") return 's';
+	if (name == "--history") return 'H';
 	if (name == "--list") return 'l';
 	if (name == "--info") return 'q';
 	if (name == "--depends") return 'd';
@@ -85,7 +88,7 @@ sub take_option(var letter: u8, var is_long: bool) -> bool {
 	else if (letter == 'A' and is_long) g_again = true;
 	else if (letter == 'S' and is_long) g_source = true;
 	else {
-		var letters: std::String = is_long ? "iruUslqdwfocgO+-/!" : "iruUslqdwfocg";
+		var letters: std::String = is_long ? "iruUsHlqdwfocgO+-/!" : "iruUsHlqdwfocg";
 		if (letter == 0 or not letters.contains(letter) or (g_action != 0 and g_action != letter))
 			return false;
 		g_action = letter;
@@ -132,7 +135,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		return usage();
 
 	// Changing the installed packages or the repositories is root's (the files are root's: sudo arc -i ...).
-	var changes: bool = not (a == 's' or a == 'l' or a == 'q' or a == 'd' or a == 'w' or a == 'f' or a == 'o' or a == 'c' or a == 'g' or a == '/');
+	var changes: bool = not (a == 's' or a == 'H' or a == 'l' or a == 'q' or a == 'd' or a == 'w' or a == 'f' or a == 'o' or a == 'c' or a == 'g' or a == '/');
 	if (changes and not std::users::is_root()) {
 		std::err.fg(std::video::Colors.Red).println("arc: only root changes the packages: sudo arc ...").fg(std::video::Colors.White);
 		return 1;
@@ -149,6 +152,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	if (not read_installed() or not read_repositories())
 		return 1;
 	if (a == 's') search(names);
+	else if (a == 'H') show_history(names);
 	else if (a == 'l') list(names);
 	else if (a == 'q') show_info(names);
 	else if (a == 'd') show_depends(names);
@@ -175,5 +179,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		}
 		end_change();
 	}
+	// Ended here, without the globals' destructors: the kernel takes the memory back at once, and freeing
+	// the packages one by one (hundreds, from the indexes) takes longer than reading them.
+	std::exit(g_status);
 	return g_status;
 }

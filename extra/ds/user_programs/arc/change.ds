@@ -25,23 +25,58 @@ var g_groups_changed: bool = false;		// g_groups isn't what /arc/groups says any
 
 // ---- What to do ----
 
+// Is p better than best, for find_available? A binary or a group before a source package, then one that
+// runs on this CPU, then the newest (is_better). Of two source packages, the first one.
+sub is_preferred(var p: const ref Package, var best: const ref Package) -> bool {
+	if ((p.kind == Kinds.Source) != (best.kind == Kinds.Source))
+		return best.kind == Kinds.Source;
+	if (p.kind == Kinds.Source)
+		return false;
+	return (p.runs_here and not best.runs_here) or (p.runs_here == best.runs_here and is_better(p, best));
+}
 // The newest version of name in the repositories, or the group; its source package if there is nothing
 // else. null: there is none.
 sub find_available(var name: const ref std::String) -> const Package* {
 	var best: const Package* = null;
 	for (var i: u32 = 0; i < g_available.size(); i++) {
 		const ref p = g_available[i];
-		if (not (p.name == name) or p.kind == Kinds.Other or p.kind == Kinds.Source)
-			continue;
-		// (one that runs on this CPU before one that doesn't)
-		if (best == null or (p.runs_here and not best->runs_here) or (p.runs_here == best->runs_here and is_better(p, *best)))
-			best = &g_available[i];
-	}
-	for (var i: u32 = 0; i < g_available.size() and best == null; i++) {
-		if (g_available[i].name == name and g_available[i].kind == Kinds.Source)
+		if (p.kind != Kinds.Other and p.name == name and (best == null or is_preferred(p, *best)))
 			best = &g_available[i];
 	}
 	return best;
+}
+// For each of g_available: is it the one that find_available gives for its name? All of them in one pass
+// (asking find_available for each one reads the whole list each time: an index has hundreds).
+sub mark_newest(var out: ref std::Vector<bool>) {
+	out.clear();
+	var best: std::HashMap<std::String, u32>;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		out.push(false);
+		const ref p = g_available[i];
+		if (p.kind == Kinds.Other)
+			continue;
+		var b: u32* = best.get(p.name);
+		if (b == null)
+			best.set(p.name, i);
+		else if (is_preferred(p, g_available[*b]))
+			*b = i;
+	}
+	for (const ref e in best)
+		out[e.value] = true;
+}
+// The newest source package of each name: its place in g_available.
+sub newest_sources(var out: ref std::HashMap<std::String, u32>) {
+	out.clear();
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		const ref p = g_available[i];
+		if (p.kind != Kinds.Source)
+			continue;
+		var b: u32* = out.get(p.name);
+		if (b == null)
+			out.set(p.name, i);
+		else if (is_better(p, g_available[*b]))
+			*b = i;
+	}
 }
 // (Built from source: when asked to (--source, --with, --without), and what was built here before.)
 sub request(var what: const ref Dependency, var required: bool) {

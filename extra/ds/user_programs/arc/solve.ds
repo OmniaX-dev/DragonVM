@@ -108,14 +108,31 @@ sub is_better(var a: const ref Package, var b: const ref Package) -> bool {
 		return a.runs_here;
 	return a.arch == ARCH_DRAGON2 and not (b.arch == ARCH_DRAGON2);
 }
+// Does the candidate fit (is_accepted, is_from_its_repository)? The slow part of choosing: it looks at
+// the whole plan.
+sub fits(var i: i32) -> bool {
+	return is_accepted(g_available[cast<u32>(i)]) and is_from_its_repository(g_available[cast<u32>(i)]);
+}
+// The finders below look for the best candidate first, and only ask whether it fits: usually it does.
+// When it doesn't, they ask each one, as before (the same choice: is_better is an order).
+
+// Is g_available[i] a source package with that name, not banned?
+sub is_source_candidate(var i: u32, var name: const ref std::String) -> bool {
+	const ref p = g_available[i];
+	return not g_banned[i] and p.kind == Kinds.Source and p.name == name;
+}
 // The best source package with that name which fits: in g_available, or -1.
 sub find_best_source(var name: const ref std::String) -> i32 {
 	var best: i32 = -1;
 	for (var i: u32 = 0; i < g_available.size(); i++) {
-		const ref p = g_available[i];
-		if (g_banned[i] or p.kind != Kinds.Source or not (p.name == name))
-			continue;
-		if (is_accepted(p) and is_from_its_repository(p) and (best < 0 or is_better(p, g_available[cast<u32>(best)])))
+		if (is_source_candidate(i, name) and (best < 0 or is_better(g_available[i], g_available[cast<u32>(best)])))
+			best = cast<i32>(i);
+	}
+	if (best < 0 or fits(best))
+		return best;
+	best = -1;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		if (is_source_candidate(i, name) and fits(cast<i32>(i)) and (best < 0 or is_better(g_available[i], g_available[cast<u32>(best)])))
 			best = cast<i32>(i);
 	}
 	return best;
@@ -128,31 +145,50 @@ sub find_best_any(var name: const ref std::String) -> i32 {
 
 // The best package with that name which fits: in g_available, or -1. library: only one whose programs
 // were built with the library's interface number.
+// Is g_available[i] a binary with that name for this CPU, not banned (and built with that library)?
+sub is_binary_candidate(var i: u32, var name: const ref std::String, var library: const ref std::String, var number: const ref std::String) -> bool {
+	const ref p = g_available[i];
+	if (g_banned[i] or p.kind != Kinds.Binary or not p.runs_here or not (p.name == name))
+		return false;
+	if (not library.empty()) {
+		var built_with: std::String = Package::number_of(p.abi, library);
+		if (not built_with.empty() and not (built_with == number))
+			return false;
+	}
+	return true;
+}
 sub find_best(var name: const ref std::String, var library: const ref std::String, var number: const ref std::String) -> i32 {
 	var best: i32 = -1;
 	for (var i: u32 = 0; i < g_available.size(); i++) {
-		const ref p = g_available[i];
-		if (g_banned[i] or p.kind != Kinds.Binary or not p.runs_here or not (p.name == name))
-			continue;
-		if (not library.empty()) {
-			var built_with: std::String = Package::number_of(p.abi, library);
-			if (not built_with.empty() and not (built_with == number))
-				continue;
-		}
-		if (is_accepted(p) and is_from_its_repository(p) and (best < 0 or is_better(p, g_available[cast<u32>(best)])))
+		if (is_binary_candidate(i, name, library, number) and (best < 0 or is_better(g_available[i], g_available[cast<u32>(best)])))
+			best = cast<i32>(i);
+	}
+	if (best < 0 or fits(best))
+		return best;
+	best = -1;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		if (is_binary_candidate(i, name, library, number) and fits(cast<i32>(i)) and (best < 0 or is_better(g_available[i], g_available[cast<u32>(best)])))
 			best = cast<i32>(i);
 	}
 	return best;
 }
 sub find_best(var name: const ref std::String) -> i32 { return find_best(name, "", ""); }
 // The best package which has a library with that interface.
+sub is_provider_candidate(var i: u32, var a: const ref Interface) -> bool {
+	const ref p = g_available[i];
+	return not g_banned[i] and p.kind == Kinds.Binary and p.runs_here and Package::number_of(p.provides, a.library) == a.number;
+}
 sub find_best_provider(var a: const ref Interface) -> i32 {
 	var best: i32 = -1;
 	for (var i: u32 = 0; i < g_available.size(); i++) {
-		const ref p = g_available[i];
-		if (g_banned[i] or p.kind != Kinds.Binary or not p.runs_here or not (Package::number_of(p.provides, a.library) == a.number))
-			continue;
-		if (is_accepted(p) and is_from_its_repository(p) and (best < 0 or is_better(p, g_available[cast<u32>(best)])))
+		if (is_provider_candidate(i, a) and (best < 0 or is_better(g_available[i], g_available[cast<u32>(best)])))
+			best = cast<i32>(i);
+	}
+	if (best < 0 or fits(best))
+		return best;
+	best = -1;
+	for (var i: u32 = 0; i < g_available.size(); i++) {
+		if (is_provider_candidate(i, a) and fits(cast<i32>(i)) and (best < 0 or is_better(g_available[i], g_available[cast<u32>(best)])))
 			best = cast<i32>(i);
 	}
 	return best;

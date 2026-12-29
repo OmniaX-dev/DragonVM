@@ -10,6 +10,7 @@ see: arc-package, dsc, drake
 synopsis: sudo arc -i|-r|-u <name>... [-y | -n]
 synopsis: sudo arc -U [-y | -n]
 synopsis: arc -s [<text>...]
+synopsis: arc -H <name>...
 synopsis: arc -l|-q|-d|-w|-f|-c [<name>...]
 synopsis: arc -o <path>...
 synopsis: arc -g <name> [<folder>]
@@ -51,7 +52,9 @@ Everything that changes what is installed, or the repositories, needs root: `sud
 # Looking
 
 -s, --search [<text>...]
-    Searches names and summaries, also with a typing mistake or with letters left out. Without a text: everything there is.
+    Searches names and summaries, also with a typing mistake or with letters left out. Without a text: everything there is. Each package shows its newest version, then `[source]` when there is a source package of it (`[source: 0.2.0-5]` when its version is another one), and `[installed]` (with the installed version when it isn't that one).
+-H, --history <name>...
+    Every version of it that the repositories have, the newest first: for which CPUs, `[source]` where there is a source package of that version too (`only a source package` where there's no binary), and `[installed]` (`built here` when it was). With more than one repository, which ones have it. `sudo arc -i snake=0.1.0-7` installs one of them.
 -l, --list [<name>...]
     What is installed.
 -q, --info <name>...
@@ -152,6 +155,7 @@ The system is either the old one or the new one, whatever the moment. `arc` firs
 
 ```sh
 arc -s game                 # what is there?
+arc -H snake                # every version of it
 sudo arc -i snake midimon   # install
 sudo arc -U                 # update everything
 arc -o /bin/ls              # whose file is it?

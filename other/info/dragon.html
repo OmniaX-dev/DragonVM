@@ -8853,7 +8853,8 @@ arc -i kernel=0.1.0         # back to an older one, also as the one Drake starts
 
 | | |
 |---|---|
-| `-s`, `--search [text...]` | Searches names and summaries, also with a typing mistake or with letters left out. Without a text: everything there is |
+| `-s`, `--search [text...]` | Searches names and summaries, also with a typing mistake or with letters left out. Without a text: everything there is. Each package shows its newest version, `[source]` when there is a source package of it (`[source: 0.2.0-5]` when that's another version), and `[installed]` |
+| `-H`, `--history name...` | Every version of it in the repositories, the newest first: for which CPUs, `[source]` where that version has a source package too, `[installed]`. `arc -i snake=0.1.0-7` installs one of them |
 | `-l`, `--list [name...]` | What's installed |
 | `-q`, `--info name...` | Everything about a package |
 | `-d`, `--depends name...` | What it needs, as a tree |

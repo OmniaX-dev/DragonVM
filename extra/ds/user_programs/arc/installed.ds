@@ -34,29 +34,30 @@ sub read_installed() -> bool {
 		complain(INSTALLED, r);
 		return false;
 	}
+	// By name (list_dir's order is the disk's): the names are sorted, not the packages, which are big.
+	var order: std::Vector<u32>;
+	for (var i: u32 = 0; i < entries.size(); i++) {
+		var k: u32 = i;
+		while (k > 0 and std::strcmp(&entries[order[k - 1]].name[0], &entries[i].name[0]) > 0)
+			k--;
+		order.insert(k, i);
+	}
 	var folder: std::fs::Path = INSTALLED;
-	for (const ref e in entries) {
+	for (const ref i in order) {
+		const ref e = entries[i];
 		var path: std::fs::Path = folder / cast<string>(&e.name[0]);
 		var text: std::String;
 		r = std::fs::read_text(path, text);
-		var p: Package;
 		var at: u32 = 0;
 		if (r < 0) {
 			complain(path, r);
 			return false;
 		}
-		if (read_package(text, at, p) and p.name == &e.name[0])
-			g_installed.push(p);
-		else {
+		g_installed.push(Package.new());
+		if (not read_package(text, at, g_installed.back()) or not (g_installed.back().name == &e.name[0])) {
+			g_installed.pop();
 			complain(path, "isn't a description of that package");
 			return false;
-		}
-	}
-	// (By name: list_dir's order is the disk's.)
-	for (var i: u32 = 1; i < g_installed.size(); i++) {
-		for (var k: u32 = i; k > 0 and g_installed[k].name < g_installed[k - 1].name; k--) {
-			var moved: Package = g_installed.remove(k);
-			g_installed.insert(k - 1, moved);
 		}
 	}
 	var lines: std::Vector<std::String>;

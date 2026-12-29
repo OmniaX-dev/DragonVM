@@ -33,18 +33,23 @@ sub runs_on_this_cpu(var arch: const ref std::String) -> bool {
 	return arch == ARCH_ANY or (arch == ARCH_DRAGON2 and this_cpu() == "dragon2");
 }
 
-// The number at text[i]; i goes past it.
-sub read_number(var text: const ref std::String, var i: ref u32, var out: ref u32) -> bool {
+// The number at bytes[i] (of n); i goes past it.
+sub read_number(var bytes: string, var n: u32, var i: ref u32, var out: ref u32) -> bool {
 	out = 0;
 	var start: u32 = i;
-	while (text[i] >= '0' and text[i] <= '9') {
+	while (i < n and bytes[i] >= '0' and bytes[i] <= '9') {
 		if (i - start == 9)
 			return false;
-		out = out * 10 + (text[i] - '0');
+		out = out * 10 + (bytes[i] - '0');
 		i++;
 	}
 	return i > start;
 }
+sub read_number(var text: const ref std::String, var i: ref u32, var out: ref u32) -> bool {
+	return read_number(text.c_str(), text.len(), i, out);
+}
+// ' ', a tab or '\r' (what is trimmed around a value)
+inline sub is_blank(var c: u8) -> bool { return c == ' ' or c == '\t' or c == '\r'; }
 
 // major.minor.patch-build. The build is for the same program, packed again.
 struct Version {
@@ -54,34 +59,36 @@ struct Version {
 	var build: u32 = 0;
 
 	// How many of the numbers text has (a dependency may have fewer: the others are 0). 0: it isn't a version.
-	sub read(var text: const ref std::String) -> u32 {
+	sub read(var text: const ref std::String) -> u32 { return this->read_bytes(text.c_str(), text.len()); }
+	// The same, from the n bytes at p (a part of a longer text).
+	sub read_bytes(var p: string, var n: u32) -> u32 {
 		this->major = 0;
 		this->minor = 0;
 		this->patch = 0;
 		this->build = 0;
 		var i: u32 = 0;
 		var count: u32 = 1;
-		if (not read_number(text, i, this->major))
+		if (not read_number(p, n, i, this->major))
 			return 0;
-		if (text[i] == '.') {
+		if (i < n and p[i] == '.') {
 			i++;
 			count = 2;
-			if (not read_number(text, i, this->minor))
+			if (not read_number(p, n, i, this->minor))
 				return 0;
-			if (text[i] == '.') {
+			if (i < n and p[i] == '.') {
 				i++;
 				count = 3;
-				if (not read_number(text, i, this->patch))
+				if (not read_number(p, n, i, this->patch))
 					return 0;
-				if (text[i] == '-') {
+				if (i < n and p[i] == '-') {
 					i++;
 					count = 4;
-					if (not read_number(text, i, this->build))
+					if (not read_number(p, n, i, this->build))
 						return 0;
 				}
 			}
 		}
-		return i == text.len() ? count : 0;
+		return i == n ? count : 0;
 	}
 	// -1: older than o, 0: the same, 1: newer. count: only the first numbers.
 	readonly sub compare(var o: const ref Version, var count: u32 = 4) -> i32 {
@@ -109,24 +116,36 @@ struct Dependency {
 	var version: Version;
 	var count: u32 = 0;
 
-	sub read(var text: const ref std::String) -> bool {
+	sub read(var text: const ref std::String) -> bool { return this->read_bytes(text.c_str(), text.len()); }
+	// The same, from the n bytes at p (an item of a list).
+	sub read_bytes(var p: string, var n: u32) -> bool {
 		var at: u32 = 0;
-		while (at < text.len() and text[at] != '<' and text[at] != '>' and text[at] != '=')
+		while (at < n and p[at] != '<' and p[at] != '>' and p[at] != '=')
 			at++;
-		this->name = text.new_substr(0, cast<i32>(at));
-		this->name.trim();
-		this->operation = "";
+		var start: u32 = 0;
+		var end: u32 = at;
+		while (start < end and is_blank(p[start]))
+			start++;
+		while (end > start and is_blank(p[end - 1]))
+			end--;
+		this->name.clear();
+		this->name.addBytes(p + start, end - start);
+		this->operation.clear();
 		this->count = 0;
 		if (this->name.empty())
 			return false;
-		if (at == text.len())
+		if (at == n)
 			return true;
-		var end: u32 = at + 1;
-		if (text[at] != '=' and text[end] == '=')
+		end = at + 1;
+		if (p[at] != '=' and end < n and p[end] == '=')
 			end++;
-		this->operation = text.new_substr(at, cast<i32>(end));
-		var rest: std::String = text.new_substr(end);
-		this->count = this->version.read(rest.trim());
+		this->operation.addBytes(p + at, end - at);
+		while (end < n and is_blank(p[end]))
+			end++;
+		var last: u32 = n;
+		while (last > end and is_blank(p[last - 1]))
+			last--;
+		this->count = this->version.read_bytes(p + end, last - end);
 		return this->count > 0;
 	}
 	readonly sub accepts(var v: const ref Version) -> bool {
@@ -295,119 +314,175 @@ sub split_field(var line: const ref std::String, var name: ref std::String, var 
 	value.trim();
 	return true;
 }
+// The items of a list, "a, b", in the n bytes at p: the place of each one, trimmed (empty ones skipped).
+// next_item(p, n, at, start, end) gives the next one; at goes past it. false: there are no more.
+sub next_item(var p: string, var n: u32, var at: ref u32, var start: ref u32, var end: ref u32) -> bool {
+	while (at <= n) {
+		start = at;
+		while (at < n and p[at] != ',')
+			at++;
+		end = at;
+		at++;
+		while (start < end and is_blank(p[start]))
+			start++;
+		while (end > start and is_blank(p[end - 1]))
+			end--;
+		if (end > start)
+			return true;
+	}
+	return false;
+}
 // "a, b" -> a and b
-sub split_list(var list: const ref std::String, var out: ref std::Vector<std::String>) {
+sub split_list_bytes(var p: string, var n: u32, var out: ref std::Vector<std::String>) {
 	out.clear();
+	var at: u32 = 0;
 	var start: u32 = 0;
-	for (var i: u32 = 0; i <= list.len(); i++) {
-		if (i < list.len() and list[i] != ',')
-			continue;
-		var item: std::String = list.new_substr(start, cast<i32>(i));
-		item.trim();
-		if (not item.empty())
-			out.push(item);
-		start = i + 1;
+	var end: u32 = 0;
+	while (next_item(p, n, at, start, end)) {
+		out.push(std::String.new());
+		out.back().addBytes(p + start, end - start);
 	}
 }
-sub read_dependencies(var list: const ref std::String, var out: ref std::Vector<Dependency>) {
-	var items: std::Vector<std::String>;
-	split_list(list, items);
-	for (const ref item in items) {
-		var d: Dependency;
-		if (d.read(item))
-			out.push(d);
+sub split_list(var list: const ref std::String, var out: ref std::Vector<std::String>) {
+	split_list_bytes(list.c_str(), list.len(), out);
+}
+sub read_dependencies(var p: string, var n: u32, var out: ref std::Vector<Dependency>) {
+	var at: u32 = 0;
+	var start: u32 = 0;
+	var end: u32 = 0;
+	while (next_item(p, n, at, start, end)) {
+		out.push(Dependency.new());
+		if (not out.back().read_bytes(p + start, end - start))
+			out.pop();
 	}
 }
-sub read_interfaces(var list: const ref std::String, var out: ref std::Vector<Interface>) {
-	var items: std::Vector<std::String>;
-	split_list(list, items);
-	for (const ref item in items) {
-		var space: i32 = item.indexOf(cast<u8>(' '));
-		var i: Interface;
-		if (space > 0) {
-			i.library = item.new_substr(0, space);
-			i.number = item.new_substr(cast<u32>(space) + 1);
-			out.push(i);
+// "libstd 868B442B, ..."
+sub read_interfaces(var p: string, var n: u32, var out: ref std::Vector<Interface>) {
+	var at: u32 = 0;
+	var start: u32 = 0;
+	var end: u32 = 0;
+	while (next_item(p, n, at, start, end)) {
+		var space: u32 = start;
+		while (space < end and p[space] != ' ')
+			space++;
+		if (space > start and space < end) {
+			out.push(Interface.new());
+			ref i = out.back();
+			i.library.addBytes(p + start, space - start);
+			i.number.addBytes(p + space + 1, end - space - 1);
 		}
 	}
 }
+// Is the field's name, the n bytes at p, word?
+inline sub is_field(var p: string, var n: u32, var word: string) -> bool {
+	return p[0] == word[0] and std::strlen(word) == n and std::memcmp(p, word, n) == 0;
+}
 
-// The next block of text, from text[at]; at goes past it. false: there are no more. What it doesn't know
-// is skipped: a newer dtools may write more.
+// The next block of text, from text[at], into out (a new Package); at goes past it. false: there are no
+// more. What it doesn't know is skipped: a newer dtools may write more. (It reads the text where it is,
+// and makes strings only for what the package keeps: an index has hundreds of blocks.)
 sub read_package(var text: const ref std::String, var at: ref u32, var out: ref Package) -> bool {
-	var line: std::String;
-	var name: std::String;
-	var value: std::String;
-	var items: std::Vector<std::String>;
+	var bytes: string = text.c_str();
+	var size: u32 = text.len();
 	var started: bool = false;
-	out = Package.new();
-	while (next_line(text, at, line)) {
-		if (line.empty()) {
+	while (at < size) {
+		var start: u32 = at;
+		var end: u32 = at;
+		while (end < size and bytes[end] != '\n')
+			end++;
+		at = end + 1;
+		if (end == start) {
 			if (started)
 				break;
 			continue;
 		}
-		if (line[0] == '#' or not split_field(line, name, value))
+		if (bytes[start] == '#')
+			continue;
+		var colon: u32 = start;
+		while (colon < end and bytes[colon] != ':')
+			colon++;
+		if (colon == start or colon == end)
 			continue;
 		started = true;
+		// The value, trimmed: v, of n bytes.
+		var first: u32 = colon + 1;
+		var last: u32 = end;
+		while (first < last and is_blank(bytes[first]))
+			first++;
+		while (last > first and is_blank(bytes[last - 1]))
+			last--;
+		var v: string = bytes + first;
+		var n: u32 = last - first;
+		var key: string = bytes + start;
+		var k: u32 = colon - start;
 		var about_file: bool = true;				// (not a part of out.text)
-		if (name == "file") out.file = value;
-		else if (name == "size") out.size = cast<u32>(value.toInt());
-		else if (name == "sha256") out.sha256 = value;
-		else if (name == "reason") out.asked = not (value == "needed");
-		else if (name == "repo") out.source = value;
-		else if (name == "path" or name == "kept") {
-			var f: InstalledFile;
-			f.sha256 = value.new_substr(0, 64);
-			f.path = value.new_substr(65);
-			f.kept = name == "kept";
-			out.files.push(f);
+		if (is_field(key, k, "file")) out.file.addBytes(v, n);
+		else if (is_field(key, k, "size")) {
+			for (var i: u32 = 0; i < n and v[i] >= '0' and v[i] <= '9'; i++)
+				out.size = out.size * 10 + (v[i] - '0');
+		}
+		else if (is_field(key, k, "sha256")) out.sha256.addBytes(v, n);
+		else if (is_field(key, k, "reason")) out.asked = not (n == 6 and std::memcmp(v, "needed", 6) == 0);
+		else if (is_field(key, k, "repo")) out.source.addBytes(v, n);
+		else if (is_field(key, k, "path") or is_field(key, k, "kept")) {
+			out.files.push(InstalledFile.new());
+			ref f = out.files.back();
+			f.sha256.addBytes(v, n < 64 ? n : 64);
+			if (n > 65)
+				f.path.addBytes(v + 65, n - 65);
+			f.kept = key[0] == 'k';
 		}
 		else {
 			about_file = false;
-			if (name == "package") out.name = value;
-			else if (name == "version") out.version.read(value);
-			else if (name == "summary") out.summary = value;
-			else if (name == "arch") {
-				out.arch = value;
-				out.runs_here = runs_on_this_cpu(value);
+			if (is_field(key, k, "package")) out.name.addBytes(v, n);
+			else if (is_field(key, k, "version")) out.version.read_bytes(v, n);
+			else if (is_field(key, k, "summary")) out.summary.addBytes(v, n);
+			else if (is_field(key, k, "arch")) {
+				out.arch.addBytes(v, n);
+				out.runs_here = runs_on_this_cpu(out.arch);
 			}
-			else if (name == "kind") {
-				if (value == "binary") out.kind = Kinds.Binary;
-				else if (value == "group") out.kind = Kinds.Group;
-				else if (value == "source") out.kind = Kinds.Source;
+			else if (is_field(key, k, "kind")) {
+				if (n == 6 and std::memcmp(v, "binary", 6) == 0) out.kind = Kinds.Binary;
+				else if (n == 5 and std::memcmp(v, "group", 5) == 0) out.kind = Kinds.Group;
+				else if (n == 6 and std::memcmp(v, "source", 6) == 0) out.kind = Kinds.Source;
 				else out.kind = Kinds.Other;
 			}
-			else if (name == "build-depends") read_dependencies(value, out.build_depends);
-			else if (name == "build") out.builds.push(value);
-			else if (name == "result") out.results.push(value);
-			else if (name == "mode") out.modes.push(value);
-			else if (name == "build-dir") out.build_dir = value;
-			else if (name == "option") {
-				var o: BuildOption;
-				if (o.read(value))
-					out.options.push(o);
-			}
-			else if (name == "optional") {
-				var at: i32 = value.lastIndexOf(" for ");
-				var o: Optional;
-				if (at > 0 and o.what.read(value.new_substr(0, at))) {
-					o.option = value.new_substr(cast<u32>(at) + 5);
-					o.option.trim();
-					out.optionals.push(o);
+			else if (is_field(key, k, "depends")) read_dependencies(v, n, out.depends);
+			else if (is_field(key, k, "abi")) read_interfaces(v, n, out.abi);
+			else if (is_field(key, k, "provides")) read_interfaces(v, n, out.provides);
+			else if (is_field(key, k, "build-depends")) read_dependencies(v, n, out.build_depends);
+			else if (is_field(key, k, "members")) split_list_bytes(v, n, out.members);
+			else if (is_field(key, k, "after")) out.after.addBytes(v, n);
+			else if (is_field(key, k, "config")) split_list_bytes(v, n, out.config);
+			else if (is_field(key, k, "build")) { out.builds.push(std::String.new()); out.builds.back().addBytes(v, n); }
+			else if (is_field(key, k, "result")) { out.results.push(std::String.new()); out.results.back().addBytes(v, n); }
+			else if (is_field(key, k, "mode")) { out.modes.push(std::String.new()); out.modes.back().addBytes(v, n); }
+			else if (is_field(key, k, "build-dir")) out.build_dir.addBytes(v, n);
+			else if (is_field(key, k, "built")) out.built = n == 3 and std::memcmp(v, "yes", 3) == 0;
+			else if (is_field(key, k, "options")) split_list_bytes(v, n, out.options_on);
+			else if (is_field(key, k, "option") or is_field(key, k, "optional")) {
+				var value: std::String;
+				value.addBytes(v, n);
+				if (k == 6) {
+					var o: BuildOption;
+					if (o.read(value))
+						out.options.push(o);
+				}
+				else {
+					var for_at: i32 = value.lastIndexOf(" for ");
+					var o: Optional;
+					if (for_at > 0 and o.what.read(value.new_substr(0, for_at))) {
+						o.option = value.new_substr(cast<u32>(for_at) + 5);
+						o.option.trim();
+						out.optionals.push(o);
+					}
 				}
 			}
-			else if (name == "built") out.built = value == "yes";
-			else if (name == "options") split_list(value, out.options_on);
-			else if (name == "members") split_list(value, out.members);
-			else if (name == "abi") read_interfaces(value, out.abi);
-			else if (name == "provides") read_interfaces(value, out.provides);
-			else if (name == "after") out.after = value;
-			else if (name == "config") split_list(value, out.config);
-			else if (name == "depends") read_dependencies(value, out.depends);
 		}
-		if (not about_file)
-			out.text.add(line).add("\n");
+		if (not about_file) {
+			out.text.addBytes(key, end - start);
+			out.text.addChar('\n');
+		}
 	}
 	return started;
 }

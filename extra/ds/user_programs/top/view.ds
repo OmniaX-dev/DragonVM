@@ -2,7 +2,9 @@
 #include(sample.ds)
 
 const PROCESS_HEADER: string = "   PID PARENT USER     CORE THR  STATE       CPU%        MEM       TIME  NAME";
-const LABEL_WIDTH: u32 = 8;			// before a bar
+const LABEL_WIDTH: u32 = 8;			// before a bar, at least
+const LABEL_MOST: u32 = 20;			// and at most (a longer mount point shows its end)
+const MARGIN: u32 = 1;				// columns left free on each side of the bars
 const MOUNTS_MAX: u32 = 6;			// file systems shown (fewer on a small screen)
 
 enum SortKeys: u8 { Cpu, Memory, Time, Pid, Name }
@@ -132,6 +134,7 @@ class View {
 	priv var m_width: u32 = 0;
 	priv var m_height: u32 = 0;
 	priv var m_y: u32 = 0;					// the next row
+	priv var m_label: u32 = LABEL_WIDTH;	// the labels' column: as wide as the longest mount point
 	priv var m_key: SortKeys = SortKeys.Cpu;
 	priv var m_reversed: bool = false;
 	priv var m_first: i32 = 0;				// the first process shown
@@ -179,7 +182,9 @@ class View {
 	}
 	// "Core 0  [||||||          ]  35.0%": the label, a bar, and a text after it. width: of all of it,
 	// text_width: what the text gets.
-	priv sub bar(var x: u32, var width: u32, var text_width: u32, var label: const ref std::String, var percent: f32, var after: const ref std::String, var label_width: u32 = LABEL_WIDTH) {
+	priv sub bar(var x: u32, var width: u32, var text_width: u32, var label: const ref std::String, var percent: f32, var after: const ref std::String, var label_width: u32 = 0) {
+		if (label_width == 0)
+			label_width = m_label;
 		var cells: i32 = cast<i32>(width) - cast<i32>(label_width + 3 + text_width);
 		var name: std::String = label;
 		if (name.len() >= label_width)
@@ -203,13 +208,13 @@ class View {
 		var count: u32 = sample.cores.size();
 		var columns: u32 = count == 1 ? 1 : (count <= 8 or m_width < 76 ? 2 : 4);
 		var rows: u32 = (count + columns - 1) / columns;
-		var width: u32 = m_width / columns;
+		var width: u32 = (m_width - 2 * MARGIN) / columns;
 		var top: u32 = m_y;
 		for (var i: u32 = 0; i < count; i++) {
 			m_y = top + i % rows;
 			var label: std::String = columns == 4 ? "" : "Core ";		// (four in a row: only the number)
 			label.add(i);
-			bar(i / rows * width, width - (columns > 1 ? 2 : 0), 6, label, sample.cores[i].percent, percent_text(sample.cores[i].percent), columns == 4 ? 3 : LABEL_WIDTH);
+			bar(MARGIN + i / rows * width, width - (i / rows + 1 < columns ? 2 : 0), 6, label, sample.cores[i].percent, percent_text(sample.cores[i].percent), columns == 4 ? 3 : m_label);
 		}
 		m_y = top + rows;
 	}
@@ -219,7 +224,7 @@ class View {
 			const ref m = sample.mounts[i];
 			if (i + 1 == most and sample.mounts.size() > most) {
 				var more: std::String = "and ";
-				text(LABEL_WIDTH, m_y, std::video::Colors.Gray, more.add(sample.mounts.size() - i).add(" more (mount shows them all)"));
+				text(MARGIN + m_label, m_y, std::video::Colors.Gray, more.add(sample.mounts.size() - i).add(" more (mount shows them all)"));
 				m_y++;
 				return;
 			}
@@ -228,9 +233,9 @@ class View {
 				percent = cast<f32>(m.info.total_bytes - m.info.free_bytes) * 100.0 / cast<f32>(m.info.total_bytes);
 			// (The end of a long path says more than its start.)
 			var path: std::String = &m.mount.path[0];
-			if (path.len() >= LABEL_WIDTH)
-				path.substr(path.len() - LABEL_WIDTH + 1);
-			bar(0, m_width, text_width, path, percent, mount_text(m));
+			if (path.len() >= m_label)
+				path.substr(path.len() - m_label + 1);
+			bar(MARGIN, m_width - 2 * MARGIN, text_width, path, percent, mount_text(m));
 			m_y++;
 		}
 		if (sample.unmounted.empty())
@@ -242,14 +247,14 @@ class View {
 				line.add(" ").add(&p.label[0]);
 			line.add(" (").add(size_text(p.size)).add(")");
 		}
-		text(LABEL_WIDTH, m_y, std::video::Colors.Gray, line);
+		text(MARGIN + m_label, m_y, std::video::Colors.Gray, line);
 		m_y++;
 	}
 	priv sub draw_counts(var sample: const ref Sample) {
 		var line: std::String = "read ";
 		line.add(size_text(sample.read_rate)).add("/s, written ").add(size_text(sample.write_rate)).add("/s");
-		text(0, m_y, std::video::Colors.Sky, "Files");
-		text(LABEL_WIDTH, m_y, std::video::Colors.White, line);
+		text(MARGIN, m_y, std::video::Colors.Sky, "Files");
+		text(MARGIN + m_label, m_y, std::video::Colors.White, line);
 		m_y++;
 		var running: u32 = 0;
 		var suspended: u32 = 0;
@@ -267,8 +272,8 @@ class View {
 		if (ended > 0)
 			line.add(", ").add(ended).add(" ended");
 		line.add(".  ").add(sample.system.libraries).add(" libraries, ").add(sample.system.libraries_in_use).add(" in use");
-		text(0, m_y, std::video::Colors.Sky, "Tasks");
-		text(LABEL_WIDTH, m_y, std::video::Colors.White, line);
+		text(MARGIN, m_y, std::video::Colors.Sky, "Tasks");
+		text(MARGIN + m_label, m_y, std::video::Colors.White, line);
 		m_y++;
 	}
 	priv sub draw_processes(var sample: const ref Sample) {
@@ -301,6 +306,15 @@ class View {
 			line.addRightPadding(m_width - up.len()).add(up);
 		band(0, std::video::Colors.White, std::video::Colors.DarkBlue, line);
 		m_y = 1;
+		m_label = LABEL_WIDTH;
+		for (const ref m in sample.mounts) {
+			var path: std::String = &m.mount.path[0];
+			var length: u32 = path.len() + 1;
+			if (length > m_label)
+				m_label = length;
+		}
+		if (m_label > LABEL_MOST)
+			m_label = LABEL_MOST;
 		draw_cores(sample);
 		// The bars under the cores end in the same place: the longest text after them says where.
 		var memory: std::String = memory_text(sample);
@@ -313,7 +327,7 @@ class View {
 		if (text_width > m_width / 2)
 			text_width = m_width / 2;
 		const ref s = sample.system;
-		bar(0, m_width, text_width, "Memory", s.total_pages == 0 ? 0.0 : cast<f32>(s.total_pages - s.free_pages) * 100.0 / cast<f32>(s.total_pages), memory);
+		bar(MARGIN, m_width - 2 * MARGIN, text_width, "Memory", s.total_pages == 0 ? 0.0 : cast<f32>(s.total_pages - s.free_pages) * 100.0 / cast<f32>(s.total_pages), memory);
 		m_y++;
 		draw_mounts(sample, text_width);
 		draw_counts(sample);

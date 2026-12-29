@@ -157,12 +157,18 @@ sub read_index(var index: const ref std::String, var repository: ref Repository,
 				repository.serial = cast<u32>(value.toInt());
 		}
 	}
-	var p: Package;
-	while (read_package(index, at, p)) {
-		if (not is_valid_name(p.name))
-			continue;
-		p.repository = number;
-		g_available.push(p);
+	// (Each one is read where it stays: a package is big, and an index has hundreds.)
+	while (true) {
+		g_available.push(Package.new());
+		ref p = g_available.back();
+		if (not read_package(index, at, p)) {
+			g_available.pop();
+			break;
+		}
+		if (is_valid_name(p.name))
+			p.repository = number;
+		else
+			g_available.pop();
 	}
 	return true;
 }
@@ -307,15 +313,12 @@ sub add_repository(var text: const ref std::String) {
 }
 // How many packages g_available has, without the older versions.
 sub count_names() -> u32 {
-	var count: u32 = 0;
-	for (var i: u32 = 0; i < g_available.size(); i++) {
-		var seen: bool = g_available[i].kind == Kinds.Other;
-		for (var k: u32 = 0; k < i and not seen; k++)
-			seen = g_available[k].kind != Kinds.Other and g_available[k].name == g_available[i].name;
-		if (not seen)
-			count++;
+	var names: std::HashMap<std::String, bool>;
+	for (const ref p in g_available) {
+		if (p.kind != Kinds.Other)
+			names.set(p.name, true);
 	}
-	return count;
+	return names.size();
 }
 
 // --remove-url. What was installed from it stays.
