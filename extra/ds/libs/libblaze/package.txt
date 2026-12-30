@@ -2,9 +2,9 @@
 # bin/ds-out/release. A published version never changes: when the library does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: libblaze
-version: 0.2.0-1
+version: 0.2.1-1
 summary: Windows on Blaze, DragonOS's desktop: the connection to the compositor, windows, their buffers and events
-depends: libcore >= 0.13, libstd >= 0.15, libgfx >= 0.4, kernel >= 0.15
+depends: libcore >= 0.14, libstd >= 0.15, libgfx >= 0.5, kernel >= 0.15
 install: lib/libblaze.drl -> /lib/libblaze.drl
 install: lib/guest/libblaze.dlib -> /lib/libblaze.dlib
 install: libblaze/man -> /share/man/libblaze

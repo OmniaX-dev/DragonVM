@@ -183,6 +183,28 @@ namespace dcurses {
 			this->theme_changed();
 			return std::Ok;
 		}
+		// The screen is another size (a terminal's console was resized: kernel 0.16.0): everything is laid
+		// out again for it, and drawn.
+		priv sub resized() {
+			var info: std::video::Info;
+			if (std::video::get_info(m_video, info) < 0 or info.columns == 0 or info.rows == 0)
+				return;
+			if (cast<i32>(info.columns) == m_width and cast<i32>(info.rows) == m_height)
+				return;
+			var cells: u32* = cast<u32*>(std::malloc(info.columns * info.rows * 4));
+			if (cells == null)
+				return;
+			std::memset(cells, 0, info.columns * info.rows * 4);
+			if (m_cells != null) {
+				var gone: std::video::Frame = { cast<u32>(m_cells), 0, 0 };
+				std::video::present_frame(m_video, gone);
+				std::free(m_cells);
+			}
+			m_cells = cells;
+			m_width = cast<i32>(info.columns);
+			m_height = cast<i32>(info.rows);
+			this->redraw();
+		}
 		// Gives the screen back. (Also when the App's scope ends.)
 		sub shutdown() {
 			if (m_cells != null) {
@@ -508,6 +530,10 @@ namespace dcurses {
 			all[cast<u32>(i)]->focus();
 		}
 		priv sub handle(var e: const ref std::InputEvent) {
+			if (e.kind == std::InputKinds.KeyPressed and e.code == std::terminal::ResizeKey) {
+				this->resized();
+				return;
+			}
 			if (e.is_mouse()) {
 				this->handle_mouse(e);
 				return;

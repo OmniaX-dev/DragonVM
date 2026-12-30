@@ -1,0 +1,9 @@
+p	terminal	terminal.man		programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+a	terminal-emulator	terminal.man		programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+a	tabs	terminal.man		programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+h	Synopsis	terminal.man	synopsis	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+h	What it does	terminal.man	what-it-does	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+h	Keys	terminal.man	keys	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+h	The mouse	terminal.man	the-mouse	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+h	Its size	terminal.man	its-size	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+h	Limits	terminal.man	limits	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history

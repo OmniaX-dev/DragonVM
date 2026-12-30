@@ -1,0 +1,13 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. The fonts are made by make.sh (dtools font) from Hack 3.003, sourcefoundry.org/hack
+# (the MIT License and the Bitstream Vera License: LICENSE.txt, installed with them); with nothing to build,
+# the binary package is its own source (source: no). When the fonts are made again, raise the number after the "-".
+package: font-hack
+version: 3.3.0-1
+summary: Hack, a monospaced typeface for source code, as libgfx's smooth fonts (Regular 11, 13, 15): the terminal's
+install: font-hack/fonts/hack-11.dft -> /share/fonts/hack-11.dft
+install: font-hack/fonts/hack-13.dft -> /share/fonts/hack-13.dft
+install: font-hack/fonts/hack-15.dft -> /share/fonts/hack-15.dft
+install: font-hack/LICENSE.txt -> /share/fonts/licenses/hack.txt
+install: font-hack/man -> /share/man/font-hack
+source: no

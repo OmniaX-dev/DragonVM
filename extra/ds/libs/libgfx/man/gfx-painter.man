@@ -383,8 +383,13 @@ See [[gfx::Painter::text]].
 ```ds
 sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var first_row: u32 = 0, var background: bool = true) -> ref Painter
 sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
+sub text_grid(var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
+sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
+sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
 readonly inline sub grid_width(var columns: u32) -> u32
 readonly inline sub grid_height(var rows: u32) -> u32
+readonly inline sub grid_width(var font: const ref Font, var columns: u32) -> u32
+readonly inline sub grid_height(var font: const ref Font, var rows: u32) -> u32
 ```
 
 `columns` x `rows` cells in one command (the GPU's `TextGrid`, [[std::gpu]]), each a cell of the font, from `x`, `y` (the top left). `cells` has a `u32` a cell, row by row ([[gfx::text_cell]]: the character, its foreground and its background, as palette numbers). The colors are the screen's palette's, or `palette`'s (256 colors, `0xAARRGGBB`); on an `Indexed8` target the numbers are the colors. `first_row` is the cells' row drawn at the top: the rows are a ring, so a scroll by one line is `first_row + 1` and the new line written over the old top row, without moving the others. `background`: false, only the ink.
@@ -399,6 +404,17 @@ painter.text_grid(8, 8, cells, 80, 25).wait();
 ```
 
 The GPU reads `cells` (and `palette`) when it runs the list: they stay as they are until then ([[gfx::Painter::wait]]). Fewer cells than `columns` x `rows`, more than 4096 of either (`std::gpu::MaxGridSide`), or a palette of fewer than 256 colors draws nothing, and [[gfx::Painter::result]] is `InvalidArgument`. For the CPU it's one command, about what one `text()` costs, where a `text()` for each cell is about 375 cycles each: 80 x 24 cells in their own colors, 53 ms a frame at 12 MHz that way ([[compbench]]). The GPU draws them in bands of rows on its threads (80 x 24: about 0.15 ms). It needs a GPU of version 4 ([[std::gpu]] `Version`): an older one refuses it (`UnknownCommand`, from `wait()`). `grid_width` and `grid_height`: how much of the screen `columns` x `rows` cells cover.
+
+**From memory that isn't a Vector** (a console's screen, [[std::terminal]]): `cells` a pointer, the rows `pitch` bytes apart (0: `columns * 4`, else at least that); `palette` empty for the screen's.
+
+**In a smooth font** ([[gfx::Font]], the GPU's `GlyphGrid`: version 6): each cell `font`'s advance of `'M'` wide and its line height tall (a monospaced font is meant: [[font-hack]]), its background, then its character's glyph in its foreground, blended and kept within the cell. The cells, pitch, palette, ring and `background` are as above; the characters are the font's (Hack's: DragonOS's screen's, box drawing that joins from a cell to the next). `grid_width(font, columns)` and `grid_height(font, rows)` are its size. The [[terminal]] draws a console this way:
+
+```ds
+var screen: std::terminal::Screen* = std::terminal::screen_of(view);
+painter.clip(x, y, painter.grid_width(font, screen->columns), painter.grid_height(font, screen->rows))
+       .text_grid(font, x, y, cast<const u32*>(screen->cells), screen->columns, screen->ring_rows, screen->pitch, palette, screen->first_row)
+       .no_clip();
+```
 
 @ gfx::Painter::grid_width: How wide text_grid() draws
 

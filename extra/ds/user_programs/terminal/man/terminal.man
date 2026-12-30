@@ -1,0 +1,50 @@
+name: terminal
+section: programs
+summary: The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+aliases: terminal-emulator, tabs
+see: blaze, wingsh, consoles, /dev/tty, std::terminal, font-hack
+---
+
+# Synopsis
+
+synopsis: terminal [-e <program> [<argument>...]] [-s <columns>x<rows>]
+
+# What it does
+
+A window of [[blaze]]'s with a shell in it: your shell (`$SHELL`, else the one `/etc/passwd` says, else `/bin/wingsh`), in your home folder. Each tab is a virtual console ([[consoles]]), so what runs on the machine's screen runs here unchanged: wingsh, man, top, phoenix, the dcurses programs. The text is Hack ([[font-hack]]), smooth, drawn by the GPU in one command each time the console changes.
+
+| Option | |
+|---|---|
+| `-e <program> [<argument>...]` | the first tab runs this instead of the shell (a name without `/` is in `/bin`); the rest of the line is its arguments. New tabs run the shell |
+| `-s <columns>x<rows>` | the window's size in characters (80 x 24 if not given) |
+| `-v` | its version |
+
+From Blaze: the dock, the search (Alt+Space, "terminal"), or `blaze -e terminal`. The tab ends when everything in it has ended (`exit`), the window with its last tab, the program with its last window.
+
+# Keys
+
+| | |
+|---|---|
+| Ctrl+Shift+T | a new tab |
+| Ctrl+Shift+N | a new window |
+| Ctrl+Shift+W | closes the tab (what runs in it ends) |
+| Ctrl+Tab, Ctrl+Shift+Tab | the next tab, the one before |
+| Ctrl++, Ctrl+-, Ctrl+0 | bigger text, smaller (Hack 15, 13, 11), the usual size (13): the window keeps its size, the console gets more or fewer characters |
+| Shift+PageUp, Shift+PageDown | the history: a screen up, down |
+| Shift+Home, Shift+End | its top, back to the end |
+
+Every other key goes to the program in front: Ctrl+D (the end of its input) too, and Ctrl+F1 and Ctrl+F2, which stop and end it as on the machine's keyboard. Typing scrolls back to the end. The menus in Blaze's top bar have the same: Shell, View, and Tabs, which lists the tabs.
+
+# The mouse
+
+The wheel scrolls through the history: the last 1000 rows that went off the top (a bar on the right says where). Clicks, and moves with a button held, go to the program in front, as the cell they are on (dcurses' programs use them: phoenix, crystal, top). While a program shows a screen of its own (a frame: phoenix, top), there is no history: the wheel and the keys are its.
+
+With two tabs or more, a bar above the text shows them: a click on one shows it, its close button or the middle button closes it, + makes a new one.
+
+# Its size
+
+Dragging the window's edge, or maximizing it, changes the console's columns and rows: the text stays, the line being typed in wingsh is laid out again, a dcurses program draws itself again for the new size ([[std::terminal::ResizeKey]]). A program that read the size once and kept it is wrong until it reads it again.
+
+# Limits
+
+16 consoles in the system: tabs and windows of every terminal together. The cells have the machine's 16 colors and the 256-color palette, a character each (Latin-1), no bold or underline: what a console has.

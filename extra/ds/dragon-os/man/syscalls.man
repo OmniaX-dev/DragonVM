@@ -70,7 +70,7 @@ The high byte of a number is its group, the low byte the call. Each name is an e
 | `0x0B` | [[HostOpen]] | [[calls-devices]] |
 | `0x0C` | [[ThreadStart]], [[ThreadExit]], [[ThreadJoin]], [[ThreadDetach]], [[ThreadId]], [[FutexWait]], [[FutexWake]], [[Atomic]] | [[calls-threads]] |
 | `0x0D` | [[ChannelListen]], [[ChannelConnect]], [[ChannelAccept]], [[ChannelPair]], [[ChannelSend]], [[ChannelReceive]], [[Poll]] | [[calls-ipc]] |
-| `0x0E` | [[ConsoleCreate]] | [[calls-ipc]] |
+| `0x0E` | [[ConsoleCreate]], [[ConsoleResize]] | [[calls-ipc]] |
 | `0x10` | [[Random]], [[RandomF32]], [[SeedRandom]], [[RandomEntropy]] | [[calls-system]] |
 | `0x11` | [[TimeMillis]], [[TimeCycles]], [[TimeUnix]] | [[calls-system]] |
 

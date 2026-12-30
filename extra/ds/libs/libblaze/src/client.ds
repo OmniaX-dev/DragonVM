@@ -183,6 +183,9 @@ namespace blaze {
 		readonly inline sub connected() -> bool { return this->m_fd >= 0; }
 		// For std::ipc::poll with descriptors of the program's own (Readable: next() has something).
 		readonly inline sub fd() -> i32 { return this->m_fd; }
+		// Whether events are already here (read while waiting for something else, as surface() may):
+		// next(e, 0) has one then, though poll() on fd() would wait.
+		readonly inline sub pending() -> bool { return not this->m_queue.empty(); }
 		readonly inline sub screen_width() -> u32 { return this->m_width; }
 		readonly inline sub screen_height() -> u32 { return this->m_height; }
 

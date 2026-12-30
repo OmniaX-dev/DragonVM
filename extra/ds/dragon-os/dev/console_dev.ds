@@ -1,10 +1,17 @@
 // Virtual consoles (kernel 0.15.0): a terminal program's text screen and keys, for the programs it
 // runs, which see a /dev/tty and a /dev/video of text as on the machine's screen.
 //
-//   - ConsoleCreate(columns, rows, out) gives three fds: the master (Devices.Console), a tty of the
-//     console (Devices.Tty, handle its number + 1), and a read-only fd of the shared memory object
-//     the console shows in (std::terminal::Screen at its start, the cells after it). The terminal
-//     maps the object, and draws its cells (a TextGrid) whenever the master says it changed.
+//   - ConsoleCreate(columns, rows, out, history) gives three fds: the master (Devices.Console), a tty
+//     of the console (Devices.Tty, handle its number + 1), and a read-only fd of the shared memory
+//     object the console shows in (std::terminal::Screen at its start, the cells after it). The
+//     terminal maps the object, and draws its cells (a TextGrid) whenever the master says it changed.
+//     columns and rows: bits 16-31 the largest size ConsoleResize may give it (0: that one), which
+//     the object has room for (kernel 0.16.0). history: rows kept above the screen as they scroll
+//     off (std::terminal::MaxHistory at most), in the same ring.
+//   - ConsoleResize(master, columns, rows): another size, up to the largest. The text stays where it
+//     is, the cursor's row on the screen (the rows above it into the history, or back out of it);
+//     a frame is covered by the text until its program presents another. The programs in it get a
+//     KeyPressed of std::terminal::ResizeKey (GetInfo says the size).
 //   - A process runs in the console when Spawn gives it one of the console's tty fds as stdio, or
 //     its parent runs in it (Process.console). Then /dev/tty opened is the console's; ReadKey and
 //     ReadInput read the console's events (what the terminal writes to the master); /dev/video's text
@@ -29,6 +36,7 @@
 
 namespace vcon {
 	const MAX_CONSOLES: u32 = 16;
+	const PALETTE_OFFSET: u32 = 1024;			// its programs' palette in the object's first page, after the Screen
 
 	struct Console {
 		var used: bool;
@@ -37,6 +45,8 @@ namespace vcon {
 		var processes: u32;						// the processes that run in it
 		var object: u32;						// its shared memory object (shm.ds: one of its files is the console's)
 		var screen: std::terminal::Screen*;		// the object's start: what the terminal reads
+		var max_columns: u32;					// the largest size it may be resized to
+		var max_rows: u32;
 		var text: vga::Text;					// the text, in the object
 		var frame: u32*;						// a frame's cells, in the object
 		var frame_pid: u32;						// whose frame is shown (0: the text)
@@ -45,6 +55,7 @@ namespace vcon {
 		var foreground: u32;					// its foreground process (0: none named)
 		var seen: u32;							// the change count at the master's last Read
 		var held: u32;							// the system keys down (input::system_key's)
+		var palette: u32*;						// its programs' palette for the terminal, in the object (256 words)
 	};
 	var g_consoles: Console[MAX_CONSOLES];
 
@@ -58,10 +69,16 @@ namespace vcon {
 	inline sub hung_up(var p: proc::Process*) -> bool { var c: Console* = of(p); return c != null and not c->master_open; }
 	inline sub ended(var c: Console*) -> bool { return c->processes == 0 and c->ttys == 0; }
 
-	// ConsoleCreate(columns, rows, out: u32[3]) -> 0: out the master's fd, a tty's, the screen object's (read-only).
-	sub sys_console_create(var columns: u32, var rows: u32, var out: u32) -> i32 {
+	// ConsoleCreate(columns, rows, out: u32[3], history) -> 0: out the master's fd, a tty's, the screen
+	// object's (read-only). columns, rows: bits 16-31 the largest size (0: the same).
+	sub sys_console_create(var columns_arg: u32, var rows_arg: u32, var out: u32, var history: u32) -> i32 {
 		var p: proc::Process* = proc::g_current;
-		if (columns < 2 or rows < 2 or columns > std::terminal::MaxColumns or rows > std::terminal::MaxRows)
+		var columns: u32 = columns_arg & 0xFFFF;
+		var rows: u32 = rows_arg & 0xFFFF;
+		var max_columns: u32 = columns_arg >> 16 != 0 ? columns_arg >> 16 : columns;
+		var max_rows: u32 = rows_arg >> 16 != 0 ? rows_arg >> 16 : rows;
+		if (columns < 2 or rows < 2 or max_columns < columns or max_rows < rows or max_columns > std::terminal::MaxColumns
+				or max_rows > std::terminal::MaxRows or history > std::terminal::MaxHistory)
 			return std::SystemErrors.InvalidArgument;
 		if (not proc::user_writable(&p->as, out, 12))
 			return std::SystemErrors.BadAddress;
@@ -74,8 +91,9 @@ namespace vcon {
 		}
 		if (c == null)
 			return std::SystemErrors.TooMany;
-		var cell_pages: u32 = (columns * rows * 4 + PAGE_SIZE - 1) / PAGE_SIZE;
-		var number: i32 = shm::create(1 + 2 * cell_pages);			// (its one file: the console's)
+		var cell_pages: u32 = (max_columns * (max_rows + history) * 4 + PAGE_SIZE - 1) / PAGE_SIZE;
+		var frame_pages: u32 = (max_columns * max_rows * 4 + PAGE_SIZE - 1) / PAGE_SIZE;
+		var number: i32 = shm::create(1 + cell_pages + frame_pages);	// (its one file: the console's)
 		if (number < 0)
 			return number;
 		var handle: u32 = handle_of(c);
@@ -97,12 +115,20 @@ namespace vcon {
 		c->object = cast<u32>(number);
 		c->screen = cast<std::terminal::Screen*>(o->start);
 		c->text.cells = cast<u32*>(o->start + PAGE_SIZE);
+		c->max_columns = max_columns;
+		c->max_rows = max_rows;
 		c->text.columns = columns;
 		c->text.rows = rows;
+		c->text.pitch = max_columns;
+		c->text.ring = max_rows + history;
 		c->text.fg = std::video::Colors.White;
 		c->text.bg = std::video::Colors.Black;
 		c->frame = cast<u32*>(o->start + PAGE_SIZE + cell_pages * PAGE_SIZE);
-		vga::text_clear(&c->text);
+		var all: u32 = max_columns * (max_rows + history);
+		var b: u32 = vga::blank(&c->text);
+		for (var i: u32 = 0; i < all; i++)
+			c->text.cells[i] = b;
+		c->palette = cast<u32*>(o->start + PALETTE_OFFSET);
 		c->screen->version = std::terminal::ScreenVersion;
 		c->screen->columns = columns;
 		c->screen->rows = rows;
@@ -113,6 +139,36 @@ namespace vcon {
 		return std::Ok;
 	}
 
+	// ---- Its palette ----
+
+	// The palette of c's programs (SetPalette, SetPaletteColors, SelectPalette: video_dev.ds), as the
+	// machine's screen has its foreground process's: the foreground one's, or the nearest of those that
+	// started it in the console that has one. Into the Screen's first page as GPU colors (palette), or
+	// none (0: the terminal uses its own). After its foreground changed, a process in it ended, or one
+	// set its palette.
+	sub update_palette(var c: Console*) {
+		var handle: u32 = handle_of(c);
+		var p: proc::Process* = c->foreground != 0 ? proc::find_process(c->foreground) : null;
+		while (p != null and p->console == handle and p->palette_choice == 0)
+			p = p->parent != 0 ? proc::find_process(p->parent) : null;
+		if (p == null or p->console != handle or p->palette_choice != std::video::Palettes.Custom + 1 or p->palette == 0) {
+			c->screen->palette = 0;
+			return;
+		}
+		var colors: std::video::Rgb* = cast<std::video::Rgb*>(p->palette);
+		for (var i: u32 = 0; i < 256; i++)
+			c->palette[i] = 0xFF000000 | (cast<u32>(colors[i].r) << 16) | (cast<u32>(colors[i].g) << 8) | cast<u32>(colors[i].b);
+		c->screen->palette = cast<u32>(c->palette);
+	}
+	// p's palette changed (video_dev.ds): its console's, if it's in one.
+	sub palette_changed(var p: proc::Process*) {
+		var c: Console* = of(p);
+		if (c == null)
+			return;
+		update_palette(c);
+		changed(c);
+	}
+
 	// c's screen changed: the Screen says what it shows now, and the terminal is told (Poll).
 	sub changed(var c: Console*) {
 		var s: std::terminal::Screen* = c->screen;
@@ -120,6 +176,9 @@ namespace vcon {
 			s->cells = cast<u32>(c->text.cells);
 			s->first_row = c->text.top;
 			s->shown_rows = c->text.rows;
+			s->pitch = c->text.pitch * 4;
+			s->ring_rows = c->text.ring;
+			s->history = c->text.history;
 			s->cursor_x = c->text.x < c->text.columns ? c->text.x : c->text.columns - 1;
 			s->cursor_y = c->text.y;
 			s->cursor_shown = c->line.show_cursor or c->line.waiting > 0 ? 1 : 0;
@@ -195,6 +254,7 @@ namespace vcon {
 		foreground_left(p);
 		c->processes--;
 		p->console = 0;
+		update_palette(c);
 		if (c->frame_pid == p->pid)
 			show_text(c);
 		changed(c);
@@ -205,6 +265,7 @@ namespace vcon {
 	// wakes (NotPermitted), and the foreground process's last frame is shown again (or the text).
 	sub foreground_changed(var c: Console*) {
 		tty::drop_line(&c->line);
+		update_palette(c);
 		var reader: proc::Thread* = c->input.reader;
 		if (reader != null and not may_read(c, reader->process))
 			proc::wake(reader, cast<u32>(std::ProcessErrors.NotPermitted));
@@ -231,6 +292,9 @@ namespace vcon {
 		c->screen->cells = cast<u32>(c->frame);
 		c->screen->first_row = frame->y_offset;
 		c->screen->shown_rows = frame->size / (c->text.columns * 4);
+		c->screen->pitch = c->text.columns * 4;
+		c->screen->ring_rows = c->screen->shown_rows;
+		c->screen->history = 0;
 		changed(c);
 		return std::Ok;
 	}
@@ -350,6 +414,67 @@ namespace vcon {
 		}
 		c->foreground = pid;
 		foreground_changed(c);
+		return std::Ok;
+	}
+
+	// ---- Its size ----
+
+	// ConsoleResize(master, columns, rows): another size, up to the largest ConsoleCreate made room for.
+	sub sys_console_resize(var fd: u32, var columns: u32, var rows: u32) -> i32 {
+		var f: vfs::OpenFile* = vfs::get_file(proc::g_current, fd);
+		if (f == null or f->kind != vfs::FileKind.Device or f->device != vfs::Devices.Console)
+			return std::SystemErrors.BadHandle;
+		var c: Console* = get(f->handle);
+		if (columns < 2 or rows < 2 or columns > c->max_columns or rows > c->max_rows)
+			return std::SystemErrors.InvalidArgument;
+		var t: vga::Text* = &c->text;
+		if (columns == t->columns and rows == t->rows)
+			return std::Ok;
+		// Narrower: the cells past the new edge blank (in the history too), so that they don't come
+		// back when it's wider again.
+		if (columns < t->columns) {
+			var b: u32 = vga::blank(t);
+			for (var r: u32 = 0; r < t->ring; r++) {
+				var row: u32* = &t->cells[r * t->pitch];
+				for (var x: u32 = columns; x < t->columns; x++)
+					row[x] = b;
+			}
+		}
+		var old: i32 = cast<i32>(t->rows);
+		var n: i32 = cast<i32>(rows);
+		if (n < old) {
+			// Fewer rows: the cursor's row stays on the screen, the rows above the new top go into the
+			// history, those below the new bottom go.
+			var shift: i32 = cast<i32>(t->y) >= n ? cast<i32>(t->y) - n + 1 : 0;
+			for (var k: i32 = shift + n; k < old; k++)
+				vga::text_blank_row(t, k);
+			t->top = (t->top + cast<u32>(shift)) % t->ring;
+			t->y -= cast<u32>(shift);
+			t->history = t->history + cast<u32>(shift) < t->ring - rows ? t->history + cast<u32>(shift) : t->ring - rows;
+		}
+		else {
+			// More: rows come back from the history at the top (the text moves down), else blank at the bottom.
+			var pull: i32 = cast<i32>(t->history) < n - old ? cast<i32>(t->history) : n - old;
+			t->top = (t->top + t->ring - cast<u32>(pull)) % t->ring;
+			t->y += cast<u32>(pull);
+			t->history -= cast<u32>(pull);
+			for (var k: i32 = old + pull; k < n; k++)
+				vga::text_blank_row(t, k);
+			if (t->history > t->ring - rows)
+				t->history = t->ring - rows;
+		}
+		t->columns = columns;
+		t->rows = rows;
+		if (t->x > columns)
+			t->x = columns;
+		c->screen->columns = columns;
+		c->screen->rows = rows;
+		if (c->frame_pid != 0)
+			c->frame_pid = 0;					// (the text, until the program presents a frame of the new size)
+		input::add_event(&c->input, (dr::KeyboardEventKinds.Pressed << 27) | std::terminal::ResizeKey, 0);
+		tty::wake_reader(f->handle);
+		input::wake_queue(&c->input);
+		changed(c);
 		return std::Ok;
 	}
 

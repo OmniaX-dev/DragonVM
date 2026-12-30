@@ -292,7 +292,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/libs/libgfx/package.txt ${DS_SOURCE_DIR}/libs/libimg/package.txt ${DS_SOURCE_DIR}/libs/libblaze/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt ${DS_SOURCE_DIR}/docs/dscript-doc/package.txt ${DS_SOURCE_DIR}/fonts/inter/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/libs/libgfx/package.txt ${DS_SOURCE_DIR}/libs/libimg/package.txt ${DS_SOURCE_DIR}/libs/libblaze/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt ${DS_SOURCE_DIR}/docs/dscript-doc/package.txt ${DS_SOURCE_DIR}/fonts/inter/package.txt ${DS_SOURCE_DIR}/fonts/hack/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -395,6 +395,12 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# <id>.app files (for blaze's dock and search: /share/apps) and <name>.qoi icons (/share/icons), copied to
 	# <package>/app for the package (install: <package>/app/<file> -> ...) and put on the disk. The format:
 	# user_programs/blaze/man/blaze-apps.man.
+	file(GLOB HACK_FONTS CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/fonts/hack/fonts/*.dft)
+	set(HACK_FONT_STEPS "")
+	foreach(FONT_FILE ${HACK_FONTS})
+		get_filename_component(FONT_NAME ${FONT_FILE} NAME)
+		list(APPEND HACK_FONT_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/font-hack/fonts/${FONT_NAME} /share/fonts/${FONT_NAME})
+	endforeach()
 	set(APP_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/apps COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/icons)
 	foreach(PACKAGE_TXT ${PACKAGES})
 		get_filename_component(PACKAGE_DIR ${PACKAGE_TXT} DIRECTORY)
@@ -522,6 +528,13 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/font-inter/fonts /share/fonts
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/fonts/licenses
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/font-inter/OFL.txt /share/fonts/licenses/inter.txt
+		# The Hack fonts, the terminal's (made by fonts/hack/make.sh; the font-hack package takes them from here).
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/font-hack
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/font-hack
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/fonts/hack/fonts ${OUT}/font-hack/fonts
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/fonts/hack/LICENSE.txt ${OUT}/font-hack/LICENSE.txt
+		${HACK_FONT_STEPS}
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/font-hack/LICENSE.txt /share/fonts/licenses/hack.txt
 		# blaze's themes (its package takes them from here).
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/blaze/themes
 		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/user_programs/blaze/themes ${OUT}/blaze/themes

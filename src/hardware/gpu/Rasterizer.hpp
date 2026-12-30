@@ -153,6 +153,10 @@ namespace dragon
 			// row (firstRow + r) % rows, pitch bytes apart (a text frame's ring). palette: 256 colors
 			// (ARGB32 targets; on Indexed8 the numbers are the colors). transparent: only the ink.
 			void drawTextGrid(const tContext& ctx, const tFont& font, i32 x, i32 y, const u8* cells, u32 columns, u32 rows, u32 pitch, u32 firstRow, const u32* palette, bool transparent);
+			// A TextGrid's cells in a smooth font (GlyphGrid): each cell cellWidth x cellHeight, its
+			// background (unless transparent), then its character's glyph in its foreground (blended by
+			// the coverage, within the cell), the baseline baseline pixels below the cell's top.
+			void drawGlyphGrid(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, i32 cellWidth, i32 cellHeight, i32 baseline, const u8* cells, u32 columns, u32 rows, u32 pitch, u32 firstRow, const u32* palette, bool transparent);
 
 			// ---- Textures (Texture.cpp) ----
 			// How a surface is read between and past its texels: bit 0 bilinear (else nearest), bits 1-2

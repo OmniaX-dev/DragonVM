@@ -132,10 +132,44 @@ sub hold() -> i32 {
 	}
 	return 0;
 }
+// A program in a console that is resized: the key it gets, then the console's new size.
+sub resized() -> i32 {
+	var key: std::KeyEvent;
+	if (std::read_key(key) != std::Ok or key.kind != std::KeyEventKinds.Pressed or key.code != std::terminal::ResizeKey)
+		return 1;
+	var info: std::tty::Info;
+	if (std::tty::get_info(1, info) != std::Ok or info.columns != 30 or info.rows != 8 or info.cursor_y != 7)
+		return 2;
+	var video: i32 = std::fs::open(str("/dev/video"), std::fs::OpenMode.Read);
+	var vinfo: std::video::Info;
+	if (video < 0 or std::video::get_info(video, vinfo) != std::Ok or vinfo.columns != 30 or vinfo.rows != 8)
+		return 3;
+	return 0;
+}
+// A program in a console with a palette of its own (a dcurses theme's way): one color, until Q (the
+// resize before it left a ResizeKey).
+sub painted() -> i32 {
+	var video: i32 = std::fs::open(str("/dev/video"), std::fs::OpenMode.Read);
+	var colors: std::Vector<std::video::Rgb>;
+	var c: std::video::Rgb = { 10, 20, 30 };
+	colors.push(c);
+	if (video < 0 or std::video::set_palette(video, colors, 240) != std::Ok)
+		return 1;
+	var key: std::KeyEvent;
+	while (std::read_key(key) == std::Ok and key.code != 0x51) { }
+	return 0;
+}
 // The console's cell at x, y (what it shows), its character.
 sub char_at(var screen: std::terminal::Screen*, var x: u32, var y: u32) -> u8 {
 	var cells: u32* = cast<u32*>(screen->cells);
-	return cast<u8>(cells[((screen->first_row + y) % screen->shown_rows) * screen->columns + x] >> 24);
+	return cast<u8>(cells[((screen->first_row + y) % screen->ring_rows) * (screen->pitch / 4) + x] >> 24);
+}
+// Row k of the text from the screen's top (k < 0: its history), the character at x.
+sub row_char(var screen: std::terminal::Screen*, var k: i32, var x: u32) -> u8 {
+	var cells: u32* = cast<u32*>(screen->cells);
+	var ring: i32 = cast<i32>(screen->ring_rows);
+	var row: u32 = cast<u32>((cast<i32>(screen->first_row) + ring + k) % ring);
+	return cast<u8>(cells[row * (screen->pitch / 4) + x] >> 24);
 }
 // Until the console's screen has flags (or not), at most 5 s.
 sub wait_flags(var master: i32, var screen: std::terminal::Screen*, var flag: u32, var set: bool) -> bool {
@@ -168,6 +202,10 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		return incon();
 	if (argc >= 1 and std::strcmp(argv[0], "hold") == 0)
 		return hold();
+	if (argc >= 1 and std::strcmp(argv[0], "resized") == 0)
+		return resized();
+	if (argc >= 1 and std::strcmp(argv[0], "painted") == 0)
+		return painted();
 	var me: std::String = "/home/test/ipc.drx";
 	var fds: std::Vector<i32>;
 	var r: i32 = 0;
@@ -473,6 +511,65 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	check(reused, "20 consoles, one at a time");
 	check(free_pages() + 4 >= before, "the pages are free again (consoles)");
+
+	// 10. A console's history and its size (kernel 0.16.0)
+	check_result(std::terminal::create(20, 5, master, tty, view, std::terminal::MaxHistory + 1), std::SystemErrors.InvalidArgument, "more history than MaxHistory refused");
+	check_result(std::terminal::create(20, 5, master, tty, view, 0, 10, 5), std::SystemErrors.InvalidArgument, "a largest size under its size refused");
+	check_result(std::terminal::create(20, 5, master, tty, view, 50, 40, 10), std::Ok, "a console with a history and room to grow");
+	screen = std::terminal::screen_of(view);
+	check(screen->version == 2 and screen->pitch == 160 and screen->ring_rows == 60 and screen->history == 0 and screen->columns == 20 and screen->rows == 5, "its screen: the pitch, the ring, no history yet");
+	var lines: std::String = "";
+	for (var i: u32 = 0; i < 12; i++) {
+		if (i > 0)
+			lines.add("\n");
+		lines.add("L").add(i);
+	}
+	std::fs::write(tty, lines.c_str(), lines.len());
+	std::terminal::changed(master);
+	check(screen->history == 7 and row_char(screen, 0, 1) == '7' and row_char(screen, 4, 1) == '1' and row_char(screen, 4, 2) == '1', "12 lines: the screen shows the last 5");
+	check(row_char(screen, -1, 1) == '6' and row_char(screen, -7, 1) == '0', "the 7 before them in the history");
+	args.clear();
+	args.push(str("resized"));
+	pid = std::spawn(me, args, cio, true);
+	std::fs::write(tty, "xxxxxxxxxxxxxxxxxxxx", 20);	// (on L11's row: it wraps at 20 columns)
+	check(screen->history == 8 and row_char(screen, 3, 3) == 'x' and row_char(screen, 4, 2) == 'x', "a line that wraps scrolls once more");
+	check_result(std::terminal::resize(master, 30, 8), std::Ok, "resize: more columns and rows");
+	check(screen->columns == 30 and screen->rows == 8 and screen->pitch == 160 and screen->history == 5, "the rows came back from the history");
+	check(row_char(screen, 0, 1) == '5' and row_char(screen, 6, 1) == '1' and screen->cursor_y == 7, "the text stays: the cursor's row moved down");
+	code = -1;
+	std::wait(pid, code);
+	check_result(code, 0, "its program got ResizeKey, then the new size");
+	check_result(std::terminal::resize(master, 10, 3), std::Ok, "resize: fewer columns and rows");
+	check(screen->columns == 10 and screen->rows == 3 and screen->cursor_y == 2 and screen->history == 10, "the rows above the cursor went into the history");
+	check(row_char(screen, 2, 2) == 'x' and row_char(screen, 1, 3) == 'x' and row_char(screen, 1, 15) == ' ', "past the new width: blank");
+	check(row_char(screen, 0, 2) == '0' and row_char(screen, -1, 1) == '9' and row_char(screen, -5, 1) == '5', "the history keeps its rows");
+	check(screen->cursor_x <= 10, "the cursor in the screen");
+	check_result(std::terminal::resize(master, 1, 3), std::SystemErrors.InvalidArgument, "resize: too small refused");
+	check_result(std::terminal::resize(master, 41, 3), std::SystemErrors.InvalidArgument, "resize: past the largest refused");
+	check_result(std::terminal::resize(master, 10, 11), std::SystemErrors.InvalidArgument, "resize: more rows than the largest refused");
+	check_result(std::terminal::resize(tty, 10, 3), std::SystemErrors.BadHandle, "resize: a tty isn't a master");
+	check_result(std::terminal::resize(view.fd(), 10, 3), std::SystemErrors.BadHandle, "resize: its screen isn't either");
+	check(screen->palette == 0, "no palette of its programs yet");
+	args.clear();
+	args.push(str("painted"));
+	pid = std::spawn(me, args, cio, true);
+	var painted_start: u32 = std::time::millis();
+	while (screen->palette == 0 and std::time::millis() - painted_start < 5000)
+		std::sleep(20);
+	var colors: u32* = cast<u32*>(screen->palette);
+	check(colors != null and colors[240] == 0xFF0A141E and colors[2] == 0xFFFFFFFF and colors[16] == 0xFF000000, "a program's palette in the Screen: its color, the others the default");
+	check(colors == null or (cast<u32>(colors) > cast<u32>(screen) and cast<u32>(colors) < cast<u32>(screen) + 4096), "in the screen's first page");
+	std::terminal::send_input(master, (1u << 27) | 0x51);
+	code = -1;
+	std::wait(pid, code);
+	check(code == 0 and screen->palette == 0, "it ended: no palette");
+	std::tty::clear(tty);
+	check(screen->history == 10 and row_char(screen, -1, 1) == '9' and row_char(screen, 0, 0) == ' ' and screen->cursor_y == 0, "clear: the screen, not the history");
+	check(screen->rows == 3 and screen->ring_rows == 60, "the ring stays");
+	std::fs::close(tty);
+	std::fs::close(master);
+	view.close();
+	check(free_pages() + 4 >= before, "the pages are free again (history)");
 
 	std::out.print("failures: ").print(g_fail).nl();
 	return 0;

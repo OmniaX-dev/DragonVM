@@ -101,6 +101,7 @@ const SYSCALL_CHANNEL_SEND: u32 						= 0x0D_04;
 const SYSCALL_CHANNEL_RECEIVE: u32 						= 0x0D_05;
 const SYSCALL_POLL: u32 								= 0x0D_06;
 const SYSCALL_CONSOLE_CREATE: u32 						= 0x0E_00;
+const SYSCALL_CONSOLE_RESIZE: u32 						= 0x0E_01;
 
 const SYSCALL_DISK_INFO: u32 							= 0x0A_00;
 const SYSCALL_READ_TABLE: u32 							= 0x0A_01;
@@ -267,7 +268,8 @@ namespace __internal {
 			is SYSCALL_CHANNEL_SEND 					{ rv = ipc::sys_channel_send(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// fd, message, flags
 			is SYSCALL_CHANNEL_RECEIVE 					{ rv = ipc::sys_channel_receive(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// fd, message, flags
 			is SYSCALL_POLL 							{ rv = ipc::sys_poll(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// entries, count, timeout
-			is SYSCALL_CONSOLE_CREATE 					{ rv = vcon::sys_console_create(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// columns, rows, out (three fds)
+			is SYSCALL_CONSOLE_CREATE 					{ rv = vcon::sys_console_create(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// columns, rows, out (three fds), history
+			is SYSCALL_CONSOLE_RESIZE 					{ rv = vcon::sys_console_resize(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// master, columns, rows
 // ===========================================================================
 			is SYSCALL_OPEN_DIR 						{ rv = vfs::sys_open_dir(f->regs.R(8)); }									// path
 			is SYSCALL_READ_DIR 						{ rv = vfs::sys_read_dir(f->regs.R(8), f->regs.R(7)); }						// fd, out

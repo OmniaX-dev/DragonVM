@@ -17,7 +17,10 @@
 //   offset, the descent. Then the table: 3 words a character (x << 16 | y in the atlas; w << 24 |
 //   h << 16 | advance << 8; left << 16 | top, signed 16 bits: from the pen, and above the baseline),
 //   then the atlas: a byte of coverage a pixel, its rows one after the other.
-// The characters are Latin-1 (32 to 255), as the guest's text is.
+// The characters are Latin-1 (32 to 255), or with --cp437 DragonOS's screen's (code page 437: a
+// console's cells, std::ascii): 127 to 255 are then its characters, and its box drawing, blocks and
+// shades are drawn to fill a cell (the advance x the line height, the ascent above the baseline), so
+// that they join from a cell to the next, as a terminal's grid draws them (GlyphGrid).
 namespace dragon
 {
 	namespace
@@ -41,6 +44,101 @@ namespace dragon
 			i32 advance { 0 };
 			i32 x { 0 }, y { 0 };			// in the atlas
 		};
+
+		// Code page 437's characters 128 to 255 (Unicode).
+		constexpr u32 Cp437[128] = {
+			0x00C7, 0x00FC, 0x00E9, 0x00E2, 0x00E4, 0x00E0, 0x00E5, 0x00E7, 0x00EA, 0x00EB, 0x00E8, 0x00EF, 0x00EE, 0x00EC, 0x00C4, 0x00C5,
+			0x00C9, 0x00E6, 0x00C6, 0x00F4, 0x00F6, 0x00F2, 0x00FB, 0x00F9, 0x00FF, 0x00D6, 0x00DC, 0x00A2, 0x00A3, 0x00A5, 0x20A7, 0x0192,
+			0x00E1, 0x00ED, 0x00F3, 0x00FA, 0x00F1, 0x00D1, 0x00AA, 0x00BA, 0x00BF, 0x2310, 0x00AC, 0x00BD, 0x00BC, 0x00A1, 0x00AB, 0x00BB,
+			0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510,
+			0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F, 0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567,
+			0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B, 0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580,
+			0x03B1, 0x00DF, 0x0393, 0x03C0, 0x03A3, 0x03C3, 0x00B5, 0x03C4, 0x03A6, 0x0398, 0x03A9, 0x03B4, 0x221E, 0x03C6, 0x03B5, 0x2229,
+			0x2261, 0x00B1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248, 0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0 };
+
+		// A box drawing character's arms (up, down, left, right: 0 none, 1 single, 2 double), those of
+		// code page 437 (U+2500 to U+256C). False: not one of them.
+		bool arms(u32 u, int& up, int& down, int& left, int& right)
+		{
+			struct Box { u32 u; int up, down, left, right; };
+			static const Box boxes[] = {
+				{ 0x2500, 0, 0, 1, 1 }, { 0x2502, 1, 1, 0, 0 }, { 0x250C, 0, 1, 0, 1 }, { 0x2510, 0, 1, 1, 0 }, { 0x2514, 1, 0, 0, 1 },
+				{ 0x2518, 1, 0, 1, 0 }, { 0x251C, 1, 1, 0, 1 }, { 0x2524, 1, 1, 1, 0 }, { 0x252C, 0, 1, 1, 1 }, { 0x2534, 1, 0, 1, 1 },
+				{ 0x253C, 1, 1, 1, 1 }, { 0x2550, 0, 0, 2, 2 }, { 0x2551, 2, 2, 0, 0 }, { 0x2552, 0, 1, 0, 2 }, { 0x2553, 0, 2, 0, 1 },
+				{ 0x2554, 0, 2, 0, 2 }, { 0x2555, 0, 1, 2, 0 }, { 0x2556, 0, 2, 1, 0 }, { 0x2557, 0, 2, 2, 0 }, { 0x2558, 1, 0, 0, 2 },
+				{ 0x2559, 2, 0, 0, 1 }, { 0x255A, 2, 0, 0, 2 }, { 0x255B, 1, 0, 2, 0 }, { 0x255C, 2, 0, 1, 0 }, { 0x255D, 2, 0, 2, 0 },
+				{ 0x255E, 1, 1, 0, 2 }, { 0x255F, 2, 2, 0, 1 }, { 0x2560, 2, 2, 0, 2 }, { 0x2561, 1, 1, 2, 0 }, { 0x2562, 2, 2, 1, 0 },
+				{ 0x2563, 2, 2, 2, 0 }, { 0x2564, 0, 1, 2, 2 }, { 0x2565, 0, 2, 1, 1 }, { 0x2566, 0, 2, 2, 2 }, { 0x2567, 1, 0, 2, 2 },
+				{ 0x2568, 2, 0, 1, 1 }, { 0x2569, 2, 0, 2, 2 }, { 0x256A, 1, 1, 2, 2 }, { 0x256B, 2, 2, 1, 1 }, { 0x256C, 2, 2, 2, 2 } };
+			for (const Box& b : boxes)
+				if (b.u == u)
+				{
+					up = b.up; down = b.down; left = b.left; right = b.right;
+					return true;
+				}
+			return false;
+		}
+
+		// The box drawing characters, blocks and shades of code page 437 drawn to fill the cell (w x h,
+		// its top at the ascent line). False: u isn't one of them.
+		bool drawCell(u32 u, i32 w, i32 h, i32 size, i32 ascent, Glyph& g)
+		{
+			g.coverage.assign(static_cast<std::size_t>(w) * h, 0);
+			auto fill = [&](i32 x0, i32 y0, i32 x1, i32 y1, u8 v) {	// [x0, x1) x [y0, y1)
+				for (i32 y = std::max(0, y0); y < std::min(h, y1); y++)
+					for (i32 x = std::max(0, x0); x < std::min(w, x1); x++)
+						g.coverage[static_cast<std::size_t>(y) * w + x] = v;
+			};
+			int up = 0, down = 0, left = 0, right = 0;
+			if (u == 0x2591 || u == 0x2592 || u == 0x2593)				// shades: a quarter, half, three quarters
+				fill(0, 0, w, h, u == 0x2591 ? 64 : u == 0x2592 ? 128 : 192);
+			else if (u == 0x2588)
+				fill(0, 0, w, h, 255);
+			else if (u == 0x2584)
+				fill(0, h / 2, w, h, 255);
+			else if (u == 0x2580)
+				fill(0, 0, w, h / 2, 255);
+			else if (u == 0x258C)
+				fill(0, 0, w / 2, h, 255);
+			else if (u == 0x2590)
+				fill(w / 2, 0, w, h, 255);
+			else if (arms(u, up, down, left, right))
+			{
+				const i32 t = std::max(1, (size + 6) / 14);				// a line's thickness
+				const i32 d = t;										// a double line's two from the middle
+				const i32 cx = (w - t) / 2, cy = (h - t) / 2;			// the single lines' first pixel
+				// A single line: through the middle, or from it to the edge. Where a double line crosses
+				// its way, it stops at that one's near line.
+				const bool vdouble = up == 2 || down == 2, hdouble = left == 2 || right == 2;
+				if (left == 1 || right == 1)
+					fill(left == 1 ? 0 : (vdouble ? cx + d : cx), cy, right == 1 ? w : (vdouble ? cx - d + t : cx + t), cy + t, 255);
+				if (up == 1 || down == 1)
+					fill(cx, up == 1 ? 0 : (hdouble ? cy + d : cy), cx + t, down == 1 ? h : (hdouble ? cy - d + t : cy + t), 255);
+				// A double arm: two lines d from the middle. Each ends at the middle by the arm across it
+				// on its side: past it (none, so that the corner closes), at the single line, or short of
+				// the other double's line (its inner corner).
+				auto end = [&](int across) { return across == 0 ? d : across == 1 ? 0 : -d; };
+				for (int k = -1; k <= 1; k += 2)
+				{
+					const i32 y = cy + k * d, x = cx + k * d;
+					if (left == 2)
+						fill(0, y, cx + t + end(k < 0 ? up : down), y + t, 255);
+					if (right == 2)
+						fill(cx - end(k < 0 ? up : down), y, w, y + t, 255);
+					if (up == 2)
+						fill(x, 0, x + t, cy + t + end(k < 0 ? left : right), 255);
+					if (down == 2)
+						fill(x, cy - end(k < 0 ? left : right), x + t, h, 255);
+				}
+			}
+			else
+				return false;
+			g.w = w;
+			g.h = h;
+			g.left = 0;
+			g.top = ascent;
+			return true;
+		}
 
 		// One character: its coverage cropped to its ink, where that is from the pen and the baseline.
 		bool render(TTF_Font* font, u32 c, i32 ascent, Glyph& g)
@@ -88,20 +186,23 @@ namespace dragon
 
 	i32 Tools::tool_font(int argc, char** argv)
 	{
-		// font <font file> <pixel size> <out.dft> [--face <n>]
+		// font <font file> <pixel size> <out.dft> [--face <n>] [--cp437]
 		std::vector<std::string> plain;
 		i64 face = 0;
+		bool cp437 = false;
 		for (int i = 2; i < argc; i++)
 		{
 			const std::string a = argv[i];
 			if (a == "--face" && i + 1 < argc)
 				face = std::atoi(argv[++i]);
+			else if (a == "--cp437")
+				cp437 = true;
 			else
 				plain.push_back(a);
 		}
 		if (plain.size() != 3)
 		{
-			std::cerr << "Usage: dtools font <font file> <pixel size> <out.dft> [--face <n>]\n";
+			std::cerr << "Usage: dtools font <font file> <pixel size> <out.dft> [--face <n>] [--cp437]\n";
 			return ErrorInvalidArgs;
 		}
 		const f32 size = static_cast<f32>(std::atof(plain[1].c_str()));
@@ -130,14 +231,26 @@ namespace dragon
 		TTF_SetFontHinting(font, TTF_HINTING_LIGHT);
 		const i32 ascent = TTF_GetFontAscent(font), descent = -TTF_GetFontDescent(font), line = TTF_GetFontLineSkip(font);
 		std::vector<Glyph> glyphs(Count);
+		int cellWidth = 0;
+		TTF_GetGlyphMetrics(font, 'M', nullptr, nullptr, nullptr, nullptr, &cellWidth);
 		for (u32 i = 0; i < Count; i++)
-			if (!render(font, First + i, ascent, glyphs[i]))
+		{
+			u32 c = First + i;
+			if (cp437 && c >= 127)
+				c = c == 127 ? 0x2302 : Cp437[c - 128];
+			if (cp437 && drawCell(c, cellWidth, line, static_cast<i32>(size), ascent, glyphs[i]))
+			{
+				glyphs[i].advance = cellWidth;
+				continue;
+			}
+			if (!render(font, c, ascent, glyphs[i]))
 			{
 				std::cerr << "dtools: font: character " << (First + i) << ": " << SDL_GetError() << "\n";
 				TTF_CloseFont(font);
 				TTF_Quit();
 				return ErrorInvalidArgs;
 			}
+		}
 		TTF_CloseFont(font);
 		TTF_Quit();
 

@@ -314,8 +314,10 @@ namespace video {
 		std::memcpy(&colors[first], cast<void*>(address), count * sizeof(std::video::Rgb));
 		if (system)
 			g_palette_id = std::video::Palettes.Custom;
-		else
+		else {
 			p->palette_choice = std::video::Palettes.Custom + 1;
+			vcon::palette_changed(p);
+		}
 		if (palette_owner() == (system ? null : p))
 			apply_palette(true);
 		return std::Ok;
@@ -334,6 +336,7 @@ namespace video {
 		if (id > std::video::Palettes.Default or (id == std::video::Palettes.Custom and p->palette == 0))
 			return std::SystemErrors.InvalidArgument;
 		p->palette_choice = cast<u8>(id + 1);
+		vcon::palette_changed(p);
 		if (palette_owner() == p)
 			apply_palette(true);
 		return std::Ok;
@@ -345,6 +348,7 @@ namespace video {
 		if (p->palette != 0)
 			g_pages.free(p->palette, 1);
 		p->palette = 0;
+		vcon::palette_changed(p);
 		if (shown)
 			apply_palette(true);
 	}

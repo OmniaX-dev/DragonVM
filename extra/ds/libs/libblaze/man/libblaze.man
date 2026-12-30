@@ -91,6 +91,22 @@ readonly inline sub fd() -> i32
 
 For [[std::ipc::poll]] with descriptors of the program's own (`Readable`: `next()` has an event). An event already read may wait in the connection: call `next(e, 0)` until `WouldBlock` before waiting again.
 
+@ blaze::Connection::pending: Whether events wait in it
+
+```ds
+readonly inline sub pending() -> bool
+```
+
+Events already read from the channel (while `Window::surface()` waited for a buffer, for one), which `poll` on [[blaze::Connection::fd]] doesn't see: poll without waiting while it's true.
+
+```ds
+var entries: std::Vector<std::ipc::PollEntry>;
+... // app.fd() and the program's own
+std::ipc::poll(entries, app.pending() ? 0 : 1000);
+while (app.next(e, 0) == std::Ok)
+    handle(e);
+```
+
 @ blaze::Connection::screen_width: The screen's size
 
 ```ds

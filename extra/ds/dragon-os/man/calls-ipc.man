@@ -1,12 +1,12 @@
 name: calls-ipc
 section: calls
-summary: The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate
+summary: The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate, ConsoleResize
 see: syscalls, ipc, consoles, std::ipc, std::terminal
 ---
 
 # The calls
 
-Since kernel 0.15.0; an older one gives `NoSuchCall`. What the objects, channels and names are: [[ipc]]. Programs use [[std::ipc]].
+Since kernel 0.15.0 (ConsoleResize: 0.16.0); an older one gives `NoSuchCall`. What the objects, channels and names are: [[ipc]]. Programs use [[std::ipc]].
 
 @ ShmCreate: A new shared memory object
 
@@ -134,15 +134,30 @@ libstd: [[std::ipc::receive]].
 @ ConsoleCreate: A new virtual console
 
 ```text
-0x0E00  ConsoleCreate(columns, rows, out) -> 0
+0x0E00  ConsoleCreate(columns, rows, out, history) -> 0
 ```
 
-`out`: three words, the descriptors of its master, of a tty of it, and of its screen (a shared memory object, read-only). What they do: [[consoles]].
+`columns` and `rows`: its size in bits 0-15, and in bits 16-31 the largest [[ConsoleResize]] may give it (0: this one). `out`: three words, the descriptors of its master, of a tty of it, and of its screen (a shared memory object, read-only). `history`: the rows kept above the screen as they scroll off, up to 4000 (kernel 0.16.0; an older kernel ignores the largest size and the history). Its memory is for the largest size and the history. What they do: [[consoles]].
 
 | Error | |
 |---|---|
-| `InvalidArgument` | Fewer than 2 or more than 256 columns, 128 rows |
+| `InvalidArgument` | Fewer than 2 or more than 256 columns, 128 rows; a largest size under its size; more than 4000 rows of history |
 | `TooMany` | 16 consoles, or fewer than three free descriptors |
 | `NoMemory` | No room for its screen |
 
 libstd: [[std::terminal::create]].
+
+@ ConsoleResize: Another size for a virtual console
+
+```text
+0x0E01  ConsoleResize(master, columns, rows) -> 0
+```
+
+The console of the master descriptor `master` gets `columns` x `rows` cells (2 at least, up to the largest it was made with). Its text stays: what goes past a new right edge is blanked (in the history too); with fewer rows, the cursor's row stays on the screen, the rows above the new top go into the history and those below the new bottom go; with more, rows come back from the history at the top (the text moves down), or blank ones come at the bottom. A frame shown gives way to the text until its program presents another. The programs in it get a key press of `0xFFF0` (std::terminal::ResizeKey) and its new size from GetInfo. Kernel 0.16.0.
+
+| Error | |
+|---|---|
+| `BadHandle` | Not a console's master |
+| `InvalidArgument` | Fewer than 2 columns or rows, more than its largest |
+
+libstd: [[std::terminal::resize]].

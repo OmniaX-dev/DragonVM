@@ -119,6 +119,8 @@ inline sub root() -> ref Panel
 readonly inline sub width() -> i32
 ```
 
+In a console that is resized (a [[terminal]]'s window, kernel 0.16.0: [[std::terminal::ResizeKey]]) the App takes the new size and lays everything out again by itself: width() and height() say the new one from then on.
+
 @ dcurses::App::height: The screen's height
 
 ```ds

@@ -1,0 +1,26 @@
+name: font-hack
+section: files
+summary: The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
+aliases: hack, monospace
+see: gfx::Font, gfx::Painter, terminal, font-inter
+---
+
+# What it has
+
+Hack (sourcefoundry.org/hack), a monospaced typeface made for source code, at the sizes the terminal offers. Each file is one size, as `dtools font` makes it on the host and the GPU draws it (GlyphRun, GlyphGrid): the characters of DragonOS's screen (32 to 255: code page 437, as in a console's cells), all of them as wide, their edges smooth. Its box drawing, blocks and shades fill the cell, so a dcurses program's frames and bars join from a cell to the next as on the machine's screen.
+
+| File | A cell |
+|---|---|
+| `/share/fonts/hack-11.dft` | 7 x 13 pixels |
+| `/share/fonts/hack-13.dft` | 8 x 16 pixels: the terminal's |
+| `/share/fonts/hack-15.dft` | 9 x 18 pixels |
+
+A program loads one with libgfx (`font.load_named("hack", 13)`) and draws a grid of text cells with it (`painter.text_grid(font, x, y, cells, columns, rows, palette)`), or text (`painter.text(font, ...)`): [[gfx::Font]], [[gfx::Painter]].
+
+# The license
+
+The MIT License (Hack's work) and the Bitstream Vera License (the fonts it comes from), in `/share/fonts/licenses/hack.txt`.
+
+# Other sizes
+
+On the host, from Hack's Regular face: `dtools font Hack-Regular.ttf <pixels> hack-<pixels>.dft --cp437`, then the file in `/share/fonts`.

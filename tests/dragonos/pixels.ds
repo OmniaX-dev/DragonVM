@@ -444,6 +444,67 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(count(label_surface, gfx::Colors.White) == inked, "glyphs() from the baseline: the same as text() from the top");
 	label_surface.destroy();
 
+	// 11. A grid of cells in a font (GPU version 6): GlyphGrid, Hack in DragonOS's characters
+	var hack: gfx::Font;
+	while (grid_colors.size() < 256)
+		grid_colors.push(0xFF123456);								// (9 made it short)
+	check(hack.load_named("hack", 13) == std::Ok and hack.advance('M') == 8 and hack.line_height() == 16 and hack.advance(0xC4) == 8, "the Hack font of 13 pixels: 8 x 16 cells, its box drawing as wide");
+	check(p.grid_width(hack, 4) == 32 and p.grid_height(hack, 2) == 32, "grid_width, grid_height in a font");
+	var grid: gfx::Surface;
+	check(grid.create(32, 32) == std::Ok, "a 32 x 32 surface");
+	var fcells: std::Vector<u32>;
+	var top_text: string = "AB C";
+	for (var i: u32 = 0; i < 4; i++)
+		fcells.push(gfx::text_cell(top_text[i], 40, 100));
+	for (var i: u32 = 0; i < 4; i++)
+		fcells.push(gfx::text_cell(0xC4, 41, 101));				// ─ (code page 437)
+	p.begin(grid).clear(gfx::Colors.Black).text_grid(hack, 0, 0, fcells, 4, 2, grid_colors).wait();
+	var blank_cell: bool = true;
+	for (var y: i32 = 0; y < 16; y++)
+		for (var x: i32 = 16; x < 24; x++)
+			if (grid.get_pixel(x, y) != grid_colors[100])
+				blank_cell = false;
+	var a_ink: u32 = 0;
+	var a_edges: u32 = 0;
+	for (var y: i32 = 0; y < 16; y++)
+		for (var x: i32 = 8; x < 16; x++) {								// (B: its stem all ink)
+			var c: u32 = grid.get_pixel(x, y);
+			if (c == grid_colors[40]) a_ink++;
+			else if (c != grid_colors[100]) a_edges++;
+		}
+	check(p.result() == std::Ok and blank_cell and a_ink >= 3 and a_edges > 10, "GlyphGrid: a space is its background, a letter its ink with smooth edges");
+	if (not (blank_cell and a_ink >= 3 and a_edges > 10))
+		std::out.print("     blank ").print(blank_cell ? 1 : 0).print(", ink ").print(a_ink).print(", edges ").print(a_edges).print(", result ").print(p.result()).println("");
+	var joined: bool = false;
+	for (var y: i32 = 16; y < 32 and not joined; y++) {
+		var whole: bool = true;
+		for (var x: i32 = 0; x < 32; x++)
+			if (grid.get_pixel(x, y) != grid_colors[41])
+				whole = false;
+		joined = whole;
+	}
+	check(joined, "a box line joins from a cell to the next");
+	var pitched: std::Vector<u32>;										// rows of 5 cells (20 bytes), the grid's 4 of them
+	for (var i: u32 = 0; i < 10; i++)
+		pitched.push(i % 5 == 4 ? gfx::text_cell('#', 42, 102) : fcells[(i / 5) * 4 + i % 5]);
+	var first: gfx::Surface;
+	check(first.create(32, 32) == std::Ok, "another 32 x 32 surface");
+	p.begin(first).clear(gfx::Colors.Black).text_grid(hack, 0, 0, pitched.data(), 4, 2, 20, grid_colors).wait();
+	var same_grid: bool = true;
+	for (var y: i32 = 0; y < 32; y++)
+		for (var x: i32 = 0; x < 32; x++)
+			if (first.get_pixel(x, y) != grid.get_pixel(x, y))
+				same_grid = false;
+	check(same_grid and count(first, grid_colors[102]) == 0, "rows a pitch apart: only the columns asked for");
+	p.begin(first).clear(gfx::Colors.Black).text_grid(hack, 0, 0, fcells, 4, 2, grid_colors, 1).wait();
+	check(first.get_pixel(20, 2) == grid.get_pixel(20, 18) and first.get_pixel(20, 18) == grid.get_pixel(20, 2), "the first row moved (a ring)");
+	p.begin(first).clear(gfx::Colors.Black).text_grid(hack, 0, 0, fcells, 4, 2, grid_colors, 0, false).wait();
+	check(first.get_pixel(20, 2) == gfx::Colors.Black and count(first, grid_colors[100]) == 0 and count(first, grid_colors[41]) >= 32, "without the background: only the ink");
+	p.begin(first).clear(gfx::Colors.Black).clip(0, 0, 8, 32).text_grid(hack, 0, 0, fcells, 4, 2, grid_colors).no_clip().wait();
+	check(first.get_pixel(12, 2) == gfx::Colors.Black and first.get_pixel(2, 2) != gfx::Colors.Black, "the clip");
+	grid.destroy();
+	first.destroy();
+
 	one.destroy();
 	each_cell.destroy();
 	sprite.destroy();

@@ -66,6 +66,7 @@ inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32
 | `Text` | 0x30 | x, y, fg, bg, scale (1 to 16), count, then the characters 4 a word |
 | `TextGrid` | 0x31 | cells, columns, rows, pitch (0: columns * 4), x, y, palette (0: the screen's), first row (Version 4) |
 | `GlyphRun` | 0x32 | font, x, y (the baseline), color, count, then the characters 4 a word (Version 5) |
+| `GlyphGrid` | 0x33 | font, cells, columns, rows, pitch, x, y, palette, first row, cell width, cell height (Version 6) |
 | `Dispatch` | 0x40 | groups x, y, z: the compute shader |
 | `DrawTriangles` | 0x41 | vertices, instances, index buffer slot (NoIndex: none), its byte offset |
 
@@ -73,12 +74,14 @@ inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32
 
 `GlyphRun` draws `count` characters of smooth text from a font block at `font` (a font file of `dtools font`: [[gfx::Font]]), the pen from `x`, the baseline at `y`: each glyph's pixels are `color` with its alpha times their coverage, blended (`ARGB32`), or `color`'s number where the coverage is at least half (`Indexed8`); the pen moves by each glyph's advance, and characters the font doesn't have are left out. A block that isn't a font is `BadFont`; one the process may not read, `NoAccess`. libgfx: [[gfx::Painter::text]] with a [[gfx::Font]].
 
+`GlyphGrid` is a TextGrid in a font block's glyphs: each cell `cell width` x `cell height` pixels (1 to 255), its background filled (unless `NoBackground`), then its character's glyph blended in its foreground as GlyphRun's, clipped to the cell, the baseline at the font's ascent (and half of what the cell is taller than the font's line). The cells, pitch, palette and ring are TextGrid's. A terminal draws a console's screen with it ([[std::terminal]]). Bad sizes, `BadSurface`; not a font, `BadFont`. libgfx: [[gfx::Painter::text_grid]] with a [[gfx::Font]].
+
 @ std::gpu::Flags: A command's flags
 
 | Member | Value | |
 |---|---|---|
 | `Blend` | 0x01 | ARGB32 targets: colors with alpha below 255 are mixed |
-| `NoBackground` | 0x02 | Text, TextGrid: only the characters' ink |
+| `NoBackground` | 0x02 | Text, TextGrid, GlyphGrid: only the characters' ink |
 | `Table` | 0x04 | SetTarget, SetSource, SetDepth: 2 words, an index into the surface table |
 | `DepthTest` | 0x10 | Triangle, TriangleList, DrawTriangles: a pixel only where its z <= the depth surface's |
 | `DepthWrite` | 0x20 | ... and its z written there |
@@ -170,7 +173,7 @@ enum Formats: u32 { Indexed8 = 0, ARGB32 = 1, Depth16 = 2 };
 | `MaxConstants` | 4096 | the shaders' constants, in words |
 | `MaxCommandWords` | 65535 | a command's length at most (16 bits) |
 | `MaxGridSide` | 4096 | TextGrid's columns and rows at most |
-| `Version` | 5 | the commands' version: 3 has textures, triangles, depth and shaders, 4 TextGrid, 5 GlyphRun |
+| `Version` | 6 | the commands' version: 3 has textures, triangles, depth and shaders, 4 TextGrid, 5 GlyphRun, 6 GlyphGrid |
 | `ShaderHeaderWords` | 8 | a shader binary's header |
 
 @ std::gpu::RectEntryWords: A GPU constant

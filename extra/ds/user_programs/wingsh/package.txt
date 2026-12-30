@@ -2,8 +2,8 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: wingsh
-version: 0.8.0-5
+version: 0.9.0-1
 summary: The shell
-depends: libcore, libstd >= 0.9, kernel >= 0.10
+depends: libcore >= 0.14, libstd >= 0.9, kernel >= 0.10
 install: programs/wingsh.drx -> /bin/wingsh
 install: wingsh/man -> /share/man/wingsh

@@ -32,7 +32,7 @@ A fault in supervisor mode, a failed `kernel_assert` or `assert` in the kernel, 
 
 ```text
 *** KERNEL PANIC: access violation
-DragonOS 0.15.0
+DragonOS 0.16.0
 address=4 ip=...
 IP=... SP=... FP=... FL=... mode=kernel
 R1=...  R2=...  ...

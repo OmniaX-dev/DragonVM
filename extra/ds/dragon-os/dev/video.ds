@@ -18,11 +18,16 @@ namespace vga {
 	const TAB: u32 = 8;							// '\t': to the next column that is a multiple of it
 
 	// A screen of text in cells (a cell: the character, foreground, background, 0), its rows a ring:
-	// the machine's (g_screen, Text16), or a virtual console's (console_dev.ds).
+	// the machine's (g_screen, Text16), or a virtual console's (console_dev.ds). A console's ring may
+	// be longer than its screen: the rows above the top one are its history (the rows that scrolled
+	// off), and its rows longer than its columns (it may be made wider: console_dev.ds's resize).
 	struct Text {
 		var cells: u32*;
 		var columns: u32;
 		var rows: u32;
+		var pitch: u32;							// cells from a row to the next (columns or more)
+		var ring: u32;							// the ring's rows (rows or more)
+		var history: u32;						// the rows above the top one kept (ring - rows at most)
 		var top: u32;							// the ring's row at the top of the screen
 		var x: u32;								// where the next character goes (x: up to columns, it wraps then)
 		var y: u32;
@@ -54,6 +59,8 @@ namespace vga {
 	sub init_cells() {
 		g_screen.columns = columns();
 		g_screen.rows = rows();
+		g_screen.pitch = columns();
+		g_screen.ring = rows();
 		g_screen.cells = cast<u32*>(g_pages.alloc((columns() * rows() * 4 + PAGE_SIZE - 1) / PAGE_SIZE));
 		kernel_assert(g_screen.cells != null, "No memory for the screen's text.");
 	}
@@ -63,17 +70,35 @@ namespace vga {
 	}
 	inline sub blank(var t: Text*) -> u32 { return make_cell(' ', t->fg, t->bg); }
 	inline sub text_cell_at(var t: Text*, var x: u32, var y: u32) -> u32* {
-		return &t->cells[((t->top + y) % t->rows) * t->columns + x];
+		return &t->cells[((t->top + y) % t->ring) * t->pitch + x];
+	}
+	// Row k of t's ring counted from its top row (k < 0: the history above it; -ring < k < ring).
+	inline sub text_row(var t: Text*, var k: i32) -> u32* {
+		return &t->cells[cast<u32>((cast<i32>(t->top + t->ring) + k) % cast<i32>(t->ring)) * t->pitch];
+	}
+	// That row blank, all of its pitch.
+	sub text_blank_row(var t: Text*, var k: i32) {
+		var row: u32* = text_row(t, k);
+		var b: u32 = blank(t);
+		for (var i: u32 = 0; i < t->pitch; i++)
+			row[i] = b;
 	}
 	inline sub cell_at(var x: u32, var y: u32) -> u32* { return text_cell_at(&g_screen, x, y); }
 
-	// t cleared (with its colors), the cursor at 0, 0.
+	// t cleared (with its colors), the cursor at 0, 0. A ring with history keeps it (only the screen's
+	// rows are cleared, where they are).
 	sub text_clear(var t: Text*) {
-		var n: u32 = t->columns * t->rows;
-		var b: u32 = blank(t);
-		for (var i: u32 = 0; i < n; i++)
-			t->cells[i] = b;
-		t->top = 0;
+		if (t->ring > t->rows) {
+			for (var k: u32 = 0; k < t->rows; k++)
+				text_blank_row(t, cast<i32>(k));
+		}
+		else {
+			var n: u32 = t->pitch * t->ring;
+			var b: u32 = blank(t);
+			for (var i: u32 = 0; i < n; i++)
+				t->cells[i] = b;
+			t->top = 0;
+		}
 		t->x = 0;
 		t->y = 0;
 		t->changed = true;
@@ -127,11 +152,10 @@ namespace vga {
 			t->y++;
 			return;
 		}
-		t->top = (t->top + 1) % t->rows;
-		var row: u32* = text_cell_at(t, 0, t->y);
-		var b: u32 = blank(t);
-		for (var i: u32 = 0; i < t->columns; i++)
-			row[i] = b;
+		t->top = (t->top + 1) % t->ring;
+		if (t->history < t->ring - t->rows)
+			t->history++;
+		text_blank_row(t, cast<i32>(t->y));
 	}
 
 	// The last character typed taken out (a line being edited): the cursor a cell back.

@@ -1,6 +1,5 @@
 p	/dev/tty	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 a	tty	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
-a	terminal	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 a	stdin	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 a	stdout	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 a	stderr	dev-tty.man		system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
@@ -80,7 +79,7 @@ e	MountInfo	calls-files.man	MountInfo	calls	The mounts, one by one
 e	PartitionInfo	calls-files.man	PartitionInfo	calls	The partitions of all the disks, one by one
 e	SetOwner	calls-files.man	SetOwner	calls	Changes a file's owner and group
 h	The calls	calls-files.man	the-calls	calls	The system calls of files and directories: Open, Read, Write, Stat, Ioctl, Pipe, Rename, Mount...
-p	calls-ipc	calls-ipc.man		calls	The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate
+p	calls-ipc	calls-ipc.man		calls	The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate, ConsoleResize
 e	ShmCreate	calls-ipc.man	ShmCreate	calls	A new shared memory object
 e	ShmMap	calls-ipc.man	ShmMap	calls	Maps a shared memory object
 e	ShmUnmap	calls-ipc.man	ShmUnmap	calls	Unmaps a shared memory object
@@ -92,7 +91,8 @@ e	ChannelSend	calls-ipc.man	ChannelSend	calls	Sends a message
 e	ChannelReceive	calls-ipc.man	ChannelReceive	calls	Receives a message
 e	Poll	calls-ipc.man	Poll	calls	Waits for one of several descriptors
 e	ConsoleCreate	calls-ipc.man	ConsoleCreate	calls	A new virtual console
-h	The calls	calls-ipc.man	the-calls	calls	The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate
+e	ConsoleResize	calls-ipc.man	ConsoleResize	calls	Another size for a virtual console
+h	The calls	calls-ipc.man	the-calls	calls	The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate, ConsoleResize
 p	calls-processes	calls-processes.man		calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
 e	Exit	calls-processes.man	Exit	calls	Ends the process, with an exit code
 e	Print	calls-processes.man	Print	calls	Prints a text on the screen, whatever stdout is
@@ -150,6 +150,7 @@ a	vcon	consoles.man		system	Virtual consoles: a terminal program's screen of tex
 h	What a console is	consoles.man	what-a-console-is	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
 h	Who runs in it	consoles.man	who-runs-in-it	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
 h	Its foreground	consoles.man	its-foreground	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+h	Its history and its size	consoles.man	its-history-and-its-size	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
 h	The master and the screen	consoles.man	the-master-and-the-screen	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
 p	devices	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
 a	/dev	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard

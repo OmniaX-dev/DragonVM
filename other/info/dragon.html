@@ -4506,7 +4506,7 @@ Four more registers say which GPU it is. They're read only, and they're 0 on a m
 | Offset | Name | | |
 |---|---|---|---|
 | `0xD0` | `Id` | R | `0x47505530`, "GPU0": there is a GPU, and the registers above are its |
-| `0xD4` | `Version` | R | 5: the commands below. 4 had no `GlyphRun` (`0x32`); 3 had no `TextGrid` (`0x31`); 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
+| `0xD4` | `Version` | R | 6: the commands below. 5 had no `GlyphGrid` (`0x33`); 4 had no `GlyphRun` (`0x32`); 3 had no `TextGrid` (`0x31`); 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
 | `0xD8` | `MaxSize` | R | `width << 16 \| height`: the largest screen, `0x04000300` (1024 × 768) |
 | `0xDC` | `PreferredSize` | R | `width << 16 \| height`: the size the machine file asks for (`display.gpu.width` and `height`, 640 × 480 if it doesn't say) |
 
@@ -4593,6 +4593,7 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
 | `0x31` | `TextGrid` | 9 | cells, columns, rows, pitch (0: columns × 4), x, y, palette (0: `PaletteAddr`'s), first row: a grid of text cells (a terminal's screen), each a cell of the font, from x, y. A cell is 4 bytes in memory: the character, the foreground and the background (palette numbers; on an `Indexed8` target the numbers themselves), 0, as a [text frame's](#os-ioctl/dev-video) cell (`PresentFrame`). The rows are `pitch` bytes apart, and a ring: the picture's row r is the cells' row (first row + r) % rows. At most 4096 columns and rows; a pitch below a row, `BadSurface`; cells or a palette not in reach, `NoAccess` |
 | `0x32` | `GlyphRun` | 6 and more | font, x, y (the baseline), color, count, then the characters (4 to a word, as `Text`'s): smooth text in a font of the program's, its glyphs blended by their coverage. `font` is the address of a font block (a `.dft` file as it is: `dtools font` makes them). On `Indexed8`: the color's number where a glyph covers half or more. A block that isn't one (its magic, version, sizes), `BadFont`; not in reach, `NoAccess` |
+| `0x33` | `GlyphGrid` | 12 | font, cells, columns, rows, pitch, x, y, palette, first row, cell width, cell height: a `TextGrid` in a font block's glyphs (a terminal's screen in a smooth font). Each cell is cell width x cell height pixels (1 to 255): its background (not with `NoBackground`), then its character's glyph blended in its foreground, kept within the cell, the baseline at the font's ascent (and half of what the cell is taller than the font's line). The cells, pitch, palette and ring are `TextGrid`'s. Bad sizes, `BadSurface`; not a font, `BadFont`; not in reach, `NoAccess` |
 | `0x40` | `Dispatch` | 4 | groups x, y, z: the compute shader, a lane for each of its groups' threads |
 | `0x41` | `DrawTriangles` | 5 | vertices, instances, index buffer (a slot of the buffer table; `0xFFFFFFFF`: none), its byte offset: the vertex and fragment shaders' triangles |
 
@@ -5927,7 +5928,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `image-info <picture>` | Prints the picture's width and height |
 | `bios-flash <image> --rom <bios file> [--no-screen] [--backup <file>]` | Stages a BIOS for a machine, which [flashes it](#vm-boot/flashing-the-bios) when it starts or is reset again. `--status` (exit code 0 if one is waiting, 1 if not), `--cancel`, `--quiet` |
 | `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
-| `font <font file> <pixel size> <out.dft> [--face <n>]` | A TrueType or OpenType font (a `.ttf`, `.otf`, or a collection's face n) at one size, as a [font block](#vm-gpu/fonts) for the GPU's `GlyphRun`: Latin-1's characters 32 to 255, each cropped to its ink, with light hinting. libgfx's [`gfx::Font`](#lib-gfx/smooth-text) loads it; the package font-inter has Inter's |
+| `font <font file> <pixel size> <out.dft> [--face <n>] [--cp437]` | A TrueType or OpenType font (a `.ttf`, `.otf`, or a collection's face n) at one size, as a [font block](#vm-gpu/fonts) for the GPU's `GlyphRun` and `GlyphGrid`: Latin-1's characters 32 to 255, each cropped to its ink, with light hinting. `--cp437`: DragonOS's screen's characters instead (code page 437, a console's), its box drawing, blocks and shades drawn to fill a cell (the advance of 'M' x the line height), so that they join from a cell to the next in a grid. libgfx's [`gfx::Font`](#lib-gfx/smooth-text) loads it; the package font-inter has Inter's, font-hack Hack's (with `--cp437`) |
 | `man-check <pages folder>... [--cover <library.dlib>]...` | Checks the [man pages](#os-list/man) of these packages together: the format, that every `[[link]]` and `see:` leads to a page (and its place), and that each name is there once. `--cover`: and that every public name of the library is a page, an alias or an entry of them; it lists those that aren't. The build runs it over every package, with `--cover` for each library ([see Man pages](#arc-make/man-pages)) |
 | `dlib-interface <library.dlib>` | Prints a library's interface: what it declares for the programs that `#import` it, as DScript |
 | `man-index <pages folder> [<out folder>] [--package <name>]` | Checks a package's pages and writes their `index` next to them (or, with copies of them, in the out folder). Only written when it changes. The package's name is the one in the `package.txt` next to the folder |
@@ -7211,6 +7212,8 @@ A terminal emulator makes a **virtual console** (`std::terminal::create(columns,
 - What it shows is in a shared memory object the terminal maps read-only: a `std::terminal::Screen` (the size, where the cells are, the ring's first row, the cursor, the foreground, a change count), then the cells: 4 bytes each, std::video's, which the GPU's [TextGrid](#vm-gpu) draws in one command. A frame a program presents is copied there; the text comes back when it ends.
 - The **master**: `std::terminal::send_input(master, event)` writes keys (8 bytes each, `read_input`'s word and position); `std::terminal::changed(master)` says whether the screen changed (Poll Readable then); `BrokenPipe` once no program is left in it.
 - When the master is closed, the programs read the end (0 bytes from the tty, `NotConnected` from `read_key`), so the shell ends.
+
+Since kernel 0.16.0 a console may keep a **history** and change its **size**. `create`'s last three arguments are the rows of history (up to 4000) and the largest size it may get; its memory is for that. The rows that scroll off the top stay in its ring above the screen (the `Screen` says how many: `history`, and the ring's `ring_rows` and `pitch`), and its terminal shows them by drawing the ring from further back; its programs don't see them, and Clear keeps them. The `Screen` also has its programs' **palette** (`palette`: 256 GPU colors, or 0): a program's own colors (SetPaletteColors, as a dcurses theme sets them) reach the terminal as they reach the machine's screen. `std::terminal::resize(master, columns, rows)` gives it another size: the text stays, the cursor's row on the screen (with fewer rows, the rows above go into the history; with more, they come back from it), what's past a new right edge goes. Its programs get a key press of `std::terminal::ResizeKey` (`0xFFF0`) and GetInfo's new size: wingsh draws its line again, dcurses' programs lay themselves out again. DragonOS's [terminal](#lib-blaze/the-terminal) works this way.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-syscalls" data-group="System calls" data-title="How a system call works">
@@ -7405,7 +7408,8 @@ Since kernel 0.11.0. What they do: [threads](#os-threads).
 | `0x0D04` | `ChannelSend` | end, message, 0 | 0. Never waits: `WouldBlock` with 32 waiting | `ipc::send` |
 | `0x0D05` | `ChannelReceive` | end, message (the room, then what came), flags (1: wait) | its bytes. `TooLong`: the sizes it needs, and it stays | `ipc::receive` |
 | `0x0D06` | `Poll` | entries (fd, wanted, ready), count, milliseconds (0xFFFFFFFF: no limit) | how many are ready; 0: the time ran out | `ipc::poll` |
-| `0x0E00` | `ConsoleCreate` | columns, rows, `u32[3]*` | 0; the master's, a tty's and the screen's descriptors | `terminal::create` |
+| `0x0E00` | `ConsoleCreate` | columns, rows (bits 16-31 of each: the largest size, 0 this one), `u32[3]*`, rows of history | 0; the master's, a tty's and the screen's descriptors | `terminal::create` |
+| `0x0E01` | `ConsoleResize` | master, columns, rows | 0; its programs get `terminal::ResizeKey`. `BadHandle`: not a master | `terminal::resize` |
 
 ## Disks
 
@@ -7771,6 +7775,7 @@ while (running) {
 | `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
 | `/bin/compbench` | What a graphical desktop's frames would cost on this machine: one process plays the compositor (a wallpaper, six windows with shadows and title bars, a terminal's text, a cursor, all drawn by the [GPU](#lib-gfx)) and prints the milliseconds a frame (the CPU's list, the GPU, the whole frame, at the screen rate too), then the cycles of a system call, a pipe's message and a CPU copy of a window, and the GPU's commands one at a time. `-s`: 640 x 480; `-o <file>`; `-f <frames>`. Not on a new system: `sudo arc -i compbench` |
 | `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, with a top bar (menus, a tray, the clock), a dock and a search for apps, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size, `-t <theme>` a theme; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
+| `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text. `-e <program> [args]`, `-s <columns>x<rows>` |
 | `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus; menus in the top bar (Ctrl+N a new window), an item in the tray. Esc closes a window |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
@@ -11296,7 +11301,8 @@ With `open`, the descriptor is the channel: `std::fs::read` gives the service's 
 | `listen(name)`, `connect(name)`, `accept(listener, wait)`, `channel_pair(a, b)` | A channel's ends, by a name or not |
 | `send(fd, data, size, fds)`, `receive(fd, buffer, capacity, fds, wait)` | A message: bytes and descriptors (`fd \| ReadOnly`: an object read-only there) |
 | `poll(entries, timeout_ms)` | Waits for one of several: `PollEntry { fd, wanted, ready }`, `PollFlags` Readable, Writable, Closed, `PollInput` |
-| `terminal::create(columns, rows, master, tty, view)`, `screen_of(view)` | A virtual console, and its `Screen` (in libcore) |
+| `terminal::create(columns, rows, master, tty, view, history = 0, max_columns = 0, max_rows = 0)`, `screen_of(view)` | A virtual console (with rows of history, and room to grow to the largest size), and its `Screen` (in libcore) |
+| `terminal::resize(master, columns, rows)` | Another size for it, up to the largest: its programs get a press of `terminal::ResizeKey` (kernel 0.16.0) |
 | `terminal::changed(master)`, `terminal::send_input(master, event, position)` | Whether it changed (`BrokenPipe`: it ended); keys for its programs |
 
 ```ds
@@ -11846,6 +11852,7 @@ Collects commands and sends them with `submit()`. Each sub returns the painter, 
 | `text(x, y, str, fg, bg = 0, scale = 1, background = false)` | One line, the screen's font (11 × 26, `gfx::FontWidth`, `FontHeight`) or `font(sheet, cell_width, cell_height)`: an `Indexed8` sheet of 16 × 16 cells. `text_width(chars)`, `text_height()` |
 | `text(font, x, y, str, color)`, `glyphs(font, x, baseline, str, color)` | Smooth text in a [`gfx::Font`](#lib-gfx/smooth-text), its top left at x, y (or its baseline at y): each glyph its own width, its edges blended, the color's alpha too. GPU version 5 |
 | `text_grid(x, y, cells, columns, rows, first_row = 0, background = true)`, `text_grid(x, y, cells, columns, rows, palette, …)` | A grid of text cells in one command (a terminal's screen): `cells` a `Vector<u32>` of `gfx::text_cell(c, fg, bg)` (palette numbers), row by row; the screen's palette or `palette`'s 256 colors; `first_row` the one at the top (the rows are a ring: a scroll). `grid_width(columns)`, `grid_height(rows)`. GPU version 4 |
+| `text_grid(x, y, cells*, columns, rows, pitch, palette, …)`, `text_grid(font, x, y, cells, columns, rows, palette, …)`, `text_grid(font, x, y, cells*, columns, rows, pitch, palette, …)` | The same from memory that isn't a Vector (a console's screen: its rows `pitch` bytes apart; `palette` empty for the screen's), and in a smooth [`gfx::Font`](#lib-gfx/smooth-text): each cell the font's advance of 'M' by its line height, the glyphs blended within it (GPU version 6, `GlyphGrid`). `grid_width(font, columns)`, `grid_height(font, rows)` |
 | `fill_rects(batch)`, `blits(batch)` | All of a `RectBatch`'s rectangles, all of a `SpriteBatch`'s copies: one command each. See [Batches](#lib-gfx/batches) |
 | `surfaces(table)`, `begin_at(i)`, `source_at(i)` | The `SurfaceTable` that numbers mean; its surface `i` as the target, as the source |
 | `stretch(sx, sy, sw, sh, dx, dy, dw, dh, sampler = 0, mode = Copy, key = 0)`, `draw_scaled(surface, x, y, w, h, sampler = 0, …)` | A rectangle of the source made dw × dh; `gfx::Sampler.Bilinear`: smooth. sw or sh below 0: flipped |
@@ -11899,7 +11906,7 @@ With a **depth surface** (`Format.Depth16`, as large as the target) and `depth_t
 
 ## Smooth text
 
-A `gfx::Font` is a font at one size, as the GPU's [`GlyphRun`](#vm-gpu/fonts) draws it: every glyph its own width, its pixels' coverage in 256 steps, so its edges are blended into what's below. `dtools font` makes one (a `.dft` file) from a TrueType or OpenType font on the host; DragonOS has Inter's in `/share/fonts` (the package font-inter: `inter-11`, `-13`, `-15`, `-20`, `inter-semibold-13`, `-15`). The characters are Latin-1, 32 to 255.
+A `gfx::Font` is a font at one size, as the GPU's [`GlyphRun`](#vm-gpu/fonts) draws it: every glyph its own width, its pixels' coverage in 256 steps, so its edges are blended into what's below. `dtools font` makes one (a `.dft` file) from a TrueType or OpenType font on the host; DragonOS has Inter's in `/share/fonts` (the package font-inter: `inter-11`, `-13`, `-15`, `-20`, `inter-semibold-13`, `-15`), and the monospaced Hack's for grids of text (font-hack: `hack-11`, `-13`, `-15`, cells of 7 x 13, 8 x 16 and 9 x 18 pixels). The characters are Latin-1, 32 to 255; Hack's are DragonOS's screen's (code page 437, as a console's cells), its box drawing filling the cells.
 
 | | |
 |---|---|
@@ -12076,6 +12083,20 @@ A window's contents are [shared memory](#os-ipc): the program makes two buffers,
 The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`; the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`. `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
 
 A program that ends without a word loses its windows; blaze goes on. One that sends what blaze refuses gets an `Error` and stays connected.
+
+## The terminal
+
+`/bin/terminal` (the dock's first icon, or `blaze -e terminal`) is a window with your shell in it: `$SHELL`, else the one in `/etc/passwd`, else wingsh, in your home folder. Each tab is a [virtual console](#os-ipc/virtual-consoles), so what runs on the text screen runs there unchanged: wingsh, man, top, phoenix, crystal. It draws the console's screen in one GPU command, a `GlyphGrid` in the Hack font, whenever it changes.
+
+| | |
+|---|---|
+| Ctrl+Shift+T, Ctrl+Shift+N, Ctrl+Shift+W | a new tab, a new window, the tab closed (what runs in it ends) |
+| Ctrl+Tab, Ctrl+Shift+Tab | the next tab, the one before; with two tabs or more, a bar shows them (a click, the close button or the middle button, +) |
+| Ctrl++, Ctrl+-, Ctrl+0 | the text bigger, smaller (Hack 15, 13, 11), the usual size: the window keeps its size, the console gets more or fewer characters |
+| Shift+PageUp, Shift+PageDown, Shift+Home, Shift+End, the wheel | the history: the last 1000 rows that went off the top. Typing goes back to the end |
+| the window's edge dragged, or maximized | the console's new size (`terminal::resize`): the text stays, the shell's line and dcurses' programs are laid out again |
+
+Every other key goes to the program in front, Ctrl+F1 and Ctrl+F2 too (they stop and end it); the mouse's clicks too, as the cell they're on. While a program shows a frame of its own (phoenix, top) there's no history: the wheel and the keys are its. The Shell, View and Tabs menus in the top bar have the same. Up to 16 consoles in the system, tabs and windows together. Its sources (`extra/ds/user_programs/terminal`) show how a console is hosted: `session.ds` a console and its shell, `main.ds` the windows, the drawing and the keys.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">

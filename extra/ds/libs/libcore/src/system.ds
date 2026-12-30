@@ -283,11 +283,16 @@ namespace std::tty {
 // its position, as ReadInput's), Read 4 bytes (the change count) when something changed since the
 // last Read (WouldBlock otherwise; 0: no program is left in it), Poll Readable the same. What it
 // shows is in a shared memory object the terminal maps: a Screen at its start, the cells at
-// Screen.cells (4 bytes each, std::video's: a TextGrid's), in rows that are a ring from first_row.
+// Screen.cells (4 bytes each, std::video's: a TextGrid's), rows pitch bytes apart in a ring of
+// ring_rows from first_row: the screen's rows, then (kernel 0.16.0) the history before first_row.
 namespace std::terminal {
 	const MaxColumns: u32 = 256;
 	const MaxRows: u32 = 128;
-	const ScreenVersion: u32 = 1;
+	const MaxHistory: u32 = 4000;			// rows kept above the screen, at most (kernel 0.16.0)
+	const ScreenVersion: u32 = 2;			// (1: kernel 0.15.0, without pitch, ring_rows and history)
+	// The key a program in a console gets (a KeyPressed of this code) when its size changed
+	// (ConsoleResize): GetInfo says the new one. Kernel 0.16.0.
+	const ResizeKey: u32 = 0xFFF0;
 	const ScreenFlags: struct {
 		var Frame: u32 = 1;					// a program's frame (PresentFrame), not the text
 		var Ended: u32 = 2;					// no program is left in it, nor a tty fd of it
@@ -305,7 +310,11 @@ namespace std::terminal {
 		var cursor_shown: u32;				// 1: draw the cursor at cursor_x, cursor_y
 		var foreground: u32;				// the console's foreground process (0: none named)
 		var flags: u32;						// ScreenFlags
-		var reserved: u32[4];
+		var pitch: u32;						// bytes from a row of cells to the next
+		var ring_rows: u32;					// the ring's rows (shown_rows, then the history's)
+		var history: u32;					// the rows of history before first_row (the text's, 0 for a frame)
+		var palette: u32;					// the address of its programs' palette (in the object): 256 colors
+											// 0xAARRGGBB, a GPU palette; 0: none (the terminal's own colors)
 	};
 }
 
@@ -530,6 +539,7 @@ namespace std::gpu {
 		var Text: u32					= 0x30;		// x, y, fg, bg, scale (1 to 16), count, then the characters 4 a word
 		var TextGrid: u32				= 0x31;		// cells, columns, rows, pitch (0: columns * 4), x, y, palette (0: the screen's), first row (Version 4)
 		var GlyphRun: u32				= 0x32;		// font, x, y (the baseline), color, count, then the characters 4 a word (Version 5: libgfx's gfx::Font)
+		var GlyphGrid: u32				= 0x33;		// font, cells, columns, rows, pitch (0: columns * 4), x, y, palette (0: the screen's), first row, cell width, cell height (Version 6)
 		var Dispatch: u32				= 0x40;		// groups x, y, z: the compute shader
 		var DrawTriangles: u32			= 0x41;		// vertices, instances, index buffer slot (NoIndex: none), its byte offset
 	};
@@ -595,7 +605,7 @@ namespace std::gpu {
 	const MaxConstants: u32 = 4096;
 	const MaxGridSide: u32 = 4096;					// TextGrid's columns and rows at most
 	const MaxCommandWords: u32 = 65535;				// a command's length at most (the header included: 16 bits)
-	const Version: u32 = 5;							// 3: textures, triangles, depth, shaders; 4: TextGrid; 5: GlyphRun
+	const Version: u32 = 6;							// 3: textures, triangles, depth, shaders; 4: TextGrid; 5: GlyphRun; 6: GlyphGrid
 
 	// A shader sub's binary (dsc: shader(compute, x, y) sub name(var params: const ref P) { ... }):
 	// the sub's name is one of these, its header, with the instructions after it (libgfx's Painter

@@ -525,9 +525,46 @@ namespace gfx {
 			}
 			return this->grid(x, y, cells, columns, rows, cast<u32>(palette.data()), first_row, background);
 		}
+		// The same from memory that isn't a Vector (a console's screen: std::terminal), its rows pitch
+		// bytes apart (0: columns * 4). palette: 256 colors, or empty for the screen's.
+		sub text_grid(var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
+			if (palette.size() != 0 and palette.size() < 256) {
+				this->m_result = std::SystemErrors.InvalidArgument;
+				return *this;
+			}
+			return this->grid_at(x, y, cast<u32>(cells), columns, rows, pitch, palette.size() == 0 ? 0 : cast<u32>(palette.data()), first_row, background);
+		}
+		// A grid of text cells in a smooth font (GPU version 6, GlyphGrid): each cell font's advance of
+		// 'M' wide and its line height tall, its background, then its character's glyph in its
+		// foreground, blended as text() with a font is (within the cell). A monospaced font is meant.
+		// palette: 256 colors, or empty for the screen's.
+		sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
+			if (cells.size() < columns * rows) {
+				this->m_result = std::SystemErrors.InvalidArgument;
+				return *this;
+			}
+			return this->text_grid(font, x, y, cells.data(), columns, rows, 0, palette, first_row, background);
+		}
+		sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
+			if (columns == 0 or rows == 0)
+				return *this;
+			if (not font.valid() or columns > std::gpu::MaxGridSide or rows > std::gpu::MaxGridSide or (pitch != 0 and pitch < columns * 4)
+					or (palette.size() != 0 and palette.size() < 256)) {
+				this->m_result = std::SystemErrors.InvalidArgument;
+				return *this;
+			}
+			this->command(std::gpu::Commands.GlyphGrid, 12, background ? 0 : std::gpu::Flags.NoBackground);
+			this->put(font.address()); this->put(cast<u32>(cells)); this->put(columns); this->put(rows); this->put(pitch);
+			this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(palette.size() == 0 ? 0 : cast<u32>(palette.data()));
+			this->put(first_row % rows); this->put(font.advance('M')); this->put(font.line_height());
+			return *this;
+		}
 		// How wide and tall text_grid() draws columns x rows cells.
 		readonly inline sub grid_width(var columns: u32) -> u32 { return columns * this->cell_width(); }
 		readonly inline sub grid_height(var rows: u32) -> u32 { return rows * this->text_height(); }
+		// ... in font.
+		readonly inline sub grid_width(var font: const ref Font, var columns: u32) -> u32 { return columns * font.advance('M'); }
+		readonly inline sub grid_height(var font: const ref Font, var rows: u32) -> u32 { return rows * font.line_height(); }
 
 		// ---- To the GPU ----
 		// The list to the GPU: its fence (> 0), or an error (result() says it too).
@@ -716,8 +753,17 @@ namespace gfx {
 				this->m_result = std::SystemErrors.InvalidArgument;
 				return *this;
 			}
+			return this->grid_at(x, y, cast<u32>(cells.data()), columns, rows, 0, palette, first_row, background);
+		}
+		priv sub grid_at(var x: i32, var y: i32, var cells: u32, var columns: u32, var rows: u32, var pitch: u32, var palette: u32, var first_row: u32, var background: bool) -> ref Painter {
+			if (columns == 0 or rows == 0)
+				return *this;
+			if (columns > std::gpu::MaxGridSide or rows > std::gpu::MaxGridSide or (pitch != 0 and pitch < columns * 4)) {
+				this->m_result = std::SystemErrors.InvalidArgument;
+				return *this;
+			}
 			this->command(std::gpu::Commands.TextGrid, 9, background ? 0 : std::gpu::Flags.NoBackground);
-			this->put(cast<u32>(cells.data())); this->put(columns); this->put(rows); this->put(0);
+			this->put(cells); this->put(columns); this->put(rows); this->put(pitch);
 			this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(palette); this->put(first_row % rows);
 			return *this;
 		}

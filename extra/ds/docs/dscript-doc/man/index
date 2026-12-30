@@ -1561,12 +1561,15 @@ h	Engines	std-rand.man	engines	library	Random numbers: std::Random, generators w
 p	std::terminal	std-terminal.man		library	Virtual consoles: a terminal program's screen of text and keys, for the programs it runs
 a	virtual-console	std-terminal.man		library	Virtual consoles: a terminal program's screen of text and keys, for the programs it runs
 e	std::terminal::create	std-terminal.man	std::terminal::create	library	A new virtual console
+e	std::terminal::resize	std-terminal.man	std::terminal::resize	library	Another size for a console
 e	std::terminal::screen_of	std-terminal.man	std::terminal::screen_of	library	The console's Screen
 e	std::terminal::changed	std-terminal.man	std::terminal::changed	library	Whether the console changed since the last call
 e	std::terminal::send_input	std-terminal.man	std::terminal::send_input	library	An input event for the console's programs
 e	std::terminal::Screen	std-terminal.man	std::terminal::Screen	library	What a console shows
 e	std::terminal::ScreenFlags	std-terminal.man	std::terminal::ScreenFlags	library	What a console's Screen shows
-e	std::terminal::ScreenVersion	std-terminal.man	std::terminal::ScreenVersion	library	The Screen's version: 1
+e	std::terminal::ScreenVersion	std-terminal.man	std::terminal::ScreenVersion	library	The Screen's version: 2
+e	std::terminal::MaxHistory	std-terminal.man	std::terminal::MaxHistory	library	A console's history at most: 4000 rows
+e	std::terminal::ResizeKey	std-terminal.man	std::terminal::ResizeKey	library	The key a console's programs get when it's resized
 e	std::terminal::MaxColumns	std-terminal.man	std::terminal::MaxColumns	library	A console's columns at most: 256
 e	std::terminal::MaxRows	std-terminal.man	std::terminal::MaxRows	library	A console's rows at most: 128
 h	A terminal program's console	std-terminal.man	a-terminal-program-s-console	library	Virtual consoles: a terminal program's screen of text and keys, for the programs it runs

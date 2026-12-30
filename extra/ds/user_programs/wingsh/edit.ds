@@ -151,6 +151,10 @@ class LineEditor {
 	}
 
 	priv sub handle(var key: const ref std::KeyEvent) {
+		if (key.kind == std::KeyEventKinds.Pressed and key.code == std::terminal::ResizeKey) {
+			resized();
+			return;
+		}
 		if (m_open and handle_list(key))
 			return;
 		if (key.kind == std::KeyEventKinds.Text) {
@@ -606,6 +610,48 @@ class LineEditor {
 		std::tty::set_cursor(std::out.fd(), cast<u32>(cell % m_columns), cast<u32>(y));
 	}
 	priv inline sub place_cursor() { go_to(m_at); }
+
+	// The terminal is another size (in a console that was resized: kernel 0.16.0). The kernel kept the
+	// cursor's row on the screen, so the line moved as much as the cursor did; it's drawn again for the
+	// new width, over what it was at the old one.
+	priv sub resized() {
+		var info: std::tty::Info;
+		if (std::tty::get_info(std::out.fd(), info) < 0 or info.columns < 2 or info.rows < 1)
+			return;
+		var old_columns: i32 = m_columns;
+		var cell: i32 = m_start_x + cast<i32>(m_at);
+		m_start_y += cast<i32>(info.cursor_y) - (m_start_y + cell / old_columns);
+		var old_rows: i32 = (m_start_x + cast<i32>(m_drawn)) / old_columns + 1;
+		if (m_open) {
+			m_open = false;
+			old_rows += cast<i32>(m_list_height);					// (the list under the line goes too)
+		}
+		m_columns = cast<i32>(info.columns);
+		m_rows = cast<i32>(info.rows);
+		if (m_start_x >= m_columns) {
+			m_start_y += m_start_x / m_columns;
+			m_start_x = m_start_x % m_columns;
+		}
+		// What the line covered, blank (not the prompt before it on its first row).
+		var blank: std::String = std::String::duplicateChar(' ', cast<u16>(m_columns - 1));
+		for (var r: i32 = 0; r < old_rows; r++) {
+			var y: i32 = m_start_y + r;
+			if (y < 0 or y >= m_rows)
+				continue;
+			var x: i32 = r == 0 ? m_start_x : 0;
+			if (x >= m_columns - 1)
+				continue;
+			std::tty::set_cursor(std::out.fd(), cast<u32>(x), cast<u32>(y));
+			var part: std::String = blank;
+			part.substr(0, m_columns - 1 - x);
+			std::out.print(part);
+		}
+		if (m_start_y < 0)
+			m_start_y = 0;
+		m_drawn = 0;
+		m_quiet = false;
+		draw(0);
+	}
 
 	// The line again, from character `from` on, then the hint, and spaces over what is left of a longer one.
 	priv sub draw(var from: u32) {

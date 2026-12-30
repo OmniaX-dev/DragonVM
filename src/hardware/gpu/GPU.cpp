@@ -72,6 +72,7 @@ namespace dragon
 						case tCommands::Text: return 7;
 						case tCommands::TextGrid: return 9;
 						case tCommands::GlyphRun: return 6;
+						case tCommands::GlyphGrid: return 12;
 						default: return 0;		// unknown
 					}
 				}
@@ -788,39 +789,54 @@ namespace dragon
 					}
 					case tCommands::GlyphRun:
 					{
-						// The font block: a header of 12 words, its glyphs' table, its atlas (one byte of
-						// coverage a pixel). Checked whole, as the context's map allows it.
-						const u8* h = access(w(1), GlyphFontHeaderBytes, false);
-						if (h == nullptr)
-						{
-							fail(tErrors::NoAccess);
-							break;
-						}
 						tGlyphFont font;
-						font.first = get32(h + 20);
-						font.count = get32(h + 24);
-						font.atlasWidth = get32(h + 28);
-						font.atlasHeight = get32(h + 32);
-						const u32 tableOffset = get32(h + 36), atlasOffset = get32(h + 40);
-						const u64 tableEnd = static_cast<u64>(tableOffset) + static_cast<u64>(font.count) * GlyphEntryBytes;
-						const u64 atlasEnd = static_cast<u64>(atlasOffset) + static_cast<u64>(font.atlasWidth) * font.atlasHeight;
-						if (get32(h) != GlyphFontMagic || get32(h + 4) != 1 || font.count == 0 || font.first + font.count > 256
-							|| font.atlasWidth == 0 || font.atlasHeight == 0 || font.atlasWidth > MaxGlyphAtlasSide || font.atlasHeight > MaxGlyphAtlasSide
-							|| tableOffset < GlyphFontHeaderBytes || atlasOffset < GlyphFontHeaderBytes)
-						{
-							fail(tErrors::BadFont);
+						if (!glyphFont(w(1), font, nullptr, nullptr))
 							break;
-						}
-						const u8* block = access(w(1), static_cast<u32>(std::max(tableEnd, atlasEnd)), false);
-						if (block == nullptr)
-						{
-							fail(tErrors::NoAccess);
-							break;
-						}
-						font.table = block + tableOffset;
-						font.atlas = block + atlasOffset;
 						const u32 count = std::min(w(5), bytes - 24);
 						drawGlyphs(ctx, font, s(2), s(3), w(4), m_command.data() + 24, count);
+						break;
+					}
+					case tCommands::GlyphGrid:
+					{
+						tGlyphFont font;
+						u32 line = 0, ascent = 0;
+						if (!glyphFont(w(1), font, &line, &ascent))
+							break;
+						const u32 columns = w(3), rows = w(4), pitch = (w(5) == 0 ? w(3) * 4 : w(5)), cellWidth = w(10), cellHeight = w(11);
+						if (columns == 0 || rows == 0)
+							break;
+						if (columns > MaxGridSide || rows > MaxGridSide || pitch < columns * 4 || cellWidth == 0 || cellHeight == 0 || cellWidth > 255 || cellHeight > 255)
+						{
+							fail(tErrors::BadSurface);
+							break;
+						}
+						const u8* cells = access(w(2), pitch * (rows - 1) + columns * 4, false);
+						if (cells == nullptr)
+						{
+							fail(tErrors::NoAccess);
+							break;
+						}
+						u32 colors[256];
+						if (w(8) == 0)
+							palette(colors);
+						else
+						{
+							const u8* p = access(w(8), 256 * 4, false);
+							if (p == nullptr)
+							{
+								fail(tErrors::NoAccess);
+								break;
+							}
+							for (u32 i = 0; i < 256; i++)
+								colors[i] = get32(p + i * 4);
+						}
+						const bool transparent = (flags & tFlags::NoBackground) != 0;
+						const u32 firstRow = w(9) % rows;
+						// The baseline: the font's ascent, the line centered in a taller (or shorter) cell.
+						const i32 baseline = static_cast<i32>(ascent) + (static_cast<i32>(cellHeight) - static_cast<i32>(line)) / 2;
+						bands(ctx, s(6), s(7), static_cast<i64>(columns) * cellWidth, static_cast<i64>(rows) * cellHeight, [&](const tContext& c) {
+							drawGlyphGrid(c, font, s(6), s(7), static_cast<i32>(cellWidth), static_cast<i32>(cellHeight), baseline, cells, columns, rows, pitch, firstRow, colors, transparent);
+						});
 						break;
 					}
 					case tCommands::TextGrid:
@@ -866,6 +882,45 @@ namespace dragon
 					default:
 						break;
 				}
+			}
+
+			bool GPU::glyphFont(u32 addr, tGlyphFont& font, u32* line, u32* ascent)
+			{
+				// The font block: a header of 12 words, its glyphs' table, its atlas (one byte of
+				// coverage a pixel). Checked whole, as the context's map allows it.
+				const u8* h = access(addr, GlyphFontHeaderBytes, false);
+				if (h == nullptr)
+				{
+					fail(tErrors::NoAccess);
+					return false;
+				}
+				font.first = get32(h + 20);
+				font.count = get32(h + 24);
+				font.atlasWidth = get32(h + 28);
+				font.atlasHeight = get32(h + 32);
+				const u32 tableOffset = get32(h + 36), atlasOffset = get32(h + 40);
+				const u64 tableEnd = static_cast<u64>(tableOffset) + static_cast<u64>(font.count) * GlyphEntryBytes;
+				const u64 atlasEnd = static_cast<u64>(atlasOffset) + static_cast<u64>(font.atlasWidth) * font.atlasHeight;
+				if (get32(h) != GlyphFontMagic || get32(h + 4) != 1 || font.count == 0 || font.first + font.count > 256
+					|| font.atlasWidth == 0 || font.atlasHeight == 0 || font.atlasWidth > MaxGlyphAtlasSide || font.atlasHeight > MaxGlyphAtlasSide
+					|| tableOffset < GlyphFontHeaderBytes || atlasOffset < GlyphFontHeaderBytes)
+				{
+					fail(tErrors::BadFont);
+					return false;
+				}
+				if (line != nullptr)
+					*line = get32(h + 12);
+				if (ascent != nullptr)
+					*ascent = get32(h + 16);
+				const u8* block = access(addr, static_cast<u32>(std::max(tableEnd, atlasEnd)), false);
+				if (block == nullptr)
+				{
+					fail(tErrors::NoAccess);
+					return false;
+				}
+				font.table = block + tableOffset;
+				font.atlas = block + atlasOffset;
+				return true;
 			}
 
 			bool GPU::tableEntry(u32 index, tSurfaceDesc& out)

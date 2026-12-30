@@ -385,48 +385,83 @@ namespace dragon
 				}
 			}
 
+			// One glyph of font (character c) at the pen, its baseline at y, within [cx0, cx1) x [cy0, cy1)
+			// (inside the target): its advance (0: not in the font).
+			static i64 drawGlyph(const tContext& ctx, const tGlyphFont& font, u32 c, i64 pen, i64 y, u32 color, i64 cx0, i64 cy0, i64 cx1, i64 cy1)
+			{
+				if (c < font.first || c >= font.first + font.count)
+					return 0;
+				const bool indexed = ctx.target.format == eFormat::Indexed8;
+				const u32 alpha = color >> 24, rgb = color & 0x00FFFFFFu;
+				const u8* e = font.table + static_cast<std::size_t>(c - font.first) * GlyphEntryBytes;
+				const u32 pos = get32(e), size = get32(e + 4), offset = get32(e + 8);
+				const u32 gx = pos >> 16, gy = pos & 0xFFFF, gw = size >> 24, gh = (size >> 16) & 0xFF, advance = (size >> 8) & 0xFF;
+				const i64 left = pen + static_cast<int16_t>(offset >> 16), top = y - static_cast<int16_t>(offset & 0xFFFF);
+				if (gw == 0 || gh == 0 || gx + gw > font.atlasWidth || gy + gh > font.atlasHeight)
+					return advance;
+				const i64 x0 = std::max<i64>(left, cx0), x1 = std::min<i64>(left + gw, cx1);
+				const i64 y0 = std::max<i64>(top, cy0), y1 = std::min<i64>(top + gh, cy1);
+				for (i64 py = y0; py < y1; py++)
+				{
+					const u8* cov = font.atlas + static_cast<std::size_t>(gy + (py - top)) * font.atlasWidth + gx + (x0 - left);
+					u8* p = ctx.target.row(static_cast<i32>(py)) + static_cast<std::size_t>(x0) * (indexed ? 1 : 4);
+					for (i64 px = x0; px < x1; px++, cov++, p += indexed ? 1 : 4)
+					{
+						const u32 k = *cov;
+						if (k == 0)
+							continue;
+						if (indexed)
+						{
+							if (k >= 128)
+								*p = static_cast<u8>(color);
+							continue;
+						}
+						const u32 a = (k * alpha + 127) / 255;
+						if (a == 255)
+							put32(p, color);
+						else if (a != 0)
+							put32(p, blendOver((a << 24) | rgb, get32(p)));
+					}
+				}
+				return advance;
+			}
+
 			void drawGlyphs(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, u32 color, const u8* text, u32 count)
 			{
 				if (text == nullptr || font.table == nullptr || ctx.clip.empty())
 					return;
-				const bool indexed = ctx.target.format == eFormat::Indexed8;
-				const u32 alpha = color >> 24, rgb = color & 0x00FFFFFFu;
 				i64 pen = x;
 				for (u32 i = 0; i < count; i++)
+					pen += drawGlyph(ctx, font, text[i], pen, y, color, ctx.clip.x0, ctx.clip.y0, ctx.clip.x1, ctx.clip.y1);
+			}
+
+			void drawGlyphGrid(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, i32 cellWidth, i32 cellHeight, i32 baseline, const u8* cells, u32 columns, u32 rows, u32 pitch, u32 firstRow, const u32* palette, bool transparent)
+			{
+				if (font.table == nullptr || cells == nullptr || columns == 0 || rows == 0 || cellWidth <= 0 || cellHeight <= 0 || ctx.clip.empty())
+					return;
+				const i64 cw = cellWidth, chh = cellHeight;
+				// Only the cells the clip shows: [r0, r1) x [c0, c1).
+				auto first = [](i64 from, i64 at, i64 size) { return from >= at ? (from - at) / size : 0; };
+				const i64 r0 = first(ctx.clip.y0, y, chh), c0 = first(ctx.clip.x0, x, cw);
+				const i64 r1 = std::min<i64>(rows, ctx.clip.y1 <= y ? 0 : (ctx.clip.y1 - y + chh - 1) / chh);
+				const i64 c1 = std::min<i64>(columns, ctx.clip.x1 <= x ? 0 : (ctx.clip.x1 - x + cw - 1) / cw);
+				const bool indexed = ctx.target.format == eFormat::Indexed8;
+				for (i64 r = r0; r < r1; r++)
 				{
-					const u32 c = text[i];
-					if (c < font.first || c >= font.first + font.count)
-						continue;
-					const u8* e = font.table + static_cast<std::size_t>(c - font.first) * GlyphEntryBytes;
-					const u32 pos = get32(e), size = get32(e + 4), offset = get32(e + 8);
-					const u32 gx = pos >> 16, gy = pos & 0xFFFF, gw = size >> 24, gh = (size >> 16) & 0xFF, advance = (size >> 8) & 0xFF;
-					const i64 left = pen + static_cast<int16_t>(offset >> 16), top = static_cast<i64>(y) - static_cast<int16_t>(offset & 0xFFFF);
-					pen += advance;
-					if (gw == 0 || gh == 0 || gx + gw > font.atlasWidth || gy + gh > font.atlasHeight)
-						continue;
-					const i64 x0 = std::max<i64>(left, ctx.clip.x0), x1 = std::min<i64>(left + gw, ctx.clip.x1);
-					const i64 y0 = std::max<i64>(top, ctx.clip.y0), y1 = std::min<i64>(top + gh, ctx.clip.y1);
-					for (i64 py = y0; py < y1; py++)
+					const u8* row = cells + static_cast<std::size_t>((firstRow + r) % rows) * pitch;
+					const i64 cy = y + r * chh;
+					const i64 py0 = std::max<i64>(cy, ctx.clip.y0), py1 = std::min<i64>(cy + chh, ctx.clip.y1);
+					for (i64 c = c0; c < c1; c++)
 					{
-						const u8* cov = font.atlas + static_cast<std::size_t>(gy + (py - top)) * font.atlasWidth + gx + (x0 - left);
-						u8* p = ctx.target.row(static_cast<i32>(py)) + static_cast<std::size_t>(x0) * (indexed ? 1 : 4);
-						for (i64 px = x0; px < x1; px++, cov++, p += indexed ? 1 : 4)
-						{
-							const u32 k = *cov;
-							if (k == 0)
-								continue;
-							if (indexed)
-							{
-								if (k >= 128)
-									*p = static_cast<u8>(color);
-								continue;
-							}
-							const u32 a = (k * alpha + 127) / 255;
-							if (a == 255)
-								put32(p, color);
-							else if (a != 0)
-								put32(p, blendOver((a << 24) | rgb, get32(p)));
-						}
+						const u8* cell = row + c * 4;
+						const u32 fg = indexed ? cell[1] : palette[cell[1]], bg = indexed ? cell[2] : palette[cell[2]];
+						const i64 left = x + c * cw;
+						const i64 px0 = std::max<i64>(left, ctx.clip.x0), px1 = std::min<i64>(left + cw, ctx.clip.x1);
+						if (!transparent)
+							for (i64 py = py0; py < py1; py++)
+								fillSpan(ctx, static_cast<i32>(py), clamp_i32(px0), clamp_i32(px1), bg);
+						if (cell[0] > ' ')
+							drawGlyph(ctx, font, cell[0], left, cy + baseline, fg, px0, py0, px1, py1);
 					}
 				}
 			}

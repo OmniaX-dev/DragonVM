@@ -1,7 +1,7 @@
 name: /dev/tty
 section: system
 summary: The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
-aliases: tty, terminal, stdin, stdout, stderr, redirection
+aliases: tty, stdin, stdout, stderr, redirection
 see: std::io, vfs, foreground, wingsh, std::tty::Commands
 ---
 

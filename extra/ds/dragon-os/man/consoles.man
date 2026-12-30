@@ -7,7 +7,7 @@ see: ipc, /dev/tty, foreground, std::terminal, devices
 
 # What a console is
 
-Since kernel 0.15.0. A virtual console is a terminal like the machine's ([[/dev/tty]]), made by a program ([[ConsoleCreate]]) that shows it somewhere else: a terminal emulator in a window. There may be 16 at once, each 2 to 256 columns and 2 to 128 rows. Its maker gets three descriptors: the **master**, a **tty** of the console, and the console's **screen** (a shared memory object, read-only: [[ipc]]).
+Since kernel 0.15.0. A virtual console is a terminal like the machine's ([[/dev/tty]]), made by a program ([[ConsoleCreate]]) that shows it somewhere else: a terminal emulator in a window (DragonOS's: [[terminal]]). There may be 16 at once, each 2 to 256 columns and 2 to 128 rows, and since kernel 0.16.0 with a history and another size later. Its maker gets three descriptors: the **master**, a **tty** of the console, and the console's **screen** (a shared memory object, read-only: [[ipc]]).
 
 # Who runs in it
 
@@ -24,11 +24,23 @@ Each console has its own foreground process, as the machine has ([[foreground]])
 
 Ctrl+F1 and Ctrl+F2 written to the master (pressed with Ctrl) stop and end the console's foreground process, as the machine's keyboard does; the events typed before them are dropped.
 
+# Its history and its size
+
+Since kernel 0.16.0. ConsoleCreate may keep a **history**: up to 4000 rows that scrolled off the top stay in the console's ring of rows, above the screen, for its terminal to show (the wheel, Shift+PageUp). Clear blanks the screen and keeps the history. The programs in it don't see the history: their screen is the console's rows, as before.
+
+A console may also be made with a **largest size** (its memory is for that) and be given another size up to it ([[ConsoleResize]]), as its terminal's window changes:
+
+- narrower: the cells past the new right edge go, in the history too; wider: blank columns on the right;
+- fewer rows: the cursor's row stays on the screen, the rows above the new top go into the history, those below the new bottom go;
+- more rows: rows come back out of the history at the top, the text moving down with the cursor; without history, blank rows at the bottom.
+
+Its programs then get a key press of `0xFFF0` (std::terminal::ResizeKey) through ReadKey and ReadInput, and GetInfo says the new size: wingsh's line editor draws the line again, dcurses' programs lay themselves out again, others take it as a key they don't know. A frame shown gives way to the text until its program presents one of the new size. A line being read stays as typed.
+
 # The master and the screen
 
 - **Write**: input events, 8 bytes each: the event (bits 0-15 the code, 16-26 the modifiers, 27-29 the kind, as ReadInput gives them) and its position. A waiting reader gets them at once. `InvalidArgument`: not a multiple of 8 bytes.
 - **Read**: 4 bytes, the screen's change count, when it changed since the last Read; `WouldBlock` when it didn't (it never waits: Poll does); 0 once the console has ended (no process in it, nor a tty file of it).
 - **Poll**: Readable when Read would give something (and Closed once it has ended), Writable always.
-- **The screen** (std::terminal::Screen in libcore): at the object's start, the size, the address of the cells shown (the text's, or a frame's copy), the ring's first row, the rows shown, the cursor and whether to draw it (while a line is read, or after ShowCursor), the foreground process, the flags (1 a frame, 2 ended), and a count that changes with every change. The cells are 4 bytes each (the character, the foreground, the background, 0): a GPU TextGrid draws them as they are.
+- **The screen** (std::terminal::Screen in libcore, version 2): at the object's start, the size, the address of the cells shown (the text's, or a frame's copy), the ring's first row, the rows shown, the cursor and whether to draw it (while a line is read, or after ShowCursor), the foreground process, the flags (1 a frame, 2 ended), a count that changes with every change, and (since kernel 0.16.0) the bytes from a row to the next, the ring's rows, the rows of history before the first, and its programs' palette: the 256 colors of the foreground process's own palette (SetPalette, SetPaletteColors), or of the nearest of those that started it in the console, as GPU colors in the object's first page (0 while none has one). The cells are 4 bytes each (the character, the foreground, the background, 0): a GPU TextGrid or GlyphGrid draws them as they are.
 
 When the master's last descriptor is closed, the console's programs read the end: Read of its tty gives 0 bytes, ReadKey and ReadInput `NotConnected`. The console goes when its master, its tty files and its processes are all gone; its screen's memory when the last map of it goes.

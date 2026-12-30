@@ -187,10 +187,16 @@ namespace std::ipc {
 namespace std::terminal {
 	// A new console of columns x rows (2 to MaxColumns, MaxRows): its master's fd, one of its tty fds
 	// (for the programs' stdio: they run in it then; close this process's own afterwards), and its
-	// screen mapped read-only into view. 0, or an error (TooMany: 16 consoles, or no 3 free fds).
-	sub create(var columns: u32, var rows: u32, var master: ref i32, var tty: ref i32, var view: ref std::ipc::SharedMemory) -> i32 {
+	// screen mapped read-only into view. history: rows kept above the screen as they scroll off (up
+	// to MaxHistory); max_columns, max_rows: the largest size resize() may give it (0: this one).
+	// 0, or an error (TooMany: 16 consoles, or no 3 free fds; NoMemory). history and the largest size:
+	// kernel 0.16.0.
+	sub create(var columns: u32, var rows: u32, var master: ref i32, var tty: ref i32, var view: ref std::ipc::SharedMemory,
+			var history: u32 = 0, var max_columns: u32 = 0, var max_rows: u32 = 0) -> i32 {
+		if (columns > 0xFFFF or rows > 0xFFFF or max_columns > 0xFFFF or max_rows > 0xFFFF)
+			return std::SystemErrors.InvalidArgument;
 		var fds: u32[3];
-		var r: i32 = syscall4(SystemCalls.ConsoleCreate, columns, rows, cast<u32>(&fds[0]));
+		var r: i32 = syscall4(SystemCalls.ConsoleCreate, columns | (max_columns << 16), rows | (max_rows << 16), cast<u32>(&fds[0]), history);
 		if (r != std::Ok)
 			return r;
 		master = cast<i32>(fds[0]);
@@ -201,6 +207,12 @@ namespace std::terminal {
 			std::fs::close(tty);
 		}
 		return r;
+	}
+	// The console of master another size (up to its largest: create's max_columns, max_rows). Its
+	// text stays, the cursor's row on the screen; its programs get a KeyPressed of ResizeKey. 0, or an
+	// error (InvalidArgument: too large, or under 2; BadHandle: not a console's master). Kernel 0.16.0.
+	sub resize(var master: i32, var columns: u32, var rows: u32) -> i32 {
+		return syscall4(SystemCalls.ConsoleResize, cast<u32>(master), columns, rows);
 	}
 	// The console's Screen, at the start of its object.
 	inline sub screen_of(var view: const ref std::ipc::SharedMemory) -> Screen* { return cast<Screen*>(view.address()); }

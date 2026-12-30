@@ -44,17 +44,28 @@ sub main() -> i32 {
 }
 ```
 
-The screen's cells are std::video's (4 bytes: the character, the foreground, the background, 0), the same as the GPU's TextGrid ([[std::gpu]]) draws: the terminal draws them with one command. Its rows are a ring: the text scrolls by moving `first_row`.
+The screen's cells are std::video's (4 bytes: the character, the foreground, the background, 0), the same as the GPU's TextGrid and GlyphGrid ([[std::gpu]]) draw: the terminal draws them with one command ([[gfx::Painter]]'s `text_grid`, with a smooth font or not). Its rows are a ring of `ring_rows`, `pitch` bytes apart: the text scrolls by moving `first_row`. Since kernel 0.16.0 a console may keep a **history** (`create`'s `history`): the rows that scrolled off stay in the ring before `first_row`, `history` of them, and a terminal shows them by drawing from further back.
+
+A console can change its size ([[std::terminal::resize]], up to the largest `create` made room for): its text stays, the cursor's row on the screen (rows go into the history, or come back out of it). Its programs get a key press of [[std::terminal::ResizeKey]] and ask GetInfo for the new size: wingsh's line and dcurses' programs are laid out again.
 
 Its foreground program reads the keys and draws; while none is named, any program in it does. Ctrl+F1 and Ctrl+F2 written to the master stop and end that program, as on the machine's keyboard. When the master is closed, the console's programs read the end (0 bytes from its tty; NotConnected from read_key), so a shell in it ends. The kernel's side: [[consoles]].
 
 @ std::terminal::create: A new virtual console
 
 ```ds
-sub create(var columns: u32, var rows: u32, var master: ref i32, var tty: ref i32, var view: ref std::ipc::SharedMemory) -> i32
+sub create(var columns: u32, var rows: u32, var master: ref i32, var tty: ref i32, var view: ref std::ipc::SharedMemory,
+           var history: u32 = 0, var max_columns: u32 = 0, var max_rows: u32 = 0) -> i32
 ```
 
-`columns` x `rows` cells (2 to [[std::terminal::MaxColumns]] and [[std::terminal::MaxRows]]): its master's fd, a tty fd of it (for the programs' stdio; close this process's own copy once they have it), and its screen mapped read-only into `view`. 0, or an error: InvalidArgument, TooMany (16 consoles in the system, or fewer than three free fds), NoMemory.
+`columns` x `rows` cells (2 to [[std::terminal::MaxColumns]] and [[std::terminal::MaxRows]]): its master's fd, a tty fd of it (for the programs' stdio; close this process's own copy once they have it), and its screen mapped read-only into `view`. `history`: rows kept above the screen as they scroll off (up to [[std::terminal::MaxHistory]]); `max_columns` x `max_rows`: the largest size [[std::terminal::resize]] may give it (0: this one). Its memory is for the largest size and the history: a terminal asks for what its screen could show. 0, or an error: InvalidArgument, TooMany (16 consoles in the system, or fewer than three free fds), NoMemory. `history` and the largest size since kernel 0.16.0 (an older one makes the console without them).
+
+@ std::terminal::resize: Another size for a console
+
+```ds
+sub resize(var master: i32, var columns: u32, var rows: u32) -> i32
+```
+
+The console of `master` `columns` x `rows` (2 at least, up to its largest). Its text stays where it is: narrower, the cells past the new edge go (in the history too); fewer rows, the rows above the cursor's go into the history, those below it go; more, rows come back from the history at the top, or blank ones at the bottom. A frame shown is covered by the text until its program presents one of the new size. Its programs get a press of [[std::terminal::ResizeKey]]. 0, or an error: InvalidArgument, BadHandle (not a console's master), NoSuchCall before kernel 0.16.0.
 
 @ std::terminal::screen_of: The console's Screen
 
@@ -96,11 +107,16 @@ struct Screen {
     var cursor_shown: u32;      // 1: draw the cursor there
     var foreground: u32;        // the console's foreground process (0: none named)
     var flags: u32;             // ScreenFlags
-    var reserved: u32[4];
+    var pitch: u32;             // bytes from a row of cells to the next
+    var ring_rows: u32;         // the ring's rows: the screen's, then the history's
+    var history: u32;           // the rows of history before first_row (0 for a frame)
+    var palette: u32;           // its programs' palette: 256 colors 0xAARRGGBB (0: none)
 };
 ```
 
-In libcore. The kernel changes it while the console's programs run: read it after [[std::terminal::changed]] said 1.
+In libcore. The text's rows are a ring of `ring_rows`: the screen is `rows` of them from `first_row`, the history the `history` before it (row `first_row - 1` the newest). A frame (`ScreenFlags.Frame`) is `shown_rows` rows from `first_row`, `pitch` apart, and has no history. A terminal draws the screen, or `n` rows back, as a grid of `ring_rows` rows from `(first_row + ring_rows - n) % ring_rows`, clipped to `rows` of them.
+
+`palette`: the colors its programs chose ([[std::video::set_palette]]: a dcurses theme puts its exact colors in 232 to 255), the foreground process's or the nearest of those that started it in the console, as a GPU palette in the screen's object; 0 while none has one, and the terminal uses its own colors. Draw the cells with it when it's there, or a theme's colors are the default grays. The kernel changes it while the console's programs run: read it after [[std::terminal::changed]] said 1.
 
 @ std::terminal::ScreenFlags: What a console's Screen shows
 
@@ -111,7 +127,19 @@ const ScreenFlags: struct {
 };
 ```
 
-@ std::terminal::ScreenVersion: The Screen's version: 1
+@ std::terminal::ScreenVersion: The Screen's version: 2
+
+1: kernel 0.15.0, without `pitch`, `ring_rows` and `history` (its rows were `columns` cells apart, a ring of `rows`).
+
+@ std::terminal::MaxHistory: A console's history at most: 4000 rows
+
+@ std::terminal::ResizeKey: The key a console's programs get when it's resized
+
+```ds
+const ResizeKey: u32 = 0xFFF0;
+```
+
+A key press ([[std::read_key]]'s, [[std::read_input]]'s `KeyPressed`) of this code: the console is another size ([[std::terminal::resize]]); [[std::video::get_info]] or [[std::tty::get_info]] says which. A program laid out for the screen's size lays itself out again; one that doesn't care ignores it as any key it doesn't know. Kernel 0.16.0.
 
 @ std::terminal::MaxColumns: A console's columns at most: 256
 

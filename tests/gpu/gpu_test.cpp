@@ -1682,7 +1682,100 @@ static void test_glyph_run(void)
 	CHECK_EQ(img.at(2, 0), 7);
 	CHECK_EQ(img.at(1, 1), 0);
 	CHECK_EQ(img.count(7), 3);
-	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 5u);
+}
+
+static void test_glyph_grid(void)
+{
+	g_test = "glyph grid";
+	Machine m;
+	const u32 frame = Machine::Base + 0x10000, font = Machine::Base + 0x20000, grid = Machine::Base + 0x30000, pal = Machine::Base + 0x31000;
+	m.gpu.writeRegister(tRegisters::PixelWidth, 16);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 16);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
+	put_glyph_font(m, font);								// line height 10, ascent 8
+	for (u32 i = 0; i < 256; i++)
+		m.put32(pal + i * 4, 0xFF000000u | i);
+	m.put32(pal + 1 * 4, 0xFFFF0000u);						// 1 red, 2 blue
+	m.put32(pal + 2 * 4, 0xFF0000FFu);
+	// 2 x 2 cells, rows a ring: row 0 "AB" (red on blue), row 1 "  " (2 on 3)
+	auto cell = [](u8 c, u8 fg, u8 bg) { return (u32(c) << 24) | (u32(fg) << 16) | (u32(bg) << 8); };
+	m.put32(grid, cell('A', 1, 2));
+	m.put32(grid + 4, cell('B', 1, 2));
+	m.put32(grid + 8, cell(' ', 2, 3));
+	m.put32(grid + 12, cell(' ', 2, 3));
+	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
+	m.command(tCommands::Clear, { 0xFF000000 });
+	// Cells of 5 x 6 from 1, 2: the baseline 8 + (6 - 10) / 2 = 6 below a cell's top
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 2, 0, 1, 2, pal, 0, 5, 6 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	auto px = [&](u32 x, u32 y) { return m.get32(frame + (y * 16 + x) * 4); };
+	CHECK_EQ(px(1, 2), 0xFF0000FFu);						// the first cell's background
+	CHECK_EQ(px(2, 6), 0xFFFF0000u);						// A: left 1, top 2 above the baseline (2 + 6 - 2)
+	CHECK_EQ(px(3, 6), blendOver(0x80FF0000u, 0xFF0000FFu));	// half, over the background
+	CHECK_EQ(px(2, 7), 0xFF0000FFu);
+	CHECK_EQ(px(3, 7), 0xFFFF0000u);
+	CHECK_EQ(px(6, 7), 0xFFFF0000u);						// B: the second cell (x 6), top 1
+	CHECK_EQ(px(11, 2), 0xFF000000u);						// past the two columns
+	CHECK_EQ(px(1, 8), 0xFF000003u);						// row 1: palette 3
+	CHECK_EQ(px(10, 14), 0xFF000000u);						// below the two rows
+	// The first row: 1 (the ring: row 1 at the top, row 0 below it)
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 2, 0, 1, 2, pal, 1, 5, 6 });
+	CHECK_EQ(px(1, 2), 0xFF000003u);
+	CHECK_EQ(px(2, 12), 0xFFFF0000u);
+	// A glyph stays in its cell: cells 5 x 3 (the baseline 8 - 3 = 5: A's rows 3, 4 are below the cell)
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 1, 0, 0, 0, pal, 0, 5, 3 });
+	CHECK_EQ(px(1, 3), 0xFF000000u);
+	CHECK_EQ(px(0, 0), 0xFF0000FFu);
+	// NoBackground: only the ink; a pitch longer than the row; the clip
+	m.command(tCommands::Clear, { 0xFF00FF00 });
+	m.command(tCommands::GlyphGrid, { font, grid, 1, 1, 8, 1, 2, pal, 0, 5, 6 }, tFlags::NoBackground);
+	CHECK_EQ(px(1, 2), 0xFF00FF00u);
+	CHECK_EQ(px(2, 6), 0xFFFF0000u);
+	CHECK_EQ(px(6, 7), 0xFF00FF00u);						// one column only
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::SetClip, { 3, 0, 8, 16 });
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 2, 0, 1, 2, pal, 0, 5, 6 });
+	CHECK_EQ(px(2, 6), 0xFF000000u);
+	CHECK_EQ(px(3, 7), 0xFFFF0000u);
+	m.command(tCommands::SetClip, { 0, 0, 0, 0 });
+	// The screen's palette (palette 0): the background, number 3, is its own
+	m.command(tCommands::GlyphGrid, { font, grid + 8, 1, 1, 0, 0, 0, 0, 0, 5, 6 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	CHECK_EQ(px(0, 0), defaultPalette()[3]);
+	// What it refuses
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 2, 0, 0, 0, pal, 0, 0, 6 });		// a cell of no width
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 2, 4, 0, 0, pal, 0, 5, 6 });		// a pitch shorter than a row
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	put_glyph_font(m, font + 0x1000, 0x12345678);
+	m.command(tCommands::GlyphGrid, { font + 0x1000, grid, 2, 2, 0, 0, 0, pal, 0, 5, 6 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadFont);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::GlyphGrid, { font, 0x100, 2, 2, 0, 0, 0, pal, 0, 5, 6 });		// the cells not in RAM
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::NoAccess);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 2, 0, 0, 0, pal, 0, 5 });			// a word short
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::TooShort);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	// Indexed8: the background's index, the foreground's where the coverage is at least half
+	std::vector<u8> block(48 + 2 * GlyphEntryBytes + 8, 0);
+	std::memcpy(block.data(), &m.ram[font - Machine::Base], block.size());
+	tGlyphFont gf { block.data() + 48, block.data() + 48 + 2 * GlyphEntryBytes, 'A', 2, 4, 2 };
+	Image img(8, 8, eFormat::Indexed8);
+	tContext ctx = img.context();
+	const u8 bytes[4] = { 'A', 7, 9, 0 };
+	drawGlyphGrid(ctx, gf, 0, 0, 5, 6, 6, bytes, 1, 1, 4, 0, defaultPalette(), false);
+	CHECK_EQ(img.at(0, 0), 9);
+	CHECK_EQ(img.at(1, 4), 7);
+	CHECK_EQ(img.at(2, 4), 7);
+	CHECK_EQ(img.count(7), 3);
+	CHECK_EQ(img.count(9), 27);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 6u);
 }
 
 static void test_speed(void)
@@ -1726,6 +1819,7 @@ int main(void)
 	test_bands();
 	test_text_grid();
 	test_glyph_run();
+	test_glyph_grid();
 	test_speed();
 	if (g_failures == 0)
 		std::printf("gpu_test: all %d checks passed\n", g_checks);

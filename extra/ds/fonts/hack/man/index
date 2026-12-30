@@ -1,0 +1,6 @@
+p	font-hack	font-hack.man		files	The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
+a	hack	font-hack.man		files	The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
+a	monospace	font-hack.man		files	The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
+h	What it has	font-hack.man	what-it-has	files	The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
+h	The license	font-hack.man	the-license	files	The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
+h	Other sizes	font-hack.man	other-sizes	files	The Hack fonts in /share/fonts: monospaced, for the terminal and text grids

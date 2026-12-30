@@ -42,6 +42,7 @@ e	blaze::Connection::connected	libblaze.man	blaze::Connection::connected	library
 e	blaze::Connection::next	libblaze.man	blaze::Connection::next	library	The next event
 e	blaze::Connection::flush	libblaze.man	blaze::Connection::flush	library	The requests sent
 e	blaze::Connection::fd	libblaze.man	blaze::Connection::fd	library	Its channel's fd
+e	blaze::Connection::pending	libblaze.man	blaze::Connection::pending	library	Whether events wait in it
 e	blaze::Connection::screen_width	libblaze.man	blaze::Connection::screen_width	library	The screen's size
 e	blaze::Connection::screen_height	libblaze.man	blaze::Connection::screen_height	library	The screen's height
 e	blaze::Window	libblaze.man	blaze::Window	library	A window on the desktop

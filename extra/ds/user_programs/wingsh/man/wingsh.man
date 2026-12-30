@@ -55,6 +55,8 @@ It's a script like any other, so the language works in it: `if (exists("/home/bi
 | Tab | Completes the word |
 | Ctrl+V | Pastes the clipboard. Several lines become one, with spaces, so nothing runs until you press Return |
 
+In a [[terminal]] whose window changes size, the line being typed is drawn again for the new width (where the kernel kept the cursor's row), its list of completions closed.
+
 The commands are kept in `$HOME/.wingsh_history`, so they're still there the next time. The same command twice in a row is kept once, and one that starts with a space isn't kept. Once there are more than 500, the next shell that starts keeps the last 300.
 
 # Hints
