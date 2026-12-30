@@ -1,0 +1,253 @@
+// Drawing the screen: the parts that changed (this frame's and the last one's: the two frames take
+// turns), each with everything over it from the wallpaper up, by the GPU.
+var g_screen: gfx::Screen;
+var g_painter: gfx::Painter;
+var g_wallpaper: gfx::Surface;
+var g_cursor: gfx::Surface;
+var g_font: gfx::Font;					// the bar's and the titles' text
+var g_bold: gfx::Font;
+var g_pointer_x: i32 = 0;
+var g_pointer_y: i32 = 0;
+var g_hover_buttons: u32 = 0;			// the window (serial) whose buttons the pointer is over
+var g_pressed_button: i32 = -1;			// 0 to 2 while one is held (on g_pressed_window)
+var g_pressed_window: u32 = 0;
+var g_clock: std::String;				// what the bar shows
+var g_presented: bool = false;
+var g_presented_at: u32 = 0;			// the screen's redraws when the last frame was presented
+const CURSOR_W: i32 = 12;
+const CURSOR_H: i32 = 19;
+const MAX_PASSES: u32 = 8;				// more rectangles than this: their bounding box
+
+// The arrow, from a picture: '#' its edge, '.' inside.
+const CURSOR_ROWS: string[] = {
+	"#           ",
+	"##          ",
+	"#.#         ",
+	"#..#        ",
+	"#...#       ",
+	"#....#      ",
+	"#.....#     ",
+	"#......#    ",
+	"#.......#   ",
+	"#........#  ",
+	"#.........# ",
+	"#..........#",
+	"#......#####",
+	"#...#..#    ",
+	"#..# #..#   ",
+	"#.#  #..#   ",
+	"##    #..#  ",
+	"      #..#  ",
+	"       ##   "
+};
+
+sub make_cursor() -> i32 {
+	var r: i32 = g_cursor.create(cast<u32>(CURSOR_W), cast<u32>(CURSOR_H));
+	if (r != std::Ok)
+		return r;
+	for (var y: i32 = 0; y < CURSOR_H; y++) {
+		var row: string = CURSOR_ROWS[y];
+		for (var x: i32 = 0; x < CURSOR_W; x++) {
+			var c: u8 = row[x];
+			g_cursor.set_pixel(x, y, c == '#' ? g_theme.cursor_edge : (c == '.' ? g_theme.cursor_fill : 0));
+		}
+	}
+	return std::Ok;
+}
+
+// The wallpaper: a gradient from top to bottom, made once by the GPU.
+sub make_wallpaper() -> i32 {
+	var r: i32 = g_wallpaper.create(cast<u32>(g_width), cast<u32>(g_height));
+	if (r != std::Ok)
+		return r;
+	g_painter.begin(g_wallpaper);
+	var a: u32 = g_theme.wallpaper_top;
+	var b: u32 = g_theme.wallpaper_bottom;
+	var band: i32 = 4;
+	for (var y: i32 = 0; y < g_height; y += band) {
+		var t: u32 = cast<u32>(y * 256 / g_height);
+		var red: u32 = (((a >> 16) & 0xFF) * (256 - t) + ((b >> 16) & 0xFF) * t) >> 8;
+		var green: u32 = (((a >> 8) & 0xFF) * (256 - t) + ((b >> 8) & 0xFF) * t) >> 8;
+		var blue: u32 = ((a & 0xFF) * (256 - t) + (b & 0xFF) * t) >> 8;
+		g_painter.fill_rect(0, y, g_width, band, 0xFF000000 | (red << 16) | (green << 8) | blue);
+	}
+	// A soft glow at the top right.
+	g_painter.blend(true);
+	for (var k: i32 = 0; k < 6; k++) {
+		var size: i32 = g_width / 2 - k * g_width / 16;
+		g_painter.fill_ellipse(g_width - size * 3 / 4, -size / 2, size, size, 0x0C5A3A8C);
+	}
+	g_painter.blend(false);
+	return g_painter.wait();
+}
+
+// A rectangle with rounded top corners (radius r).
+sub round_top(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
+	g_painter.fill_rect(x + r, y, w - 2 * r, r, color)
+		.fill_rect(x, y + r, w, h - r, color)
+		.fill_ellipse(x, y, 2 * r, 2 * r, color)
+		.fill_ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color);
+}
+
+// One window: its shadow, border, title bar and buttons, its contents.
+sub draw_window(var i: i32) {
+	var win: ref Win = window_at(i);
+	var focused: bool = win.serial == g_focus;
+	var f: Rect = win.frame();
+	// The shadow: layers, each a little larger and lighter.
+	var s: i32 = focused ? g_theme.shadow_size : g_theme.shadow_inactive_size;
+	g_painter.blend(true);
+	var layers: i32 = 4;
+	for (var k: i32 = layers; k >= 1; k--) {
+		var e: i32 = s * k / layers;
+		var alpha: u32 = (g_theme.shadow >> 24) / cast<u32>(layers + 1);
+		g_painter.fill_rect(f.x - e, f.y - e + s / 3, f.w + 2 * e, f.h + 2 * e, (alpha << 24) | (g_theme.shadow & 0xFFFFFF));
+	}
+	g_painter.blend(false);
+	if (win.decorated()) {
+		var r: i32 = g_theme.corner;
+		round_top(f.x, f.y, f.w, f.h, r, focused ? g_theme.border : g_theme.border_inactive);
+		round_top(f.x + 1, f.y + 1, f.w - 2, g_theme.title_height, r - 1, focused ? g_theme.title_active : g_theme.title_inactive);
+		// The buttons, with their signs while the pointer is over them.
+		var hover: bool = g_hover_buttons == win.serial;
+		for (var b: i32 = 0; b < 3; b++) {
+			var br: Rect = win.button(b);
+			var color: u32 = g_theme.button_inactive;
+			if (focused or hover)
+				color = b == 0 ? g_theme.close_color : (b == 1 ? g_theme.minimize_color : g_theme.zoom_color);
+			if (g_pressed_button == b and g_pressed_window == win.serial)
+				color = darker(color);
+			g_painter.fill_ellipse(br.x, br.y, br.w, br.h, color);
+			if (hover)
+				draw_mark(b, br);
+		}
+		// The title, in the middle (cut to what fits between the buttons and the edge).
+		var room: i32 = f.w - 2 * (g_theme.button_left + 3 * (g_theme.button_size + g_theme.button_gap));
+		if (room > 16 and win.title.len() > 0) {
+			var title: std::String = win.title;
+			var tw: i32 = cast<i32>(g_bold.width(title));
+			if (tw > room) {
+				var n: u32 = g_bold.fit(title, cast<u32>(room) - g_bold.width("..."));
+				title.substr(0, cast<i32>(n));
+				title.add("...");
+				tw = cast<i32>(g_bold.width(title));
+			}
+			var ty: i32 = f.y + 1 + (g_theme.title_height - cast<i32>(g_bold.line_height())) / 2;
+			g_painter.text(g_bold, f.x + (f.w - tw) / 2, ty, title, focused ? g_theme.title_text : g_theme.title_dim_text);
+		}
+	}
+	// The contents: the buffer shown, the rest (a resize the program hasn't caught up with) blank.
+	var shown_w: i32 = 0;
+	var shown_h: i32 = 0;
+	if (win.current >= 0) {
+		var buffer: ref gfx::Surface = win.surface[cast<u32>(win.current)];
+		shown_w = imin(cast<i32>(buffer.width()), win.w);
+		shown_h = imin(cast<i32>(buffer.height()), win.h);
+		g_painter.source(buffer).blit(0, 0, shown_w, shown_h, win.x, win.y);
+	}
+	if (shown_w < win.w)
+		g_painter.fill_rect(win.x + shown_w, win.y, win.w - shown_w, win.h, g_theme.window_background);
+	if (shown_h < win.h)
+		g_painter.fill_rect(win.x, win.y + shown_h, shown_w, win.h - shown_h, g_theme.window_background);
+}
+
+sub darker(var c: u32) -> u32 {
+	return (c & 0xFF000000) | ((((c >> 16) & 0xFF) * 3 / 4) << 16) | ((((c >> 8) & 0xFF) * 3 / 4) << 8) | ((c & 0xFF) * 3 / 4);
+}
+// close: x, minimize: -, zoom: +
+sub draw_mark(var which: i32, var r: const ref Rect) {
+	var cx: i32 = r.x + r.w / 2;
+	var cy: i32 = r.y + r.h / 2;
+	var c: u32 = g_theme.button_mark;
+	g_painter.blend(true);
+	if (which == 0)
+		g_painter.line(cx - 3, cy - 3, cx + 3, cy + 3, c).line(cx + 3, cy - 3, cx - 3, cy + 3, c);
+	else if (which == 1)
+		g_painter.fill_rect(cx - 3, cy, 7, 1, c);
+	else
+		g_painter.fill_rect(cx - 3, cy, 7, 1, c).fill_rect(cx, cy - 3, 1, 7, c);
+	g_painter.blend(false);
+}
+
+// The top bar: the logo, the focused program's name, the clock.
+sub bar() -> Rect { return rect(0, 0, g_width, g_theme.bar_height); }
+sub draw_bar() {
+	var h: i32 = g_theme.bar_height;
+	g_painter.blend(true).fill_rect(0, 0, g_width, h, g_theme.bar_color).fill_rect(0, h - 1, g_width, 1, g_theme.bar_line).blend(false);
+	// The logo: a flame.
+	var lx: i32 = 16;
+	var ly: i32 = h / 2;
+	g_painter.fill_triangle(lx, ly - 9, lx - 6, ly + 2, lx + 6, ly + 2, g_theme.logo_outer)
+		.fill_ellipse(lx - 6, ly - 3, 13, 11, g_theme.logo_outer)
+		.fill_ellipse(lx - 3, ly + 1, 7, 6, g_theme.logo_inner);
+	var ty: i32 = (h - cast<i32>(g_font.line_height())) / 2;
+	var name: std::String = "Blaze";
+	var focused: i32 = index_of(g_focus);
+	if (focused >= 0) {
+		var c: Client* = client_of(window_at(focused).client);
+		if (c != null and c->name.len() > 0)
+			name = c->name;
+	}
+	g_painter.text(g_bold, 36, ty, name, g_theme.bar_text);
+	var cw: i32 = cast<i32>(g_font.width(g_clock));
+	g_painter.text(g_font, g_width - cw - 16, ty, g_clock, g_theme.bar_text);
+}
+
+inline sub cursor_rect(var x: i32, var y: i32) -> Rect { return rect(x, y, CURSOR_W, CURSOR_H); }
+
+// What changed, drawn into the back frame and shown.
+sub compose() {
+	if (g_damage.empty() and g_last_damage.empty())
+		return;
+	var passes: std::Vector<Rect>;
+	for (var i: u32 = 0; i < g_damage.size(); i++)
+		passes.push(g_damage[i]);
+	for (var i: u32 = 0; i < g_last_damage.size(); i++)
+		passes.push(g_last_damage[i]);
+	if (passes.size() > MAX_PASSES) {
+		var x0: i32 = g_width;
+		var y0: i32 = g_height;
+		var x1: i32 = 0;
+		var y1: i32 = 0;
+		for (var i: u32 = 0; i < passes.size(); i++) {
+			x0 = imin(x0, passes[i].x);
+			y0 = imin(y0, passes[i].y);
+			x1 = imax(x1, passes[i].x + passes[i].w);
+			y1 = imax(y1, passes[i].y + passes[i].h);
+		}
+		passes.clear();
+		passes.push(rect(x0, y0, x1 - x0, y1 - y0));
+	}
+	// The back frame is the one shown before the last present(): still on the screen until a redraw
+	// came since.
+	if (g_presented and std::video::vsync_count(g_screen.fd()) == g_presented_at)
+		g_screen.wait_vsync();
+	g_painter.begin(g_screen.back());
+	var cursor: Rect = cursor_rect(g_pointer_x, g_pointer_y);
+	var bar_rect: Rect = bar();
+	for (var p: u32 = 0; p < passes.size(); p++) {
+		var r: ref Rect = passes[p];
+		g_painter.clip(r.x, r.y, r.w, r.h);
+		g_painter.source(g_wallpaper).blit(r.x, r.y, r.w, r.h, r.x, r.y);
+		for (var i: u32 = 0; i < g_windows.size(); i++) {
+			var w: ref Win = *g_windows[i].get();
+			if (w.visible() and overlaps(w.extent(), r))
+				draw_window(cast<i32>(i));
+		}
+		if (overlaps(bar_rect, r))
+			draw_bar();
+		if (overlaps(cursor, r))
+			g_painter.draw(g_cursor, g_pointer_x, g_pointer_y, gfx::BlitMode.Alpha);
+	}
+	g_painter.no_clip();
+	g_painter.submit();
+	g_painter.wait();
+	g_screen.present(false);
+	g_presented_at = std::video::vsync_count(g_screen.fd());		// (after: a redraw in between only means a wait too many)
+	g_presented = true;
+	g_last_damage.clear();
+	for (var i: u32 = 0; i < g_damage.size(); i++)
+		g_last_damage.push(g_damage[i]);
+	g_damage.clear();
+	frame_shown();
+}

@@ -1,0 +1,276 @@
+name: libblaze
+section: library
+summary: Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+aliases: blaze-client
+see: blaze, blaze-protocol, libgfx, gfx::Painter, gfx::Font, std::ipc
+---
+
+# libblaze
+
+A program with windows on [[blaze]], DragonOS's desktop. The compositor owns the screen, the keyboard and the mouse; a program connects to it ([[blaze::Connection]]), makes windows ([[blaze::Window]]), draws each frame of one with a [[gfx::Painter]] in memory it shares with the compositor, and presents it; the compositor draws the title bar, the border and the shadow around it, and sends the program its events ([[blaze::Event]]): the keys while the window is focused, the mouse while it's over it (or a button pressed in it is held). Its package (`arc -i libblaze`) has `/lib/libblaze.drl` and `.dlib`, and brings libgfx.
+
+```ds
+#import("libblaze")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var app: blaze::Connection;
+    if (app.connect("Hello") != std::Ok)              // no desktop: blaze isn't running
+        return 1;
+    var win: blaze::Window;
+    win.create(app, "Hello", 320, 200);
+    var font: gfx::Font;
+    font.load_named("inter", 13);
+    var painter: gfx::Painter;
+    var e: blaze::Event;
+    var running: bool = true;
+    while (running) {
+        painter.begin(win.surface()).clear(gfx::rgb(36, 36, 40))
+               .text(font, 16, 16, "Hello", gfx::Colors.White);
+        win.present(painter);                         // on the screen at the next frame
+        if (app.next(e) != std::Ok or e.kind == blaze::EventKinds.Close)
+            running = false;                          // (each event: a frame again)
+    }
+    return 0;
+}
+```
+
+A window has two buffers: the program draws in one while the compositor shows the other, and [[blaze::Window::surface]] waits while the compositor still reads both (which keeps a program from drawing more frames than the screen shows). A program that moves things draws its next frame when `FrameDone` comes. The size is the compositor's: a resize or a maximize comes as `Configure`, and the next `surface()` has the new size. What the program and the compositor say to each other: [[blaze-protocol]].
+
+# Connection
+
+@ blaze::Connection: The connection to the compositor
+
+```ds
+struct Connection {
+    sub new();
+    sub del();
+};
+```
+
+Not copied. Its windows go before it (when it closes first, they are only forgotten).
+
+@ blaze::Connection::connect: To the compositor
+
+```ds
+sub connect(var name: const ref std::String) -> i32
+sub close()
+readonly inline sub connected() -> bool
+```
+
+To the compositor (the kernel name `"blaze"`: [[std::ipc]]), as the program `name` (at most `MaxAppName` bytes: the top bar shows the focused window's program). `Ok`, or an error: `NotFound` (no compositor runs), `NotSupported` (it speaks another version of the protocol), `BrokenPipe`.
+
+@ blaze::Connection::close: The connection closed
+
+See [[blaze::Connection::connect]]. The compositor takes the program's windows away.
+
+@ blaze::Connection::connected: Whether it is connected
+
+See [[blaze::Connection::connect]]. False also once the compositor has ended.
+
+@ blaze::Connection::next: The next event
+
+```ds
+sub next(var out: ref Event, var wait_ms: i32 = -1) -> i32
+sub flush() -> i32
+```
+
+The next event for any of the program's windows into `out`, waiting `wait_ms` for one (-1: as long as it takes, 0: not at all). `Ok`, `WouldBlock` (none came), or `BrokenPipe` (the compositor ended: the windows are gone). It sends the requests written so far first; `flush` does only that (the window calls do it when they need to).
+
+@ blaze::Connection::flush: The requests sent
+
+See [[blaze::Connection::next]].
+
+@ blaze::Connection::fd: Its channel's fd
+
+```ds
+readonly inline sub fd() -> i32
+```
+
+For [[std::ipc::poll]] with descriptors of the program's own (`Readable`: `next()` has an event). An event already read may wait in the connection: call `next(e, 0)` until `WouldBlock` before waiting again.
+
+@ blaze::Connection::screen_width: The screen's size
+
+```ds
+readonly inline sub screen_width() -> u32
+readonly inline sub screen_height() -> u32
+```
+
+@ blaze::Connection::screen_height: The screen's height
+
+See [[blaze::Connection::screen_width]].
+
+# Windows
+
+@ blaze::Window: A window on the desktop
+
+```ds
+struct Window {
+    sub new();
+    sub del();
+};
+```
+
+Its contents are what the program draws; the compositor draws the rest. Not copied.
+
+@ blaze::Window::create: A new window
+
+```ds
+sub create(var conn: ref Connection, var title: const ref std::String, var width: u32, var height: u32,
+           var flags: u32 = WindowFlags.Resizable, var min_width: u32 = 64, var min_height: u32 = 32) -> i32
+sub destroy()
+readonly inline sub valid() -> bool
+```
+
+A window whose contents are `width` x `height` (without the title bar; the compositor may make it smaller to fit the screen: `width()` and `height()` say), with `title` (at most `MaxTitle` bytes), `flags` ([[blaze::WindowFlags]]) and the smallest size it may be resized to. It is shown, on top and focused, with its first `present()`. `Ok`, or an error: `BrokenPipe` (no compositor), `InvalidArgument` (a side of 0 or over 4096), the compositor's (`TooMany`: 16 windows of a program, 64 in all). `destroy` takes it away.
+
+@ blaze::Window::destroy: The window gone
+
+See [[blaze::Window::create]].
+
+@ blaze::Window::valid: Whether it is a window
+
+See [[blaze::Window::create]].
+
+@ blaze::Window::surface: The surface to draw the next frame in
+
+```ds
+sub surface() -> ref gfx::Surface
+sub present(var painter: ref gfx::Painter) -> i32
+sub present(var painter: ref gfx::Painter, var x: i32, var y: i32, var w: u32, var h: u32) -> i32
+```
+
+`surface`: a buffer of `width()` x `height()` (`ARGB32`) that the compositor doesn't read now, made again when the size changed (the same one until `present()`); what it has is from two frames ago, so draw all of it. It waits while the compositor reads both buffers. An invalid surface: no compositor, or no memory. `present`: the painter's commands done ([[gfx::Painter::wait]]), the compositor shows that buffer at its next frame; with a rectangle (in the window), only that part changed (the compositor draws less). `Ok`, or an error (the painter's, `BrokenPipe`, `InvalidArgument`: no `surface()` before it).
+
+@ blaze::Window::present: What was drawn to the screen
+
+See [[blaze::Window::surface]].
+
+@ blaze::Window::width: Its size, state and focus
+
+```ds
+readonly inline sub width() -> u32
+readonly inline sub height() -> u32
+readonly inline sub state() -> u32
+readonly inline sub focused() -> bool
+readonly inline sub id() -> u32
+```
+
+The size its contents have now (the last `Configure`), its state ([[blaze::WindowStates]]), whether it has the keys, and its number (an event's `window`).
+
+@ blaze::Window::height: Its height
+
+See [[blaze::Window::width]].
+
+@ blaze::Window::state: Normal, maximized or minimized
+
+See [[blaze::Window::width]].
+
+@ blaze::Window::focused: Whether it has the keys
+
+See [[blaze::Window::width]].
+
+@ blaze::Window::id: Its number, in events
+
+See [[blaze::Window::width]].
+
+@ blaze::Window::set_title: Another title
+
+```ds
+sub set_title(var title: const ref std::String)
+sub set_state(var state: u32)
+```
+
+`set_state`: maximized, minimized or normal again ([[blaze::WindowStates]]); a `Configure` says the new size.
+
+@ blaze::Window::set_state: Maximized, minimized or normal
+
+See [[blaze::Window::set_title]].
+
+@ blaze::WindowFlags: How a window is
+
+| | |
+|---|---|
+| `Resizable` (1) | the user may resize and maximize it |
+| `NoDecorations` (2) | no title bar or border (a splash, a popup) |
+
+@ blaze::WindowStates: Normal, maximized, minimized
+
+| | |
+|---|---|
+| `Normal` (0) | |
+| `Maximized` (1) | all of the screen below the top bar |
+| `Minimized` (2) | not shown (Alt+Tab brings it back) |
+
+# Events
+
+@ blaze::Event: What happened to a window
+
+```ds
+struct Event {
+    var kind: u32;          // EventKinds
+    var window: u32;        // the window's id()
+    var input: u32;         // Key, Mouse: std::InputKinds
+    var code: u32;          // the key, the character, the button, the buttons held, the wheel
+    var modifiers: u32;     // std::KeyModifiers
+    var x: i32;             // Mouse, Enter: in the window
+    var y: i32;
+    var width: u32;         // Configure
+    var height: u32;
+    var state: u32;         // Configure: WindowStates
+    var focused: bool;      // Focus
+};
+```
+
+`input`, `code` and `modifiers` are as [[std::read_input]]'s ([[std::InputEvent]]); a mouse event's `x` and `y` are the window's pixels (outside it, negative too, while a button pressed in it is held).
+
+@ blaze::EventKinds: The events
+
+| | |
+|---|---|
+| `Configure` (1) | the window's size and state changed: `width`, `height`, `state` (draw it again) |
+| `Close` (2) | the user asked it to close (its button, Alt+F4): the program decides |
+| `Focus` (3) | it has the keys now, or not any more (`focused`) |
+| `Key` (4) | a key: `input` `KeyPressed`, `KeyReleased` or `Text` (the character in `code`) |
+| `Mouse` (5) | the mouse: `input` `MousePressed`, `MouseReleased`, `MouseMoved`, `MouseWheel` |
+| `Enter` (6) | the pointer came over it (`x`, `y`) |
+| `Leave` (7) | it left |
+| `FrameDone` (8) | the last `present()` is on the screen: time for the next frame |
+| `Error` (9) | the compositor refused a request: `code` (the error), `input` (the request) |
+
+@ blaze::Event::has: Its modifiers, buttons and keys
+
+```ds
+readonly inline sub has(var modifiers: u32) -> bool
+readonly inline sub is_down(var button: u32) -> bool
+readonly inline sub wheel_steps() -> i32
+readonly inline sub is_press(var button: u32) -> bool
+readonly inline sub is_release(var button: u32) -> bool
+readonly inline sub is_text() -> bool
+readonly inline sub is_key(var code: u32) -> bool
+```
+
+`has`: one of these modifiers held ([[std::KeyModifiers]]). `is_down`: a `MouseMoved`'s button held. `wheel_steps`: a `MouseWheel`'s, up above 0. `is_press`, `is_release`: that button pressed, released. `is_text`: a character typed (`code`). `is_key`: that key pressed ([[std::data::KeyCodes]]).
+
+@ blaze::Event::is_down: A button held while it moved
+
+See [[blaze::Event::has]].
+
+@ blaze::Event::wheel_steps: How far the wheel turned
+
+See [[blaze::Event::has]].
+
+@ blaze::Event::is_press: A button pressed
+
+See [[blaze::Event::has]].
+
+@ blaze::Event::is_release: A button released
+
+See [[blaze::Event::has]].
+
+@ blaze::Event::is_text: A character typed
+
+See [[blaze::Event::has]].
+
+@ blaze::Event::is_key: A key pressed
+
+See [[blaze::Event::has]].

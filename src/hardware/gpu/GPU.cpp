@@ -71,6 +71,7 @@ namespace dragon
 						case tCommands::CopyRect: return 7;
 						case tCommands::Text: return 7;
 						case tCommands::TextGrid: return 9;
+						case tCommands::GlyphRun: return 6;
 						default: return 0;		// unknown
 					}
 				}
@@ -783,6 +784,43 @@ namespace dragon
 							break;
 						const u32 count = std::min(w(6), bytes - 28);
 						drawText(ctx, font, s(1), s(2), w(3), w(4), (flags & tFlags::NoBackground) != 0, s(5), m_command.data() + 28, count);
+						break;
+					}
+					case tCommands::GlyphRun:
+					{
+						// The font block: a header of 12 words, its glyphs' table, its atlas (one byte of
+						// coverage a pixel). Checked whole, as the context's map allows it.
+						const u8* h = access(w(1), GlyphFontHeaderBytes, false);
+						if (h == nullptr)
+						{
+							fail(tErrors::NoAccess);
+							break;
+						}
+						tGlyphFont font;
+						font.first = get32(h + 20);
+						font.count = get32(h + 24);
+						font.atlasWidth = get32(h + 28);
+						font.atlasHeight = get32(h + 32);
+						const u32 tableOffset = get32(h + 36), atlasOffset = get32(h + 40);
+						const u64 tableEnd = static_cast<u64>(tableOffset) + static_cast<u64>(font.count) * GlyphEntryBytes;
+						const u64 atlasEnd = static_cast<u64>(atlasOffset) + static_cast<u64>(font.atlasWidth) * font.atlasHeight;
+						if (get32(h) != GlyphFontMagic || get32(h + 4) != 1 || font.count == 0 || font.first + font.count > 256
+							|| font.atlasWidth == 0 || font.atlasHeight == 0 || font.atlasWidth > MaxGlyphAtlasSide || font.atlasHeight > MaxGlyphAtlasSide
+							|| tableOffset < GlyphFontHeaderBytes || atlasOffset < GlyphFontHeaderBytes)
+						{
+							fail(tErrors::BadFont);
+							break;
+						}
+						const u8* block = access(w(1), static_cast<u32>(std::max(tableEnd, atlasEnd)), false);
+						if (block == nullptr)
+						{
+							fail(tErrors::NoAccess);
+							break;
+						}
+						font.table = block + tableOffset;
+						font.atlas = block + atlasOffset;
+						const u32 count = std::min(w(5), bytes - 24);
+						drawGlyphs(ctx, font, s(2), s(3), w(4), m_command.data() + 24, count);
 						break;
 					}
 					case tCommands::TextGrid:

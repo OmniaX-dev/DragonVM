@@ -1,0 +1,120 @@
+name: gfx::Font
+section: library
+summary: libgfx's smooth text: a font at one size (dtools font makes it), drawn by the GPU with Painter::text
+aliases: gfx-font, smooth-text
+see: gfx::Painter, font-inter, libgfx, std::gpu
+---
+
+# gfx::Font
+
+```ds
+struct Font {
+    sub new();
+};
+```
+
+A font at one size in memory: its glyphs' coverage (0 to 255 a pixel) in an atlas, with each glyph's width and where it goes, as the GPU's `GlyphRun` command draws them ([[std::gpu]]). The text is smooth (the edges blended over what is there) and each character has its own width, where [[gfx::Painter::text]]'s screen font is a grid of cells of one color. The characters are Latin-1 (32 to 255). Not copied: pass it by ref, and keep it while a Painter may draw with it (until [[gfx::Painter::wait]]).
+
+```ds
+var font: gfx::Font;
+if (font.load_named("inter", 13) < 0)            // /share/fonts/inter-13.dft
+    return 1;
+var w: u32 = font.width("Save");
+painter.fill_rect(10, 10, cast<i32>(w) + 16, 24, gfx::rgb(60, 60, 70))
+       .text(font, 18, 14, "Save", gfx::Colors.White)
+       .submit();
+```
+
+`dtools font <font file> <pixels> <out.dft> [--face <n>]` makes one on the host from a TrueType or OpenType font. DragonOS's are in `/share/fonts` ([[font-inter]]).
+
+@ gfx::Font::load: The font file at a path
+
+```ds
+sub load(var path: const ref std::String) -> i32
+sub load_named(var name: const ref std::String, var size: u32) -> i32
+sub clear()
+readonly inline sub valid() -> bool
+```
+
+`Ok`, or the file's error, `InvalidArgument` (not a font file, or a broken one), `NoMemory`; then the font isn't `valid()`. `load_named("inter", 13)` is `load("/share/fonts/inter-13.dft")` ([[gfx::FontsFolder]]). `clear` frees it.
+
+@ gfx::Font::load_named: The font of a name and size in /share/fonts
+
+See [[gfx::Font::load]].
+
+@ gfx::Font::clear: Frees the font
+
+See [[gfx::Font::load]].
+
+@ gfx::Font::valid: Whether a font is loaded
+
+See [[gfx::Font::load]].
+
+@ gfx::Font::size: Its size and lines
+
+```ds
+readonly inline sub size() -> u32
+readonly inline sub line_height() -> u32
+readonly inline sub ascent() -> u32
+readonly inline sub descent() -> u32
+```
+
+The size in pixels (as `dtools font` was given it), the distance between two lines' baselines, and how far the glyphs go above the baseline and below it at most. [[gfx::Painter::text]] with a font puts the baseline `ascent()` below its `y`.
+
+@ gfx::Font::line_height: From a line's baseline to the next one's
+
+See [[gfx::Font::size]].
+
+@ gfx::Font::ascent: How far the glyphs go above the baseline
+
+See [[gfx::Font::size]].
+
+@ gfx::Font::descent: How far the glyphs go below the baseline
+
+See [[gfx::Font::size]].
+
+@ gfx::Font::width: How wide a text is drawn
+
+```ds
+readonly sub width(var text: const ref std::String) -> u32
+readonly sub fit(var text: const ref std::String, var width: u32) -> u32
+readonly sub advance(var c: u8) -> u32
+```
+
+`width`: how wide `text` is drawn on one line. `fit`: how many of its first characters fit in `width` pixels (to cut a title). `advance`: how far the pen moves for `c` (0: not in the font, which draws nothing for it).
+
+@ gfx::Font::fit: How many characters fit in a width
+
+See [[gfx::Font::width]].
+
+@ gfx::Font::advance: How far the pen moves for a character
+
+See [[gfx::Font::width]].
+
+@ gfx::Font::address: Where the GPU reads it
+
+```ds
+readonly inline sub address() -> u32
+```
+
+The font block's address, for a `GlyphRun` command in a list of the program's own ([[std::gpu]]).
+
+# The file
+
+The file is the block the GPU reads, in big-endian words: a header of 12 words (`"DFNT"`, version 1, the size, the line height, the ascent, the first character, how many, the atlas's width and height, the table's offset, the atlas's offset, the descent), then 3 words a character (`x << 16 | y` in the atlas; `w << 24 | h << 16 | advance << 8`; `left << 16 | top`, 16 bits signed each: from the pen, and above the baseline), then the atlas, a byte a pixel.
+
+@ gfx::FontMagic: A font file's first word, "DFNT"
+
+See [[gfx::Font]].
+
+@ gfx::FontHeaderBytes: A font file's header, 48 bytes
+
+See [[gfx::Font]].
+
+@ gfx::FontEntryBytes: A glyph's entry in a font file, 12 bytes
+
+See [[gfx::Font]].
+
+@ gfx::FontsFolder: Where DragonOS's fonts are, /share/fonts
+
+See [[gfx::Font::load]] and [[font-inter]].

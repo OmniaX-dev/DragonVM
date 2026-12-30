@@ -1,0 +1,41 @@
+// The look: every color and size the compositor draws with, in one place (a theme file can fill it
+// later). The default is dark.
+struct Theme {
+	// The desktop
+	var wallpaper_top: u32 = 0xFF1B2440;
+	var wallpaper_bottom: u32 = 0xFF3A1F3D;
+	// The top bar
+	var bar_height: i32 = 26;
+	var bar_color: u32 = 0xD8161618;			// over the wallpaper
+	var bar_line: u32 = 0x30FFFFFF;
+	var bar_text: u32 = 0xFFE8E8EA;
+	var bar_dim_text: u32 = 0xFFB0B0B6;
+	var logo_outer: u32 = 0xFFFF6B2C;
+	var logo_inner: u32 = 0xFFFFC34D;
+	// Windows
+	var title_height: i32 = 30;
+	var corner: i32 = 9;						// the title bar's rounded corners
+	var title_active: u32 = 0xFF2C2C30;
+	var title_inactive: u32 = 0xFF242427;
+	var title_text: u32 = 0xFFE6E6E9;
+	var title_dim_text: u32 = 0xFF85858C;
+	var border: u32 = 0xFF4A4A50;
+	var border_inactive: u32 = 0xFF38383D;
+	var window_background: u32 = 0xFF1E1E21;	// where a window hasn't drawn (yet, or while it's resized)
+	var shadow: u32 = 0x60000000;				// all the layers together
+	var shadow_size: i32 = 14;
+	var shadow_inactive_size: i32 = 8;
+	var resize_margin: i32 = 6;					// outside the border: the edges that resize
+	// The buttons (left, as traffic lights)
+	var button_size: i32 = 12;
+	var button_gap: i32 = 8;
+	var button_left: i32 = 12;					// from the window's left to the first one
+	var close_color: u32 = 0xFFFF5F57;
+	var minimize_color: u32 = 0xFFFEBC2E;
+	var zoom_color: u32 = 0xFF28C840;
+	var button_inactive: u32 = 0xFF4C4C52;
+	var button_mark: u32 = 0xA0000000;			// the signs on them while the pointer is over them
+	// The pointer
+	var cursor_fill: u32 = 0xFFFFFFFF;
+	var cursor_edge: u32 = 0xFF000000;
+};

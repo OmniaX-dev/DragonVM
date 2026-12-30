@@ -36,6 +36,7 @@ namespace dragon
 			static i32 tool_shader_dis(int argc, char** argv);
 			static i32 tool_image(int argc, char** argv);
 			static i32 tool_image_info(int argc, char** argv);
+			static i32 tool_font(int argc, char** argv);
 			static i32 tool_bios_flash(int argc, char** argv);
 			static i32 tool_man_index(int argc, char** argv);
 			static i32 tool_man_check(int argc, char** argv);

@@ -4506,7 +4506,7 @@ Four more registers say which GPU it is. They're read only, and they're 0 on a m
 | Offset | Name | | |
 |---|---|---|---|
 | `0xD0` | `Id` | R | `0x47505530`, "GPU0": there is a GPU, and the registers above are its |
-| `0xD4` | `Version` | R | 4: the commands below. 3 had no `TextGrid` (`0x31`); 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
+| `0xD4` | `Version` | R | 5: the commands below. 4 had no `GlyphRun` (`0x32`); 3 had no `TextGrid` (`0x31`); 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
 | `0xD8` | `MaxSize` | R | `width << 16 \| height`: the largest screen, `0x04000300` (1024 × 768) |
 | `0xDC` | `PreferredSize` | R | `width << 16 \| height`: the size the machine file asks for (`display.gpu.width` and `height`, 640 × 480 if it doesn't say) |
 
@@ -4592,6 +4592,7 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x23` | `StretchBlit` | 11 | sx, sy, sw, sh, dx, dy, dw, dh, mode `\| sampler << 8`, key: the source's rectangle made dw × dh, read through the [sampler](#vm-gpu/textures-triangles-and-depth). sw or sh below 0: flipped (from sx the other way) |
 | `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
 | `0x31` | `TextGrid` | 9 | cells, columns, rows, pitch (0: columns × 4), x, y, palette (0: `PaletteAddr`'s), first row: a grid of text cells (a terminal's screen), each a cell of the font, from x, y. A cell is 4 bytes in memory: the character, the foreground and the background (palette numbers; on an `Indexed8` target the numbers themselves), 0, as a [text frame's](#os-ioctl/dev-video) cell (`PresentFrame`). The rows are `pitch` bytes apart, and a ring: the picture's row r is the cells' row (first row + r) % rows. At most 4096 columns and rows; a pitch below a row, `BadSurface`; cells or a palette not in reach, `NoAccess` |
+| `0x32` | `GlyphRun` | 6 and more | font, x, y (the baseline), color, count, then the characters (4 to a word, as `Text`'s): smooth text in a font of the program's, its glyphs blended by their coverage. `font` is the address of a font block (a `.dft` file as it is: `dtools font` makes them). On `Indexed8`: the color's number where a glyph covers half or more. A block that isn't one (its magic, version, sizes), `BadFont`; not in reach, `NoAccess` |
 | `0x40` | `Dispatch` | 4 | groups x, y, z: the compute shader, a lane for each of its groups' threads |
 | `0x41` | `DrawTriangles` | 5 | vertices, instances, index buffer (a slot of the buffer table; `0xFFFFFFFF`: none), its byte offset: the vertex and fragment shaders' triangles |
 
@@ -4615,6 +4616,8 @@ The pixels are those whose **centers** are inside the shape, the way 3D cards de
 
 A font is an `Indexed8` sheet of 16 × 16 cells, character 0 at the top left, 16 to a row, so its pitch is 16 × cell width. A byte that isn't 0 is ink. The screen's font (`SetFont` address 0) is the text modes' own, 11 × 26.
 
+`GlyphRun`'s fonts are of another kind, a font block in the program's memory, big-endian words: a header of 48 bytes (the magic `0x44464E54`, "DFNT"; version 1; the pixel size; the line height; the ascent; the first character; how many; the atlas's width and height, at most 4096; the table's offset and the atlas's, from the block's start; the descent), then the table, 3 words a character (its place in the atlas, `x << 16 | y`; its size and advance, `w << 24 | h << 16 | advance << 8`; where it's drawn from the pen, `left << 16 | top`, each signed 16 bits, top above the baseline), then the atlas: a byte of coverage a pixel (0 nothing, 255 all), row after row. A character outside the table, or of size 0, only moves the pen by its advance (none outside). `dtools font` makes such a file from a TrueType or OpenType font, and libgfx's [`gfx::Font`](#lib-gfx/smooth-text) loads it as it is.
+
 ## Errors
 
 When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffset` the start of the ring's command (for a command in a list: the `Call`'s). The context's status word gets it too, with the offset in the list. The commands after it still run, unless the error is in the ring itself (a `Truncated` list: the rest of that list is dropped).
@@ -4627,7 +4630,7 @@ When a command fails, `Status` gets bit 1, `ErrorCode` the reason and `ErrorOffs
 | 4 | `BadSurface` | A target or a source that isn't all in RAM, or with a bad size, pitch or format: nothing is drawn |
 | 5 | `TooShort` | Fewer words than the command's arguments: skipped |
 | 6 | `Unsupported` | Formats that can't be mixed so |
-| 7 | `BadFont` | The font isn't all in RAM, or has cells of size 0 |
+| 7 | `BadFont` | The font isn't all in RAM, or has cells of size 0; `GlyphRun`: the block isn't a font (its magic, version or sizes) |
 | 8 | `Privileged` | `Fence`, `Flip` or `SetContext` in a list: skipped |
 | 9 | `NoAccess` | Memory the context's map doesn't allow that way (or not in RAM) |
 | 10 | `CallTooDeep` | A `Call` more than 4 lists deep: skipped |
@@ -5924,6 +5927,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `image-info <picture>` | Prints the picture's width and height |
 | `bios-flash <image> --rom <bios file> [--no-screen] [--backup <file>]` | Stages a BIOS for a machine, which [flashes it](#vm-boot/flashing-the-bios) when it starts or is reset again. `--status` (exit code 0 if one is waiting, 1 if not), `--cancel`, `--quiet` |
 | `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
+| `font <font file> <pixel size> <out.dft> [--face <n>]` | A TrueType or OpenType font (a `.ttf`, `.otf`, or a collection's face n) at one size, as a [font block](#vm-gpu/fonts) for the GPU's `GlyphRun`: Latin-1's characters 32 to 255, each cropped to its ink, with light hinting. libgfx's [`gfx::Font`](#lib-gfx/smooth-text) loads it; the package font-inter has Inter's |
 | `man-check <pages folder>... [--cover <library.dlib>]...` | Checks the [man pages](#os-list/man) of these packages together: the format, that every `[[link]]` and `see:` leads to a page (and its place), and that each name is there once. `--cover`: and that every public name of the library is a page, an alias or an entry of them; it lists those that aren't. The build runs it over every package, with `--cover` for each library ([see Man pages](#arc-make/man-pages)) |
 | `dlib-interface <library.dlib>` | Prints a library's interface: what it declares for the programs that `#import` it, as DScript |
 | `man-index <pages folder> [<out folder>] [--package <name>]` | Checks a package's pages and writes their `index` next to them (or, with copies of them, in the out folder). Only written when it changes. The package's name is the one in the `package.txt` next to the folder |
@@ -7766,6 +7770,8 @@ while (running) {
 | `/bin/dcdemo` | What [dcurses](#dcurses) has: every widget, the themes, the mouse. `dcdemo paper` starts with another theme |
 | `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
 | `/bin/compbench` | What a graphical desktop's frames would cost on this machine: one process plays the compositor (a wallpaper, six windows with shadows and title bars, a terminal's text, a cursor, all drawn by the [GPU](#lib-gfx)) and prints the milliseconds a frame (the CPU's list, the GPU, the whole frame, at the screen rate too), then the cycles of a system call, a pipe's message and a CPU copy of a window, and the GPU's commands one at a time. `-s`: 640 x 480; `-o <file>`; `-f <frames>`. Not on a new system: `sudo arc -i compbench` |
+| `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
+| `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus. Esc closes a window |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 
@@ -11779,7 +11785,7 @@ text = none                       the program's own color
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-gfx" data-group="libgfx" data-title="Pixels on the screen">
-libgfx gives a program the screen as pixels, drawn by the video card's [GPU](#vm-gpu): rectangles, lines, ellipses, triangles, copies with a color key or alpha, and text, each one command however many pixels it covers, and batches of rectangles or sprites, one command for all of them. Then [textures](#lib-gfx/textures-and-triangles): copies made larger or smaller, triangles with their corners' colors and a texture mixed across them, a depth test; [pictures](#lib-gfx/pictures) from QOI files; and the GPU's own programs, [shaders](#lib-gfx/shaders), written in DScript. Its package (`arc -i libgfx`) has `/lib/libgfx.drl` and `.dlib`; it needs kernel 0.12.0 and a machine with a GPU (`display.gpu.enabled`, the default). [gfxdemo](#os-list) shows all of it.
+libgfx gives a program the screen as pixels, drawn by the video card's [GPU](#vm-gpu): rectangles, lines, ellipses, triangles, copies with a color key or alpha, and text (the screen's font, or [smooth](#lib-gfx/smooth-text) in fonts of their own), each one command however many pixels it covers, and batches of rectangles or sprites, one command for all of them. Then [textures](#lib-gfx/textures-and-triangles): copies made larger or smaller, triangles with their corners' colors and a texture mixed across them, a depth test; [pictures](#lib-gfx/pictures) from QOI files; and the GPU's own programs, [shaders](#lib-gfx/shaders), written in DScript. Its package (`arc -i libgfx`) has `/lib/libgfx.drl` and `.dlib`; it needs kernel 0.12.0 and a machine with a GPU (`display.gpu.enabled`, the default). [gfxdemo](#os-list) shows all of it.
 
 ```ds
 #import("libgfx")
@@ -11810,6 +11816,7 @@ Pixels in the program's memory (its own pages), which the CPU reads and writes a
 | | |
 |---|---|
 | `create(width, height, format = ARGB32)` | Cleared to 0. `gfx::Format.ARGB32` (a word, `0xAARRGGBB`) or `Indexed8` (a byte, a palette's number); `Depth16` (2 bytes, 0 near to `0xFFFF` far) is a [depth surface](#lib-gfx/textures-and-triangles) |
+| `wrap(address, width, height, pitch = 0, format = ARGB32)` | Pixels that aren't the surface's own: a [shared memory](#os-ipc) object's (a [blaze](#lib-blaze) window's buffer), a buffer of the program's. `destroy()` only forgets them |
 | `destroy()` | Its memory back (also when it's destroyed). The kernel waits for the GPU first |
 | `width()`, `height()`, `format()`, `pitch()`, `address()`, `size()`, `valid()` | |
 | `set_pixel(x, y, color)`, `get_pixel(x, y)`, `row(y)`, `fill(color)` | By the CPU: wait for the GPU (`Painter::wait`) before reading what it drew |
@@ -11830,6 +11837,7 @@ Collects commands and sends them with `submit()`. Each sub returns the painter, 
 | `draw(surface, x, y, mode = Copy, key = 0)` | All of it |
 | `copy_rect(sx, sy, w, h, dx, dy)` | Within the target (a scroll) |
 | `text(x, y, str, fg, bg = 0, scale = 1, background = false)` | One line, the screen's font (11 × 26, `gfx::FontWidth`, `FontHeight`) or `font(sheet, cell_width, cell_height)`: an `Indexed8` sheet of 16 × 16 cells. `text_width(chars)`, `text_height()` |
+| `text(font, x, y, str, color)`, `glyphs(font, x, baseline, str, color)` | Smooth text in a [`gfx::Font`](#lib-gfx/smooth-text), its top left at x, y (or its baseline at y): each glyph its own width, its edges blended, the color's alpha too. GPU version 5 |
 | `text_grid(x, y, cells, columns, rows, first_row = 0, background = true)`, `text_grid(x, y, cells, columns, rows, palette, …)` | A grid of text cells in one command (a terminal's screen): `cells` a `Vector<u32>` of `gfx::text_cell(c, fg, bg)` (palette numbers), row by row; the screen's palette or `palette`'s 256 colors; `first_row` the one at the top (the rows are a ring: a scroll). `grid_width(columns)`, `grid_height(rows)`. GPU version 4 |
 | `fill_rects(batch)`, `blits(batch)` | All of a `RectBatch`'s rectangles, all of a `SpriteBatch`'s copies: one command each. See [Batches](#lib-gfx/batches) |
 | `surfaces(table)`, `begin_at(i)`, `source_at(i)` | The `SurfaceTable` that numbers mean; its surface `i` as the target, as the source |
@@ -11882,6 +11890,26 @@ p.source(tiles).sampler(gfx::Sampler.Bilinear | gfx::Sampler.Repeat).triangle(a,
 
 With a **depth surface** (`Format.Depth16`, as large as the target) and `depth_test(true)`, a pixel of a triangle is drawn only where it's nearer than what's there, and its z is kept: shapes hide each other whatever their order. `clear_depth()` before each frame.
 
+## Smooth text
+
+A `gfx::Font` is a font at one size, as the GPU's [`GlyphRun`](#vm-gpu/fonts) draws it: every glyph its own width, its pixels' coverage in 256 steps, so its edges are blended into what's below. `dtools font` makes one (a `.dft` file) from a TrueType or OpenType font on the host; DragonOS has Inter's in `/share/fonts` (the package font-inter: `inter-11`, `-13`, `-15`, `-20`, `inter-semibold-13`, `-15`). The characters are Latin-1, 32 to 255.
+
+| | |
+|---|---|
+| `load(path)`, `load_named(name, size)` | The file, read whole (a few tens of KiB); `load_named("inter", 13)` is `/share/fonts/inter-13.dft` (`gfx::FontsFolder`). `InvalidArgument`: not a font; the file's errors |
+| `size()`, `line_height()`, `ascent()`, `descent()` | In pixels: the line's height, and how far the glyphs go above the baseline and below it |
+| `width(text)`, `advance(c)` | How wide text is drawn, a character's advance (0 outside the font) |
+| `fit(text, width)` | How many of text's first characters fit in width: where to cut it ("..." after) |
+| `valid()`, `clear()`, `address()` | `address()`: the block, for `GlyphRun` itself |
+
+```ds
+var font: gfx::Font;
+if (font.load_named("inter", 15) != std::Ok)
+    return 1;
+var title: std::String = "Hello from Blaze";
+p.blend(true).text(font, (screen.width() - font.width(title)) / 2, 40, title, gfx::rgb(235, 235, 240));
+```
+
 ## Pictures
 
 `gfx::load_image(path, surface)` reads a QOI file (the "Quite OK Image" format: lossless, about as small as PNG, a few operations a pixel to decode, so a 256 × 256 picture takes a fraction of a second at 12 MHz) into an `ARGB32` surface of its size. An error: the file's, `InvalidArgument` (not a QOI file, or a broken one), `NoMemory`; the surface is then empty. `decode_qoi(bytes, surface)` does the same from memory. `dtools image picture.png picture.qoi` makes one on the host, from a PNG, JPEG, BMP or anything SDL_image reads: put it in a package with `install:`. For the other formats in a running program, [libimg](#lib-img) has the host read and write them.
@@ -11929,6 +11957,70 @@ p.wait();                                           // counter[0]: the bright pi
 ::: Under it
 libgfx is a thin layer over [/dev/video's pixel commands](#os-ioctl/pixels): a `Surface` is pages from `AllocPages`, `Painter::submit` is `std::video::draw` with the [GPU's commands](#vm-gpu/commands) as words (`std::gpu`), the batches are `FillRectList` and `BlitList`, and `Screen::present` is `present_pixels` with `PixelFlags.Flip`, then `wait_draw` and `wait_vsync`. A program can use those itself, as `tests/dragonos/pixels.ds` does to check what the GPU refuses.
 :::
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="lib-blaze" data-group="libblaze" data-title="Windows on the desktop: Blaze">
+Blaze is DragonOS's desktop: `/bin/blaze` is the compositor and the window manager in one process, as a Wayland compositor is. It takes the [pixel mode](#lib-gfx), the keyboard and the mouse, and shows programs' windows, each with a title bar, a border and a shadow, over a wallpaper, with a bar at the top (the focused window's program and the clock) and the pointer over everything. libblaze is what a program uses to have windows there: its package (`arc -i libblaze`) has `/lib/libblaze.drl` and `.dlib`, and brings libgfx; it needs kernel 0.15.0, whose [channels and shared memory](#os-ipc) carry it all.
+
+```ds
+#import("libblaze")
+
+var app: blaze::Connection;
+if (app.connect("Hello") != std::Ok)              // NotFound: blaze isn't running
+    return 1;
+var win: blaze::Window;
+win.create(app, "Hello", 320, 200);               // the contents' size: blaze draws the rest
+var font: gfx::Font;
+font.load_named("inter", 13);
+var painter: gfx::Painter;
+var e: blaze::Event;
+var running: bool = true;
+while (running) {
+    painter.begin(win.surface()).clear(gfx::rgb(36, 36, 40)).blend(true)
+           .text(font, 16, 16, "Hello", gfx::Colors.White);
+    win.present(painter);                         // shown at blaze's next frame
+    if (app.next(e) != std::Ok or e.kind == blaze::EventKinds.Close)
+        running = false;
+}
+```
+
+## The desktop
+
+`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
+
+| | |
+|---|---|
+| a click in a window | focuses it and puts it on top (the click goes to the program too) |
+| the title bar, dragged | moves the window; a maximized one gets its old size back |
+| an edge or a corner, dragged | resizes it, if the program allows it (`WindowFlags.Resizable`): the program draws each new size |
+| the buttons, on the left | red: asks the program to close the window; yellow: minimizes it; green: maximizes it to the screen below the bar, or back. Their signs show while the pointer is over them; gray on a window that isn't focused |
+| Alt+Tab, Alt+F4 | the next window on top (a minimized one too); asks the focused one to close |
+| Ctrl+Alt+Backspace | blaze ends: its programs see the connection end, the text screen is back |
+
+The keys go to the focused window, the mouse to the one under it (or to the one a button was pressed in, until it's released), in the window's own coordinates. The fonts are the package font-inter's (`gfx::Font`, [smooth text](#lib-gfx/smooth-text)).
+
+## A program's windows
+
+| | |
+|---|---|
+| `Connection::connect(name)`, `close()`, `connected()` | To blaze, as the program `name` (the bar shows it). `NotFound`: no blaze; `NotSupported`: another version of the protocol |
+| `Connection::next(event, wait_ms = -1)` | The next event of any of its windows: `Ok`, `WouldBlock` (none in time), `BrokenPipe` (blaze ended). `fd()`: its channel, to [`poll`](#os-ipc) with others |
+| `screen_width()`, `screen_height()` | |
+| `Window::create(conn, title, width, height, flags = Resizable, min_width = 64, min_height = 32)` | A window of that size inside (made smaller if the screen is). It's shown, on top and focused, with its first `present()`. `TooMany`: 16 of a program, 64 in all |
+| `surface()` | The buffer to draw the next frame in, `width()` x `height()`, `ARGB32`; the same one until `present()`. What it has is from two frames ago: draw all of it |
+| `present(painter[, x, y, w, h])` | The painter's commands done, then that buffer to the screen at blaze's next frame; a rectangle: only that part changed |
+| `width()`, `height()`, `state()`, `focused()`, `id()` | As blaze last said |
+| `set_title(title)`, `set_state(state)`, `destroy()` | `WindowStates.Normal`, `Maximized`, `Minimized` |
+
+An `Event` has its `kind` (`EventKinds`) and `window`: `Configure` (a new `width`, `height`, `state`: the next `surface()` has that size), `Close` (the user asked), `Focus` (`focused`), `Key` and `Mouse` (`input`, `code`, `modifiers` as [std::read_input](#std-input)'s, `x`, `y`; `is_key(code)`, `is_text()`, `is_press(button)`, `is_release(button)`, `is_down(button)`, `wheel_steps()`), `Enter` and `Leave`, `FrameDone` (its last frame is on the screen: a program that moves things draws the next one then), `Error`.
+
+## How it works
+
+A window's contents are [shared memory](#os-ipc): the program makes two buffers, gives blaze their descriptors over the channel, draws a frame in one with the GPU and commits it; blaze maps them read-only and copies the committed one to the screen with the GPU. When a newer one is shown the older is the program's again (`Release`), so the program draws in one while blaze shows the other, and never more frames than the screen shows. The size is blaze's to say (`Configure`): while a window is resized, the program draws each size the pointer comes to, a frame at a time, and blaze shows the last one it has until the new one comes.
+
+The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello`, `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`; the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code). `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
+
+A program that ends without a word loses its windows; blaze goes on. One that sends what blaze refuses gets an `Error` and stays connected.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">

@@ -357,6 +357,19 @@ readonly inline sub text_height(var scale: u32 = 1) -> u32
 
 At `x`, `y` (its top left), each character `scale` times its size (1 to 16), on `bg` with `background` (false: only the ink). `text_width`: how wide `text()` draws `chars` characters.
 
+With a [[gfx::Font]]: smooth text, each character its own width.
+
+```ds
+sub text(var font: const ref Font, var x: i32, var y: i32, var str: const ref std::String, var color: u32) -> ref Painter
+sub glyphs(var font: const ref Font, var x: i32, var baseline: i32, var str: const ref std::String, var color: u32) -> ref Painter
+```
+
+`text` puts the text's top (the font's ascent) at `y`, `glyphs` its baseline. Each pixel of a glyph is `color` with its alpha times the glyph's coverage there, blended over what is there (with or without `blend(true)`); on an `Indexed8` target, `color`'s number where a glyph covers at least half the pixel. Characters the font doesn't have are left out. The GPU reads the font when it runs the list: keep it until [[gfx::Painter::wait]]. It needs a GPU of version 5 ([[std::gpu]] `Version`): an older one refuses it (`UnknownCommand`, from `wait()`). [[gfx::Font::width]] says how wide it is.
+
+@ gfx::Painter::glyphs: Smooth text from its baseline
+
+See [[gfx::Painter::text]].
+
 @ gfx::Painter::text_width: How wide text() draws
 
 See [[gfx::Painter::text]].

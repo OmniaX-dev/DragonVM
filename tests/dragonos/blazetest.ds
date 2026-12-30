@@ -1,0 +1,225 @@
+// Blaze (the compositor) and libblaze in the running DragonOS: run_tests.sh puts this program in
+// /home/test/blazetest.drx, and wingsh's config.w runs it. It starts /bin/blaze in the foreground and is
+// its client: the protocol's answers (Welcome, Configure, Focus, FrameDone, the buffers given back),
+// the states, what it refuses, a second blaze, a client that dies, blaze's end.
+//     blazetest            every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+//     blazetest client     connects, shows a window, ends without closing anything
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+
+var g_app: blaze::Connection;
+var g_painter: gfx::Painter;
+// Events that came while waiting for another kind: kept for the next waits.
+var g_seen: std::Vector<blaze::Event>;
+
+// The next event of kind for window (0: any), within ms; false if none came. Others are kept.
+sub wait_for(var kind: u32, var window: u32, var ms: u32, var out: ref blaze::Event) -> bool {
+	for (var i: u32 = 0; i < g_seen.size(); i++)
+		if (g_seen[i].kind == kind and (window == 0 or g_seen[i].window == window)) {
+			out = g_seen[i];
+			g_seen.erase(i);
+			return true;
+		}
+	var start: u32 = std::time::millis();
+	while (std::time::millis() - start < ms) {
+		var e: blaze::Event;
+		var r: i32 = g_app.next(e, 50);
+		if (r == std::FileErrors.BrokenPipe)
+			return false;
+		if (r != std::Ok)
+			continue;
+		if (e.kind == kind and (window == 0 or e.window == window)) {
+			out = e;
+			return true;
+		}
+		g_seen.push(e);
+	}
+	return false;
+}
+sub forget_events() {
+	g_seen.clear();
+	var e: blaze::Event;
+	while (g_app.next(e, 0) == std::Ok) { }
+}
+
+// A frame of one color, presented.
+sub show(var w: ref blaze::Window, var color: u32) -> i32 {
+	var s: ref gfx::Surface = w.surface();
+	if (not s.valid())
+		return std::SystemErrors.NoMemory;
+	g_painter.begin(s).clear(color);
+	return w.present(g_painter);
+}
+
+sub client() -> i32 {
+	var app: blaze::Connection;
+	if (app.connect("Dies") != std::Ok)
+		return 1;
+	var w: blaze::Window;
+	if (w.create(app, "Dies", 200, 100) != std::Ok)
+		return 2;
+	var p: gfx::Painter;
+	p.begin(w.surface()).clear(gfx::Colors.Red);
+	w.present(p);
+	std::sleep(200);
+	std::exit(0);			// (the window, its buffers and the channel left as they are)
+	return 0;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc > 0) {
+		var mode: std::String = argv[0];
+		if (mode == "client")
+			return client();
+	}
+	var r: i32 = g_app.connect("Test");
+	check(r == std::FsErrors.NotFound, "no blaze: connect says NotFound");
+
+	var args: std::Vector<std::String>;
+	var blaze_pid: i32 = std::spawn("/bin/blaze", args, true);
+	check(blaze_pid > 0, "blaze started");
+	for (var i: u32 = 0; i < 100 and r != std::Ok; i++) {
+		std::sleep(100);
+		r = g_app.connect("Test");
+	}
+	check(r == std::Ok and g_app.connected() and g_app.screen_width() >= 320 and g_app.screen_height() >= 200, "connected: Welcome with the screen's size");
+	var sw: u32 = g_app.screen_width();
+	var sh: u32 = g_app.screen_height();
+
+	// A window: its size, its first frame shows it (focused), FrameDone
+	var a: blaze::Window;
+	check(a.create(g_app, "A", 300, 200) == std::Ok and a.valid() and a.width() == 300 and a.height() == 200 and a.id() == 1, "a window of 300 x 200 (Configure)");
+	var e: blaze::Event;
+	var s0: u32 = a.surface().address();
+	check(s0 != 0 and a.surface().width() == 300 and a.surface().height() == 200, "its surface: 300 x 200");
+	g_painter.begin(a.surface()).clear(gfx::Colors.Blue);
+	check(a.present(g_painter) == std::Ok, "presented");
+	check(wait_for(blaze::EventKinds.Focus, a.id(), 3000, e) and e.focused and a.focused(), "shown: on top, focused");
+	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e), "FrameDone");
+	var s1: u32 = a.surface().address();
+	check(s1 != 0 and s1 != s0, "the next surface: the other buffer");
+	g_painter.begin(a.surface()).clear(gfx::Colors.Green);
+	a.present(g_painter);
+	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e), "FrameDone again");
+	// The first buffer was given back: the next surface is it, at once.
+	var t0: u32 = std::time::millis();
+	var s2: u32 = a.surface().address();
+	check(s2 == s0 and std::time::millis() - t0 < 1000, "the first buffer given back (Release)");
+	a.present(g_painter);
+	wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e);
+
+	// A second window takes the focus
+	var b: blaze::Window;
+	check(b.create(g_app, "B", 2 * sw, 2 * sh) == std::Ok and b.width() <= sw and b.height() < sh, "a window larger than the screen: made to fit");
+	show(b, gfx::Colors.Gray);
+	var lost: bool = wait_for(blaze::EventKinds.Focus, a.id(), 3000, e) and not e.focused;
+	check(lost and wait_for(blaze::EventKinds.Focus, b.id(), 3000, e) and e.focused, "the second one shown: the focus moves to it");
+	check(b.create(g_app, "", 0, 10) == std::SystemErrors.InvalidArgument and not b.valid(), "a size of 0: InvalidArgument");
+	forget_events();
+
+	// States: maximized (the screen below the bar), normal again, minimized
+	a.set_state(blaze::WindowStates.Maximized);
+	var max: bool = wait_for(blaze::EventKinds.Configure, a.id(), 3000, e);
+	check(max and e.state == blaze::WindowStates.Maximized and e.width == sw - 2 and e.height < sh - 26 and a.width() == sw - 2, "maximized: as wide as the screen");
+	show(a, gfx::Colors.Blue);
+	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e) and a.surface().width() == sw - 2, "a frame of the new size");
+	a.present(g_painter);
+	a.set_state(blaze::WindowStates.Normal);
+	check(wait_for(blaze::EventKinds.Configure, a.id(), 3000, e) and e.state == blaze::WindowStates.Normal and e.width == 300 and e.height == 200, "normal again: its old size");
+	show(a, gfx::Colors.Blue);
+	a.set_state(blaze::WindowStates.Minimized);
+	check(wait_for(blaze::EventKinds.Configure, a.id(), 3000, e) and e.state == blaze::WindowStates.Minimized, "minimized");
+	a.set_state(blaze::WindowStates.Normal);
+	check(wait_for(blaze::EventKinds.Configure, a.id(), 3000, e) and e.state == blaze::WindowStates.Normal and wait_for(blaze::EventKinds.Focus, a.id(), 3000, e) and e.focused, "back: focused");
+	forget_events();
+
+	// What it refuses: a raw client's requests for a window it doesn't have, a buffer without its fd
+	var raw: i32 = std::ipc::connect(blaze::ServiceName);
+	var m: blaze::Message;
+	var name: std::String = "Raw";
+	m.begin(blaze::Requests.Hello).word(blaze::ProtocolVersion).text(name).end();
+	m.begin(blaze::Requests.Commit).word(7).word(0).word(0).end();
+	m.begin(blaze::Requests.CreateWindow).word(1).word(100).word(100).word(0).word(10).word(10).text(name).end();
+	m.begin(blaze::Requests.AddBuffer).word(1).word(0).word(100).word(100).end();
+	m.begin(blaze::Requests.Commit).word(1).word(5).word(0).end();
+	check(raw >= 0 and m.send(raw) == std::Ok, "a raw client's requests sent");
+	var data: std::Vector<u8>;
+	var fds: std::Vector<i32>;
+	var kinds: std::Vector<u32>;
+	var codes: std::Vector<i32>;
+	var start: u32 = std::time::millis();
+	while (kinds.size() < 5 and std::time::millis() - start < 3000) {
+		var entries: std::Vector<std::ipc::PollEntry>;
+		var pe: std::ipc::PollEntry = { raw, std::ipc::PollFlags.Readable, 0 };
+		entries.push(pe);
+		std::ipc::poll(entries, 200);
+		if (std::ipc::receive(raw, data, fds, false) < 0)
+			continue;
+		var reader: blaze::Reader;
+		reader.start(data);
+		var rec: blaze::Record;
+		while (reader.next(rec)) {
+			kinds.push(rec.kind);
+			codes.push(rec.kind == blaze::Events.Error ? rec.signed(2) : 0);
+		}
+	}
+	check(kinds.size() >= 5 and kinds[0] == blaze::Events.Welcome, "Welcome first");
+	check(kinds.size() >= 5 and kinds[1] == blaze::Events.Error and codes[1] == std::SystemErrors.BadHandle, "a commit for no window: Error BadHandle");
+	check(kinds.size() >= 5 and kinds[2] == blaze::Events.Configure, "its window: Configure");
+	check(kinds.size() >= 5 and kinds[3] == blaze::Events.Error and codes[3] == std::SystemErrors.InvalidArgument, "AddBuffer without its fd: Error InvalidArgument");
+	check(kinds.size() >= 5 and kinds[4] == blaze::Events.Error and codes[4] == std::SystemErrors.InvalidArgument, "a commit of a slot it hasn't: Error InvalidArgument");
+	std::fs::close(raw);
+
+	// A client that ends without a word: blaze goes on
+	var self_args: std::Vector<std::String>;
+	self_args.push("client");
+	var child: i32 = std::spawn("/home/test/blazetest.drx", self_args, false);
+	var code: i32 = -1;
+	check(child > 0 and std::wait(child, code) == child and code == 0, "a client that showed a window and ended");
+	show(a, gfx::Colors.Blue);
+	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e), "blaze still draws (its window gone)");
+
+	// Another blaze: refused, the name is taken
+	var noargs: std::Vector<std::String>;
+	var second: i32 = std::spawn("/bin/blaze", noargs, false);
+	code = -1;
+	check(second > 0 and std::wait(second, code) == second and code == 1, "a second blaze ends at once (the name is taken)");
+
+	// Frames: each presented when the last one is on the screen
+	forget_events();
+	var frames: u32 = 0;
+	start = std::time::millis();
+	while (std::time::millis() - start < 2000) {
+		show(a, gfx::rgb(cast<u8>(frames), 40, 80));
+		if (wait_for(blaze::EventKinds.FrameDone, a.id(), 1000, e))
+			frames++;
+	}
+	check(frames >= 10, "frames of a 300 x 200 window: 5 or more a second");
+	std::out.print("     ").print(frames / 2).println(" frames a second");
+
+	// The end of blaze: the connection says so
+	b.destroy();
+	check(std::kill(cast<u32>(blaze_pid)) == std::Ok, "blaze ended");
+	code = 0;
+	std::wait(blaze_pid, code);
+	var gone: bool = false;
+	start = std::time::millis();
+	while (not gone and std::time::millis() - start < 3000)
+		gone = g_app.next(e, 100) == std::FileErrors.BrokenPipe;
+	check(gone and not g_app.connected(), "the connection: BrokenPipe");
+	check(show(a, gfx::Colors.Blue) != std::Ok, "a window of a closed connection: an error");
+	a.destroy();
+	std::out.print("failures: ").print(g_fail).println("");
+	return 0;
+}

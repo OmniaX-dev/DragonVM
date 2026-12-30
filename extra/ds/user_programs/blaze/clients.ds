@@ -1,0 +1,305 @@
+// The clients: their connections (the listener "blaze"), what they ask for, and the events sent to them.
+var g_listener: i32 = -1;
+var g_in: std::Vector<u8>;
+var g_in_fds: std::Vector<i32>;
+const MAX_CLIENTS: u32 = 48;
+const MAX_WINDOWS: u32 = 64;
+
+sub accept_clients() {
+	while (true) {
+		var fd: i32 = std::ipc::accept(g_listener, false);
+		if (fd < 0)
+			return;
+		if (g_clients.size() >= MAX_CLIENTS) {
+			std::fs::close(fd);
+			continue;
+		}
+		var c: std::Ptr<Client> = std::new<Client>();
+		if (not c) {
+			std::fs::close(fd);
+			continue;
+		}
+		c->fd = fd;
+		c->number = g_next_client++;
+		g_clients.push(std::Ptr<Client>.new(c.release()));
+	}
+}
+
+// Everything a client sent; false when it's gone.
+sub read_client(var c: ref Client) -> bool {
+	while (true) {
+		if (g_in.size() < std::ipc::MaxBytes)
+			g_in.resize(std::ipc::MaxBytes);		// (once: a resize builds every byte)
+		var r: i32 = std::ipc::receive(c.fd, cast<void*>(g_in.data()), std::ipc::MaxBytes, g_in_fds, false);
+		if (r == std::SystemErrors.WouldBlock)
+			return true;
+		if (r < 0)
+			return false;
+		var reader: blaze::Reader;
+		reader.start(cast<const void*>(g_in.data()), cast<u32>(r));
+		var rec: blaze::Record;
+		var next_fd: u32 = 0;
+		while (reader.next(rec)) {
+			if (rec.kind == blaze::Requests.AddBuffer) {
+				var fd: i32 = next_fd < g_in_fds.size() ? g_in_fds[next_fd] : -1;
+				if (next_fd < g_in_fds.size())
+					g_in_fds[next_fd++] = -1;			// (taken)
+				add_buffer(c, rec, fd);
+			}
+			else
+				request(c, rec);
+		}
+		for (var i: u32 = 0; i < g_in_fds.size(); i++)
+			if (g_in_fds[i] >= 0)
+				std::fs::close(g_in_fds[i]);
+	}
+	return true;
+}
+
+sub error(var c: ref Client, var request: u32, var window: u32, var code: i32) {
+	if (c.out.room(4))
+		c.out.begin(blaze::Events.Error).word(request).word(window).word(cast<u32>(code)).end();
+}
+
+sub request(var c: ref Client, var rec: const ref blaze::Record) {
+	var kind: u32 = rec.kind;
+	if (kind == blaze::Requests.Hello) {
+		c.name = rec.text(1);
+		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).end();
+		return;
+	}
+	var id: u32 = rec.word(0);
+	if (kind == blaze::Requests.CreateWindow) {
+		create_window(c, rec);
+		return;
+	}
+	var i: i32 = find_window(c.number, id);
+	if (i < 0) {
+		error(c, kind, id, std::SystemErrors.BadHandle);
+		return;
+	}
+	var w: ref Win = window_at(i);
+	if (kind == blaze::Requests.DestroyWindow)
+		remove_window(i);
+	else if (kind == blaze::Requests.SetTitle) {
+		w.title = rec.text(1);
+		damage(w.title_bar());
+	}
+	else if (kind == blaze::Requests.RemoveBuffer) {
+		var slot: u32 = rec.word(1);
+		if (slot < blaze::BufferSlots) {
+			if (w.current == cast<i32>(slot)) {
+				w.current = -1;
+				damage(w.frame());
+			}
+			if (w.release == cast<i32>(slot))
+				w.release = -1;
+			w.surface[slot].destroy();
+			w.memory[slot].close();
+		}
+	}
+	else if (kind == blaze::Requests.Commit)
+		commit(c, i, rec);
+	else if (kind == blaze::Requests.SetState)
+		set_state(i, rec.word(1));
+	else
+		error(c, kind, id, std::SystemErrors.InvalidArgument);
+}
+
+sub create_window(var c: ref Client, var rec: const ref blaze::Record) {
+	var count: u32 = 0;
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		if (g_windows[i]->client == c.number)
+			count++;
+	var id: u32 = rec.word(0);
+	if (g_windows.size() >= MAX_WINDOWS or count >= 16 or find_window(c.number, id) >= 0 or id == 0) {
+		error(c, blaze::Requests.CreateWindow, id, std::SystemErrors.TooMany);
+		return;
+	}
+	var p: std::Ptr<Win> = std::new<Win>();
+	if (not p) {
+		error(c, blaze::Requests.CreateWindow, id, std::SystemErrors.NoMemory);
+		return;
+	}
+	var w: ref Win = *p.get();
+	w.serial = g_next_serial++;
+	w.client = c.number;
+	w.id = id;
+	w.flags = rec.word(3);
+	w.min_w = imax(cast<i32>(rec.word(4)), 32);
+	w.min_h = imax(cast<i32>(rec.word(5)), 16);
+	w.title = rec.text(6);
+	// The size asked for, within the screen below the bar.
+	var title: i32 = w.decorated() ? g_theme.title_height + 2 : 0;
+	var room_w: i32 = g_width - 2;
+	var room_h: i32 = g_height - g_theme.bar_height - title;
+	w.w = imax(imin(cast<i32>(rec.word(1)), room_w), w.min_w);
+	w.h = imax(imin(cast<i32>(rec.word(2)), room_h), w.min_h);
+	place(w);
+	w.saved = rect(w.x, w.y, w.w, w.h);
+	g_windows.push(std::Ptr<Win>.new(p.release()));
+	configure(c, window_at(cast<i32>(g_windows.size() - 1)));
+}
+
+// Where a new window goes: the middle of the screen, each one a little lower right than the last.
+var g_placed: i32 = 0;
+sub place(var w: ref Win) {
+	var title: i32 = w.decorated() ? g_theme.title_height + 1 : 0;
+	var top: i32 = g_theme.bar_height + title + 8;
+	var step: i32 = (g_placed % 8) * 28;
+	g_placed++;
+	w.x = imax(1, (g_width - w.w) / 2 - 3 * 28 + step);
+	w.y = imax(top, (g_height - w.h) / 2 - 2 * 28 + step);
+	if (w.x + w.w > g_width)
+		w.x = imax(1, g_width - w.w - 1);
+	if (w.y + w.h > g_height)
+		w.y = imax(top, g_height - w.h);
+}
+
+sub configure(var c: ref Client, var w: ref Win) {
+	w.configured_w = w.w;
+	w.configured_h = w.h;
+	c.out.begin(blaze::Events.Configure).word(w.id).word(cast<u32>(w.w)).word(cast<u32>(w.h)).word(w.state).end();
+}
+
+sub add_buffer(var c: ref Client, var rec: const ref blaze::Record, var fd: i32) {
+	var id: u32 = rec.word(0);
+	var slot: u32 = rec.word(1);
+	var width: u32 = rec.word(2);
+	var height: u32 = rec.word(3);
+	var i: i32 = find_window(c.number, id);
+	if (fd < 0 or i < 0 or slot >= blaze::BufferSlots or width == 0 or height == 0 or width > 4096 or height > 4096) {
+		if (fd >= 0)
+			std::fs::close(fd);
+		error(c, blaze::Requests.AddBuffer, id, std::SystemErrors.InvalidArgument);
+		return;
+	}
+	var w: ref Win = window_at(i);
+	if (w.current == cast<i32>(slot)) {
+		w.current = -1;
+		damage(w.frame());
+	}
+	w.surface[slot].destroy();
+	var r: i32 = w.memory[slot].open(fd, false);
+	if (r == std::Ok and w.memory[slot].size() < width * height * 4)
+		r = std::SystemErrors.InvalidArgument;
+	if (r == std::Ok)
+		r = w.surface[slot].wrap(w.memory[slot].address(), width, height);
+	if (r != std::Ok) {
+		w.memory[slot].close();
+		error(c, blaze::Requests.AddBuffer, id, r);
+	}
+}
+
+sub commit(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
+	var w: ref Win = window_at(i);
+	var slot: u32 = rec.word(1);
+	if (slot >= blaze::BufferSlots or not w.surface[slot].valid()) {
+		error(c, blaze::Requests.Commit, w.id, std::SystemErrors.InvalidArgument);
+		return;
+	}
+	if (w.current >= 0 and w.current != cast<i32>(slot)) {
+		if (w.release >= 0 and w.release != cast<i32>(slot))
+			release(c, w, w.release);		// (two commits in one frame: the older one at once)
+		w.release = w.current;
+	}
+	w.current = cast<i32>(slot);
+	w.frame_done = true;
+	var count: u32 = rec.word(2);
+	if (not w.mapped) {
+		w.mapped = true;
+		g_layout_changed = true;
+		focus(w.serial);
+		damage(w.extent());
+	}
+	else if (count == 0 or count > blaze::MaxDamage)
+		damage(rect(w.x, w.y, w.w, w.h));
+	else {
+		for (var k: u32 = 0; k < count; k++) {
+			var x: i32 = rec.signed(3 + k * 4);
+			var y: i32 = rec.signed(4 + k * 4);
+			var dw: i32 = imin(rec.signed(5 + k * 4), w.w - x);
+			var dh: i32 = imin(rec.signed(6 + k * 4), w.h - y);
+			damage(rect(w.x + x, w.y + y, dw, dh));
+		}
+	}
+	// A buffer of the size asked for: the next step of a resize can go.
+	var buffer: ref gfx::Surface = w.surface[slot];
+	if (cast<i32>(buffer.width()) == w.configured_w and cast<i32>(buffer.height()) == w.configured_h and w.want_w > 0) {
+		var want_w: i32 = w.want_w;
+		var want_h: i32 = w.want_h;
+		w.want_w = 0;
+		w.want_h = 0;
+		resize(i, want_w, want_h, true);
+	}
+}
+
+sub release(var c: ref Client, var w: ref Win, var slot: i32) {
+	if (c.out.room(3))
+		c.out.begin(blaze::Events.Release).word(w.id).word(cast<u32>(slot)).end();
+}
+
+// After a frame is on the screen: the buffers it doesn't use any more back to their clients, and
+// FrameDone to the windows it showed.
+sub frame_shown() {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		var c: Client* = client_of(w.client);
+		if (c == null)
+			continue;
+		if (w.release >= 0) {
+			release(*c, w, w.release);
+			w.release = -1;
+		}
+		if (w.frame_done) {
+			if (c->out.room(2))
+				c->out.begin(blaze::Events.FrameDone).word(w.id).end();
+			w.frame_done = false;
+		}
+	}
+}
+
+// The events written for each client, sent (one that has many waiting gets them later).
+sub flush_clients() {
+	for (var i: u32 = 0; i < g_clients.size(); i++) {
+		var c: ref Client = *g_clients[i].get();
+		if (c.out.empty())
+			continue;
+		var r: i32 = c.out.send(c.fd);
+		if (r < 0 and r != std::SystemErrors.WouldBlock)
+			c.alive = false;
+	}
+}
+
+// A window gone: its place drawn again, the focus to the one below.
+sub remove_window(var i: i32) {
+	g_layout_changed = true;
+	damage(window_at(i).extent());
+	var was_focused: bool = window_at(i).serial == g_focus;
+	g_windows.erase(cast<u32>(i));
+	if (was_focused) {
+		g_focus = 0;
+		focus_top();
+	}
+	damage(bar());
+}
+
+// A client gone: its windows too.
+sub drop_client(var k: u32) {
+	var number: u32 = g_clients[k]->number;
+	var i: i32 = cast<i32>(g_windows.size()) - 1;
+	while (i >= 0) {
+		if (window_at(i).client == number)
+			remove_window(i);
+		i--;
+	}
+	g_clients.erase(k);
+}
+
+// A message to the window's client (if it has room).
+sub to_window(var i: i32) -> blaze::Message* {
+	var c: Client* = client_of(window_at(i).client);
+	if (c == null)
+		return null;
+	return &c->out;
+}

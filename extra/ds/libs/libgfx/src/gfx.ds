@@ -23,10 +23,12 @@
 //     texture.ds      Sampler, Vertex, TriangleBatch: textures and triangles
 //     shader.ds       Shader, BufferTable: the GPU's own programs
 //     image.ds        load_image: QOI pictures (dtools image makes them)
+//     font.ds         Font: smooth text at one size (dtools font makes them), Painter::text with a font
 //     painter.ds      Painter: the GPU's commands (shapes, blits, text, batches, triangles, depth, shaders)
 //     screen.ds       Screen: the pixel mode, its frames, present() and the palette
 // The commands themselves: libcore's std::gpu; the device: other/info/dragon.html#vm-gpu.
 #include(surface.ds)
 #include(painter.ds)
 #include(image.ds)
+#include(font.ds)
 #include(screen.ds)

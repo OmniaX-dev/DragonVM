@@ -1,0 +1,183 @@
+name: blaze-protocol
+section: library
+summary: What a Blaze client and the compositor say: requests, events, the records of a channel message
+aliases: blaze-records
+see: libblaze, blaze, std::ipc, ipc
+---
+
+# The protocol
+
+A client and [[blaze]] talk over a channel ([[std::ipc]]): the client connects to the kernel name `"blaze"` (`ServiceName`). A message holds records one after the other, each whole words: the first word `kind << 16 | words` (its length with that word, at most `MaxRecordWords`), then its fields; a text is a word of its length in bytes, then its bytes in words. A record that takes a descriptor (`AddBuffer`) takes the message's next one. Both ends are DragonOS programs, so the words are as the machine keeps them (big-endian). [[libblaze]]'s Connection and Window write and read them; the compositor uses `Message`, `Record` and `Reader` too.
+
+A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client makes a buffer (`AddBuffer`, its fd with it), draws in it with the GPU, and commits it; the compositor maps it read-only and copies it to the screen with the GPU at its next frame. When a newer buffer is shown, the older one is the client's again (`Release`). The buffers are `ARGB32`, a row `width * 4` bytes, at most 4096 x 4096 (`BufferSlots` of them a window).
+
+@ blaze::Requests: From a client to the compositor
+
+| Record | Kind | Fields |
+|---|---|---|
+| `Hello` | 1 | the version (`ProtocolVersion`), the program's name (a text, at most `MaxAppName` bytes): the first record |
+| `CreateWindow` | 2 | window (the client's number, not 0), width, height, flags ([[blaze::WindowFlags]]), min width, min height, the title (at most `MaxTitle` bytes) |
+| `DestroyWindow` | 3 | window |
+| `SetTitle` | 4 | window, the title |
+| `AddBuffer` | 5 | window, slot (below `BufferSlots`), width, height: the message's next fd is its shared memory |
+| `RemoveBuffer` | 6 | window, slot |
+| `Commit` | 7 | window, slot, count, then count rectangles x, y, w, h in the window (0, or more than `MaxDamage`: all of it) |
+| `SetState` | 8 | window, state ([[blaze::WindowStates]]) |
+
+@ blaze::Events: From the compositor to a client
+
+| Record | Kind | Fields |
+|---|---|---|
+| `Welcome` | 101 | the version, the screen's width and height: the answer to `Hello` |
+| `Configure` | 102 | window, width, height, state: the size its buffers should have now (after `CreateWindow`, a resize, a state) |
+| `Release` | 103 | window, slot: the compositor doesn't read that buffer any more |
+| `FrameDone` | 104 | window: its last commit is on the screen |
+| `Focus` | 105 | window, 1 (the keys come to it) or 0 |
+| `Key` | 106 | window, kind ([[std::InputKinds]]: `KeyPressed`, `KeyReleased`, `Text`), code, modifiers |
+| `Mouse` | 107 | window, kind (`MousePressed` to `MouseWheel`), code, modifiers, x, y (in the window, signed) |
+| `Enter` | 108 | window, x, y: the pointer came over it |
+| `Leave` | 109 | window |
+| `Close` | 110 | window: the user asked it to close |
+| `Error` | 111 | the request's kind, window, the error ([[std::SystemErrors]]...) |
+
+A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
+
+@ blaze::ProtocolVersion: The protocol's version, 1
+
+`Hello` says it, `Welcome` answers with the compositor's; [[blaze::Connection::connect]] refuses another (`NotSupported`).
+
+@ blaze::MaxTitle: Limits
+
+| | |
+|---|---|
+| `MaxTitle` | 63: a title's bytes |
+| `MaxAppName` | 31: a program's name |
+| `MaxDamage` | 16: a commit's rectangles |
+| `MaxRecordWords` | 256: a record's words |
+| `BufferSlots` | 2: a window's buffers |
+
+@ blaze::MaxAppName: A program's name, 31 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxDamage: A commit's rectangles, 16 at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxRecordWords: A record's words, 256 at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::BufferSlots: A window's buffers, 2
+
+See [[blaze::MaxTitle]].
+
+# Writing and reading records
+
+@ blaze::Message: A channel message being written
+
+```ds
+struct Message {
+    sub begin(var kind: u32) -> ref Message
+    inline sub word(var w: u32) -> ref Message
+    sub text(var s: const ref std::String, var max: u32 = MaxTitle) -> ref Message
+    inline sub fd(var fd: i32) -> ref Message
+    sub end()
+    sub send(var fd: i32) -> i32
+    readonly sub room(var words: u32, var fds: u32 = 0) -> bool
+    readonly inline sub empty() -> bool
+    readonly inline sub bytes() -> u32
+    sub clear()
+};
+```
+
+`begin` a record of `kind`, its fields (`word`, `text`), the descriptors it takes (`fd`), `end`. `room`: whether a record of `words` words (and `fds` descriptors) still fits ([[std::ipc]]'s `MaxBytes`, `MaxFds`). `send`: the message to the channel `fd`, then cleared: `Ok`, or [[std::ipc::send]]'s error (`WouldBlock`: kept, for later). Not copied.
+
+```ds
+var m: blaze::Message;
+m.begin(blaze::Requests.SetTitle).word(window).text("Notes").end();
+m.send(channel);
+```
+
+@ blaze::Message::begin: A record of a kind
+
+See [[blaze::Message]].
+
+@ blaze::Message::word: A word of the record
+
+See [[blaze::Message]].
+
+@ blaze::Message::text: A text of the record
+
+See [[blaze::Message]].
+
+@ blaze::Message::fd: A descriptor the record takes
+
+See [[blaze::Message]].
+
+@ blaze::Message::end: The record done
+
+See [[blaze::Message]].
+
+@ blaze::Message::send: The message sent
+
+See [[blaze::Message]].
+
+@ blaze::Message::room: Whether a record still fits
+
+See [[blaze::Message]].
+
+@ blaze::Message::empty: Whether it has records
+
+See [[blaze::Message]].
+
+@ blaze::Message::bytes: How long it is
+
+See [[blaze::Message]].
+
+@ blaze::Message::clear: No records
+
+See [[blaze::Message]].
+
+@ blaze::Reader: The records of a message received
+
+```ds
+struct Reader {
+    sub start(var data: const ref std::Vector<u8>)
+    sub next(var out: ref Record) -> bool
+};
+struct Record {
+    var kind: u32;
+    var words: const u32*;      // its fields
+    var count: u32;             // how many
+    readonly inline sub word(var i: u32) -> u32
+    readonly inline sub signed(var i: u32) -> i32
+    readonly sub text(var i: u32) -> std::String
+};
+```
+
+`start` with a message's bytes ([[std::ipc::receive]]'s; they stay where they are), then `next` until false (the end, or a broken record: the rest is dropped). A Record's `word(i)` is field `i` (0 past the end), `signed(i)` the same as a number with a sign, `text(i)` the text whose length is field `i`.
+
+@ blaze::Reader::start: The message to read
+
+See [[blaze::Reader]].
+
+@ blaze::Reader::next: The next record
+
+See [[blaze::Reader]].
+
+@ blaze::Record: A record read
+
+See [[blaze::Reader]].
+
+@ blaze::Record::word: A field
+
+See [[blaze::Reader]].
+
+@ blaze::Record::signed: A field with a sign
+
+See [[blaze::Reader]].
+
+@ blaze::Record::text: A text field
+
+See [[blaze::Reader]].

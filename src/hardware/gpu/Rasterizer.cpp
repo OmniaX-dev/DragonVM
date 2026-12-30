@@ -385,6 +385,52 @@ namespace dragon
 				}
 			}
 
+			void drawGlyphs(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, u32 color, const u8* text, u32 count)
+			{
+				if (text == nullptr || font.table == nullptr || ctx.clip.empty())
+					return;
+				const bool indexed = ctx.target.format == eFormat::Indexed8;
+				const u32 alpha = color >> 24, rgb = color & 0x00FFFFFFu;
+				i64 pen = x;
+				for (u32 i = 0; i < count; i++)
+				{
+					const u32 c = text[i];
+					if (c < font.first || c >= font.first + font.count)
+						continue;
+					const u8* e = font.table + static_cast<std::size_t>(c - font.first) * GlyphEntryBytes;
+					const u32 pos = get32(e), size = get32(e + 4), offset = get32(e + 8);
+					const u32 gx = pos >> 16, gy = pos & 0xFFFF, gw = size >> 24, gh = (size >> 16) & 0xFF, advance = (size >> 8) & 0xFF;
+					const i64 left = pen + static_cast<int16_t>(offset >> 16), top = static_cast<i64>(y) - static_cast<int16_t>(offset & 0xFFFF);
+					pen += advance;
+					if (gw == 0 || gh == 0 || gx + gw > font.atlasWidth || gy + gh > font.atlasHeight)
+						continue;
+					const i64 x0 = std::max<i64>(left, ctx.clip.x0), x1 = std::min<i64>(left + gw, ctx.clip.x1);
+					const i64 y0 = std::max<i64>(top, ctx.clip.y0), y1 = std::min<i64>(top + gh, ctx.clip.y1);
+					for (i64 py = y0; py < y1; py++)
+					{
+						const u8* cov = font.atlas + static_cast<std::size_t>(gy + (py - top)) * font.atlasWidth + gx + (x0 - left);
+						u8* p = ctx.target.row(static_cast<i32>(py)) + static_cast<std::size_t>(x0) * (indexed ? 1 : 4);
+						for (i64 px = x0; px < x1; px++, cov++, p += indexed ? 1 : 4)
+						{
+							const u32 k = *cov;
+							if (k == 0)
+								continue;
+							if (indexed)
+							{
+								if (k >= 128)
+									*p = static_cast<u8>(color);
+								continue;
+							}
+							const u32 a = (k * alpha + 127) / 255;
+							if (a == 255)
+								put32(p, color);
+							else if (a != 0)
+								put32(p, blendOver((a << 24) | rgb, get32(p)));
+						}
+					}
+				}
+			}
+
 			void drawText(const tContext& ctx, const tFont& font, i32 x, i32 y, u32 foreground, u32 background, bool transparent, i32 scale, const u8* text, u32 count)
 			{
 				if (!font.valid() || text == nullptr)

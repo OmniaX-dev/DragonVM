@@ -65,10 +65,13 @@ inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32
 | `StretchBlit` | 0x23 | sx, sy, sw, sh, dx, dy, dw, dh, mode \| sampler << 8, key (sw, sh below 0: flipped) |
 | `Text` | 0x30 | x, y, fg, bg, scale (1 to 16), count, then the characters 4 a word |
 | `TextGrid` | 0x31 | cells, columns, rows, pitch (0: columns * 4), x, y, palette (0: the screen's), first row (Version 4) |
+| `GlyphRun` | 0x32 | font, x, y (the baseline), color, count, then the characters 4 a word (Version 5) |
 | `Dispatch` | 0x40 | groups x, y, z: the compute shader |
 | `DrawTriangles` | 0x41 | vertices, instances, index buffer slot (NoIndex: none), its byte offset |
 
 `TextGrid` draws `columns` x `rows` text cells, each a cell of the font (SetFont's), from `x`, `y`. A cell is 4 bytes, the character, the foreground and the background (palette numbers: through the 256 colors at `palette`, or the screen's; on an `Indexed8` target the numbers themselves), and 0: a text frame's cell ([[std::video::Frame]]). The rows are `pitch` bytes apart, and a ring: the picture's row `r` is the cells' row `(first row + r) % rows`. `NoBackground`: only the ink. A pitch below `columns * 4` or a side over `MaxGridSide` is `BadSurface`; cells or a palette the process may not read, `NoAccess`. libgfx: [[gfx::Painter::text_grid]].
+
+`GlyphRun` draws `count` characters of smooth text from a font block at `font` (a font file of `dtools font`: [[gfx::Font]]), the pen from `x`, the baseline at `y`: each glyph's pixels are `color` with its alpha times their coverage, blended (`ARGB32`), or `color`'s number where the coverage is at least half (`Indexed8`); the pen moves by each glyph's advance, and characters the font doesn't have are left out. A block that isn't a font is `BadFont`; one the process may not read, `NoAccess`. libgfx: [[gfx::Painter::text]] with a [[gfx::Font]].
 
 @ std::gpu::Flags: A command's flags
 
@@ -167,7 +170,7 @@ enum Formats: u32 { Indexed8 = 0, ARGB32 = 1, Depth16 = 2 };
 | `MaxConstants` | 4096 | the shaders' constants, in words |
 | `MaxCommandWords` | 65535 | a command's length at most (16 bits) |
 | `MaxGridSide` | 4096 | TextGrid's columns and rows at most |
-| `Version` | 4 | the commands' version: 3 has textures, triangles, depth and shaders, 4 TextGrid |
+| `Version` | 5 | the commands' version: 3 has textures, triangles, depth and shaders, 4 TextGrid, 5 GlyphRun |
 | `ShaderHeaderWords` | 8 | a shader binary's header |
 
 @ std::gpu::RectEntryWords: A GPU constant

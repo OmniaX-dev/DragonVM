@@ -1,0 +1,161 @@
+// What is on the screen: the clients, their windows (bottom first), and the parts that changed.
+struct Rect {
+	var x: i32 = 0;
+	var y: i32 = 0;
+	var w: i32 = 0;
+	var h: i32 = 0;
+};
+
+inline sub imin(var a: i32, var b: i32) -> i32 { return a < b ? a : b; }
+inline sub imax(var a: i32, var b: i32) -> i32 { return a > b ? a : b; }
+inline sub overlaps(var a: const ref Rect, var b: const ref Rect) -> bool {
+	return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h;
+}
+inline sub inside(var r: const ref Rect, var x: i32, var y: i32) -> bool {
+	return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
+}
+sub rect(var x: i32, var y: i32, var w: i32, var h: i32) -> Rect {
+	var r: Rect;
+	r.x = x; r.y = y; r.w = w; r.h = h;
+	return r;
+}
+
+// A connected program.
+struct Client {
+	var fd: i32 = -1;
+	var number: u32 = 0;				// blaze's own (a window's client)
+	var name: std::String;
+	var out: blaze::Message;			// events not sent yet
+	var alive: bool = true;
+
+	sub new() { }
+	priv sub new(var o: const ref Client) { }
+	sub del() {
+		if (this->fd >= 0)
+			std::fs::close(this->fd);
+		this->fd = -1;
+	}
+};
+
+// A client's window.
+struct Win {
+	var serial: u32 = 0;				// blaze's own, never used again (g_focus, the pointer's windows)
+	var client: u32 = 0;				// Client.number
+	var id: u32 = 0;					// the client's
+	var title: std::String;
+	var x: i32 = 0;						// its contents' top left on the screen
+	var y: i32 = 0;
+	var w: i32 = 0;						// its contents' size (as configured)
+	var h: i32 = 0;
+	var flags: u32 = 0;
+	var min_w: i32 = 64;
+	var min_h: i32 = 32;
+	var state: u32 = 0;					// blaze::WindowStates
+	var saved: Rect;					// before it was maximized
+	var mapped: bool = false;			// it has presented once
+	var memory: std::ipc::SharedMemory[blaze::BufferSlots];
+	var surface: gfx::Surface[blaze::BufferSlots];
+	var current: i32 = -1;				// the buffer shown
+	var release: i32 = -1;				// a buffer to give back after the next frame
+	var frame_done: bool = false;		// FrameDone after the next frame
+	var configured_w: i32 = 0;			// the last Configure sent, and whether a buffer of that size came since
+	var configured_h: i32 = 0;
+	var want_w: i32 = 0;				// a resize waiting for the client to catch up
+	var want_h: i32 = 0;
+
+	sub new() { }
+	priv sub new(var o: const ref Win) { }
+	sub del() {
+		for (var i: u32 = 0; i < blaze::BufferSlots; i++) {
+			this->surface[i].destroy();
+			this->memory[i].close();
+		}
+	}
+	readonly inline sub decorated() -> bool { return (this->flags & blaze::WindowFlags.NoDecorations) == 0; }
+	readonly inline sub resizable() -> bool { return (this->flags & blaze::WindowFlags.Resizable) != 0; }
+	readonly inline sub visible() -> bool { return this->mapped and this->state != blaze::WindowStates.Minimized; }
+	// The window with its title bar and border.
+	readonly sub frame() -> Rect {
+		if (not this->decorated())
+			return rect(this->x, this->y, this->w, this->h);
+		return rect(this->x - 1, this->y - g_theme.title_height - 1, this->w + 2, this->h + g_theme.title_height + 2);
+	}
+	// And its shadow: what drawing it again covers.
+	readonly sub extent() -> Rect {
+		var f: Rect = this->frame();
+		var s: i32 = g_theme.shadow_size;
+		return rect(f.x - s, f.y - s + 4, f.w + 2 * s, f.h + 2 * s);
+	}
+	readonly sub title_bar() -> Rect {
+		var f: Rect = this->frame();
+		return rect(f.x, f.y, f.w, g_theme.title_height + 1);
+	}
+	// The buttons: 0 close, 1 minimize, 2 zoom.
+	readonly sub button(var which: i32) -> Rect {
+		var f: Rect = this->frame();
+		var size: i32 = g_theme.button_size;
+		return rect(f.x + g_theme.button_left + which * (size + g_theme.button_gap), f.y + (g_theme.title_height - size) / 2 + 1, size, size);
+	}
+	readonly sub buttons() -> Rect {
+		var a: Rect = this->button(0);
+		var c: Rect = this->button(2);
+		return rect(a.x - 2, a.y - 2, c.x + c.w - a.x + 4, a.h + 4);
+	}
+};
+
+var g_theme: Theme;
+var g_width: i32 = 0;
+var g_height: i32 = 0;
+var g_clients: std::Vector<std::Ptr<Client>>;
+var g_windows: std::Vector<std::Ptr<Win>>;		// bottom first
+var g_next_client: u32 = 1;
+var g_next_serial: u32 = 1;
+var g_focus: u32 = 0;							// a window's serial, or 0
+var g_layout_changed: bool = false;			// a window moved, came, went: what is under the pointer
+var g_damage: std::Vector<Rect>;				// this frame's
+var g_last_damage: std::Vector<Rect>;			// the last frame's (the frame drawn in now missed it)
+
+// A part of the screen to draw again.
+sub damage(var r: const ref Rect) {
+	var x0: i32 = imax(r.x, 0);
+	var y0: i32 = imax(r.y, 0);
+	var x1: i32 = imin(r.x + r.w, g_width);
+	var y1: i32 = imin(r.y + r.h, g_height);
+	if (x0 >= x1 or y0 >= y1)
+		return;
+	// Inside one already: nothing new.
+	for (var i: u32 = 0; i < g_damage.size(); i++) {
+		var d: ref Rect = g_damage[i];
+		if (x0 >= d.x and y0 >= d.y and x1 <= d.x + d.w and y1 <= d.y + d.h)
+			return;
+	}
+	g_damage.push(rect(x0, y0, x1 - x0, y1 - y0));
+}
+inline sub damage_all() { damage(rect(0, 0, g_width, g_height)); }
+sub damage_window(var i: i32) {
+	if (i >= 0 and cast<u32>(i) < g_windows.size())
+		damage(g_windows[cast<u32>(i)]->extent());
+}
+
+sub client_of(var number: u32) -> Client* {
+	for (var i: u32 = 0; i < g_clients.size(); i++)
+		if (g_clients[i]->number == number)
+			return g_clients[i].get();
+	return null;
+}
+sub find_window(var client: u32, var id: u32) -> i32 {
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		if (g_windows[i]->client == client and g_windows[i]->id == id)
+			return cast<i32>(i);
+	return -1;
+}
+// The window with that serial (-1: none, or gone).
+sub index_of(var serial: u32) -> i32 {
+	if (serial == 0)
+		return -1;
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		if (g_windows[i]->serial == serial)
+			return cast<i32>(i);
+	return -1;
+}
+inline sub window_at(var i: i32) -> ref Win { return *g_windows[cast<u32>(i)].get(); }

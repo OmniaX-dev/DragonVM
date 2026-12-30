@@ -1,0 +1,163 @@
+#import("libstd")
+
+// What a Blaze client and the compositor say to each other, over a channel to the kernel name "blaze"
+// (std::ipc::connect). A channel message holds records one after the other, each whole words: the
+// first word kind << 16 | its words (with that one), then its fields; a text is a word of its length
+// in bytes, then its bytes in words. A record that takes a descriptor (AddBuffer) takes the message's
+// next one. Both ends are DragonOS programs, so the words are as the machine keeps them (big-endian).
+namespace blaze {
+	const ProtocolVersion: u32 = 1;
+	const ServiceName: string = "blaze";
+	const MaxTitle: u32 = 63;				// a window's title, in bytes
+	const MaxAppName: u32 = 31;
+	const MaxDamage: u32 = 16;				// rectangles in a Commit
+	const MaxRecordWords: u32 = 256;
+	const BufferSlots: u32 = 2;				// a window's buffers at most (shown, and drawn in)
+
+	// From a client to the compositor.
+	const Requests: struct {
+		var Hello: u32 = 1;				// version, then the program's name (a text)
+		var CreateWindow: u32 = 2;		// window, width, height, flags (WindowFlags), min width, min height, then the title
+		var DestroyWindow: u32 = 3;		// window
+		var SetTitle: u32 = 4;			// window, then the title
+		var AddBuffer: u32 = 5;			// window, slot, width, height (ARGB32, a row width * 4 bytes): with its shared memory's fd
+		var RemoveBuffer: u32 = 6;		// window, slot
+		var Commit: u32 = 7;			// window, slot, count, then count rectangles x, y, w, h (count 0: all of it)
+		var SetState: u32 = 8;			// window, state (WindowStates)
+	};
+	// From the compositor to a client.
+	const Events: struct {
+		var Welcome: u32 = 101;			// version, the screen's width, height
+		var Configure: u32 = 102;		// window, width, height, state: the size its buffers should have now
+		var Release: u32 = 103;			// window, slot: the compositor doesn't read that buffer any more
+		var FrameDone: u32 = 104;		// window: its last commit is on the screen (time for the next frame)
+		var Focus: u32 = 105;			// window, 1 (the keys come to it) or 0
+		var Key: u32 = 106;				// window, kind (std::InputKinds: KeyPressed, KeyReleased, Text), code, modifiers
+		var Mouse: u32 = 107;			// window, kind (std::InputKinds: MousePressed .. MouseWheel), code, modifiers, x, y (in the window, signed)
+		var Enter: u32 = 108;			// window, x, y: the pointer came over it
+		var Leave: u32 = 109;			// window
+		var Close: u32 = 110;			// window: the user asked it to close
+		var Error: u32 = 111;			// request, window, error (std::SystemErrors)
+	};
+	const WindowFlags: struct {
+		var Resizable: u32 = 1;
+		var NoDecorations: u32 = 2;		// no title bar or border (a splash, a popup)
+	};
+	const WindowStates: struct {
+		var Normal: u32 = 0;
+		var Maximized: u32 = 1;			// all of the screen below the top bar
+		var Minimized: u32 = 2;			// not shown
+	};
+
+	// A channel message being written: records, and the descriptors they take.
+	struct Message {
+		priv var m_words: std::Vector<u32>;
+		priv var m_fds: std::Vector<i32>;
+		priv var m_start: u32 = 0;			// the record being written: its first word
+
+		sub new() { }
+		priv sub new(var o: const ref Message) { }		// (no copies)
+
+		readonly inline sub empty() -> bool { return this->m_words.empty(); }
+		readonly inline sub bytes() -> u32 { return this->m_words.size() * 4; }
+		// Whether a record of words words (and fds descriptors) still fits.
+		readonly sub room(var words: u32, var fds: u32 = 0) -> bool {
+			return (this->m_words.size() + words) * 4 <= std::ipc::MaxBytes and this->m_fds.size() + fds <= std::ipc::MaxFds;
+		}
+		sub clear() {
+			this->m_words.clear();
+			this->m_fds.clear();
+			this->m_start = 0;
+		}
+		// A record of kind; its words follow (word, text), then end().
+		sub begin(var kind: u32) -> ref Message {
+			this->m_start = this->m_words.size();
+			this->m_words.push(kind << 16);
+			return *this;
+		}
+		inline sub word(var w: u32) -> ref Message { this->m_words.push(w); return *this; }
+		// A text, at most max bytes of it.
+		sub text(var s: const ref std::String, var max: u32 = MaxTitle) -> ref Message {
+			var n: u32 = std::math::min(s.len(), max);
+			this->m_words.push(n);
+			var bytes: const u8* = cast<const u8*>(s.c_str());
+			for (var i: u32 = 0; i < n; i += 4) {
+				var w: u32 = 0;
+				for (var k: u32 = 0; k < 4; k++)
+					w = (w << 8) | (i + k < n ? cast<u32>(bytes[i + k]) : 0);
+				this->m_words.push(w);
+			}
+			return *this;
+		}
+		inline sub fd(var fd: i32) -> ref Message { this->m_fds.push(fd); return *this; }
+		sub end() {
+			var words: u32 = this->m_words.size() - this->m_start;
+			this->m_words[this->m_start] = this->m_words[this->m_start] | words;
+		}
+		// The message to fd (and cleared): 0, or send()'s error (WouldBlock: the other end has many waiting).
+		sub send(var fd: i32) -> i32 {
+			if (this->m_words.empty())
+				return std::Ok;
+			var r: i32 = std::ipc::send(fd, cast<const void*>(this->m_words.data()), this->bytes(), this->m_fds);
+			if (r >= 0)
+				this->clear();
+			return r < 0 ? r : std::Ok;
+		}
+	};
+
+	// A record read from a message.
+	struct Record {
+		var kind: u32 = 0;
+		var words: const u32* = null;		// its fields (after the header)
+		var count: u32 = 0;					// how many
+
+		readonly inline sub word(var i: u32) -> u32 { return i < this->count ? this->words[i] : 0; }
+		readonly inline sub signed(var i: u32) -> i32 { return cast<i32>(this->word(i)); }
+		// The text whose length is field i (empty if it goes past the record).
+		readonly sub text(var i: u32) -> std::String {
+			var out: std::String;
+			if (i >= this->count)
+				return out;
+			var n: u32 = this->words[i];
+			if (n > MaxTitle + 1 or i + 1 + (n + 3) / 4 > this->count)
+				return out;
+			var bytes: const u8* = cast<const u8*>(&this->words[i + 1]);
+			for (var k: u32 = 0; k < n; k++)
+				if (bytes[k] != 0)
+					out.addChar(bytes[k]);
+			return out;
+		}
+	};
+
+	// The records of a message received (its bytes, which stay where they are).
+	struct Reader {
+		priv var m_words: const u32* = null;
+		priv var m_size: u32 = 0;			// words
+		priv var m_at: u32 = 0;
+
+		sub new() { }
+		sub start(var data: const ref std::Vector<u8>) { this->start(cast<const void*>(data.data()), data.size()); }
+		// bytes bytes at data (received into a buffer of the program's: std::ipc::receive).
+		sub start(var data: const void*, var bytes: u32) {
+			this->m_words = cast<const u32*>(data);
+			this->m_size = bytes / 4;
+			this->m_at = 0;
+		}
+		// The next record, or false (the end, or a broken one: the rest is dropped).
+		sub next(var out: ref Record) -> bool {
+			if (this->m_at >= this->m_size)
+				return false;
+			var header: u32 = this->m_words[this->m_at];
+			var words: u32 = header & 0xFFFF;
+			if (words == 0 or words > MaxRecordWords or this->m_at + words > this->m_size) {
+				this->m_at = this->m_size;
+				return false;
+			}
+			out.kind = header >> 16;
+			out.words = &this->m_words[this->m_at + 1];
+			out.count = words - 1;
+			this->m_at += words;
+			return true;
+		}
+	};
+}

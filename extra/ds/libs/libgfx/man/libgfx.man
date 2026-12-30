@@ -174,6 +174,14 @@ readonly inline sub valid() -> bool
 
 1 to 16384 each, all 0 (black, or color 0). An error: `InvalidArgument`, `NoMemory`. `destroy`: freed (once the GPU is done with them).
 
+@ gfx::Surface::wrap: Pixels that are someone else's
+
+```ds
+sub wrap(var address: u32, var width: u32, var height: u32, var pitch: u32 = 0, var format: u32 = Format.ARGB32) -> i32
+```
+
+A surface of memory it doesn't own: shared memory ([[std::ipc::SharedMemory]]: a window's buffer, [[libblaze]]), or a buffer of the program's own. `width` x `height` pixels of `format`, the rows `pitch` bytes apart (0: a row's bytes), from `address`. Nothing is cleared, and `destroy()` only forgets them. `InvalidArgument`: no address, a side of 0 or over 16384, a pitch below a row. The GPU draws in it or copies from it if the process may write it or read it there.
+
 @ gfx::Surface::destroy: Frees its pixels
 
 See [[gfx::Surface::create]].

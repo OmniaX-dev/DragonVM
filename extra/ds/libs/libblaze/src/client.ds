@@ -1,0 +1,448 @@
+#import("libstd")
+#import("libgfx")
+#include(protocol.ds)
+
+// A Blaze client: a connection to the compositor, its windows, their buffers and the events for them.
+//
+//     var app: blaze::Connection;
+//     if (app.connect("Notes") < 0) ...                    // nobody listens on "blaze": no desktop
+//     var win: blaze::Window;
+//     win.create(app, "Notes", 480, 320);
+//     var painter: gfx::Painter;
+//     var e: blaze::Event;
+//     var running: bool = true;
+//     while (running) {
+//         painter.begin(win.surface()).clear(gfx::rgb(30, 30, 34)) ...;
+//         win.present(painter);                            // the compositor shows it
+//         while (app.next(e) == std::Ok and running) { ... if (e.kind == blaze::EventKinds.Close) running = false; ... }
+//     }
+namespace blaze {
+	const EventKinds: struct {
+		var None: u32 = 0;
+		var Configure: u32 = 1;		// the window's size (width, height) and state changed: draw it again at that size
+		var Close: u32 = 2;			// the user asked the window to close
+		var Focus: u32 = 3;			// focused: the keys come to it (or not any more)
+		var Key: u32 = 4;			// input (std::InputKinds.KeyPressed, KeyReleased, Text), code, modifiers
+		var Mouse: u32 = 5;			// input (MousePressed .. MouseWheel), code, modifiers, x, y in the window
+		var Enter: u32 = 6;			// the pointer came over the window (x, y)
+		var Leave: u32 = 7;			// ... and left it
+		var FrameDone: u32 = 8;		// the last present() is on the screen
+		var Error: u32 = 9;			// the compositor refused a request: code (an error), input (the request)
+	};
+
+	struct Event {
+		var kind: u32 = 0;				// EventKinds
+		var window: u32 = 0;			// the window's id (Window::id)
+		var input: u32 = 0;				// Key, Mouse: std::InputKinds
+		var code: u32 = 0;				// the key (std::data::KeyCodes), the character, the button, the buttons down, the wheel
+		var modifiers: u32 = 0;			// std::KeyModifiers
+		var x: i32 = 0;					// Mouse, Enter: in the window's pixels (outside it while a button is held)
+		var y: i32 = 0;
+		var width: u32 = 0;				// Configure
+		var height: u32 = 0;
+		var state: u32 = 0;				// Configure: WindowStates
+		var focused: bool = false;		// Focus
+
+		readonly inline sub has(var modifiers: u32) -> bool { return (this->modifiers & modifiers) != 0; }
+		// Mouse, MouseMoved: is this button (std::MouseButtons) held down?
+		readonly inline sub is_down(var button: u32) -> bool { return (this->code & (1u << (button - 1))) != 0; }
+		// MouseWheel: > 0 up, < 0 down.
+		readonly inline sub wheel_steps() -> i32 { return this->code < 0x8000 ? cast<i32>(this->code) : cast<i32>(this->code) - 0x10000; }
+		readonly inline sub is_press(var button: u32) -> bool { return this->kind == EventKinds.Mouse and this->input == std::InputKinds.MousePressed and this->code == button; }
+		readonly inline sub is_release(var button: u32) -> bool { return this->kind == EventKinds.Mouse and this->input == std::InputKinds.MouseReleased and this->code == button; }
+		readonly inline sub is_text() -> bool { return this->kind == EventKinds.Key and this->input == std::InputKinds.Text; }
+		readonly inline sub is_key(var code: u32) -> bool { return this->kind == EventKinds.Key and this->input == std::InputKinds.KeyPressed and this->code == code; }
+	};
+
+	// The connection to the compositor. Not copied; its windows go before it.
+	struct Connection {
+		priv var m_fd: i32 = -1;
+		priv var m_width: u32 = 0;
+		priv var m_height: u32 = 0;
+		priv var m_next_id: u32 = 1;
+		priv var m_windows: std::Vector<Window*>;
+		priv var m_queue: std::Vector<Event>;			// events read while waiting for something else
+		priv var m_out: Message;
+		priv var m_in: std::Vector<u8>;
+		priv var m_in_fds: std::Vector<i32>;
+		priv var m_reader: Reader;
+		priv var m_version: u32 = 0;
+
+		sub new() { }
+		priv sub new(var o: const ref Connection) { }		// (no copies)
+		sub del() { this->close(); }
+
+		// To the compositor, as the program name (at most MaxAppName bytes: the top bar shows it).
+		// Ok, or an error: NotFound (no compositor runs), NotSupported (it speaks another version of
+		// the protocol), BrokenPipe.
+		sub connect(var name: const ref std::String) -> i32 {
+			this->close();
+			var fd: i32 = std::ipc::connect(ServiceName);
+			if (fd < 0)
+				return fd;
+			this->m_fd = fd;
+			this->m_out.begin(Requests.Hello).word(ProtocolVersion).text(name, MaxAppName).end();
+			var r: i32 = this->flush();
+			while (r == std::Ok and this->m_width == 0 and this->m_fd >= 0)
+				r = this->pump(-1);
+			if (r == std::Ok and this->m_version != ProtocolVersion)
+				r = std::FileErrors.NotSupported;
+			if (r != std::Ok)
+				this->close();
+			return r;
+		}
+		sub close() {
+			for (var i: u32 = 0; i < this->m_windows.size(); i++)
+				this->m_windows[i]->__forget_connection();
+			this->m_windows.clear();
+			this->m_queue.clear();
+			this->m_out.clear();
+			if (this->m_fd >= 0)
+				std::fs::close(this->m_fd);
+			this->m_fd = -1;
+			this->m_width = 0;
+			this->m_height = 0;
+		}
+		readonly inline sub connected() -> bool { return this->m_fd >= 0; }
+		// For std::ipc::poll with descriptors of the program's own (Readable: next() has something).
+		readonly inline sub fd() -> i32 { return this->m_fd; }
+		readonly inline sub screen_width() -> u32 { return this->m_width; }
+		readonly inline sub screen_height() -> u32 { return this->m_height; }
+
+		// The next event into out, waiting wait_ms for one (-1: as long as it takes, 0: not at all). Ok,
+		// WouldBlock (none came), or BrokenPipe (the compositor ended: the windows are gone).
+		sub next(var out: ref Event, var wait_ms: i32 = -1) -> i32 {
+			var r: i32 = this->flush();
+			if (r != std::Ok)
+				return r;
+			var start: u32 = std::time::millis();
+			while (this->m_queue.empty()) {
+				var left: i32 = wait_ms;
+				if (wait_ms > 0) {
+					var passed: u32 = std::time::millis() - start;
+					left = passed >= cast<u32>(wait_ms) ? 0 : wait_ms - cast<i32>(passed);
+				}
+				r = this->pump(left);
+				if (r != std::Ok)
+					return r;
+				if (this->m_queue.empty() and left == 0)
+					return std::SystemErrors.WouldBlock;
+			}
+			out = this->m_queue[0];
+			this->m_queue.erase(0);
+			return std::Ok;
+		}
+		// The requests written so far to the compositor (next() and Window::present() do it).
+		sub flush() -> i32 {
+			if (this->m_fd < 0)
+				return std::FileErrors.BrokenPipe;
+			var r: i32 = this->m_out.send(this->m_fd);
+			while (r == std::SystemErrors.WouldBlock) {
+				// The compositor has many of ours waiting: until there is room.
+				var entries: std::Vector<std::ipc::PollEntry>;
+				var e: std::ipc::PollEntry = { this->m_fd, std::ipc::PollFlags.Writable, 0 };
+				entries.push(e);
+				std::ipc::poll(entries, 100);
+				r = this->m_out.send(this->m_fd);
+			}
+			return r;
+		}
+
+		// ---- For Window ----
+		sub __request() -> ref Message { return this->m_out; }
+		// Room for a record of words words (and fds): what is written so far is sent first if not.
+		sub __room(var words: u32, var fds: u32 = 0) {
+			if (not this->m_out.room(words, fds))
+				this->flush();
+		}
+		sub __add(var w: Window*) -> u32 {
+			this->m_windows.push(w);
+			return this->m_next_id++;
+		}
+		sub __remove(var w: Window*) {
+			for (var i: u32 = 0; i < this->m_windows.size(); i++)
+				if (this->m_windows[i] == w) {
+					this->m_windows.erase(i);
+					return;
+				}
+		}
+		// One message from the compositor, waiting up to wait_ms; its events queued, its other records
+		// done. Ok (also when none came), or BrokenPipe.
+		sub __pump(var wait_ms: i32) -> i32 { return this->pump(wait_ms); }
+
+		priv sub pump(var wait_ms: i32) -> i32 {
+			if (this->m_fd < 0)
+				return std::FileErrors.BrokenPipe;
+			if (wait_ms > 0) {
+				var entries: std::Vector<std::ipc::PollEntry>;
+				var e: std::ipc::PollEntry = { this->m_fd, std::ipc::PollFlags.Readable, 0 };
+				entries.push(e);
+				if (std::ipc::poll(entries, wait_ms) == 0)
+					return std::Ok;
+			}
+			if (this->m_in.size() < std::ipc::MaxBytes)
+				this->m_in.resize(std::ipc::MaxBytes);		// (once: a resize builds every byte)
+			var r: i32 = std::ipc::receive(this->m_fd, cast<void*>(this->m_in.data()), std::ipc::MaxBytes, this->m_in_fds, wait_ms < 0);
+			if (r == std::SystemErrors.WouldBlock)
+				return std::Ok;
+			if (r < 0) {
+				this->close();
+				return std::FileErrors.BrokenPipe;
+			}
+			for (var i: u32 = 0; i < this->m_in_fds.size(); i++)
+				std::fs::close(this->m_in_fds[i]);		// (the compositor sends none)
+			this->m_reader.start(cast<const void*>(this->m_in.data()), cast<u32>(r));
+			var rec: Record;
+			while (this->m_reader.next(rec))
+				this->record(rec);
+			return std::Ok;
+		}
+		priv sub find(var id: u32) -> Window* {
+			for (var i: u32 = 0; i < this->m_windows.size(); i++)
+				if (this->m_windows[i]->id() == id)
+					return this->m_windows[i];
+			return null;
+		}
+		priv sub record(var rec: const ref Record) {
+			if (rec.kind == Events.Welcome) {
+				this->m_version = rec.word(0);
+				this->m_width = rec.word(1);
+				this->m_height = rec.word(2);
+				return;
+			}
+			var e: Event;
+			e.window = rec.word(0);
+			var w: Window* = this->find(e.window);
+			if (rec.kind == Events.Release) {
+				if (w != null)
+					w->__released(rec.word(1));
+				return;
+			}
+			if (rec.kind == Events.Configure) {
+				e.kind = EventKinds.Configure;
+				e.width = rec.word(1);
+				e.height = rec.word(2);
+				e.state = rec.word(3);
+				if (w != null)
+					w->__configured(e.width, e.height, e.state);
+			}
+			else if (rec.kind == Events.FrameDone)
+				e.kind = EventKinds.FrameDone;
+			else if (rec.kind == Events.Focus) {
+				e.kind = EventKinds.Focus;
+				e.focused = rec.word(1) != 0;
+				if (w != null)
+					w->__focused(e.focused);
+			}
+			else if (rec.kind == Events.Key or rec.kind == Events.Mouse) {
+				e.kind = rec.kind == Events.Key ? EventKinds.Key : EventKinds.Mouse;
+				e.input = rec.word(1);
+				e.code = rec.word(2);
+				e.modifiers = rec.word(3);
+				e.x = rec.signed(4);
+				e.y = rec.signed(5);
+			}
+			else if (rec.kind == Events.Enter) {
+				e.kind = EventKinds.Enter;
+				e.x = rec.signed(1);
+				e.y = rec.signed(2);
+			}
+			else if (rec.kind == Events.Leave)
+				e.kind = EventKinds.Leave;
+			else if (rec.kind == Events.Close)
+				e.kind = EventKinds.Close;
+			else if (rec.kind == Events.Error) {
+				e.kind = EventKinds.Error;
+				e.input = rec.word(0);
+				e.window = rec.word(1);
+				e.code = rec.word(2);
+			}
+			else
+				return;
+			this->m_queue.push(e);
+		}
+	};
+
+	// A window on the desktop: its contents are what the program draws in surface() and present()s;
+	// the compositor draws its title bar, border and shadow around them. Not copied.
+	struct Window {
+		priv var m_conn: Connection* = null;
+		priv var m_id: u32 = 0;
+		priv var m_width: u32 = 0;			// the size the compositor asked for (Configure)
+		priv var m_height: u32 = 0;
+		priv var m_state: u32 = 0;
+		priv var m_focused: bool = false;
+		priv var m_memory: std::ipc::SharedMemory[BufferSlots];
+		priv var m_surface: gfx::Surface[BufferSlots];
+		priv var m_added: bool[BufferSlots];		// the compositor has it
+		priv var m_busy: bool[BufferSlots];		// committed, not released yet
+		priv var m_current: u32 = 0;				// the one surface() gave
+		priv var m_drawing: bool = false;			// ... and present() hasn't sent it yet
+
+		sub new() {
+			for (var i: u32 = 0; i < BufferSlots; i++) {
+				this->m_added[i] = false;
+				this->m_busy[i] = false;
+			}
+		}
+		priv sub new(var o: const ref Window) { }		// (no copies)
+		sub del() { this->destroy(); }
+
+		// A window of width x height (its contents: without the title bar) with title (at most MaxTitle
+		// bytes), flags (WindowFlags), and the smallest size it may be made. It is shown with its first
+		// present(). Ok, or an error (BrokenPipe: no compositor).
+		sub create(var conn: ref Connection, var title: const ref std::String, var width: u32, var height: u32,
+				var flags: u32 = WindowFlags.Resizable, var min_width: u32 = 64, var min_height: u32 = 32) -> i32 {
+			this->destroy();
+			if (not conn.connected())
+				return std::FileErrors.BrokenPipe;
+			if (width == 0 or height == 0 or width > 4096 or height > 4096)
+				return std::SystemErrors.InvalidArgument;
+			this->m_conn = &conn;
+			this->m_id = conn.__add(this);
+			conn.__room(8 + (MaxTitle + 4) / 4);
+			conn.__request().begin(Requests.CreateWindow).word(this->m_id).word(width).word(height).word(flags)
+				.word(min_width).word(min_height).text(title).end();
+			var r: i32 = conn.flush();
+			while (r == std::Ok and this->m_width == 0 and this->m_conn != null)
+				r = conn.__pump(-1);
+			if (this->m_conn == null)
+				r = std::FileErrors.BrokenPipe;
+			if (r != std::Ok)
+				this->destroy();
+			return r;
+		}
+		sub destroy() {
+			if (this->m_conn != null) {
+				this->m_conn->__room(2);
+				this->m_conn->__request().begin(Requests.DestroyWindow).word(this->m_id).end();
+				this->m_conn->flush();
+				this->m_conn->__remove(this);
+			}
+			this->m_conn = null;
+			for (var i: u32 = 0; i < BufferSlots; i++) {
+				this->m_surface[i].destroy();
+				this->m_memory[i].close();
+				this->m_added[i] = false;
+				this->m_busy[i] = false;
+			}
+			this->m_drawing = false;
+			this->m_id = 0;
+			this->m_width = 0;
+			this->m_height = 0;
+		}
+		readonly inline sub valid() -> bool { return this->m_conn != null; }
+		readonly inline sub id() -> u32 { return this->m_id; }
+		readonly inline sub width() -> u32 { return this->m_width; }
+		readonly inline sub height() -> u32 { return this->m_height; }
+		readonly inline sub state() -> u32 { return this->m_state; }
+		readonly inline sub focused() -> bool { return this->m_focused; }
+
+		sub set_title(var title: const ref std::String) {
+			if (this->m_conn == null)
+				return;
+			this->m_conn->__room(3 + (MaxTitle + 4) / 4);
+			this->m_conn->__request().begin(Requests.SetTitle).word(this->m_id).text(title).end();
+		}
+		// Maximized, minimized or back (WindowStates): the compositor answers with a Configure.
+		sub set_state(var state: u32) {
+			if (this->m_conn == null)
+				return;
+			this->m_conn->__room(3);
+			this->m_conn->__request().begin(Requests.SetState).word(this->m_id).word(state).end();
+		}
+
+		// The surface to draw the next frame in: width() x height(), ARGB32, what it had two frames ago
+		// (draw all of it); the same one until present(). It waits while the compositor still reads
+		// both. An invalid surface: no compositor, or no memory.
+		sub surface() -> ref gfx::Surface {
+			if (this->m_drawing and this->m_current < BufferSlots) {
+				var same: u32 = this->m_current;
+				if (this->m_added[same] and this->m_surface[same].width() == this->m_width and this->m_surface[same].height() == this->m_height)
+					return this->m_surface[same];
+			}
+			var slot: u32 = this->free_slot();
+			this->m_drawing = slot < BufferSlots;
+			this->m_current = slot;
+			if (slot >= BufferSlots)
+				return this->m_surface[0];
+			if (not this->m_added[slot] or this->m_surface[slot].width() != this->m_width or this->m_surface[slot].height() != this->m_height)
+				this->make(slot);
+			return this->m_surface[slot];
+		}
+		// What was drawn in surface() to the screen: the painter's commands done (wait()), then the
+		// compositor shows it; with a rectangle, only that part changed. Ok, or an error.
+		sub present(var painter: ref gfx::Painter) -> i32 { return this->present(painter, 0, 0, 0, 0); }
+		sub present(var painter: ref gfx::Painter, var x: i32, var y: i32, var w: u32, var h: u32) -> i32 {
+			if (this->m_conn == null)
+				return std::FileErrors.BrokenPipe;
+			var slot: u32 = this->m_current;
+			if (slot >= BufferSlots or not this->m_added[slot])
+				return std::SystemErrors.InvalidArgument;
+			var r: i32 = painter.wait();
+			this->m_busy[slot] = true;
+			this->m_drawing = false;
+			this->m_conn->__room(8);
+			var m: ref Message = this->m_conn->__request();
+			m.begin(Requests.Commit).word(this->m_id).word(slot);
+			if (w == 0 or h == 0)
+				m.word(0);
+			else
+				m.word(1).word(cast<u32>(x)).word(cast<u32>(y)).word(w).word(h);
+			m.end();
+			var f: i32 = this->m_conn->flush();
+			return r < 0 ? r : f;
+		}
+
+		// ---- For Connection ----
+		sub __forget_connection() {
+			this->m_conn = null;
+			this->m_id = 0;
+		}
+		sub __released(var slot: u32) {
+			if (slot < BufferSlots)
+				this->m_busy[slot] = false;
+		}
+		sub __configured(var width: u32, var height: u32, var state: u32) {
+			this->m_width = width;
+			this->m_height = height;
+			this->m_state = state;
+		}
+		sub __focused(var on: bool) { this->m_focused = on; }
+
+		// A slot the compositor doesn't read (waiting for one): BufferSlots if the connection went.
+		priv sub free_slot() -> u32 {
+			while (this->m_conn != null) {
+				// The one not shown last first, so the two take turns.
+				for (var k: u32 = 1; k <= BufferSlots; k++) {
+					var i: u32 = (this->m_current + k) % BufferSlots;
+					if (not this->m_busy[i])
+						return i;
+				}
+				if (this->m_conn->__pump(-1) != std::Ok)
+					break;
+			}
+			return BufferSlots;
+		}
+		// The slot's buffer made again at the window's size, and given to the compositor.
+		priv sub make(var slot: u32) {
+			if (this->m_added[slot]) {
+				this->m_conn->__room(3);
+				this->m_conn->__request().begin(Requests.RemoveBuffer).word(this->m_id).word(slot).end();
+				this->m_added[slot] = false;
+			}
+			this->m_surface[slot].destroy();
+			this->m_memory[slot].close();
+			var bytes: u32 = this->m_width * this->m_height * 4;
+			if (this->m_memory[slot].create((bytes + std::PAGE_SIZE - 1) / std::PAGE_SIZE) != std::Ok)
+				return;
+			if (this->m_surface[slot].wrap(this->m_memory[slot].address(), this->m_width, this->m_height) != std::Ok)
+				return;
+			this->m_conn->__room(5, 1);
+			this->m_conn->__request().begin(Requests.AddBuffer).word(this->m_id).word(slot).word(this->m_width).word(this->m_height)
+				.fd(this->m_memory[slot].fd()).end();
+			this->m_conn->flush();			// (before the fd could be closed)
+			this->m_added[slot] = true;
+		}
+	};
+}

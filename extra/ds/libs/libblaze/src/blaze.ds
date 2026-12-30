@@ -1,0 +1,25 @@
+// libblaze: programs with windows on Blaze, DragonOS's desktop. The compositor (/bin/blaze) owns the
+// screen, the keyboard and the mouse; a program connects to it (the kernel name "blaze"), makes
+// windows, draws each frame of one in shared memory with a gfx::Painter and presents it, and gets the
+// keys and the mouse while its window has them.
+//
+//     #import("libblaze")
+//     var app: blaze::Connection;
+//     app.connect("Hello");
+//     var win: blaze::Window;
+//     win.create(app, "Hello", 320, 200);
+//     var painter: gfx::Painter;
+//     var font: gfx::Font;
+//     font.load_named("inter", 13);
+//     var e: blaze::Event;
+//     while (true) {
+//         painter.begin(win.surface()).clear(gfx::rgb(36, 36, 40)).text(font, 16, 16, "Hello", gfx::Colors.White);
+//         win.present(painter);
+//         if (app.next(e) != std::Ok or e.kind == blaze::EventKinds.Close)
+//             break;
+//     }
+//
+//     protocol.ds     what the client and the compositor say (Message, Record, Reader: the compositor's too)
+//     client.ds       Connection, Window, Event
+#include(protocol.ds)
+#include(client.ds)

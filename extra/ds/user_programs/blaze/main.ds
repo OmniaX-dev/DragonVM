@@ -1,0 +1,201 @@
+// blaze: DragonOS's desktop, the compositor and the window manager in one program. It takes the pixel
+// mode, the keyboard and the mouse, and listens on the kernel name "blaze" for programs with windows
+// (libblaze): it draws their buffers (shared memory) with title bars, borders and shadows over the
+// wallpaper, with the top bar over them and the pointer on top, and gives the keys to the focused
+// window and the mouse to the one under it.
+//
+//     blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]
+//
+//     theme.ds        Theme: the colors and sizes
+//     scene.ds        Client, Win, the stacking order, damage
+//     draw.ds         drawing a frame: the wallpaper, the windows, the bar, the pointer
+//     clients.ds      the listener, the clients' requests, the events sent to them
+//     wm.ds           focus, states, moving and resizing, the mouse and the keys
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+#include(theme.ds)
+#include(scene.ds)
+#include(draw.ds)
+#include(clients.ds)
+#include(wm.ds)
+
+const VERSION: string = "0.1.0";
+var g_minute: u32 = 0xFFFFFFFF;
+
+sub usage() -> i32 {
+	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]");
+	return 2;
+}
+
+// "Wed 30 Dec  17:45" (UTC: the machine's clock).
+sub update_clock() {
+	var now: u32 = std::time::unix_time();
+	var minute: u32 = now / 60;
+	if (minute == g_minute)
+		return;
+	g_minute = minute;
+	var days: i32 = cast<i32>(now / 86400);
+	var seconds: u32 = now % 86400;
+	const DAYS: string[] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
+	const MONTHS: string[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+	// The civil date of a day number (Howard Hinnant's days_from_civil, backwards).
+	var z: i32 = days + 719468;
+	var era: i32 = z / 146097;
+	var doe: i32 = z - era * 146097;
+	var yoe: i32 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	var doy: i32 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	var mp: i32 = (5 * doy + 2) / 153;
+	var day: i32 = doy - (153 * mp + 2) / 5 + 1;
+	var month: i32 = mp < 10 ? mp + 3 : mp - 9;
+	g_clock.clear();
+	g_clock.add(DAYS[cast<u32>(days % 7)]).add(" ").add(day).add(" ").add(MONTHS[cast<u32>(month - 1)]).add("   ");
+	var hour: u32 = seconds / 3600;
+	var min: u32 = (seconds / 60) % 60;
+	if (hour < 10) g_clock.add("0");
+	g_clock.add(hour).add(":");
+	if (min < 10) g_clock.add("0");
+	g_clock.add(min);
+	damage(rect(g_width / 2, 0, g_width / 2, g_theme.bar_height));
+}
+
+// The programs of -e, started once the listener is there.
+sub start(var programs: const ref std::Vector<std::Vector<std::String>>) {
+	for (var i: u32 = 0; i < programs.size(); i++) {
+		var line: const ref std::Vector<std::String> = programs[i];
+		if (line.empty())
+			continue;
+		var path: std::String = line[0];
+		if (path.indexOf('/') < 0) {
+			path = "/bin/";
+			path.add(line[0].c_str());
+		}
+		var args: std::Vector<std::String>;
+		for (var k: u32 = 1; k < line.size(); k++)
+			args.push(line[k]);
+		var pid: i32 = std::spawn(path, args, false);
+		if (pid < 0)
+			std::err.print("blaze: ").print(path).print(": ").println(std::error_name(pid));
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var programs: std::Vector<std::Vector<std::String>>;
+	var width: u32 = 0;
+	var height: u32 = 0;
+	var i: u32 = 0;
+	while (i < argc) {
+		var arg: std::String = argv[i];
+		if (arg == "-e" and i + 1 < argc) {
+			var line: std::Vector<std::String>;
+			i++;
+			while (i < argc) {
+				var a: std::String = argv[i];
+				if (a == ";")
+					break;
+				line.push(a);
+				i++;
+			}
+			programs.push(line);
+		}
+		else if (arg == "-s" and i + 1 < argc) {
+			i++;
+			var size: std::String = argv[i];
+			var x: i32 = size.indexOf('x');
+			if (x <= 0)
+				return usage();
+			var w: std::String = size;
+			w.substr(0, x);
+			var h: std::String = size;
+			h.substr(cast<u32>(x) + 1);
+			if (not w.isInt() or not h.isInt())
+				return usage();
+			width = cast<u32>(w.toInt());
+			height = cast<u32>(h.toInt());
+		}
+		else if (arg == "-v" or arg == "--version") {
+			std::out.print("blaze ").println(VERSION);
+			return 0;
+		}
+		else
+			return usage();
+		i++;
+	}
+
+	g_listener = std::ipc::listen(blaze::ServiceName);
+	if (g_listener < 0) {
+		std::err.print("blaze: the name \"blaze\": ").println(g_listener == std::FileErrors.Busy ? "another blaze runs" : std::error_name(g_listener));
+		return 1;
+	}
+	var r: i32 = g_screen.open(width, height);
+	if (r != std::Ok) {
+		std::err.print("blaze: the pixel mode: ").println(std::error_name(r));
+		return 1;
+	}
+	g_width = cast<i32>(g_screen.width());
+	g_height = cast<i32>(g_screen.height());
+	if (g_font.load_named("inter", 13) != std::Ok or g_bold.load_named("inter-semibold", 13) != std::Ok) {
+		g_screen.close();
+		std::err.println("blaze: no fonts in /share/fonts (arc -i font-inter)");
+		return 1;
+	}
+	if (make_wallpaper() != std::Ok or make_cursor() != std::Ok) {
+		g_screen.close();
+		std::err.println("blaze: no memory for the wallpaper");
+		return 1;
+	}
+	g_pointer_x = g_width / 2;
+	g_pointer_y = g_height / 2;
+	update_clock();
+	damage_all();
+	compose();
+	damage_all();			// (the other frame too)
+	start(programs);
+
+	var entries: std::Vector<std::ipc::PollEntry>;
+	var e: std::InputEvent;
+	while (g_running) {
+		entries.clear();
+		var entry: std::ipc::PollEntry = { g_listener, std::ipc::PollFlags.Readable, 0 };
+		entries.push(entry);
+		entry.fd = std::ipc::PollInput;
+		entries.push(entry);
+		for (var k: u32 = 0; k < g_clients.size() and entries.size() < std::ipc::MaxPoll; k++) {
+			entry.fd = g_clients[k]->fd;
+			entries.push(entry);
+		}
+		var timeout: i32 = (g_damage.empty() and g_last_damage.empty()) ? cast<i32>(60 - std::time::unix_time() % 60) * 1000 : 0;
+		std::ipc::poll(entries, timeout);
+		accept_clients();
+		for (var k: u32 = 0; k < g_clients.size(); k++) {
+			var c: ref Client = *g_clients[k].get();
+			if (not read_client(c))
+				c.alive = false;
+		}
+		while (std::read_input(e, 0, std::InputWanted.KeysAndMouse | std::InputWanted.KeyReleases) == std::Ok and g_running) {
+			if (e.is_mouse())
+				mouse(e);
+			else
+				key(e);
+		}
+		var k: u32 = 0;
+		while (k < g_clients.size()) {
+			if (g_clients[k]->alive)
+				k++;
+			else
+				drop_client(k);
+		}
+		if (g_layout_changed and g_drag == DRAG_NONE and g_grab == 0)
+			pointer_moved();
+		g_layout_changed = false;
+		update_clock();
+		compose();
+		flush_clients();
+	}
+	g_clients.clear();
+	g_windows.clear();
+	std::fs::close(g_listener);
+	g_painter.wait();
+	g_screen.close();
+	return 0;
+}

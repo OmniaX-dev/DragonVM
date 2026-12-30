@@ -1,0 +1,42 @@
+name: blaze
+section: programs
+summary: Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+aliases: desktop, compositor, window-manager
+see: libblaze, blazedemo, blaze-protocol, font-inter, compbench
+---
+
+# Synopsis
+
+synopsis: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]
+
+# What it does
+
+Blaze takes the pixel mode, the keyboard and the mouse, and shows programs' windows ([[libblaze]]): each with a title bar, a border and a shadow, over a wallpaper, with a bar at the top (the focused window's program and the clock, UTC) and the pointer over everything. The keys go to the focused window; the mouse to the window under it, or to the one a button was pressed in until it's released. It draws only what changed (a window's new frame, a move, the pointer), by the GPU. Its fonts are [[font-inter]]'s.
+
+| Option | |
+|---|---|
+| `-e <program> [<argument>...] ;` | starts a program once blaze is ready (a name without `/` is in `/bin`; the `;` may be left out at the end). Again for more |
+| `-s <width>x<height>` | the screen's size (the machine's if not given) |
+| `-v` | its version |
+
+From a shell: `blaze -e blazedemo -n 2`. It ends with Ctrl+Alt+Backspace (its programs then see the connection end); the text screen is back.
+
+# Windows
+
+| | |
+|---|---|
+| a click in a window | focuses it and puts it on top (the click also goes to the program) |
+| the title bar, dragged | moves the window; a maximized one is its old size again |
+| an edge or a corner, dragged | resizes it (if the program allows it): the program draws each new size |
+| the red button | asks the program to close the window |
+| the yellow button | minimizes it (Alt+Tab brings it back) |
+| the green button | maximizes it to the screen below the bar, or back |
+| Alt+Tab | the next window on top, a minimized one too |
+| Alt+F4 | asks the focused window to close |
+| Ctrl+Alt+Backspace | blaze ends |
+
+The buttons are on the left; they show their signs while the pointer is over them, and are gray on a window that isn't focused.
+
+# For programs
+
+A program connects to the kernel name `"blaze"` ([[std::ipc]]): [[libblaze]] does it. One blaze runs at a time (another says "another blaze runs"). What they say: [[blaze-protocol]].

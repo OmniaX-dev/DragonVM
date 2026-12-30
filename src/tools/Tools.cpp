@@ -96,6 +96,12 @@ namespace dragon
 			if (rValue != ErrorNoError)
 				return rValue;
 		}
+		else if (tool == "font")
+		{
+			rValue = tool_font(argc, argv);
+			if (rValue != ErrorNoError)
+				return rValue;
+		}
 		else if (tool == "bios-flash")
 		{
 			rValue = tool_bios_flash(argc, argv);
@@ -626,6 +632,9 @@ namespace dragon
 		out.p("    .dimg (the guest's own pixels: libimg). - writes DIMG to stdout. --size scales it. A guest program can call it (libimg).").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("image-info <picture>").nl();
 		out.fg(ostd::ConsoleColors::Green).p("Prints the picture's width and height.").nl().nl();
+		out.fg(ostd::ConsoleColors::Blue).p("font <font file> <pixel size> <out.dft> [--face <n>]").nl();
+		out.fg(ostd::ConsoleColors::Green).p("A TrueType or OpenType font (--face: which one of a collection) at one size, as the GPU's GlyphRun draws it:").nl();
+		out.p("    Latin-1's glyphs in an atlas of coverage, with their metrics (libgfx's gfx::Font loads it).").nl().nl();
 		out.fg(ostd::ConsoleColors::Blue).p("bios-flash <image> --rom <machine's bios file> [--no-screen] [--backup <file>] [--quiet], or --status, --cancel").nl();
 		out.fg(ostd::ConsoleColors::Green).p("Stages a BIOS (dsc --rom, up to 16 MiB: padded with 0xFF here) for a machine, which flashes it when it starts or is").nl();
 		out.p("    reset again: the old one is kept as <bios file>.old, and the BIOS shows its flash screen (not with --no-screen).").nl();

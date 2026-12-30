@@ -75,6 +75,23 @@ namespace dragon
 				inline bool valid(void) const { return sheet.valid() && sheet.format == eFormat::Indexed8 && cellWidth > 0 && cellHeight > 0 && sheet.width >= cellWidth * 16 && sheet.height >= cellHeight * 16; }
 			};
 
+			// A font of smooth glyphs (GlyphRun): each glyph a box of its atlas (one byte of coverage a
+			// pixel, 0 to 255), where it goes from the pen (left, top above the baseline) and how far the pen
+			// moves. Its table: an entry of 3 words a glyph, from character first on (GlyphEntryBytes).
+			struct tGlyphFont
+			{
+				const u8* table { nullptr };
+				const u8* atlas { nullptr };
+				u32 first { 0 };
+				u32 count { 0 };
+				u32 atlasWidth { 0 };
+				u32 atlasHeight { 0 };
+			};
+			inline constexpr u32 GlyphFontMagic = 0x44464E54;		// "DFNT"
+			inline constexpr u32 GlyphFontHeaderBytes = 48;
+			inline constexpr u32 GlyphEntryBytes = 12;			// x << 16 | y; w << 24 | h << 16 | advance << 8; left << 16 | top (signed 16 bits each)
+			inline constexpr u32 MaxGlyphAtlasSide = 4096;
+
 			namespace eBlit
 			{
 				inline constexpr u32 Copy = 0;			// every pixel
@@ -105,6 +122,10 @@ namespace dragon
 
 			// The pixels [x0, x1) of row y, clipped.
 			void fillSpan(const tContext& ctx, i32 y, i32 x0, i32 x1, u32 color);
+			// count characters of text from x, its baseline at y, in color: each pixel of a glyph the color
+			// with its alpha times the coverage, blended (ARGB32), or the color's index where the coverage is
+			// at least half (Indexed8). '\n' starts a new line (the font's line height is the caller's: not here).
+			void drawGlyphs(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, u32 color, const u8* text, u32 count);
 			void plot(const tContext& ctx, i32 x, i32 y, u32 color);
 			void fillRect(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color);
 			// The border grows inwards.

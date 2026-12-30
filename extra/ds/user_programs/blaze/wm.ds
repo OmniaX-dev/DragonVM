@@ -1,0 +1,456 @@
+// The window manager: focus, the stacking order, the states, moving and resizing, and where the
+// keyboard's and the mouse's events go.
+const DRAG_NONE: u32 = 0;
+const DRAG_MOVE: u32 = 1;
+const DRAG_RESIZE: u32 = 2;
+const DRAG_BUTTON: u32 = 3;		// a title bar button held
+const EDGE_LEFT: u32 = 1;
+const EDGE_RIGHT: u32 = 2;
+const EDGE_TOP: u32 = 4;
+const EDGE_BOTTOM: u32 = 8;
+
+var g_running: bool = true;
+var g_buttons: u32 = 0;				// the mouse's buttons down (bit: button - 1)
+var g_hover: u32 = 0;				// the window (serial) the pointer is in (its contents)
+var g_grab: u32 = 0;				// the window a button was pressed in: the mouse is its until all are up
+var g_drag: u32 = DRAG_NONE;
+var g_drag_window: u32 = 0;
+var g_drag_edges: u32 = 0;
+var g_drag_x: i32 = 0;				// where the pointer was when it started
+var g_drag_y: i32 = 0;
+var g_drag_start: Rect;				// the window's x, y, w, h then
+var g_swallow_text: bool = false;	// a shortcut's key: its Text event too
+
+// ---- Focus and order ----
+
+sub send_focus(var serial: u32, var on: bool) {
+	var i: i32 = index_of(serial);
+	if (i < 0)
+		return;
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(3))
+		m->begin(blaze::Events.Focus).word(window_at(i).id).word(on ? 1 : 0).end();
+	damage(window_at(i).extent());
+}
+
+// The window on top, with the keys.
+sub focus(var serial: u32) {
+	var i: i32 = index_of(serial);
+	if (i < 0)
+		return;
+	raise(i);
+	if (g_focus == serial)
+		return;
+	send_focus(g_focus, false);
+	g_focus = serial;
+	send_focus(serial, true);
+	damage(bar());
+}
+// The highest window shown gets the focus (none: nobody has it).
+sub focus_top() {
+	var i: i32 = cast<i32>(g_windows.size()) - 1;
+	while (i >= 0) {
+		if (window_at(i).visible()) {
+			focus(window_at(i).serial);
+			return;
+		}
+		i--;
+	}
+	if (g_focus != 0)
+		send_focus(g_focus, false);
+	g_focus = 0;
+	damage(bar());
+}
+sub raise(var i: i32) {
+	if (cast<u32>(i) + 1 == g_windows.size())
+		return;
+	g_layout_changed = true;
+	var raw: Win* = g_windows[cast<u32>(i)].release();
+	g_windows.erase(cast<u32>(i));
+	g_windows.push(std::Ptr<Win>.new(raw));
+	damage(window_at(cast<i32>(g_windows.size()) - 1).extent());
+}
+
+// Alt+Tab: the next window up from the bottom (minimized ones too: they come back).
+sub cycle() {
+	if (g_windows.empty())
+		return;
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.mapped and w.serial != g_focus) {
+			if (w.state == blaze::WindowStates.Minimized)
+				set_state(cast<i32>(i), blaze::WindowStates.Normal);
+			else
+				focus(w.serial);
+			return;
+		}
+	}
+}
+
+// ---- States and sizes ----
+
+// The area windows have: below the bar.
+sub work_area() -> Rect { return rect(0, g_theme.bar_height, g_width, g_height - g_theme.bar_height); }
+
+sub set_state(var i: i32, var state: u32) {
+	var w: ref Win = window_at(i);
+	if (state > blaze::WindowStates.Minimized or state == w.state)
+		return;
+	g_layout_changed = true;
+	damage(w.extent());
+	var c: Client* = client_of(w.client);
+	if (state == blaze::WindowStates.Minimized) {
+		w.state = state;
+		if (g_focus == w.serial)
+			focus_top();
+		if (c != null)
+			configure(*c, w);
+		return;
+	}
+	if (w.state == blaze::WindowStates.Minimized) {
+		w.state = blaze::WindowStates.Normal;
+		if (state == blaze::WindowStates.Normal) {
+			if (c != null)
+				configure(*c, w);
+			focus(w.serial);
+			return;
+		}
+	}
+	if (state == blaze::WindowStates.Maximized) {
+		w.saved = rect(w.x, w.y, w.w, w.h);
+		var a: Rect = work_area();
+		var title: i32 = w.decorated() ? g_theme.title_height + 1 : 0;
+		w.x = a.x + 1;
+		w.y = a.y + title;
+		w.state = state;
+		resize(i, a.w - 2, a.h - title - 1, true);
+	}
+	else {
+		w.state = blaze::WindowStates.Normal;
+		w.x = w.saved.x;
+		w.y = w.saved.y;
+		resize(i, w.saved.w, w.saved.h, true);
+	}
+	focus(w.serial);
+}
+
+// The window's contents w x h (within its limits): asked of the client at once, or once it caught up
+// with the last size (a drag asks for many).
+sub resize(var i: i32, var width: i32, var height: i32, var now: bool) {
+	var w: ref Win = window_at(i);
+	width = imax(width, w.min_w);
+	height = imax(height, w.min_h);
+	if (width == w.w and height == w.h and w.configured_w == width and w.configured_h == height) {
+		w.want_w = 0;
+		w.want_h = 0;
+		return;
+	}
+	if (not now and w.current >= 0) {
+		var shown: ref gfx::Surface = w.surface[cast<u32>(w.current)];
+		if (cast<i32>(shown.width()) != w.configured_w or cast<i32>(shown.height()) != w.configured_h) {
+			w.want_w = width;		// (commit() asks when the buffer of the last size comes)
+			w.want_h = height;
+			return;
+		}
+	}
+	g_layout_changed = true;
+	damage(w.extent());
+	w.w = width;
+	w.h = height;
+	w.want_w = 0;
+	w.want_h = 0;
+	damage(w.extent());
+	var c: Client* = client_of(w.client);
+	if (c != null)
+		configure(*c, w);
+}
+
+// ---- The mouse ----
+
+// What is at x, y: the top window there (-1: the desktop), and what part of it (0 contents, 1 title
+// bar, 2 a button (which: button), 3 an edge (edges)).
+const PART_CONTENTS: u32 = 0;
+const PART_TITLE: u32 = 1;
+const PART_BUTTON: u32 = 2;
+const PART_EDGE: u32 = 3;
+sub hit(var x: i32, var y: i32, var part: ref u32, var button: ref i32, var edges: ref u32) -> i32 {
+	var i: i32 = cast<i32>(g_windows.size()) - 1;
+	var m: i32 = g_theme.resize_margin;
+	while (i >= 0) {
+		var w: ref Win = window_at(i);
+		if (w.visible()) {
+			var f: Rect = w.frame();
+			var grow: i32 = w.resizable() and w.state == blaze::WindowStates.Normal ? m : 0;
+			if (inside(rect(f.x - grow, f.y - grow, f.w + 2 * grow, f.h + 2 * grow), x, y)) {
+				edges = 0;
+				if (grow > 0) {
+					var corner: i32 = 14;
+					if (x < f.x or (x < f.x + corner and (y < f.y or y >= f.y + f.h))) edges |= EDGE_LEFT;
+					if (x >= f.x + f.w or (x >= f.x + f.w - corner and (y < f.y or y >= f.y + f.h))) edges |= EDGE_RIGHT;
+					if (y < f.y or (y < f.y + corner and (x < f.x or x >= f.x + f.w))) edges |= EDGE_TOP;
+					if (y >= f.y + f.h or (y >= f.y + f.h - corner and (x < f.x or x >= f.x + f.w))) edges |= EDGE_BOTTOM;
+				}
+				if (edges != 0) {
+					part = PART_EDGE;
+					return i;
+				}
+				if (w.decorated() and y < w.y) {
+					for (var b: i32 = 0; b < 3; b++) {
+						var br: Rect = w.button(b);
+						if (inside(rect(br.x - 3, br.y - 3, br.w + 6, br.h + 6), x, y)) {
+							part = PART_BUTTON;
+							button = b;
+							return i;
+						}
+					}
+					part = PART_TITLE;
+					return i;
+				}
+				part = PART_CONTENTS;
+				return i;
+			}
+		}
+		i--;
+	}
+	return -1;
+}
+
+// A mouse event to the window, x, y in it.
+sub send_mouse(var serial: u32, var e: const ref std::InputEvent) {
+	var i: i32 = index_of(serial);
+	if (i < 0)
+		return;
+	var w: ref Win = window_at(i);
+	var m: blaze::Message* = to_window(i);
+	if (m == null or not m->room(7))
+		return;					// (it has many waiting: this one is dropped)
+	m->begin(blaze::Events.Mouse).word(w.id).word(e.kind).word(e.code).word(e.modifiers)
+		.word(cast<u32>(g_pointer_x - w.x)).word(cast<u32>(g_pointer_y - w.y)).end();
+}
+// The pointer is over another window's contents now (or none).
+sub hover(var serial: u32) {
+	if (serial == g_hover)
+		return;
+	var old: i32 = index_of(g_hover);
+	if (old >= 0) {
+		var m: blaze::Message* = to_window(old);
+		if (m != null and m->room(2))
+			m->begin(blaze::Events.Leave).word(window_at(old).id).end();
+	}
+	g_hover = serial;
+	var i: i32 = index_of(serial);
+	if (i >= 0) {
+		var w: ref Win = window_at(i);
+		var m: blaze::Message* = to_window(i);
+		if (m != null and m->room(4))
+			m->begin(blaze::Events.Enter).word(w.id).word(cast<u32>(g_pointer_x - w.x)).word(cast<u32>(g_pointer_y - w.y)).end();
+	}
+}
+sub set_hover_buttons(var serial: u32) {
+	if (serial == g_hover_buttons)
+		return;
+	var old: i32 = index_of(g_hover_buttons);
+	if (old >= 0)
+		damage(window_at(old).buttons());
+	g_hover_buttons = serial;
+	var i: i32 = index_of(serial);
+	if (i >= 0)
+		damage(window_at(i).buttons());
+}
+
+sub mouse(var e: const ref std::InputEvent) {
+	var old_x: i32 = g_pointer_x;
+	var old_y: i32 = g_pointer_y;
+	g_pointer_x = cast<i32>(e.x);
+	g_pointer_y = cast<i32>(e.y);
+	if (old_x != g_pointer_x or old_y != g_pointer_y) {
+		damage(cursor_rect(old_x, old_y));
+		damage(cursor_rect(g_pointer_x, g_pointer_y));
+	}
+	if (e.kind == std::InputKinds.MousePressed)
+		g_buttons |= 1u << (e.code - 1);
+	else if (e.kind == std::InputKinds.MouseReleased)
+		g_buttons &= ~(1u << (e.code - 1));
+
+	// A drag goes on until the button is up.
+	if (g_drag != DRAG_NONE) {
+		drag(e);
+		return;
+	}
+	if (g_grab != 0) {
+		send_mouse(g_grab, e);
+		if (g_buttons == 0) {
+			g_grab = 0;
+			pointer_moved();
+		}
+		return;
+	}
+	var part: u32 = 0;
+	var button: i32 = 0;
+	var edges: u32 = 0;
+	var i: i32 = hit(g_pointer_x, g_pointer_y, part, button, edges);
+	var serial: u32 = i >= 0 ? window_at(i).serial : 0;
+	pointer_moved();
+	if (e.kind == std::InputKinds.MousePressed) {
+		if (i < 0)
+			return;
+		focus(serial);
+		var w: ref Win = window_at(index_of(serial));
+		if (part == PART_CONTENTS) {
+			g_grab = serial;
+			send_mouse(serial, e);
+		}
+		else if (e.code == std::MouseButtons.Left) {
+			g_drag_window = serial;
+			g_drag_x = g_pointer_x;
+			g_drag_y = g_pointer_y;
+			g_drag_start = rect(w.x, w.y, w.w, w.h);
+			if (part == PART_BUTTON) {
+				g_drag = DRAG_BUTTON;
+				g_pressed_button = button;
+				g_pressed_window = serial;
+				damage(w.buttons());
+			}
+			else if (part == PART_EDGE) {
+				g_drag = DRAG_RESIZE;
+				g_drag_edges = edges;
+			}
+			else
+				g_drag = DRAG_MOVE;
+		}
+	}
+	else if (part == PART_CONTENTS and (e.kind == std::InputKinds.MouseMoved or e.kind == std::InputKinds.MouseWheel or e.kind == std::InputKinds.MouseReleased))
+		send_mouse(serial, e);
+}
+
+// The hover again where the pointer is (after a grab, a drag, a window that moved or went).
+sub pointer_moved() {
+	var part: u32 = 0;
+	var button: i32 = 0;
+	var edges: u32 = 0;
+	var i: i32 = hit(g_pointer_x, g_pointer_y, part, button, edges);
+	var serial: u32 = i >= 0 ? window_at(i).serial : 0;
+	set_hover_buttons(i >= 0 and (part == PART_BUTTON or (part == PART_TITLE and inside(window_at(i).buttons(), g_pointer_x, g_pointer_y))) ? serial : 0);
+	hover(part == PART_CONTENTS ? serial : 0);
+}
+
+sub drag(var e: const ref std::InputEvent) {
+	var i: i32 = index_of(g_drag_window);
+	var done: bool = e.kind == std::InputKinds.MouseReleased and e.code == std::MouseButtons.Left;
+	if (i < 0) {
+		g_drag = DRAG_NONE;
+		return;
+	}
+	var w: ref Win = window_at(i);
+	var dx: i32 = g_pointer_x - g_drag_x;
+	var dy: i32 = g_pointer_y - g_drag_y;
+	if (g_drag == DRAG_MOVE and (dx != 0 or dy != 0)) {
+		if (w.state == blaze::WindowStates.Maximized) {
+			// Dragged out of being maximized: its old size, under the pointer.
+			w.state = blaze::WindowStates.Normal;
+			g_drag_start = rect(g_pointer_x - w.saved.w / 2, w.y, w.saved.w, w.saved.h);
+			g_drag_x = g_pointer_x;
+			g_drag_y = g_pointer_y;
+			damage(w.extent());
+			w.x = g_drag_start.x;
+			resize(i, w.saved.w, w.saved.h, true);
+			dx = 0;
+			dy = 0;
+		}
+		damage(w.extent());
+		var top: i32 = g_theme.bar_height + (w.decorated() ? g_theme.title_height + 1 : 0);
+		w.x = g_drag_start.x + dx;
+		w.y = imax(g_drag_start.y + dy, top);
+		damage(w.extent());
+	}
+	else if (g_drag == DRAG_RESIZE) {
+		var x: i32 = g_drag_start.x;
+		var y: i32 = g_drag_start.y;
+		var width: i32 = g_drag_start.w;
+		var height: i32 = g_drag_start.h;
+		if ((g_drag_edges & EDGE_RIGHT) != 0) width += dx;
+		if ((g_drag_edges & EDGE_BOTTOM) != 0) height += dy;
+		if ((g_drag_edges & EDGE_LEFT) != 0) {
+			width = imax(width - dx, w.min_w);
+			x = g_drag_start.x + g_drag_start.w - width;
+		}
+		if ((g_drag_edges & EDGE_TOP) != 0) {
+			height = imax(height - dy, w.min_h);
+			y = g_drag_start.y + g_drag_start.h - height;
+		}
+		width = imax(width, w.min_w);
+		height = imax(height, w.min_h);
+		if (x != w.x or y != w.y) {
+			damage(w.extent());
+			w.x = x;
+			w.y = y;
+		}
+		resize(i, width, height, done);
+	}
+	else if (g_drag == DRAG_BUTTON) {
+		var over: bool = inside(w.button(g_pressed_button), g_pointer_x, g_pointer_y) or inside(w.buttons(), g_pointer_x, g_pointer_y);
+		if (done) {
+			var b: i32 = g_pressed_button;
+			g_pressed_button = -1;
+			g_pressed_window = 0;
+			damage(w.buttons());
+			if (over and inside(rect(w.button(b).x - 3, w.button(b).y - 3, w.button(b).w + 6, w.button(b).h + 6), g_pointer_x, g_pointer_y))
+				button_clicked(i, b);
+		}
+	}
+	if (done) {
+		g_drag = DRAG_NONE;
+		pointer_moved();
+	}
+}
+
+sub button_clicked(var i: i32, var b: i32) {
+	var w: ref Win = window_at(i);
+	if (b == 0)
+		ask_close(i);
+	else if (b == 1)
+		set_state(i, blaze::WindowStates.Minimized);
+	else if (w.resizable())
+		set_state(i, w.state == blaze::WindowStates.Maximized ? blaze::WindowStates.Normal : blaze::WindowStates.Maximized);
+}
+sub ask_close(var i: i32) {
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(2))
+		m->begin(blaze::Events.Close).word(window_at(i).id).end();
+}
+
+// ---- The keyboard ----
+
+sub key(var e: const ref std::InputEvent) {
+	if (e.kind == std::InputKinds.Text and g_swallow_text) {
+		g_swallow_text = false;
+		return;
+	}
+	if (e.kind == std::InputKinds.KeyPressed) {
+		g_swallow_text = false;
+		var alt: bool = e.has(std::KeyModifiers.Alt);
+		var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
+		var shortcut: bool = true;
+		if (alt and e.code == std::data::KeyCodes.Tab)
+			cycle();
+		else if (alt and e.code == std::data::KeyCodes.F4) {
+			var f: i32 = index_of(g_focus);
+			if (f >= 0)
+				ask_close(f);
+		}
+		else if (ctrl and alt and e.code == std::data::KeyCodes.Backspace)
+			g_running = false;
+		else
+			shortcut = false;
+		if (shortcut) {
+			g_swallow_text = true;
+			return;
+		}
+	}
+	var i: i32 = index_of(g_focus);
+	if (i < 0)
+		return;
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(5))
+		m->begin(blaze::Events.Key).word(window_at(i).id).word(e.kind).word(e.code).word(e.modifiers).end();
+}

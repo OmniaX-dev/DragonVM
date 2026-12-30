@@ -1,0 +1,8 @@
+p	blaze	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+a	desktop	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+a	compositor	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+a	window-manager	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+h	Synopsis	blaze.man	synopsis	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+h	What it does	blaze.man	what-it-does	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+h	Windows	blaze.man	windows	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+h	For programs	blaze.man	for-programs	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows

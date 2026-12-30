@@ -69,8 +69,25 @@ namespace gfx {
 			this->m_format = format;
 			return std::Ok;
 		}
+		// Pixels that are someone else's (shared memory, a buffer of the program's own): width x height of
+		// format, the rows pitch bytes apart, from address. destroy() only forgets them. InvalidArgument:
+		// no address, a size of 0 or over 16384, a pitch below a row.
+		sub wrap(var address: u32, var width: u32, var height: u32, var pitch: u32 = 0, var format: u32 = Format.ARGB32) -> i32 {
+			this->destroy();
+			if (pitch == 0)
+				pitch = width * bytes_per_pixel(format);
+			if (address == 0 or width == 0 or height == 0 or width > 16384 or height > 16384 or format > Format.Depth16 or pitch < width * bytes_per_pixel(format))
+				return std::SystemErrors.InvalidArgument;
+			this->m_pixels = address;
+			this->m_pages = 0;
+			this->m_width = width;
+			this->m_height = height;
+			this->m_pitch = pitch;
+			this->m_format = format;
+			return std::Ok;
+		}
 		sub destroy() {
-			if (this->m_pixels != 0)
+			if (this->m_pixels != 0 and this->m_pages != 0)
 				std::syscall4(std::SystemCalls.FreePages, this->m_pixels, this->m_pages);
 			this->m_pixels = 0;
 			this->m_pages = 0;

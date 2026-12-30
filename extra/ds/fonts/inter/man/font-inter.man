@@ -1,0 +1,29 @@
+name: font-inter
+section: files
+summary: The Inter fonts in /share/fonts, for smooth text with libgfx
+aliases: fonts, /share/fonts, inter
+see: gfx::Font
+---
+
+# What it has
+
+Inter (rsms.me/inter), a sans-serif typeface made for screens, at the sizes the desktop uses. Each file is one size of one face, as `dtools font` makes it on the host and the GPU's GlyphRun command draws it: the glyphs of Latin-1 (characters 32 to 255), each with its own width, their edges smooth.
+
+| File | |
+|---|---|
+| `/share/fonts/inter-11.dft` | Regular, 11 pixels |
+| `/share/fonts/inter-13.dft` | Regular, 13 pixels: the desktop's text |
+| `/share/fonts/inter-15.dft` | Regular, 15 pixels |
+| `/share/fonts/inter-20.dft` | Regular, 20 pixels |
+| `/share/fonts/inter-semibold-13.dft` | SemiBold, 13 pixels: titles and menus |
+| `/share/fonts/inter-semibold-15.dft` | SemiBold, 15 pixels |
+
+A program loads one with libgfx (`font.load_named("inter", 13)`, or `font.load(path)`) and draws with it (`painter.text(font, x, y, text, color)`): [[gfx::Font]].
+
+# The license
+
+The SIL Open Font License 1.1, in `/share/fonts/licenses/inter.txt`.
+
+# Other sizes
+
+On the host, from Inter's files: `dtools font Inter.ttc <pixels> inter-<pixels>.dft` (`--face 12`: SemiBold), then the file in `/share/fonts`.

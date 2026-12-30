@@ -1,0 +1,124 @@
+#import("libstd")
+
+// Smooth text: a font at one size, its glyphs' coverage (0 to 255 a pixel) in an atlas, as the GPU's
+// GlyphRun draws them (Painter::text with a Font). dtools font makes one from a TrueType or OpenType
+// font on the host:
+//     ./dtools font Inter.ttc 13 inter-13.dft
+// DragonOS has some in /share/fonts (FontsFolder). The characters are Latin-1 (32 to 255); the
+// widths are each glyph's own.
+namespace gfx {
+	const FontMagic: u32 = 0x44464E54;			// "DFNT"
+	const FontHeaderBytes: u32 = 48;
+	const FontEntryBytes: u32 = 12;
+	const FontsFolder: string = "/share/fonts";
+
+	// A font file in memory (the GPU reads it there). Not copied: pass it by ref, and keep it while a
+	// Painter may draw with it (until its wait()).
+	struct Font {
+		priv var m_bytes: std::Vector<u8>;
+		priv var m_words: const u32* = null;		// the header (big-endian words: as the guest's)
+		priv var m_first: u32 = 0;
+		priv var m_count: u32 = 0;
+
+		sub new() { }
+		priv sub new(var o: const ref Font) { }		// (no copies)
+
+		// The font file at path (dtools font's). Ok, or the file's error, InvalidArgument (not a font
+		// file, or a broken one), NoMemory; then the font isn't valid().
+		sub load(var path: const ref std::String) -> i32 {
+			this->clear();
+			var fd: i32 = std::fs::open(path, std::fs::OpenMode.Read);
+			if (fd < 0)
+				return fd;
+			var info: std::fs::FileInfo;
+			var r: i32 = std::fs::fstat(fd, info);
+			if (r == std::Ok and not this->m_bytes.resize(info.size))
+				r = std::SystemErrors.NoMemory;
+			var done: u32 = 0;
+			while (r == std::Ok and done < info.size) {
+				var n: i32 = std::fs::read(fd, cast<void*>(cast<u32>(this->m_bytes.data()) + done), info.size - done);
+				if (n <= 0)
+					r = n < 0 ? n : std::SystemErrors.InvalidArgument;
+				else
+					done += cast<u32>(n);
+			}
+			std::fs::close(fd);
+			if (r == std::Ok)
+				r = this->check();
+			if (r != std::Ok)
+				this->clear();
+			return r;
+		}
+		// The font of that name and size in FontsFolder: "inter", 13 is /share/fonts/inter-13.dft.
+		sub load_named(var name: const ref std::String, var size: u32) -> i32 {
+			var path: std::String = FontsFolder;
+			path.add("/").add(name.c_str()).add("-").add(size).add(".dft");
+			return this->load(path);
+		}
+		sub clear() {
+			this->m_bytes.clear();
+			this->m_words = null;
+			this->m_first = 0;
+			this->m_count = 0;
+		}
+
+		readonly inline sub valid() -> bool { return this->m_words != null; }
+		// Its size in pixels, the distance between two lines' baselines, and how far the glyphs go
+		// above the baseline and below it at most.
+		readonly inline sub size() -> u32 { return this->valid() ? this->m_words[2] : 0; }
+		readonly inline sub line_height() -> u32 { return this->valid() ? this->m_words[3] : 0; }
+		readonly inline sub ascent() -> u32 { return this->valid() ? this->m_words[4] : 0; }
+		readonly inline sub descent() -> u32 { return this->valid() ? this->m_words[11] : 0; }
+		// Where the GPU reads it.
+		readonly inline sub address() -> u32 { return cast<u32>(this->m_bytes.data()); }
+
+		// How far the pen moves for c (0: not in the font).
+		readonly sub advance(var c: u8) -> u32 {
+			var n: u32 = cast<u32>(c);
+			if (not this->valid() or n < this->m_first or n >= this->m_first + this->m_count)
+				return 0;
+			var entry: const u32* = cast<const u32*>(this->address() + this->m_words[9] + (n - this->m_first) * FontEntryBytes);
+			return (entry[1] >> 8) & 0xFF;
+		}
+		// How wide text is drawn (one line).
+		readonly sub width(var text: const ref std::String) -> u32 {
+			var w: u32 = 0;
+			var bytes: const u8* = cast<const u8*>(text.c_str());
+			var n: u32 = text.len();
+			for (var i: u32 = 0; i < n; i++)
+				w += this->advance(bytes[i]);
+			return w;
+		}
+		// How many of text's first characters fit in width pixels.
+		readonly sub fit(var text: const ref std::String, var width: u32) -> u32 {
+			var w: u32 = 0;
+			var bytes: const u8* = cast<const u8*>(text.c_str());
+			var n: u32 = text.len();
+			for (var i: u32 = 0; i < n; i++) {
+				w += this->advance(bytes[i]);
+				if (w > width)
+					return i;
+			}
+			return n;
+		}
+
+		priv sub check() -> i32 {
+			var size: u32 = this->m_bytes.size();
+			if (size < FontHeaderBytes)
+				return std::SystemErrors.InvalidArgument;
+			var h: const u32* = cast<const u32*>(this->m_bytes.data());
+			var first: u32 = h[5];
+			var count: u32 = h[6];
+			var table: u32 = h[9];
+			var atlas: u32 = h[10];
+			if (h[0] != FontMagic or h[1] != 1 or count == 0 or first + count > 256 or h[7] == 0 or h[8] == 0 or h[7] > 4096 or h[8] > 4096)
+				return std::SystemErrors.InvalidArgument;
+			if (table < FontHeaderBytes or table % 4 != 0 or table + count * FontEntryBytes > size or atlas < FontHeaderBytes or atlas + h[7] * h[8] > size)
+				return std::SystemErrors.InvalidArgument;
+			this->m_words = h;
+			this->m_first = first;
+			this->m_count = count;
+			return std::Ok;
+		}
+	};
+}

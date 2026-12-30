@@ -56,6 +56,7 @@ uid                         (library) Users and groups: who a process is, its id
 setuid                      (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 std::users::DefaultRounds   (library) hash_password's rounds: 1000
 arc-package                 (files) A package's description: package.txt and source.txt, for dtools repo
+font-inter                  (files) The Inter fonts in /share/fonts, for smooth text with libgfx
 /etc                        (files) The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
 dfs                         (files) DFS, Dragon's file system: what it can do, and its format on the disk
 dlib-format                 (files) The .dlib format: a compiled DScript library, with its code, its symbols and its interface

@@ -1,0 +1,7 @@
+p	font-inter	font-inter.man		files	The Inter fonts in /share/fonts, for smooth text with libgfx
+a	fonts	font-inter.man		files	The Inter fonts in /share/fonts, for smooth text with libgfx
+a	/share/fonts	font-inter.man		files	The Inter fonts in /share/fonts, for smooth text with libgfx
+a	inter	font-inter.man		files	The Inter fonts in /share/fonts, for smooth text with libgfx
+h	What it has	font-inter.man	what-it-has	files	The Inter fonts in /share/fonts, for smooth text with libgfx
+h	The license	font-inter.man	the-license	files	The Inter fonts in /share/fonts, for smooth text with libgfx
+h	Other sizes	font-inter.man	other-sizes	files	The Inter fonts in /share/fonts, for smooth text with libgfx

@@ -1,0 +1,21 @@
+name: blazedemo
+section: programs
+summary: A program with windows on Blaze, to try the desktop: a button, a line of text, a moving ball
+see: blaze, libblaze
+---
+
+# Synopsis
+
+synopsis: blazedemo [-n <windows>] [-t <title>] [-s <width>x<height>]
+
+# What it does
+
+Windows on [[blaze]] ([[libblaze]]): each has a button that counts its clicks, a line that takes what is typed while the window is focused, a ball that moves a step each frame the screen shows (Space starts and stops it), the window's size and whether it's focused. Esc or the window's red button closes it; the program ends with its last window.
+
+| Option | |
+|---|---|
+| `-n <windows>` | 1 to 4 windows (1 if not given) |
+| `-t <title>` | their title (numbered with more than one) |
+| `-s <width>x<height>` | their size (520 x 360 if not given) |
+
+Started from blaze: `blaze -e blazedemo -n 2`. Without blaze it says "no desktop".

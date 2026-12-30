@@ -1,0 +1,259 @@
+// blazedemo: a program with windows on Blaze (libblaze), to see and try the desktop: a button that
+// counts, a line that takes what is typed, a ball that moves each frame, and the window's size and focus.
+//
+//     blazedemo [-n <windows>] [-t <title>] [-s <width>x<height>]
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+
+const MAX_WINDOWS: u32 = 4;
+const BUTTON_W: i32 = 120;
+const BUTTON_H: i32 = 30;
+
+struct Demo {
+	var window: blaze::Window;
+	var clicks: u32 = 0;
+	var typed: std::String;
+	var hover_button: bool = false;
+	var pressed: bool = false;
+	var ball_x: i32 = 40;
+	var ball_y: i32 = 140;
+	var dx: i32 = 3;
+	var dy: i32 = 2;
+	var animate: bool = true;
+	var pointer_x: i32 = -1;
+	var pointer_y: i32 = -1;
+	var dirty: bool = true;
+	var frame_pending: bool = false;		// presented, FrameDone not yet back
+	var open: bool = false;
+	var frames: u32 = 0;					// FrameDone this second
+	var fps: u32 = 0;
+	var second: u32 = 0;
+
+	sub new() { }
+	priv sub new(var o: const ref Demo) { }
+};
+
+var g_app: blaze::Connection;
+var g_painter: gfx::Painter;
+var g_font: gfx::Font;
+var g_bold: gfx::Font;
+var g_big: gfx::Font;
+var g_demos: Demo[MAX_WINDOWS];
+
+inline sub button_x() -> i32 { return 24; }
+inline sub button_y() -> i32 { return 64; }
+sub on_button(var d: const ref Demo, var x: i32, var y: i32) -> bool {
+	return x >= button_x() and y >= button_y() and x < button_x() + BUTTON_W and y < button_y() + BUTTON_H;
+}
+
+sub draw(var d: ref Demo) {
+	var w: i32 = cast<i32>(d.window.width());
+	var h: i32 = cast<i32>(d.window.height());
+	g_painter.begin(d.window.surface());
+	g_painter.clear(gfx::rgb(30, 30, 34));
+	g_painter.text(g_big, 24, 16, "Hello from Blaze", gfx::rgb(236, 236, 240));
+	var line: std::String = "";
+	line.add(w).add(" x ").add(h).add(d.window.focused() ? "   focused" : "   not focused");
+	if (d.window.state() == blaze::WindowStates.Maximized)
+		line.add("   maximized");
+	if (d.animate)
+		line.add("   ").add(d.fps).add(" fps");
+	g_painter.text(g_font, w - cast<i32>(g_font.width(line)) - 16, 22, line, gfx::rgb(150, 150, 158));
+	// The button
+	var color: u32 = d.pressed ? gfx::rgb(40, 96, 200) : (d.hover_button ? gfx::rgb(70, 130, 240) : gfx::rgb(56, 116, 226));
+	g_painter.fill_rect(button_x() + 4, button_y(), BUTTON_W - 8, BUTTON_H, color)
+		.fill_rect(button_x(), button_y() + 4, BUTTON_W, BUTTON_H - 8, color)
+		.fill_ellipse(button_x(), button_y(), 8, 8, color).fill_ellipse(button_x() + BUTTON_W - 8, button_y(), 8, 8, color)
+		.fill_ellipse(button_x(), button_y() + BUTTON_H - 8, 8, 8, color).fill_ellipse(button_x() + BUTTON_W - 8, button_y() + BUTTON_H - 8, 8, 8, color);
+	var label: std::String = "Click me";
+	g_painter.text(g_bold, button_x() + (BUTTON_W - cast<i32>(g_bold.width(label))) / 2, button_y() + (BUTTON_H - cast<i32>(g_bold.line_height())) / 2, label, gfx::Colors.White);
+	var count: std::String = "Clicked ";
+	count.add(d.clicks).add(d.clicks == 1 ? " time" : " times");
+	g_painter.text(g_font, button_x() + BUTTON_W + 16, button_y() + 7, count, gfx::rgb(210, 210, 216));
+	// The line that takes the keys
+	var ly: i32 = button_y() + BUTTON_H + 20;
+	g_painter.fill_rect(24, ly, w - 48, 28, gfx::rgb(22, 22, 25)).rect(24, ly, w - 48, 28, d.window.focused() ? gfx::rgb(70, 130, 240) : gfx::rgb(60, 60, 66));
+	var shown: std::String = d.typed;
+	if (shown.empty() and not d.window.focused())
+		g_painter.text(g_font, 32, ly + 6, "Type here", gfx::rgb(100, 100, 108));
+	else {
+		g_painter.text(g_font, 32, ly + 6, shown, gfx::rgb(230, 230, 234));
+		if (d.window.focused())
+			g_painter.fill_rect(32 + cast<i32>(g_font.width(shown)) + 1, ly + 6, 1, cast<i32>(g_font.line_height()), gfx::rgb(230, 230, 234));
+	}
+	// The ball, in the space below
+	var top: i32 = ly + 40;
+	g_painter.rect(24, top, w - 48, h - top - 40, gfx::rgb(52, 52, 58));
+	if (h - top - 40 > 30)
+		g_painter.fill_ellipse(d.ball_x - 10, d.ball_y - 10, 20, 20, gfx::rgb(255, 120, 60));
+	var hint: std::String = "Space: the ball   Esc: close   Alt+Tab, Alt+F4, Ctrl+Alt+Backspace: blaze's";
+	g_painter.text(g_font, 24, h - 28, hint, gfx::rgb(110, 110, 118));
+	// Where the pointer is
+	if (d.pointer_x >= 0)
+		g_painter.blend(true).fill_ellipse(d.pointer_x - 3, d.pointer_y - 3, 7, 7, 0x80FFFFFF).blend(false);
+	d.window.present(g_painter);
+	d.dirty = false;
+	d.frame_pending = true;
+}
+
+sub step_ball(var d: ref Demo) {
+	var w: i32 = cast<i32>(d.window.width());
+	var h: i32 = cast<i32>(d.window.height());
+	var top: i32 = button_y() + BUTTON_H + 60;
+	var bottom: i32 = h - 50;
+	if (bottom - top < 30)
+		return;
+	d.ball_x += d.dx;
+	d.ball_y += d.dy;
+	if (d.ball_x < 36) { d.ball_x = 36; d.dx = -d.dx; }
+	if (d.ball_x > w - 36) { d.ball_x = w - 36; d.dx = -d.dx; }
+	if (d.ball_y < top + 10) { d.ball_y = top + 10; d.dy = -d.dy; }
+	if (d.ball_y > bottom) { d.ball_y = bottom; d.dy = -d.dy; }
+	d.dirty = true;
+}
+
+sub demo_of(var id: u32) -> i32 {
+	for (var i: u32 = 0; i < MAX_WINDOWS; i++)
+		if (g_demos[i].open and g_demos[i].window.id() == id)
+			return cast<i32>(i);
+	return -1;
+}
+
+sub handle(var e: const ref blaze::Event) {
+	var k: i32 = demo_of(e.window);
+	if (k < 0)
+		return;
+	var d: ref Demo = g_demos[cast<u32>(k)];
+	if (e.kind == blaze::EventKinds.Close) {
+		d.window.destroy();
+		d.open = false;
+		return;
+	}
+	if (e.kind == blaze::EventKinds.FrameDone) {
+		d.frame_pending = false;
+		d.frames++;
+		var now: u32 = std::time::millis();
+		if (now - d.second >= 1000) {
+			d.fps = d.frames * 1000 / (now - d.second);
+			d.frames = 0;
+			d.second = now;
+		}
+		if (d.animate)
+			step_ball(d);
+		return;
+	}
+	d.dirty = true;
+	if (e.kind == blaze::EventKinds.Mouse) {
+		d.pointer_x = e.x;
+		d.pointer_y = e.y;
+		d.hover_button = on_button(d, e.x, e.y);
+		if (e.is_press(std::MouseButtons.Left) and d.hover_button)
+			d.pressed = true;
+		else if (e.is_release(std::MouseButtons.Left)) {
+			if (d.pressed and d.hover_button)
+				d.clicks++;
+			d.pressed = false;
+		}
+	}
+	else if (e.kind == blaze::EventKinds.Leave) {
+		d.pointer_x = -1;
+		d.hover_button = false;
+	}
+	else if (e.kind == blaze::EventKinds.Key) {
+		if (e.is_key(std::data::KeyCodes.Escape)) {
+			d.window.destroy();
+			d.open = false;
+		}
+		else if (e.is_text()) {
+			if (e.code == ' ' and d.typed.empty())
+				d.animate = not d.animate;
+			else if (e.code == 8) {
+				if (not d.typed.empty())
+					d.typed.substr(0, cast<i32>(d.typed.len()) - 1);
+			}
+			else if (e.code >= 32 and e.code < 256 and e.code != 127 and d.typed.len() < 60)
+				d.typed.addChar(cast<u8>(e.code));
+		}
+	}
+}
+
+sub usage() -> i32 {
+	std::err.println("usage: blazedemo [-n <windows: 1 to 4>] [-t <title>] [-s <width>x<height>]");
+	return 2;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var count: u32 = 1;
+	var title: std::String = "Blaze demo";
+	var width: u32 = 520;
+	var height: u32 = 360;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (i + 1 >= argc)
+			return usage();
+		var value: std::String = argv[++i];
+		if (arg == "-n" and value.isInt() and value.toInt() >= 1 and value.toInt() <= cast<i32>(MAX_WINDOWS))
+			count = cast<u32>(value.toInt());
+		else if (arg == "-t")
+			title = value;
+		else if (arg == "-s" and value.indexOf('x') > 0) {
+			var x: i32 = value.indexOf('x');
+			var w: std::String = value;
+			w.substr(0, x);
+			var h: std::String = value;
+			h.substr(cast<u32>(x) + 1);
+			if (not w.isInt() or not h.isInt())
+				return usage();
+			width = cast<u32>(w.toInt());
+			height = cast<u32>(h.toInt());
+		}
+		else
+			return usage();
+	}
+	if (g_font.load_named("inter", 13) != std::Ok or g_bold.load_named("inter-semibold", 13) != std::Ok or g_big.load_named("inter", 20) != std::Ok) {
+		std::err.println("blazedemo: no fonts in /share/fonts (arc -i font-inter)");
+		return 1;
+	}
+	var r: i32 = g_app.connect("Blaze demo");
+	if (r != std::Ok) {
+		std::err.print("blazedemo: no desktop (blaze): ").println(std::error_name(r));
+		return 1;
+	}
+	for (var i: u32 = 0; i < count; i++) {
+		var name: std::String = title;
+		if (count > 1)
+			name.add(" ").add(i + 1);
+		if (g_demos[i].window.create(g_app, name, width, height) == std::Ok) {
+			g_demos[i].open = true;
+			g_demos[i].ball_x += cast<i32>(i * 50);
+		}
+	}
+	var e: blaze::Event;
+	while (true) {
+		var open: u32 = 0;
+		var waiting: bool = true;
+		for (var i: u32 = 0; i < count; i++) {
+			if (not g_demos[i].open)
+				continue;
+			open++;
+			if (g_demos[i].dirty and not g_demos[i].frame_pending)
+				draw(g_demos[i]);
+			if (g_demos[i].animate)
+				waiting = false;
+		}
+		if (open == 0)
+			break;
+		r = g_app.next(e, waiting ? -1 : 100);
+		if (r == std::FileErrors.BrokenPipe)
+			break;
+		while (r == std::Ok) {
+			handle(e);
+			r = g_app.next(e, 0);
+		}
+		if (r == std::FileErrors.BrokenPipe)
+			break;
+	}
+	g_painter.wait();
+	return 0;
+}

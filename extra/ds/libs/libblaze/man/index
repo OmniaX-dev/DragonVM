@@ -1,0 +1,69 @@
+p	blaze-protocol	blaze-protocol.man		library	What a Blaze client and the compositor say: requests, events, the records of a channel message
+a	blaze-records	blaze-protocol.man		library	What a Blaze client and the compositor say: requests, events, the records of a channel message
+e	blaze::Requests	blaze-protocol.man	blaze::Requests	library	From a client to the compositor
+e	blaze::Events	blaze-protocol.man	blaze::Events	library	From the compositor to a client
+e	blaze::ProtocolVersion	blaze-protocol.man	blaze::ProtocolVersion	library	The protocol's version, 1
+e	blaze::MaxTitle	blaze-protocol.man	blaze::MaxTitle	library	Limits
+e	blaze::MaxAppName	blaze-protocol.man	blaze::MaxAppName	library	A program's name, 31 bytes at most
+e	blaze::MaxDamage	blaze-protocol.man	blaze::MaxDamage	library	A commit's rectangles, 16 at most
+e	blaze::MaxRecordWords	blaze-protocol.man	blaze::MaxRecordWords	library	A record's words, 256 at most
+e	blaze::BufferSlots	blaze-protocol.man	blaze::BufferSlots	library	A window's buffers, 2
+e	blaze::Message	blaze-protocol.man	blaze::Message	library	A channel message being written
+e	blaze::Message::begin	blaze-protocol.man	blaze::Message::begin	library	A record of a kind
+e	blaze::Message::word	blaze-protocol.man	blaze::Message::word	library	A word of the record
+e	blaze::Message::text	blaze-protocol.man	blaze::Message::text	library	A text of the record
+e	blaze::Message::fd	blaze-protocol.man	blaze::Message::fd	library	A descriptor the record takes
+e	blaze::Message::end	blaze-protocol.man	blaze::Message::end	library	The record done
+e	blaze::Message::send	blaze-protocol.man	blaze::Message::send	library	The message sent
+e	blaze::Message::room	blaze-protocol.man	blaze::Message::room	library	Whether a record still fits
+e	blaze::Message::empty	blaze-protocol.man	blaze::Message::empty	library	Whether it has records
+e	blaze::Message::bytes	blaze-protocol.man	blaze::Message::bytes	library	How long it is
+e	blaze::Message::clear	blaze-protocol.man	blaze::Message::clear	library	No records
+e	blaze::Reader	blaze-protocol.man	blaze::Reader	library	The records of a message received
+e	blaze::Reader::start	blaze-protocol.man	blaze::Reader::start	library	The message to read
+e	blaze::Reader::next	blaze-protocol.man	blaze::Reader::next	library	The next record
+e	blaze::Record	blaze-protocol.man	blaze::Record	library	A record read
+e	blaze::Record::word	blaze-protocol.man	blaze::Record::word	library	A field
+e	blaze::Record::signed	blaze-protocol.man	blaze::Record::signed	library	A field with a sign
+e	blaze::Record::text	blaze-protocol.man	blaze::Record::text	library	A text field
+h	The protocol	blaze-protocol.man	the-protocol	library	What a Blaze client and the compositor say: requests, events, the records of a channel message
+h	Writing and reading records	blaze-protocol.man	writing-and-reading-records	library	What a Blaze client and the compositor say: requests, events, the records of a channel message
+p	libblaze	libblaze.man		library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+a	blaze-client	libblaze.man		library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+e	blaze::Connection	libblaze.man	blaze::Connection	library	The connection to the compositor
+e	blaze::Connection::connect	libblaze.man	blaze::Connection::connect	library	To the compositor
+e	blaze::Connection::close	libblaze.man	blaze::Connection::close	library	The connection closed
+e	blaze::Connection::connected	libblaze.man	blaze::Connection::connected	library	Whether it is connected
+e	blaze::Connection::next	libblaze.man	blaze::Connection::next	library	The next event
+e	blaze::Connection::flush	libblaze.man	blaze::Connection::flush	library	The requests sent
+e	blaze::Connection::fd	libblaze.man	blaze::Connection::fd	library	Its channel's fd
+e	blaze::Connection::screen_width	libblaze.man	blaze::Connection::screen_width	library	The screen's size
+e	blaze::Connection::screen_height	libblaze.man	blaze::Connection::screen_height	library	The screen's height
+e	blaze::Window	libblaze.man	blaze::Window	library	A window on the desktop
+e	blaze::Window::create	libblaze.man	blaze::Window::create	library	A new window
+e	blaze::Window::destroy	libblaze.man	blaze::Window::destroy	library	The window gone
+e	blaze::Window::valid	libblaze.man	blaze::Window::valid	library	Whether it is a window
+e	blaze::Window::surface	libblaze.man	blaze::Window::surface	library	The surface to draw the next frame in
+e	blaze::Window::present	libblaze.man	blaze::Window::present	library	What was drawn to the screen
+e	blaze::Window::width	libblaze.man	blaze::Window::width	library	Its size, state and focus
+e	blaze::Window::height	libblaze.man	blaze::Window::height	library	Its height
+e	blaze::Window::state	libblaze.man	blaze::Window::state	library	Normal, maximized or minimized
+e	blaze::Window::focused	libblaze.man	blaze::Window::focused	library	Whether it has the keys
+e	blaze::Window::id	libblaze.man	blaze::Window::id	library	Its number, in events
+e	blaze::Window::set_title	libblaze.man	blaze::Window::set_title	library	Another title
+e	blaze::Window::set_state	libblaze.man	blaze::Window::set_state	library	Maximized, minimized or normal
+e	blaze::WindowFlags	libblaze.man	blaze::WindowFlags	library	How a window is
+e	blaze::WindowStates	libblaze.man	blaze::WindowStates	library	Normal, maximized, minimized
+e	blaze::Event	libblaze.man	blaze::Event	library	What happened to a window
+e	blaze::EventKinds	libblaze.man	blaze::EventKinds	library	The events
+e	blaze::Event::has	libblaze.man	blaze::Event::has	library	Its modifiers, buttons and keys
+e	blaze::Event::is_down	libblaze.man	blaze::Event::is_down	library	A button held while it moved
+e	blaze::Event::wheel_steps	libblaze.man	blaze::Event::wheel_steps	library	How far the wheel turned
+e	blaze::Event::is_press	libblaze.man	blaze::Event::is_press	library	A button pressed
+e	blaze::Event::is_release	libblaze.man	blaze::Event::is_release	library	A button released
+e	blaze::Event::is_text	libblaze.man	blaze::Event::is_text	library	A character typed
+e	blaze::Event::is_key	libblaze.man	blaze::Event::is_key	library	A key pressed
+h	libblaze	libblaze.man	libblaze	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+h	Connection	libblaze.man	connection	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+h	Windows	libblaze.man	windows	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+h	Events	libblaze.man	events	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events

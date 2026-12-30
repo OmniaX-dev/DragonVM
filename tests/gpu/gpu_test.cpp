@@ -1606,6 +1606,85 @@ static void test_text_grid(void)
 	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::TooShort);
 }
 
+// A font block for GlyphRun at addr: 'A' (2 x 2: 255 128 / 0 255, left 1, top 2, advance 4) and
+// 'B' (1 x 1: 255, left 0, top 1, advance 3), on a 4 x 2 atlas.
+static void put_glyph_font(Machine& m, u32 addr, u32 magic = GlyphFontMagic)
+{
+	const u32 table = 48, atlas = 48 + 2 * GlyphEntryBytes;
+	const u32 header[12] = { magic, 1, 8, 10, 8, 'A', 2, 4, 2, table, atlas, 0 };
+	for (u32 i = 0; i < 12; i++)
+		m.put32(addr + i * 4, header[i]);
+	m.put32(addr + table, (0 << 16) | 0);
+	m.put32(addr + table + 4, (2u << 24) | (2 << 16) | (4 << 8));
+	m.put32(addr + table + 8, (1u << 16) | 2);
+	m.put32(addr + table + 12, (2 << 16) | 0);
+	m.put32(addr + table + 16, (1u << 24) | (1 << 16) | (3 << 8));
+	m.put32(addr + table + 20, (0u << 16) | 1);
+	m.put32(addr + atlas, (255u << 24) | (128 << 16) | (255 << 8) | 0);	// row 0: A A B .
+	m.put32(addr + atlas + 4, (0u << 24) | (255 << 16) | (0 << 8) | 0);	// row 1: . A . .
+}
+
+static void test_glyph_run(void)
+{
+	g_test = "glyph run";
+	Machine m;
+	const u32 frame = Machine::Base + 0x10000, font = Machine::Base + 0x20000;
+	m.gpu.writeRegister(tRegisters::PixelWidth, 16);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 16);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
+	put_glyph_font(m, font);
+	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
+	m.command(tCommands::Clear, { 0xFF000000 });
+	// "AB?" from x 2, the baseline at 5: '?' isn't in the font (nothing, no advance)
+	m.command(tCommands::GlyphRun, { font, 2, 5, 0xFFFF0000, 3, ('A' << 24) | ('B' << 16) | ('?' << 8) });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	auto px = [&](u32 x, u32 y) { return m.get32(frame + (y * 16 + x) * 4); };
+	CHECK_EQ(px(3, 3), 0xFFFF0000u);							// A's full coverage
+	CHECK_EQ(px(4, 3), blendOver(0x80FF0000u, 0xFF000000u));	// half
+	CHECK_EQ(px(3, 4), 0xFF000000u);							// none
+	CHECK_EQ(px(4, 4), 0xFFFF0000u);
+	CHECK_EQ(px(6, 4), 0xFFFF0000u);							// B: after A's advance, top 1
+	CHECK_EQ(px(2, 3), 0xFF000000u);
+	CHECK_EQ(px(7, 4), 0xFF000000u);
+	// A color with alpha: its alpha times the coverage
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphRun, { font, 0, 2, 0x80FFFFFF, 1, ('A' << 24) });
+	CHECK_EQ(px(1, 0), blendOver(0x80FFFFFFu, 0xFF000000u));
+	CHECK_EQ(px(2, 0), blendOver(0x40FFFFFFu, 0xFF000000u));
+	// The clip cuts a glyph
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::SetClip, { 4, 0, 8, 8 });
+	m.command(tCommands::GlyphRun, { font, 2, 5, 0xFF00FF00, 1, ('A' << 24) });
+	CHECK_EQ(px(3, 3), 0xFF000000u);
+	CHECK_EQ(px(4, 4), 0xFF00FF00u);
+	m.command(tCommands::SetClip, { 0, 0, 0, 0 });
+	// What it refuses
+	put_glyph_font(m, font + 0x1000, 0x12345678);
+	m.command(tCommands::GlyphRun, { font + 0x1000, 0, 5, 0xFFFFFFFF, 1, ('A' << 24) });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadFont);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::GlyphRun, { 0x100, 0, 5, 0xFFFFFFFF, 1, ('A' << 24) });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::NoAccess);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::GlyphRun, { font, 0, 5, 0xFFFFFFFF });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::TooShort);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	// Indexed8: the color's index where the coverage is at least half
+	std::vector<u8> block(48 + 2 * GlyphEntryBytes + 8, 0);
+	std::memcpy(block.data(), &m.ram[font - Machine::Base], block.size());
+	tGlyphFont gf { block.data() + 48, block.data() + 48 + 2 * GlyphEntryBytes, 'A', 2, 4, 2 };
+	Image img(8, 8, eFormat::Indexed8);
+	tContext ctx = img.context();
+	const u8 text[1] = { 'A' };
+	drawGlyphs(ctx, gf, 0, 2, 7, text, 1);
+	CHECK_EQ(img.at(1, 0), 7);
+	CHECK_EQ(img.at(2, 0), 7);
+	CHECK_EQ(img.at(1, 1), 0);
+	CHECK_EQ(img.count(7), 3);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 5u);
+}
+
 static void test_speed(void)
 {
 	g_test = "speed";
@@ -1646,6 +1725,7 @@ int main(void)
 	test_blend_exact();
 	test_bands();
 	test_text_grid();
+	test_glyph_run();
 	test_speed();
 	if (g_failures == 0)
 		std::printf("gpu_test: all %d checks passed\n", g_checks);

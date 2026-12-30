@@ -3,6 +3,7 @@
 #include(batch.ds)
 #include(texture.ds)
 #include(shader.ds)
+#include(font.ds)
 
 namespace gfx {
 	enum BlitMode: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };	// (std::gpu::BlitModes)
@@ -467,6 +468,38 @@ namespace gfx {
 					this->put(word);
 				}
 				x += cast<i32>(n * this->cell_width() * scale);
+				at += n;
+				left -= n;
+			}
+			return *this;
+		}
+		// Smooth text in font (its glyphs' own widths, the edges blended), its top left at x, y, in color
+		// (its alpha too). On an Indexed8 target: the color's number where a glyph covers half a pixel.
+		sub text(var font: const ref Font, var x: i32, var y: i32, var str: const ref std::String, var color: u32) -> ref Painter {
+			return this->glyphs(font, x, y + cast<i32>(font.ascent()), str, color);
+		}
+		// The same, its baseline at y.
+		sub glyphs(var font: const ref Font, var x: i32, var baseline: i32, var str: const ref std::String, var color: u32) -> ref Painter {
+			if (not font.valid())
+				return *this;
+			var bytes: const u8* = cast<const u8*>(str.c_str());
+			var left: u32 = str.len();
+			var at: u32 = 0;
+			var max_chars: u32 = (PainterMaxCommandWords - 6) * 4;
+			while (left > 0) {
+				var n: u32 = std::math::min(left, max_chars);
+				this->command(std::gpu::Commands.GlyphRun, 6 + (n + 3) / 4, 0);
+				this->put(font.address()); this->put(cast<u32>(x)); this->put(cast<u32>(baseline)); this->put(color); this->put(n);
+				var width: u32 = 0;
+				for (var i: u32 = 0; i < n; i += 4) {
+					var word: u32 = 0;
+					for (var k: u32 = 0; k < 4; k++)
+						word = (word << 8) | (i + k < n ? cast<u32>(bytes[at + i + k]) : 0);
+					this->put(word);
+				}
+				for (var i: u32 = 0; i < n; i++)
+					width += font.advance(bytes[at + i]);
+				x += cast<i32>(width);
 				at += n;
 				left -= n;
 			}

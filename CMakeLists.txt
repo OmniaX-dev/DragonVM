@@ -129,6 +129,7 @@ list(APPEND DEBUGGER_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/LegacyOstdSerial.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsFont.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsBios.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsMan.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
@@ -255,6 +256,7 @@ list(APPEND TOOLS_SOURCE_FILES
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Utils.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/Tools.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsGfx.cpp
+	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsFont.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsBios.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsMan.cpp
 	${CMAKE_CURRENT_LIST_DIR}/src/tools/ToolsDfs.cpp
@@ -450,7 +452,7 @@ elseif (UNIX)
 endif ()
 
 target_link_libraries(${RUNTIME_TARGET} SDL3 SDL3_image)
-target_link_libraries(${DEBUGGER_TARGET} SDL3 SDL3_image)
+target_link_libraries(${DEBUGGER_TARGET} SDL3 SDL3_image SDL3_ttf)
 target_link_libraries(${CLIENT_TARGET} SDL3 SDL3_image)
 target_link_libraries(client_test SDL3)
 
@@ -460,7 +462,7 @@ target_link_libraries(${DEBUGGER_TARGET} ostd ogfx osnd)
 target_link_libraries(${CLIENT_TARGET} ostd ogfx osnd)
 target_link_libraries(client_test ostd)
 target_link_libraries(${ASSEMBLER_TARGET} ostd)
-target_link_libraries(${TOOLS_TARGET} SDL3 SDL3_image ostd osnd)
+target_link_libraries(${TOOLS_TARGET} SDL3 SDL3_image SDL3_ttf ostd osnd)
 target_link_libraries(${COMPILER_TARGET} ostd)
 target_link_libraries(${HEADLESS_TARGET} SDL3 SDL3_image ostd ogfx osnd)
 
