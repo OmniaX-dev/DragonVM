@@ -1,6 +1,7 @@
 #import("dragon-sdk")
 
 #include(../memory/memory.ds)
+#include(../memory/shm.ds)
 #include(../fs/mounts.ds)
 
 namespace proc {
@@ -20,6 +21,7 @@ namespace proc {
 		var permissions: u8;    		// dr::cpu::Permissions
 		var kind: RegionKind;
 		var owned: bool;                // its pages are the process's: freed with it (false: shared, e.g. the trampoline)
+		var object: u32;                // a shared memory object's map (shm.ds): its number + 1 (0: none)
 	};
 
 	// A process's own random numbers (xoshiro128**, as libcore's std::rand::engine::Xoshiro128ss, but
@@ -52,7 +54,7 @@ namespace proc {
 		var count: u32;
 	};
 
-	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe, Futex, Join, Video }   // (std::BlockReasons: the same values)
+	enum BlockReason: u8 { None, Sleep, Wait, Key, Serial, Net, Tty, Host, Pipe, Futex, Join, Video, Channel, Poll }   // (std::BlockReasons: the same values)
 	// A process's state: New (being built), Alive (its threads run, wait or are ready), Zombie (ended,
 	// not collected yet), Dead (collected: reap_dead frees its slot). Ready, Running and Blocked are
 	// its threads' (ThreadState): ProcessList shows them for the process (std::ProcessStates has
@@ -102,7 +104,8 @@ namespace proc {
 		var input_out: u32;                     // blocked in ReadInput: where its event goes (checked; 0: ReadKey)
 		var input_timed: bool;                  // blocked in ReadInput: only until wake_time
 		var tty_buffer: u32;					// Blocked, Tty: where the line goes (checked when Read was called) ...
-		var tty_size: u32;						// ... and its size
+		var tty_size: u32;						// ... its size ...
+		var tty_handle: u32;					// ... and which terminal (tty_dev.ds: 0 the machine's, a virtual console's number + 1)
 		var pipe_number: u32;					// Blocked, Pipe (pipe_dev.ds): which pipe ...
 		var pipe_writing: bool;					// ... whether it writes (or reads) ...
 		var pipe_buffer: u32;					// ... its buffer (checked when Read or Write was called) ...
@@ -110,6 +113,8 @@ namespace proc {
 		var pipe_done: u32;						// ... and, writing, how much of it is in the pipe already
 		var video_vsync: bool;					// Blocked, Video (video_dev.ds): for a VSync (or for a fence) ...
 		var video_value: u32;					// ... the VSync count it waits to change, or the fence
+		var ipc_handle: u32;					// Blocked, Channel (fs/ipc.ds): the end, or the listener; Poll: the entries' count ...
+		var ipc_out: u32;						// ... and where the message goes, or the entries (checked when the call was made)
 	};
 	struct Process {
 		var pid: u32;
@@ -125,6 +130,7 @@ namespace proc {
 
 		var slot: u32;
 		var wants_mouse: bool;                  // it has asked for mouse events (the others never get any)
+		var console: u32;                       // the virtual console it runs in (console_dev.ds: its number + 1; 0: the machine's screen)
 		var random: ProcessRandom;              // Random / RandomF32 / SeedRandom: its own generator
 		var files: vfs::OpenFile*[vfs::MAX_FILES];	// its fd table (vfs: Open, Read, ...; null: a free fd)
 		var lib_table: u32;                     // its shared libraries' table (dynlink.ds; 0: a DRX1, none): table[slot] = its copy's bias
@@ -243,6 +249,7 @@ namespace proc {
 		r->permissions = permissions;
 		r->kind = kind;
 		r->owned = owned;
+		r->object = 0;
 		as->count++;
 		dr::cpu::set_page_permissions(as->map, start, pages * PAGE_SIZE, permissions);
 		return true;
@@ -259,7 +266,10 @@ namespace proc {
 				gpu::drain_all();						// (the GPU may still draw in them)
 			if (r->owned)
 				g_pages.free(r->start, r->pages);
+			var object: u32 = r->object;
 			as->regions[i] = as->regions[as->count - 1];    // (the last one in its place)
+			if (object != 0)
+				shm::unmapped(object - 1);
 			as->count--;
 			return true;
 		}
@@ -271,6 +281,8 @@ namespace proc {
 		for (var i: u32 = 0; i < as->count; i++) {
 			if (as->regions[i].owned)
 				g_pages.free(as->regions[i].start, as->regions[i].pages);
+			else if (as->regions[i].object != 0)
+				shm::unmapped(as->regions[i].object - 1);
 		}
 		g_pages.free(cast<u32>(as->map), dr::cpu::PermissionMapSize / PAGE_SIZE);
 		as->count = 0;

@@ -37,6 +37,9 @@ const SYSCALL_SPAWN_AS: u32 								= 0x01_12;
 
 const SYSCALL_ALLOC_PAGES: u32							= 0x02_00;
 const SYSCALL_FREE_PAGES: u32							= 0x02_01;
+const SYSCALL_SHM_CREATE: u32							= 0x02_02;
+const SYSCALL_SHM_MAP: u32								= 0x02_03;
+const SYSCALL_SHM_UNMAP: u32							= 0x02_04;
 
 const SYSCALL_READ_KEY: u32 							= 0x03_00;
 const SYSCALL_READ_INPUT: u32 							= 0x03_01;
@@ -90,6 +93,14 @@ const SYSCALL_THREAD_ID: u32 							= 0x0C_04;
 const SYSCALL_FUTEX_WAIT: u32 							= 0x0C_05;
 const SYSCALL_FUTEX_WAKE: u32 							= 0x0C_06;
 const SYSCALL_ATOMIC: u32 								= 0x0C_07;
+const SYSCALL_CHANNEL_LISTEN: u32 						= 0x0D_00;
+const SYSCALL_CHANNEL_CONNECT: u32 						= 0x0D_01;
+const SYSCALL_CHANNEL_ACCEPT: u32 						= 0x0D_02;
+const SYSCALL_CHANNEL_PAIR: u32 						= 0x0D_03;
+const SYSCALL_CHANNEL_SEND: u32 						= 0x0D_04;
+const SYSCALL_CHANNEL_RECEIVE: u32 						= 0x0D_05;
+const SYSCALL_POLL: u32 								= 0x0D_06;
+const SYSCALL_CONSOLE_CREATE: u32 						= 0x0E_00;
 
 const SYSCALL_DISK_INFO: u32 							= 0x0A_00;
 const SYSCALL_READ_TABLE: u32 							= 0x0A_01;
@@ -232,6 +243,9 @@ namespace __internal {
 // ===========================================================================
 			is SYSCALL_ALLOC_PAGES 						{ rv = proc::sys_alloc_pages(f->regs.R(8)); }
 			is SYSCALL_FREE_PAGES 						{ rv = proc::sys_free_pages(f->regs.R(8), f->regs.R(7)); }
+			is SYSCALL_SHM_CREATE 						{ rv = ipc::sys_shm_create(f->regs.R(8)); }									// pages
+			is SYSCALL_SHM_MAP 							{ rv = ipc::sys_shm_map(f->regs.R(8), f->regs.R(7)); }						// fd, flags
+			is SYSCALL_SHM_UNMAP 						{ rv = ipc::sys_shm_unmap(f->regs.R(8)); }									// address
 // ===========================================================================
 			is SYSCALL_READ_KEY 						{ rv = input::sys_read_key(f->regs.R(8), f->regs.R(7)); }
 			is SYSCALL_READ_INPUT 						{ rv = input::sys_read_input(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }
@@ -246,6 +260,14 @@ namespace __internal {
 			is SYSCALL_STAT 							{ rv = vfs::sys_stat(f->regs.R(8), f->regs.R(7)); }							// path, out
 			is SYSCALL_IOCTL 							{ rv = vfs::sys_ioctl(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// fd, command, arg
 			is SYSCALL_PIPE 							{ rv = vfs::sys_pipe(f->regs.R(8)); }										// out (two fds)
+			is SYSCALL_CHANNEL_LISTEN 					{ rv = ipc::sys_channel_listen(f->regs.R(8)); }								// name
+			is SYSCALL_CHANNEL_CONNECT 					{ rv = ipc::sys_channel_connect(f->regs.R(8)); }							// name
+			is SYSCALL_CHANNEL_ACCEPT 					{ rv = ipc::sys_channel_accept(f->regs.R(8), f->regs.R(7)); }				// fd, flags
+			is SYSCALL_CHANNEL_PAIR 					{ rv = ipc::sys_channel_pair(f->regs.R(8)); }								// out (two fds)
+			is SYSCALL_CHANNEL_SEND 					{ rv = ipc::sys_channel_send(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// fd, message, flags
+			is SYSCALL_CHANNEL_RECEIVE 					{ rv = ipc::sys_channel_receive(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// fd, message, flags
+			is SYSCALL_POLL 							{ rv = ipc::sys_poll(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }			// entries, count, timeout
+			is SYSCALL_CONSOLE_CREATE 					{ rv = vcon::sys_console_create(f->regs.R(8), f->regs.R(7), f->regs.R(6)); }	// columns, rows, out (three fds)
 // ===========================================================================
 			is SYSCALL_OPEN_DIR 						{ rv = vfs::sys_open_dir(f->regs.R(8)); }									// path
 			is SYSCALL_READ_DIR 						{ rv = vfs::sys_read_dir(f->regs.R(8), f->regs.R(7)); }						// fd, out

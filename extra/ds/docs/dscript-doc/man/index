@@ -1299,6 +1299,39 @@ h	OutputStream	std-io.man	outputstream	library	Text in and out: std::out, std::e
 h	InputStream	std-io.man	inputstream	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
 h	The terminal	std-io.man	the-terminal	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
 h	System calls	std-io.man	system-calls	library	Text in and out: std::out, std::err, std::in, print, println, colors, reading lines, the terminal (/dev/tty)
+p	std::ipc	std-ipc.man		library	Between processes: shared memory, channels of messages that carry fds, and poll
+a	std::channel	std-ipc.man		library	Between processes: shared memory, channels of messages that carry fds, and poll
+a	std::shm	std-ipc.man		library	Between processes: shared memory, channels of messages that carry fds, and poll
+e	std::ipc::shm_create	std-ipc.man	std::ipc::shm_create	library	A new shared memory object
+e	std::ipc::shm_map	std-ipc.man	std::ipc::shm_map	library	The object behind an fd, in this process's memory
+e	std::ipc::shm_unmap	std-ipc.man	std::ipc::shm_unmap	library	The object at an address out of this process's memory
+e	std::ipc::SharedMemory	std-ipc.man	std::ipc::SharedMemory	library	A shared memory object and its map, let go of when it ends
+e	std::ipc::SharedMemory::create	std-ipc.man	std::ipc::SharedMemory::create	library	A new object, mapped writable
+e	std::ipc::SharedMemory::open	std-ipc.man	std::ipc::SharedMemory::open	library	The object behind an fd, mapped
+e	std::ipc::SharedMemory::close	std-ipc.man	std::ipc::SharedMemory::close	library	Unmapped and the fd closed
+e	std::ipc::SharedMemory::fd	std-ipc.man	std::ipc::SharedMemory::fd	library	Its fd, to send
+e	std::ipc::SharedMemory::data	std-ipc.man	std::ipc::SharedMemory::data	library	Its memory, as bytes
+e	std::ipc::SharedMemory::address	std-ipc.man	std::ipc::SharedMemory::address	library	Its address
+e	std::ipc::SharedMemory::size	std-ipc.man	std::ipc::SharedMemory::size	library	Its size in bytes
+e	std::ipc::SharedMemory::valid	std-ipc.man	std::ipc::SharedMemory::valid	library	Whether it holds a mapped object
+e	std::ipc::listen	std-ipc.man	std::ipc::listen	library	Takes a name, for clients to connect to
+e	std::ipc::connect	std-ipc.man	std::ipc::connect	library	A channel to whoever listens on a name
+e	std::ipc::accept	std-ipc.man	std::ipc::accept	library	The oldest connection waiting at a listener
+e	std::ipc::channel_pair	std-ipc.man	std::ipc::channel_pair	library	A channel's two ends, without a name
+e	std::ipc::send	std-ipc.man	std::ipc::send	library	One message to the other end
+e	std::ipc::receive	std-ipc.man	std::ipc::receive	library	The oldest message
+e	std::ipc::poll	std-ipc.man	std::ipc::poll	library	Waits until one of several fds is ready
+e	std::ipc::PollEntry	std-ipc.man	std::ipc::PollEntry	library	An fd poll waits on
+e	std::ipc::PollFlags	std-ipc.man	std::ipc::PollFlags	library	What a poll entry waits for, and what it found
+e	std::ipc::PollInput	std-ipc.man	std::ipc::PollInput	library	A poll entry's fd for the input: -1
+e	std::ipc::ReadOnly	std-ipc.man	std::ipc::ReadOnly	library	In send's fds: a shared memory object's fd that maps only for reading there
+e	std::ipc::MaxBytes	std-ipc.man	std::ipc::MaxBytes	library	A message's bytes at most: 4096
+e	std::ipc::MaxFds	std-ipc.man	std::ipc::MaxFds	library	A message's fds at most: 8
+e	std::ipc::MaxName	std-ipc.man	std::ipc::MaxName	library	A listener's name at most: 31 bytes
+e	std::ipc::MaxPoll	std-ipc.man	std::ipc::MaxPoll	library	poll's entries at most: 64
+h	Between processes	std-ipc.man	between-processes	library	Between processes: shared memory, channels of messages that carry fds, and poll
+h	Shared memory	std-ipc.man	shared-memory	library	Between processes: shared memory, channels of messages that carry fds, and poll
+h	Channels	std-ipc.man	channels	library	Between processes: shared memory, channels of messages that carry fds, and poll
 p	std::math	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
 a	math	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
 a	sqrt	std-math.man		library	libcore's math: constants, sqrt, sin, pow, floor, min, max, clamp, lerp, and an f32's bits
@@ -1525,6 +1558,18 @@ h	What there is	std-rand.man	what-there-is	library	Random numbers: std::Random, 
 h	std::Random	std-rand.man	std-random	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
 h	Generators	std-rand.man	generators	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
 h	Engines	std-rand.man	engines	library	Random numbers: std::Random, generators with a seed, the engines (Sfc32, Xoshiro128**, MT19937), uniform ranges
+p	std::terminal	std-terminal.man		library	Virtual consoles: a terminal program's screen of text and keys, for the programs it runs
+a	virtual-console	std-terminal.man		library	Virtual consoles: a terminal program's screen of text and keys, for the programs it runs
+e	std::terminal::create	std-terminal.man	std::terminal::create	library	A new virtual console
+e	std::terminal::screen_of	std-terminal.man	std::terminal::screen_of	library	The console's Screen
+e	std::terminal::changed	std-terminal.man	std::terminal::changed	library	Whether the console changed since the last call
+e	std::terminal::send_input	std-terminal.man	std::terminal::send_input	library	An input event for the console's programs
+e	std::terminal::Screen	std-terminal.man	std::terminal::Screen	library	What a console shows
+e	std::terminal::ScreenFlags	std-terminal.man	std::terminal::ScreenFlags	library	What a console's Screen shows
+e	std::terminal::ScreenVersion	std-terminal.man	std::terminal::ScreenVersion	library	The Screen's version: 1
+e	std::terminal::MaxColumns	std-terminal.man	std::terminal::MaxColumns	library	A console's columns at most: 256
+e	std::terminal::MaxRows	std-terminal.man	std::terminal::MaxRows	library	A console's rows at most: 128
+h	A terminal program's console	std-terminal.man	a-terminal-program-s-console	library	Virtual consoles: a terminal program's screen of text and keys, for the programs it runs
 p	std::thread	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
 a	thread	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic
 a	threads	std-thread.man		library	Threads: std::Thread, Mutex, Lock, CondVar and Atomic

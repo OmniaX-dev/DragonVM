@@ -52,6 +52,8 @@ sub state_text(var info: const ref std::ProcessInfo) -> string {
 	if (info.block == std::BlockReasons.Futex) return "lock";
 	if (info.block == std::BlockReasons.Join) return "thread";
 	if (info.block == std::BlockReasons.Video) return "video";
+	if (info.block == std::BlockReasons.Channel) return "channel";
+	if (info.block == std::BlockReasons.Poll) return "poll";
 	return "waiting";
 }
 sub memory_text(var sample: const ref Sample) -> std::String {

@@ -1,0 +1,227 @@
+// Between processes (kernel 0.15.0): shared memory objects, channels of messages that carry fds,
+// and poll() over channels, listeners, pipes and the input.
+#include(syscall.ds)
+#include(../containers.ds)
+
+namespace std::ipc {
+	const MaxBytes: u32 = 4096;				// a message's bytes
+	const MaxFds: u32 = 8;					// a message's fds
+	const MaxName: u32 = 31;				// a listener's name, in bytes
+	const ReadOnly: u32 = 0x80000000;		// send()'s fds: fd | ReadOnly, a shared memory object's that maps read-only there
+	const MaxPoll: u32 = 64;				// poll()'s entries
+	const PollInput: i32 = -1;				// a PollEntry's fd: the input (std::read_input)
+	const PollFlags: struct {
+		var Readable: u16 = 1;				// a message, a connection, a pipe's bytes (or the other end closed)
+		var Writable: u16 = 2;				// room for a message at the other end, or in a pipe
+		var Closed: u16 = 4;				// (ready only) the other end is closed
+	};
+	struct PollEntry {
+		var fd: i32;
+		var wanted: u16;					// PollFlags
+		var ready: u16;						// poll() writes it
+	};
+
+	namespace __internal {
+		struct Message {
+			var data: u32;
+			var size: u32;
+			var fds: u32;
+			var fd_count: u32;
+		};
+	}
+
+	// ---- Shared memory ----
+
+	// A new shared memory object of pages zeroed pages: its fd (writable), or an error. It stays while
+	// an fd or a map of it is left in any process; another process gets it through a message (send).
+	inline sub shm_create(var pages: u32) -> i32 { return syscall4(SystemCalls.ShmCreate, pages); }
+	// The object behind fd in this process's memory: its address (the same in every process that maps
+	// it), or an error. writable needs an fd that is (NotWritable: one received with ReadOnly). Mapped
+	// already: the same address. The fd stays open (close it, the map stays; unmap, the fd stays).
+	inline sub shm_map(var fd: i32, var writable: bool = true) -> i32 { return syscall4(SystemCalls.ShmMap, cast<u32>(fd), writable ? 1 : 0); }
+	// The object mapped at address out of this process's memory (BadAddress: none is). 0, or an error.
+	inline sub shm_unmap(var address: u32) -> i32 { return syscall4(SystemCalls.ShmUnmap, address); }
+
+	// A shared memory object and its map, both let go by del():
+	//     var buffer: std::ipc::SharedMemory;
+	//     buffer.create(768);                                  // 3 MiB
+	//     std::ipc::send(channel, &hello, sizeof(Hello), [buffer.fd()]);
+	//     buffer.data()[0] = 1;
+	struct SharedMemory {
+		priv var m_fd: i32 = -1;
+		priv var m_address: u32 = 0;
+		priv var m_size: u32 = 0;
+
+		sub new() { }
+		priv sub new(var o: const ref SharedMemory) { }		// (no copies)
+		sub del() { this->close(); }
+
+		// A new object of pages pages, mapped writable. 0, or an error.
+		sub create(var pages: u32) -> i32 {
+			this->close();
+			var fd: i32 = shm_create(pages);
+			if (fd < 0)
+				return fd;
+			return this->open(fd, true);
+		}
+		// The object behind fd (received in a message: this takes it, and closes it with del), mapped.
+		sub open(var fd: i32, var writable: bool = true) -> i32 {
+			this->close();
+			this->m_fd = fd;
+			var address: i32 = shm_map(fd, writable);
+			if (address < 0) {
+				this->close();
+				return address;
+			}
+			this->m_address = cast<u32>(address);
+			var info: std::fs::FileInfo;
+			this->m_size = std::fs::fstat(fd, info) == std::Ok ? info.size : 0;
+			return std::Ok;
+		}
+		// Unmapped and the fd closed (nothing if it has none).
+		sub close() {
+			if (this->m_address != 0)
+				shm_unmap(this->m_address);
+			if (this->m_fd >= 0)
+				std::fs::close(this->m_fd);
+			this->m_fd = -1;
+			this->m_address = 0;
+			this->m_size = 0;
+		}
+		readonly inline sub fd() -> i32 { return this->m_fd; }
+		readonly inline sub data() -> u8* { return cast<u8*>(this->m_address); }
+		readonly inline sub address() -> u32 { return this->m_address; }
+		readonly inline sub size() -> u32 { return this->m_size; }
+		readonly inline sub valid() -> bool { return this->m_address != 0; }
+	};
+
+	// ---- Channels ----
+
+	// name's listener (at most MaxName bytes): its fd, for accept() and poll(). Busy: someone listens
+	// there already. The name is free again when its last fd is closed.
+	inline sub listen(var name: const ref std::String) -> i32 { return syscall4(SystemCalls.ChannelListen, cast<u32>(name.c_str())); }
+	// A channel to whoever listens on name: this end's fd, at once (FsErrors.NotFound: nobody does;
+	// WouldBlock: too many wait for it). Messages sent before accept() wait for it.
+	inline sub connect(var name: const ref std::String) -> i32 { return syscall4(SystemCalls.ChannelConnect, cast<u32>(name.c_str())); }
+	// The oldest connection waiting at a listener: its end's fd (wait: until there is one; WouldBlock otherwise).
+	inline sub accept(var listener: i32, var wait: bool = true) -> i32 { return syscall4(SystemCalls.ChannelAccept, cast<u32>(listener), wait ? 1 : 0); }
+	// A channel's two ends, without a name (for a child: Spawn's Stdio, or a message). 0, or an error.
+	sub channel_pair(var a: ref i32, var b: ref i32) -> i32 {
+		var fds: u32[2];
+		var r: i32 = syscall4(SystemCalls.ChannelPair, cast<u32>(&fds[0]));
+		if (r == std::Ok) {
+			a = cast<i32>(fds[0]);
+			b = cast<i32>(fds[1]);
+		}
+		return r;
+	}
+
+	// One message to the other end: size bytes of data (at most MaxBytes), and fds (at most MaxFds:
+	// the receiver gets fds of its own for them; this process keeps its own). It never waits:
+	// WouldBlock when the other end has many messages it hasn't received (poll() Writable waits for
+	// room); BrokenPipe when the other end is closed; NotSupported for a device's fd (/dev/video). 0, or an error.
+	sub send(var fd: i32, var data: const void*, var size: u32, var fds: const ref std::Vector<i32>) -> i32 {
+		var m: __internal::Message = { cast<u32>(data), size, fds.empty() ? 0 : cast<u32>(fds.data()), fds.size() };
+		return syscall4(SystemCalls.ChannelSend, cast<u32>(fd), cast<u32>(&m), 0);
+	}
+	sub send(var fd: i32, var data: const void*, var size: u32) -> i32 {
+		var m: __internal::Message = { cast<u32>(data), size, 0, 0 };
+		return syscall4(SystemCalls.ChannelSend, cast<u32>(fd), cast<u32>(&m), 0);
+	}
+	sub send(var fd: i32, var data: const ref std::Vector<u8>, var fds: const ref std::Vector<i32>) -> i32 {
+		return send(fd, data.empty() ? null : cast<const void*>(data.data()), data.size(), fds);
+	}
+
+	// The oldest message: its bytes into buffer (capacity bytes of room), its fds into fds (new ones of
+	// this process's). The number of bytes, or an error: WouldBlock (nothing there, and not wait),
+	// BrokenPipe (the other end is closed, and nothing is left), TooLong (more than capacity: the
+	// message stays; MaxBytes is always enough).
+	sub receive(var fd: i32, var buffer: void*, var capacity: u32, var fds: ref std::Vector<i32>, var wait: bool = true) -> i32 {
+		var room: u32[MaxFds];
+		var m: __internal::Message = { cast<u32>(buffer), capacity, cast<u32>(&room[0]), MaxFds };
+		var r: i32 = syscall4(SystemCalls.ChannelReceive, cast<u32>(fd), cast<u32>(&m), wait ? 1 : 0);
+		while (r == SystemErrors.Interrupted)
+			r = syscall4(SystemCalls.ChannelReceive, cast<u32>(fd), cast<u32>(&m), wait ? 1 : 0);
+		fds.clear();
+		if (r >= 0) {
+			for (var i: u32 = 0; i < m.fd_count; i++)
+				fds.push(cast<i32>(room[i]));
+		}
+		return r;
+	}
+	// The same into data (made as long as the message).
+	sub receive(var fd: i32, var data: ref std::Vector<u8>, var fds: ref std::Vector<i32>, var wait: bool = true) -> i32 {
+		data.resize(MaxBytes);
+		var r: i32 = receive(fd, cast<void*>(data.data()), MaxBytes, fds, wait);
+		data.resize(r > 0 ? cast<u32>(r) : 0);
+		return r;
+	}
+
+	// ---- Poll ----
+
+	// Until one of entries is ready for what it wants (each entry's ready says what it got: Closed
+	// too when its other end is), or timeout_ms (-1: as long as it takes; 0: only a look). The
+	// number of entries ready (0: the time ran out), or an error. At most MaxPoll entries.
+	sub poll(var entries: ref std::Vector<PollEntry>, var timeout_ms: i32 = -1) -> i32 {
+		var timeout: u32 = timeout_ms < 0 ? 0xFFFFFFFF : cast<u32>(timeout_ms);
+		var at: u32 = entries.empty() ? 0 : cast<u32>(entries.data());
+		var r: i32 = syscall4(SystemCalls.Poll, at, entries.size(), timeout);
+		while (r == SystemErrors.Interrupted)
+			r = syscall4(SystemCalls.Poll, at, entries.size(), timeout);
+		return r;
+	}
+}
+
+// Virtual consoles (kernel 0.15.0): a terminal program's screen of text and keys, for the programs
+// it runs (std::terminal::Screen in libcore's system.ds says what the shared memory holds).
+//
+//     var master: i32 = -1;
+//     var tty: i32 = -1;
+//     var view: std::ipc::SharedMemory;
+//     std::terminal::create(80, 25, master, tty, view);
+//     var io: std::Stdio = { tty, tty, tty };
+//     std::spawn("/bin/wingsh", args, io, true);          // it runs in the console
+//     std::fs::close(tty);
+//     var screen: std::terminal::Screen* = std::terminal::screen_of(view);
+//     // poll() on master: Readable when screen changed; draw its cells (a TextGrid)
+namespace std::terminal {
+	// A new console of columns x rows (2 to MaxColumns, MaxRows): its master's fd, one of its tty fds
+	// (for the programs' stdio: they run in it then; close this process's own afterwards), and its
+	// screen mapped read-only into view. 0, or an error (TooMany: 16 consoles, or no 3 free fds).
+	sub create(var columns: u32, var rows: u32, var master: ref i32, var tty: ref i32, var view: ref std::ipc::SharedMemory) -> i32 {
+		var fds: u32[3];
+		var r: i32 = syscall4(SystemCalls.ConsoleCreate, columns, rows, cast<u32>(&fds[0]));
+		if (r != std::Ok)
+			return r;
+		master = cast<i32>(fds[0]);
+		tty = cast<i32>(fds[1]);
+		r = view.open(cast<i32>(fds[2]), false);
+		if (r != std::Ok) {
+			std::fs::close(master);
+			std::fs::close(tty);
+		}
+		return r;
+	}
+	// The console's Screen, at the start of its object.
+	inline sub screen_of(var view: const ref std::ipc::SharedMemory) -> Screen* { return cast<Screen*>(view.address()); }
+	// Whether the console changed since the last call: 1 changed, 0 not, or an error. BrokenPipe: it
+	// has ended (no program is left in it).
+	sub changed(var master: i32) -> i32 {
+		var count: u32 = 0;
+		var r: i32 = std::fs::read(master, &count, 4, std::fs::ReadFlags.NoWait);
+		if (r == 4)
+			return 1;
+		if (r == 0)
+			return std::FileErrors.BrokenPipe;
+		return r == std::SystemErrors.WouldBlock ? 0 : r;
+	}
+	// Input events for its programs (each two words: the event, its position: std::read_input's).
+	// 0, or an error.
+	sub send_input(var master: i32, var event: u32, var position: u32 = 0) -> i32 {
+		var words: u32[2];
+		words[0] = event;
+		words[1] = position;
+		var r: i32 = std::fs::write(master, &words[0], 8);
+		return r == 8 ? std::Ok : r;
+	}
+}

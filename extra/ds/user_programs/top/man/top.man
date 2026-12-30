@@ -25,7 +25,7 @@ synopsis: top [-1]
 | `CORE` | The core it runs on, or did last |
 | `THR` | How many threads it has |
 | `TIME` | How long it has worked, at the CPU's set speed |
-| `STATE` | What it waits for, when it isn't running: `child` a program it started (as the shell does), `lock` a Mutex or a CondVar, `thread` the end of one of its threads, `video` the GPU or the next redraw |
+| `STATE` | What it waits for, when it isn't running: `child` a program it started (as the shell does), `lock` a Mutex or a CondVar, `thread` the end of one of its threads, `video` the GPU or the next redraw, `channel` a channel's message or a connection, `poll` [[Poll]] |
 | `NAME` | Its program |
 
 # Options

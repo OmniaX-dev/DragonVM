@@ -1,0 +1,118 @@
+name: std::terminal
+section: library
+summary: Virtual consoles: a terminal program's screen of text and keys, for the programs it runs
+aliases: virtual-console
+see: consoles, calls-ipc, std::ipc, std::tty, std::video, std::gpu
+---
+
+# A terminal program's console
+
+A terminal emulator (under a compositor, in a window of its own) makes a **virtual console** with [[std::terminal::create]], and starts a shell in it. The programs in a console see what they see on the machine's screen: /dev/tty is the console's (lines, Ctrl+D), and so are the keys ([[std::read_key]], [[std::read_input]]) and /dev/video's text ([[std::video]]: GetInfo, PresentFrame, PutCell...). So wingsh, top, man or a dcurses program runs in it unchanged. A pixel program doesn't: [[std::video::get_pixel_info]] says there is no GPU there, and PresentPixels is NotSupported.
+
+The terminal gets three fds:
+
+- the **master**: it writes the keys to it ([[std::terminal::send_input]]), and reads from it whether the screen changed ([[std::terminal::changed]]; [[std::ipc::poll]] says Readable then);
+- a **tty** of the console: given to a program as its stdio ([[std::Stdio]]), it makes the program run in the console, and the program's children too;
+- the console's **screen**, a shared memory object ([[std::ipc::SharedMemory]], read-only): a [[std::terminal::Screen]], and the cells it shows.
+
+```ds
+#import("libstd")
+#import("libgfx")
+
+sub main() -> i32 {
+    var master: i32 = -1;
+    var tty: i32 = -1;
+    var view: std::ipc::SharedMemory;
+    if (std::terminal::create(80, 25, master, tty, view) != std::Ok)
+        return 1;
+    var io: std::Stdio = { tty, tty, tty };
+    var args: std::Vector<std::String>;
+    std::spawn("/bin/wingsh", args, io, true);          // the shell runs in the console
+    std::fs::close(tty);                                // (the shell has it)
+    var screen: std::terminal::Screen* = std::terminal::screen_of(view);
+    var polls: std::Vector<std::ipc::PollEntry>;
+    var e: std::ipc::PollEntry = { master, std::ipc::PollFlags.Readable, 0 };
+    polls.push(e);
+    while (std::ipc::poll(polls) > 0) {
+        if (std::terminal::changed(master) < 0)
+            break;                                      // the shell ended
+        // draw screen's cells: a TextGrid of screen->columns x screen->shown_rows at screen->cells,
+        // its first row screen->first_row, and the cursor if screen->cursor_shown
+        // ... and give it the keys: std::terminal::send_input(master, event)
+    }
+    return 0;
+}
+```
+
+The screen's cells are std::video's (4 bytes: the character, the foreground, the background, 0), the same as the GPU's TextGrid ([[std::gpu]]) draws: the terminal draws them with one command. Its rows are a ring: the text scrolls by moving `first_row`.
+
+Its foreground program reads the keys and draws; while none is named, any program in it does. Ctrl+F1 and Ctrl+F2 written to the master stop and end that program, as on the machine's keyboard. When the master is closed, the console's programs read the end (0 bytes from its tty; NotConnected from read_key), so a shell in it ends. The kernel's side: [[consoles]].
+
+@ std::terminal::create: A new virtual console
+
+```ds
+sub create(var columns: u32, var rows: u32, var master: ref i32, var tty: ref i32, var view: ref std::ipc::SharedMemory) -> i32
+```
+
+`columns` x `rows` cells (2 to [[std::terminal::MaxColumns]] and [[std::terminal::MaxRows]]): its master's fd, a tty fd of it (for the programs' stdio; close this process's own copy once they have it), and its screen mapped read-only into `view`. 0, or an error: InvalidArgument, TooMany (16 consoles in the system, or fewer than three free fds), NoMemory.
+
+@ std::terminal::screen_of: The console's Screen
+
+```ds
+inline sub screen_of(var view: const ref std::ipc::SharedMemory) -> Screen*
+```
+
+At the start of the screen's object.
+
+@ std::terminal::changed: Whether the console changed since the last call
+
+```ds
+sub changed(var master: i32) -> i32
+```
+
+1 it changed (draw it again), 0 not, or an error: BrokenPipe once it has ended (no program is left in it, nor a tty fd of it). It never waits: [[std::ipc::poll]] on the master does.
+
+@ std::terminal::send_input: An input event for the console's programs
+
+```ds
+sub send_input(var master: i32, var event: u32, var position: u32 = 0) -> i32
+```
+
+The kernel's word for it (as [[std::read_input]]'s: bits 0-15 the code, 16-26 the modifiers, 27-29 the kind: 1 pressed, 2 released, 3 a text character, 4 to 7 the mouse's) and its position (the mouse's: column << 16 | row). A line typed for /dev/tty is its text events, then a press of Return. 0, or an error.
+
+@ std::terminal::Screen: What a console shows
+
+```ds
+struct Screen {
+    var version: u32;           // ScreenVersion
+    var changes: u32;           // one more at every change
+    var columns: u32;
+    var rows: u32;
+    var cells: u32;             // the address of what is shown (in the object)
+    var first_row: u32;         // the ring's first row
+    var shown_rows: u32;        // the rows of cells there (a frame may have fewer)
+    var cursor_x: u32;
+    var cursor_y: u32;
+    var cursor_shown: u32;      // 1: draw the cursor there
+    var foreground: u32;        // the console's foreground process (0: none named)
+    var flags: u32;             // ScreenFlags
+    var reserved: u32[4];
+};
+```
+
+In libcore. The kernel changes it while the console's programs run: read it after [[std::terminal::changed]] said 1.
+
+@ std::terminal::ScreenFlags: What a console's Screen shows
+
+```ds
+const ScreenFlags: struct {
+    var Frame: u32 = 1;         // a program's frame (PresentFrame), not the text
+    var Ended: u32 = 2;         // no program is left in it, nor a tty fd of it
+};
+```
+
+@ std::terminal::ScreenVersion: The Screen's version: 1
+
+@ std::terminal::MaxColumns: A console's columns at most: 256
+
+@ std::terminal::MaxRows: A console's rows at most: 128

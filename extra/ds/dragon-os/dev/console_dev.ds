@@ -1,0 +1,482 @@
+// Virtual consoles (kernel 0.15.0): a terminal program's text screen and keys, for the programs it
+// runs, which see a /dev/tty and a /dev/video of text as on the machine's screen.
+//
+//   - ConsoleCreate(columns, rows, out) gives three fds: the master (Devices.Console), a tty of the
+//     console (Devices.Tty, handle its number + 1), and a read-only fd of the shared memory object
+//     the console shows in (std::terminal::Screen at its start, the cells after it). The terminal
+//     maps the object, and draws its cells (a TextGrid) whenever the master says it changed.
+//   - A process runs in the console when Spawn gives it one of the console's tty fds as stdio, or
+//     its parent runs in it (Process.console). Then /dev/tty opened is the console's; ReadKey and
+//     ReadInput read the console's events (what the terminal writes to the master); /dev/video's text
+//     commands (GetInfo, Clear, SetColors, SetCursor, PutCell, PresentFrame, SetForeground) act on the
+//     console. PresentPixels and SetMode are NotSupported, and GetPixelInfo says there is no GPU:
+//     pixel programs run on the machine's screen (or under a compositor), not in a console.
+//   - Its foreground process (SetForeground, Spawn's Foreground flag, Ctrl+F1 / Ctrl+F2 through
+//     the master) reads the keys and draws; while none is named, any process in it does.
+//   - The text is in the console's cells (vga::Text, ring rows), the frames copied (from a
+//     process's memory, at PresentFrame and when it is the foreground again) to their own cells.
+//   - Master: Write takes events (8 bytes each: the event, the position); Read gives the change
+//     count (4 bytes) when the screen changed since the last Read (WouldBlock otherwise; 0 once
+//     no process is left in the console, nor a tty fd of it). Poll: Readable then, Writable always.
+//   - Once the master is closed, the console's programs read the end: Read of its tty gives 0,
+//     ReadKey and ReadInput NotConnected. The console goes when its master, its tty files and its
+//     processes are all gone.
+#import("dragon-sdk")
+#include(video.ds)
+#include(keyboard.ds)
+#include(tty_dev.ds)
+#include(../sched/process.ds)
+
+namespace vcon {
+	const MAX_CONSOLES: u32 = 16;
+
+	struct Console {
+		var used: bool;
+		var master_open: bool;
+		var ttys: u32;							// its tty open files (each with any number of fds)
+		var processes: u32;						// the processes that run in it
+		var object: u32;						// its shared memory object (shm.ds: one of its files is the console's)
+		var screen: std::terminal::Screen*;		// the object's start: what the terminal reads
+		var text: vga::Text;					// the text, in the object
+		var frame: u32*;						// a frame's cells, in the object
+		var frame_pid: u32;						// whose frame is shown (0: the text)
+		var line: tty::Line;
+		var input: input::Queue;
+		var foreground: u32;					// its foreground process (0: none named)
+		var seen: u32;							// the change count at the master's last Read
+		var held: u32;							// the system keys down (input::system_key's)
+	};
+	var g_consoles: Console[MAX_CONSOLES];
+
+	inline sub get(var handle: u32) -> Console* { return &g_consoles[handle - 1]; }
+	inline sub handle_of(var c: Console*) -> u32 { return (cast<u32>(c) - cast<u32>(&g_consoles[0])) / sizeof(Console) + 1; }
+	inline sub of(var p: proc::Process*) -> Console* { return p->console != 0 ? get(p->console) : null; }
+
+	// May p read c's keys, and draw on it? Its foreground process; anyone while none is named.
+	inline sub may_read(var c: Console*, var p: proc::Process*) -> bool { return c->foreground == 0 or c->foreground == p->pid; }
+	// p is in a console whose terminal is gone.
+	inline sub hung_up(var p: proc::Process*) -> bool { var c: Console* = of(p); return c != null and not c->master_open; }
+	inline sub ended(var c: Console*) -> bool { return c->processes == 0 and c->ttys == 0; }
+
+	// ConsoleCreate(columns, rows, out: u32[3]) -> 0: out the master's fd, a tty's, the screen object's (read-only).
+	sub sys_console_create(var columns: u32, var rows: u32, var out: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		if (columns < 2 or rows < 2 or columns > std::terminal::MaxColumns or rows > std::terminal::MaxRows)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_writable(&p->as, out, 12))
+			return std::SystemErrors.BadAddress;
+		if (ipc::free_fds(p) < 3)
+			return std::SystemErrors.TooMany;
+		var c: Console* = null;
+		for (var i: u32 = 0; i < MAX_CONSOLES and c == null; i++) {
+			if (not g_consoles[i].used)
+				c = &g_consoles[i];
+		}
+		if (c == null)
+			return std::SystemErrors.TooMany;
+		var cell_pages: u32 = (columns * rows * 4 + PAGE_SIZE - 1) / PAGE_SIZE;
+		var number: i32 = shm::create(1 + 2 * cell_pages);			// (its one file: the console's)
+		if (number < 0)
+			return number;
+		var handle: u32 = handle_of(c);
+		var master: vfs::OpenFile* = ipc::new_file(vfs::Devices.Console, handle, std::fs::OpenMode.ReadWrite);
+		var tty: vfs::OpenFile* = master != null ? ipc::new_file(vfs::Devices.Tty, handle, std::fs::OpenMode.ReadWrite) : null;
+		var view: vfs::OpenFile* = tty != null ? ipc::new_file(vfs::Devices.Shm, cast<u32>(number), std::fs::OpenMode.Read) : null;
+		if (view == null) {
+			if (master != null) master->users = 0;					// (not given out: nothing else to undo)
+			if (tty != null) tty->users = 0;
+			shm::file_closed(cast<u32>(number));
+			return std::SystemErrors.TooMany;
+		}
+		shm::file_opened(cast<u32>(number));
+		var o: shm::Object* = shm::get(cast<u32>(number));
+		std::memset(c, 0, sizeof(Console));
+		c->used = true;
+		c->master_open = true;
+		c->ttys = 1;
+		c->object = cast<u32>(number);
+		c->screen = cast<std::terminal::Screen*>(o->start);
+		c->text.cells = cast<u32*>(o->start + PAGE_SIZE);
+		c->text.columns = columns;
+		c->text.rows = rows;
+		c->text.fg = std::video::Colors.White;
+		c->text.bg = std::video::Colors.Black;
+		c->frame = cast<u32*>(o->start + PAGE_SIZE + cell_pages * PAGE_SIZE);
+		vga::text_clear(&c->text);
+		c->screen->version = std::terminal::ScreenVersion;
+		c->screen->columns = columns;
+		c->screen->rows = rows;
+		changed(c);
+		*cast<u32*>(out) = cast<u32>(ipc::give_fd(p, master));
+		*cast<u32*>(out + 4) = cast<u32>(ipc::give_fd(p, tty));
+		*cast<u32*>(out + 8) = cast<u32>(ipc::give_fd(p, view));
+		return std::Ok;
+	}
+
+	// c's screen changed: the Screen says what it shows now, and the terminal is told (Poll).
+	sub changed(var c: Console*) {
+		var s: std::terminal::Screen* = c->screen;
+		if (c->frame_pid == 0) {
+			s->cells = cast<u32>(c->text.cells);
+			s->first_row = c->text.top;
+			s->shown_rows = c->text.rows;
+			s->cursor_x = c->text.x < c->text.columns ? c->text.x : c->text.columns - 1;
+			s->cursor_y = c->text.y;
+			s->cursor_shown = c->line.show_cursor or c->line.waiting > 0 ? 1 : 0;
+			s->flags = 0;
+		}
+		else {
+			s->cursor_shown = 0;
+			s->flags = std::terminal::ScreenFlags.Frame;
+		}
+		if (ended(c))
+			s->flags |= std::terminal::ScreenFlags.Ended;
+		s->foreground = c->foreground;
+		s->changes++;
+		ipc::notify();
+	}
+
+	// Text into c (/dev/tty, its echo): the text's cells, shown if no frame covers them.
+	sub write(var c: Console*, var text: const u8*, var len: u32) {
+		vga::text_write(&c->text, text, len);
+		changed(c);
+	}
+	sub erase(var c: Console*) {
+		vga::text_erase(&c->text);
+		changed(c);
+	}
+
+	// ---- Who runs in it ----
+
+	// The console a child of parent's runs in, with Spawn's flags: the first of its stdio fds that is a
+	// console's tty, or its parent's (0: the machine's screen).
+	sub console_for(var parent: proc::Process*, var flags: u32) -> u32 {
+		for (var i: u32 = 0; i < vfs::STDIO_FILES; i++) {
+			var from: u32 = (flags & std::SpawnFlags.Stdio) != 0 ? (flags >> (8 + 8 * i)) & 0xFF : i;
+			var f: vfs::OpenFile* = from < vfs::MAX_FILES ? parent->files[from] : null;
+			if (f != null and f->kind == vfs::FileKind.Device and f->device == vfs::Devices.Tty and f->handle != 0)
+				return f->handle;
+		}
+		return parent->console;
+	}
+	// child runs in the console handle (0: none) from now on.
+	sub joined(var child: proc::Process*, var handle: u32) {
+		child->console = handle;
+		if (handle != 0)
+			get(handle)->processes++;
+	}
+	// Spawn's Foreground flag, for a child in the console: its foreground process, anyone while none is
+	// named, and a process outside it (its terminal, starting its first program).
+	sub may_give_foreground(var parent: proc::Process*, var handle: u32) -> bool {
+		var c: Console* = get(handle);
+		return c->foreground == 0 or c->foreground == parent->pid or parent->console != handle;
+	}
+	sub give_foreground(var child: proc::Process*) {
+		var c: Console* = of(child);
+		c->foreground = child->pid;
+		foreground_changed(c);
+	}
+
+	// p ended or stopped: if it was its console's foreground process, its parent is (if it's in the
+	// console too), or none.
+	sub foreground_left(var p: proc::Process*) {
+		var c: Console* = of(p);
+		if (c == null or c->foreground != p->pid)
+			return;
+		var parent: proc::Process* = proc::find_process(p->parent);
+		c->foreground = parent != null and parent->state != proc::ProcessState.Zombie and parent->console == p->console ? parent->pid : 0;
+		foreground_changed(c);
+	}
+	// p ended (process_exit, video::process_ended): one process less in its console.
+	sub process_ended(var p: proc::Process*) {
+		var c: Console* = of(p);
+		if (c == null)
+			return;
+		foreground_left(p);
+		c->processes--;
+		p->console = 0;
+		if (c->frame_pid == p->pid)
+			show_text(c);
+		changed(c);
+		free_if_unused(c);
+	}
+
+	// The foreground changed: the line being typed is dropped, a key reader that may not read any more
+	// wakes (NotPermitted), and the foreground process's last frame is shown again (or the text).
+	sub foreground_changed(var c: Console*) {
+		tty::drop_line(&c->line);
+		var reader: proc::Thread* = c->input.reader;
+		if (reader != null and not may_read(c, reader->process))
+			proc::wake(reader, cast<u32>(std::ProcessErrors.NotPermitted));
+		var p: proc::Process* = c->foreground != 0 ? proc::find_process(c->foreground) : null;
+		if (p != null and p->console == handle_of(c) and p->last_frame.size != 0 and p->state != proc::ProcessState.Zombie
+				and show_frame(c, p, &p->last_frame) == std::Ok)
+			return;
+		show_text(c);
+	}
+
+	// ---- What it shows ----
+
+	sub show_text(var c: Console*) {
+		c->frame_pid = 0;
+		changed(c);
+	}
+	// p's frame (checked: c's columns, at most its rows, in p's memory) into c's frame cells, shown.
+	sub show_frame(var c: Console*, var p: proc::Process*, var frame: std::video::Frame*) -> i32 {
+		var r: i32 = check_frame(c, p, frame);
+		if (r != std::Ok)
+			return r;
+		std::memcpy(c->frame, cast<void*>(frame->cells), frame->size);
+		c->frame_pid = p->pid;
+		c->screen->cells = cast<u32>(c->frame);
+		c->screen->first_row = frame->y_offset;
+		c->screen->shown_rows = frame->size / (c->text.columns * 4);
+		changed(c);
+		return std::Ok;
+	}
+	sub check_frame(var c: Console*, var p: proc::Process*, var frame: std::video::Frame*) -> i32 {
+		var row_bytes: u32 = c->text.columns * 4;
+		if (frame->size == 0 or frame->size % row_bytes != 0 or frame->size > row_bytes * c->text.rows or frame->y_offset >= frame->size / row_bytes)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_readable(&p->as, frame->cells, frame->size))
+			return std::SystemErrors.BadAddress;
+		return std::Ok;
+	}
+
+	// /dev/video's commands that are about the screen: a process in a console gets its console's.
+	sub is_console_command(var command: u32) -> bool {
+		return command == std::video::Commands.GetInfo or command == std::video::Commands.GetPixelInfo
+			or command == std::video::Commands.PresentPixels or command == std::video::Commands.PresentFrame
+			or command == std::video::Commands.SetForeground or command == std::video::Commands.SetMode
+			or command == std::video::Commands.Clear or command == std::video::Commands.SetColors
+			or command == std::video::Commands.SetCursor or command == std::video::Commands.PutCell;
+	}
+	sub video_ioctl(var p: proc::Process*, var c: Console*, var command: u32, var arg: u32) -> i32 {
+		var as: proc::AddressSpace* = &p->as;
+		var t: vga::Text* = &c->text;
+		if (command == std::video::Commands.GetInfo) {
+			if (not proc::user_writable(as, arg, sizeof(std::video::Info)))
+				return std::SystemErrors.BadAddress;
+			var info: std::video::Info* = cast<std::video::Info*>(arg);
+			info->mode = std::video::Modes.Text16;
+			info->foreground = t->fg;
+			info->background = t->bg;
+			info->reserved = 0;
+			info->columns = t->columns;
+			info->rows = t->rows;
+			info->cursor_x = t->x;
+			info->cursor_y = t->y;
+			info->owner = 0;
+			info->foreground_pid = c->foreground;
+			return std::Ok;
+		}
+		if (command == std::video::Commands.GetPixelInfo) {
+			if (not proc::user_writable(as, arg, sizeof(std::video::PixelInfo)))
+				return std::SystemErrors.BadAddress;
+			std::memset(cast<void*>(arg), 0, sizeof(std::video::PixelInfo));	// (available 0: no pixels here)
+			return std::Ok;
+		}
+		if (command == std::video::Commands.PresentPixels) {
+			if (not proc::user_readable(as, arg, sizeof(std::video::PixelFrame)))
+				return std::SystemErrors.BadAddress;
+			return cast<std::video::PixelFrame*>(arg)->width == 0 ? std::Ok : std::FileErrors.NotSupported;
+		}
+		if (command == std::video::Commands.SetMode)
+			return std::FileErrors.NotSupported;
+		if (command == std::video::Commands.SetForeground)
+			return set_foreground(p, c, arg);
+		var drawer: bool = may_read(c, p);
+		if (command == std::video::Commands.PresentFrame) {
+			if (not proc::user_readable(as, arg, sizeof(std::video::Frame)))
+				return std::SystemErrors.BadAddress;
+			var frame: std::video::Frame = *cast<std::video::Frame*>(arg);		// (a copy: checked as it is used)
+			if (frame.size == 0) {
+				if (p->last_frame.size != 0 and p->last_frame.cells == frame.cells) {
+					p->last_frame.size = 0;
+					if (c->frame_pid == p->pid)
+						show_text(c);
+				}
+				return std::Ok;
+			}
+			var r: i32 = drawer ? show_frame(c, p, &frame) : check_frame(c, p, &frame);
+			if (r == std::Ok)
+				p->last_frame = frame;
+			return r;
+		}
+		if (not drawer)
+			return std::ProcessErrors.NotPermitted;
+		if (command == std::video::Commands.Clear) {
+			vga::text_clear(t);
+			changed(c);
+			return std::Ok;
+		}
+		if (command == std::video::Commands.SetColors) {
+			t->fg = cast<u8>(arg);
+			t->bg = cast<u8>(arg >> 8);
+			return std::Ok;
+		}
+		if (command == std::video::Commands.SetCursor) {
+			var x: u32 = arg & 0xFFFF;
+			var y: u32 = arg >> 16;
+			if (x >= t->columns or y >= t->rows)
+				return std::SystemErrors.InvalidArgument;
+			t->x = x;
+			t->y = y;
+			changed(c);
+			return std::Ok;
+		}
+		// PutCell
+		if (not proc::user_readable(as, arg, sizeof(std::video::Cell)))
+			return std::SystemErrors.BadAddress;
+		var cell: std::video::Cell* = cast<std::video::Cell*>(arg);
+		if (cell->x >= t->columns or cell->y >= t->rows)
+			return std::SystemErrors.InvalidArgument;
+		*vga::text_cell_at(t, cell->x, cell->y) = vga::make_cell(cell->character, cell->foreground, cell->background);
+		changed(c);
+		return std::Ok;
+	}
+
+	// SetForeground in a console: its foreground process (anyone while none is named) names itself or
+	// one of its descendants in it, or none (0).
+	sub set_foreground(var p: proc::Process*, var c: Console*, var pid: u32) -> i32 {
+		if (not may_read(c, p))
+			return std::ProcessErrors.NotPermitted;
+		if (pid != 0) {
+			var target: proc::Process* = proc::find_process(pid);
+			if (target == null or target->state == proc::ProcessState.Zombie)
+				return std::ProcessErrors.NoProcess;
+			if (target->console != p->console or (target != p and not proc::descends_from(target, p->pid)))
+				return std::ProcessErrors.NotPermitted;
+		}
+		c->foreground = pid;
+		foreground_changed(c);
+		return std::Ok;
+	}
+
+	// ---- The master ----
+
+	// Read: the change count (4 bytes), once a change since the last Read; 0 once it has ended.
+	sub master_read(var handle: u32, var buffer: u32, var size: u32) -> i32 {
+		var c: Console* = get(handle);
+		if (size < 4)
+			return std::SystemErrors.InvalidArgument;
+		if (c->screen->changes != c->seen) {
+			c->seen = c->screen->changes;
+			*cast<u32*>(buffer) = c->seen;
+			return 4;
+		}
+		return ended(c) ? 0 : std::SystemErrors.WouldBlock;
+	}
+	// Poll on the master (ipc::POLL_*).
+	sub ready(var handle: u32) -> u32 {
+		var c: Console* = get(handle);
+		var r: u32 = ipc::POLL_WRITABLE;
+		if (c->screen->changes != c->seen)
+			r |= ipc::POLL_READABLE;
+		if (ended(c))
+			r |= ipc::POLL_READABLE | ipc::POLL_CLOSED;
+		return r;
+	}
+
+	// Write: input events for the console, 8 bytes each (the event, its position: ReadInput's).
+	// Ctrl+F1 and Ctrl+F2 (std::SystemKeys) act on its foreground process, as on the machine's keyboard.
+	sub master_write(var handle: u32, var data: u32, var size: u32) -> i32 {
+		var c: Console* = get(handle);
+		if (size % 8 != 0)
+			return std::SystemErrors.InvalidArgument;
+		var actions: u32 = 0;
+		for (var i: u32 = 0; i < size; i += 8) {
+			var e: u32 = *cast<u32*>(data + i);
+			var position: u32 = *cast<u32*>(data + i + 4);
+			var kind: u32 = input::kind_of(e);
+			if (e == 0 or kind == 0)
+				continue;
+			var action: u32 = system_key(c, e);
+			if (action == 1)
+				continue;
+			if (action > 1) {
+				actions |= action;
+				continue;
+			}
+			if (kind >= input::FIRST_MOUSE_KIND)
+				input::add_mouse(&c->input, e, position);
+			else
+				input::add_event(&c->input, e, position);
+		}
+		tty::wake_reader(handle);
+		input::wake_queue(&c->input);
+		ipc::notify();
+		if (actions != 0 and c->foreground != 0) {
+			var p: proc::Process* = proc::find_process(c->foreground);
+			if (p != null and p->state == proc::ProcessState.Alive and p->console == handle) {
+				c->input.count = 0;
+				if ((actions & ACTION_TERMINATE) != 0)
+					proc::process_exit(p, std::ProcessErrors.Terminated);
+				else
+					proc::stop_process(p);
+			}
+		}
+		return cast<i32>(size);
+	}
+	const ACTION_SUSPEND: u32 = 2;
+	const ACTION_TERMINATE: u32 = 4;
+	// A system key's event (input::system_key's rule, with c's keys down): 0 not one, 1 kept from the
+	// programs, or its action.
+	sub system_key(var c: Console*, var e: u32) -> u32 {
+		var code: u32 = e & 0xFFFF;
+		var kind: u32 = input::kind_of(e);
+		if (code != std::SystemKeys.Suspend and code != std::SystemKeys.Terminate or kind > dr::KeyboardEventKinds.Released)
+			return 0;
+		var bit: u32 = 1u << (code - std::SystemKeys.Suspend);
+		if (kind == dr::KeyboardEventKinds.Released) {
+			if ((c->held & bit) == 0)
+				return 0;
+			c->held &= ~bit;
+			return 1;
+		}
+		if ((c->held & bit) != 0)
+			return 1;
+		if (((e >> 16) & input::CTRL_MODIFIERS) == 0)
+			return 0;
+		c->held |= bit;
+		return code == std::SystemKeys.Suspend ? ACTION_SUSPEND : ACTION_TERMINATE;
+	}
+
+	// ---- Its end ----
+
+	sub tty_opened(var handle: u32) { get(handle)->ttys++; }
+	sub tty_closed(var handle: u32) {
+		var c: Console* = get(handle);
+		c->ttys--;
+		changed(c);								// (Ended, perhaps)
+		free_if_unused(c);
+	}
+	// The master's last fd closed: its programs read the end.
+	sub master_closed(var handle: u32) {
+		var c: Console* = get(handle);
+		c->master_open = false;
+		for (var i: u32 = 0; i < proc::g_thread_end; i++) {
+			var t: proc::Thread* = &proc::g_threads[i];
+			if (t->state == proc::ThreadState.Blocked and t->block == proc::BlockReason.Tty and t->tty_handle == handle)
+				proc::wake(t, 0);
+		}
+		if (c->input.reader != null)
+			proc::wake(c->input.reader, cast<u32>(std::FileErrors.NotConnected));
+		free_if_unused(c);
+	}
+	sub free_if_unused(var c: Console*) {
+		if (c->master_open or not ended(c) or not c->used)
+			return;
+		c->used = false;
+		shm::file_closed(c->object);			// (the terminal may still map it: its memory stays until then)
+	}
+
+	// From schedule(): a ReadInput with a time in a console ends when it's up.
+	sub tick() {
+		for (var i: u32 = 0; i < MAX_CONSOLES; i++) {
+			var c: Console* = &g_consoles[i];
+			if (c->used and c->input.reader != null and c->input.reader->input_timed)
+				input::wake_queue(&c->input);
+		}
+	}
+}

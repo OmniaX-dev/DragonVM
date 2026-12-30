@@ -9,6 +9,7 @@ h	stdin, stdout, stderr	dev-tty.man	stdin-stdout-stderr	system	The terminal: std
 h	Writing	dev-tty.man	writing	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 h	Reading	dev-tty.man	reading	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 h	Commands	dev-tty.man	commands	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
+h	In a virtual console	dev-tty.man	in-a-virtual-console	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 h	In the single color mode	dev-tty.man	in-the-single-color-mode	system	The terminal: stdin, stdout and stderr, lines from the keyboard and text on the screen
 p	/etc	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
 a	etc	etc.man		files	The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
@@ -79,6 +80,19 @@ e	MountInfo	calls-files.man	MountInfo	calls	The mounts, one by one
 e	PartitionInfo	calls-files.man	PartitionInfo	calls	The partitions of all the disks, one by one
 e	SetOwner	calls-files.man	SetOwner	calls	Changes a file's owner and group
 h	The calls	calls-files.man	the-calls	calls	The system calls of files and directories: Open, Read, Write, Stat, Ioctl, Pipe, Rename, Mount...
+p	calls-ipc	calls-ipc.man		calls	The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate
+e	ShmCreate	calls-ipc.man	ShmCreate	calls	A new shared memory object
+e	ShmMap	calls-ipc.man	ShmMap	calls	Maps a shared memory object
+e	ShmUnmap	calls-ipc.man	ShmUnmap	calls	Unmaps a shared memory object
+e	ChannelListen	calls-ipc.man	ChannelListen	calls	Takes a name
+e	ChannelConnect	calls-ipc.man	ChannelConnect	calls	Connects to a name
+e	ChannelAccept	calls-ipc.man	ChannelAccept	calls	Takes a waiting connection
+e	ChannelPair	calls-ipc.man	ChannelPair	calls	A channel's two ends
+e	ChannelSend	calls-ipc.man	ChannelSend	calls	Sends a message
+e	ChannelReceive	calls-ipc.man	ChannelReceive	calls	Receives a message
+e	Poll	calls-ipc.man	Poll	calls	Waits for one of several descriptors
+e	ConsoleCreate	calls-ipc.man	ConsoleCreate	calls	A new virtual console
+h	The calls	calls-ipc.man	the-calls	calls	The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate
 p	calls-processes	calls-processes.man		calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
 e	Exit	calls-processes.man	Exit	calls	Ends the process, with an exit code
 e	Print	calls-processes.man	Print	calls	Prints a text on the screen, whatever stdout is
@@ -130,6 +144,13 @@ e	FutexWait	calls-threads.man	FutexWait	calls	Sleeps while a word holds a value
 e	FutexWake	calls-threads.man	FutexWake	calls	Wakes threads that sleep on a word
 e	Atomic	calls-threads.man	Atomic	calls	Atomic operations, for a CPU without them
 h	The calls	calls-threads.man	the-calls	calls	The system calls of threads: ThreadStart, ThreadJoin, the futexes, Atomic
+p	consoles	consoles.man		system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+a	virtual-consoles	consoles.man		system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+a	vcon	consoles.man		system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+h	What a console is	consoles.man	what-a-console-is	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+h	Who runs in it	consoles.man	who-runs-in-it	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+h	Its foreground	consoles.man	its-foreground	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+h	The master and the screen	consoles.man	the-master-and-the-screen	system	Virtual consoles: a terminal program's screen of text and keys, for the programs in it
 p	devices	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
 a	/dev	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
 a	drivers	devices.man		system	The devices for programs: /dev, the keyboard and the mouse, the network, hashes, host calls, the clipboard
@@ -241,6 +262,15 @@ h	One screen, one keyboard	foreground.man	one-screen-one-keyboard	system	The for
 h	The system keys	foreground.man	the-system-keys	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
 h	In the background	foreground.man	in-the-background	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
 h	What a shell does	foreground.man	what-a-shell-does	system	The foreground process, the screen's owner, and the system keys Ctrl+F1 and Ctrl+F2
+p	ipc	ipc.man		system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+a	shared-memory	ipc.man		system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+a	channels	ipc.man		system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+a	poll	ipc.man		system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+h	Shared memory objects	ipc.man	shared-memory-objects	system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+h	Channels	ipc.man	channels	system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+h	Names	ipc.man	names	system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+h	Poll	ipc.man	poll	system	Between processes: shared memory objects, channels of messages with fds, names, Poll
+h	Blocking	ipc.man	blocking	system	Between processes: shared memory objects, channels of messages with fds, names, Poll
 p	kernel-threads	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
 a	futex	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics
 a	futexes	kernel-threads.man		system	Threads in the kernel: what they share, how they start and end, futexes and atomics

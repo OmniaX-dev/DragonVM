@@ -89,6 +89,7 @@ namespace pipe {
 	// waiter ended by Kill is forgotten there; a stopped one still waits, Blocked).
 	sub wake_waiters(var number: u32) {
 		var p: Pipe* = &g_pipes[number];
+		ipc::notify();								// (Poll: its pollers look again)
 		if (p->waiters == 0)
 			return;
 		var changed: bool = true;
@@ -126,6 +127,14 @@ namespace pipe {
 			}
 			p->waiters = still;
 		}
+	}
+
+	// What Poll finds at an end (mode: which one): ipc::POLL_* bits.
+	sub ready(var number: u32, var mode: u32) -> u32 {
+		var p: Pipe* = &g_pipes[number];
+		if ((mode & std::fs::OpenMode.Read) != 0)
+			return p->count > 0 or not p->writers ? ipc::POLL_READABLE | (p->writers ? 0 : ipc::POLL_CLOSED) : 0;
+		return p->count < BUFFER_SIZE or not p->readers ? ipc::POLL_WRITABLE | (p->readers ? 0 : ipc::POLL_CLOSED) : 0;
 	}
 
 	// Read(fd, buffer, size, flags) on the read end: buffer is checked by the vfs.

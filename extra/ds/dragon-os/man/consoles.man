@@ -1,0 +1,34 @@
+name: consoles
+section: system
+summary: Virtual consoles: a terminal program's screen of text and keys, for the programs in it
+aliases: virtual-consoles, vcon
+see: ipc, /dev/tty, foreground, std::terminal, devices
+---
+
+# What a console is
+
+Since kernel 0.15.0. A virtual console is a terminal like the machine's ([[/dev/tty]]), made by a program ([[ConsoleCreate]]) that shows it somewhere else: a terminal emulator in a window. There may be 16 at once, each 2 to 256 columns and 2 to 128 rows. Its maker gets three descriptors: the **master**, a **tty** of the console, and the console's **screen** (a shared memory object, read-only: [[ipc]]).
+
+# Who runs in it
+
+A process runs in a console when [[Spawn]] gives it one of the console's tty descriptors as stdin, stdout or stderr (the first of them that is one), or else when its parent runs in it. For such a process:
+
+- `/dev/tty` opened is the console's; Read gives the lines typed in it, with the echo in it, as on the machine's terminal; Write writes into its text.
+- [[ReadKey]] and [[ReadInput]] read the console's events: what was written to its master.
+- `/dev/video`'s text commands act on the console: GetInfo (its size, mode Text16, its foreground process), Clear, SetColors, SetCursor, PutCell, PresentFrame (a frame of its columns, copied into the screen), SetForeground. SetMode and PresentPixels are `NotSupported`, and GetPixelInfo says there is no GPU. Draw and the waits work as anywhere (they're about the process's own memory).
+- [[Poll]]'s input entry (-1) is the console's events.
+
+# Its foreground
+
+Each console has its own foreground process, as the machine has ([[foreground]]): it reads the keys and draws; while none is named, any process in it does. Spawn's Foreground flag names the child, from the foreground process, from any process in it while none is named, or from a process outside it (its terminal, starting the first program). SetForeground names the caller or one of its descendants in the console (0: none). When the foreground process ends or stops, its parent is the foreground again if it's in the console, else none; its last frame is shown again, or the text.
+
+Ctrl+F1 and Ctrl+F2 written to the master (pressed with Ctrl) stop and end the console's foreground process, as the machine's keyboard does; the events typed before them are dropped.
+
+# The master and the screen
+
+- **Write**: input events, 8 bytes each: the event (bits 0-15 the code, 16-26 the modifiers, 27-29 the kind, as ReadInput gives them) and its position. A waiting reader gets them at once. `InvalidArgument`: not a multiple of 8 bytes.
+- **Read**: 4 bytes, the screen's change count, when it changed since the last Read; `WouldBlock` when it didn't (it never waits: Poll does); 0 once the console has ended (no process in it, nor a tty file of it).
+- **Poll**: Readable when Read would give something (and Closed once it has ended), Writable always.
+- **The screen** (std::terminal::Screen in libcore): at the object's start, the size, the address of the cells shown (the text's, or a frame's copy), the ring's first row, the rows shown, the cursor and whether to draw it (while a line is read, or after ShowCursor), the foreground process, the flags (1 a frame, 2 ended), and a count that changes with every change. The cells are 4 bytes each (the character, the foreground, the background, 0): a GPU TextGrid draws them as they are.
+
+When the master's last descriptor is closed, the console's programs read the end: Read of its tty gives 0 bytes, ReadKey and ReadInput `NotConnected`. The console goes when its master, its tty files and its processes are all gone; its screen's memory when the last map of it goes.

@@ -265,10 +265,10 @@ enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 
 @ std::BlockReasons: What a blocked process waits for
 
 ```ds
-enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8, Futex = 9, Join = 10, Video = 11 };
+enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8, Futex = 9, Join = 10, Video = 11, Channel = 12, Poll = 13 };
 ```
 
-`Sleep`: [[std::sleep]]. `Wait`: [[std::wait]]. `Key`: a key ([[std::input]]). `Tty`: a line typed at the terminal. `Futex`: a [[std::Mutex]] or a [[std::CondVar]]. `Join`: a thread ([[std::Thread::join]]). `Video`: the screen's next redraw.
+`Sleep`: [[std::sleep]]. `Wait`: [[std::wait]]. `Key`: a key ([[std::input]]). `Tty`: a line typed at the terminal. `Futex`: a [[std::Mutex]] or a [[std::CondVar]]. `Join`: a thread ([[std::Thread::join]]). `Video`: the screen's next redraw. `Channel`: a message or a connection ([[std::ipc::receive]], [[std::ipc::accept]]). `Poll`: [[std::ipc::poll]].
 
 @ std::restart: Starts the machine again
 

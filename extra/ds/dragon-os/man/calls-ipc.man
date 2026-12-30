@@ -1,0 +1,148 @@
+name: calls-ipc
+section: calls
+summary: The system calls between processes: ShmCreate, ShmMap, ShmUnmap, the channels, Poll, ConsoleCreate
+see: syscalls, ipc, consoles, std::ipc, std::terminal
+---
+
+# The calls
+
+Since kernel 0.15.0; an older one gives `NoSuchCall`. What the objects, channels and names are: [[ipc]]. Programs use [[std::ipc]].
+
+@ ShmCreate: A new shared memory object
+
+```text
+0x0202  ShmCreate(pages) -> fd
+```
+
+`pages` zeroed pages, and a descriptor of the object (readable and writable).
+
+| Error | |
+|---|---|
+| `InvalidArgument` | 0 pages, or more than 4096 |
+| `NoMemory` | Not that many free pages in one piece |
+| `TooMany` | 256 objects in the system, or no free descriptor |
+
+libstd: [[std::ipc::shm_create]].
+
+@ ShmMap: Maps a shared memory object
+
+```text
+0x0203  ShmMap(fd, flags) -> address
+```
+
+The object's pages in the caller's map, readable; writable too with `flags` 1. Its address (the same in every process). Mapped already: the same address (made writable if asked).
+
+| Error | |
+|---|---|
+| `NotSupported` | Not a shared memory object's descriptor |
+| `NotWritable` | Writable asked with a read-only descriptor |
+| `TooMany` | The process has 256 regions |
+
+libstd: [[std::ipc::shm_map]].
+
+@ ShmUnmap: Unmaps a shared memory object
+
+```text
+0x0204  ShmUnmap(address) -> 0
+```
+
+The object mapped at `address` out of the caller's map; freed if no descriptor or other map holds it. `BadAddress`: no object is mapped there. libstd: [[std::ipc::shm_unmap]].
+
+@ ChannelListen: Takes a name
+
+```text
+0x0D00  ChannelListen(name) -> fd
+```
+
+A listener's descriptor, for [[ChannelAccept]] and [[Poll]]. `name`: 1 to 31 bytes and a 0.
+
+| Error | |
+|---|---|
+| `Busy` | Someone listens on it |
+| `TooLong`, `InvalidArgument` | Too long; empty |
+| `TooMany` | 32 listeners, or no free descriptor |
+
+libstd: [[std::ipc::listen]].
+
+@ ChannelConnect: Connects to a name
+
+```text
+0x0D01  ChannelConnect(name) -> fd
+```
+
+A channel's end, at once; the other end waits at the listener for [[ChannelAccept]]. `NotFound`: nobody listens on it. `WouldBlock`: 16 connections wait already. `TooMany`: 128 channels, or no free descriptor. libstd: [[std::ipc::connect]].
+
+@ ChannelAccept: Takes a waiting connection
+
+```text
+0x0D02  ChannelAccept(fd, flags) -> fd
+```
+
+The oldest connection waiting at the listener `fd`: its end, as a descriptor. `flags` 1: wait for one (else `WouldBlock`). `BrokenPipe`: the listener was closed while it waited. `NotSupported`: not a listener. libstd: [[std::ipc::accept]].
+
+@ ChannelPair: A channel's two ends
+
+```text
+0x0D03  ChannelPair(out) -> 0
+```
+
+`out`: two words, the ends' descriptors. `TooMany`: 128 channels, or fewer than two free descriptors. libstd: [[std::ipc::channel_pair]].
+
+@ ChannelSend: Sends a message
+
+```text
+0x0D04  ChannelSend(fd, message, flags) -> 0
+```
+
+`message`: four words, `data`, `size` (at most 4096), `fds` (an array of words), `fd_count` (at most 8). An fd with bit 31 set is a shared memory object's sent read-only. `flags`: 0. It never waits.
+
+| Error | |
+|---|---|
+| `WouldBlock` | 32 messages wait at the other end |
+| `BrokenPipe` | The other end is closed |
+| `TooLong`, `TooMany` | Over 4096 bytes; over 8 descriptors, or 512 messages in the system |
+| `NotSupported` | Not a channel's end, or a descriptor that can't be shared |
+| `InvalidArgument` | One of this channel's own ends |
+
+libstd: [[std::ipc::send]].
+
+@ ChannelReceive: Receives a message
+
+```text
+0x0D05  ChannelReceive(fd, message, flags) -> bytes
+```
+
+`message` as for [[ChannelSend]]: `size` and `fd_count` the room at `data` and `fds`, written back with the message's. The descriptors are new ones of the caller's. `flags` 1: wait for one.
+
+| Error | |
+|---|---|
+| `WouldBlock` | Nothing, and not waiting |
+| `BrokenPipe` | The other end is closed, and nothing is left |
+| `TooLong` | Too little room: the sizes it needs are written back, the message stays |
+| `TooMany` | No room for its descriptors (it stays), or another thread waits on this end |
+
+libstd: [[std::ipc::receive]].
+
+@ Poll: Waits for one of several descriptors
+
+```text
+0x0D06  Poll(entries, count, timeout) -> ready
+```
+
+`entries`: `count` (at most 64) of 8 bytes, an fd (-1: the input), the 16 bits it wants (1 Readable, 2 Writable) and 16 bits it got (4: Closed too). `timeout`: milliseconds; 0 only looks; `0xFFFFFFFF` waits as long as it takes. The number of entries with something (0: the time ran out). What each kind is ready for: [[ipc#poll]]. libstd: [[std::ipc::poll]].
+
+@ ConsoleCreate: A new virtual console
+
+```text
+0x0E00  ConsoleCreate(columns, rows, out) -> 0
+```
+
+`out`: three words, the descriptors of its master, of a tty of it, and of its screen (a shared memory object, read-only). What they do: [[consoles]].
+
+| Error | |
+|---|---|
+| `InvalidArgument` | Fewer than 2 or more than 256 columns, 128 rows |
+| `TooMany` | 16 consoles, or fewer than three free descriptors |
+| `NoMemory` | No room for its screen |
+
+libstd: [[std::terminal::create]].

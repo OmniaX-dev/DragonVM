@@ -6636,7 +6636,7 @@ Each process has up to 256 regions: start, number of pages, permissions, kind, a
 | `Stack` | 16 pages; each [thread](#os-threads) has one of its own. The page below is left forbidden, so running over the end is a fault at once | read, write |
 | `Heap` | From `AllocPages` | read, write |
 | `Library` | Its library table, and its copies of libraries' variables | read / read, write |
-| `Shared` | Libraries' code, the trampoline | read. Not freed with the process |
+| `Shared` | Libraries' code, the trampoline; [shared memory objects](#os-ipc/shared-memory) | read (an object's: read, or write too). Not freed with the process |
 
 The map is derived from the regions, and switching processes writes the address of the next one's map into the CPU.
 :::
@@ -7165,6 +7165,50 @@ login, sudo and su all do it the same way (`extra/ds/user_programs/common/sessio
 :::
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="os-ipc" data-group="DragonOS" data-title="Between processes: shared memory, channels, consoles">
+Since kernel 0.15.0, processes have more than [pipes](#os-vfs/pipes) to work together: what a compositor, its windows and a terminal emulator need. The man pages: `man ipc`, `man consoles`, `man calls-ipc`.
+
+## Shared memory
+
+A **shared memory object** is pages of RAM, zeroed when it's made (`std::ipc::shm_create(pages)`, up to 16 MiB), held by a descriptor. `std::ipc::shm_map(fd)` opens its pages in the caller's [permission map](#os-memory). There is no virtual memory, so the object is at the **same address in every process** that maps it: a pointer into it means the same everywhere, and a compositor reads a window's pixels where the client drew them, with no copy.
+
+- It stays while a descriptor or a map of it is left in any process: closing the descriptor doesn't unmap it, `shm_unmap` doesn't close it, a process's end does both. Its pages are freed once the GPU is done with them.
+- Its region is `Shared`: `FreePages` refuses it. Read and write on the descriptor are `NotSupported`; `fstat` gives its size.
+- `std::ipc::SharedMemory` holds the descriptor and the map, and lets go of both when it ends.
+
+## Channels
+
+A **channel** has two ends, each a descriptor. A message sent at one end arrives at the other, whole and in order: up to **4096 bytes and 8 descriptors**. Descriptors in a message are how one process gives another an open file: a shared memory object (with `std::ipc::ReadOnly`, one that maps only for reading), another channel's end, a pipe's end, a file, the terminal. Not a device a process controls (`/dev/video`, `/dev/serial`): `NotSupported`. The receiver gets descriptors of its own; the sender keeps its.
+
+- `std::ipc::channel_pair(a, b)`: both ends, for a child (as its stdin) or a message.
+- By a **name**: a server `listen`s on one (1 to 31 bytes; `Busy` if taken), a client `connect`s (an end at once; `NotFound` if nobody listens), the server `accept`s (its end). What the client sends before that waits.
+- `send` never waits: an end holds 32 messages its receiver hasn't taken, then `WouldBlock`, so a slow client can't hold up a server. `receive` waits, unless told not to; a waiting receiver gets the message the moment it's sent, copied straight into its buffer.
+- When an end is closed, the other gets what was sent, then `BrokenPipe`. Messages left at a closed end are dropped, and their descriptors closed.
+
+```ds
+var listener: i32 = std::ipc::listen("demo.server");    // the server
+var client: i32 = std::ipc::accept(listener);
+var fds: std::Vector<i32>;
+var hello: u8[64];
+var n: i32 = std::ipc::receive(client, &hello[0], 64, fds);
+var window: std::ipc::SharedMemory;
+window.open(fds[0], false);                              // the client's pixels, read-only
+```
+
+## Poll
+
+`std::ipc::poll(entries, timeout_ms)` waits until one of up to 64 descriptors is ready: a channel's end (a message, or room to send), a listener (a connection), a pipe's end (bytes, or room), a console's master, or the input (`PollInput`, -1: an event `std::read_input` would give). Each entry says what it got, and `Closed` when the other end is gone. Something that can make one ready (a send, a receive, a connect, a close, a pipe's read or write, a key) has the kernel look at the threads in `Poll` again; with nobody polling, it doesn't look. A process waiting in `ChannelReceive` or `ChannelAccept` shows as `channel` in [top](#os-list/top), in `Poll` as `poll`.
+
+## Virtual consoles
+
+A terminal emulator makes a **virtual console** (`std::terminal::create(columns, rows, master, tty, view)`, up to 256 x 128, 16 at once) and starts a shell with the console's tty as its stdio. The shell, and every program it starts, **runs in the console**: `/dev/tty` is the console's (lines, the echo, Ctrl+D), the keys (`read_key`, `read_input`) are what the terminal writes to the master, and `/dev/video`'s text commands (GetInfo, PresentFrame, PutCell, SetForeground...) act on the console. So wingsh, top, man and dcurses programs run there unchanged. A pixel program doesn't: `GetPixelInfo` says there is no GPU there, `PresentPixels` and `SetMode` are `NotSupported`.
+
+- The console has its own [foreground process](#os-jobs): Spawn's Foreground flag and `set_foreground` work in it as on the machine, and Ctrl+F1 / Ctrl+F2 written to the master stop and end it.
+- What it shows is in a shared memory object the terminal maps read-only: a `std::terminal::Screen` (the size, where the cells are, the ring's first row, the cursor, the foreground, a change count), then the cells: 4 bytes each, std::video's, which the GPU's [TextGrid](#vm-gpu) draws in one command. A frame a program presents is copied there; the text comes back when it ends.
+- The **master**: `std::terminal::send_input(master, event)` writes keys (8 bytes each, `read_input`'s word and position); `std::terminal::changed(master)` says whether the screen changed (Poll Readable then); `BrokenPipe` once no program is left in it.
+- When the master is closed, the programs read the end (0 bytes from the tty, `NotConnected` from `read_key`), so the shell ends.
+</script>
+
 <script type="text/x-dsdoc" data-part="os" data-id="os-syscalls" data-group="System calls" data-title="How a system call works">
 A system call is how a program asks the kernel for something it can't do itself. You'll normally use the [libstd](#std-overview), whose subs are thin wrappers with proper types. This section is for when you want to know what's below, write a language runtime of your own, or add a call.
 
@@ -7263,6 +7307,9 @@ Files, `/dev/tty` and [pipes](#os-vfs/pipes) can be given. Another device is `No
 |---|---|---|---|---|
 | `0x0200` | `AllocPages` | number of pages | their address, zeroed | `malloc` uses it |
 | `0x0201` | `FreePages` | address, number of pages | 0 | `free` uses it |
+| `0x0202` | `ShmCreate` | number of pages (at most 4096) | a [shared memory object](#os-ipc/shared-memory)'s descriptor. Since kernel 0.15.0, as the calls of 0x0D and 0x0E | `ipc::shm_create` |
+| `0x0203` | `ShmMap` | descriptor, flags (1: writable) | its address, the same in every process | `ipc::shm_map` |
+| `0x0204` | `ShmUnmap` | address | 0 | `ipc::shm_unmap` |
 
 ## The keyboard and the mouse
 
@@ -7341,6 +7388,21 @@ Since kernel 0.11.0. What they do: [threads](#os-threads).
 | `0x0C06` | `FutexWake` | address of a word, how many | how many threads woke up | `Mutex`, `CondVar` |
 | `0x0C07` | `Atomic` | operation (0 ask, 1 cas, 2 exchange, 3 add), address, value(s) | what the word was. Operation 0: where the CPU's atomics are, 0 on a dragon1 | `Atomic` |
 
+## Between processes
+
+[Channels, Poll and consoles](#os-ipc). A message is four words: data, size, an array of descriptors, their count.
+
+| Number | Call | Arguments | Result | Wrapper |
+|---|---|---|---|---|
+| `0x0D00` | `ChannelListen` | name | a listener's descriptor. `Busy`: the name is taken | `ipc::listen` |
+| `0x0D01` | `ChannelConnect` | name | an end, at once. `NotFound`: nobody listens | `ipc::connect` |
+| `0x0D02` | `ChannelAccept` | listener, flags (1: wait) | the end of the oldest connection | `ipc::accept` |
+| `0x0D03` | `ChannelPair` | `u32[2]*` | 0; the two ends | `ipc::channel_pair` |
+| `0x0D04` | `ChannelSend` | end, message, 0 | 0. Never waits: `WouldBlock` with 32 waiting | `ipc::send` |
+| `0x0D05` | `ChannelReceive` | end, message (the room, then what came), flags (1: wait) | its bytes. `TooLong`: the sizes it needs, and it stays | `ipc::receive` |
+| `0x0D06` | `Poll` | entries (fd, wanted, ready), count, milliseconds (0xFFFFFFFF: no limit) | how many are ready; 0: the time ran out | `ipc::poll` |
+| `0x0E00` | `ConsoleCreate` | columns, rows, `u32[3]*` | 0; the master's, a tty's and the screen's descriptors | `terminal::create` |
+
 ## Disks
 
 | Number | Call | Arguments | Result | Wrapper |
@@ -7384,7 +7446,7 @@ struct SysInfo {                        // 36 bytes
 struct ProcessInfo {                    // 52 bytes
     var pid: u32;           var parent: u32;
     var state: u8;                      // ProcessStates: 1 New, 2 Ready, 3 Running, 4 Blocked, 5 Zombie
-    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe, 9 Futex, 10 Join, 11 Video
+    var block: u8;                      // BlockReasons: 1 Sleep, 2 Wait, 3 Key, 4 Serial, 5 Net, 6 Tty, 7 Host, 8 Pipe, 9 Futex, 10 Join, 11 Video, 12 Channel, 13 Poll
     var stopped: u8;
     var threads: u8;                    // since kernel 0.11.0 (before: 0); 255 for 255 or more
     var exit_code: i32;                 // a zombie's
@@ -7869,7 +7931,7 @@ What the machine is doing, on the whole screen: a bar for each core, for the mem
 | Space | Pauses |
 | `q`, Escape | The end |
 
-A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `USER` is who it runs as (its effective uid: `root` for a [`sudo`](#os-users/sudo) command), from kernel 0.13.0. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads, `video` the GPU or the next redraw (in the [pixel mode](#os-ioctl/pixels)).
+A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `USER` is who it runs as (its effective uid: `root` for a [`sudo`](#os-users/sudo) command), from kernel 0.13.0. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads, `video` the GPU or the next redraw (in the [pixel mode](#os-ioctl/pixels)), `channel` a channel's message or a connection and `poll` [Poll](#os-ipc/poll) (from top 0.4.2).
 
 `top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
 
@@ -11209,6 +11271,32 @@ While `run` works, the program waits in a system call, and the others go on. A r
 | `SystemErrors.TooMany` | 4 calls run already, in the whole system |
 
 With `open`, the descriptor is the channel: `std::fs::read` gives the service's next message (waiting for it), `std::fs::write` sends one, `std::fs::close` ends the call. The messages are in [Host calls](#vm-hostcall/the-messages); `std::host::Kinds` has their letters, and `MaxMessage` the room one needs. A loop of one's own (to keep what the service prints, or answer some requests from memory: [libimg](#lib-img) does both) leaves the rest to `std::host::answer(message, size, answer)`, which does a request as `run` would and gives the answer's size, and `is_request(kind)` says which messages are requests. Since libstd 0.12.0.
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="std-ipc" data-group="libstd" data-title="Shared memory, channels, consoles">
+`std::ipc` and `std::terminal` (since libstd 0.15.0, for kernel 0.15.0) wrap the calls of [Between processes](#os-ipc). The man pages: `man std::ipc`, `man std::terminal`.
+
+| Sub | What it does |
+|---|---|
+| `shm_create(pages)`, `shm_map(fd, writable)`, `shm_unmap(address)` | A shared memory object; its pages at their one address |
+| `SharedMemory`: `create(pages)`, `open(fd, writable)`, `close()`, `fd()`, `data()`, `address()`, `size()` | An object and its map, let go of when it ends |
+| `listen(name)`, `connect(name)`, `accept(listener, wait)`, `channel_pair(a, b)` | A channel's ends, by a name or not |
+| `send(fd, data, size, fds)`, `receive(fd, buffer, capacity, fds, wait)` | A message: bytes and descriptors (`fd \| ReadOnly`: an object read-only there) |
+| `poll(entries, timeout_ms)` | Waits for one of several: `PollEntry { fd, wanted, ready }`, `PollFlags` Readable, Writable, Closed, `PollInput` |
+| `terminal::create(columns, rows, master, tty, view)`, `screen_of(view)` | A virtual console, and its `Screen` (in libcore) |
+| `terminal::changed(master)`, `terminal::send_input(master, event, position)` | Whether it changed (`BrokenPipe`: it ended); keys for its programs |
+
+```ds
+var master: i32 = -1;
+var tty: i32 = -1;
+var view: std::ipc::SharedMemory;
+std::terminal::create(80, 25, master, tty, view);
+var io: std::Stdio = { tty, tty, tty };
+std::spawn("/bin/wingsh", args, io, true);              // the shell runs in the console
+std::fs::close(tty);
+var screen: std::terminal::Screen* = std::terminal::screen_of(view);
+// poll() the master; when changed(master) is 1, draw screen->cells (a TextGrid)
+```
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="std-time" data-group="libstd" data-title="Time">

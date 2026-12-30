@@ -29,7 +29,7 @@ history | less
 
 An end stays open while any process has a descriptor of it: a child that got it shares it. So a reader sees the end only when *every* descriptor of the write end is closed, the one of the program that made the pipe too. Forgetting to close one is the usual reason a pipeline never ends.
 
-Nothing is polled: a `Read` wakes a writer that waits for room, a `Write` a reader, and a close both. A process that waits for a pipe shows as `pipe` in [[top]]. Each pipe counts the threads that may wait on it, so a read or a write with nobody waiting doesn't look through the threads (since kernel 0.14.1).
+Nothing is polled: a `Read` wakes a writer that waits for room, a `Write` a reader, and a close both. A process that waits for a pipe shows as `pipe` in [[top]]. Each pipe counts the threads that may wait on it, so a read or a write with nobody waiting doesn't look through the threads (since kernel 0.14.1). [[Poll]] waits for several pipes and channels at once ([[ipc]]), and a pipe's end can go to another process in a channel's message (since kernel 0.15.0).
 
 # In a program
 

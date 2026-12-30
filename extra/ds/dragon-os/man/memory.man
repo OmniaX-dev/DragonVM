@@ -32,7 +32,7 @@ A process is a list of up to **256 regions**: a start, a number of pages, their 
 | `Stack` | 16 pages (64 KiB) for each thread, with a page under it that nobody may touch: running over the end is a fault at once | read, write |
 | `Heap` | What `AllocPages` gave it | read, write |
 | `Library` | Its library table, its copies of the libraries' variables | read; the copies also write |
-| `Shared` | The libraries' code, the trampoline page | read. Not freed with the process |
+| `Shared` | The libraries' code, the trampoline page; a shared memory object's pages ([[ipc]]) | read (an object's: read, or write too). Not freed with the process |
 
 Each process also has a kernel stack (2 pages) for each thread, where its system calls and interrupts run.
 

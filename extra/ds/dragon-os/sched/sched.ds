@@ -42,7 +42,7 @@ namespace proc {
             t->timed = false;
         }
         if (t->block == BlockReason.Key)
-            input::g_reader = null;
+            input::forget(t);
         else if (t->block == BlockReason.Serial)
             serial::g_reader = null;
         else if (t->block == BlockReason.Net)
@@ -50,9 +50,11 @@ namespace proc {
         else if (t->block == BlockReason.Host)
             host::forget(t);
         else if (t->block == BlockReason.Tty)
-            tty::forget();
+            tty::forget(t);
         else if (t->block == BlockReason.Video)
             video::g_waiters--;
+        else if (t->block == BlockReason.Channel or t->block == BlockReason.Poll)
+            ipc::forget(t);
         t->block = BlockReason.None;
     }
 
@@ -70,7 +72,7 @@ namespace proc {
         for (var i: u32 = 0; i < g_thread_end; i++) {
             var t: Thread* = &g_threads[i];
             if (t->state == ThreadState.Blocked and t->timed and cast<i32>(now - t->wake_time) >= 0)
-                wake(t, t->block == BlockReason.Sleep ? 0 : cast<u32>(std::SystemErrors.TimedOut));
+                wake(t, t->block == BlockReason.Sleep or t->block == BlockReason.Poll ? 0 : cast<u32>(std::SystemErrors.TimedOut));
         }
     }
 
@@ -90,6 +92,8 @@ namespace proc {
         host::wake_waiters();
         tty::wake_reader();
         video::wake_waiters();
+        ipc::notify();                       // (Poll on the input: what input::poll brought)
+        vcon::tick();                        // (a console's ReadInput with a time)
         tty::flush();                        // (the text changed: onto the screen)
         g_slice_left = SLICE_TICKS;
         var next: Thread* = pick_next();

@@ -1,0 +1,262 @@
+name: std::ipc
+section: library
+summary: Between processes: shared memory, channels of messages that carry fds, and poll
+aliases: std::channel, std::shm
+see: ipc, calls-ipc, std::process, std::fs, std::memory
+---
+
+# Between processes
+
+Kernel 0.15.0 gives processes three ways to work together, beyond pipes ([[std::fs::pipe]]):
+
+- A **shared memory object**: pages of RAM that several processes map. DragonOS has no virtual memory, so an object is at the same address in every process that maps it: a pointer into it means the same in all of them. A compositor reads a client's window from where the client drew it, with no copy.
+- A **channel**: two ends, each an fd. A message sent at one end arrives at the other, whole and in order: up to 4096 bytes and up to 8 fds. A message is how an fd goes from one process to another: the receiver gets fds of its own for the same open files.
+- **poll**: waits until one of several fds (channels, listeners, pipes, the input) has something.
+
+A server listens on a name, and its clients connect by that name:
+
+```ds
+#import("libstd")
+
+struct Hello {
+    var width: u32;
+    var height: u32;
+};
+
+// The server: accepts a client, maps the window it sent
+sub serve() -> i32 {
+    var listener: i32 = std::ipc::listen("demo.server");
+    if (listener < 0)
+        return listener;                                    // Busy: someone serves already
+    var client: i32 = std::ipc::accept(listener);           // waits for one
+    var hello: Hello;
+    var fds: std::Vector<i32>;
+    if (std::ipc::receive(client, &hello, sizeof(Hello), fds) < 0 or fds.size() != 1)
+        return 1;
+    var window: std::ipc::SharedMemory;
+    window.open(fds[0], false);                             // read-only here
+    var pixels: u32* = cast<u32*>(window.data());           // the client's pixels, where it drew them
+    std::out.print(hello.width).print(" x ").print(hello.height).print(": ").print(pixels[0], 16).nl();
+    return 0;
+}
+
+// A client: makes its window, draws, sends it
+sub client() -> i32 {
+    var server: i32 = std::ipc::connect("demo.server");
+    if (server < 0)
+        return server;                                      // FsErrors.NotFound: no server
+    var window: std::ipc::SharedMemory;
+    if (window.create(100 * 100 * 4 / 4096 + 1) != std::Ok)
+        return 1;
+    cast<u32*>(window.data())[0] = 0xFF00FF00;
+    var hello: Hello = { 100, 100 };
+    var fds: std::Vector<i32>;
+    fds.push(window.fd() | cast<i32>(std::ipc::ReadOnly));  // the server may only read it
+    return std::ipc::send(server, &hello, sizeof(Hello), fds);
+}
+```
+
+Nothing is copied between the processes but the message: the window's pixels stay where the client wrote them.
+
+## Shared memory
+
+[[std::ipc::shm_create]] makes an object and gives its fd; [[std::ipc::shm_map]] puts it in the caller's memory (and gives the address); [[std::ipc::shm_unmap]] takes it out. The object stays while any process holds an fd of it or a map of it: closing the fd doesn't unmap it, unmapping doesn't close the fd, and a process's end does both. [[std::ipc::SharedMemory]] holds both and lets go of them when it ends.
+
+Its pages are zeroed when it's made. Read and write on its fd are NotSupported (it's memory, not a file); fstat gives its size. An fd sent with [[std::ipc::ReadOnly]] arrives as one that maps only for reading.
+
+## Channels
+
+[[std::ipc::channel_pair]] makes a channel's two ends at once (for a child: one end as its stdin, [[std::Stdio]]). By a name: [[std::ipc::listen]] (anyone may take a free name), [[std::ipc::connect]] (an end at once: what it sends waits for the server), [[std::ipc::accept]] (the server's end).
+
+[[std::ipc::send]] never waits: an end has room for 32 messages its receiver hasn't taken, then WouldBlock ([[std::ipc::poll]] with Writable waits for room). [[std::ipc::receive]] waits for a message, unless told not to. Once the other end is closed, what it sent still arrives, and then BrokenPipe.
+
+What can go in a message: a shared memory object's fd, a channel's end (not one of the channel's own), a listener, a pipe's end, a file, the terminal. Not a device a process controls (/dev/video, /dev/serial): NotSupported. Messages still waiting when their end is closed are dropped, and the fds they carried closed.
+
+@ std::ipc::shm_create: A new shared memory object
+
+```ds
+inline sub shm_create(var pages: u32) -> i32
+```
+
+Its fd (readable and writable), or an error: InvalidArgument (0 pages, or more than 4096: 16 MiB), NoMemory, TooMany (256 objects in the system, or the process's 32 fds). Map it with [[std::ipc::shm_map]].
+
+@ std::ipc::shm_map: The object behind an fd, in this process's memory
+
+```ds
+inline sub shm_map(var fd: i32, var writable: bool = true) -> i32
+```
+
+Its address, the same in every process that maps it (page-aligned), or an error. `writable` needs a writable fd: NotWritable for one sent with [[std::ipc::ReadOnly]]. Mapped already: the same address again (made writable if asked). NotSupported: not a shared memory object's fd. TooMany: the process has 256 regions.
+
+@ std::ipc::shm_unmap: The object at an address out of this process's memory
+
+```ds
+inline sub shm_unmap(var address: u32) -> i32
+```
+
+0, or BadAddress (no object is mapped there). The object is freed when nothing else holds it.
+
+@ std::ipc::SharedMemory: A shared memory object and its map, let go of when it ends
+
+```ds
+struct SharedMemory {
+    sub create(var pages: u32) -> i32;
+    sub open(var fd: i32, var writable: bool = true) -> i32;
+    sub close();
+    readonly inline sub fd() -> i32;
+    readonly inline sub data() -> u8*;
+    readonly inline sub address() -> u32;
+    readonly inline sub size() -> u32;
+    readonly inline sub valid() -> bool;
+};
+```
+
+It can't be copied. Its destructor calls close.
+
+@ std::ipc::SharedMemory::create: A new object, mapped writable
+
+0, or an error ([[std::ipc::shm_create]]). What it held before is let go of first.
+
+@ std::ipc::SharedMemory::open: The object behind an fd, mapped
+
+The fd is its own then (a received one): close closes it. 0, or an error ([[std::ipc::shm_map]]).
+
+@ std::ipc::SharedMemory::close: Unmapped and the fd closed
+
+Nothing if it holds none. The object itself goes when no other process holds it.
+
+@ std::ipc::SharedMemory::fd: Its fd, to send
+
+-1: none.
+
+@ std::ipc::SharedMemory::data: Its memory, as bytes
+
+Null: none.
+
+@ std::ipc::SharedMemory::address: Its address
+
+The same in every process that maps it: an address within it means the same everywhere. 0: none.
+
+@ std::ipc::SharedMemory::size: Its size in bytes
+
+Whole pages (fstat's size). 0: none.
+
+@ std::ipc::SharedMemory::valid: Whether it holds a mapped object
+
+@ std::ipc::listen: Takes a name, for clients to connect to
+
+```ds
+inline sub listen(var name: const ref std::String) -> i32
+```
+
+The listener's fd, for [[std::ipc::accept]] and [[std::ipc::poll]], or an error: Busy (someone listens on it), TooLong (more than [[std::ipc::MaxName]] bytes), InvalidArgument (empty), TooMany (32 listeners in the system). The name is free again when its last fd is closed; the connections not accepted then get BrokenPipe.
+
+@ std::ipc::connect: A channel to whoever listens on a name
+
+```ds
+inline sub connect(var name: const ref std::String) -> i32
+```
+
+This end's fd, at once, or an error: FsErrors.NotFound (nobody listens there), WouldBlock (16 connections already wait for the listener). What it sends waits for the server's [[std::ipc::accept]].
+
+@ std::ipc::accept: The oldest connection waiting at a listener
+
+```ds
+inline sub accept(var listener: i32, var wait: bool = true) -> i32
+```
+
+The server's end of it, as an fd, or an error: WouldBlock (none, and `wait` false), BrokenPipe (the listener was closed meanwhile), TooMany (no fd free).
+
+@ std::ipc::channel_pair: A channel's two ends, without a name
+
+```ds
+sub channel_pair(var a: ref i32, var b: ref i32) -> i32
+```
+
+0, or an error (TooMany: 128 channels in the system, or the process's fds). What's sent at `a` arrives at `b`, and the other way.
+
+@ std::ipc::send: One message to the other end
+
+```ds
+sub send(var fd: i32, var data: const void*, var size: u32, var fds: const ref std::Vector<i32>) -> i32
+sub send(var fd: i32, var data: const void*, var size: u32) -> i32
+sub send(var fd: i32, var data: const ref std::Vector<u8>, var fds: const ref std::Vector<i32>) -> i32
+```
+
+At most [[std::ipc::MaxBytes]] bytes (TooLong) and [[std::ipc::MaxFds]] fds (TooMany); an fd may be `fd | ReadOnly` ([[std::ipc::ReadOnly]]). This process keeps its own fds. 0, or an error:
+
+- WouldBlock: the other end has 32 messages it hasn't received ([[std::ipc::poll]] with Writable waits for room); it never waits itself.
+- BrokenPipe: the other end is closed.
+- NotSupported: a device's fd (/dev/video, ...). InvalidArgument: one of this channel's own ends. BadHandle: an fd that isn't open.
+
+@ std::ipc::receive: The oldest message
+
+```ds
+sub receive(var fd: i32, var buffer: void*, var capacity: u32, var fds: ref std::Vector<i32>, var wait: bool = true) -> i32
+sub receive(var fd: i32, var data: ref std::Vector<u8>, var fds: ref std::Vector<i32>, var wait: bool = true) -> i32
+```
+
+Its bytes into the buffer (or `data`, made as long), its fds into `fds` (new fds of this process's). The number of bytes, or an error:
+
+- WouldBlock: nothing there, and `wait` false.
+- BrokenPipe: the other end is closed and nothing is left.
+- TooLong: more bytes than `capacity`; the message stays for the next call ([[std::ipc::MaxBytes]] of room is always enough).
+- TooMany: the process has no room for its fds; it stays too.
+
+@ std::ipc::poll: Waits until one of several fds is ready
+
+```ds
+sub poll(var entries: ref std::Vector<PollEntry>, var timeout_ms: i32 = -1) -> i32
+```
+
+Each entry an fd and what it waits for ([[std::ipc::PollFlags]]); its `ready` gets what it found. `timeout_ms`: -1 as long as it takes, 0 only a look. The number of entries ready (0: the time ran out), or an error (TooMany: more than [[std::ipc::MaxPoll]]).
+
+```ds
+var polls: std::Vector<std::ipc::PollEntry>;
+var e: std::ipc::PollEntry = { server, std::ipc::PollFlags.Readable, 0 };
+polls.push(e);
+var keys: std::ipc::PollEntry = { std::ipc::PollInput, std::ipc::PollFlags.Readable, 0 };
+polls.push(keys);
+while (std::ipc::poll(polls) > 0) {
+    if (polls[0].ready != 0) { /* a message, or the server is gone (Closed) */ }
+    if (polls[1].ready != 0) { /* std::read_input has an event */ }
+}
+```
+
+Readable: a channel has a message (or its other end is closed), a listener a connection, a pipe bytes (or its writers are gone); [[std::ipc::PollInput]] an event this process may read. Writable: room at a channel's other end, or in a pipe. An fd that isn't open is never ready.
+
+@ std::ipc::PollEntry: An fd poll waits on
+
+```ds
+struct PollEntry {
+    var fd: i32;            // or PollInput
+    var wanted: u16;        // PollFlags
+    var ready: u16;         // what poll found
+};
+```
+
+@ std::ipc::PollFlags: What a poll entry waits for, and what it found
+
+```ds
+const PollFlags: struct {
+    var Readable: u16 = 1;
+    var Writable: u16 = 2;
+    var Closed: u16 = 4;    // (found only) the other end is closed
+};
+```
+
+@ std::ipc::PollInput: A poll entry's fd for the input: -1
+
+Readable when [[std::read_input]] has an event for this process (keys and text, and the mouse's once it asked for them). Only the foreground process gets input.
+
+@ std::ipc::ReadOnly: In send's fds: a shared memory object's fd that maps only for reading there
+
+`fd | cast<i32>(std::ipc::ReadOnly)`. For other fds it does nothing.
+
+@ std::ipc::MaxBytes: A message's bytes at most: 4096
+
+@ std::ipc::MaxFds: A message's fds at most: 8
+
+@ std::ipc::MaxName: A listener's name at most: 31 bytes
+
+@ std::ipc::MaxPoll: poll's entries at most: 64

@@ -18,7 +18,7 @@ namespace std {
     // A ProcessInfo's state (the kernel's proc::ProcessState: the same values).
     enum ProcessStates: u8 { New = 1, Ready = 2, Running = 3, Blocked = 4, Zombie = 5 };
     // What a Blocked process waits for (the kernel's proc::BlockReason).
-    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8, Futex = 9, Join = 10, Video = 11 };
+    enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net = 5, Tty = 6, Host = 7, Pipe = 8, Futex = 9, Join = 10, Video = 11, Channel = 12, Poll = 13 };
 
 	// The keys the kernel keeps for itself, with Ctrl (either one): no program ever gets them (their
 	// releases neither). They act on the foreground process (not on /dev/video's owner, nor init):
@@ -275,6 +275,37 @@ namespace std::tty {
 		var background: u8;
 		var cursor_shown: u8;
 		var reserved: u8;
+	};
+}
+
+// A virtual console (kernel 0.15.0, ConsoleCreate): a terminal program's screen of text and keys,
+// for the programs it runs. Its master fd: Write gives it input events (8 bytes each: the event and
+// its position, as ReadInput's), Read 4 bytes (the change count) when something changed since the
+// last Read (WouldBlock otherwise; 0: no program is left in it), Poll Readable the same. What it
+// shows is in a shared memory object the terminal maps: a Screen at its start, the cells at
+// Screen.cells (4 bytes each, std::video's: a TextGrid's), in rows that are a ring from first_row.
+namespace std::terminal {
+	const MaxColumns: u32 = 256;
+	const MaxRows: u32 = 128;
+	const ScreenVersion: u32 = 1;
+	const ScreenFlags: struct {
+		var Frame: u32 = 1;					// a program's frame (PresentFrame), not the text
+		var Ended: u32 = 2;					// no program is left in it, nor a tty fd of it
+	};
+	struct Screen {
+		var version: u32;					// ScreenVersion
+		var changes: u32;					// one more at every change
+		var columns: u32;
+		var rows: u32;
+		var cells: u32;						// the address of what is shown (in the object)
+		var first_row: u32;					// the ring's first row (of rows)
+		var shown_rows: u32;				// the rows of cells there (a frame may have fewer)
+		var cursor_x: u32;
+		var cursor_y: u32;
+		var cursor_shown: u32;				// 1: draw the cursor at cursor_x, cursor_y
+		var foreground: u32;				// the console's foreground process (0: none named)
+		var flags: u32;						// ScreenFlags
+		var reserved: u32[4];
 	};
 }
 

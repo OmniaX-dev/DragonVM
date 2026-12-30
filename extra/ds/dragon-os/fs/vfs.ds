@@ -38,6 +38,7 @@
 #include(../dev/version_dev.ds)
 #include(../dev/stat_dev.ds)
 #include(../dev/pipe_dev.ds)
+#include(ipc.ds)
 
 namespace vfs {
 	var g_files: OpenFile[MAX_OPEN_FILES];		// every open file of the system (file.ds)
@@ -245,8 +246,10 @@ namespace vfs {
 	// May a child have f as its stdio? A disk file, the terminal or a pipe: the other devices are one
 	// process's (its pid controls them).
 	inline sub may_share(var f: OpenFile*) -> bool {
-		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or f->device == Devices.Pipe or is_text_device(f->device)));
+		return f->kind == FileKind.File or (f->kind == FileKind.Device and (f->device == Devices.Tty or f->device == Devices.Pipe or is_text_device(f->device) or is_ipc_device(f->device)));
 	}
+	// The objects of ipc.ds: shared memory, a channel's end, a listener (no process controls them).
+	inline sub is_ipc_device(var d: Devices) -> bool { return d == Devices.Shm or d == Devices.Channel or d == Devices.Listener or d == Devices.Console; }
 
 	// The fds a Spawn with SpawnFlags.Stdio gives its child (flags' bits 8-15: its stdin, 16-23:
 	// stdout, 24-31: stderr), checked before anything is started: 0, or an error.
@@ -267,6 +270,7 @@ namespace vfs {
 			var fd: u32 = 0;
 			var f: OpenFile* = null;
 			kernel_assert(find_room(child, &fd, &f) == std::Ok, "No room for init's stdio.");
+			f->handle = 0;
 			set_file(child, 0, f, FileKind.Device, Devices.Tty, std::fs::OpenMode.ReadWrite);
 			child->files[1] = f;
 			child->files[2] = f;
@@ -309,6 +313,12 @@ namespace vfs {
 	sub close_fd(var p: proc::Process*, var fd: u32) {
 		var f: OpenFile* = p->files[fd];
 		p->files[fd] = null;
+		release_file(p, f);
+	}
+
+	// One user of f less (an fd of p's, or a message that carried it: p null, and f is one that
+	// may_share allows, whose close needs no process): closed when it was the last.
+	sub release_file(var p: proc::Process*, var f: OpenFile*) {
 		f->users--;
 		if (f->users > 0)
 			return;
@@ -326,6 +336,16 @@ namespace vfs {
 			crypto::close(f->mode);
 		else if (f->device == Devices.Pipe)
 			pipe::close(f->handle, f->mode);
+		else if (f->device == Devices.Shm)
+			shm::file_closed(f->handle);
+		else if (f->device == Devices.Channel)
+			ipc::close_end(f->handle);
+		else if (f->device == Devices.Listener)
+			ipc::close_listener(f->handle);
+		else if (f->device == Devices.Console)
+			vcon::master_closed(f->handle);
+		else if (f->device == Devices.Tty and f->handle != 0)
+			vcon::tty_closed(f->handle);
 		f->kind = FileKind.None;
 		f->device = Devices.None;
 		f->mode = 0;
@@ -362,8 +382,12 @@ namespace vfs {
 		}
 		if (device == Devices.Serial)
 			r = serial::open(p, mode);
-		else if (device == Devices.Tty)
+		else if (device == Devices.Tty) {
 			r = tty::open(mode);
+			f->handle = p->console;						// (in a virtual console: its terminal)
+			if (r == std::Ok and p->console != 0)
+				vcon::tty_opened(p->console);
+		}
 		else if (is_text_device(device)) {
 			r = version::open(mode);
 			f->position = 0;
@@ -478,7 +502,9 @@ namespace vfs {
 			if (f->device == Devices.Pipe)
 				return pipe::read(proc::g_current, f->handle, f->mode, buffer, size, flags);
 			if (f->device == Devices.Tty)
-				return tty::read(proc::g_current, f->mode, buffer, size, flags);
+				return tty::read(proc::g_current, f->handle, f->mode, buffer, size, flags);
+			if (f->device == Devices.Console)
+				return vcon::master_read(f->handle, buffer, size);
 			if (is_text_device(f->device))
 				return f->device == Devices.Stat ? stat::read(f, buffer, size) : version::read(f, buffer, size);
 			return std::FileErrors.NotSupported;	// (/dev/video has nothing to read)
@@ -510,9 +536,11 @@ namespace vfs {
 			if (f->device == Devices.Pipe)
 				return pipe::write(proc::g_current, f->handle, f->mode, data, size);
 			if (f->device == Devices.Tty)
-				return tty::write(f->mode, data, size);
-			if (is_text_device(f->device))
-				return std::FileErrors.NotSupported;
+				return tty::write(f->handle, f->mode, data, size);
+			if (f->device == Devices.Console)
+				return vcon::master_write(f->handle, data, size);
+			if (is_text_device(f->device) or is_ipc_device(f->device))
+				return std::FileErrors.NotSupported;		// (a channel: ChannelSend)
 			return video::write(proc::g_current, f->mode, data, size);
 		}
 		if (f->kind == FileKind.Directory)
@@ -558,6 +586,8 @@ namespace vfs {
 			return std::SystemErrors.BadAddress;
 		if (f->kind == FileKind.Device) {
 			video::info(cast<std::fs::FileInfo*>(out));
+			if (f->device == Devices.Shm)
+				ipc::shm_info(f->handle, cast<std::fs::FileInfo*>(out));
 			return std::Ok;
 		}
 		var info: std::fs::FileInfo* = cast<std::fs::FileInfo*>(out);
@@ -592,8 +622,8 @@ namespace vfs {
 		if (f->device == Devices.Net)
 			return net::ioctl(proc::g_current, f->mode, command, arg);
 		if (f->device == Devices.Tty)
-			return tty::ioctl(proc::g_current, command, arg);
-		if (f->device == Devices.Hash or f->device == Devices.Host or f->device == Devices.Pipe or is_text_device(f->device))
+			return tty::ioctl(proc::g_current, f->handle, command, arg);
+		if (f->device == Devices.Hash or f->device == Devices.Host or f->device == Devices.Pipe or is_text_device(f->device) or is_ipc_device(f->device))
 			return std::FileErrors.NotSupported;
 		return video::ioctl(proc::g_current, f->mode, command, arg);
 	}

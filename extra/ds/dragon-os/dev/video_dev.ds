@@ -38,6 +38,7 @@
 #include(video.ds)
 #include(gpu.ds)
 #include(tty_dev.ds)
+#include(console_dev.ds)
 #include(../sched/process.ds)
 
 namespace video {
@@ -54,10 +55,15 @@ namespace video {
 	// The foreground process's pid: the one named, or the owner (0: no one controls the card).
 	inline sub foreground() -> u32 { return g_foreground != 0 ? g_foreground : g_owner; }
 
-	// ReadKey's rule: p may read the keyboard (the foreground process; anyone while no one has the card).
-	sub may_read_keys(var p: proc::Process*) -> bool {
+	// The machine's keyboard and /dev/tty: the foreground process may read them (anyone while no one has the card).
+	sub may_read_machine(var p: proc::Process*) -> bool {
 		var fg: u32 = foreground();
 		return fg == 0 or fg == p->pid;
+	}
+	// ReadKey's rule: p may read its keys (the machine's, or in a virtual console its console's: console_dev.ds).
+	sub may_read_keys(var p: proc::Process*) -> bool {
+		var c: vcon::Console* = vcon::of(p);
+		return c != null ? vcon::may_read(c, p) : may_read_machine(p);
 	}
 
 	// Frame's cells (Text16), checked against the screen's size and p's memory: 0, or an error.
@@ -115,7 +121,7 @@ namespace video {
 		g_pixels_pid = 0;
 		dr::vga_enable_double_buffering(false);
 		apply_palette(true);
-		vga::g_changed = true;
+		vga::g_screen.changed = true;
 	}
 
 	// PresentPixels (frame: the caller's copy, width not 0), from the foreground process.
@@ -347,8 +353,9 @@ namespace video {
 	// NotPermitted, and the new foreground process's last frame is shown again (if it has none,
 	// or it can't be shown any more: the text).
 	sub foreground_changed() {
-		if (input::g_reader != null and not may_read_keys(input::g_reader->process))
-			proc::wake(input::g_reader, cast<u32>(std::ProcessErrors.NotPermitted));	// (wake clears g_reader)
+		var reader: proc::Thread* = input::g_keyboard.reader;
+		if (reader != null and reader->process->console == 0 and not may_read_keys(reader->process))
+			proc::wake(reader, cast<u32>(std::ProcessErrors.NotPermitted));	// (wake clears the reader)
 		var p: proc::Process* = proc::find_process(foreground());
 		tty::foreground_changed();
 		if (p != null and p->last_pixels.width != 0 and p->state != proc::ProcessState.Zombie) {
@@ -365,11 +372,12 @@ namespace video {
 				return;
 			p->last_frame.size = 0;
 		}
-		vga::g_changed = true;
+		vga::g_screen.changed = true;
 	}
 
 	// p ended (process_exit): see foreground_left.
 	sub process_ended(var p: proc::Process*) {
+		vcon::process_ended(p);
 		p->last_pixels.width = 0;
 		foreground_left(p);
 		if (g_pixels_pid == p->pid)
@@ -384,6 +392,7 @@ namespace video {
 	// p ended or stopped: if it was the foreground process, its parent is now (a shell gets the
 	// screen back from the program it ran), or the owner when it has none left.
 	sub foreground_left(var p: proc::Process*) {
+		vcon::foreground_left(p);				// (in a virtual console: its foreground)
 		if (g_foreground == 0 or p->pid != g_foreground)
 			return;
 		var parent: proc::Process* = proc::find_process(p->parent);
@@ -459,18 +468,21 @@ namespace video {
 
 	sub ioctl(var p: proc::Process*, var mode: u32, var command: u32, var arg: u32) -> i32 {
 		var as: proc::AddressSpace* = &p->as;
+		var console: vcon::Console* = vcon::of(p);
+		if (console != null and vcon::is_console_command(command))
+			return vcon::video_ioctl(p, console, command, arg);		// (in a virtual console: its screen)
 		if (command == std::video::Commands.GetInfo) {
 			if (not proc::user_writable(as, arg, sizeof(std::video::Info)))
 				return std::SystemErrors.BadAddress;
 			var info: std::video::Info* = cast<std::video::Info*>(arg);
 			info->mode = dr::vga_get_video_mode();
-			info->foreground = vga::g_fg;
-			info->background = vga::g_bg;
+			info->foreground = vga::g_screen.fg;
+			info->background = vga::g_screen.bg;
 			info->reserved = 0;
 			info->columns = vga::columns();
 			info->rows = vga::rows();
-			info->cursor_x = vga::g_x;
-			info->cursor_y = vga::g_y;
+			info->cursor_x = vga::g_screen.x;
+			info->cursor_y = vga::g_screen.y;
 			info->owner = g_owner;
 			info->foreground_pid = foreground();
 			return std::Ok;
@@ -513,7 +525,7 @@ namespace video {
 				if (p->last_frame.size != 0 and p->last_frame.cells == gone->cells) {
 					p->last_frame.size = 0;
 					if (foreground() == p->pid)
-						vga::g_changed = true;
+						vga::g_screen.changed = true;
 				}
 				return std::Ok;
 			}
@@ -556,8 +568,8 @@ namespace video {
 			return std::Ok;
 		}
 		if (command == std::video::Commands.SetColors) {
-			vga::g_fg = cast<u8>(arg);					// (any number: a palette has 256 colors)
-			vga::g_bg = cast<u8>(arg >> 8);
+			vga::g_screen.fg = cast<u8>(arg);					// (any number: a palette has 256 colors)
+			vga::g_screen.bg = cast<u8>(arg >> 8);
 			return std::Ok;
 		}
 		// The rest are Text16's.
@@ -571,9 +583,9 @@ namespace video {
 			var y: u32 = arg >> 16;
 			if (x >= vga::columns() or y >= vga::rows())
 				return std::SystemErrors.InvalidArgument;
-			vga::g_x = x;
-			vga::g_y = y;
-			vga::g_changed = true;					// (the cursor may be shown)
+			vga::g_screen.x = x;
+			vga::g_screen.y = y;
+			vga::g_screen.changed = true;					// (the cursor may be shown)
 			return std::Ok;
 		}
 		if (command == std::video::Commands.PutCell) {
@@ -583,7 +595,7 @@ namespace video {
 			if (cell->x >= vga::columns() or cell->y >= vga::rows())
 				return std::SystemErrors.InvalidArgument;
 			*vga::cell_at(cell->x, cell->y) = vga::make_cell(cell->character, cell->foreground, cell->background);
-			vga::g_changed = true;
+			vga::g_screen.changed = true;
 			return std::Ok;
 		}
 		// PresentFrame

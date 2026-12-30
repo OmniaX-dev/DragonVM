@@ -1,0 +1,708 @@
+// Between processes: shared memory objects (memory/shm.ds), channels of messages, and Poll.
+//
+// Shared memory: ShmCreate(pages) -> fd, ShmMap(fd, flags) -> the address, ShmUnmap(address) -> 0.
+//
+// Channels: two ends, each an fd; a message sent on one is received on the other, whole, in order.
+//   - A message is up to MAX_BYTES bytes and up to MAX_FDS fds: the receiver gets fds of its own for
+//     the same open files (a shared memory object, another channel's end, a pipe, a file; not the
+//     devices a process controls: may_share). An fd sent with SEND_READ_ONLY (a shared memory
+//     object's) arrives as one that maps read-only.
+//   - ChannelPair(out) -> two ends at once (for a child, through Spawn's stdio, or a message).
+//   - A name: ChannelListen(name) -> a listener's fd (Busy: the name is taken); ChannelConnect(name)
+//     -> an end, at once, its other end waiting at the listener for ChannelAccept(fd, flags) -> that
+//     end. The name is free again when the listener's last fd is closed. Anyone may listen on a free
+//     name, and anyone may connect.
+//   - ChannelSend(fd, message, flags) never waits: an end holds at most QUEUE messages for its
+//     receiver (WouldBlock: full; Poll's Writable waits for room). BrokenPipe: the other end is closed.
+//   - ChannelReceive(fd, message, flags) gives the oldest message (RECEIVE_WAIT: waits for one;
+//     WouldBlock otherwise). Once the other end is closed and nothing is left: BrokenPipe.
+//     TooLong: the buffer (or the fds' array) is too small: the sizes it needs are written, and the
+//     message stays for the next call. A waiting receiver gets the message the moment it's sent.
+//   - Messages still queued when their end goes are dropped, and the fds they carried closed.
+//
+// Poll(entries, count, timeout) -> how many entries are ready (0: the time ran out): each entry an
+// fd and what it waits for (POLL_READABLE, POLL_WRITABLE), and what it got. Readable: a channel's
+// message (or its other end closed: POLL_CLOSED too), a listener's waiting connection, a pipe's
+// bytes (or its writers gone). Writable: room at a channel's other end, or in a pipe. fd POLL_INPUT
+// (-1): an input event the caller may read (ReadInput). Whatever makes one ready wakes the pollers
+// (notify): a send, a receive, a connect, a close, a pipe's read and write, input (from schedule()).
+#import("dragon-sdk")
+
+namespace ipc {
+	const MAX_CHANNELS: u32 = 128;
+	const MAX_LISTENERS: u32 = 32;
+	const MAX_MESSAGES: u32 = 512;			// queued, in all
+	const QUEUE: u32 = 32;					// queued at one end
+	const MAX_BYTES: u32 = 4096;			// a message's bytes (a page)
+	const INLINE_BYTES: u32 = 64;			// a message this small is kept without a page of its own
+	const MAX_FDS: u32 = 8;
+	const NAME_MAX: u32 = 32;				// a name's bytes, its 0 included
+	const BACKLOG: u32 = 16;				// connections waiting at a listener
+	const NONE: u32 = 0xFFFFFFFF;
+	const MAX_POLL: u32 = 64;
+
+	const SHM_WRITABLE: u32 = 1;			// ShmMap's flags
+	const SEND_READ_ONLY: u32 = 0x80000000;	// in a message's fd: a shared memory object's arrives read-only
+	const RECEIVE_WAIT: u32 = 1;			// ChannelReceive's and ChannelAccept's flags
+	const POLL_READABLE: u32 = 1;
+	const POLL_WRITABLE: u32 = 2;
+	const POLL_CLOSED: u32 = 4;				// (ready only)
+	const POLL_INPUT: i32 = -1;
+
+	// A message (std::ipc::Message is the process's side: where its bytes and its fds are).
+	struct UserMessage {
+		var data: u32;
+		var size: u32;						// sending: its bytes. Receiving: the room, then its bytes
+		var fds: u32;						// an array of u32 fds
+		var fd_count: u32;					// sending: how many. Receiving: the room, then how many
+	};
+	struct PollEntry {
+		var fd: i32;
+		var wanted: u16;
+		var ready: u16;
+	};
+
+	struct Message {
+		var next: u32;						// the next in its queue, or in the free list (NONE: the last)
+		var size: u32;
+		var page: u32;						// its bytes, past INLINE_BYTES (0: in bytes)
+		var bytes: u8[INLINE_BYTES];
+		var fd_count: u32;
+		var files: vfs::OpenFile*[MAX_FDS];	// each holds a user (users++) until it's received or dropped
+	};
+	struct End {
+		var open: bool;						// its fd's open file is (or, at a listener, will be)
+		var first: u32;						// the messages for it to receive: the oldest ...
+		var last: u32;						// ... and the newest (NONE: none)
+		var count: u32;
+		var waiter: proc::Thread*;			// blocked in ChannelReceive on it (null: none)
+	};
+	struct Channel {
+		var used: bool;
+		var ends: End[2];
+	};
+	struct Listener {
+		var used: bool;
+		var name: u8[NAME_MAX];
+		var backlog: u32[BACKLOG];			// channels whose end 0 waits to be accepted (end 1 is the client's)
+		var count: u32;
+		var waiter: proc::Thread*;			// blocked in ChannelAccept (null: none)
+	};
+
+	var g_messages: Message[MAX_MESSAGES];
+	var g_free: u32 = NONE;					// the free messages (init)
+	var g_channels: Channel[MAX_CHANNELS];
+	var g_listeners: Listener[MAX_LISTENERS];
+	var g_pollers: u32 = 0;					// threads blocked in Poll
+
+	sub init() {
+		for (var i: u32 = 0; i < MAX_MESSAGES; i++)
+			g_messages[i].next = i + 1 < MAX_MESSAGES ? i + 1 : NONE;
+		g_free = 0;
+	}
+
+	// ---- Shared memory ----
+
+	// ShmCreate(pages) -> fd: a new object of zeroed pages, the fd writable.
+	sub sys_shm_create(var pages: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var fd: u32 = 0;
+		var f: vfs::OpenFile* = null;
+		var r: i32 = vfs::find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
+		var number: i32 = shm::create(pages);
+		if (number < 0)
+			return number;
+		f->handle = cast<u32>(number);
+		return vfs::set_file(p, fd, f, vfs::FileKind.Device, vfs::Devices.Shm, std::fs::OpenMode.Read | std::fs::OpenMode.Write);
+	}
+
+	// ShmMap(fd, flags) -> the object's address, in the caller's map (Read, or ReadWrite with
+	// SHM_WRITABLE: the fd must be writable, else NotWritable). Mapped already: the same address,
+	// made writable if it asks and may.
+	sub sys_shm_map(var fd: u32, var flags: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var f: vfs::OpenFile* = vfs::get_file(p, fd);
+		if (f == null)
+			return std::SystemErrors.BadHandle;
+		if (f->kind != vfs::FileKind.Device or f->device != vfs::Devices.Shm)
+			return std::FileErrors.NotSupported;
+		if ((flags & ~SHM_WRITABLE) != 0)
+			return std::SystemErrors.InvalidArgument;
+		var writable: bool = (flags & SHM_WRITABLE) != 0;
+		if (writable and (f->mode & std::fs::OpenMode.Write) == 0)
+			return std::FileErrors.NotWritable;
+		var o: shm::Object* = shm::get(f->handle);
+		if (o == null)
+			return std::SystemErrors.BadHandle;
+		var permissions: u8 = writable ? dr::cpu::Permissions.ReadWrite : dr::cpu::Permissions.Read;
+		var as: proc::AddressSpace* = &p->as;
+		for (var i: u32 = 0; i < as->count; i++) {
+			var r: proc::Region* = &as->regions[i];
+			if (r->object != f->handle + 1)
+				continue;
+			if (writable and r->permissions != dr::cpu::Permissions.ReadWrite) {
+				r->permissions = permissions;
+				dr::cpu::set_page_permissions(as->map, r->start, r->pages * PAGE_SIZE, permissions);
+			}
+			return cast<i32>(o->start);
+		}
+		if (not proc::as_map(as, o->start, o->pages, permissions, proc::RegionKind.Shared, false))
+			return std::SystemErrors.TooMany;
+		as->regions[as->count - 1].object = f->handle + 1;
+		o->maps++;
+		return cast<i32>(o->start);
+	}
+
+	// ShmUnmap(address) -> 0: the object mapped there out of the caller's map (BadAddress: none is).
+	sub sys_shm_unmap(var address: u32) -> i32 {
+		var as: proc::AddressSpace* = &proc::g_current->as;
+		for (var i: u32 = 0; i < as->count; i++) {
+			var r: proc::Region* = &as->regions[i];
+			if (r->object != 0 and r->start == address) {
+				proc::as_unmap(as, address);			// (shm::unmapped: freed if nothing else holds it)
+				return std::Ok;
+			}
+		}
+		return std::SystemErrors.BadAddress;
+	}
+
+	// FStat of an object's fd: its size, and whether it's writable.
+	sub shm_info(var number: u32, var out: std::fs::FileInfo*) {
+		var o: shm::Object* = shm::get(number);
+		if (o != null)
+			out->size = o->pages * PAGE_SIZE;
+	}
+
+	// ---- Messages ----
+
+	sub alloc_message() -> Message* {
+		if (g_free == NONE)
+			return null;
+		var m: Message* = &g_messages[g_free];
+		g_free = m->next;
+		m->next = NONE;
+		m->size = 0;
+		m->page = 0;
+		m->fd_count = 0;
+		return m;
+	}
+	inline sub index_of(var m: Message*) -> u32 { return (cast<u32>(m) - cast<u32>(&g_messages[0])) / sizeof(Message); }
+	// Back to the free list: its page freed, its fds closed (drop) or not (they went to a receiver).
+	sub free_message(var m: Message*, var drop: bool) {
+		if (m->page != 0)
+			g_pages.free(m->page, 1);
+		m->page = 0;
+		if (drop) {
+			for (var i: u32 = 0; i < m->fd_count; i++)
+				vfs::release_file(null, m->files[i]);
+		}
+		m->fd_count = 0;
+		m->next = g_free;
+		g_free = index_of(m);
+	}
+	inline sub data_of(var m: Message*) -> u8* { return m->page != 0 ? cast<u8*>(m->page) : &m->bytes[0]; }
+
+	// ---- Channels ----
+
+	inline sub channel_of(var handle: u32) -> Channel* { return &g_channels[handle / 2]; }
+	inline sub end_of(var handle: u32) -> End* { return &g_channels[handle / 2].ends[handle % 2]; }
+	inline sub peer_of(var handle: u32) -> End* { return &g_channels[handle / 2].ends[1 - handle % 2]; }
+
+	// A new channel, both ends open: its number, or an error.
+	sub create_channel() -> i32 {
+		for (var i: u32 = 0; i < MAX_CHANNELS; i++) {
+			var c: Channel* = &g_channels[i];
+			if (c->used)
+				continue;
+			c->used = true;
+			for (var e: u32 = 0; e < 2; e++) {
+				c->ends[e].open = true;
+				c->ends[e].first = NONE;
+				c->ends[e].last = NONE;
+				c->ends[e].count = 0;
+				c->ends[e].waiter = null;
+			}
+			return cast<i32>(i);
+		}
+		return std::SystemErrors.TooMany;
+	}
+
+	// An end's last fd closed: what was queued for it dropped; the channel is free once both ends are.
+	sub close_end(var handle: u32) {
+		var e: End* = end_of(handle);
+		e->open = false;
+		while (e->first != NONE) {
+			var m: Message* = &g_messages[e->first];
+			e->first = m->next;
+			free_message(m, true);
+		}
+		e->last = NONE;
+		e->count = 0;
+		var peer: End* = peer_of(handle);
+		if (peer->waiter != null)
+			proc::wake(peer->waiter, cast<u32>(std::FileErrors.BrokenPipe));		// (unblock: forget)
+		if (not peer->open)
+			channel_of(handle)->used = false;
+		notify();
+	}
+
+	// One of p's fds for an open file the kernel holds a user of (a message's, a listener's): the
+	// user becomes the fd's. The fd, or TooMany.
+	sub give_fd(var p: proc::Process*, var f: vfs::OpenFile*) -> i32 {
+		for (var fd: u32 = vfs::STDIO_FILES; fd < vfs::MAX_FILES; fd++) {
+			if (p->files[fd] == null) {
+				p->files[fd] = f;
+				return cast<i32>(fd);
+			}
+		}
+		return std::SystemErrors.TooMany;
+	}
+	// p's free fds (vfs::STDIO_FILES and up).
+	sub free_fds(var p: proc::Process*) -> u32 {
+		var n: u32 = 0;
+		for (var fd: u32 = vfs::STDIO_FILES; fd < vfs::MAX_FILES; fd++) {
+			if (p->files[fd] == null)
+				n++;
+		}
+		return n;
+	}
+
+	// A new open file for one of the kernel's (users 1, no fd yet): null if the table is full.
+	sub new_file(var device: vfs::Devices, var handle: u32, var mode: u32) -> vfs::OpenFile* {
+		for (var i: u32 = 0; i < vfs::MAX_OPEN_FILES; i++) {
+			var f: vfs::OpenFile* = &vfs::g_files[i];
+			if (f->users == 0) {
+				f->kind = vfs::FileKind.Device;
+				f->device = device;
+				f->mode = mode;
+				f->handle = handle;
+				f->users = 1;
+				return f;
+			}
+		}
+		return null;
+	}
+
+	// ChannelPair(out: u32[2]*) -> 0: out[0] and out[1] the two ends' fds.
+	sub sys_channel_pair(var out: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		if (not proc::user_writable(&p->as, out, 8))
+			return std::SystemErrors.BadAddress;
+		if (free_fds(p) < 2)
+			return std::SystemErrors.TooMany;
+		var number: i32 = create_channel();
+		if (number < 0)
+			return number;
+		var a: vfs::OpenFile* = new_file(vfs::Devices.Channel, cast<u32>(number) * 2, std::fs::OpenMode.Read | std::fs::OpenMode.Write);
+		var b: vfs::OpenFile* = a != null ? new_file(vfs::Devices.Channel, cast<u32>(number) * 2 + 1, std::fs::OpenMode.Read | std::fs::OpenMode.Write) : null;
+		if (b == null) {
+			if (a != null)
+				vfs::release_file(null, a);
+			else
+				close_end(cast<u32>(number) * 2);
+			close_end(cast<u32>(number) * 2 + 1);
+			return std::SystemErrors.TooMany;
+		}
+		*cast<u32*>(out) = cast<u32>(give_fd(p, a));
+		*cast<u32*>(out + 4) = cast<u32>(give_fd(p, b));
+		return std::Ok;
+	}
+
+	// The open file behind p's fd, if it's a channel's end: its handle (else an error).
+	sub channel_handle(var p: proc::Process*, var fd: u32) -> i32 {
+		var f: vfs::OpenFile* = vfs::get_file(p, fd);
+		if (f == null)
+			return std::SystemErrors.BadHandle;
+		if (f->kind != vfs::FileKind.Device or f->device != vfs::Devices.Channel)
+			return std::FileErrors.NotSupported;
+		return cast<i32>(f->handle);
+	}
+
+	// ChannelSend(fd, message: UserMessage*, flags) -> 0.
+	sub sys_channel_send(var fd: u32, var message: u32, var flags: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var h: i32 = channel_handle(p, fd);
+		if (h < 0)
+			return h;
+		if (flags != 0)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_readable(&p->as, message, sizeof(UserMessage)))
+			return std::SystemErrors.BadAddress;
+		var um: UserMessage* = cast<UserMessage*>(message);
+		var size: u32 = um->size;
+		var fd_count: u32 = um->fd_count;
+		var data: u32 = um->data;
+		var fds: u32 = um->fds;
+		if (size > MAX_BYTES)
+			return std::SystemErrors.TooLong;
+		if (fd_count > MAX_FDS)
+			return std::SystemErrors.TooMany;
+		if ((size > 0 and not proc::user_readable(&p->as, data, size)) or (fd_count > 0 and not proc::user_readable(&p->as, fds, fd_count * 4)))
+			return std::SystemErrors.BadAddress;
+		var peer: End* = peer_of(cast<u32>(h));
+		if (not peer->open)
+			return std::FileErrors.BrokenPipe;
+		if (peer->count >= QUEUE)
+			return std::SystemErrors.WouldBlock;
+		// The fds: each one sharable, and not this channel's own ends (a message holding its own
+		// channel would keep it alive for ever).
+		for (var i: u32 = 0; i < fd_count; i++) {
+			var n: u32 = cast<u32*>(fds)[i];
+			var f: vfs::OpenFile* = vfs::get_file(p, n & ~SEND_READ_ONLY);
+			if (f == null)
+				return std::SystemErrors.BadHandle;
+			if (not vfs::may_share(f))
+				return std::FileErrors.NotSupported;
+			if (f->device == vfs::Devices.Channel and f->handle / 2 == cast<u32>(h) / 2)
+				return std::SystemErrors.InvalidArgument;
+		}
+		var m: Message* = alloc_message();
+		if (m == null)
+			return std::SystemErrors.TooMany;
+		if (size > INLINE_BYTES) {
+			m->page = g_pages.alloc(1);
+			if (m->page == 0) {
+				free_message(m, false);
+				return std::SystemErrors.NoMemory;
+			}
+		}
+		m->size = size;
+		if (size > 0)
+			std::memcpy(data_of(m), cast<const void*>(data), size);
+		for (var i: u32 = 0; i < fd_count; i++) {
+			var n: u32 = cast<u32*>(fds)[i];
+			var f: vfs::OpenFile* = vfs::get_file(p, n & ~SEND_READ_ONLY);
+			if ((n & SEND_READ_ONLY) != 0 and f->device == vfs::Devices.Shm and (f->mode & std::fs::OpenMode.Write) != 0) {
+				// A read-only open file of its own for the same object.
+				var ro: vfs::OpenFile* = new_file(vfs::Devices.Shm, f->handle, std::fs::OpenMode.Read);
+				if (ro == null) {
+					free_message(m, true);
+					return std::SystemErrors.TooMany;
+				}
+				shm::file_opened(f->handle);
+				f = ro;
+			}
+			else
+				f->users++;
+			m->files[m->fd_count] = f;
+			m->fd_count++;
+		}
+		// Queued for the peer; a receiver that waits gets it now.
+		if (peer->last == NONE)
+			peer->first = index_of(m);
+		else
+			g_messages[peer->last].next = index_of(m);
+		peer->last = index_of(m);
+		peer->count++;
+		if (peer->waiter != null) {
+			var t: proc::Thread* = peer->waiter;
+			var r: i32 = take(t->process, peer, t->ipc_out);
+			if (r != std::SystemErrors.WouldBlock)
+				proc::wake(t, cast<u32>(r));
+		}
+		notify();
+		return std::Ok;
+	}
+
+	// The oldest message of e into p's um (checked): its bytes, or an error (the message stays).
+	sub take(var p: proc::Process*, var e: End*, var message: u32) -> i32 {
+		if (e->first == NONE)
+			return std::SystemErrors.WouldBlock;
+		var um: UserMessage* = cast<UserMessage*>(message);
+		var m: Message* = &g_messages[e->first];
+		var room: u32 = um->size;
+		var fd_room: u32 = um->fd_count;
+		if (m->size > room or m->fd_count > fd_room) {
+			um->size = m->size;
+			um->fd_count = m->fd_count;
+			return std::SystemErrors.TooLong;
+		}
+		if ((m->size > 0 and not proc::user_writable(&p->as, um->data, m->size)) or (m->fd_count > 0 and not proc::user_writable(&p->as, um->fds, m->fd_count * 4)))
+			return std::SystemErrors.BadAddress;
+		if (free_fds(p) < m->fd_count)
+			return std::SystemErrors.TooMany;
+		if (m->size > 0)
+			std::memcpy(cast<void*>(um->data), data_of(m), m->size);
+		for (var i: u32 = 0; i < m->fd_count; i++)
+			cast<u32*>(um->fds)[i] = cast<u32>(give_fd(p, m->files[i]));
+		um->size = m->size;
+		um->fd_count = m->fd_count;
+		var size: u32 = m->size;
+		e->first = m->next;
+		if (e->first == NONE)
+			e->last = NONE;
+		e->count--;
+		free_message(m, false);
+		notify();								// (room for the sender)
+		return cast<i32>(size);
+	}
+
+	// ChannelReceive(fd, message: UserMessage*, flags) -> its bytes.
+	sub sys_channel_receive(var fd: u32, var message: u32, var flags: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var h: i32 = channel_handle(p, fd);
+		if (h < 0)
+			return h;
+		if ((flags & ~RECEIVE_WAIT) != 0)
+			return std::SystemErrors.InvalidArgument;
+		if (not proc::user_writable(&p->as, message, sizeof(UserMessage)))
+			return std::SystemErrors.BadAddress;
+		var e: End* = end_of(cast<u32>(h));
+		var r: i32 = take(p, e, message);
+		if (r != std::SystemErrors.WouldBlock)
+			return r;
+		if (not peer_of(cast<u32>(h))->open)
+			return std::FileErrors.BrokenPipe;
+		if ((flags & RECEIVE_WAIT) == 0)
+			return std::SystemErrors.WouldBlock;
+		if (e->waiter != null)
+			return std::SystemErrors.TooMany;			// (one thread waits on an end at a time)
+		e->waiter = proc::g_thread;
+		proc::g_thread->ipc_handle = cast<u32>(h);
+		proc::g_thread->ipc_out = message;
+		proc::block_current(proc::BlockReason.Channel);	// doesn't return: a send (or the close) wakes it
+		return 0;
+	}
+
+	// ---- Names ----
+
+	// The name at address (checked) into out: 0, or an error.
+	sub copy_name(var address: u32, var out: u8*) -> i32 {
+		var as: proc::AddressSpace* = &proc::g_current->as;
+		for (var i: u32 = 0; i < NAME_MAX; i++) {
+			if (not proc::user_readable(as, address + i, 1))
+				return std::SystemErrors.BadAddress;
+			var c: u8 = *cast<u8*>(address + i);
+			out[i] = c;
+			if (c == 0)
+				return i == 0 ? std::SystemErrors.InvalidArgument : std::Ok;
+		}
+		return std::SystemErrors.TooLong;
+	}
+	sub find_listener(var name: u8*) -> Listener* {
+		for (var i: u32 = 0; i < MAX_LISTENERS; i++) {
+			if (g_listeners[i].used and std::strcmp(&g_listeners[i].name[0], cast<string>(name)) == 0)
+				return &g_listeners[i];
+		}
+		return null;
+	}
+
+	// ChannelListen(name) -> a listener's fd (Busy: the name is taken).
+	sub sys_channel_listen(var name: u32) -> i32 {
+		var buffer: u8[NAME_MAX];
+		var r: i32 = copy_name(name, &buffer[0]);
+		if (r < 0)
+			return r;
+		if (find_listener(&buffer[0]) != null)
+			return std::FileErrors.Busy;
+		var p: proc::Process* = proc::g_current;
+		var fd: u32 = 0;
+		var f: vfs::OpenFile* = null;
+		r = vfs::find_room(p, &fd, &f);
+		if (r < 0)
+			return r;
+		for (var i: u32 = 0; i < MAX_LISTENERS; i++) {
+			var l: Listener* = &g_listeners[i];
+			if (l->used)
+				continue;
+			l->used = true;
+			std::memcpy(&l->name[0], &buffer[0], NAME_MAX);
+			l->count = 0;
+			l->waiter = null;
+			f->handle = i;
+			return vfs::set_file(p, fd, f, vfs::FileKind.Device, vfs::Devices.Listener, std::fs::OpenMode.Read);
+		}
+		return std::SystemErrors.TooMany;
+	}
+
+	// A listener's last fd closed: its name is free, the connections it didn't accept closed.
+	sub close_listener(var number: u32) {
+		var l: Listener* = &g_listeners[number];
+		for (var i: u32 = 0; i < l->count; i++)
+			close_end(l->backlog[i] * 2);
+		l->count = 0;
+		l->used = false;
+		if (l->waiter != null)
+			proc::wake(l->waiter, cast<u32>(std::FileErrors.BrokenPipe));
+	}
+
+	// ChannelConnect(name) -> an end, connected to the one waiting at name's listener (FsErrors.NotFound:
+	// nobody listens there; WouldBlock: too many wait for it).
+	sub sys_channel_connect(var name: u32) -> i32 {
+		var buffer: u8[NAME_MAX];
+		var r: i32 = copy_name(name, &buffer[0]);
+		if (r < 0)
+			return r;
+		var l: Listener* = find_listener(&buffer[0]);
+		if (l == null)
+			return std::FsErrors.NotFound;
+		if (l->count >= BACKLOG)
+			return std::SystemErrors.WouldBlock;
+		var p: proc::Process* = proc::g_current;
+		if (free_fds(p) == 0)
+			return std::SystemErrors.TooMany;
+		var number: i32 = create_channel();
+		if (number < 0)
+			return number;
+		var f: vfs::OpenFile* = new_file(vfs::Devices.Channel, cast<u32>(number) * 2 + 1, std::fs::OpenMode.Read | std::fs::OpenMode.Write);
+		if (f == null) {
+			close_end(cast<u32>(number) * 2);
+			close_end(cast<u32>(number) * 2 + 1);
+			return std::SystemErrors.TooMany;
+		}
+		l->backlog[l->count] = cast<u32>(number);
+		l->count++;
+		if (l->waiter != null) {
+			var t: proc::Thread* = l->waiter;
+			var a: i32 = accept_one(t->process, l);
+			if (a != std::SystemErrors.WouldBlock)
+				proc::wake(t, cast<u32>(a));
+		}
+		notify();
+		return give_fd(p, f);
+	}
+
+	// The oldest connection waiting at l, as an fd of p's: the fd, or an error.
+	sub accept_one(var p: proc::Process*, var l: Listener*) -> i32 {
+		if (l->count == 0)
+			return std::SystemErrors.WouldBlock;
+		if (free_fds(p) == 0)
+			return std::SystemErrors.TooMany;
+		var number: u32 = l->backlog[0];
+		var f: vfs::OpenFile* = new_file(vfs::Devices.Channel, number * 2, std::fs::OpenMode.Read | std::fs::OpenMode.Write);
+		if (f == null)
+			return std::SystemErrors.TooMany;
+		for (var i: u32 = 1; i < l->count; i++)
+			l->backlog[i - 1] = l->backlog[i];
+		l->count--;
+		return give_fd(p, f);
+	}
+
+	// ChannelAccept(fd, flags) -> the end of the oldest connection waiting at the listener.
+	sub sys_channel_accept(var fd: u32, var flags: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var f: vfs::OpenFile* = vfs::get_file(p, fd);
+		if (f == null)
+			return std::SystemErrors.BadHandle;
+		if (f->kind != vfs::FileKind.Device or f->device != vfs::Devices.Listener)
+			return std::FileErrors.NotSupported;
+		if ((flags & ~RECEIVE_WAIT) != 0)
+			return std::SystemErrors.InvalidArgument;
+		var l: Listener* = &g_listeners[f->handle];
+		var r: i32 = accept_one(p, l);
+		if (r != std::SystemErrors.WouldBlock or (flags & RECEIVE_WAIT) == 0)
+			return r;
+		if (l->waiter != null)
+			return std::SystemErrors.TooMany;
+		l->waiter = proc::g_thread;
+		proc::g_thread->ipc_handle = f->handle;
+		proc::block_current(proc::BlockReason.Channel);	// doesn't return: a connect wakes it
+		return 0;
+	}
+
+	// A thread blocked in ChannelReceive, ChannelAccept or Poll that's woken (or ended) otherwise.
+	sub forget(var t: proc::Thread*) {
+		if (t->block == proc::BlockReason.Poll) {
+			g_pollers--;
+			return;
+		}
+		for (var i: u32 = 0; i < MAX_CHANNELS; i++) {
+			if (not g_channels[i].used)
+				continue;
+			for (var e: u32 = 0; e < 2; e++) {
+				if (g_channels[i].ends[e].waiter == t)
+					g_channels[i].ends[e].waiter = null;
+			}
+		}
+		for (var i: u32 = 0; i < MAX_LISTENERS; i++) {
+			if (g_listeners[i].waiter == t)
+				g_listeners[i].waiter = null;
+		}
+	}
+
+	// ---- Poll ----
+
+	// What entry's fd of p is ready for now (POLL_*).
+	sub ready_of(var p: proc::Process*, var entry: PollEntry*) -> u32 {
+		if (entry->fd == POLL_INPUT)
+			return input::has_event(p) ? POLL_READABLE : 0;
+		var f: vfs::OpenFile* = entry->fd >= 0 ? vfs::get_file(p, cast<u32>(entry->fd)) : null;
+		if (f == null or f->kind != vfs::FileKind.Device)
+			return 0;
+		var ready: u32 = 0;
+		if (f->device == vfs::Devices.Channel) {
+			var e: End* = end_of(f->handle);
+			var peer: End* = peer_of(f->handle);
+			if (e->count > 0)
+				ready |= POLL_READABLE;
+			if (not peer->open)
+				ready |= POLL_READABLE | POLL_WRITABLE | POLL_CLOSED;
+			else if (peer->count < QUEUE)
+				ready |= POLL_WRITABLE;
+		}
+		else if (f->device == vfs::Devices.Listener) {
+			if (g_listeners[f->handle].count > 0)
+				ready |= POLL_READABLE;
+		}
+		else if (f->device == vfs::Devices.Pipe)
+			ready = pipe::ready(f->handle, f->mode);
+		else if (f->device == vfs::Devices.Console)
+			ready = vcon::ready(f->handle);
+		return ready;
+	}
+
+	// Each of the count entries (checked) gets what's ready of what it wants: how many have something.
+	sub scan(var p: proc::Process*, var entries: u32, var count: u32) -> u32 {
+		if (not proc::user_writable(&p->as, entries, count * sizeof(PollEntry)))
+			return 0;
+		var n: u32 = 0;
+		for (var i: u32 = 0; i < count; i++) {
+			var entry: PollEntry* = &cast<PollEntry*>(entries)[i];
+			var ready: u32 = ready_of(p, entry) & (cast<u32>(entry->wanted) | POLL_CLOSED);
+			entry->ready = cast<u16>(ready);
+			if (ready != 0)
+				n++;
+		}
+		return n;
+	}
+
+	// Poll(entries: PollEntry*, count, timeout) -> the entries ready. timeout: 0 doesn't wait,
+	// 0xFFFFFFFF waits as long as it takes, otherwise milliseconds (0 entries ready when they're up).
+	sub sys_poll(var entries: u32, var count: u32, var timeout: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		if (count > MAX_POLL)
+			return std::SystemErrors.TooMany;
+		if (count > 0 and not proc::user_writable(&p->as, entries, count * sizeof(PollEntry)))
+			return std::SystemErrors.BadAddress;
+		var n: u32 = scan(p, entries, count);
+		if (n > 0 or timeout == 0)
+			return cast<i32>(n);
+		var t: proc::Thread* = proc::g_thread;
+		t->ipc_out = entries;
+		t->ipc_handle = count;
+		if (timeout != 0xFFFFFFFF) {
+			t->timed = true;
+			t->wake_time = dr::time_get_millis() + (timeout > 0x7FFFFFFF ? 0x7FFFFFFF : timeout);
+			proc::g_sleepers++;
+		}
+		g_pollers++;
+		proc::block_current(proc::BlockReason.Poll);	// doesn't return: notify (or the time: 0) wakes it
+		return 0;
+	}
+
+	// Something may have become ready: the pollers look again (now, and from schedule(): input).
+	sub notify() {
+		if (g_pollers == 0)
+			return;
+		for (var i: u32 = 0; i < proc::g_thread_end; i++) {
+			var t: proc::Thread* = &proc::g_threads[i];
+			if (t->state != proc::ThreadState.Blocked or t->block != proc::BlockReason.Poll)
+				continue;
+			var n: u32 = scan(t->process, t->ipc_out, t->ipc_handle);
+			if (n > 0)
+				proc::wake(t, n);
+		}
+	}
+}

@@ -1,0 +1,82 @@
+// Shared memory objects (ShmCreate, ShmMap, ShmUnmap: fs/ipc.ds). An object is whole pages of RAM,
+// zeroed when made. The machine has no virtual memory: a process that maps an object gets its pages
+// in its permission map, at their one address, so the same pointer works in every process that maps
+// it (a compositor blits a client's window from where the client drew it).
+//   - An fd (vfs Devices.Shm, its handle the object's number) is what a process holds; it passes on
+//     through a channel's message (ChannelSend), or to a child as any other fd. Mapping it is ShmMap:
+//     writable only through an fd opened for writing (a message can make a read-only one).
+//   - The object stays while an fd or a map of it is left: closing the fd doesn't unmap it, and
+//     unmapping doesn't close the fd. A process's end does both (close_all, as_destroy).
+//   - Its pages are the object's, not a process's: FreePages refuses them (they're Shared regions).
+#import("dragon-sdk")
+
+namespace shm {
+	const MAX_OBJECTS: u32 = 256;
+	const MAX_PAGES: u32 = 4096;			// 16 MiB an object (a 1024 x 768 ARGB32 frame is 768 pages)
+
+	struct Object {
+		var used: bool;
+		var start: u32;						// its first page's address
+		var pages: u32;
+		var files: u32;						// the open files that are it (vfs::OpenFile, any number of fds each)
+		var maps: u32;						// the processes that map it (a Shared region each, Region.object)
+	};
+	var g_objects: Object[MAX_OBJECTS];
+
+	// A new object of pages zeroed pages, one open file holding it: its number, or an error.
+	sub create(var pages: u32) -> i32 {
+		if (pages == 0 or pages > MAX_PAGES)
+			return std::SystemErrors.InvalidArgument;
+		for (var i: u32 = 0; i < MAX_OBJECTS; i++) {
+			var o: Object* = &g_objects[i];
+			if (o->used)
+				continue;
+			var start: u32 = dynlink::alloc_pages(pages);			// (unused libraries unloaded if needed)
+			if (start == 0)
+				return std::SystemErrors.NoMemory;
+			std::memset(cast<void*>(start), 0, pages * PAGE_SIZE);	// (they may have held another process's data)
+			o->used = true;
+			o->start = start;
+			o->pages = pages;
+			o->files = 1;
+			o->maps = 0;
+			return cast<i32>(i);
+		}
+		return std::SystemErrors.TooMany;
+	}
+
+	inline sub get(var number: u32) -> Object* {
+		return number < MAX_OBJECTS and g_objects[number].used ? &g_objects[number] : null;
+	}
+
+	// Gone when nothing holds it any more: its pages freed (once the GPU is done with them).
+	sub release_if_unused(var o: Object*) {
+		if (o->files > 0 or o->maps > 0)
+			return;
+		gpu::drain_all();
+		g_pages.free(o->start, o->pages);
+		o->used = false;
+	}
+	// One open file less (vfs close: its last fd).
+	sub file_closed(var number: u32) {
+		var o: Object* = get(number);
+		if (o == null)
+			return;
+		o->files--;
+		release_if_unused(o);
+	}
+	// One more open file (a message makes one for its receiver).
+	inline sub file_opened(var number: u32) {
+		var o: Object* = get(number);
+		if (o != null)
+			o->files++;
+	}
+	// One map less (ShmUnmap, or the process's end: as_destroy, as_unmap).
+	sub unmapped(var number: u32) {
+		var o: Object* = get(number);
+		if (o == null)
+			return;
+		o->maps--;
+		release_if_unused(o);
+	}
+}

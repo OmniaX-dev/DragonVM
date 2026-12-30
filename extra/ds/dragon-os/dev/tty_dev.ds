@@ -11,6 +11,9 @@
 //   - The keys are the foreground process's, as ReadKey's: another process that reads waits until
 //     it is in the foreground (WouldBlock, with ReadFlags.NoWait). When the foreground changes,
 //     the line being typed is dropped, and the process that was reading it waits for a new one.
+//   - A virtual console (console_dev.ds) is a terminal too: its tty fds (handle: its number + 1) do
+//     all of this with its own text, line and keys (what its terminal program writes), and /dev/tty
+//     opened by a process in it is its. Once its terminal is gone, Read gives the end (0 bytes).
 #import("dragon-sdk")
 #include(video.ds)
 #include(keyboard.ds)
@@ -19,187 +22,233 @@
 namespace tty {
 	const MAX_LINE: u32 = 1024;					// with its '\n': what is typed after that is ignored
 
-	var g_line: u8[MAX_LINE];					// the line being typed, or (g_ready) being read
-	var g_len: u32 = 0;
-	var g_pos: u32 = 0;							// g_ready: the first byte not read yet
-	var g_ready: bool = false;					// Return (or Ctrl+D) was pressed
-	var g_waiting: u32 = 0;						// threads blocked in Read (++ when one blocks, -- in proc::unblock)
-	var g_show_cursor: bool = false;			// ShowCursor (it is shown while a line is read in any case)
+	// The line being typed at a terminal: the machine's (g_machine), or a virtual console's.
+	struct Line {
+		var line: u8[MAX_LINE];					// being typed, or (ready) being read
+		var len: u32;
+		var pos: u32;							// ready: the first byte not read yet
+		var ready: bool;						// Return (or Ctrl+D) was pressed
+		var waiting: u32;						// threads blocked in Read (++ when one blocks, -- in proc::unblock)
+		var show_cursor: bool;					// ShowCursor (it is shown while a line is read in any case)
+	};
+	var g_machine: Line;
 
-	// The blocked thread the keys are for (null: none): the foreground process's.
-	sub reader() -> proc::Thread* {
-		if (g_waiting == 0)
+	// A tty's handle (its OpenFile's): 0 the machine's terminal, otherwise a virtual console's number + 1.
+	inline sub line_of(var handle: u32) -> Line* { return handle == 0 ? &g_machine : &vcon::get(handle)->line; }
+
+	// The blocked thread the keys are for (null: none): the foreground process's (of the console's).
+	sub reader(var handle: u32) -> proc::Thread* {
+		if (line_of(handle)->waiting == 0)
 			return null;
-		var fg: u32 = video::foreground();
-		if (fg != 0) {
-			var p: proc::Process* = proc::find_process(fg);
-			return p != null ? proc::blocked_thread(p, proc::BlockReason.Tty) : null;
-		}
-		for (var i: u32 = 0; i < proc::g_thread_end; i++) {			// (no one has the card: anyone)
+		var c: vcon::Console* = handle != 0 ? vcon::get(handle) : null;
+		var fg: u32 = c != null ? c->foreground : video::foreground();
+		for (var i: u32 = 0; i < proc::g_thread_end; i++) {
 			var t: proc::Thread* = &proc::g_threads[i];
-			if (t->state == proc::ThreadState.Blocked and t->block == proc::BlockReason.Tty)
+			if (t->state != proc::ThreadState.Blocked or t->block != proc::BlockReason.Tty or t->tty_handle != handle)
+				continue;
+			if (fg == 0 or t->process->pid == fg)		// (no one named: anyone)
 				return t;
 		}
 		return null;
 	}
 
+	// What is typed shows: on the machine's screen, or in the console.
+	sub echo(var handle: u32, var text: const u8*, var len: u32) {
+		if (handle == 0)
+			vga::write(text, len);
+		else
+			vcon::write(vcon::get(handle), text, len);
+	}
+
 	// A key for the line. True: the line is complete.
-	sub edit(var e: u32) -> bool {
+	sub edit(var handle: u32, var e: u32) -> bool {
+		var l: Line* = line_of(handle);
 		var code: u32 = e & 0xFFFF;
 		if (input::kind_of(e) == dr::KeyboardEventKinds.Text) {
-			if (code < 32 or code > 255 or g_len + 1 >= MAX_LINE)
+			if (code < 32 or code > 255 or l->len + 1 >= MAX_LINE)
 				return false;
 			var c: u8 = cast<u8>(code);
-			g_line[g_len] = c;
-			g_len++;
-			vga::write(&c, 1);
+			l->line[l->len] = c;
+			l->len++;
+			echo(handle, &c, 1);
 			return false;
 		}
 		if (code == std::data::KeyCodes.Return or code == std::data::KeyCodes.KeyPadEnter) {
-			g_line[g_len] = '\n';
-			g_len++;
-			g_ready = true;
-			vga::write("\n", 1);
+			l->line[l->len] = '\n';
+			l->len++;
+			l->ready = true;
+			echo(handle, "\n", 1);
 			return true;
 		}
-		if (code == std::data::KeyCodes.Backspace and g_len > 0) {
-			g_len--;
-			vga::erase();
+		if (code == std::data::KeyCodes.Backspace and l->len > 0) {
+			l->len--;
+			if (handle == 0)
+				vga::erase();
+			else
+				vcon::erase(vcon::get(handle));
 			return false;
 		}
-		if ((code == 'd' or code == 'D') and ((e >> 16) & input::CTRL_MODIFIERS) != 0 and g_len == 0) {
-			g_ready = true;								// (an empty one: the end)
+		if ((code == 'd' or code == 'D') and ((e >> 16) & input::CTRL_MODIFIERS) != 0 and l->len == 0) {
+			l->ready = true;							// (an empty one: the end)
 			return true;
 		}
 		return false;
 	}
 
 	// The keys typed so far into the line: true once there is one to read.
-	sub read_keys() -> bool {
-		while (not g_ready) {
-			var e: u32 = input::next_event(input::WANT_DEFAULT);
+	sub read_keys(var handle: u32) -> bool {
+		var l: Line* = line_of(handle);
+		var q: input::Queue* = handle == 0 ? &input::g_keyboard : &vcon::get(handle)->input;
+		while (not l->ready) {
+			var e: u32 = input::take(q, input::WANT_DEFAULT);
 			if (e == 0)
 				return false;
-			edit(e);
+			edit(handle, e);
 		}
 		return true;
 	}
 
 	// Up to size bytes of the complete line into buffer.
-	sub take(var buffer: u32, var size: u32) -> u32 {
-		var n: u32 = g_len - g_pos;
+	sub take(var handle: u32, var buffer: u32, var size: u32) -> u32 {
+		var l: Line* = line_of(handle);
+		var n: u32 = l->len - l->pos;
 		if (n > size)
 			n = size;
-		std::memcpy(cast<void*>(buffer), &g_line[g_pos], n);
-		g_pos += n;
-		if (g_pos == g_len)
-			drop_line();
+		std::memcpy(cast<void*>(buffer), &l->line[l->pos], n);
+		l->pos += n;
+		if (l->pos == l->len)
+			drop_line(l);
 		return n;
 	}
 
-	sub drop_line() {
-		g_len = 0;
-		g_pos = 0;
-		g_ready = false;
+	sub drop_line(var l: Line*) {
+		l->len = 0;
+		l->pos = 0;
+		l->ready = false;
 	}
 
 	// The foreground is another process (video::foreground_changed).
-	inline sub foreground_changed() { drop_line(); }
+	inline sub foreground_changed() { drop_line(&g_machine); }
 
 	// Open's check (the fd is the vfs's). Create, Truncate, ... mean nothing here, and do no harm.
 	sub open(var mode: u32) -> i32 {
 		return (mode & std::fs::OpenMode.ReadWrite) == 0 ? std::FileErrors.BadMode : std::Ok;
 	}
 
+	// May p read the keys of this tty? The machine's: the foreground process; a console's: its foreground process.
+	sub may_read(var p: proc::Process*, var handle: u32) -> bool {
+		return handle == 0 ? video::may_read_machine(p) : vcon::may_read(vcon::get(handle), p);
+	}
+
 	// Read(fd, buffer, size, flags): buffer is checked by the vfs.
-	sub read(var p: proc::Process*, var mode: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
+	sub read(var p: proc::Process*, var handle: u32, var mode: u32, var buffer: u32, var size: u32, var flags: u32) -> i32 {
 		if ((mode & std::fs::OpenMode.Read) == 0)
 			return std::FileErrors.NotReadable;
 		if (size == 0)
 			return 0;
-		if (video::may_read_keys(p) and read_keys())
-			return cast<i32>(take(buffer, size));
+		if (may_read(p, handle) and read_keys(handle))
+			return cast<i32>(take(handle, buffer, size));
+		if (handle != 0 and not vcon::get(handle)->master_open)
+			return 0;										// (its terminal is gone: the end)
 		if ((flags & std::fs::ReadFlags.NoWait) != 0)
 			return std::SystemErrors.WouldBlock;
 		proc::g_thread->tty_buffer = buffer;
 		proc::g_thread->tty_size = size;
-		g_waiting++;
-		vga::g_changed = true;								// (the cursor)
+		proc::g_thread->tty_handle = handle;
+		line_of(handle)->waiting++;
+		changed(handle);									// (the cursor)
 		proc::block_current(proc::BlockReason.Tty);			// doesn't return: wake_reader sets its rv
 		return 0;
 	}
 
-	// A thread stops waiting (proc::unblock).
-	sub forget() {
-		g_waiting--;
-		vga::g_changed = true;
+	// The text changed: the machine's screen is drawn at the next schedule(), a console's terminal is told.
+	sub changed(var handle: u32) {
+		if (handle == 0)
+			vga::g_screen.changed = true;
+		else
+			vcon::changed(vcon::get(handle));
 	}
 
-	// From schedule(): the foreground process that waits for a line gets it.
-	sub wake_reader() {
-		var t: proc::Thread* = reader();
-		if (t != null and read_keys())
-			proc::wake(t, take(t->tty_buffer, t->tty_size));
+	// A thread stops waiting (proc::unblock).
+	sub forget(var t: proc::Thread*) {
+		line_of(t->tty_handle)->waiting--;
+		changed(t->tty_handle);
+	}
+
+	// From schedule() (the machine's), and when a console's terminal writes keys: the foreground
+	// process that waits for a line gets it.
+	sub wake_reader(var handle: u32 = 0) {
+		var t: proc::Thread* = reader(handle);
+		if (t != null and read_keys(handle))
+			proc::wake(t, take(handle, t->tty_buffer, t->tty_size));
 	}
 
 	// From schedule(): the text onto the screen, if it changed and it is what the screen shows.
 	sub flush() {
-		if (not vga::g_changed or not dr::vga_is_text16() or video::shows_frame())
+		if (not vga::g_screen.changed or not dr::vga_is_text16() or video::shows_frame())
 			return;
-		vga::show(g_show_cursor or reader() != null);
+		vga::show(g_machine.show_cursor or reader(0) != null);
 	}
 
 	// Write(fd, data, size): data is checked by the vfs.
-	sub write(var mode: u32, var data: u32, var size: u32) -> i32 {
+	sub write(var handle: u32, var mode: u32, var data: u32, var size: u32) -> i32 {
 		if ((mode & std::fs::OpenMode.Write) == 0)
 			return std::FileErrors.NotWritable;
-		vga::write(cast<const u8*>(data), size);
+		echo(handle, cast<const u8*>(data), size);
 		return cast<i32>(size);
 	}
 
-	sub ioctl(var p: proc::Process*, var command: u32, var arg: u32) -> i32 {
+	sub ioctl(var p: proc::Process*, var handle: u32, var command: u32, var arg: u32) -> i32 {
+		var c: vcon::Console* = handle != 0 ? vcon::get(handle) : null;
+		var t: vga::Text* = c != null ? &c->text : &vga::g_screen;
+		var l: Line* = line_of(handle);
+		var cells: bool = c != null or vga::text16();			// (TextSingle: the card's own cursor)
 		if (command == std::tty::Commands.GetInfo) {
 			if (not proc::user_writable(&p->as, arg, sizeof(std::tty::Info)))
 				return std::SystemErrors.BadAddress;
 			var info: std::tty::Info* = cast<std::tty::Info*>(arg);
-			info->columns = vga::columns();
-			info->rows = vga::rows();
-			info->cursor_x = vga::g_x;
-			info->cursor_y = vga::g_y;
-			info->foreground = vga::g_fg;
-			info->background = vga::g_bg;
-			info->cursor_shown = g_show_cursor ? 1 : 0;
+			info->columns = c != null ? t->columns : vga::columns();
+			info->rows = c != null ? t->rows : vga::rows();
+			info->cursor_x = t->x;
+			info->cursor_y = t->y;
+			info->foreground = t->fg;
+			info->background = t->bg;
+			info->cursor_shown = l->show_cursor ? 1 : 0;
 			info->reserved = 0;
 			return std::Ok;
 		}
 		if (command == std::tty::Commands.Clear) {
-			vga::clear();
+			if (c != null)
+				vga::text_clear(t);
+			else
+				vga::clear();
+			changed(handle);
 			return std::Ok;
 		}
 		if (command == std::tty::Commands.SetColors) {
 			var fg: u8 = cast<u8>(arg);
 			var bg: u8 = cast<u8>(arg >> 8);
 			if (fg != std::tty::SameColor)
-				vga::g_fg = fg;
+				t->fg = fg;
 			if (bg != std::tty::SameColor)
-				vga::g_bg = bg;
+				t->bg = bg;
 			return std::Ok;
 		}
 		if (command == std::tty::Commands.ShowCursor) {
-			g_show_cursor = arg != 0;
-			vga::g_changed = true;
+			l->show_cursor = arg != 0;
+			changed(handle);
 			return std::Ok;
 		}
 		if (command == std::tty::Commands.SetCursor) {
-			if (not vga::text16())
+			if (not cells)
 				return std::FileErrors.NotSupported;
 			var x: u32 = arg & 0xFFFF;
 			var y: u32 = arg >> 16;
-			if (x >= vga::columns() or y >= vga::rows())
+			if (x >= t->columns or y >= t->rows)
 				return std::SystemErrors.InvalidArgument;
-			vga::g_x = x;
-			vga::g_y = y;
-			vga::g_changed = true;
+			t->x = x;
+			t->y = y;
+			changed(handle);
 			return std::Ok;
 		}
 		return std::FileErrors.NotSupported;

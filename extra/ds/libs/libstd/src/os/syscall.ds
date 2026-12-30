@@ -29,6 +29,9 @@ namespace std {
 
 		AllocPages = 0x0200,
 		FreePages = 0x0201,
+		ShmCreate = 0x0202,
+		ShmMap = 0x0203,
+		ShmUnmap = 0x0204,
 
 		ReadKey = 0x0300,
 		ReadInput = 0x0301,
@@ -89,6 +92,16 @@ namespace std {
 		FutexWait = 0x0C05,
 		FutexWake = 0x0C06,
 		Atomic = 0x0C07,
+
+		ChannelListen = 0x0D00,
+		ChannelConnect = 0x0D01,
+		ChannelAccept = 0x0D02,
+		ChannelPair = 0x0D03,
+		ChannelSend = 0x0D04,
+		ChannelReceive = 0x0D05,
+		Poll = 0x0D06,
+
+		ConsoleCreate = 0x0E00,
 
 		Random = 0x1000,
 		RandomF32 = 0x1001,

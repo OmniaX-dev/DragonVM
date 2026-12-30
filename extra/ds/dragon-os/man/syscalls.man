@@ -58,6 +58,7 @@ The high byte of a number is its group, the low byte the call. Each name is an e
 | `0x00` | [[Exit]], [[Print]] | [[calls-processes]] |
 | `0x01` | [[GetPid]], [[GetParentPid]], [[Yield]], [[Spawn]], [[Wait]], [[Sleep]], [[Kill]], [[Stop]], [[Resume]], [[GetCwd]], [[SetCwd]], [[GetEnv]], [[SetEnv]], [[GetIds]], [[SetIds]], [[SetGroups]], [[SetUmask]], [[ProcessIds]], [[SpawnAs]] | [[calls-processes]] |
 | `0x02` | [[AllocPages]], [[FreePages]] | [[calls-system]] |
+| `0x02` | [[ShmCreate]], [[ShmMap]], [[ShmUnmap]] | [[calls-ipc]] |
 | `0x03` | [[ReadKey]], [[ReadInput]] | [[calls-devices]] |
 | `0x04` | [[Open]], [[Close]], [[Read]], [[Write]], [[Seek]], [[Truncate]], [[FStat]], [[Stat]], [[Ioctl]], [[Pipe]] | [[calls-files]] |
 | `0x05` | [[OpenDir]], [[ReadDir]], [[MakeDir]], [[Remove]], [[Rename]], [[Link]], [[StatFs]], [[SetAttributes]], [[Mount]], [[Unmount]], [[MountInfo]], [[PartitionInfo]], [[SetOwner]] | [[calls-files]] |
@@ -68,6 +69,8 @@ The high byte of a number is its group, the low byte the call. Each name is an e
 | `0x0A` | [[DiskInfo]], [[ReadTable]], [[WriteTable]], [[Format]], [[SetBootDisk]], [[DiskRead]], [[DiskWrite]] | [[calls-disks]] |
 | `0x0B` | [[HostOpen]] | [[calls-devices]] |
 | `0x0C` | [[ThreadStart]], [[ThreadExit]], [[ThreadJoin]], [[ThreadDetach]], [[ThreadId]], [[FutexWait]], [[FutexWake]], [[Atomic]] | [[calls-threads]] |
+| `0x0D` | [[ChannelListen]], [[ChannelConnect]], [[ChannelAccept]], [[ChannelPair]], [[ChannelSend]], [[ChannelReceive]], [[Poll]] | [[calls-ipc]] |
+| `0x0E` | [[ConsoleCreate]] | [[calls-ipc]] |
 | `0x10` | [[Random]], [[RandomF32]], [[SeedRandom]], [[RandomEntropy]] | [[calls-system]] |
 | `0x11` | [[TimeMillis]], [[TimeCycles]], [[TimeUnix]] | [[calls-system]] |
 

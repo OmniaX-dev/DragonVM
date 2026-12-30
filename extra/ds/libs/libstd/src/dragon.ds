@@ -17,3 +17,4 @@
 #include(os/clipboard.ds)
 #include(os/host.ds)
 #include(os/users.ds)
+#include(os/ipc.ds)

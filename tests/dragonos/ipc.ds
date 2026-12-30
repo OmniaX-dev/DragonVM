@@ -1,0 +1,479 @@
+// Shared memory, channels and poll (kernel 0.15.0) in the running DragonOS: run_tests.sh puts this
+// program in /home/test/ipc.drx, and wingsh's config.w runs it.
+//     ipc              every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+//     ipc child        its stdin is a channel's end: receives a shared memory object, checks it, writes
+//                      into it, answers "done"; exit code 0 when all was as expected
+//     ipc client       connects to "test.ipc", sends "hello" and an object of its own (its first
+//                      word 0x12345678), waits for "bye"; ends without unmapping it
+//     ipc late         sleeps 150 ms, then sends "late" on its stdin (a channel's end)
+//     ipc incon        in a virtual console: reads a line, checks /dev/video and /dev/tty there, shows a
+//                      frame, reads a key, writes "bye"; exit code 0 when all was as expected
+//     ipc hold         reads its stdin until the end; exit code 0
+#import("libstd")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+sub check_result(var r: i32, var expected: i32, var what: string) {
+	check(r == expected, what);
+	if (r != expected)
+		std::out.print("     got ").print(r).print(" (").print(std::error_name(r)).print("), expected ").print(expected).nl();
+}
+sub str(var t: string) -> std::String { var s: std::String = t; return s; }
+sub no_fds() -> std::Vector<i32> { var v: std::Vector<i32>; return v; }
+sub one_fd(var fd: i32) -> std::Vector<i32> { var v: std::Vector<i32>; v.push(fd); return v; }
+sub send_text(var fd: i32, var text: string) -> i32 { return std::ipc::send(fd, text, std::strlen(text)); }
+// The next message as text (its fds into fds): "" and the error in r when there is none.
+sub receive_text(var fd: i32, var fds: ref std::Vector<i32>, var r: ref i32, var wait: bool = true) -> std::String {
+	var buffer: u8[256];
+	r = std::ipc::receive(fd, &buffer[0], 255, fds, wait);
+	var s: std::String;
+	if (r >= 0) {
+		buffer[r] = 0;
+		s = cast<string>(&buffer[0]);
+	}
+	return s;
+}
+sub entry(var fd: i32, var wanted: u16) -> std::ipc::PollEntry {
+	var e: std::ipc::PollEntry;
+	e.fd = fd;
+	e.wanted = wanted;
+	e.ready = 0;
+	return e;
+}
+
+sub child() -> i32 {
+	var fds: std::Vector<i32>;
+	var r: i32 = 0;
+	var text: std::String = receive_text(0, fds, r);
+	if (r < 0 or text != "object" or fds.size() != 1)
+		return 1;
+	var memory: std::ipc::SharedMemory;
+	if (memory.open(fds[0]) != std::Ok or memory.size() != 2 * 4096)
+		return 2;
+	var words: u32* = cast<u32*>(memory.data());
+	if (words[0] != 0xCAFE or words[2047] != 0xBEEF)
+		return 3;
+	words[100] = 0x55;
+	if (send_text(0, "done") != std::Ok)
+		return 4;
+	return 0;
+}
+sub client() -> i32 {
+	var fd: i32 = std::ipc::connect(str("test.ipc"));
+	if (fd < 0)
+		return 1;
+	var object: i32 = std::ipc::shm_create(1);
+	var address: i32 = std::ipc::shm_map(object);
+	if (object < 0 or address < 0)
+		return 2;
+	cast<u32*>(cast<u32>(address))[0] = 0x12345678;
+	if (std::ipc::send(fd, "hello", 5, one_fd(object)) != std::Ok)
+		return 3;
+	var fds: std::Vector<i32>;
+	var r: i32 = 0;
+	if (receive_text(fd, fds, r) != "bye")
+		return 4;
+	return 0;									// (the map and the fds go with the process)
+}
+sub late() -> i32 {
+	std::sleep(150);
+	return send_text(0, "late") == std::Ok ? 0 : 1;
+}
+
+sub incon() -> i32 {
+	var line: u8[100];
+	if (std::fs::read(0, &line[0], 100) != 4 or line[0] != 'a' or line[2] != 'c' or line[3] != '\n')
+		return 1;
+	var video: i32 = std::fs::open(str("/dev/video"), std::fs::OpenMode.Read);
+	var info: std::video::Info;
+	if (video < 0 or std::video::get_info(video, info) != std::Ok or info.mode != std::video::Modes.Text16 or info.columns != 40 or info.rows != 10)
+		return 2;
+	var pixels: std::video::PixelInfo;
+	if (std::video::get_pixel_info(video, pixels) != std::Ok or pixels.available != 0)
+		return 3;
+	var pf: std::video::PixelFrame;
+	std::memset(&pf, 0, sizeof(std::video::PixelFrame));
+	pf.width = 64;
+	pf.height = 64;
+	if (std::video::present_pixels(video, pf) != std::FileErrors.NotSupported or std::video::set_mode(video, std::video::Modes.Text16) != std::FileErrors.NotSupported)
+		return 4;
+	var tty_info: std::tty::Info;
+	if (std::tty::get_info(1, tty_info) != std::Ok or tty_info.columns != 40 or tty_info.rows != 10)
+		return 5;
+	var cells: u32[400];
+	for (var i: u32 = 0; i < 400; i++)
+		cells[i] = (cast<u32>('Z') << 24) | (15 << 16) | (1 << 8);
+	var frame: std::video::Frame = { cast<u32>(&cells[0]), 1600, 0 };
+	if (std::video::present_frame(video, frame) != std::Ok)
+		return 6;
+	var key: std::KeyEvent;
+	if (std::read_key(key) != std::Ok or key.code != 0x51)
+		return 7;
+	var tty: i32 = std::fs::open(str("/dev/tty"), std::fs::OpenMode.Write);
+	if (tty < 0 or std::fs::write(tty, "bye") != 3)
+		return 8;
+	var gone: std::video::Frame = { cast<u32>(&cells[0]), 0, 0 };
+	std::video::present_frame(video, gone);
+	return 0;
+}
+sub hold() -> i32 {
+	var buffer: u8[64];
+	while (true) {
+		var r: i32 = std::fs::read(0, &buffer[0], 64);
+		if (r <= 0)
+			return r == 0 ? 0 : 1;
+	}
+	return 0;
+}
+// The console's cell at x, y (what it shows), its character.
+sub char_at(var screen: std::terminal::Screen*, var x: u32, var y: u32) -> u8 {
+	var cells: u32* = cast<u32*>(screen->cells);
+	return cast<u8>(cells[((screen->first_row + y) % screen->shown_rows) * screen->columns + x] >> 24);
+}
+// Until the console's screen has flags (or not), at most 5 s.
+sub wait_flags(var master: i32, var screen: std::terminal::Screen*, var flag: u32, var set: bool) -> bool {
+	var polls: std::Vector<std::ipc::PollEntry>;
+	polls.push(entry(master, std::ipc::PollFlags.Readable));
+	var start: u32 = std::time::millis();
+	while (std::time::millis() - start < 5000) {
+		if (((screen->flags & flag) != 0) == set)
+			return true;
+		std::ipc::poll(polls, 100);
+		std::terminal::changed(master);
+	}
+	return false;
+}
+
+sub free_pages() -> u32 {
+	var info: std::SysInfo;
+	std::sys_info(info);
+	return info.free_pages;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	if (argc >= 1 and std::strcmp(argv[0], "child") == 0)
+		return child();
+	if (argc >= 1 and std::strcmp(argv[0], "client") == 0)
+		return client();
+	if (argc >= 1 and std::strcmp(argv[0], "late") == 0)
+		return late();
+	if (argc >= 1 and std::strcmp(argv[0], "incon") == 0)
+		return incon();
+	if (argc >= 1 and std::strcmp(argv[0], "hold") == 0)
+		return hold();
+	var me: std::String = "/home/test/ipc.drx";
+	var fds: std::Vector<i32>;
+	var r: i32 = 0;
+
+	// 1. Shared memory in one process
+	var before: u32 = free_pages();
+	check_result(std::ipc::shm_create(0), std::SystemErrors.InvalidArgument, "shm_create(0) refused");
+	check_result(std::ipc::shm_create(100000), std::SystemErrors.InvalidArgument, "shm_create too big refused");
+	var shm: i32 = std::ipc::shm_create(2);
+	check(shm >= 3, "shm_create");
+	var address: i32 = std::ipc::shm_map(shm);
+	check(address > 0 and (cast<u32>(address) & 4095) == 0, "shm_map: a page's address");
+	var words: u32* = cast<u32*>(cast<u32>(address));
+	var zero: bool = true;
+	for (var i: u32 = 0; i < 2048; i++) {
+		if (words[i] != 0) zero = false;
+	}
+	check(zero, "the pages are zeroed");
+	words[0] = 0xCAFE;
+	words[2047] = 0xBEEF;
+	check(std::ipc::shm_map(shm) == address, "mapped twice: the same address");
+	var info: std::fs::FileInfo;
+	check(std::fs::fstat(shm, info) == std::Ok and info.size == 8192, "fstat: its size");
+	var buffer: u8[16];
+	check_result(std::fs::read(shm, &buffer[0], 4), std::FileErrors.NotSupported, "read refused");
+	check_result(std::fs::write(shm, "x"), std::FileErrors.NotSupported, "write refused");
+	check_result(std::syscall4(std::SystemCalls.FreePages, cast<u32>(address), 1), std::SystemErrors.BadAddress, "FreePages refuses its pages");
+	check(words[0] == 0xCAFE, "still there after free_pages");
+	check(free_pages() + 2 <= before, "its pages are taken");
+
+	// 2. A channel in one process
+	var a: i32 = -1;
+	var b: i32 = -1;
+	check(std::ipc::channel_pair(a, b) == std::Ok and a >= 3 and b >= 3 and a != b, "channel_pair");
+	receive_text(b, fds, r, false);
+	check_result(r, std::SystemErrors.WouldBlock, "empty: WouldBlock");
+	check(send_text(a, "one") == std::Ok and send_text(a, "two") == std::Ok and send_text(b, "back") == std::Ok, "send three");
+	check(receive_text(b, fds, r) == "one" and r == 3 and fds.empty(), "receive one (its bounds)");
+	check(receive_text(b, fds, r) == "two", "receive two (in order)");
+	check(receive_text(a, fds, r) == "back", "the other way");
+	check(send_text(a, "") == std::Ok and receive_text(b, fds, r) == "" and r == 0, "an empty message");
+	// too small a buffer: the sizes, and the message stays
+	send_text(a, "a longer message");
+	r = std::ipc::receive(b, &buffer[0], 4, fds, false);
+	check_result(r, std::SystemErrors.TooLong, "too small a buffer: TooLong");
+	check(receive_text(b, fds, r) == "a longer message", "it stays for the next receive");
+	// the limits
+	var big: std::Vector<u8>;
+	big.resize(std::ipc::MaxBytes + 1);
+	for (var i: u32 = 0; i < big.size(); i++) big[i] = cast<u8>(i * 7);
+	check_result(std::ipc::send(a, big.data(), std::ipc::MaxBytes + 1), std::SystemErrors.TooLong, "4097 bytes: TooLong");
+	check_result(std::ipc::send(a, big.data(), std::ipc::MaxBytes), std::Ok, "4096 bytes");
+	var got: std::Vector<u8>;
+	r = std::ipc::receive(b, got, fds);
+	var same: bool = r == 4096 and got.size() == 4096;
+	for (var i: u32 = 0; same and i < 4096; i++) {
+		if (got[i] != cast<u8>(i * 7)) same = false;
+	}
+	check(same, "4096 bytes arrive");
+	var sent: u32 = 0;
+	while (sent < 100 and send_text(a, "q") == std::Ok) sent++;
+	check(sent == 32, "32 queued, then WouldBlock");
+	var polls: std::Vector<std::ipc::PollEntry>;
+	polls.push(entry(a, std::ipc::PollFlags.Writable));
+	check(std::ipc::poll(polls, 0) == 0 and polls[0].ready == 0, "poll: full, not writable");
+	receive_text(b, fds, r);
+	check(std::ipc::poll(polls, 0) == 1 and polls[0].ready == std::ipc::PollFlags.Writable, "poll: room again");
+	for (var i: u32 = 1; i < 32; i++) receive_text(b, fds, r);
+	receive_text(b, fds, r, false);
+	check_result(r, std::SystemErrors.WouldBlock, "all received");
+
+	// 3. fds in messages
+	check(std::ipc::send(a, "obj", 3, one_fd(shm)) == std::Ok, "send an object's fd");
+	check(receive_text(b, fds, r) == "obj" and fds.size() == 1 and fds[0] != shm and fds[0] >= 3, "it arrives as a new fd");
+	if (fds.size() == 1) {
+		check(std::ipc::shm_map(fds[0]) == address, "it maps at the same address");
+		std::fs::close(fds[0]);
+	}
+	check(std::ipc::send(a, "ro", 2, one_fd(shm | cast<i32>(std::ipc::ReadOnly))) == std::Ok, "send it read-only");
+	receive_text(b, fds, r);
+	if (fds.size() == 1) {
+		check_result(std::ipc::shm_map(fds[0], true), std::FileErrors.NotWritable, "a read-only one doesn't map writable");
+		std::fs::close(fds[0]);
+	}
+	else
+		check(false, "the read-only fd arrives");
+	check_result(std::ipc::send(a, "self", 4, one_fd(b)), std::SystemErrors.InvalidArgument, "its own end refused");
+	var video: i32 = std::fs::open(str("/dev/video"), std::fs::OpenMode.Read);
+	if (video >= 0) {
+		check_result(std::ipc::send(a, "v", 1, one_fd(video)), std::FileErrors.NotSupported, "/dev/video refused");
+		std::fs::close(video);
+	}
+	check_result(std::ipc::send(a, "bad", 3, one_fd(31)), std::SystemErrors.BadHandle, "a closed fd refused");
+	var many: std::Vector<i32>;
+	for (var i: u32 = 0; i < 9; i++) many.push(shm);
+	check_result(std::ipc::send(a, "9", 1, many), std::SystemErrors.TooMany, "9 fds refused");
+	// a pipe's end through a channel
+	var rd: i32 = -1;
+	var wr: i32 = -1;
+	std::fs::pipe(rd, wr);
+	std::ipc::send(a, "pipe", 4, one_fd(wr));
+	std::fs::close(wr);
+	receive_text(b, fds, r);
+	check(fds.size() == 1 and std::fs::write(fds[0], "hi") == 2 and std::fs::read(rd, &buffer[0], 2) == 2 and buffer[0] == 'h', "a pipe's end works through it");
+	if (fds.size() == 1)
+		std::fs::close(fds[0]);
+	polls.clear();
+	polls.push(entry(rd, std::ipc::PollFlags.Readable));
+	check(std::ipc::poll(polls, 0) == 1 and polls[0].ready == (std::ipc::PollFlags.Readable | std::ipc::PollFlags.Closed), "poll: the pipe's writers gone");
+	std::fs::close(rd);
+
+	// 4. A closed end
+	send_text(a, "last");
+	std::ipc::send(a, "fd", 2, one_fd(shm));
+	std::fs::close(a);
+	check(receive_text(b, fds, r) == "last", "what was sent before the close arrives");
+	receive_text(b, fds, r);
+	if (fds.size() == 1) std::fs::close(fds[0]);
+	receive_text(b, fds, r);
+	check_result(r, std::FileErrors.BrokenPipe, "then BrokenPipe");
+	check_result(send_text(b, "x"), std::FileErrors.BrokenPipe, "send: BrokenPipe");
+	polls.clear();
+	polls.push(entry(b, std::ipc::PollFlags.Readable));
+	check(std::ipc::poll(polls, 0) == 1 and (polls[0].ready & std::ipc::PollFlags.Closed) != 0, "poll: closed");
+	std::fs::close(b);
+	// messages with fds dropped with their end: the object stays only while something holds it
+	std::ipc::channel_pair(a, b);
+	std::ipc::send(a, "fd", 2, one_fd(shm));
+	std::fs::close(b);
+	std::fs::close(a);
+	check(words[0] == 0xCAFE, "a dropped message's fd: the object stays (mapped here)");
+
+	// 5. poll's time
+	std::ipc::channel_pair(a, b);
+	polls.clear();
+	polls.push(entry(b, std::ipc::PollFlags.Readable));
+	var start: u32 = std::time::millis();
+	r = std::ipc::poll(polls, 100);
+	var took: u32 = std::time::millis() - start;
+	check(r == 0 and took >= 90 and took < 1000, "poll: nothing in 100 ms");
+	polls.push(entry(a, std::ipc::PollFlags.Writable));
+	check(std::ipc::poll(polls) == 1 and polls[0].ready == 0 and polls[1].ready == std::ipc::PollFlags.Writable, "poll: one of two ready");
+	polls.clear();
+	polls.push(entry(30, std::ipc::PollFlags.Readable));
+	check(std::ipc::poll(polls, 0) == 0, "poll: a closed fd is never ready");
+
+	// 6. Another process: the object through its stdin (a channel's end)
+	var io: std::Stdio;
+	io.in = b;
+	var args: std::Vector<std::String>;
+	args.push(str("child"));
+	var pid: i32 = std::spawn(me, args, io);
+	check(pid > 0, "spawn a child on a channel");
+	check(std::ipc::send(a, "object", 6, one_fd(shm)) == std::Ok, "send it the object");
+	check(receive_text(a, fds, r) == "done", "its answer (a receive that waits)");
+	check(words[100] == 0x55, "it wrote into the object");
+	var code: i32 = -1;
+	std::wait(pid, code);
+	check(code == 0, "the child saw the object");
+	// poll waits for another process's send
+	args.clear();
+	args.push(str("late"));
+	pid = std::spawn(me, args, io);
+	polls.clear();
+	polls.push(entry(a, std::ipc::PollFlags.Readable));
+	start = std::time::millis();
+	r = std::ipc::poll(polls, 5000);
+	took = std::time::millis() - start;
+	check(r == 1 and polls[0].ready == std::ipc::PollFlags.Readable and took >= 100 and took < 4000, "poll: woken by another process's send");
+	check(receive_text(a, fds, r) == "late", "its message");
+	std::wait(pid, code);
+	std::fs::close(a);
+	std::fs::close(b);
+
+	// 7. Names
+	check_result(std::ipc::listen(str("")), std::SystemErrors.InvalidArgument, "an empty name refused");
+	check_result(std::ipc::listen(str("0123456789012345678901234567890123")), std::SystemErrors.TooLong, "a long name refused");
+	check_result(std::ipc::connect(str("test.nobody")), std::FsErrors.NotFound, "connect: nobody listens");
+	var listener: i32 = std::ipc::listen(str("test.ipc"));
+	check(listener >= 3, "listen");
+	check_result(std::ipc::listen(str("test.ipc")), std::FileErrors.Busy, "the name is taken");
+	check_result(std::ipc::accept(listener, false), std::SystemErrors.WouldBlock, "accept: nobody yet");
+	var c: i32 = std::ipc::connect(str("test.ipc"));
+	check(c >= 3, "connect");
+	send_text(c, "early");
+	polls.clear();
+	polls.push(entry(listener, std::ipc::PollFlags.Readable));
+	check(std::ipc::poll(polls, 0) == 1, "poll: a connection waits");
+	var s: i32 = std::ipc::accept(listener, false);
+	check(s >= 3 and receive_text(s, fds, r) == "early", "accept: what was sent before it");
+	std::fs::close(s);
+	std::fs::close(c);
+	// a client process: accept waits for it
+	args.clear();
+	args.push(str("client"));
+	pid = std::spawn(me, args);
+	s = std::ipc::accept(listener);
+	check(s >= 3, "accept waits for a client");
+	check(receive_text(s, fds, r) == "hello" and fds.size() == 1, "its hello and its object");
+	var theirs: std::ipc::SharedMemory;
+	check(fds.size() == 1 and theirs.open(fds[0], false) == std::Ok and theirs.size() == 4096 and cast<u32*>(theirs.data())[0] == 0x12345678, "its object, mapped read-only here");
+	send_text(s, "bye");
+	std::wait(pid, code);
+	check(code == 0, "the client ends well");
+	check(cast<u32*>(theirs.data())[0] == 0x12345678, "its object stays after it ended");
+	theirs.close();
+	std::fs::close(s);
+	std::fs::close(listener);
+	check_result(std::ipc::connect(str("test.ipc")), std::FsErrors.NotFound, "the name is free after the close");
+	listener = std::ipc::listen(str("test.ipc"));
+	check(listener >= 3, "listen again");
+	c = std::ipc::connect(str("test.ipc"));
+	std::fs::close(listener);
+	check_result(send_text(c, "x"), std::FileErrors.BrokenPipe, "a connection never accepted: BrokenPipe");
+	std::fs::close(c);
+
+	// 8. Nothing kept: the object freed, the tables reused
+	check(std::ipc::shm_unmap(cast<u32>(address)) == std::Ok, "shm_unmap");
+	check_result(std::ipc::shm_unmap(cast<u32>(address)), std::SystemErrors.BadAddress, "unmapped twice refused");
+	std::fs::close(shm);
+	var reused: bool = true;
+	for (var i: u32 = 0; i < 300 and reused; i++) {
+		var o: i32 = std::ipc::shm_create(1);
+		var at: i32 = o >= 0 ? std::ipc::shm_map(o) : -1;
+		if (at < 0) reused = false;
+		std::fs::close(o);						// (still mapped: freed by the unmap)
+		if (at >= 0 and cast<u32*>(cast<u32>(at))[0] != 0) reused = false;
+		if (at >= 0) cast<u32*>(cast<u32>(at))[0] = 7;
+		if (at >= 0 and std::ipc::shm_unmap(cast<u32>(at)) != std::Ok) reused = false;
+	}
+	check(reused, "300 objects, one at a time");
+	for (var i: u32 = 0; i < 200 and reused; i++) {
+		if (std::ipc::channel_pair(a, b) != std::Ok) reused = false;
+		send_text(a, "x");
+		std::fs::close(a);
+		std::fs::close(b);
+	}
+	check(reused, "200 channels, one at a time");
+	check(free_pages() + 4 >= before, "the pages are free again");
+
+	// 9. Virtual consoles
+	var master: i32 = -1;
+	var tty: i32 = -1;
+	var view: std::ipc::SharedMemory;
+	check_result(std::terminal::create(1, 10, master, tty, view), std::SystemErrors.InvalidArgument, "a console too small refused");
+	check_result(std::terminal::create(40, 10, master, tty, view), std::Ok, "create a console");
+	var screen: std::terminal::Screen* = std::terminal::screen_of(view);
+	check(screen != null and screen->version == std::terminal::ScreenVersion and screen->columns == 40 and screen->rows == 10 and screen->shown_rows == 10 and screen->flags == 0, "its screen");
+	check_result(std::ipc::shm_map(view.fd(), true), std::FileErrors.NotWritable, "its screen maps read-only");
+	check(std::terminal::changed(master) == 1 and std::terminal::changed(master) == 0, "changed, once");
+	check(std::fs::write(tty, "hi") == 2 and char_at(screen, 0, 0) == 'h' and char_at(screen, 1, 0) == 'i', "its tty writes into it");
+	var tinfo: std::tty::Info;
+	check(std::tty::get_info(tty, tinfo) == std::Ok and tinfo.columns == 40 and tinfo.rows == 10 and tinfo.cursor_x == 2, "its tty's info");
+	polls.clear();
+	polls.push(entry(master, std::ipc::PollFlags.Readable | std::ipc::PollFlags.Writable));
+	check(std::ipc::poll(polls, 0) == 1 and polls[0].ready == (std::ipc::PollFlags.Readable | std::ipc::PollFlags.Writable), "poll: the master is readable");
+	check_result(std::fs::write(master, "123"), std::SystemErrors.InvalidArgument, "the master takes whole events");
+	// a program in it
+	var cio: std::Stdio = { tty, tty, tty };
+	args.clear();
+	args.push(str("incon"));
+	pid = std::spawn(me, args, cio, true);
+	check(pid > 0, "spawn a program in the console");
+	std::terminal::send_input(master, (3u << 27) | 'a');
+	std::terminal::send_input(master, (3u << 27) | 'b');
+	std::terminal::send_input(master, (3u << 27) | 'c');
+	std::terminal::send_input(master, (1u << 27) | std::data::KeyCodes.Return);
+	check(wait_flags(master, screen, std::terminal::ScreenFlags.Frame, true), "its frame is shown");
+	check(char_at(screen, 0, 0) == 'Z' and char_at(screen, 39, 9) == 'Z' and screen->cursor_shown == 0, "the frame's cells");
+	check(screen->foreground == cast<u32>(pid), "it's the console's foreground");
+	std::terminal::send_input(master, (1u << 27) | 0x51);
+	code = -1;
+	std::wait(pid, code);
+	check_result(code, 0, "the program saw a console (its exit code)");
+	check(wait_flags(master, screen, std::terminal::ScreenFlags.Frame, false), "the text again after its frame");
+	check(char_at(screen, 2, 0) == 'a' and char_at(screen, 4, 0) == 'c' and char_at(screen, 0, 1) == 'b' and char_at(screen, 2, 1) == 'e', "its line's echo and its /dev/tty's text");
+	check(screen->foreground == 0, "no foreground after it");
+	// Ctrl+F2 through the master ends its foreground program
+	args.clear();
+	args.push(str("hold"));
+	pid = std::spawn(me, args, cio, true);
+	std::terminal::send_input(master, (1u << 27) | ((1u << 1) << 16) | std::SystemKeys.Terminate);
+	code = 0;
+	std::wait(pid, code);
+	check_result(code, std::ProcessErrors.Terminated, "Ctrl+F2 ends the console's foreground program");
+	// the master closed: its programs read the end
+	pid = std::spawn(me, args, cio);
+	std::sleep(100);
+	std::fs::close(tty);
+	std::fs::close(master);
+	code = -1;
+	std::wait(pid, code);
+	check_result(code, 0, "the master closed: the end of its tty");
+	check((screen->flags & std::terminal::ScreenFlags.Ended) != 0, "Ended in its screen");
+	view.close();
+	reused = true;
+	for (var i: u32 = 0; i < 20 and reused; i++) {
+		var v: std::ipc::SharedMemory;
+		if (std::terminal::create(80, 25, master, tty, v) != std::Ok) reused = false;
+		std::fs::close(tty);
+		std::terminal::changed(master);
+		std::fs::close(master);
+	}
+	check(reused, "20 consoles, one at a time");
+	check(free_pages() + 4 >= before, "the pages are free again (consoles)");
+
+	std::out.print("failures: ").print(g_fail).nl();
+	return 0;
+}

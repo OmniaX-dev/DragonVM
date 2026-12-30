@@ -59,6 +59,10 @@ libstd: `std::tty::get_info`, `clear`, `set_colors`, `set_cursor`, `show_cursor`
 
 `Open("/dev/tty")` needs `Read`, `Write` or both; `Create` and the others mean nothing there.
 
+# In a virtual console
+
+A program a terminal emulator runs is in its virtual console ([[consoles]]): its `/dev/tty` is the console's, with all of the above, the text in the console and the keys from the terminal. When the terminal is gone, `Read` gives 0 bytes, the end.
+
 # In the single color mode
 
 The terminal works there too, but the card keeps the text: no colors, Backspace isn't visible, and nothing is restored after a full-screen program.

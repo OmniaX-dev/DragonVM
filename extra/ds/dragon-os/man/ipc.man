@@ -1,0 +1,45 @@
+name: ipc
+section: system
+summary: Between processes: shared memory objects, channels of messages with fds, names, Poll
+aliases: shared-memory, channels, poll
+see: calls-ipc, std::ipc, pipes, memory, vfs
+---
+
+# Shared memory objects
+
+Since kernel 0.15.0. An object is whole pages of RAM, zeroed when it's made ([[ShmCreate]]), up to 4096 pages (16 MiB); the system has room for 256. A process holds one by a descriptor, and maps it with [[ShmMap]]: there is no virtual memory ([[memory]]), so the pages are opened in the process's permission map where they are, and the object has the same address in every process that maps it. A pointer into it is good in all of them.
+
+- It stays while any descriptor of it, or any map of it, is left in some process. Closing the descriptor doesn't unmap it, [[ShmUnmap]] doesn't close it, and a process's end does both. The pages are freed after the GPU is done with them (a draw that reads them may still run).
+- Its region is `Shared`: [[FreePages]] refuses it. `Read` and `Write` on its descriptor are `NotSupported`; `FStat` gives its size.
+- A descriptor sent in a message with the read-only bit ([[ChannelSend]]) is a new open file that may only map it readable (`NotWritable` for a writable map).
+
+# Channels
+
+A channel has two ends, each an open file. A message sent at one end ([[ChannelSend]]) arrives at the other ([[ChannelReceive]]), whole and in order: up to 4096 bytes and up to 8 descriptors. The system has room for 128 channels and 512 messages waiting in all.
+
+- **Descriptors in a message.** The sender's are checked (sharable, the same rule as Spawn's stdio: a file, the terminal, a pipe's end, a shared memory object, another channel's end, a listener; not a device a process controls, `NotSupported`), and the message holds their open files. The receiver gets new descriptors of its own for them; the sender keeps its. A message can't carry its own channel's ends (`InvalidArgument`): a channel that holds itself would never go.
+- **No waiting to send.** An end holds at most 32 messages its receiver hasn't taken; a send to a full one is `WouldBlock` (a slow client can't hold up a server). [[Poll]] with Writable waits for room.
+- **Receiving waits** (unless asked not to). A waiting receiver gets the message the moment it's sent, copied straight into its buffer, as pipes do ([[pipes]]). Too small a buffer is `TooLong`, and the message waits for the next call, whose sizes it was told.
+- **The end.** When an end's last descriptor goes, what was sent to it and not received is dropped (its descriptors closed), and the other end gets what it was sent, then `BrokenPipe`. A send to a closed end is `BrokenPipe`.
+
+## Names
+
+A server takes a name with [[ChannelListen]] (1 to 31 bytes; anyone may take a free one; `Busy`: taken) and gets a listener. A client's [[ChannelConnect]] gives it an end at once, and puts the other end in the listener's backlog (16 at most) for [[ChannelAccept]]. What the client sends before that waits in the channel. The name is free again when the listener's last descriptor is closed; the connections it hadn't accepted are closed (their clients get `BrokenPipe`). 32 listeners at most.
+
+# Poll
+
+[[Poll]] waits until one of up to 64 entries is ready: a channel's end, a listener, a pipe's end, or the input (fd -1). What can make one ready (a send, a receive that makes room, a connect, a close, a pipe's read or write, a key) has the kernel look at every thread waiting in Poll again; it looks at none when nobody polls.
+
+| Entry | Readable | Writable |
+|---|---|---|
+| A channel's end | A message waits, or the other end is closed (and Closed) | Room at the other end, or it is closed (and Closed) |
+| A listener | A connection waits | |
+| A pipe's read end | Bytes, or no writer is left (and Closed) | |
+| A pipe's write end | | Room, or no reader is left (and Closed) |
+| -1: the input | An event [[ReadInput]] would give this process (keys and text, the mouse's once it asked for them) | |
+
+A descriptor that isn't open, or another kind, is never ready.
+
+# Blocking
+
+A thread in [[ChannelReceive]] or [[ChannelAccept]] is blocked as `Channel` (12), in [[Poll]] as `Poll` (13): `top` shows "channel" and "poll". One thread at a time may wait on an end, or on a listener (`TooMany` for a second). [[Stop]] doesn't take a thread out of the wait; its process ending does.

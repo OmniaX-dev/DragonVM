@@ -19,6 +19,7 @@ sub kernel_main() {
 	vfs::init_mounts();
 	kernel_log(" ** Initializing keyboard...");
 	input::init_keyboard();
+	ipc::init();
 	var err: i32 = 0;
 	// From here ESC is the system's key: it no longer closes the VM.
 	var machine_flags: u8* = cast<u8*>(dr::CMOSRegisters.MachineFlags);

@@ -155,7 +155,8 @@ namespace proc {
         if (r < 0)
             return r;
         var foreground: bool = (flags & std::SpawnFlags.Foreground) != 0;
-        if (foreground and not video::may_give_foreground(g_current))
+        var console: u32 = vcon::console_for(g_current, flags);   // (a virtual console's tty as stdio: the child runs in it)
+        if (foreground and not (console != 0 ? vcon::may_give_foreground(g_current, console) : video::may_give_foreground(g_current)))
             return std::ProcessErrors.NotPermitted;			// (checked first: nothing is started)
         var as: AddressSpace* = &g_current->as;
         r = __internal::copy_user_string(as, path, g_spawn_path, dr::fs::MaxPath);
@@ -202,8 +203,11 @@ namespace proc {
         child->env = env;
         child->env_size = g_current->env_size;
         vfs::give_stdio(g_current, child, flags);
+        vcon::joined(child, console);
         std::memcpy(&child->cwd[0], &g_current->cwd[0], dr::fs::MaxPath);    // (inherited)
-        if (foreground)
+        if (foreground and console != 0)
+            vcon::give_foreground(child);
+        else if (foreground)
             video::give_foreground(child);
         return cast<i32>(child->pid);
 	}
