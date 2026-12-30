@@ -44,6 +44,7 @@ var g_wins: Win[WINDOWS];
 var g_titles: std::String[WINDOWS];
 var g_lines: std::String[MAX_ROWS];
 var g_cells: std::String[96];					// one character each: the colorful grid
+var g_grid: std::Vector<u32>[2];				// the same as TextGrid's cells (a frame's while the GPU reads the other's)
 var g_report: std::String;
 var g_shadows: bool = true;
 const TERM_WIN: u32 = WINDOWS - 1;				// the top window shows g_term
@@ -104,9 +105,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	run("+ the terminal, a color a row", 2, false);
 	run("+ the terminal, a color a cell", 3, false);
 	run("+ the terminal scrolled a line", 4, false);
+	run("+ the terminal as a TextGrid", 6, false);
+	run("+ the grid scrolled a line", 7, false);
 	run("only the dragged window's rect", 5, false);
 	run("dragged, at the screen rate", 1, true);
 	run("+ the terminal, screen rate", 2, true);
+	run("+ the grid, screen rate", 6, true);
 
 	around();
 	commands();
@@ -165,16 +169,35 @@ sub setup() {
 	}
 	for (var c: u32 = 0; c < 96; c++)
 		g_cells[c].addChar(cast<u8>(32 + c));
+	for (var k: u32 = 0; k < 2; k++) {
+		g_grid[k].resize(g_cols * g_rows);
+		for (var r: u32 = 0; r < g_rows; r++)
+			for (var c: u32 = 0; c < g_cols; c++)
+				g_grid[k][r * g_cols + c] = gfx::text_cell(g_lines[r].c_str()[c], 10, 12);
+	}
 	g_painter.wait();
 }
 
 // The terminal's grid. mode 0: as it is; 1: every row as one text (a color a row); 2: a text for each
 // cell (each its own color: the most a colorful program asks); 3: scrolled a line (a copy), the new
-// line drawn.
+// line drawn; 5: every cell written again (as 2), all drawn by one TextGrid; 6: one row written (the
+// new line), the grid's first row moved (a scroll), one TextGrid.
 sub draw_terminal(var mode: u32, var frame: u32) {
 	if (mode == 0)
 		return;
 	g_painter.begin(g_term);
+	if (mode == 5 or mode == 6) {
+		var grid: ref std::Vector<u32> = g_grid[frame % 2];
+		var cells: u32* = grid.data();
+		var top: u32 = frame % g_rows;
+		var r0: u32 = mode == 5 ? 0 : (top + g_rows - 1) % g_rows;
+		var r1: u32 = mode == 5 ? g_rows : r0 + 1;
+		for (var r: u32 = r0; r < r1; r++)
+			for (var c: u32 = 0; c < g_cols; c++)
+				cells[r * g_cols + c] = gfx::text_cell(cast<u8>(32 + (c + r + frame) % 95 + 1), cast<u8>(16 + (c * 7 + r * 31 + frame) % 216), 233);
+		g_painter.text_grid(0, 0, grid, g_cols, g_rows, mode == 5 ? 0 : top);
+		return;
+	}
 	var fh: i32 = cast<i32>(gfx::FontHeight);
 	var th: i32 = cast<i32>(g_term.height());
 	if (mode == 3) {
@@ -229,7 +252,8 @@ inline sub imin(var a: i32, var b: i32) -> i32 { return a < b ? a : b; }
 inline sub imax(var a: i32, var b: i32) -> i32 { return a > b ? a : b; }
 
 // kind 0: nothing moves; 1: window 1 dragged; 2, 3, 4: and the terminal (draw_terminal's 1, 2, 3); 5: only
-// the dragged window's old and new rectangles drawn again (damage). vsync: present() at the screen rate.
+// the dragged window's old and new rectangles drawn again (damage); 6, 7: the terminal as a grid
+// (draw_terminal's 5, 6). vsync: present() at the screen rate.
 sub run(var name: string, var kind: u32, var vsync: bool) {
 	var build: u32 = 0;
 	var gpu: u32 = 0;
@@ -244,7 +268,7 @@ sub run(var name: string, var kind: u32, var vsync: bool) {
 		}
 		var cx: i32 = g_wins[0].x + 100;
 		var cy: i32 = g_wins[0].y + 12;
-		if (kind >= 2 and kind <= 4)
+		if ((kind >= 2 and kind <= 4) or kind == 6 or kind == 7)
 			draw_terminal(kind - 1, f);
 		g_painter.begin(g_screen.back());
 		if (kind == 5) {
@@ -386,6 +410,12 @@ sub commands() {
 	for (var i: u32 = 0; i < n; i++)
 		g_painter.begin(g_screen.back()).text(10, 10, g_titles[0], gfx::Colors.White).wait();
 	note("a title's text", (std::time::millis() - t0) * 1000 / n);
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		g_painter.begin(g_term).text_grid(0, 0, g_grid[0], g_cols, g_rows).wait();
+	var label: std::String("the terminal's grid (TextGrid), ");
+	label.add(g_cols).add("x").add(g_rows);
+	note(label.c_str(), (std::time::millis() - t0) * 1000 / n);
 	g_shadows = false;
 	t0 = std::time::millis();
 	for (var i: u32 = 0; i < n; i++) {

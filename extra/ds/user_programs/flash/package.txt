@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: flash
-version: 0.1.0-2
+version: 0.1.0-3
 summary: Flashes the machine's BIOS (the host's dtools, through the host call device): sudo flash /boot/firmware/bios.bin
 depends: libcore, libstd >= 0.13, kernel >= 0.13
 install: programs/flash.drx -> /bin/flash

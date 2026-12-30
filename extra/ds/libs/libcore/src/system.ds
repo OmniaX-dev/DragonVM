@@ -497,6 +497,7 @@ namespace std::gpu {
 		var BlitList: u32				= 0x22;		// address, count: entries of 8 words (source | mode << 16, sx, sy, w, h, dx, dy, key)
 		var StretchBlit: u32			= 0x23;		// sx, sy, sw, sh, dx, dy, dw, dh, mode | sampler << 8, key (sw, sh below 0: flipped)
 		var Text: u32					= 0x30;		// x, y, fg, bg, scale (1 to 16), count, then the characters 4 a word
+		var TextGrid: u32				= 0x31;		// cells, columns, rows, pitch (0: columns * 4), x, y, palette (0: the screen's), first row (Version 4)
 		var Dispatch: u32				= 0x40;		// groups x, y, z: the compute shader
 		var DrawTriangles: u32			= 0x41;		// vertices, instances, index buffer slot (NoIndex: none), its byte offset
 	};
@@ -560,8 +561,9 @@ namespace std::gpu {
 	const BufferWritable: u32 = 1;
 	const NoIndex: u32 = 0xFFFFFFFF;
 	const MaxConstants: u32 = 4096;
+	const MaxGridSide: u32 = 4096;					// TextGrid's columns and rows at most
 	const MaxCommandWords: u32 = 65535;				// a command's length at most (the header included: 16 bits)
-	const Version: u32 = 3;							// 3: textures, triangles, depth, shaders
+	const Version: u32 = 4;							// 3: textures, triangles, depth, shaders; 4: TextGrid
 
 	// A shader sub's binary (dsc: shader(compute, x, y) sub name(var params: const ref P) { ... }):
 	// the sub's name is one of these, its header, with the instructions after it (libgfx's Painter

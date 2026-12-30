@@ -1,7 +1,7 @@
 name: compbench
 section: programs
 summary: What a compositor's frames cost on this machine: windows, shadows and a terminal drawn by the GPU
-see: gfxdemo, libgfx, gfx::Painter, scheduler, pipes
+see: gfxdemo, libgfx, gfx::Painter, gfx::Painter::text_grid, scheduler, pipes
 ---
 
 # Synopsis
@@ -31,11 +31,14 @@ The frames, in milliseconds a frame:
 | + the terminal, a color a row | And the terminal's text drawn again, a text command a row |
 | + the terminal, a color a cell | A text command for each character, each in its own color: what a colorful program asks for |
 | + the terminal scrolled a line | The terminal moved up a line by a copy, and only the new line drawn |
+| + the terminal as a TextGrid | Each cell written again, each in its own color, as a color a cell, but all drawn by one command ([[gfx::Painter::text_grid]]) |
+| + the grid scrolled a line | One row of cells written (the new line), the grid's first row moved, one command |
 | only the dragged window's rect | Only where the window was and is drawn again (damage), clipped |
 | dragged, at the screen rate | The window dragged, at one frame a redraw |
 | + the terminal, screen rate | And the terminal, a color a row |
+| + the grid, screen rate | And the terminal as a grid, every cell written again |
 
-Then what a compositor pays around its frames, in cycles each: a system call, an input check, a small message through a pipe and 4 KiB through one, and a window's pixels copied by the CPU. Last, the GPU's commands one at a time (microseconds each, with the wait for them), whole frames with and without the shadows, and the time between two redraws.
+Then what a compositor pays around its frames, in cycles each: a system call, an input check, a small message through a pipe and 4 KiB through one, and a window's pixels copied by the CPU. Last, the GPU's commands one at a time (microseconds each, with the wait for them), the terminal's grid by one TextGrid, whole frames with and without the shadows, and the time between two redraws.
 
 # Options
 

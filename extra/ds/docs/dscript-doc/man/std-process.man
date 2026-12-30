@@ -49,6 +49,26 @@ The caller goes on. Returns the new process's pid, or an error: `FsErrors.NotFou
 
 A setuid program runs as its file's owner, a setgid one as its group ([[std::users]]).
 
+@ std::spawn_as: Starts a program as another user
+
+```ds
+sub spawn_as(var path: const ref std::String, var args: const ref std::Vector<std::String>, var ids: const ref std::Ids, var foreground: bool = false) -> i32
+sub spawn_as(var path: const ref std::String, var args: const ref std::Vector<std::String>, var io: const ref std::Stdio, var ids: const ref std::Ids, var foreground: bool = false) -> i32
+```
+
+[[std::spawn]], and the child runs as `ids` says instead of as the caller: its real and effective uid and gid, its umask and its groups (`group_count` of them, at most `std::MaxGroups`). A setuid or setgid program still runs as its file's owner or group. The caller stays who it is: [[login]] runs the user's shell so and stays root, so the user can't end it ([[std::kill]]'s rule).
+
+```ds
+var ids: std::Ids;
+std::users::ids(ids);                   // the caller's: its umask, to keep
+ids.uid = 1000; ids.gid = 1000;         // real
+ids.euid = 1000; ids.egid = 1000;       // effective
+ids.group_count = 0;
+var pid: i32 = std::spawn_as("/bin/wingsh", args, ids, true);
+```
+
+Root only (`NotPermitted`); `TooMany` for more than 8 groups; then `spawn`'s errors (the program is checked as the caller may run it). The kernel's [[SpawnAs]], since kernel 0.14.0 (`NoSuchCall` before) and libstd 0.14.0.
+
 @ std::Stdio: The fds a child gets as its stdin, stdout and stderr
 
 ```ds

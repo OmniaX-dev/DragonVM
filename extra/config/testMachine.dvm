@@ -37,8 +37,8 @@
 		// The look of an old monitor (needs GPU shader support)
 		"effects": { "crt": false, "bloom": false },
 		"gpu": {
-			"width": 640,
-			"height": 480
+			"width": 1024,
+			"height": 768
 		}
 	},
 

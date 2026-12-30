@@ -3,7 +3,13 @@
 
 namespace std {
 	namespace __internal {
-		sub spawn_with(var path: const ref std::String, var args: const ref std::Vector<std::String>, var flags: u32) -> i32 {
+		// SpawnAs's options (the kernel's): Spawn's flags, and the child's ids.
+		struct SpawnOptions {
+			var flags: u32;
+			var ids: std::Ids;
+		};
+		// Spawn (ids null), or SpawnAs with ids.
+		sub spawn_with(var path: const ref std::String, var args: const ref std::Vector<std::String>, var flags: u32, var ids: const std::Ids* = null) -> i32 {
 			const MAX_ARGS: u32 = 128;			// (the kernel's)
 			var n: u32 = args.size();
 			if (n > MAX_ARGS)
@@ -11,7 +17,12 @@ namespace std {
 			var argv: string[MAX_ARGS];			// (pointers to the Strings' texts: alive until the call returns)
 			for (var i: u32 = 0; i < n; i++)
 				argv[i] = args[i].c_str();
-			return syscall4(SystemCalls.Spawn, cast<u32>(path.c_str()), n, cast<u32>(&argv[0]), flags);
+			if (ids == null)
+				return syscall4(SystemCalls.Spawn, cast<u32>(path.c_str()), n, cast<u32>(&argv[0]), flags);
+			var o: SpawnOptions;
+			o.flags = flags;
+			std::memcpy(&o.ids, ids, sizeof(std::Ids));
+			return syscall4(SystemCalls.SpawnAs, cast<u32>(path.c_str()), n, cast<u32>(&argv[0]), cast<u32>(&o));
 		}
 	}
 
@@ -63,11 +74,28 @@ namespace std {
 		var out: i32 = 1;
 		var err: i32 = 2;
 	};
+	namespace __internal {
+		sub stdio_flags(var io: const ref Stdio, var foreground: bool) -> u32 {
+			return SpawnFlags.Stdio | (cast<u32>(io.in) << 8) | (cast<u32>(io.out) << 16) | (cast<u32>(io.err) << 24) | (foreground ? SpawnFlags.Foreground : 0);
+		}
+	}
 	sub spawn(var path: const ref std::String, var args: const ref std::Vector<std::String>, var io: const ref Stdio, var foreground: bool = false) -> i32 {
 		if (cast<u32>(io.in) > 255 or cast<u32>(io.out) > 255 or cast<u32>(io.err) > 255)
 			return std::SystemErrors.BadHandle;		// (a failed open's error: negative)
-		var flags: u32 = SpawnFlags.Stdio | (cast<u32>(io.in) << 8) | (cast<u32>(io.out) << 16) | (cast<u32>(io.err) << 24);
-		return __internal::spawn_with(path, args, flags | (foreground ? SpawnFlags.Foreground : 0));
+		return __internal::spawn_with(path, args, __internal::stdio_flags(io, foreground));
+	}
+	// spawn(), and the child runs as ids says instead of as the caller: its real and effective uid and
+	// gid, its umask and its groups (std::users::ids gives the caller's, to change). A setuid or setgid
+	// program still runs as its file's owner or group. The caller stays who it is: login runs the user's
+	// shell so, and stays root. Root only (NotPermitted); TooMany: more than MaxGroups groups. Kernel
+	// 0.14.0 and later (NoSuchCall before).
+	sub spawn_as(var path: const ref std::String, var args: const ref std::Vector<std::String>, var ids: const ref std::Ids, var foreground: bool = false) -> i32 {
+		return __internal::spawn_with(path, args, foreground ? SpawnFlags.Foreground : 0, &ids);
+	}
+	sub spawn_as(var path: const ref std::String, var args: const ref std::Vector<std::String>, var io: const ref Stdio, var ids: const ref std::Ids, var foreground: bool = false) -> i32 {
+		if (cast<u32>(io.in) > 255 or cast<u32>(io.out) > 255 or cast<u32>(io.err) > 255)
+			return std::SystemErrors.BadHandle;
+		return __internal::spawn_with(path, args, __internal::stdio_flags(io, foreground), &ids);
 	}
 	inline sub yield() -> i32 {
 		return syscall4(SystemCalls.Yield);

@@ -9,7 +9,7 @@ see: boot, processes, vfs, syscalls, permissions
 
 DragonOS is the operating system of the Dragon machine: a kernel written from scratch in DScript, the libraries libcore and libstd, and the programs in `/bin`. It runs many processes at once, keeps them apart, and gives them files, the screen, the keyboard, the network and the other devices through [[syscalls|system calls]].
 
-`cat /dev/version` says which kernel runs (`DragonOS 0.14.0`); [[uname]] says the same and more.
+`cat /dev/version` says which kernel runs (`DragonOS 0.14.1`); [[uname]] says the same and more.
 
 # The layers
 

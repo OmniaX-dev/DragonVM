@@ -70,6 +70,17 @@ namespace dragon
 				if (sa == 0)
 					return dst;
 				const u32 da = dst >> 24;
+				if (da == 255)
+				{
+					// An opaque destination (a screen's, nearly always): the alpha stays 255, and the
+					// formula below is exactly this, without its divisions by oa (checked for every
+					// sa, sc and dc).
+					const u32 ia = 255 - sa;
+					return 0xFF000000u
+						| (((((src >> 16) & 0xFF) * sa + ((dst >> 16) & 0xFF) * ia + 127) / 255) << 16)
+						| (((((src >> 8) & 0xFF) * sa + ((dst >> 8) & 0xFF) * ia + 127) / 255) << 8)
+						| ((((src & 0xFF) * sa + (dst & 0xFF) * ia + 127) / 255));
+				}
 				// out = src * sa + dst * da * (1 - sa), alpha = sa + da * (1 - sa) (in 0..255 * 255)
 				const u32 dw = da * (255 - sa);
 				const u32 oa = sa * 255 + dw;
@@ -127,8 +138,19 @@ namespace dragon
 				{
 					if (alpha == 0)
 						return;
+					// One color: its part of blendOver's opaque case once (the same values).
+					const u32 ia = 255 - alpha;
+					const u32 r = ((color >> 16) & 0xFF) * alpha + 127, g = ((color >> 8) & 0xFF) * alpha + 127, b = (color & 0xFF) * alpha + 127;
 					for (i32 x = x0; x < x1; x++, p += 4)
-						put32(p, blendOver(color, get32(p)));
+					{
+						const u32 d = get32(p);
+						if ((d >> 24) != 255)
+						{
+							put32(p, blendOver(color, d));
+							continue;
+						}
+						put32(p, 0xFF000000u | (((r + ((d >> 16) & 0xFF) * ia) / 255) << 16) | (((g + ((d >> 8) & 0xFF) * ia) / 255) << 8) | ((b + (d & 0xFF) * ia) / 255));
+					}
 					return;
 				}
 				u8 bytes[4];
@@ -319,6 +341,48 @@ namespace dragon
 			void copyRect(const tContext& ctx, i32 sx, i32 sy, i32 w, i32 h, i32 dx, i32 dy)
 			{
 				blit(ctx, ctx.target, sx, sy, w, h, dx, dy, eBlit::Copy, 0);
+			}
+
+			void drawTextGrid(const tContext& ctx, const tFont& font, i32 x, i32 y, const u8* cells, u32 columns, u32 rows, u32 pitch, u32 firstRow, const u32* palette, bool transparent)
+			{
+				if (!font.valid() || cells == nullptr || columns == 0 || rows == 0 || ctx.clip.empty())
+					return;
+				const i64 cw = font.cellWidth, chh = font.cellHeight;
+				// Only the cells the clip shows: [r0, r1) x [c0, c1).
+				auto first = [](i64 from, i64 at, i64 size) { return from >= at ? (from - at) / size : 0; };
+				const i64 r0 = first(ctx.clip.y0, y, chh), c0 = first(ctx.clip.x0, x, cw);
+				const i64 r1 = std::min<i64>(rows, ctx.clip.y1 <= y ? 0 : (ctx.clip.y1 - y + chh - 1) / chh);
+				const i64 c1 = std::min<i64>(columns, ctx.clip.x1 <= x ? 0 : (ctx.clip.x1 - x + cw - 1) / cw);
+				const bool indexed = ctx.target.format == eFormat::Indexed8;
+				for (i64 r = r0; r < r1; r++)
+				{
+					const u8* row = cells + static_cast<std::size_t>((firstRow + r) % rows) * pitch;
+					const i64 cy = y + r * chh;
+					const i64 py0 = std::max<i64>(cy, ctx.clip.y0), py1 = std::min<i64>(cy + chh, ctx.clip.y1);
+					for (i64 c = c0; c < c1; c++)
+					{
+						const u8* cell = row + c * 4;
+						const u32 fg = indexed ? cell[1] : palette[cell[1]], bg = indexed ? cell[2] : palette[cell[2]];
+						const i64 left = x + c * cw;
+						const i32 gx = (cell[0] % 16) * font.cellWidth, gy = (cell[0] / 16) * font.cellHeight;
+						for (i64 py = py0; py < py1; py++)
+						{
+							const u8* ink = font.sheet.row(gy + static_cast<i32>(py - cy)) + gx;
+							// Runs of ink and of background, a span each.
+							i32 start = 0;
+							while (start < font.cellWidth)
+							{
+								const bool on = ink[start] != 0;
+								i32 end = start + 1;
+								while (end < font.cellWidth && (ink[end] != 0) == on)
+									end++;
+								if (on || !transparent)
+									fillSpan(ctx, static_cast<i32>(py), clamp_i32(left + start), clamp_i32(left + end), on ? fg : bg);
+								start = end;
+							}
+						}
+					}
+				}
 			}
 
 			void drawText(const tContext& ctx, const tFont& font, i32 x, i32 y, u32 foreground, u32 background, bool transparent, i32 scale, const u8* text, u32 count)

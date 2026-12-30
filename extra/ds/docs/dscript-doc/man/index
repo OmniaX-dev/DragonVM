@@ -1044,6 +1044,7 @@ e	std::gpu::BufferWritable	std-gpu.man	std::gpu::BufferWritable	library	A GPU co
 e	std::gpu::NoIndex	std-gpu.man	std::gpu::NoIndex	library	A GPU constant
 e	std::gpu::MaxConstants	std-gpu.man	std::gpu::MaxConstants	library	A GPU constant
 e	std::gpu::MaxCommandWords	std-gpu.man	std::gpu::MaxCommandWords	library	A GPU constant
+e	std::gpu::MaxGridSide	std-gpu.man	std::gpu::MaxGridSide	library	A GPU constant
 e	std::gpu::Version	std-gpu.man	std::gpu::Version	library	A GPU constant
 e	std::gpu::ShaderHeaderWords	std-gpu.man	std::gpu::ShaderHeaderWords	library	A GPU constant
 e	std::gpu::ShaderOf	std-gpu.man	std::gpu::ShaderOf	library	A shader sub's binary
@@ -1448,6 +1449,7 @@ p	std::process	std-process.man		library	Processes: spawn, wait, exit, kill, stop
 a	process	std-process.man		library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
 a	spawn	std-process.man		library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
 e	std::spawn	std-process.man	std::spawn	library	Starts a program as a new process
+e	std::spawn_as	std-process.man	std::spawn_as	library	Starts a program as another user
 e	std::Stdio	std-process.man	std::Stdio	library	The fds a child gets as its stdin, stdout and stderr
 e	std::SpawnFlags	std-process.man	std::SpawnFlags	library	The Spawn call's flags
 e	std::wait	std-process.man	std::wait	library	Waits for a child to end

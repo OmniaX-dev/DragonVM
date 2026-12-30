@@ -27,6 +27,7 @@ namespace pipe {
 		var count: u32;							// bytes in it
 		var readers: bool;						// the read end is open
 		var writers: bool;						// the write end is open
+		var waiters: u32;						// threads that may wait on it (at least those that do): 0, no scan
 	};
 	var g_pipes: Pipe[MAX_PIPES];
 
@@ -45,6 +46,7 @@ namespace pipe {
 			p->count = 0;
 			p->readers = true;
 			p->writers = true;
+			p->waiters = 0;
 			return cast<i32>(i);
 		}
 		return std::SystemErrors.TooMany;
@@ -82,36 +84,47 @@ namespace pipe {
 	}
 
 	// The threads that wait on pipe number: readers first get what's there (or the end), writers
-	// put in what fits (or learn that nobody reads). Until nothing changes.
+	// put in what fits (or learn that nobody reads). Until nothing changes. Nobody waiting (waiters 0:
+	// most writes and reads), no scan of the threads; each scan counts those that still wait (a
+	// waiter ended by Kill is forgotten there; a stopped one still waits, Blocked).
 	sub wake_waiters(var number: u32) {
 		var p: Pipe* = &g_pipes[number];
+		if (p->waiters == 0)
+			return;
 		var changed: bool = true;
 		while (changed) {
 			changed = false;
+			var still: u32 = 0;
 			for (var i: u32 = 0; i < proc::g_thread_end; i++) {
 				var w: proc::Thread* = &proc::g_threads[i];
 				if (w->state != proc::ThreadState.Blocked or w->block != proc::BlockReason.Pipe or w->pipe_number != number)
 					continue;
+				still++;
 				if (not w->pipe_writing) {
 					var n: u32 = take(p, cast<u8*>(w->pipe_buffer), w->pipe_size);
 					if (n > 0 or not p->writers) {
 						proc::wake(w, n);					// (0: the end of the file)
 						changed = true;
+						still--;
 					}
 				}
 				else if (not p->readers) {
 					proc::wake(w, w->pipe_done > 0 ? w->pipe_done : cast<u32>(std::FileErrors.BrokenPipe));
 					changed = true;
+					still--;
 				}
 				else {
 					var n: u32 = put(p, cast<const u8*>(w->pipe_buffer + w->pipe_done), w->pipe_size - w->pipe_done);
 					w->pipe_done += n;
 					if (n > 0)
 						changed = true;
-					if (w->pipe_done == w->pipe_size)
+					if (w->pipe_done == w->pipe_size) {
 						proc::wake(w, w->pipe_size);
+						still--;
+					}
 				}
 			}
+			p->waiters = still;
 		}
 	}
 
@@ -137,6 +150,7 @@ namespace pipe {
 		t->pipe_buffer = buffer;
 		t->pipe_size = size;
 		t->pipe_done = 0;
+		p->waiters++;
 		proc::block_current(proc::BlockReason.Pipe);		// doesn't return: wake_waiters sets its rv
 		return 0;
 	}
@@ -163,6 +177,7 @@ namespace pipe {
 		t->pipe_buffer = data;
 		t->pipe_size = size;
 		t->pipe_done = n;
+		p->waiters++;
 		proc::block_current(proc::BlockReason.Pipe);		// doesn't return: wake_waiters sets its rv
 		return 0;
 	}

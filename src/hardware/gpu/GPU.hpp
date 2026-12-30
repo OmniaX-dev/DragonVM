@@ -138,6 +138,7 @@ namespace dragon
 				inline static constexpr u8 Dispatch = 0x40;			// groups x, y, z: the compute shader
 				inline static constexpr u8 DrawTriangles = 0x41;	// vertices, instances, index buffer (NoIndex: none), its byte offset: the vertex and fragment shaders
 				inline static constexpr u8 Text = 0x30;				// x, y, foreground, background, scale, count, then the characters (4 a word)
+				inline static constexpr u8 TextGrid = 0x31;			// cells addr, columns, rows, pitch (0: columns * 4), x, y, palette addr (0: the screen's), first row
 			};
 			struct tFlags
 			{
@@ -157,7 +158,7 @@ namespace dragon
 			// The pixel mode's screen sizes.
 			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1024, MaxHeight = 768;
 			inline constexpr u32 IdValue = 0x47505530;			// "GPU0"
-			inline constexpr u32 VersionValue = 3;
+			inline constexpr u32 VersionValue = 4;			// 4: TextGrid
 			inline constexpr u32 MaxCallDepth = 4;				// Calls in lists in lists ...
 			inline constexpr u32 NoSource = 0xFFFF;				// BlitList: the current source (SetSource), not the table's
 			inline constexpr u32 PermissionMapBytes = 16384;	// the CPU's: 65536 pages of 4 KiB, 2 bits each
@@ -280,6 +281,12 @@ namespace dragon
 					// The target, the clip and the palette for a drawing command. False (with the error) if
 					// the target isn't valid.
 					bool context(tContext& ctx, bool blend);
+					// The font Text and TextGrid draw with (SetFont's, or the built-in one). False, with the error.
+					bool currentFont(tFont& out);
+					// draw(ctx) for a command whose pixels don't depend on each other's (fills, blends, copies
+					// between surfaces that don't overlap), covering x, y, w x h: when that's large (in the
+					// clip), in bands of rows on the workers, each with its clip. The same pixels either way.
+					void bands(const tContext& ctx, i64 x, i64 y, i64 w, i64 h, const std::function<void(const tContext&)>& draw);
 					void forget(void);		// the cached surfaces
 
 					// ---- Shaders (GPUShaders.cpp) ----

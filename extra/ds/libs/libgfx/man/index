@@ -113,11 +113,15 @@ e	gfx::Painter::call	gfx-painter.man	gfx::Painter::call	library	GPU commands of 
 e	gfx::Painter::text	gfx-painter.man	gfx::Painter::text	library	One line of text
 e	gfx::Painter::text_width	gfx-painter.man	gfx::Painter::text_width	library	How wide text() draws
 e	gfx::Painter::text_height	gfx-painter.man	gfx::Painter::text_height	library	How tall text() draws
+e	gfx::Painter::text_grid	gfx-painter.man	gfx::Painter::text_grid	library	A grid of text cells, a terminal's screen
+e	gfx::Painter::grid_width	gfx-painter.man	gfx::Painter::grid_width	library	How wide text_grid() draws
+e	gfx::Painter::grid_height	gfx-painter.man	gfx::Painter::grid_height	library	How tall text_grid() draws
 e	gfx::Painter::submit	gfx-painter.man	gfx::Painter::submit	library	The list to the GPU
 e	gfx::Painter::wait	gfx-painter.man	gfx::Painter::wait	library	Until the GPU has drawn it all
 e	gfx::Painter::result	gfx-painter.man	gfx::Painter::result	library	The last error
 e	gfx::BlitMode	gfx-painter.man	gfx::BlitMode	library	How a copy copies
 e	gfx::point	gfx-painter.man	gfx::point	library	A pixels() point
+e	gfx::text_cell	gfx-painter.man	gfx::text_cell	library	A text_grid() cell
 e	gfx::surface_words	gfx-painter.man	gfx::surface_words	library	A surface as SetTarget and SetSource say it
 e	gfx::PainterFlushWords	gfx-painter.man	gfx::PainterFlushWords	library	A list this long is sent on the way: 16384 words
 e	gfx::PainterMaxCommandWords	gfx-painter.man	gfx::PainterMaxCommandWords	library	A Painter's longest command: 8192 words

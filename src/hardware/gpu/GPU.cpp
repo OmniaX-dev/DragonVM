@@ -19,6 +19,18 @@ namespace dragon
 				inline constexpr u32 TableEntryBytes = 32;
 				// The most a surface may be in each direction (a surface is any block of RAM, not only a screen).
 				inline constexpr u32 MaxSurfaceSide = 16384;
+				inline constexpr u32 MaxGridSide = 4096;					// TextGrid's columns and rows
+				// bands(): a command is split when it covers this many pixels, in bands of at least BandRows.
+				inline constexpr i64 BandPixels = 65536;
+				inline constexpr i64 BandRows = 16;
+
+				// Whether two surfaces share memory (then a copy between them isn't split in bands).
+				inline bool overlaps(const tSurface& a, const tSurface& b)
+				{
+					const u8* a1 = a.base + a.byteSize();
+					const u8* b1 = b.base + b.byteSize();
+					return a.base < b1 && b.base < a1;
+				}
 
 				// Each command's length in words, the header included (Pixels, Text, Nop: at least).
 				u32 required_words(u8 command)
@@ -58,6 +70,7 @@ namespace dragon
 						case tCommands::Blit: return 9;
 						case tCommands::CopyRect: return 7;
 						case tCommands::Text: return 7;
+						case tCommands::TextGrid: return 9;
 						default: return 0;		// unknown
 					}
 				}
@@ -587,10 +600,12 @@ namespace dragon
 				switch (command)
 				{
 					case tCommands::Clear:
-						fillRect(ctx, ctx.clip.x0, ctx.clip.y0, ctx.clip.x1 - ctx.clip.x0, ctx.clip.y1 - ctx.clip.y0, w(1));
+						bands(ctx, ctx.clip.x0, ctx.clip.y0, ctx.clip.x1 - ctx.clip.x0, ctx.clip.y1 - ctx.clip.y0, [&](const tContext& c) {
+							fillRect(c, c.clip.x0, c.clip.y0, c.clip.x1 - c.clip.x0, c.clip.y1 - c.clip.y0, w(1));
+						});
 						break;
 					case tCommands::FillRect:
-						fillRect(ctx, s(1), s(2), s(3), s(4), w(5));
+						bands(ctx, s(1), s(2), s(3), s(4), [&](const tContext& c) { fillRect(c, s(1), s(2), s(3), s(4), w(5)); });
 						break;
 					case tCommands::Rect:
 						drawRect(ctx, s(1), s(2), s(3), s(4), w(5), s(6));
@@ -599,7 +614,7 @@ namespace dragon
 						drawLine(ctx, s(1), s(2), s(3), s(4), w(5), std::min(s(6), 1024));
 						break;
 					case tCommands::FillEllipse:
-						fillEllipse(ctx, s(1), s(2), s(3), s(4), w(5));
+						bands(ctx, s(1), s(2), s(3), s(4), [&](const tContext& c) { fillEllipse(c, s(1), s(2), s(3), s(4), w(5)); });
 						break;
 					case tCommands::Ellipse:
 						drawEllipse(ctx, s(1), s(2), s(3), s(4), w(5), s(6));
@@ -628,11 +643,24 @@ namespace dragon
 							fail(count <= MaxListEntries ? tErrors::NoAccess : tErrors::TooShort);
 							break;
 						}
-						for (u32 i = 0; i < count; i++)
+						auto all = [&](const tContext& c) {
+							for (u32 i = 0; i < count; i++)
+							{
+								const u8* e = entries + static_cast<size_t>(i) * 20;
+								fillRect(c, static_cast<i32>(get32(e)), static_cast<i32>(get32(e + 4)), static_cast<i32>(get32(e + 8)), static_cast<i32>(get32(e + 12)), get32(e + 16));
+							}
+						};
+						// In bands when the rectangles cover much (each band goes through all of them).
+						i64 area = 0;
+						for (u32 i = 0; i < count && area < BandPixels * 4; i++)
 						{
 							const u8* e = entries + static_cast<size_t>(i) * 20;
-							fillRect(ctx, static_cast<i32>(get32(e)), static_cast<i32>(get32(e + 4)), static_cast<i32>(get32(e + 8)), static_cast<i32>(get32(e + 12)), get32(e + 16));
+							area += std::max<i64>(static_cast<i32>(get32(e + 8)), 0) * std::max<i64>(static_cast<i32>(get32(e + 12)), 0);
 						}
+						if (area >= BandPixels * 4 && count <= 4096)
+							bands(ctx, ctx.clip.x0, ctx.clip.y0, ctx.clip.x1 - ctx.clip.x0, ctx.clip.y1 - ctx.clip.y0, all);
+						else
+							all(ctx);
 						break;
 					}
 					case tCommands::Blit:
@@ -648,7 +676,18 @@ namespace dragon
 							palette(m_paletteCache);
 							ctx.palette = m_paletteCache;
 						}
-						if (!blit(ctx, source, s(1), s(2), s(3), s(4), s(5), s(6), w(7), w(8)))
+						if (overlaps(source, ctx.target))
+						{
+							if (!blit(ctx, source, s(1), s(2), s(3), s(4), s(5), s(6), w(7), w(8)))
+								fail(tErrors::Unsupported);
+							break;
+						}
+						std::atomic<bool> ok { true };
+						bands(ctx, s(5), s(6), s(3), s(4), [&](const tContext& c) {
+							if (!blit(c, source, s(1), s(2), s(3), s(4), s(5), s(6), w(7), w(8)))
+								ok = false;
+						});
+						if (!ok)
 							fail(tErrors::Unsupported);
 						break;
 					}
@@ -699,7 +738,16 @@ namespace dragon
 						tSurface src;
 						if (!source(ctx, src))
 							break;
-						if (!stretchBlit(ctx, src, s(1), s(2), s(3), s(4), s(5), s(6), s(7), s(8), w(9) & 0xFF, w(10), tSampler::from((w(9) >> 8) & eSampler::Mask)))
+						std::atomic<bool> ok { true };
+						auto stretch = [&](const tContext& c) {
+							if (!stretchBlit(c, src, s(1), s(2), s(3), s(4), s(5), s(6), s(7), s(8), w(9) & 0xFF, w(10), tSampler::from((w(9) >> 8) & eSampler::Mask)))
+								ok = false;
+						};
+						if (overlaps(src, ctx.target))
+							stretch(ctx);
+						else
+							bands(ctx, s(5), s(6), s(7), s(8), stretch);
+						if (!ok)
 							fail(tErrors::Unsupported);
 						break;
 					}
@@ -731,31 +779,50 @@ namespace dragon
 					case tCommands::Text:
 					{
 						tFont font;
-						if (m_font[0] == 0)
+						if (!currentFont(font))
+							break;
+						const u32 count = std::min(w(6), bytes - 28);
+						drawText(ctx, font, s(1), s(2), w(3), w(4), (flags & tFlags::NoBackground) != 0, s(5), m_command.data() + 28, count);
+						break;
+					}
+					case tCommands::TextGrid:
+					{
+						tFont font;
+						if (!currentFont(font))
+							break;
+						const u32 columns = w(2), rows = w(3), pitch = (w(4) == 0 ? w(2) * 4 : w(4));
+						if (columns == 0 || rows == 0)
+							break;
+						if (columns > MaxGridSide || rows > MaxGridSide || pitch < columns * 4)
 						{
-							font.cellWidth = m_builtinCellWidth;
-							font.cellHeight = m_builtinCellHeight;
-							font.sheet = { m_builtinFont.data(), m_builtinCellWidth * 16, m_builtinCellHeight * 16, static_cast<u32>(m_builtinCellWidth * 16), eFormat::Indexed8 };
-							if (m_builtinFont.size() < font.sheet.byteSize())
-								font.sheet.base = nullptr;
+							fail(tErrors::BadSurface);
+							break;
 						}
+						const u8* cells = access(w(1), pitch * (rows - 1) + columns * 4, false);
+						if (cells == nullptr)
+						{
+							fail(tErrors::NoAccess);
+							break;
+						}
+						u32 colors[256];
+						if (w(7) == 0)
+							palette(colors);
 						else
 						{
-							font.cellWidth = static_cast<i32>(std::min<u32>(m_font[1], 256));
-							font.cellHeight = static_cast<i32>(std::min<u32>(m_font[2], 256));
-							if (!resolve({ m_font[0], m_font[1] * 16, m_font[2] * 16, m_font[1] * 16, eFormat::Indexed8 }, font.sheet, false) && m_denied)
+							const u8* p = access(w(7), 256 * 4, false);
+							if (p == nullptr)
 							{
 								fail(tErrors::NoAccess);
 								break;
 							}
+							for (u32 i = 0; i < 256; i++)
+								colors[i] = get32(p + i * 4);
 						}
-						if (!font.valid())
-						{
-							fail(tErrors::BadFont);
-							break;
-						}
-						const u32 count = std::min(w(6), bytes - 28);
-						drawText(ctx, font, s(1), s(2), w(3), w(4), (flags & tFlags::NoBackground) != 0, s(5), m_command.data() + 28, count);
+						const bool transparent = (flags & tFlags::NoBackground) != 0;
+						const u32 firstRow = w(8) % rows;
+						bands(ctx, s(5), s(6), static_cast<i64>(columns) * font.cellWidth, static_cast<i64>(rows) * font.cellHeight, [&](const tContext& c) {
+							drawTextGrid(c, font, s(5), s(6), cells, columns, rows, pitch, firstRow, colors, transparent);
+						});
 						break;
 					}
 					default:
@@ -825,6 +892,54 @@ namespace dragon
 				if (keep)
 					cache = { desc, out, true };
 				return true;
+			}
+
+			bool GPU::currentFont(tFont& font)
+			{
+				if (m_font[0] == 0)
+				{
+					font.cellWidth = m_builtinCellWidth;
+					font.cellHeight = m_builtinCellHeight;
+					font.sheet = { m_builtinFont.data(), m_builtinCellWidth * 16, m_builtinCellHeight * 16, static_cast<u32>(m_builtinCellWidth * 16), eFormat::Indexed8 };
+					if (m_builtinFont.size() < font.sheet.byteSize())
+						font.sheet.base = nullptr;
+				}
+				else
+				{
+					font.cellWidth = static_cast<i32>(std::min<u32>(m_font[1], 256));
+					font.cellHeight = static_cast<i32>(std::min<u32>(m_font[2], 256));
+					if (!resolve({ m_font[0], m_font[1] * 16, m_font[2] * 16, m_font[1] * 16, eFormat::Indexed8 }, font.sheet, false) && m_denied)
+					{
+						fail(tErrors::NoAccess);
+						return false;
+					}
+				}
+				if (!font.valid())
+				{
+					fail(tErrors::BadFont);
+					return false;
+				}
+				return true;
+			}
+
+			void GPU::bands(const tContext& ctx, i64 x, i64 y, i64 w, i64 h, const std::function<void(const tContext&)>& draw)
+			{
+				const i64 x0 = std::max<i64>(x, ctx.clip.x0), x1 = std::min<i64>(x + std::max<i64>(w, 0), ctx.clip.x1);
+				const i64 y0 = std::max<i64>(y, ctx.clip.y0), y1 = std::min<i64>(y + std::max<i64>(h, 0), ctx.clip.y1);
+				const u32 workers = m_workers.count();
+				if (x0 >= x1 || y0 >= y1 || workers <= 1 || (x1 - x0) * (y1 - y0) < BandPixels || y1 - y0 < 2 * BandRows)
+				{
+					draw(ctx);
+					return;
+				}
+				const i64 rows = y1 - y0;
+				const u32 count = static_cast<u32>(std::min<i64>(workers, rows / BandRows));
+				m_workers.run(count, [&](u32 band, u32) {
+					tContext c = ctx;
+					c.clip.y0 = static_cast<i32>(y0 + rows * band / count);
+					c.clip.y1 = static_cast<i32>(y0 + rows * (band + 1) / count);
+					draw(c);
+				});
 			}
 
 			bool GPU::context(tContext& ctx, bool blend)

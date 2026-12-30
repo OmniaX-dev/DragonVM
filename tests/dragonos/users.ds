@@ -191,6 +191,9 @@ sub as_root() -> i32 {
 	std::wait(pid, code);
 	check_result(code, 1, "the child: uid and euid 1000, gid 1000, the group 2000, umask 022");
 	check(std::users::euid() == 0 and std::users::uid() == 0, "the caller is still root");
+	pid = spawn_as("/home/test/users.drx", "ids", 1000, 2000, true);
+	std::wait(pid, code);
+	check(pid > 0 and code == 1, "spawn_as with a Stdio: the same ids");
 
 	// The user's checks
 	check_result(run("/home/test/users.drx", "user", code), std::Ok, "the user's run");
@@ -204,24 +207,25 @@ sub as_root() -> i32 {
 	return 0;
 }
 
-// The kernel's SpawnAs (0x0112): path with one argument, as uid (and gid) with one other group.
-struct SpawnOptions {
-	var flags: u32;
+// std::spawn_as (the kernel's SpawnAs): path with one argument, as uid (and gid) with one other group;
+// with_io: through the Stdio overload (the caller's own fds).
+sub spawn_as(var path: string, var arg: string, var uid: u16, var group: u16, var with_io: bool = false) -> i32 {
 	var ids: std::Ids;
-};
-sub spawn_as(var path: string, var arg: string, var uid: u16, var group: u16) -> i32 {
-	var o: SpawnOptions;
-	std::memset(&o, 0, sizeof(SpawnOptions));
-	o.ids.uid = uid;
-	o.ids.gid = uid;
-	o.ids.euid = uid;
-	o.ids.egid = uid;
-	o.ids.umask = 0x12;
-	o.ids.group_count = 1;
-	o.ids.groups[0] = group;
-	var argv: u32[1];
-	argv[0] = cast<u32>(arg);
-	return std::syscall4(0x0112, cast<u32>(path), 1, cast<u32>(&argv[0]), cast<u32>(&o));
+	std::memset(&ids, 0, sizeof(std::Ids));
+	ids.uid = uid;
+	ids.gid = uid;
+	ids.euid = uid;
+	ids.egid = uid;
+	ids.umask = 0x12;
+	ids.group_count = 1;
+	ids.groups[0] = group;
+	var args: std::Vector<std::String>;
+	args.push(arg);
+	if (with_io) {
+		var io: std::Stdio;
+		return std::spawn_as(path, args, io, ids);
+	}
+	return std::spawn_as(path, args, ids);
 }
 // Runs a program with its stdout in a file; its exit code, or -1000 when it doesn't start.
 sub run_to(var path: string, var args: const ref std::Vector<std::String>, var file: string) -> i32 {

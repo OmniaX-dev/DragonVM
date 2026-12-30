@@ -219,4 +219,4 @@ struct SpawnOptions {
 
 `Spawn`, and the child starts with these ids instead of the caller's: real and effective, its umask and its groups. A setuid or setgid program still runs as its file's owner or group. The caller stays who it is: that's how [[login]] runs the user's shell and stays root, so that the user can't end it ([[Kill]]'s rule) and leave two programs at the keyboard. Unix does it with fork, a `setuid` in the child, then exec.
 
-Root only (`NotPermitted`); `BadAddress` for the options; `TooMany` with more than 8 groups; then Spawn's errors. The program is checked as the caller may run it. Since kernel 0.14.0: older kernels answer `NoSuchCall`. libstd has no wrapper yet: `std::syscall4(0x0112, ...)`, as login's `common/session.ds` does.
+Root only (`NotPermitted`); `BadAddress` for the options; `TooMany` with more than 8 groups; then Spawn's errors. The program is checked as the caller may run it. Since kernel 0.14.0: older kernels answer `NoSuchCall`. libstd: [[std::spawn_as]] (since libstd 0.14.0).

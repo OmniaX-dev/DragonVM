@@ -14,6 +14,8 @@ namespace gfx {
 
 	// A Pixels point.
 	inline sub point(var x: i32, var y: i32) -> u32 { return ((cast<u32>(x) & 0xFFFF) << 16) | (cast<u32>(y) & 0xFFFF); }
+	// A text_grid cell: the character, its foreground and background (palette numbers).
+	inline sub text_cell(var c: u8, var fg: u8, var bg: u8) -> u32 { return (cast<u32>(c) << 24) | (cast<u32>(fg) << 16) | (cast<u32>(bg) << 8); }
 
 	// A surface as SetTarget and SetSource say it: address, width, height, pitch, format.
 	sub surface_words(var s: const ref Surface, var out: u32*) {
@@ -473,6 +475,26 @@ namespace gfx {
 		// How wide text() draws chars characters.
 		readonly inline sub text_width(var chars: u32, var scale: u32 = 1) -> u32 { return chars * this->cell_width() * scale; }
 		readonly inline sub text_height(var scale: u32 = 1) -> u32 { return (this->m_font[0] == 0 ? FontHeight : this->m_font[2]) * scale; }
+		// A grid of text cells (a terminal's screen) in one command: columns x rows cells, a u32 each
+		// (text_cell: the character, its foreground and background as palette numbers), row by row,
+		// each a cell of the font, from x, y. first_row is the cells' row drawn at the top (the rows
+		// are a ring: a scroll is first_row + 1). The colors are the screen's palette's, or palette's
+		// (256 colors, 0xAARRGGBB). background: false, only the ink. The GPU reads cells (and palette)
+		// when it runs the list: they stay as they are until then (wait()). Fewer cells than
+		// columns x rows, or a palette of fewer than 256: nothing, and result() InvalidArgument.
+		sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
+			return this->grid(x, y, cells, columns, rows, 0, first_row, background);
+		}
+		sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
+			if (palette.size() < 256) {
+				this->m_result = std::SystemErrors.InvalidArgument;
+				return *this;
+			}
+			return this->grid(x, y, cells, columns, rows, cast<u32>(palette.data()), first_row, background);
+		}
+		// How wide and tall text_grid() draws columns x rows cells.
+		readonly inline sub grid_width(var columns: u32) -> u32 { return columns * this->cell_width(); }
+		readonly inline sub grid_height(var rows: u32) -> u32 { return rows * this->text_height(); }
 
 		// ---- To the GPU ----
 		// The list to the GPU: its fence (> 0), or an error (result() says it too).
@@ -654,6 +676,18 @@ namespace gfx {
 			this->put(this->m_font[0]); this->put(this->m_font[1]); this->put(this->m_font[2]);
 		}
 		priv readonly inline sub triangle_mode(var textured: bool) -> u32 { return textured ? (std::gpu::TriangleModes.Textured | this->m_sampler) : 0; }
+		priv sub grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: u32, var first_row: u32, var background: bool) -> ref Painter {
+			if (columns == 0 or rows == 0)
+				return *this;
+			if (columns > std::gpu::MaxGridSide or rows > std::gpu::MaxGridSide or cells.size() < columns * rows) {
+				this->m_result = std::SystemErrors.InvalidArgument;
+				return *this;
+			}
+			this->command(std::gpu::Commands.TextGrid, 9, background ? 0 : std::gpu::Flags.NoBackground);
+			this->put(cast<u32>(cells.data())); this->put(columns); this->put(rows); this->put(0);
+			this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(palette); this->put(first_row % rows);
+			return *this;
+		}
 		priv readonly inline sub cell_width() -> u32 { return this->m_font[0] == 0 ? FontWidth : this->m_font[1]; }
 	};
 }

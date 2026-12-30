@@ -127,6 +127,11 @@ namespace dragon
 			// Text: count characters, each a cell of the font, scale times its size. '\n' starts a new
 			// line at x. Without a background (transparent), only the ink is drawn.
 			void drawText(const tContext& ctx, const tFont& font, i32 x, i32 y, u32 foreground, u32 background, bool transparent, i32 scale, const u8* text, u32 count);
+			// TextGrid: columns x rows cells of 4 bytes (the character, the foreground and the background
+			// as palette numbers, 0), a cell of the font each, from x, y. The picture's row r is the cells'
+			// row (firstRow + r) % rows, pitch bytes apart (a text frame's ring). palette: 256 colors
+			// (ARGB32 targets; on Indexed8 the numbers are the colors). transparent: only the ink.
+			void drawTextGrid(const tContext& ctx, const tFont& font, i32 x, i32 y, const u8* cells, u32 columns, u32 rows, u32 pitch, u32 firstRow, const u32* palette, bool transparent);
 
 			// ---- Textures (Texture.cpp) ----
 			// How a surface is read between and past its texels: bit 0 bilinear (else nearest), bits 1-2

@@ -4506,7 +4506,7 @@ Four more registers say which GPU it is. They're read only, and they're 0 on a m
 | Offset | Name | | |
 |---|---|---|---|
 | `0xD0` | `Id` | R | `0x47505530`, "GPU0": there is a GPU, and the registers above are its |
-| `0xD4` | `Version` | R | 3: the commands below. 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
+| `0xD4` | `Version` | R | 4: the commands below. 3 had no `TextGrid` (`0x31`); 2 had no textures, triangles, depth or shaders (`0x0A` to `0x0D`, `0x19` to `0x1B`, `0x23`, `0x40`, `0x41`, the format `Depth16`); 1 had no contexts, lists or batches either (`0x07` to `0x09`, `0x18`, `0x22`, flag `Table`). A later version only adds |
 | `0xD8` | `MaxSize` | R | `width << 16 \| height`: the largest screen, `0x04000300` (1024 × 768) |
 | `0xDC` | `PreferredSize` | R | `width << 16 \| height`: the size the machine file asks for (`display.gpu.width` and `height`, 640 × 480 if it doesn't say) |
 
@@ -4591,6 +4591,7 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x22` | `BlitList` | 3 | address, count: that many `Blit`s, 8 words each: the source's entry in the surface table (`0xFFFF`: the current source) `\| mode << 16`, then sx, sy, width, height, dx, dy, key |
 | `0x23` | `StretchBlit` | 11 | sx, sy, sw, sh, dx, dy, dw, dh, mode `\| sampler << 8`, key: the source's rectangle made dw × dh, read through the [sampler](#vm-gpu/textures-triangles-and-depth). sw or sh below 0: flipped (from sx the other way) |
 | `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
+| `0x31` | `TextGrid` | 9 | cells, columns, rows, pitch (0: columns × 4), x, y, palette (0: `PaletteAddr`'s), first row: a grid of text cells (a terminal's screen), each a cell of the font, from x, y. A cell is 4 bytes in memory: the character, the foreground and the background (palette numbers; on an `Indexed8` target the numbers themselves), 0, as a [text frame's](#os-ioctl/dev-video) cell (`PresentFrame`). The rows are `pitch` bytes apart, and a ring: the picture's row r is the cells' row (first row + r) % rows. At most 4096 columns and rows; a pitch below a row, `BadSurface`; cells or a palette not in reach, `NoAccess` |
 | `0x40` | `Dispatch` | 4 | groups x, y, z: the compute shader, a lane for each of its groups' threads |
 | `0x41` | `DrawTriangles` | 5 | vertices, instances, index buffer (a slot of the buffer table; `0xFFFFFFFF`: none), its byte offset: the vertex and fragment shaders' triangles |
 
@@ -4605,7 +4606,7 @@ The pixels are those whose **centers** are inside the shape, the way 3D cards de
 | Flag | Name | |
 |---|---|---|
 | `0x01` | `Blend` | On an `ARGB32` target: colors with an A below 255 are mixed with what's there (`Fence`: the interrupt instead) |
-| `0x02` | `NoBackground` | `Text`: only the characters' ink; the background stays |
+| `0x02` | `NoBackground` | `Text`, `TextGrid`: only the characters' ink; the background stays |
 | `0x04` | `Table` | `SetTarget`, `SetSource`, `SetDepth`: 2 words, the second an entry of the surface table instead of the surface's words. An entry past the table: `BadIndex`, and nothing is drawn on it (or from it) until the next one |
 | `0x10` | `DepthTest` | `Triangle`, `TriangleList`, `DrawTriangles`: a pixel is drawn only where its z is at most the depth surface's there |
 | `0x20` | `DepthWrite` | ... and its z is written there |
@@ -4740,7 +4741,7 @@ The target must be `ARGB32` (`Unsupported`). Two pixels of one triangle are neve
 
 ### Where shaders run
 
-The GPU's shader threads share the groups of a `Dispatch`, the waves of vertices, and the bands of rows of a draw, then wait for all of them: the command is done when it's done everywhere. `display.gpu.shader_threads` in the [machine file](#vm-config/the-settings) says how many (0, the default: one for each of the host's cores, at most 16; 1: only the thread that runs the commands). The pixels are the same however many there are; only lanes that race (two writing one place, `atomadd`'s order) can see each other differently.
+The GPU's shader threads share the groups of a `Dispatch`, the waves of vertices, and the bands of rows of a draw, then wait for all of them: the command is done when it's done everywhere. They also share the rows of the large commands that don't need shaders (64 Ki pixels or more, since GPU version 4): `Clear`, `FillRect`, `FillEllipse`, `FillRectList` (when its rectangles cover 256 Ki pixels), `Blit` and `StretchBlit` from another surface (not from the target itself, which may overlap), and `TextGrid`, each thread a band of at least 16 rows with its own clip. `display.gpu.shader_threads` in the [machine file](#vm-config/the-settings) says how many (0, the default: one for each of the host's cores, at most 16; 1: only the thread that runs the commands). The pixels are the same however many there are; only lanes that race (two writing one place, `atomadd`'s order) can see each other differently.
 
 ### The assembler
 
@@ -6728,7 +6729,7 @@ What changes:
 - **What user code shares between threads** works with the CPU's atomics, which the kernel puts in the trampoline page: [threads](#os-threads/atomics).
 - **A panic** stops the other cores too.
 - **An interrupt in kernel mode isn't lost.** A handler that comes in kernel mode returns at once (the kernel isn't preempted), so the work it would do waits for the kernel's next look. `schedule()` runs with interrupts disabled until its `rti` (which then takes them in user mode, where their handlers do the work), and a GPU or VSync interrupt that came during a system call has its waiting threads woken at that call's end. Before kernel 0.14.0, a thread waiting for the GPU (`WaitDraw`) could stay asleep until the next tick: 10 ms for a draw of a fraction of one.
-- **The loops over the threads** stop at the highest thread slot ever taken, not at the 512 the table has: a scan of all of them is about a millisecond at 12 MHz, and `schedule()`, a pipe's read and write, and the GPU's and VSync's wakes each made some (since kernel 0.14.0).
+- **The loops over the threads** stop at the highest thread slot ever taken, not at the 512 the table has: a scan of all of them is about a millisecond at 12 MHz, and `schedule()`, a pipe's read and write, and the GPU's and VSync's wakes each made some (since kernel 0.14.0). A pipe's read and write look for waiting threads only when one may wait on it: each pipe counts them, and each look counts again those that still wait (since kernel 0.14.1).
 
 On a dragon1, or with one core, none of this costs anything: the lock and the swaps are skipped.
 </script>
@@ -7242,7 +7243,7 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x010F` | `SetGroups` | `u16` gids, how many (at most 8) | 0. Root only | `users::set_groups` |
 | `0x0110` | `SetUmask` | the mask | the old one | `users::set_umask` |
 | `0x0111` | `ProcessIds` | pid, `Ids*` | 0: another process's ids, as `GetIds` gives its own (anyone may look). Since kernel 0.13.0 | `users::process_ids` |
-| `0x0112` | `SpawnAs` | path, argc, argv, `SpawnOptions*` (`flags: u32`, then a `std::Ids`) | pid: `Spawn`, the child with those ids (real, effective, umask, groups; setuid still counts), the caller stays itself. Root only: [`login`](#os-users) runs the user's shell so, and stays root. Since kernel 0.14.0 | none yet: `syscall4(0x0112, ...)` |
+| `0x0112` | `SpawnAs` | path, argc, argv, `SpawnOptions*` (`flags: u32`, then a `std::Ids`) | pid: `Spawn`, the child with those ids (real, effective, umask, groups; setuid still counts), the caller stays itself. Root only: [`login`](#os-users) runs the user's shell so, and stays root. Since kernel 0.14.0 | `std::spawn_as` (libstd 0.14.0) |
 
 ::: Spawn's flags
 | Bits | `std::SpawnFlags` | |
@@ -10738,6 +10739,7 @@ std::wait(pid, code);
 |---|---|
 | `spawn(path, foreground)`, `spawn(path, args, foreground)` | Starts a program, and returns its pid at once |
 | `spawn(path, args, io, foreground)` | The same, with other descriptors for its [stdin, stdout and stderr](#os-tty): a `std::Stdio` with `in`, `out` and `err`. Files, `/dev/tty` and [pipes](#os-vfs/pipes) |
+| `spawn_as(path, args, ids, foreground)`, `spawn_as(path, args, io, ids, foreground)` | The same, the child as `ids` says (a `std::Ids`: real and effective uid and gid, umask, groups), the caller staying itself. Root only: [`login`](#os-users) runs the user's shell so. Since libstd 0.14.0, for kernel 0.14.0 |
 | A [`#!` script](#os-processes/scripts) as `path` | Starts the program its first line names, with the script's path before `args` |
 | `wait(pid)`, `wait(pid, code)` | Until it ends. −1: any child. Returns the pid |
 | `wait(pid, code, stopped)` | Also returns when it's [suspended](#os-jobs) |
@@ -11740,6 +11742,7 @@ Collects commands and sends them with `submit()`. Each sub returns the painter, 
 | `draw(surface, x, y, mode = Copy, key = 0)` | All of it |
 | `copy_rect(sx, sy, w, h, dx, dy)` | Within the target (a scroll) |
 | `text(x, y, str, fg, bg = 0, scale = 1, background = false)` | One line, the screen's font (11 × 26, `gfx::FontWidth`, `FontHeight`) or `font(sheet, cell_width, cell_height)`: an `Indexed8` sheet of 16 × 16 cells. `text_width(chars)`, `text_height()` |
+| `text_grid(x, y, cells, columns, rows, first_row = 0, background = true)`, `text_grid(x, y, cells, columns, rows, palette, …)` | A grid of text cells in one command (a terminal's screen): `cells` a `Vector<u32>` of `gfx::text_cell(c, fg, bg)` (palette numbers), row by row; the screen's palette or `palette`'s 256 colors; `first_row` the one at the top (the rows are a ring: a scroll). `grid_width(columns)`, `grid_height(rows)`. GPU version 4 |
 | `fill_rects(batch)`, `blits(batch)` | All of a `RectBatch`'s rectangles, all of a `SpriteBatch`'s copies: one command each. See [Batches](#lib-gfx/batches) |
 | `surfaces(table)`, `begin_at(i)`, `source_at(i)` | The `SurfaceTable` that numbers mean; its surface `i` as the target, as the source |
 | `stretch(sx, sy, sw, sh, dx, dy, dw, dh, sampler = 0, mode = Copy, key = 0)`, `draw_scaled(surface, x, y, w, h, sampler = 0, …)` | A rectangle of the source made dw × dh; `gfx::Sampler.Bilinear`: smooth. sw or sh below 0: flipped |

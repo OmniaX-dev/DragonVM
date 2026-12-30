@@ -1403,6 +1403,209 @@ static void test_config(void)
 	CHECK_EQ(off.gpu.readRegister(tRegisters::Fence), 0);
 }
 
+// blendOver, as it was before its opaque case: the exact formula, divided by the alpha.
+static u32 reference_blend(u32 src, u32 dst)
+{
+	const u32 sa = src >> 24;
+	if (sa == 255)
+		return src;
+	if (sa == 0)
+		return dst;
+	const u32 da = dst >> 24, dw = da * (255 - sa), oa = sa * 255 + dw;
+	if (oa == 0)
+		return 0;
+	u32 out = ((oa + 127) / 255) << 24;
+	for (u32 shift = 0; shift <= 16; shift += 8)
+	{
+		const u32 sc = (src >> shift) & 0xFF, dc = (dst >> shift) & 0xFF;
+		out |= std::min<u32>((sc * sa * 255 + dc * dw + oa / 2) / oa, 255) << shift;
+	}
+	return out;
+}
+
+static void test_blend_exact(void)
+{
+	g_test = "blend exact";
+	// Every alpha, every pair of channels (in each channel), onto an opaque pixel and others.
+	int wrong = 0;
+	for (u32 sa = 0; sa < 256; sa++)
+		for (u32 sc = 0; sc < 256; sc++)
+			for (u32 dc = 0; dc < 256; dc += (sa % 7 == 0 ? 1 : 5))
+			{
+				const u32 src = (sa << 24) | (sc << 16) | ((255 - sc) << 8) | (sc ^ 0x5A);
+				const u32 dst = 0xFF000000 | (dc << 16) | (((dc * 7) & 0xFF) << 8) | (255 - dc);
+				if (blendOver(src, dst) != reference_blend(src, dst))
+					wrong++;
+				const u32 half = (dst & 0x00FFFFFF) | (((dc * 3) & 0xFF) << 24);
+				if (blendOver(src, half) != reference_blend(src, half))
+					wrong++;
+			}
+	CHECK_EQ(wrong, 0);
+	// A blended fill: the same as blendOver pixel by pixel, on opaque and on transparent pixels.
+	Image img(64, 2, eFormat::ARGB32);
+	for (i32 x = 0; x < 64; x++)
+	{
+		put_argb(img, x, 0, 0xFF000000 | (x * 0x040302));
+		put_argb(img, x, 1, ((x * 4) << 24) | (x * 0x030201));
+	}
+	Image before = img;
+	before.surface.base = before.bytes.data();
+	tContext ctx = img.context();
+	ctx.blend = true;
+	fillRect(ctx, 0, 0, 64, 2, 0x9033CC77);
+	for (i32 y = 0; y < 2; y++)
+		for (i32 x = 0; x < 64; x++)
+			CHECK_EQ(img.at(x, y), reference_blend(0x9033CC77, before.at(x, y)));
+}
+
+// The GPU split in bands across its threads: the same pixels as one thread.
+static void draw_banded_scene(Machine& m, u32 frame, u32 window, u32 cells)
+{
+	m.gpu.writeRegister(tRegisters::PixelWidth, 1024);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 768);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
+	// A window of its own: a gradient with alpha.
+	for (u32 y = 0; y < 300; y++)
+		for (u32 x = 0; x < 400; x++)
+			m.put32(window + (y * 400 + x) * 4, ((x * 255 / 399) << 24) | (x << 14) | (y << 6) | (x ^ y));
+	// A text grid of 90 x 28, its rows a ring.
+	for (u32 i = 0; i < 90 * 28; i++)
+		m.put32(cells + i * 4, ((i % 3 == 0 ? 'A' : i % 3 == 1 ? 'B' : ' ') << 24) | ((i % 256) << 16) | (((i / 90) * 9 % 256) << 8));
+	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
+	m.command(tCommands::Clear, { 0xFF102030 });
+	m.command(tCommands::FillRect, { 10, 10, 900, 700, 0x80FF8040 }, tFlags::Blend);
+	m.command(tCommands::FillEllipse, { 100, 50, 800, 650, 0x6020FF20 }, tFlags::Blend);
+	m.command(tCommands::SetSource, { window, 400, 300, 0, eFormat::ARGB32 });
+	m.command(tCommands::Blit, { 0, 0, 400, 300, 300, 200, eBlit::Alpha, 0 });
+	m.command(tCommands::Blit, { 0, 0, 400, 300, static_cast<u32>(-50), 500, eBlit::Copy, 0 });
+	m.command(tCommands::StretchBlit, { 0, 0, 400, 300, 600, 0, 420, 700, eBlit::Alpha | (1u << 8), 0 });
+	m.command(tCommands::SetFont, { 0, 0, 0 });
+	m.command(tCommands::TextGrid, { cells, 90, 28, 0, 5, 3, 0, 7 });
+	m.command(tCommands::TextGrid, { cells, 90, 28, 0, 40, 300, 0, 0 }, tFlags::NoBackground);
+	// Within the screen, overlapping: one thread, as before.
+	m.command(tCommands::SetSource, { 0, 0, 0, 0, 0 });
+	m.command(tCommands::Blit, { 0, 0, 600, 600, 8, 8, eBlit::Copy, 0 });
+}
+
+static void test_bands(void)
+{
+	g_test = "bands";
+	const u32 frame = Machine::Base + 0x100000, window = Machine::Base + 0x10000, cells = Machine::Base + 0x80000;
+	std::vector<u8> pictures[2];
+	for (int threaded = 0; threaded < 2; threaded++)
+	{
+		Machine m;
+		m.ram.resize(8u << 20);
+		tConfig config;
+		config.shaderThreads = threaded ? 6 : 1;
+		m.gpu.configure(config);
+		m.gpu.writeRegister(tRegisters::RingAddr, m.ring);
+		m.gpu.writeRegister(tRegisters::RingSize, m.size);
+		draw_banded_scene(m, frame, window, cells);
+		CHECK(m.wait_idle());
+		CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+		pictures[threaded].assign(m.ram.begin() + (frame - Machine::Base), m.ram.begin() + (frame - Machine::Base) + 1024 * 768 * 4);
+	}
+	CHECK(pictures[0] == pictures[1]);
+	u32 changes = 0;
+	for (size_t i = 4 * 997; i < pictures[0].size(); i += 4 * 997)
+		changes += std::memcmp(&pictures[0][i], &pictures[0][i - 4 * 997], 4) != 0;
+	CHECK(changes > 100);		// (a scene, not one color)
+}
+
+static void test_text_grid(void)
+{
+	g_test = "text grid";
+	std::vector<u8> sheet = make_font();
+	tFont font { { sheet.data(), 48, 64, 48, eFormat::Indexed8 }, 3, 4 };
+	// 3 x 2 cells: A B space / B A A, colors 1..; the pitch with room after each row.
+	const u32 pitch = 16;
+	std::vector<u8> cells(pitch * 2, 0);
+	const u8 chars[6] = { 'A', 'B', ' ', 'B', 'A', 'A' };
+	for (u32 i = 0; i < 6; i++)
+	{
+		u8* c = &cells[(i / 3) * pitch + (i % 3) * 4];
+		c[0] = chars[i]; c[1] = static_cast<u8>(10 + i); c[2] = static_cast<u8>(20 + i);
+	}
+	u32 palette[256];
+	for (u32 i = 0; i < 256; i++)
+		palette[i] = 0xFF000000 | (i * 0x010101);
+	// Indexed8: the numbers themselves.
+	Image img(12, 10, eFormat::Indexed8);
+	tContext ctx = img.context();
+	drawTextGrid(ctx, font, 1, 1, cells.data(), 3, 2, pitch, 0, palette, false);
+	CHECK_EQ(img.count(10), 12);			// A: all ink
+	CHECK_EQ(img.count(20), 0);
+	CHECK_EQ(img.count(11), 4);				// B: the middle column
+	CHECK_EQ(img.count(21), 8);
+	CHECK_EQ(img.count(22), 12);			// space: all background
+	CHECK_EQ(img.count(13), 4);
+	CHECK_EQ(img.count(14) + img.count(15), 24);
+	CHECK_EQ(img.at(1, 1), 10);
+	CHECK_EQ(img.at(4, 1), 21);
+	CHECK_EQ(img.at(5, 1), 11);
+	CHECK_EQ(img.at(0, 0), 0);
+	CHECK_EQ(img.at(1, 5), 23);				// row 2's B: background, ink, background
+	CHECK_EQ(img.at(2, 5), 13);
+	// The ring: first row 1 puts B A A on top.
+	Image ring(12, 10, eFormat::Indexed8);
+	tContext rc = ring.context();
+	drawTextGrid(rc, font, 0, 0, cells.data(), 3, 2, pitch, 1, palette, false);
+	CHECK_EQ(ring.at(1, 0), 13);
+	CHECK_EQ(ring.at(0, 4), 10);
+	// ARGB32 through the palette; only the ink; a clip that cuts cells.
+	Image argb(12, 10, eFormat::ARGB32);
+	tContext ac = argb.context();
+	ac.setClip(2, 2, 6, 3);
+	drawTextGrid(ac, font, 1, 1, cells.data(), 3, 2, pitch, 0, palette, true);
+	CHECK_EQ(argb.at(2, 2), palette[10]);
+	CHECK_EQ(argb.at(1, 2), 0);				// (outside the clip)
+	CHECK_EQ(argb.at(4, 2), 0);				// B's background: not drawn
+	CHECK_EQ(argb.at(5, 2), palette[11]);
+	CHECK_EQ(argb.at(2, 5), 0);
+	CHECK_EQ(argb.at(5, 4), palette[11]);
+	CHECK_EQ(argb.at(8, 4), 0);
+	// Each of TextGrid's text cells with Text's characters: the same pixels.
+	Image a(12, 10, eFormat::Indexed8), b(12, 10, eFormat::Indexed8);
+	tContext a_ctx = a.context(), b_ctx = b.context();
+	drawTextGrid(a_ctx, font, 2, 1, cells.data(), 3, 2, pitch, 0, palette, false);
+	for (u32 i = 0; i < 6; i++)
+		drawText(b_ctx, font, 2 + (i % 3) * 3, 1 + (i / 3) * 4, 10 + i, 20 + i, false, 1, &chars[i], 1);
+	CHECK(a.bytes == b.bytes);
+
+	// From the ring: the font and the palette, and what it refuses.
+	Machine m;
+	const u32 frame = Machine::Base + 0x10000, grid = Machine::Base + 0x20000, colors = Machine::Base + 0x21000;
+	m.gpu.writeRegister(tRegisters::PixelWidth, 16);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 16);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
+	for (u32 i = 0; i < 256; i++)
+		m.put32(colors + i * 4, 0xFF000000 | (i << 8));
+	m.put32(grid, ('A' << 24) | (3 << 16) | (4 << 8));
+	m.put32(grid + 4, ('B' << 24) | (5 << 16) | (6 << 8));
+	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
+	m.command(tCommands::TextGrid, { grid, 2, 1, 0, 0, 0, colors, 0 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	CHECK_EQ(m.get32(frame), 0xFF000300);
+	CHECK_EQ(m.get32(frame + 3 * 4), 0xFF000600);
+	CHECK_EQ(m.get32(frame + 4 * 4), 0xFF000500);
+	m.command(tCommands::TextGrid, { grid, 1, 1, 0, 8, 8, 0, 0 });		// the screen's palette
+	CHECK_EQ(m.get32(frame + (8 * 16 + 8) * 4), defaultPalette()[3]);
+	m.command(tCommands::TextGrid, { grid, 2, 1, 4, 0, 0, 0, 0 });		// a pitch below a row
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadSurface);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::TextGrid, { 0x100, 2, 1, 0, 0, 0, 0, 0 });		// cells not in RAM
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::NoAccess);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::TextGrid, { grid, 2, 1, 0, 0, 0, 0x100, 0 });	// the palette not in RAM
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::NoAccess);
+	m.gpu.writeRegister(tRegisters::Status, 0);
+	m.command(tCommands::TextGrid, { grid, 2, 1, 0, 0, 0, 0 });			// a word short
+	CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::TooShort);
+}
+
 static void test_speed(void)
 {
 	g_test = "speed";
@@ -1440,6 +1643,9 @@ int main(void)
 	test_shader_isa();
 	test_shader_commands();
 	test_config();
+	test_blend_exact();
+	test_bands();
+	test_text_grid();
 	test_speed();
 	if (g_failures == 0)
 		std::printf("gpu_test: all %d checks passed\n", g_checks);

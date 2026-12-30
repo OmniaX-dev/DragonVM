@@ -365,6 +365,36 @@ See [[gfx::Painter::text]].
 
 See [[gfx::Painter::text]].
 
+@ gfx::Painter::text_grid: A grid of text cells, a terminal's screen
+
+```ds
+sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var first_row: u32 = 0, var background: bool = true) -> ref Painter
+sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
+readonly inline sub grid_width(var columns: u32) -> u32
+readonly inline sub grid_height(var rows: u32) -> u32
+```
+
+`columns` x `rows` cells in one command (the GPU's `TextGrid`, [[std::gpu]]), each a cell of the font, from `x`, `y` (the top left). `cells` has a `u32` a cell, row by row ([[gfx::text_cell]]: the character, its foreground and its background, as palette numbers). The colors are the screen's palette's, or `palette`'s (256 colors, `0xAARRGGBB`); on an `Indexed8` target the numbers are the colors. `first_row` is the cells' row drawn at the top: the rows are a ring, so a scroll by one line is `first_row + 1` and the new line written over the old top row, without moving the others. `background`: false, only the ink.
+
+```ds
+var cells: std::Vector<u32>;
+cells.resize(80 * 25);
+for (var i: u32 = 0; i < 80 * 25; i++)
+    cells[i] = gfx::text_cell(' ', 2, 12);       // white on dark blue
+cells[0] = gfx::text_cell('$', 11, 12);
+painter.text_grid(8, 8, cells, 80, 25).wait();
+```
+
+The GPU reads `cells` (and `palette`) when it runs the list: they stay as they are until then ([[gfx::Painter::wait]]). Fewer cells than `columns` x `rows`, more than 4096 of either (`std::gpu::MaxGridSide`), or a palette of fewer than 256 colors draws nothing, and [[gfx::Painter::result]] is `InvalidArgument`. For the CPU it's one command, about what one `text()` costs, where a `text()` for each cell is about 375 cycles each: 80 x 24 cells in their own colors, 53 ms a frame at 12 MHz that way ([[compbench]]). The GPU draws them in bands of rows on its threads (80 x 24: about 0.15 ms). It needs a GPU of version 4 ([[std::gpu]] `Version`): an older one refuses it (`UnknownCommand`, from `wait()`). `grid_width` and `grid_height`: how much of the screen `columns` x `rows` cells cover.
+
+@ gfx::Painter::grid_width: How wide text_grid() draws
+
+See [[gfx::Painter::text_grid]].
+
+@ gfx::Painter::grid_height: How tall text_grid() draws
+
+See [[gfx::Painter::text_grid]].
+
 # To the GPU
 
 @ gfx::Painter::submit: The list to the GPU
@@ -402,6 +432,14 @@ inline sub point(var x: i32, var y: i32) -> u32
 ```
 
 `(x << 16) | y`, 16 bits each.
+
+@ gfx::text_cell: A text_grid() cell
+
+```ds
+inline sub text_cell(var c: u8, var fg: u8, var bg: u8) -> u32
+```
+
+`(c << 24) | (fg << 16) | (bg << 8)`: the character, its foreground and its background, as palette numbers ([[gfx::Painter::text_grid]]). The same 4 bytes as a text frame's cell ([[std::video::Frame]]).
 
 @ gfx::surface_words: A surface as SetTarget and SetSource say it
 

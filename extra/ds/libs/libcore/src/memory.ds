@@ -1,4 +1,4 @@
-// memory.ds - memcpy, memset, memcmp: plain loads and stores (no devices, no privileged
+// memory.ds - memcpy, memmove, memset, memcmp: plain loads and stores (no devices, no privileged
 // instructions), so they work in any mode (in user mode, on the memory the process may access).
 
 namespace std {
@@ -78,20 +78,69 @@ namespace std {
 	}
 
 	// Copies size bytes from src to dst, which may overlap in any way (the bytes end up as they
-	// were in src): memcpy when dst is below src or they don't overlap, otherwise backward, a word
-	// at a time while it can.
+	// were in src): memcpy when dst is below src or they don't overlap, otherwise backward from the
+	// end: 8 words per round, then a word at a time, the first 0 - 3 bytes one by one. Backward,
+	// each step reads before it writes, and writes only at or above what it read: never the bytes
+	// still to be read, whatever the distance (1 byte too), so it always takes the rounds.
 	sub memmove(var dst: void*, var src: const void*, var size: u32) -> void* {
 		var d: u8* = cast<u8*>(dst);
 		var s: u8* = cast<u8*>(src);
 		if (d <= s or d >= s + size)
 			return memcpy(dst, src, size);
-		while (size >= 4 and cast<u32>(d) - cast<u32>(s) >= 4) {
-			size -= 4;
-			*cast<u32*>(d + size) = *cast<u32*>(s + size);
+		var de: u8* = d + size;			// (the ends: the copy goes down from them)
+		var se: u8* = s + size;
+		var rounds: u32 = size / 32;
+		var words: u32 = (size % 32) / 4;
+		var bytes: u32 = size % 4;
+		if (rounds > 0) {
+			low {
+				mov R1, $se
+				mov R2, $de
+				mov R3, $rounds
+			__mem_memmove_loop8:
+				subip R1, 0x00000020
+				subip R2, 0x00000020
+				movo R4, *R1, 0x00
+				movo R5, *R1, 0x04
+				movo R6, *R1, 0x08
+				movo R7, *R1, 0x0C
+				movo R8, *R1, 0x10
+				movo R9, *R1, 0x14
+				movo R10, *R1, 0x18
+				movo R11, *R1, 0x1C
+				omov *R2, R4, 0x00
+				omov *R2, R5, 0x04
+				omov *R2, R6, 0x08
+				omov *R2, R7, 0x0C
+				omov *R2, R8, 0x10
+				omov *R2, R9, 0x14
+				omov *R2, R10, 0x18
+				omov *R2, R11, 0x1C
+				dec R3
+				mov ACC, R3
+				jne $__mem_memmove_loop8, 0x00000000
+			}
+			de = de - rounds * 32;
+			se = se - rounds * 32;
 		}
-		while (size > 0) {
-			size--;
-			d[size] = s[size];
+		if (words > 0) {
+			low {
+				mov R1, $se
+				mov R2, $de
+				mov R3, $words
+			__mem_memmove_loop:
+				subip R1, 0x00000004
+				subip R2, 0x00000004
+				mov R4, *R1
+				mov *R2, R4
+				dec R3
+				mov ACC, R3
+				jne $__mem_memmove_loop, 0x00000000
+			}
+		}
+		while (bytes > 0) {
+			bytes--;
+			d[bytes] = s[bytes];
 		}
 		return dst;
 	}

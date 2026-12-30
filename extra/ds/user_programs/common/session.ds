@@ -36,35 +36,21 @@ namespace session {
 			std::fs::set_cwd("/");
 	}
 
-	// The kernel's SpawnAs (0x0112, kernel 0.14.0; libstd has no wrapper yet): Spawn, the child with these
-	// ids. Root only.
-	const SPAWN_AS: u32 = 0x0112;
-	struct SpawnOptions {
-		var flags: u32;
-		var ids: std::Ids;
-	};
 	// program with args in the foreground, as user (its groups too), while this process stays who it is
-	// (root: login). Its pid, or an error (NoSuchCall: a kernel before 0.14.0).
+	// (root: login): std::spawn_as. Its pid, or an error (NoSuchCall: a kernel before 0.14.0).
 	sub spawn_as(var program: const ref std::String, var args: const ref std::Vector<std::String>, var user: const ref std::users::User) -> i32 {
 		var groups: std::Vector<u32>;
 		groups_of(user, groups);
-		var o: SpawnOptions;
-		std::memset(&o, 0, sizeof(SpawnOptions));
-		o.flags = std::SpawnFlags.Foreground;
-		o.ids.uid = cast<u16>(user.uid);
-		o.ids.gid = cast<u16>(user.gid);
-		o.ids.euid = cast<u16>(user.uid);
-		o.ids.egid = cast<u16>(user.gid);
-		var mine: std::Ids;
-		std::users::ids(mine);
-		o.ids.umask = mine.umask;
-		o.ids.group_count = cast<u16>(groups.size());
+		var ids: std::Ids;
+		std::users::ids(ids);							// (its umask)
+		ids.uid = cast<u16>(user.uid);
+		ids.gid = cast<u16>(user.gid);
+		ids.euid = cast<u16>(user.uid);
+		ids.egid = cast<u16>(user.gid);
+		ids.group_count = cast<u16>(groups.size());
 		for (var i: u32 = 0; i < groups.size(); i++)
-			o.ids.groups[i] = cast<u16>(groups[i]);
-		var argv: std::Vector<u32>;
-		for (const ref a in args)
-			argv.push(cast<u32>(a.c_str()));
-		return std::syscall4(SPAWN_AS, cast<u32>(program.c_str()), args.size(), argv.empty() ? 0 : cast<u32>(argv.data()), cast<u32>(&o));
+			ids.groups[i] = cast<u16>(groups[i]);
+		return std::spawn_as(program, args, ids, true);
 	}
 
 	// name as a path: as it is if it has a '/', else the first directory of $PATH that has it (NotFound).

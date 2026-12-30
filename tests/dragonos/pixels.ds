@@ -371,6 +371,49 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	if (each >= 6)
 		std::out.print("     ").print(each).println(" ms each");
 	big.destroy();
+
+	// 9. TextGrid (GPU version 4): a grid of cells in one command, the same pixels as a text() a cell
+	var cw: i32 = cast<i32>(gfx::FontWidth);
+	var ch: i32 = cast<i32>(gfx::FontHeight);
+	var one: gfx::Surface;
+	var each_cell: gfx::Surface;
+	check(one.create(4 * gfx::FontWidth, 3 * gfx::FontHeight) == std::Ok and each_cell.create(4 * gfx::FontWidth, 3 * gfx::FontHeight) == std::Ok, "two 4 x 3 cell surfaces");
+	var grid_colors: std::Vector<u32>;
+	for (var i: u32 = 0; i < 256; i++)
+		grid_colors.push(0xFF000000 | (i * 0x01030507 & 0xFFFFFF));
+	var cells: std::Vector<u32>;
+	var text: string = "Ab1 x#~ Q.:9";
+	for (var i: u32 = 0; i < 12; i++)
+		cells.push(gfx::text_cell(text[i], cast<u8>(40 + i), cast<u8>(100 + i * 3)));
+	p.begin(one).clear(gfx::Colors.Black).text_grid(0, 0, cells, 4, 3, grid_colors).wait();
+	p.begin(each_cell).clear(gfx::Colors.Black);
+	for (var i: u32 = 0; i < 12; i++) {
+		var str: std::String;
+		str.addChar(text[i]);
+		p.text(cast<i32>(i % 4) * cw, cast<i32>(i / 4) * ch, str, grid_colors[40 + i], grid_colors[100 + i * 3], 1, true);
+	}
+	p.wait();
+	var same: bool = true;
+	for (var y: i32 = 0; y < 3 * ch; y++)
+		for (var x: i32 = 0; x < 4 * cw; x++)
+			if (one.get_pixel(x, y) != each_cell.get_pixel(x, y))
+				same = false;
+	check(same and p.result() == std::Ok, "TextGrid with a palette: the same pixels as a text() for each cell");
+	p.begin(one).clear(gfx::Colors.Black).text_grid(0, 0, cells, 4, 3, grid_colors, 1).wait();
+	check(one.get_pixel(1, 1) == each_cell.get_pixel(1, 1 + ch) and one.get_pixel(1, 2 * ch + 1) == each_cell.get_pixel(1, 1), "TextGrid: the first row moved (the rows a ring)");
+	p.begin(one).clear(gfx::Colors.Black).text_grid(cw, 0, cells, 1, 1, grid_colors, 0, false).wait();
+	check(one.get_pixel(cw + 1, 1) == gfx::Colors.Black and count(one, grid_colors[40]) > 10 and count(one, grid_colors[100]) == 0, "TextGrid without the background: only the ink");
+	cells[0] = gfx::text_cell(' ', 2, 3);
+	p.begin(one).clear(gfx::Colors.Black).text_grid(0, 0, cells, 1, 1).wait();
+	check(count(one, 0xFFBE2633) == gfx::FontWidth * gfx::FontHeight, "TextGrid: the screen's palette (3: red)");
+	var refused: bool = p.begin(one).text_grid(0, 0, cells, 4, 4).result() == std::SystemErrors.InvalidArgument;
+	grid_colors.resize(255);
+	var cleared: bool = p.clear(gfx::Colors.Black).wait() == std::Ok and p.result() == std::Ok;
+	var short_palette: bool = cleared and p.text_grid(0, 0, cells, 4, 3, grid_colors).result() == std::SystemErrors.InvalidArgument;
+	check(refused and short_palette, "text_grid: fewer cells, a short palette: InvalidArgument");
+	p.wait();
+	one.destroy();
+	each_cell.destroy();
 	sprite.destroy();
 	s.destroy();
 
