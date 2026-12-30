@@ -2,7 +2,7 @@ name: terminal
 section: programs
 summary: The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
 aliases: terminal-emulator, tabs
-see: blaze, wingsh, consoles, /dev/tty, std::terminal, font-hack
+see: blaze, terminal-config, wingsh, consoles, /dev/tty, std::terminal, font-hack
 ---
 
 # Synopsis
@@ -16,7 +16,7 @@ A window of [[blaze]]'s with a shell in it: your shell (`$SHELL`, else the one `
 | Option | |
 |---|---|
 | `-e <program> [<argument>...]` | the first tab runs this instead of the shell (a name without `/` is in `/bin`); the rest of the line is its arguments. New tabs run the shell |
-| `-s <columns>x<rows>` | the window's size in characters (80 x 24 if not given) |
+| `-s <columns>x<rows>` | the window's size in characters (else the settings': 110 x 30, [[terminal-config]]) |
 | `-v` | its version |
 
 From Blaze: the dock, the search (Alt+Space, "terminal"), or `blaze -e terminal`. The tab ends when everything in it has ended (`exit`), the window with its last tab, the program with its last window.

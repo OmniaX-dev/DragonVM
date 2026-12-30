@@ -1796,6 +1796,16 @@ static void test_glyph_grid(void)
 	CHECK_EQ(img.at(2, 4), 7);
 	CHECK_EQ(img.count(7), 3);
 	CHECK_EQ(img.count(9), 27);
+	// A character below 32 (code page 437's symbols) is drawn when the font has it: here the font
+	// starts at 1, so 1 is A's glyph; 0 and the space are never drawn
+	gf.first = 1;
+	const u8 low[8] = { 1, 7, 9, 0, 0, 7, 9, 0 };
+	Image lowImg(10, 6, eFormat::Indexed8);
+	tContext lowCtx = lowImg.context();
+	drawGlyphGrid(lowCtx, gf, 0, 0, 5, 6, 6, low, 2, 1, 8, 0, defaultPalette(), false);
+	CHECK_EQ(lowImg.at(1, 4), 7);
+	CHECK_EQ(lowImg.count(7), 3);
+	CHECK_EQ(lowImg.count(9), 57);
 	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 6u);
 }
 

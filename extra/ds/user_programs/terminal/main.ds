@@ -4,12 +4,16 @@
 // the window's size, and a history the wheel scrolls through.
 //
 //     terminal [-e <program> [<argument>...]] [-s <columns>x<rows>]
+//
+// Its settings (man terminal-config): /share/terminal/terminal.cfg, then the user's
+// ~/config/terminal/terminal.cfg over it a line at a time; "key: value" lines, # a comment.
+//     size: <columns>x<rows>      a new window's (-s goes over it)
 #import("libstd")
 #import("libgfx")
 #import("libblaze")
 #include(session.ds)
 
-const VERSION: string = "0.1.0";
+const VERSION: string = "0.2.0";
 const PAD: i32 = 6;							// around the text
 const TAB_H: i32 = 30;						// the tab bar (with two tabs or more)
 const TAB_MAX_W: i32 = 220;
@@ -550,6 +554,55 @@ sub look_at_consoles() {
 	}
 }
 
+// "<columns>x<rows>" (at least 20 x 4): false if it isn't one.
+sub parse_size(var value: const ref std::String, var columns: ref u32, var rows: ref u32) -> bool {
+	var x: i32 = value.indexOf('x');
+	if (x <= 0)
+		return false;
+	var c: std::String = value;
+	c.substr(0, x).trim();
+	var r: std::String = value;
+	r.substr(cast<u32>(x) + 1).trim();
+	if (not c.isInt() or not r.isInt() or c.toInt() < 20 or r.toInt() < 4 or c.toInt() > 1000 or r.toInt() > 1000)
+		return false;
+	columns = cast<u32>(c.toInt());
+	rows = cast<u32>(r.toInt());
+	return true;
+}
+// The settings of the file at path, if there is one (what isn't a setting: said, and left out).
+sub read_settings(var path: const ref std::String, var columns: ref u32, var rows: ref u32) {
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(path, lines) < 0)
+		return;
+	for (var i: u32 = 0; i < lines.size(); i++) {
+		var text: std::String = lines[i];
+		text.trim();
+		if (text.empty() or text.startsWith("#"))
+			continue;
+		var colon: i32 = text.indexOf(':');
+		var key: std::String = text;
+		var value: std::String = text;
+		if (colon > 0) {
+			key.substr(0, colon).trim();
+			value.substr(cast<u32>(colon) + 1).trim();
+		}
+		if (colon <= 0 or key != "size" or not parse_size(value, columns, rows))
+			std::err.print("terminal: ").print(path).print(":").print(i + 1).println(": no such setting, or not its kind of value");
+	}
+}
+// /share/terminal/terminal.cfg, then ~/config/terminal/terminal.cfg ($HOME/config/terminal).
+sub load_settings(var columns: ref u32, var rows: ref u32) {
+	var shared: std::String = "/share/terminal/terminal.cfg";
+	read_settings(shared, columns, rows);
+	var home: std::String;
+	if (not std::env::get("HOME", home) or home.empty())
+		home = "/";
+	if (not home.endsWith("/"))
+		home.add("/");
+	home.add("config/terminal/terminal.cfg");
+	read_settings(home, columns, rows);
+}
+
 sub usage() -> i32 {
 	std::err.println("usage: terminal [-e <program> [<argument>...]] [-s <columns>x<rows>]");
 	return 2;
@@ -568,9 +621,10 @@ sub shell() -> std::String {
 }
 
 sub main(var argc: u32, var argv: u8**) -> i32 {
-	var columns: u32 = 80;
+	var columns: u32 = 80;					// (if no settings say otherwise)
 	var rows: u32 = 24;
 	g_program = shell();
+	var sized: bool = false;
 	for (var i: u32 = 0; i < argc; i++) {
 		var arg: std::String = argv[i];
 		if (arg == "-v") {
@@ -591,21 +645,15 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		}
 		else if (arg == "-s" and i + 1 < argc) {
 			var value: std::String = argv[++i];
-			var x: i32 = value.indexOf('x');
-			if (x <= 0)
+			if (not parse_size(value, columns, rows))
 				return usage();
-			var c: std::String = value;
-			c.substr(0, x);
-			var r: std::String = value;
-			r.substr(cast<u32>(x) + 1);
-			if (not c.isInt() or not r.isInt() or c.toInt() < 20 or r.toInt() < 4)
-				return usage();
-			columns = cast<u32>(c.toInt());
-			rows = cast<u32>(r.toInt());
+			sized = true;
 		}
 		else
 			return usage();
 	}
+	if (not sized)
+		load_settings(columns, rows);
 	if (g_ui.load_named("inter", 13) != std::Ok) {
 		std::err.println("terminal: no fonts in /share/fonts (arc -i font-inter)");
 		return 1;

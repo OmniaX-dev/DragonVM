@@ -97,8 +97,9 @@ execute_process(COMMAND ${DTOOLS} part-uid ${IMAGE} ${PARTITION} OUTPUT_VARIABLE
 if(FAILED OR UID STREQUAL "")
 	message(FATAL_ERROR "${IMAGE}: partition ${PARTITION} has no uid")
 endif()
-# Where they were in the menu, and the system's name there. (No lists here: CMake doesn't split at a ; in [ ].)
-set(LINE "@entry \\[ DRX, ${UID}, \"([^\"\n]*)\", /boot/kernels/[^\n]*\n")
+# Where they were in the menu, and the system's name there: the entries without arguments (one with
+# them, "(desktop)" with session=/bin/blaze, stays). (No lists here: CMake doesn't split at a ; in [ ].)
+set(LINE "@entry \\[ DRX, ${UID}, \"([^\"\n]*)\", /boot/kernels/[^,\n]* \\]\n")
 set(NAME DragonOS)
 if(MENU MATCHES "${LINE}")
 	set(NAME "${CMAKE_MATCH_1}")

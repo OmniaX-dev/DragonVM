@@ -545,6 +545,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/user_programs/blaze/settings ${OUT}/blaze/settings
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/blaze/settings/blaze.cfg /share/blaze/blaze.cfg
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/blaze/settings/dock.cfg /share/blaze/dock.cfg
+		# The terminal's settings, the system's (terminal.cfg; the user's in ~/config/terminal goes over it).
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/terminal/settings
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/user_programs/terminal/settings ${OUT}/terminal/settings
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/terminal
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/terminal/settings/terminal.cfg /share/terminal/terminal.cfg
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
 		${MAN_STEPS}

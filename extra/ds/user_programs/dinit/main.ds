@@ -1,6 +1,10 @@
 // dinit: the first process. It finishes what arc left, mounts /etc/fstab's disks, and then runs login
 // (as root: it becomes the user), the first time with --auto (/etc/login.cfg's AUTOLOGIN), and again
 // each time it ends (logged out: login asks).
+//
+// The kernel's argument session=<program> (/etc/cmdline, or Drake's menu entry: /dev/cmdline) is what
+// the user gets instead of their shell, e.g. session=/bin/blaze: the desktop. dinit gives it to login
+// (--session); without login, it runs it itself.
 #import("libstd")
 
 // What runs on the screen. Without it: wingsh, as root (a system from before login).
@@ -18,6 +22,27 @@ sub run(var program: const ref std::String, var argument: const ref std::String)
 	}
 	var code: i32 = 0;
 	std::wait(pid, code);
+}
+
+// The kernel's argument name=value (the last one, if it's there twice): "" without it.
+sub kernel_arg(var name: string) -> std::String {
+	var lines: std::Vector<std::String>;
+	var found: std::String;
+	if (std::fs::read_lines("/dev/cmdline", lines) < 0 or lines.empty())
+		return found;
+	var line: std::String = lines[0];
+	var prefix: std::String = name;
+	prefix.add("=");
+	var tokens: std::String::Tokens = line.tokenize(" ");
+	while (tokens.hasNext()) {
+		var word: std::String = tokens.next();
+		word.trim();
+		if (word.startsWith(prefix.c_str())) {
+			found = word;
+			found.substr(prefix.len());
+		}
+	}
+	return found;
 }
 
 // A text for whoever sits there, if the system has one (the live image does).
@@ -41,14 +66,28 @@ sub main() -> i32 {
 	std::fs::set_cwd("/");
 	welcome();
 
+	var session: std::String = kernel_arg("session");
+	if (not session.empty() and not std::fs::is_file(session)) {
+		std::err.print("dinit: session=").print(session).println(": no such program (the shell instead)");
+		session.clear();
+	}
 	var first: bool = true;
 	while (true) {
 		var args: std::Vector<std::String>;
 		var program: std::String(PROGRAM);
-		if (not std::fs::exists(program))
+		if (not std::fs::exists(program)) {
 			program = FALLBACK;
-		else if (first)
-			args.push("--auto");
+			if (not session.empty())
+				program = session;
+		}
+		else {
+			if (first)
+				args.push("--auto");
+			if (not session.empty()) {
+				args.push("--session");
+				args.push(session);
+			}
+		}
 		first = false;
 		var pid: i32 = std::spawn(program, args, true);
 		if (pid < 0) {

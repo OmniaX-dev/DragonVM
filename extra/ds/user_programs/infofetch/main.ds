@@ -46,7 +46,7 @@ sub draw_line(var info: const ref Info, var line: const ref Line, var last: bool
 	var glyphs: std::String;
 	if (line.kind == LineKinds.Item)
 		glyphs.addChar(last ? std::data::ASCII.BoxUpRight : std::data::ASCII.BoxVerticalRight);
-	glyphs.addChar(line.icon).add(" ");
+	glyphs.addChar(DOT).add(" ");
 	std::out.fg(line.color).print(glyphs).print(line.key).print(" ").fg(std::video::Colors.White).print(value);
 }
 // Is lines[i] the last item of its group?

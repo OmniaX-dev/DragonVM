@@ -3,7 +3,7 @@
 # (the MIT License and the Bitstream Vera License: LICENSE.txt, installed with them); with nothing to build,
 # the binary package is its own source (source: no). When the fonts are made again, raise the number after the "-".
 package: font-hack
-version: 3.3.0-1
+version: 3.3.0-2
 summary: Hack, a monospaced typeface for source code, as libgfx's smooth fonts (Regular 11, 13, 15): the terminal's
 install: font-hack/fonts/hack-11.dft -> /share/fonts/hack-11.dft
 install: font-hack/fonts/hack-13.dft -> /share/fonts/hack-13.dft

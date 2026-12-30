@@ -2,7 +2,7 @@ name: dinit
 section: programs
 summary: The first process: mounts the disks and starts login
 aliases: init
-see: login, mount, arc
+see: login, mount, arc, boot, drake
 ---
 
 # What it does
@@ -15,7 +15,9 @@ The kernel starts `/boot/dinit` as process 1, as root. It:
 4. mounts what is in `/etc/fstab` (`mount -a`);
 5. starts [[login]] in the foreground: the first time with `--auto`, which logs in `/etc/login.cfg`'s `AUTOLOGIN` user without asking. When login ends (its user typed `exit`), it starts another, which asks.
 
-If login is suspended, dinit lets it go on at once: there's nothing else to go back to. Without `/bin/login`, it starts the shell instead, as root.
+The kernel's argument `session=<program>` ([[etc#cmdline]]) is what the user gets instead of their shell: dinit gives it to login (`--session`), and `session=/bin/blaze` starts the desktop ([[blaze]]). Drake's menu has an entry for it, "(desktop)", when the system has Blaze ([[drake]]); in `/etc/cmdline` it's the default for every entry. A `session=` that isn't a program is said, and the shell it is.
+
+If login is suspended, dinit lets it go on at once: there's nothing else to go back to. Without `/bin/login`, it starts the session's program or the shell instead, as root.
 
 dinit must not end: it's the parent of every process that lost its own, and the kernel panics without it.
 

@@ -4594,7 +4594,7 @@ A command is words. The first is the header: bits 0 to 7 the command, 8 to 15 th
 | `0x30` | `Text` | 7 and more | x, y, foreground, background, scale (1 to 16), count, then the characters, 4 to a word in memory order (a string's bytes copied as they are). Each byte is its cell of the font: a line break is only a character |
 | `0x31` | `TextGrid` | 9 | cells, columns, rows, pitch (0: columns × 4), x, y, palette (0: `PaletteAddr`'s), first row: a grid of text cells (a terminal's screen), each a cell of the font, from x, y. A cell is 4 bytes in memory: the character, the foreground and the background (palette numbers; on an `Indexed8` target the numbers themselves), 0, as a [text frame's](#os-ioctl/dev-video) cell (`PresentFrame`). The rows are `pitch` bytes apart, and a ring: the picture's row r is the cells' row (first row + r) % rows. At most 4096 columns and rows; a pitch below a row, `BadSurface`; cells or a palette not in reach, `NoAccess` |
 | `0x32` | `GlyphRun` | 6 and more | font, x, y (the baseline), color, count, then the characters (4 to a word, as `Text`'s): smooth text in a font of the program's, its glyphs blended by their coverage. `font` is the address of a font block (a `.dft` file as it is: `dtools font` makes them). On `Indexed8`: the color's number where a glyph covers half or more. A block that isn't one (its magic, version, sizes), `BadFont`; not in reach, `NoAccess` |
-| `0x33` | `GlyphGrid` | 12 | font, cells, columns, rows, pitch, x, y, palette, first row, cell width, cell height: a `TextGrid` in a font block's glyphs (a terminal's screen in a smooth font). Each cell is cell width x cell height pixels (1 to 255): its background (not with `NoBackground`), then its character's glyph blended in its foreground, kept within the cell, the baseline at the font's ascent (and half of what the cell is taller than the font's line). The cells, pitch, palette and ring are `TextGrid`'s. Bad sizes, `BadSurface`; not a font, `BadFont`; not in reach, `NoAccess` |
+| `0x33` | `GlyphGrid` | 12 | font, cells, columns, rows, pitch, x, y, palette, first row, cell width, cell height: a `TextGrid` in a font block's glyphs (a terminal's screen in a smooth font). Each cell is cell width x cell height pixels (1 to 255): its background (not with `NoBackground`), then its character's glyph blended in its foreground (any character but 0 and the space that the font has: below 32 too, code page 437's symbols in a `--cp437` font), kept within the cell, the baseline at the font's ascent (and half of what the cell is taller than the font's line). The cells, pitch, palette and ring are `TextGrid`'s. Bad sizes, `BadSurface`; not a font, `BadFont`; not in reach, `NoAccess` |
 | `0x40` | `Dispatch` | 4 | groups x, y, z: the compute shader, a lane for each of its groups' threads |
 | `0x41` | `DrawTriangles` | 5 | vertices, instances, index buffer (a slot of the buffer table; `0xFFFFFFFF`: none), its byte offset: the vertex and fragment shaders' triangles |
 
@@ -5377,7 +5377,7 @@ An entry: its kind, the partition's [uid](#vm-dpt/uids), the name in the menu, t
 | `RAW_DFS` | A raw binary in a DFS partition, at `0x01410000` (below) |
 | `RAW` | A partition that isn't DFS, with the boot header (below) |
 
-**The kernel's arguments** are those of the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline), then those of the entry. An argument of the entry replaces one of `/etc/cmdline` with the same name (before the `=`): with `level=3 quiet` in `/etc/cmdline` and `level=5` in the entry, the kernel gets `quiet level=5`. Last, Drake adds `root=<uid>` (unless there's one already), so the kernel knows which partition is its root, on any disk.
+**The kernel's arguments** are those of the partition's [`/etc/cmdline`](#os-vfs/dev-cmdline), then those of the entry. An argument of the entry replaces one of `/etc/cmdline` with the same name (before the `=`): with `level=3 quiet` in `/etc/cmdline` and `level=5` in the entry, the kernel gets `quiet level=5`. Last, Drake adds `root=<uid>` (unless there's one already), so the kernel knows which partition is its root, on any disk. `drake -u` gives a system with Blaze a second entry, "(desktop)", with `session=/bin/blaze`: [dinit](#os-boot/dinit) then starts the desktop instead of the shell.
 
 ::: Several kernels on a partition
 The kernels are the files in `/boot/kernels` whose name starts with a digit: `0.1.0`, `0.2.0`. The text file `default`, next to them, has the name of the one to start. If it's missing, or names a kernel that isn't there, the newest one is started.
@@ -5930,7 +5930,7 @@ Works on disk images from the host. `dtools --help` prints all of this.
 | `image-info <picture>` | Prints the picture's width and height |
 | `bios-flash <image> --rom <bios file> [--no-screen] [--backup <file>]` | Stages a BIOS for a machine, which [flashes it](#vm-boot/flashing-the-bios) when it starts or is reset again. `--status` (exit code 0 if one is waiting, 1 if not), `--cancel`, `--quiet` |
 | `shader-asm <in.dsa> <out.dsh>`, `shader-dis <in.dsh>` | A [GPU shader](#vm-gpu/the-assembler) from its text, and its text back |
-| `font <font file> <pixel size> <out.dft> [--face <n>] [--cp437]` | A TrueType or OpenType font (a `.ttf`, `.otf`, or a collection's face n) at one size, as a [font block](#vm-gpu/fonts) for the GPU's `GlyphRun` and `GlyphGrid`: Latin-1's characters 32 to 255, each cropped to its ink, with light hinting. `--cp437`: DragonOS's screen's characters instead (code page 437, a console's), its box drawing, blocks and shades drawn to fill a cell (the advance of 'M' x the line height), so that they join from a cell to the next in a grid. libgfx's [`gfx::Font`](#lib-gfx/smooth-text) loads it; the package font-inter has Inter's, font-hack Hack's (with `--cp437`) |
+| `font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>]` | A TrueType or OpenType font (a `.ttf`, `.otf`, or a collection's face n) at one size, as a [font block](#vm-gpu/fonts) for the GPU's `GlyphRun` and `GlyphGrid`: Latin-1's characters 32 to 255, each cropped to its ink, with light hinting. `--cp437`: DragonOS's screen's characters instead (code page 437, a console's): 1 to 255, the symbols below 32 too (the triangles and arrows dcurses draws; 7 a big dot, as the screen's font has it), its box drawing, blocks and shades drawn to fill a cell (the advance of 'M' x the line height), so that they join from a cell to the next in a grid. `--fallback`: a character the font doesn't have, from that font (a cell wide with `--cp437`). libgfx's [`gfx::Font`](#lib-gfx/smooth-text) loads it; the package font-inter has Inter's, font-hack Hack's (with `--cp437`) |
 | `man-check <pages folder>... [--cover <library.dlib>]...` | Checks the [man pages](#os-list/man) of these packages together: the format, that every `[[link]]` and `see:` leads to a page (and its place), and that each name is there once. `--cover`: and that every public name of the library is a page, an alias or an entry of them; it lists those that aren't. The build runs it over every package, with `--cover` for each library ([see Man pages](#arc-make/man-pages)) |
 | `dlib-interface <library.dlib>` | Prints a library's interface: what it declares for the programs that `#import` it, as DScript |
 | `man-index <pages folder> [<out folder>] [--package <name>]` | Checks a package's pages and writes their `index` next to them (or, with copies of them, in the out folder). Only written when it changes. The package's name is the one in the `package.txt` next to the folder |
@@ -6393,7 +6393,7 @@ All under `extra/ds/dragon-os`:
 Everything the kernel does afterwards is an answer to an interrupt.
 
 ::: dinit
-The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH`, and `HOME` as `/root`), finishes an [interrupted update](#arc/if-the-machine-is-closed-in-the-middle) if there is one, mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), and starts [`login`](#os-users/logging-in) in the foreground, as root: the first time with `--auto`, which logs in `/etc/login.cfg`'s `AUTOLOGIN` user without asking. When login ends (its user typed `exit`), it starts a new one, which asks. If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to. Without `/bin/login` it starts the [shell](#os-shell) instead, as root (dinit 0.2.0; the ones before always started the shell).
+The first process opens the screen for writing, which makes it the owner of `/dev/video` for as long as it runs. Its own [stdin, stdout and stderr](#os-tty) are the terminal, and every other process gets them from there. It switches to the 16 color mode, sets the first [environment variables](#std-env) (`PATH`, and `HOME` as `/root`), finishes an [interrupted update](#arc/if-the-machine-is-closed-in-the-middle) if there is one, mounts what's in [`/etc/fstab`](#os-list/etc-fstab) (it runs `mount -a`), and starts [`login`](#os-users/logging-in) in the foreground, as root: the first time with `--auto`, which logs in `/etc/login.cfg`'s `AUTOLOGIN` user without asking. When login ends (its user typed `exit`), it starts a new one, which asks. With the kernel's argument `session=<program>` ([`/dev/cmdline`](#os-vfs/dev-cmdline): `/etc/cmdline`, or the menu entry's), it gives login `--session <program>`: what the user gets instead of their shell; `session=/bin/blaze` starts [the desktop](#lib-blaze) (dinit 0.3.0). If it's [suspended](#os-jobs), it goes on at once: there's nothing else to go back to. Without `/bin/login` it starts the [shell](#os-shell) instead, as root (dinit 0.2.0; the ones before always started the shell).
 
 Which programs these are is the constants `PROGRAM` and `FALLBACK` in `extra/ds/user_programs/dinit/main.ds`.
 
@@ -6903,7 +6903,7 @@ One line of text: the kernel's arguments, as [Drake](#vm-boot/what-drake-does) g
 log=serial
 ```
 
-gives `--quiet level=3 log=serial`. None of them does anything yet. `/etc/cmdline` belongs to the package `kernel`, which never replaces one that was changed. `uname -c` shows them too.
+gives `--quiet level=3 log=serial`. The kernel uses `root=`; `session=<program>` is what the user gets instead of their shell: dinit gives it to login, and `session=/bin/blaze` starts the desktop (Drake's "(desktop)" entry has it). `/etc/cmdline` belongs to the package `kernel`, which never replaces one that was changed. `uname -c` shows them too.
 
 ### /dev/cpu
 
@@ -7092,6 +7092,7 @@ At the start, the `AUTOLOGIN` user is logged in without a question. Otherwise lo
 |---|---|
 | `login` | Asks |
 | `login --auto` | `AUTOLOGIN`, if it names a user. Otherwise it asks |
+| `login --session <program>` | That program instead of `PROGRAM` or the user's shell (dinit: the kernel's `session=`) |
 
 ## sudo
 
@@ -12002,7 +12003,7 @@ while (running) {
 
 ## The desktop
 
-`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
+`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. At the start of the machine, instead of the shell: Drake's "(desktop)" entry, or `session=/bin/blaze` in `/etc/cmdline` (the kernel's argument [dinit](#os-boot/dinit) gives login); quitting Blaze then logs out. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
 
 | | |
 |---|---|
@@ -12098,7 +12099,7 @@ A program that ends without a word loses its windows; blaze goes on. One that se
 | Shift+PageUp, Shift+PageDown, Shift+Home, Shift+End, the wheel | the history: the last 1000 rows that went off the top. Typing goes back to the end |
 | the window's edge dragged, or maximized | the console's new size (`terminal::resize`): the text stays, the shell's line and dcurses' programs are laid out again |
 
-Every other key goes to the program in front, Ctrl+F1 and Ctrl+F2 too (they stop and end it); the mouse's clicks too, as the cell they're on. While a program shows a frame of its own (phoenix, top) there's no history: the wheel and the keys are its. The Shell, View and Tabs menus in the top bar have the same. Up to 16 consoles in the system, tabs and windows together. Its sources (`extra/ds/user_programs/terminal`) show how a console is hosted: `session.ds` a console and its shell, `main.ds` the windows, the drawing and the keys.
+Every other key goes to the program in front, Ctrl+F1 and Ctrl+F2 too (they stop and end it); the mouse's clicks too, as the cell they're on. While a program shows a frame of its own (phoenix, top) there's no history: the wheel and the keys are its. The Shell, View and Tabs menus in the top bar have the same. A new window is 110 × 30 characters, as `/share/terminal/terminal.cfg` says (`size: <columns>x<rows>`); yours, `~/config/terminal/terminal.cfg`, goes over it (`man terminal-config`), and `-s` over both. Up to 16 consoles in the system, tabs and windows together. Its sources (`extra/ds/user_programs/terminal`) show how a console is hosted: `session.ds` a console and its shell, `main.ds` the windows, the drawing and the keys.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">

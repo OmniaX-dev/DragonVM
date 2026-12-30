@@ -10,7 +10,8 @@
 //
 // What it finds, as the menu shows it (the system's own partition first, then the disks in their order):
 // each partition with the Boot flag that has DFS, with its current kernel (/boot/kernels/default: the one
-// that this file names when the machine starts) and /boot/kernel0 (a DRX, or a raw one: RAW_DFS); and each
+// that this file names when the machine starts), the same with "session=/bin/blaze" if it has Blaze (the
+// desktop instead of the shell: dinit, login), and /boot/kernel0 (a DRX, or a raw one: RAW_DFS); and each
 // with the Boot flag and the boot header that isn't DFS (RAW). Older kernels, and entries of your own, go in
 // custom.cfg, which this never changes. The format: other/info/dragon.html#vm-boot.
 #import("libstd")
@@ -127,11 +128,15 @@ sub quoted(var text: const ref std::String) -> std::String {
 	out.addChar('"');
 	return out;
 }
-sub entry_line(var type: string, var p: const ref std::fs::PartitionInfo, var name: const ref std::String, var path: const ref std::String) -> std::String {
+sub entry_line(var type: string, var p: const ref std::fs::PartitionInfo, var name: const ref std::String, var path: const ref std::String, var args: string = "") -> std::String {
 	var line: std::String = "@entry [ ";
 	line.add(type).add(", ").add(std::disk::uid_text(p.uid)).add(", ").add(quoted(name));
 	if (not path.empty())
 		line.add(", ").add(path);
+	if (args[0] != 0) {
+		var a: std::String = args;
+		line.add(", ").add(quoted(a));
+	}
 	line.add(" ]\n");
 	return line;
 }
@@ -166,6 +171,13 @@ sub entries_of(var p: const ref std::fs::PartitionInfo, var menu: ref std::Strin
 		if (count == 0 and e.type == std::fs::FileTypes.File and is_digit(e.name[0])) {
 			menu.add(entry_line("DRX", p, name, "/boot/kernels/default"));
 			count++;
+			// With Blaze: the same, to the desktop (the kernel's argument session=, which dinit gives login).
+			if (std::fs::is_file(place.path / "bin/blaze")) {
+				var desktop: std::String = name;
+				desktop.add(" (desktop)");
+				menu.add(entry_line("DRX", p, desktop, "/boot/kernels/default", "session=/bin/blaze"));
+				count++;
+			}
 		}
 	}
 	var kernel0: std::fs::Path = place.path / "boot/kernel0";

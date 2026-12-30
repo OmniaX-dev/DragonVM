@@ -1,0 +1,25 @@
+name: terminal-config
+section: files
+summary: The terminal's settings: terminal.cfg (a new window's size)
+aliases: terminal.cfg
+see: terminal, blaze-config
+---
+
+# Where they are
+
+The [[terminal]] reads its settings when it starts: `/share/terminal/terminal.cfg` (the system's, which its package brings, with comments), then `~/config/terminal/terminal.cfg` (yours), a setting in yours over the same one in the system's. Yours isn't there until you make it.
+
+Each line is `key: value`; `#` begins a comment, and empty lines don't count. A line that isn't a setting, or a value that isn't one of its kind, is said on the terminal's error output and left out.
+
+# The settings
+
+| | |
+|---|---|
+| `size: <columns>x<rows>` | a new window's size in characters, at least `20x4`; `110x30` at first. Larger than the screen has room for, the largest that fits. `terminal -s` chooses another for that window, and a new window from a window (Ctrl+Shift+N) gets that window's size |
+
+# Example
+
+```
+# ~/config/terminal/terminal.cfg
+size: 132x40
+```

@@ -7,3 +7,8 @@ h	Keys	terminal.man	keys	programs	The terminal on Blaze: shells and text program
 h	The mouse	terminal.man	the-mouse	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
 h	Its size	terminal.man	its-size	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
 h	Limits	terminal.man	limits	programs	The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
+p	terminal-config	terminal-config.man		files	The terminal's settings: terminal.cfg (a new window's size)
+a	terminal.cfg	terminal-config.man		files	The terminal's settings: terminal.cfg (a new window's size)
+h	Where they are	terminal-config.man	where-they-are	files	The terminal's settings: terminal.cfg (a new window's size)
+h	The settings	terminal-config.man	the-settings	files	The terminal's settings: terminal.cfg (a new window's size)
+h	Example	terminal-config.man	example	files	The terminal's settings: terminal.cfg (a new window's size)

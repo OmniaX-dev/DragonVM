@@ -18,9 +18,12 @@
 //   h << 16 | advance << 8; left << 16 | top, signed 16 bits: from the pen, and above the baseline),
 //   then the atlas: a byte of coverage a pixel, its rows one after the other.
 // The characters are Latin-1 (32 to 255), or with --cp437 DragonOS's screen's (code page 437: a
-// console's cells, std::ascii): 127 to 255 are then its characters, and its box drawing, blocks and
-// shades are drawn to fill a cell (the advance x the line height, the ascent above the baseline), so
-// that they join from a cell to the next, as a terminal's grid draws them (GlyphGrid).
+// console's cells, std::ascii): 1 to 31 and 127 to 255 are then its characters (the symbols below 32:
+// the faces, the suits, the triangles and arrows dcurses draws, 7 a big dot as the machine's screen
+// has it), and its box drawing, blocks and shades are drawn to fill a cell (the advance x the line
+// height, the ascent above the baseline), so that they join from a cell to the next, as a terminal's
+// grid draws them (GlyphGrid). --fallback <font>: a character the font doesn't have, from that one
+// (at the same size, a cell wide with --cp437).
 namespace dragon
 {
 	namespace
@@ -28,7 +31,8 @@ namespace dragon
 		constexpr u32 FontMagic = 0x44464E54;
 		constexpr u32 HeaderBytes = 48;
 		constexpr u32 EntryBytes = 12;
-		constexpr u32 First = 32, Count = 224;
+		constexpr u32 LatinFirst = 32, LatinCount = 224;
+		constexpr u32 Cp437First = 1, Cp437Count = 255;
 
 		void put32(std::vector<u8>& out, std::size_t at, u32 v)
 		{
@@ -44,6 +48,13 @@ namespace dragon
 			i32 advance { 0 };
 			i32 x { 0 }, y { 0 };			// in the atlas
 		};
+
+		// Code page 437's characters 0 to 31 (Unicode): 7 as the screen's font draws it, a big dot (U+25CF),
+		// not the small bullet (U+2022); 16 and 17 the triangles that go with 30 and 31's (U+25B6, U+25C0),
+		// not the pointers (U+25BA, U+25C4: not the same size in every font).
+		constexpr u32 Cp437Low[32] = {
+			0x0000, 0x263A, 0x263B, 0x2665, 0x2666, 0x2663, 0x2660, 0x25CF, 0x25D8, 0x25CB, 0x25D9, 0x2642, 0x2640, 0x266A, 0x266B, 0x263C,
+			0x25B6, 0x25C0, 0x2195, 0x203C, 0x00B6, 0x00A7, 0x25AC, 0x21A8, 0x2191, 0x2193, 0x2192, 0x2190, 0x221F, 0x2194, 0x25B2, 0x25BC };
 
 		// Code page 437's characters 128 to 255 (Unicode).
 		constexpr u32 Cp437[128] = {
@@ -186,10 +197,11 @@ namespace dragon
 
 	i32 Tools::tool_font(int argc, char** argv)
 	{
-		// font <font file> <pixel size> <out.dft> [--face <n>] [--cp437]
+		// font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>]
 		std::vector<std::string> plain;
 		i64 face = 0;
 		bool cp437 = false;
+		std::string fallbackPath;
 		for (int i = 2; i < argc; i++)
 		{
 			const std::string a = argv[i];
@@ -197,12 +209,14 @@ namespace dragon
 				face = std::atoi(argv[++i]);
 			else if (a == "--cp437")
 				cp437 = true;
+			else if (a == "--fallback" && i + 1 < argc)
+				fallbackPath = argv[++i];
 			else
 				plain.push_back(a);
 		}
 		if (plain.size() != 3)
 		{
-			std::cerr << "Usage: dtools font <font file> <pixel size> <out.dft> [--face <n>] [--cp437]\n";
+			std::cerr << "Usage: dtools font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>]\n";
 			return ErrorInvalidArgs;
 		}
 		const f32 size = static_cast<f32>(std::atof(plain[1].c_str()));
@@ -229,6 +243,20 @@ namespace dragon
 			return ErrorInvalidArgs;
 		}
 		TTF_SetFontHinting(font, TTF_HINTING_LIGHT);
+		TTF_Font* fallback = nullptr;
+		if (!fallbackPath.empty())
+		{
+			fallback = TTF_OpenFont(fallbackPath.c_str(), size);
+			if (fallback == nullptr)
+			{
+				std::cerr << "dtools: font: " << fallbackPath << ": " << SDL_GetError() << "\n";
+				TTF_CloseFont(font);
+				TTF_Quit();
+				return ErrorInvalidArgs;
+			}
+			TTF_SetFontHinting(fallback, TTF_HINTING_LIGHT);
+		}
+		const u32 First = cp437 ? Cp437First : LatinFirst, Count = cp437 ? Cp437Count : LatinCount;
 		const i32 ascent = TTF_GetFontAscent(font), descent = -TTF_GetFontDescent(font), line = TTF_GetFontLineSkip(font);
 		std::vector<Glyph> glyphs(Count);
 		int cellWidth = 0;
@@ -236,11 +264,32 @@ namespace dragon
 		for (u32 i = 0; i < Count; i++)
 		{
 			u32 c = First + i;
-			if (cp437 && c >= 127)
+			if (cp437 && c < 32)
+				c = Cp437Low[c];
+			else if (cp437 && c >= 127)
 				c = c == 127 ? 0x2302 : Cp437[c - 128];
 			if (cp437 && drawCell(c, cellWidth, line, static_cast<i32>(size), ascent, glyphs[i]))
 			{
 				glyphs[i].advance = cellWidth;
+				continue;
+			}
+			if (fallback != nullptr && !TTF_FontHasGlyph(font, c) && TTF_FontHasGlyph(fallback, c))
+			{
+				// (Its own ascent: where its surface's top is. The glyph's top is from the baseline.)
+				if (!render(fallback, c, TTF_GetFontAscent(fallback), glyphs[i]))
+				{
+					std::cerr << "dtools: font: character " << (First + i) << ": " << SDL_GetError() << "\n";
+					TTF_CloseFont(fallback);
+					TTF_CloseFont(font);
+					TTF_Quit();
+					return ErrorInvalidArgs;
+				}
+				if (cp437)
+				{
+					// A cell wide, in its middle.
+					glyphs[i].left += (cellWidth - glyphs[i].advance) / 2;
+					glyphs[i].advance = cellWidth;
+				}
 				continue;
 			}
 			if (!render(font, c, ascent, glyphs[i]))
@@ -251,6 +300,8 @@ namespace dragon
 				return ErrorInvalidArgs;
 			}
 		}
+		if (fallback != nullptr)
+			TTF_CloseFont(fallback);
 		TTF_CloseFont(font);
 		TTF_Quit();
 

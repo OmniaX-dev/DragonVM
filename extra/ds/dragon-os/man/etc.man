@@ -89,4 +89,4 @@ The kernel's arguments: words separated by spaces, also on several lines; a `#` 
 log=serial
 ```
 
-[[drake]] reads it from the partition it starts the kernel from, adds the menu entry's arguments (an argument with the same name before its `=` replaces the file's), then `root=<uid>`, and gives them to the kernel. The running kernel's are in [[/dev/cmdline]]: `--quiet level=3 log=serial root=4df4...`. None of them does anything yet but `root=` ([[boot]]); they're there for what comes. `uname -c` shows them.
+[[drake]] reads it from the partition it starts the kernel from, adds the menu entry's arguments (an argument with the same name before its `=` replaces the file's), then `root=<uid>`, and gives them to the kernel. The running kernel's are in [[/dev/cmdline]]: `--quiet level=3 log=serial root=4df4...`. The kernel uses `root=` ([[boot]]); `session=<program>` is what the user gets instead of their shell, e.g. `session=/bin/blaze`, the desktop ([[dinit]] gives it to [[login]]). Others are for what comes. `uname -c` shows them.

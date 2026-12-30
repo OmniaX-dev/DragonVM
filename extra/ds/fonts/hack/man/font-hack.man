@@ -23,4 +23,4 @@ The MIT License (Hack's work) and the Bitstream Vera License (the fonts it comes
 
 # Other sizes
 
-On the host, from Hack's Regular face: `dtools font Hack-Regular.ttf <pixels> hack-<pixels>.dft --cp437`, then the file in `/share/fonts`.
+On the host, from Hack's Regular face: `dtools font Hack-Regular.ttf <pixels> hack-<pixels>.dft --cp437 --fallback DejaVuSansMono.ttf` (the package's `make.sh`), then the file in `/share/fonts`. The ten symbols below 32 that Hack doesn't have (the faces, the suits, the male and female signs, the eighth notes, the sun) are DejaVu Sans Mono's, which Hack comes from.

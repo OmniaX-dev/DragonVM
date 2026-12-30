@@ -69,6 +69,7 @@ drl-format                  (files) The DRL format: a shared library, with its t
 drx-format                  (files) The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
 lumen-files                 (files) lumen's language files (.lang) and color schemes (.colors)
 man-format                  (files) How a man page is written: the .man format
+terminal-config             (files) The terminal's settings: terminal.cfg (a new window's size)
 man: no page for nothere (man -k looks for words)
 1
 man: ls has no nowhere

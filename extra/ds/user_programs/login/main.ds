@@ -4,8 +4,9 @@
 //
 //     login            asks for a name and a password (a * for each character)
 //     login --auto     /etc/login.cfg's AUTOLOGIN without asking, if it names a user (dinit's first start)
+//     login --session <program>   what the user gets (dinit: the kernel's argument session=, e.g. /bin/blaze)
 //
-// /etc/login.cfg's PROGRAM is what a user gets, else their shell (/etc/passwd). A user without a password
+// --session's program is what a user gets, else /etc/login.cfg's PROGRAM, else their shell (/etc/passwd). A user without a password
 // line in /etc/shadow (or a "!") can't log in by typing one; an empty one takes an empty password.
 #include(../common/session.ds)
 
@@ -13,9 +14,11 @@ const DELAY_MS: u32 = 1500;					// after a wrong name or password
 
 // The user's session: its program until it ends (its exit code). It runs as the user (SpawnAs); on a
 // kernel before 0.14.0, login becomes the user first.
-sub start(var user: const ref std::users::User, var config: const ref std::users::LoginConfig) -> i32 {
+sub start(var user: const ref std::users::User, var config: const ref std::users::LoginConfig, var chosen: const ref std::String) -> i32 {
 	session::prepare(user, true);
-	var program: std::String = config.program_for(user);
+	var program: std::String = chosen;
+	if (program.empty() or not std::fs::is_file(program))
+		program = config.program_for(user);
 	var args: std::Vector<std::String>;
 	var pid: i32 = session::spawn_as(program, args, user);
 	if (pid == std::SystemErrors.NoSuchCall) {
@@ -44,11 +47,19 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var r: i32 = std::users::read_login_config(config);
 	if (r < 0)
 		std::err.print("login: /etc/login.cfg: ").println(std::error_name(r));
+	var automatic: bool = false;
+	var chosen: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		if (std::strcmp(cast<string>(argv[i]), "--auto") == 0)
+			automatic = true;
+		else if (std::strcmp(cast<string>(argv[i]), "--session") == 0 and i + 1 < argc)
+			chosen = cast<string>(argv[++i]);
+	}
 	var user: std::users::User;
-	if (argc > 0 and std::strcmp(cast<string>(argv[0]), "--auto") == 0 and not config.autologin.empty()) {
+	if (automatic and not config.autologin.empty()) {
 		r = std::users::find_user(config.autologin, user);
 		if (r == std::Ok)
-			return start(user, config);
+			return start(user, config, chosen);
 		std::err.print("login: AUTOLOGIN=").print(config.autologin).print(": ").println(r == std::FsErrors.NotFound ? "no such user" : std::error_name(r));
 	}
 	while (true) {
@@ -68,7 +79,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		if (std::users::read_password("Password: ", password) < 0)
 			continue;
 		if (std::users::find_user(name, user) == std::Ok and std::users::check_password(name, password) == std::Ok)
-			return start(user, config);
+			return start(user, config, chosen);
 		std::sleep(DELAY_MS);
 		std::out.println("Wrong name or password.");
 	}

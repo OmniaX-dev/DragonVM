@@ -7,7 +7,7 @@ see: sudo, su, user, passwd, dinit
 
 # Synopsis
 
-synopsis: login [--auto]
+synopsis: login [--auto] [--session <program>]
 
 # What it does
 
@@ -26,6 +26,9 @@ A user without a line in `/etc/shadow`, or with a `!` there, can't log in by typ
 
 --auto
     Logs in `/etc/login.cfg`'s `AUTOLOGIN` user without asking, if it names one; otherwise it asks. dinit uses it the first time, at the start of the machine.
+
+--session <program>
+    What the user gets, before `PROGRAM` and their shell (a file that isn't there: as if it weren't given). dinit gives it the kernel's argument `session=` ([[dinit]]): `session=/bin/blaze`, the desktop.
 
 # /etc/login.cfg {#login.cfg}
 

@@ -460,7 +460,8 @@ namespace dragon
 						if (!transparent)
 							for (i64 py = py0; py < py1; py++)
 								fillSpan(ctx, static_cast<i32>(py), clamp_i32(px0), clamp_i32(px1), bg);
-						if (cell[0] > ' ')
+						// (Below 32 too: code page 437's symbols, in a font that has them: drawGlyph looks.)
+						if (cell[0] != 0 && cell[0] != ' ')
 							drawGlyph(ctx, font, cell[0], left, cy + baseline, fg, px0, py0, px1, py1);
 					}
 				}

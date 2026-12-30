@@ -32,7 +32,7 @@ Drake is DragonOS's boot loader: the BIOS starts it, and it shows a menu of syst
 
 The menu has the system's own kernels first, then those of the other partitions with the *boot* flag, in the order of the disks:
 
-- for each DFS partition, the kernel in `/boot/kernels` that `/boot/kernels/default` names, and `/boot/kernel0` (a DRX, or a raw one);
+- for each DFS partition, the kernel in `/boot/kernels` that `/boot/kernels/default` names; if the system has Blaze (`/bin/blaze`), the same kernel again as "(desktop)", with the argument `session=/bin/blaze` (the desktop instead of the shell: [[dinit]]); and `/boot/kernel0` (a DRX, or a raw one);
 - each partition that isn't DFS but has the boot header.
 
 Entries of your own, and older kernels, go in `/boot/drake/custom.cfg`, which `drake -u` never changes. The settings, like the countdown, are in `/boot/drake/config.cfg`.

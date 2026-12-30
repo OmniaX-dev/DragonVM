@@ -63,7 +63,7 @@ A kernel that can't start dinit panics with the reason: `Unable to start init pr
 
 # dinit
 
-The first process opens `/dev/video` for writing, which makes it the screen's owner for as long as it runs ([[foreground]]), switches to the 16 color mode, sets `PATH` and `HOME`, finishes an update that [[arc]] was interrupted in, mounts what `/etc/fstab` lists (`mount -a`), and starts `login --auto` in the foreground, as root. `--auto` logs in `/etc/login.cfg`'s `AUTOLOGIN` user without a question; when that user's shell ends (`exit`), dinit starts a login that asks. Without `/bin/login`, it starts the shell, as root.
+The first process opens `/dev/video` for writing, which makes it the screen's owner for as long as it runs ([[foreground]]), switches to the 16 color mode, sets `PATH` and `HOME`, finishes an update that [[arc]] was interrupted in, mounts what `/etc/fstab` lists (`mount -a`), and starts `login --auto` in the foreground, as root. `--auto` logs in `/etc/login.cfg`'s `AUTOLOGIN` user without a question; when that user's shell ends (`exit`), dinit starts a login that asks. With the kernel argument `session=<program>` (e.g. `session=/bin/blaze`: Drake's "(desktop)" entry), that program is what the user gets instead of their shell ([[dinit]]). Without `/bin/login`, it starts that or the shell, as root.
 
 dinit must not end: it's the parent of the processes that lost theirs, and the kernel panics without it. Ctrl+F1 and Ctrl+F2 leave it alone.
 

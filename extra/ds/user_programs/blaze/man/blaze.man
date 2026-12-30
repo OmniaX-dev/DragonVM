@@ -13,6 +13,8 @@ synopsis: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <t
 
 Blaze takes the pixel mode, the keyboard and the mouse, and shows programs' windows ([[libblaze]]): each with a title bar, a border and a shadow, over a wallpaper. Over them are the top bar and the dock, and the pointer over everything. The keys go to the focused window; the mouse to the window under it, or to the one a button was pressed in until it's released. It draws only what changed (a window's new frame, a move, the pointer), by the GPU. Its fonts are [[font-inter]]'s, its look a theme ([[blaze-theme]]): dark unless another is chosen.
 
+From a shell: `blaze`. At the start of the machine instead of the shell: Drake's "(desktop)" entry, or `session=/bin/blaze` in `/etc/cmdline` ([[dinit]]); Quit Blaze then logs out.
+
 | Option | |
 |---|---|
 | `-e <program> [<argument>...] ;` | starts a program once blaze is ready (a name without `/` is in `/bin`; the `;` may be left out at the end). Again for more |

@@ -2,10 +2,11 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: terminal
-version: 0.1.0-2
+version: 0.2.0-1
 summary: The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
 depends: libcore >= 0.14, libstd >= 0.16, libgfx >= 0.5, libblaze >= 0.2.1, font-inter, font-hack, kernel >= 0.16
 install: programs/terminal.drx -> /bin/terminal
 install: terminal/app/terminal.app -> /share/apps/terminal.app
 install: terminal/app/terminal.qoi -> /share/icons/terminal.qoi
+install: terminal/settings/terminal.cfg -> /share/terminal/terminal.cfg
 install: terminal/man -> /share/man/terminal

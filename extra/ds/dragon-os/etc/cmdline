@@ -1,3 +1,6 @@
 # The kernel's arguments: Drake gives them to it when it starts it. Read them in /dev/cmdline.
-# Words separated by spaces, also on several lines. What follows a # is a comment.
-# (None of them does anything yet.)
+# Words separated by spaces, also on several lines. What follows a # is a comment. A menu entry's own
+# arguments (/boot/drake/custom.cfg, menu.cfg) replace those here with the same name.
+#
+#   session=<program>     what the user gets instead of their shell (dinit gives it to login); e.g.
+#                         session=/bin/blaze starts the desktop. Drake's "(desktop)" entry has it.
