@@ -130,7 +130,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	// 1. What the card has (the test machine: no display.gpu, so 640 x 480)
 	var info: std::video::PixelInfo;
 	check(std::video::get_pixel_info(fd, info) == std::Ok and info.available == 1 and info.version == std::gpu::Version, "GetPixelInfo: a GPU, version 3");
-	check(info.max_width == 1024 and info.max_height == 768 and info.width == 640 and info.height == 480, "GetPixelInfo: 1024 x 768 at most, 640 x 480 preferred");
+	check(info.max_width == 1920 and info.max_height == 1080 and info.width == 640 and info.height == 480, "GetPixelInfo: 1920 x 1080 at most, 640 x 480 preferred");
 	check(info.shown_by == 0, "the text is shown");
 
 	// 2. A surface of its own, drawn by the GPU, read by the CPU

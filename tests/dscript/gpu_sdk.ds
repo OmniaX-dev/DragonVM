@@ -22,7 +22,7 @@ sub put(var ring: dr::GPURing*, var command: u32, var words: u32) { dr::gpu_ring
 sub main() -> i32 {
 	check(1, dr::gpu_available());
 	check(2, *cast<u32*>(dr::GPURegisters.Version) == std::gpu::Version);
-	check(3, *cast<u32*>(dr::GPURegisters.MaxSize) == ((1024u << 16) | 768));
+	check(3, *cast<u32*>(dr::GPURegisters.MaxSize) == ((1920u << 16) | 1080));
 	check(4, dr::gpu_preferred_width() >= 16 and dr::gpu_preferred_height() >= 16);
 	check(5, dr::vga_is_valid_video_mode(dr::VGAVideoModes.Pixels));
 

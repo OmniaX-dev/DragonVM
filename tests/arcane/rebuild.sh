@@ -11,7 +11,7 @@ BUILT="$BIN/ds-out/release"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
-descriptions=("$SOURCES"/libs/*/package.txt "$SOURCES"/machine/*/package.txt "$SOURCES"/dragon-os/package.txt "$SOURCES"/docs/*/package.txt "$SOURCES"/user_programs/*/package.txt)
+descriptions=("$SOURCES"/libs/*/package.txt "$SOURCES"/machine/*/package.txt "$SOURCES"/dragon-os/package.txt "$SOURCES"/docs/*/package.txt "$SOURCES"/fonts/*/package.txt "$SOURCES"/user_programs/*/package.txt)
 "$BIN/dtools" repo new "$OUT/repo" --key "$OUT/key.pem" > /dev/null || { echo "FAIL: repo new"; exit 1; }
 "$BIN/dtools" repo add "$OUT/repo" "${descriptions[@]}" --from "$BUILT" --sources "$SOURCES" > "$OUT/add.log" 2>&1 || { cat "$OUT/add.log"; echo "FAIL: repo add"; exit 1; }
 

@@ -182,10 +182,8 @@ sub quit_app(var app: const ref std::String) {
 sub apply_theme(var name: const ref std::String, var save: bool) {
 	if (not load_theme(name))
 		std::err.print("blaze: no theme \"").print(name).println("\": the default one");
-	if (save) {
-		g_config_theme = name;
-		save_config();
-	}
+	if (save)
+		set_config_theme(name);
 	make_wallpaper();
 	make_cursor();
 	g_icons.clear();

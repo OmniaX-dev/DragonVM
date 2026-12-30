@@ -1,5 +1,5 @@
-// The apps (their entries in /share/apps), their icons (/share/icons), starting them, and blaze's
-// settings (~/config/blaze/config: the theme, the dock's pinned apps).
+// The apps (their entries in /share/apps), their icons (/share/icons), and starting them (blaze's
+// settings: settings.ds).
 //
 // An app entry, /share/apps/<id>.app (or ~/config/blaze/apps/<id>.app, first), its id the file's name:
 //     name: Blaze demo
@@ -230,72 +230,4 @@ sub launched(var pid: i32) {
 			mark_dock();
 			return;
 		}
-}
-
-// ---- The settings ----
-
-var g_pinned: std::Vector<std::String>;		// the dock's apps, in order (ids)
-var g_config_theme: std::String = "dark";
-const DEFAULT_PINNED: string = "terminal blazedemo";
-
-sub config_path() -> std::String {
-	var path: std::String = config_folder();
-	path.add("/config");
-	return path;
-}
-sub read_words(var text: const ref std::String, var out: ref std::Vector<std::String>) {
-	out.clear();
-	var tokens: std::String::Tokens = text.tokenize(" ");
-	while (tokens.hasNext()) {
-		var t: std::String = tokens.next();
-		if (not t.empty())
-			out.push(t);
-	}
-}
-sub load_config() {
-	var defaults: std::String = DEFAULT_PINNED;
-	read_words(defaults, g_pinned);
-	var lines: std::Vector<std::String>;
-	if (std::fs::read_lines(config_path(), lines) < 0)
-		return;
-	for (var i: u32 = 0; i < lines.size(); i++) {
-		var line: std::String = lines[i];
-		var colon: i32 = line.indexOf(':');
-		if (line.startsWith("#") or colon <= 0)
-			continue;
-		var key: std::String = line;
-		key.substr(0, colon).trim();
-		var value: std::String = line;
-		value.substr(cast<u32>(colon) + 1).trim();
-		if (key == "theme" and not value.empty())
-			g_config_theme = value;
-		else if (key == "pinned")
-			read_words(value, g_pinned);
-	}
-}
-sub save_config() {
-	std::fs::make_dirs(config_folder());
-	var lines: std::Vector<std::String>;
-	var head: std::String = "# Blaze's settings: blaze writes them when they change (the theme, the dock's apps).";
-	lines.push(head);
-	var theme: std::String = "theme: ";
-	theme.add(g_config_theme.c_str());
-	lines.push(theme);
-	var pinned: std::String = "pinned:";
-	for (var i: u32 = 0; i < g_pinned.size(); i++)
-		pinned.add(" ").add(g_pinned[i].c_str());
-	lines.push(pinned);
-	var r: i32 = std::fs::write_lines(config_path(), lines);
-	if (r < 0)
-		std::err.print("blaze: ").print(config_path()).print(": ").println(std::error_name(r));
-}
-sub pinned(var id: const ref std::String) -> bool { return g_pinned.find(id) >= 0; }
-sub set_pinned(var id: const ref std::String, var on: bool) {
-	var at: i32 = g_pinned.find(id);
-	if (on and at < 0)
-		g_pinned.push(id);
-	else if (not on and at >= 0)
-		g_pinned.erase(cast<u32>(at));
-	save_config();
-	mark_dock();
 }

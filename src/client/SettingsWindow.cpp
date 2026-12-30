@@ -366,7 +366,7 @@ namespace dragon
 		l_check(m_gpuThread, "On a thread of its own");
 		display.row("", m_gpuEnabled, 260, "Its own thread: the processor goes on while it draws.");
 		display.beside(m_gpuThread, 270, 200);
-		display.row("Width, height", m_gpuWidth, 70, "Until a program chooses: from 16 x 16 to 1024 x 768.");
+		display.row("Width, height", m_gpuWidth, 70, "Until a program chooses: from 16 x 16 to 1920 x 1080 (4:3, 16:9, ...).");
 		display.beside(m_gpuHeight, 80, 70);
 		display.row("Shader threads", m_gpuShaderThreads, 70, "The host's threads for its shaders: 0, as many as it has cores.");
 

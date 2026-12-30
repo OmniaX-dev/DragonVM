@@ -7,6 +7,7 @@
 //     blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]
 //
 //     util.ds         ~/config/blaze, names in a folder, sorting, dates
+//     settings.ds     blaze.cfg and dock.cfg: /share/blaze's, then the user's
 //     theme.ds        Theme: the colors and sizes, theme files
 //     scene.ds        Client, Win, their menus and tray items, the stacking order, damage
 //     draw.ds         drawing a frame: the wallpaper, rounded panels, the windows, the layers
@@ -14,13 +15,14 @@
 //     popup.ds        menus and the calendar: over everything, the keys and the mouse theirs
 //     dock.ds         the dock: pinned apps and open ones
 //     search.ds       the search for apps
-//     apps.ds         app entries, icons, starting programs, the settings
+//     apps.ds         app entries, icons, starting programs
 //     clients.ds      the listener, the clients' requests, the events sent to them
 //     wm.ds           focus, states, moving and resizing, the mouse and the keys
 #import("libstd")
 #import("libgfx")
 #import("libblaze")
 #include(util.ds)
+#include(settings.ds)
 #include(theme.ds)
 #include(scene.ds)
 #include(draw.ds)
@@ -32,7 +34,7 @@
 #include(clients.ds)
 #include(wm.ds)
 
-const VERSION: string = "0.2.0";
+const VERSION: string = "0.3.0";
 
 sub usage() -> i32 {
 	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]");
@@ -152,6 +154,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 
 	var entries: std::Vector<std::ipc::PollEntry>;
 	var e: std::InputEvent;
+	var dock_wait: i32 = -1;
 	while (g_running) {
 		entries.clear();
 		var entry: std::ipc::PollEntry = { g_listener, std::ipc::PollFlags.Readable, 0 };
@@ -165,6 +168,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		var timeout: i32 = (g_damage.empty() and g_last_damage.empty()) ? cast<i32>(60 - std::time::unix_time() % 60) * 1000 : 0;
 		if (not g_launches.empty() and timeout > 1000)
 			timeout = 1000;			// (a launch that waited too long: the dock without it)
+		if (dock_wait >= 0 and dock_wait < timeout)
+			timeout = dock_wait;	// (the dock is to go then, or slides)
 		std::ipc::poll(entries, timeout);
 		accept_clients();
 		for (var k: u32 = 0; k < g_clients.size(); k++) {
@@ -187,6 +192,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		}
 		forget_launches();
 		update_dock();
+		dock_wait = update_dock_hiding();
 		if (g_layout_changed and g_drag == DRAG_NONE and g_grab == 0)
 			pointer_moved();
 		g_layout_changed = false;

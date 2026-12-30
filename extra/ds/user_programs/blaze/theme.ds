@@ -21,7 +21,7 @@ struct Theme {
 	var logo_outer: u32 = 0xFFFF6B2C;
 	var logo_inner: u32 = 0xFFFFC34D;
 	// Windows
-	var title_height: i32 = 30;
+	var title_height: i32 = 20;
 	var corner: i32 = 9;						// the title bar's rounded corners
 	var title_active: u32 = 0xFF2C2C30;
 	var title_inactive: u32 = 0xFF242427;
@@ -52,7 +52,7 @@ struct Theme {
 	var menu_corner: i32 = 8;
 	var menu_item_height: i32 = 24;
 	// The dock
-	var dock_icon: i32 = 48;
+	var dock_icon: i32 = 40;
 	var dock_padding: i32 = 7;					// around the icons, inside the panel
 	var dock_gap: i32 = 8;						// between two icons
 	var dock_margin: i32 = 6;					// below the panel
@@ -189,6 +189,11 @@ sub theme_path(var name: const ref std::String) -> std::String {
 // The theme name: the defaults, then what its file says. false: no such file (the defaults stay:
 // dark). A line it doesn't know is skipped (said on stderr).
 sub load_theme(var name: const ref std::String) -> bool {
+	var found: bool = load_theme_file(name);
+	apply_sizes();							// (settings.ds: the user's sizes over the theme's)
+	return found;
+}
+sub load_theme_file(var name: const ref std::String) -> bool {
 	var fresh: Theme;
 	g_theme = fresh;
 	g_wallpaper_path.clear();

@@ -540,6 +540,11 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/user_programs/blaze/themes ${OUT}/blaze/themes
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/blaze
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/blaze/themes /share/blaze/themes
+		# blaze's settings, the system's defaults (blaze.cfg, dock.cfg; the user's in ~/config/blaze go over them).
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/blaze/settings
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/user_programs/blaze/settings ${OUT}/blaze/settings
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/blaze/settings/blaze.cfg /share/blaze/blaze.cfg
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/blaze/settings/dock.cfg /share/blaze/dock.cfg
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
 		${MAN_STEPS}

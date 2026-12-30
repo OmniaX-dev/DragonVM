@@ -157,8 +157,9 @@ namespace dragon
 			{
 				inline static constexpr u32 Textured = 0x100;
 			};
-			// The pixel mode's screen sizes.
-			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1024, MaxHeight = 768;
+			// The pixel mode's screen sizes: up to 1920 x 1080, so 4:3 (1024 x 768) and 16:9 (1280 x 720,
+			// 1366 x 768, 1600 x 900, 1920 x 1080) and anything between.
+			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1920, MaxHeight = 1080;
 			inline constexpr u32 IdValue = 0x47505530;			// "GPU0"
 			inline constexpr u32 VersionValue = 6;			// 4: TextGrid. 5: GlyphRun. 6: GlyphGrid
 			inline constexpr u32 MaxCallDepth = 4;				// Calls in lists in lists ...

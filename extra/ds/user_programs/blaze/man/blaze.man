@@ -2,7 +2,7 @@ name: blaze
 section: programs
 summary: Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
 aliases: desktop, compositor, window-manager, dock
-see: libblaze, blazedemo, blaze-apps, blaze-theme, blaze-protocol, font-inter, compbench
+see: libblaze, blazedemo, blaze-apps, blaze-theme, blaze-config, blaze-protocol, font-inter, compbench
 ---
 
 # Synopsis
@@ -38,7 +38,9 @@ At the bottom, in the middle: the pinned apps, in their order, then after a line
 | a click on one that runs | brings its windows up (the minimized ones too); on the focused one, minimizes them |
 | the right button | its menu: Open or New window, Pin to the dock or Unpin, Quit |
 
-A maximized window stops above the dock. An app is a program with an entry in `/share/apps` ([[blaze-apps]]); a program without one is in the dock while it has windows, with an icon made from its name.
+It hides as `dock.cfg` says ([[blaze-config]]): by default while a window is over it, sliding down out of sight, and back up when none is; a maximized window then fills the screen below the bar. Hidden, it comes back while the pointer is at the bottom of the screen under it, and stays while the pointer is on it or its menu is open. It can also hide always, or never (maximized windows stop above it). Its icons are 40 pixels, unless the settings or the theme say otherwise.
+
+An app is a program with an entry in `/share/apps` ([[blaze-apps]]); a program without one is in the dock while it has windows, with an icon made from its name.
 
 # The search
 
@@ -53,7 +55,7 @@ Alt+Space, or the magnifier in the bar: a line in the middle of the screen, and 
 | an edge or a corner, dragged | resizes it (if the program allows it): the program draws each new size |
 | the red button | asks the program to close the window |
 | the yellow button | minimizes it (Alt+Tab or the dock bring it back) |
-| the green button | maximizes it to the screen between the bar and the dock, or back |
+| the green button | maximizes it to the screen below the bar (above the dock when the dock never hides), or back |
 | Alt+Tab | the next window on top, a minimized one too |
 | Alt+F4 | asks the focused window to close |
 | Alt+Space | the search |
@@ -65,7 +67,8 @@ The buttons are on the left; they show their signs while the pointer is over the
 
 | | |
 |---|---|
-| `~/config/blaze/config` | the settings, which blaze writes when they change: `theme: <name>`, `pinned: <id>...` (the dock's apps; at first `terminal blazedemo`) |
+| `/share/blaze/blaze.cfg`, `/share/blaze/dock.cfg` | the settings: the desktop's (the theme, the title bars' height) and the dock's (its apps, its hiding, its icons) ([[blaze-config]]) |
+| `~/config/blaze/blaze.cfg`, `~/config/blaze/dock.cfg` | yours, over them a line at a time; blaze writes the theme and the dock's apps there when they change |
 | `~/config/blaze/themes/<name>.theme` | your themes, before `/share/blaze/themes` (dark, light) |
 | `~/config/blaze/apps/<id>.app`, `~/config/blaze/icons/<name>.qoi` | your app entries and icons, before `/share/apps` and `/share/icons` |
 

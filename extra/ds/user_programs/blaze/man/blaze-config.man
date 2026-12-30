@@ -1,0 +1,53 @@
+name: blaze-config
+section: files
+summary: Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
+aliases: blaze.cfg, dock.cfg
+see: blaze, blaze-theme, blaze-apps
+---
+
+# Where they are
+
+Blaze's settings are in two files, one for each part of the desktop:
+
+| | |
+|---|---|
+| `blaze.cfg` | the desktop: the theme, the windows' title bars |
+| `dock.cfg` | the dock: its apps, when it hides, its icons |
+
+Each is read from `/share/blaze` (the system's, which blaze's package brings, with comments on each setting), then from `~/config/blaze` (yours). A setting in yours goes over the same one in the system's; what yours doesn't say stays the system's. Changed, they count the next time blaze starts.
+
+Each line is `key: value`; `#` begins a comment, and empty lines don't count. A line that isn't a setting, or a value that isn't one of its kind, is said on blaze's error output and left out.
+
+Blaze writes into your file what you change from its menus: the theme (the logo's menu) into `blaze.cfg`, the dock's apps (Pin to the dock, Unpin) into `dock.cfg`. It changes that line only, or adds it at the end, and keeps your other lines and comments; a file that isn't there yet is made.
+
+# blaze.cfg
+
+| | |
+|---|---|
+| `theme: <name>` | the theme: `/share/blaze/themes/<name>.theme` or `~/config/blaze/themes/<name>.theme` ([[blaze-theme]]); `dark` at first. `blaze -t` chooses another for one run |
+| `title_height: <pixels>` | the windows' title bars, 14 to 60; without it, the theme's (20). The buttons get smaller to fit a thin one |
+
+# dock.cfg
+
+| | |
+|---|---|
+| `pinned: <id>...` | the dock's apps, in order: the ids of their entries ([[blaze-apps]]); at first `terminal blazedemo` |
+| `hide: smart` | it goes while a window is over it (a maximized one then fills the screen below the bar) and comes back when none is: the default |
+| `hide: always` | it is away unless the pointer brings it |
+| `hide: never` | it stays; maximized windows stop above it |
+| `icon_size: <pixels>` | its icons, 16 to 128; without it, the theme's (40) |
+
+Hidden, the dock comes back while the pointer is at the bottom of the screen under it, and stays while the pointer is on it or its menu is open.
+
+# Example
+
+```
+# ~/config/blaze/dock.cfg
+pinned: terminal crystal blazedemo
+hide: never
+icon_size: 32
+```
+
+# From blaze 0.2.0
+
+Blaze 0.2.0 kept its settings in one file, `~/config/blaze/config` (`theme`, `pinned`). Blaze reads it still, after the system's files and before yours, so its settings stay until yours say otherwise; it doesn't write it any more.

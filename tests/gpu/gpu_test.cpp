@@ -522,6 +522,18 @@ static void test_ring(void)
 	CHECK_EQ(d.width, MaxWidth);
 	CHECK_EQ(d.height, MinHeight);
 	CHECK_EQ(d.pitch, MaxWidth * 4);
+	// 16:9 sizes, a width that isn't a multiple of 8 among them.
+	f.gpu.writeRegister(tRegisters::PixelWidth, 1366);
+	f.gpu.writeRegister(tRegisters::PixelHeight, 768);
+	f.gpu.screen(d);
+	CHECK_EQ(d.width, 1366);
+	CHECK_EQ(d.height, 768);
+	CHECK_EQ(d.pitch, 1366 * 4);
+	f.gpu.writeRegister(tRegisters::PixelWidth, 1920);
+	f.gpu.writeRegister(tRegisters::PixelHeight, 1080);
+	f.gpu.screen(d);
+	CHECK_EQ(d.width, 1920);
+	CHECK_EQ(d.height, 1080);
 	// Bytes of the registers: big-endian within the word.
 	f.gpu.writeRegister8(tRegisters::PaletteAddr + 3, 0x44);
 	f.gpu.writeRegister8(tRegisters::PaletteAddr, 0x01);
@@ -1359,7 +1371,7 @@ static void test_config(void)
 	CHECK_EQ(m.gpu.readRegister(tRegisters::Id), IdValue);
 	CHECK_EQ(m.gpu.readRegister8(tRegisters::Id), 'G');
 	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), VersionValue);
-	CHECK_EQ(m.gpu.readRegister(tRegisters::MaxSize), (1024u << 16) | 768u);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::MaxSize), (1920u << 16) | 1080u);
 	CHECK_EQ(m.gpu.readRegister(tRegisters::PreferredSize), (640u << 16) | 480u);
 	m.gpu.writeRegister(tRegisters::Id, 5);					// (read-only)
 	m.gpu.writeRegister8(tRegisters::PreferredSize + 3, 1);
@@ -1459,10 +1471,10 @@ static void test_blend_exact(void)
 }
 
 // The GPU split in bands across its threads: the same pixels as one thread.
-static void draw_banded_scene(Machine& m, u32 frame, u32 window, u32 cells)
+static void draw_banded_scene(Machine& m, u32 frame, u32 window, u32 cells, u32 width, u32 height)
 {
-	m.gpu.writeRegister(tRegisters::PixelWidth, 1024);
-	m.gpu.writeRegister(tRegisters::PixelHeight, 768);
+	m.gpu.writeRegister(tRegisters::PixelWidth, width);
+	m.gpu.writeRegister(tRegisters::PixelHeight, height);
 	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
 	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
 	// A window of its own: a gradient with alpha.
@@ -1474,7 +1486,7 @@ static void draw_banded_scene(Machine& m, u32 frame, u32 window, u32 cells)
 		m.put32(cells + i * 4, ((i % 3 == 0 ? 'A' : i % 3 == 1 ? 'B' : ' ') << 24) | ((i % 256) << 16) | (((i / 90) * 9 % 256) << 8));
 	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
 	m.command(tCommands::Clear, { 0xFF102030 });
-	m.command(tCommands::FillRect, { 10, 10, 900, 700, 0x80FF8040 }, tFlags::Blend);
+	m.command(tCommands::FillRect, { 10, 10, width - 124, 700, 0x80FF8040 }, tFlags::Blend);
 	m.command(tCommands::FillEllipse, { 100, 50, 800, 650, 0x6020FF20 }, tFlags::Blend);
 	m.command(tCommands::SetSource, { window, 400, 300, 0, eFormat::ARGB32 });
 	m.command(tCommands::Blit, { 0, 0, 400, 300, 300, 200, eBlit::Alpha, 0 });
@@ -1492,26 +1504,35 @@ static void test_bands(void)
 {
 	g_test = "bands";
 	const u32 frame = Machine::Base + 0x100000, window = Machine::Base + 0x10000, cells = Machine::Base + 0x80000;
+	// 4:3, and 16:9 with a width that isn't a multiple of 8 (bands end inside a row of 8 pixels).
+	const u32 sizes[2][2] = { { 1024, 768 }, { 1366, 768 } };
+	for (const auto& size : sizes)
+	{
+	const u32 width = size[0], height = size[1];
 	std::vector<u8> pictures[2];
 	for (int threaded = 0; threaded < 2; threaded++)
 	{
 		Machine m;
-		m.ram.resize(8u << 20);
+		m.ram.resize(8u << 20);			// (1366 x 768 ARGB32 from frame: 5 MiB)
 		tConfig config;
 		config.shaderThreads = threaded ? 6 : 1;
 		m.gpu.configure(config);
 		m.gpu.writeRegister(tRegisters::RingAddr, m.ring);
 		m.gpu.writeRegister(tRegisters::RingSize, m.size);
-		draw_banded_scene(m, frame, window, cells);
+		draw_banded_scene(m, frame, window, cells, width, height);
 		CHECK(m.wait_idle());
 		CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
-		pictures[threaded].assign(m.ram.begin() + (frame - Machine::Base), m.ram.begin() + (frame - Machine::Base) + 1024 * 768 * 4);
+		pictures[threaded].assign(m.ram.begin() + (frame - Machine::Base), m.ram.begin() + (frame - Machine::Base) + width * height * 4);
 	}
 	CHECK(pictures[0] == pictures[1]);
 	u32 changes = 0;
 	for (size_t i = 4 * 997; i < pictures[0].size(); i += 4 * 997)
 		changes += std::memcmp(&pictures[0][i], &pictures[0][i - 4 * 997], 4) != 0;
 	CHECK(changes > 100);		// (a scene, not one color)
+	// The clear reached the last pixel (the bands cover the whole width): A R G B in memory.
+	const u8 clear[4] = { 0xFF, 0x10, 0x20, 0x30 };
+	CHECK(std::memcmp(&pictures[0][(static_cast<size_t>(width) * height - 1) * 4], clear, 4) == 0);
+	}
 }
 
 static void test_text_grid(void)

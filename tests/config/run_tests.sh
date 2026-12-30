@@ -54,7 +54,10 @@ bad "too many rows" 'display.rows: is 101' '"display": { "rows": 101 }'
 bad "palette" 'display.palette: is 2' '"display": { "palette": 2 }'
 test_file "gpu" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"enabled\": true, \"width\": 800, \"height\": 600, \"thread\": false, \"shader_threads\": 4 } } }"
 test_file "no gpu" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"enabled\": false } } }"
-bad "gpu width" 'display.gpu.width: is 1025' '"display": { "gpu": { "width": 1025 } }'
+test_file "gpu 16:9" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"width\": 1366, \"height\": 768 } } }"
+test_file "gpu largest" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"width\": 1920, \"height\": 1080 } } }"
+bad "gpu width" 'display.gpu.width: is 1921' '"display": { "gpu": { "width": 1921 } }'
+bad "gpu height" 'display.gpu.height: is 1081' '"display": { "gpu": { "height": 1081 } }'
 bad "gpu height" 'display.gpu.height: is 8' '"display": { "gpu": { "height": 8 } }'
 bad "gpu enabled" 'display.gpu.enabled: must be true or false' '"display": { "gpu": { "enabled": 1 } }'
 bad "gpu shader threads" 'display.gpu.shader_threads: is 65' '"display": { "gpu": { "shader_threads": 65 } }'

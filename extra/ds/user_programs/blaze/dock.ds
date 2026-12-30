@@ -1,7 +1,9 @@
 // The dock: a panel at the bottom, in the middle, with the pinned apps (the settings' order) and then
 // the other apps that have windows, after a line. A dot under an app that runs (the focused one's
 // longer, a dim one while it starts). A click starts an app, brings its windows up, or hides them
-// when it's the focused one; the right button, its menu.
+// when it's the focused one; the right button, its menu. It hides as dock.cfg says (settings.ds):
+// sliding down while a window is over it (smart) or always, and back up while none is, or while the
+// pointer is at the bottom of the screen below it, or on it.
 struct DockItem {
 	var id: std::String;		// the app's id (a client's app)
 	var name: std::String;
@@ -17,14 +19,95 @@ var g_dock_rect: Rect;				// the panel (w 0: no dock)
 var g_dock_separator: i32 = -1;	// the line's x (-1: none)
 var g_dock_hover: i32 = -1;		// the item under the pointer
 
+// Hiding.
+const DOCK_SLIDE_MS: i32 = 160;		// all the way down or up
+const DOCK_HIDE_DELAY: u32 = 350;	// covered (or the pointer gone from it) that long before it goes
+const DOCK_REVEAL_ROWS: i32 = 2;	// the bottom of the screen that brings it back
+var g_dock_offset: i32 = 0;			// how far down it is now (0: all there)
+var g_dock_hide_at: u32 = 0;		// when it goes, if it's still to (0: it isn't going)
+var g_dock_revealed: bool = false;	// brought up by the pointer: it stays while the pointer is on it
+var g_dock_tick: u32 = 0;			// the time of the slide's last step
+
 inline sub mark_dock() { g_dock_dirty = true; }
+// Where the panel is now (g_dock_rect is where it is all there).
+sub dock_now() -> Rect { return rect(g_dock_rect.x, g_dock_rect.y + g_dock_offset, g_dock_rect.w, g_dock_rect.h); }
 sub dock_extent() -> Rect {
 	if (g_dock_rect.w == 0)
 		return g_dock_rect;
-	return panel_extent(g_dock_rect, 10);
+	return panel_extent(dock_now(), 10);
 }
-// How much of the screen's bottom the dock keeps from maximized windows.
-sub dock_reserve() -> i32 { return g_dock_rect.w == 0 ? 0 : g_height - g_dock_rect.y; }
+// How much of the screen's bottom the dock keeps from maximized windows (only when it never hides).
+sub dock_reserve() -> i32 { return g_dock_rect.w == 0 or g_dock_hide != HIDE_NEVER ? 0 : g_height - g_dock_rect.y; }
+// How far down it goes to be out of sight, its shadow too.
+sub dock_travel() -> i32 { return g_dock_rect.w == 0 ? 0 : g_height - g_dock_rect.y + 16; }
+
+// A window (shown) over the place of the dock.
+sub dock_covered() -> bool {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.visible() and overlaps(w.frame(), g_dock_rect))
+			return true;
+	}
+	return false;
+}
+// Whether it is to be away now (the delay aside).
+sub dock_wants_away() -> bool {
+	if (g_dock_hide == HIDE_NEVER or g_dock_rect.w == 0)
+		return false;
+	var span: Rect = rect(g_dock_rect.x - 24, 0, g_dock_rect.w + 48, g_height);
+	var at_bottom: bool = g_pointer_y >= g_height - DOCK_REVEAL_ROWS and inside(span, g_pointer_x, g_pointer_y) and g_drag == DRAG_NONE;
+	var on_it: bool = inside(panel_extent(g_dock_rect, 10), g_pointer_x, g_pointer_y) or (g_pointer_y >= g_dock_rect.y and inside(span, g_pointer_x, g_pointer_y));
+	if (at_bottom)
+		g_dock_revealed = true;
+	else if (not on_it)
+		g_dock_revealed = false;
+	if (g_dock_revealed or (g_popup != POP_NONE and g_pop_source == SRC_DOCK))
+		return false;
+	return g_dock_hide == HIDE_ALWAYS or dock_covered();
+}
+// The dock a step nearer to where it is to be; how many ms until it needs to be looked at again
+// (-1: not before something changes; 0: it slides).
+sub update_dock_hiding() -> i32 {
+	var now: u32 = std::time::millis();
+	var travel: i32 = dock_travel();
+	var target: i32 = 0;
+	var wait: i32 = -1;
+	if (dock_wants_away()) {
+		if (g_dock_offset > 0)
+			target = travel;					// (going, or gone: at once)
+		else {
+			if (g_dock_hide_at == 0)
+				g_dock_hide_at = now + DOCK_HIDE_DELAY;
+			if (cast<i32>(now - g_dock_hide_at) >= 0)
+				target = travel;
+			else
+				wait = cast<i32>(g_dock_hide_at - now);
+		}
+	}
+	else
+		g_dock_hide_at = 0;
+	if (target == travel)
+		g_dock_hide_at = 0;
+	if (g_dock_offset > travel)
+		g_dock_offset = travel;
+	if (g_dock_offset == target) {
+		g_dock_tick = now;
+		return wait;
+	}
+	var dt: i32 = imin(cast<i32>(now - g_dock_tick), 50);
+	g_dock_tick = now;
+	var step: i32 = imax(1, travel * dt / DOCK_SLIDE_MS);
+	damage(dock_extent());
+	damage(tooltip_extent());
+	if (g_dock_offset < target)
+		g_dock_offset = imin(target, g_dock_offset + step);
+	else
+		g_dock_offset = imax(target, g_dock_offset - step);
+	damage(dock_extent());
+	damage(tooltip_extent());
+	g_layout_changed = true;				// (what is under the pointer may be another thing now)
+	return 0;
+}
 
 // Whether a client of app id has a window (mapped).
 sub app_running(var id: const ref std::String) -> bool {
@@ -109,7 +192,7 @@ sub update_dock() {
 
 // The dock's item at x, y: its index, -2 the panel between them, -1 not the dock.
 sub dock_hit(var x: i32, var y: i32) -> i32 {
-	if (g_dock_rect.w == 0 or not inside(g_dock_rect, x, y))
+	if (g_dock_rect.w == 0 or not inside(dock_now(), x, y))
 		return -1;
 	var s: i32 = g_theme.dock_icon;
 	for (var i: u32 = 0; i < g_dock.size(); i++)
@@ -158,9 +241,9 @@ sub dock_click(var i: u32, var button: u32) {
 }
 
 sub draw_dock() {
-	if (g_dock_rect.w == 0)
+	if (g_dock_rect.w == 0 or g_dock_offset >= dock_travel())
 		return;
-	var r: Rect = g_dock_rect;
+	var r: Rect = dock_now();
 	var corner: i32 = imin(g_theme.dock_corner, r.h / 2);
 	g_painter.blend(true);
 	var layers: i32 = 3;
@@ -197,7 +280,7 @@ sub draw_dock() {
 
 // The name over the dock's item under the pointer.
 sub tooltip_rect() -> Rect {
-	if (g_dock_hover < 0 or g_popup != POP_NONE or cast<u32>(g_dock_hover) >= g_dock.size())
+	if (g_dock_hover < 0 or g_popup != POP_NONE or cast<u32>(g_dock_hover) >= g_dock.size() or g_dock_offset != 0)
 		return rect(0, 0, 0, 0);
 	var d: ref DockItem = g_dock[cast<u32>(g_dock_hover)];
 	var w: i32 = cast<i32>(g_font.width(d.name)) + 20;
