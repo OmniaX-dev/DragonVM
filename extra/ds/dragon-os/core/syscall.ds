@@ -173,9 +173,15 @@ namespace __internal {
 	// /dev/video's GetVSyncCount and WaitVSync, and the GPU's interrupt (a Draw's or a flip's fence):
 	// the threads in WaitVSync and WaitDraw wake now, not at the next tick. Only from user mode (in
 	// the kernel, schedule() wakes them soon), only when there are such threads.
+	// In kernel mode (a system call of this core's): video::g_missed, and that call wakes them on
+	// its way out (schedule() does anyway).
 	sub wake_video_waiters(var frame: u32) {		// (frame: the interrupt's, trap_frame() there)
-		if (video::g_waiters == 0 or not dr::cpu::trap_from_user(frame))
+		if (video::g_waiters == 0)
 			return;
+		if (not dr::cpu::trap_from_user(frame)) {
+			video::g_missed = true;
+			return;
+		}
 		smp::enter(frame);
 		video::wake_waiters();
 		if (proc::g_thread == proc::g_idle) {					// (this core can run one of them)
@@ -303,6 +309,10 @@ namespace __internal {
 		    proc::g_thread->rv = cast<u32>(rv);                  // switch_to puts it in RV when it runs again
 		    proc::g_thread->state = proc::ThreadState.Ready;
 		    proc::schedule();                                    // doesn't return
+		}
+		if (video::g_missed) {									// (a GPU or vsync interrupt during the call)
+			video::g_missed = false;
+			video::wake_waiters();
 		}
 		smp::leave(proc::g_thread->frame);
 		low { mov RV, $rv }

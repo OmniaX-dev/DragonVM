@@ -174,12 +174,16 @@ namespace proc {
 	var g_idle_entry: u32 = 0;
 	var g_idle_proc: Process;              // the idle threads' process: not in g_processes, never found, never reaped
 	var g_idle_thread: Thread;             // core 0's idle thread (the other cores': smp::start_cores)
+	// One past the highest slot of g_threads ever taken (alloc_thread takes the lowest free one, so it
+	// stays near the number of threads): the loops over the threads stop there, not at MAX_THREADS
+	// (each slot costs some instructions: a scan of all 512 is about a millisecond at 12 MHz).
+	var g_thread_end: u32 = 0;
 
 	// The threads of p that haven't ended, one after the other: for (t = first_thread(p); t; t = next_thread(p, t)).
 	// (A Dead one isn't: reap_dead may not have freed it yet, and its process's slot may be another's by then.)
 	sub next_thread(var p: Process*, var after: Thread*) -> Thread* {
 		var i: u32 = after == null ? 0 : after->slot + 1;
-		for (; i < MAX_THREADS; i++) {
+		for (; i < g_thread_end; i++) {
 			var t: Thread* = &g_threads[i];
 			if (t->process == p and t->state != ThreadState.Free and t->state != ThreadState.Dead)
 				return t;
@@ -201,6 +205,8 @@ namespace proc {
 			if (t->state != ThreadState.Free)
 				continue;
 			std::memset(t, 0, sizeof(Thread));
+			if (i >= g_thread_end)
+				g_thread_end = i + 1;
 			t->slot = i;
 			t->tid = tid;
 			t->process = p;
@@ -442,7 +448,7 @@ namespace proc {
 	// New thread too: it has no kernel stack yet). Its pages must be freed already (as_destroy).
 	sub free_slot(var p: Process*) {
 		if (p->state == ProcessState.New) {
-			for (var i: u32 = 0; i < MAX_THREADS; i++) {
+			for (var i: u32 = 0; i < g_thread_end; i++) {
 				if (g_threads[i].process == p and g_threads[i].state == ThreadState.New)
 					free_thread(&g_threads[i]);
 			}

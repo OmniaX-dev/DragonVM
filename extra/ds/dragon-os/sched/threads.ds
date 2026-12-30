@@ -61,7 +61,7 @@ namespace proc {
 	// The thread of the caller's process with this tid that hasn't been joined (it may have
 	// ended: Ended), or null.
 	sub find_thread(var tid: u32) -> Thread* {
-		for (var i: u32 = 0; i < MAX_THREADS; i++) {
+		for (var i: u32 = 0; i < g_thread_end; i++) {
 			var t: Thread* = &g_threads[i];
 			if (t->tid == tid and t->process == g_current and t->state != ThreadState.Free and t->state != ThreadState.Dead)
 				return t;
@@ -81,7 +81,7 @@ namespace proc {
 		t->stack_region = 0;
 		t->exit_code = code;
 		var joiner: Thread* = null;
-		for (var i: u32 = 0; i < MAX_THREADS and joiner == null; i++) {
+		for (var i: u32 = 0; i < g_thread_end and joiner == null; i++) {
 			var w: Thread* = &g_threads[i];
 			if (w->process == p and w->state == ThreadState.Blocked and w->block == BlockReason.Join and cast<u32>(w->wait_pid) == t->tid)
 				joiner = w;
@@ -167,7 +167,7 @@ namespace proc {
 		if (not futex_word_ok(address, false))
 			return std::SystemErrors.BadAddress;
 		var woken: u32 = 0;
-		for (var i: u32 = 0; i < MAX_THREADS and woken < count; i++) {
+		for (var i: u32 = 0; i < g_thread_end and woken < count; i++) {
 			var t: Thread* = &g_threads[i];
 			if (t->state == ThreadState.Blocked and t->block == BlockReason.Futex and t->futex == address) {
 				wake(t, std::Ok);

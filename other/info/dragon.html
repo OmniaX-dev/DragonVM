@@ -3170,7 +3170,7 @@ inc  R1L                ## R1 = 0x1234CCDE
 | 0 | `InterruptsEnabled` | The CPU accepts interrupts. 0 after a reset. Can't be changed in user mode |
 | 1 | `OffsetModeEnabled` | `OF` is added to every RAM access |
 
-They're set with `sflg`, cleared with `zflg` and flipped with `tflg`, each with the flag's number: `sflg 0` is "enable interrupts". There are no carry, zero or sign flags: comparisons compare values directly, in [the conditional jumps](#vm-isa/jumps).
+They're set with `sflg`, cleared with `zflg` and flipped with `tflg`, each with the flag's number: `sflg 0` is "enable interrupts". An instruction that enables interrupts takes effect after the next one, as x86's `sti` does: `sflg 0` then `rti` (a kernel going back to user mode) takes an interrupt that was waiting after the `rti`, in user mode, never between the two; `sflg 0` then `wfi` doesn't miss one either. There are no carry, zero or sign flags: comparisons compare values directly, in [the conditional jumps](#vm-isa/jumps).
 
 ::: How a register is encoded
 In an instruction, a register is one byte: the number in the table above in bits 0 to 5, and which view of it in bits 6 and 7.
@@ -3787,7 +3787,7 @@ sub main() -> i32 {
 
 ## Interrupts between cores
 
-The devices' interrupts (keyboard, disk, VSync) go to **core 0**. The timer's go to **every core** that runs: each one gets its tick. A core takes an interrupt between two of its instructions, as on a dragon1.
+The devices' interrupts (keyboard, disk) go to **core 0**. VSync and the GPU's go to a core other than 0 that sleeps in `wfi`, if there is one, else to core 0: in dvm, core 0's thread also runs the window and the devices, and is the slowest to wake (a millisecond at a time), while a sleeping core's own thread takes it at once. The kernel's handlers for them must work on any core. The timer's go to **every core** that runs: each one gets its tick. A core takes an interrupt between two of its instructions, as on a dragon1.
 
 A core interrupts another one with `SendIPI`: write `(core << 8) | vector`, or core `0xFF` for every other core that runs. The vector's handler (the [interrupt vector](#vm-interrupts) is the same for all the cores) runs on that core, before its next instruction. While that core has interrupts disabled, the interrupt waits, and it comes as soon as they are enabled again: an IPI is never lost. In DScript: `dr::smp::send_ipi(core, vector)` and `dr::smp::send_ipi_others(vector)`.
 
@@ -4788,7 +4788,7 @@ sub main() -> void {
 ```
 
 ::: Interrupt `0xE1`
-A `Fence` with flag `0x01` raises interrupt `0xE1` (`GPU`) once it's reached, on core 0, so a program can sleep (`hlt`, `wfi`) while the GPU works instead of reading `Fence` in a loop. Several fences before the handler runs may give one interrupt: read `Fence` in the handler.
+A `Fence` with flag `0x01` raises interrupt `0xE1` (`GPU`) once it's reached (on a core that sleeps in `wfi`, else core 0: [interrupts between cores](#vm-smp/interrupts-between-cores)), so a program can sleep (`hlt`, `wfi`) while the GPU works instead of reading `Fence` in a loop. Several fences before the handler runs may give one interrupt: read `Fence` in the handler.
 :::
 
 ::: The pieces, in the source
@@ -6727,6 +6727,8 @@ What changes:
 - **The library table** of the running process is kept in the [core-local page](#vm-smp/the-core-local-page), which every process may read, instead of the trampoline page: each core has the table of its own process.
 - **What user code shares between threads** works with the CPU's atomics, which the kernel puts in the trampoline page: [threads](#os-threads/atomics).
 - **A panic** stops the other cores too.
+- **An interrupt in kernel mode isn't lost.** A handler that comes in kernel mode returns at once (the kernel isn't preempted), so the work it would do waits for the kernel's next look. `schedule()` runs with interrupts disabled until its `rti` (which then takes them in user mode, where their handlers do the work), and a GPU or VSync interrupt that came during a system call has its waiting threads woken at that call's end. Before kernel 0.14.0, a thread waiting for the GPU (`WaitDraw`) could stay asleep until the next tick: 10 ms for a draw of a fraction of one.
+- **The loops over the threads** stop at the highest thread slot ever taken, not at the 512 the table has: a scan of all of them is about a millisecond at 12 MHz, and `schedule()`, a pipe's read and write, and the GPU's and VSync's wakes each made some (since kernel 0.14.0).
 
 On a dragon1, or with one core, none of this costs anything: the lock and the swaps are skipped.
 </script>
@@ -7700,6 +7702,7 @@ while (running) {
 | `/bin/palette` | The 256 colors with their numbers. `r`, `g`, `b` change one, `a` moves them all: an example of a program with its own [palette](#std-console) |
 | `/bin/dcdemo` | What [dcurses](#dcurses) has: every widget, the themes, the mouse. `dcdemo paper` starts with another theme |
 | `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
+| `/bin/compbench` | What a graphical desktop's frames would cost on this machine: one process plays the compositor (a wallpaper, six windows with shadows and title bars, a terminal's text, a cursor, all drawn by the [GPU](#lib-gfx)) and prints the milliseconds a frame (the CPU's list, the GPU, the whole frame, at the screen rate too), then the cycles of a system call, a pipe's message and a CPU copy of a window, and the GPU's commands one at a time. `-s`: 640 x 480; `-o <file>`; `-f <frames>`. Not on a new system: `sudo arc -i compbench` |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 

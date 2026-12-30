@@ -140,6 +140,12 @@ namespace dragon
 			// instructions, before core 0's next one while another core runs. Unless it's in
 			// service already (when onlyIfIdle: the timer's and VSync's rule).
 			static void raiseInterrupt(u8 code, bool onlyIfIdle = false);
+			// A device's interrupt that any core may take (the GPU's, VSync): while the cores run in
+			// threads, to one of cores 1, 2... that waits for an interrupt (wfi), which takes it at
+			// once (core 0 is the main thread's, which also runs the window and the devices, and
+			// sleeps a millisecond at a time while it waits). False: none waits (the caller
+			// raises it for core 0 as before).
+			static bool raiseOnWaitingCore(u8 code, bool onlyIfIdle = false);
 			// The same for every core that runs (the timer: each core has its tick).
 			static void raiseInterruptEverywhere(u8 code, bool onlyIfIdle = true);
 			// Where the runtime prints (loading info, errors): the terminal by default; the

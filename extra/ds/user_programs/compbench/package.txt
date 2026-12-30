@@ -1,0 +1,9 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: compbench
+version: 0.1.0-1
+summary: What a compositor's frames cost on this machine: windows, shadows and a terminal drawn by the GPU, and the costs around them
+depends: libcore, libstd >= 0.13, libgfx >= 0.2, kernel >= 0.12
+install: programs/compbench.drx -> /bin/compbench
+install: compbench/man -> /share/man/compbench

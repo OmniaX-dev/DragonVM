@@ -50,6 +50,7 @@ namespace dragon
 			m_currentExtInst = 0x00;
 			m_parked = (m_core != 0);
 			m_waiting = false;
+			m_interruptShadow = false;
 			for (u32 i = 0; i < 32; i++)
 			{
 				m_pending[i].store(0);
@@ -308,6 +309,11 @@ namespace dragon
 			const bool systemCall = !hardware && !m_supervisor;
 			if (!systemCall && !readFlag(data::Flags::InterruptsEnabled))
 				return false;
+			if (hardware && m_interruptShadow)
+			{
+				postInterrupt(intValue);			// (after the next instruction: the shadow)
+				return true;
+			}
 			u32 entryPointer = data::MemoryMapAddresses::IntVector_Start + (intValue * data::MemoryMapAddresses::IntVector_EntrySize);
 			// (the vector table directly: user mode may not read it)
 			u8 interruptStatus = DragonRuntime::memMap.peek8(entryPointer);
@@ -566,8 +572,11 @@ namespace dragon
 
 		bool VirtualCPU::execute(void)
 		{
-			// (posted interrupts wait while interrupts are disabled: an IPI isn't lost)
-			if (m_hasPending.load(std::memory_order_relaxed) && readFlag(data::Flags::InterruptsEnabled))
+			// (posted interrupts wait while interrupts are disabled: an IPI isn't lost; and for one
+			// instruction after they were turned on: m_interruptShadow)
+			const bool shadowed = m_interruptShadow;
+			m_interruptShadow = false;
+			if (!shadowed && m_hasPending.load(std::memory_order_relaxed) && readFlag(data::Flags::InterruptsEnabled))
 				take_pending();
 			if (m_parked || m_waiting)
 				return true;
@@ -579,7 +588,10 @@ namespace dragon
 				m_userInstruction = true;
 				update_user_checks();
 			}
+			const bool enabled = readFlag(data::Flags::InterruptsEnabled);
 			const bool result = execute_instruction();
+			if (!enabled && readFlag(data::Flags::InterruptsEnabled))
+				m_interruptShadow = true;
 			if (m_userInstruction)
 			{
 				m_userInstruction = false;

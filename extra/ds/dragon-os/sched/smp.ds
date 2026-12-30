@@ -167,7 +167,7 @@ namespace smp {
 	sub wake_idle_core_for_others(var next: proc::Thread*) {
 		if (not g_multicore)
 			return;
-		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+		for (var i: u32 = 0; i < proc::g_thread_end; i++) {
 			var t: proc::Thread* = &proc::g_threads[i];
 			if (t != next and proc::runnable(t)) {
 				wake_idle_core();

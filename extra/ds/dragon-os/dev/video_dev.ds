@@ -49,6 +49,7 @@ namespace video {
 	var g_foreground: u32 = 0;					// named by SetForeground (0: nobody named: the owner is)
 	var g_pixels_pid: u32 = 0;					// the process whose pixels the card shows (0: the text)
 	var g_waiters: u32 = 0;						// threads blocked in WaitDraw or WaitVSync
+	var g_missed: bool = false;					// a GPU or vsync interrupt came in kernel mode (wake_video_waiters)
 
 	// The foreground process's pid: the one named, or the owner (0: no one controls the card).
 	inline sub foreground() -> u32 { return g_foreground != 0 ? g_foreground : g_owner; }
@@ -226,9 +227,10 @@ namespace video {
 	}
 	// From schedule(), the VSync and the GPU's interrupts: the waits that are over.
 	sub wake_waiters() {
+		g_missed = false;
 		if (g_waiters == 0)
 			return;
-		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+		for (var i: u32 = 0; i < proc::g_thread_end; i++) {
 			var t: proc::Thread* = &proc::g_threads[i];
 			if (t->state != proc::ThreadState.Blocked or t->block != proc::BlockReason.Video)
 				continue;

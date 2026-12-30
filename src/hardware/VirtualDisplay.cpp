@@ -227,7 +227,8 @@ namespace dragon
 				m_vsyncPending = false;
 				if (m_videoMode == tVideoModeValues::Pixels)
 					DragonRuntime::vGraphicsInterface.gpu().vsync();
-				DragonRuntime::raiseInterrupt(data::InterruptCodes::VSync, true);
+				if (!DragonRuntime::raiseOnWaitingCore(data::InterruptCodes::VSync, true))
+					DragonRuntime::raiseInterrupt(data::InterruptCodes::VSync, true);
 			}
 		}
 

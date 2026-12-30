@@ -88,7 +88,7 @@ namespace pipe {
 		var changed: bool = true;
 		while (changed) {
 			changed = false;
-			for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {
+			for (var i: u32 = 0; i < proc::g_thread_end; i++) {
 				var w: proc::Thread* = &proc::g_threads[i];
 				if (w->state != proc::ThreadState.Blocked or w->block != proc::BlockReason.Pipe or w->pipe_number != number)
 					continue;

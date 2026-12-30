@@ -1,0 +1,63 @@
+name: compbench
+section: programs
+summary: What a compositor's frames cost on this machine: windows, shadows and a terminal drawn by the GPU
+see: gfxdemo, libgfx, gfx::Painter, scheduler, pipes
+---
+
+# Synopsis
+
+synopsis: compbench [-s] [-o <file>] [-f <frames>]
+
+# What it does
+
+Measures what a graphical desktop would cost here, before there is one. A single process plays the compositor: a wallpaper, six windows (each a surface, as a program's buffer would be) with their shadows, title bars, buttons and borders, a cursor, and a terminal's grid of text in the top window. The GPU draws all of it ([[gfx::Painter]]); the CPU only makes the list of commands. It takes the screen for some seconds, then prints what it measured.
+
+It needs a machine with a GPU. The times are real ones (the machine's milliseconds), and the cycles are counted from them at the machine's clock rate, so they're comparable between machines of different speeds.
+
+# What it measures
+
+The frames, in milliseconds a frame:
+
+| Column | |
+|---|---|
+| build | The CPU making the Painter's list |
+| gpu | From `submit()` until the GPU has drawn it all |
+| total | The whole frame. At the screen rate it waits for the redraw ([[gfx::Screen::present]]), so it's at least the time between two redraws |
+
+| Test | |
+|---|---|
+| compose, nothing moves | Everything drawn again each frame |
+| compose, a window dragged | The same, with the bottom window moving |
+| + the terminal, a color a row | And the terminal's text drawn again, a text command a row |
+| + the terminal, a color a cell | A text command for each character, each in its own color: what a colorful program asks for |
+| + the terminal scrolled a line | The terminal moved up a line by a copy, and only the new line drawn |
+| only the dragged window's rect | Only where the window was and is drawn again (damage), clipped |
+| dragged, at the screen rate | The window dragged, at one frame a redraw |
+| + the terminal, screen rate | And the terminal, a color a row |
+
+Then what a compositor pays around its frames, in cycles each: a system call, an input check, a small message through a pipe and 4 KiB through one, and a window's pixels copied by the CPU. Last, the GPU's commands one at a time (microseconds each, with the wait for them), whole frames with and without the shadows, and the time between two redraws.
+
+# Options
+
+-s
+    640 x 480, with smaller windows and terminal. Without it 1024 x 768, unless the card's largest is smaller.
+-o <file>
+    The results in file too.
+-f <frames>
+    Frames a test, 1 to 10000 (120).
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It measured |
+| 1 | No pixel mode (no GPU), or the file couldn't be written |
+| 2 | The arguments aren't right |
+
+# Examples
+
+```sh
+compbench                       # 1024 x 768
+compbench -s -o /home/dragon/bench.txt
+compbench -f 30                 # sooner, less exact
+```

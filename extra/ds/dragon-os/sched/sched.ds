@@ -27,8 +27,8 @@ namespace proc {
         var start: u32 = 0;
         if (g_thread and g_thread != g_idle)
             start = g_thread->slot + 1;
-        for (var i: u32 = 0; i < MAX_THREADS; i++) {
-            var t: Thread* = &g_threads[(start + i) % MAX_THREADS];
+        for (var i: u32 = 0; i < g_thread_end; i++) {
+            var t: Thread* = &g_threads[(start + i) % g_thread_end];
             if (runnable(t))
                 return t;
         }
@@ -67,7 +67,7 @@ namespace proc {
     sub wake_sleepers() {
     	if (g_sleepers == 0) return;
         var now: u32 = dr::time_get_millis();
-        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+        for (var i: u32 = 0; i < g_thread_end; i++) {
             var t: Thread* = &g_threads[i];
             if (t->state == ThreadState.Blocked and t->timed and cast<i32>(now - t->wake_time) >= 0)
                 wake(t, t->block == BlockReason.Sleep ? 0 : cast<u32>(std::SystemErrors.TimedOut));
@@ -75,7 +75,12 @@ namespace proc {
     }
 
     // Never returns. The caller has saved g_thread->frame and set its new state.
+    // Interrupts are off from here on: one that comes now waits, and is taken after switch_to's rti
+    // (the CPU takes none between its sflg and the rti), in user mode, where its handler does its
+    // work. Taken here, in kernel mode, a handler could only skip it: a GPU fence reached after
+    // video::wake_waiters below would wake its thread only at the next tick.
     sub schedule() {
+    	dr::disable_interrupts();
     	reap_dead();
         wake_sleepers();
         input::poll();                       // (the system keys: Ctrl+F1 / F2 act here, g_thread's frame saved)
@@ -170,7 +175,7 @@ namespace proc {
             p->kill_code = code;            // (the first end asked for wins)
         }
         code = p->kill_code;
-        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+        for (var i: u32 = 0; i < g_thread_end; i++) {
             if (g_threads[i].process == p and g_threads[i].state == ThreadState.Ended) {
                 g_threads[i].state = ThreadState.Dead;      // (nobody can join them any more)
                 g_reap_pending = true;
@@ -286,7 +291,7 @@ namespace proc {
     sub reap_dead() {
     	if (not g_reap_pending) return;
         g_reap_pending = false;
-        for (var i: u32 = 0; i < MAX_THREADS; i++) {
+        for (var i: u32 = 0; i < g_thread_end; i++) {
             var t: Thread* = &g_threads[i];
             if (t->state != ThreadState.Dead and t->state != ThreadState.Ended)
                 continue;

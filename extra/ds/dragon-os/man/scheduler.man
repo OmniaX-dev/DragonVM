@@ -63,6 +63,9 @@ The kernel is still entered by **one core at a time**: a lock is taken at the st
 - An idle core sleeps (`wfi`) until an interrupt; a thread that becomes `Ready` wakes one. Only core 0 looks at every tick: it reads the keyboard.
 - Each core has its process's library table in its core-local page.
 - A panic stops the other cores (vector `0xF1`).
+- VSync and the GPU's interrupts go to a core that sleeps, if there is one ([[machine]]): it wakes the thread that waits for them at once.
+
+An interrupt that comes while the kernel runs isn't lost. `schedule()` runs with interrupts disabled, and takes them after its return to user mode; a GPU or VSync interrupt during a system call wakes its threads at the call's end. The loops over the threads stop at the highest slot ever taken, not at the table's 512. Since kernel 0.14.0: before, a thread waiting for the GPU could sleep until the next tick (10 ms), and each switch between threads cost a few milliseconds at 12 MHz.
 
 On a dragon1, or with one core, none of this costs anything.
 

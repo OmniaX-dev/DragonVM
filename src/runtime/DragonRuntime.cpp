@@ -335,7 +335,10 @@ namespace dragon
 				return nullptr;
 			return memMap.writableSpan(addr, size);
 		});
-		vGraphicsInterface.gpu().setInterrupt([](void) { cpu.postInterrupt(data::InterruptCodes::GPU); });
+		vGraphicsInterface.gpu().setInterrupt([](void) {
+			if (!raiseOnWaitingCore(data::InterruptCodes::GPU))
+				cpu.postInterrupt(data::InterruptCodes::GPU);
+		});
 		vGraphicsInterface.gpu().configure({ machine_config.gpu_enabled, cast<u32>(machine_config.gpu_width), cast<u32>(machine_config.gpu_height), cast<u32>(machine_config.gpu_shader_threads) });
 		if (info.verboseLoad)
 		{
@@ -715,6 +718,22 @@ namespace dragon
 		}
 		else if (!onlyIfIdle || !target.isInterruptPending(code))
 			target.postInterrupt(code, onlyIfIdle);		// (its thread checks whether a handler still runs)
+	}
+
+	bool DragonRuntime::raiseOnWaitingCore(u8 code, bool onlyIfIdle)
+	{
+		if (!s_parallel)
+			return false;
+		const u32 count = coreCount();
+		for (u32 i = 1; i < count; i++)
+		{
+			hw::VirtualCPU& target = core(i);
+			if (target.isParked() || !target.isWaiting())
+				continue;
+			target.postInterrupt(code, onlyIfIdle);		// (its thread wakes: wake_core)
+			return true;
+		}
+		return false;
 	}
 
 	void DragonRuntime::raiseInterruptEverywhere(u8 code, bool onlyIfIdle)

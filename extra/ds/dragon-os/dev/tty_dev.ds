@@ -35,7 +35,7 @@ namespace tty {
 			var p: proc::Process* = proc::find_process(fg);
 			return p != null ? proc::blocked_thread(p, proc::BlockReason.Tty) : null;
 		}
-		for (var i: u32 = 0; i < proc::MAX_THREADS; i++) {			// (no one has the card: anyone)
+		for (var i: u32 = 0; i < proc::g_thread_end; i++) {			// (no one has the card: anyone)
 			var t: proc::Thread* = &proc::g_threads[i];
 			if (t->state == proc::ThreadState.Blocked and t->block == proc::BlockReason.Tty)
 				return t;

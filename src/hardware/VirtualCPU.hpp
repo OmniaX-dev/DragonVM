@@ -216,7 +216,11 @@ namespace dragon
 
 				u8 m_core { 0 };
 				std::atomic<bool> m_parked { false };	// (other cores' threads look: SendIPI)
-				bool m_waiting { false };
+				std::atomic<bool> m_waiting { false };		// (other threads look: raiseOnWaitingCore)
+				// An instruction turned interrupts on (sflg, ...): the next one runs before any is
+				// taken, as after x86's sti. So "sflg InterruptsEnabled; rti" (a kernel back to user
+				// mode) takes a pending interrupt after the rti, in user mode, not between the two.
+				bool m_interruptShadow { false };
 				// Posted interrupts, a bit for each vector (other threads post them), and those that
 				// are dropped if a handler of theirs still runs when they're taken.
 				std::atomic<u8> m_pending[32] { };

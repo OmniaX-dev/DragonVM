@@ -1,0 +1,409 @@
+// compbench: what a compositor's frame costs on this machine. One process mocks it all: a wallpaper, windows
+// (each a surface, as a client's buffer would be) with their shadows, title bars and borders, a cursor, and
+// a terminal's grid of text. Each test draws some frames and says the milliseconds a frame:
+//   build: the CPU making the Painter's list      gpu: from submit() until the GPU is done
+//   total: the whole frame (at the screen rate: with present(), which waits for the redraw)
+// Then what a compositor pays around its frames (system calls, pipes, CPU copies), and what the GPU's
+// commands cost one at a time. The times are real ones (std::time::millis); cycles are counted from
+// them at the machine's clock rate.
+//
+//     compbench           1024 x 768, the layout for it (640 x 480 when the card's largest is smaller)
+//     compbench -s        640 x 480, smaller windows and terminal
+//     compbench -o file   the results in file too
+//     compbench -f n      n frames a test (default 120)
+#import("libstd")
+#import("libgfx")
+
+const WINDOWS: u32 = 6;
+const TITLE: i32 = 30;
+const MAX_ROWS: u32 = 24;
+const KEY: u32 = 0xFF00FF00;					// the cursor's transparent color
+
+struct Win {
+	var x: i32;
+	var y: i32;
+	var w: i32;
+	var h: i32;
+	var color: u32;
+};
+
+var g_w: u32 = 1024;
+var g_h: u32 = 768;
+var g_small: bool = false;
+var g_cols: u32 = 80;
+var g_rows: u32 = MAX_ROWS;
+var g_frames: u32 = 120;
+var g_clock: u32 = 12000000;					// the machine's clock rate (SysInfo), for cycles
+var g_screen: gfx::Screen;
+var g_painter: gfx::Painter;
+var g_wallpaper: gfx::Surface;
+var g_cursor: gfx::Surface;
+var g_bodies: gfx::Surface[WINDOWS];
+var g_term: gfx::Surface;
+var g_wins: Win[WINDOWS];
+var g_titles: std::String[WINDOWS];
+var g_lines: std::String[MAX_ROWS];
+var g_cells: std::String[96];					// one character each: the colorful grid
+var g_report: std::String;
+var g_shadows: bool = true;
+const TERM_WIN: u32 = WINDOWS - 1;				// the top window shows g_term
+
+sub usage() -> i32 {
+	std::err.println("usage: compbench [-s] [-o <file>] [-f <frames>]");
+	std::err.println("  -s  640 x 480 (else 1024 x 768)   -o  the results in a file too   -f  frames a test (120)");
+	return 2;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var out_path: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-s")
+			g_small = true;
+		else if ((arg == "-o" or arg == "-f") and i + 1 < argc) {
+			i++;
+			var value: std::String = argv[i];
+			if (arg == "-o")
+				out_path = value;
+			else {
+				if (not value.isInt() or value.toInt() < 1 or value.toInt() > 10000) {
+					std::err.print("compbench: ").print(value).println(": frames are a number from 1 to 10000");
+					return 2;
+				}
+				g_frames = cast<u32>(value.toInt());
+			}
+		}
+		else
+			return usage();
+	}
+	var r: i32 = g_screen.open(1, 1);
+	if (r == std::Ok and (g_screen.max_width() < 1024 or g_screen.max_height() < 768))
+		g_small = true;
+	g_screen.close();
+	if (g_small) {
+		g_w = 640;
+		g_h = 480;
+		g_cols = 56;
+		g_rows = 15;
+	}
+	r = g_screen.open(g_w, g_h);
+	if (r < 0) {
+		std::err.print("compbench: the pixel mode: ").println(std::error_name(r));
+		return 1;
+	}
+	var sys: std::SysInfo;
+	if (std::sys_info(sys) == std::Ok and sys.clock_speed > 0)
+		g_clock = sys.clock_speed;
+	setup();
+	g_report.add("compbench: ").add(g_w).add(" x ").add(g_h).add(", ").add(WINDOWS).add(" windows, ")
+		.add(g_frames).add(" frames a test, ").add(g_clock / 1000000).add(" MHz\n\n");
+	g_report.add("ms a frame                        build    gpu  total\n");
+
+	run("compose, nothing moves", 0, false);
+	run("compose, a window dragged", 1, false);
+	run("+ the terminal, a color a row", 2, false);
+	run("+ the terminal, a color a cell", 3, false);
+	run("+ the terminal scrolled a line", 4, false);
+	run("only the dragged window's rect", 5, false);
+	run("dragged, at the screen rate", 1, true);
+	run("+ the terminal, screen rate", 2, true);
+
+	around();
+	commands();
+	g_painter.wait();
+	g_screen.close();
+	std::out.print(g_report);
+	if (not out_path.empty()) {
+		var fd: i32 = std::fs::open(out_path, std::fs::OpenMode.Write | std::fs::OpenMode.Create | std::fs::OpenMode.Truncate);
+		if (fd < 0) {
+			std::err.print("compbench: ").print(out_path).print(": ").println(std::error_name(fd));
+			return 1;
+		}
+		std::fs::write(fd, g_report);
+		std::fs::close(fd);
+	}
+	return 0;
+}
+
+sub setup() {
+	g_wallpaper.create(g_w, g_h);
+	g_cursor.create(12, 18);
+	var bands: gfx::RectBatch;
+	for (var y: u32 = 0; y < g_h; y += 8)
+		bands.add(0, cast<i32>(y), cast<i32>(g_w), 8, gfx::rgb(cast<u8>(20 + y / 12), cast<u8>(30 + y / 20), cast<u8>(70 + y / 8)));
+	g_painter.begin(g_wallpaper).fill_rects(bands);
+	g_painter.begin(g_cursor).clear(KEY).fill_triangle(0, 0, 0, 17, 11, 12, gfx::Colors.White);
+
+	for (var i: u32 = 0; i < WINDOWS; i++) {
+		var win: ref Win = g_wins[i];
+		win.x = cast<i32>(g_small ? 20 + i * 50 : 40 + i * 90);
+		win.y = cast<i32>(g_small ? 20 + i * 35 : 40 + i * 60);
+		win.w = g_small ? 280 : 420;
+		win.h = g_small ? 200 : 300;
+		win.color = gfx::rgb(cast<u8>(60 + i * 30), 80, cast<u8>(200 - i * 25));
+		g_titles[i] = "Window ";
+		g_titles[i].add(i + 1).add(": a client's buffer");
+		if (i == TERM_WIN) {
+			win.x = g_small ? 10 : 120;
+			win.y = g_small ? 20 : 60;
+			win.w = cast<i32>(g_cols * gfx::FontWidth);
+			win.h = cast<i32>(g_rows * gfx::FontHeight);
+			continue;
+		}
+		g_bodies[i].create(cast<u32>(win.w), cast<u32>(win.h));
+		g_painter.begin(g_bodies[i]).clear(gfx::rgb(235, 235, 240))
+			.fill_rect(10, 10, win.w - 20, 40, win.color)
+			.text(20, 18, "Some content", gfx::Colors.White)
+			.fill_circle(win.w / 2, win.h / 2 + 30, 60, win.color)
+			.rect(10, 60, win.w - 20, win.h - 70, gfx::Colors.Gray);
+	}
+	g_term.create(g_cols * gfx::FontWidth, g_rows * gfx::FontHeight);
+	for (var r: u32 = 0; r < g_rows; r++) {
+		g_lines[r] = "dragon /home/dragon > ls -n /bin   ";
+		while (g_lines[r].len() < g_cols)
+			g_lines[r].addChar(cast<u8>('a' + (r + g_lines[r].len()) % 26));
+	}
+	for (var c: u32 = 0; c < 96; c++)
+		g_cells[c].addChar(cast<u8>(32 + c));
+	g_painter.wait();
+}
+
+// The terminal's grid. mode 0: as it is; 1: every row as one text (a color a row); 2: a text for each
+// cell (each its own color: the most a colorful program asks); 3: scrolled a line (a copy), the new
+// line drawn.
+sub draw_terminal(var mode: u32, var frame: u32) {
+	if (mode == 0)
+		return;
+	g_painter.begin(g_term);
+	var fh: i32 = cast<i32>(gfx::FontHeight);
+	var th: i32 = cast<i32>(g_term.height());
+	if (mode == 3) {
+		g_painter.copy_rect(0, fh, cast<i32>(g_term.width()), th - fh, 0, 0)
+			.fill_rect(0, th - fh, cast<i32>(g_term.width()), fh, gfx::rgb(16, 16, 24))
+			.text(0, th - fh, g_lines[frame % g_rows], gfx::Colors.Green);
+		return;
+	}
+	g_painter.clear(gfx::rgb(16, 16, 24));
+	for (var r: u32 = 0; r < g_rows; r++) {
+		var y: i32 = cast<i32>(r * gfx::FontHeight);
+		if (mode == 1) {
+			g_painter.text(0, y, g_lines[r], 0xFF000000 | (0x404040 + (r + frame) * 0x0A0B0C));
+			continue;
+		}
+		for (var c: u32 = 0; c < g_cols; c++)
+			g_painter.text(cast<i32>(c * gfx::FontWidth), y, g_cells[(c + r + frame) % 95 + 1], 0xFF000000 | ((c * 0x030507 + r * 0x110905) & 0xFFFFFF));
+	}
+}
+
+// One window: its shadow, title bar, body and border.
+sub draw_window(var i: u32, var focused: bool) {
+	var win: ref Win = g_wins[i];
+	var x: i32 = win.x;
+	var y: i32 = win.y;
+	if (g_shadows)
+		g_painter.blend(true)
+			.fill_rect(x + 6, y + 8, win.w + 2, win.h + TITLE + 2, 0x50000000)
+			.fill_rect(x + 3, y + 4, win.w + 2, win.h + TITLE + 2, 0x30000000)
+			.blend(false);
+	g_painter.fill_rect(x, y, win.w, TITLE, focused ? gfx::rgb(70, 110, 190) : gfx::rgb(90, 90, 100))
+		.text(x + 10, y + 2, g_titles[i], gfx::Colors.White)
+		.fill_circle(x + win.w - 18, y + 15, 7, gfx::Colors.Red)
+		.fill_circle(x + win.w - 38, y + 15, 7, gfx::Colors.Yellow)
+		.fill_circle(x + win.w - 58, y + 15, 7, gfx::Colors.Green);
+	if (i == TERM_WIN)
+		g_painter.draw(g_term, x, y + TITLE);
+	else
+		g_painter.draw(g_bodies[i], x, y + TITLE);
+	g_painter.rect(x - 1, y - 1, win.w + 2, win.h + TITLE + 2, gfx::Colors.DarkGray);
+}
+
+// The whole screen (or the clip): the wallpaper, the windows from the bottom up, the cursor.
+sub compose(var cx: i32, var cy: i32) {
+	g_painter.draw(g_wallpaper, 0, 0);
+	for (var i: u32 = 0; i < WINDOWS; i++)
+		draw_window(i, i == WINDOWS - 1);
+	g_painter.draw(g_cursor, cx, cy, gfx::BlitMode.ColorKey, KEY);
+}
+
+inline sub imin(var a: i32, var b: i32) -> i32 { return a < b ? a : b; }
+inline sub imax(var a: i32, var b: i32) -> i32 { return a > b ? a : b; }
+
+// kind 0: nothing moves; 1: window 1 dragged; 2, 3, 4: and the terminal (draw_terminal's 1, 2, 3); 5: only
+// the dragged window's old and new rectangles drawn again (damage). vsync: present() at the screen rate.
+sub run(var name: string, var kind: u32, var vsync: bool) {
+	var build: u32 = 0;
+	var gpu: u32 = 0;
+	var start: u32 = std::time::millis();
+	for (var f: u32 = 0; f < g_frames; f++) {
+		var t0: u32 = std::time::millis();
+		var old_x: i32 = g_wins[0].x;
+		var old_y: i32 = g_wins[0].y;
+		if (kind != 0) {
+			g_wins[0].x = cast<i32>(40 + (f * 5) % (g_w / 2));
+			g_wins[0].y = cast<i32>(40 + (f * 3) % (g_h / 2));
+		}
+		var cx: i32 = g_wins[0].x + 100;
+		var cy: i32 = g_wins[0].y + 12;
+		if (kind >= 2 and kind <= 4)
+			draw_terminal(kind - 1, f);
+		g_painter.begin(g_screen.back());
+		if (kind == 5) {
+			// Both rectangles with their shadows; the two frames take turns, so last frame's too.
+			var x0: i32 = imin(old_x, g_wins[0].x) - 12;
+			var y0: i32 = imin(old_y, g_wins[0].y) - 12;
+			var x1: i32 = imax(old_x, g_wins[0].x) + g_wins[0].w + 22;
+			var y1: i32 = imax(old_y, g_wins[0].y) + g_wins[0].h + TITLE + 24;
+			g_painter.clip(x0, y0, x1 - x0, y1 - y0);
+			compose(cx, cy);
+			g_painter.no_clip();
+		}
+		else
+			compose(cx, cy);
+		var t1: u32 = std::time::millis();
+		build += t1 - t0;
+		if (vsync) {
+			g_painter.submit();
+			g_screen.present();
+		}
+		else {
+			g_painter.wait();
+			gpu += std::time::millis() - t1;
+			g_screen.present(false);
+		}
+	}
+	var total: u32 = std::time::millis() - start;
+	g_painter.wait();
+	var line: std::String(name);
+	while (line.len() < 32)
+		line.addChar(' ');
+	tenths(line, build, 7);
+	if (vsync)
+		line.add("      -");
+	else
+		tenths(line, gpu, 7);
+	tenths(line, total, 7);
+	g_report.add(line).add("\n");
+}
+
+// ms for all the frames as ms a frame, with a decimal, right-aligned in width.
+sub tenths(var out: ref std::String, var ms: u32, var width: u32) {
+	var t: u32 = ms * 10 / g_frames;
+	var s: std::String;
+	s.add(t / 10).add(".").add(t % 10);
+	for (var i: u32 = s.len(); i < width; i++)
+		out.addChar(' ');
+	out.add(s);
+}
+
+sub note(var what: string, var value: u32) {
+	var line: std::String(what);
+	while (line.len() < 44)
+		line.addChar(' ');
+	line.add(value).add("\n");
+	g_report.add(line);
+}
+
+// ms for n of them, as cycles each at the machine's clock rate.
+sub cycles(var ms: u32, var n: u32) -> u32 {
+	return cast<u32>(cast<f32>(ms) * cast<f32>(g_clock / 1000) / cast<f32>(n));
+}
+
+// What a compositor pays around its frames.
+sub around() {
+	g_report.add("\ncycles each\n");
+	var n: u32 = 20000;
+	var t0: u32 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		std::get_pid();
+	note("a system call (GetPid)", cycles(std::time::millis() - t0, n));
+
+	var e: std::InputEvent;
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		std::read_input(e, 0);
+	note("read_input, nothing there", cycles(std::time::millis() - t0, n));
+
+	var rfd: i32 = -1;
+	var wfd: i32 = -1;
+	if (std::fs::pipe(rfd, wfd) == std::Ok) {
+		var msg: u8[32];
+		var m: u32 = 2000;
+		t0 = std::time::millis();
+		for (var i: u32 = 0; i < m; i++) {
+			std::fs::write(wfd, &msg[0], 32);
+			std::fs::read(rfd, &msg[0], 32);
+		}
+		note("a 32-byte message: a pipe's write, read", cycles(std::time::millis() - t0, m));
+		var big: u8* = cast<u8*>(std::malloc(4096));
+		t0 = std::time::millis();
+		for (var i: u32 = 0; i < 200; i++) {
+			std::fs::write(wfd, big, 4096);
+			std::fs::read(rfd, big, 4096);
+		}
+		note("4 KiB through a pipe", cycles(std::time::millis() - t0, 200));
+		std::free(big);
+		std::fs::close(rfd);
+		std::fs::close(wfd);
+	}
+
+	var size: u32 = cast<u32>(g_wins[0].w * g_wins[0].h * 4);
+	var src: u8* = cast<u8*>(std::malloc(size));
+	var dst: u8* = cast<u8*>(std::malloc(size));
+	if (src != null and dst != null) {
+		t0 = std::time::millis();
+		for (var i: u32 = 0; i < 4; i++)
+			std::memcpy(dst, src, size);
+		var label: std::String("a window copied by the CPU, ");
+		label.add(g_wins[0].w).add("x").add(g_wins[0].h);
+		note(label.c_str(), cycles(std::time::millis() - t0, 4));
+	}
+	std::free(src);
+	std::free(dst);
+}
+
+// The GPU's commands one at a time: each sent, and waited for (us each).
+sub commands() {
+	g_report.add("\nthe GPU: sent and waited for, us each\n");
+	g_painter.wait();
+	var n: u32 = 100;
+	var t0: u32 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		g_painter.begin(g_screen.back()).fill_rect(0, 0, 1, 1, gfx::Colors.Black).wait();
+	note("a 1x1 rect (the wait's own cost)", (std::time::millis() - t0) * 1000 / n);
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		g_painter.begin(g_screen.back()).fill_rect(0, 0, cast<i32>(g_w), cast<i32>(g_h), 0xFF102030).wait();
+	note("a rect over the whole screen", (std::time::millis() - t0) * 1000 / n);
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		g_painter.begin(g_screen.back()).blend(true).fill_rect(0, 0, cast<i32>(g_w), cast<i32>(g_h), 0x50000000).blend(false).wait();
+	note("the same, blended (a shadow)", (std::time::millis() - t0) * 1000 / n);
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		g_painter.begin(g_screen.back()).draw(g_wallpaper, 0, 0).wait();
+	note("the wallpaper copied", (std::time::millis() - t0) * 1000 / n);
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++)
+		g_painter.begin(g_screen.back()).text(10, 10, g_titles[0], gfx::Colors.White).wait();
+	note("a title's text", (std::time::millis() - t0) * 1000 / n);
+	g_shadows = false;
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++) {
+		g_painter.begin(g_screen.back());
+		compose(10, 10);
+		g_painter.wait();
+	}
+	note("a whole compose frame, no shadows", (std::time::millis() - t0) * 1000 / n);
+	g_shadows = true;
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < n; i++) {
+		g_painter.begin(g_screen.back());
+		compose(10, 10);
+		g_painter.wait();
+	}
+	note("a whole compose frame, with shadows", (std::time::millis() - t0) * 1000 / n);
+	t0 = std::time::millis();
+	for (var i: u32 = 0; i < 30; i++)
+		g_screen.wait_vsync();
+	note("wait_vsync (the screen's redraw)", (std::time::millis() - t0) * 1000 / 30);
+}

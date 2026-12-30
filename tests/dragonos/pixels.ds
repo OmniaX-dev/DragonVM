@@ -357,6 +357,20 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	p.begin(surface_after).clear(gfx::Colors.White).wait();
 	check(count(surface_after, gfx::Colors.White) == 256, "the GPU still draws");
 	surface_after.destroy();
+
+	// 8. A wait for the GPU ends when the GPU is done, not at the next tick (10 ms): before kernel 0.14.0
+	//    the GPU's interrupt could come while the waiting core was in the kernel (schedule()), and was lost.
+	var big: gfx::Surface;
+	check(big.create(512, 400) == std::Ok, "a 512 x 400 surface");
+	p.begin(big).clear(gfx::Colors.White).wait();
+	var start: u32 = std::time::millis();
+	for (var i: u32 = 0; i < 20; i++)
+		p.begin(big).blend(true).fill_rect(0, 0, 512, 400, 0x50000000).blend(false).wait();
+	var each: u32 = (std::time::millis() - start) / 20;
+	check(each < 6, "WaitDraw of a blended 512 x 400: under 6 ms each (10: woken by the tick)");
+	if (each >= 6)
+		std::out.print("     ").print(each).println(" ms each");
+	big.destroy();
 	sprite.destroy();
 	s.destroy();
 
