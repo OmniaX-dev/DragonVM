@@ -6,6 +6,8 @@ const LABEL_WIDTH: u32 = 8;			// before a bar, at least
 const LABEL_MOST: u32 = 20;			// and at most (a longer mount point shows its end)
 const MARGIN: u32 = 1;				// columns left free on each side of the bars
 const MOUNTS_MAX: u32 = 6;			// file systems shown (fewer on a small screen)
+const MIN_WIDTH: u32 = 20;			// smaller (a terminal resized that far): only "too small"
+const MIN_HEIGHT: u32 = 8;
 
 enum SortKeys: u8 { Cpu, Memory, Time, Pid, Name }
 
@@ -145,13 +147,18 @@ class View {
 
 	sub new(var console: ref std::video::Console) {
 		m_console = &console;
-		m_width = m_console->get_console_width();
-		m_height = m_console->get_console_height();
+		this->fit();
 		m_kernel = read_line("/dev/version");
 		m_cpu = read_line("/dev/cpu");
 		var space: i32 = m_cpu.indexOf(cast<u8>(' '));
 		if (space > 0)
 			m_cpu.substr(0, space);
+	}
+
+	// The console's size (again, after a terminal's window was resized).
+	sub fit() {
+		m_width = m_console->get_console_width();
+		m_height = m_console->get_console_height();
 	}
 
 	priv sub read_line(var path: string) -> std::String {
@@ -299,6 +306,11 @@ class View {
 
 	sub draw(var sample: const ref Sample) {
 		m_console->clear(std::video::Colors.Black, false);
+		if (m_width < MIN_WIDTH or m_height < MIN_HEIGHT) {
+			text(0, 0, std::video::Colors.White, "top: too small");
+			m_console->present();
+			return;
+		}
 		var line: std::String = " ";
 		line.add(m_kernel).add("   ").add(m_cpu).add(", ").add(sample.cores.size()).add(sample.cores.size() == 1 ? " core, " : " cores, ");
 		line.add(cast<f32>(sample.system.clock_speed) / 1000000.0, 1).add(" MHz");

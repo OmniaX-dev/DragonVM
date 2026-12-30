@@ -269,6 +269,8 @@ struct SnakeGame {
             var key: u32 = evt.code;
 			if (key == std::data::KeyCodes.Escape)
 				break;
+			if (resized(evt))
+				return;								// (drawn again by the main loop, in the new size)
 		}
 		assert(save_score(), "failed to save the score");
 		m_state = State.Menu;
@@ -295,8 +297,17 @@ struct SnakeGame {
             var key: u32 = evt.code;
 			if (key == std::data::KeyCodes.Escape)
 				break;
+			if (resized(evt))
+				return;
 		}
 		m_state = State.Menu;
+	}
+	// A terminal's window resized (its ResizeKey): a frame of the new size. true: it was.
+	priv sub resized(var evt: const ref std::KeyEvent) -> bool {
+		if (evt.code != std::terminal::ResizeKey)
+			return false;
+		m_console->fit_screen();
+		return true;
 	}
 	priv sub save_score() -> bool {
         var now = std::time::now();
@@ -479,8 +490,8 @@ struct SnakeGame {
         	var key: u32 = evt.code;
 			var key_x: i32 = 0;
 			var key_y: i32 = 0;
-			if (key == std::data::KeyCodes.Escape)
-			{
+			if (key == std::data::KeyCodes.Escape or resized(evt))
+			{										// (resized: paused, Continue draws it all again)
 				m_state = State.EscMenu;
 				return;
 			}
@@ -507,7 +518,8 @@ struct SnakeGame {
 		auto old_state = m_state;
 		while (std::read_key(evt, true, std::KeyKinds.Pressed) == 0) {
         	var key: u32 = evt.code;
-			if (key == std::data::KeyCodes.UpArrow)
+			if (resized(evt)) { }
+			else if (key == std::data::KeyCodes.UpArrow)
 				m_menu.up();
 			else if (key == std::data::KeyCodes.DownArrow)
 				m_menu.down();

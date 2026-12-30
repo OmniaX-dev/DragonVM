@@ -3105,6 +3105,7 @@ A guest resets the machine by setting bit 0 (`Reboot`) of CMOS [SystemSignals](#
 - **`hlt`** stops the CPU, not the machine. The devices go on: an interrupt wakes the CPU up again (this is how an idle loop waits without burning cycles), and a running disk transfer continues.
 - **An error without a handler** stops the machine: see [Faults](#vm-interrupts/faults). The host prints the error and the address of the instruction.
 - **ESC** closes the window of `dvm`, unless the guest cleared `EscapeQuits` in the CMOS [MachineFlags](#vm-cmos/machineflags). DragonOS clears it, because programs want that key.
+- **Ctrl+Shift+F11** makes the window of `dvm` (and of `ddb`) fullscreen, and back. It's the host's: the guest gets Ctrl and Shift, never that F11. Fullscreen is at the monitor's own resolution: the machine's screen is scaled into it with its proportions, with black bars where they differ (a 16:9 screen, 1366 × 768 or 1920 × 1080, fills a 16:9 monitor). In macOS mode Cmd+Shift+F11 does it too.
 :::
 
 ::: Real time and machine time
@@ -5856,6 +5857,7 @@ How to see DScript source, and how a program's debug information is found, is in
 | F10 | `step [n]`, `si [n]`, or Enter | One instruction |
 | F11 | `n`, `next` | One instruction, calls and interrupts run whole |
 | Shift+F11 | `finish`, `out` | Until this sub returns |
+| Ctrl+Shift+F11 | | The window fullscreen, or back (as `dvm`'s) |
 | Shift+F5 | `rc`, `rcontinue` | **Runs backwards** until a breakpoint or a watch |
 
 ::: All the commands
@@ -7213,7 +7215,7 @@ A terminal emulator makes a **virtual console** (`std::terminal::create(columns,
 - The **master**: `std::terminal::send_input(master, event)` writes keys (8 bytes each, `read_input`'s word and position); `std::terminal::changed(master)` says whether the screen changed (Poll Readable then); `BrokenPipe` once no program is left in it.
 - When the master is closed, the programs read the end (0 bytes from the tty, `NotConnected` from `read_key`), so the shell ends.
 
-Since kernel 0.16.0 a console may keep a **history** and change its **size**. `create`'s last three arguments are the rows of history (up to 4000) and the largest size it may get; its memory is for that. The rows that scroll off the top stay in its ring above the screen (the `Screen` says how many: `history`, and the ring's `ring_rows` and `pitch`), and its terminal shows them by drawing the ring from further back; its programs don't see them, and Clear keeps them. The `Screen` also has its programs' **palette** (`palette`: 256 GPU colors, or 0): a program's own colors (SetPaletteColors, as a dcurses theme sets them) reach the terminal as they reach the machine's screen. `std::terminal::resize(master, columns, rows)` gives it another size: the text stays, the cursor's row on the screen (with fewer rows, the rows above go into the history; with more, they come back from it), what's past a new right edge goes. Its programs get a key press of `std::terminal::ResizeKey` (`0xFFF0`) and GetInfo's new size: wingsh draws its line again, dcurses' programs lay themselves out again. DragonOS's [terminal](#lib-blaze/the-terminal) works this way.
+Since kernel 0.16.0 a console may keep a **history** and change its **size**. `create`'s last three arguments are the rows of history (up to 4000) and the largest size it may get; its memory is for that. The rows that scroll off the top stay in its ring above the screen (the `Screen` says how many: `history`, and the ring's `ring_rows` and `pitch`), and its terminal shows them by drawing the ring from further back; its programs don't see them, and Clear keeps them. The `Screen` also has its programs' **palette** (`palette`: 256 GPU colors, or 0): a program's own colors (SetPaletteColors, as a dcurses theme sets them) reach the terminal as they reach the machine's screen. `std::terminal::resize(master, columns, rows)` gives it another size: the text stays, the cursor's row on the screen (with fewer rows, the rows above go into the history; with more, they come back from it), what's past a new right edge goes. Its programs get a key press of `std::terminal::ResizeKey` (`0xFFF0`) and GetInfo's new size: wingsh draws its line again, dcurses' programs lay themselves out again, a `std::video::Console` takes the new size with `fit_screen()` (libstd 0.16.1: top does). DragonOS's [terminal](#lib-blaze/the-terminal) works this way.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="os-syscalls" data-group="System calls" data-title="How a system call works">

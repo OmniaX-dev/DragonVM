@@ -150,6 +150,7 @@ sub main() -> i32 {
 					is std::data::KeyCodes.RightArrow { picker.move_x(1); }
 					is std::data::KeyCodes.UpArrow { picker.move_y(-1); }
 					is std::data::KeyCodes.DownArrow { picker.move_y(1); }
+					is std::terminal::ResizeKey { console.fit_screen(); }	// (a terminal resized: drawn again in the new size)
 				}
 			}
 		}

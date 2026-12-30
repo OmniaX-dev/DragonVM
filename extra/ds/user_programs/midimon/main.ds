@@ -70,6 +70,10 @@ sub main() -> i32 {
 		while (std::read_key(key, false, std::KeyKinds.Pressed) == 0) {
 			if (key.code == std::data::KeyCodes.Escape)
 				return 0;
+			if (key.code == std::terminal::ResizeKey and console.fit_screen()) {
+				print_header(console, midi);		// (a terminal resized: the header again, in the new width)
+				console.present();
+			}
 		}
 		std::time::sleep(5);
 	}

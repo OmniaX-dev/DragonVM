@@ -35,10 +35,11 @@ struct Console {
     sub new(var fd: i32);                  // for the card behind fd (from /dev/video)
     sub new(var o: const ref Console);     // a copy has its own buffer, with the same text
     sub destroy();
+    sub fit_screen() -> bool;              // the screen's new size (a terminal resized)
 };
 ```
 
-The screen's size comes from the card (GetInfo). When it is destroyed, the terminal's text is on the screen again.
+The screen's size comes from the card (GetInfo), and again with [[std::video::Console::fit_screen]] after a terminal is resized. When it is destroyed, the terminal's text is on the screen again.
 
 @ std::video::Console::destroy: Frees the buffer
 
@@ -52,6 +53,21 @@ The destructor does it too. `is_valid`: whether it has its buffer (no memory, or
 @ std::video::Console::is_valid: Whether it has its buffer
 
 See [[std::video::Console::destroy]].
+
+@ std::video::Console::fit_screen: Takes the screen's new size
+
+```ds
+sub fit_screen() -> bool
+```
+
+The screen's size again from the card: in a terminal whose window was resized ([[terminal]]), the program gets a press of `std::terminal::ResizeKey` ([[std::terminal]]), and its frame is no longer shown (the terminal's text is, until it presents one of the new size). `fit_screen` makes a new blank buffer of that size, the cursor at 0, 0, the colors kept, and no error (a present of the old buffer after the resize, before the program read the key, is refused: an error that would stop the printing): `true`, then draw it all again and present. `false`: the size is the same, or there was no memory (`ScreenBufferAllocFail`; the buffer as it was).
+
+```ds
+if (key.code == std::terminal::ResizeKey and con.fit_screen()) {
+    draw(con);                          // with con.get_console_width(), get_console_height()
+    con.present();
+}
+```
 
 @ std::video::Console::present: Shows the buffer
 

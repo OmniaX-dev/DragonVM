@@ -146,6 +146,32 @@ sub resized() -> i32 {
 		return 3;
 	return 0;
 }
+// A program with a std::video::Console in a console that is resized (top's way): its frame, then
+// after the key the old one refused, fit_screen, and a frame of the new size; until Q.
+sub refit() -> i32 {
+	var video: i32 = std::fs::open(str("/dev/video"), std::fs::OpenMode.Read);
+	var con: std::video::Console(video);
+	if (video < 0 or not con.is_valid() or con.get_console_width() != 10 or con.get_console_height() != 3)
+		return 1;
+	con.xy(0, 0).print(cast<u8>('A')).present();
+	if (con.has_error())
+		return 2;
+	var key: std::KeyEvent;
+	if (std::read_key(key) != std::Ok or key.code != std::terminal::ResizeKey)
+		return 3;
+	con.present();								// (the old size: refused, an error)
+	if (not con.has_error())
+		return 4;
+	if (not con.fit_screen() or con.has_error() or con.get_console_width() != 20 or con.get_console_height() != 4)
+		return 5;
+	con.xy(19, 3).print(cast<u8>('B')).present();
+	if (con.has_error())
+		return 6;
+	if (con.fit_screen())
+		return 7;								// (the same size)
+	while (std::read_key(key) == std::Ok and key.code != 0x51) { }
+	return 0;
+}
 // A program in a console with a palette of its own (a dcurses theme's way): one color, until Q (the
 // resize before it left a ResizeKey).
 sub painted() -> i32 {
@@ -206,6 +232,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		return resized();
 	if (argc >= 1 and std::strcmp(argv[0], "painted") == 0)
 		return painted();
+	if (argc >= 1 and std::strcmp(argv[0], "refit") == 0)
+		return refit();
 	var me: std::String = "/home/test/ipc.drx";
 	var fds: std::Vector<i32>;
 	var r: i32 = 0;
@@ -566,6 +594,22 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	std::tty::clear(tty);
 	check(screen->history == 10 and row_char(screen, -1, 1) == '9' and row_char(screen, 0, 0) == ' ' and screen->cursor_y == 0, "clear: the screen, not the history");
 	check(screen->rows == 3 and screen->ring_rows == 60, "the ring stays");
+	args.clear();
+	args.push(str("refit"));
+	pid = std::spawn(me, args, cio, true);
+	var refit_start: u32 = std::time::millis();
+	while ((screen->flags & std::terminal::ScreenFlags.Frame) == 0 and std::time::millis() - refit_start < 5000)
+		std::sleep(20);
+	check((screen->flags & std::terminal::ScreenFlags.Frame) != 0 and row_char(screen, 0, 0) == 'A', "a Console's frame in the console");
+	check_result(std::terminal::resize(master, 20, 4), std::Ok, "resize under a Console");
+	refit_start = std::time::millis();
+	while (((screen->flags & std::terminal::ScreenFlags.Frame) == 0 or screen->shown_rows != 4) and std::time::millis() - refit_start < 5000)
+		std::sleep(20);
+	check((screen->flags & std::terminal::ScreenFlags.Frame) != 0 and screen->shown_rows == 4 and screen->pitch == 80 and row_char(screen, 3, 19) == 'B', "fit_screen: its frame of the new size, after the old one was refused");
+	std::terminal::send_input(master, (1u << 27) | 0x51);
+	code = -1;
+	std::wait(pid, code);
+	check_result(code, 0, "the Console's program: the old frame refused, fit_screen, the new one shown");
 	std::fs::close(tty);
 	std::fs::close(master);
 	view.close();

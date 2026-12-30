@@ -613,7 +613,7 @@ namespace dragon
 				if (!signal.userData)
 					return;
 				ogfx::KeyEventData& ked = (ogfx::KeyEventData&)*signal.userData;
-				if (__is_macos_shortcut(ked.keyCode))
+				if (__is_macos_shortcut(ked.keyCode) || isFullscreenShortcut(ked.keyCode))
 					return;
 				m_modifiersBitFiels = __construct_modifiers_bitfield();
 				const u16 code = cast<u16>(__sdl_key_code_convert(ked.keyCode));
@@ -670,6 +670,15 @@ namespace dragon
 			ostd::Bits::val(bitfield, tModifierBits::NumLock, (mod_state & SDL_KMOD_NUM));
 			ostd::Bits::val(bitfield, tModifierBits::ScrolLLock, (mod_state & SDL_KMOD_SCROLL));
 			return bitfield;
+		}
+
+		bool VirtualKeyboard::isFullscreenShortcut(i32 keyCode) const
+		{
+			if (keyCode != SDLK_F11)
+				return false;
+			const SDL_Keymod mods = SDL_GetModState();
+			const bool control = (mods & SDL_KMOD_CTRL) != 0 || (m_macOSMode && (mods & SDL_KMOD_GUI) != 0);
+			return control && (mods & SDL_KMOD_SHIFT) != 0 && (mods & SDL_KMOD_ALT) == 0;
 		}
 
 		bool VirtualKeyboard::__is_macos_shortcut(i32 keyCode) const

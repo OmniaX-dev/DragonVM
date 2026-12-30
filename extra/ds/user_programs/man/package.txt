@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: man
-version: 0.1.1-4
+version: 0.1.1-5
 summary: Reads the manual's pages: in the terminal, or in a browser with a search
 depends: libcore, libstd >= 0.13, kernel >= 0.13, dcurses, lumen
 install: programs/man.drx -> /bin/man

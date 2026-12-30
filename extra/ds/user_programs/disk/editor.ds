@@ -27,8 +27,22 @@ struct Editor {
 
 	sub new(var console: ref std::video::Console) {
 		this->m_console = &console;
-		this->m_width = console.get_console_width();
-		this->m_height = console.get_console_height();
+		this->fit();
+	}
+	// The console's size (again, after a terminal's window was resized; laid out as at least 40 x 10).
+	priv sub fit() {
+		var w: u32 = this->m_console->get_console_width();
+		var h: u32 = this->m_console->get_console_height();
+		this->m_width = w < 40 ? 40 : w;
+		this->m_height = h < 10 ? 10 : h;
+	}
+	// A terminal's window resized (its ResizeKey): a frame of the new size, to be drawn again. true: it was.
+	priv sub resized(var key: const ref std::KeyEvent) -> bool {
+		if (key.code != std::terminal::ResizeKey or key.kind != std::KeyEventKinds.Pressed)
+			return false;
+		this->m_console->fit_screen();
+		this->fit();
+		return true;
 	}
 
 	// ---- State ----
@@ -300,7 +314,9 @@ struct Editor {
 			var key: std::KeyEvent;
 			if (std::read_key(key) < 0)
 				return false;
-			if (key.kind == std::KeyEventKinds.Text) {
+			if (this->resized(key))
+				this->draw();						// (what is under the question, then the question again)
+			else if (key.kind == std::KeyEventKinds.Text) {
 				if (key.code >= 32 and key.code < 127 and text.len() + out.len() + 3 < this->m_width)
 					out.addChar(cast<u8>(key.code));
 			}
@@ -348,6 +364,7 @@ struct Editor {
 		this->m_console->present();
 		var key: std::KeyEvent;
 		std::read_key(key);
+		this->resized(key);							// (back to the list, drawn in the new size)
 	}
 	// While apply works.
 	sub progress(var text: const ref std::String, var percent: u32) {
@@ -588,6 +605,8 @@ struct Editor {
 			var key: std::KeyEvent;
 			if (std::read_key(key) < 0)
 				return;
+			if (this->resized(key))
+				continue;
 			this->m_message.clear();
 			if (key.kind == std::KeyEventKinds.Text) {
 				switch (key.code) {

@@ -5,6 +5,9 @@
 //     Home, End (g, G)            the start, the end
 //     q, Escape                   back to the shell
 //
+// In a terminal that is resized (std::terminal::ResizeKey) the rows are found again for the new width,
+// the first one shown staying where it was in the text.
+//
 // Lines that are too long go on in the next row. Where each row of the screen starts in the text is
 // only worked out as far as it has been looked at: a big file shows at once, and only End has to go
 // through all of it.
@@ -52,8 +55,12 @@ class Pager {
 		var running: bool = true;
 		while (running) {
 			draw();
-			if (console.has_error())
-				return false;
+			if (console.has_error()) {
+				resized();						// (a resize just before the present: refused)
+				draw();
+				if (console.has_error())
+					return false;
+			}
 			var key: std::KeyEvent;
 			if (std::read_key(key) < 0)
 				break;
@@ -66,6 +73,10 @@ class Pager {
 
 	// A key: false to leave.
 	priv sub handle(var key: const ref std::KeyEvent) -> bool {
+		if (key.code == std::terminal::ResizeKey and key.kind != std::KeyEventKinds.Text) {
+			resized();
+			return true;
+		}
 		if (key.kind == std::KeyEventKinds.Text) {
 			switch (key.code) {
 				is 'q' or 'Q' { return false; }
@@ -86,6 +97,29 @@ class Pager {
 			is std::data::KeyCodes.End { to_end(); }
 		}
 		return true;
+	}
+	// The screen's new size: the rows again from the start of the text, as far as the one that was at
+	// the top (which stays there), all drawn again.
+	priv sub resized() {
+		m_console->fit_screen();
+		var at: u32 = m_top < m_starts.size() ? m_starts[m_top] : 0;
+		m_columns = m_console->get_console_width();
+		var rows: u32 = m_console->get_console_height();
+		m_height = rows > 1 ? rows - 1 : 1;
+		m_starts.clear();
+		m_next = 0;
+		m_top = 0;
+		var row: std::String;
+		while (m_next < m_text->len() and m_next <= at) {
+			if (m_next <= at)
+				m_top = m_starts.size();
+			m_starts.push(m_next);
+			m_next = read_row(m_next, row, false);
+		}
+		find_rows(m_top + m_height);
+		if (m_top > last_top())
+			m_top = last_top();
+		m_drawn_top = -1;
 	}
 	// The view by rows, not past the start or the end.
 	priv sub move(var rows: i32) {
@@ -177,6 +211,11 @@ class Pager {
 		var right: std::String = "Up Down PgUp PgDn Home End  q: quit  ";
 		var number: std::String;
 		right.add(number.add(percent).addLeftPadding(3)).add("% ");
+		if (right.len() + 2 > m_columns) {
+			right.fixedLength(m_columns);			// (a very narrow terminal)
+			m_console->fg(std::video::Colors.Black).bg(std::video::Colors.Sky).xy(0, m_height).print(right);
+			return;
+		}
 		var bar: std::String = " ";
 		bar.add(*m_title);
 		if (bar.len() + right.len() + 1 > m_columns)

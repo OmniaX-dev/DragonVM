@@ -675,6 +675,17 @@ namespace dragon
 	{
 		if (event.type != SDL_EVENT_KEY_DOWN)
 			return;
+		// Ctrl+Shift+F11: the window fullscreen or back, as dvm's (not Shift+F11's step out).
+		if (DragonRuntime::vKeyboard.isFullscreenShortcut(cast<i32>(event.key.key)))
+		{
+			if (!event.key.repeat)
+			{
+				SDL_Window* window = getSDLWindow();
+				SDL_SetWindowFullscreenMode(window, nullptr);
+				SDL_SetWindowFullscreen(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
+			}
+			return;
+		}
 		const bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
 		switch (event.key.key)
 		{

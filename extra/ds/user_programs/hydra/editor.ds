@@ -11,6 +11,7 @@ alias Gfx = std::video::Console;
 class Editor {
 	priv var m_console: Gfx* = null;
 	priv var m_running: bool = true;
+	priv var m_too_small: bool = false;		// the console is smaller than MIN_WIDTH x MIN_HEIGHT
 	priv var E: Editor;
 	priv var m_bgcol: u8 = std::video::Colors.Black;
 	priv var m_fgcol: u8 = std::video::Colors.Green;
@@ -53,6 +54,8 @@ class Editor {
 	priv var m_quit_after: bool = false;
 
 	priv const TAB_WIDTH: u32 = 4;
+	priv const MIN_WIDTH: u32 = 40;			// smaller (a terminal resized that far): only "too small"
+	priv const MIN_HEIGHT: u32 = 4;
 
 	priv struct Editor {
 		var cx: u32 = 0;
@@ -69,9 +72,7 @@ class Editor {
 
 	sub new(var console: ref Gfx) {
 		m_console = &console;
-		E.screen_w = console.get_console_width();
-		E.screen_h = console.get_console_height();
-		E.text_rows = E.screen_h - 2; // 2 for status + message rows
+		fit();
 		var nothing: std::Vector<std::String>;
 		m_text.set(nothing); // (an empty line: there is always one)
 		m_text.highlighter.set_language(m_language);
@@ -119,6 +120,17 @@ class Editor {
 		while (m_running and std::read_key(evt, false) == 0)
 			m_running = process_key(evt);
 	}
+	// The console's size (again, after a terminal's window was resized). Below the least, laid out as
+	// if it were that, and render says it's too small.
+	priv sub fit() {
+		var w: u32 = m_console->get_console_width();
+		var h: u32 = m_console->get_console_height();
+		m_too_small = w < MIN_WIDTH or h < MIN_HEIGHT;
+		E.screen_w = w < MIN_WIDTH ? MIN_WIDTH : w;
+		E.screen_h = h < MIN_HEIGHT ? MIN_HEIGHT : h;
+		E.text_rows = E.screen_h - 2; // 2 for status + message rows
+		m_text.touch(0, LAST_LINE);
+	}
 	// A key that types something sends two events: Pressed (the key) and Text (the character).
 	// Characters are taken from Text; shortcuts and special keys from Pressed. false: quit.
 	priv sub process_key(var evt: const ref std::KeyEvent) -> bool {
@@ -126,6 +138,11 @@ class Editor {
 		// Ctrl+Q would already disarm it.
 		if (is_modifier_key(evt))
 			return true;
+		if (evt.code == std::terminal::ResizeKey and evt.kind == std::KeyEventKinds.Pressed) {
+			m_console->fit_screen();			// (a terminal's window resized: a frame of the new size)
+			fit();
+			return true;
+		}
 
 		m_text.touch(E.cy, E.cy); // the line the cursor leaves, and the one it ends up on
 		defer m_text.touch(E.cy, E.cy);
@@ -1091,6 +1108,10 @@ class Editor {
 			draw_row(y, E.msg, false);
 	}
 	sub render() {
+		if (m_too_small) {
+			m_console->clear(std::video::Colors.Black, false).xy(0, 0).fg(std::video::Colors.White).print("hydra: too small").present();
+			return;
+		}
 		scroll();
 		if (m_settings.changed_colors) {
 			m_settings.changed_colors = false;

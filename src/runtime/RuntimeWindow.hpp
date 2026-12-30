@@ -24,6 +24,9 @@ namespace dragon
 			void onInitialize(void) override;
 			// ESC closes the window only while the CMOS MachineFlags' EscapeQuits is set.
 			void handleSignal(ostd::Signal& signal) override;
+			// Ctrl+Shift+F11: fullscreen (the monitor's own size, the screen scaled into it) or back.
+			void onSDLEvent(SDL_Event& event) override;
+			void toggleFullscreen(void);
 
 		protected:
 			// One step per call: handles the video signal, while events and drawing run at the

@@ -2,8 +2,8 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: snake
-version: 0.2.0-9
+version: 0.2.1-1
 summary: The classic
-depends: libcore, libstd
+depends: libcore, libstd >= 0.16.1
 install: programs/snake.drx -> /bin/snake
 install: snake/man -> /share/man/snake

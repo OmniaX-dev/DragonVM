@@ -56,6 +56,22 @@ namespace dragon
 		ogfx::gui::Window::handleSignal(signal);
 	}
 
+	void RuntimeWindow::onSDLEvent(SDL_Event& event)
+	{
+		if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && DragonRuntime::vKeyboard.isFullscreenShortcut(cast<i32>(event.key.key)))
+			toggleFullscreen();
+	}
+
+	void RuntimeWindow::toggleFullscreen(void)
+	{
+		// (Borderless, at the desktop's resolution: the monitor's mode doesn't change. The display
+		// fills the window and scales the screen into it, with bars where the proportions differ.)
+		SDL_Window* window = getSDLWindow();
+		const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+		SDL_SetWindowFullscreenMode(window, nullptr);
+		SDL_SetWindowFullscreen(window, !full);
+	}
+
 	void RuntimeWindow::__main_loop(void)
 	{
 		// (with parallel cores, the video card calls it when the Signal register is written)

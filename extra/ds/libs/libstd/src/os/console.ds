@@ -109,6 +109,40 @@ namespace std::video {
 			this->m_initialized = false;
 			this->set_error(Errors.NoError);
 		}
+		// The screen's size again (after a terminal's window was resized: std::terminal::ResizeKey, or a
+		// frame that stopped being shown): a new blank buffer of the new size, the cursor at 0, 0, the
+		// colors kept. true: the size changed (draw it all again, then present); false: the same size, or
+		// it couldn't (the buffer as it was). An error left from the old size goes (a present of the old
+		// buffer after the resize, before the program knew: refused), else nothing would be printed.
+		sub fit_screen() -> bool {
+			this->clear_error();
+			var info: Info;
+			if (not this->device(get_info(this->m_fd, info)) or info.columns == 0 or info.rows == 0)
+				return false;
+			if (this->m_initialized and info.columns == this->m_screen_x and info.rows == this->m_screen_y)
+				return false;
+			var size: u32 = info.columns * info.rows * 4;
+			var buffer: u8* = cast<u8*>(std::malloc(size));
+			if (not buffer)
+				return this->set_error(Errors.ScreenBufferAllocFail);
+			if (this->m_presented) {				// (not shown from memory that is freed)
+				var gone: Frame = { cast<u32>(this->m_buffer), 0, 0 };
+				present_frame(this->m_fd, gone);
+				this->m_presented = false;
+			}
+			if (this->m_buffer)
+				std::free(this->m_buffer);
+			this->m_buffer = buffer;
+			this->m_buffer_size = size;
+			this->m_screen_x = info.columns;
+			this->m_screen_y = info.rows;
+			this->m_y_offset = 0;
+			this->m_cursor_x = 0;
+			this->m_cursor_y = 0;
+			this->m_initialized = true;
+			this->clear(this->m_bg_col, false);
+			return true;
+		}
 		inline sub is_valid() -> bool {
 			if (not this->m_initialized)
 				return this->set_error(Errors.Uninitialized, false);

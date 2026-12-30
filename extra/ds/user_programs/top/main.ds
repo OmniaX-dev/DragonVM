@@ -88,6 +88,11 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 				else if (c == '-' and interval + 1 < INTERVALS_COUNT) wait = INTERVALS[++interval];
 				else continue;
 			}
+			else if (key.code == std::terminal::ResizeKey) {
+				// (A terminal's window resized: the frame isn't shown any more; one of the new size.)
+				console.fit_screen();
+				view.fit();
+			}
 			else if (key.code == std::data::KeyCodes.Escape) return 0;
 			else if (key.code == std::data::KeyCodes.UpArrow) view.scroll(-1);
 			else if (key.code == std::data::KeyCodes.DownArrow) view.scroll(1);

@@ -11,7 +11,7 @@ synopsis: top [-1]
 
 # What it does
 
-`top` shows what the machine is doing, on the whole screen: a bar for each core, for the memory and for each mounted file system, then what is read from and written to files per second, and the processes. It looks again every second, at the file systems every 5.
+`top` shows what the machine is doing, on the whole screen: a bar for each core, for the memory and for each mounted file system, then what is read from and written to files per second, and the processes. It looks again every second, at the file systems every 5. In a [[terminal]] it fills the window, and lays itself out again when the window is resized (smaller than 20 x 8, it only says so).
 
 ## The columns
 

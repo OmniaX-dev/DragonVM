@@ -282,6 +282,9 @@ namespace dragon
 				inline bool isInputEnabled(void) const { return m_inputEnabled; }
 				// An event into the buffer, as if typed (no interrupt; drun --keys).
 				inline void pushEvent(u32 kind, u16 code, u16 modifiers) { __push_event(kind, code, modifiers); }
+				// The host's own shortcut, never the guest's: Ctrl+Shift+F11 (in macOS mode Command for
+				// Control too), the window fullscreen or back (RuntimeWindow). The guest doesn't get its F11.
+				bool isFullscreenShortcut(i32 keyCode) const;
 
 			private:
 				ostd::BitField_16 __construct_modifiers_bitfield(void) const;

@@ -2,8 +2,8 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: hydra
-version: 0.5.1-5
+version: 0.5.2-1
 summary: A text editor with modes, like vim, with colors for code (lumen)
-depends: libcore, libstd >= 0.8, lumen
+depends: libcore, libstd >= 0.16.1, lumen
 install: programs/hydra.drx -> /bin/hydra
 install: hydra/man -> /share/man/hydra

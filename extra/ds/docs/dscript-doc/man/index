@@ -720,6 +720,7 @@ a	console	std-console.man		library	std::video::Console: a screen of text of the 
 e	std::video::Console	std-console.man	std::video::Console	library	A screen of text of the program's own
 e	std::video::Console::destroy	std-console.man	std::video::Console::destroy	library	Frees the buffer
 e	std::video::Console::is_valid	std-console.man	std::video::Console::is_valid	library	Whether it has its buffer
+e	std::video::Console::fit_screen	std-console.man	std::video::Console::fit_screen	library	Takes the screen's new size
 e	std::video::Console::present	std-console.man	std::video::Console::present	library	Shows the buffer
 e	std::video::Console::print	std-console.man	std::video::Console::print	library	Text or a number
 e	std::video::Console::println	std-console.man	std::video::Console::println	library	Text, and the next row
