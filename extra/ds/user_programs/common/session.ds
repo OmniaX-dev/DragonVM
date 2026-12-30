@@ -3,19 +3,28 @@
 #import("libstd")
 
 namespace session {
-	// The process becomes user (root only: login and the setuid su and sudo are): /etc/group's groups,
-	// then its uid and gid, real and effective, and its variables HOME, USER, LOGNAME and SHELL. cd: the
-	// working directory is the home too (/ if it isn't there). 0, or an error.
+	// user's other groups (/etc/group), at most MaxGroups.
+	sub groups_of(var user: const ref std::users::User, var out: ref std::Vector<u32>) {
+		std::users::member_of(user.name, out);
+		while (out.size() > std::MaxGroups)
+			out.pop();
+	}
+	// The process becomes user (root only: the setuid su and sudo are): /etc/group's groups, then its uid
+	// and gid, real and effective, and prepare's variables and working directory. 0, or an error.
 	sub become(var user: const ref std::users::User, var cd: bool) -> i32 {
 		var groups: std::Vector<u32>;
-		std::users::member_of(user.name, groups);
-		while (groups.size() > std::MaxGroups)
-			groups.pop();
+		groups_of(user, groups);
 		var r: i32 = std::users::set_groups(groups);
 		if (r >= 0)
 			r = std::users::set_ids(user.uid, user.gid);
 		if (r < 0)
 			return r;
+		prepare(user, cd);
+		return std::Ok;
+	}
+	// What the programs it starts get from it (copies): the variables HOME, USER, LOGNAME and SHELL; cd: the
+	// working directory is the home too (/ if it isn't there).
+	sub prepare(var user: const ref std::users::User, var cd: bool) {
 		std::env::set("HOME", user.home);
 		std::env::set("USER", user.name);
 		std::env::set("LOGNAME", user.name);
@@ -25,7 +34,37 @@ namespace session {
 		std::env::set("SHELL", shell);
 		if (cd and std::fs::set_cwd(user.home) < 0)
 			std::fs::set_cwd("/");
-		return std::Ok;
+	}
+
+	// The kernel's SpawnAs (0x0112, kernel 0.14.0; libstd has no wrapper yet): Spawn, the child with these
+	// ids. Root only.
+	const SPAWN_AS: u32 = 0x0112;
+	struct SpawnOptions {
+		var flags: u32;
+		var ids: std::Ids;
+	};
+	// program with args in the foreground, as user (its groups too), while this process stays who it is
+	// (root: login). Its pid, or an error (NoSuchCall: a kernel before 0.14.0).
+	sub spawn_as(var program: const ref std::String, var args: const ref std::Vector<std::String>, var user: const ref std::users::User) -> i32 {
+		var groups: std::Vector<u32>;
+		groups_of(user, groups);
+		var o: SpawnOptions;
+		std::memset(&o, 0, sizeof(SpawnOptions));
+		o.flags = std::SpawnFlags.Foreground;
+		o.ids.uid = cast<u16>(user.uid);
+		o.ids.gid = cast<u16>(user.gid);
+		o.ids.euid = cast<u16>(user.uid);
+		o.ids.egid = cast<u16>(user.gid);
+		var mine: std::Ids;
+		std::users::ids(mine);
+		o.ids.umask = mine.umask;
+		o.ids.group_count = cast<u16>(groups.size());
+		for (var i: u32 = 0; i < groups.size(); i++)
+			o.ids.groups[i] = cast<u16>(groups[i]);
+		var argv: std::Vector<u32>;
+		for (const ref a in args)
+			argv.push(cast<u32>(a.c_str()));
+		return std::syscall4(SPAWN_AS, cast<u32>(program.c_str()), args.size(), argv.empty() ? 0 : cast<u32>(argv.data()), cast<u32>(&o));
 	}
 
 	// name as a path: as it is if it has a '/', else the first directory of $PATH that has it (NotFound).
@@ -60,7 +99,10 @@ namespace session {
 	// gets its prompt back; when that one says fg, it gets the foreground back and goes on.
 	// keep_going: there is no one to give it back to (login): it goes on at once.
 	sub run(var program: const ref std::String, var args: const ref std::Vector<std::String>, var keep_going: bool) -> i32 {
-		var pid: i32 = std::spawn(program, args, true);
+		return run_pid(std::spawn(program, args, true), keep_going);
+	}
+	// The same, for a program started already (pid; negative: the error that kept it from starting).
+	sub run_pid(var pid: i32, var keep_going: bool) -> i32 {
 		if (pid < 0)
 			return pid;
 		var video: i32 = -1;

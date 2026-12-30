@@ -458,7 +458,7 @@ namespace proc {
 		free_slot(p);
 	}
 
-	sub process_start(var path: string, var argc: u32, var argv: u8**, var parent: u32, var out_err: i32*) -> Process* {
+	sub process_start(var path: string, var argc: u32, var argv: u8**, var parent: u32, var out_err: i32*, var ids: const std::Ids* = null) -> Process* {
 		// TODO: switch asserts/panics to undo
 		var __discardError: i32 = 0;
 		if (not out_err) out_err = &__discardError;
@@ -539,8 +539,8 @@ namespace proc {
 
 		__internal::path_basename(path, p->name, PROC_NAME_MAX_LEN);
 		p->parent = parent;
-		// Who it is: its parent (the one starting it), or root with umask 022 (init); a setuid program
-		// runs as its owner, a setgid one with its group.
+		// Who it is: its parent (the one starting it), or the ids it was given (SpawnAs: root's), or root
+		// with umask 022 (init); a setuid program runs as its owner, a setgid one with its group.
 		if (g_current != null) {
 			p->ruid = g_current->ruid;
 			p->rgid = g_current->rgid;
@@ -548,6 +548,16 @@ namespace proc {
 		}
 		else
 			p->access.umask = 0x12;
+		if (ids != null) {
+			p->ruid = ids->uid;
+			p->rgid = ids->gid;
+			p->access.uid = ids->euid;
+			p->access.gid = ids->egid;
+			p->access.umask = ids->umask & 0x1FF;
+			p->access.group_count = ids->group_count;
+			for (var i: u32 = 0; i < dr::dfs::MaxGroups; i++)
+				p->access.groups[i] = i < ids->group_count ? ids->groups[i] : 0;
+		}
 		if ((info.permissions & dr::dfs::ModeSetUid) != 0)
 			p->access.uid = info.uid;
 		if ((info.permissions & dr::dfs::ModeSetGid) != 0)

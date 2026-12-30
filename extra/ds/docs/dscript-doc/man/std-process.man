@@ -131,7 +131,7 @@ With `code`, as `main` returning it: all of its threads, from whichever calls it
 inline sub kill(var pid: u32, var code: i32 = -1) -> i32
 ```
 
-The caller, or a process it started, directly or not, as if it called `exit(code)`. 0, or an error (`ProcessErrors.NotPermitted`: not one of its own, or another user's).
+The caller, or another process of the same user (root: any; never init), as if it called `exit(code)`. 0, or an error (`ProcessErrors.NotPermitted`: another user's, or init).
 
 @ std::stop: Stops a process
 
@@ -140,7 +140,7 @@ inline sub stop(var pid: u32) -> i32
 inline sub resume(var pid: u32) -> i32
 ```
 
-The caller, or a process it started, directly or not (not init): it doesn't run until `resume(pid)`. Its parent learns of it from [[std::wait]] with `stopped`; when it was the foreground process, its parent is again. `resume` lets it go on (0 also when it wasn't stopped). The foreground doesn't change: `fg` is `std::video::set_foreground(fd, pid)`, then `resume(pid)`, then wait.
+The caller, or another process of the same user (root: any; not init): it doesn't run until `resume(pid)`. Its parent learns of it from [[std::wait]] with `stopped`; when it was the foreground process, its parent is again. `resume` lets it go on (0 also when it wasn't stopped); it also works on any process the caller started, whoever it runs as. The foreground doesn't change: `fg` is `std::video::set_foreground(fd, pid)`, then `resume(pid)`, then wait.
 
 @ std::resume: Lets a stopped process go on
 

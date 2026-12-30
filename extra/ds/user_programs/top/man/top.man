@@ -2,7 +2,7 @@ name: top
 section: programs
 summary: The cores, memory, disks and processes, live
 aliases: ps, htop, task-manager
-see: processes, scheduler, uname, infofetch
+see: processes, scheduler, kill, pstree, uname, infofetch
 ---
 
 # Synopsis

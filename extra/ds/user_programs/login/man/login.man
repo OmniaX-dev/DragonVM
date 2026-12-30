@@ -11,11 +11,12 @@ synopsis: login [--auto]
 
 # What it does
 
-[[dinit]] starts `login` as root, and again each time it ends. It asks for a name and a password, with a `*` for each character typed; a wrong one makes it wait a moment before it asks again. Then it becomes the user, and that can't be undone:
+[[dinit]] starts `login` as root, and again each time it ends. It asks for a name and a password, with a `*` for each character typed; a wrong one makes it wait a moment before it asks again. Then:
 
-1. It sets the groups that `/etc/group` lists the user in, then the user's uid and gid.
-2. It goes to the user's home, and sets `HOME`, `USER`, `LOGNAME` and `SHELL`.
-3. It runs `/etc/login.cfg`'s `PROGRAM`, or else the user's shell from `/etc/passwd` (`/bin/wingsh`).
+1. It goes to the user's home, and sets `HOME`, `USER`, `LOGNAME` and `SHELL`.
+2. It runs `/etc/login.cfg`'s `PROGRAM`, or else the user's shell from `/etc/passwd` (`/bin/wingsh`), as the user: their uid and gid, and the groups that `/etc/group` lists them in.
+
+login itself stays root (it starts the shell with the kernel's [[SpawnAs]]), so the user can't end it with [[kill]]: [[pstree]] shows `login 3 root`, then the shell as the user. On a kernel before 0.14.0, login becomes the user itself first, as it did before 0.2.0.
 
 When that ends (`exit` in the shell), login ends too, and dinit starts another, which asks: that's how you change users.
 

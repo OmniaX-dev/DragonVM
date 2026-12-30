@@ -1,0 +1,9 @@
+p	kill	kill.man		programs	Ends, stops or lets go on processes, by pid or by name
+a	pkill	kill.man		programs	Ends, stops or lets go on processes, by pid or by name
+a	killall	kill.man		programs	Ends, stops or lets go on processes, by pid or by name
+h	Synopsis	kill.man	synopsis	programs	Ends, stops or lets go on processes, by pid or by name
+h	What it does	kill.man	what-it-does	programs	Ends, stops or lets go on processes, by pid or by name
+h	Who may	kill.man	who-may	programs	Ends, stops or lets go on processes, by pid or by name
+h	Options	kill.man	options	programs	Ends, stops or lets go on processes, by pid or by name
+h	Exit codes	kill.man	exit-codes	programs	Ends, stops or lets go on processes, by pid or by name
+h	Examples	kill.man	examples	programs	Ends, stops or lets go on processes, by pid or by name

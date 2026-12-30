@@ -33,6 +33,7 @@ const SYSCALL_SET_IDS: u32 								= 0x01_0E;
 const SYSCALL_SET_GROUPS: u32 							= 0x01_0F;
 const SYSCALL_SET_UMASK: u32 							= 0x01_10;
 const SYSCALL_PROCESS_IDS: u32 							= 0x01_11;
+const SYSCALL_SPAWN_AS: u32 								= 0x01_12;
 
 const SYSCALL_ALLOC_PAGES: u32							= 0x02_00;
 const SYSCALL_FREE_PAGES: u32							= 0x02_01;
@@ -221,6 +222,7 @@ namespace __internal {
 			is SYSCALL_SET_GROUPS 						{ rv = proc::sys_set_groups(f->regs.R(8), f->regs.R(7)); }					// groups, count
 			is SYSCALL_SET_UMASK 						{ rv = proc::sys_set_umask(f->regs.R(8)); }									// mask
 			is SYSCALL_PROCESS_IDS 						{ rv = proc::sys_process_ids(f->regs.R(8), f->regs.R(7)); }					// pid, out
+			is SYSCALL_SPAWN_AS 						{ rv = proc::sys_spawn_as(f->regs.R(8), f->regs.R(7), f->regs.R(6), f->regs.R(5)); }	// path, argc, argv, options
 // ===========================================================================
 			is SYSCALL_ALLOC_PAGES 						{ rv = proc::sys_alloc_pages(f->regs.R(8)); }
 			is SYSCALL_FREE_PAGES 						{ rv = proc::sys_free_pages(f->regs.R(8), f->regs.R(7)); }

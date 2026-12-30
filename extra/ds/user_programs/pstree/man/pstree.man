@@ -1,0 +1,51 @@
+name: pstree
+section: programs
+summary: The processes as a tree, each one under the process that started it
+aliases: process-tree
+see: kill, top, processes
+---
+
+# Synopsis
+
+synopsis: pstree [-u] [<pid>]
+synopsis: pstree [-u] -U <user>
+
+# What it does
+
+Shows every process under the one that started it, from init (`dinit`, pid 1): each line has the program's name and its pid, the user it runs as where that changes (under [[login]], or [[sudo]]), and what is special about it: `[stopped]` (Ctrl+F1, `kill -s stop`), `[ended: <code>]` (a zombie: it ended, and the process that started it hasn't asked for its code yet), `{3 threads}`. pstree itself is in green.
+
+```text
+dinit 1 root
+`-- login 3 dragon
+    `-- wingsh 4
+        |-- snake 6 [stopped]
+        `-- pstree 7
+```
+
+A process whose parent ended belongs to init: the kernel gives it the children of what ends ([[processes]]).
+
+# Options
+
+<pid>
+    Only that process, and what it started.
+-U <user>
+    Only that user's processes: each one that another user's process started (or nothing), with its tree.
+-u
+    Every process's user, not only where it changes.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It showed them |
+| 1 | No such process or user, or the user has no processes |
+| 2 | The arguments aren't right |
+
+# Examples
+
+```sh
+pstree              # all of them
+pstree 4            # what that shell started
+pstree -U dragon    # dragon's processes
+pstree -u           # with every user
+```

@@ -37,6 +37,8 @@ disk
 mount
 umount
 top
+kill
+pstree
 uname
 reboot
 

@@ -114,9 +114,9 @@ Only the calling thread waits, at least `ms` milliseconds (at most about 24.8 da
 0x0106  Kill(pid, code) -> 0
 ```
 
-As if `pid` had called `Exit(code)`. The caller itself (doesn't return), or one of its descendants that runs as the same user (root: any of them). One that already ended: 0.
+As if `pid` had called `Exit(code)`. The caller itself (doesn't return), or any process of the same user (its real or effective uid is the caller's real or effective one), wherever it is in the tree; root: any process. Never process 1. One that already ended: 0. Since kernel 0.14.0 (before: only the caller's descendants). [[kill]] makes it.
 
-`NoProcess`: no such process. `NotPermitted`: process 1, not a descendant, another user. libstd: [[std::kill]].
+`NoProcess`: no such process. `NotPermitted`: process 1, or another user's. libstd: [[std::kill]].
 
 @ Stop: Stops a process until Resume
 
@@ -124,7 +124,7 @@ As if `pid` had called `Exit(code)`. The caller itself (doesn't return), or one 
 0x0107  Stop(pid) -> 0
 ```
 
-None of its threads run until `Resume`; it keeps everything. A thread of it waiting for a key wakes with `Interrupted`. Its parent learns of it from a `Wait` that asks for stops; if it was in the foreground, its parent is again. The same rule as `Kill`: itself, or a descendant of the same user, not process 1. `NoProcess`: none, or a zombie. libstd: [[std::stop]].
+None of its threads run until `Resume`; it keeps everything. A thread of it waiting for a key wakes with `Interrupted`. Its parent learns of it from a `Wait` that asks for stops; if it was in the foreground, its parent is again. The same rule as `Kill`: itself, or a process of the same user (root: any), not process 1. `NoProcess`: none, or a zombie. libstd: [[std::stop]].
 
 @ Resume: Lets a stopped process go on
 
@@ -132,7 +132,7 @@ None of its threads run until `Resume`; it keeps everything. A thread of it wait
 0x0108  Resume(pid) -> 0
 ```
 
-0 also if it wasn't stopped. The caller itself or a descendant, of any user: a shell's `fg` brings back what it started under `sudo`. The foreground doesn't change: `fg` is `SetForeground`, `Resume`, `Wait`. libstd: [[std::resume]].
+0 also if it wasn't stopped. The same rule as `Kill`, and also any descendant, of any user: a shell's `fg` brings back what it started under `sudo`. The foreground doesn't change: `fg` is `SetForeground`, `Resume`, `Wait`. libstd: [[std::resume]].
 
 @ GetCwd: The working directory
 
@@ -205,3 +205,18 @@ Root only (`NotPermitted`); at most 8 (`TooMany`). libstd: [[std::users::set_gro
 ```
 
 As `GetIds`, for any process (anyone may look: [[top]]'s USER column); a zombie's are still there. `NoProcess`: none. Since kernel 0.13.0. libstd: [[std::users::process_ids]].
+
+@ SpawnAs: Starts a program as another user
+
+```text
+0x0112  SpawnAs(path, argc, argv, SpawnOptions*) -> pid
+
+struct SpawnOptions {
+    var flags: u32;         // Spawn's flags
+    var ids: std::Ids;      // uid, gid (real), euid, egid, umask, group_count, groups
+};
+```
+
+`Spawn`, and the child starts with these ids instead of the caller's: real and effective, its umask and its groups. A setuid or setgid program still runs as its file's owner or group. The caller stays who it is: that's how [[login]] runs the user's shell and stays root, so that the user can't end it ([[Kill]]'s rule) and leave two programs at the keyboard. Unix does it with fork, a `setuid` in the child, then exec.
+
+Root only (`NotPermitted`); `BadAddress` for the options; `TooMany` with more than 8 groups; then Spawn's errors. The program is checked as the caller may run it. Since kernel 0.14.0: older kernels answer `NoSuchCall`. libstd has no wrapper yet: `std::syscall4(0x0112, ...)`, as login's `common/session.ds` does.

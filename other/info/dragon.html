@@ -7046,7 +7046,7 @@ A background process may compute, use files and the network, and print to the te
 :::
 
 ::: Stop, resume and kill from a program
-`std::stop(pid)`, `std::resume(pid)` and `std::kill(pid, code)` work on the process itself and on its descendants; others give `NotPermitted`. A suspended process can be killed.
+`std::stop(pid)` and `std::kill(pid, code)` work on any process of the same user, wherever it is in the tree (root: any process; never init); others give `NotPermitted`. `std::resume(pid)` also works on any process the caller started, whoever it runs as. A suspended process can be killed. From the shell: [`kill`](#os-list/kill).
 :::
 </script>
 
@@ -7076,7 +7076,7 @@ AUTOLOGIN=dragon        # logged in at the start, without a password (off: login
 #PROGRAM=/bin/wingsh    # what a user gets, instead of their shell in /etc/passwd
 ```
 
-At the start, the `AUTOLOGIN` user is logged in without a question. Otherwise login asks for a name and a password, with a `*` for each character typed. A wrong one makes it wait a moment. Then login becomes the user, goes to their home, sets `HOME`, `USER`, `LOGNAME` and `SHELL`, and runs their shell. When it ends (`exit`), dinit starts login again, and that one asks: that's how you change users.
+At the start, the `AUTOLOGIN` user is logged in without a question. Otherwise login asks for a name and a password, with a `*` for each character typed. A wrong one makes it wait a moment. Then login goes to their home, sets `HOME`, `USER`, `LOGNAME` and `SHELL`, and runs their shell as the user (their uid, gid and groups). login itself stays root (the kernel's `SpawnAs`, since kernel 0.14.0), so the user can't end it with [`kill`](#os-list/kill-and-pstree). When it ends (`exit`), dinit starts login again, and that one asks: that's how you change users.
 
 | | |
 |---|---|
@@ -7228,9 +7228,9 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x0103` | `Spawn` | path, argument count, array of strings, [flags](#os-calls/spawn-s-flags) | the new pid | `spawn` |
 | `0x0104` | `Wait` | pid (−1: any child), where to put the exit code, where to put whether it's only suspended (both may be null) | the child's pid | `wait` |
 | `0x0105` | `Sleep` | milliseconds | 0. Only the calling thread sleeps | `sleep` |
-| `0x0106` | `Kill` | pid, exit code | 0 | `kill` |
-| `0x0107` | `Stop` | pid | 0 | `stop` |
-| `0x0108` | `Resume` | pid | 0 | `resume` |
+| `0x0106` | `Kill` | pid, exit code | 0. Any process of the caller's user (root: any), not init: [who may](#os-list/kill-and-pstree). Before kernel 0.14.0, only its descendants | `kill` |
+| `0x0107` | `Stop` | pid | 0. The same rule as `Kill` | `stop` |
+| `0x0108` | `Resume` | pid | 0. The same, and any process the caller started | `resume` |
 | `0x0109` | `GetCwd` | buffer, its size | the length | `fs::get_cwd` |
 | `0x010A` | `SetCwd` | path | 0 | `fs::set_cwd` |
 | `0x010B` | `GetEnv` | buffer, its size | the size of [all the variables](#std-env/in-the-kernel). They're copied only if all of them fit | `env::get`, `env::list` |
@@ -7240,6 +7240,7 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x010F` | `SetGroups` | `u16` gids, how many (at most 8) | 0. Root only | `users::set_groups` |
 | `0x0110` | `SetUmask` | the mask | the old one | `users::set_umask` |
 | `0x0111` | `ProcessIds` | pid, `Ids*` | 0: another process's ids, as `GetIds` gives its own (anyone may look). Since kernel 0.13.0 | `users::process_ids` |
+| `0x0112` | `SpawnAs` | path, argc, argv, `SpawnOptions*` (`flags: u32`, then a `std::Ids`) | pid: `Spawn`, the child with those ids (real, effective, umask, groups; setuid still counts), the caller stays itself. Root only: [`login`](#os-users) runs the user's shell so, and stays root. Since kernel 0.14.0 | none yet: `syscall4(0x0112, ...)` |
 
 ::: Spawn's flags
 | Bits | `std::SpawnFlags` | |
@@ -7436,7 +7437,7 @@ struct Partition {                      // 76 bytes
 | `BadHandle` | Not an open descriptor |
 | `TooMany` | 32 descriptors, 256 processes, 8 web requests, 16 hashes, or a second process waiting for a key |
 | `PathTooLong` | A path of 256 characters or more, also after making it absolute |
-| `NotPermitted` | Not in the foreground, not a descendant, or a device's name in `Remove`, `Rename`, `Link` |
+| `NotPermitted` | Not in the foreground, another user's process, or a device's name in `Remove`, `Rename`, `Link` |
 | `NoChild` | `Wait` without any matching child |
 | `NoMemory` | No run of free pages long enough |
 | the `Exec` group | `Spawn` of something that isn't a program, or whose libraries don't fit |
@@ -7684,6 +7685,8 @@ while (running) {
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
 | `/bin/flash` | Puts a new BIOS in the machine: `sudo flash /boot/firmware/bios.bin [--no-screen]`, `flash --status`, `sudo flash --cancel`. [Flashing the BIOS](#vm-boot/flashing-the-bios) |
 | `/bin/top` | The cores, memory, disks and processes, live: [top](#os-list/top) |
+| `/bin/kill` | Ends processes, or stops them and lets them go on: [kill and pstree](#os-list/kill-and-pstree) |
+| `/bin/pstree` | The processes as a tree, each one under the process that started it: [kill and pstree](#os-list/kill-and-pstree) |
 | `/bin/uname` | About the kernel: `uname` its name, `-r` its version, `-m` the machine, `-a` all three, `-p` the [CPU](#os-vfs/dev-cpu), `-c` its [arguments](#os-vfs/dev-cmdline). `-i`: everything, with the memory, the uptime and the processes |
 | `/bin/infofetch` | The system and the machine next to a logo, as fastfetch: [infofetch](#os-list/infofetch) |
 | `/bin/reboot` | Starts the machine again, at once. Files are safe, but programs aren't asked whether they have something to save |
@@ -7865,6 +7868,21 @@ What the machine is doing, on the whole screen: a bar for each core, for the mem
 A process's `CPU%` is of one core, so all of them together can reach 100% for each core; a process with [threads](#os-threads) can have more than 100%, up to 100% for each core it uses. `USER` is who it runs as (its effective uid: `root` for a [`sudo`](#os-users/sudo) command), from kernel 0.13.0. `CORE` is the one it runs on, or did last. `THR` is how many threads it has (0 on a kernel older than 0.11.0). `TIME` is how long it has worked, at the CPU's set speed. `STATE` says what a process that isn't running waits for: `child` is a program it started, as the shell does; `lock` a `Mutex` or a `CondVar`, `thread` the end of one of its threads, `video` the GPU or the next redraw (in the [pixel mode](#os-ioctl/pixels)).
 
 `top -1` writes everything once, as text, after looking for half a second: `top -1 > processes.txt`. It needs kernel 0.5.0, for [`/dev/stat`](#os-vfs/dev-stat).
+
+## kill and pstree
+
+```sh
+pstree                  # every process, under the one that started it
+pstree -U dragon        # only dragon's (-u: every line with its user)
+kill 12 15              # ends them, with the exit code -100 (Terminated), as Ctrl+F2
+kill -c 3 12            # ... with another one
+kill -s stop 12         # stops it, as Ctrl+F1 (-STOP); kill -s cont 12 lets it go on (-CONT)
+kill -n snake           # every process named snake: it lists them and asks (-y: it doesn't)
+```
+
+pstree shows each process with its pid, the user where it changes, `[stopped]`, `[ended: code]` (a zombie whose parent hasn't asked yet) and `{n threads}`. A process whose parent ended is under init.
+
+**Who may:** root may end or stop any process but init (pid 1); anyone else the processes of their own user (the real or effective uid of one is the real or effective uid of the other), wherever they are in the tree, so `sudo kill <pid>` for what runs as root. Letting a process go on also works for anything the caller started, whoever it runs as, as `fg` needs. That's the kernel's rule, since kernel 0.14.0 (before, only the caller's own descendants): kill only says why when it refuses. DragonOS has no signals: `-KILL`, `-TERM`, `-9` and `-15` all end the process, which can't catch it; a process that ends gives the screen back to its parent and its children to init.
 
 ## infofetch
 
@@ -10721,7 +10739,7 @@ std::wait(pid, code);
 | `wait(pid)`, `wait(pid, code)` | Until it ends. −1: any child. Returns the pid |
 | `wait(pid, code, stopped)` | Also returns when it's [suspended](#os-jobs) |
 | `exit(code)` | Ends the program at once, as `main` returning `code` would: all of its threads, from whichever calls it. Since libstd 0.10.0 |
-| `kill(pid, code)`, `stop(pid)`, `resume(pid)` | Itself and its descendants only; `kill` and `stop` also only those of its own user (root: any), so a program can't end what it started with [`sudo`](#os-users/sudo). `resume` works for any descendant, as `fg` needs |
+| `kill(pid, code)`, `stop(pid)`, `resume(pid)` | `kill` and `stop`: any process of its own user, wherever it is (root: any; never init), so a program can't end what it started with [`sudo`](#os-users/sudo). `resume` also works for any descendant, as `fg` needs |
 | `get_pid()`, `get_parent_pid()` | |
 | `sleep(ms)`, `yield()` | Let the others run |
 | `sys_info(info)` | Memory, uptime, number of processes |
@@ -11943,7 +11961,7 @@ They're in namespace `std`, for example `std::FsErrors.NotFound`.
 |---|---|---|
 | −97 | `NoChild` | Nothing to wait for |
 | −98 | `NoProcess` | |
-| −99 | `NotPermitted` | Not in the foreground, not a descendant, not the owner |
+| −99 | `NotPermitted` | Not in the foreground, another user's process, not the owner |
 | −100 | `Terminated` | As an exit code: ended with Ctrl+F2 |
 
 ## ExecErrors: loading programs

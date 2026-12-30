@@ -1,0 +1,208 @@
+// kill: ends, stops or lets go on processes, by pid or by name (other/info/dragon.html#os-list/kill).
+//
+//     kill 12 15            ends them (exit code -100, as Ctrl+F2)
+//     kill -c 3 12          ... with that exit code
+//     kill -s stop 12       stops it (as Ctrl+F1); -s cont lets it go on
+//     kill -n snake         every process named snake (it asks first; -y doesn't)
+//
+// Root may do it to any process but init (1); anyone else to the processes of its own user, wherever
+// they are: the kernel's rule (Kill, Stop, Resume), which kill only explains when it refuses.
+#import("libstd")
+#include(../common/permissions.ds)
+
+enum Actions: u8 { End = 0, Stop = 1, Resume = 2 };
+
+var g_action: Actions = Actions.End;
+var g_code: i32 = -100;					// std::ProcessErrors.Terminated: what Ctrl+F2 gives
+var g_by_name: bool = false;
+var g_yes: bool = false;
+var g_owners: OwnerNames;
+
+sub usage() -> i32 {
+	ref e = std::err;
+	e.println("Usage: kill [-s end|stop|cont] [-c <code>] <pid>...");
+	e.println("       kill -n [-y] [-s end|stop|cont] [-c <code>] <name>...");
+	e.println("  -s <action>   end (the default), stop (as Ctrl+F1), cont (it goes on)");
+	e.println("  -STOP, -CONT  the same as -s stop, -s cont; -KILL, -TERM, -9, -15: end");
+	e.println("  -c <code>     the exit code it ends with (-100 without it: Terminated)");
+	e.println("  -n            names instead of pids: every process with that name (it asks first)");
+	e.println("  -y            with -n: doesn't ask");
+	e.println("Root may act on any process but init; anyone else on its own (sudo kill <pid>).");
+	return 2;
+}
+
+// "12" -> 12. false: it isn't a number.
+sub read_number(var text: const ref std::String, var negative_ok: bool, var out: ref i32) -> bool {
+	var i: u32 = 0;
+	var negative: bool = false;
+	if (negative_ok and text.len() > 1 and text[0] == '-') {
+		negative = true;
+		i = 1;
+	}
+	if (i == text.len() or text.len() - i > 9)
+		return false;
+	var n: i32 = 0;
+	for (; i < text.len(); i++) {
+		if (text[i] < '0' or text[i] > '9')
+			return false;
+		n = n * 10 + cast<i32>(text[i] - '0');
+	}
+	out = negative ? -n : n;
+	return true;
+}
+
+sub action_of(var name: const ref std::String, var out: ref Actions) -> bool {
+	if (name == "end" or name == "kill" or name == "term") out = Actions.End;
+	else if (name == "stop") out = Actions.Stop;
+	else if (name == "cont" or name == "resume") out = Actions.Resume;
+	else return false;
+	return true;
+}
+
+// May this process act on that one (the kernel's same_user)? Only to say so before asking: the kernel
+// decides.
+sub is_mine(var pid: u32) -> bool {
+	var me: std::Ids;
+	var them: std::Ids;
+	std::users::ids(me);
+	if (me.euid == 0)
+		return true;
+	if (std::users::process_ids(pid, them) != std::Ok)
+		return false;
+	return me.euid == them.uid or me.euid == them.euid or me.uid == them.uid or me.uid == them.euid;
+}
+
+// Does it to pid. false: it was said why not.
+sub act(var pid: u32, var name: const ref std::String) -> bool {
+	var r: i32 = 0;
+	if (g_action == Actions.Stop) r = std::stop(pid);
+	else if (g_action == Actions.Resume) r = std::resume(pid);
+	else r = std::kill(pid, g_code);
+	if (r == std::Ok)
+		return true;
+	std::err.fg(std::video::Colors.Red).print("kill: ").fg(std::video::Colors.White).print(name);
+	if (r == std::ProcessErrors.NoProcess)
+		std::err.println(": there is no such process");
+	else if (r == std::ProcessErrors.NotPermitted and pid == 1)
+		std::err.println(": init can't be ended or stopped (reboot ends everything)");
+	else if (r == std::ProcessErrors.NotPermitted)
+		std::err.print(": it's another user's process (sudo kill ").print(pid).println(")");
+	else
+		std::err.print(": ").println(std::error_name(r));
+	return false;
+}
+
+// -n: every process with one of those names, but this one. They're listed, then asked about.
+sub by_name(var names: const ref std::Vector<std::String>) -> i32 {
+	var all: std::Vector<std::ProcessInfo>;
+	var r: i32 = std::process_list(all);
+	if (r < 0) {
+		std::err.print("kill: the processes: ").println(std::error_name(r));
+		return 1;
+	}
+	var me: u32 = cast<u32>(std::get_pid());
+	var chosen: std::Vector<u32>;			// in all
+	var status: i32 = 0;
+	for (const ref name in names) {
+		var found: bool = false;
+		for (var i: u32 = 0; i < all.size(); i++) {
+			const ref p = all[i];
+			if (not (name == cast<string>(&p.name[0])) or p.pid == me or p.state == std::ProcessStates.Zombie)
+				continue;
+			found = true;
+			var ids: std::Ids;
+			var user: std::String = "?";
+			if (std::users::process_ids(p.pid, ids) == std::Ok)
+				user = g_owners.user(ids.euid);
+			std::out.print("  ").print(p.pid).print("  ").print(cast<string>(&p.name[0])).fg(std::video::Colors.Gray).print("  ").print(user);
+			if (p.pid == 1)
+				std::out.println("  init: never").fg(std::video::Colors.White);
+			else if (not is_mine(p.pid))
+				std::out.println("  another user's: sudo kill -n").fg(std::video::Colors.White);
+			else {
+				std::out.fg(std::video::Colors.White).nl();
+				if (not chosen.contains(i))
+					chosen.push(i);
+			}
+		}
+		if (not found) {
+			std::err.fg(std::video::Colors.Red).print("kill: ").fg(std::video::Colors.White).print(name).println(": no process has that name");
+			status = 1;
+		}
+	}
+	if (chosen.empty())
+		return 1;
+	if (not g_yes) {
+		var question: std::String = g_action == Actions.Stop ? "Stop " : (g_action == Actions.Resume ? "Let go on " : "End ");
+		question.add(chosen.size()).add(chosen.size() == 1 ? " process?" : " processes?");
+		std::out.fg(std::video::Colors.Sky).print(":: ").fg(std::video::Colors.White).print(question).print(" [y/N] ");
+		var answer: std::String;
+		if (std::in.read_line(answer) < 0) {
+			std::out.nl();
+			return 1;
+		}
+		answer.trim();
+		if (answer.empty() or (answer[0] != 'y' and answer[0] != 'Y'))
+			return 1;
+	}
+	for (const ref i in chosen) {
+		var label: std::String = cast<string>(&all[i].name[0]);
+		label.add(" (").add(all[i].pid).add(")");
+		if (not act(all[i].pid, label))
+			status = 1;
+	}
+	return status;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var names: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-h" or arg == "--help")
+			return usage();
+		if (arg == "-s" or arg == "-c") {
+			if (i + 1 == argc)
+				return usage();
+			i++;
+			var value: std::String = argv[i];
+			if (arg == "-s" and not action_of(value, g_action)) {
+				std::err.print("kill: ").print(value).println(": the actions are end, stop and cont");
+				return 2;
+			}
+			if (arg == "-c" and not read_number(value, true, g_code)) {
+				std::err.print("kill: ").print(value).println(": an exit code is a number");
+				return 2;
+			}
+		}
+		else if (arg == "-STOP") g_action = Actions.Stop;
+		else if (arg == "-CONT") g_action = Actions.Resume;
+		else if (arg == "-KILL" or arg == "-TERM" or arg == "-9" or arg == "-15") g_action = Actions.End;
+		else if (arg == "-n") g_by_name = true;
+		else if (arg == "-y") g_yes = true;
+		else if (arg == "-ny" or arg == "-yn") { g_by_name = true; g_yes = true; }
+		else if (arg.startsWith("-") and arg.len() > 1)
+			return usage();
+		else
+			names.push(arg);
+	}
+	if (names.empty() or (g_yes and not g_by_name))
+		return usage();
+	if (g_by_name)
+		return by_name(names);
+
+	var pids: std::Vector<u32>;
+	for (const ref name in names) {
+		var pid: i32 = 0;
+		if (not read_number(name, false, pid) or pid <= 0) {
+			std::err.print("kill: ").print(name).println(": a pid is a number (kill -n <name>: by name)");
+			return 2;
+		}
+		pids.push(cast<u32>(pid));
+	}
+	var status: i32 = 0;
+	for (var i: u32 = 0; i < pids.size(); i++) {
+		if (not act(pids[i], names[i]))
+			status = 1;
+	}
+	return status;
+}

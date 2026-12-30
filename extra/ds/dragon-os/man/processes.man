@@ -125,7 +125,7 @@ wingsh shows the last one in `$?`.
 
 # Stopping, resuming, killing
 
-`Stop`, `Resume` and `Kill` take a pid. Kill and Stop need a process that is the caller itself or one of its descendants, and the same user (its real or effective uid is the target's real or effective one); Resume needs only a descendant. Process 1 can't be killed. Ctrl+F1 and Ctrl+F2 do the same to the [[foreground]] process.
+`Stop`, `Resume` and `Kill` take a pid. Kill and Stop need a process of the same user (its real or effective uid is the target's real or effective one), wherever it is in the tree; root may end or stop any process. Resume also works on any descendant, whoever it runs as. Process 1 can't be killed or stopped. [[kill]] does all three from the shell, [[pstree]] shows the tree. Ctrl+F1 and Ctrl+F2 do the same to the [[foreground]] process.
 
 A stopped process keeps everything; a thread of it blocked in `ReadKey` wakes with `Interrupted` (libstd's `read_key` asks again after the resume). Its parent learns of the stop from a `Wait` that asked for it: that's how a shell knows a job was suspended.
 

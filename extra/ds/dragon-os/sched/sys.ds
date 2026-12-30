@@ -123,6 +123,31 @@ namespace proc {
 	}
 
 	sub sys_spawn(var path: u32, var argc: u32, var argv: u32, var flags: u32) -> i32 {
+		return spawn_with(path, argc, argv, flags, null);
+	}
+
+	// SpawnAs's options: Spawn's flags, and the ids the child starts with.
+	struct SpawnOptions {
+		var flags: u32;
+		var ids: std::Ids;					// uid, gid (real), euid, egid, umask, the groups
+	};
+	// SpawnAs(path, argc, argv, options: SpawnOptions*) -> pid: Spawn, and the child is who options says
+	// (its real and effective ids, umask and groups; a setuid program still runs as its owner). Root only:
+	// login starts the user's shell so, and stays root itself (a user can't end it then).
+	sub sys_spawn_as(var path: u32, var argc: u32, var argv: u32, var options: u32) -> i32 {
+		if (g_current->access.uid != 0)
+			return std::ProcessErrors.NotPermitted;
+		if (not user_readable(&g_current->as, options, sizeof(SpawnOptions)))
+			return std::SystemErrors.BadAddress;
+		var o: SpawnOptions;
+		std::memcpy(&o, cast<void*>(options), sizeof(SpawnOptions));	// (a copy: the caller's memory may change)
+		if (o.ids.group_count > dr::dfs::MaxGroups)
+			return std::SystemErrors.TooMany;
+		return spawn_with(path, argc, argv, o.flags, &o.ids);
+	}
+
+	// Spawn, and SpawnAs with ids.
+	sub spawn_with(var path: u32, var argc: u32, var argv: u32, var flags: u32, var ids: const std::Ids*) -> i32 {
         var stdio: bool = (flags & std::SpawnFlags.Stdio) != 0;
         if ((flags & (stdio ? 0xFCu : 0xFFFFFFFEu)) != 0)
             return std::SystemErrors.InvalidArgument;
@@ -167,7 +192,7 @@ namespace proc {
             return std::SystemErrors.NoMemory;
         // (the file and its libraries are read by the kernel: Exec is what the caller needs, not Read)
         vfs::g_as_kernel = true;
-        var child: Process* = process_start(g_spawn_path, argc, g_spawn_argv, g_current->pid, &err);
+        var child: Process* = process_start(g_spawn_path, argc, g_spawn_argv, g_current->pid, &err, ids);
         vfs::g_as_kernel = false;
         if (not child) {
             if (env != 0)
@@ -282,8 +307,9 @@ namespace proc {
 		return cast<i32>(old);
 	}
 
-	// May the caller end, stop or resume p? Root may; anyone else only a process of its own user (its
-	// real or effective uid is p's real or effective one). (And only its own descendants: job_target.)
+	// May the caller end, stop or resume p? Root may, any process; anyone else a process of its own user
+	// (its real or effective uid is p's real or effective one), wherever it is in the tree. (Never init:
+	// sys_kill, job_target.)
 	sub same_user(var p: Process*) -> bool {
 		var mine: dr::dfs::Access* = &g_current->access;
 		if (mine->uid == 0)
@@ -407,14 +433,14 @@ namespace proc {
 	}
 
 	// Kill(pid, code): ends the process pid as if it had called Exit(code). The caller itself
-    // (doesn't return), or a process it started, directly or not. Not init.
+    // (doesn't return), or another process of the same user (same_user: root, any). Not init.
     sub sys_kill(var pid: u32, var code: i32) -> i32 {
         var p: Process* = find_process(pid);
         if (p == null)
             return std::ProcessErrors.NoProcess;
         if (p->pid == 1)
             return std::ProcessErrors.NotPermitted;                 // (init ending is a panic)
-        if (p != g_current and (not descends_from(p, g_current->pid) or not same_user(p)))
+        if (p != g_current and not same_user(p))
             return std::ProcessErrors.NotPermitted;
         if (p->state == ProcessState.Zombie)
             return std::Ok;     // it ended already (its parent hasn't collected it)
@@ -424,14 +450,14 @@ namespace proc {
         return std::Ok;
     }
 
-    // The caller itself, or a process it started (directly or not); not init. any_user: whoever it runs
-    // as (Resume: as SIGCONT in a Unix session, so that "fg" brings back what sudo started); else the
-    // same user (same_user).
+    // The caller itself, or another process of the same user (same_user: root, any); not init.
+    // any_user: also a process it started (directly or not), whoever it runs as (Resume: as SIGCONT in
+    // a Unix session, so that "fg" brings back what sudo started).
     sub job_target(var pid: u32, var out: Process**, var any_user: bool = false) -> i32 {
         var p: Process* = find_process(pid);
         if (p == null or p->state == ProcessState.Zombie)
             return std::ProcessErrors.NoProcess;
-        if (p->pid == 1 or (p != g_current and (not descends_from(p, g_current->pid) or (not any_user and not same_user(p)))))
+        if (p->pid == 1 or (p != g_current and not same_user(p) and not (any_user and descends_from(p, g_current->pid))))
             return std::ProcessErrors.NotPermitted;
         *out = p;
         return std::Ok;
@@ -449,8 +475,8 @@ namespace proc {
     }
 
     // Resume(pid): a stopped process runs again (Ok also if it wasn't stopped). The foreground
-    // stays where it is: "fg" is SetForeground(pid), then Resume(pid), then Wait. Any process the
-    // caller started, whoever it runs as.
+    // stays where it is: "fg" is SetForeground(pid), then Resume(pid), then Wait. A process of the
+    // same user, or any process the caller started, whoever it runs as.
     sub sys_resume(var pid: u32) -> i32 {
         var p: Process* = null;
         var r: i32 = job_target(pid, &p, true);

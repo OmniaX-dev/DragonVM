@@ -1,5 +1,6 @@
-// login: who uses the system. dinit starts it, as root, and again each time it ends; it becomes the
-// user (std::users, common/session.ds) and runs their program until they leave it ("exit").
+// login: who uses the system. dinit starts it, as root, and again each time it ends; it runs the user's
+// program as the user (std::users, common/session.ds) until they leave it ("exit"). login itself stays
+// root, so the user can't end it (kill) and leave two programs at the keyboard.
 //
 //     login            asks for a name and a password (a * for each character)
 //     login --auto     /etc/login.cfg's AUTOLOGIN without asking, if it names a user (dinit's first start)
@@ -10,16 +11,22 @@
 
 const DELAY_MS: u32 = 1500;					// after a wrong name or password
 
-// The user's session: its program until it ends (its exit code).
+// The user's session: its program until it ends (its exit code). It runs as the user (SpawnAs); on a
+// kernel before 0.14.0, login becomes the user first.
 sub start(var user: const ref std::users::User, var config: const ref std::users::LoginConfig) -> i32 {
-	var r: i32 = session::become(user, true);
-	if (r < 0) {
-		std::err.print("login: ").print(user.name).print(": ").println(std::error_name(r));
-		return 1;
-	}
+	session::prepare(user, true);
 	var program: std::String = config.program_for(user);
 	var args: std::Vector<std::String>;
-	r = session::run(program, args, true);
+	var pid: i32 = session::spawn_as(program, args, user);
+	if (pid == std::SystemErrors.NoSuchCall) {
+		var r: i32 = session::become(user, true);
+		if (r < 0) {
+			std::err.print("login: ").print(user.name).print(": ").println(std::error_name(r));
+			return 1;
+		}
+		pid = std::spawn(program, args, true);
+	}
+	var r: i32 = session::run_pid(pid, true);
 	if (r < 0) {
 		std::err.print("login: ").print(program).print(": ").println(std::error_name(r));
 		std::sleep(DELAY_MS);

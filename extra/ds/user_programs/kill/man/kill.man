@@ -1,0 +1,56 @@
+name: kill
+section: programs
+summary: Ends, stops or lets go on processes, by pid or by name
+aliases: pkill, killall
+see: pstree, top, processes, foreground, calls-processes
+---
+
+# Synopsis
+
+synopsis: kill [-s end|stop|cont] [-c <code>] <pid>...
+synopsis: kill -n [-y] [-s end|stop|cont] [-c <code>] <name>...
+
+# What it does
+
+Ends processes, as if they had called `exit` themselves: their files are closed, their memory goes back, what they started goes to init, and the process that started them learns their exit code. Without `-c` that's `-100` (`Terminated`), the same as Ctrl+F2 on the [[foreground]] process. A process that was on the screen gives it back to the one that started it.
+
+It can also stop a process, as Ctrl+F1 does, and let it go on again: a shell's `fg` does that too.
+
+[[pstree]] and [[top]] show the pids.
+
+# Who may
+
+**Root may act on any process but init** (pid 1, which never ends: [[reboot]] ends everything). **Anyone else on the processes of their own user**, wherever they are: started from this shell or from another one. A process is a user's when its real or effective uid is the user's real or effective one, so a program started with [[sudo]] is root's: `sudo kill <pid>`. Letting a stopped process go on also works on anything the shell started, whoever it runs as, so that `fg` brings back a command under `sudo`. It's the kernel's rule ([[Kill]]): kill only says why, when it refuses.
+
+# Options
+
+-s <action>
+    What to do: `end` (the default), `stop` (it doesn't run until it goes on; it keeps everything), `cont` (it goes on).
+-STOP, -CONT
+    The same as `-s stop` and `-s cont`. `-KILL`, `-TERM`, `-9` and `-15` are `end`, for the hands used to them: DragonOS has no signals, so they all end the process.
+-c <code>
+    The exit code it ends with, instead of `-100`.
+-n
+    Names instead of pids: every process whose program has that name (as [[top]] shows it), but kill itself. It lists them, with their pids and users, and asks first. Another user's are listed, and left alone.
+-y
+    With `-n`: it doesn't ask.
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It was done to each one |
+| 1 | Not to some: there's no such process, it's another user's, it's init, or with `-n` nothing has that name or the question was answered no |
+| 2 | The arguments aren't right |
+
+# Examples
+
+```sh
+kill 12                 # ends process 12
+kill 12 15 17           # ... and those
+kill -s stop 12         # stops it; kill -s cont 12 lets it go on
+kill -c 3 12            # ends it with the exit code 3
+kill -n snake           # every snake (it asks)
+sudo kill -n -y fetch   # every fetch, of any user, without asking
+pstree -U dragon        # what is there to end?
+```

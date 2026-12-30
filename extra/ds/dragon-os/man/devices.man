@@ -53,7 +53,7 @@ Four files of text that anybody may read, made when they're read. Writing, seeki
 
 @ /dev/version: The running kernel's name and version
 
-One line: `DragonOS 0.13.0`. It's `KERNEL_RELEASE` in the kernel's `core/version.ds`, and the kernel's file name in `/boot/kernels`. [[uname]] shows it.
+One line: `DragonOS 0.14.0`. It's `KERNEL_RELEASE` in the kernel's `core/version.ds`, and the kernel's file name in `/boot/kernels`. [[uname]] shows it.
 
 @ /dev/cmdline: The kernel's arguments, as Drake gave them
 

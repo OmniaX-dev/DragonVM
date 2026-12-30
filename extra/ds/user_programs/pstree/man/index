@@ -1,0 +1,7 @@
+p	pstree	pstree.man		programs	The processes as a tree, each one under the process that started it
+a	process-tree	pstree.man		programs	The processes as a tree, each one under the process that started it
+h	Synopsis	pstree.man	synopsis	programs	The processes as a tree, each one under the process that started it
+h	What it does	pstree.man	what-it-does	programs	The processes as a tree, each one under the process that started it
+h	Options	pstree.man	options	programs	The processes as a tree, each one under the process that started it
+h	Exit codes	pstree.man	exit-codes	programs	The processes as a tree, each one under the process that started it
+h	Examples	pstree.man	examples	programs	The processes as a tree, each one under the process that started it

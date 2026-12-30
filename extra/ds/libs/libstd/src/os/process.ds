@@ -82,17 +82,19 @@ namespace std {
 	sub exit(var code: i32 = 0) {
 		syscall4(SystemCalls.Exit, cast<u32>(code));
 	}
-	// Ends pid (the caller, or a process it started, directly or not) as if it called exit(code).
+	// Ends pid (the caller, or another process of the same user: root, any; never init) as if it
+	// called exit(code).
 	inline sub kill(var pid: u32, var code: i32 = -1) -> i32 {
 		return syscall4(SystemCalls.Kill, pid, cast<u32>(code));
 	}
-	// Stops pid (the caller, or a process it started, directly or not; not init): it doesn't run
+	// Stops pid (the caller, or another process of the same user: root, any; not init): it doesn't run
 	// until resume(pid). Its parent learns of it from wait(pid, code, stopped); the foreground
 	// process: its parent is again. 0, or an error.
 	inline sub stop(var pid: u32) -> i32 {
 		return syscall4(SystemCalls.Stop, pid);
 	}
-	// Lets a stopped process go on (0 also if it wasn't stopped). The foreground doesn't change:
+	// Lets a stopped process go on (0 also if it wasn't stopped): the same, and any process the caller
+	// started, whoever it runs as. The foreground doesn't change:
 	// "fg" is std::video::set_foreground(fd, pid), then resume(pid), then wait.
 	inline sub resume(var pid: u32) -> i32 {
 		return syscall4(SystemCalls.Resume, pid);

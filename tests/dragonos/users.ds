@@ -1,4 +1,4 @@
-// Users and permissions in the running DragonOS (kernel 0.13.0): run_tests.sh puts this program in
+// Users and permissions in the running DragonOS (kernel 0.14.0): run_tests.sh puts this program in
 // /home/test/users.drx, and runs it as root (sudo). Root makes the files in /home/test/u and checks std::users with /etc's files
 // (the shipped ones first; they are put back at the end), then runs this program again as user 1000
 // (it gives itself the ids), which checks what it may do and what not.
@@ -6,6 +6,8 @@
 //     users user         (as root, then set_ids: the user's checks)
 //     users euid         prints its ids as the exit code: 1 if euid 0 and uid 1000
 //     users hold         sets its real id to root (it is euid 0), then sleeps
+//     users orphan       starts "users sleep" and ends: init's child now; its pid in /home/test/u/mine/orphan
+//     users sleep        sleeps (30 s), then ends with 5
 #import("libstd")
 
 var g_fail: u32 = 0;
@@ -183,6 +185,13 @@ sub as_root() -> i32 {
 	check_result(std::users::read_login_config(config), std::Ok, "read: Ok");
 	check(config.autologin.empty() and config.program.empty(), "no autologin then");
 
+	// SpawnAs (kernel 0.14.0): a child with other ids, the caller stays root
+	var pid: i32 = spawn_as("/home/test/users.drx", "ids", 1000, 2000);
+	check(pid > 0, "SpawnAs, as root");
+	std::wait(pid, code);
+	check_result(code, 1, "the child: uid and euid 1000, gid 1000, the group 2000, umask 022");
+	check(std::users::euid() == 0 and std::users::uid() == 0, "the caller is still root");
+
 	// The user's checks
 	check_result(run("/home/test/users.drx", "user", code), std::Ok, "the user's run");
 	g_fail += cast<u32>(code);
@@ -193,6 +202,127 @@ sub as_root() -> i32 {
 	check_result(std::fs::remove_all("/home/test/u"), std::Ok, "remove the files");
 	std::out.print("failures: ").print(g_fail).println("");
 	return 0;
+}
+
+// The kernel's SpawnAs (0x0112): path with one argument, as uid (and gid) with one other group.
+struct SpawnOptions {
+	var flags: u32;
+	var ids: std::Ids;
+};
+sub spawn_as(var path: string, var arg: string, var uid: u16, var group: u16) -> i32 {
+	var o: SpawnOptions;
+	std::memset(&o, 0, sizeof(SpawnOptions));
+	o.ids.uid = uid;
+	o.ids.gid = uid;
+	o.ids.euid = uid;
+	o.ids.egid = uid;
+	o.ids.umask = 0x12;
+	o.ids.group_count = 1;
+	o.ids.groups[0] = group;
+	var argv: u32[1];
+	argv[0] = cast<u32>(arg);
+	return std::syscall4(0x0112, cast<u32>(path), 1, cast<u32>(&argv[0]), cast<u32>(&o));
+}
+// Runs a program with its stdout in a file; its exit code, or -1000 when it doesn't start.
+sub run_to(var path: string, var args: const ref std::Vector<std::String>, var file: string) -> i32 {
+	var io: std::Stdio;
+	io.out = std::fs::open(file, std::fs::OpenMode.NewFile);
+	io.err = io.out;
+	var pid: i32 = std::spawn(path, args, io);
+	std::fs::close(io.out);
+	if (pid < 0)
+		return -1000;
+	var code: i32 = 0;
+	std::wait(pid, code);
+	return code;
+}
+sub find(var pid: u32, var out: ref std::ProcessInfo) -> bool {
+	var all: std::Vector<std::ProcessInfo>;
+	std::process_list(all);
+	for (const ref p in all) {
+		if (p.pid == pid) {
+			out = p;
+			return true;
+		}
+	}
+	return false;
+}
+// Kernel 0.14.0: a process of its own user that it didn't start (init's, now) it may end and stop too;
+// /bin/kill and /bin/pstree.
+sub processes_of_its_own() {
+	var args: std::Vector<std::String>;
+	var orphan: std::String("orphan");
+	args.push(orphan);
+	var code: i32 = -1;
+	var pid: i32 = std::spawn("/home/test/u/prog", args);
+	std::wait(pid, code);
+	var text: std::String;
+	std::fs::read_text("/home/test/u/mine/orphan", text);
+	var other: u32 = cast<u32>(text.toInt());
+	var info: std::ProcessInfo;
+	check(other > 0 and find(other, info) and info.parent == 1, "an orphan of its own: init's");
+
+	var u: std::users::User;
+	std::users::find_user_by_id(1000, u);
+	var expected: std::String = "prog ";
+	expected.add(other).add(" ").add(u.name).add("\n");
+	var number: std::String;
+	number.add(other);
+	args.clear();
+	args.push(number);
+	check_result(run_to("/bin/pstree", args, "/home/test/u/mine/tree"), 0, "pstree <pid>");
+	std::fs::read_text("/home/test/u/mine/tree", text);
+	check(text == expected, "pstree: its line");
+	if (not (text == expected))
+		std::out.print("     got: ").print(text).print("     expected: ").print(expected);
+
+	args.clear();
+	var s: std::String("-s");
+	var stop: std::String("stop");
+	args.push(s);
+	args.push(stop);
+	args.push(number);
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 0, "kill -s stop: not its child, but its own");
+	check(find(other, info) and info.stopped == 1, "it's stopped");
+	args[1] = "cont";
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 0, "kill -s cont");
+	check(find(other, info) and info.stopped == 0, "it goes on");
+	args.clear();
+	args.push(number);
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 0, "kill <pid>");
+	std::sleep(200);
+	check(not find(other, info) or info.state == std::ProcessStates.Zombie, "it ended");
+
+	args[0] = "1";
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 1, "kill 1: never");
+	std::fs::read_text("/home/test/u/mine/kill", text);
+	check(text.contains("init can't be ended"), "kill says so");
+	number.clear();
+	number.add(std::get_parent_pid());
+	args[0] = number;
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 1, "kill <root's>: no");
+	std::fs::read_text("/home/test/u/mine/kill", text);
+	check(text.contains("another user's process (sudo kill"), "kill says whose");
+	args[0] = "nothere";
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 2, "kill <not a pid>");
+
+	// -n: by name, without asking
+	args.clear();
+	args.push(orphan);
+	pid = std::spawn("/home/test/u/prog", args);
+	std::wait(pid, code);
+	std::fs::read_text("/home/test/u/mine/orphan", text);
+	other = cast<u32>(text.toInt());
+	args.clear();
+	var n: std::String("-n");
+	var y: std::String("-y");
+	var name: std::String("prog");
+	args.push(n);
+	args.push(y);
+	args.push(name);
+	check_result(run_to("/bin/kill", args, "/home/test/u/mine/kill"), 0, "kill -n -y prog");
+	std::sleep(200);
+	check(not find(other, info) or info.state == std::ProcessStates.Zombie, "it ended");
 }
 
 sub as_user() -> i32 {
@@ -301,7 +431,9 @@ sub as_user() -> i32 {
 	std::wait(pid, code);
 	check_result(code, 3, "its code");
 	check_result(std::kill(1, 0), std::ProcessErrors.NotPermitted, "not init");
-	check_result(std::kill(cast<u32>(std::get_parent_pid()), 0), std::ProcessErrors.NotPermitted, "not its parent");
+	check_result(std::kill(cast<u32>(std::get_parent_pid()), 0), std::ProcessErrors.NotPermitted, "not its parent (root's)");
+	processes_of_its_own();
+	check_result(spawn_as("/home/test/users.drx", "ids", 0, 0), std::ProcessErrors.NotPermitted, "SpawnAs: root only");
 
 	// Root's calls
 	check_result(std::fs::mount("ram", "/home/test/u/mine/sub"), std::ProcessErrors.NotPermitted, "mount: root only");
@@ -332,6 +464,25 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		return as_user();
 	if (mode == "euid")
 		return std::users::euid() == 0 and std::users::uid() == 1000 ? 1 : 0;
+	if (mode == "ids") {
+		var ids: std::Ids;
+		std::users::ids(ids);
+		return ids.uid == 1000 and ids.euid == 1000 and ids.gid == 1000 and ids.egid == 1000 and ids.group_count == 1 and ids.groups[0] == 2000 and ids.umask == 0x12 ? 1 : 0;
+	}
+	if (mode == "orphan") {
+		var args: std::Vector<std::String>;
+		var sleep: std::String("sleep");
+		args.push(sleep);
+		var pid: i32 = std::spawn("/home/test/u/prog", args);
+		var text: std::String;
+		text.add(pid);
+		std::fs::write_text("/home/test/u/mine/orphan", text);
+		return 0;
+	}
+	if (mode == "sleep") {
+		std::sleep(30000);
+		return 5;
+	}
 	if (mode == "hold") {
 		std::users::set_ids(0);
 		std::sleep(300);

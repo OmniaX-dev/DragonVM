@@ -1,0 +1,153 @@
+// pstree: the processes as a tree, each one under the process that started it
+// (other/info/dragon.html#os-list/pstree).
+//
+//     pstree               all of them, from init
+//     pstree 4             that one and what it started
+//     pstree -U dragon     the trees of that user's processes
+//     pstree -u            every process's user (without it: where it changes)
+//
+// A process whose parent ended belongs to init (the kernel gives it the children of what ends).
+#import("libstd")
+#include(../common/permissions.ds)
+
+struct Node {
+	var info: std::ProcessInfo;
+	var user: std::String;				// who it runs as (its effective uid's name)
+	var children: std::Vector<u32>;		// in g_nodes, by pid
+};
+
+var g_nodes: std::Vector<Node>;
+var g_owners: OwnerNames;
+var g_all_users: bool = false;
+var g_me: u32 = 0;
+
+sub usage() -> i32 {
+	ref e = std::err;
+	e.println("Usage: pstree [-u] [<pid>]");
+	e.println("       pstree [-u] -U <user>");
+	e.println("  <pid>      only that process, and what it started");
+	e.println("  -U <user>  only that user's processes, each with what it started");
+	e.println("  -u         every process's user (without it: only where it changes)");
+	return 2;
+}
+
+sub find_node(var pid: u32) -> i32 {
+	for (var i: u32 = 0; i < g_nodes.size(); i++) {
+		if (g_nodes[i].info.pid == pid)
+			return cast<i32>(i);
+	}
+	return -1;
+}
+
+// One line: "|-- wingsh 4 dragon [stopped]", and then its children under it.
+sub show(var i: u32, var prefix: const ref std::String, var branch: const ref std::String, var parent_user: const ref std::String) {
+	const ref n = g_nodes[i];
+	std::out.fg(std::video::Colors.Gray).print(prefix).print(branch);
+	std::out.fg(n.info.pid == g_me ? std::video::Colors.Lime : std::video::Colors.White).print(cast<string>(&n.info.name[0]));
+	std::out.fg(std::video::Colors.Gray).print(" ").print(n.info.pid);
+	if (g_all_users or not (n.user == parent_user))
+		std::out.fg(std::video::Colors.Sky).print(" ").print(n.user);
+	if (n.info.state == std::ProcessStates.Zombie)
+		std::out.fg(std::video::Colors.Gray).print(" [ended: ").print(n.info.exit_code).print("]");
+	else if (n.info.stopped != 0)
+		std::out.fg(std::video::Colors.Yellow).print(" [stopped]");
+	if (n.info.threads > 1)
+		std::out.fg(std::video::Colors.Gray).print(" {").print(cast<u32>(n.info.threads)).print(n.info.threads == 255 ? "+ threads}" : " threads}");
+	std::out.fg(std::video::Colors.White).nl();
+
+	var under: std::String = prefix;
+	if (branch == "|-- ")
+		under.add("|   ");
+	else if (not branch.empty())
+		under.add("    ");
+	for (var k: u32 = 0; k < n.children.size(); k++)
+		show(n.children[k], under, k + 1 == n.children.size() ? "`-- " : "|-- ", n.user);
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var start: i32 = -1;
+	var user: std::String;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-u")
+			g_all_users = true;
+		else if (arg == "-U" and i + 1 < argc) {
+			i++;
+			user = argv[i];
+		}
+		else if (start < 0 and arg.isInt() and arg.toInt() > 0)
+			start = arg.toInt();
+		else
+			return usage();
+	}
+	if (start >= 0 and not user.empty())
+		return usage();
+
+	var all: std::Vector<std::ProcessInfo>;
+	var r: i32 = std::process_list(all);
+	if (r < 0) {
+		std::err.print("pstree: the processes: ").println(std::error_name(r));
+		return 1;
+	}
+	g_me = cast<u32>(std::get_pid());
+	for (const ref info in all) {
+		g_nodes.push(Node.new());
+		ref n = g_nodes.back();
+		n.info = info;
+		var ids: std::Ids;
+		if (std::users::process_ids(info.pid, ids) == std::Ok)
+			n.user = g_owners.user(ids.euid);
+		else
+			n.user = "?";
+	}
+	// The children, by pid; a process whose parent isn't in the list is a root (init, or one that came
+	// while the list was made).
+	var roots: std::Vector<u32>;
+	for (var i: u32 = 0; i < g_nodes.size(); i++) {
+		var parent: i32 = g_nodes[i].info.parent == 0 ? -1 : find_node(g_nodes[i].info.parent);
+		var list: std::Vector<u32>* = &roots;
+		if (parent >= 0)
+			list = &g_nodes[cast<u32>(parent)].children;
+		var at: u32 = 0;
+		while (at < list->size() and g_nodes[(*list)[at]].info.pid < g_nodes[i].info.pid)
+			at++;
+		list->insert(at, i);
+	}
+
+	if (start >= 0) {
+		var i: i32 = find_node(cast<u32>(start));
+		if (i < 0) {
+			std::err.print("pstree: ").print(start).println(": there is no such process");
+			return 1;
+		}
+		show(cast<u32>(i), "", "", "");
+		return 0;
+	}
+	if (not user.empty()) {
+		var u: std::users::User;
+		if (std::users::find_user(user, u) != std::Ok) {
+			std::err.print("pstree: ").print(user).println(": there is no such user");
+			return 1;
+		}
+		// Each of the user's processes that another user's started (or nobody), with its tree.
+		var shown: u32 = 0;
+		for (var i: u32 = 0; i < g_nodes.size(); i++) {
+			const ref n = g_nodes[i];
+			if (not (n.user == u.name))
+				continue;
+			var parent: i32 = find_node(n.info.parent);
+			if (parent >= 0 and g_nodes[cast<u32>(parent)].user == u.name)
+				continue;
+			show(i, "", "", "");
+			shown++;
+		}
+		if (shown == 0) {
+			std::out.print(u.name).println(" has no processes.");
+			return 1;
+		}
+		return 0;
+	}
+	for (const ref i in roots)
+		show(i, "", "", "");
+	return 0;
+}

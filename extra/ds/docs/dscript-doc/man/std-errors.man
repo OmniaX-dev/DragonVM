@@ -124,7 +124,7 @@ Group 3: processes.
 |---|---|---|---|
 | `NoChild` | -97 | no such child | Wait: no such child (or no children at all) |
 | `NoProcess` | -98 | no such process | no process with that pid |
-| `NotPermitted` | -99 | not permitted | the caller may not do that (Kill: not its own descendant; a device it doesn't control) |
+| `NotPermitted` | -99 | not permitted | the caller may not do that (Kill: another user's process; a device it doesn't control) |
 | `Terminated` | -100 | terminated | an exit code: the kernel ended the process (std::SystemKeys.Terminate) |
 
 @ std::ExecErrors: Group 4: loading a program
