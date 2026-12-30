@@ -19,7 +19,7 @@ var g_drag_edges: u32 = 0;
 var g_drag_x: i32 = 0;				// where the pointer was when it started
 var g_drag_y: i32 = 0;
 var g_drag_start: Rect;				// the window's x, y, w, h then
-var g_swallow_text: bool = false;	// a shortcut's key: its Text event too
+var g_swallow_char: u32 = 0;		// a shortcut's key's character: its Text event is the shortcut's too (0: none)
 
 // ---- Focus and order ----
 
@@ -44,7 +44,8 @@ sub focus(var serial: u32) {
 	send_focus(g_focus, false);
 	g_focus = serial;
 	send_focus(serial, true);
-	damage(bar());
+	mark_bar();
+	mark_dock();
 }
 // The highest window shown gets the focus (none: nobody has it).
 sub focus_top() {
@@ -59,7 +60,8 @@ sub focus_top() {
 	if (g_focus != 0)
 		send_focus(g_focus, false);
 	g_focus = 0;
-	damage(bar());
+	mark_bar();
+	mark_dock();
 }
 sub raise(var i: i32) {
 	if (cast<u32>(i) + 1 == g_windows.size())
@@ -89,8 +91,111 @@ sub cycle() {
 
 // ---- States and sizes ----
 
-// The area windows have: below the bar.
-sub work_area() -> Rect { return rect(0, g_theme.bar_height, g_width, g_height - g_theme.bar_height); }
+// The area windows have: below the bar, above the dock.
+sub work_area() -> Rect { return rect(0, g_theme.bar_height, g_width, g_height - g_theme.bar_height - dock_reserve()); }
+
+// A maximized window: all of the work area.
+sub maximize_geometry(var i: i32) {
+	var w: ref Win = window_at(i);
+	var a: Rect = work_area();
+	var title: i32 = w.decorated() ? g_theme.title_height + 1 : 0;
+	damage(w.extent());
+	w.x = a.x + 1;
+	w.y = a.y + title;
+	resize(i, a.w - 2, a.h - title - 1, true);
+}
+// The work area changed (the dock came or went, another theme): the maximized windows fill it again.
+sub fit_maximized() {
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		if (g_windows[i]->state == blaze::WindowStates.Maximized)
+			maximize_geometry(cast<i32>(i));
+}
+
+// The windows (serials) of a client, or of every client of an app; bottom first.
+sub windows_of(var client: u32, var app: const ref std::String, var out: ref std::Vector<u32>) {
+	out.clear();
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (not w.mapped)
+			continue;
+		var c: Client* = client_of(w.client);
+		if (c != null and (w.client == client or (not app.empty() and c->app == app)))
+			out.push(w.serial);
+	}
+}
+// Minimized, all of them.
+sub hide_windows(var serials: const ref std::Vector<u32>) {
+	for (var k: u32 = 0; k < serials.size(); k++) {
+		var i: i32 = index_of(serials[k]);
+		if (i >= 0)
+			set_state(i, blaze::WindowStates.Minimized);
+	}
+}
+// Shown and on top, all of them (the top one focused).
+sub show_windows(var serials: const ref std::Vector<u32>) {
+	for (var k: u32 = 0; k < serials.size(); k++) {
+		var i: i32 = index_of(serials[k]);
+		if (i < 0)
+			continue;
+		if (window_at(i).state == blaze::WindowStates.Minimized)
+			set_state(i, blaze::WindowStates.Normal);
+		else
+			focus(serials[k]);
+	}
+}
+sub close_windows(var serials: const ref std::Vector<u32>) {
+	for (var k: u32 = 0; k < serials.size(); k++) {
+		var i: i32 = index_of(serials[k]);
+		if (i >= 0)
+			ask_close(i);
+	}
+}
+sub hide_client(var client: u32) {
+	var none: std::String;
+	var serials: std::Vector<u32>;
+	windows_of(client, none, serials);
+	hide_windows(serials);
+}
+sub quit_client(var client: u32) {
+	var none: std::String;
+	var serials: std::Vector<u32>;
+	windows_of(client, none, serials);
+	close_windows(serials);
+}
+sub hide_app(var app: const ref std::String) {
+	var serials: std::Vector<u32>;
+	windows_of(0, app, serials);
+	hide_windows(serials);
+}
+sub show_app(var app: const ref std::String) {
+	var serials: std::Vector<u32>;
+	windows_of(0, app, serials);
+	show_windows(serials);
+}
+sub quit_app(var app: const ref std::String) {
+	var serials: std::Vector<u32>;
+	windows_of(0, app, serials);
+	close_windows(serials);
+}
+
+// Another theme, at once (save: it's the settings' from now on).
+sub apply_theme(var name: const ref std::String, var save: bool) {
+	if (not load_theme(name))
+		std::err.print("blaze: no theme \"").print(name).println("\": the default one");
+	if (save) {
+		g_config_theme = name;
+		save_config();
+	}
+	make_wallpaper();
+	make_cursor();
+	g_icons.clear();
+	mark_bar();
+	mark_dock();
+	update_dock();
+	fit_maximized();
+	g_layout_changed = true;
+	damage_all();
+}
 
 sub set_state(var i: i32, var state: u32) {
 	var w: ref Win = window_at(i);
@@ -118,12 +223,8 @@ sub set_state(var i: i32, var state: u32) {
 	}
 	if (state == blaze::WindowStates.Maximized) {
 		w.saved = rect(w.x, w.y, w.w, w.h);
-		var a: Rect = work_area();
-		var title: i32 = w.decorated() ? g_theme.title_height + 1 : 0;
-		w.x = a.x + 1;
-		w.y = a.y + title;
 		w.state = state;
-		resize(i, a.w - 2, a.h - title - 1, true);
+		maximize_geometry(i);
 	}
 	else {
 		w.state = blaze::WindowStates.Normal;
@@ -285,13 +386,36 @@ sub mouse(var e: const ref std::InputEvent) {
 		}
 		return;
 	}
+	var pressed: bool = e.kind == std::InputKinds.MousePressed;
+	// What is open over everything: its, all of it.
+	if (popup_mouse(e)) {
+		pointer_moved();
+		return;
+	}
+	// The bar and the dock, over the windows.
+	if (g_pointer_y < g_theme.bar_height) {
+		pointer_moved();
+		if (pressed) {
+			var bi: i32 = bar_hit(g_pointer_x);
+			if (bi >= 0)
+				open_bar(bi);
+		}
+		return;
+	}
+	var di: i32 = dock_hit(g_pointer_x, g_pointer_y);
+	if (di != -1) {
+		pointer_moved();
+		if (pressed and di >= 0)
+			dock_click(cast<u32>(di), e.code);
+		return;
+	}
 	var part: u32 = 0;
 	var button: i32 = 0;
 	var edges: u32 = 0;
 	var i: i32 = hit(g_pointer_x, g_pointer_y, part, button, edges);
 	var serial: u32 = i >= 0 ? window_at(i).serial : 0;
 	pointer_moved();
-	if (e.kind == std::InputKinds.MousePressed) {
+	if (pressed) {
 		if (i < 0)
 			return;
 		focus(serial);
@@ -325,6 +449,14 @@ sub mouse(var e: const ref std::InputEvent) {
 
 // The hover again where the pointer is (after a grab, a drag, a window that moved or went).
 sub pointer_moved() {
+	var di: i32 = g_popup == POP_NONE ? dock_hit(g_pointer_x, g_pointer_y) : -1;
+	if (g_popup != POP_NONE or g_pointer_y < g_theme.bar_height or di != -1) {
+		set_hover_buttons(0);
+		hover(0);
+		set_dock_hover(di >= 0 ? di : -1);
+		return;
+	}
+	set_dock_hover(-1);
 	var part: u32 = 0;
 	var button: i32 = 0;
 	var edges: u32 = 0;
@@ -422,18 +554,29 @@ sub ask_close(var i: i32) {
 // ---- The keyboard ----
 
 sub key(var e: const ref std::InputEvent) {
-	if (e.kind == std::InputKinds.Text and g_swallow_text) {
-		g_swallow_text = false;
-		return;
+	if (e.kind == std::InputKinds.Text and g_swallow_char != 0) {
+		var same: bool = e.code == g_swallow_char or (g_swallow_char >= 'a' and g_swallow_char <= 'z' and e.code == g_swallow_char - 32);
+		g_swallow_char = 0;
+		if (same)
+			return;
 	}
 	if (e.kind == std::InputKinds.KeyPressed) {
-		g_swallow_text = false;
+		g_swallow_char = 0;
 		var alt: bool = e.has(std::KeyModifiers.Alt);
 		var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
 		var shortcut: bool = true;
-		if (alt and e.code == std::data::KeyCodes.Tab)
+		if (alt and e.code == std::data::KeyCodes.Spacebar) {
+			if (g_popup == POP_SEARCH)
+				close_popup();
+			else
+				open_search();
+		}
+		else if (alt and e.code == std::data::KeyCodes.Tab) {
+			close_popup();
 			cycle();
+		}
 		else if (alt and e.code == std::data::KeyCodes.F4) {
+			close_popup();
 			var f: i32 = index_of(g_focus);
 			if (f >= 0)
 				ask_close(f);
@@ -443,9 +586,13 @@ sub key(var e: const ref std::InputEvent) {
 		else
 			shortcut = false;
 		if (shortcut) {
-			g_swallow_text = true;
+			g_swallow_char = e.code >= 32 and e.code < 256 ? e.code : 0;
 			return;
 		}
+	}
+	if (g_popup != POP_NONE) {
+		popup_key(e);
+		return;
 	}
 	var i: i32 = index_of(g_focus);
 	if (i < 0)

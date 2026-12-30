@@ -1,7 +1,7 @@
 name: blazedemo
 section: programs
 summary: A program with windows on Blaze, to try the desktop: a button, a line of text, a moving ball
-see: blaze, libblaze
+see: blaze, libblaze, blaze-apps
 ---
 
 # Synopsis
@@ -10,7 +10,9 @@ synopsis: blazedemo [-n <windows>] [-t <title>] [-s <width>x<height>]
 
 # What it does
 
-Windows on [[blaze]] ([[libblaze]]): each has a button that counts its clicks, a line that takes what is typed while the window is focused, a ball that moves a step each frame the screen shows (Space starts and stops it), the window's size and whether it's focused. Esc or the window's red button closes it; the program ends with its last window.
+Windows on [[blaze]] ([[libblaze]]): each has a button that counts its clicks, a line that takes what is typed while the window is focused, a ball that moves a step each frame the screen shows (Space starts and stops it), the window's size, whether it's focused and the frames a second. Esc or the window's red button closes it; the program ends with its last window.
+
+While one of its windows is focused, the top bar has its menus: File (New window, also Ctrl+N, up to 4; Close window), View (the ball, the pointer's dot: checked while they're on) and Counter (Reset, Add ten). Its item in the tray is its icon and every window's clicks together; its menu resets them, or quits the program. Its app entry (`/share/apps/blazedemo.app`) puts it in the dock and the search ([[blaze-apps]]).
 
 | Option | |
 |---|---|

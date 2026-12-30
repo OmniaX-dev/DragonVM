@@ -1,62 +1,42 @@
 // blaze: DragonOS's desktop, the compositor and the window manager in one program. It takes the pixel
 // mode, the keyboard and the mouse, and listens on the kernel name "blaze" for programs with windows
 // (libblaze): it draws their buffers (shared memory) with title bars, borders and shadows over the
-// wallpaper, with the top bar over them and the pointer on top, and gives the keys to the focused
-// window and the mouse to the one under it.
+// wallpaper, with the top bar (menus, the tray, the clock) and the dock over them and the pointer on
+// top, and gives the keys to the focused window and the mouse to the one under it.
 //
-//     blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]
+//     blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]
 //
-//     theme.ds        Theme: the colors and sizes
-//     scene.ds        Client, Win, the stacking order, damage
-//     draw.ds         drawing a frame: the wallpaper, the windows, the bar, the pointer
+//     util.ds         ~/config/blaze, names in a folder, sorting, dates
+//     theme.ds        Theme: the colors and sizes, theme files
+//     scene.ds        Client, Win, their menus and tray items, the stacking order, damage
+//     draw.ds         drawing a frame: the wallpaper, rounded panels, the windows, the layers
+//     bar.ds          the top bar: the logo, the program's name, its menus, the tray, the clock
+//     popup.ds        menus and the calendar: over everything, the keys and the mouse theirs
+//     dock.ds         the dock: pinned apps and open ones
+//     search.ds       the search for apps
+//     apps.ds         app entries, icons, starting programs, the settings
 //     clients.ds      the listener, the clients' requests, the events sent to them
 //     wm.ds           focus, states, moving and resizing, the mouse and the keys
 #import("libstd")
 #import("libgfx")
 #import("libblaze")
+#include(util.ds)
 #include(theme.ds)
 #include(scene.ds)
 #include(draw.ds)
+#include(bar.ds)
+#include(popup.ds)
+#include(dock.ds)
+#include(search.ds)
+#include(apps.ds)
 #include(clients.ds)
 #include(wm.ds)
 
-const VERSION: string = "0.1.0";
-var g_minute: u32 = 0xFFFFFFFF;
+const VERSION: string = "0.2.0";
 
 sub usage() -> i32 {
-	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]");
+	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]");
 	return 2;
-}
-
-// "Wed 30 Dec  17:45" (UTC: the machine's clock).
-sub update_clock() {
-	var now: u32 = std::time::unix_time();
-	var minute: u32 = now / 60;
-	if (minute == g_minute)
-		return;
-	g_minute = minute;
-	var days: i32 = cast<i32>(now / 86400);
-	var seconds: u32 = now % 86400;
-	const DAYS: string[] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
-	const MONTHS: string[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-	// The civil date of a day number (Howard Hinnant's days_from_civil, backwards).
-	var z: i32 = days + 719468;
-	var era: i32 = z / 146097;
-	var doe: i32 = z - era * 146097;
-	var yoe: i32 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-	var doy: i32 = doe - (365 * yoe + yoe / 4 - yoe / 100);
-	var mp: i32 = (5 * doy + 2) / 153;
-	var day: i32 = doy - (153 * mp + 2) / 5 + 1;
-	var month: i32 = mp < 10 ? mp + 3 : mp - 9;
-	g_clock.clear();
-	g_clock.add(DAYS[cast<u32>(days % 7)]).add(" ").add(day).add(" ").add(MONTHS[cast<u32>(month - 1)]).add("   ");
-	var hour: u32 = seconds / 3600;
-	var min: u32 = (seconds / 60) % 60;
-	if (hour < 10) g_clock.add("0");
-	g_clock.add(hour).add(":");
-	if (min < 10) g_clock.add("0");
-	g_clock.add(min);
-	damage(rect(g_width / 2, 0, g_width / 2, g_theme.bar_height));
 }
 
 // The programs of -e, started once the listener is there.
@@ -79,10 +59,17 @@ sub start(var programs: const ref std::Vector<std::Vector<std::String>>) {
 	}
 }
 
+sub load_fonts() -> bool {
+	return g_font.load_named("inter", 13) == std::Ok and g_bold.load_named("inter-semibold", 13) == std::Ok
+		and g_medium.load_named("inter", 15) == std::Ok and g_medium_bold.load_named("inter-semibold", 15) == std::Ok
+		and g_large.load_named("inter", 20) == std::Ok;
+}
+
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	var programs: std::Vector<std::Vector<std::String>>;
 	var width: u32 = 0;
 	var height: u32 = 0;
+	var theme: std::String;
 	var i: u32 = 0;
 	while (i < argc) {
 		var arg: std::String = argv[i];
@@ -113,6 +100,10 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			width = cast<u32>(w.toInt());
 			height = cast<u32>(h.toInt());
 		}
+		else if (arg == "-t" and i + 1 < argc) {
+			i++;
+			theme = argv[i];
+		}
 		else if (arg == "-v" or arg == "--version") {
 			std::out.print("blaze ").println(VERSION);
 			return 0;
@@ -134,7 +125,13 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	g_width = cast<i32>(g_screen.width());
 	g_height = cast<i32>(g_screen.height());
-	if (g_font.load_named("inter", 13) != std::Ok or g_bold.load_named("inter-semibold", 13) != std::Ok) {
+	load_config();
+	if (theme.empty())
+		theme = g_config_theme;
+	if (not load_theme(theme) and theme != "dark")
+		std::err.print("blaze: no theme \"").print(theme).println("\": the default one");
+	load_apps();
+	if (not load_fonts()) {
 		g_screen.close();
 		std::err.println("blaze: no fonts in /share/fonts (arc -i font-inter)");
 		return 1;
@@ -147,6 +144,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_pointer_x = g_width / 2;
 	g_pointer_y = g_height / 2;
 	update_clock();
+	update_dock();
 	damage_all();
 	compose();
 	damage_all();			// (the other frame too)
@@ -165,6 +163,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			entries.push(entry);
 		}
 		var timeout: i32 = (g_damage.empty() and g_last_damage.empty()) ? cast<i32>(60 - std::time::unix_time() % 60) * 1000 : 0;
+		if (not g_launches.empty() and timeout > 1000)
+			timeout = 1000;			// (a launch that waited too long: the dock without it)
 		std::ipc::poll(entries, timeout);
 		accept_clients();
 		for (var k: u32 = 0; k < g_clients.size(); k++) {
@@ -185,6 +185,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			else
 				drop_client(k);
 		}
+		forget_launches();
+		update_dock();
 		if (g_layout_changed and g_drag == DRAG_NONE and g_grab == 0)
 			pointer_moved();
 		g_layout_changed = false;

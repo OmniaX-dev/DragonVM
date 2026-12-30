@@ -1,0 +1,48 @@
+# Blaze's dark theme, the default: blaze's own colors, written out (man blaze-theme). A theme in
+# ~/config/blaze/themes with the same name is used instead.
+wallpaper_top: #1B2440
+wallpaper_bottom: #3A1F3D
+wallpaper_glow: #0C5A3A8C
+accent: #3D7BFD
+accent_text: #FFFFFF
+
+bar_color: #D8161618
+bar_line: #30FFFFFF
+bar_text: #E8E8EA
+bar_dim_text: #B0B0B6
+bar_open: #30FFFFFF
+
+title_active: #2C2C30
+title_inactive: #242427
+title_text: #E6E6E9
+title_dim_text: #85858C
+border: #4A4A50
+border_inactive: #38383D
+window_background: #1E1E21
+shadow: #60000000
+
+close_color: #FF5F57
+minimize_color: #FEBC2E
+zoom_color: #28C840
+button_inactive: #4C4C52
+button_mark: #A0000000
+
+menu_color: #F6252529
+menu_border: #44444B
+menu_text: #E8E8EA
+menu_dim_text: #7E7E86
+menu_separator: #3C3C42
+
+dock_color: #C0202024
+dock_border: #28FFFFFF
+dock_hover: #24FFFFFF
+dock_indicator: #B8B8C0
+dock_separator: #40FFFFFF
+
+tooltip_color: #F0303035
+tooltip_text: #EDEDEF
+
+search_color: #F4202024
+search_border: #48484F
+search_text: #F0F0F2
+search_dim_text: #8A8A92

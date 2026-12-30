@@ -15,7 +15,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 
 | Record | Kind | Fields |
 |---|---|---|
-| `Hello` | 1 | the version (`ProtocolVersion`), the program's name (a text, at most `MaxAppName` bytes): the first record |
+| `Hello` | 1 | the version (`ProtocolVersion`), the pid, then the program's name and its app id (texts, at most `MaxAppName` bytes): the first record |
 | `CreateWindow` | 2 | window (the client's number, not 0), width, height, flags ([[blaze::WindowFlags]]), min width, min height, the title (at most `MaxTitle` bytes) |
 | `DestroyWindow` | 3 | window |
 | `SetTitle` | 4 | window, the title |
@@ -23,6 +23,12 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `RemoveBuffer` | 6 | window, slot |
 | `Commit` | 7 | window, slot, count, then count rectangles x, y, w, h in the window (0, or more than `MaxDamage`: all of it) |
 | `SetState` | 8 | window, state ([[blaze::WindowStates]]) |
+| `MenuClear` | 9 | owner: its menus are written again (a window's id, or `TrayOwner` \| a tray item's) |
+| `MenuAdd` | 10 | owner, the title: a menu after the others (at most `MaxMenus`) |
+| `MenuItem` | 11 | owner, id, flags ([[blaze::MenuFlags]]), the label, the shortcut shown: an item at the end of the last menu (at most `MaxMenuItems` a menu) |
+| `MenuShow` | 12 | owner: what was written since `MenuClear` is shown |
+| `TrayAdd` | 13 | item (not 0), the icon's name, the label: a tray item, or the item changed (at most `MaxTrayItems` a client) |
+| `TrayRemove` | 14 | item |
 
 @ blaze::Events: From the compositor to a client
 
@@ -38,13 +44,19 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `Enter` | 108 | window, x, y: the pointer came over it |
 | `Leave` | 109 | window |
 | `Close` | 110 | window: the user asked it to close |
-| `Error` | 111 | the request's kind, window, the error ([[std::SystemErrors]]...) |
+| `Error` | 111 | the request's kind, window (or the owner, the item), the error ([[std::SystemErrors]]...) |
+| `Menu` | 112 | owner, id: the user chose that item |
+| `TrayClick` | 113 | item, button: a click on a tray item without a menu |
 
 A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
 
-@ blaze::ProtocolVersion: The protocol's version, 1
+@ blaze::ProtocolVersion: The protocol's version, 2
 
-`Hello` says it, `Welcome` answers with the compositor's; [[blaze::Connection::connect]] refuses another (`NotSupported`).
+`Hello` says it, `Welcome` answers with the compositor's; [[blaze::Connection::connect]] refuses another (`NotSupported`). Version 1 (libblaze 0.1) had no menus or tray, and no pid or app id in `Hello`.
+
+@ blaze::TrayOwner: A menu's owner that is a tray item
+
+`0x80000000`: in the menus' requests and the `Menu` event, an owner with this bit is a tray item (the rest its id), else a window.
 
 @ blaze::MaxTitle: Limits
 
@@ -55,6 +67,9 @@ A client that doesn't read its channel gets no more than 32 messages queued ([[i
 | `MaxDamage` | 16: a commit's rectangles |
 | `MaxRecordWords` | 256: a record's words |
 | `BufferSlots` | 2: a window's buffers |
+| `MaxMenus` | 8: a menu bar's menus |
+| `MaxMenuItems` | 24: a menu's items (with its separators) |
+| `MaxTrayItems` | 4: a client's tray items |
 
 @ blaze::MaxAppName: A program's name, 31 bytes at most
 
@@ -69,6 +84,18 @@ See [[blaze::MaxTitle]].
 See [[blaze::MaxTitle]].
 
 @ blaze::BufferSlots: A window's buffers, 2
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxMenus: A menu bar's menus, 8 at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxMenuItems: A menu's items, 24 at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxTrayItems: A client's tray items, 4 at most
 
 See [[blaze::MaxTitle]].
 
@@ -144,6 +171,7 @@ See [[blaze::Message]].
 ```ds
 struct Reader {
     sub start(var data: const ref std::Vector<u8>)
+    sub start(var data: const void*, var bytes: u32)
     sub next(var out: ref Record) -> bool
 };
 struct Record {
@@ -153,10 +181,11 @@ struct Record {
     readonly inline sub word(var i: u32) -> u32
     readonly inline sub signed(var i: u32) -> i32
     readonly sub text(var i: u32) -> std::String
+    readonly inline sub after_text(var i: u32) -> u32
 };
 ```
 
-`start` with a message's bytes ([[std::ipc::receive]]'s; they stay where they are), then `next` until false (the end, or a broken record: the rest is dropped). A Record's `word(i)` is field `i` (0 past the end), `signed(i)` the same as a number with a sign, `text(i)` the text whose length is field `i`.
+`start` with a message's bytes ([[std::ipc::receive]]'s; they stay where they are), then `next` until false (the end, or a broken record: the rest is dropped). A Record's `word(i)` is field `i` (0 past the end), `signed(i)` the same as a number with a sign, `text(i)` the text whose length is field `i`, `after_text(i)` the field after it (where a second text starts).
 
 @ blaze::Reader::start: The message to read
 
@@ -179,5 +208,9 @@ See [[blaze::Reader]].
 See [[blaze::Reader]].
 
 @ blaze::Record::text: A text field
+
+See [[blaze::Reader]].
+
+@ blaze::Record::after_text: The field after a text
 
 See [[blaze::Reader]].

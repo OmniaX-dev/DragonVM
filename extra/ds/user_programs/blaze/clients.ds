@@ -64,13 +64,28 @@ sub error(var c: ref Client, var request: u32, var window: u32, var code: i32) {
 sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	var kind: u32 = rec.kind;
 	if (kind == blaze::Requests.Hello) {
-		c.name = rec.text(1);
 		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).end();
+		if (rec.word(0) != blaze::ProtocolVersion)
+			return;					// (it closes: another version)
+		c.pid = rec.signed(1);
+		c.name = rec.text(2);
+		c.app = rec.text(rec.after_text(2));
+		launched(c.pid);
+		mark_bar();
+		mark_dock();
 		return;
 	}
 	var id: u32 = rec.word(0);
 	if (kind == blaze::Requests.CreateWindow) {
 		create_window(c, rec);
+		return;
+	}
+	if (kind >= blaze::Requests.MenuClear and kind <= blaze::Requests.MenuShow) {
+		menu_request(c, rec);
+		return;
+	}
+	if (kind == blaze::Requests.TrayAdd or kind == blaze::Requests.TrayRemove) {
+		tray_request(c, rec);
 		return;
 	}
 	var i: i32 = find_window(c.number, id);
@@ -84,6 +99,7 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	else if (kind == blaze::Requests.SetTitle) {
 		w.title = rec.text(1);
 		damage(w.title_bar());
+		mark_dock();
 	}
 	else if (kind == blaze::Requests.RemoveBuffer) {
 		var slot: u32 = rec.word(1);
@@ -129,10 +145,10 @@ sub create_window(var c: ref Client, var rec: const ref blaze::Record) {
 	w.min_w = imax(cast<i32>(rec.word(4)), 32);
 	w.min_h = imax(cast<i32>(rec.word(5)), 16);
 	w.title = rec.text(6);
-	// The size asked for, within the screen below the bar.
+	// The size asked for, within the work area (below the bar, above the dock).
 	var title: i32 = w.decorated() ? g_theme.title_height + 2 : 0;
 	var room_w: i32 = g_width - 2;
-	var room_h: i32 = g_height - g_theme.bar_height - title;
+	var room_h: i32 = work_area().h - title;
 	w.w = imax(imin(cast<i32>(rec.word(1)), room_w), w.min_w);
 	w.h = imax(imin(cast<i32>(rec.word(2)), room_h), w.min_h);
 	place(w);
@@ -145,15 +161,17 @@ sub create_window(var c: ref Client, var rec: const ref blaze::Record) {
 var g_placed: i32 = 0;
 sub place(var w: ref Win) {
 	var title: i32 = w.decorated() ? g_theme.title_height + 1 : 0;
-	var top: i32 = g_theme.bar_height + title + 8;
+	var a: Rect = work_area();
+	var top: i32 = a.y + title + 8;
+	var bottom: i32 = a.y + a.h;
 	var step: i32 = (g_placed % 8) * 28;
 	g_placed++;
 	w.x = imax(1, (g_width - w.w) / 2 - 3 * 28 + step);
-	w.y = imax(top, (g_height - w.h) / 2 - 2 * 28 + step);
+	w.y = imax(top, a.y + (a.h - w.h) / 2 - 2 * 28 + step);
 	if (w.x + w.w > g_width)
 		w.x = imax(1, g_width - w.w - 1);
-	if (w.y + w.h > g_height)
-		w.y = imax(top, g_height - w.h);
+	if (w.y + w.h > bottom)
+		w.y = imax(a.y + title + 1, bottom - w.h - 1);
 }
 
 sub configure(var c: ref Client, var w: ref Win) {
@@ -211,6 +229,7 @@ sub commit(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
 		g_layout_changed = true;
 		focus(w.serial);
 		damage(w.extent());
+		mark_dock();
 	}
 	else if (count == 0 or count > blaze::MaxDamage)
 		damage(rect(w.x, w.y, w.w, w.h));
@@ -276,12 +295,15 @@ sub remove_window(var i: i32) {
 	g_layout_changed = true;
 	damage(window_at(i).extent());
 	var was_focused: bool = window_at(i).serial == g_focus;
+	if (g_popup == POP_MENU and g_pop_source == SRC_WINDOW and g_pop_client == window_at(i).client and g_pop_owner == window_at(i).id)
+		close_popup();
 	g_windows.erase(cast<u32>(i));
 	if (was_focused) {
 		g_focus = 0;
 		focus_top();
 	}
-	damage(bar());
+	mark_bar();
+	mark_dock();
 }
 
 // A client gone: its windows too.
@@ -293,7 +315,112 @@ sub drop_client(var k: u32) {
 			remove_window(i);
 		i--;
 	}
+	if (g_popup == POP_MENU and g_pop_client == number)
+		close_popup();
 	g_clients.erase(k);
+	mark_bar();
+	mark_dock();
+}
+
+// ---- Menus and the tray ----
+
+// The menus of owner (a window of the client's, or TrayOwner | a tray item of it); null: none.
+sub menus_of(var c: ref Client, var owner: u32) -> Menus* {
+	if ((owner & blaze::TrayOwner) != 0) {
+		var id: u32 = owner & ~blaze::TrayOwner;
+		for (var t: u32 = 0; t < c.tray.size(); t++)
+			if (c.tray[t]->id == id)
+				return &c.tray[t]->menu;
+		return null;
+	}
+	var i: i32 = find_window(c.number, owner);
+	return i >= 0 ? &window_at(i).menu : null;
+}
+sub menu_request(var c: ref Client, var rec: const ref blaze::Record) {
+	var owner: u32 = rec.word(0);
+	var m: Menus* = menus_of(c, owner);
+	if (m == null) {
+		error(c, rec.kind, owner, std::SystemErrors.BadHandle);
+		return;
+	}
+	if (rec.kind == blaze::Requests.MenuClear) {
+		m->writing.clear();
+		m->menus = 0;
+		m->items = 0;
+	}
+	else if (rec.kind == blaze::Requests.MenuAdd) {
+		if (m->menus >= blaze::MaxMenus) {
+			error(c, rec.kind, owner, std::SystemErrors.TooMany);
+			return;
+		}
+		var e: MenuEntry;
+		e.top = true;
+		e.label = rec.text(1);
+		m->writing.push(e);
+		m->menus++;
+		m->items = 0;
+	}
+	else if (rec.kind == blaze::Requests.MenuItem) {
+		if (m->items >= blaze::MaxMenuItems) {
+			error(c, rec.kind, owner, std::SystemErrors.TooMany);
+			return;
+		}
+		var e: MenuEntry;
+		e.id = rec.word(1);
+		e.flags = rec.word(2) & (blaze::MenuFlags.Separator | blaze::MenuFlags.Disabled | blaze::MenuFlags.Checked);
+		e.label = rec.text(3);
+		e.shortcut = rec.text(rec.after_text(3));
+		m->writing.push(e);
+		m->items++;
+	}
+	else {
+		// MenuShow: what was written is what the bar shows (a menu of it that is open closes).
+		m->shown.clear();
+		for (var i: u32 = 0; i < m->writing.size(); i++)
+			m->shown.push(m->writing[i]);
+		if (g_popup == POP_MENU and g_pop_client == c.number and g_pop_owner == owner)
+			close_popup();
+		mark_bar();
+	}
+}
+sub tray_request(var c: ref Client, var rec: const ref blaze::Record) {
+	var id: u32 = rec.word(0);
+	var at: i32 = -1;
+	for (var t: u32 = 0; t < c.tray.size(); t++)
+		if (c.tray[t]->id == id)
+			at = cast<i32>(t);
+	mark_bar();
+	if (rec.kind == blaze::Requests.TrayRemove) {
+		if (at < 0)
+			return;
+		if (g_popup == POP_MENU and g_pop_client == c.number and g_pop_owner == (blaze::TrayOwner | id))
+			close_popup();
+		c.tray.erase(cast<u32>(at));
+		return;
+	}
+	if (at < 0) {
+		if (id == 0 or (id & blaze::TrayOwner) != 0) {
+			error(c, rec.kind, id, std::SystemErrors.InvalidArgument);
+			return;
+		}
+		if (c.tray.size() >= blaze::MaxTrayItems) {
+			error(c, rec.kind, id, std::SystemErrors.TooMany);
+			return;
+		}
+		var p: std::Ptr<TrayEntry> = std::new<TrayEntry>();
+		if (not p) {
+			error(c, rec.kind, id, std::SystemErrors.NoMemory);
+			return;
+		}
+		p->id = id;
+		c.tray.push(std::Ptr<TrayEntry>.new(p.release()));
+		at = cast<i32>(c.tray.size()) - 1;
+	}
+	var t: ref TrayEntry = *c.tray[cast<u32>(at)].get();
+	t.icon = rec.text(1);
+	if (t.icon.indexOf('/') >= 0 or t.icon.startsWith("."))
+		t.icon.clear();				// (a name in /share/icons, not a path)
+	t.label = rec.text(rec.after_text(1));
 }
 
 // A message to the window's client (if it has room).

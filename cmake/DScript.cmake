@@ -391,6 +391,32 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 				COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/${PACKAGE_NAME}/man /share/man/${PACKAGE_NAME})
 		endif()
 	endforeach()
+	# The graphical programs' app entries and icons: a package's app/ folder (next to its package.txt) has
+	# <id>.app files (for blaze's dock and search: /share/apps) and <name>.qoi icons (/share/icons), copied to
+	# <package>/app for the package (install: <package>/app/<file> -> ...) and put on the disk. The format:
+	# user_programs/blaze/man/blaze-apps.man.
+	set(APP_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/apps COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/icons)
+	foreach(PACKAGE_TXT ${PACKAGES})
+		get_filename_component(PACKAGE_DIR ${PACKAGE_TXT} DIRECTORY)
+		if(IS_DIRECTORY ${PACKAGE_DIR}/app)
+			file(STRINGS ${PACKAGE_TXT} PACKAGE_LINE REGEX "^package:")
+			string(REGEX REPLACE "^package:[ \t]*" "" PACKAGE_NAME "${PACKAGE_LINE}")
+			string(STRIP "${PACKAGE_NAME}" PACKAGE_NAME)
+			file(GLOB PACKAGE_APPS CONFIGURE_DEPENDS ${PACKAGE_DIR}/app/*.app)
+			file(GLOB PACKAGE_ICONS CONFIGURE_DEPENDS ${PACKAGE_DIR}/app/*.qoi)
+			list(APPEND APP_STEPS
+				COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/${PACKAGE_NAME}/app
+				COMMAND ${CMAKE_COMMAND} -E copy_directory ${PACKAGE_DIR}/app ${OUT}/${PACKAGE_NAME}/app)
+			foreach(APP_FILE ${PACKAGE_APPS})
+				get_filename_component(APP_NAME ${APP_FILE} NAME)
+				list(APPEND APP_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/${PACKAGE_NAME}/app/${APP_NAME} /share/apps/${APP_NAME})
+			endforeach()
+			foreach(ICON_FILE ${PACKAGE_ICONS})
+				get_filename_component(ICON_NAME ${ICON_FILE} NAME)
+				list(APPEND APP_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/${PACKAGE_NAME}/app/${ICON_NAME} /share/icons/${ICON_NAME})
+			endforeach()
+		endif()
+	endforeach()
 	# --cover: every public name of the libraries has its page or entry (a library's package has them in its man/;
 	# libcore's and libstd's are in docs/dscript-doc, with the language's).
 	if(MAN_FOLDERS)
@@ -496,9 +522,15 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/font-inter/fonts /share/fonts
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/fonts/licenses
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/font-inter/OFL.txt /share/fonts/licenses/inter.txt
+		# blaze's themes (its package takes them from here).
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/blaze/themes
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/user_programs/blaze/themes ${OUT}/blaze/themes
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/blaze
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/blaze/themes /share/blaze/themes
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /bin
 		${USER_PROGRAM_STEPS}
 		${MAN_STEPS}
+		${APP_STEPS}
 		# What arc (the package manager) knows about them.
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/packages
 		COMMAND ${DTOOLS} repo unpack ${OUT}/packages ${PACKAGES} --from ${OUT}

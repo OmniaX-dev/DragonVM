@@ -144,11 +144,50 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(wait_for(blaze::EventKinds.Configure, a.id(), 3000, e) and e.state == blaze::WindowStates.Normal and wait_for(blaze::EventKinds.Focus, a.id(), 3000, e) and e.focused, "back: focused");
 	forget_events();
 
+	// Menus and the tray: taken without a word; past their limits, Error TooMany
+	var menu: blaze::Menu;
+	menu.menu("File").item(1, "New", "Ctrl+N").separator().item(2, "Close");
+	menu.menu("View").check(10, "Ball", true).item(11, "Off", "", blaze::MenuFlags.Disabled);
+	check(menu.entries.size() == 7 and menu.checked(10) and not menu.checked(1), "a Menu: its entries, a check mark");
+	menu.set_checked(10, false);
+	menu.set_enabled(11, true);
+	check(not menu.checked(10) and (menu.entries[6].flags & blaze::MenuFlags.Disabled) == 0, "set_checked, set_enabled");
+	a.set_menu(menu);
+	var tray: blaze::TrayItem;
+	check(tray.create(g_app, "blazedemo", "3") == std::Ok and tray.valid() and tray.id() != 0, "a tray item");
+	tray.set_menu(menu);
+	tray.set_label("4");
+	show(a, gfx::Colors.Blue);
+	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e) and not wait_for(blaze::EventKinds.Error, 0, 300, e), "the menu bar and the tray item: no Error");
+	var extra: std::Vector<std::Ptr<blaze::TrayItem>>;
+	for (var t: u32 = 0; t < blaze::MaxTrayItems; t++) {
+		var p: std::Ptr<blaze::TrayItem> = std::new<blaze::TrayItem>();
+		p->create(g_app, "", "x");
+		extra.push(std::Ptr<blaze::TrayItem>.new(p.release()));
+	}
+	check(wait_for(blaze::EventKinds.Error, 0, 3000, e) and e.input == blaze::Requests.TrayAdd and cast<i32>(e.code) == std::SystemErrors.TooMany and e.window == extra[blaze::MaxTrayItems - 1]->id(), "a tray item more than MaxTrayItems: TooMany");
+	for (var t: u32 = 0; t < extra.size(); t++)
+		extra[t]->destroy();
+	var big: blaze::Menu;
+	for (var k: u32 = 0; k <= blaze::MaxMenus; k++)
+		big.menu("M");
+	a.set_menu(big);
+	check(wait_for(blaze::EventKinds.Error, 0, 3000, e) and e.input == blaze::Requests.MenuAdd and cast<i32>(e.code) == std::SystemErrors.TooMany and e.window == a.id(), "a menu more than MaxMenus: TooMany");
+	big.clear();
+	big.menu("M");
+	for (var k: u32 = 0; k <= blaze::MaxMenuItems; k++)
+		big.item(k + 1, "i");
+	a.set_menu(big);
+	check(wait_for(blaze::EventKinds.Error, 0, 3000, e) and e.input == blaze::Requests.MenuItem and cast<i32>(e.code) == std::SystemErrors.TooMany, "an item more than MaxMenuItems: TooMany");
+	tray.destroy();
+	check(not tray.valid(), "the tray item destroyed");
+	forget_events();
+
 	// What it refuses: a raw client's requests for a window it doesn't have, a buffer without its fd
 	var raw: i32 = std::ipc::connect(blaze::ServiceName);
 	var m: blaze::Message;
 	var name: std::String = "Raw";
-	m.begin(blaze::Requests.Hello).word(blaze::ProtocolVersion).text(name).end();
+	m.begin(blaze::Requests.Hello).word(blaze::ProtocolVersion).word(cast<u32>(std::get_pid())).text(name).text(name).end();
 	m.begin(blaze::Requests.Commit).word(7).word(0).word(0).end();
 	m.begin(blaze::Requests.CreateWindow).word(1).word(100).word(100).word(0).word(10).word(10).text(name).end();
 	m.begin(blaze::Requests.AddBuffer).word(1).word(0).word(100).word(100).end();

@@ -1,0 +1,197 @@
+// The top bar, as macOS has it: on the left the logo (blaze's menu), the focused program's name (its
+// menu: hide, quit) and the focused window's menus; on the right the tray (the programs' items), the
+// search and the clock (a calendar).
+const BAR_LOGO: u32 = 1;
+const BAR_APP: u32 = 2;
+const BAR_MENU: u32 = 3;		// index: the menu's title in the window's Menus.shown
+const BAR_TRAY: u32 = 4;		// client, index: its tray entry
+const BAR_SEARCH: u32 = 5;
+const BAR_CLOCK: u32 = 6;
+
+struct BarItem {
+	var kind: u32 = 0;
+	var index: u32 = 0;
+	var client: u32 = 0;		// BAR_APP, BAR_TRAY: the client's number
+	var x: i32 = 0;
+	var w: i32 = 0;
+};
+var g_bar_items: std::Vector<BarItem>;
+var g_bar_dirty: bool = true;
+var g_clock: std::String;				// what the bar shows
+
+sub bar() -> Rect { return rect(0, 0, g_width, g_theme.bar_height); }
+// The bar's items again, and drawn again.
+sub mark_bar() {
+	g_bar_dirty = true;
+	damage(bar());
+}
+
+// The focused window's client (null: none).
+sub focused_client() -> Client* {
+	var i: i32 = index_of(g_focus);
+	return i >= 0 ? client_of(window_at(i).client) : null;
+}
+
+sub add_bar_item(var kind: u32, var index: u32, var client: u32, var x: i32, var w: i32) {
+	var b: BarItem;
+	b.kind = kind;
+	b.index = index;
+	b.client = client;
+	b.x = x;
+	b.w = w;
+	g_bar_items.push(b);
+}
+const TRAY_ICON: i32 = 16;
+sub tray_width(var t: const ref TrayEntry) -> i32 {
+	var w: i32 = 16;
+	if (not t.icon.empty())
+		w += TRAY_ICON;
+	if (not t.label.empty())
+		w += cast<i32>(g_font.width(t.label)) + (t.icon.empty() ? 0 : 5);
+	return w;
+}
+sub layout_bar() {
+	if (not g_bar_dirty)
+		return;
+	g_bar_dirty = false;
+	g_bar_items.clear();
+	// The right side, from the right: the clock, the search, the tray.
+	var right: i32 = g_width - 8;
+	var cw: i32 = cast<i32>(g_font.width(g_clock)) + 20;
+	right -= cw;
+	add_bar_item(BAR_CLOCK, 0, 0, right, cw);
+	right -= 30;
+	add_bar_item(BAR_SEARCH, 0, 0, right, 30);
+	for (var c: u32 = 0; c < g_clients.size(); c++) {
+		var client: ref Client = *g_clients[c].get();
+		for (var t: u32 = 0; t < client.tray.size(); t++) {
+			var w: i32 = tray_width(*client.tray[t].get());
+			right -= w;
+			add_bar_item(BAR_TRAY, t, client.number, right, w);
+		}
+	}
+	// The left side.
+	var x: i32 = 4;
+	add_bar_item(BAR_LOGO, 0, 0, x, 34);
+	x += 34;
+	var c: Client* = focused_client();
+	var name: std::String = "Blaze";
+	if (c != null and not c->name.empty())
+		name = c->name;
+	var nw: i32 = cast<i32>(g_bold.width(name)) + 22;
+	add_bar_item(BAR_APP, 0, c != null ? c->number : 0, x, nw);
+	x += nw;
+	var f: i32 = index_of(g_focus);
+	if (f >= 0) {
+		var shown: const ref std::Vector<MenuEntry> = window_at(f).menu.shown;
+		for (var i: u32 = 0; i < shown.size(); i++) {
+			if (not shown[i].top)
+				continue;
+			var w: i32 = cast<i32>(g_font.width(shown[i].label)) + 20;
+			if (x + w > right - 16)
+				break;
+			add_bar_item(BAR_MENU, i, c != null ? c->number : 0, x, w);
+			x += w;
+		}
+	}
+}
+// The bar's item at x (-1: none).
+sub bar_hit(var x: i32) -> i32 {
+	layout_bar();
+	for (var i: u32 = 0; i < g_bar_items.size(); i++)
+		if (x >= g_bar_items[i].x and x < g_bar_items[i].x + g_bar_items[i].w)
+			return cast<i32>(i);
+	return -1;
+}
+sub tray_entry(var client: u32, var index: u32) -> TrayEntry* {
+	var c: Client* = client_of(client);
+	if (c == null or index >= c->tray.size())
+		return null;
+	return c->tray[index].get();
+}
+
+sub draw_logo(var lx: i32, var ly: i32) {
+	g_painter.fill_triangle(lx, ly - 9, lx - 6, ly + 2, lx + 6, ly + 2, g_theme.logo_outer)
+		.fill_ellipse(lx - 6, ly - 3, 13, 11, g_theme.logo_outer)
+		.fill_ellipse(lx - 3, ly + 1, 7, 6, g_theme.logo_inner);
+}
+// A magnifying glass, centered at cx, cy.
+sub draw_magnifier(var cx: i32, var cy: i32, var color: u32, var size: i32) {
+	var r: i32 = size * 5 / 14;
+	g_painter.blend(true).ellipse(cx - r - 2, cy - r - 2, 2 * r + 1, 2 * r + 1, color, 2)
+		.line(cx + r / 2, cy + r / 2, cx + size / 2, cy + size / 2, color, 2).blend(false);
+}
+
+sub draw_bar() {
+	layout_bar();
+	var h: i32 = g_theme.bar_height;
+	g_painter.blend(true).fill_rect(0, 0, g_width, h, g_theme.bar_color).fill_rect(0, h - 1, g_width, 1, g_theme.bar_line).blend(false);
+	var ty: i32 = (h - cast<i32>(g_font.line_height())) / 2;
+	for (var i: u32 = 0; i < g_bar_items.size(); i++) {
+		var b: ref BarItem = g_bar_items[i];
+		if (g_popup != POP_NONE and g_pop_bar == cast<i32>(i)) {
+			g_painter.blend(true);
+			round_rect(b.x + 2, 3, b.w - 4, h - 6, 5, g_theme.bar_open);
+			g_painter.blend(false);
+		}
+		if (b.kind == BAR_LOGO)
+			draw_logo(b.x + b.w / 2, h / 2);
+		else if (b.kind == BAR_APP) {
+			var c: Client* = client_of(b.client);
+			var name: std::String = "Blaze";
+			if (c != null and not c->name.empty())
+				name = c->name;
+			g_painter.text(g_bold, b.x + 11, ty, name, g_theme.bar_text);
+		}
+		else if (b.kind == BAR_MENU) {
+			var f: i32 = index_of(g_focus);
+			if (f >= 0 and b.index < window_at(f).menu.shown.size())
+				g_painter.text(g_font, b.x + 10, ty, window_at(f).menu.shown[b.index].label, g_theme.bar_text);
+		}
+		else if (b.kind == BAR_TRAY) {
+			var t: TrayEntry* = tray_entry(b.client, b.index);
+			if (t == null)
+				continue;
+			var x: i32 = b.x + 8;
+			if (not t->icon.empty()) {
+				g_painter.draw_scaled(icon(t->icon), x, (h - TRAY_ICON) / 2, TRAY_ICON, TRAY_ICON, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+				x += TRAY_ICON + 5;
+			}
+			if (not t->label.empty())
+				g_painter.text(g_font, x, ty, t->label, g_theme.bar_text);
+		}
+		else if (b.kind == BAR_SEARCH)
+			draw_magnifier(b.x + b.w / 2, h / 2, g_theme.bar_text, 14);
+		else if (b.kind == BAR_CLOCK)
+			g_painter.text(g_font, b.x + 10, ty, g_clock, g_theme.bar_text);
+	}
+}
+
+// "Wed 30 Dec   17:45" (UTC: the machine's clock), at each new minute.
+var g_minute: u32 = 0xFFFFFFFF;
+const DAY_NAMES: string[] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+const MONTH_NAMES: string[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+sub update_clock() {
+	var now: u32 = std::time::unix_time();
+	var minute: u32 = now / 60;
+	if (minute == g_minute)
+		return;
+	g_minute = minute;
+	var days: i32 = cast<i32>(now / 86400);
+	var seconds: u32 = now % 86400;
+	var year: i32 = 0;
+	var month: i32 = 0;
+	var day: i32 = 0;
+	civil_from_days(days, year, month, day);
+	var month_name: std::String = MONTH_NAMES[cast<u32>(month - 1)];
+	month_name.substr(0, 3);
+	g_clock.clear();
+	g_clock.add(DAY_NAMES[cast<u32>(weekday(days))]).add(" ").add(day).add(" ").add(month_name.c_str()).add("   ");
+	var hour: u32 = seconds / 3600;
+	var min: u32 = (seconds / 60) % 60;
+	if (hour < 10) g_clock.add("0");
+	g_clock.add(hour).add(":");
+	if (min < 10) g_clock.add("0");
+	g_clock.add(min);
+	mark_bar();
+}

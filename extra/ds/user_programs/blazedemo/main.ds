@@ -1,5 +1,6 @@
 // blazedemo: a program with windows on Blaze (libblaze), to see and try the desktop: a button that
-// counts, a line that takes what is typed, a ball that moves each frame, and the window's size and focus.
+// counts, a line that takes what is typed, a ball that moves each frame, and the window's size and focus;
+// a menu bar (File, View, Counter) and an item in the tray (all the clicks, with its menu).
 //
 //     blazedemo [-n <windows>] [-t <title>] [-s <width>x<height>]
 #import("libstd")
@@ -21,6 +22,7 @@ struct Demo {
 	var dx: i32 = 3;
 	var dy: i32 = 2;
 	var animate: bool = true;
+	var dot: bool = true;					// the pointer's dot
 	var pointer_x: i32 = -1;
 	var pointer_y: i32 = -1;
 	var dirty: bool = true;
@@ -40,6 +42,92 @@ var g_font: gfx::Font;
 var g_bold: gfx::Font;
 var g_big: gfx::Font;
 var g_demos: Demo[MAX_WINDOWS];
+var g_tray: blaze::TrayItem;
+var g_title: std::String = "Blaze demo";
+var g_width: u32 = 520;
+var g_height: u32 = 360;
+var g_made: u32 = 0;					// windows made so far (their names' numbers)
+var g_quit: bool = false;
+// The menus' items.
+const FILE_NEW: u32 = 1;
+const FILE_CLOSE: u32 = 2;
+const VIEW_BALL: u32 = 10;
+const VIEW_DOT: u32 = 11;
+const COUNTER_RESET: u32 = 20;
+const COUNTER_ADD: u32 = 21;
+const TRAY_RESET: u32 = 30;
+const TRAY_QUIT: u32 = 31;
+
+sub open_count() -> u32 {
+	var n: u32 = 0;
+	for (var i: u32 = 0; i < MAX_WINDOWS; i++)
+		if (g_demos[i].open)
+			n++;
+	return n;
+}
+// A window's menu bar, as its demo is now.
+sub send_menu(var d: ref Demo) {
+	var m: blaze::Menu;
+	var file: std::String = "File";
+	var view: std::String = "View";
+	var counter: std::String = "Counter";
+	var new_window: std::String = "New window";
+	var close: std::String = "Close window";
+	var ball: std::String = "The ball";
+	var dot: std::String = "The pointer's dot";
+	var reset: std::String = "Reset";
+	var add: std::String = "Add ten";
+	m.menu(file).item(FILE_NEW, new_window, "Ctrl+N", open_count() < MAX_WINDOWS ? 0 : blaze::MenuFlags.Disabled).separator().item(FILE_CLOSE, close, "Esc");
+	m.menu(view).check(VIEW_BALL, ball, d.animate, "Space").check(VIEW_DOT, dot, d.dot);
+	m.menu(counter).item(COUNTER_RESET, reset, "", d.clicks == 0 ? blaze::MenuFlags.Disabled : 0).item(COUNTER_ADD, add);
+	d.window.set_menu(m);
+}
+// The tray's label: every window's clicks.
+sub update_tray() {
+	var total: u32 = 0;
+	for (var i: u32 = 0; i < MAX_WINDOWS; i++)
+		total += g_demos[i].clicks;
+	var label: std::String;
+	label.add(total);
+	g_tray.set_label(label);
+}
+sub every_menu() {
+	for (var i: u32 = 0; i < MAX_WINDOWS; i++)
+		if (g_demos[i].open)
+			send_menu(g_demos[i]);
+}
+// A window more (if there's room for one).
+sub new_window() {
+	for (var i: u32 = 0; i < MAX_WINDOWS; i++) {
+		if (g_demos[i].open)
+			continue;
+		var d: ref Demo = g_demos[i];
+		var name: std::String = g_title;
+		g_made++;
+		if (g_made > 1)
+			name.add(" ").add(g_made);
+		if (d.window.create(g_app, name, g_width, g_height) != std::Ok)
+			return;
+		d.open = true;
+		d.clicks = 0;
+		d.typed.clear();
+		d.animate = true;
+		d.dot = true;
+		d.dirty = true;
+		d.frame_pending = false;
+		d.ball_x = 40 + cast<i32>(i * 50);
+		d.ball_y = 140;
+		every_menu();
+		return;
+	}
+}
+sub close_window(var d: ref Demo) {
+	d.window.destroy();
+	d.open = false;
+	d.clicks = 0;
+	update_tray();
+	every_menu();
+}
 
 inline sub button_x() -> i32 { return 24; }
 inline sub button_y() -> i32 { return 64; }
@@ -90,7 +178,7 @@ sub draw(var d: ref Demo) {
 	var hint: std::String = "Space: the ball   Esc: close   Alt+Tab, Alt+F4, Ctrl+Alt+Backspace: blaze's";
 	g_painter.text(g_font, 24, h - 28, hint, gfx::rgb(110, 110, 118));
 	// Where the pointer is
-	if (d.pointer_x >= 0)
+	if (d.pointer_x >= 0 and d.dot)
 		g_painter.blend(true).fill_ellipse(d.pointer_x - 3, d.pointer_y - 3, 7, 7, 0x80FFFFFF).blend(false);
 	d.window.present(g_painter);
 	d.dirty = false;
@@ -121,13 +209,46 @@ sub demo_of(var id: u32) -> i32 {
 }
 
 sub handle(var e: const ref blaze::Event) {
+	// The tray's menu.
+	if (e.kind == blaze::EventKinds.Menu and e.tray != 0) {
+		if (e.code == TRAY_RESET) {
+			for (var i: u32 = 0; i < MAX_WINDOWS; i++) {
+				g_demos[i].clicks = 0;
+				g_demos[i].dirty = true;
+			}
+			update_tray();
+			every_menu();
+		}
+		else if (e.code == TRAY_QUIT)
+			g_quit = true;
+		return;
+	}
 	var k: i32 = demo_of(e.window);
 	if (k < 0)
 		return;
 	var d: ref Demo = g_demos[cast<u32>(k)];
 	if (e.kind == blaze::EventKinds.Close) {
-		d.window.destroy();
-		d.open = false;
+		close_window(d);
+		return;
+	}
+	if (e.kind == blaze::EventKinds.Menu) {
+		if (e.code == FILE_NEW)
+			new_window();
+		else if (e.code == FILE_CLOSE)
+			close_window(d);
+		else if (e.code == VIEW_BALL)
+			d.animate = not d.animate;
+		else if (e.code == VIEW_DOT)
+			d.dot = not d.dot;
+		else if (e.code == COUNTER_RESET)
+			d.clicks = 0;
+		else if (e.code == COUNTER_ADD)
+			d.clicks += 10;
+		if (d.open) {
+			d.dirty = true;
+			send_menu(d);
+		}
+		update_tray();
 		return;
 	}
 	if (e.kind == blaze::EventKinds.FrameDone) {
@@ -151,8 +272,12 @@ sub handle(var e: const ref blaze::Event) {
 		if (e.is_press(std::MouseButtons.Left) and d.hover_button)
 			d.pressed = true;
 		else if (e.is_release(std::MouseButtons.Left)) {
-			if (d.pressed and d.hover_button)
+			if (d.pressed and d.hover_button) {
 				d.clicks++;
+				update_tray();
+				if (d.clicks == 1)
+					send_menu(d);			// (Reset can be chosen now)
+			}
 			d.pressed = false;
 		}
 	}
@@ -161,13 +286,15 @@ sub handle(var e: const ref blaze::Event) {
 		d.hover_button = false;
 	}
 	else if (e.kind == blaze::EventKinds.Key) {
-		if (e.is_key(std::data::KeyCodes.Escape)) {
-			d.window.destroy();
-			d.open = false;
-		}
-		else if (e.is_text()) {
-			if (e.code == ' ' and d.typed.empty())
+		if (e.is_key(std::data::KeyCodes.Escape))
+			close_window(d);
+		else if (e.is_key('n') and e.has(std::KeyModifiers.Ctrl))
+			new_window();
+		else if (e.is_text() and not e.has(std::KeyModifiers.Ctrl)) {
+			if (e.code == ' ' and d.typed.empty()) {
 				d.animate = not d.animate;
+				send_menu(d);
+			}
 			else if (e.code == 8) {
 				if (not d.typed.empty())
 					d.typed.substr(0, cast<i32>(d.typed.len()) - 1);
@@ -185,9 +312,6 @@ sub usage() -> i32 {
 
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	var count: u32 = 1;
-	var title: std::String = "Blaze demo";
-	var width: u32 = 520;
-	var height: u32 = 360;
 	for (var i: u32 = 0; i < argc; i++) {
 		var arg: std::String = argv[i];
 		if (i + 1 >= argc)
@@ -196,7 +320,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		if (arg == "-n" and value.isInt() and value.toInt() >= 1 and value.toInt() <= cast<i32>(MAX_WINDOWS))
 			count = cast<u32>(value.toInt());
 		else if (arg == "-t")
-			title = value;
+			g_title = value;
 		else if (arg == "-s" and value.indexOf('x') > 0) {
 			var x: i32 = value.indexOf('x');
 			var w: std::String = value;
@@ -205,8 +329,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			h.substr(cast<u32>(x) + 1);
 			if (not w.isInt() or not h.isInt())
 				return usage();
-			width = cast<u32>(w.toInt());
-			height = cast<u32>(h.toInt());
+			g_width = cast<u32>(w.toInt());
+			g_height = cast<u32>(h.toInt());
 		}
 		else
 			return usage();
@@ -220,20 +344,21 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		std::err.print("blazedemo: no desktop (blaze): ").println(std::error_name(r));
 		return 1;
 	}
-	for (var i: u32 = 0; i < count; i++) {
-		var name: std::String = title;
-		if (count > 1)
-			name.add(" ").add(i + 1);
-		if (g_demos[i].window.create(g_app, name, width, height) == std::Ok) {
-			g_demos[i].open = true;
-			g_demos[i].ball_x += cast<i32>(i * 50);
-		}
-	}
+	for (var i: u32 = 0; i < count; i++)
+		new_window();
+	var icon: std::String = "blazedemo";
+	var zero: std::String = "0";
+	g_tray.create(g_app, icon, zero);
+	var tray_menu: blaze::Menu;
+	var reset: std::String = "Reset the counters";
+	var quit: std::String = "Quit Blaze demo";
+	tray_menu.menu(icon).item(TRAY_RESET, reset).separator().item(TRAY_QUIT, quit);
+	g_tray.set_menu(tray_menu);
 	var e: blaze::Event;
-	while (true) {
+	while (not g_quit) {
 		var open: u32 = 0;
 		var waiting: bool = true;
-		for (var i: u32 = 0; i < count; i++) {
+		for (var i: u32 = 0; i < MAX_WINDOWS; i++) {
 			if (not g_demos[i].open)
 				continue;
 			open++;
@@ -247,7 +372,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		r = g_app.next(e, waiting ? -1 : 100);
 		if (r == std::FileErrors.BrokenPipe)
 			break;
-		while (r == std::Ok) {
+		while (r == std::Ok and not g_quit) {
 			handle(e);
 			r = g_app.next(e, 0);
 		}
@@ -255,5 +380,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			break;
 	}
 	g_painter.wait();
+	g_tray.destroy();
+	for (var i: u32 = 0; i < MAX_WINDOWS; i++)
+		g_demos[i].window.destroy();
 	return 0;
 }

@@ -1,8 +1,27 @@
-p	blaze	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-a	desktop	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-a	compositor	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-a	window-manager	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-h	Synopsis	blaze.man	synopsis	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-h	What it does	blaze.man	what-it-does	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-h	Windows	blaze.man	windows	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-h	For programs	blaze.man	for-programs	programs	Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
+p	blaze	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+a	desktop	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+a	compositor	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+a	window-manager	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+a	dock	blaze.man		programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	Synopsis	blaze.man	synopsis	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	What it does	blaze.man	what-it-does	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	The top bar	blaze.man	the-top-bar	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	The dock	blaze.man	the-dock	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	The search	blaze.man	the-search	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	Windows	blaze.man	windows	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	Files	blaze.man	files	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+h	For programs	blaze.man	for-programs	programs	Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+p	blaze-apps	blaze-apps.man		files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+a	app-entry	blaze-apps.man		files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+a	icons	blaze-apps.man		files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+a	/share/apps	blaze-apps.man		files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+a	/share/icons	blaze-apps.man		files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+h	App entries	blaze-apps.man	app-entries	files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+h	Icons	blaze-apps.man	icons	files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+h	In a package	blaze-apps.man	in-a-package	files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
+p	blaze-theme	blaze-theme.man		files	Blaze's themes: the colors and sizes of the desktop, in a file
+a	blaze-themes	blaze-theme.man		files	Blaze's themes: the colors and sizes of the desktop, in a file
+a	/share/blaze/themes	blaze-theme.man		files	Blaze's themes: the colors and sizes of the desktop, in a file
+h	Themes	blaze-theme.man	themes	files	Blaze's themes: the colors and sizes of the desktop, in a file
+h	Colors	blaze-theme.man	colors	files	Blaze's themes: the colors and sizes of the desktop, in a file
+h	Sizes	blaze-theme.man	sizes	files	Blaze's themes: the colors and sizes of the desktop, in a file

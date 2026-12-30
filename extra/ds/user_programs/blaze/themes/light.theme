@@ -1,0 +1,46 @@
+# Blaze's light theme (man blaze-theme): what isn't here is the dark theme's (the sizes, the buttons).
+wallpaper_top: #C5D3EB
+wallpaper_bottom: #EAD3DE
+wallpaper_glow: #20FFFFFF
+accent: #2F6FEB
+accent_text: #FFFFFF
+
+bar_color: #D2F5F5F7
+bar_line: #1C000000
+bar_text: #1D1D1F
+bar_dim_text: #55555B
+bar_open: #20000000
+
+title_active: #ECECEF
+title_inactive: #F4F4F6
+title_text: #2A2A2E
+title_dim_text: #9A9AA0
+border: #C2C2C8
+border_inactive: #D6D6DA
+window_background: #FAFAFB
+shadow: #48000000
+button_inactive: #CFCFD4
+button_mark: #90000000
+
+menu_color: #F6F8F8FA
+menu_border: #C6C6CC
+menu_text: #1D1D1F
+menu_dim_text: #8C8C92
+menu_separator: #DCDCE0
+
+dock_color: #B4F4F4F7
+dock_border: #70FFFFFF
+dock_hover: #1E000000
+dock_indicator: #55555B
+dock_separator: #2C000000
+
+tooltip_color: #F2FAFAFB
+tooltip_text: #1D1D1F
+
+search_color: #F6F9F9FB
+search_border: #C6C6CC
+search_text: #1D1D1F
+search_dim_text: #8A8A90
+
+cursor_fill: #FFFFFF
+cursor_edge: #000000

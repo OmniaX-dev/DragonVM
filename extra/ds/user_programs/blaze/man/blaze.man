@@ -1,25 +1,48 @@
 name: blaze
 section: programs
-summary: Blaze, DragonOS's desktop: the compositor and window manager for programs with windows
-aliases: desktop, compositor, window-manager
-see: libblaze, blazedemo, blaze-protocol, font-inter, compbench
+summary: Blaze, DragonOS's desktop: the compositor and window manager, the top bar, the dock, the search
+aliases: desktop, compositor, window-manager, dock
+see: libblaze, blazedemo, blaze-apps, blaze-theme, blaze-protocol, font-inter, compbench
 ---
 
 # Synopsis
 
-synopsis: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]
+synopsis: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]
 
 # What it does
 
-Blaze takes the pixel mode, the keyboard and the mouse, and shows programs' windows ([[libblaze]]): each with a title bar, a border and a shadow, over a wallpaper, with a bar at the top (the focused window's program and the clock, UTC) and the pointer over everything. The keys go to the focused window; the mouse to the window under it, or to the one a button was pressed in until it's released. It draws only what changed (a window's new frame, a move, the pointer), by the GPU. Its fonts are [[font-inter]]'s.
+Blaze takes the pixel mode, the keyboard and the mouse, and shows programs' windows ([[libblaze]]): each with a title bar, a border and a shadow, over a wallpaper. Over them are the top bar and the dock, and the pointer over everything. The keys go to the focused window; the mouse to the window under it, or to the one a button was pressed in until it's released. It draws only what changed (a window's new frame, a move, the pointer), by the GPU. Its fonts are [[font-inter]]'s, its look a theme ([[blaze-theme]]): dark unless another is chosen.
 
 | Option | |
 |---|---|
 | `-e <program> [<argument>...] ;` | starts a program once blaze is ready (a name without `/` is in `/bin`; the `;` may be left out at the end). Again for more |
 | `-s <width>x<height>` | the screen's size (the machine's if not given) |
+| `-t <theme>` | this theme instead of the settings' (only this time) |
 | `-v` | its version |
 
-From a shell: `blaze -e blazedemo -n 2`. It ends with Ctrl+Alt+Backspace (its programs then see the connection end); the text screen is back.
+From a shell: `blaze -e blazedemo -n 2`. It ends with Ctrl+Alt+Backspace, or Quit Blaze in the logo's menu (its programs then see the connection end); the text screen is back.
+
+# The top bar
+
+On the left: the logo, whose menu has the search, the themes there are (the one chosen is checked: it changes at once, and stays) and Quit Blaze; then the focused window's program, in bold, whose menu hides or quits it (quit asks each of its windows to close); then the focused window's own menus, if it has some. A click opens a menu; along the bar, with one open, the one under the pointer opens; Up, Down and Enter choose in it, Left and Right go to the next menu, Esc closes it, and so does a click outside.
+
+On the right: the tray, the programs' items (an icon, a label: a click opens its menu), the search, and the clock (UTC, the machine's clock), whose click opens a calendar of the month (the arrows, or Left and Right: the others).
+
+# The dock
+
+At the bottom, in the middle: the pinned apps, in their order, then after a line the other apps that have windows. A dot under an app that runs, a longer one in color under the focused window's app, a dim one while one starts. The app's name shows over it while the pointer is there.
+
+| | |
+|---|---|
+| a click on an app that doesn't run | starts it |
+| a click on one that runs | brings its windows up (the minimized ones too); on the focused one, minimizes them |
+| the right button | its menu: Open or New window, Pin to the dock or Unpin, Quit |
+
+A maximized window stops above the dock. An app is a program with an entry in `/share/apps` ([[blaze-apps]]); a program without one is in the dock while it has windows, with an icon made from its name.
+
+# The search
+
+Alt+Space, or the magnifier in the bar: a line in the middle of the screen, and the apps whose name, id or keywords match what is typed (a name that starts with it first); empty, all of them. When the first word is a program in `/bin`, the last row runs the line as it is. Up and Down (or Tab) choose, Enter or a click starts it (or brings up one that runs), Esc closes the search.
 
 # Windows
 
@@ -29,13 +52,22 @@ From a shell: `blaze -e blazedemo -n 2`. It ends with Ctrl+Alt+Backspace (its pr
 | the title bar, dragged | moves the window; a maximized one is its old size again |
 | an edge or a corner, dragged | resizes it (if the program allows it): the program draws each new size |
 | the red button | asks the program to close the window |
-| the yellow button | minimizes it (Alt+Tab brings it back) |
-| the green button | maximizes it to the screen below the bar, or back |
+| the yellow button | minimizes it (Alt+Tab or the dock bring it back) |
+| the green button | maximizes it to the screen between the bar and the dock, or back |
 | Alt+Tab | the next window on top, a minimized one too |
 | Alt+F4 | asks the focused window to close |
+| Alt+Space | the search |
 | Ctrl+Alt+Backspace | blaze ends |
 
 The buttons are on the left; they show their signs while the pointer is over them, and are gray on a window that isn't focused.
+
+# Files
+
+| | |
+|---|---|
+| `~/config/blaze/config` | the settings, which blaze writes when they change: `theme: <name>`, `pinned: <id>...` (the dock's apps; at first `terminal blazedemo`) |
+| `~/config/blaze/themes/<name>.theme` | your themes, before `/share/blaze/themes` (dark, light) |
+| `~/config/blaze/apps/<id>.app`, `~/config/blaze/icons/<name>.qoi` | your app entries and icons, before `/share/apps` and `/share/icons` |
 
 # For programs
 

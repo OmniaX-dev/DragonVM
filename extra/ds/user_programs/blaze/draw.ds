@@ -4,14 +4,17 @@ var g_screen: gfx::Screen;
 var g_painter: gfx::Painter;
 var g_wallpaper: gfx::Surface;
 var g_cursor: gfx::Surface;
-var g_font: gfx::Font;					// the bar's and the titles' text
+var g_font: gfx::Font;					// the bar's, the menus' and the titles' text (Inter 13)
 var g_bold: gfx::Font;
+var g_medium: gfx::Font;				// the search's (15)
+var g_medium_bold: gfx::Font;
+var g_large: gfx::Font;					// the search's line, the icons' letters (20)
+var g_pass: Rect;						// what compose() draws now (its clip)
 var g_pointer_x: i32 = 0;
 var g_pointer_y: i32 = 0;
 var g_hover_buttons: u32 = 0;			// the window (serial) whose buttons the pointer is over
 var g_pressed_button: i32 = -1;			// 0 to 2 while one is held (on g_pressed_window)
 var g_pressed_window: u32 = 0;
-var g_clock: std::String;				// what the bar shows
 var g_presented: bool = false;
 var g_presented_at: u32 = 0;			// the screen's redraws when the last frame was presented
 const CURSOR_W: i32 = 12;
@@ -42,6 +45,7 @@ const CURSOR_ROWS: string[] = {
 };
 
 sub make_cursor() -> i32 {
+	g_cursor.destroy();
 	var r: i32 = g_cursor.create(cast<u32>(CURSOR_W), cast<u32>(CURSOR_H));
 	if (r != std::Ok)
 		return r;
@@ -55,11 +59,23 @@ sub make_cursor() -> i32 {
 	return std::Ok;
 }
 
-// The wallpaper: a gradient from top to bottom, made once by the GPU.
+// The wallpaper: the theme's picture stretched to the screen, else a gradient from top to bottom,
+// made once by the GPU.
 sub make_wallpaper() -> i32 {
+	g_wallpaper.destroy();
 	var r: i32 = g_wallpaper.create(cast<u32>(g_width), cast<u32>(g_height));
 	if (r != std::Ok)
 		return r;
+	if (not g_wallpaper_path.empty()) {
+		var picture: gfx::Surface;
+		var p: i32 = gfx::load_image(g_wallpaper_path, picture);
+		if (p == std::Ok) {
+			g_painter.begin(g_wallpaper).source(picture)
+				.stretch(0, 0, cast<i32>(picture.width()), cast<i32>(picture.height()), 0, 0, g_width, g_height, gfx::Sampler.Bilinear);
+			return g_painter.wait();
+		}
+		std::err.print("blaze: ").print(g_wallpaper_path).print(": ").println(std::error_name(p));
+	}
 	g_painter.begin(g_wallpaper);
 	var a: u32 = g_theme.wallpaper_top;
 	var b: u32 = g_theme.wallpaper_bottom;
@@ -73,13 +89,62 @@ sub make_wallpaper() -> i32 {
 	}
 	// A soft glow at the top right.
 	g_painter.blend(true);
-	for (var k: i32 = 0; k < 6; k++) {
+	for (var k: i32 = 0; k < 6 and (g_theme.wallpaper_glow >> 24) != 0; k++) {
 		var size: i32 = g_width / 2 - k * g_width / 16;
-		g_painter.fill_ellipse(g_width - size * 3 / 4, -size / 2, size, size, 0x0C5A3A8C);
+		g_painter.fill_ellipse(g_width - size * 3 / 4, -size / 2, size, size, g_theme.wallpaper_glow);
 	}
 	g_painter.blend(false);
 	return g_painter.wait();
 }
+
+// The clip: x, y, w, h within this pass's (false: nothing of it is left, and the clip is the pass's).
+sub clip_to(var x: i32, var y: i32, var w: i32, var h: i32) -> bool {
+	var x0: i32 = imax(x, g_pass.x);
+	var y0: i32 = imax(y, g_pass.y);
+	var x1: i32 = imin(x + w, g_pass.x + g_pass.w);
+	var y1: i32 = imin(y + h, g_pass.y + g_pass.h);
+	if (x0 >= x1 or y0 >= y1)
+		return false;
+	g_painter.clip(x0, y0, x1 - x0, y1 - y0);
+	return true;
+}
+inline sub reclip() { g_painter.clip(g_pass.x, g_pass.y, g_pass.w, g_pass.h); }
+
+// A rectangle with rounded corners (radius r), every pixel drawn once: with blend(true), a color
+// with alpha is even (each corner its own clip).
+sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
+	r = imin(r, imin(w, h) / 2);
+	if (w <= 0 or h <= 0)
+		return;
+	if (r <= 0) {
+		g_painter.fill_rect(x, y, w, h, color);
+		return;
+	}
+	g_painter.fill_rect(x, y + r, w, h - 2 * r, color)
+		.fill_rect(x + r, y, w - 2 * r, r, color)
+		.fill_rect(x + r, y + h - r, w - 2 * r, r, color);
+	if (clip_to(x, y, r, r)) g_painter.fill_ellipse(x, y, 2 * r, 2 * r, color);
+	if (clip_to(x + w - r, y, r, r)) g_painter.fill_ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color);
+	if (clip_to(x, y + h - r, r, r)) g_painter.fill_ellipse(x, y + h - 2 * r, 2 * r, 2 * r, color);
+	if (clip_to(x + w - r, y + h - r, r, r)) g_painter.fill_ellipse(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, color);
+	reclip();
+}
+// A panel: its shadow, a border (1 pixel) and its color inside, rounded.
+sub panel(var r: const ref Rect, var corner: i32, var border: u32, var color: u32, var shadow: i32) {
+	g_painter.blend(true);
+	var layers: i32 = imin(5, shadow);
+	for (var k: i32 = layers; k >= 1 and shadow > 0; k--) {
+		var e: i32 = shadow * k / layers;
+		round_rect(r.x - e, r.y - e + shadow / 2, r.w + 2 * e, r.h + 2 * e, corner + e, (((g_theme.shadow >> 24) / cast<u32>(layers + 3)) << 24) | (g_theme.shadow & 0xFFFFFF));
+	}
+	g_painter.blend((border >> 24) != 0xFF);
+	round_rect(r.x, r.y, r.w, r.h, corner, border);
+	g_painter.blend((color >> 24) != 0xFF);
+	round_rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, corner - 1, color);
+	g_painter.blend(false);
+}
+// What a panel with that shadow covers.
+inline sub panel_extent(var r: const ref Rect, var shadow: i32) -> Rect { return rect(r.x - shadow, r.y - shadow, r.w + 2 * shadow, r.h + 2 * shadow + shadow / 2); }
 
 // A rectangle with rounded top corners (radius r).
 sub round_top(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
@@ -94,14 +159,14 @@ sub draw_window(var i: i32) {
 	var win: ref Win = window_at(i);
 	var focused: bool = win.serial == g_focus;
 	var f: Rect = win.frame();
-	// The shadow: layers, each a little larger and lighter.
+	// The shadow: rounded layers, each a little larger, together darker toward the window.
 	var s: i32 = focused ? g_theme.shadow_size : g_theme.shadow_inactive_size;
 	g_painter.blend(true);
-	var layers: i32 = 4;
+	var layers: i32 = imin(6, s);
+	var alpha: u32 = (g_theme.shadow >> 24) / cast<u32>(layers + 1);
 	for (var k: i32 = layers; k >= 1; k--) {
 		var e: i32 = s * k / layers;
-		var alpha: u32 = (g_theme.shadow >> 24) / cast<u32>(layers + 1);
-		g_painter.fill_rect(f.x - e, f.y - e + s / 3, f.w + 2 * e, f.h + 2 * e, (alpha << 24) | (g_theme.shadow & 0xFFFFFF));
+		round_rect(f.x - e, f.y - e + s / 3, f.w + 2 * e, f.h + 2 * e, g_theme.corner + e, (alpha << 24) | (g_theme.shadow & 0xFFFFFF));
 	}
 	g_painter.blend(false);
 	if (win.decorated()) {
@@ -169,30 +234,6 @@ sub draw_mark(var which: i32, var r: const ref Rect) {
 	g_painter.blend(false);
 }
 
-// The top bar: the logo, the focused program's name, the clock.
-sub bar() -> Rect { return rect(0, 0, g_width, g_theme.bar_height); }
-sub draw_bar() {
-	var h: i32 = g_theme.bar_height;
-	g_painter.blend(true).fill_rect(0, 0, g_width, h, g_theme.bar_color).fill_rect(0, h - 1, g_width, 1, g_theme.bar_line).blend(false);
-	// The logo: a flame.
-	var lx: i32 = 16;
-	var ly: i32 = h / 2;
-	g_painter.fill_triangle(lx, ly - 9, lx - 6, ly + 2, lx + 6, ly + 2, g_theme.logo_outer)
-		.fill_ellipse(lx - 6, ly - 3, 13, 11, g_theme.logo_outer)
-		.fill_ellipse(lx - 3, ly + 1, 7, 6, g_theme.logo_inner);
-	var ty: i32 = (h - cast<i32>(g_font.line_height())) / 2;
-	var name: std::String = "Blaze";
-	var focused: i32 = index_of(g_focus);
-	if (focused >= 0) {
-		var c: Client* = client_of(window_at(focused).client);
-		if (c != null and c->name.len() > 0)
-			name = c->name;
-	}
-	g_painter.text(g_bold, 36, ty, name, g_theme.bar_text);
-	var cw: i32 = cast<i32>(g_font.width(g_clock));
-	g_painter.text(g_font, g_width - cw - 16, ty, g_clock, g_theme.bar_text);
-}
-
 inline sub cursor_rect(var x: i32, var y: i32) -> Rect { return rect(x, y, CURSOR_W, CURSOR_H); }
 
 // What changed, drawn into the back frame and shown.
@@ -225,8 +266,12 @@ sub compose() {
 	g_painter.begin(g_screen.back());
 	var cursor: Rect = cursor_rect(g_pointer_x, g_pointer_y);
 	var bar_rect: Rect = bar();
+	var dock_rect: Rect = dock_extent();
+	var popup_rect: Rect = popup_extent();
+	var tip_rect: Rect = tooltip_extent();
 	for (var p: u32 = 0; p < passes.size(); p++) {
 		var r: ref Rect = passes[p];
+		g_pass = r;
 		g_painter.clip(r.x, r.y, r.w, r.h);
 		g_painter.source(g_wallpaper).blit(r.x, r.y, r.w, r.h, r.x, r.y);
 		for (var i: u32 = 0; i < g_windows.size(); i++) {
@@ -234,8 +279,14 @@ sub compose() {
 			if (w.visible() and overlaps(w.extent(), r))
 				draw_window(cast<i32>(i));
 		}
+		if (overlaps(dock_rect, r))
+			draw_dock();
 		if (overlaps(bar_rect, r))
 			draw_bar();
+		if (g_popup != POP_NONE and overlaps(popup_rect, r))
+			draw_popup();
+		if (overlaps(tip_rect, r))
+			draw_tooltip();
 		if (overlaps(cursor, r))
 			g_painter.draw(g_cursor, g_pointer_x, g_pointer_y, gfx::BlitMode.Alpha);
 	}

@@ -1,0 +1,55 @@
+name: blaze-theme
+section: files
+summary: Blaze's themes: the colors and sizes of the desktop, in a file
+aliases: blaze-themes, /share/blaze/themes
+see: blaze
+---
+
+# Themes
+
+A theme is a text of `name: value` lines (`#` begins a comment): `/share/blaze/themes/<name>.theme` (dark, the default, and light), or yours in `~/config/blaze/themes/<name>.theme`, which comes first. The logo's menu lists them all and changes to the one chosen at once; the settings keep it (`~/config/blaze/config`). What a theme doesn't say is the dark theme's: a theme of a few lines is fine.
+
+```
+# ~/config/blaze/themes/forest.theme
+wallpaper_top: #12261C
+wallpaper_bottom: #2C3A22
+accent: #3FAE6A
+dock_icon: 40
+```
+
+A color is `#RRGGBB`, or `#AARRGGBB` with its alpha (`00` none of it, `FF` all of it: over what is under it); a size is pixels. A line with a name blaze doesn't know, or a value that isn't of its kind, is skipped (blaze says so on its error output).
+
+# Colors
+
+| | |
+|---|---|
+| `wallpaper_top`, `wallpaper_bottom` | the wallpaper's gradient |
+| `wallpaper_glow` | a soft light at the top right (an alpha of 0: none) |
+| `wallpaper` | a picture instead (a path: a QOI file, stretched to the screen) |
+| `accent`, `accent_text` | what is chosen (a menu's item, a search result, today in the calendar), and its text |
+| `bar_color`, `bar_line`, `bar_text`, `bar_dim_text` | the top bar, its line at the bottom, its text |
+| `bar_open` | behind the title of the bar's menu that is open |
+| `logo_outer`, `logo_inner` | the flame |
+| `title_active`, `title_inactive`, `title_text`, `title_dim_text` | a window's title bar and title, focused or not |
+| `border`, `border_inactive` | a window's border |
+| `window_background` | where a window hasn't drawn yet |
+| `shadow` | the windows' and the panels' shadows (their alpha: how dark) |
+| `close_color`, `minimize_color`, `zoom_color`, `button_inactive`, `button_mark` | the buttons, gray on a window that isn't focused, and their signs |
+| `menu_color`, `menu_border`, `menu_text`, `menu_dim_text`, `menu_separator` | the menus and the calendar |
+| `dock_color`, `dock_border`, `dock_hover`, `dock_indicator`, `dock_separator` | the dock, its top line, an icon under the pointer, the dots, the line before the apps that aren't pinned |
+| `tooltip_color`, `tooltip_text` | the name over a dock's icon |
+| `search_color`, `search_border`, `search_text`, `search_dim_text` | the search |
+| `cursor_fill`, `cursor_edge` | the pointer |
+
+# Sizes
+
+| | |
+|---|---|
+| `bar_height` | the top bar (26) |
+| `title_height`, `corner` | a window's title bar (30), its rounded corners (9) |
+| `shadow_size`, `shadow_inactive_size` | a window's shadow, focused (14) or not (8) |
+| `resize_margin` | outside the border: where dragging resizes (6) |
+| `button_size`, `button_gap`, `button_left` | the buttons (12), between them (8), from the window's left (12) |
+| `menu_corner`, `menu_item_height` | the menus' corners (8), an item (24) |
+| `dock_icon`, `dock_padding`, `dock_gap`, `dock_margin`, `dock_corner` | the dock's icons (48), around them (7), between them (8), below the dock (6), its corners (16) |
+| `search_width`, `search_corner` | the search (580), its corners (14) |

@@ -1,0 +1,465 @@
+// What opens over everything, one at a time: a menu (the bar's, a tray item's, the dock's), the
+// calendar under the clock, the search. While one is open the keys and the mouse are its; a click
+// outside closes it.
+const POP_NONE: u32 = 0;
+const POP_MENU: u32 = 1;
+const POP_CALENDAR: u32 = 2;
+const POP_SEARCH: u32 = 3;
+// Whose menu it is.
+const SRC_LOGO: u32 = 1;
+const SRC_APP: u32 = 2;
+const SRC_WINDOW: u32 = 3;
+const SRC_TRAY: u32 = 4;
+const SRC_DOCK: u32 = 5;
+// Their items' ids (a window's and a tray item's are the client's own).
+const LOGO_SEARCH: u32 = 1;
+const LOGO_QUIT: u32 = 2;
+const LOGO_THEMES: u32 = 100;		// + the theme's number in g_theme_list
+const APP_HIDE: u32 = 1;
+const APP_QUIT: u32 = 2;
+const DOCK_OPEN: u32 = 1;
+const DOCK_PIN: u32 = 2;
+const DOCK_QUIT: u32 = 3;
+const POP_SHADOW: i32 = 10;
+
+var g_popup: u32 = POP_NONE;
+var g_pop_source: u32 = 0;
+var g_pop_bar: i32 = -1;			// the bar's item it opened from (-1: none)
+var g_pop_client: u32 = 0;			// SRC_APP, SRC_WINDOW, SRC_TRAY: the client
+var g_pop_owner: u32 = 0;			// SRC_WINDOW, SRC_TRAY: the owner word of its Menu event
+var g_pop_app: std::String;			// SRC_DOCK: the app
+var g_pop_items: std::Vector<MenuEntry>;
+var g_pop_rect: Rect;
+var g_pop_hover: i32 = -1;
+var g_theme_list: std::Vector<std::String>;
+
+sub popup_extent() -> Rect {
+	if (g_popup == POP_NONE)
+		return rect(0, 0, 0, 0);
+	return panel_extent(g_pop_rect, POP_SHADOW);
+}
+sub close_popup() {
+	if (g_popup == POP_NONE)
+		return;
+	damage(popup_extent());
+	g_popup = POP_NONE;
+	g_pop_bar = -1;
+	g_pop_hover = -1;
+	g_pop_items.clear();
+	mark_bar();
+	g_layout_changed = true;
+}
+
+// ---- Menus ----
+
+sub add_pop(var id: u32, var label: const ref std::String, var shortcut: string = "", var flags: u32 = 0) {
+	var e: MenuEntry;
+	e.id = id;
+	e.label = label;
+	e.shortcut = shortcut;
+	e.flags = flags;
+	g_pop_items.push(e);
+}
+sub add_pop_separator() {
+	var e: MenuEntry;
+	e.flags = blaze::MenuFlags.Separator;
+	g_pop_items.push(e);
+}
+inline sub is_separator(var e: const ref MenuEntry) -> bool { return (e.flags & blaze::MenuFlags.Separator) != 0; }
+inline sub can_choose(var e: const ref MenuEntry) -> bool { return (e.flags & (blaze::MenuFlags.Separator | blaze::MenuFlags.Disabled)) == 0; }
+inline sub item_height(var e: const ref MenuEntry) -> i32 { return is_separator(e) ? 9 : g_theme.menu_item_height; }
+
+// g_pop_items as a menu at x, y (above: its bottom there), kept on the screen.
+sub show_menu(var x: i32, var y: i32, var above: bool) {
+	if (g_pop_items.empty())
+		return;
+	var w: i32 = 0;
+	var h: i32 = 10;
+	for (var i: u32 = 0; i < g_pop_items.size(); i++) {
+		var e: ref MenuEntry = g_pop_items[i];
+		var lw: i32 = cast<i32>(g_font.width(e.label));
+		if (not e.shortcut.empty())
+			lw += cast<i32>(g_font.width(e.shortcut)) + 32;
+		w = imax(w, lw);
+		h += item_height(e);
+	}
+	w = imax(w + 44, 190);
+	if (above)
+		y -= h;
+	x = imax(4, imin(x, g_width - w - 4));
+	y = imax(g_theme.bar_height, imin(y, g_height - h - 4));
+	g_pop_rect = rect(x, y, w, h);
+	g_popup = POP_MENU;
+	g_pop_hover = -1;
+	damage(popup_extent());
+	mark_bar();
+}
+// The item at px, py (-1: none, or a separator).
+sub item_at(var px: i32, var py: i32) -> i32 {
+	if (g_popup != POP_MENU or not inside(g_pop_rect, px, py))
+		return -1;
+	var y: i32 = g_pop_rect.y + 5;
+	for (var i: u32 = 0; i < g_pop_items.size(); i++) {
+		var h: i32 = item_height(g_pop_items[i]);
+		if (py >= y and py < y + h)
+			return is_separator(g_pop_items[i]) ? -1 : cast<i32>(i);
+		y += h;
+	}
+	return -1;
+}
+
+// The bar's item i opened (its menu, the search, the calendar), or a tray item without a menu told.
+sub open_bar(var i: i32) {
+	close_popup();
+	if (i < 0 or cast<u32>(i) >= g_bar_items.size())
+		return;
+	var b: BarItem = g_bar_items[cast<u32>(i)];
+	if (b.kind == BAR_SEARCH) {
+		open_search();
+		return;
+	}
+	if (b.kind == BAR_CLOCK) {
+		open_calendar(i);
+		return;
+	}
+	g_pop_items.clear();
+	g_pop_client = b.client;
+	if (b.kind == BAR_LOGO) {
+		g_pop_source = SRC_LOGO;
+		var search: std::String = "Search apps";
+		add_pop(LOGO_SEARCH, search, "Alt+Space");
+		add_pop_separator();
+		theme_names(g_theme_list);
+		for (var k: u32 = 0; k < g_theme_list.size(); k++) {
+			var name: std::String = g_theme_list[k];
+			var label: std::String;
+			var bytes: const u8* = cast<const u8*>(name.c_str());
+			label.addChar(bytes[0] >= 'a' and bytes[0] <= 'z' ? bytes[0] - 32 : bytes[0]);
+			name.substr(1);
+			label.add(name.c_str()).add(" theme");
+			add_pop(LOGO_THEMES + k, label, "", g_theme_list[k] == g_theme_name ? blaze::MenuFlags.Checked : 0);
+		}
+		if (not g_theme_list.empty())
+			add_pop_separator();
+		var quit: std::String = "Quit Blaze";
+		add_pop(LOGO_QUIT, quit, "Ctrl+Alt+Backspace");
+	}
+	else if (b.kind == BAR_APP) {
+		var c: Client* = client_of(b.client);
+		if (c == null)
+			return;
+		g_pop_source = SRC_APP;
+		var hide: std::String = "Hide ";
+		hide.add(c->name.c_str());
+		add_pop(APP_HIDE, hide);
+		var quit: std::String = "Quit ";
+		quit.add(c->name.c_str());
+		add_pop(APP_QUIT, quit);
+	}
+	else if (b.kind == BAR_MENU) {
+		var f: i32 = index_of(g_focus);
+		if (f >= 0) {
+			var shown: const ref std::Vector<MenuEntry> = window_at(f).menu.shown;
+			for (var k: u32 = b.index + 1; k < shown.size() and not shown[k].top; k++)
+				g_pop_items.push(shown[k]);
+			g_pop_owner = window_at(f).id;
+		}
+		g_pop_source = SRC_WINDOW;
+	}
+	else if (b.kind == BAR_TRAY) {
+		var t: TrayEntry* = tray_entry(b.client, b.index);
+		if (t == null)
+			return;
+		var shown: const ref std::Vector<MenuEntry> = t->menu.shown;
+		var k: u32 = 0;
+		if (k < shown.size() and shown[k].top)
+			k++;
+		for (; k < shown.size() and not shown[k].top; k++)
+			g_pop_items.push(shown[k]);
+		g_pop_owner = blaze::TrayOwner | t->id;
+		g_pop_source = SRC_TRAY;
+		if (g_pop_items.empty()) {
+			var c: Client* = client_of(b.client);
+			if (c != null and c->out.room(3))
+				c->out.begin(blaze::Events.TrayClick).word(t->id).word(std::MouseButtons.Left).end();
+			return;
+		}
+	}
+	g_pop_bar = i;
+	show_menu(b.kind == BAR_TRAY ? b.x + b.w - 190 : b.x, g_theme.bar_height + 1, false);
+}
+
+// The dock's menu for item i (its app), above x, y.
+sub open_dock_menu(var i: u32, var x: i32, var y: i32) {
+	close_popup();
+	if (i >= g_dock.size())
+		return;
+	var d: DockItem = g_dock[i];
+	g_pop_items.clear();
+	g_pop_source = SRC_DOCK;
+	g_pop_app = d.id;
+	add_pop(0, d.name, "", blaze::MenuFlags.Disabled);
+	add_pop_separator();
+	if (d.app >= 0) {
+		var open: std::String = d.running ? "New window" : "Open";
+		add_pop(DOCK_OPEN, open);
+	}
+	var pin: std::String = d.pinned ? "Unpin from the dock" : "Pin to the dock";
+	add_pop(DOCK_PIN, pin);
+	if (d.running) {
+		add_pop_separator();
+		var quit: std::String = "Quit";
+		add_pop(DOCK_QUIT, quit);
+	}
+	show_menu(x - 95, y - 6, true);
+}
+
+// Item i of the menu chosen: what it does, and the menu closed.
+sub choose(var i: i32) {
+	if (i < 0 or cast<u32>(i) >= g_pop_items.size() or not can_choose(g_pop_items[cast<u32>(i)]))
+		return;
+	var id: u32 = g_pop_items[cast<u32>(i)].id;
+	var source: u32 = g_pop_source;
+	var client: u32 = g_pop_client;
+	var owner: u32 = g_pop_owner;
+	var app: std::String = g_pop_app;
+	close_popup();
+	if (source == SRC_LOGO) {
+		if (id == LOGO_SEARCH)
+			open_search();
+		else if (id == LOGO_QUIT)
+			g_running = false;
+		else if (id >= LOGO_THEMES and id - LOGO_THEMES < g_theme_list.size())
+			apply_theme(g_theme_list[id - LOGO_THEMES], true);
+	}
+	else if (source == SRC_APP) {
+		if (id == APP_HIDE)
+			hide_client(client);
+		else if (id == APP_QUIT)
+			quit_client(client);
+	}
+	else if (source == SRC_WINDOW or source == SRC_TRAY) {
+		var c: Client* = client_of(client);
+		if (c != null and c->out.room(3))
+			c->out.begin(blaze::Events.Menu).word(owner).word(id).end();
+	}
+	else if (source == SRC_DOCK) {
+		var a: i32 = find_app(app);
+		if (id == DOCK_OPEN and a >= 0)
+			launch(cast<u32>(a));
+		else if (id == DOCK_PIN)
+			set_pinned(app, not pinned(app));
+		else if (id == DOCK_QUIT)
+			quit_app(app);
+	}
+}
+
+// The next item that can be chosen from g_pop_hover, step +1 or -1 (round).
+sub move_hover(var step: i32) {
+	var n: i32 = cast<i32>(g_pop_items.size());
+	var i: i32 = g_pop_hover;
+	for (var k: i32 = 0; k < n; k++) {
+		i = i < 0 ? (step > 0 ? 0 : n - 1) : (i + step + n) % n;
+		if (can_choose(g_pop_items[cast<u32>(i)])) {
+			g_pop_hover = i;
+			damage(g_pop_rect);
+			return;
+		}
+	}
+}
+// The bar's item from g_pop_bar, step +1 or -1, that has a menu (the logo, the program, its menus).
+sub next_bar_menu(var step: i32) -> i32 {
+	var i: i32 = g_pop_bar;
+	var n: i32 = cast<i32>(g_bar_items.size());
+	for (var k: i32 = 0; k < n; k++) {
+		i = (i + step + n) % n;
+		var kind: u32 = g_bar_items[cast<u32>(i)].kind;
+		if (kind == BAR_LOGO or kind == BAR_MENU or (kind == BAR_APP and g_bar_items[cast<u32>(i)].client != 0))
+			return i;
+	}
+	return -1;
+}
+
+// The mouse while something is open: true (it was the popup's).
+sub popup_mouse(var e: const ref std::InputEvent) -> bool {
+	if (g_popup == POP_NONE)
+		return false;
+	if (g_popup == POP_SEARCH)
+		return search_mouse(e);
+	var over_bar: bool = g_pointer_y < g_theme.bar_height;
+	var pressed: bool = e.kind == std::InputKinds.MousePressed;
+	if (g_popup == POP_MENU) {
+		var h: i32 = item_at(g_pointer_x, g_pointer_y);
+		if (h != g_pop_hover) {
+			g_pop_hover = h;
+			damage(g_pop_rect);
+		}
+		// Along the bar with a menu of it open: the one under the pointer opens.
+		if (over_bar and g_pop_bar >= 0 and not pressed) {
+			var bi: i32 = bar_hit(g_pointer_x);
+			if (bi >= 0 and bi != g_pop_bar) {
+				var kind: u32 = g_bar_items[cast<u32>(bi)].kind;
+				if (kind == BAR_LOGO or kind == BAR_MENU or (kind == BAR_APP and g_bar_items[cast<u32>(bi)].client != 0))
+					open_bar(bi);
+			}
+		}
+		if (e.kind == std::InputKinds.MouseReleased and h >= 0)
+			choose(h);
+	}
+	if (pressed and not inside(g_pop_rect, g_pointer_x, g_pointer_y)) {
+		var bi: i32 = over_bar ? bar_hit(g_pointer_x) : -1;
+		var same: bool = bi >= 0 and bi == g_pop_bar;
+		close_popup();
+		if (bi >= 0 and not same)
+			open_bar(bi);
+	}
+	else if (pressed and g_popup == POP_CALENDAR)
+		calendar_click(g_pointer_x, g_pointer_y);
+	return true;
+}
+
+// The keys while something is open: all of them are its.
+sub popup_key(var e: const ref std::InputEvent) {
+	if (g_popup == POP_SEARCH) {
+		search_key(e);
+		return;
+	}
+	if (e.kind != std::InputKinds.KeyPressed)
+		return;
+	var code: u32 = e.code;
+	if (code == std::data::KeyCodes.Escape)
+		close_popup();
+	else if (g_popup == POP_CALENDAR) {
+		if (code == std::data::KeyCodes.LeftArrow)
+			calendar_step(-1);
+		else if (code == std::data::KeyCodes.RightArrow)
+			calendar_step(1);
+	}
+	else if (code == std::data::KeyCodes.DownArrow)
+		move_hover(1);
+	else if (code == std::data::KeyCodes.UpArrow)
+		move_hover(-1);
+	else if (code == std::data::KeyCodes.Return or code == std::data::KeyCodes.KeyPadEnter)
+		choose(g_pop_hover);
+	else if ((code == std::data::KeyCodes.LeftArrow or code == std::data::KeyCodes.RightArrow) and g_pop_bar >= 0) {
+		var next: i32 = next_bar_menu(code == std::data::KeyCodes.LeftArrow ? -1 : 1);
+		if (next >= 0) {
+			open_bar(next);
+			move_hover(1);
+		}
+	}
+}
+
+// A check mark, its left at x, its middle at y.
+sub draw_check(var x: i32, var y: i32, var color: u32) {
+	g_painter.blend(true).line(x, y, x + 3, y + 3, color, 2).line(x + 3, y + 3, x + 9, y - 4, color, 2).blend(false);
+}
+sub draw_menu() {
+	var r: Rect = g_pop_rect;
+	panel(r, g_theme.menu_corner, g_theme.menu_border, g_theme.menu_color, POP_SHADOW);
+	var y: i32 = r.y + 5;
+	var lh: i32 = cast<i32>(g_font.line_height());
+	for (var i: u32 = 0; i < g_pop_items.size(); i++) {
+		var e: ref MenuEntry = g_pop_items[i];
+		var h: i32 = item_height(e);
+		if (is_separator(e))
+			g_painter.fill_rect(r.x + 10, y + 4, r.w - 20, 1, g_theme.menu_separator);
+		else {
+			var hover: bool = cast<i32>(i) == g_pop_hover and can_choose(e);
+			if (hover)
+				round_rect(r.x + 5, y, r.w - 10, h, 5, g_theme.accent);
+			var color: u32 = hover ? g_theme.accent_text : (can_choose(e) ? g_theme.menu_text : g_theme.menu_dim_text);
+			if ((e.flags & blaze::MenuFlags.Checked) != 0)
+				draw_check(r.x + 11, y + h / 2, color);
+			g_painter.text(g_font, r.x + 26, y + (h - lh) / 2, e.label, color);
+			if (not e.shortcut.empty())
+				g_painter.text(g_font, r.x + r.w - 14 - cast<i32>(g_font.width(e.shortcut)), y + (h - lh) / 2, e.shortcut, hover ? g_theme.accent_text : g_theme.menu_dim_text);
+		}
+		y += h;
+	}
+}
+
+// ---- The calendar ----
+
+var g_cal_year: i32 = 1970;
+var g_cal_month: i32 = 1;
+const CAL_CELL: i32 = 30;
+const CAL_HEAD: i32 = 64;		// the month's name and the days' names
+
+sub open_calendar(var bar_item: i32) {
+	var today: i32 = cast<i32>(std::time::unix_time() / 86400);
+	var day: i32 = 0;
+	civil_from_days(today, g_cal_year, g_cal_month, day);
+	var w: i32 = 7 * CAL_CELL + 28;
+	var h: i32 = CAL_HEAD + 6 * CAL_CELL + 14;
+	var b: ref BarItem = g_bar_items[cast<u32>(bar_item)];
+	g_pop_rect = rect(imin(b.x + b.w - w, g_width - w - 4), g_theme.bar_height + 1, w, h);
+	g_popup = POP_CALENDAR;
+	g_pop_bar = bar_item;
+	damage(popup_extent());
+	mark_bar();
+}
+sub calendar_step(var months: i32) {
+	g_cal_month += months;
+	while (g_cal_month < 1) { g_cal_month += 12; g_cal_year--; }
+	while (g_cal_month > 12) { g_cal_month -= 12; g_cal_year++; }
+	damage(g_pop_rect);
+}
+sub calendar_click(var x: i32, var y: i32) {
+	var r: Rect = g_pop_rect;
+	if (y < r.y + 36) {
+		if (x < r.x + 44)
+			calendar_step(-1);
+		else if (x >= r.x + r.w - 44)
+			calendar_step(1);
+	}
+}
+sub draw_calendar() {
+	var r: Rect = g_pop_rect;
+	panel(r, g_theme.menu_corner + 2, g_theme.menu_border, g_theme.menu_color, POP_SHADOW);
+	var title: std::String = MONTH_NAMES[cast<u32>(g_cal_month - 1)];
+	title.add(" ").add(g_cal_year);
+	var lh: i32 = cast<i32>(g_bold.line_height());
+	g_painter.text(g_bold, r.x + (r.w - cast<i32>(g_bold.width(title))) / 2, r.y + 12, title, g_theme.menu_text);
+	// < and >
+	var ay: i32 = r.y + 12 + lh / 2;
+	g_painter.fill_triangle(r.x + 22, ay - 5, r.x + 22, ay + 5, r.x + 16, ay, g_theme.menu_dim_text)
+		.fill_triangle(r.x + r.w - 22, ay - 5, r.x + r.w - 22, ay + 5, r.x + r.w - 16, ay, g_theme.menu_dim_text);
+	var gx: i32 = r.x + 14;
+	const LETTERS: string[] = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" };
+	for (var d: u32 = 0; d < 7; d++) {
+		var name: std::String = LETTERS[d];
+		g_painter.text(g_font, gx + cast<i32>(d) * CAL_CELL + (CAL_CELL - cast<i32>(g_font.width(name))) / 2, r.y + 40, name, g_theme.menu_dim_text);
+	}
+	var first: i32 = days_from_civil(g_cal_year, g_cal_month, 1);
+	var today: i32 = cast<i32>(std::time::unix_time() / 86400);
+	var column: i32 = weekday(first);
+	var row: i32 = 0;
+	var count: i32 = days_in_month(g_cal_year, g_cal_month);
+	for (var day: i32 = 1; day <= count; day++) {
+		var cx: i32 = gx + column * CAL_CELL;
+		var cy: i32 = r.y + CAL_HEAD + row * CAL_CELL;
+		var text: std::String;
+		text.add(day);
+		var color: u32 = column >= 5 ? g_theme.menu_dim_text : g_theme.menu_text;
+		if (first + day - 1 == today) {
+			g_painter.fill_ellipse(cx + 2, cy + 1, CAL_CELL - 4, CAL_CELL - 4, g_theme.accent);
+			color = g_theme.accent_text;
+		}
+		g_painter.text(g_font, cx + (CAL_CELL - cast<i32>(g_font.width(text))) / 2, cy + (CAL_CELL - 2 - cast<i32>(g_font.line_height())) / 2, text, color);
+		column++;
+		if (column == 7) {
+			column = 0;
+			row++;
+		}
+	}
+}
+
+sub draw_popup() {
+	if (g_popup == POP_MENU)
+		draw_menu();
+	else if (g_popup == POP_CALENDAR)
+		draw_calendar();
+	else if (g_popup == POP_SEARCH)
+		draw_search();
+}

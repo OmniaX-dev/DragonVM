@@ -7770,8 +7770,8 @@ while (running) {
 | `/bin/dcdemo` | What [dcurses](#dcurses) has: every widget, the themes, the mouse. `dcdemo paper` starts with another theme |
 | `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
 | `/bin/compbench` | What a graphical desktop's frames would cost on this machine: one process plays the compositor (a wallpaper, six windows with shadows and title bars, a terminal's text, a cursor, all drawn by the [GPU](#lib-gfx)) and prints the milliseconds a frame (the CPU's list, the GPU, the whole frame, at the screen rate too), then the cycles of a system call, a pipe's message and a CPU copy of a window, and the GPU's commands one at a time. `-s`: 640 x 480; `-o <file>`; `-f <frames>`. Not on a new system: `sudo arc -i compbench` |
-| `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
-| `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus. Esc closes a window |
+| `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, with a top bar (menus, a tray, the clock), a dock and a search for apps, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size, `-t <theme>` a theme; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
+| `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus; menus in the top bar (Ctrl+N a new window), an item in the tray. Esc closes a window |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 
@@ -9090,6 +9090,13 @@ install: snake/man -> /share/man/snake
 A program has a page with its name, in the section `programs`: how it's started, its options and keys, its files, its exit codes, examples. A library has a page for each part, with an entry (`@ std::fs::read_text: The whole file, as text`) for each of its names, in `library`. How a page is written is in DragonOS: `man man-format`.
 
 **A library's pages describe all of it.** The build checks each library with `man-check --cover <library.dlib>`: every public name of its interface ([`dtools dlib-interface`](#vm-dtools)), its namespaces, structs and classes, subs and methods, enums, constants and aliases, must be a page, an alias or an entry. Private members, names with `__`, constructors, operators, fields, and the constants inside a type aren't asked for. A name added to a library without its entry stops the build, with the list of those missing.
+
+**A graphical program can bring its app entry and icon,** so that [Blaze](#lib-blaze/apps-and-icons)'s dock and search have it: an `app` folder next to the `package.txt`, with `<id>.app` (`name:`, `exec:`, `icon:`, `keywords:`, `summary:` lines) and a 48 x 48 `<name>.qoi`. The build copies the folder to `<package>/app` in `bin/ds-out/release` and puts them on the test machine's disk; the package installs them:
+
+```text
+install: blazedemo/app/blazedemo.app -> /share/apps/blazedemo.app
+install: blazedemo/app/blazedemo.qoi -> /share/icons/blazedemo.qoi
+```
 
 A package can be pages and nothing else, as `dscript-doc` is (`extra/ds/docs/dscript-doc`): its description installs the folder, and with nothing to build it says `source: no`, so its binary package is its source too.
 
@@ -11960,7 +11967,7 @@ libgfx is a thin layer over [/dev/video's pixel commands](#os-ioctl/pixels): a `
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-blaze" data-group="libblaze" data-title="Windows on the desktop: Blaze">
-Blaze is DragonOS's desktop: `/bin/blaze` is the compositor and the window manager in one process, as a Wayland compositor is. It takes the [pixel mode](#lib-gfx), the keyboard and the mouse, and shows programs' windows, each with a title bar, a border and a shadow, over a wallpaper, with a bar at the top (the focused window's program and the clock) and the pointer over everything. libblaze is what a program uses to have windows there: its package (`arc -i libblaze`) has `/lib/libblaze.drl` and `.dlib`, and brings libgfx; it needs kernel 0.15.0, whose [channels and shared memory](#os-ipc) carry it all.
+Blaze is DragonOS's desktop: `/bin/blaze` is the compositor and the window manager in one process, as a Wayland compositor is. It takes the [pixel mode](#lib-gfx), the keyboard and the mouse, and shows programs' windows, each with a title bar, a border and a shadow, over a wallpaper. At the top is a bar with the focused program's menus, a tray and the clock; at the bottom, a dock of apps; Alt+Space searches for them. The look is a theme, dark unless another is chosen. libblaze is what a program uses to have windows there: its package (`arc -i libblaze`) has `/lib/libblaze.drl` and `.dlib`, and brings libgfx; it needs kernel 0.15.0, whose [channels and shared memory](#os-ipc) carry it all.
 
 ```ds
 #import("libblaze")
@@ -11986,7 +11993,7 @@ while (running) {
 
 ## The desktop
 
-`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
+`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
 
 | | |
 |---|---|
@@ -11995,15 +12002,38 @@ while (running) {
 | an edge or a corner, dragged | resizes it, if the program allows it (`WindowFlags.Resizable`): the program draws each new size |
 | the buttons, on the left | red: asks the program to close the window; yellow: minimizes it; green: maximizes it to the screen below the bar, or back. Their signs show while the pointer is over them; gray on a window that isn't focused |
 | Alt+Tab, Alt+F4 | the next window on top (a minimized one too); asks the focused one to close |
-| Ctrl+Alt+Backspace | blaze ends: its programs see the connection end, the text screen is back |
+| Alt+Space | the search |
+| Ctrl+Alt+Backspace | blaze ends (so does Quit Blaze in the logo's menu): its programs see the connection end, the text screen is back |
 
 The keys go to the focused window, the mouse to the one under it (or to the one a button was pressed in, until it's released), in the window's own coordinates. The fonts are the package font-inter's (`gfx::Font`, [smooth text](#lib-gfx/smooth-text)).
+
+**The top bar**, from the left: the logo, whose menu has the search, the themes (a click changes to one at once) and Quit Blaze; the focused window's program in bold, whose menu hides or quits it (quit asks each of its windows to close); then the window's own menus. On the right: the programs' tray items, the search and the clock, whose click opens a calendar of the month. With a menu open, the one under the pointer along the bar opens; Up, Down, Enter, Left, Right and Esc work in them.
+
+**The dock**, at the bottom in the middle, floating: the pinned apps, then after a line the other apps that have windows, with a dot under those that run. A click starts an app, brings its windows up, or minimizes them when it's the focused one; the right button has New window (or Open), Pin to the dock or Unpin, and Quit. Maximized windows stop above it.
+
+**The search** (Alt+Space or the magnifier) matches the apps' names, ids and keywords, and when the first word is a program in `/bin`, offers to run the line. Enter or a click starts the one chosen.
+
+**Themes** are files of `name: value` lines, colors (`#RRGGBB`, `#AARRGGBB`) and sizes: `/share/blaze/themes/dark.theme` and `light.theme`, and yours in `~/config/blaze/themes` first (`man blaze-theme` lists the keys). What a theme doesn't say is the dark one's. Blaze keeps the theme chosen and the dock's apps in `~/config/blaze/config`.
+
+## Apps and icons
+
+An app is a program with an entry, `/share/apps/<id>.app`:
+
+```text
+name: Blaze demo
+exec: /bin/blazedemo
+icon: blazedemo
+keywords: demo example windows test
+summary: A program with windows, to try the desktop
+```
+
+and an icon, `/share/icons/<name>.qoi`, 48 x 48 with its alpha (`dtools image icon.png name.qoi` makes one); `~/config/blaze/apps` and `~/config/blaze/icons` come first. A window belongs to the app whose id its program connected with: libblaze gives the program's file name unless `connect(name, app_id)` says another, so `/bin/notes` is the app `notes`. A program without an entry is in the dock while it has windows, with an icon made from its name's first letter. How a package brings them: [Making a repository](#arc-make).
 
 ## A program's windows
 
 | | |
 |---|---|
-| `Connection::connect(name)`, `close()`, `connected()` | To blaze, as the program `name` (the bar shows it). `NotFound`: no blaze; `NotSupported`: another version of the protocol |
+| `Connection::connect(name[, app_id])`, `close()`, `connected()` | To blaze, as the program `name` (the bar shows it) of the app `app_id` (by default its file's name). `NotFound`: no blaze; `NotSupported`: another version of the protocol |
 | `Connection::next(event, wait_ms = -1)` | The next event of any of its windows: `Ok`, `WouldBlock` (none in time), `BrokenPipe` (blaze ended). `fd()`: its channel, to [`poll`](#os-ipc) with others |
 | `screen_width()`, `screen_height()` | |
 | `Window::create(conn, title, width, height, flags = Resizable, min_width = 64, min_height = 32)` | A window of that size inside (made smaller if the screen is). It's shown, on top and focused, with its first `present()`. `TooMany`: 16 of a program, 64 in all |
@@ -12012,13 +12042,38 @@ The keys go to the focused window, the mouse to the one under it (or to the one 
 | `width()`, `height()`, `state()`, `focused()`, `id()` | As blaze last said |
 | `set_title(title)`, `set_state(state)`, `destroy()` | `WindowStates.Normal`, `Maximized`, `Minimized` |
 
-An `Event` has its `kind` (`EventKinds`) and `window`: `Configure` (a new `width`, `height`, `state`: the next `surface()` has that size), `Close` (the user asked), `Focus` (`focused`), `Key` and `Mouse` (`input`, `code`, `modifiers` as [std::read_input](#std-input)'s, `x`, `y`; `is_key(code)`, `is_text()`, `is_press(button)`, `is_release(button)`, `is_down(button)`, `wheel_steps()`), `Enter` and `Leave`, `FrameDone` (its last frame is on the screen: a program that moves things draws the next one then), `Error`.
+An `Event` has its `kind` (`EventKinds`) and `window`: `Configure` (a new `width`, `height`, `state`: the next `surface()` has that size), `Close` (the user asked), `Focus` (`focused`), `Key` and `Mouse` (`input`, `code`, `modifiers` as [std::read_input](#std-input)'s, `x`, `y`; `is_key(code)`, `is_text()`, `is_press(button)`, `is_release(button)`, `is_down(button)`, `wheel_steps()`), `Enter` and `Leave`, `FrameDone` (its last frame is on the screen: a program that moves things draws the next one then), `Error`, `Menu` and `TrayClick`.
+
+## Menus and the tray
+
+```ds
+var menu: blaze::Menu;
+menu.menu("File").item(1, "New window", "Ctrl+N").separator().item(2, "Close", "Esc");
+menu.menu("View").check(10, "The ball", true);
+win.set_menu(menu);                               // the bar shows it while the window is focused
+
+var tray: blaze::TrayItem;
+tray.create(app, "blazedemo", "3");               // an icon's name, a label
+var tray_menu: blaze::Menu;
+tray_menu.menu("").item(30, "Reset").item(31, "Quit");
+tray.set_menu(tray_menu);
+...
+if (e.kind == blaze::EventKinds.Menu)             // e.code: the item's id; e.tray: 0, or the tray item's id()
+    ...
+```
+
+| | |
+|---|---|
+| `Menu::menu(title)`, `item(id, label, shortcut = "", flags = 0)`, `check(id, label, on, shortcut = "")`, `separator()` | A menu, then its items (`MenuFlags.Disabled`, `Checked`); the shortcut is only shown. At most 8 menus of 24 items |
+| `set_checked(id, on)`, `set_enabled(id, on)`, `checked(id)`, `clear()` | Changes to the program's copy: `set_menu` again after them |
+| `Window::set_menu(menu)` | The window's menu bar (empty: none) |
+| `TrayItem::create(conn, icon, label)`, `set_icon`, `set_label`, `set_menu(menu)`, `destroy()`, `id()` | An item in the tray, 4 at most a program. Its menu is the menu's first one; without one a click is a `TrayClick` event (`code` the button) |
 
 ## How it works
 
 A window's contents are [shared memory](#os-ipc): the program makes two buffers, gives blaze their descriptors over the channel, draws a frame in one with the GPU and commits it; blaze maps them read-only and copies the committed one to the screen with the GPU. When a newer one is shown the older is the program's again (`Release`), so the program draws in one while blaze shows the other, and never more frames than the screen shows. The size is blaze's to say (`Configure`): while a window is resized, the program draws each size the pointer comes to, a frame at a time, and blaze shows the last one it has until the new one comes.
 
-The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello`, `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`; the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code). `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
+The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`; the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`. `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
 
 A program that ends without a word loses its windows; blaze goes on. One that sends what blaze refuses gets an `Error` and stays connected.
 </script>

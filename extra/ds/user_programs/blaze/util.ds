@@ -1,0 +1,88 @@
+// Small things the others use: the user's folder for blaze, names in a folder, sorting, text.
+
+// ~/config/blaze ($HOME/config/blaze; "/config/blaze" without a HOME).
+sub config_folder() -> std::String {
+	var home: std::String;
+	if (not std::env::get("HOME", home) or home.empty())
+		home = "/";
+	if (not home.endsWith("/"))
+		home.add("/");
+	home.add("config/blaze");
+	return home;
+}
+
+// The names of folder's files that end with extension (without it), added to out if not there yet.
+sub add_names(var folder: const ref std::String, var extension: string, var out: ref std::Vector<std::String>) {
+	var entries: std::Vector<std::fs::DirEntry>;
+	if (std::fs::list_dir(folder, entries) < 0)
+		return;
+	for (var i: u32 = 0; i < entries.size(); i++) {
+		var name: std::String = cast<string>(&entries[i].name[0]);
+		if (entries[i].type == std::fs::FileTypes.Directory or not name.endsWith(extension))
+			continue;
+		name.substr(0, cast<i32>(name.len() - std::strlen(extension)));
+		if (not name.empty() and out.find(name) < 0)
+			out.push(name);
+	}
+}
+
+// (A few dozen at most: an insertion sort.)
+sub sort_strings(var v: ref std::Vector<std::String>) {
+	for (var i: u32 = 1; i < v.size(); i++) {
+		var k: u32 = i;
+		while (k > 0 and v[k] < v[k - 1]) {
+			var t: std::String = v[k];
+			v[k] = v[k - 1];
+			v[k - 1] = t;
+			k--;
+		}
+	}
+}
+
+sub lower(var s: const ref std::String) -> std::String {
+	var out: std::String = s;
+	out.toLower();
+	return out;
+}
+
+// Whether text has a word (after the start, a space, '-' or '_') that starts with prefix.
+sub has_word_start(var text: const ref std::String, var prefix: const ref std::String) -> bool {
+	var bytes: const u8* = cast<const u8*>(text.c_str());
+	var start: i32 = text.indexOf(prefix.c_str());
+	while (start >= 0) {
+		if (start == 0 or bytes[start - 1] == ' ' or bytes[start - 1] == '-' or bytes[start - 1] == '_')
+			return true;
+		start = text.indexOf(prefix.c_str(), cast<u32>(start) + 1);
+	}
+	return false;
+}
+
+// ---- Dates (UTC) ----
+
+// The day number (days since 1970-01-01) of a civil date (Howard Hinnant's days_from_civil).
+sub days_from_civil(var year: i32, var month: i32, var day: i32) -> i32 {
+	var y: i32 = month <= 2 ? year - 1 : year;
+	var era: i32 = (y >= 0 ? y : y - 399) / 400;
+	var yoe: i32 = y - era * 400;
+	var mp: i32 = month > 2 ? month - 3 : month + 9;
+	var doy: i32 = (153 * mp + 2) / 5 + day - 1;
+	var doe: i32 = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return era * 146097 + doe - 719468;
+}
+// And back.
+sub civil_from_days(var days: i32, var year: ref i32, var month: ref i32, var day: ref i32) {
+	var z: i32 = days + 719468;
+	var era: i32 = (z >= 0 ? z : z - 146096) / 146097;
+	var doe: i32 = z - era * 146097;
+	var yoe: i32 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	var doy: i32 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	var mp: i32 = (5 * doy + 2) / 153;
+	day = doy - (153 * mp + 2) / 5 + 1;
+	month = mp < 10 ? mp + 3 : mp - 9;
+	year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+}
+// 0 Monday .. 6 Sunday (1970-01-01 was a Thursday).
+inline sub weekday(var days: i32) -> i32 { return ((days % 7) + 7 + 3) % 7; }
+sub days_in_month(var year: i32, var month: i32) -> i32 {
+	return month == 12 ? 31 : days_from_civil(year, month + 1, 1) - days_from_civil(year, month, 1);
+}

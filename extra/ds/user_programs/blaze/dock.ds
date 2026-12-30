@@ -1,0 +1,224 @@
+// The dock: a panel at the bottom, in the middle, with the pinned apps (the settings' order) and then
+// the other apps that have windows, after a line. A dot under an app that runs (the focused one's
+// longer, a dim one while it starts). A click starts an app, brings its windows up, or hides them
+// when it's the focused one; the right button, its menu.
+struct DockItem {
+	var id: std::String;		// the app's id (a client's app)
+	var name: std::String;
+	var app: i32 = -1;			// its entry in g_apps (-1: a program without one)
+	var pinned: bool = false;
+	var running: bool = false;	// it has a window shown or minimized
+	var starting: bool = false;
+	var x: i32 = 0;				// its icon's left
+};
+var g_dock: std::Vector<DockItem>;
+var g_dock_dirty: bool = true;
+var g_dock_rect: Rect;				// the panel (w 0: no dock)
+var g_dock_separator: i32 = -1;	// the line's x (-1: none)
+var g_dock_hover: i32 = -1;		// the item under the pointer
+
+inline sub mark_dock() { g_dock_dirty = true; }
+sub dock_extent() -> Rect {
+	if (g_dock_rect.w == 0)
+		return g_dock_rect;
+	return panel_extent(g_dock_rect, 10);
+}
+// How much of the screen's bottom the dock keeps from maximized windows.
+sub dock_reserve() -> i32 { return g_dock_rect.w == 0 ? 0 : g_height - g_dock_rect.y; }
+
+// Whether a client of app id has a window (mapped).
+sub app_running(var id: const ref std::String) -> bool {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (not w.mapped)
+			continue;
+		var c: Client* = client_of(w.client);
+		if (c != null and c->app == id)
+			return true;
+	}
+	return false;
+}
+sub add_dock_item(var id: const ref std::String, var name: const ref std::String, var is_pinned: bool) {
+	for (var i: u32 = 0; i < g_dock.size(); i++)
+		if (g_dock[i].id == id)
+			return;
+	var d: DockItem;
+	d.id = id;
+	d.app = find_app(id);
+	if (d.app >= 0)
+		d.name = g_apps[cast<u32>(d.app)].name;
+	else
+		d.name = name;
+	d.pinned = is_pinned;
+	d.running = app_running(id);
+	d.starting = not d.running and starting(id);
+	g_dock.push(d);
+}
+
+// The dock made again from the apps and the windows, if something changed.
+sub update_dock() {
+	if (not g_dock_dirty)
+		return;
+	g_dock_dirty = false;
+	var old: Rect = dock_extent();
+	var old_reserve: i32 = dock_reserve();
+	g_dock.clear();
+	for (var i: u32 = 0; i < g_pinned.size(); i++)
+		if (find_app(g_pinned[i]) >= 0 or app_running(g_pinned[i]))
+			add_dock_item(g_pinned[i], g_pinned[i], true);
+	var pinned_count: u32 = g_dock.size();
+	for (var c: u32 = 0; c < g_clients.size(); c++) {
+		var client: ref Client = *g_clients[c].get();
+		if (not client.app.empty() and app_running(client.app))
+			add_dock_item(client.app, client.name, false);
+	}
+	for (var i: u32 = 0; i < g_launches.size(); i++)
+		add_dock_item(g_launches[i].id, g_launches[i].id, false);
+	var n: i32 = cast<i32>(g_dock.size());
+	if (n == 0) {
+		g_dock_rect = rect(0, g_height, 0, 0);
+		g_dock_separator = -1;
+	}
+	else {
+		var icon_size: i32 = g_theme.dock_icon;
+		var gap: i32 = g_theme.dock_gap;
+		var pad: i32 = g_theme.dock_padding;
+		var separator: bool = pinned_count > 0 and cast<i32>(pinned_count) < n;
+		var w: i32 = n * icon_size + (n - 1) * gap + 2 * pad + (separator ? gap + 1 : 0);
+		var h: i32 = icon_size + 2 * pad;
+		g_dock_rect = rect((g_width - w) / 2, g_height - g_theme.dock_margin - h, w, h);
+		var x: i32 = g_dock_rect.x + pad;
+		g_dock_separator = -1;
+		for (var i: u32 = 0; i < g_dock.size(); i++) {
+			if (separator and i == pinned_count) {
+				g_dock_separator = x - gap / 2 + (gap + 1) / 2;
+				x += gap + 1;
+			}
+			g_dock[i].x = x;
+			x += icon_size + gap;
+		}
+	}
+	if (g_dock_hover >= cast<i32>(g_dock.size()))
+		g_dock_hover = -1;
+	damage(old);
+	damage(dock_extent());
+	damage(tooltip_extent());
+	if (dock_reserve() != old_reserve)
+		fit_maximized();
+}
+
+// The dock's item at x, y: its index, -2 the panel between them, -1 not the dock.
+sub dock_hit(var x: i32, var y: i32) -> i32 {
+	if (g_dock_rect.w == 0 or not inside(g_dock_rect, x, y))
+		return -1;
+	var s: i32 = g_theme.dock_icon;
+	for (var i: u32 = 0; i < g_dock.size(); i++)
+		if (x >= g_dock[i].x - g_theme.dock_gap / 2 and x < g_dock[i].x + s + g_theme.dock_gap / 2)
+			return cast<i32>(i);
+	return -2;
+}
+sub set_dock_hover(var i: i32) {
+	if (i == g_dock_hover)
+		return;
+	damage(tooltip_extent());
+	if (g_dock_hover >= 0)
+		damage(dock_extent());
+	g_dock_hover = i;
+	if (i >= 0)
+		damage(dock_extent());
+	damage(tooltip_extent());
+}
+
+// The focused window's app ("": none).
+sub focused_app() -> std::String {
+	var out: std::String;
+	var c: Client* = focused_client();
+	if (c != null)
+		out = c->app;
+	return out;
+}
+
+sub dock_click(var i: u32, var button: u32) {
+	var d: DockItem = g_dock[i];
+	if (button == std::MouseButtons.Right) {
+		open_dock_menu(i, d.x + g_theme.dock_icon / 2, g_dock_rect.y);
+		return;
+	}
+	if (button != std::MouseButtons.Left)
+		return;
+	if (not d.running) {
+		if (d.app >= 0 and not d.starting)
+			launch(cast<u32>(d.app));
+		return;
+	}
+	if (focused_app() == d.id)
+		hide_app(d.id);
+	else
+		show_app(d.id);
+}
+
+sub draw_dock() {
+	if (g_dock_rect.w == 0)
+		return;
+	var r: Rect = g_dock_rect;
+	var corner: i32 = imin(g_theme.dock_corner, r.h / 2);
+	g_painter.blend(true);
+	var layers: i32 = 3;
+	for (var k: i32 = layers; k >= 1; k--) {
+		var e: i32 = 8 * k / layers;
+		round_rect(r.x - e, r.y - e + 4, r.w + 2 * e, r.h + 2 * e, corner + e, ((g_theme.shadow >> 24) / cast<u32>(layers + 2)) << 24);
+	}
+	round_rect(r.x, r.y, r.w, r.h, corner, g_theme.dock_color);
+	g_painter.fill_rect(r.x + corner, r.y, r.w - 2 * corner, 1, g_theme.dock_border);
+	var s: i32 = g_theme.dock_icon;
+	var y: i32 = r.y + g_theme.dock_padding;
+	if (g_dock_separator >= 0)
+		g_painter.fill_rect(g_dock_separator, y + s / 6, 1, s - s / 3, g_theme.dock_separator);
+	var focused: std::String = focused_app();
+	for (var i: u32 = 0; i < g_dock.size(); i++) {
+		var d: ref DockItem = g_dock[i];
+		if (cast<i32>(i) == g_dock_hover)
+			round_rect(d.x - 4, y - 4, s + 8, s + 8, 10, g_theme.dock_hover);
+		var image: ref gfx::Surface = app_icon(d.id);
+		if (cast<i32>(image.width()) == s and cast<i32>(image.height()) == s)
+			g_painter.draw(image, d.x, y, gfx::BlitMode.Alpha);
+		else
+			g_painter.draw_scaled(image, d.x, y, s, s, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+		var dot_y: i32 = r.y + r.h - 5;
+		if (d.running and d.id == focused)
+			round_rect(d.x + s / 2 - 7, dot_y, 14, 3, 1, g_theme.accent);
+		else if (d.running)
+			round_rect(d.x + s / 2 - 2, dot_y - 1, 4, 4, 2, g_theme.dock_indicator);
+		else if (d.starting)
+			round_rect(d.x + s / 2 - 2, dot_y - 1, 4, 4, 2, (g_theme.dock_indicator & 0xFFFFFF) | 0x60000000);
+	}
+	g_painter.blend(false);
+}
+
+// The name over the dock's item under the pointer.
+sub tooltip_rect() -> Rect {
+	if (g_dock_hover < 0 or g_popup != POP_NONE or cast<u32>(g_dock_hover) >= g_dock.size())
+		return rect(0, 0, 0, 0);
+	var d: ref DockItem = g_dock[cast<u32>(g_dock_hover)];
+	var w: i32 = cast<i32>(g_font.width(d.name)) + 20;
+	var h: i32 = cast<i32>(g_font.line_height()) + 10;
+	var x: i32 = imax(4, imin(d.x + g_theme.dock_icon / 2 - w / 2, g_width - w - 4));
+	return rect(x, g_dock_rect.y - h - 8, w, h);
+}
+sub tooltip_extent() -> Rect {
+	var r: Rect = tooltip_rect();
+	if (r.w == 0)
+		return r;
+	return panel_extent(r, 6);
+}
+sub draw_tooltip() {
+	var r: Rect = tooltip_rect();
+	if (r.w == 0)
+		return;
+	var d: ref DockItem = g_dock[cast<u32>(g_dock_hover)];
+	g_painter.blend(true);
+	round_rect(r.x, r.y + 2, r.w, r.h, 7, 0x30000000);
+	round_rect(r.x, r.y, r.w, r.h, 7, g_theme.tooltip_color);
+	g_painter.blend(false);
+	g_painter.text(g_font, r.x + 10, r.y + 5, d.name, g_theme.tooltip_text);
+}

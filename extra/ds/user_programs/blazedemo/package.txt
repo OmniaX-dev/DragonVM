@@ -2,8 +2,10 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: blazedemo
-version: 0.1.0-1
+version: 0.2.0-1
 summary: A program with windows on Blaze, to try the desktop: a button, a line of text, a moving ball
-depends: libcore >= 0.13, libstd >= 0.15, libgfx >= 0.4, libblaze >= 0.1, font-inter, kernel >= 0.15
+depends: libcore >= 0.13, libstd >= 0.15, libgfx >= 0.4, libblaze >= 0.2, font-inter, kernel >= 0.15
 install: programs/blazedemo.drx -> /bin/blazedemo
+install: blazedemo/app/blazedemo.app -> /share/apps/blazedemo.app
+install: blazedemo/app/blazedemo.qoi -> /share/icons/blazedemo.qoi
 install: blazedemo/man -> /share/man/blazedemo

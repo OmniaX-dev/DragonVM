@@ -2,12 +2,16 @@ p	blaze-protocol	blaze-protocol.man		library	What a Blaze client and the composi
 a	blaze-records	blaze-protocol.man		library	What a Blaze client and the compositor say: requests, events, the records of a channel message
 e	blaze::Requests	blaze-protocol.man	blaze::Requests	library	From a client to the compositor
 e	blaze::Events	blaze-protocol.man	blaze::Events	library	From the compositor to a client
-e	blaze::ProtocolVersion	blaze-protocol.man	blaze::ProtocolVersion	library	The protocol's version, 1
+e	blaze::ProtocolVersion	blaze-protocol.man	blaze::ProtocolVersion	library	The protocol's version, 2
+e	blaze::TrayOwner	blaze-protocol.man	blaze::TrayOwner	library	A menu's owner that is a tray item
 e	blaze::MaxTitle	blaze-protocol.man	blaze::MaxTitle	library	Limits
 e	blaze::MaxAppName	blaze-protocol.man	blaze::MaxAppName	library	A program's name, 31 bytes at most
 e	blaze::MaxDamage	blaze-protocol.man	blaze::MaxDamage	library	A commit's rectangles, 16 at most
 e	blaze::MaxRecordWords	blaze-protocol.man	blaze::MaxRecordWords	library	A record's words, 256 at most
 e	blaze::BufferSlots	blaze-protocol.man	blaze::BufferSlots	library	A window's buffers, 2
+e	blaze::MaxMenus	blaze-protocol.man	blaze::MaxMenus	library	A menu bar's menus, 8 at most
+e	blaze::MaxMenuItems	blaze-protocol.man	blaze::MaxMenuItems	library	A menu's items, 24 at most
+e	blaze::MaxTrayItems	blaze-protocol.man	blaze::MaxTrayItems	library	A client's tray items, 4 at most
 e	blaze::Message	blaze-protocol.man	blaze::Message	library	A channel message being written
 e	blaze::Message::begin	blaze-protocol.man	blaze::Message::begin	library	A record of a kind
 e	blaze::Message::word	blaze-protocol.man	blaze::Message::word	library	A word of the record
@@ -26,6 +30,7 @@ e	blaze::Record	blaze-protocol.man	blaze::Record	library	A record read
 e	blaze::Record::word	blaze-protocol.man	blaze::Record::word	library	A field
 e	blaze::Record::signed	blaze-protocol.man	blaze::Record::signed	library	A field with a sign
 e	blaze::Record::text	blaze-protocol.man	blaze::Record::text	library	A text field
+e	blaze::Record::after_text	blaze-protocol.man	blaze::Record::after_text	library	The field after a text
 h	The protocol	blaze-protocol.man	the-protocol	library	What a Blaze client and the compositor say: requests, events, the records of a channel message
 h	Writing and reading records	blaze-protocol.man	writing-and-reading-records	library	What a Blaze client and the compositor say: requests, events, the records of a channel message
 p	libblaze	libblaze.man		library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
@@ -63,7 +68,29 @@ e	blaze::Event::is_press	libblaze.man	blaze::Event::is_press	library	A button pr
 e	blaze::Event::is_release	libblaze.man	blaze::Event::is_release	library	A button released
 e	blaze::Event::is_text	libblaze.man	blaze::Event::is_text	library	A character typed
 e	blaze::Event::is_key	libblaze.man	blaze::Event::is_key	library	A key pressed
+e	blaze::Menu	libblaze.man	blaze::Menu	library	Menus, as a program makes them
+e	blaze::Menu::menu	libblaze.man	blaze::Menu::menu	library	A menu begun
+e	blaze::Menu::item	libblaze.man	blaze::Menu::item	library	An item
+e	blaze::Menu::check	libblaze.man	blaze::Menu::check	library	An item with a check mark
+e	blaze::Menu::separator	libblaze.man	blaze::Menu::separator	library	A line between items
+e	blaze::Menu::set_checked	libblaze.man	blaze::Menu::set_checked	library	An item checked or not
+e	blaze::Menu::set_enabled	libblaze.man	blaze::Menu::set_enabled	library	An item that can be chosen or not
+e	blaze::Menu::checked	libblaze.man	blaze::Menu::checked	library	Whether an item is checked
+e	blaze::Menu::clear	libblaze.man	blaze::Menu::clear	library	No menus
+e	blaze::MenuEntry	libblaze.man	blaze::MenuEntry	library	A Menu's entry
+e	blaze::MenuFlags	libblaze.man	blaze::MenuFlags	library	How an item is
+e	blaze::Window::set_menu	libblaze.man	blaze::Window::set_menu	library	The window's menu bar
+e	blaze::TrayItem	libblaze.man	blaze::TrayItem	library	An item in the top bar's tray
+e	blaze::TrayItem::create	libblaze.man	blaze::TrayItem::create	library	The item in the tray
+e	blaze::TrayItem::destroy	libblaze.man	blaze::TrayItem::destroy	library	The item gone
+e	blaze::TrayItem::valid	libblaze.man	blaze::TrayItem::valid	library	Whether it is in the tray
+e	blaze::TrayItem::id	libblaze.man	blaze::TrayItem::id	library	Its number, in events
+e	blaze::TrayItem::set_label	libblaze.man	blaze::TrayItem::set_label	library	Another label
+e	blaze::TrayItem::set_icon	libblaze.man	blaze::TrayItem::set_icon	library	Another icon
+e	blaze::TrayItem::set_menu	libblaze.man	blaze::TrayItem::set_menu	library	Its menu
+e	blaze::program_name	libblaze.man	blaze::program_name	library	A process's program
 h	libblaze	libblaze.man	libblaze	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
 h	Connection	libblaze.man	connection	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
 h	Windows	libblaze.man	windows	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
 h	Events	libblaze.man	events	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events
+h	Menus and the tray	libblaze.man	menus-and-the-tray	library	Programs with windows on Blaze, DragonOS's desktop: the connection, windows, their buffers, events

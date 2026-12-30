@@ -1,0 +1,217 @@
+// The search (Alt+Space, or the magnifier in the bar): a line to type in, in the middle of the
+// screen, and the apps that match it, the best first: a name that starts with it, then a word of the
+// name, the keywords or the id, then the text anywhere in them. Empty: all the apps. When the first
+// word is a program in /bin, the last result runs the line. Enter starts the chosen one, Up and Down
+// choose, Esc closes.
+const SEARCH_ROWS: u32 = 7;
+const SEARCH_FIELD: i32 = 54;
+const SEARCH_ROW: i32 = 46;
+const RUN_ROW: i32 = -1;			// a result that is the typed line
+
+var g_query: std::String;
+var g_results: std::Vector<i32>;	// apps (g_apps), or RUN_ROW
+var g_selected: i32 = 0;
+
+sub search_rect() -> Rect {
+	var w: i32 = imin(g_theme.search_width, g_width - 40);
+	var rows: i32 = cast<i32>(g_results.size());
+	var h: i32 = SEARCH_FIELD + (rows > 0 ? rows * SEARCH_ROW + 12 : 0);
+	return rect((g_width - w) / 2, imax(g_theme.bar_height + 20, g_height / 5), w, h);
+}
+
+sub open_search() {
+	close_popup();
+	load_apps();
+	g_query.clear();
+	g_popup = POP_SEARCH;
+	update_results();
+}
+
+// How well app a matches q (lower case): 0 not at all.
+sub score(var a: const ref App, var q: const ref std::String) -> u32 {
+	var name: std::String = lower(a.name);
+	if (name.startsWith(q.c_str()))
+		return 3;
+	if (has_word_start(name, q) or has_word_start(a.keywords, q))
+		return 2;
+	if (a.keywords.indexOf(q.c_str()) >= 0)
+		return 1;
+	return 0;
+}
+
+sub update_results() {
+	damage(popup_extent());
+	g_results.clear();
+	var q: std::String = lower(g_query);
+	q.trim();
+	var scores: std::Vector<u32>;
+	for (var i: u32 = 0; i < g_apps.size(); i++) {
+		var s: u32 = q.empty() ? 1 : score(g_apps[i], q);
+		if (s == 0)
+			continue;
+		// Kept in order: the best first, then by name (g_apps is).
+		var at: u32 = g_results.size();
+		while (at > 0 and scores[at - 1] < s)
+			at--;
+		g_results.insert(at, cast<i32>(i));
+		scores.insert(at, s);
+	}
+	while (g_results.size() > SEARCH_ROWS)
+		g_results.erase(g_results.size() - 1);
+	// The line as a command: its first word is a program.
+	if (not q.empty()) {
+		var first: std::String = g_query;
+		first.trim();
+		var space: i32 = first.indexOf(' ');
+		if (space > 0)
+			first.substr(0, space);
+		var path: std::String = "/bin/";
+		path.add(first.c_str());
+		if (first.indexOf('/') < 0 and std::fs::is_file(path)) {
+			if (g_results.size() == SEARCH_ROWS)
+				g_results.erase(g_results.size() - 1);
+			g_results.push(RUN_ROW);
+		}
+	}
+	g_selected = 0;
+	g_pop_rect = search_rect();
+	damage(popup_extent());
+}
+
+// The chosen result started, and the search closed.
+sub activate(var i: i32) {
+	if (i < 0 or cast<u32>(i) >= g_results.size())
+		return;
+	var what: i32 = g_results[cast<u32>(i)];
+	var line: std::String = g_query;
+	line.trim();
+	close_popup();
+	if (what == RUN_ROW) {
+		var none: std::String;
+		run_command(line, none);
+	}
+	else {
+		// One that runs: its windows up; else started.
+		var id: std::String = g_apps[cast<u32>(what)].id;
+		if (app_running(id))
+			show_app(id);
+		else
+			launch(cast<u32>(what));
+	}
+}
+
+sub search_key(var e: const ref std::InputEvent) {
+	if (e.kind == std::InputKinds.Text) {
+		if (e.code >= 32 and e.code < 256 and e.code != 127 and g_query.len() < 60 and not e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt)) {
+			g_query.addChar(cast<u8>(e.code));
+			update_results();
+		}
+		return;
+	}
+	if (e.kind != std::InputKinds.KeyPressed)
+		return;
+	var code: u32 = e.code;
+	var n: i32 = cast<i32>(g_results.size());
+	if (code == std::data::KeyCodes.Escape)
+		close_popup();
+	else if (code == std::data::KeyCodes.Return or code == std::data::KeyCodes.KeyPadEnter)
+		activate(g_selected);
+	else if (code == std::data::KeyCodes.Backspace) {
+		if (g_query.len() > 0) {
+			g_query.substr(0, cast<i32>(g_query.len()) - 1);
+			update_results();
+		}
+	}
+	else if ((code == std::data::KeyCodes.DownArrow or code == std::data::KeyCodes.Tab) and n > 0) {
+		g_selected = (g_selected + 1) % n;
+		damage(g_pop_rect);
+	}
+	else if (code == std::data::KeyCodes.UpArrow and n > 0) {
+		g_selected = (g_selected + n - 1) % n;
+		damage(g_pop_rect);
+	}
+}
+
+// The result row at x, y (-1: none).
+sub result_at(var x: i32, var y: i32) -> i32 {
+	var r: Rect = g_pop_rect;
+	if (not inside(r, x, y) or y < r.y + SEARCH_FIELD + 6)
+		return -1;
+	var i: i32 = (y - r.y - SEARCH_FIELD - 6) / SEARCH_ROW;
+	return i < cast<i32>(g_results.size()) ? i : -1;
+}
+sub search_mouse(var e: const ref std::InputEvent) -> bool {
+	var i: i32 = result_at(g_pointer_x, g_pointer_y);
+	if (e.kind == std::InputKinds.MouseMoved and i >= 0 and i != g_selected) {
+		g_selected = i;
+		damage(g_pop_rect);
+	}
+	if (e.kind == std::InputKinds.MousePressed) {
+		if (i >= 0)
+			activate(i);
+		else if (not inside(g_pop_rect, g_pointer_x, g_pointer_y))
+			close_popup();
+	}
+	return true;
+}
+
+sub draw_search() {
+	var r: Rect = g_pop_rect;
+	panel(r, g_theme.search_corner, g_theme.search_border, g_theme.search_color, 14);
+	// The line.
+	draw_magnifier(r.x + 30, r.y + SEARCH_FIELD / 2, g_theme.search_dim_text, 18);
+	var tx: i32 = r.x + 52;
+	var ty: i32 = r.y + (SEARCH_FIELD - cast<i32>(g_large.line_height())) / 2;
+	if (g_query.empty()) {
+		var hint: std::String = "Search apps";
+		g_painter.text(g_large, tx, ty, hint, g_theme.search_dim_text);
+	}
+	else
+		g_painter.text(g_large, tx, ty, g_query, g_theme.search_text);
+	var caret: i32 = tx + cast<i32>(g_large.width(g_query)) + 1;
+	g_painter.fill_rect(caret, ty + 2, 2, cast<i32>(g_large.line_height()) - 4, g_theme.accent);
+	if (g_results.empty())
+		return;
+	g_painter.fill_rect(r.x + 1, r.y + SEARCH_FIELD, r.w - 2, 1, g_theme.search_border);
+	// The results.
+	var y: i32 = r.y + SEARCH_FIELD + 6;
+	for (var i: u32 = 0; i < g_results.size(); i++) {
+		var selected: bool = cast<i32>(i) == g_selected;
+		if (selected)
+			round_rect(r.x + 6, y, r.w - 12, SEARCH_ROW, 8, g_theme.accent);
+		var what: i32 = g_results[i];
+		var name: std::String;
+		var summary: std::String;
+		if (what == RUN_ROW) {
+			name = "Run \"";
+			var line: std::String = g_query;
+			line.trim();
+			name.add(line.c_str()).add("\"");
+			summary = "A program in /bin";
+		}
+		else {
+			name = g_apps[cast<u32>(what)].name;
+			summary = g_apps[cast<u32>(what)].summary;
+		}
+		var icon_name: std::String = "run";
+		if (what != RUN_ROW)
+			icon_name = g_apps[cast<u32>(what)].icon;
+		g_painter.draw_scaled(icon(icon_name), r.x + 16, y + 7, 32, 32, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+		var text_color: u32 = selected ? g_theme.accent_text : g_theme.search_text;
+		var dim_color: u32 = selected ? (g_theme.accent_text & 0xFFFFFF) | 0xC0000000 : g_theme.search_dim_text;
+		var nx: i32 = r.x + 60;
+		if (summary.empty())
+			g_painter.text(g_medium_bold, nx, y + (SEARCH_ROW - cast<i32>(g_medium_bold.line_height())) / 2, name, text_color);
+		else {
+			g_painter.text(g_medium_bold, nx, y + 5, name, text_color);
+			var room: i32 = r.x + r.w - 16 - nx;
+			if (cast<i32>(g_font.width(summary)) > room) {
+				var n: u32 = g_font.fit(summary, cast<u32>(imax(room - cast<i32>(g_font.width("...")), 0)));
+				summary.substr(0, cast<i32>(n));
+				summary.add("...");
+			}
+			g_painter.text(g_font, nx, y + 6 + cast<i32>(g_medium_bold.line_height()), summary, dim_color);
+		}
+		y += SEARCH_ROW;
+	}
+}

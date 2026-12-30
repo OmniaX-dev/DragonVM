@@ -6,17 +6,21 @@
 // in bytes, then its bytes in words. A record that takes a descriptor (AddBuffer) takes the message's
 // next one. Both ends are DragonOS programs, so the words are as the machine keeps them (big-endian).
 namespace blaze {
-	const ProtocolVersion: u32 = 1;
+	const ProtocolVersion: u32 = 2;
 	const ServiceName: string = "blaze";
 	const MaxTitle: u32 = 63;				// a window's title, in bytes
 	const MaxAppName: u32 = 31;
 	const MaxDamage: u32 = 16;				// rectangles in a Commit
 	const MaxRecordWords: u32 = 256;
 	const BufferSlots: u32 = 2;				// a window's buffers at most (shown, and drawn in)
+	const MaxMenus: u32 = 8;				// a menu bar's menus
+	const MaxMenuItems: u32 = 24;			// a menu's items (separators too)
+	const MaxTrayItems: u32 = 4;			// a client's
+	const TrayOwner: u32 = 0x80000000;		// a menu's owner with this bit: a tray item (else a window)
 
 	// From a client to the compositor.
 	const Requests: struct {
-		var Hello: u32 = 1;				// version, then the program's name (a text)
+		var Hello: u32 = 1;				// version, pid, then the program's name and its app id (texts: the file name of /share/apps/<id>.app)
 		var CreateWindow: u32 = 2;		// window, width, height, flags (WindowFlags), min width, min height, then the title
 		var DestroyWindow: u32 = 3;		// window
 		var SetTitle: u32 = 4;			// window, then the title
@@ -24,6 +28,12 @@ namespace blaze {
 		var RemoveBuffer: u32 = 6;		// window, slot
 		var Commit: u32 = 7;			// window, slot, count, then count rectangles x, y, w, h (count 0: all of it)
 		var SetState: u32 = 8;			// window, state (WindowStates)
+		var MenuClear: u32 = 9;			// owner (a window, or TrayOwner | a tray item): its menus emptied
+		var MenuAdd: u32 = 10;			// owner, then the title: a menu after the others
+		var MenuItem: u32 = 11;			// owner, id, flags (MenuFlags), then the label and the shortcut shown: an item at the end of the last menu
+		var MenuShow: u32 = 12;			// owner: the menus written are complete (the bar shows them)
+		var TrayAdd: u32 = 13;			// item, then the icon's name (/share/icons/<name>.qoi) and a label: a tray item, or the item changed
+		var TrayRemove: u32 = 14;		// item
 	};
 	// From the compositor to a client.
 	const Events: struct {
@@ -38,6 +48,13 @@ namespace blaze {
 		var Leave: u32 = 109;			// window
 		var Close: u32 = 110;			// window: the user asked it to close
 		var Error: u32 = 111;			// request, window, error (std::SystemErrors)
+		var Menu: u32 = 112;			// owner, id: the user chose that item
+		var TrayClick: u32 = 113;		// item, button: a click on a tray item without a menu
+	};
+	const MenuFlags: struct {
+		var Separator: u32 = 1;			// a line between items (no label)
+		var Disabled: u32 = 2;			// shown dim, can't be chosen
+		var Checked: u32 = 4;			// a check mark before it
 	};
 	const WindowFlags: struct {
 		var Resizable: u32 = 1;
@@ -113,6 +130,8 @@ namespace blaze {
 
 		readonly inline sub word(var i: u32) -> u32 { return i < this->count ? this->words[i] : 0; }
 		readonly inline sub signed(var i: u32) -> i32 { return cast<i32>(this->word(i)); }
+		// The field after the text at field i (the next one's).
+		readonly inline sub after_text(var i: u32) -> u32 { return i >= this->count ? this->count : i + 1 + (this->words[i] + 3) / 4; }
 		// The text whose length is field i (empty if it goes past the record).
 		readonly sub text(var i: u32) -> std::String {
 			var out: std::String;

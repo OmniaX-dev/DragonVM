@@ -1,15 +1,23 @@
-// The look: every color and size the compositor draws with, in one place (a theme file can fill it
-// later). The default is dark.
+// The look: every color and size blaze draws with. The defaults are the dark theme; a theme file
+// (/share/blaze/themes/<name>.theme, or ~/config/blaze/themes/<name>.theme first) sets some of them:
+//     # a comment
+//     accent: #3D7BFD              (a color: #RRGGBB, or #AARRGGBB with its alpha)
+//     bar_height: 26               (a size, in pixels)
+//     wallpaper: /share/x.qoi      (a picture, stretched to the screen; else the gradient)
 struct Theme {
 	// The desktop
 	var wallpaper_top: u32 = 0xFF1B2440;
 	var wallpaper_bottom: u32 = 0xFF3A1F3D;
+	var wallpaper_glow: u32 = 0x0C5A3A8C;		// a soft light at the top right (alpha 0: none)
+	var accent: u32 = 0xFF3D7BFD;				// what is chosen: a menu's item, the search's result, today
+	var accent_text: u32 = 0xFFFFFFFF;
 	// The top bar
 	var bar_height: i32 = 26;
 	var bar_color: u32 = 0xD8161618;			// over the wallpaper
 	var bar_line: u32 = 0x30FFFFFF;
 	var bar_text: u32 = 0xFFE8E8EA;
 	var bar_dim_text: u32 = 0xFFB0B0B6;
+	var bar_open: u32 = 0x30FFFFFF;				// behind the title of the menu that is open
 	var logo_outer: u32 = 0xFFFF6B2C;
 	var logo_inner: u32 = 0xFFFFC34D;
 	// Windows
@@ -35,7 +43,196 @@ struct Theme {
 	var zoom_color: u32 = 0xFF28C840;
 	var button_inactive: u32 = 0xFF4C4C52;
 	var button_mark: u32 = 0xA0000000;			// the signs on them while the pointer is over them
+	// Menus (the bar's, the tray's, the dock's) and the calendar
+	var menu_color: u32 = 0xF6252529;
+	var menu_border: u32 = 0xFF44444B;
+	var menu_text: u32 = 0xFFE8E8EA;
+	var menu_dim_text: u32 = 0xFF7E7E86;		// shortcuts, what can't be chosen
+	var menu_separator: u32 = 0xFF3C3C42;
+	var menu_corner: i32 = 8;
+	var menu_item_height: i32 = 24;
+	// The dock
+	var dock_icon: i32 = 48;
+	var dock_padding: i32 = 7;					// around the icons, inside the panel
+	var dock_gap: i32 = 8;						// between two icons
+	var dock_margin: i32 = 6;					// below the panel
+	var dock_corner: i32 = 16;
+	var dock_color: u32 = 0xC0202024;
+	var dock_border: u32 = 0x28FFFFFF;
+	var dock_hover: u32 = 0x24FFFFFF;
+	var dock_indicator: u32 = 0xFFB8B8C0;		// under an app that runs
+	var dock_separator: u32 = 0x40FFFFFF;		// between the pinned apps and the others
+	// Tooltips
+	var tooltip_color: u32 = 0xF0303035;
+	var tooltip_text: u32 = 0xFFEDEDEF;
+	// The search
+	var search_width: i32 = 580;
+	var search_color: u32 = 0xF4202024;
+	var search_border: u32 = 0xFF48484F;
+	var search_text: u32 = 0xFFF0F0F2;
+	var search_dim_text: u32 = 0xFF8A8A92;
+	var search_corner: i32 = 14;
 	// The pointer
 	var cursor_fill: u32 = 0xFFFFFFFF;
 	var cursor_edge: u32 = 0xFF000000;
 };
+
+var g_theme: Theme;
+var g_theme_name: std::String = "dark";
+var g_wallpaper_path: std::String;			// the theme's picture ("": its gradient)
+const THEMES_FOLDER: string = "/share/blaze/themes";
+
+// The color field of that name (null: there is none).
+sub theme_color(var t: ref Theme, var name: const ref std::String) -> u32* {
+	if (name == "wallpaper_top") return &t.wallpaper_top;
+	if (name == "wallpaper_bottom") return &t.wallpaper_bottom;
+	if (name == "wallpaper_glow") return &t.wallpaper_glow;
+	if (name == "accent") return &t.accent;
+	if (name == "accent_text") return &t.accent_text;
+	if (name == "bar_color") return &t.bar_color;
+	if (name == "bar_line") return &t.bar_line;
+	if (name == "bar_text") return &t.bar_text;
+	if (name == "bar_dim_text") return &t.bar_dim_text;
+	if (name == "bar_open") return &t.bar_open;
+	if (name == "logo_outer") return &t.logo_outer;
+	if (name == "logo_inner") return &t.logo_inner;
+	if (name == "title_active") return &t.title_active;
+	if (name == "title_inactive") return &t.title_inactive;
+	if (name == "title_text") return &t.title_text;
+	if (name == "title_dim_text") return &t.title_dim_text;
+	if (name == "border") return &t.border;
+	if (name == "border_inactive") return &t.border_inactive;
+	if (name == "window_background") return &t.window_background;
+	if (name == "shadow") return &t.shadow;
+	if (name == "close_color") return &t.close_color;
+	if (name == "minimize_color") return &t.minimize_color;
+	if (name == "zoom_color") return &t.zoom_color;
+	if (name == "button_inactive") return &t.button_inactive;
+	if (name == "button_mark") return &t.button_mark;
+	if (name == "menu_color") return &t.menu_color;
+	if (name == "menu_border") return &t.menu_border;
+	if (name == "menu_text") return &t.menu_text;
+	if (name == "menu_dim_text") return &t.menu_dim_text;
+	if (name == "menu_separator") return &t.menu_separator;
+	if (name == "dock_color") return &t.dock_color;
+	if (name == "dock_border") return &t.dock_border;
+	if (name == "dock_hover") return &t.dock_hover;
+	if (name == "dock_indicator") return &t.dock_indicator;
+	if (name == "dock_separator") return &t.dock_separator;
+	if (name == "tooltip_color") return &t.tooltip_color;
+	if (name == "tooltip_text") return &t.tooltip_text;
+	if (name == "search_color") return &t.search_color;
+	if (name == "search_border") return &t.search_border;
+	if (name == "search_text") return &t.search_text;
+	if (name == "search_dim_text") return &t.search_dim_text;
+	if (name == "cursor_fill") return &t.cursor_fill;
+	if (name == "cursor_edge") return &t.cursor_edge;
+	return null;
+}
+// The size field of that name (null: there is none).
+sub theme_size(var t: ref Theme, var name: const ref std::String) -> i32* {
+	if (name == "bar_height") return &t.bar_height;
+	if (name == "title_height") return &t.title_height;
+	if (name == "corner") return &t.corner;
+	if (name == "shadow_size") return &t.shadow_size;
+	if (name == "shadow_inactive_size") return &t.shadow_inactive_size;
+	if (name == "resize_margin") return &t.resize_margin;
+	if (name == "button_size") return &t.button_size;
+	if (name == "button_gap") return &t.button_gap;
+	if (name == "button_left") return &t.button_left;
+	if (name == "menu_corner") return &t.menu_corner;
+	if (name == "menu_item_height") return &t.menu_item_height;
+	if (name == "dock_icon") return &t.dock_icon;
+	if (name == "dock_padding") return &t.dock_padding;
+	if (name == "dock_gap") return &t.dock_gap;
+	if (name == "dock_margin") return &t.dock_margin;
+	if (name == "dock_corner") return &t.dock_corner;
+	if (name == "search_width") return &t.search_width;
+	if (name == "search_corner") return &t.search_corner;
+	return null;
+}
+
+// "#RRGGBB" or "#AARRGGBB" into out; false if it isn't one.
+sub parse_color(var text: const ref std::String, var out: ref u32) -> bool {
+	var bytes: const u8* = cast<const u8*>(text.c_str());
+	var n: u32 = text.len();
+	if ((n != 7 and n != 9) or bytes[0] != '#')
+		return false;
+	var v: u32 = 0;
+	for (var i: u32 = 1; i < n; i++) {
+		var c: u8 = bytes[i];
+		var d: u32 = 0;
+		if (c >= '0' and c <= '9') d = cast<u32>(c - '0');
+		else if (c >= 'a' and c <= 'f') d = cast<u32>(c - 'a') + 10;
+		else if (c >= 'A' and c <= 'F') d = cast<u32>(c - 'A') + 10;
+		else return false;
+		v = (v << 4) | d;
+	}
+	out = n == 7 ? 0xFF000000 | v : v;
+	return true;
+}
+
+// Where theme name's file is ("" if nowhere).
+sub theme_path(var name: const ref std::String) -> std::String {
+	var path: std::String = config_folder();
+	path.add("/themes/").add(name.c_str()).add(".theme");
+	if (std::fs::is_file(path))
+		return path;
+	path = THEMES_FOLDER;
+	path.add("/").add(name.c_str()).add(".theme");
+	if (std::fs::is_file(path))
+		return path;
+	path.clear();
+	return path;
+}
+
+// The theme name: the defaults, then what its file says. false: no such file (the defaults stay:
+// dark). A line it doesn't know is skipped (said on stderr).
+sub load_theme(var name: const ref std::String) -> bool {
+	var fresh: Theme;
+	g_theme = fresh;
+	g_wallpaper_path.clear();
+	g_theme_name = name;
+	var path: std::String = theme_path(name);
+	var lines: std::Vector<std::String>;
+	if (path.empty() or std::fs::read_lines(path, lines) < 0)
+		return false;
+	for (var i: u32 = 0; i < lines.size(); i++) {
+		var line: std::String = lines[i];
+		line.trim();
+		if (line.empty() or line.startsWith("#"))
+			continue;
+		var colon: i32 = line.indexOf(':');
+		if (colon <= 0) {
+			std::err.print("blaze: ").print(path).print(":").print(i + 1).println(": not \"name: value\"");
+			continue;
+		}
+		var key: std::String = line;
+		key.substr(0, colon).trim();
+		var value: std::String = line;
+		value.substr(cast<u32>(colon) + 1).trim();
+		var color: u32* = theme_color(g_theme, key);
+		var size: i32* = theme_size(g_theme, key);
+		var c: u32 = 0;
+		if (key == "wallpaper")
+			g_wallpaper_path = value;
+		else if (color != null and parse_color(value, c))
+			*color = c;
+		else if (size != null and value.isInt() and value.toInt() >= 0 and value.toInt() <= 400)
+			*size = cast<i32>(value.toInt());
+		else
+			std::err.print("blaze: ").print(path).print(":").print(i + 1).print(": ").print(key).println(": no such setting, or not its kind of value");
+	}
+	return true;
+}
+
+// The themes there are (the names of their files), sorted.
+sub theme_names(var out: ref std::Vector<std::String>) {
+	out.clear();
+	var folder: std::String = config_folder();
+	folder.add("/themes");
+	add_names(folder, ".theme", out);
+	var shared: std::String = THEMES_FOLDER;
+	add_names(shared, ".theme", out);
+	sort_strings(out);
+}

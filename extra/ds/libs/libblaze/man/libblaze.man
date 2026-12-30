@@ -34,6 +34,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 }
 ```
 
+A window can have a menu bar ([[blaze::Window::set_menu]]): the top bar shows it after the program's name while the window is focused, and a choice comes as a `Menu` event. A program can also put items in the bar's tray ([[blaze::TrayItem]]), each an icon and a label with a menu of its own.
+
 A window has two buffers: the program draws in one while the compositor shows the other, and [[blaze::Window::surface]] waits while the compositor still reads both (which keeps a program from drawing more frames than the screen shows). A program that moves things draws its next frame when `FrameDone` comes. The size is the compositor's: a resize or a maximize comes as `Configure`, and the next `surface()` has the new size. What the program and the compositor say to each other: [[blaze-protocol]].
 
 # Connection
@@ -53,11 +55,12 @@ Not copied. Its windows go before it (when it closes first, they are only forgot
 
 ```ds
 sub connect(var name: const ref std::String) -> i32
+sub connect(var name: const ref std::String, var app_id: const ref std::String) -> i32
 sub close()
 readonly inline sub connected() -> bool
 ```
 
-To the compositor (the kernel name `"blaze"`: [[std::ipc]]), as the program `name` (at most `MaxAppName` bytes: the top bar shows the focused window's program). `Ok`, or an error: `NotFound` (no compositor runs), `NotSupported` (it speaks another version of the protocol), `BrokenPipe`.
+To the compositor (the kernel name `"blaze"`: [[std::ipc]]), as the program `name` (at most `MaxAppName` bytes: the top bar shows the focused window's program) and the app `app_id`: its entry `/share/apps/<id>.app` ([[blaze-apps]]), whose icon the dock shows; without one, the program's file name ([[blaze::program_name]]), which is what an entry is usually named. `Ok`, or an error: `NotFound` (no compositor runs), `NotSupported` (it speaks another version of the protocol), `BrokenPipe`.
 
 @ blaze::Connection::close: The connection closed
 
@@ -198,7 +201,7 @@ See [[blaze::Window::set_title]].
 | | |
 |---|---|
 | `Normal` (0) | |
-| `Maximized` (1) | all of the screen below the top bar |
+| `Maximized` (1) | all of the screen below the top bar and above the dock |
 | `Minimized` (2) | not shown (Alt+Tab brings it back) |
 
 # Events
@@ -218,6 +221,7 @@ struct Event {
     var height: u32;
     var state: u32;         // Configure: WindowStates
     var focused: bool;      // Focus
+    var tray: u32;          // Menu, TrayClick: the tray item's id() (0: a window's menu)
 };
 ```
 
@@ -236,6 +240,8 @@ struct Event {
 | `Leave` (7) | it left |
 | `FrameDone` (8) | the last `present()` is on the screen: time for the next frame |
 | `Error` (9) | the compositor refused a request: `code` (the error), `input` (the request) |
+| `Menu` (10) | an item of a menu was chosen: `code` its id; the window's menu bar (`window`), or a tray item's menu (`tray`) |
+| `TrayClick` (11) | a tray item without a menu was clicked: `tray`, `code` the button |
 
 @ blaze::Event::has: Its modifiers, buttons and keys
 
@@ -274,3 +280,154 @@ See [[blaze::Event::has]].
 @ blaze::Event::is_key: A key pressed
 
 See [[blaze::Event::has]].
+
+# Menus and the tray
+
+@ blaze::Menu: Menus, as a program makes them
+
+```ds
+struct Menu {
+    var entries: std::Vector<MenuEntry>;
+    sub menu(var title: const ref std::String) -> ref Menu
+    sub item(var id: u32, var label: const ref std::String, var shortcut: string = "", var flags: u32 = 0) -> ref Menu
+    inline sub check(var id: u32, var label: const ref std::String, var on: bool, var shortcut: string = "") -> ref Menu
+    sub separator() -> ref Menu
+    sub set_checked(var id: u32, var on: bool)
+    sub set_enabled(var id: u32, var on: bool)
+    readonly sub checked(var id: u32) -> bool
+    sub clear()
+};
+```
+
+A menu bar: `menu` begins a menu (its title in the top bar), then its items: `item` (an id of the program's, the label, a shortcut shown on the right, [[blaze::MenuFlags]]), `check` (one with a check mark when `on`), `separator`. A tray item's menu is its first one (the title isn't shown). `set_checked` and `set_enabled` change the items with that id; `checked` says whether one is. The Menu is only the program's: give it again ([[blaze::Window::set_menu]], [[blaze::TrayItem::set_menu]]) after a change. At most `MaxMenus` menus of `MaxMenuItems` items each; the labels at most `MaxTitle` bytes.
+
+```ds
+var menu: blaze::Menu;
+menu.menu("File").item(1, "New window", "Ctrl+N").separator().item(2, "Close", "Esc");
+menu.menu("View").check(10, "The ball", true);
+win.set_menu(menu);
+...
+if (e.kind == blaze::EventKinds.Menu and e.code == 2) ...
+```
+
+The shortcut is only shown: the program reads its keys itself. Blaze puts the program's own menu before them (its name: hide, quit); quit asks each of its windows to close.
+
+@ blaze::Menu::menu: A menu begun
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::item: An item
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::check: An item with a check mark
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::separator: A line between items
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::set_checked: An item checked or not
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::set_enabled: An item that can be chosen or not
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::checked: Whether an item is checked
+
+See [[blaze::Menu]].
+
+@ blaze::Menu::clear: No menus
+
+See [[blaze::Menu]].
+
+@ blaze::MenuEntry: A Menu's entry
+
+```ds
+struct MenuEntry {
+    var top: bool;              // a menu's title (label), not an item
+    var id: u32;
+    var flags: u32;             // MenuFlags
+    var label: std::String;
+    var shortcut: std::String;
+};
+```
+
+@ blaze::MenuFlags: How an item is
+
+| | |
+|---|---|
+| `Separator` (1) | a line between items (no label) |
+| `Disabled` (2) | shown dim: it can't be chosen |
+| `Checked` (4) | a check mark before it |
+
+@ blaze::Window::set_menu: The window's menu bar
+
+```ds
+sub set_menu(var menu: const ref Menu)
+```
+
+A copy of `menu` to the compositor: the top bar shows its menus while the window is focused. An empty one: none. Again after every change (a check mark, an item that can't be chosen now).
+
+@ blaze::TrayItem: An item in the top bar's tray
+
+```ds
+struct TrayItem {
+    sub create(var conn: ref Connection, var icon: const ref std::String, var label: const ref std::String) -> i32
+    sub destroy()
+    readonly inline sub valid() -> bool
+    readonly inline sub id() -> u32
+    sub set_label(var label: const ref std::String)
+    sub set_icon(var icon: const ref std::String)
+    sub set_menu(var menu: const ref Menu)
+};
+```
+
+On the right of the bar, before the search and the clock: an icon (the name of `/share/icons/<name>.qoi`, drawn 16 pixels high; "": none) and a label ("": none), at most `MaxAppName` bytes each. A click opens its menu (`set_menu`: the menu's first one), or sends `TrayClick` when it has none. `Ok`, or `BrokenPipe`; the compositor's `TooMany` (more than `MaxTrayItems` of a program) comes as an `Error` event. It goes when it's destroyed, or with the connection. Not copied.
+
+```ds
+var tray: blaze::TrayItem;
+tray.create(app, "notes", "3");
+var menu: blaze::Menu;
+menu.menu("").item(1, "New note").separator().item(2, "Quit");
+tray.set_menu(menu);
+```
+
+@ blaze::TrayItem::create: The item in the tray
+
+See [[blaze::TrayItem]].
+
+@ blaze::TrayItem::destroy: The item gone
+
+See [[blaze::TrayItem]].
+
+@ blaze::TrayItem::valid: Whether it is in the tray
+
+See [[blaze::TrayItem]].
+
+@ blaze::TrayItem::id: Its number, in events
+
+See [[blaze::TrayItem]].
+
+@ blaze::TrayItem::set_label: Another label
+
+See [[blaze::TrayItem]].
+
+@ blaze::TrayItem::set_icon: Another icon
+
+See [[blaze::TrayItem]].
+
+@ blaze::TrayItem::set_menu: Its menu
+
+See [[blaze::TrayItem]].
+
+@ blaze::program_name: A process's program
+
+```ds
+sub program_name(var pid: i32) -> std::String
+```
+
+The file name of process `pid`'s program ("" if there's no such process): [[blaze::Connection::connect]]'s app id when none is given.

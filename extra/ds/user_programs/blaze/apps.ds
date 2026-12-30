@@ -1,0 +1,301 @@
+// The apps (their entries in /share/apps), their icons (/share/icons), starting them, and blaze's
+// settings (~/config/blaze/config: the theme, the dock's pinned apps).
+//
+// An app entry, /share/apps/<id>.app (or ~/config/blaze/apps/<id>.app, first), its id the file's name:
+//     name: Blaze demo
+//     exec: /bin/blazedemo -n 2       (the program and its arguments)
+//     icon: blazedemo                 (/share/icons/blazedemo.qoi; else a letter on a color)
+//     keywords: demo test example     (for the search)
+//     summary: A program with windows, to try the desktop
+const APPS_FOLDER: string = "/share/apps";
+const ICONS_FOLDER: string = "/share/icons";
+const ICON_SIZE: u32 = 48;
+
+struct App {
+	var id: std::String;
+	var name: std::String;
+	var exec: std::String;
+	var icon: std::String;
+	var keywords: std::String;		// lower case, with the name and the id: what the search looks in
+	var summary: std::String;
+};
+var g_apps: std::Vector<App>;		// sorted by name
+
+sub read_app(var path: const ref std::String, var id: const ref std::String, var out: ref App) -> bool {
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(path, lines) < 0)
+		return false;
+	out.id = id;
+	out.icon = id;
+	for (var i: u32 = 0; i < lines.size(); i++) {
+		var line: std::String = lines[i];
+		var colon: i32 = line.indexOf(':');
+		if (line.startsWith("#") or colon <= 0)
+			continue;
+		var key: std::String = line;
+		key.substr(0, colon).trim();
+		var value: std::String = line;
+		value.substr(cast<u32>(colon) + 1).trim();
+		if (key == "name") out.name = value;
+		else if (key == "exec") out.exec = value;
+		else if (key == "icon") out.icon = value;
+		else if (key == "keywords") out.keywords = value;
+		else if (key == "summary") out.summary = value;
+	}
+	if (out.name.empty())
+		out.name = id;
+	out.keywords.add(" ").add(out.name.c_str()).add(" ").add(id.c_str());
+	out.keywords.toLower();
+	return not out.exec.empty();
+}
+
+// Every app entry, read again (the user's first: one of the same id hides the shared one).
+sub load_apps() {
+	g_apps.clear();
+	var folders: std::Vector<std::String>;
+	var mine: std::String = config_folder();
+	mine.add("/apps");
+	folders.push(mine);
+	var shared: std::String = APPS_FOLDER;
+	folders.push(shared);
+	for (var f: u32 = 0; f < folders.size(); f++) {
+		var ids: std::Vector<std::String>;
+		add_names(folders[f], ".app", ids);
+		for (var i: u32 = 0; i < ids.size(); i++) {
+			if (find_app(ids[i]) >= 0)
+				continue;
+			var path: std::String = folders[f];
+			path.add("/").add(ids[i].c_str()).add(".app");
+			var app: App;
+			if (read_app(path, ids[i], app))
+				g_apps.push(app);
+		}
+	}
+	// By name.
+	for (var i: u32 = 1; i < g_apps.size(); i++) {
+		var k: u32 = i;
+		while (k > 0 and lower(g_apps[k].name) < lower(g_apps[k - 1].name)) {
+			var t: App = g_apps[k];
+			g_apps[k] = g_apps[k - 1];
+			g_apps[k - 1] = t;
+			k--;
+		}
+	}
+}
+sub find_app(var id: const ref std::String) -> i32 {
+	for (var i: u32 = 0; i < g_apps.size(); i++)
+		if (g_apps[i].id == id)
+			return cast<i32>(i);
+	return -1;
+}
+
+// ---- Icons ----
+
+struct Icon {
+	var name: std::String;
+	var surface: gfx::Surface;
+	sub new() { }
+	priv sub new(var o: const ref Icon) { }
+};
+var g_icons: std::Vector<std::Ptr<Icon>>;
+var g_icon_painter: gfx::Painter;		// (not g_painter: an icon may be made while a frame is drawn)
+const ICON_COLORS: u32[] = { 0xFF3D7BFD, 0xFF8E5CF6, 0xFFE0524E, 0xFFEB8A2F, 0xFF2FA866, 0xFF2AA3B8, 0xFFD2499A };
+
+// The icon of that name, 48 x 48: its file (~/config/blaze/icons, then /share/icons), else made: the
+// name's first letter on a color of its own. Kept for the next time.
+sub icon(var name: const ref std::String) -> ref gfx::Surface {
+	for (var i: u32 = 0; i < g_icons.size(); i++)
+		if (g_icons[i]->name == name)
+			return g_icons[i]->surface;
+	var p: std::Ptr<Icon> = std::new<Icon>();
+	p->name = name;
+	var path: std::String = config_folder();
+	path.add("/icons/").add(name.c_str()).add(".qoi");
+	var r: i32 = name.empty() ? -1 : gfx::load_image(path, p->surface);
+	if (r != std::Ok and not name.empty()) {
+		path = ICONS_FOLDER;
+		path.add("/").add(name.c_str()).add(".qoi");
+		r = gfx::load_image(path, p->surface);
+	}
+	if (r != std::Ok)
+		make_icon(name, p->surface);
+	g_icons.push(std::Ptr<Icon>.new(p.release()));
+	return g_icons[g_icons.size() - 1]->surface;
+}
+sub make_icon(var name: const ref std::String, var out: ref gfx::Surface) {
+	if (out.create(ICON_SIZE, ICON_SIZE) != std::Ok)
+		return;
+	var hash: u32 = 0;
+	var bytes: const u8* = cast<const u8*>(name.c_str());
+	for (var i: u32 = 0; i < name.len(); i++)
+		hash = hash * 31 + bytes[i];
+	var color: u32 = ICON_COLORS[hash % 7];
+	var s: i32 = cast<i32>(ICON_SIZE);
+	var r: i32 = 11;
+	g_icon_painter.begin(out).clear(0)
+		.fill_rect(r, 2, s - 2 * r, s - 4, color).fill_rect(2, r, s - 4, s - 2 * r, color)
+		.fill_ellipse(2, 2, 2 * r, 2 * r, color).fill_ellipse(s - 2 - 2 * r, 2, 2 * r, 2 * r, color)
+		.fill_ellipse(2, s - 2 - 2 * r, 2 * r, 2 * r, color).fill_ellipse(s - 2 - 2 * r, s - 2 - 2 * r, 2 * r, 2 * r, color);
+	var letter: std::String;
+	if (name.len() > 0) {
+		var c: u8 = bytes[0];
+		letter.addChar(c >= 'a' and c <= 'z' ? c - 32 : c);
+	}
+	var lw: i32 = cast<i32>(g_large.width(letter));
+	g_icon_painter.blend(true).text(g_large, (s - lw) / 2, (s - cast<i32>(g_large.line_height())) / 2, letter, 0xFFFFFFFF).blend(false);
+	g_icon_painter.wait();
+}
+// What a client's icon is: its app's, else its app id's (made from it if there's no file).
+sub app_icon(var id: const ref std::String) -> ref gfx::Surface {
+	var a: i32 = find_app(id);
+	if (a >= 0)
+		return icon(g_apps[cast<u32>(a)].icon);
+	return icon(id);
+}
+
+// ---- Starting programs ----
+
+// A program blaze started, until it connects (the dock shows it starting).
+struct Launch {
+	var id: std::String;		// its app
+	var pid: i32 = 0;
+	var since: u32 = 0;			// std::time::millis
+};
+var g_launches: std::Vector<Launch>;
+const LAUNCH_WAIT: u32 = 15000;	// then it's forgotten (a program that has no window)
+
+// A command line: the program (a name without '/' is in /bin) and its arguments, started. Its pid, or
+// an error.
+sub run_command(var line: const ref std::String, var app: const ref std::String) -> i32 {
+	var words: std::Vector<std::String>;
+	var bytes: const u8* = cast<const u8*>(line.c_str());
+	var word: std::String;
+	for (var i: u32 = 0; i <= line.len(); i++) {
+		if (i == line.len() or bytes[i] == ' ') {
+			if (not word.empty())
+				words.push(word);
+			word.clear();
+		}
+		else
+			word.addChar(bytes[i]);
+	}
+	if (words.empty())
+		return std::SystemErrors.InvalidArgument;
+	var path: std::String = words[0];
+	if (path.indexOf('/') < 0) {
+		path = "/bin/";
+		path.add(words[0].c_str());
+	}
+	var args: std::Vector<std::String>;
+	for (var k: u32 = 1; k < words.size(); k++)
+		args.push(words[k]);
+	var pid: i32 = std::spawn(path, args, false);
+	if (pid < 0) {
+		std::err.print("blaze: ").print(path).print(": ").println(std::error_name(pid));
+		return pid;
+	}
+	var l: Launch;
+	l.id = app;
+	l.pid = pid;
+	l.since = std::time::millis();
+	g_launches.push(l);
+	mark_dock();
+	return pid;
+}
+inline sub launch(var a: u32) -> i32 { return run_command(g_apps[a].exec, g_apps[a].id); }
+
+// Whether app id has a program starting (and the launches that waited too long forgotten).
+sub starting(var id: const ref std::String) -> bool {
+	for (var i: u32 = 0; i < g_launches.size(); i++)
+		if (g_launches[i].id == id and std::time::millis() - g_launches[i].since < LAUNCH_WAIT)
+			return true;
+	return false;
+}
+sub forget_launches() {
+	var i: u32 = 0;
+	while (i < g_launches.size()) {
+		if (std::time::millis() - g_launches[i].since >= LAUNCH_WAIT) {
+			g_launches.erase(i);
+			mark_dock();
+		}
+		else
+			i++;
+	}
+}
+// A client said its pid: its launch is over.
+sub launched(var pid: i32) {
+	for (var i: u32 = 0; i < g_launches.size(); i++)
+		if (g_launches[i].pid == pid) {
+			g_launches.erase(i);
+			mark_dock();
+			return;
+		}
+}
+
+// ---- The settings ----
+
+var g_pinned: std::Vector<std::String>;		// the dock's apps, in order (ids)
+var g_config_theme: std::String = "dark";
+const DEFAULT_PINNED: string = "terminal blazedemo";
+
+sub config_path() -> std::String {
+	var path: std::String = config_folder();
+	path.add("/config");
+	return path;
+}
+sub read_words(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+	out.clear();
+	var tokens: std::String::Tokens = text.tokenize(" ");
+	while (tokens.hasNext()) {
+		var t: std::String = tokens.next();
+		if (not t.empty())
+			out.push(t);
+	}
+}
+sub load_config() {
+	var defaults: std::String = DEFAULT_PINNED;
+	read_words(defaults, g_pinned);
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(config_path(), lines) < 0)
+		return;
+	for (var i: u32 = 0; i < lines.size(); i++) {
+		var line: std::String = lines[i];
+		var colon: i32 = line.indexOf(':');
+		if (line.startsWith("#") or colon <= 0)
+			continue;
+		var key: std::String = line;
+		key.substr(0, colon).trim();
+		var value: std::String = line;
+		value.substr(cast<u32>(colon) + 1).trim();
+		if (key == "theme" and not value.empty())
+			g_config_theme = value;
+		else if (key == "pinned")
+			read_words(value, g_pinned);
+	}
+}
+sub save_config() {
+	std::fs::make_dirs(config_folder());
+	var lines: std::Vector<std::String>;
+	var head: std::String = "# Blaze's settings: blaze writes them when they change (the theme, the dock's apps).";
+	lines.push(head);
+	var theme: std::String = "theme: ";
+	theme.add(g_config_theme.c_str());
+	lines.push(theme);
+	var pinned: std::String = "pinned:";
+	for (var i: u32 = 0; i < g_pinned.size(); i++)
+		pinned.add(" ").add(g_pinned[i].c_str());
+	lines.push(pinned);
+	var r: i32 = std::fs::write_lines(config_path(), lines);
+	if (r < 0)
+		std::err.print("blaze: ").print(config_path()).print(": ").println(std::error_name(r));
+}
+sub pinned(var id: const ref std::String) -> bool { return g_pinned.find(id) >= 0; }
+sub set_pinned(var id: const ref std::String, var on: bool) {
+	var at: i32 = g_pinned.find(id);
+	if (on and at < 0)
+		g_pinned.push(id);
+	else if (not on and at >= 0)
+		g_pinned.erase(cast<u32>(at));
+	save_config();
+	mark_dock();
+}

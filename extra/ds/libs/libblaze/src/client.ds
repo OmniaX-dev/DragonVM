@@ -28,6 +28,72 @@ namespace blaze {
 		var Leave: u32 = 7;			// ... and left it
 		var FrameDone: u32 = 8;		// the last present() is on the screen
 		var Error: u32 = 9;			// the compositor refused a request: code (an error), input (the request)
+		var Menu: u32 = 10;			// an item of a menu was chosen: code (its id); window (the window's menus) or tray (a tray item's)
+		var TrayClick: u32 = 11;	// a tray item without a menu was clicked: tray, code (the button)
+	};
+
+	// Menus: a window's menu bar (the top bar shows it while the window is focused), or a tray item's
+	// menu (its first one). Made, then given to Window::set_menu or TrayItem::set_menu (which copy it).
+	//     var menu: blaze::Menu;
+	//     menu.menu("File").item(1, "New window", "Ctrl+N").separator().item(2, "Close", "Ctrl+W");
+	//     menu.menu("View").check(10, "Ball", true);
+	//     win.set_menu(menu);
+	// A choice comes as an Event of kind Menu with the item's id in code.
+	struct MenuEntry {
+		var top: bool = false;			// a menu (title: label) rather than an item
+		var id: u32 = 0;
+		var flags: u32 = 0;				// MenuFlags
+		var label: std::String;
+		var shortcut: std::String;		// shown on the right ("Ctrl+N"): the program handles its keys itself
+	};
+	struct Menu {
+		var entries: std::Vector<MenuEntry>;
+
+		sub new() { }
+		sub clear() { this->entries.clear(); }
+		// A new menu (in a menu bar: after the others); the items after it are its.
+		sub menu(var title: const ref std::String) -> ref Menu {
+			var e: MenuEntry;
+			e.top = true;
+			e.label = title;
+			this->entries.push(e);
+			return *this;
+		}
+		sub item(var id: u32, var label: const ref std::String, var shortcut: string = "", var flags: u32 = 0) -> ref Menu {
+			var e: MenuEntry;
+			e.id = id;
+			e.flags = flags;
+			e.label = label;
+			e.shortcut = shortcut;
+			this->entries.push(e);
+			return *this;
+		}
+		inline sub check(var id: u32, var label: const ref std::String, var on: bool, var shortcut: string = "") -> ref Menu {
+			return this->item(id, label, shortcut, on ? MenuFlags.Checked : 0);
+		}
+		sub separator() -> ref Menu {
+			var e: MenuEntry;
+			e.flags = MenuFlags.Separator;
+			this->entries.push(e);
+			return *this;
+		}
+		// The item with that id checked or not, enabled or not (all of them with it).
+		sub set_checked(var id: u32, var on: bool) {
+			for (var i: u32 = 0; i < this->entries.size(); i++)
+				if (not this->entries[i].top and this->entries[i].id == id)
+					this->entries[i].flags = on ? this->entries[i].flags | MenuFlags.Checked : this->entries[i].flags & ~MenuFlags.Checked;
+		}
+		sub set_enabled(var id: u32, var on: bool) {
+			for (var i: u32 = 0; i < this->entries.size(); i++)
+				if (not this->entries[i].top and this->entries[i].id == id)
+					this->entries[i].flags = on ? this->entries[i].flags & ~MenuFlags.Disabled : this->entries[i].flags | MenuFlags.Disabled;
+		}
+		readonly sub checked(var id: u32) -> bool {
+			for (var i: u32 = 0; i < this->entries.size(); i++)
+				if (not this->entries[i].top and this->entries[i].id == id)
+					return (this->entries[i].flags & MenuFlags.Checked) != 0;
+			return false;
+		}
 	};
 
 	struct Event {
@@ -42,6 +108,7 @@ namespace blaze {
 		var height: u32 = 0;
 		var state: u32 = 0;				// Configure: WindowStates
 		var focused: bool = false;		// Focus
+		var tray: u32 = 0;				// Menu, TrayClick: the tray item's id (TrayItem::id; 0: a window's menu)
 
 		readonly inline sub has(var modifiers: u32) -> bool { return (this->modifiers & modifiers) != 0; }
 		// Mouse, MouseMoved: is this button (std::MouseButtons) held down?
@@ -60,6 +127,7 @@ namespace blaze {
 		priv var m_width: u32 = 0;
 		priv var m_height: u32 = 0;
 		priv var m_next_id: u32 = 1;
+		priv var m_next_tray: u32 = 1;
 		priv var m_windows: std::Vector<Window*>;
 		priv var m_queue: std::Vector<Event>;			// events read while waiting for something else
 		priv var m_out: Message;
@@ -72,16 +140,25 @@ namespace blaze {
 		priv sub new(var o: const ref Connection) { }		// (no copies)
 		sub del() { this->close(); }
 
-		// To the compositor, as the program name (at most MaxAppName bytes: the top bar shows it).
-		// Ok, or an error: NotFound (no compositor runs), NotSupported (it speaks another version of
-		// the protocol), BrokenPipe.
+		// To the compositor, as the program name (at most MaxAppName bytes: the top bar shows it), the
+		// app app_id (its /share/apps/<id>.app: the dock's icon; "": the program's file name, which is
+		// what an app entry is usually named). Ok, or an error: NotFound (no compositor runs),
+		// NotSupported (it speaks another version of the protocol), BrokenPipe.
 		sub connect(var name: const ref std::String) -> i32 {
+			var none: std::String;
+			return this->connect(name, none);
+		}
+		sub connect(var name: const ref std::String, var app_id: const ref std::String) -> i32 {
 			this->close();
 			var fd: i32 = std::ipc::connect(ServiceName);
 			if (fd < 0)
 				return fd;
 			this->m_fd = fd;
-			this->m_out.begin(Requests.Hello).word(ProtocolVersion).text(name, MaxAppName).end();
+			var pid: i32 = std::get_pid();
+			var id: std::String = app_id;
+			if (id.empty())
+				id = program_name(pid);
+			this->m_out.begin(Requests.Hello).word(ProtocolVersion).word(cast<u32>(pid)).text(name, MaxAppName).text(id, MaxAppName).end();
 			var r: i32 = this->flush();
 			while (r == std::Ok and this->m_width == 0 and this->m_fd >= 0)
 				r = this->pump(-1);
@@ -154,6 +231,26 @@ namespace blaze {
 		sub __room(var words: u32, var fds: u32 = 0) {
 			if (not this->m_out.room(words, fds))
 				this->flush();
+		}
+		sub __next_tray() -> u32 { return this->m_next_tray++; }
+		// A menu to the compositor, for owner (a window's id, or TrayOwner | a tray item's).
+		sub __send_menu(var owner: u32, var menu: const ref Menu) {
+			this->__room(2);
+			this->m_out.begin(Requests.MenuClear).word(owner).end();
+			for (var i: u32 = 0; i < menu.entries.size(); i++) {
+				var e: const ref MenuEntry = menu.entries[i];
+				if (e.top) {
+					this->__room(3 + (MaxTitle + 4) / 4);
+					this->m_out.begin(Requests.MenuAdd).word(owner).text(e.label).end();
+				}
+				else {
+					this->__room(5 + 2 * (MaxTitle + 4) / 4);
+					this->m_out.begin(Requests.MenuItem).word(owner).word(e.id).word(e.flags).text(e.label).text(e.shortcut).end();
+				}
+			}
+			this->__room(2);
+			this->m_out.begin(Requests.MenuShow).word(owner).end();
+			this->flush();
 		}
 		sub __add(var w: Window*) -> u32 {
 			this->m_windows.push(w);
@@ -251,6 +348,19 @@ namespace blaze {
 				e.kind = EventKinds.Leave;
 			else if (rec.kind == Events.Close)
 				e.kind = EventKinds.Close;
+			else if (rec.kind == Events.Menu) {
+				e.kind = EventKinds.Menu;
+				var owner: u32 = rec.word(0);
+				e.window = (owner & TrayOwner) != 0 ? 0 : owner;
+				e.tray = (owner & TrayOwner) != 0 ? owner & ~TrayOwner : 0;
+				e.code = rec.word(1);
+			}
+			else if (rec.kind == Events.TrayClick) {
+				e.kind = EventKinds.TrayClick;
+				e.window = 0;
+				e.tray = rec.word(0);
+				e.code = rec.word(1);
+			}
 			else if (rec.kind == Events.Error) {
 				e.kind = EventKinds.Error;
 				e.input = rec.word(0);
@@ -343,6 +453,12 @@ namespace blaze {
 				return;
 			this->m_conn->__room(3 + (MaxTitle + 4) / 4);
 			this->m_conn->__request().begin(Requests.SetTitle).word(this->m_id).text(title).end();
+		}
+		// The window's menu bar: the top bar shows it while the window is focused (after the program's
+		// name, whose menu blaze makes). An empty one: none.
+		sub set_menu(var menu: const ref Menu) {
+			if (this->m_conn != null)
+				this->m_conn->__send_menu(this->m_id, menu);
 		}
 		// Maximized, minimized or back (WindowStates): the compositor answers with a Configure.
 		sub set_state(var state: u32) {
@@ -445,4 +561,77 @@ namespace blaze {
 			this->m_added[slot] = true;
 		}
 	};
+
+	// An item in the top bar's tray (the right side, before the clock): an icon (/share/icons/<name>.qoi,
+	// drawn 16 pixels high) and a label, either may be empty. A click opens its menu, or without one
+	// sends TrayClick. Not copied; it goes with its connection.
+	struct TrayItem {
+		priv var m_conn: Connection* = null;
+		priv var m_id: u32 = 0;
+		priv var m_icon: std::String;
+		priv var m_label: std::String;
+
+		sub new() { }
+		priv sub new(var o: const ref TrayItem) { }
+		sub del() { this->destroy(); }
+
+		// Ok, or an error (BrokenPipe: no compositor; the compositor's TooMany: MaxTrayItems of a
+		// program, as an Error event).
+		sub create(var conn: ref Connection, var icon: const ref std::String, var label: const ref std::String) -> i32 {
+			this->destroy();
+			if (not conn.connected())
+				return std::FileErrors.BrokenPipe;
+			this->m_conn = &conn;
+			this->m_id = conn.__next_tray();
+			this->m_icon = icon;
+			this->m_label = label;
+			this->send();
+			return conn.flush();
+		}
+		sub destroy() {
+			if (this->m_conn != null and this->m_conn->connected()) {
+				this->m_conn->__room(2);
+				this->m_conn->__request().begin(Requests.TrayRemove).word(this->m_id).end();
+				this->m_conn->flush();
+			}
+			this->m_conn = null;
+			this->m_id = 0;
+		}
+		readonly inline sub valid() -> bool { return this->m_conn != null; }
+		readonly inline sub id() -> u32 { return this->m_id; }
+		sub set_label(var label: const ref std::String) {
+			this->m_label = label;
+			this->send();
+		}
+		sub set_icon(var icon: const ref std::String) {
+			this->m_icon = icon;
+			this->send();
+		}
+		// Its menu: the menu's first one (its title isn't shown). An empty one: none (TrayClick).
+		sub set_menu(var menu: const ref Menu) {
+			if (this->m_conn != null and this->m_conn->connected())
+				this->m_conn->__send_menu(TrayOwner | this->m_id, menu);
+		}
+		priv sub send() {
+			if (this->m_conn == null or not this->m_conn->connected())
+				return;
+			this->m_conn->__room(3 + 2 * (MaxAppName + 4) / 4);
+			this->m_conn->__request().begin(Requests.TrayAdd).word(this->m_id).text(this->m_icon, MaxAppName).text(this->m_label, MaxAppName).end();
+			this->m_conn->flush();
+		}
+	};
+
+	// The file name of process pid's program ("" if it isn't found).
+	sub program_name(var pid: i32) -> std::String {
+		var name: std::String;
+		var list: std::Vector<std::ProcessInfo>;
+		if (std::process_list(list) < 0)
+			return name;
+		for (var i: u32 = 0; i < list.size(); i++)
+			if (cast<i32>(list[i].pid) == pid) {
+				name = cast<string>(&list[i].name[0]);
+				break;
+			}
+		return name;
+	}
 }

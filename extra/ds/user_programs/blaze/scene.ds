@@ -20,13 +20,41 @@ sub rect(var x: i32, var y: i32, var w: i32, var h: i32) -> Rect {
 	return r;
 }
 
+// A menu's entry, as a client sent it: a menu's title (top), an item, a separator.
+struct MenuEntry {
+	var top: bool = false;
+	var id: u32 = 0;
+	var flags: u32 = 0;					// blaze::MenuFlags
+	var label: std::String;
+	var shortcut: std::String;
+};
+// A client's menus: what is shown, and what it is writing (MenuClear .. MenuShow).
+struct Menus {
+	var shown: std::Vector<MenuEntry>;
+	var writing: std::Vector<MenuEntry>;
+	var menus: u32 = 0;					// in writing
+	var items: u32 = 0;					// in writing's last menu
+};
+// A client's item in the bar's tray.
+struct TrayEntry {
+	var id: u32 = 0;
+	var icon: std::String;
+	var label: std::String;
+	var menu: Menus;
+	sub new() { }
+	priv sub new(var o: const ref TrayEntry) { }
+};
+
 // A connected program.
 struct Client {
 	var fd: i32 = -1;
 	var number: u32 = 0;				// blaze's own (a window's client)
 	var name: std::String;
+	var app: std::String;				// its app id (Hello)
+	var pid: i32 = 0;
 	var out: blaze::Message;			// events not sent yet
 	var alive: bool = true;
+	var tray: std::Vector<std::Ptr<TrayEntry>>;
 
 	sub new() { }
 	priv sub new(var o: const ref Client) { }
@@ -62,6 +90,7 @@ struct Win {
 	var configured_h: i32 = 0;
 	var want_w: i32 = 0;				// a resize waiting for the client to catch up
 	var want_h: i32 = 0;
+	var menu: Menus;					// its menu bar
 
 	sub new() { }
 	priv sub new(var o: const ref Win) { }
@@ -103,7 +132,6 @@ struct Win {
 	}
 };
 
-var g_theme: Theme;
 var g_width: i32 = 0;
 var g_height: i32 = 0;
 var g_clients: std::Vector<std::Ptr<Client>>;
