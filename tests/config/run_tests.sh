@@ -52,6 +52,9 @@ bad "color" 'display.single_color.foreground: must be a color' '"display": { "si
 bad "too few columns" 'display.columns: is 40' '"display": { "columns": 40 }'
 bad "too many rows" 'display.rows: is 101' '"display": { "rows": 101 }'
 bad "palette" 'display.palette: is 2' '"display": { "palette": 2 }'
+bad "cursor" 'display.cursor: must be "both", "guest" or "host"' '"display": { "cursor": "mine" }'
+test_file "cursor: the guest's" yes "" "{ $BASE, $DISK, \"display\": { \"cursor\": \"guest\" } }"
+test_file "cursor: the host's" yes "" "{ $BASE, $DISK, \"display\": { \"cursor\": \"host\" } }"
 test_file "gpu" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"enabled\": true, \"width\": 800, \"height\": 600, \"thread\": false, \"shader_threads\": 4 } } }"
 test_file "no gpu" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"enabled\": false } } }"
 test_file "gpu 16:9" yes "" "{ $BASE, $DISK, \"display\": { \"gpu\": { \"width\": 1366, \"height\": 768 } } }"

@@ -379,7 +379,15 @@ namespace std::video {
 		Draw = 0x0F,						// arg: DrawList*: GPU commands (std::gpu). Returns the list's fence (> 0)
 		WaitDraw = 0x10,					// arg: a fence (0: the caller's last list): waits until the GPU has done it
 		WaitVSync = 0x11,					// waits for the next screen redraw (any fd)
-		GetDrawError = 0x12					// arg: DrawError*: the last error WaitDraw returned, the GPU's own words (any fd)
+		GetDrawError = 0x12,				// arg: DrawError*: the last error WaitDraw returned, the GPU's own words (any fd)
+		GetPointer = 0x13					// whose pointer the user sees in the pixel mode: PointerModes (any fd; kernel 0.16.1)
+	};
+	// GetPointer: the machine's display.cursor. Host: the host's pointer only, so a program in the pixel
+	// mode (Blaze) doesn't draw one of its own; Guest: the host's is hidden over the screen.
+	const PointerModes: struct {
+		var Both: u32					= 0;
+		var Guest: u32					= 1;
+		var Host: u32					= 2;
 	};
 
 	// Palettes. Each process may have one of its own (SetPalette, SetPaletteColors: it starts as the

@@ -155,6 +155,9 @@ namespace dragon
 				void onMouseMoved(const ogfx::gui::Event& event) override { mouse_move(event); }
 				void onMouseDragged(const ogfx::gui::Event& event) override { mouse_move(event); }
 				void onMouseScrolled(const ogfx::gui::Event& event) override;
+				// display.cursor "guest": the host's cursor is hidden over the screen in the pixel mode
+				// (the guest draws its own pointer), and back elsewhere.
+				void onMouseExited(const ogfx::gui::Event& event) override { show_host_cursor(true); }
 
 			public:
 				// lines (1) + rows x (length (1) + columns cells (4)) + buffer length (1) + columns
@@ -169,6 +172,7 @@ namespace dragon
 				void present_pixels(void);
 				void mouse_move(const ogfx::gui::Event& event);
 				void mouse_button(const ogfx::gui::Event& event, bool down);
+				void show_host_cursor(bool show);
 
 				void __redraw_screen(void);
 				void to_cells(void);
@@ -207,6 +211,7 @@ namespace dragon
 				bool m_textModeActive { false };
 				u32 m_resetCount { 0 };        // DragonRuntime::getResetCount() last seen
 				u8 m_videoMode { 0xFF };
+				bool m_hostCursorHidden { false };
 
 				ColorPalette256 m_singlePalette;
 				u32 m_singleForeground { 0 };	// (0xRRGGBBAA, as m_singlePalette has them now; 0: not yet)

@@ -493,6 +493,8 @@ namespace video {
 		}
 		if (command == std::video::Commands.GetVSyncCount)
 			return cast<i32>(g_vsync_count & 0x7FFFFFFF);	// (31 bits: never mistaken for an error)
+		if (command == std::video::Commands.GetPointer)		// (the machine's display.cursor)
+			return cast<i32>((*cast<u8*>(dr::CMOSRegisters.MachineFlags) & dr::MachineFlags.CursorMode) >> 1);
 		if (command == std::video::Commands.GetPixelInfo)
 			return pixel_info(p, arg);
 		if (command == std::video::Commands.WaitVSync)

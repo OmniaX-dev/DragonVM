@@ -43,6 +43,7 @@ namespace dragon
 		bool gpuEnabled { true };		// display.gpu: the pixel mode
 		i64 gpuWidth { 640 };			// its size when a program doesn't set one
 		i64 gpuHeight { 480 };
+		String cursor { "both" };		// display.cursor: "both", "guest" (the host's hidden over the screen), "host"
 		bool gpuThread { true };		// its commands on a thread of their own (dvm)
 		i64 gpuShaderThreads { 0 };		// the host threads for its shaders (0: as many as the host's cores)
 		String serial { "none" };		// "none", "midi"

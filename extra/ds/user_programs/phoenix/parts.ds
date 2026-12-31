@@ -76,12 +76,12 @@ class TabStrip ex dcurses::Widget {
 	}
 }
 
+const TREE_MOST: u32 = 3000;					// the most rows of the tree (a folder with more: the rest isn't listed)
 // The project's folder: its folders first, then its files, in order. Those that start with a "." aren't shown.
 class FileTree ex dcurses::Tree {
 	priv var m_paths: std::Vector<std::String>;		// each node's
 	priv var m_folders: std::Vector<u8>;
 	priv var m_count: u32 = 0;
-	priv const MOST: u32 = 3000;					// (a folder with more: the rest isn't listed)
 
 	sub fill(var root: const ref std::String) {
 		this->remove_all();
@@ -89,6 +89,48 @@ class FileTree ex dcurses::Tree {
 		m_folders.clear();
 		m_count = 0;
 		this->add_folder(root, -1, 0);
+	}
+	// The same again, from the disk, keeping what is open, what is chosen, and how far it is scrolled
+	// (a file that went: the row where it was).
+	sub refill(var root: const ref std::String) {
+		var open: std::Vector<std::String>;
+		for (var i: u32 = 0; i < m_paths.size(); i++) {
+			if (m_folders[i] != 0 and this->is_open(cast<i32>(i)))
+				open.push(m_paths[i]);
+		}
+		var chosen: std::String = this->path_of(this->selected());
+		var row: i32 = m_row;
+		var top: i32 = m_top;
+		this->fill(root);
+		for (var i: u32 = 0; i < m_paths.size(); i++) {
+			if (m_folders[i] == 0)
+				continue;
+			for (const ref o in open) {
+				if (o == m_paths[i]) {
+					this->set_open(cast<i32>(i), true);
+					break;
+				}
+			}
+		}
+		var found: bool = false;
+		for (var i: u32 = 0; i < m_paths.size() and not chosen.empty(); i++) {
+			if (m_paths[i] == chosen) {
+				this->select(cast<i32>(i));
+				found = true;
+				break;
+			}
+		}
+		if (not found)
+			this->go(row, false);
+		this->scroll_to(top);
+		this->layout();					// (the chosen row stays in sight)
+	}
+	// What fill would show, as one text (the watcher compares it from a second to the next).
+	static sub signature(var root: const ref std::String) -> std::String {
+		var out: std::String;
+		var count: u32 = 0;
+		FileTree::list_names(root, 0, out, count);
+		return out;
 	}
 	readonly sub path_of(var node: i32) -> std::String {
 		var out: std::String;
@@ -122,7 +164,7 @@ class FileTree ex dcurses::Tree {
 		if (not prefix.endsWith("/"))
 			prefix.addChar('/');
 		for (const ref name in dirs) {
-			if (m_count >= MOST)
+			if (m_count >= TREE_MOST)
 				return;
 			var shown: std::String = name;
 			var id: i32 = this->add(shown.addChar('/'), parent, false);
@@ -133,12 +175,37 @@ class FileTree ex dcurses::Tree {
 				this->add_folder(prefix.new_add(name), id, depth + 1);
 		}
 		for (const ref name in files) {
-			if (m_count >= MOST)
+			if (m_count >= TREE_MOST)
 				return;
 			this->add(name, parent);
 			m_paths.push(prefix.new_add(name));
 			m_folders.push(0);
 			m_count++;
+		}
+	}
+	priv static sub list_names(var folder: const ref std::String, var depth: u32, var out: ref std::String, var count: ref u32) {
+		var entries: std::Vector<std::fs::DirEntry>;
+		if (std::fs::list_dir(folder, entries) < 0)
+			return;
+		for (const ref e in entries) {
+			if (count >= TREE_MOST)
+				return;
+			var name: std::String = &e.name[0];
+			if (name.empty() or name.at(0) == '.')
+				continue;
+			count++;
+			var path: std::String = folder;
+			if (not path.endsWith("/"))
+				path.addChar('/');
+			path.add(name);
+			out.add(path);
+			if (e.type == std::fs::FileTypes.Directory) {
+				out.add("/\n");
+				if (depth < 8)
+					FileTree::list_names(path, depth + 1, out, count);
+			}
+			else
+				out.add("\n");
 		}
 	}
 	priv static sub insert_sorted(var to: std::Vector<std::String>*, var name: const ref std::String) {

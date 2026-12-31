@@ -449,7 +449,18 @@ namespace dragon
 				// ESC (released) closes the VM's window. Set at start and on reset; a kernel clears it
 				// when the system should get ESC like any other key (DragonOS: before starting dinit).
 				inline static constexpr u8 EscapeQuits           = 0x00;
+				// Bits 1-2: whose pointer the user sees in the pixel mode (display.cursor):
+				// tCursorModes. Host: the host's only, so a guest doesn't draw one.
+				inline static constexpr u8 CursorModeShift       = 0x01;
+				inline static constexpr u8 CursorModeMask        = (3 << CursorModeShift);
+				struct tCursorModes
+				{
+					inline static constexpr u8 Both = 0;		// the host's and the guest's
+					inline static constexpr u8 Guest = 1;		// the host's hidden over the screen
+					inline static constexpr u8 Host = 2;
+				};
 				inline static constexpr u8 Default               = (1 << EscapeQuits);
+				inline static constexpr u8 withCursorMode(u8 mode) { return cast<u8>(Default | ((mode & 3) << CursorModeShift)); }
 		};
 
 		// CMOS BiosFlash: what the runtime says at every start and reset (src/tools/BiosFlash.hpp).
@@ -504,7 +515,7 @@ namespace dragon
 					{ StackSize,        4, "StackSize",            true,    "Stack size (bytes)" },
 					{ ScreenRedrawRate,    1, "ScreenRedrawRate",    true,    "Screen redraws per second" },
 					{ BootDisk,            1, "BootDisk",            false,    "Disk the BIOS boots from (if it has no system: the first other one that has)" },
-					{ MachineFlags,        1, "MachineFlags",        true,    "Machine properties (bit 0: ESC closes the VM)" },
+					{ MachineFlags,        1, "MachineFlags",        true,    "Machine properties (bit 0: ESC closes the VM; bits 1-2: the pointers shown, display.cursor)" },
 					{ StartedFrom,        1, "StartedFrom",        true,    "Disk the BIOS really started from, + 1 (0: none yet)" },
 					{ BootEntry,        1, "BootEntry",            false,    "Boot loader of /init/boot.cfg the BIOS tries first (from 0)" },
 					{ BiosFlash,        1, "BiosFlash",            true,    "1: the BIOS was just flashed (it shows its screen), 2: without the screen, 0: not" },

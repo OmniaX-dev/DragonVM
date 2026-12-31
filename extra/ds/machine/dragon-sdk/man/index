@@ -429,6 +429,7 @@ e	dr::CMOSRegisters	dr-registers.man	dr::CMOSRegisters	library	The CMOS's regist
 e	dr::BiosFlashStates	dr-registers.man	dr::BiosFlashStates	library	CMOS BiosFlash: whether the BIOS was flashed just now
 e	dr::SystemSignals	dr-registers.man	dr::SystemSignals	library	Signals to the machine
 e	dr::MachineFlags	dr-registers.man	dr::MachineFlags	library	CMOS MachineFlags: set by the machine at start and on reset
+e	dr::CursorModes	dr-registers.man	dr::CursorModes	library	Whose pointer the user sees in the pixel mode
 e	dr::CPUFlags	dr-registers.man	dr::CPUFlags	library	The CPU's flags register's bits
 e	dr::HardwareInterrupts	dr-registers.man	dr::HardwareInterrupts	library	The devices' interrupt vectors
 e	dr::VGARegisters	dr-registers.man	dr::VGARegisters	library	The video card's registers

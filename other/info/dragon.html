@@ -3890,6 +3890,7 @@ One byte of switches, back to its default at every reset.
 | Bit | `dr::MachineFlags` | Default | Meaning |
 |---|---|---|---|
 | 0 | `EscapeQuits` | 1 | ESC closes the window of `dvm`. A system whose programs use ESC clears it |
+| 1-2 | `CursorMode` | the file's | Whose pointer the user sees in the pixel mode, [`display.cursor`](#vm-config/the-settings): 0 both, 1 the guest's (the host's is hidden over the screen), 2 the host's (`dr::CursorModes`). With 2 a system's programs shouldn't draw one: DragonOS says so with [`GetPointer`](#os-ioctl/dev-video) |
 :::
 
 ::: SystemSignals
@@ -5616,7 +5617,8 @@ A machine is described by a JSON file, by convention `<name>.dvm`. `dvm`, `ddb` 
         "single_color": { "foreground": "#009900FF", "background": "#111111FF" },
         "palette": 1,
         "effects": { "crt": true, "bloom": true },
-        "gpu": { "width": 800, "height": 600 }
+        "gpu": { "width": 800, "height": 600 },
+        "cursor": "guest"
     },
     "serial": { "backend": "midi", "device": "Digital Piano MIDI 1" },
     "network": { "mode": "on", "allow": ["repo.example.org", "*.github.io"] },
@@ -5657,6 +5659,7 @@ Only `cmos` and one disk are required.
 | `display.gpu.enabled` | `true` | The card's [pixel mode and GPU](#vm-gpu). `false`: a card with only the text modes, as before them |
 | `display.gpu.width`, `height` | 640, 480 | The pixel mode's preferred size (the `PreferredSize` register): what a program gets when it asks for size 0. From 16 × 16 to 1920 × 1080 |
 | `display.gpu.thread` | `true` | In dvm, the GPU [draws on a host thread](#vm-gpu/where-the-commands-run) of its own while the cores run. `false`: its commands run at once, in the write that starts them, as in ddb and drun |
+| `display.cursor` | `"both"` | Whose pointer shows in the pixel mode: `"both"` (this computer's, and the one the guest draws: Blaze's), `"guest"` (this computer's is hidden while it's over the screen; in the text modes it stays, nothing else draws one there), `"host"` (only this computer's: the guest learns it from the CMOS [MachineFlags](#vm-cmos/machineflags), and Blaze doesn't draw its own). Settings: "Pointer" |
 | `display.gpu.shader_threads` | 0 | The host threads that [run the shaders](#vm-gpu/where-shaders-run) (and share a draw's rows): 0, as many as the host's cores (at most 16); 1, only the one that runs the commands. At most 64. The pixels are the same either way |
 | `serial.backend` | `none` | `midi`, with the name of the `device`: see [Serial port](#vm-serial/binding-a-device) |
 | `network.mode` | `off` | `on`, or `folder` with a `folder`: see [Network card](#vm-network/the-machine-file) |
@@ -5811,7 +5814,7 @@ Everything the [machine file](#vm-config) can say, on eight pages, and the disk 
 
 The General page has the machine's name, and under **Keyboard** "macOS mode: Command works as Ctrl" ([`keyboard.mode`](#vm-keyboard/on-a-mac)).
 
-The Display page has the screen's settings, and under **Pixel mode** the GPU's: "A GPU: programs draw pixels" (`display.gpu.enabled`), "On a thread of its own" (`thread`), the preferred width and height, and "Shader threads" (`shader_threads`). The machine's card on the main page shows the size, or "no GPU".
+The Display page has the screen's settings, and under **Pixel mode** the GPU's: "A GPU: programs draw pixels" (`display.gpu.enabled`), "On a thread of its own" (`thread`), the preferred width and height, "Shader threads" (`shader_threads`) and "Pointer" (`display.cursor`: both, the guest's, this computer's). The machine's card on the main page shows the size, or "no GPU".
 
 ## Disks, CMOS, packages
 
@@ -7603,6 +7606,7 @@ What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers 
 | 16 | `WaitDraw` | a fence (0: the process's last) | Until the GPU has drawn that far; then the first error of the process's lists since the last time. Anyone |
 | 17 | `WaitVSync` | | Until the next redraw. Anyone |
 | 18 | `GetDrawError` | `DrawError*`: code, offset | Which command `WaitDraw`'s last error was about, and why. Anyone. Since kernel 0.12.0 |
+| 19 | `GetPointer` | | Whose pointer the user sees in the pixel mode (`std::video::PointerModes`: 0 both, 1 the guest's, 2 the host's), the machine's [`display.cursor`](#vm-config/the-settings). With 2, a program doesn't draw a pointer of its own (Blaze). Anyone; `std::video::pointer_mode(fd)`. Since kernel 0.16.1 |
 
 ## Pixels
 
@@ -8116,7 +8120,7 @@ phoenix main.ds util.ds     these files
 phoenix projects/hello      that folder
 ```
 
-The files of the folder are at the side (Ctrl+B), each open file has a tab, and the colors are lumen's. Files that start with a `.` aren't shown at the side.
+The files of the folder are at the side (Ctrl+B), each open file has a tab, and the colors are lumen's. Files that start with a `.` aren't shown at the side. The files at the side follow the folder: a thread looks at it once a second, and a file made, renamed or deleted (by Phoenix or another program) is there within the second, the open folders and the chosen file as they were.
 
 | Keys | |
 |---|---|
@@ -8130,7 +8134,7 @@ The files of the folder are at the side (Ctrl+B), each open file has a tab, and 
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
 | F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back (with `wait = false`, at once after a program that ended well) |
-| F7, F8 | Builds here: what `dsc` says is in Output (F8), where Enter on an error goes to its line |
+| F7, F8 | Builds here: Output (F8) is emptied, then has what `dsc` says, where Enter on an error goes to its line |
 | Esc | Closes Find, then Output |
 | F1 | The keys |
 
@@ -8152,6 +8156,8 @@ run = true              F5 runs it after a build
 arguments = a b         for it
 wait = true             then a key goes back to Phoenix
 ```
+
+F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file and `phoenix.proj` of the folder with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
 
 `wait = false` (Project settings: "Wait for a key after it" off) goes back to Phoenix as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, a key still comes back. That key, and what was typed while the program ran, don't go to the editor.
 
@@ -12012,7 +12018,7 @@ while (running) {
 
 ## The desktop
 
-`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. At the start of the machine, instead of the shell: Drake's "(desktop)" entry, or `session=/bin/blaze` in `/etc/cmdline` (the kernel's argument [dinit](#os-boot/dinit) gives login); quitting Blaze then logs out. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
+`blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]` starts it, then the programs after `-e` (from a shell: `blaze -e blazedemo -n 2`); one runs at a time. At the start of the machine, instead of the shell: Drake's "(desktop)" entry, or `session=/bin/blaze` in `/etc/cmdline` (the kernel's argument [dinit](#os-boot/dinit) gives login); quitting Blaze then logs out. Its pointer is drawn by it, over everything, unless the machine shows only the host's ([`display.cursor`](#vm-config/the-settings) `"host"`); with `"guest"`, the host's is hidden over the screen and Blaze's is the only one. It draws only what changed (a window's new frame, a move, the pointer), each frame a few GPU commands; at 1024 x 768 and 12 MHz it keeps up with the screen's 30 frames a second with three animated windows.
 
 | | |
 |---|---|

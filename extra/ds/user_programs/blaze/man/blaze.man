@@ -13,6 +13,8 @@ synopsis: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <t
 
 Blaze takes the pixel mode, the keyboard and the mouse, and shows programs' windows ([[libblaze]]): each with a title bar, a border and a shadow, over a wallpaper. Over them are the top bar and the dock, and the pointer over everything. The keys go to the focused window; the mouse to the window under it, or to the one a button was pressed in until it's released. It draws only what changed (a window's new frame, a move, the pointer), by the GPU. Its fonts are [[font-inter]]'s, its look a theme ([[blaze-theme]]): dark unless another is chosen.
 
+The pointer is Blaze's own, drawn over everything. With the machine file's `display.cursor` set to `"host"`, the host's pointer is the only one, and Blaze doesn't draw its own ([[std::video::pointer_mode]]); with `"guest"`, the host's is hidden over the screen.
+
 From a shell: `blaze`. At the start of the machine instead of the shell: Drake's "(desktop)" entry, or `session=/bin/blaze` in `/etc/cmdline` ([[dinit]]); Quit Blaze then logs out.
 
 | Option | |

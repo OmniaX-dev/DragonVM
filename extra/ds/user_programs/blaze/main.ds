@@ -34,7 +34,7 @@
 #include(clients.ds)
 #include(wm.ds)
 
-const VERSION: string = "0.3.0";
+const VERSION: string = "0.3.1";
 
 sub usage() -> i32 {
 	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]");
@@ -127,6 +127,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	g_width = cast<i32>(g_screen.width());
 	g_height = cast<i32>(g_screen.height());
+	g_show_pointer = std::video::pointer_mode(g_screen.fd()) != std::video::PointerModes.Host;
 	load_config();
 	if (theme.empty())
 		theme = g_config_theme;

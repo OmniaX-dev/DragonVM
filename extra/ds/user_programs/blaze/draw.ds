@@ -12,6 +12,7 @@ var g_large: gfx::Font;					// the search's line, the icons' letters (20)
 var g_pass: Rect;						// what compose() draws now (its clip)
 var g_pointer_x: i32 = 0;
 var g_pointer_y: i32 = 0;
+var g_show_pointer: bool = true;		// false: the machine shows the host's pointer only (display.cursor "host")
 var g_hover_buttons: u32 = 0;			// the window (serial) whose buttons the pointer is over
 var g_pressed_button: i32 = -1;			// 0 to 2 while one is held (on g_pressed_window)
 var g_pressed_window: u32 = 0;
@@ -234,7 +235,12 @@ sub draw_mark(var which: i32, var r: const ref Rect) {
 	g_painter.blend(false);
 }
 
-inline sub cursor_rect(var x: i32, var y: i32) -> Rect { return rect(x, y, CURSOR_W, CURSOR_H); }
+// (Nothing when the pointer isn't drawn: no damage, no blit.)
+sub cursor_rect(var x: i32, var y: i32) -> Rect {
+	if (g_show_pointer)
+		return rect(x, y, CURSOR_W, CURSOR_H);
+	return rect(x, y, 0, 0);
+}
 
 // What changed, drawn into the back frame and shown.
 sub compose() {

@@ -90,6 +90,12 @@ namespace dr {
 	// CMOS MachineFlags: set by the machine at start and on reset.
 	const MachineFlags: struct {
 		var EscapeQuits: u8						= 0b00000001;	// ESC closes the VM (DragonOS clears it before starting dinit)
+		var CursorMode: u8						= 0b00000110;	// whose pointer is shown in the pixel mode (display.cursor): CursorModes << 1
+	};
+	const CursorModes: struct {
+		var Both: u8							= 0;			// the host's and the guest's
+		var Guest: u8							= 1;			// the host's is hidden over the screen
+		var Host: u8							= 2;			// the host's only: a program doesn't draw one
 	};
 	const CPUFlags: struct {
 		var InterruptsEnabled: u32				= 0;

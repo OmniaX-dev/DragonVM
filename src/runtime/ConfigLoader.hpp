@@ -44,6 +44,7 @@ namespace dragon
 		i32 screen_rows { data::DefaultValues::DefaultScreenRows };
 		bool crt_effect { false };
 		bool bloom_effect { false };
+		u8 cursor_mode { 0 };			// display.cursor: both (0), guest (1), host (2) (data::MachineFlags::tCursorModes)
 		bool gpu_enabled { true };		// display.gpu: the pixel mode and its GPU (hw::gpu::GPU::configure)
 		i32 gpu_width { 640 };			// the pixel mode's size when the program doesn't set one
 		i32 gpu_height { 480 };

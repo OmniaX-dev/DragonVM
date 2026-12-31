@@ -1754,6 +1754,8 @@ e	std::video::PixelFlags	std-video.man	std::video::PixelFlags	library	PresentPix
 e	std::video::draw	std-video.man	std::video::draw	library	GPU commands to run
 e	std::video::wait_draw	std-video.man	std::video::wait_draw	library	Waits until the GPU has done a list
 e	std::video::get_draw_error	std-video.man	std::video::get_draw_error	library	Which command failed, and why
+e	std::video::pointer_mode	std-video.man	std::video::pointer_mode	library	Whose pointer the user sees
+e	std::video::PointerModes	std-video.man	std::video::PointerModes	library	What pointer_mode says
 e	std::video::DrawList	std-video.man	std::video::DrawList	library	Draw's argument
 e	std::video::DrawError	std-video.man	std::video::DrawError	library	What get_draw_error says
 e	std::video::Commands	std-video.man	std::video::Commands	library	/dev/video's Ioctl commands

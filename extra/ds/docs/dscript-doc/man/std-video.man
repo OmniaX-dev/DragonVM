@@ -379,6 +379,19 @@ See [[std::video::draw]].
 
 See [[std::video::draw]].
 
+@ std::video::pointer_mode: Whose pointer the user sees
+
+```ds
+sub pointer_mode(var fd: i32) -> u32        // PointerModes
+const PointerModes: struct { Both = 0, Guest = 1, Host = 2 };
+```
+
+The machine file's `display.cursor`, for the pixel mode: `Both` (the host's pointer and the one a program draws), `Guest` (the host's is hidden over the screen: the program's is the only one), `Host` (the host's only: a program that draws a pointer of its own, as Blaze does, doesn't). Any `/dev/video` fd; `Both` with a kernel before 0.16.1.
+
+@ std::video::PointerModes: What pointer_mode says
+
+See [[std::video::pointer_mode]].
+
 @ std::video::DrawList: Draw's argument
 
 ```ds
@@ -423,5 +436,6 @@ struct DrawError {
 | `WaitDraw` | 0x10 | a fence |
 | `WaitVSync` | 0x11 | (any fd) |
 | `GetDrawError` | 0x12 | a `DrawError*` (any fd) |
+| `GetPointer` | 0x13 | (any fd): `PointerModes`, kernel 0.16.1 |
 
 The subs above call them.

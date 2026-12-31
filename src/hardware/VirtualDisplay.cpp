@@ -2,6 +2,7 @@
 #include "Text16Console.hpp"
 #include "../runtime/DragonRuntime.hpp"
 #include "../tools/GlobalData.hpp"
+#include "../tools/SDLInclude.hpp"
 #include <ogfx/gui/Window.hpp>
 #include <cctype>
 #include <cstring>
@@ -91,6 +92,7 @@ namespace dragon
 				setFrameRate(PixelFrameRate);
 				return;
 			}
+			show_host_cursor(true);		// (nothing draws a pointer in the text modes)
 			if (!m_textModeActive)
 			{
 				// Back from the pixel mode (or a reset in it): the text screen's size and rate.
@@ -163,6 +165,8 @@ namespace dragon
 			const Rectangle bounds = getCanvasDisplayBounds();
 			if (bounds.w <= 0 || bounds.h <= 0)
 				return;
+			const bool inside = event.mouse->position_x >= bounds.x && event.mouse->position_x < bounds.x + bounds.w && event.mouse->position_y >= bounds.y && event.mouse->position_y < bounds.y + bounds.h;
+			show_host_cursor(!(inside && m_videoMode == tVideoModeValues::Pixels && DragonRuntime::machine_config.cursor_mode == data::MachineFlags::tCursorModes::Guest));
 			// (Outside of the screen, while a button is down: the nearest character.)
 			f32 x = (event.mouse->position_x - bounds.x) / bounds.w * 2 - 1;
 			f32 y = (event.mouse->position_y - bounds.y) / bounds.h * 2 - 1;
@@ -181,6 +185,17 @@ namespace dragon
 			x = (x + 1) / 2 * cast<f32>(columns);
 			y = (y + 1) / 2 * cast<f32>(rows);
 			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, columns - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, rows - 1)), DragonRuntime::vKeyboard.currentModifiers());
+		}
+
+		void VirtualDisplay::show_host_cursor(bool show)
+		{
+			if (show == !m_hostCursorHidden)
+				return;
+			m_hostCursorHidden = !show;
+			if (show)
+				SDL_ShowCursor();
+			else
+				SDL_HideCursor();
 		}
 
 		void VirtualDisplay::mouse_button(const ogfx::gui::Event& event, bool down)

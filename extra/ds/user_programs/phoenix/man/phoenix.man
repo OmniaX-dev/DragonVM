@@ -11,7 +11,7 @@ synopsis: phoenix [<file or folder>...]
 
 # What it does
 
-A code editor made with dcurses. The files of the folder are at the side (Ctrl+B), each open file has a tab, and the colors are lumen's. Files that start with a `.` aren't shown at the side.
+A code editor made with dcurses. The files of the folder are at the side (Ctrl+B), each open file has a tab, and the colors are lumen's. Files that start with a `.` aren't shown at the side. The files at the side follow the folder: a thread looks at it once a second, and a file made, renamed or deleted (by Phoenix or another program) is there within the second, the open folders and the chosen file as they were.
 
 ```text
 phoenix                     the files of this folder
@@ -35,7 +35,7 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
 | F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back (with `wait = false`, at once after a program that ended well) |
-| F7, F8 | Builds here: what `dsc` says is in Output (F8), where Enter on an error goes to its line |
+| F7, F8 | Builds here: Output (F8) is emptied, then has what `dsc` says, where Enter on an error goes to its line |
 | Esc | Closes Find, then Output |
 | F1 | The keys |
 
@@ -58,6 +58,8 @@ run = true              F5 runs it after a build
 arguments = a b         for it
 wait = true             then a key goes back to Phoenix
 ```
+
+F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file and `phoenix.proj` of the folder with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
 
 `wait = false` (Project settings: "Wait for a key after it" off) goes back to Phoenix as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, a key still comes back. That key, and what was typed while the program ran, don't go to the editor.
 

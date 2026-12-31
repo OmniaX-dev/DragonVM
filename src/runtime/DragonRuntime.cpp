@@ -549,7 +549,7 @@ namespace dragon
 		vCMOS.write32(data::CMOSRegisters::ScreenWidth, vGraphicsInterface.getColumns());
 		vCMOS.write32(data::CMOSRegisters::ScreenHeight, vGraphicsInterface.getRows());
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);	// (2 bytes: HeapStart follows)
-		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
+		vCMOS.write8(data::CMOSRegisters::MachineFlags, cast<i8>(data::MachineFlags::withCursorMode(machine_config.cursor_mode)));
 		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
 		vCMOS.write32(data::CMOSRegisters::StackSize, cast<i32>(std::min<u32>(data::DefaultValues::DefaultStackSize, ram_size / 2)));
 		vDiskInterface.writeBlockSize();
@@ -594,7 +594,7 @@ namespace dragon
 			vBIOS.init(machine_config.bios_path);
 		vCMOS.write8(data::CMOSRegisters::BiosFlash, cast<i8>(flashed));
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
-		vCMOS.write8(data::CMOSRegisters::MachineFlags, data::MachineFlags::Default);
+		vCMOS.write8(data::CMOSRegisters::MachineFlags, cast<i8>(data::MachineFlags::withCursorMode(machine_config.cursor_mode)));
 		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
 		vCMOS.write32(data::CMOSRegisters::StackSize, cast<i32>(std::min<u32>(data::DefaultValues::DefaultStackSize, cast<u32>(ram.getSize()) / 2)));

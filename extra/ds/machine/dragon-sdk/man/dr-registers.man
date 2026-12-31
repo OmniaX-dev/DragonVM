@@ -142,10 +142,23 @@ Reset, power off...
 ```ds
 const MachineFlags: struct {
     var EscapeQuits: u8                        = 0b00000001;    // ESC closes the VM (DragonOS clears it before starting dinit)
+    var CursorMode: u8                         = 0b00000110;    // whose pointer is shown in the pixel mode: CursorModes << 1
 };
 ```
 
-CMOS MachineFlags: set by the machine at start and on reset.
+CMOS MachineFlags: set by the machine at start and on reset. `CursorMode` is the machine file's `display.cursor` ([[dr::CursorModes]]).
+
+@ dr::CursorModes: Whose pointer the user sees in the pixel mode
+
+```ds
+const CursorModes: struct {
+    var Both: u8                               = 0;             // the host's and the guest's
+    var Guest: u8                              = 1;             // the host's is hidden over the screen
+    var Host: u8                               = 2;             // the host's only: a program doesn't draw one
+};
+```
+
+`(flags & MachineFlags.CursorMode) >> 1`, from the CMOS MachineFlags: the machine file's `display.cursor`. DragonOS gives it to programs with [[std::video::pointer_mode]].
 
 @ dr::CPUFlags: The CPU's flags register's bits
 

@@ -369,6 +369,11 @@ namespace dragon
 		display.row("Width, height", m_gpuWidth, 70, "Until a program chooses: from 16 x 16 to 1920 x 1080 (4:3, 16:9, ...).");
 		display.beside(m_gpuHeight, 80, 70);
 		display.row("Shader threads", m_gpuShaderThreads, 70, "The host's threads for its shaders: 0, as many as it has cores.");
+		m_cursor.addMenuItem("Both");
+		m_cursor.addMenuItem("The guest's");
+		m_cursor.addMenuItem("This computer's");
+		m_cursor.setItemCallback([](const ContextMenu::Entry&) {  });
+		display.row("Pointer", m_cursor, 200, "Whose pointer shows: the guest's alone hides this one over the screen.");
 
 		auto& serial = l_page(eSettingsPage::Serial);
 		serial.heading("Serial port");
@@ -491,6 +496,7 @@ namespace dragon
 		m_gpuWidth.setText(String("").add(s.gpuWidth));
 		m_gpuHeight.setText(String("").add(s.gpuHeight));
 		m_gpuShaderThreads.setText(String("").add(s.gpuShaderThreads));
+		m_cursor.setSelectedItem(s.cursor == "guest" ? 1 : s.cursor == "host" ? 2 : 0);
 		m_serial.setSelectedItem(s.serial == "midi" ? 1 : 0);
 		load_devices();
 		m_network.setSelectedItem(s.network == "on" ? 1 : s.network == "folder" ? 2 : 0);
@@ -578,6 +584,7 @@ namespace dragon
 			return l_wrong(eSettingsPage::Display, "The pixel mode's width and height aren't numbers.");
 		if (!l_number(m_gpuShaderThreads, s.gpuShaderThreads))
 			return l_wrong(eSettingsPage::Display, "The shader threads aren't a number.");
+		s.cursor = m_cursor.getSelectedEntry().id == 1 ? "guest" : m_cursor.getSelectedEntry().id == 2 ? "host" : "both";
 		const i32 device = m_device.getSelectedEntry().id;
 		s.serial = m_serial.getSelectedEntry().id == 1 ? "midi" : "none";
 		if (device >= 0 && device < cast<i32>(m_devices.size()))
@@ -694,6 +701,7 @@ namespace dragon
 		m_gpuWidth.enable(m_gpuEnabled.isChecked());
 		m_gpuHeight.enable(m_gpuEnabled.isChecked());
 		m_gpuShaderThreads.enable(m_gpuEnabled.isChecked());
+		m_cursor.enable(m_gpuEnabled.isChecked());
 		if (m_model.getSelectedEntry().id != 1)
 			m_cores.setText("1");
 		m_bios.enable(m_ownBios.isChecked());

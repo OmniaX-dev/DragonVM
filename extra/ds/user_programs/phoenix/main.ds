@@ -17,8 +17,50 @@
 #include(parts.ds)
 #include(project.ds)
 
-const VERSION: string = "0.2.1";
+const VERSION: string = "0.3.0";
 const DSC: string = "/bin/dsc";
+
+// A thread that looks at the project's folder once a second: when its files' names change (a file made,
+// renamed, deleted, by Phoenix or anyone), the handler runs in App.run's thread (the tree is read again).
+class TreeWatch {
+	var app: dcurses::App* = null;
+	var handler: dcurses::Handler;
+	var stop: bool = false;						// (set by App.run's thread: then it ends within 100 ms)
+	priv var m_root: std::String;
+	priv var m_mutex: std::Mutex;
+	priv var m_thread: std::Thread;
+
+	sub start() -> i32 { return m_thread.start_with(*this, TreeWatch::run); }
+	sub set_root(var root: const ref std::String) {
+		var guard: dcurses::Guard(m_mutex);
+		m_root = root;
+	}
+	sub end() {
+		stop = true;
+		if (m_thread.joinable())
+			m_thread.join();
+	}
+	priv sub run() -> i32 {
+		var last: std::String;
+		var last_root: std::String;
+		while (not stop) {
+			var root: std::String;
+			m_mutex.lock();
+			root = m_root;
+			m_mutex.unlock();
+			if (not root.empty()) {
+				var now: std::String = FileTree::signature(root);
+				if (root == last_root and now != last)
+					app->post_handler(handler);
+				last = now;
+				last_root = root;
+			}
+			for (var i: u32 = 0; i < 10 and not stop; i++)
+				std::sleep(100);
+		}
+		return 0;
+	}
+}
 
 class Phoenix {
 	var app: dcurses::App;
@@ -44,6 +86,15 @@ class Phoenix {
 	var close_item: dcurses::MenuItem* = null;
 	var side_item: dcurses::MenuItem* = null;
 	var message: std::String;				// for the status bar, until the next change
+	var watch: TreeWatch;
+	// The last build that worked (F5's dsc or F7): dsc's arguments, what its sources were (each .ds file of
+	// the folder and phoenix.proj: name, size, time), the program's time, and the saves Phoenix had made.
+	// The same again: F5 and F7 don't build (nothing changed).
+	var built_args: std::String;
+	var built_sources: std::String;
+	var built_time: u32 = 0;
+	var built_saves: u32 = 0;
+	var saves: u32 = 0;
 
 	// ---- The screen ----
 	sub build() {
@@ -277,8 +328,11 @@ class Phoenix {
 	}
 	sub set_folder(var path: const ref std::String) {
 		project.find(path);
+		watch.set_root(project.folder);
 		this->refresh_tree();
 	}
+	// (The watcher saw other names in the folder.)
+	sub files_changed() { tree->refill(project.folder); }
 	sub refresh_tree() {
 		tree->fill(project.folder);
 		var title: std::String = "Files";
@@ -310,6 +364,7 @@ class Phoenix {
 				return false;
 		}
 		var r: i32 = d.save(path);
+		saves++;
 		if (r < 0) {
 			var text: std::String = path;
 			dcurses::error("Save", text.add(": ").add(std::error_name(r)));
@@ -368,6 +423,7 @@ class Phoenix {
 			if (not this->may_close(*d.get()))
 				return;
 		}
+		watch.end();
 		app.quit();
 	}
 
@@ -606,6 +662,72 @@ class Phoenix {
 		std::fs::set_cwd(project.folder);
 		return true;
 	}
+	// ---- Building only what changed ----
+	// The sources' names, sizes and times: each .ds file and phoenix.proj in the folder (the project's, or
+	// the file's), its folders too (8 deep, not those that start with a ".").
+	sub sources_of(var folder: const ref std::String, var depth: u32, var out: ref std::String) {
+		var entries: std::Vector<std::fs::DirEntry>;
+		if (std::fs::list_dir(folder, entries) < 0)
+			return;
+		for (const ref e in entries) {
+			var name: std::String = &e.name[0];
+			if (name.empty() or name.at(0) == '.')
+				continue;
+			var path: std::String = folder;
+			if (not path.endsWith("/"))
+				path.addChar('/');
+			path.add(name);
+			if (e.type == std::fs::FileTypes.Directory) {
+				if (depth < 8)
+					this->sources_of(path, depth + 1, out);
+				continue;
+			}
+			if (not name.endsWith(".ds") and name != "phoenix.proj")
+				continue;
+			var info: std::fs::FileInfo;
+			if (std::fs::stat(path, info) < 0)
+				continue;
+			out.add(path).add(" ").add(info.size).add(" ").add(info.modified).add("\n");
+		}
+	}
+	sub sources_now(var args: const ref std::Vector<std::String>) -> std::String {
+		var out: std::String;
+		var folder: std::String = project.folder;
+		if (not project.exists() and not args.empty()) {
+			var main: std::fs::Path = std::fs::absolute(args[0]);
+			folder = main.parent_path().str();
+		}
+		this->sources_of(folder, 0, out);
+		return out;
+	}
+	readonly sub key_of(var args: const ref std::Vector<std::String>) -> std::String {
+		var key: std::String;
+		for (const ref a in args)
+			key.add(a).add("\n");
+		return key;
+	}
+	// Built already, and nothing changed since: the same arguments, the same sources, no save of Phoenix's,
+	// and the program as that build left it. (Never for a source package's build lines.)
+	sub up_to_date(var args: const ref std::Vector<std::String>, var program: const ref std::String) -> bool {
+		if (project.is_source_package() or built_args.empty() or saves != built_saves or this->key_of(args) != built_args)
+			return false;
+		var info: std::fs::FileInfo;
+		if (std::fs::stat(program, info) < 0 or info.modified != built_time)
+			return false;
+		return this->sources_now(args) == built_sources;
+	}
+	// (After a build that worked; code != 0: forgotten, the next one builds.)
+	sub remember_build(var args: const ref std::Vector<std::String>, var program: const ref std::String, var code: i32) {
+		built_args = "";
+		var info: std::fs::FileInfo;
+		if (code != 0 or project.is_source_package() or std::fs::stat(program, info) < 0)
+			return;
+		built_args = this->key_of(args);
+		built_sources = this->sources_now(args);
+		built_time = info.modified;
+		built_saves = saves;
+	}
+
 	// A source package's build lines, one after the other, as arc runs them (a program in /bin, its
 	// arguments; dsc also gets -D for the options that are on). Each is shown, and in log (with io) or
 	// on the screen (foreground). The exit code of the one that failed (a start that failed: its error), or 0.
@@ -661,10 +783,13 @@ class Phoenix {
 		var program: std::String;
 		if (not this->prepare(args, program))
 			return;
+		var fresh: bool = this->up_to_date(args, program);
 		app.shutdown();
 		var code: i32 = 0;
 		var pid: i32 = 0;
-		if (project.is_source_package()) {
+		if (fresh)
+			std::out.print("\nphoenix: nothing changed since the last build: ").println(program);
+		else if (project.is_source_package()) {
 			std::out.print("\nphoenix: the build lines of ").print(project.source).print(", in ").println(project.root);
 			var io: std::Stdio;
 			code = this->run_builds(io, true, -1);
@@ -680,6 +805,7 @@ class Phoenix {
 				std::out.print("phoenix: dsc can't start: ").println(std::error_name(pid));
 			else
 				std::wait(pid, code);
+			this->remember_build(args, program, pid < 0 ? -1 : code);
 		}
 		var ran_well: bool = false;
 		if (not project.is_source_package() and pid >= 0 and code == 0 and (project.run or not project.exists())) {
@@ -714,6 +840,20 @@ class Phoenix {
 		var program: std::String;
 		if (not this->prepare(args, program))
 			return;
+		// What the last one said goes at once.
+		output_lines.clear();
+		output->remove_all();
+		if (this->up_to_date(args, program)) {
+			var same: std::String = "Up to date: ";
+			same.add(program).add(" (nothing changed since the last build)");
+			output->add(same, dcurses::ThemeColors.Good);
+			output_lines.push(same);
+			output_panel->set_visible(true);
+			this->say(same);
+			return;
+		}
+		output->add("Building...", dcurses::ThemeColors.Dim);
+		output_panel->set_visible(true);
 		this->say("Building...");
 		app.update();
 		var folder: std::fs::Path = std::fs::home_path() / "config/phoenix";
@@ -737,6 +877,7 @@ class Phoenix {
 			std::fs::close(fd);
 		if (pid >= 0 and not project.is_source_package())
 			std::wait(pid, code);
+		this->remember_build(args, program, pid < 0 ? -1 : code);
 		output_lines.clear();
 		output->remove_all();
 		var lines: std::Vector<std::String>;
@@ -816,7 +957,7 @@ class Phoenix {
 			"Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+PgUp/PgDn the tabs, Ctrl+B the files at the side, Ctrl+Q quit.\n\n"
 			"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
 			"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
-			"Build: F5 builds with dsc and runs the program in the shell (a key comes back; not after a program that ended well, with the project setting Wait for a key off), F7 builds here (F8: Output, Enter on an error goes to it). Build > Project settings makes phoenix.proj.\n\n"
+			"Build: F5 builds with dsc and runs the program in the shell (a key comes back; not after a program that ended well, with the project setting Wait for a key off), F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj. The files at the side follow the folder within a second.\n\n"
 			"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 	}
 	sub about() {
@@ -870,6 +1011,10 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		phoenix.tree->focus();
 	if (not problem.empty())
 		phoenix.say(problem);
+	phoenix.watch.app = &phoenix.app;
+	phoenix.watch.handler.set(phoenix, Phoenix::files_changed);
+	phoenix.watch.start();
 	phoenix.app.run();
+	phoenix.watch.end();
 	return 0;
 }

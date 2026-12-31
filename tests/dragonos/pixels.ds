@@ -345,6 +345,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	screen.close();
 	check(std::video::get_pixel_info(fd, info) == std::Ok and info.shown_by == 0, "Screen::close: the text again");
 	check(screen.open(320, 200, gfx::Format.Indexed8, 1) == std::Ok and screen.format() == gfx::Format.Indexed8 and screen.back().pitch() == 320, "Screen: 320 x 200 Indexed8, one frame");
+	check(std::video::pointer_mode(screen.fd()) == std::video::PointerModes.Both, "GetPointer: both pointers (the machine file has no display.cursor)");
 	var colors: std::Vector<u32>;
 	colors.push(gfx::rgb(1, 2, 3));
 	check(screen.set_palette(colors, 200) == std::Ok, "set_palette");

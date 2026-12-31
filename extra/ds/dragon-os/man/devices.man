@@ -29,7 +29,7 @@ The device names aren't on a disk: the kernel knows them. `Stat` works on them (
 | Device | Commands (libcore's `system.ds`) |
 |---|---|
 | `/dev/tty` | `std::tty::Commands`: 1 `GetInfo`, 2 `Clear`, 3 `SetColors`, 4 `SetCursor`, 5 `ShowCursor` ([[/dev/tty#commands]]) |
-| `/dev/video` | `std::video::Commands`: 1 `GetInfo` to 18 `GetDrawError` ([[std::video]]) |
+| `/dev/video` | `std::video::Commands`: 1 `GetInfo` to 19 `GetPointer` ([[std::video]]) |
 | `/dev/serial` | `std::serial::Commands`: 1 `GetInfo`, 2 `Flush` |
 | A web request | `std::net::Commands`: 1 `GetInfo`, 2 `WaitInfo` (waits for the response's header) |
 
@@ -53,7 +53,7 @@ Four files of text that anybody may read, made when they're read. Writing, seeki
 
 @ /dev/version: The running kernel's name and version
 
-One line: `DragonOS 0.16.0`. It's `KERNEL_RELEASE` in the kernel's `core/version.ds`, and the kernel's file name in `/boot/kernels`. [[uname]] shows it.
+One line: `DragonOS 0.16.1`. It's `KERNEL_RELEASE` in the kernel's `core/version.ds`, and the kernel's file name in `/boot/kernels`. [[uname]] shows it.
 
 @ /dev/cmdline: The kernel's arguments, as Drake gave them
 

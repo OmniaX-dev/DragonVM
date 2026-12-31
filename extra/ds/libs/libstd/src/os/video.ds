@@ -77,4 +77,10 @@ namespace std::video {
 	// which command and why.
 	inline sub wait_draw(var fd: i32, var fence: u32 = 0) -> i32 { return std::fs::ioctl(fd, Commands.WaitDraw, fence); }
 	inline sub get_draw_error(var fd: i32, var out: ref DrawError) -> i32 { return std::fs::ioctl(fd, Commands.GetDrawError, cast<u32>(&out)); }
+	// Whose pointer the user sees in the pixel mode (PointerModes, the machine file's display.cursor):
+	// a program that draws a pointer of its own doesn't when it's Host. Both before kernel 0.16.1.
+	sub pointer_mode(var fd: i32) -> u32 {
+		var r: i32 = std::fs::ioctl(fd, Commands.GetPointer);
+		return r < 0 ? PointerModes.Both : cast<u32>(r);
+	}
 }

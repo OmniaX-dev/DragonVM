@@ -167,6 +167,7 @@ namespace dragon
 		get(document, "display.gpu.height", s.gpuHeight);
 		get(document, "display.gpu.thread", s.gpuThread);
 		get(document, "display.gpu.shader_threads", s.gpuShaderThreads);
+		get(document, "display.cursor", s.cursor);
 		get(document, "serial.backend", s.serial);
 		get(document, "serial.device", s.serialDevice);
 		get(document, "network.mode", s.network);
@@ -243,6 +244,7 @@ namespace dragon
 		put(document, "display.effects.bloom", s.bloom, false);
 		put(document, "display.gpu.enabled", s.gpuEnabled, standard.gpuEnabled);
 		put(document, "display.gpu.width", s.gpuWidth, standard.gpuWidth);
+		put(document, "display.cursor", s.cursor.cpp_str(), standard.cursor.cpp_str());
 		put(document, "display.gpu.height", s.gpuHeight, standard.gpuHeight);
 		put(document, "display.gpu.thread", s.gpuThread, standard.gpuThread);
 		put(document, "display.gpu.shader_threads", s.gpuShaderThreads, standard.gpuShaderThreads);

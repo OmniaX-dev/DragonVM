@@ -286,11 +286,17 @@ namespace dragon
 			machine.error("disks", "at least one is needed: [ { \"file\": \"...\" } ]");
 		machine.section("disk_interface", { "block_size" }).integer("block_size", DefaultValues::MinDiskBlockSize, DefaultValues::MaxDiskBlockSize, config.disk_block_size);
 
-		const Section display = machine.section("display", { "columns", "rows", "redraw_rate", "single_color", "palette", "effects", "gpu" });
+		const Section display = machine.section("display", { "columns", "rows", "redraw_rate", "single_color", "palette", "effects", "gpu", "cursor" });
 		display.integer("columns", DefaultValues::MinScreenColumns, DefaultValues::MaxScreenColumns, config.screen_columns);
 		display.integer("rows", DefaultValues::MinScreenRows, DefaultValues::MaxScreenRows, config.screen_rows);
 		display.integer("redraw_rate", 1, 255, config.screen_redraw_rate_per_second);
 		display.integer("palette", 0, 1, config.text16_palette);
+		String cursor = "both";
+		display.text("cursor", cursor);
+		if (cursor == "both" || cursor == "guest" || cursor == "host")
+			config.cursor_mode = (cursor == "both" ? 0 : (cursor == "guest" ? 1 : 2));
+		else
+			display.error("cursor", "must be \"both\", \"guest\" or \"host\"");
 		const Section colors = display.section("single_color", { "foreground", "background" });
 		colors.color("foreground", config.singleColor_foreground);
 		colors.color("background", config.singleColor_background);
