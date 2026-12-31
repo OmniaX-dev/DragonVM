@@ -19,14 +19,14 @@ a	/share/icons	blaze-apps.man		files	App entries and icons: how a graphical prog
 h	App entries	blaze-apps.man	app-entries	files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
 h	Icons	blaze-apps.man	icons	files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
 h	In a package	blaze-apps.man	in-a-package	files	App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
-p	blaze-config	blaze-config.man		files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-a	blaze.cfg	blaze-config.man		files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-a	dock.cfg	blaze-config.man		files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-h	Where they are	blaze-config.man	where-they-are	files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-h	blaze.cfg	blaze-config.man	blaze-cfg	files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-h	dock.cfg	blaze-config.man	dock-cfg	files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-h	Example	blaze-config.man	example	files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
-h	From blaze 0.2.0	blaze-config.man	from-blaze-0-2-0	files	Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
+p	blaze-config	blaze-config.man		files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+a	blaze.cfg	blaze-config.man		files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+a	dock.cfg	blaze-config.man		files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+h	Where they are	blaze-config.man	where-they-are	files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+h	blaze.cfg	blaze-config.man	blaze-cfg	files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+h	dock.cfg	blaze-config.man	dock-cfg	files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+h	Example	blaze-config.man	example	files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
+h	From blaze 0.2.0	blaze-config.man	from-blaze-0-2-0	files	Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
 p	blaze-theme	blaze-theme.man		files	Blaze's themes: the colors and sizes of the desktop, in a file
 a	blaze-themes	blaze-theme.man		files	Blaze's themes: the colors and sizes of the desktop, in a file
 a	/share/blaze/themes	blaze-theme.man		files	Blaze's themes: the colors and sizes of the desktop, in a file

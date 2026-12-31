@@ -15,7 +15,15 @@ const HIDE_NEVER: u32 = 0;			// always there: maximized windows stop above it
 const HIDE_SMART: u32 = 1;			// away while a window is over it
 const HIDE_ALWAYS: u32 = 2;			// away until the pointer is at the bottom of the screen
 
+// Where the focused window's buttons also are (blaze.cfg's bar_buttons): on the left of the bar, in
+// place of the logo. A maximized window has no title bar or border then: the bar is its title bar.
+const BAR_BUTTONS_NEVER: u32 = 0;		// only on the title bars (maximized windows keep theirs)
+const BAR_BUTTONS_FOCUSED: u32 = 1;		// whenever a window is focused (the logo: when none is)
+const BAR_BUTTONS_MAXIMIZED: u32 = 2;	// while the focused window is maximized
+
 var g_config_theme: std::String = "dark";
+var g_bar_buttons: u32 = BAR_BUTTONS_FOCUSED;
+var g_bar_title: bool = true;			// a maximized window's title in the middle of the bar (blaze.cfg's bar_title)
 var g_title_height: i32 = 0;		// the title bars (0: the theme's)
 var g_pinned: std::Vector<std::String>;	// the dock's apps, in order (ids)
 var g_dock_hide: u32 = HIDE_SMART;
@@ -45,6 +53,17 @@ sub apply_setting(var file: const ref std::String, var key: const ref std::Strin
 		g_config_theme = value;
 	else if (desktop and key == "title_height" and file != "config")
 		return setting_size(value, 14, 60, g_title_height);
+	else if (desktop and key == "bar_buttons" and file != "config") {
+		if (value == "focused") g_bar_buttons = BAR_BUTTONS_FOCUSED;
+		else if (value == "maximized") g_bar_buttons = BAR_BUTTONS_MAXIMIZED;
+		else if (value == "never") g_bar_buttons = BAR_BUTTONS_NEVER;
+		else return false;
+	}
+	else if (desktop and key == "bar_title" and file != "config") {
+		if (value == "true" or value == "yes") g_bar_title = true;
+		else if (value == "false" or value == "no") g_bar_title = false;
+		else return false;
+	}
 	else if (dock and key == "pinned")
 		read_words(value, g_pinned);
 	else if (dock and key == "hide" and file != "config") {

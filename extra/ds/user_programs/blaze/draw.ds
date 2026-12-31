@@ -16,6 +16,8 @@ var g_show_pointer: bool = true;		// false: the machine shows the host's pointer
 var g_hover_buttons: u32 = 0;			// the window (serial) whose buttons the pointer is over
 var g_pressed_button: i32 = -1;			// 0 to 2 while one is held (on g_pressed_window)
 var g_pressed_window: u32 = 0;
+var g_pressed_bar: bool = false;		// the one held is the bar's (bar_window's)
+var g_snap: bool = false;				// a window dragged to the bar: where it goes maximized is shown
 var g_presented: bool = false;
 var g_presented_at: u32 = 0;			// the screen's redraws when the last frame was presented
 const CURSOR_W: i32 = 12;
@@ -162,15 +164,17 @@ sub draw_window(var i: i32) {
 	var f: Rect = win.frame();
 	// The shadow: rounded layers, each a little larger, together darker toward the window.
 	var s: i32 = focused ? g_theme.shadow_size : g_theme.shadow_inactive_size;
+	if (win.state == blaze::WindowStates.Maximized)
+		s = 0;
 	g_painter.blend(true);
 	var layers: i32 = imin(6, s);
-	var alpha: u32 = (g_theme.shadow >> 24) / cast<u32>(layers + 1);
+	var alpha: u32 = (g_theme.shadow >> 24) / cast<u32>(imax(layers, 0) + 1);
 	for (var k: i32 = layers; k >= 1; k--) {
 		var e: i32 = s * k / layers;
 		round_rect(f.x - e, f.y - e + s / 3, f.w + 2 * e, f.h + 2 * e, g_theme.corner + e, (alpha << 24) | (g_theme.shadow & 0xFFFFFF));
 	}
 	g_painter.blend(false);
-	if (win.decorated()) {
+	if (win.framed()) {
 		var r: i32 = g_theme.corner;
 		round_top(f.x, f.y, f.w, f.h, r, focused ? g_theme.border : g_theme.border_inactive);
 		round_top(f.x + 1, f.y + 1, f.w - 2, g_theme.title_height, r - 1, focused ? g_theme.title_active : g_theme.title_inactive);
@@ -181,7 +185,7 @@ sub draw_window(var i: i32) {
 			var color: u32 = g_theme.button_inactive;
 			if (focused or hover)
 				color = b == 0 ? g_theme.close_color : (b == 1 ? g_theme.minimize_color : g_theme.zoom_color);
-			if (g_pressed_button == b and g_pressed_window == win.serial)
+			if (g_pressed_button == b and g_pressed_window == win.serial and not g_pressed_bar)
 				color = darker(color);
 			g_painter.fill_ellipse(br.x, br.y, br.w, br.h, color);
 			if (hover)
@@ -235,6 +239,18 @@ sub draw_mark(var which: i32, var r: const ref Rect) {
 	g_painter.blend(false);
 }
 
+// Where a window dragged to the bar goes, maximized: the work area, in the accent's color.
+sub snap_rect() -> Rect {
+	var a: Rect = work_area();
+	return rect(a.x + 6, a.y + 6, a.w - 12, a.h - 12);
+}
+sub draw_snap() {
+	var r: Rect = snap_rect();
+	g_painter.blend(true);
+	round_rect(r.x, r.y, r.w, r.h, 12, gfx::with_alpha(g_theme.accent, 0x50));
+	g_painter.blend(false);
+}
+
 // (Nothing when the pointer isn't drawn: no damage, no blit.)
 sub cursor_rect(var x: i32, var y: i32) -> Rect {
 	if (g_show_pointer)
@@ -285,6 +301,8 @@ sub compose() {
 			if (w.visible() and overlaps(w.extent(), r))
 				draw_window(cast<i32>(i));
 		}
+		if (g_snap and overlaps(snap_rect(), r))
+			draw_snap();
 		if (overlaps(dock_rect, r))
 			draw_dock();
 		if (overlaps(bar_rect, r))

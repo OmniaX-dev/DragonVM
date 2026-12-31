@@ -57,7 +57,7 @@ setuid                      (library) Users and groups: who a process is, its id
 std::users::DefaultRounds   (library) hash_password's rounds: 1000
 arc-package                 (files) A package's description: package.txt and source.txt, for dtools repo
 blaze-apps                  (files) App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
-blaze-config                (files) Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
+blaze-config                (files) Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
 blaze-theme                 (files) Blaze's themes: the colors and sizes of the desktop, in a file
 font-hack                   (files) The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
 font-inter                  (files) The Inter fonts in /share/fonts, for smooth text with libgfx

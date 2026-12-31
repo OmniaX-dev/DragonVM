@@ -103,15 +103,23 @@ struct Win {
 	readonly inline sub decorated() -> bool { return (this->flags & blaze::WindowFlags.NoDecorations) == 0; }
 	readonly inline sub resizable() -> bool { return (this->flags & blaze::WindowFlags.Resizable) != 0; }
 	readonly inline sub visible() -> bool { return this->mapped and this->state != blaze::WindowStates.Minimized; }
+	// Maximized, with its buttons in the bar (blaze.cfg's bar_buttons): no title bar, no border.
+	readonly inline sub in_bar() -> bool {
+		return g_bar_buttons != BAR_BUTTONS_NEVER and this->state == blaze::WindowStates.Maximized and this->decorated();
+	}
+	// With a title bar and a border around it.
+	readonly inline sub framed() -> bool { return this->decorated() and not this->in_bar(); }
 	// The window with its title bar and border.
 	readonly sub frame() -> Rect {
-		if (not this->decorated())
+		if (not this->framed())
 			return rect(this->x, this->y, this->w, this->h);
 		return rect(this->x - 1, this->y - g_theme.title_height - 1, this->w + 2, this->h + g_theme.title_height + 2);
 	}
 	// And its shadow: what drawing it again covers.
 	readonly sub extent() -> Rect {
 		var f: Rect = this->frame();
+		if (this->state == blaze::WindowStates.Maximized)
+			return f;							// (no shadow)
 		var s: i32 = g_theme.shadow_size;
 		return rect(f.x - s, f.y - s + 4, f.w + 2 * s, f.h + 2 * s);
 	}

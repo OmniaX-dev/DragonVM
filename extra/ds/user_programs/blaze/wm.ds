@@ -19,6 +19,15 @@ var g_drag_edges: u32 = 0;
 var g_drag_x: i32 = 0;				// where the pointer was when it started
 var g_drag_y: i32 = 0;
 var g_drag_start: Rect;				// the window's x, y, w, h then
+var g_drag_was_normal: bool = false;	// (not maximized when it started: g_drag_start is where it goes back)
+var g_drag_rx: i32 = 0;				// where in the title bar (or the bar) it was taken: 0 to 1024 across,
+var g_drag_oy: i32 = 0;				// and pixels from the title bar's top (an unmaximized window keeps them)
+var g_click_at: u32 = 0;			// the last press on a title bar or the bar's empty places: its time (millis),
+var g_click_x: i32 = 0;				// where, and on which window (a second one soon after: a double click)
+var g_click_y: i32 = 0;
+var g_click_serial: u32 = 0;
+const DOUBLE_CLICK_MS: u32 = 400;
+const UNMAXIMIZE_DRAG: i32 = 5;		// a maximized window is dragged out of it after this many pixels
 var g_swallow_char: u32 = 0;		// a shortcut's key's character: its Text event is the shortcut's too (0: none)
 
 // ---- Focus and order ----
@@ -98,11 +107,12 @@ sub work_area() -> Rect { return rect(0, g_theme.bar_height, g_width, g_height -
 sub maximize_geometry(var i: i32) {
 	var w: ref Win = window_at(i);
 	var a: Rect = work_area();
-	var title: i32 = w.decorated() ? g_theme.title_height + 1 : 0;
+	var border: i32 = w.framed() ? 1 : 0;
+	var title: i32 = w.framed() ? g_theme.title_height + 1 : 0;
 	damage(w.extent());
-	w.x = a.x + 1;
+	w.x = a.x + border;
 	w.y = a.y + title;
-	resize(i, a.w - 2, a.h - title - 1, true);
+	resize(i, a.w - 2 * border, a.h - title - border, true);
 }
 // The work area changed (the dock came or went, another theme): the maximized windows fill it again.
 sub fit_maximized() {
@@ -231,6 +241,13 @@ sub set_state(var i: i32, var state: u32) {
 		resize(i, w.saved.w, w.saved.h, true);
 	}
 	focus(w.serial);
+	mark_bar();							// (its buttons and title there, or not)
+}
+// Maximized, or back.
+sub toggle_maximized(var i: i32) {
+	if (i < 0 or not window_at(i).resizable())
+		return;
+	set_state(i, window_at(i).state == blaze::WindowStates.Maximized ? blaze::WindowStates.Normal : blaze::WindowStates.Maximized);
 }
 
 // The window's contents w x h (within its limits): asked of the client at once, or once it caught up
@@ -293,7 +310,7 @@ sub hit(var x: i32, var y: i32, var part: ref u32, var button: ref i32, var edge
 					part = PART_EDGE;
 					return i;
 				}
-				if (w.decorated() and y < w.y) {
+				if (w.framed() and y < w.y) {
 					for (var b: i32 = 0; b < 3; b++) {
 						var br: Rect = w.button(b);
 						if (inside(rect(br.x - 3, br.y - 3, br.w + 6, br.h + 6), x, y)) {
@@ -393,11 +410,8 @@ sub mouse(var e: const ref std::InputEvent) {
 	// The bar and the dock, over the windows.
 	if (g_pointer_y < g_theme.bar_height) {
 		pointer_moved();
-		if (pressed) {
-			var bi: i32 = bar_hit(g_pointer_x);
-			if (bi >= 0)
-				open_bar(bi);
-		}
+		if (pressed)
+			bar_press(e);
 		return;
 	}
 	var di: i32 = dock_hit(g_pointer_x, g_pointer_y);
@@ -414,8 +428,10 @@ sub mouse(var e: const ref std::InputEvent) {
 	var serial: u32 = i >= 0 ? window_at(i).serial : 0;
 	pointer_moved();
 	if (pressed) {
-		if (i < 0)
+		if (i < 0) {
+			unfocus();					// (the desktop: the bar has the logo's menu then)
 			return;
+		}
 		focus(serial);
 		var w: ref Win = window_at(index_of(serial));
 		if (part == PART_CONTENTS) {
@@ -423,10 +439,12 @@ sub mouse(var e: const ref std::InputEvent) {
 			send_mouse(serial, e);
 		}
 		else if (e.code == std::MouseButtons.Left) {
-			g_drag_window = serial;
-			g_drag_x = g_pointer_x;
-			g_drag_y = g_pointer_y;
-			g_drag_start = rect(w.x, w.y, w.w, w.h);
+			if (part == PART_TITLE and double_click(serial)) {
+				toggle_maximized(index_of(serial));
+				return;
+			}
+			var f: Rect = w.frame();
+			start_drag(serial, (g_pointer_x - f.x) * 1024 / imax(f.w, 1), g_pointer_y - f.y);
 			if (part == PART_BUTTON) {
 				g_drag = DRAG_BUTTON;
 				g_pressed_button = button;
@@ -445,9 +463,93 @@ sub mouse(var e: const ref std::InputEvent) {
 		send_mouse(serial, e);
 }
 
+// A press on the bar: its button (held until released, as a title bar's), its item (a menu), or an
+// empty place, which is the bar's window's title bar (double-clicked: maximized or back; dragged: a
+// maximized one comes out of it).
+sub bar_press(var e: const ref std::InputEvent) {
+	var left: bool = e.code == std::MouseButtons.Left;
+	var b: i32 = bar_button_at(g_pointer_x, g_pointer_y);
+	var f: i32 = bar_window();
+	if (b >= 0 and left) {
+		var w: ref Win = window_at(f);
+		start_drag(w.serial, 0, 0);
+		g_drag = DRAG_BUTTON;
+		g_pressed_button = b;
+		g_pressed_window = w.serial;
+		g_pressed_bar = true;
+		damage(bar_buttons());
+		return;
+	}
+	var bi: i32 = bar_hit(g_pointer_x);
+	if (bi >= 0 and g_bar_items[cast<u32>(bi)].kind != BAR_BUTTONS) {
+		open_bar(bi);
+		return;
+	}
+	if (f < 0 or not left)
+		return;
+	var w: ref Win = window_at(f);
+	if (double_click(w.serial)) {
+		toggle_maximized(f);
+		return;
+	}
+	if (w.state == blaze::WindowStates.Maximized) {
+		start_drag(w.serial, g_pointer_x * 1024 / imax(g_width, 1), g_pointer_y * (g_theme.title_height + 1) / imax(g_theme.bar_height, 1));
+		g_drag = DRAG_MOVE;
+	}
+}
+// A drag of the window starts here (rx, oy: where its title bar was taken).
+sub start_drag(var serial: u32, var rx: i32, var oy: i32) {
+	var w: ref Win = window_at(index_of(serial));
+	g_drag_window = serial;
+	g_drag_x = g_pointer_x;
+	g_drag_y = g_pointer_y;
+	g_drag_start = rect(w.x, w.y, w.w, w.h);
+	g_drag_was_normal = w.state != blaze::WindowStates.Maximized;
+	g_drag_rx = imin(imax(rx, 0), 1024);
+	g_drag_oy = imin(imax(oy, 0), g_theme.title_height);
+}
+// A press on a window's title bar (or the bar, for it): true when it's the second of a double click.
+sub double_click(var serial: u32) -> bool {
+	var now: u32 = std::time::millis();
+	var near: bool = g_pointer_x - g_click_x < 5 and g_click_x - g_pointer_x < 5 and g_pointer_y - g_click_y < 5 and g_click_y - g_pointer_y < 5;
+	if (serial == g_click_serial and now - g_click_at < DOUBLE_CLICK_MS and near) {
+		g_click_serial = 0;
+		return true;
+	}
+	g_click_serial = serial;
+	g_click_at = now;
+	g_click_x = g_pointer_x;
+	g_click_y = g_pointer_y;
+	return false;
+}
+// No window has the keys (a click on the desktop).
+sub unfocus() {
+	if (g_focus == 0)
+		return;
+	send_focus(g_focus, false);
+	g_focus = 0;
+	mark_bar();
+	mark_dock();
+}
+// The pointer over the bar's buttons, or not.
+sub set_bar_hover(var on: bool) {
+	if (on == g_bar_hover)
+		return;
+	g_bar_hover = on;
+	damage(bar_buttons());
+}
+// Where a window dragged to the bar would go is shown, or not.
+sub set_snap(var on: bool) {
+	if (on == g_snap)
+		return;
+	g_snap = on;
+	damage(snap_rect());
+}
+
 // The hover again where the pointer is (after a grab, a drag, a window that moved or went).
 sub pointer_moved() {
 	var di: i32 = g_popup == POP_NONE ? dock_hit(g_pointer_x, g_pointer_y) : -1;
+	set_bar_hover(g_popup == POP_NONE and g_pointer_y < g_theme.bar_height and bar_window() >= 0 and inside(bar_buttons(), g_pointer_x, g_pointer_y));
 	if (g_popup != POP_NONE or g_pointer_y < g_theme.bar_height or di != -1) {
 		set_hover_buttons(0);
 		hover(0);
@@ -469,29 +571,49 @@ sub drag(var e: const ref std::InputEvent) {
 	var done: bool = e.kind == std::InputKinds.MouseReleased and e.code == std::MouseButtons.Left;
 	if (i < 0) {
 		g_drag = DRAG_NONE;
+		g_pressed_bar = false;
+		set_snap(false);
 		return;
 	}
 	var w: ref Win = window_at(i);
 	var dx: i32 = g_pointer_x - g_drag_x;
 	var dy: i32 = g_pointer_y - g_drag_y;
-	if (g_drag == DRAG_MOVE and (dx != 0 or dy != 0)) {
+	var far: bool = dx >= UNMAXIMIZE_DRAG or -dx >= UNMAXIMIZE_DRAG or dy >= UNMAXIMIZE_DRAG or -dy >= UNMAXIMIZE_DRAG;
+	if (g_drag == DRAG_MOVE and (dx != 0 or dy != 0) and (w.state != blaze::WindowStates.Maximized or far)) {
 		if (w.state == blaze::WindowStates.Maximized) {
-			// Dragged out of being maximized: its old size, under the pointer.
+			// Dragged out of being maximized: its old size, the pointer where it was in the title bar
+			// (as far across it, as far down).
+			damage(w.extent());
 			w.state = blaze::WindowStates.Normal;
-			g_drag_start = rect(g_pointer_x - w.saved.w / 2, w.y, w.saved.w, w.saved.h);
+			var border: i32 = w.framed() ? 1 : 0;
+			var title: i32 = w.framed() ? g_theme.title_height + 1 : 0;
+			var frame_x: i32 = g_pointer_x - g_drag_rx * (w.saved.w + 2 * border) / 1024;
+			var frame_y: i32 = g_pointer_y - g_drag_oy;
+			w.x = frame_x + border;
+			w.y = frame_y + title;
+			g_drag_start = rect(w.x, w.y, w.saved.w, w.saved.h);
 			g_drag_x = g_pointer_x;
 			g_drag_y = g_pointer_y;
-			damage(w.extent());
-			w.x = g_drag_start.x;
 			resize(i, w.saved.w, w.saved.h, true);
+			mark_bar();
 			dx = 0;
 			dy = 0;
 		}
 		damage(w.extent());
-		var top: i32 = g_theme.bar_height + (w.decorated() ? g_theme.title_height + 1 : 0);
+		var top: i32 = g_theme.bar_height + (w.framed() ? g_theme.title_height + 1 : 0);
 		w.x = g_drag_start.x + dx;
 		w.y = imax(g_drag_start.y + dy, top);
 		damage(w.extent());
+		// Up to the bar: it will be maximized there.
+		set_snap(w.resizable() and g_pointer_y < g_theme.bar_height);
+	}
+	if (g_drag == DRAG_MOVE and done and g_snap) {
+		set_snap(false);
+		var back: Rect = w.saved;
+		if (g_drag_was_normal)
+			back = g_drag_start;
+		set_state(i, blaze::WindowStates.Maximized);
+		w.saved = back;						// (where it was before the drag)
 	}
 	else if (g_drag == DRAG_RESIZE) {
 		var x: i32 = g_drag_start.x;
@@ -518,18 +640,25 @@ sub drag(var e: const ref std::InputEvent) {
 		resize(i, width, height, done);
 	}
 	else if (g_drag == DRAG_BUTTON) {
-		var over: bool = inside(w.button(g_pressed_button), g_pointer_x, g_pointer_y) or inside(w.buttons(), g_pointer_x, g_pointer_y);
 		if (done) {
 			var b: i32 = g_pressed_button;
+			var r: Rect = w.button(b);
+			if (g_pressed_bar) {
+				r = bar_button(b);
+				damage(bar_buttons());
+			}
+			else
+				damage(w.buttons());
 			g_pressed_button = -1;
 			g_pressed_window = 0;
-			damage(w.buttons());
-			if (over and inside(rect(w.button(b).x - 3, w.button(b).y - 3, w.button(b).w + 6, w.button(b).h + 6), g_pointer_x, g_pointer_y))
+			g_pressed_bar = false;
+			if (inside(rect(r.x - 3, r.y - 3, r.w + 6, r.h + 6), g_pointer_x, g_pointer_y))
 				button_clicked(i, b);
 		}
 	}
 	if (done) {
 		g_drag = DRAG_NONE;
+		set_snap(false);
 		pointer_moved();
 	}
 }

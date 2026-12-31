@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: blaze
-version: 0.3.1-1
+version: 0.4.0-1
 summary: Blaze, DragonOS's desktop: the compositor and window manager, for the programs with windows (libblaze)
 depends: libcore >= 0.14.1, libstd >= 0.17, libgfx >= 0.4, libblaze >= 0.2, font-inter, kernel >= 0.15
 install: programs/blaze.drx -> /bin/blaze

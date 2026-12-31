@@ -128,12 +128,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(b.create(g_app, "", 0, 10) == std::SystemErrors.InvalidArgument and not b.valid(), "a size of 0: InvalidArgument");
 	forget_events();
 
-	// States: maximized (the screen below the bar), normal again, minimized
+	// States: maximized (the screen below the bar, without a border: the bar has its buttons), normal again, minimized
 	a.set_state(blaze::WindowStates.Maximized);
 	var max: bool = wait_for(blaze::EventKinds.Configure, a.id(), 3000, e);
-	check(max and e.state == blaze::WindowStates.Maximized and e.width == sw - 2 and e.height < sh - 26 and a.width() == sw - 2, "maximized: as wide as the screen");
+	check(max and e.state == blaze::WindowStates.Maximized and e.width == sw and e.height <= sh - 26 and a.width() == sw, "maximized: as wide as the screen");
 	show(a, gfx::Colors.Blue);
-	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e) and a.surface().width() == sw - 2, "a frame of the new size");
+	check(wait_for(blaze::EventKinds.FrameDone, a.id(), 3000, e) and a.surface().width() == sw, "a frame of the new size");
 	a.present(g_painter);
 	a.set_state(blaze::WindowStates.Normal);
 	check(wait_for(blaze::EventKinds.Configure, a.id(), 3000, e) and e.state == blaze::WindowStates.Normal and e.width == 300 and e.height == 200, "normal again: its old size");

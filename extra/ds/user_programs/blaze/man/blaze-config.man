@@ -1,6 +1,6 @@
 name: blaze-config
 section: files
-summary: Blaze's settings: blaze.cfg (the theme, the title bars) and dock.cfg (the dock's apps, its hiding, its icons)
+summary: Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
 aliases: blaze.cfg, dock.cfg
 see: blaze, blaze-theme, blaze-apps
 ---
@@ -11,7 +11,7 @@ Blaze's settings are in two files, one for each part of the desktop:
 
 | | |
 |---|---|
-| `blaze.cfg` | the desktop: the theme, the windows' title bars |
+| `blaze.cfg` | the desktop: the theme, the windows' title bars, the buttons in the top bar |
 | `dock.cfg` | the dock: its apps, when it hides, its icons |
 
 Each is read from `/share/blaze` (the system's, which blaze's package brings, with comments on each setting), then from `~/config/blaze` (yours). A setting in yours goes over the same one in the system's; what yours doesn't say stays the system's. Changed, they count the next time blaze starts.
@@ -26,6 +26,10 @@ Blaze writes into your file what you change from its menus: the theme (the logo'
 |---|---|
 | `theme: <name>` | the theme: `/share/blaze/themes/<name>.theme` or `~/config/blaze/themes/<name>.theme` ([[blaze-theme]]); `dark` at first. `blaze -t` chooses another for one run |
 | `title_height: <pixels>` | the windows' title bars, 14 to 60; without it, the theme's (20). The buttons get smaller to fit a thin one |
+| `bar_buttons: focused` | the focused window's buttons are also on the left of the top bar, where the logo is when no window is focused; a maximized window has no title bar or border (the bar is its title bar): the default |
+| `bar_buttons: maximized` | the same, only while the focused window is maximized; the logo otherwise |
+| `bar_buttons: never` | the logo is always there, and maximized windows keep their title bars |
+| `bar_title: true` | a maximized window with its buttons in the bar has its title in the middle of the bar: the default. `false`: no title there |
 
 # dock.cfg
 

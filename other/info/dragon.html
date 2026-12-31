@@ -12023,22 +12023,24 @@ while (running) {
 | | |
 |---|---|
 | a click in a window | focuses it and puts it on top (the click goes to the program too) |
-| the title bar, dragged | moves the window; a maximized one gets its old size back |
+| the title bar, dragged | moves the window; up into the top bar, it is maximized when released (where it will go is shown). A maximized one gets its old size back, under the pointer where it was taken (as far across the title bar, or the top bar) |
+| the title bar, double-clicked | maximizes the window, or back |
 | an edge or a corner, dragged | resizes it, if the program allows it (`WindowFlags.Resizable`): the program draws each new size |
-| the buttons, on the left | red: asks the program to close the window; yellow: minimizes it; green: maximizes it to the screen below the bar, or back. Their signs show while the pointer is over them; gray on a window that isn't focused |
+| the buttons, on the left | red: asks the program to close the window; yellow: minimizes it; green: maximizes it to the screen below the bar, or back. Their signs show while the pointer is over them; gray on a window that isn't focused. The focused window's are also on the left of the top bar |
+| a click on the desktop | no window is focused: the top bar has the logo's menu |
 | Alt+Tab, Alt+F4 | the next window on top (a minimized one too); asks the focused one to close |
 | Alt+Space | the search |
 | Ctrl+Alt+Backspace | blaze ends (so does Quit Blaze in the logo's menu): its programs see the connection end, the text screen is back |
 
 The keys go to the focused window, the mouse to the one under it (or to the one a button was pressed in, until it's released), in the window's own coordinates. The fonts are the package font-inter's (`gfx::Font`, [smooth text](#lib-gfx/smooth-text)).
 
-**The top bar**, from the left: the logo, whose menu has the search, the themes (a click changes to one at once) and Quit Blaze; the focused window's program in bold, whose menu hides or quits it (quit asks each of its windows to close); then the window's own menus. On the right: the programs' tray items, the search and the clock, whose click opens a calendar of the month. With a menu open, the one under the pointer along the bar opens; Up, Down, Enter, Left, Right and Esc work in them.
+**The top bar**, from the left: the focused window's buttons, or, when no window is focused, the logo, whose menu has the search, the themes (a click changes to one at once) and Quit Blaze; the focused window's program in bold, whose menu hides or quits it (quit asks each of its windows to close); then the window's own menus. On the right: the programs' tray items, the search and the clock, whose click opens a calendar of the month. With a menu open, the one under the pointer along the bar opens; Up, Down, Enter, Left, Right and Esc work in them. A maximized window has no title bar or border: the top bar is its title bar, with its title in the middle (`bar_title: false` leaves it out); an empty place of the bar, dragged, brings the window out of being maximized, and double-clicked maximizes the focused window or brings it back. `blaze.cfg`'s `bar_buttons` can put the buttons in the bar only while the focused window is maximized, or never (then the logo is always there, and maximized windows keep their title bars).
 
 **The dock**, at the bottom in the middle, floating: the pinned apps, then after a line the other apps that have windows, with a dot under those that run. A click starts an app, brings its windows up, or minimizes them when it's the focused one; the right button has New window (or Open), Pin to the dock or Unpin, and Quit. By default it hides, sliding down, while a window is over it (so a maximized window fills the screen below the bar), and comes back when none is, or while the pointer is at the bottom of the screen; `dock.cfg` can make it hide always or never (then maximized windows stop above it).
 
 **The search** (Alt+Space or the magnifier) matches the apps' names, ids and keywords, and when the first word is a program in `/bin`, offers to run the line. Enter or a click starts the one chosen.
 
-**Themes** are files of `name: value` lines, colors (`#RRGGBB`, `#AARRGGBB`) and sizes: `/share/blaze/themes/dark.theme` and `light.theme`, and yours in `~/config/blaze/themes` first (`man blaze-theme` lists the keys). What a theme doesn't say is the dark one's. **Settings** are in two files (`man blaze-config`): `blaze.cfg` for the desktop (`theme`, `title_height`) and `dock.cfg` for the dock (`pinned`, `hide: smart|always|never`, `icon_size`), the system's in `/share/blaze` and yours over them, a line at a time, in `~/config/blaze`. Blaze writes the theme chosen and the dock's apps into yours, keeping your other lines.
+**Themes** are files of `name: value` lines, colors (`#RRGGBB`, `#AARRGGBB`) and sizes: `/share/blaze/themes/dark.theme` and `light.theme`, and yours in `~/config/blaze/themes` first (`man blaze-theme` lists the keys). What a theme doesn't say is the dark one's. **Settings** are in two files (`man blaze-config`): `blaze.cfg` for the desktop (`theme`, `title_height`, `bar_buttons: focused|maximized|never`, `bar_title`) and `dock.cfg` for the dock (`pinned`, `hide: smart|always|never`, `icon_size`), the system's in `/share/blaze` and yours over them, a line at a time, in `~/config/blaze`. Blaze writes the theme chosen and the dock's apps into yours, keeping your other lines.
 
 ## Apps and icons
 

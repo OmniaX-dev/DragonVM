@@ -1,12 +1,15 @@
 // The top bar, as macOS has it: on the left the logo (blaze's menu), the focused program's name (its
 // menu: hide, quit) and the focused window's menus; on the right the tray (the programs' items), the
-// search and the clock (a calendar).
+// search and the clock (a calendar). With blaze.cfg's bar_buttons, the focused window's buttons are
+// where the logo was, and a maximized window's title is in the middle: the bar is its title bar (an
+// empty place of it dragged or double-clicked: wm.ds).
 const BAR_LOGO: u32 = 1;
 const BAR_APP: u32 = 2;
 const BAR_MENU: u32 = 3;		// index: the menu's title in the window's Menus.shown
 const BAR_TRAY: u32 = 4;		// client, index: its tray entry
 const BAR_SEARCH: u32 = 5;
 const BAR_CLOCK: u32 = 6;
+const BAR_BUTTONS: u32 = 7;		// the focused window's: close, minimize, zoom
 
 struct BarItem {
 	var kind: u32 = 0;
@@ -18,6 +21,45 @@ struct BarItem {
 var g_bar_items: std::Vector<BarItem>;
 var g_bar_dirty: bool = true;
 var g_clock: std::String;				// what the bar shows
+var g_bar_left: i32 = 0;				// where the left side's items end, and the right side's start
+var g_bar_right: i32 = 0;
+var g_bar_hover: bool = false;			// the pointer is over the bar's buttons
+
+// The window whose buttons the bar has (-1: none, the logo is there).
+sub bar_window() -> i32 {
+	if (g_bar_buttons == BAR_BUTTONS_NEVER)
+		return -1;
+	var f: i32 = index_of(g_focus);
+	if (f < 0)
+		return -1;
+	var w: ref Win = window_at(f);
+	if (not w.decorated() or not w.visible())
+		return -1;
+	if (g_bar_buttons == BAR_BUTTONS_MAXIMIZED and w.state != blaze::WindowStates.Maximized)
+		return -1;
+	return f;
+}
+// The bar's button (0 close, 1 minimize, 2 zoom), and the three together.
+sub bar_button(var which: i32) -> Rect {
+	var size: i32 = g_theme.button_size;
+	return rect(g_theme.button_left + which * (size + g_theme.button_gap), (g_theme.bar_height - size) / 2, size, size);
+}
+sub bar_buttons() -> Rect {
+	var a: Rect = bar_button(0);
+	var c: Rect = bar_button(2);
+	return rect(a.x - 2, a.y - 2, c.x + c.w - a.x + 4, a.h + 4);
+}
+// The bar's button at x, y (-1: none).
+sub bar_button_at(var x: i32, var y: i32) -> i32 {
+	if (bar_window() < 0)
+		return -1;
+	for (var b: i32 = 0; b < 3; b++) {
+		var r: Rect = bar_button(b);
+		if (inside(rect(r.x - 3, r.y - 3, r.w + 6, r.h + 6), x, y))
+			return b;
+	}
+	return -1;
+}
 
 sub bar() -> Rect { return rect(0, 0, g_width, g_theme.bar_height); }
 // The bar's items again, and drawn again.
@@ -72,8 +114,15 @@ sub layout_bar() {
 	}
 	// The left side.
 	var x: i32 = 4;
-	add_bar_item(BAR_LOGO, 0, 0, x, 34);
-	x += 34;
+	if (bar_window() >= 0) {
+		var b: Rect = bar_button(2);
+		x = b.x + b.w + 10;
+		add_bar_item(BAR_BUTTONS, 0, 0, 0, x);
+	}
+	else {
+		add_bar_item(BAR_LOGO, 0, 0, x, 34);
+		x += 34;
+	}
 	var c: Client* = focused_client();
 	var name: std::String = "Blaze";
 	if (c != null and not c->name.empty())
@@ -94,6 +143,8 @@ sub layout_bar() {
 			x += w;
 		}
 	}
+	g_bar_left = x;
+	g_bar_right = right;
 }
 // The bar's item at x (-1: none).
 sub bar_hit(var x: i32) -> i32 {
@@ -136,6 +187,8 @@ sub draw_bar() {
 		}
 		if (b.kind == BAR_LOGO)
 			draw_logo(b.x + b.w / 2, h / 2);
+		else if (b.kind == BAR_BUTTONS)
+			draw_bar_buttons();
 		else if (b.kind == BAR_APP) {
 			var c: Client* = client_of(b.client);
 			var name: std::String = "Blaze";
@@ -165,6 +218,46 @@ sub draw_bar() {
 		else if (b.kind == BAR_CLOCK)
 			g_painter.text(g_font, b.x + 10, ty, g_clock, g_theme.bar_text);
 	}
+	draw_bar_title(ty);
+}
+// The buttons of the bar's window, as on a focused window's title bar (gray: a zoom it can't do).
+sub draw_bar_buttons() {
+	var f: i32 = bar_window();
+	if (f < 0)
+		return;
+	for (var b: i32 = 0; b < 3; b++) {
+		var br: Rect = bar_button(b);
+		var color: u32 = b == 0 ? g_theme.close_color : (b == 1 ? g_theme.minimize_color : g_theme.zoom_color);
+		if (b == 2 and not window_at(f).resizable())
+			color = g_theme.button_inactive;
+		if (g_pressed_bar and g_pressed_button == b)
+			color = darker(color);
+		g_painter.fill_ellipse(br.x, br.y, br.w, br.h, color);
+		if (g_bar_hover)
+			draw_mark(b, br);
+	}
+}
+// A maximized window's title in the middle of the bar (between the left side and the right: cut to
+// what fits).
+sub draw_bar_title(var ty: i32) {
+	var f: i32 = bar_window();
+	if (not g_bar_title or f < 0 or window_at(f).state != blaze::WindowStates.Maximized or window_at(f).title.len() == 0)
+		return;
+	var left: i32 = g_bar_left + 16;
+	var right: i32 = g_bar_right - 16;
+	var room: i32 = right - left;
+	if (room < 40)
+		return;
+	var title: std::String = window_at(f).title;
+	var tw: i32 = cast<i32>(g_font.width(title));
+	if (tw > room) {
+		var n: u32 = g_font.fit(title, cast<u32>(room) - g_font.width("..."));
+		title.substr(0, cast<i32>(n));
+		title.add("...");
+		tw = cast<i32>(g_font.width(title));
+	}
+	var x: i32 = imin(imax((g_width - tw) / 2, left), right - tw);
+	g_painter.text(g_font, x, ty, title, g_theme.bar_dim_text);
 }
 
 // "Wed 30 Dec   17:45" (UTC: the machine's clock), at each new minute.

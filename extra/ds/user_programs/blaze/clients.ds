@@ -99,6 +99,8 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	else if (kind == blaze::Requests.SetTitle) {
 		w.title = rec.text(1);
 		damage(w.title_bar());
+		if (w.serial == g_focus)
+			mark_bar();						// (a maximized one's title is there)
 		mark_dock();
 	}
 	else if (kind == blaze::Requests.RemoveBuffer) {

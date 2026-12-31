@@ -122,6 +122,8 @@ sub open_bar(var i: i32) {
 		open_calendar(i);
 		return;
 	}
+	if (b.kind == BAR_BUTTONS)
+		return;
 	g_pop_items.clear();
 	g_pop_client = b.client;
 	if (b.kind == BAR_LOGO) {
