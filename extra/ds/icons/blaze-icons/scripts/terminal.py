@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # The terminal's icon (48 x 48), drawn 4 times as large and made smaller: a dark rounded square with a
 # lighter top edge, a green prompt ">" and the cursor "_". Then, from the repository:
-#     python3 extra/ds/user_programs/terminal/app/make-icon.py /tmp/terminal.png
-#     bin/dtools image /tmp/terminal.png extra/ds/user_programs/terminal/app/terminal.qoi
+#     python3 extra/ds/icons/blaze-icons/scripts/terminal.py /tmp/terminal.png
+#     bin/dtools image /tmp/terminal.png extra/ds/icons/blaze-icons/icons/terminal.qoi
 import sys
 from PIL import Image, ImageDraw
 

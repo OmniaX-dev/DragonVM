@@ -123,6 +123,22 @@ inline sub backend() -> Backend*
 
 `null` while it isn't open.
 
+@ dcurses::App::draws_cursor: Whether its backend draws cursors
+
+```ds
+readonly inline sub draws_cursor() -> bool
+```
+
+[[dcurses::Backend::draws_cursor]]'s answer, once it's open: `true` in [[dcurses-blaze]]'s window (a beam over the text), `false` on the screen. [[dcurses::Canvas::set_cursor]] answers the same.
+
+@ dcurses::App::set_cursor_blink: Whether a cursor the backend draws blinks
+
+```ds
+sub set_cursor_blink(var blink: bool)
+```
+
+After `open`: [[dcurses::Backend::set_cursor_blink]]. The backend's choice until then (the window's: it blinks).
+
 @ dcurses::App::on_close: What a close of the backend does
 
 ```ds

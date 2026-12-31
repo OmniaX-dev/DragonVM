@@ -58,6 +58,12 @@ const MIN_COLUMNS: u32 = 20
 const MIN_ROWS: u32 = 5
 ```
 
+@ dcurses::native::BLINK_MS: How long the cursor is on, then off
+
+```ds
+const BLINK_MS: u32 = 530
+```
+
 @ dcurses::native::WindowBackend: A window on Blaze as an App's screen
 
 ```ds
@@ -99,6 +105,14 @@ sub set_app_id(var app_id: const ref std::String) -> ref WindowBackend
 ```
 
 Before `open_with`: a `.app`'s id (`/share/apps/<id>.app`, [[blaze-apps]]), so the dock shows it as that one's.
+
+@ dcurses::native::WindowBackend::use_native_cursor: Whether it draws the widgets' cursors
+
+```ds
+sub use_native_cursor(var native: bool) -> ref WindowBackend
+```
+
+Before `open_with`. `true` (the default): it draws them over the text, in the shape and color each asks for ([[dcurses::Canvas::set_cursor]]: TextEdit's a beam, TerminalView's a block), blinking while the window is focused (on again with each key); `false`: the widgets color their cells, as on the screen.
 
 @ dcurses::native::WindowBackend::connection: Its connection to Blaze
 
@@ -189,6 +203,30 @@ override sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32
 ```
 
 The window's keys (no releases) and mouse, in cells; a new size as a [[std::terminal::ResizeKey]]; the menus' choices are run. Overrides [[dcurses::Backend::read_input]].
+
+@ dcurses::native::WindowBackend::draws_cursor: Backend::draws_cursor, for a window
+
+```ds
+override sub draws_cursor() -> bool
+```
+
+What [[dcurses::native::WindowBackend::use_native_cursor]] said: `true` by default. Overrides [[dcurses::Backend::draws_cursor]].
+
+@ dcurses::native::WindowBackend::set_cursor: Backend::set_cursor, for a window
+
+```ds
+override sub set_cursor(var x: i32, var y: i32, var shape: dcurses::CursorShapes, var color: u8, var shown: bool)
+```
+
+Kept for the next present, and on at once (a blink starts again). Overrides [[dcurses::Backend::set_cursor]].
+
+@ dcurses::native::WindowBackend::set_cursor_blink: Backend::set_cursor_blink, for a window
+
+```ds
+override sub set_cursor_blink(var blink: bool)
+```
+
+`true` at first: [[dcurses::native::BLINK_MS]] on, as long off; only its cell is drawn again. Overrides [[dcurses::Backend::set_cursor_blink]].
 
 @ dcurses::native::WindowBackend::take_close: Backend::take_close, for a window
 

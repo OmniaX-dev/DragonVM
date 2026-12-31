@@ -42,6 +42,7 @@ namespace phoenix {
 			problem = colors;
 		editor.build();
 		editor.bind_keys();
+		editor.app.set_cursor_blink(editor.settings.cursor_blink);	// (a cursor the backend draws: Phoenix Neo's)
 		editor.app.on_close(editor, __internal::Phoenix::quit);		// (a window's close button: as Ctrl+Q)
 		host.ready(editor.app, *editor.menu_bar);
 		// The project: of the folder given, or of the first file's, or of this one.

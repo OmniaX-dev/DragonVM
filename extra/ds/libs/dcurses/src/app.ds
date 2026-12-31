@@ -161,6 +161,10 @@ namespace dcurses {
 		priv var m_click_x: i32 = -1;
 		priv var m_click_y: i32 = -1;
 		priv var m_clicks: u32 = 0;
+		priv var m_cursor_x: i32 = 0;							// the cursor's (__internal::g_cursor_owner's)
+		priv var m_cursor_y: i32 = 0;
+		priv var m_cursor_shape: CursorShapes = CursorShapes.Beam;
+		priv var m_cursor_color: u8 = 0;
 
 		sub del() { this->shutdown(); }
 
@@ -175,6 +179,8 @@ namespace dcurses {
 			if (r < 0)
 				return r;
 			m_backend = &backend;
+			__internal::g_native_cursor = backend.draws_cursor();
+			__internal::g_cursor_owner = null;
 			m_width = columns;
 			m_height = rows;
 			m_cells = cast<u32*>(std::malloc(cast<u32>(columns * rows * 4)));
@@ -216,6 +222,7 @@ namespace dcurses {
 			if (m_backend != null)
 				m_backend->stop();
 			m_backend = null;
+			__internal::g_native_cursor = false;
 			if (m_cells != null)
 				std::free(m_cells);
 			m_cells = null;
@@ -254,6 +261,10 @@ namespace dcurses {
 		} }
 		// The backend it shows on (null: it isn't open).
 		inline sub backend() -> Backend* { return m_backend; }
+		// Whether the backend draws cursors (a window's: dcurses-blaze), as Canvas::set_cursor says.
+		readonly inline sub draws_cursor() -> bool { return __internal::g_native_cursor; }
+		// Whether that cursor blinks (the backend's choice at first).
+		sub set_cursor_blink(var blink: bool) { if (m_backend != null) m_backend->set_cursor_blink(blink); }
 		sub redraw() {
 			m_all = true;
 			__internal::g_layout = 1;
@@ -804,8 +815,27 @@ namespace dcurses {
 			m_all = false;
 			if (not painted)
 				return;
-			if (m_backend != null)
+			if (m_backend != null) {
+				if (__internal::g_native_cursor) {
+					var owner: Widget* = __internal::g_cursor_owner;
+					m_backend->set_cursor(m_cursor_x, m_cursor_y, m_cursor_shape, m_cursor_color, owner != null and this->cursor_seen(owner));
+				}
 				m_backend->present(m_cells, m_width, m_height);
+			}
+		}
+		// The cursor's widget can be seen: it and its panels shown, in the window on top (or the root
+		// without windows).
+		priv sub cursor_seen(var w: Widget*) -> bool {
+			var top: Widget* = w;
+			for (var p: Widget* = w; p != null; p = p->m_parent) {
+				if (not p->m_visible)
+					return false;
+				top = p;
+			}
+			if (m_windows.empty())
+				return top == &m_root;
+			var front: Widget* = m_windows[m_windows.size() - 1];
+			return top == front;
 		}
 		priv sub canvas_for(var w: Widget*, var join: bool) -> Canvas {
 			var c: Canvas;
@@ -828,8 +858,19 @@ namespace dcurses {
 			w->m_frame_dirty = false;
 			if (painted or frame) {
 				var c: Canvas = this->canvas_for(w, join);
-				if (painted)
+				if (painted) {
+					__internal::g_cursor_asked = false;
 					w->draw(c);
+					if (__internal::g_cursor_asked) {
+						__internal::g_cursor_owner = w;
+						m_cursor_x = __internal::g_cursor_x;
+						m_cursor_y = __internal::g_cursor_y;
+						m_cursor_shape = __internal::g_cursor_shape;
+						m_cursor_color = __internal::g_cursor_color;
+					}
+					else if (__internal::g_cursor_owner == w)
+						__internal::g_cursor_owner = null;
+				}
 				else
 					w->draw_frame(c);
 			}

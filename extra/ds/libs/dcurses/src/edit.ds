@@ -180,7 +180,8 @@ namespace dcurses {
 				canvas.put(i - m_left, 0, m_password ? '*' : m_text[cast<u32>(i)], chosen ? cast<u32>(ThemeColors.SelectionText) : fg, chosen ? cast<u32>(ThemeColors.Selection) : bg);
 			}
 			if (active)
-				canvas.tint(m_at - m_left, 0, 1, ThemeColors.AccentText, ThemeColors.Accent);
+				if (not canvas.set_cursor(m_at - m_left, 0))
+					canvas.tint(m_at - m_left, 0, 1, ThemeColors.AccentText, ThemeColors.Accent);
 		}
 	}
 
@@ -455,7 +456,8 @@ namespace dcurses {
 						canvas.tint(margin + from - m_left, row, to - from, ThemeColors.SelectionText, active ? ThemeColors.Selection : ThemeColors.SelectionInactive);
 				}
 				if (active and y == m_y and m_x >= m_left and m_x < m_left + w)
-					canvas.tint(margin + m_x - m_left, row, 1, ThemeColors.AccentText, ThemeColors.Accent);
+					if (not canvas.set_cursor(margin + m_x - m_left, row))
+						canvas.tint(margin + m_x - m_left, row, 1, ThemeColors.AccentText, ThemeColors.Accent);
 			}
 			if (cast<i32>(m_lines.size()) > m_area.h)
 				canvas.scroll_bar(m_area.w - 1, 0, m_area.h, cast<i32>(m_lines.size()), m_area.h, m_top, bg, active);

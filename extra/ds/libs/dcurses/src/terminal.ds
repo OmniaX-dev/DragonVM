@@ -289,8 +289,10 @@ namespace dcurses {
 			var row_on: u32 = sc->cursor_y + back;
 			if (not frame and not m_ended and sc->cursor_shown != 0 and this->has_focus() and row_on < shown and sc->cursor_x < sc->columns) {
 				var cell: u32 = cells[((sc->first_row + sc->cursor_y) % ring) * stride + sc->cursor_x];
-				var c: u8 = cast<u8>(cell >> 24);
-				canvas.put(cast<i32>(sc->cursor_x), cast<i32>(row_on), c == 0 ? ' ' : c, m_colors[(cell >> 8) & 0xFF], m_colors[(cell >> 16) & 0xFF]);
+				if (not canvas.set_cursor(cast<i32>(sc->cursor_x), cast<i32>(row_on), CursorShapes.Block, m_colors[(cell >> 16) & 0xFF])) {	// (a backend's own)
+					var c: u8 = cast<u8>(cell >> 24);
+					canvas.put(cast<i32>(sc->cursor_x), cast<i32>(row_on), c == 0 ? ' ' : c, m_colors[(cell >> 8) & 0xFF], m_colors[(cell >> 16) & 0xFF]);
+				}
 			}
 		}
 	}

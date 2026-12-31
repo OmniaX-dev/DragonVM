@@ -83,6 +83,27 @@ namespace phoenix::__internal {
 		priv var m_paths: std::Vector<std::String>;		// each node's
 		priv var m_folders: std::Vector<u8>;
 		priv var m_count: u32 = 0;
+		priv var m_on_rename: dcurses::Handler;			// F2 while it has the keyboard
+		priv var m_on_root: dcurses::Handler;			// F3
+
+		template(T) { sub on_rename(var target: ref T, var handler: sub(ref T)) { m_on_rename.set(target, handler); } }
+		template(T) { sub on_root(var target: ref T, var handler: sub(ref T)) { m_on_root.set(target, handler); } }
+		template(T) { sub on_rename(var target: ref T, var handler: sub(T*)) { m_on_rename.set(target, handler); } }
+		template(T) { sub on_root(var target: ref T, var handler: sub(T*)) { m_on_root.set(target, handler); } }
+		// F2 and F3 are the tree's while it has the keyboard (elsewhere F3 is Find's next).
+		override sub on_input(var e: const ref std::InputEvent) -> bool {
+			if (e.kind != std::InputKinds.KeyPressed or e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt | std::KeyModifiers.Shift))
+				return false;
+			if (e.code == std::data::KeyCodes.F1 + 1) {
+				m_on_rename.call();
+				return true;
+			}
+			if (e.code == std::data::KeyCodes.F1 + 2) {
+				m_on_root.call();
+				return true;
+			}
+			return false;
+		}
 
 		sub fill(var root: const ref std::String) {
 			this->remove_all();

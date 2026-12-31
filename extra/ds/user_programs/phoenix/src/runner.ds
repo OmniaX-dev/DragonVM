@@ -5,7 +5,11 @@
 //     dsc     <program> <arguments...>        builds: its exit code is the build's; not 0: the plan stops
 //     build   <program> <arguments...>        a source package's build line: not 0, the plan stops
 //     run     <program> <arguments...>        the program: its exit code is the run's
-// What came of it goes to <plan>.result: "built <code>" (after a dsc step) and "ran <code>" (after a run).
+//     before  <program> <arguments...>        the project's script before dsc: not 0, the plan stops
+//     after   <program> <arguments...>        its script after the program: only if a run ended with 0
+//     cd      <folder>                        where the next steps run: not there, the plan stops
+// What came of it goes to <plan>.result: "built <code>" (after a dsc step), "ran <code>" (after a run),
+// "before <code>" (after the script before dsc).
 #import("libstd")
 
 namespace phoenix::__internal {
@@ -16,6 +20,10 @@ namespace phoenix::__internal {
 		sub say(var text: const ref std::String) {
 			var line: std::String = "say\t";
 			this->lines.push(line.add(text));
+		}
+		sub cd(var folder: const ref std::String) {
+			var line: std::String = "cd\t";
+			this->lines.push(line.add(folder));
 		}
 		sub step(var kind: string, var program: const ref std::String, var args: const ref std::Vector<std::String>) {
 			var line: std::String = kind;
@@ -49,6 +57,8 @@ namespace phoenix::__internal {
 		var built: i32 = 0;
 		var has_ran: bool = false;
 		var ran: i32 = 0;
+		var has_before: bool = false;
+		var before: i32 = 0;
 	}
 	sub read_result(var plan: const ref std::String) -> RunResult {
 		var out: RunResult;
@@ -72,6 +82,10 @@ namespace phoenix::__internal {
 				out.has_ran = true;
 				out.ran = value.toInt();
 			}
+			else if (key == "before") {
+				out.has_before = true;
+				out.before = value.toInt();
+			}
 		}
 		return out;
 	}
@@ -86,6 +100,7 @@ namespace phoenix::__internal {
 		}
 		var result: std::String;
 		var code: i32 = 0;
+		var ran_well: bool = false;				// (a run, which ended with 0: the after step's condition)
 		for (ref line in lines) {
 			var words: std::Vector<std::String>;
 			var from: u32 = 0;
@@ -101,6 +116,17 @@ namespace phoenix::__internal {
 				std::out.print("phoenix: ").println(words[1]);
 				continue;
 			}
+			if (words[0] == "cd") {
+				var moved: i32 = std::fs::set_cwd(words[1]);
+				if (moved < 0) {
+					std::out.print("phoenix: can't run in ").print(words[1]).print(": ").println(std::error_name(moved));
+					code = 1;
+					break;
+				}
+				continue;
+			}
+			if (words[0] == "after" and not ran_well)
+				continue;
 			var program: std::String = words[1];
 			var args: std::Vector<std::String>;
 			var shown: std::String = "phoenix: ";
@@ -124,13 +150,20 @@ namespace phoenix::__internal {
 				std::wait(pid, code);
 			if (words[0] == "dsc")
 				result.add("built ").add(code).add("\n");
+			if (words[0] == "before")
+				result.add("before ").add(code).add("\n");
 			if (run) {
 				std::out.print("\nphoenix: it ended with ").print(code).println(".");
 				result.add("ran ").add(code).add("\n");
+				ran_well = code == 0;
 			}
 			else if (code != 0) {
 				if (words[0] == "build")
 					std::out.println("phoenix: it failed.");
+				else if (words[0] == "before")
+					std::out.print("phoenix: the script before the build ended with ").print(code).println(": no build.");
+				else if (words[0] == "after")
+					std::out.print("phoenix: the script after it ended with ").print(code).println(".");
 				break;
 			}
 		}

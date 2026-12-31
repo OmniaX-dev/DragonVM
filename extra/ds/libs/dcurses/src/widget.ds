@@ -40,6 +40,7 @@ namespace dcurses {
 		var g_focus: Widget* = null;		// has the keyboard
 		var g_hover: Widget* = null;		// under the mouse
 		var g_grab: Widget* = null;			// got the press of the button that is down
+		var g_cursor_owner: Widget* = null;	// asked for the cursor when it was last drawn (Canvas::set_cursor)
 	}
 
 	abstract class Widget friend App, Panel, Window {
@@ -63,6 +64,7 @@ namespace dcurses {
 			if (__internal::g_focus == this) __internal::g_focus = null;
 			if (__internal::g_hover == this) __internal::g_hover = null;
 			if (__internal::g_grab == this) __internal::g_grab = null;
+			if (__internal::g_cursor_owner == this) __internal::g_cursor_owner = null;
 		}
 
 		// ---- What a new kind of widget says ----

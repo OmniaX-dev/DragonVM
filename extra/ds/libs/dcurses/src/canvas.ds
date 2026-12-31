@@ -3,6 +3,17 @@
 #include(theme.ds)
 
 namespace dcurses {
+	// A cursor's shape (Canvas::set_cursor): over the whole cell, a line on its left, a line at its bottom.
+	enum CursorShapes: u8 { Block, Beam, Underline };
+	namespace __internal {
+		var g_native_cursor: bool = false;		// the App's backend draws cursors (Backend::draws_cursor)
+		var g_cursor_asked: bool = false;		// the widget being drawn asked for one: where, and its shape
+		var g_cursor_x: i32 = 0;
+		var g_cursor_y: i32 = 0;
+		var g_cursor_shape: CursorShapes = CursorShapes.Beam;
+		var g_cursor_color: u8 = 0;
+	}
+
 	// The color nearest to this one that every theme has (the grays' numbers, 232 to 255, are the theme's).
 	sub rgb(var r: u32, var g: u32, var b: u32) -> u32 {
 		return std::video::FIRST_CUBE_COLOR + std::video::cube_step(r) * 36 + std::video::cube_step(g) * 6 + std::video::cube_step(b);
@@ -57,6 +68,23 @@ namespace dcurses {
 			return (cast<u32>(c) << 24) | (cast<u32>(fg) << 16) | (cast<u32>(bg) << 8);
 		}
 
+		// The widget's cursor is here, in that color (while it's drawn: drawn again without it, it has none).
+		// true: the backend draws it, over the cells; false: it doesn't (the screen), and the widget shows its
+		// own (a cell in other colors). Out of what can be seen, it isn't shown, but the answer is the same.
+		sub set_cursor(var x: i32, var y: i32, var shape: CursorShapes = CursorShapes.Beam, var color: u32 = ThemeColors.Text) -> bool {
+			if (not __internal::g_native_cursor)
+				return false;
+			x += this->m_x;
+			y += this->m_y;
+			if (this->m_clip.contains(x, y)) {
+				__internal::g_cursor_asked = true;
+				__internal::g_cursor_x = x;
+				__internal::g_cursor_y = y;
+				__internal::g_cursor_shape = shape;
+				__internal::g_cursor_color = resolve(color);
+			}
+			return true;
+		}
 		sub put(var x: i32, var y: i32, var c: u8, var fg: u32, var bg: u32) {
 			x += this->m_x;
 			y += this->m_y;

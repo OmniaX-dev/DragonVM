@@ -26,10 +26,10 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | Key | |
 |---|---|
 | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W, Ctrl+Q | New, open, save, save as, close, quit. It asks about changes that aren't saved |
-| Ctrl+PgUp, Ctrl+PgDn | The tab before, the next one. A click on a tab chooses it, the middle button closes it |
+| Ctrl+PgUp, Ctrl+PgDn | The tab before, the next one: each file is where it was left, scrolled as it was. A click on a tab chooses it, the middle button closes it |
 | Shift with the arrows, Home, End, PgUp, PgDn | Select. Ctrl+arrows go by words. Home goes to the line's indent, and again to its start |
 | Ctrl+Z, Ctrl+Y | Undo, redo. Typing, Backspace and Delete are undone a run at a time |
-| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, all, with the clipboard. With nothing selected, Ctrl+X and Ctrl+C take the line |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, all, with the clipboard. With nothing selected, Ctrl+X and Ctrl+C take the line, and Ctrl+V puts it on a line of its own, wherever the cursor is in its line: below it after Ctrl+C (again: the next one below that), above it after Ctrl+X |
 | Tab, Shift+Tab | Indent: with lines selected, all of them |
 | Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up, Alt+Down | Comments on or off, duplicate, delete the lines, move them |
 | Ctrl+Backspace, Ctrl+Delete | A word |
@@ -38,6 +38,7 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | F7, F8 | Builds here: Output (F8) is emptied, then has what `dsc` says, where Enter on an error goes to its line |
 | F9 | The Run panel: shown and given the keyboard, then the keyboard back to the editor, then hidden |
 | Esc | Closes Find, then Output, then the Run panel |
+| F2, F3 | In the files at the side: renames the chosen file or folder (open files follow), makes the chosen folder (a file's own) the one at the side, with its project |
 | F1 | The keys |
 
 The mouse: a click puts the cursor, a drag selects (past the edge, it scrolls), a double click takes a word, a triple click or the line numbers take lines, Shift+click selects up to it. The wheel scrolls (with Shift: across), and so do the bars. The right button has the Edit menu.
@@ -65,7 +66,12 @@ run = true              F5 runs it after a build
 arguments = a b         for it
 wait = true             the Run panel stays after it
 screen = false          true: F5 gives it the whole screen (the pixel mode)
+directory = /home/data  where F5 runs it ("": the project's folder)
+before = gen.w          a wingsh script before dsc (F5 and F7)
+after = check.w         a wingsh script after the program
 ```
+
+The scripts' paths are from the project's folder; `before` runs there, before dsc, for F5 and F7 (it ended with another code than 0: no build, as dsc failing), but not when nothing changed since the last build; `after` runs where the program ran, once it ended with 0 (not after a failed build, nor a program that ended with another code).
 
 F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file and `phoenix.proj` of the folder with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
 
@@ -96,3 +102,5 @@ That's the way to build the kernel, Drake and the BIOS in Phoenix. A `phoenix.pr
 | `auto_close` | `true` | Brackets and quotes close by themselves |
 | `sidebar` | `true` | The files at the side, when it starts |
 | `colors` | `auto` | lumen's scheme: `auto` is `light` with a light dcurses theme, otherwise `dark` |
+| `cursor` | `beam` | `beam`, `block` or `underline`: in [[phoenix-neo]]'s window, which draws the cursor (View > Cursor). On the screen it's a cell in the theme's accent |
+| `cursor_blink` | `true` | ... and whether it blinks |

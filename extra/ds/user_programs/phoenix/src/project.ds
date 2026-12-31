@@ -12,6 +12,11 @@
 //                               a graphical program's window was what there was to see)
 //     screen = false            true: F5 gives it the whole screen, and a key comes back (a program of the
 //                               pixel mode, in text mode); false: it runs in Phoenix's Run panel
+//     directory =               where F5 runs it ("": the project's folder, where dsc runs)
+//     before =                  a wingsh script that F5 and F7 run before dsc (in the project's folder);
+//                               one that fails stops the build
+//     after =                   a wingsh script that F5 runs after the program, where it ran: only when it
+//                               ended with 0
 //
 // Paths are from the project's folder. Without a phoenix.proj, F5 and F7 build the file being edited.
 //
@@ -139,6 +144,9 @@ namespace phoenix::__internal {
 		var wait: bool = true;				// after the program, the Run panel stays (false: it goes at once if it ended well)
 		var screen: bool = false;			// F5 gives the program the screen, not the Run panel
 		var arguments: std::String;
+		var directory: std::String;				// where F5 runs the program ("": folder)
+		var before: std::String;				// wingsh scripts: before dsc (F5 and F7), after the program
+		var after: std::String;					// (F5, when it ended with 0)
 		// A source package's (source is its source.txt): the commands, and where they run (also what dsc's
 		// errors are relative to). Otherwise root is folder.
 		var source: std::String;
@@ -255,6 +263,9 @@ namespace phoenix::__internal {
 			this->screen = false;
 			this->options = "";
 			this->arguments = "";
+			this->directory = "";
+			this->before = "";
+			this->after = "";
 			for (ref line in lines) {
 				line.trim();
 				var equals: i32 = line.indexOf(cast<u8>('='));
@@ -273,6 +284,9 @@ namespace phoenix::__internal {
 				else if (key == "arguments") this->arguments = value;
 				else if (key == "wait") this->wait = value == "true";
 				else if (key == "screen") this->screen = value == "true";
+				else if (key == "directory") this->directory = value;
+				else if (key == "before") this->before = value;
+				else if (key == "after") this->after = value;
 			}
 			return std::Ok;
 		}
@@ -291,6 +305,9 @@ namespace phoenix::__internal {
 			text.add("arguments = ").add(this->arguments).add("\n");
 			text.add("wait = ").add(this->wait ? "true" : "false").add("\n");
 			text.add("screen = ").add(this->screen ? "true" : "false").add("\n");
+			text.add("directory = ").add(this->directory).add("\n");
+			text.add("before = ").add(this->before).add("\n");
+			text.add("after = ").add(this->after).add("\n");
 			return std::fs::write_text(this->file, text);
 		}
 		// A path of the project's ("main.ds") from its folder.
@@ -362,6 +379,13 @@ namespace phoenix::__internal {
 		var arguments_box: dcurses::TextEdit* = &add_field(body, "Its arguments", project.arguments);
 		var wait: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("Keep its output after it (off: gone at once if it ended well)", project.wait));
 		var screen: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("The whole screen, not the Run panel (the pixel mode)", project.screen));
+		var directory_box: dcurses::TextEdit* = &add_field(body, "Runs in", project.directory);
+		directory_box->set_hint("the project's folder");
+		body.add(std::new<dcurses::Label>(""));
+		var before_box: dcurses::TextEdit* = &add_field(body, "Before dsc", project.before);
+		before_box->set_hint("a .w script (F5 and F7; failed: no build)");
+		var after_box: dcurses::TextEdit* = &add_field(body, "After it", project.after);
+		after_box->set_hint("a .w script (when it ended with 0)");
 		d.set_first_focus(*main_box);
 		d.add_button("OK");
 		d.add_button("Cancel");
@@ -376,6 +400,12 @@ namespace phoenix::__internal {
 		project.run = run->is_checked();
 		project.wait = wait->is_checked();
 		project.screen = screen->is_checked();
+		project.directory = directory_box->text();
+		project.before = before_box->text();
+		project.after = after_box->text();
+		project.directory.trim();
+		project.before.trim();
+		project.after.trim();
 		if (project.output.empty() and not project.main.empty()) {
 			var program: std::String = Project::output_for(project.main);
 			var slash: i32 = program.lastIndexOf(cast<u8>('/'));

@@ -21,6 +21,13 @@ namespace dcurses {
 		pure sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32;
 		// Asked to close (a window's close button): once, then false again.
 		virt sub take_close() -> bool { return false; }
+		// Whether it draws a cursor over the cells (set_cursor): widgets then leave theirs out of them.
+		virt sub draws_cursor() -> bool { return false; }
+		// The cursor: on the cell at column x, row y, in that shape and color (the palette's number; shown
+		// false: there is none). Before the present that shows it.
+		virt sub set_cursor(var x: i32, var y: i32, var shape: CursorShapes, var color: u8, var shown: bool) { }
+		// Whether a cursor it draws blinks.
+		virt sub set_cursor_blink(var blink: bool) { }
 	}
 
 	// The screen: /dev/video, which is the console's when the program runs in a terminal.

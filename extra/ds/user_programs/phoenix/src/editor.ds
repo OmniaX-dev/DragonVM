@@ -56,6 +56,7 @@ namespace phoenix::__internal {
 	class Phoenix {
 		var app: dcurses::App;
 		var host: Host* = null;
+		var side_folder: std::String;				// the files at the side: the project's folder, or F3's
 		var settings: Settings;
 		var project: Project;
 		var docs: std::Vector<std::Ptr<Document>>;
@@ -109,6 +110,8 @@ namespace phoenix::__internal {
 			side->set_width(dcurses::fixed(26));
 			tree = &side->add(std::new<FileTree>());
 			tree->on_activate(*this, Phoenix::tree_used);
+			tree->on_rename(*this, Phoenix::rename_chosen);
+			tree->on_root(*this, Phoenix::root_at_chosen);
 			ref editor = middle.add_panel(dcurses::Layouts.Rows);
 			editor.set_border(dcurses::Borders.None);
 			editor.set_width(dcurses::part(1));
@@ -190,6 +193,8 @@ namespace phoenix::__internal {
 			view_menu.add_separator();
 			view_menu.add("Theme...", "", *this, Phoenix::choose_theme);
 			view_menu.add("Code colors...", "", *this, Phoenix::choose_colors);
+			if (app.draws_cursor())
+				view_menu.add("Cursor...", "", *this, Phoenix::choose_cursor);
 			ref text_menu = menu.add_menu("&Text");
 			tabs_item = &text_menu.add("Indent with tabs", "", *this, Phoenix::toggle_tabs);
 			text_menu.add("Tab width...", "", *this, Phoenix::choose_tab_width);
@@ -279,8 +284,7 @@ namespace phoenix::__internal {
 		sub show_doc(var i: i32) {
 			current = i;
 			tabs->set_current(i);
-			view->set_document(this->doc());
-			view->show_cursor();
+			view->set_document(this->doc());		// (its scroll as it was left: each Document keeps top and left)
 			close_item->set_enabled(i >= 0);
 			if (i >= 0 and not docs[cast<u32>(i)]->path.empty())
 				tree->show_path(docs[cast<u32>(i)]->path);
@@ -346,17 +350,22 @@ namespace phoenix::__internal {
 		}
 		sub set_folder(var path: const ref std::String) {
 			project.find(path);
-			watch.set_root(project.folder);
+			this->show_folder(project.folder);
+		}
+		// The files of this folder at the side (the project stays as it is).
+		sub show_folder(var path: const ref std::String) {
+			side_folder = path;
+			watch.set_root(side_folder);
 			this->refresh_tree();
 		}
 		// (The watcher saw other names in the folder.)
-		sub files_changed() { tree->refill(project.folder); }
+		sub files_changed() { tree->refill(side_folder); }
 		sub refresh_tree() {
-			tree->fill(project.folder);
+			tree->fill(side_folder);
 			var title: std::String = "Files";
-			var slash: i32 = project.folder.lastIndexOf(cast<u8>('/'));
-			if (slash >= 0 and cast<u32>(slash) + 1 < project.folder.len())
-				title = project.folder.new_substr(cast<u32>(slash) + 1);
+			var slash: i32 = side_folder.lastIndexOf(cast<u8>('/'));
+			if (slash >= 0 and cast<u32>(slash) + 1 < side_folder.len())
+				title = side_folder.new_substr(cast<u32>(slash) + 1);
 			side->set_title(title);
 		}
 		sub tree_used() {
@@ -367,6 +376,82 @@ namespace phoenix::__internal {
 			}
 			if (node >= 0)
 				this->open_path(tree->path_of(node));
+		}
+		// F2 in the tree: the chosen file or folder gets another name; open files in it follow.
+		sub rename_chosen() {
+			var node: i32 = tree->selected();
+			if (node < 0)
+				return;
+			var path: std::String = tree->path_of(node);
+			var slash: i32 = path.lastIndexOf(cast<u8>('/'));
+			var folder: std::String = path.new_substr(0, slash);
+			var old_name: std::String = path.new_substr(cast<u32>(slash + 1));
+			var name: std::String = old_name;
+			var question: std::String = "The new name of ";
+			question.add(old_name).add(tree->is_folder(node) ? " (a folder):" : ":");
+			if (not dcurses::ask("Rename", question, name))
+				return;
+			name.trim();
+			if (name.empty() or name == old_name)
+				return;
+			if (name.indexOf(cast<u8>('/'), 0) >= 0 or name == "." or name == "..") {
+				dcurses::error("Rename", "A name, without a /.");
+				return;
+			}
+			var to: std::String = folder;
+			to.addChar('/').add(name);
+			if (std::fs::exists(to)) {
+				var why: std::String = "There is already ";
+				dcurses::error("Rename", why.add(name).add(" there."));
+				return;
+			}
+			var r: i32 = std::fs::rename(path, to);
+			if (r < 0) {
+				dcurses::error("Rename", std::error_name(r));
+				return;
+			}
+			var below: std::String = path;
+			below.addChar('/');
+			for (ref d in docs) {
+				if (d->path == path)
+					d->path = to;
+				else if (d->path.startsWith(below)) {
+					var moved: std::String = to;
+					moved.add(d->path.new_substr(path.len()));
+					d->path = moved;
+				}
+				else
+					continue;
+				d->find_language();		// (another extension: other colors)
+			}
+			tree->refill(side_folder);
+			tree->show_path(to);
+			tabs->invalidate();
+			view->invalidate();
+			this->show_status();
+			var said: std::String = "Renamed to ";
+			this->say(said.add(name));
+		}
+		// F3 in the tree: the chosen folder (a file's own) is the one at the side, and the project is found
+		// from it (its phoenix.proj, or one above it: then the tree still shows only the chosen folder).
+		sub root_at_chosen() {
+			var node: i32 = tree->selected();
+			if (node < 0)
+				return;
+			var path: std::String = tree->path_of(node);
+			if (not tree->is_folder(node)) {
+				var slash: i32 = path.lastIndexOf(cast<u8>('/'));
+				path.substr(0, slash);
+			}
+			project.find(path);
+			var p: std::fs::Path = std::fs::absolute(path);
+			this->show_folder(p.str());
+			tree->focus();
+			var said: std::String = "The folder is ";
+			said.add(side_folder);
+			if (project.exists() and project.folder != side_folder)
+				said.add(" (the project: ").add(project.file).add(")");
+			this->say(said);
 		}
 		// Saves the document. false: it wasn't (Cancel, or an error that was said).
 		sub save_doc(var d: ref Document, var ask: bool) -> bool {
@@ -647,6 +732,27 @@ namespace phoenix::__internal {
 				settings.use_colors();
 			view->invalidate();
 		}
+		// A cursor the backend draws (Phoenix Neo's): its shape, blinking or not.
+		sub choose_cursor() {
+			var names: std::Vector<std::String>;
+			var shapes: dcurses::CursorShapes[3] = { dcurses::CursorShapes.Beam, dcurses::CursorShapes.Block, dcurses::CursorShapes.Underline };
+			var chosen: i32 = 0;
+			for (var i: u32 = 0; i < 6; i++) {
+				var name: std::String = cursor_name(shapes[i / 2]);
+				name.add(i % 2 == 0 ? ", blinking" : ", steady");
+				names.push(name);
+				if (shapes[i / 2] == settings.cursor and (i % 2 == 0) == settings.cursor_blink)
+					chosen = cast<i32>(i);
+			}
+			chosen = dcurses::choose("Cursor", names, chosen);
+			if (chosen < 0)
+				return;
+			settings.cursor = shapes[cast<u32>(chosen) / 2];
+			settings.cursor_blink = chosen % 2 == 0;
+			app.set_cursor_blink(settings.cursor_blink);
+			view->invalidate();
+			settings.save();
+		}
 		sub choose_colors() {
 			var names: std::Vector<std::String> = lumen::list_schemes();
 			var automatic: std::String = "auto (as the theme)";
@@ -852,6 +958,10 @@ namespace phoenix::__internal {
 				plan.say("built.");
 			}
 			else {
+				var script: std::String;
+				var script_args: std::Vector<std::String>;
+				if (this->script_step(project.before, script, script_args))
+					plan.step("before", script, script_args);
 				var dsc: std::String = phoenix::DSC;
 				plan.step("dsc", dsc, args);
 			}
@@ -859,7 +969,13 @@ namespace phoenix::__internal {
 				var arguments: std::Vector<std::String>;
 				if (project.exists())
 					util::split_words(project.arguments, arguments);
+				if (project.exists() and not project.directory.empty())
+					plan.cd(project.path_of(project.directory));
 				plan.step("run", program, arguments);
+				var script: std::String;
+				var script_args: std::Vector<std::String>;
+				if (this->script_step(project.after, script, script_args))
+					plan.step("after", script, script_args);
 			}
 			var path: std::String = plan_path();
 			var r: i32 = plan.save(path);
@@ -890,6 +1006,15 @@ namespace phoenix::__internal {
 			}
 			run_view->focus();
 			this->say("Running (F9: back to the editor)");
+		}
+		// A project's script (before, after): wingsh and its path, from the project's folder. false: none.
+		sub script_step(var name: const ref std::String, var program: ref std::String, var args: ref std::Vector<std::String>) -> bool {
+			if (not project.exists() or name.empty())
+				return false;
+			program = "/bin/wingsh";
+			args.clear();
+			args.push(project.path_of(name));
+			return true;
 		}
 		// The plan on the screen: the App gives it back, and takes it again after a key.
 		sub run_on_screen(var runner: const ref std::String, var runner_args: const ref std::Vector<std::String>, var path: const ref std::String) {
@@ -933,6 +1058,8 @@ namespace phoenix::__internal {
 				text.add(util::file_name(run_program)).add(" ended with ").add(result.ran);
 				title.add(" (ended with ").add(result.ran).add(")");
 			}
+			else if (result.has_before and result.before != 0)
+				text.add("The script before the build ended with ").add(result.before).add(": no build");
 			else if (result.has_built and result.built != 0)
 				text.add("The build failed (F7: the errors in Output)");
 			else
@@ -974,7 +1101,25 @@ namespace phoenix::__internal {
 			io.out = io.err = fd;
 			var code: i32 = -1;
 			var pid: i32 = 0;
-			if (project.is_source_package()) {
+			var script: std::String;
+			var script_args: std::Vector<std::String>;
+			var before: i32 = 0;
+			if (not project.is_source_package() and this->script_step(project.before, script, script_args)) {
+				var shown: std::String = "phoenix: ";
+				shown.add(script).add(" ").add(script_args[0]).add("\n");
+				if (fd >= 0)
+					std::fs::write(fd, shown.c_str(), shown.len());
+				var spid: i32 = std::spawn(script, script_args, io, false);
+				if (spid < 0)
+					before = spid;
+				else
+					std::wait(spid, before);
+			}
+			if (before != 0) {
+				pid = 0;
+				code = before;
+			}
+			else if (project.is_source_package()) {
 				code = this->run_builds(io, false, fd);
 				if (code < 0)
 					pid = code;
@@ -985,9 +1130,10 @@ namespace phoenix::__internal {
 				pid = std::spawn(phoenix::DSC, args, io, false);
 			if (fd >= 0)
 				std::fs::close(fd);
-			if (pid >= 0 and not project.is_source_package())
+			if (before == 0 and pid >= 0 and not project.is_source_package())
 				std::wait(pid, code);
-			this->remember_build(args, program, pid < 0 ? -1 : code);
+			if (before == 0)
+				this->remember_build(args, program, pid < 0 ? -1 : code);
 			output_lines.clear();
 			output->remove_all();
 			var lines: std::Vector<std::String>;
@@ -1007,7 +1153,9 @@ namespace phoenix::__internal {
 				output_lines.push(line);
 			}
 			var text: std::String;
-			if (pid < 0)
+			if (before != 0)
+				text.add("The script before the build ended with ").add(before).add(": no build");
+			else if (pid < 0)
 				text.add("dsc can't start: ").add(std::error_name(pid));
 			else if (code == 0)
 				text.add("Built: ").add(program);
@@ -1064,10 +1212,10 @@ namespace phoenix::__internal {
 		// ---- Help ----
 		sub help() {
 			dcurses::message("Keys and mouse",
-				"Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+PgUp/PgDn the tabs, Ctrl+B the files at the side, Ctrl+Q quit.\n\n"
-				"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
+				"Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+PgUp/PgDn the tabs (each keeps its place), Ctrl+B the files at the side (F2 there renames, F3 makes the chosen folder the one at the side), Ctrl+Q quit.\n\n"
+				"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line, which Ctrl+V puts on a line of its own, below the cursor's after Ctrl+C, above after Ctrl+X), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
 				"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
-				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj. The files at the side follow the folder within a second.\n\n"
+				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
 				"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 		}
 		sub about() {

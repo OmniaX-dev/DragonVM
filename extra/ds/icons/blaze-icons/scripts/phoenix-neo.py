@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Phoenix Neo's icon (48 x 48), drawn 4 times as large and made smaller: a dark rounded square, a flame in
 # orange and yellow, and "</>" in front of it. Then, from the repository:
-#     python3 extra/ds/user_programs/phoenix-neo/app/make-icon.py /tmp/phoenix-neo.png
-#     bin/dtools image /tmp/phoenix-neo.png extra/ds/user_programs/phoenix-neo/app/phoenix-neo.qoi
+#     python3 extra/ds/icons/blaze-icons/scripts/phoenix-neo.py /tmp/phoenix-neo.png
+#     bin/dtools image /tmp/phoenix-neo.png extra/ds/icons/blaze-icons/icons/phoenix-neo.qoi
 import sys, math
 from PIL import Image, ImageDraw
 

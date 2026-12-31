@@ -1,0 +1,22 @@
+name: blaze-icons
+section: files
+summary: The icons of Blaze's apps, in /share/icons
+see: blaze, blaze-apps
+---
+
+# What it has
+
+The icons that Blaze's dock, search and top bar show for the apps, as `.qoi` pictures in `/share/icons`: an app entry's `icon:` names one without the `.qoi` ([[blaze-apps]]). Blaze looks in `~/config/blaze/icons` first, so a picture of the same name there goes over the system's.
+
+| Icon | |
+|---|---|
+| `terminal` | The terminal's: a green prompt on a dark square |
+| `phoenix-neo` | Phoenix Neo's: a flame with `</>` |
+| `phoenix-neo-1` | Phoenix Neo's, another: a phoenix (64 x 64) |
+| `blazedemo` | blazedemo's: a little window and an orange ball |
+
+Any size works, Blaze scales it; 48 x 48 is what the dock shows. A program's package has its `.app` entry, and depends on blaze-icons for the picture.
+
+# Adding one
+
+In the sources, a `.qoi` in `extra/ds/icons/blaze-icons/icons` is in the package and on the test disk after the next build; `bin/dtools image picture.png name.qoi` makes one from a PNG. `scripts/` has the Python (PIL) that drew some of them.

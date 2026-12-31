@@ -454,6 +454,21 @@ While a joined panel's borders are drawn: a line meeting another becomes a corne
 sub put(var x: i32, var y: i32, var c: u8, var fg: u32, var bg: u32)
 ```
 
+@ dcurses::Canvas::set_cursor: The widget's cursor is here
+
+```ds
+sub set_cursor(var x: i32, var y: i32, var shape: CursorShapes = CursorShapes.Beam, var color: u32 = ThemeColors.Text) -> bool
+```
+
+In `draw`, where the keyboard's place in the widget is. `true`: the App's backend draws cursors ([[dcurses::Backend::draws_cursor]]: a window's), so it's drawn there, over the cells, in that shape ([[dcurses::CursorShapes]]) and color (a block: that color behind the character); `false`: it isn't (the screen), and the widget shows its own, as TextEdit does:
+
+```ds
+if (active and not canvas.set_cursor(at - left, 0))
+    canvas.tint(at - left, 0, 1, dcurses::ThemeColors.AccentText, dcurses::ThemeColors.Accent);
+```
+
+The cursor is the widget's until it's drawn again without asking (it lost the keyboard), or can't be seen (hidden, under a window), or is gone. Out of what can be seen of it, there is none. TextEdit, TextArea and TerminalView (a block) ask for theirs.
+
 @ dcurses::Canvas::tint: Only the colors of what is there
 
 ```ds

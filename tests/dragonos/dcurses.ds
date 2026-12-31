@@ -30,8 +30,17 @@ class TestBackend ex dcurses::Backend {
 	var palettes: u32 = 0;
 	var events: std::Vector<std::InputEvent>;
 	var close: bool = false;
+	var cursor_calls: u32 = 0;			// set_cursor's (it draws cursors: draws_cursor)
+	var cursor_shown: bool = false;
+	var cursor_shape: dcurses::CursorShapes = dcurses::CursorShapes.Block;
 
 	sub new() { }
+	override sub draws_cursor() -> bool { return true; }
+	override sub set_cursor(var x: i32, var y: i32, var shape: dcurses::CursorShapes, var color: u8, var shown: bool) {
+		this->cursor_calls++;
+		this->cursor_shape = shape;
+		this->cursor_shown = shown;
+	}
 	override sub start(var c: ref i32, var r: ref i32) -> i32 {
 		this->started++;
 		c = this->columns;
@@ -211,6 +220,12 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 	view.pass_keys(passed);
 	check(view.start("/home/test/dcurses.drx", read_args) == std::Ok, "TerminalView: start a third time");
 	view.focus();
+	t.app.update();
+	check(t.app.draws_cursor() and t.backend.cursor_calls > 0, "draws_cursor: the backend's, set_cursor called");
+	var until: u32 = std::time::millis() + 2000;			// (once its console shows a cursor)
+	while (not t.backend.cursor_shown and std::time::millis() < until)
+		t.app.step(10);
+	check(t.backend.cursor_shown and t.backend.cursor_shape == dcurses::CursorShapes.Block, "set_cursor: TerminalView's block while it has the keyboard");
 	t.backend.push(std::InputKinds.KeyPressed, f3.code);
 	t.backend.push(std::InputKinds.Text, 'z');
 	t.backend.push(std::InputKinds.KeyPressed, std::data::KeyCodes.Return);
@@ -219,6 +234,15 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 	check(t.hits == 1 and t.backend.shows("z"), "pass_keys: a bound key not passed goes to the program");
 	view.close();
 	check(not view.running(), "TerminalView: close");
+
+	// A TextEdit's cursor: a beam; none once it's hidden
+	ref edit = t.app.root().add(std::new<dcurses::TextEdit>(str("abc")));
+	edit.focus();
+	t.app.update();
+	check(t.backend.cursor_shown and t.backend.cursor_shape == dcurses::CursorShapes.Beam, "set_cursor: a TextEdit's beam");
+	edit.set_visible(false);
+	t.app.update();
+	check(not t.backend.cursor_shown, "set_cursor: none when its widget is hidden");
 
 	// Its close: quit, or on_close's (last: after run() ends, step() doesn't read events)
 	t.backend.close = true;

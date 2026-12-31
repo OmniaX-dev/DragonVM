@@ -35,6 +35,8 @@ namespace phoenix::__internal {
 		priv var m_widest_version: u32 = 0;
 		priv var m_widest_doc: Document* = null;
 		priv var m_menu: dcurses::Menu* = null;	// the right button's
+		priv var m_line_copy: std::String;		// what Ctrl+C or Ctrl+X took as a whole line (its "\n" at the end)
+		priv var m_line_below: bool = true;		// pasted as a line below the cursor's (Ctrl+C), or above (Ctrl+X)
 
 		sub new(var settings: Settings*) { m_settings = settings; }
 		sub set_document(var doc: Document*) {
@@ -223,6 +225,7 @@ namespace phoenix::__internal {
 				return;
 			if (not this->has_selection()) {		// (the whole line)
 				this->copy();
+				m_line_below = false;
 				this->delete_lines();
 				return;
 			}
@@ -234,17 +237,43 @@ namespace phoenix::__internal {
 				return;
 			if (not this->has_selection()) {
 				var line: std::String = m_doc->line(m_doc->cursor.y);
-				std::clipboard::set(line.add("\n"));
+				line.add("\n");
+				std::clipboard::set(line);
+				m_line_copy = line;
+				m_line_below = true;
 				return;
 			}
 			std::clipboard::set(this->selected_text());
 		}
+		// What Ctrl+C took as a whole line (still the clipboard's, nothing selected) goes in as a line of its
+		// own: below the cursor's line, wherever the cursor is in it (the cursor goes down with it, so pasting
+		// again adds the next one below); after Ctrl+X, above it. Anything else goes in at the cursor.
 		sub paste() {
 			var text: std::String;
-			if (m_doc != null and std::clipboard::get(text) > 0) {
-				text.replaceAll("\r", "");
+			if (m_doc == null or std::clipboard::get(text) <= 0)
+				return;
+			text.replaceAll("\r", "");
+			if (m_line_copy.empty() or text != m_line_copy or this->has_selection()) {
 				this->type(text);
+				return;
 			}
+			var d: ref Document = *m_doc;
+			var y: i32 = d.cursor.y;
+			var x: i32 = d.cursor.x;
+			if (m_line_below) {
+				var end: Place = Place.new(d.length(y), y);
+				var line: std::String = "\n";
+				line.add(text);
+				line.substr(0, cast<i32>(line.len()) - 1);	// (its "\n" is at the front now)
+				d.replace(end, end, line);
+			}
+			else {
+				var start: Place = Place.new(0, y);
+				d.replace(start, start, text);
+			}
+			d.cursor = d.clamp(Place.new(x, y + 1));
+			d.anchor = d.cursor;
+			this->changed();
 		}
 		sub select_all() {
 			if (m_doc == null)
@@ -619,6 +648,8 @@ namespace phoenix::__internal {
 			var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
 			var alt: bool = e.has(std::KeyModifiers.Alt);
 			if (ctrl) {
+				if (e.code == std::data::KeyCodes.PageUp or e.code == std::data::KeyCodes.PageDown)
+					return false;					// (the tabs': the App's keys)
 				if (util::ctrl_letter(e, 'a')) { this->select_all(); return true; }
 				if (util::ctrl_letter(e, 'c')) { this->copy(); return true; }
 				if (util::ctrl_letter(e, 'x')) { this->cut(); return true; }
@@ -924,7 +955,8 @@ namespace phoenix::__internal {
 				if (current and active) {
 					var cx: i32 = this->column(line, d.cursor.x) - d.left;
 					if (cx >= 0 and cx < w)
-						canvas.tint(g + cx, row, 1, dcurses::ThemeColors.AccentText, dcurses::ThemeColors.Accent);
+						if (not canvas.set_cursor(g + cx, row, m_settings->cursor, dcurses::ThemeColors.Accent))	// (a window's own: a beam)
+							canvas.tint(g + cx, row, 1, dcurses::ThemeColors.AccentText, dcurses::ThemeColors.Accent);
 				}
 			}
 			// The bars.

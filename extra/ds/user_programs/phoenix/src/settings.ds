@@ -6,17 +6,29 @@
 //     auto_close = true         ( [ { " ' close by themselves
 //     sidebar = true            the files, when Phoenix starts
 //     colors = auto             lumen's color scheme (auto: dark, or light with a light theme)
+//     cursor = beam             beam, block or underline: where the App's backend draws cursors (Phoenix
+//                               Neo's window); on the screen it's a cell in the accent's colors
+//     cursor_blink = true       ... and whether it blinks
 #import("libstd")
 #import("lumen")
 #import("dcurses")
 
 namespace phoenix::__internal {
+	sub cursor_name(var shape: dcurses::CursorShapes) -> string {
+		if (shape == dcurses::CursorShapes.Block)
+			return "block";
+		if (shape == dcurses::CursorShapes.Underline)
+			return "underline";
+		return "beam";
+	}
 	struct Settings {
 		var tab_width: i32 = 4;
 		var use_tabs: bool = true;
 		var line_numbers: bool = true;
 		var auto_close: bool = true;
 		var sidebar: bool = true;
+		var cursor: dcurses::CursorShapes = dcurses::CursorShapes.Beam;
+		var cursor_blink: bool = true;
 		var colors: std::String;				// "": auto
 		var scheme: lumen::Scheme;				// (use_colors loads it)
 
@@ -27,6 +39,8 @@ namespace phoenix::__internal {
 			this->line_numbers = true;
 			this->auto_close = true;
 			this->sidebar = true;
+			this->cursor = dcurses::CursorShapes.Beam;
+			this->cursor_blink = true;
 			var lines: std::Vector<std::String>;
 			var first: std::String;
 			if (std::fs::read_lines(settings_path(), lines) >= 0) {
@@ -61,6 +75,13 @@ namespace phoenix::__internal {
 				this->tab_width = value.toInt();
 				return "";
 			}
+			if (name == "cursor") {
+				if (value == "beam") this->cursor = dcurses::CursorShapes.Beam;
+				else if (value == "block") this->cursor = dcurses::CursorShapes.Block;
+				else if (value == "underline") this->cursor = dcurses::CursorShapes.Underline;
+				else return "cursor is beam, block or underline";
+				return "";
+			}
 			if (name == "colors") {
 				this->colors = value == "auto" ? "" : value.c_str();
 				return "";
@@ -70,6 +91,7 @@ namespace phoenix::__internal {
 			else if (name == "line_numbers") flag = &this->line_numbers;
 			else if (name == "auto_close") flag = &this->auto_close;
 			else if (name == "sidebar") flag = &this->sidebar;
+			else if (name == "cursor_blink") flag = &this->cursor_blink;
 			else return problem.add("unknown setting: ").add(name);
 			if (value != "true" and value != "false")
 				return problem.add(name).add(" is true or false");
@@ -87,6 +109,8 @@ namespace phoenix::__internal {
 			text.add("line_numbers = ").add(this->line_numbers ? "true" : "false").add("\n");
 			text.add("auto_close = ").add(this->auto_close ? "true" : "false").add("\n");
 			text.add("sidebar = ").add(this->sidebar ? "true" : "false").add("\n");
+			text.add("cursor = ").add(cursor_name(this->cursor)).add("\n");
+			text.add("cursor_blink = ").add(this->cursor_blink ? "true" : "false").add("\n");
 			text.add("colors = ").add(this->colors.empty() ? "auto" : this->colors.c_str()).add("\n");
 			return std::fs::write_text(settings_path(), text);
 		}

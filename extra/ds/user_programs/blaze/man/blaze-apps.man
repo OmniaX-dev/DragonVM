@@ -2,7 +2,7 @@ name: blaze-apps
 section: files
 summary: App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
 aliases: app-entry, icons, /share/apps, /share/icons
-see: blaze, libblaze, arc-package
+see: blaze-icons, blaze, libblaze, arc-package
 ---
 
 # App entries
@@ -30,16 +30,16 @@ Blaze reads them when it starts and each time the search opens. Your own, in `~/
 
 # Icons
 
-An icon is a QOI picture, 48 x 48 with its alpha: `/share/icons/<name>.qoi`, or `~/config/blaze/icons/<name>.qoi` first. The dock shows it at its size, the search at 32, the tray at 16 (bilinear). `dtools image picture.png name.qoi` makes one on the host from a PNG (or anything SDL_image reads). An app without one gets the first letter of its icon's name on a color.
+An icon is a QOI picture with its alpha, 48 x 48 (another size is scaled): `/share/icons/<name>.qoi`, or `~/config/blaze/icons/<name>.qoi` first. The dock shows it at its size, the search at 32, the tray at 16 (bilinear). `dtools image picture.png name.qoi` makes one on the host from a PNG (or anything SDL_image reads). An app without one gets the first letter of its icon's name on a color.
 
 # In a package
 
-The program's folder has an `app/` folder next to its package.txt, with its entries and icons; the build copies it to `<package>/app` in `bin/ds-out/release` and puts them on the test machine's disk. The package installs them with its other files:
+The program's folder has an `app/` folder next to its package.txt, with its entries; the build copies it to `<package>/app` in `bin/ds-out/release` and puts them on the test machine's disk. The package installs them with its other files. The icons of the system's apps are in one package, [[blaze-icons]] (`extra/ds/icons/blaze-icons/icons`: a `.qoi` put there is installed), which the program's package depends on:
 
 ```
+depends: libblaze, blaze-icons
 install: programs/notes.drx -> /bin/notes
 install: notes/app/notes.app -> /share/apps/notes.app
-install: notes/app/notes.qoi -> /share/icons/notes.qoi
 ```
 
-blazedemo's package does so ([[blazedemo]]); [[arc-package]] has the rest of a package's description.
+A package of someone else's can still bring its own icon (`install: notes/app/notes.qoi -> /share/icons/notes.qoi`, from an `app/notes.qoi`: the build puts that on the disk too). blazedemo's package does the first ([[blazedemo]]); [[arc-package]] has the rest of a package's description.

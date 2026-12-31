@@ -4,6 +4,8 @@ e	dcurses::App	dcurses.man	dcurses::App	library	The program on the screen
 e	dcurses::App::open	dcurses.man	dcurses::App::open	library	Takes the screen, with the user's theme
 e	dcurses::App::open_with	dcurses.man	dcurses::App::open_with	library	The same on another backend
 e	dcurses::App::backend	dcurses.man	dcurses::App::backend	library	The backend it shows on
+e	dcurses::App::draws_cursor	dcurses.man	dcurses::App::draws_cursor	library	Whether its backend draws cursors
+e	dcurses::App::set_cursor_blink	dcurses.man	dcurses::App::set_cursor_blink	library	Whether a cursor the backend draws blinks
 e	dcurses::App::on_close	dcurses.man	dcurses::App::on_close	library	What a close of the backend does
 e	dcurses::App::shutdown	dcurses.man	dcurses::App::shutdown	library	Gives the screen back
 e	dcurses::App::root	dcurses.man	dcurses::App::root	library	The panel that is the whole screen
@@ -59,6 +61,10 @@ e	dcurses::Backend::present	dcurses-backend.man	dcurses::Backend::present	librar
 e	dcurses::Backend::set_palette	dcurses-backend.man	dcurses::Backend::set_palette	library	The palette, with a theme's colors
 e	dcurses::Backend::read_input	dcurses-backend.man	dcurses::Backend::read_input	library	The next event
 e	dcurses::Backend::take_close	dcurses-backend.man	dcurses::Backend::take_close	library	Whether it was asked to close
+e	dcurses::Backend::draws_cursor	dcurses-backend.man	dcurses::Backend::draws_cursor	library	Whether it draws a cursor over the cells
+e	dcurses::Backend::set_cursor	dcurses-backend.man	dcurses::Backend::set_cursor	library	The cursor, where and how
+e	dcurses::Backend::set_cursor_blink	dcurses-backend.man	dcurses::Backend::set_cursor_blink	library	Whether its cursor blinks
+e	dcurses::CursorShapes	dcurses-backend.man	dcurses::CursorShapes	library	A cursor's shape
 e	dcurses::ScreenBackend	dcurses-backend.man	dcurses::ScreenBackend	library	The screen
 e	dcurses::ScreenBackend::start	dcurses-backend.man	dcurses::ScreenBackend::start	library	Backend::start, for the screen
 e	dcurses::ScreenBackend::stop	dcurses-backend.man	dcurses::ScreenBackend::stop	library	Backend::stop, for the screen
@@ -305,6 +311,7 @@ e	dcurses::Canvas::width	dcurses-own.man	dcurses::Canvas::width	library	Its widt
 e	dcurses::Canvas::height	dcurses-own.man	dcurses::Canvas::height	library	Its height
 e	dcurses::Canvas::is_joining	dcurses-own.man	dcurses::Canvas::is_joining	library	Whether lines join those already there
 e	dcurses::Canvas::put	dcurses-own.man	dcurses::Canvas::put	library	One character, with its colors
+e	dcurses::Canvas::set_cursor	dcurses-own.man	dcurses::Canvas::set_cursor	library	The widget's cursor is here
 e	dcurses::Canvas::tint	dcurses-own.man	dcurses::Canvas::tint	library	Only the colors of what is there
 e	dcurses::Canvas::fill	dcurses-own.man	dcurses::Canvas::fill	library	A rectangle of one character
 e	dcurses::Canvas::clear	dcurses-own.man	dcurses::Canvas::clear	library	All of it, one background

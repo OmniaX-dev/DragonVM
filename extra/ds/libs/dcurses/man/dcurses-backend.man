@@ -83,6 +83,38 @@ virt sub take_close() -> bool
 
 A window's close button: `true` once, then `false` again. The App asks after each round of events, and quits (or does [[dcurses::App::on_close]]'s). `false` by default.
 
+@ dcurses::Backend::draws_cursor: Whether it draws a cursor over the cells
+
+```ds
+virt sub draws_cursor() -> bool
+```
+
+`true`: the widgets' cursors ([[dcurses::Canvas::set_cursor]]) are its to draw, in the shape they ask for, and widgets leave theirs out of the cells. `false` by default: the screen has none, and a widget colors its cursor's cell. Asked once, when the App opens.
+
+@ dcurses::Backend::set_cursor: The cursor, where and how
+
+```ds
+virt sub set_cursor(var x: i32, var y: i32, var shape: CursorShapes, var color: u8, var shown: bool)
+```
+
+On the cell at column `x`, row `y` ([[dcurses::CursorShapes]]), in the palette's color `color` (a block: behind the character, which is in the cell's background); `shown` false: there is none (no widget asked, or its widget can't be seen: hidden, under a window). Called before the `present` that shows it, when [[dcurses::Backend::draws_cursor]] said `true`. Does nothing by default.
+
+@ dcurses::Backend::set_cursor_blink: Whether its cursor blinks
+
+```ds
+virt sub set_cursor_blink(var blink: bool)
+```
+
+[[dcurses::App::set_cursor_blink]] passes it on. Does nothing by default.
+
+@ dcurses::CursorShapes: A cursor's shape
+
+```ds
+enum CursorShapes: u8 { Block, Beam, Underline };
+```
+
+Over the whole cell (its colors the other way round), a line on its left (where the next character goes), a line at its bottom. For a backend that draws cursors ([[dcurses::Canvas::set_cursor]]).
+
 @ dcurses::ScreenBackend: The screen
 
 ```ds

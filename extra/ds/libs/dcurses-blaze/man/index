@@ -5,11 +5,13 @@ e	dcurses::native::DEFAULT_COLUMNS	dcurses-blaze.man	dcurses::native::DEFAULT_CO
 e	dcurses::native::DEFAULT_ROWS	dcurses-blaze.man	dcurses::native::DEFAULT_ROWS	library	The window's height at first, in cells
 e	dcurses::native::MIN_COLUMNS	dcurses-blaze.man	dcurses::native::MIN_COLUMNS	library	The narrowest the window may be made
 e	dcurses::native::MIN_ROWS	dcurses-blaze.man	dcurses::native::MIN_ROWS	library	The lowest the window may be made
+e	dcurses::native::BLINK_MS	dcurses-blaze.man	dcurses::native::BLINK_MS	library	How long the cursor is on, then off
 e	dcurses::native::WindowBackend	dcurses-blaze.man	dcurses::native::WindowBackend	library	A window on Blaze as an App's screen
 e	dcurses::native::WindowBackend::set_title	dcurses-blaze.man	dcurses::native::WindowBackend::set_title	library	The window's title
 e	dcurses::native::WindowBackend::set_size	dcurses-blaze.man	dcurses::native::WindowBackend::set_size	library	The window's size at first, in cells
 e	dcurses::native::WindowBackend::set_font_size	dcurses-blaze.man	dcurses::native::WindowBackend::set_font_size	library	The font
 e	dcurses::native::WindowBackend::set_app_id	dcurses-blaze.man	dcurses::native::WindowBackend::set_app_id	library	The dock's entry it belongs to
+e	dcurses::native::WindowBackend::use_native_cursor	dcurses-blaze.man	dcurses::native::WindowBackend::use_native_cursor	library	Whether it draws the widgets' cursors
 e	dcurses::native::WindowBackend::connection	dcurses-blaze.man	dcurses::native::WindowBackend::connection	library	Its connection to Blaze
 e	dcurses::native::WindowBackend::window	dcurses-blaze.man	dcurses::native::WindowBackend::window	library	Its window
 e	dcurses::native::WindowBackend::cell_width	dcurses-blaze.man	dcurses::native::WindowBackend::cell_width	library	A cell's width, in pixels
@@ -22,5 +24,8 @@ e	dcurses::native::WindowBackend::size	dcurses-blaze.man	dcurses::native::Window
 e	dcurses::native::WindowBackend::present	dcurses-blaze.man	dcurses::native::WindowBackend::present	library	Backend::present, for a window
 e	dcurses::native::WindowBackend::set_palette	dcurses-blaze.man	dcurses::native::WindowBackend::set_palette	library	Backend::set_palette, for a window
 e	dcurses::native::WindowBackend::read_input	dcurses-blaze.man	dcurses::native::WindowBackend::read_input	library	Backend::read_input, for a window
+e	dcurses::native::WindowBackend::draws_cursor	dcurses-blaze.man	dcurses::native::WindowBackend::draws_cursor	library	Backend::draws_cursor, for a window
+e	dcurses::native::WindowBackend::set_cursor	dcurses-blaze.man	dcurses::native::WindowBackend::set_cursor	library	Backend::set_cursor, for a window
+e	dcurses::native::WindowBackend::set_cursor_blink	dcurses-blaze.man	dcurses::native::WindowBackend::set_cursor_blink	library	Backend::set_cursor_blink, for a window
 e	dcurses::native::WindowBackend::take_close	dcurses-blaze.man	dcurses::native::WindowBackend::take_close	library	Backend::take_close, for a window
 h	dcurses-blaze	dcurses-blaze.man	dcurses-blaze	library	dcurses programs in a window of their own on Blaze, their menus in its top bar

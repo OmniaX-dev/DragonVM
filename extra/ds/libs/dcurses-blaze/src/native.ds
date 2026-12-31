@@ -24,6 +24,7 @@ namespace dcurses::native {
 	const DEFAULT_ROWS: i32 = 32;
 	const MIN_COLUMNS: u32 = 20;
 	const MIN_ROWS: u32 = 5;
+	const BLINK_MS: u32 = 530;					// the cursor's: on so long, then off so long
 
 	// Whether a Blaze is running (the window can be made).
 	sub available() -> bool {
@@ -58,6 +59,16 @@ namespace dcurses::native {
 		priv var m_bar: dcurses::MenuBar* = null;		// its menus are the window's
 		priv var m_items: std::Vector<dcurses::MenuItem*>;	// a menu's id - 1
 		priv var m_menu_state: u32 = 0;					// what the items' marks and enabled were when sent
+		priv var m_native_cursor: bool = true;			// it draws the widgets' cursors (Backend::draws_cursor)
+		priv var m_blink: bool = true;
+		priv var m_cursor_shown: bool = false;			// the cursor the App gave (set_cursor)
+		priv var m_cursor_x: i32 = 0;
+		priv var m_cursor_y: i32 = 0;
+		priv var m_cursor_shape: dcurses::CursorShapes = dcurses::CursorShapes.Beam;
+		priv var m_cursor_color: u8 = 0;
+		priv var m_block: u32 = 0;						// a block cursor's cell (the GPU reads it when presented: not on the stack)
+		priv var m_cursor_on: bool = true;				// in its blink: drawn now
+		priv var m_blink_at: u32 = 0;					// when it goes on or off next
 
 		sub new() { m_title = "dcurses"; }
 		priv sub new(var o: const ref WindowBackend) { }
@@ -82,6 +93,12 @@ namespace dcurses::native {
 		// The dock's entry it belongs to (a .app's id: /share/apps/<id>.app), the name Blaze knows it by.
 		sub set_app_id(var app_id: const ref std::String) -> ref WindowBackend {
 			m_app_id = app_id;
+			return *this;
+		}
+		// Before App.open_with: whether it draws the widgets' cursors itself, over the cells, in the shape they
+		// ask for (true: the default), or leaves them to the widgets (a cell in other colors, as on the screen).
+		sub use_native_cursor(var native: bool) -> ref WindowBackend {
+			m_native_cursor = native;
 			return *this;
 		}
 		readonly inline sub connection() -> const ref blaze::Connection { return m_conn; }
@@ -208,9 +225,27 @@ namespace dcurses::native {
 			if (m_ended)
 				return std::FileErrors.BrokenPipe;
 			var e: blaze::Event;
-			var wait: i32 = wait_ms;
+			var start: u32 = std::time::millis();
 			while (true) {
-				var r: i32 = m_conn.next(e, wait);
+				var wait: i32 = wait_ms;
+				if (wait_ms > 0) {
+					var passed: u32 = std::time::millis() - start;
+					wait = passed >= cast<u32>(wait_ms) ? 0 : wait_ms - cast<i32>(passed);
+				}
+				// (no longer than until the cursor blinks)
+				var blink: i32 = this->blink_left();
+				var w: i32 = wait;
+				if (blink >= 0 and (w < 0 or blink < w))
+					w = blink;
+				var r: i32 = m_conn.next(e, w);
+				if (r == std::SystemErrors.WouldBlock and this->blink_left() == 0) {
+					m_cursor_on = not m_cursor_on;
+					m_blink_at = std::time::millis() + BLINK_MS;
+					this->draw_cursor_cell();
+					if (wait == 0)
+						return r;
+					continue;
+				}
 				if (r != std::Ok) {
 					if (r == std::FileErrors.BrokenPipe) {
 						m_ended = true;
@@ -218,11 +253,30 @@ namespace dcurses::native {
 					}
 					return r == std::FileErrors.BrokenPipe ? std::SystemErrors.WouldBlock : r;
 				}
-				wait = 0;
-				if (this->translate(e, out))
+				wait_ms = 0;
+				if (this->translate(e, out)) {
+					if (out.kind == std::InputKinds.KeyPressed or out.kind == std::InputKinds.Text)
+						this->wake_cursor();		// (typing: it's there all the time)
 					return std::Ok;
+				}
 			}
 			return std::SystemErrors.WouldBlock;
+		}
+		override sub draws_cursor() -> bool { return m_native_cursor; }
+		override sub set_cursor(var x: i32, var y: i32, var shape: dcurses::CursorShapes, var color: u8, var shown: bool) {
+			m_cursor_color = color;
+			m_cursor_x = x;
+			m_cursor_y = y;
+			m_cursor_shape = shape;
+			m_cursor_shown = shown;
+			this->wake_cursor();					// (it moved: on, from the start of its blink)
+		}
+		override sub set_cursor_blink(var blink: bool) {
+			m_blink = blink;
+			if (not blink and not m_cursor_on) {
+				m_cursor_on = true;
+				this->draw_cursor_cell();
+			}
 		}
 		override sub take_close() -> bool {
 			var c: bool = m_close;
@@ -246,6 +300,10 @@ namespace dcurses::native {
 					return true;
 				}
 				this->draw();
+				return false;
+			}
+			if (e.kind == blaze::EventKinds.Focus) {
+				this->wake_cursor();				// (it blinks only while the window is focused)
 				return false;
 			}
 			if (e.kind == blaze::EventKinds.Close) {
@@ -273,7 +331,9 @@ namespace dcurses::native {
 			}
 			return false;
 		}
-		priv sub draw() {
+		priv sub draw() { this->draw_part(0, 0, 0, 0); }
+		// Everything, and Blaze told that this part changed (w 0: all of it).
+		priv sub draw_part(var x: i32, var y: i32, var w: u32, var h: u32) {
 			if (m_cells == null or not m_window.valid())
 				return;
 			var surface: ref gfx::Surface = m_window.surface();
@@ -283,7 +343,54 @@ namespace dcurses::native {
 			var bg: u32 = m_palette[(m_cells[0] >> 8) & 0xFF];
 			m_painter.begin(surface).clear(bg)
 				.text_grid(m_font, 0, 0, m_cells, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), cast<u32>(m_shown_columns * 4), m_palette);
-			m_window.present(m_painter);
+			this->paint_cursor();
+			m_window.present(m_painter, x, y, w, h);
+		}
+		// ---- The cursor ----
+		// The ms until it blinks (0: now), or -1: it doesn't (none, not blinking, the window not focused).
+		priv sub blink_left() -> i32 {
+			if (not m_native_cursor or not m_cursor_shown or not m_blink or not m_window.valid() or not m_window.focused())
+				return -1;
+			var now: u32 = std::time::millis();
+			return cast<i32>(m_blink_at - now) <= 0 ? 0 : cast<i32>(m_blink_at - now);
+		}
+		// On, and so for a whole blink (drawn again if it was off).
+		priv sub wake_cursor() {
+			m_blink_at = std::time::millis() + BLINK_MS;
+			if (not m_cursor_on) {
+				m_cursor_on = true;
+				this->draw_cursor_cell();
+			}
+		}
+		priv readonly sub cursor_in_cells() -> bool {
+			return m_cursor_shown and m_cells != null and m_cursor_x >= 0 and m_cursor_y >= 0 and m_cursor_x < m_shown_columns and m_cursor_y < m_shown_rows;
+		}
+		// Over what the painter drew (begun): the cursor in its color, if it's on now.
+		priv sub paint_cursor() {
+			if (not m_native_cursor or not this->cursor_in_cells())
+				return;
+			if (not m_cursor_on and this->blink_left() >= 0)
+				return;
+			var cell: u32 = m_cells[cast<u32>(m_cursor_y * m_shown_columns + m_cursor_x)];
+			var fg: u32 = m_palette[cast<u32>(m_cursor_color)];
+			var x: i32 = m_cursor_x * m_cw;
+			var y: i32 = m_cursor_y * m_ch;
+			if (m_cursor_shape == dcurses::CursorShapes.Beam)
+				m_painter.fill_rect(x, y, 2, m_ch, fg);
+			else if (m_cursor_shape == dcurses::CursorShapes.Underline)
+				m_painter.fill_rect(x, y + m_ch - 2, m_cw, 2, fg);
+			else {
+				// (the cursor's color behind it, its character in the cell's background)
+				m_block = (cell & 0xFF000000) | (((cell >> 8) & 0xFF) << 16) | (cast<u32>(m_cursor_color) << 8);
+				m_painter.text_grid(m_font, x, y, &m_block, 1, 1, 4, m_palette);
+			}
+		}
+		// A blink: only the cursor's cell changed (the window's surface is the one of two frames ago: all of
+		// it is drawn, but Blaze is told of that cell only).
+		priv sub draw_cursor_cell() {
+			if (not m_native_cursor or not this->cursor_in_cells())
+				return;
+			this->draw_part(m_cursor_x * m_cw, m_cursor_y * m_ch, cast<u32>(m_cw), cast<u32>(m_ch));
 		}
 	}
 }

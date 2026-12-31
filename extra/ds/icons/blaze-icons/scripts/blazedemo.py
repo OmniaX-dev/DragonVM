@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # blazedemo's icon (48 x 48), drawn 4 times as large and made smaller: a rounded square from blue to
 # violet with a little window (its traffic lights) and the demo's orange ball. Then, from the repository:
-#     python3 extra/ds/user_programs/blazedemo/app/make-icon.py /tmp/blazedemo.png
-#     bin/dtools image /tmp/blazedemo.png extra/ds/user_programs/blazedemo/app/blazedemo.qoi
+#     python3 extra/ds/icons/blaze-icons/scripts/blazedemo.py /tmp/blazedemo.png
+#     bin/dtools image /tmp/blazedemo.png extra/ds/icons/blaze-icons/icons/blazedemo.qoi
 import sys
 from PIL import Image, ImageDraw
 
