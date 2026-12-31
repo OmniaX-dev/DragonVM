@@ -254,6 +254,7 @@ namespace
 			cg.rom = o.rom;
 			cg.analysis = true;
 			cg.library = !sources.empty();
+			cg.libraryDeps = pp.libraryDeps();
 			cg.index = &index;
 			CodeGen gen(cg);
 			try

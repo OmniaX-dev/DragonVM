@@ -8129,7 +8129,7 @@ The files of the folder are at the side (Ctrl+B), each open file has a tab, and 
 | Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up/Down | Comments on or off, duplicate, delete the lines, move them |
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
-| F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back |
+| F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back (with `wait = false`, at once after a program that ended well) |
 | F7, F8 | Builds here: what `dsc` says is in Output (F8), where Enter on an error goes to its line |
 | Esc | Closes Find, then Output |
 | F1 | The keys |
@@ -8150,7 +8150,10 @@ dynamic = true          --dynamic: the libraries in /lib
 options = -I include    more for dsc
 run = true              F5 runs it after a build
 arguments = a b         for it
+wait = true             then a key goes back to Phoenix
 ```
+
+`wait = false` (Project settings: "Wait for a key after it" off) goes back to Phoenix as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, a key still comes back. That key, and what was typed while the program ran, don't go to the editor.
 
 `dsc` runs in the project's folder, so its errors' paths start there.
 :::
@@ -10164,11 +10167,15 @@ The string keeps what it had. Check `len()` if it matters, or call `reserve(n)` 
 ## Formatting
 
 ```ds
+var line: std::String = std::format("{} of {} ({:.1} %)", done, total, percent);   // libstd: a new String
+std::out.println("{} of {}", done, total);                  // libstd: printed
 var buffer: u8[64];
 std::format(buffer, 64, "{} of {} ({:.1} %)", done, total, percent);
 std::debug_printf("at {:08x}: {}\n", address, name);        // to the host's terminal
-text.addf("{:>8}", score);                                  // into a String
+text.addf("{:>8}", score);                                  // added to a String
 ```
+
+In libstd, `std::format(fmt, …)` returns a new `std::String` of any length, and `std::vformat(fmt, args)` does the same with another variadic sub's `VaList`. `fmt` can be a `std::String` as well as a literal, e.g. a pattern read from a file. A `std::String` argument goes as its `c_str()`, since a struct can't be one of `...`'s arguments. `print` and `println` of `std::out`, `std::err` and a [`std::video::Console`](#std-video) take a format and arguments too.
 
 `{}` takes the next argument and writes it as its type says. After a colon you can say how: `{:[-][0][width][.decimals][letter]}`.
 
@@ -10779,6 +10786,7 @@ They're the [terminal](#os-tty), or what the program that started yours chose. P
 | `std::out`, `std::err` | |
 |---|---|
 | `print(x)`, `println(text)`, `nl()` | Text, a `u8` character, `u32`, `i32`, `U64`, `I64`, `f32` with decimals |
+| `print(format, …)`, `println(format, …)` | With arguments, the text is a [format](#core-text/formatting): `println("{}: {}", name.c_str(), r)`, in one write. A literal or a `std::String`. Without arguments, braces print as they are |
 | `write(data, size)` | Bytes |
 | `fg(color)`, `bg(color)` | `std::video::Colors`. Nothing happens if it isn't the terminal |
 | `is_tty()` | Is it the terminal? |
@@ -11060,6 +11068,7 @@ A `std::video::Console` draws into memory. **Nothing is visible until `present()
 | | |
 |---|---|
 | `print(x)`, `println(text)`, `nl()` | Text, a `u8` character, `u32`, `i32`, `U64`, `I64`, `f32` with decimals |
+| `print(format, …)`, `println(format, …)` | With arguments, [formatted](#core-text/formatting), as `std::out`'s |
 | `xy(x, y)`, `x(n)`, `y(n)` | The cursor. 0, 0 is at the top left |
 | `fg(color)`, `bg(color)` | For what's printed from now on |
 | `clear(color, present = true)` | |

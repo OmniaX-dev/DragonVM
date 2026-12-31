@@ -1,0 +1,6 @@
+// A shared library with one sub of a name (overloads_across_libraries.ds): ovl_more.ds adds an
+// overload of it in a library of its own.
+namespace ov {
+	sub pick(var a: u32, var b: u32) -> u32 { return 1000 + a + b; }
+	sub only(var a: u32) -> u32 { return 3000 + a; }
+}

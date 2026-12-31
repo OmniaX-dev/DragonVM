@@ -22,9 +22,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
     std::out.print("Hello, ").print(argv[0]).println("!");
     std::out.fg(std::video::Colors.Lime).print("ok").fg(std::video::Colors.White).nl();
     std::out.print(3.14159, 2).nl();                     // 3.14
-    var text: std::String;
-    text.addf("{} of {} done", 3, 10);                   // std::format's formats
-    std::out.println(text);
+    std::out.println("{} of {} done", 3, 10);            // with arguments: std::format's formats
+    var text: std::String = std::format("{:.1}%", 42.5);
 
     var line: std::String;
     std::out.print("Your name? ");
@@ -76,6 +75,7 @@ log.print("started at ").println(std::time::now().toString());
 
 ```ds
 sub print(var text: const ref std::String) -> ref OutputStream
+sub print(var fmt: const ref std::String, ...typed) -> ref OutputStream   // formatted
 sub print(var c: u8) -> ref OutputStream                  // a character
 sub print(var n: u32) -> ref OutputStream                 // in decimal; also i32, U64, I64
 sub print(var f: f32, var decimals: u32 = 6) -> ref OutputStream
@@ -83,14 +83,23 @@ sub print(var f: f32, var decimals: u32 = 6) -> ref OutputStream
 
 A `u8` is a character: `print('x')`. A number of another type is converted to one of these (`print(cast<u32>(n))`).
 
+With arguments after the text, the text is a format: [[std::format]]'s `{}`, `{:spec}` and `%spec` take them, and the result goes out in one write. `fmt` is a literal or a String; a String argument goes as its `c_str()`. Without arguments the text is printed as it is, braces and percent signs too.
+
+```ds
+std::out.print("{} + {} = ", a, b).println("{}", a + b);
+std::err.println("{}: {}", path.c_str(), std::error_name(r));
+std::out.println(pattern, name.c_str(), size);           // pattern: a String with {}
+```
+
 @ std::OutputStream::println: A text and a new line
 
 ```ds
 sub println(var text: const ref std::String) -> ref OutputStream
+sub println(var fmt: const ref std::String, ...typed) -> ref OutputStream   // formatted
 sub nl() -> ref OutputStream
 ```
 
-The text and its `'\n'` in one write, so that a line of another process can't come between them. `nl`: only the new line.
+The text and its `'\n'` in one write, so that a line of another process can't come between them; with arguments, formatted as [[std::OutputStream::print]] says. `nl`: only the new line.
 
 @ std::OutputStream::nl: A new line
 

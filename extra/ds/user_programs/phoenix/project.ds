@@ -8,6 +8,8 @@
 //     options =                 more of dsc's options (-I include, -D NAME=1, ...)
 //     run = true                F5 runs the program after building it
 //     arguments =               ... with these
+//     wait = true               after it, a key goes back to Phoenix (false: at once, if it ended well;
+//                               a graphical program's window was what there was to see)
 //
 // Paths are from the project's folder. Without a phoenix.proj, F5 and F7 build the file being edited.
 //
@@ -123,6 +125,7 @@ class Project {
 	var dynamic: bool = true;
 	var options: std::String;
 	var run: bool = true;
+	var wait: bool = true;				// after the program, a key goes back (false: at once if it ended well)
 	var arguments: std::String;
 	// A source package's (source is its source.txt): the commands, and where they run (also what dsc's
 	// errors are relative to). Otherwise root is folder.
@@ -236,7 +239,7 @@ class Project {
 		this->root = this->folder;
 		this->main = "";
 		this->output = "";
-		this->optimize = this->dynamic = this->run = true;
+		this->optimize = this->dynamic = this->run = this->wait = true;
 		this->options = "";
 		this->arguments = "";
 		for (ref line in lines) {
@@ -255,6 +258,7 @@ class Project {
 			else if (key == "options") this->options = value;
 			else if (key == "run") this->run = value == "true";
 			else if (key == "arguments") this->arguments = value;
+			else if (key == "wait") this->wait = value == "true";
 		}
 		return std::Ok;
 	}
@@ -271,6 +275,7 @@ class Project {
 		text.add("options = ").add(this->options).add("\n");
 		text.add("run = ").add(this->run ? "true" : "false").add("\n");
 		text.add("arguments = ").add(this->arguments).add("\n");
+		text.add("wait = ").add(this->wait ? "true" : "false").add("\n");
 		return std::fs::write_text(this->file, text);
 	}
 	// A path of the project's ("main.ds") from its folder.
@@ -340,6 +345,7 @@ sub edit_project(var project: ref Project, var current: const ref std::String) -
 	var dynamic: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("Libraries from /lib (--dynamic)", project.dynamic));
 	var run: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("F5 runs the program after building it", project.run));
 	var arguments_box: dcurses::TextEdit* = &add_field(body, "Its arguments", project.arguments);
+	var wait: dcurses::CheckBox* = &body.add(std::new<dcurses::CheckBox>("Wait for a key after it (off: back at once if it ended well)", project.wait));
 	d.set_first_focus(*main_box);
 	d.add_button("OK");
 	d.add_button("Cancel");
@@ -352,6 +358,7 @@ sub edit_project(var project: ref Project, var current: const ref std::String) -
 	project.optimize = optimize->is_checked();
 	project.dynamic = dynamic->is_checked();
 	project.run = run->is_checked();
+	project.wait = wait->is_checked();
 	if (project.output.empty() and not project.main.empty()) {
 		var program: std::String = Project::output_for(project.main);
 		var slash: i32 = program.lastIndexOf(cast<u8>('/'));

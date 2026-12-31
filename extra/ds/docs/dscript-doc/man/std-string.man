@@ -323,6 +323,8 @@ sub addf(var fmt: string, ...typed) -> bool
 line.addf("{} of {} ({:.1}%)", done, total, percent);
 ```
 
+A new String with the text: [[std::format]] (`var s: std::String = std::format(fmt, ...)`, with a String or a literal as `fmt`).
+
 # Changed copies
 
 Each `new_` sub returns a new String, changed as the sub without `new_` would change it; the text itself stays as it is.

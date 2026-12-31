@@ -1,0 +1,8 @@
+#import("ovl_base")
+// A shared library that adds an overload to a name of the library it imports (ov::pick), the only
+// one of its own (overloads_across_libraries.ds), and calls the other library's from its own.
+namespace ov {
+	sub pick(var a: u32) -> u32 { return 2000 + a; }
+	sub pick_both(var a: u32) -> u32 { return pick(a) + pick(a, 1); }
+	sub only(var a: u32, var b: u32) -> u32 { return only(a) + b; }
+}

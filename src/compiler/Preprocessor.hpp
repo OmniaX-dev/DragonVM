@@ -3,6 +3,7 @@
 #include "Lexer.hpp"
 #include "Index.hpp"
 #include "../tools/DLIB.hpp"
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -51,6 +52,25 @@ namespace dscript
 			struct ImportedLibrary { std::string path; dragon::dlib::Library library; std::string mode; std::vector<size_t> deps; };
 			void setLibraryDirs(const std::vector<std::string>& dirs) { m_libraryDirs = dirs; }
 			const std::vector<ImportedLibrary>& imports(void) const { return m_imports; }
+			// For each of them, the libraries it imports, directly or not (indices in imports()).
+			std::vector<std::vector<size_t>> libraryDeps(void) const
+			{
+				std::vector<std::vector<size_t>> out(m_imports.size());
+				for (size_t i = 0; i < m_imports.size(); i++)
+				{
+					std::vector<size_t> todo = m_imports[i].deps;
+					while (!todo.empty())
+					{
+						const size_t d = todo.back();
+						todo.pop_back();
+						if (d >= m_imports.size() || std::find(out[i].begin(), out[i].end(), d) != out[i].end())
+							continue;
+						out[i].push_back(d);
+						todo.insert(todo.end(), m_imports[d].deps.begin(), m_imports[d].deps.end());
+					}
+				}
+				return out;
+			}
 			// The #import(...)s of the sources themselves, as written (a library's dependencies).
 			const std::vector<std::string>& importArguments(void) const { return m_importArguments; }
 

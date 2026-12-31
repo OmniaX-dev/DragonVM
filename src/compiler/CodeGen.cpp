@@ -13494,10 +13494,25 @@ namespace dscript
 			for (FuncInfo* f : funcs)
 			{
 				f->label = codeLabel(subLabelName(f, entry.first), (f->decl->value & 4) != 0);
-				// A library's sub has the label it has there (the overloads it has there).
+				// A library's sub has the label it has there: the overloads it saw when it was compiled,
+				// its own and those of the libraries it imports (libstd's std::format, next to
+				// libcore's, is a second overload there; counting only libstd's own, a program would
+				// name it as libcore's, and its import would bind to libcore's sub).
 				size_t overloads = funcs.size();
 				if (f->decl->external != 0)
-					overloads = (size_t)std::count_if(funcs.begin(), funcs.end(), [&](FuncInfo* g) { return g->decl->external == f->decl->external; });
+				{
+					const size_t lib = (size_t)(f->decl->external - 1);
+					auto seen = [&](FuncInfo* g)
+					{
+						if (g->decl->external == f->decl->external)
+							return true;
+						if (g->decl->external == 0 || lib >= m_options.libraryDeps.size())
+							return false;
+						const auto& deps = m_options.libraryDeps[lib];
+						return std::find(deps.begin(), deps.end(), (size_t)(g->decl->external - 1)) != deps.end();
+					};
+					overloads = (size_t)std::count_if(funcs.begin(), funcs.end(), seen);
+				}
 				if (overloads > 1)
 				{
 					f->label += "__";

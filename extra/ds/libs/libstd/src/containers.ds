@@ -21,4 +21,33 @@ namespace std {
 	template(K, V) { alias Map = BasicMap<K, V, MallocAllocator>; }
 	template(K, V) { alias HashMap = BasicHashMap<K, V, MallocAllocator>; }
 	alias String = BasicString<MallocAllocator>;
+
+	// ---- Formatting into a String ----
+	//
+	// fmt with the arguments in place of {} {:spec} %spec (libcore's format: va.ds), as a new String:
+	//     var s: std::String = std::format("{} of {}: {:.1}%", done, total, percent);
+	//     var line: std::String = std::format(pattern, name.c_str(), size);      (pattern: a String)
+	// A std::String argument goes as its c_str() (structs aren't ...'s arguments). On no memory, the
+	// text is empty.
+	sub format(var fmt: const ref String, ...typed) -> String {
+		var args: VaList(va_start(), va_count(), va_types());
+		return vformat(fmt, &args);
+	}
+	// The same with the arguments of another variadic sub (its VaList).
+	sub vformat(var fmt: const ref String, var args: VaList*) -> String {
+		var out: String;
+		var small: u8[256];
+		var n: u32 = std::vformat(&small[0], sizeof(small), fmt.c_str(), args);		// (the whole length)
+		if (n < sizeof(small)) {
+			out.addBytes(&small[0], n);
+			return out;
+		}
+		var big: u8* = cast<u8*>(std::malloc(n + 1));
+		if (big == null)
+			return out;
+		std::vformat(big, n + 1, fmt.c_str(), args);
+		out.addBytes(big, n);
+		std::free(big);
+		return out;
+	}
 }

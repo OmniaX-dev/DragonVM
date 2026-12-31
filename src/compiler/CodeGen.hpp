@@ -89,6 +89,9 @@ namespace dscript
 		// The libraries the program imports: __ds_start calls their __ds_lib_init first (as
 		// __dlib_init_<n>, which the linker connects), in this order.
 		int libraries { 0 };
+		// For each imported library (by its index: a declaration's external - 1), the libraries it
+		// imports, directly or not: what it saw when it was compiled (its overloads' labels).
+		std::vector<std::vector<size_t>> libraryDeps;
 		// A shared library (dsc --lib --shared, a DRL): its code is loaded once for every process,
 		// so it never uses the address of a writable global directly. Its writable globals are
 		// together between $__ds_rw_start and $__ds_rw_end (every process gets its own copy), and

@@ -3,6 +3,7 @@
 //
 //     std::print("Hello");                                    // a line on stdout
 //     std::out.print("x = ").print(42).nl();
+//     std::out.println("{} files, {:.1} KiB", count, kib);   // with arguments: std::format's text
 //     std::err.fg(std::video::Colors.Red).println("It went wrong.").fg(std::video::Colors.White);
 //     std::out.print("Your name: ");
 //     var name: std::String;
@@ -86,6 +87,19 @@ namespace std {
 			std::memcpy(&line[0], text.c_str(), n);
 			line[n] = '\n';
 			return this->write(&line[0], n + 1);
+		}
+		// With arguments: fmt formatted with them (std::format: {} {:spec} %spec), in one write. Without
+		// any, print(text) and println(text) above: the text as it is, braces and all.
+		sub print(var fmt: const ref std::String, ...typed) -> ref OutputStream {
+			var args: VaList(va_start(), va_count(), va_types());
+			var text: std::String = std::vformat(fmt, &args);
+			return this->write(text.c_str(), text.len());
+		}
+		sub println(var fmt: const ref std::String, ...typed) -> ref OutputStream {
+			var args: VaList(va_start(), va_count(), va_types());
+			var text: std::String = std::vformat(fmt, &args);
+			text.addChar('\n');
+			return this->write(text.c_str(), text.len());
 		}
 		sub nl() -> ref OutputStream { return this->write("\n", 1); }
 

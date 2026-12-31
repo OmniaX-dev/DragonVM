@@ -1065,6 +1065,7 @@ static int build(const Options& o)
 		cg.library = o.library;
 		cg.shared = o.shared;
 		cg.libraries = o.library ? 0 : (int)pp.imports().size();
+		cg.libraryDeps = pp.libraryDeps();
 		CodeGen codegen(cg);
 		dasm = codegen.generate(program);
 		subTable = codegen.subTable();

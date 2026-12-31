@@ -34,35 +34,43 @@ A spec is `[-]` (left-aligned) `[0]` (zero-padded) `[width]` `[.precision]` `[co
 The arguments come with their types (`...typed`), so the value is converted to what is asked: an integer for `%f`, an `f32` for `%d` (truncated). `%s` of something that isn't a string or a pointer writes `<not a string>`, a missing argument `<missing>`, and a null string `(null)`.
 
 ```ds
-var line: u8[64];
-std::format(&line[0], 64, "{:>8} {:5.1}% {}", name, percent, done);
-std::format(&line[0], 64, "%-10s %08x", name, address);
+var line: std::String = std::format("{:>8} {:5.1}% {}", name, percent, done);    // libstd: a String
+std::out.println("%-10s %08x", name, address);                                 // printed
+var buffer: u8[64];
+std::format(&buffer[0], 64, "{} of {}", done, total);                          // libcore: a buffer
 ```
 
-The same formats are in [[std::String::addf]] (to a String, which `std::out.println` then prints) and [[std::debug_printf]].
+The same formats are in [[std::OutputStream::print]] and `println` with arguments, [[std::String::addf]] (added to a String) and [[std::debug_printf]]. A `std::String` argument goes as its `c_str()`: a struct isn't one of `...`'s arguments.
 
-@ std::format: Formats a text into a buffer
+@ std::format: Formats a text: a new String, or into a buffer
 
 ```ds
+sub format(var fmt: const ref std::String, ...typed) -> std::String           // libstd
 sub format(var buffer: u8*, var capacity: u32, var fmt: string, ...typed) -> u32
 ```
 
-The text is cut to `capacity - 1` bytes and always ends with a 0 (capacity 0: nothing is written). Returns the length the whole text has, not cut: more than `capacity - 1` means it was cut, and a buffer of the result plus one would hold it.
+libstd's: the text as a new String, of any length; `fmt` is a String or a literal. Empty when there's no memory.
+
+```ds
+var pattern: std::String = settings.get("title");      // "{} - {} files"
+var title: std::String = std::format(pattern, folder.c_str(), count);
+```
+
+libcore's, into a buffer: the text is cut to `capacity - 1` bytes and always ends with a 0 (capacity 0: nothing is written). Returns the length the whole text has, not cut: more than `capacity - 1` means it was cut, and a buffer of the result plus one would hold it.
 
 @ std::vformat: Formats with another variadic sub's arguments
 
 ```ds
+sub vformat(var fmt: const ref std::String, var args: std::VaList*) -> std::String     // libstd
 sub vformat(var buffer: u8*, var capacity: u32, var fmt: string, var args: std::VaList*) -> u32
 ```
 
 For a sub of your own that takes a format and its arguments:
 
 ```ds
-sub log(var fmt: string, ...typed) {
+sub log(var fmt: const ref std::String, ...typed) {
     var args: std::VaList(va_start(), va_count(), va_types());
-    var text: u8[256];
-    std::vformat(&text[0], 256, fmt, &args);
-    write_log(&text[0]);
+    write_log(std::vformat(fmt, &args));
 }
 ```
 

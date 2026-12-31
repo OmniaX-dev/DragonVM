@@ -442,7 +442,7 @@ h	Built-ins about members	dscript-where.man	built-ins-about-members	language	DSc
 p	libcore-format	libcore-format.man		library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
 a	printf	libcore-format.man		library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
 a	formatting	libcore-format.man		library	Text with values in it: {} and %d formats, format, vformat, debug_printf, and reading a sub's extra arguments
-e	std::format	libcore-format.man	std::format	library	Formats a text into a buffer
+e	std::format	libcore-format.man	std::format	library	Formats a text: a new String, or into a buffer
 e	std::vformat	libcore-format.man	std::vformat	library	Formats with another variadic sub's arguments
 e	std::debug_printf	libcore-format.man	std::debug_printf	library	Formats to the host's terminal
 e	std::VaList	libcore-format.man	std::VaList	library	A variadic sub's extra arguments

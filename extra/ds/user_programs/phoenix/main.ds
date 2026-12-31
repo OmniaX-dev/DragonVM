@@ -17,7 +17,7 @@
 #include(parts.ds)
 #include(project.ds)
 
-const VERSION: string = "0.2";
+const VERSION: string = "0.2.1";
 const DSC: string = "/bin/dsc";
 
 class Phoenix {
@@ -653,8 +653,9 @@ class Phoenix {
 		}
 		return 0;
 	}
-	// F5: the screen goes back to the shell, where dsc, and then the program, run. A key comes back.
-	// A source package's build lines only build.
+	// F5: the screen goes back to the shell, where dsc, and then the program, run. A key comes back,
+	// unless the project says wait = false and the program ran and ended well (a graphical program: its
+	// window was the thing to see). A source package's build lines only build.
 	sub build_and_run() {
 		var args: std::Vector<std::String>;
 		var program: std::String;
@@ -680,6 +681,7 @@ class Phoenix {
 			else
 				std::wait(pid, code);
 		}
+		var ran_well: bool = false;
 		if (not project.is_source_package() and pid >= 0 and code == 0 and (project.run or not project.exists())) {
 			var run_args: std::Vector<std::String>;
 			if (project.exists())
@@ -691,11 +693,17 @@ class Phoenix {
 			else {
 				std::wait(pid, code);
 				std::out.print("\nphoenix: it ended with ").print(code).println(".");
+				ran_well = code == 0;
 			}
 		}
-		std::out.print("phoenix: a key goes back to Phoenix.");
 		var e: std::InputEvent;
-		while (std::read_input(e, -1, std::InputWanted.Keys) >= 0 and e.kind != std::InputKinds.KeyPressed) { }
+		if (not ran_well or not project.exists() or project.wait) {
+			std::out.print("phoenix: a key goes back to Phoenix.");
+			while (std::read_input(e, -1, std::InputWanted.Keys) >= 0 and e.kind != std::InputKinds.KeyPressed) { }
+		}
+		// What's left of that key (its character comes after the press) and of what was typed while the
+		// program ran: not for the editor.
+		while (std::read_input(e, 30, std::InputWanted.Keys | std::InputWanted.KeyReleases) >= 0) { }
 		app.open();
 		app.redraw();
 		this->show_status();
@@ -808,7 +816,7 @@ class Phoenix {
 			"Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+PgUp/PgDn the tabs, Ctrl+B the files at the side, Ctrl+Q quit.\n\n"
 			"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
 			"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
-			"Build: F5 builds with dsc and runs the program in the shell (a key comes back), F7 builds here (F8: Output, Enter on an error goes to it). Build > Project settings makes phoenix.proj.\n\n"
+			"Build: F5 builds with dsc and runs the program in the shell (a key comes back; not after a program that ended well, with the project setting Wait for a key off), F7 builds here (F8: Output, Enter on an error goes to it). Build > Project settings makes phoenix.proj.\n\n"
 			"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 	}
 	sub about() {

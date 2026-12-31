@@ -89,10 +89,14 @@ sub print(var c: u8) -> ref Console
 sub print(var n: u32) -> ref Console          // also i32, U64, I64
 sub print(var f: f32, var decimals: u32 = 6) -> ref Console
 sub println(var text: const ref std::String) -> ref Console
+sub print(var fmt: const ref std::String, ...typed) -> ref Console     // formatted
+sub println(var fmt: const ref std::String, ...typed) -> ref Console
 sub nl() -> ref Console
 ```
 
 `'\n'` starts the next row. `nl`: the cursor at the start of the next row (on the last row: scrolls, or not, by the vertical policy). A `u8` is a character, any of the 256 ([[std::data::ASCII]]).
+
+With arguments after the text, the text is a format ([[std::format]]): `con.println("Score: {:6}", score)`. Without, it's printed as it is.
 
 @ std::video::Console::println: Text, and the next row
 

@@ -192,6 +192,18 @@ namespace std::video {
 		sub println(var text: const ref std::String) -> ref Console {
 			return this->print(text).nl();
 		}
+		// With arguments: fmt formatted with them (std::format: {} {:spec} %spec). Without any, the
+		// two above: the text as it is.
+		sub print(var fmt: const ref std::String, ...typed) -> ref Console {
+			var args: VaList(va_start(), va_count(), va_types());
+			var text: std::String = std::vformat(fmt, &args);
+			return this->print_text(text.c_str());
+		}
+		sub println(var fmt: const ref std::String, ...typed) -> ref Console {
+			var args: VaList(va_start(), va_count(), va_types());
+			var text: std::String = std::vformat(fmt, &args);
+			return this->print_text(text.c_str()).nl();
+		}
 
 		// The cursor at the start of the next row (the last row: scroll, by the vertical policy).
 		sub nl() -> ref Console {

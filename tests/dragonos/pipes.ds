@@ -194,6 +194,26 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	std::out.print(str(cast<string>(&sb[0])));
 	check(std::strcmp(cast<string>(&sb[0]), "[args][/home/test/s1.w][one][two]\n[/home/test/s2.w][one][two]\n") == 0, "script arguments");
 
+	// std::format into a String, and OutputStream's print / println with arguments
+	var name: std::String = "dragon";
+	var pattern: std::String = "{} has {} files ({:.1} KiB)";
+	check(std::format("{}-{:04x}", 7, 255) == "7-00ff", "format: a literal pattern");
+	check(std::format(pattern, name.c_str(), 12, 3.5) == "dragon has 12 files (3.5 KiB)", "format: a String pattern, a String argument");
+	check(std::format("plain") == "plain" and std::format("{{}} %%") == "{} %", "format: no arguments, escapes");
+	var long_text: std::String = std::format("{:300}|", 1);
+	check(long_text.len() == 301 and long_text[299] == '1' and long_text[300] == '|', "format: longer than 256");
+	var pr: i32 = -1;
+	var pw: i32 = -1;
+	check(std::fs::pipe(pr, pw) >= 0, "pipe for print");
+	var stream: std::OutputStream(pw);
+	stream.print("{} + {} = ", 2, 3).println("{}", 5).print("{}").println("{}%");
+	std::fs::close(pw);
+	var got: u8[64];
+	var gn: i32 = std::fs::read(pr, &got[0], 63);
+	std::fs::close(pr);
+	got[gn < 0 ? 0 : gn] = 0;
+	check(std::strcmp(cast<string>(&got[0]), "2 + 3 = 5\n{}{}%\n") == 0, "print and println with arguments; without, the text as it is");
+
 	std::out.print("failures: ").print(g_fail).println("");
 	debug_print("DRAGONOS-TEST-DONE");			// (run_tests.sh stops the machine)
 	return 0;

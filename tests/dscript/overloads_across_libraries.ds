@@ -1,0 +1,17 @@
+// An overload of a library's sub in another library that imports it (libstd's std::format next
+// to libcore's): each one's own label, as the library that has it named it, so the program's
+// imports bind to the right sub (it used to call ov_base's pick for ov_more's).
+// dsc-shared: libs/ovl_base.ds libs/ovl_more.ds
+// dsc-flags: --dynamic
+// expect-rv: 0
+#include(check.ds)
+#import("ovl_more")
+
+sub main() -> i32 {
+	check(1, ov::pick(5) == 2005);					// the second library's overload
+	check(2, ov::pick(5, 6) == 1011);				// the first library's
+	check(3, ov::pick_both(5) == 2005 + 1006);		// both, from the second library's code
+	check(4, ov::only(7) == 3007);					// a name of one sub in each library
+	check(5, ov::only(7, 1) == 3008);
+	return result();
+}
