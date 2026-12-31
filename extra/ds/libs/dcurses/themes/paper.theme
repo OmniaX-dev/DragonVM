@@ -41,3 +41,7 @@ series3 = #2c8a4b
 series4 = #c23a2e
 series5 = #7a3fb0
 series6 = #0f8a86
+side = #ece8de
+gutter = side
+gutter_marks = menu
+folded = selection_inactive

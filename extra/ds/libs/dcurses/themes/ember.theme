@@ -37,3 +37,7 @@ series3 = #a8cc6c
 series4 = #ff6f61
 series5 = #d8a0d8
 series6 = #ffd479
+side = #18151a
+gutter = #211d23
+gutter_marks = #252027
+folded = #2f2630

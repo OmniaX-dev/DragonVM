@@ -40,6 +40,13 @@ namespace phoenix::__internal {
 		var step: u32 = 0;						// undone together
 	};
 
+	// A block shown on one line: lines y + 1 to end are hidden; y's row shows "...", then end's text.
+	struct Fold {
+		var y: i32 = 0;
+		var end: i32 = 0;
+		sub new(var y: i32 = 0, var end: i32 = 0) { this->y = y; this->end = end; }
+	};
+
 	class Document {
 		var lines: std::Vector<std::String>;	// at least one
 		var path: std::String;					// "": a new one, not saved yet
@@ -53,6 +60,9 @@ namespace phoenix::__internal {
 		var top: i32 = 0;
 		var left: i32 = 0;
 		var version: u32 = 0;					// +1 with each change
+		var folds: std::Vector<Fold>;			// the view's too: the blocks shown on one line, by y (not saved)
+
+		priv var m_hidden: std::Vector<i32>;	// the lines the folds hide: first, last, first, last, ... (in order)
 
 		priv var m_changes: std::Vector<Change>;
 		priv var m_done: u32 = 0;				// the first m_done can be undone, the others done again
@@ -100,6 +110,8 @@ namespace phoenix::__internal {
 			this->anchor = this->cursor;
 			this->wish = this->top = this->left = 0;
 			this->highlighter.reset(this->lines.size());
+			this->folds.clear();
+			this->refold();
 			this->version++;
 		}
 		readonly sub text() -> std::String {
@@ -180,6 +192,8 @@ namespace phoenix::__internal {
 			return end;
 		}
 		priv sub put(var a: const ref Place, var b: const ref Place, var text: const ref std::String) -> Place {
+			var at_start: bool = a.is(b) and a.x == 0 and text.endsWith("\n");			// (whole lines before a's)
+			var at_end: bool = a.is(b) and a.x == this->length(a.y) and text.startsWith("\n");	// (... after a's)
 			var head: std::String = this->line(a.y).new_substr(0, a.x);
 			var tail: std::String = this->line(b.y).new_substr(cast<u32>(b.x));
 			var old_count: u32 = cast<u32>(b.y - a.y + 1);
@@ -209,7 +223,30 @@ namespace phoenix::__internal {
 				this->lines.insert(y + i, parts[i]);
 			this->highlighter.replaced(y, old_count, new_count);
 			this->version++;
+			if (not this->folds.empty())
+				this->move_folds(a, b, cast<i32>(new_count) - cast<i32>(old_count), cast<i32>(new_count), at_start, at_end);
 			return end;
+		}
+		// After a change from a to b (old lines) that left delta more lines: the folds after it move, those
+		// before it stay, those it changed go: but a change on a fold's first line only keeps it where its line
+		// still opens the same block (the line, or the last of what took its place).
+		priv sub move_folds(var a: const ref Place, var b: const ref Place, var delta: i32, var new_count: i32, var at_start: bool, var at_end: bool) {
+			var kept: std::Vector<Fold>;
+			for (const ref f in this->folds) {
+				if (b.y < f.y or (a.y == f.y and at_start))
+					kept.push(Fold.new(f.y + delta, f.end + delta));
+				else if (a.y > f.end or (a.y == f.end and at_end))
+					kept.push(f);
+				else if (a.y == f.y and b.y == f.y) {
+					var end: i32 = f.end + delta;
+					if (this->fold_end(f.y) == end)
+						kept.push(Fold.new(f.y, end));
+					else if (new_count > 1 and this->fold_end(f.y + new_count - 1) == end)
+						kept.push(Fold.new(f.y + new_count - 1, end));
+				}
+			}
+			this->folds = kept;
+			this->refold();
 		}
 		priv sub remember(var a: const ref Place, var removed: const ref std::String, var text: const ref std::String) {
 			while (m_changes.size() > m_done)
@@ -249,6 +286,215 @@ namespace phoenix::__internal {
 			m_done++;
 			m_open = true;
 		}
+		// ---- Folds ----
+		// { or } at line[i] if it is code (lumen says it's a bracket, or there is no language), else 0.
+		readonly sub brace_at(var line: const ref std::String, var kinds: const ref std::Vector<u8>, var i: u32) -> u8 {
+			var c: u8 = line.at(i);
+			if (c != '{' and c != '}')
+				return 0;
+			if (not this->language.is_empty() and (i >= kinds.size() or kinds[i] != cast<u8>(lumen::Kinds.Bracket)))
+				return 0;
+			return c;
+		}
+		// The {'s of a line that it doesn't close (its kinds: lumen's).
+		readonly sub open_count(var line: const ref std::String, var kinds: const ref std::Vector<u8>) -> i32 {
+			var open: i32 = 0;
+			for (var i: u32 = 0; i < line.len(); i++) {
+				var c: u8 = this->brace_at(line, kinds, i);
+				if (c == '{') open++;
+				else if (c == '}' and open > 0) open--;
+			}
+			return open;
+		}
+		// The line where the block line y opens ends (the block of its first { that it doesn't close): -1, none.
+		sub fold_end(var y: i32) -> i32 {
+			if (y < 0 or y >= this->count())
+				return -1;
+			var depth: i32 = this->open_count(this->line(y), this->highlighter.color(this->lines, cast<u32>(y)));
+			if (depth == 0)
+				return -1;
+			for (var z: i32 = y + 1; z < this->count(); z++) {
+				const ref line = this->line(z);
+				const ref kinds = this->highlighter.color(this->lines, cast<u32>(z));
+				for (var i: u32 = 0; i < line.len(); i++) {
+					var c: u8 = this->brace_at(line, kinds, i);
+					if (c == '{') depth++;
+					else if (c == '}') {
+						depth--;
+						if (depth == 0)
+							return z;
+					}
+				}
+			}
+			return -1;
+		}
+		// The line of the last { before (x, y) that isn't closed before it: -1, none.
+		sub opener_before(var x: i32, var y: i32) -> i32 {
+			var depth: i32 = 0;
+			for (var z: i32 = y; z >= 0; z--) {
+				const ref line = this->line(z);
+				const ref kinds = this->highlighter.color(this->lines, cast<u32>(z));
+				var i: i32 = z == y ? std::math::min(x, cast<i32>(line.len())) - 1 : cast<i32>(line.len()) - 1;
+				for (; i >= 0; i--) {
+					var c: u8 = this->brace_at(line, kinds, cast<u32>(i));
+					if (c == '}') depth++;
+					else if (c == '{') {
+						if (depth == 0)
+							return z;
+						depth--;
+					}
+				}
+			}
+			return -1;
+		}
+		// Every block of more than one line, in one pass: ends[y], where the one line y opens ends (-1: none).
+		sub block_ends(var ends: ref std::Vector<i32>) {
+			ends.clear();
+			var open: std::Vector<i32>;
+			for (var z: i32 = 0; z < this->count(); z++) {
+				ends.push(-1);
+				const ref line = this->line(z);
+				const ref kinds = this->highlighter.color(this->lines, cast<u32>(z));
+				for (var i: u32 = 0; i < line.len(); i++) {
+					var c: u8 = this->brace_at(line, kinds, i);
+					if (c == '{')
+						open.push(z);
+					else if (c == '}' and not open.empty()) {
+						var y: i32 = open.pop();
+						if (y < z)
+							ends[cast<u32>(y)] = z;		// (the line's first { is the last one closed)
+					}
+				}
+			}
+		}
+
+		// The fold whose first line is y (its index): -1, none.
+		readonly sub fold_at(var y: i32) -> i32 {
+			for (var i: u32 = 0; i < this->folds.size(); i++) {
+				if (this->folds[i].y == y)
+					return cast<i32>(i);
+				if (this->folds[i].y > y)
+					break;
+			}
+			return -1;
+		}
+		// Shows lines y + 1 to end on y's row (refold: false, when more come: then refold()).
+		sub fold(var y: i32, var end: i32, var update: bool = true) {
+			if (end <= y or this->fold_at(y) >= 0)
+				return;
+			var i: u32 = 0;
+			while (i < this->folds.size() and this->folds[i].y < y)
+				i++;
+			this->folds.insert(i, Fold.new(y, end));
+			if (update)
+				this->refold();
+		}
+		sub unfold(var y: i32) -> bool {
+			var i: i32 = this->fold_at(y);
+			if (i < 0)
+				return false;
+			this->folds.erase(cast<u32>(i));
+			this->refold();
+			return true;
+		}
+		// The folds that hide line y.
+		sub unfold_around(var y: i32) {
+			if (not this->is_hidden(y))
+				return;
+			var i: u32 = 0;
+			while (i < this->folds.size()) {
+				if (this->folds[i].y < y and y <= this->folds[i].end)
+					this->folds.erase(i);
+				else
+					i++;
+			}
+			this->refold();
+		}
+		// The folds from line y0 to y1, taken out (to come back where their lines went).
+		sub take_folds(var y0: i32, var y1: i32, var out: ref std::Vector<Fold>) {
+			out.clear();
+			var i: u32 = 0;
+			while (i < this->folds.size()) {
+				const ref f = this->folds[i];
+				if (f.y >= y0 and f.end <= y1) {
+					out.push(f);
+					this->folds.erase(i);
+				}
+				else
+					i++;
+			}
+			this->refold();
+		}
+		// The lines the folds hide, again (after the folds changed).
+		sub refold() {
+			m_hidden.clear();
+			for (const ref f in this->folds) {
+				var n: u32 = m_hidden.size();
+				if (n > 0 and f.y + 1 <= m_hidden[n - 1] + 1) {
+					if (f.end > m_hidden[n - 1])
+						m_hidden[n - 1] = f.end;
+				}
+				else {
+					m_hidden.push(f.y + 1);
+					m_hidden.push(f.end);
+				}
+			}
+		}
+		readonly sub is_hidden(var y: i32) -> bool {
+			for (var i: u32 = 0; i < m_hidden.size(); i += 2) {
+				if (y < m_hidden[i])
+					return false;
+				if (y <= m_hidden[i + 1])
+					return true;
+			}
+			return false;
+		}
+		// The line whose row shows line y (y, unless a fold hides it).
+		readonly sub visible_line(var y: i32) -> i32 {
+			for (var i: u32 = 0; i < m_hidden.size(); i += 2) {
+				if (y < m_hidden[i])
+					break;
+				if (y <= m_hidden[i + 1])
+					return m_hidden[i] - 1;
+			}
+			return y;
+		}
+		// The line on the row after line y's (count(): none).
+		readonly sub next_visible(var y: i32) -> i32 {
+			var n: i32 = y + 1;
+			for (var i: u32 = 0; i < m_hidden.size(); i += 2) {
+				if (n < m_hidden[i])
+					break;
+				if (n <= m_hidden[i + 1])
+					return m_hidden[i + 1] + 1;
+			}
+			return n;
+		}
+		// The last line y's row shows (y, or the end of its folds).
+		readonly sub row_end(var y: i32) -> i32 { return this->next_visible(y) - 1; }
+		// The rows the lines take (each fold one), the row of line y, the line on a row (the last one's, after it).
+		readonly sub rows() -> i32 {
+			var n: i32 = this->count();
+			for (var i: u32 = 0; i < m_hidden.size(); i += 2)
+				n -= m_hidden[i + 1] - m_hidden[i] + 1;
+			return n;
+		}
+		readonly sub row_of(var y: i32) -> i32 {
+			var v: i32 = this->visible_line(y);
+			var row: i32 = v;
+			for (var i: u32 = 0; i < m_hidden.size() and m_hidden[i] < v; i += 2)
+				row -= m_hidden[i + 1] - m_hidden[i] + 1;
+			return row;
+		}
+		readonly sub line_at_row(var row: i32) -> i32 {
+			var y: i32 = std::math::max(row, 0);
+			for (var i: u32 = 0; i < m_hidden.size() and m_hidden[i] <= y; i += 2)
+				y += m_hidden[i + 1] - m_hidden[i] + 1;
+			if (y >= this->count())
+				return this->visible_line(this->count() - 1);
+			return y;
+		}
+
 		// The changes made together (by one command) undo together.
 		sub join_next() { m_step--; }
 

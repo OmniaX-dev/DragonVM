@@ -1,5 +1,5 @@
 // codeview.ds - CodeView: the widget that shows a Document and edits it. Line numbers, the current line, the
-// selection, lumen's colors, the bracket that matches, what Find looks for, and both scroll bars. The keys and
+// selection, lumen's colors, the bracket that matches, what Find looks for, folds, and both scroll bars. The keys and
 // the mouse of an editor: see Phoenix's help (main.ds) for the list.
 #import("libstd")
 #import("dcurses")
@@ -74,13 +74,14 @@ namespace phoenix::__internal {
 			}
 			return n;
 		}
+		// The numbers (and a space), then the folds' marks (gutter() - 1): the text right after them.
 		readonly sub gutter() -> i32 {
 			if (not m_settings->line_numbers or m_doc == null)
 				return 1;
 			var digits: i32 = 3;
 			for (var n: i32 = m_doc->count(); n >= 1000; n /= 10)
 				digits++;
-			return digits + 2;
+			return digits + 3;
 		}
 		readonly inline sub text_width() -> i32 { return std::math::max(m_area.w - this->gutter() - 1, 1); }
 		sub widest() -> i32 {
@@ -102,7 +103,7 @@ namespace phoenix::__internal {
 		readonly inline sub text_height() -> i32 { return std::math::max(m_area.h - (this->has_bottom_bar() ? 1 : 0), 1); }
 		// The place under a cell of the widget.
 		readonly sub place_at(var x: i32, var y: i32) -> Place {
-			var row: i32 = std::math::clamp(m_doc->top + y, 0, m_doc->count() - 1);
+			var row: i32 = m_doc->line_at_row(m_doc->row_of(m_doc->top) + y);
 			var col: i32 = std::math::max(m_doc->left + x - this->gutter(), 0);
 			return Place.new(this->index_at(m_doc->line(row), col), row);
 		}
@@ -141,9 +142,9 @@ namespace phoenix::__internal {
 			m_doc->anchor = m_doc->clamp(a);
 			this->move_to(b, true);
 		}
-		// Up or down: to the column it was in.
+		// Up or down (a fold is a row): to the column it was in.
 		priv sub move_rows(var rows: i32, var selecting: bool) {
-			var y: i32 = std::math::clamp(m_doc->cursor.y + rows, 0, m_doc->count() - 1);
+			var y: i32 = m_doc->line_at_row(std::math::clamp(m_doc->row_of(m_doc->cursor.y) + rows, 0, m_doc->rows() - 1));
 			this->move_to(Place.new(this->index_at(m_doc->line(y), m_doc->wish), y), selecting, true);
 		}
 		sub show_cursor() {
@@ -152,16 +153,25 @@ namespace phoenix::__internal {
 			var d: ref Document = *m_doc;
 			var h: i32 = this->text_height();
 			var w: i32 = this->text_width();
+			d.unfold_around(d.cursor.y);			// (it went where a fold was)
+			d.top = d.visible_line(std::math::clamp(d.top, 0, d.count() - 1));
 			if (d.cursor.y < d.top) d.top = d.cursor.y;
-			if (d.cursor.y >= d.top + h) d.top = d.cursor.y - h + 1;
+			var row: i32 = d.row_of(d.cursor.y);
+			if (row >= d.row_of(d.top) + h) d.top = d.line_at_row(row - h + 1);
 			var col: i32 = this->column(d.line(d.cursor.y), d.cursor.x);
 			if (col < d.left) d.left = std::math::max(col - 4, 0);
 			if (col >= d.left + w) d.left = col - w + 1;
 			this->invalidate();
 		}
+		// Line top at the top (or the row it's on).
 		sub scroll_to(var top: i32) {
-			m_doc->top = std::math::clamp(top, 0, std::math::max(m_doc->count() - this->text_height() / 2, 0));
+			var last: i32 = m_doc->line_at_row(std::math::max(m_doc->rows() - this->text_height() / 2, 0));
+			m_doc->top = m_doc->visible_line(std::math::clamp(top, 0, last));
 			this->invalidate();
+		}
+		// rows down (up, below 0).
+		sub scroll_rows(var rows: i32) {
+			this->scroll_to(m_doc->line_at_row(m_doc->row_of(m_doc->top) + rows));
 		}
 		sub scroll_across(var left: i32) {
 			m_doc->left = std::math::clamp(left, 0, std::math::max(this->widest() - this->text_width(), 0));
@@ -177,12 +187,93 @@ namespace phoenix::__internal {
 				m_doc->cursor = m_doc->anchor;
 				m_doc->anchor = at;
 			}
-			if (at.y < m_doc->top or at.y >= m_doc->top + this->text_height())
-				m_doc->top = std::math::max(at.y - this->text_height() / 2, 0);
+			m_doc->unfold_around(at.y);
+			var row: i32 = m_doc->row_of(at.y);
+			if (at.y < m_doc->top or row >= m_doc->row_of(m_doc->top) + this->text_height())
+				m_doc->top = m_doc->line_at_row(row - this->text_height() / 2);
 			m_doc->wish = this->column(m_doc->line(m_doc->cursor.y), m_doc->cursor.x);
 			m_doc->end_step();
 			this->show_cursor();
 			m_on_change.call();
+		}
+
+		// ---- Folds: a block on one line, "sub main() { ... }" (the Document keeps them) ----
+		// Ctrl+[: the block the cursor's line opens, else the one around the cursor (again: the one around that).
+		sub fold_here() {
+			if (m_doc == null)
+				return;
+			var d: ref Document = *m_doc;
+			var y: i32 = d.cursor.y;
+			var end: i32 = d.fold_at(y) < 0 ? d.fold_end(y) : -1;
+			var head: i32 = end > y ? y : -1;
+			if (head < 0) {
+				var x: i32 = d.fold_at(y) >= 0 ? 0 : d.cursor.x;
+				head = d.opener_before(x, y);
+				while (head >= 0) {
+					end = d.fold_end(head);
+					if (end >= y and end > head)
+						break;
+					head = d.opener_before(0, head);			// (one that ends on its line: further out)
+				}
+			}
+			if (head >= 0)
+				this->fold_block(head, end);
+		}
+		// Ctrl+]: the fold on the cursor's line.
+		sub unfold_here() {
+			if (m_doc != null and m_doc->unfold(m_doc->cursor.y))
+				this->folded();
+		}
+		// Ctrl+Shift+[: every block, at each depth, but those the cursor is in.
+		sub fold_all() {
+			if (m_doc == null)
+				return;
+			var d: ref Document = *m_doc;
+			var ends: std::Vector<i32>;
+			d.block_ends(ends);
+			for (var y: i32 = 0; y < d.count(); y++) {
+				var end: i32 = ends[cast<u32>(y)];
+				if (end > y and not (d.cursor.y > y and d.cursor.y <= end))
+					d.fold(y, end, false);
+			}
+			d.refold();
+			this->folded();
+		}
+		sub unfold_all() {
+			if (m_doc == null or m_doc->folds.empty())
+				return;
+			m_doc->folds.clear();
+			m_doc->refold();
+			this->folded();
+		}
+		// The mark beside line y: its fold goes, or the block it opens folds. False: there is none.
+		sub toggle_fold(var y: i32) -> bool {
+			if (m_doc->unfold(y)) {
+				this->folded();
+				return true;
+			}
+			var end: i32 = m_doc->fold_end(y);
+			if (end <= y)
+				return false;
+			this->fold_block(y, end);
+			return true;
+		}
+		// After folds came or went: the view stays where it was (its top line, or the row that line is on now),
+		// wherever the cursor is.
+		priv sub folded() {
+			this->scroll_to(m_doc->top);
+			m_on_change.call();
+		}
+		priv sub fold_block(var y: i32, var end: i32) {
+			var d: ref Document = *m_doc;
+			d.fold(y, end);
+			if (d.is_hidden(d.cursor.y) or d.is_hidden(d.anchor.y)) {	// (the cursor comes out, on the fold's row)
+				var at: i32 = d.visible_line(d.cursor.y);
+				d.cursor = d.clamp(Place.new(at == d.cursor.y ? d.cursor.x : d.length(at), at));
+				d.anchor = d.cursor;
+				d.wish = this->column(d.line(at), d.cursor.x);
+			}
+			this->folded();
 		}
 
 		// ---- Changes ----
@@ -212,7 +303,7 @@ namespace phoenix::__internal {
 			var a: Place; var b: Place;
 			this->selection(a, b);
 			y0 = a.y;
-			y1 = b.y > a.y and b.x == 0 ? b.y - 1 : b.y;
+			y1 = m_doc->row_end(b.y > a.y and b.x == 0 ? b.y - 1 : b.y);	// (a fold's row: all its lines)
 		}
 		priv sub lines_text(var y0: i32, var y1: i32) -> std::String {
 			return m_doc->copy(Place.new(0, y0), Place.new(m_doc->length(y1), y1));
@@ -235,8 +326,8 @@ namespace phoenix::__internal {
 		sub copy() {
 			if (m_doc == null)
 				return;
-			if (not this->has_selection()) {
-				var line: std::String = m_doc->line(m_doc->cursor.y);
+			if (not this->has_selection()) {				// (a fold: its lines)
+				var line: std::String = this->lines_text(m_doc->cursor.y, m_doc->row_end(m_doc->cursor.y));
 				line.add("\n");
 				std::clipboard::set(line);
 				m_line_copy = line;
@@ -260,18 +351,23 @@ namespace phoenix::__internal {
 			var d: ref Document = *m_doc;
 			var y: i32 = d.cursor.y;
 			var x: i32 = d.cursor.x;
+			var added: i32 = 0;						// (its lines)
+			for (var i: u32 = 0; i < text.len(); i++)
+				if (text.at(i) == '\n') added++;
 			if (m_line_below) {
-				var end: Place = Place.new(d.length(y), y);
+				var last: i32 = d.row_end(y);			// (after a fold, if the line is one)
+				var end: Place = Place.new(d.length(last), last);
 				var line: std::String = "\n";
 				line.add(text);
 				line.substr(0, cast<i32>(line.len()) - 1);	// (its "\n" is at the front now)
 				d.replace(end, end, line);
+				d.cursor = d.clamp(Place.new(x, last + 1));
 			}
 			else {
 				var start: Place = Place.new(0, y);
 				d.replace(start, start, text);
+				d.cursor = d.clamp(Place.new(x, y + added));
 			}
-			d.cursor = d.clamp(Place.new(x, y + 1));
 			d.anchor = d.cursor;
 			this->changed();
 		}
@@ -294,9 +390,11 @@ namespace phoenix::__internal {
 			}
 			var y: i32 = m_doc->cursor.y;
 			var x: i32 = m_doc->cursor.x;
+			var last: i32 = m_doc->row_end(y);			// (a fold: all of it)
 			var more: std::String = "\n";
-			m_doc->replace(Place.new(m_doc->length(y), y), Place.new(m_doc->length(y), y), more.add(m_doc->line(y)));
-			this->move_to(Place.new(x, y + 1), false);
+			more.add(this->lines_text(y, last));
+			m_doc->replace(Place.new(m_doc->length(last), last), Place.new(m_doc->length(last), last), more);
+			this->move_to(Place.new(x, last + 1), false);
 		}
 		sub delete_lines() {
 			if (m_doc == null)
@@ -321,21 +419,33 @@ namespace phoenix::__internal {
 			var d: ref Document = *m_doc;
 			if ((by < 0 and y0 == 0) or (by > 0 and y1 + 1 >= d.count()))
 				return;
+			// The row above or below (a fold: all its lines) and these change places; their folds go with them.
+			var o0: i32; var o1: i32;
+			if (by < 0) { o1 = y0 - 1; o0 = d.visible_line(o1); }
+			else { o0 = y1 + 1; o1 = d.row_end(o0); }
+			var lo: i32 = std::math::min(y0, o0);
+			var hi: i32 = std::math::max(y1, o1);
+			var kept: std::Vector<Fold>;
+			d.take_folds(lo, hi, kept);
 			var block: std::String = this->lines_text(y0, y1);
+			var other: std::String = this->lines_text(o0, o1);
 			var cursor: Place = d.cursor;
 			var anchor: Place = d.anchor;
-			if (by < 0) {
-				var text: std::String = block;
-				text.add("\n").add(d.line(y0 - 1));
-				d.replace(Place.new(0, y0 - 1), Place.new(d.length(y1), y1), text);
-			}
-			else {
-				var text: std::String = d.line(y1 + 1);
+			var text: std::String = other;
+			if (by < 0)
+				text = block.new_add("\n").new_add(other);
+			else
 				text.add("\n").add(block);
-				d.replace(Place.new(0, y0), Place.new(d.length(y1 + 1), y1 + 1), text);
+			d.replace(Place.new(0, lo), Place.new(d.length(hi), hi), text);
+			var moved: i32 = by < 0 ? o0 - o1 - 1 : o1 - o0 + 1;		// (these lines)
+			var moved_other: i32 = by < 0 ? y1 - y0 + 1 : y0 - y1 - 1;
+			for (const ref f in kept) {
+				var by_lines: i32 = f.y >= y0 and f.y <= y1 ? moved : moved_other;
+				d.fold(f.y + by_lines, f.end + by_lines, false);
 			}
-			cursor.y += by;
-			anchor.y += by;
+			d.refold();
+			cursor.y += moved;
+			anchor.y += moved;
 			d.cursor = d.clamp(cursor);
 			d.anchor = d.clamp(anchor);
 			this->changed();
@@ -366,7 +476,13 @@ namespace phoenix::__internal {
 				}
 				text.add(line.new_substr(cut));
 			}
+			var kept: std::Vector<Fold>;				// (the same lines: their folds stay)
+			m_doc->take_folds(y0, y1, kept);
 			this->replace_lines(y0, y1, text, y0, y1);
+			for (const ref f in kept)
+				m_doc->fold(f.y, f.end, false);
+			m_doc->refold();
+			this->invalidate();
 		}
 		// Ctrl+/: the lines become comments (the language's line comment), or stop being.
 		sub toggle_comment() {
@@ -545,8 +661,10 @@ namespace phoenix::__internal {
 		}
 		priv readonly sub word_left(var p: const ref Place) -> Place {
 			if (p.x == 0) {
-				if (p.y > 0)
-					return Place.new(m_doc->length(p.y - 1), p.y - 1);
+				if (p.y > 0) {
+					var y: i32 = m_doc->visible_line(p.y - 1);
+					return Place.new(m_doc->length(y), y);
+				}
 				return p;
 			}
 			const ref line = m_doc->line(p.y);
@@ -558,8 +676,8 @@ namespace phoenix::__internal {
 		priv readonly sub word_right(var p: const ref Place) -> Place {
 			var n: i32 = m_doc->length(p.y);
 			if (p.x >= n) {
-				if (p.y + 1 < m_doc->count())
-					return Place.new(0, p.y + 1);
+				if (m_doc->next_visible(p.y) < m_doc->count())
+					return Place.new(0, m_doc->next_visible(p.y));
 				return p;
 			}
 			const ref line = m_doc->line(p.y);
@@ -659,6 +777,8 @@ namespace phoenix::__internal {
 				if (util::ctrl_letter(e, 'd')) { this->duplicate(); return true; }
 				if (util::ctrl_letter(e, 'k') and shift) { this->delete_lines(); return true; }
 				if (e.code == '/') { this->toggle_comment(); return true; }
+				if (e.code == '[' or e.code == '{') { if (shift) this->fold_all(); else this->fold_here(); return true; }
+				if (e.code == ']' or e.code == '}') { if (shift) this->unfold_all(); else this->unfold_here(); return true; }
 			}
 			switch (e.code) {
 				is std::data::KeyCodes.LeftArrow {
@@ -669,7 +789,10 @@ namespace phoenix::__internal {
 					}
 					else if (ctrl) this->move_to(this->word_left(d.cursor), shift);
 					else if (d.cursor.x > 0) this->move_to(Place.new(d.cursor.x - 1, d.cursor.y), shift);
-					else if (d.cursor.y > 0) this->move_to(Place.new(d.length(d.cursor.y - 1), d.cursor.y - 1), shift);
+					else if (d.cursor.y > 0) {
+						var y: i32 = d.visible_line(d.cursor.y - 1);
+						this->move_to(Place.new(d.length(y), y), shift);
+					}
 				}
 				is std::data::KeyCodes.RightArrow {
 					if (this->has_selection() and not shift) {
@@ -679,24 +802,24 @@ namespace phoenix::__internal {
 					}
 					else if (ctrl) this->move_to(this->word_right(d.cursor), shift);
 					else if (d.cursor.x < d.length(d.cursor.y)) this->move_to(Place.new(d.cursor.x + 1, d.cursor.y), shift);
-					else if (d.cursor.y + 1 < d.count()) this->move_to(Place.new(0, d.cursor.y + 1), shift);
+					else if (d.next_visible(d.cursor.y) < d.count()) this->move_to(Place.new(0, d.next_visible(d.cursor.y)), shift);
 				}
 				is std::data::KeyCodes.UpArrow {
 					if (alt) this->move_lines(-1);
-					else if (ctrl) this->scroll_to(d.top - 1);
+					else if (ctrl) this->scroll_rows(-1);
 					else this->move_rows(-1, shift);
 				}
 				is std::data::KeyCodes.DownArrow {
 					if (alt) this->move_lines(1);
-					else if (ctrl) this->scroll_to(d.top + 1);
+					else if (ctrl) this->scroll_rows(1);
 					else this->move_rows(1, shift);
 				}
 				is std::data::KeyCodes.PageUp {
-					d.top = std::math::max(d.top - this->text_height() + 1, 0);
+					d.top = d.line_at_row(d.row_of(d.top) - this->text_height() + 1);
 					this->move_rows(-this->text_height() + 1, shift);
 				}
 				is std::data::KeyCodes.PageDown {
-					d.top = std::math::max(std::math::min(d.top + this->text_height() - 1, d.count() - this->text_height()), 0);
+					d.top = d.line_at_row(std::math::max(std::math::min(d.row_of(d.top) + this->text_height() - 1, d.rows() - this->text_height()), 0));
 					this->move_rows(this->text_height() - 1, shift);
 				}
 				is std::data::KeyCodes.Home {
@@ -745,7 +868,7 @@ namespace phoenix::__internal {
 			switch (e.kind) {
 				is dcurses::MouseKinds.Wheel {
 					if ((e.modifiers & std::KeyModifiers.Shift) != 0) this->scroll_across(d.left - e.steps * 4);
-					else this->scroll_to(d.top - e.steps * 3);
+					else this->scroll_rows(-e.steps * 3);
 				}
 				is dcurses::MouseKinds.Released { m_drag = 0; }
 				is dcurses::MouseKinds.Pressed {
@@ -773,14 +896,26 @@ namespace phoenix::__internal {
 						this->bar_across(e.x);
 						return true;
 					}
-					m_drag = 1;
 					var p: Place = this->place_at(e.x, e.y);
+					var on_text: bool = d.row_of(d.top) + e.y < d.rows();
+					// The folds' mark: folds or unfolds; a fold's "...": unfolds.
+					if (on_text and e.x == this->gutter() - 1 and this->toggle_fold(p.y))
+						return true;
+					if (on_text and e.x >= this->gutter() and d.fold_at(p.y) >= 0
+						and d.left + e.x - this->gutter() > this->column(d.line(p.y), d.length(p.y))) {
+						d.unfold(p.y);
+						this->move_to(Place.new(d.length(p.y), p.y), false);
+						return true;
+					}
+					m_drag = 1;
 					m_lines_mode = e.x < this->gutter() or e.clicks >= 3;
 					if (m_lines_mode) {
+						var next: i32 = d.next_visible(p.y);	// (a fold's row: all its lines)
 						if ((e.modifiers & std::KeyModifiers.Shift) == 0)
 							d.anchor = Place.new(0, p.y);
-						this->move_to(Place.new(0, p.y + 1 < d.count() ? p.y + 1 : p.y), true);
-						if (p.y + 1 >= d.count())
+						if (next < d.count())
+							this->move_to(Place.new(0, next), true);
+						else
 							this->move_to(Place.new(d.length(p.y), p.y), true);
 					}
 					else if (e.clicks == 2)
@@ -794,12 +929,12 @@ namespace phoenix::__internal {
 					if (m_drag != 1)
 						return false;
 					// Past the edges: it scrolls.
-					if (e.y < 0) this->scroll_to(d.top - 1);
-					else if (e.y >= this->text_height()) this->scroll_to(d.top + 1);
+					if (e.y < 0) this->scroll_rows(-1);
+					else if (e.y >= this->text_height()) this->scroll_rows(1);
 					var p: Place = this->place_at(e.x, std::math::clamp(e.y, 0, this->text_height() - 1));
 					if (m_lines_mode) {
 						var down: bool = p.y >= d.anchor.y;
-						if (down and p.y + 1 < d.count()) this->move_to(Place.new(0, p.y + 1), true);
+						if (down and d.next_visible(p.y) < d.count()) this->move_to(Place.new(0, d.next_visible(p.y)), true);
 						else if (down) this->move_to(Place.new(d.length(p.y), p.y), true);
 						else this->move_to(Place.new(0, p.y), true);
 					}
@@ -812,7 +947,7 @@ namespace phoenix::__internal {
 		}
 		priv sub bar_to(var y: i32) {
 			var h: i32 = this->text_height();
-			this->scroll_to(y * std::math::max(m_doc->count() - h / 2, 0) / std::math::max(h - 1, 1));
+			this->scroll_to(m_doc->line_at_row(y * std::math::max(m_doc->rows() - h / 2, 0) / std::math::max(h - 1, 1)));
 		}
 		priv sub bar_across(var x: i32) {
 			var w: i32 = m_area.w - 1;
@@ -896,21 +1031,38 @@ namespace phoenix::__internal {
 				bracket = Place.new(-1, -1);
 				match = bracket;
 			}
+			d.top = d.visible_line(std::math::clamp(d.top, 0, d.count() - 1));
+			canvas.fill(0, 0, g - 1, h, dcurses::ThemeColors.Gutter);		// (down to the bottom, after the last line)
+			canvas.fill(g - 1, 0, 1, h, dcurses::ThemeColors.GutterMarks);
+			var next: i32 = d.top;
 			for (var row: i32 = 0; row < h; row++) {
-				var y: i32 = d.top + row;
+				var y: i32 = next;					// (a fold's row: its first line)
 				if (y >= d.count())
 					break;
+				next = d.next_visible(y);
 				var current: bool = y == d.cursor.y;
-				var row_bg: u32 = current and not selecting ? cast<u32>(dcurses::ThemeColors.Field) : bg;
-				canvas.fill(0, row, g + w, 1, row_bg);
+				var folded: bool = d.fold_at(y) >= 0;
+				var row_bg: u32 = bg;
+				if (current and not selecting) row_bg = dcurses::ThemeColors.Field;
+				else if (folded) row_bg = dcurses::ThemeColors.Folded;
+				canvas.fill(g, row, w, 1, row_bg);
+				// The gutter: the numbers, then the folds' marks (the theme's gutter and gutter_marks).
+				var marks: u32 = dcurses::ThemeColors.GutterMarks;
+				canvas.fill(0, row, g - 1, 1, dcurses::ThemeColors.Gutter);
+				canvas.put(g - 1, row, ' ', dcurses::ThemeColors.Dim, marks);
 				if (m_settings->line_numbers) {
 					var number: std::String;
 					number.add(y + 1);
-					canvas.text_aligned(0, row, g - 1, number, dcurses::Align.End, current ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Dim), row_bg);
+					canvas.text_aligned(0, row, g - 2, number, dcurses::Align.End, current ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Dim), dcurses::ThemeColors.Gutter);
 				}
 				const ref line = d.line(y);
 				const ref kinds = d.highlighter.color(d.lines, cast<u32>(y));
 				var n: i32 = cast<i32>(line.len());
+				// The folds' mark: folded, or a block it opens.
+				if (folded)
+					canvas.put(g - 1, row, dcurses::Symbols.Right, dcurses::ThemeColors.Accent, marks);
+				else if (d.open_count(line, kinds) > 0)
+					canvas.put(g - 1, row, dcurses::Symbols.Down, current ? cast<u32>(dcurses::ThemeColors.Dim) : cast<u32>(dcurses::ThemeColors.Border), marks);
 				// Find's text: each place it is on this line.
 				var found: std::Vector<i32>;
 				if (not m_find.empty()) {
@@ -952,6 +1104,40 @@ namespace phoenix::__internal {
 				// The selection goes on to the next line: a cell for the end of this one.
 				if (selecting and y >= a.y and y < b.y and col >= d.left and col < d.left + w)
 					canvas.put(g + col - d.left, row, ' ', dcurses::ThemeColors.SelectionText, active ? cast<u32>(dcurses::ThemeColors.Selection) : cast<u32>(dcurses::ThemeColors.SelectionInactive));
+				// A fold: " ... " and its last line's text (and again, while that line starts a fold too).
+				var z: i32 = y;
+				while (folded and col < d.left + w) {
+					col++;
+					const DOTS: string = "...";
+					for (var k: i32 = 0; k < 3; k++) {
+						if (col >= d.left and col < d.left + w)
+							canvas.put(g + col - d.left, row, DOTS[k], dcurses::ThemeColors.Accent, dcurses::ThemeColors.Track);
+						col++;
+					}
+					col++;
+					z = d.folds[cast<u32>(d.fold_at(z))].end;
+					const ref end_line = d.line(z);
+					const ref end_kinds = d.highlighter.color(d.lines, cast<u32>(z));
+					for (var i: i32 = cast<i32>(util::indent_of(end_line).len()); i < cast<i32>(end_line.len()) and col < d.left + w; i++) {
+						var c: u8 = end_line.at(cast<u32>(i));
+						var cells: i32 = c == '\t' ? tab - col % tab : 1;
+						var kind: u32 = end_kinds[cast<u32>(i)];
+						var fg: u32 = scheme.is_set(kind) ? cast<u32>(scheme.colors[kind]) : text_fg;
+						var cell_bg: u32 = row_bg;
+						if (z == match.y and i == match.x) {
+							fg = dcurses::ThemeColors.AccentText;
+							cell_bg = dcurses::ThemeColors.Info;
+						}
+						if (c == '\t' or c < ' ')
+							c = ' ';
+						for (var k: i32 = 0; k < cells; k++) {
+							if (col >= d.left and col < d.left + w)
+								canvas.put(g + col - d.left, row, c, fg, cell_bg);
+							col++;
+						}
+					}
+					folded = d.fold_at(z) >= 0;
+				}
 				if (current and active) {
 					var cx: i32 = this->column(line, d.cursor.x) - d.left;
 					if (cx >= 0 and cx < w)
@@ -960,7 +1146,7 @@ namespace phoenix::__internal {
 				}
 			}
 			// The bars.
-			canvas.scroll_bar(m_area.w - 1, 0, h, d.count() + h / 2, h, d.top, bg, active);
+			canvas.scroll_bar(m_area.w - 1, 0, h, d.rows() + h / 2, h, d.row_of(d.top), bg, active);
 			if (this->has_bottom_bar()) {
 				var bw: i32 = m_area.w - 1;
 				var total: i32 = std::math::max(this->widest(), d.left + w);

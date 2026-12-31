@@ -60,6 +60,10 @@ namespace dcurses {
 		Series4,
 		Series5,
 		Series6,
+		Side,				// a panel beside what matters most (a list of files)
+		Gutter,				// beside text: its line numbers
+		GutterMarks,		// ... and the column of marks between them and the text
+		Folded,				// a line that stands for more (a fold of code)
 		End
 	};
 	const THEME_COLORS: u32 = cast<u32>(ThemeColors.End) - FIRST_THEME_COLOR;
@@ -70,7 +74,8 @@ namespace dcurses {
 			"selection", "selection_text", "selection_inactive", "field", "field_text", "field_focused",
 			"button", "button_text", "button_focused", "button_focused_text", "window", "window_text", "window_border", "shadow", "shadow_back",
 			"menu", "menu_text", "menu_selected", "menu_selected_text", "bar", "bar_text", "bar_key", "track",
-			"good", "warning", "bad", "info", "series1", "series2", "series3", "series4", "series5", "series6"
+			"good", "warning", "bad", "info", "series1", "series2", "series3", "series4", "series5", "series6",
+			"side", "gutter", "gutter_marks", "folded"
 		};
 		const BORDER_NAMES: string[] = { "theme", "none", "single", "double", "double_top", "double_sides", "block", "shade", "ascii" };
 		const BORDER_COUNT: u32 = 9;
@@ -89,6 +94,7 @@ namespace dcurses {
 			"bar=#192133\nbar_text=#aab6cc\nbar_key=#ffc857\ntrack=#263350\n"
 			"good=#59d38c\nwarning=#ffc857\nbad=#ff6b6b\ninfo=#5ea1ff\n"
 			"series1=#5ea1ff\nseries2=#ffc857\nseries3=#59d38c\nseries4=#ff6b6b\nseries5=#c792ea\nseries6=#4fd1c5\n"
+			"side=#0b0f19\ngutter=#121827\ngutter_marks=#151c2d\nfolded=#16223a\n"
 			"border_style=single\nwindow_border_style=double\nmenu_border_style=single\nshadows=true\ntitle_align=start\n";
 	}
 

@@ -108,6 +108,7 @@ namespace phoenix::__internal {
 			middle.set_resizable(true);
 			side = &middle.add_panel(dcurses::Layouts.Rows, "Files");
 			side->set_width(dcurses::fixed(26));
+			side->set_background(dcurses::ThemeColors.Side);
 			tree = &side->add(std::new<FileTree>());
 			tree->on_activate(*this, Phoenix::tree_used);
 			tree->on_rename(*this, Phoenix::rename_chosen);
@@ -189,6 +190,12 @@ namespace phoenix::__internal {
 			view_menu.add("Output", "F8", *this, Phoenix::toggle_output);
 			view_menu.add("Run", "F9", *this, Phoenix::toggle_run);
 			numbers_item = &view_menu.add("Line numbers", "", *this, Phoenix::toggle_numbers);
+			view_menu.add_separator();
+			view_menu.add("Fold", "Ctrl+[", *this, Phoenix::fold_here);
+			view_menu.add("Unfold", "Ctrl+]", *this, Phoenix::unfold_here);
+			view_menu.add("Fold all", "Ctrl+Shift+[", *this, Phoenix::fold_all);
+			view_menu.add("Unfold all", "Ctrl+Shift+]", *this, Phoenix::unfold_all);
+			view_menu.add_separator();
 			view_menu.add("Read the files again", "", *this, Phoenix::refresh_tree);
 			view_menu.add_separator();
 			view_menu.add("Theme...", "", *this, Phoenix::choose_theme);
@@ -543,6 +550,10 @@ namespace phoenix::__internal {
 		sub toggle_comment() { if (this->doc() != null) view->toggle_comment(); }
 		sub duplicate() { view->duplicate(); }
 		sub delete_lines() { view->delete_lines(); }
+		sub fold_here() { view->fold_here(); }
+		sub unfold_here() { view->unfold_here(); }
+		sub fold_all() { view->fold_all(); }
+		sub unfold_all() { view->unfold_all(); }
 
 		// ---- Find ----
 		sub show_find() {
@@ -1214,6 +1225,7 @@ namespace phoenix::__internal {
 			dcurses::message("Keys and mouse",
 				"Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+PgUp/PgDn the tabs (each keeps its place), Ctrl+B the files at the side (F2 there renames, F3 makes the chosen folder the one at the side), Ctrl+Q quit.\n\n"
 				"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line, which Ctrl+V puts on a line of its own, below the cursor's after Ctrl+C, above after Ctrl+X), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
+				"Folds: Ctrl+[ shows the block the line opens (or the one the cursor is in) on one line, \"sub main() { ... }\"; Ctrl+] opens it again, Ctrl+Shift+[ folds all, Ctrl+Shift+] unfolds all. The mark beside the numbers does it too, a click on the ... opens it. A fold moves, copies and deletes as one line; typing in it opens it.\n\n"
 				"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
 				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
 				"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");

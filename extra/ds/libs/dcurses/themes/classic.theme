@@ -45,3 +45,7 @@ border_style = double
 window_border_style = double
 menu_border_style = single
 title_align = center
+side = field
+gutter = #000090
+gutter_marks = #000098
+folded = #0000c0

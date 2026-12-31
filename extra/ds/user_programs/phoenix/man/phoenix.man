@@ -32,6 +32,7 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, all, with the clipboard. With nothing selected, Ctrl+X and Ctrl+C take the line, and Ctrl+V puts it on a line of its own, wherever the cursor is in its line: below it after Ctrl+C (again: the next one below that), above it after Ctrl+X |
 | Tab, Shift+Tab | Indent: with lines selected, all of them |
 | Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up, Alt+Down | Comments on or off, duplicate, delete the lines, move them |
+| Ctrl+[, Ctrl+], Ctrl+Shift+[, Ctrl+Shift+] | Fold (the block the line opens, or the one around the cursor), unfold, fold all, unfold all |
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
 | F5 | Saves everything, builds with `dsc` and runs the program in the Run panel (see below) |
@@ -42,6 +43,8 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | F1 | The keys |
 
 The mouse: a click puts the cursor, a drag selects (past the edge, it scrolls), a double click takes a word, a triple click or the line numbers take lines, Shift+click selects up to it. The wheel scrolls (with Shift: across), and so do the bars. The right button has the Edit menu.
+
+Folds: a block between `{` and `}` can be shown on one line: `sub main() { ... }`, its last line's text after the `...` (`if (x) { ... } else { ... }` when both are folded). Ctrl+[ folds the block the cursor's line opens, or the one the cursor is in (again: the one around that); Ctrl+] unfolds it, Ctrl+Shift+[ folds every block but those the cursor is in, Ctrl+Shift+] unfolds them all (the View menu has the four). The column beside the numbers marks the lines that open a block, and a fold; a click there folds or unfolds, and a click on the `...` unfolds. Up and Down go over a fold as a row; Ctrl+C, Ctrl+X, Ctrl+D, Ctrl+Shift+K, Alt+Up/Down, Tab and Shift+Tab take all of its lines. Typing on its first line keeps it while that line still opens the block; the cursor going into it (Find, an error, Enter, Backspace) unfolds it. Strings and comments don't count, and folds aren't saved.
 
 `(`, `[`, `{`, `"` and `'` close by themselves, and typing the closer steps over it. Return keeps the line's indent, and between `{` and `}` puts the `}` on a line of its own. The bracket at the cursor and the one that matches it are marked.
 

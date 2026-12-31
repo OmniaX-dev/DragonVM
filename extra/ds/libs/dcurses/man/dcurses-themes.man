@@ -42,6 +42,7 @@ They're looked for in `~/config/dcurses/themes`, for your own, then in `/share/d
 | `track` | the empty part of progress bars, sliders and scroll bars |
 | `good`, `warning`, `bad`, `info` | |
 | `series1` ... `series6` | charts |
+| `side`, `gutter`, `gutter_marks`, `folded` | a panel at the side (Phoenix's files); beside text, its line numbers and the column of marks after them; a line that stands for more (a fold) |
 | `border_style`, `window_border_style`, `menu_border_style` | `none`, `single`, `double`, `double_top`, `double_sides`, `block`, `shade`, `ascii` |
 | `title_align`, `shadows` | `start`, `center`, `end`; `true`, `false` |
 
@@ -99,6 +100,10 @@ enum ThemeColors: u32 {
     Series4,
     Series5,
     Series6,
+    Side,                 // a panel beside what matters most
+    Gutter,               // beside text: its line numbers
+    GutterMarks,          // ... and the marks between them and the text
+    Folded,               // a line that stands for more
     End
 };
 ```

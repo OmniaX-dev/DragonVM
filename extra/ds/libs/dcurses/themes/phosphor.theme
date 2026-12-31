@@ -43,3 +43,7 @@ series5 = #3fd873
 series6 = #1d7a3d
 border_style = single
 window_border_style = single
+side = #020b05
+gutter = #06140a
+gutter_marks = #08180c
+folded = #0b2814
