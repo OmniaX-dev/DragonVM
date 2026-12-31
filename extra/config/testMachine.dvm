@@ -39,7 +39,8 @@
 		"gpu": {
 			"width": 1366,
 			"height": 768
-		}
+		},
+		"cursor": "guest"
 	},
 
 	// What the serial port is bound to: "none", or "midi" and the "device" (a MIDI input device of
