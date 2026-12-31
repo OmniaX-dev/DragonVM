@@ -1,0 +1,54 @@
+// phoenix-neo - Phoenix in a window of its own on Blaze: the same editor (libphoenix, which the phoenix
+// package ships), with its menus in Blaze's top bar, the file's name in the window's title, and F5's Run
+// panel in the window. Without Blaze it is Phoenix on the screen.
+//
+//     phoenix-neo [file or folder ...]     as phoenix
+#import("libstd")
+#import("dcurses")
+#import("dcurses-blaze")
+#import("libphoenix")
+
+const COLUMNS: i32 = 120;				// the window at first, in cells (no larger than the screen)
+const ROWS: i32 = 36;
+
+class NeoHost ex phoenix::Host {
+	var window: dcurses::native::WindowBackend;
+	var in_window: bool = false;
+	var shown: std::String;					// the window's title now
+
+	sub new() {
+		this->window.set_title("Phoenix").set_size(COLUMNS, ROWS).set_app_id("phoenix-neo");
+	}
+	// The window; the screen when there is no Blaze.
+	override sub open(var app: ref dcurses::App) -> i32 {
+		this->in_window = app.open_with(this->window) >= 0;
+		return this->in_window ? 0 : app.open();
+	}
+	override sub native() -> bool { return this->in_window; }
+	override sub ready(var app: ref dcurses::App, var bar: ref dcurses::MenuBar) {
+		if (this->in_window)
+			this->window.use_menu_bar(bar);
+	}
+	// "main.ds * - Phoenix"
+	override sub title(var name: const ref std::String, var modified: bool) {
+		if (not this->in_window)
+			return;
+		var text: std::String;
+		if (not name.empty()) {
+			text.add(name);
+			if (modified)
+				text.add(" *");
+			text.add(" - ");
+		}
+		text.add("Phoenix");
+		if (text == this->shown)
+			return;
+		this->shown = text;
+		this->window.set_title(text);
+	}
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var host: NeoHost();				// (with the parentheses: new() runs)
+	return phoenix::main(host, phoenix::arguments_of(argc, argv));
+}

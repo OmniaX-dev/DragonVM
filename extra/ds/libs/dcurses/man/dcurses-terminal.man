@@ -80,6 +80,14 @@ sub pass_bound_keys(var pass: bool)
 
 `true` (at first): a key the App binds ([[dcurses::App::is_bound]]) does what it does while the widget has the keyboard. `false`: every key goes to its programs.
 
+@ dcurses::TerminalView::pass_keys: Only these of the App's keys still work over it
+
+```ds
+sub pass_keys(var keys: const ref std::Vector<std::String>)
+```
+
+`"F5"`, `"Ctrl+Q"`, as [[dcurses::App::bind]] has them: these do what they do while the widget has the keyboard, and the App's other keys (Ctrl+C, Esc, ...) go to its programs. Empty: all of the App's keys, as at first. Phoenix's Run panel passes F5, F7, F8, F9, Ctrl+Q, Ctrl+PgUp and Ctrl+PgDn.
+
 @ dcurses::TerminalView::type: Text for its programs, as if typed
 
 ```ds

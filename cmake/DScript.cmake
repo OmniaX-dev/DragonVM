@@ -74,6 +74,8 @@ file(GLOB_RECURSE DS_LIBIMG_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/libi
 file(GLOB_RECURSE DS_LIBBLAZE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/libblaze/src/*.ds)
 file(GLOB_RECURSE DS_LIBTERM_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/libterm/src/*.ds)
 file(GLOB_RECURSE DS_DCBLAZE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/libs/dcurses-blaze/src/*.ds)
+# (libphoenix: Phoenix's editor, which the phoenix package ships; phoenix-neo uses it too.)
+file(GLOB_RECURSE DS_LIBPHOENIX_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/user_programs/phoenix/src/*.ds)
 file(GLOB_RECURSE DS_BIOS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/bios/*.ds)
 file(GLOB_RECURSE DS_DRAKE_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/machine/drake/*.ds)
 file(GLOB_RECURSE DS_DRAGON_OS_SOURCES CONFIGURE_DEPENDS ${DS_SOURCE_DIR}/dragon-os/*.ds)
@@ -110,6 +112,7 @@ string(MD5 DS_LIBIMG_DRL_DDS "lib/libimg.drl")
 string(MD5 DS_LIBBLAZE_DRL_DDS "lib/libblaze.drl")
 string(MD5 DS_LIBTERM_DRL_DDS "lib/libterm.drl")
 string(MD5 DS_DCBLAZE_DRL_DDS "lib/dcurses-blaze.drl")
+string(MD5 DS_LIBPHOENIX_DRL_DDS "lib/libphoenix.drl")
 
 # The CPU a package is for: its package.txt's "arch:" (dvm32 when there is none). dvm32 runs on every
 # dragon CPU, so its code is compiled with --arch dragon1 (dsc refuses the dragon2-only instructions);
@@ -159,6 +162,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	set(LIBTERM_DRL ${OUT}/lib/libterm.drl)
 	set(DCBLAZE ${OUT}/lib/dcurses-blaze.dlib)
 	set(DCBLAZE_DRL ${OUT}/lib/dcurses-blaze.drl)
+	set(LIBPHOENIX ${OUT}/lib/libphoenix.dlib)
+	set(LIBPHOENIX_DRL ${OUT}/lib/libphoenix.drl)
 	# What a supervisor-mode program (the BIOS, Drake, the kernels) links.
 	set(SYSTEM_LIBS ${LIBCORE} ${SDK})
 	# What a DragonOS user program links (dynamically: it compiles against the .dlib, the kernel
@@ -201,7 +206,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# What DragonOS's dsc compiles with (each library's package puts it in /lib): the .dlib without
 	# the debugger's disassembly, a third of its size or less.
 	set(GUEST_DLIBS "")
-	foreach(LIB libcore libstd dcurses lumen libgfx libimg libblaze libterm dcurses-blaze dragon-sdk)
+	foreach(LIB libcore libstd dcurses lumen libgfx libimg libblaze libterm dcurses-blaze libphoenix dragon-sdk)
 		add_custom_command(
 			OUTPUT ${OUT}/lib/guest/${LIB}.dlib
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/lib/guest
@@ -266,6 +271,14 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		DEPENDS ${DS_DCBLAZE_SOURCES} ${LIBCORE} ${LIBSTD} ${DCURSES} ${LIBGFX} ${LIBBLAZE} ${LIBTERM} ${COMPILER_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): dcurses-blaze"
+		VERBATIM)
+	# (libphoenix: dcurses and lumen; its sources are in user_programs/phoenix/src.)
+	add_custom_command(
+		OUTPUT ${LIBPHOENIX} ${LIBPHOENIX_DRL} ${OUT}/disassembly/${DS_LIBPHOENIX_DRL_DDS}.dds
+		COMMAND ${DSC} --source-root ${DS_SOURCE_DIR} --lib --shared ${DS_LIBPHOENIX_SOURCES} -o ${LIBPHOENIX} -L ${OUT}/lib -O --save-disassembly ${OUT}/disassembly/${DS_LIBPHOENIX_DRL_DDS}.dds --arch dragon1 ${WA}
+		DEPENDS ${DS_LIBPHOENIX_SOURCES} ${LIBCORE} ${LIBSTD} ${DCURSES} ${LUMEN} ${COMPILER_TARGET}
+		WORKING_DIRECTORY ${DS_RUN_DIR}
+		COMMENT "DScript (${MODE}): libphoenix"
 		VERBATIM)
 
 
@@ -366,6 +379,10 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 			if(USES_LIBTERM)
 				list(APPEND PROGRAM_LIBS ${LIBGFX} ${LIBGFX_DRL} ${LIBBLAZE} ${LIBBLAZE_DRL} ${LIBTERM} ${LIBTERM_DRL})
 			endif()
+			file(STRINGS ${SOURCE} USES_LIBPHOENIX REGEX "^#import\\(\"libphoenix\"")
+			if(USES_LIBPHOENIX)
+				list(APPEND PROGRAM_LIBS ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${LIBPHOENIX} ${LIBPHOENIX_DRL})
+			endif()
 			file(STRINGS ${SOURCE} USES_DCBLAZE REGEX "^#import\\(\"dcurses-blaze\"")
 			if(USES_DCBLAZE)
 				list(APPEND PROGRAM_LIBS ${DCURSES} ${DCURSES_DRL} ${LIBGFX} ${LIBGFX_DRL} ${LIBBLAZE} ${LIBBLAZE_DRL} ${LIBTERM} ${LIBTERM_DRL} ${DCBLAZE} ${DCBLAZE_DRL})
@@ -459,13 +476,13 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# libcore's and libstd's are in docs/dscript-doc, with the language's).
 	if(MAN_FOLDERS)
 		list(PREPEND MAN_STEPS COMMAND ${DTOOLS} man-check ${MAN_FOLDERS} --cover ${LIBCORE} --cover ${LIBSTD} --cover ${SDK}
-			--cover ${DCURSES} --cover ${LUMEN} --cover ${LIBGFX} --cover ${LIBIMG} --cover ${LIBBLAZE} --cover ${LIBTERM} --cover ${DCBLAZE})
+			--cover ${DCURSES} --cover ${LUMEN} --cover ${LIBGFX} --cover ${LIBIMG} --cover ${LIBBLAZE} --cover ${LIBTERM} --cover ${DCBLAZE} --cover ${LIBPHOENIX})
 	endif()
 
 	# Always: the results where the runtime and the debugger look for them.
 	add_custom_target(${TARGET}
-		COMMAND ${CMAKE_COMMAND} -E make_directory ${DS_RUN_DIR}/ds/libs/libcore/lib ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib ${DS_RUN_DIR}/ds/libs/libstd/lib ${DS_RUN_DIR}/ds/libs/dcurses/lib ${DS_RUN_DIR}/ds/libs/lumen/lib ${DS_RUN_DIR}/ds/libs/libgfx/lib ${DS_RUN_DIR}/ds/libs/libimg/lib ${DS_RUN_DIR}/ds/libs/libblaze/lib ${DS_RUN_DIR}/ds/libs/libterm/lib ${DS_RUN_DIR}/ds/libs/dcurses-blaze/lib
-																									${LIBS_EXTRA_DIR}/libs/libcore/lib ${LIBS_EXTRA_DIR}/machine/dragon-sdk/lib ${LIBS_EXTRA_DIR}/libs/libstd/lib ${LIBS_EXTRA_DIR}/libs/dcurses/lib ${LIBS_EXTRA_DIR}/libs/lumen/lib ${LIBS_EXTRA_DIR}/libs/libgfx/lib ${LIBS_EXTRA_DIR}/libs/libimg/lib ${LIBS_EXTRA_DIR}/libs/libblaze/lib ${LIBS_EXTRA_DIR}/libs/libterm/lib ${LIBS_EXTRA_DIR}/libs/dcurses-blaze/lib
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${DS_RUN_DIR}/ds/libs/libcore/lib ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib ${DS_RUN_DIR}/ds/libs/libstd/lib ${DS_RUN_DIR}/ds/libs/dcurses/lib ${DS_RUN_DIR}/ds/libs/lumen/lib ${DS_RUN_DIR}/ds/libs/libgfx/lib ${DS_RUN_DIR}/ds/libs/libimg/lib ${DS_RUN_DIR}/ds/libs/libblaze/lib ${DS_RUN_DIR}/ds/libs/libterm/lib ${DS_RUN_DIR}/ds/libs/dcurses-blaze/lib ${DS_RUN_DIR}/ds/user_programs/phoenix/lib
+																									${LIBS_EXTRA_DIR}/libs/libcore/lib ${LIBS_EXTRA_DIR}/machine/dragon-sdk/lib ${LIBS_EXTRA_DIR}/libs/libstd/lib ${LIBS_EXTRA_DIR}/libs/dcurses/lib ${LIBS_EXTRA_DIR}/libs/lumen/lib ${LIBS_EXTRA_DIR}/libs/libgfx/lib ${LIBS_EXTRA_DIR}/libs/libimg/lib ${LIBS_EXTRA_DIR}/libs/libblaze/lib ${LIBS_EXTRA_DIR}/libs/libterm/lib ${LIBS_EXTRA_DIR}/libs/dcurses-blaze/lib ${LIBS_EXTRA_DIR}/user_programs/phoenix/lib
 																									${DS_RUN_DIR}/dragon ${DS_RUN_DIR}/disassembly
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBCORE} ${DS_RUN_DIR}/ds/libs/libcore/lib/libcore.dlib
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDK} ${DS_RUN_DIR}/ds/machine/dragon-sdk/lib/dragon-sdk.dlib
@@ -491,6 +508,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBTERM} ${LIBTERM_DRL} ${LIBS_EXTRA_DIR}/libs/libterm/lib/
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DCBLAZE} ${DCBLAZE_DRL} ${DS_RUN_DIR}/ds/libs/dcurses-blaze/lib/
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DCBLAZE} ${DCBLAZE_DRL} ${LIBS_EXTRA_DIR}/libs/dcurses-blaze/lib/
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBPHOENIX} ${LIBPHOENIX_DRL} ${DS_RUN_DIR}/ds/user_programs/phoenix/lib/
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBPHOENIX} ${LIBPHOENIX_DRL} ${LIBS_EXTRA_DIR}/user_programs/phoenix/lib/
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/bios.bin ${DS_RUN_DIR}/dragon/bios.bin
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/drake.bin ${DS_RUN_DIR}/dragon/drake.bin
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OUT}/dragon-os.bin ${DS_RUN_DIR}/dragon/dragon-os.bin
@@ -506,6 +525,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 																									${OUT}/disassembly/${DS_LIBBLAZE_DRL_DDS}.dds
 																									${OUT}/disassembly/${DS_LIBTERM_DRL_DDS}.dds
 																									${OUT}/disassembly/${DS_DCBLAZE_DRL_DDS}.dds
+																									${OUT}/disassembly/${DS_LIBPHOENIX_DRL_DDS}.dds
 																									${DS_RUN_DIR}/disassembly/
 		# Drake's package files (drake/), and Drake on the system's partition, which the init partition names.
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/drake
@@ -535,6 +555,8 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/libterm.dlib /lib/libterm.dlib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${DCBLAZE_DRL} /lib/dcurses-blaze.drl
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/dcurses-blaze.dlib /lib/dcurses-blaze.dlib
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${LIBPHOENIX_DRL} /lib/libphoenix.drl
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/libphoenix.dlib /lib/libphoenix.dlib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/lib/guest/dragon-sdk.dlib /lib/dragon-sdk.dlib
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /boot/firmware
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/bios/bios.bin /boot/firmware/bios.bin
@@ -609,7 +631,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/sudoers -DTARGET=/etc/sudoers -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DFILE=${OUT}/kernel/etc/login.cfg -DTARGET=/etc/login.cfg -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake
 		COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2 -DUSER=${DS_DISK_USER} -DWORK=${OUT} -P ${CMAKE_SOURCE_DIR}/cmake/DiskUser.cmake
-		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${LIBGFX} ${LIBGFX_DRL} ${LIBIMG} ${LIBIMG_DRL} ${LIBBLAZE} ${LIBBLAZE_DRL} ${LIBTERM} ${LIBTERM_DRL} ${DCBLAZE} ${DCBLAZE_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/bios/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
+		DEPENDS ${LIBCORE} ${SDK} ${LIBSTD} ${LIBCORE_DRL} ${LIBSTD_DRL} ${DCURSES} ${DCURSES_DRL} ${LUMEN} ${LUMEN_DRL} ${LIBGFX} ${LIBGFX_DRL} ${LIBIMG} ${LIBIMG_DRL} ${LIBBLAZE} ${LIBBLAZE_DRL} ${LIBTERM} ${LIBTERM_DRL} ${DCBLAZE} ${DCBLAZE_DRL} ${LIBPHOENIX} ${LIBPHOENIX_DRL} ${GUEST_DLIBS} ${OUT}/bios.bin ${OUT}/bios/bios.bin ${OUT}/drake.bin ${OUT}/dragon-os.bin
 																									${USER_PROGRAM_DRXS} ${TOOLS_TARGET}
 		WORKING_DIRECTORY ${DS_RUN_DIR}
 		COMMENT "DScript (${MODE}): BIOS, Drake, DragonOS and its programs in place"

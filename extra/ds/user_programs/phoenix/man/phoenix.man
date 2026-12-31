@@ -2,7 +2,7 @@ name: phoenix
 section: programs
 summary: A code editor with the mouse, tabs and the project's files, which builds with F5
 aliases: ide, phoenix.proj
-see: hydra, dsc, arc
+see: phoenix-neo, libphoenix, hydra, dsc, arc, dcurses-terminal
 ---
 
 # Synopsis
@@ -19,7 +19,7 @@ phoenix main.ds util.ds     these files
 phoenix projects/hello      that folder
 ```
 
-Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
+Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc. The editor itself is a library, [[libphoenix]], in the same package: `/bin/phoenix` is it on the screen, and [[phoenix-neo]] is it in a window of its own on Blaze.
 
 # The keys
 
@@ -34,14 +34,21 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up, Alt+Down | Comments on or off, duplicate, delete the lines, move them |
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
-| F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back (with `wait = false`, at once after a program that ended well) |
+| F5 | Saves everything, builds with `dsc` and runs the program in the Run panel (see below) |
 | F7, F8 | Builds here: Output (F8) is emptied, then has what `dsc` says, where Enter on an error goes to its line |
-| Esc | Closes Find, then Output |
+| F9 | The Run panel: shown and given the keyboard, then the keyboard back to the editor, then hidden |
+| Esc | Closes Find, then Output, then the Run panel |
 | F1 | The keys |
 
 The mouse: a click puts the cursor, a drag selects (past the edge, it scrolls), a double click takes a word, a triple click or the line numbers take lines, Shift+click selects up to it. The wheel scrolls (with Shift: across), and so do the bars. The right button has the Edit menu.
 
 `(`, `[`, `{`, `"` and `'` close by themselves, and typing the closer steps over it. Return keeps the line's indent, and between `{` and `}` puts the `}` on a line of its own. The bracket at the cursor and the one that matches it are marked.
+
+# The Run panel {#run}
+
+F5 builds and runs in a panel at the bottom: a console of its own ([[dcurses::TerminalView]]), so the program reads the keyboard, draws with dcurses or prints as it would in a terminal, and the editor stays. While the panel has the keyboard every key is the program's (Ctrl+C, Esc, the arrows), but F5, F7, F8, F9, Ctrl+Q, Ctrl+PgUp and Ctrl+PgDn, which stay the editor's: F9 or a click goes back to the editor. F5 again while it runs ends it and starts again. When it ended, its title says the exit code, what it printed stays until the next F5, and Esc closes it.
+
+What runs there is `phoenix --run ~/config/phoenix/run.plan`: F5 writes the steps (dsc, then the program; a source package's build lines), and that process does them one after the other, as F5 did on the screen before Phoenix 0.4.0. A program for the pixel mode, in text mode, needs the screen: the project's `screen = true` (Project settings: "The whole screen") makes F5 give the screen to it and come back after a key, as before. [[phoenix-neo]] always uses the panel: a graphical program opens its window on Blaze.
 
 # The project: phoenix.proj {#project}
 
@@ -56,12 +63,13 @@ dynamic = true          --dynamic: the libraries in /lib
 options = -I include    more for dsc
 run = true              F5 runs it after a build
 arguments = a b         for it
-wait = true             then a key goes back to Phoenix
+wait = true             the Run panel stays after it
+screen = false          true: F5 gives it the whole screen (the pixel mode)
 ```
 
 F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file and `phoenix.proj` of the folder with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
 
-`wait = false` (Project settings: "Wait for a key after it" off) goes back to Phoenix as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, a key still comes back. That key, and what was typed while the program ran, don't go to the editor.
+`wait = false` (Project settings: "Keep its output after it" off) closes the Run panel as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, it stays. With `screen = true` it decides whether a key comes back; that key, and what was typed while the program ran, don't go to the editor.
 
 `dsc` runs in the project's folder, so its errors' paths start there.
 

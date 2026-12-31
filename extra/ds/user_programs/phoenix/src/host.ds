@@ -1,0 +1,29 @@
+// host.ds - what libphoenix's users see: the Host a program gives phoenix::main (how the App opens, the
+// menus once made, the title), and the version.
+#import("libstd")
+#import("dcurses")
+
+namespace phoenix {
+	const VERSION: string = "0.4.0";
+	const DSC: string = "/bin/dsc";
+	// The program F5 starts in the Run panel (or on the screen) to build and run: phoenix --run <plan>.
+	const RUNNER: string = "/bin/phoenix";
+
+	// What a program around the editor decides. /bin/phoenix's is this one as it is: the screen. phoenix-neo's
+	// is a window of its own on Blaze.
+	class Host {
+		sub new() { }
+		// Opens the App: on the screen (App.open), or somewhere else (App.open_with). 0, or an error.
+		virt sub open(var app: ref dcurses::App) -> i32 { return app.open(); }
+		// Whether the App is somewhere else than the screen: F5 then always uses the Run panel (a project's
+		// "screen = true" has no screen to give).
+		virt sub native() -> bool { return false; }
+		// The editor is made: its menus are bar's (bar.set_visible(false) hides them, when they are
+		// somewhere else).
+		virt sub ready(var app: ref dcurses::App, var bar: ref dcurses::MenuBar) { }
+		// The file being edited changed: its name ("" none), and whether it has changes.
+		virt sub title(var name: const ref std::String, var modified: bool) { }
+		// The App is shutting down (it quits).
+		virt sub closing() { }
+	}
+}

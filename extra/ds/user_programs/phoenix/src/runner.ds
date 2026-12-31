@@ -1,0 +1,141 @@
+// runner.ds - what F5 does, as a plan: the editor writes it (~/config/phoenix/run.plan), and "phoenix --run
+// <plan>" does it, in the Run panel's console or on the screen. One step a line, its words separated by
+// tabs:
+//     say     <text>                          prints "phoenix: <text>"
+//     dsc     <program> <arguments...>        builds: its exit code is the build's; not 0: the plan stops
+//     build   <program> <arguments...>        a source package's build line: not 0, the plan stops
+//     run     <program> <arguments...>        the program: its exit code is the run's
+// What came of it goes to <plan>.result: "built <code>" (after a dsc step) and "ran <code>" (after a run).
+#import("libstd")
+
+namespace phoenix::__internal {
+	struct Plan {
+		var lines: std::Vector<std::String>;
+
+		sub new() { }
+		sub say(var text: const ref std::String) {
+			var line: std::String = "say\t";
+			this->lines.push(line.add(text));
+		}
+		sub step(var kind: string, var program: const ref std::String, var args: const ref std::Vector<std::String>) {
+			var line: std::String = kind;
+			line.add("\t").add(program);
+			for (const ref a in args)
+				line.add("\t").add(a);
+			this->lines.push(line);
+		}
+		// Written (its old result gone). 0, or an error.
+		readonly sub save(var path: const ref std::String) -> i32 {
+			var text: std::String;
+			for (const ref l in this->lines)
+				text.add(l).add("\n");
+			var result: std::String = path;
+			std::fs::delete_file(result.add(".result"));
+			return std::fs::write_text(path, text);
+		}
+	}
+
+	// ~/config/phoenix/run.plan (the folder made).
+	sub plan_path() -> std::String {
+		var folder: std::fs::Path = std::fs::home_path() / "config/phoenix";
+		std::fs::make_dirs(folder.str());
+		var p: std::fs::Path = folder / "run.plan";
+		return p.str();
+	}
+
+	// What a plan's result says: the build's code and the run's (has_built, has_ran: whether they were).
+	struct RunResult {
+		var has_built: bool = false;
+		var built: i32 = 0;
+		var has_ran: bool = false;
+		var ran: i32 = 0;
+	}
+	sub read_result(var plan: const ref std::String) -> RunResult {
+		var out: RunResult;
+		var path: std::String = plan;
+		var lines: std::Vector<std::String>;
+		if (std::fs::read_lines(path.add(".result"), lines) < 0)
+			return out;
+		for (ref line in lines) {
+			var space: i32 = line.indexOf(cast<u8>(' '));
+			if (space < 0)
+				continue;
+			var key: std::String = line.new_substr(0, space);
+			var value: std::String = line.new_substr(cast<u32>(space) + 1);
+			if (not value.isInt())
+				continue;
+			if (key == "built") {
+				out.has_built = true;
+				out.built = value.toInt();
+			}
+			else if (key == "ran") {
+				out.has_ran = true;
+				out.ran = value.toInt();
+			}
+		}
+		return out;
+	}
+
+	// phoenix --run <plan>: its steps, in this process's console. The exit code: the last step's.
+	sub run_plan(var path: const ref std::String) -> i32 {
+		var lines: std::Vector<std::String>;
+		var r: i32 = std::fs::read_lines(path, lines);
+		if (r < 0) {
+			std::err.print("phoenix: ").print(path).print(": ").println(std::error_name(r));
+			return 1;
+		}
+		var result: std::String;
+		var code: i32 = 0;
+		for (ref line in lines) {
+			var words: std::Vector<std::String>;
+			var from: u32 = 0;
+			while (from <= line.len()) {
+				var tab: i32 = line.indexOf(cast<u8>('\t'), from);
+				var end: u32 = tab < 0 ? line.len() : cast<u32>(tab);
+				words.push(line.new_substr(from, end));
+				from = end + 1;
+			}
+			if (words.size() < 2)
+				continue;
+			if (words[0] == "say") {
+				std::out.print("phoenix: ").println(words[1]);
+				continue;
+			}
+			var program: std::String = words[1];
+			var args: std::Vector<std::String>;
+			var shown: std::String = "phoenix: ";
+			shown.add(program);
+			for (var i: u32 = 2; i < words.size(); i++) {
+				args.push(words[i]);
+				shown.add(" ").add(words[i]);
+			}
+			var run: bool = words[0] == "run";
+			if (run) {
+				shown = "phoenix: ";
+				shown.add(program);
+			}
+			std::out.println(shown);
+			var pid: i32 = std::spawn(program, args, true);
+			if (pid < 0) {
+				std::out.print("phoenix: ").print(program).print(" can't start: ").println(std::error_name(pid));
+				code = pid;
+			}
+			else
+				std::wait(pid, code);
+			if (words[0] == "dsc")
+				result.add("built ").add(code).add("\n");
+			if (run) {
+				std::out.print("\nphoenix: it ended with ").print(code).println(".");
+				result.add("ran ").add(code).add("\n");
+			}
+			else if (code != 0) {
+				if (words[0] == "build")
+					std::out.println("phoenix: it failed.");
+				break;
+			}
+		}
+		var result_path: std::String = path;
+		std::fs::write_text(result_path.add(".result"), result);
+		return code;
+	}
+}

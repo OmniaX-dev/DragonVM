@@ -1,0 +1,88 @@
+name: libphoenix
+section: library
+summary: Phoenix's editor as a library: phoenix::main with a Host, which opens the App and gets the menus and the title
+see: phoenix, phoenix-neo, dcurses, dcurses-backend
+---
+
+# libphoenix
+
+The editor of [[phoenix]], as a library that the phoenix package ships (`/lib/libphoenix.drl` and `.dlib`). `/bin/phoenix` and [[phoenix-neo]] are each a few lines around it: they give [[phoenix::main]] a [[phoenix::Host]], which says where the App opens and gets what a program around the editor needs. So both are the same editor, with the same features. Everything else in it is `phoenix::__internal`: the editor's own, which may change in any version.
+
+```ds
+#import("libphoenix")
+
+class MyHost ex phoenix::Host {
+    override sub ready(var app: ref dcurses::App, var bar: ref dcurses::MenuBar) { ... }
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var host: MyHost;
+    return phoenix::main(host, phoenix::arguments_of(argc, argv));
+}
+```
+
+Its sources are in `extra/ds/user_programs/phoenix/src` (`phoenix.ds` says what is where), and its source package builds the library, then `/bin/phoenix` with it.
+
+@ phoenix::main: The editor, until it quits
+
+```ds
+sub main(var host: ref Host, var arguments: const ref std::Vector<std::String>) -> i32
+```
+
+`arguments`: the files and folders to open, as [[phoenix]] takes them, or `--run <plan>`, what F5 starts in the Run panel (or on the screen): it builds and runs as the plan says. The exit code.
+
+@ phoenix::arguments_of: A program's arguments as main takes them
+
+```ds
+sub arguments_of(var argc: u32, var argv: u8**) -> std::Vector<std::String>
+```
+
+@ phoenix::Host: What a program around the editor decides
+
+```ds
+class Host {
+    sub new();
+};
+```
+
+As it is, the screen: what `/bin/phoenix` gives. [[phoenix-neo]]'s opens a window on Blaze ([[dcurses::native::WindowBackend]]), puts the menus in the top bar and the file's name in the title.
+
+@ phoenix::Host::open: Opens the App
+
+```ds
+virt sub open(var app: ref dcurses::App) -> i32
+```
+
+On the screen ([[dcurses::App::open]], the default), or somewhere else ([[dcurses::App::open_with]]). 0, or an error. Also after F5 on the screen (a project's `screen = true`), when the editor takes the App again.
+
+@ phoenix::Host::native: Whether the App isn't on the screen
+
+```ds
+virt sub native() -> bool
+```
+
+`true`: F5 always uses the Run panel (a project's `screen = true` has no screen to give). `false` by default.
+
+@ phoenix::Host::ready: The editor is made
+
+```ds
+virt sub ready(var app: ref dcurses::App, var bar: ref dcurses::MenuBar)
+```
+
+Its menus are `bar`'s: to show them elsewhere ([[dcurses::native::WindowBackend::use_menu_bar]]), or add to them.
+
+@ phoenix::Host::title: The file being edited changed
+
+```ds
+virt sub title(var name: const ref std::String, var modified: bool)
+```
+
+Its name (`""`: none) and whether it has changes that aren't saved. Called often (with each move of the cursor): compare with what was shown.
+
+@ phoenix::Host::closing: The editor quits
+
+```ds
+virt sub closing()
+```
+
+After the questions about unsaved changes, before the App ends.

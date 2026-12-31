@@ -1,0 +1,85 @@
+// libphoenix: Phoenix, the code editor, as a library: /bin/phoenix is phoenix::main with the screen, and
+// phoenix-neo is the same with a window of its own on Blaze (a Host of its own). Everything but the Host,
+// main and the constants is phoenix::__internal: the editor's own.
+//
+//     host.ds       Host, VERSION
+//     editor.ds     the editor: its screen, the menus and keys, F5 and F7
+//     document.ds   a file being edited: its lines, undo, its colors
+//     codeview.ds   the widget that edits it: the keys and the mouse
+//     parts.ds      the tabs, and the tree of files
+//     project.ds    phoenix.proj: how F5 and F7 build
+//     runner.ds     F5's plan, and phoenix --run, which does it
+//     settings.ds   ~/config/phoenix/settings.txt
+#import("libstd")
+#import("dcurses")
+#import("lumen")
+#include(editor.ds)
+
+namespace phoenix {
+	// The editor with host's App, until it quits: the program's arguments (files and folders to open), or
+	// "--run <plan>" (what F5 starts: runner.ds). The exit code.
+	sub main(var host: ref Host, var arguments: const ref std::Vector<std::String>) -> i32 {
+		if (arguments.size() == 2 and arguments[0] == "--run")
+			return __internal::run_plan(arguments[1]);
+		var paths: std::Vector<std::String>;
+		for (const ref arg in arguments) {
+			if (arg == "-h" or arg == "--help") {
+				std::err.println("usage: phoenix [file or folder ...]      a code editor (F1 in it: the keys)");
+				return 0;
+			}
+			paths.push(arg);
+		}
+		var p: std::Ptr<__internal::Phoenix> = std::new<__internal::Phoenix>();		// (big: not on the stack)
+		ref editor = *p.get();
+		editor.host = &host;
+		var problem: std::String = editor.settings.load();
+		if (host.open(editor.app) < 0) {
+			std::err.println("phoenix: the screen can't be had (is another program on it?)");
+			return 1;
+		}
+		var colors: std::String = editor.settings.use_colors();	// (auto: the theme is known now)
+		if (problem.empty())
+			problem = colors;
+		editor.build();
+		editor.bind_keys();
+		editor.app.on_close(editor, __internal::Phoenix::quit);		// (a window's close button: as Ctrl+Q)
+		host.ready(editor.app, *editor.menu_bar);
+		// The project: of the folder given, or of the first file's, or of this one.
+		var folder: std::String = ".";
+		if (not paths.empty()) {
+			var first: std::fs::Path = std::fs::absolute(paths[0]);
+			if (std::fs::is_dir(first.str()))
+				folder = first.str();
+			else {
+				var parent: std::fs::Path = first.parent_path();
+				folder = parent.str();
+			}
+		}
+		editor.set_folder(folder);
+		for (const ref path in paths) {
+			if (not std::fs::is_dir(path))
+				editor.open_path(path);
+		}
+		if (editor.docs.empty())
+			editor.show_doc(-1);
+		if (editor.docs.empty() and editor.settings.sidebar)
+			editor.tree->focus();
+		if (not problem.empty())
+			editor.say(problem);
+		editor.watch.app = &editor.app;
+		editor.watch.handler.set(editor, __internal::Phoenix::files_changed);
+		editor.watch.start();
+		editor.app.run();
+		editor.watch.end();
+		return 0;
+	}
+	// A program's arguments as main takes them.
+	sub arguments_of(var argc: u32, var argv: u8**) -> std::Vector<std::String> {
+		var out: std::Vector<std::String>;
+		for (var i: u32 = 0; i < argc; i++) {
+			var arg: std::String = argv[i];
+			out.push(arg);
+		}
+		return out;
+	}
+}

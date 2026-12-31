@@ -1,0 +1,14 @@
+# phoenix's source package (other/info/dragon.html#arc-make/source-packages; the version, the summary and
+# depends are package.txt's): the editor as a library (libphoenix, from src), then /bin/phoenix with it.
+package: phoenix
+build-depends: dsc
+install: user_programs/phoenix/src
+install: user_programs/phoenix/main.ds
+install: user_programs/phoenix/man
+install: user_programs/phoenix/package.txt
+build: dsc --lib --shared $SOURCES(user_programs/phoenix/src) -o libphoenix.dlib -O --arch dragon1 --strip-debug
+build: dsc user_programs/phoenix/main.ds -o phoenix.drx --dynamic -O --arch $ARCH -L .
+result: libphoenix.drl -> /lib/libphoenix.drl
+result: libphoenix.dlib -> /lib/libphoenix.dlib
+result: phoenix.drx -> /bin/phoenix
+result: user_programs/phoenix/man -> /share/man/phoenix

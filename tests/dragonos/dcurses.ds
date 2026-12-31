@@ -104,6 +104,8 @@ class Test {
 	}
 	sub ended() { this->exits++; }
 	sub nothing() { }
+	var hits: u32 = 0;
+	sub hit() { this->hits++; }
 	// Steps the App until done says so, or 10 s went by.
 	sub steps_until(var view: dcurses::TerminalView*, var exits: u32) -> bool {
 		var start: u32 = std::time::millis();
@@ -178,7 +180,9 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 	read_args.push(str("read"));
 	check(view.start("/home/test/dcurses.drx", read_args) == std::Ok, "TerminalView: start again");
 	view.focus();
+	t.app.bind("F3", t, Test::hit);
 	t.backend.push(std::InputKinds.KeyPressed, f2.code);			// (F2: the App's, not the program's)
+	t.backend.push(std::InputKinds.KeyPressed, f3.code);			// (F3 too: every bound key, at first)
 	t.backend.push(std::InputKinds.Text, 'a');
 	t.backend.push(std::InputKinds.Text, 'b');
 	t.app.step(0);												// (they're read now: type() sends at once)
@@ -187,6 +191,7 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 	check(t.steps_until(&view, 2), "TerminalView: the program read its line and ended");
 	t.app.update();
 	check(view.exit_code() == 3 and t.backend.shows("got abc"), "TerminalView: the keys and type() reached it");
+	check(t.hits == 1, "TerminalView: a bound key still the App's");
 	if (not t.backend.shows("got abc")) {
 		std::out.print("     exit code ").print(view.exit_code()).print(", got: ").print(t.backend.shows("got ") ? 1 : 0).print(", rows:").nl();
 		var w: u32 = cast<u32>(t.backend.shown_columns);
@@ -199,6 +204,19 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 			std::out.println(line);
 		}
 	}
+
+	// pass_keys: only those stay the App's; F3, bound, goes to the program
+	var passed: std::Vector<std::String>;
+	passed.push(str("F2"));
+	view.pass_keys(passed);
+	check(view.start("/home/test/dcurses.drx", read_args) == std::Ok, "TerminalView: start a third time");
+	view.focus();
+	t.backend.push(std::InputKinds.KeyPressed, f3.code);
+	t.backend.push(std::InputKinds.Text, 'z');
+	t.backend.push(std::InputKinds.KeyPressed, std::data::KeyCodes.Return);
+	check(t.steps_until(&view, 3), "pass_keys: the program read its line and ended");
+	t.app.update();
+	check(t.hits == 1 and t.backend.shows("z"), "pass_keys: a bound key not passed goes to the program");
 	view.close();
 	check(not view.running(), "TerminalView: close");
 

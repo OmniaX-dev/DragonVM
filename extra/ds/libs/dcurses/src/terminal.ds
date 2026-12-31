@@ -23,6 +23,7 @@ namespace dcurses {
 		priv var m_scroll: u32 = 0;				// rows back in the history
 		priv var m_passed: bool = false;		// the last key was the App's: its character isn't sent
 		priv var m_pass: bool = true;
+		priv var m_only: std::Vector<Shortcut>;	// (not empty: only these of the App's keys are the App's)
 		priv var m_on_exit: Handler;
 		priv var m_colors: u8[256];				// the programs' colors as the App's (their own palette, its grays)
 		priv var m_palette_at: u32 = 0;			// the palette they were made from
@@ -94,7 +95,29 @@ namespace dcurses {
 		readonly inline sub program() -> const ref std::String { return m_title; }
 		// The keys the App binds (bind, a menu's) do what they do while it has the keyboard (true, at
 		// first), or go to its program too.
-		sub pass_bound_keys(var pass: bool) { m_pass = pass; }
+		sub pass_bound_keys(var pass: bool) {
+			m_pass = pass;
+			m_only.clear();
+		}
+		// Only these of the App's keys ("F5", "Ctrl+Q") do what they do while it has the keyboard; the others
+		// (Ctrl+C, Esc, ...) go to its programs. Empty: all of them, as at first.
+		sub pass_keys(var keys: const ref std::Vector<std::String>) {
+			m_pass = true;
+			m_only.clear();
+			for (const ref k in keys)
+				m_only.push(Shortcut.new(k));
+		}
+		priv readonly sub passes(var e: const ref std::InputEvent) -> bool {
+			if (not m_pass or not app().is_bound(e))
+				return false;
+			if (m_only.empty())
+				return true;
+			for (const ref k in m_only) {
+				if (k.matches(e))
+					return true;
+			}
+			return false;
+		}
 		// Text for its programs, as if typed.
 		sub type(var text: const ref std::String) {
 			for (var i: u32 = 0; i < text.len(); i++)
@@ -192,7 +215,7 @@ namespace dcurses {
 				return false;
 			if (e.kind == std::InputKinds.KeyPressed) {
 				m_passed = false;
-				if (m_pass and app().is_bound(e)) {
+				if (this->passes(e)) {
 					// (a key that types, without Ctrl or Alt, is followed by its character: not sent either)
 					m_passed = not e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt) and e.code >= ' ' and e.code < 0x7F;
 					return false;

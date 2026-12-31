@@ -328,6 +328,7 @@ e	dcurses::TerminalView::running	dcurses-terminal.man	dcurses::TerminalView::run
 e	dcurses::TerminalView::exit_code	dcurses-terminal.man	dcurses::TerminalView::exit_code	library	The code its program ended with
 e	dcurses::TerminalView::program	dcurses-terminal.man	dcurses::TerminalView::program	library	The program it started
 e	dcurses::TerminalView::pass_bound_keys	dcurses-terminal.man	dcurses::TerminalView::pass_bound_keys	library	Whether the App's keys still work over it
+e	dcurses::TerminalView::pass_keys	dcurses-terminal.man	dcurses::TerminalView::pass_keys	library	Only these of the App's keys still work over it
 e	dcurses::TerminalView::type	dcurses-terminal.man	dcurses::TerminalView::type	library	Text for its programs, as if typed
 e	dcurses::TerminalView::on_exit	dcurses-terminal.man	dcurses::TerminalView::on_exit	library	What is done when no program is left in it
 e	dcurses::TerminalView::frame	dcurses-terminal.man	dcurses::TerminalView::frame	library	Whether its program shows a frame

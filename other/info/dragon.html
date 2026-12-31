@@ -6457,7 +6457,7 @@ For scripts, `install -y disk0 [name]` takes the whole disk without a question, 
 
 The script `other/make_live_image.sh` makes it from what the sources compile to: Drake, the kernel, the libraries, and the programs in the list `other/live_image_packages.txt`. They're put there as packages, so [`arc`](#arc) knows them, and an installed system can update itself. Nothing comes from the test machine's disk, so your own files never end up in it. The image is as small as its contents allow, and write-protected.
 
-The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette`, `dcdemo`, `crystal` and `phoenix`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
+The list has one package name a line, and `#` for comments. A program in `extra/ds/user_programs` that isn't in it (`snake`, `midimon`, `palette`, `dcdemo`, `crystal`, `phoenix` and `phoenix-neo`) is still built, is on the test machine's disk, and can be published for [`arc`](#arc). To put a new one on the live image, add its name. The script stops if a name isn't known, or if a package is there without one that it depends on.
 
 | Partition | Label | |
 |---|---|---|
@@ -7759,7 +7759,8 @@ while (running) {
 | `/bin/mount`, `/bin/umount` | Other disks and the host's folder as part of the tree: [Mounting](#os-list/mounting) |
 | `/bin/disk` | The disks: their partitions and file systems. `disk edit` shows them on the screen, and moves and resizes them: [Disks](#os-list/disks) |
 | `/bin/crystal` | `disk edit` in windows, with the mouse: `crystal [disk1]`. Not on a new system: `arc -i crystal`. [Disks](#os-list/crystal-with-the-mouse) |
-| `/bin/phoenix` | A code editor with the mouse, tabs and the project's files, which builds with F5: `phoenix [file or folder ...]`. Not on a new system: `arc -i phoenix`. [Phoenix](#os-list/phoenix) |
+| `/bin/phoenix` | A code editor with the mouse, tabs and the project's files, which builds and runs with F5 in a panel: `phoenix [file or folder ...]`. Not on a new system: `arc -i phoenix`. [Phoenix](#os-list/phoenix) |
+| `/bin/phoenix-neo` | Phoenix in a window of its own on Blaze, its menus in the top bar. Not on a new system: `arc -i phoenix-neo`. [Phoenix Neo](#os-list/phoenix-neo) |
 | `/bin/arc` | The package manager: [arc](#arc) |
 | `/bin/install` | Puts DragonOS on a disk: [Installing](#os-live/installing) |
 | `/bin/drake` | Drake's menu, and the BIOS's list of boot loaders: [Drake](#os-list/drake) |
@@ -8112,7 +8113,7 @@ Visual mode, registers, macros, `.`, `:s`, and settings.
 
 ## Phoenix
 
-A code editor made with [dcurses](#dcurses), as a package of its own (`arc -i phoenix`, which brings dcurses, [lumen](#lib-lumen) and [`dsc`](#os-list/dsc)):
+A code editor made with [dcurses](#dcurses), as a package of its own (`arc -i phoenix`, which brings dcurses, [lumen](#lib-lumen) and [`dsc`](#os-list/dsc)). Since Phoenix 0.4.0 the editor is a library in the same package, libphoenix, and [Phoenix Neo](#os-list/phoenix-neo) is the same editor in a window of its own:
 
 ```text
 phoenix                     the files of this folder
@@ -8133,14 +8134,21 @@ The files of the folder are at the side (Ctrl+B), each open file has a tab, and 
 | Ctrl+/, Ctrl+D, Ctrl+Shift+K, Alt+Up/Down | Comments on or off, duplicate, delete the lines, move them |
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
-| F5 | Saves everything and builds with `dsc`; the screen goes to the shell, where the program runs. A key comes back (with `wait = false`, at once after a program that ended well) |
+| F5 | Saves everything, builds with `dsc` and runs the program in the Run panel (below) |
 | F7, F8 | Builds here: Output (F8) is emptied, then has what `dsc` says, where Enter on an error goes to its line |
-| Esc | Closes Find, then Output |
+| F9 | The Run panel: shown and given the keyboard, then the keyboard back to the editor, then hidden |
+| Esc | Closes Find, then Output, then the Run panel |
 | F1 | The keys |
 
 The mouse: a click puts the cursor, a drag selects (past the edge, it scrolls), a double click takes a word, a triple click or the line numbers take lines, Shift+click selects up to it. The wheel scrolls (with Shift: across), and so do the bars. The right button has the Edit menu.
 
 `(`, `[`, `{`, `"` and `'` close by themselves (the language file's `pairs`), and typing the closer steps over it. Return keeps the line's indent, and between `{` and `}` puts the `}` on a line of its own. The bracket at the cursor and the one that matches it are marked.
+
+::: The Run panel
+F5 builds and runs in a panel at the bottom: a console of its own (a [TerminalView](#dcurses-terminal)), so the program reads the keyboard, draws with dcurses or prints as it would in a terminal, and the editor stays. While the panel has the keyboard every key is the program's (Ctrl+C, Esc, the arrows), but F5, F7, F8, F9, Ctrl+Q, Ctrl+PageUp and Ctrl+PageDown (`pass_keys`), which stay the editor's: F9 or a click goes back to the editor. F5 again while it runs ends it and starts again. When it ended, its title says the exit code, what it printed stays until the next F5, and Esc closes it.
+
+What runs there is `phoenix --run ~/config/phoenix/run.plan`: F5 writes the steps (dsc, then the program; a source package's build lines) and that process does them one after the other, printing each, then writes what they ended with next to the plan for the editor. A program for the pixel mode, in text mode, needs the screen: the project's `screen = true` (Project settings: "The whole screen") makes F5 give the screen to it, and a key comes back, as F5 did before Phoenix 0.4.0. Phoenix Neo always uses the panel: a graphical program opens its window on Blaze.
+:::
 
 ::: The project: phoenix.proj
 Without one, F5 builds the file being edited: `dsc file.ds -o file.drx -O --dynamic`, then runs it. Build > Project settings writes `phoenix.proj` in the folder; Phoenix looks for one from the folder it opened, then above it.
@@ -8154,12 +8162,13 @@ dynamic = true          --dynamic: the libraries in /lib
 options = -I include    more for dsc
 run = true              F5 runs it after a build
 arguments = a b         for it
-wait = true             then a key goes back to Phoenix
+wait = true             the Run panel stays after it
+screen = false          true: F5 gives it the whole screen (the pixel mode)
 ```
 
 F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file and `phoenix.proj` of the folder with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
 
-`wait = false` (Project settings: "Wait for a key after it" off) goes back to Phoenix as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, a key still comes back. That key, and what was typed while the program ran, don't go to the editor.
+`wait = false` (Project settings: "Keep its output after it" off) closes the Run panel as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, it stays. With `screen = true` it decides whether a key comes back; that key, and what was typed while the program ran, don't go to the editor.
 
 `dsc` runs in the project's folder, so its errors' paths start there.
 :::
@@ -8187,6 +8196,23 @@ That's the way to build the kernel, Drake and the BIOS in Phoenix: its own defau
 | `sidebar` | `true` | The files at the side, when it starts |
 | `colors` | `auto` | lumen's scheme: `auto` is `light` with a light dcurses theme, otherwise `dark` |
 :::
+
+::: libphoenix
+The editor is a library, `/lib/libphoenix.drl` and `.dlib` in the phoenix package, built from `extra/ds/user_programs/phoenix/src`; `/bin/phoenix` (its `main.ds`) is a few lines around it, and so is Phoenix Neo, so the two are the same editor. `phoenix::main(host, arguments)` runs it until it quits; the `phoenix::Host` says where its App opens (`open`: the screen by default, or `open_with` a [backend](#dcurses-terminal/backends)), whether that isn't the screen (`native`: F5 then always uses the Run panel), and gets the menu bar once the editor is made (`ready`), the file being edited and whether it's modified (`title`) and the quit (`closing`). The rest is `phoenix::__internal`. Its source package builds the library, then `/bin/phoenix` with it. `man libphoenix`.
+
+```ds
+#import("libphoenix")
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var host: phoenix::Host();
+    return phoenix::main(host, phoenix::arguments_of(argc, argv));
+}
+```
+:::
+
+## Phoenix Neo
+
+`/bin/phoenix-neo`, a package of its own (`arc -i phoenix-neo`, which brings phoenix, [dcurses-blaze](#dcurses-terminal/a-window-of-its-own) and [libterm](#lib-term)), is Phoenix in a window on [Blaze](#lib-blaze): the same editor, its text in Hack, its menus in Blaze's top bar while it's focused (the menu bar in the window is gone), the file being edited in the window's title ("main.ds * - Phoenix" while it has changes). The window can be resized and maximized, and the editor takes the new size; its close button asks about unsaved changes, as Ctrl+Q does. F5 builds and runs in the Run panel: a graphical program opens its own window on Blaze, its output stays in the panel, and with `wait = false` the panel goes when it ended well. The dock and the search have it as "Phoenix" (`/share/apps/phoenix-neo.app`). Without Blaze it's Phoenix on the screen. Its settings and projects are Phoenix's. Its `main.ds` is a `phoenix::Host` with a `dcurses::native::WindowBackend`, about 50 lines. `man phoenix-neo`.
 
 ## man
 
@@ -11752,7 +11778,7 @@ out.on_exit(editor, Editor::program_ended);          // out.exit_code() says how
 out.start("/bin/wingsh", args);                      // the console before is closed first
 ```
 
-While it has the keyboard its program gets the keys, except those the App binds (`bind`, its menus' keys): they still do what they do (`pass_bound_keys(false)`: all of them to the program). Its program gets the mouse over it too, and the wheel goes back through the history (500 rows), unless the program shows a frame of its own (top, phoenix). The console takes the widget's size, again when that changes. Its colors are its programs': the screen's numbers, but the grays (232 to 255: the App's theme has those places) and a palette of their own (a dcurses theme's) become the nearest of the color cube. When its program ends the screen stays until the next `start` or `close`; `stop()` ends it, `type(text)` types for it. `man dcurses-terminal`.
+While it has the keyboard its program gets the keys, except those the App binds (`bind`, its menus' keys): they still do what they do (`pass_bound_keys(false)`: all of them to the program; `pass_keys(keys)`: only these, as Phoenix's Run panel does). Its program gets the mouse over it too, and the wheel goes back through the history (500 rows), unless the program shows a frame of its own (top, phoenix). The console takes the widget's size, again when that changes. Its colors are its programs': the screen's numbers, but the grays (232 to 255: the App's theme has those places) and a palette of their own (a dcurses theme's) become the nearest of the color cube. When its program ends the screen stays until the next `start` or `close`; `stop()` ends it, `type(text)` types for it. `man dcurses-terminal`.
 
 ## Backends
 
