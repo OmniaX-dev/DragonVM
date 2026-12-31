@@ -1,0 +1,299 @@
+// libterm: what makes a terminal on Blaze, for the terminal and for other programs that show text in a
+// window (dcurses-blaze: a dcurses program's cells). A virtual console (std::terminal, kernel 0.16.0)
+// does the work of a terminal: its programs' output, the screen, the history. libterm starts a program
+// in one (Session), draws a console's cells, or any cells, in the Hack font (a GlyphGrid: GPU version 6),
+// and turns a window's keys and mouse into a console's input.
+//
+//     var fonts: term::Fonts;
+//     fonts.load();                                     // hack 11, 13 and 15 (the font-hack package)
+//     var s: term::Session;
+//     s.start(80, 24, 80, 24, shell, args);             // a console of 80 x 24, the program in it
+//     ...
+//     term::draw_session(painter, fonts.font(1), x, y, s, palette, colors, focused, cursor, background);
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+
+namespace term {
+	const HISTORY: u32 = 1000;				// rows a Session keeps above its screen as they scroll off
+	const FONT_SIZES: u32 = 3;				// Fonts: hack-11, hack-13, hack-15
+	const DEFAULT_SIZE: u32 = 1;			// (13)
+
+	// The colors: the terminal's (the machine's 16, with a softer black and white, its background and
+	// text as 0 and 2), then the 256-color terminals' cube and grays, as the screen's palette.
+	const BACKGROUND: u32 = 0xFF1C1C21;
+	const FOREGROUND: u32 = 0xFFE4E4E8;
+	const CURSOR: u32 = 0xFF6EA8FE;
+	const SCROLLBAR: u32 = 0x80A0A0AA;
+
+	// The terminal's palette (256 colors 0xAARRGGBB, a GPU palette: out has them).
+	sub terminal_palette(var out: ref std::Vector<u32>) {
+		out.clear();
+		var standard: u32[16];
+		standard[0] = BACKGROUND; standard[1] = 0xFF9D9D9D; standard[2] = FOREGROUND; standard[3] = 0xFFE0505C;
+		standard[4] = 0xFFE87E9A; standard[5] = 0xFF8A7454; standard[6] = 0xFFC07A34; standard[7] = 0xFFF0954A;
+		standard[8] = 0xFFF5DE76; standard[9] = 0xFF4C8A45; standard[10] = 0xFF62B83A; standard[11] = 0xFFB4DC48;
+		standard[12] = 0xFF2C3A4C; standard[13] = 0xFF2F7FC0; standard[14] = 0xFF4FB0F5; standard[15] = 0xFFB8E0F2;
+		for (var i: u32 = 0; i < 16; i++)
+			out.push(standard[i]);
+		for (var i: u32 = 16; i < 256; i++)
+			out.push(argb_of(cast<u8>(i)));
+	}
+	// The screen's palette, as the video card has it at first (std::video::default_color).
+	sub screen_palette(var out: ref std::Vector<u32>) {
+		out.clear();
+		for (var i: u32 = 0; i < 256; i++)
+			out.push(argb_of(cast<u8>(i)));
+	}
+	// The default palette's color i as 0xFFRRGGBB.
+	sub argb_of(var i: u8) -> u32 {
+		var c: std::video::Rgb = std::video::default_color(i);
+		return 0xFF000000 | (cast<u32>(c.r) << 16) | (cast<u32>(c.g) << 8) | cast<u32>(c.b);
+	}
+
+	// The text's fonts: Hack at 11, 13 and 15 pixels (/share/fonts: the font-hack package). Not copied.
+	struct Fonts {
+		var fonts: gfx::Font[FONT_SIZES];
+
+		sub new() { }
+		priv sub new(var o: const ref Fonts) { }
+		// All three: Ok, or the error of the one that isn't there.
+		sub load() -> i32 {
+			for (var i: u32 = 0; i < FONT_SIZES; i++) {
+				var r: i32 = this->fonts[i].load_named("hack", 11 + 2 * i);
+				if (r != std::Ok)
+					return r;
+			}
+			return std::Ok;
+		}
+		inline sub font(var size: u32) -> const ref gfx::Font { return this->fonts[size < FONT_SIZES ? size : FONT_SIZES - 1]; }
+		// A cell of that size, in pixels.
+		readonly inline sub cell_width(var size: u32) -> i32 { return cast<i32>(this->fonts[size < FONT_SIZES ? size : FONT_SIZES - 1].advance('M')); }
+		readonly inline sub cell_height(var size: u32) -> i32 { return cast<i32>(this->fonts[size < FONT_SIZES ? size : FONT_SIZES - 1].line_height()); }
+	};
+
+	// A session: one virtual console and the program started in it. The console's screen is shared memory
+	// the kernel writes (its cells: draw_session): the text's rows are a ring, the history above them.
+	// Not copied.
+	struct Session {
+		var master: i32 = -1;					// the console's master: input to it, its changes
+		var view: std::ipc::SharedMemory;		// its screen, read-only
+		var screen: std::terminal::Screen* = null;
+		var pid: i32 = -1;						// the program started in it
+		var program: std::String;				// its file's name: the title while no other one is in front
+		var title: std::String;
+		var foreground: u32 = 0;				// the screen's foreground process when the title was made
+		var scroll: u32 = 0;					// rows back into the history (0: the screen as it is)
+		var ended: bool = false;				// nothing is left in it
+		var code: i32 = 0;						// the program's exit code, once it ended (wait_end)
+		var mouse_cell: u32 = 0xFFFFFFFF;		// the cell of the last mouse move sent
+
+		sub new() { }
+		priv sub new(var o: const ref Session) { }
+		sub del() { this->close(); }
+
+		// A console of columns x rows (it may be made up to max_columns x max_rows), and program in it,
+		// started in its foreground. Ok, or an error.
+		sub start(var columns: u32, var rows: u32, var max_columns: u32, var max_rows: u32, var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32 {
+			this->close();
+			var tty: i32 = -1;
+			var r: i32 = std::terminal::create(columns, rows, this->master, tty, this->view, HISTORY, max_columns, max_rows);
+			if (r != std::Ok)
+				return r;
+			this->screen = std::terminal::screen_of(this->view);
+			var io: std::Stdio = { tty, tty, tty };
+			this->pid = std::spawn(program, args, io, true);
+			std::fs::close(tty);					// (the program has its own: the console ends with it)
+			if (this->pid < 0) {
+				r = this->pid;
+				this->close();
+				return r;
+			}
+			this->program = file_name(program);
+			this->title = this->program;
+			this->foreground = 0;
+			this->ended = false;
+			this->code = 0;
+			this->scroll = 0;
+			return std::Ok;
+		}
+		// The console gone: its programs read the end, the one it started is ended (and waited for).
+		sub close() {
+			if (this->master >= 0)
+				std::fs::close(this->master);
+			this->master = -1;
+			if (this->pid > 0) {
+				if (not this->ended)
+					std::kill(cast<u32>(this->pid));
+				std::wait(this->pid);
+			}
+			this->pid = -1;
+			this->view.close();
+			this->screen = null;
+		}
+		// After changed() said BrokenPipe: the program's exit code (in code), its screen still there to
+		// read (until close).
+		sub wait_end() -> i32 {
+			if (this->pid > 0) {
+				var c: i32 = 0;
+				std::wait(this->pid, c);
+				this->code = c;
+				this->pid = -1;
+			}
+			return this->code;
+		}
+		readonly inline sub started() -> bool { return this->screen != null; }
+
+		// What changed: 1 the screen, 0 nothing, or BrokenPipe once nothing is left in it.
+		sub changed() -> i32 {
+			if (this->master < 0)
+				return this->ended ? std::FileErrors.BrokenPipe : 0;
+			var r: i32 = std::terminal::changed(this->master);
+			if (r == std::FileErrors.BrokenPipe)
+				this->ended = true;
+			return r;
+		}
+		// Another size (up to its largest). Ok, or an error.
+		sub resize(var columns: u32, var rows: u32) -> i32 {
+			if (this->master < 0)
+				return std::SystemErrors.BadHandle;
+			return std::terminal::resize(this->master, columns, rows);
+		}
+		// The title again, if the foreground process changed: the program in front (its file's name).
+		// Whether it did.
+		sub update_title() -> bool {
+			if (this->screen == null or this->screen->foreground == this->foreground)
+				return false;
+			this->foreground = this->screen->foreground;
+			var name: std::String;
+			if (this->foreground != 0)
+				name = blaze::program_name(cast<i32>(this->foreground));
+			if (name.empty())
+				name = this->program;
+			if (name == this->title)
+				return false;
+			this->title = name;
+			return true;
+		}
+
+		// A program's frame is shown (dcurses' programs, top), not the text: no history then.
+		readonly inline sub frame() -> bool { return this->screen != null and (this->screen->flags & std::terminal::ScreenFlags.Frame) != 0; }
+		readonly inline sub history() -> u32 { return this->screen != null and not this->frame() ? this->screen->history : 0; }
+
+		// Rows back into the history (clamped); whether that changed anything.
+		sub scroll_to(var rows: i32) -> bool {
+			var most: i32 = cast<i32>(this->history());
+			var s: u32 = cast<u32>(rows < 0 ? 0 : (rows > most ? most : rows));
+			if (s == this->scroll)
+				return false;
+			this->scroll = s;
+			return true;
+		}
+
+		// An input event for its programs (std::read_input's: the kind, the code, the modifiers), and its
+		// cell for the mouse's (cell_of).
+		sub send(var kind: u32, var code: u32, var modifiers: u32, var position: u32 = 0) {
+			if (this->master >= 0)
+				std::terminal::send_input(this->master, (code & 0xFFFF) | ((modifiers & 0x7FF) << 16) | (kind << 27), position);
+		}
+	};
+
+	// The last part of a path: "/bin/wingsh" -> "wingsh".
+	sub file_name(var path: const ref std::String) -> std::String {
+		var name: std::String = path;
+		var i: i32 = name.lastIndexOf('/');
+		if (i >= 0)
+			name.substr(cast<u32>(i) + 1);
+		return name;
+	}
+
+	// A session's console at x, y in font (its cells, its programs' palette or palette, the cursor, how
+	// far back in the history: a bar at right_edge). colors: room for the programs' palette (the GPU
+	// reads it while it draws: keep it until painter.wait()). With painter's blend on.
+	sub draw_session(var painter: ref gfx::Painter, var font: const ref gfx::Font, var x0: i32, var y0: i32, var s: const ref Session,
+			var palette: const ref std::Vector<u32>, var colors: ref std::Vector<u32>, var focused: bool, var right_edge: i32) {
+		if (s.screen == null)
+			return;
+		var sc: std::terminal::Screen* = s.screen;
+		var cw: i32 = cast<i32>(font.advance('M'));
+		var ch: i32 = cast<i32>(font.line_height());
+		var cells: const u32* = cast<const u32*>(sc->cells);
+		var columns: u32 = sc->columns;
+		var used: const std::Vector<u32>* = &palette;
+		// The colors: the given ones, or those its programs set (a dcurses theme's: SetPaletteColors).
+		if (sc->palette != 0) {
+			colors.resize(256);
+			std::memcpy(colors.data(), cast<const void*>(sc->palette), 256 * 4);
+			used = &colors;
+		}
+		if (s.frame()) {
+			painter.clip(x0, y0, cast<i32>(columns) * cw, cast<i32>(sc->shown_rows) * ch)
+				.text_grid(font, x0, y0, cells, columns, sc->shown_rows, sc->pitch, *used, sc->first_row).no_clip();
+			return;
+		}
+		var ring: u32 = sc->ring_rows;
+		var back: u32 = s.scroll <= sc->history ? s.scroll : sc->history;
+		var first: u32 = (sc->first_row + ring - back) % ring;
+		painter.clip(x0, y0, cast<i32>(columns) * cw, cast<i32>(sc->rows) * ch)
+			.text_grid(font, x0, y0, cells, columns, ring, sc->pitch, *used, first).no_clip();
+		// The cursor: a block where the next character goes, an outline when the window isn't focused.
+		var row: u32 = sc->cursor_y + back;
+		if (sc->cursor_shown != 0 and row < sc->rows and sc->cursor_x < columns) {
+			var cx: i32 = x0 + cast<i32>(sc->cursor_x) * cw;
+			var cy: i32 = y0 + cast<i32>(row) * ch;
+			if (focused) {
+				var cell: u32 = cells[((sc->first_row + sc->cursor_y) % ring) * (sc->pitch / 4) + sc->cursor_x];
+				painter.fill_rect(cx, cy, cw, ch, CURSOR);
+				var c: u8 = cast<u8>(cell >> 24);
+				if (c > ' ') {
+					var one: std::String = "";
+					one.addChar(c);
+					painter.text(font, cx, cy, one, BACKGROUND);
+				}
+			}
+			else
+				painter.rect(cx, cy, cw, ch, CURSOR);
+		}
+		// Back in the history: where, on the right.
+		if (back > 0) {
+			var height: i32 = cast<i32>(sc->rows) * ch;
+			var total: u32 = sc->history + sc->rows;
+			var bar_h: i32 = height * cast<i32>(sc->rows) / cast<i32>(total);
+			if (bar_h < 12)
+				bar_h = 12;
+			var at: i32 = y0 + (height - bar_h) * cast<i32>(sc->history - back) / cast<i32>(sc->history);
+			var bx: i32 = right_edge - 6;
+			painter.fill_rect(bx, at + 2, 3, bar_h - 4, SCROLLBAR).fill_ellipse(bx, at, 3, 3, SCROLLBAR).fill_ellipse(bx, at + bar_h - 3, 3, 3, SCROLLBAR);
+		}
+	}
+
+	// The cell under x, y (pixels) of a grid of columns x rows at x0, y0, each cw x ch: as std::read_input's
+	// position (column << 16 | row), in out. Outside it: false, or (clamp) the nearest cell.
+	sub cell_of(var x: i32, var y: i32, var x0: i32, var y0: i32, var cw: i32, var ch: i32, var columns: u32, var rows: u32, var clamp: bool, var out: ref u32) -> bool {
+		if (cw <= 0 or ch <= 0 or columns == 0 or rows == 0)
+			return false;
+		var cx: i32 = x < x0 ? -1 : (x - x0) / cw;
+		var cy: i32 = y < y0 ? -1 : (y - y0) / ch;
+		if (cx < 0 or cy < 0 or cx >= cast<i32>(columns) or cy >= cast<i32>(rows)) {
+			if (not clamp)
+				return false;
+			cx = cx < 0 ? 0 : (cx >= cast<i32>(columns) ? cast<i32>(columns) - 1 : cx);
+			cy = cy < 0 ? 0 : (cy >= cast<i32>(rows) ? cast<i32>(rows) - 1 : cy);
+		}
+		out = (cast<u32>(cx) << 16) | cast<u32>(cy);
+		return true;
+	}
+
+	// A window's Key or Mouse event as std::read_input gives it (the mouse's x, y: the cell, position).
+	// false: it isn't one of those.
+	sub input_of(var e: const ref blaze::Event, var position: u32, var out: ref std::InputEvent) -> bool {
+		if (e.kind != blaze::EventKinds.Key and e.kind != blaze::EventKinds.Mouse)
+			return false;
+		out.kind = e.input;
+		out.code = e.code;
+		out.modifiers = e.modifiers;
+		out.x = e.kind == blaze::EventKinds.Mouse ? position >> 16 : 0;
+		out.y = e.kind == blaze::EventKinds.Mouse ? position & 0xFFFF : 0;
+		return true;
+	}
+}

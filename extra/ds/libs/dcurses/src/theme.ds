@@ -341,9 +341,10 @@ namespace dcurses {
 
 	namespace __internal {
 		// The theme's exact colors take the places of the screen's grays (232 to 255) in this program's
-		// palette. (More than 24 different ones: the nearest of the 256.)
-		sub use_theme(var video: i32) {
-			var slots: std::Vector<std::video::Rgb>;
+		// palette: slots has them, from 232 on (App gives them to its Backend). More than 24 different ones:
+		// the nearest of the 256.
+		sub theme_slots(var slots: ref std::Vector<std::video::Rgb>) {
+			slots.clear();
 			for (var i: u32 = 0; i < THEME_COLORS; i++) {
 				var c: u32 = g_theme.colors[i];
 				if ((c & EXACT) == 0) {
@@ -364,8 +365,6 @@ namespace dcurses {
 				}
 				g_colors[i] = cast<u8>(std::video::FIRST_GRAY + slot);
 			}
-			std::video::reset_palette(video);
-			std::video::set_palette(video, slots, cast<u8>(std::video::FIRST_GRAY));
 		}
 		sub nearest(var slots: const ref std::Vector<std::video::Rgb>, var want: const ref std::video::Rgb) -> u32 {
 			var best: u32 = 0;

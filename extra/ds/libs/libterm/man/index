@@ -1,0 +1,37 @@
+p	libterm	libterm.man		library	Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input
+a	term	libterm.man		library	Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input
+e	term::BACKGROUND	libterm.man	term::BACKGROUND	library	The terminal's background
+e	term::FOREGROUND	libterm.man	term::FOREGROUND	library	The terminal's text
+e	term::CURSOR	libterm.man	term::CURSOR	library	The cursor's color
+e	term::SCROLLBAR	libterm.man	term::SCROLLBAR	library	The color of the bar that says where in the history
+e	term::terminal_palette	libterm.man	term::terminal_palette	library	The terminal's 256 colors
+e	term::screen_palette	libterm.man	term::screen_palette	library	The screen's 256 colors
+e	term::argb_of	libterm.man	term::argb_of	library	One of the screen's colors as 0xFFRRGGBB
+e	term::FONT_SIZES	libterm.man	term::FONT_SIZES	library	How many sizes of the font
+e	term::DEFAULT_SIZE	libterm.man	term::DEFAULT_SIZE	library	The size a terminal starts with
+e	term::Fonts	libterm.man	term::Fonts	library	The text's fonts
+e	term::Fonts::load	libterm.man	term::Fonts::load	library	All three
+e	term::Fonts::font	libterm.man	term::Fonts::font	library	One of them
+e	term::Fonts::cell_width	libterm.man	term::Fonts::cell_width	library	A cell's width in that size
+e	term::Fonts::cell_height	libterm.man	term::Fonts::cell_height	library	A cell's height in that size
+e	term::HISTORY	libterm.man	term::HISTORY	library	The rows a session keeps above its screen
+e	term::Session	libterm.man	term::Session	library	A virtual console and the program started in it
+e	term::Session::start	libterm.man	term::Session::start	library	A console, and a program in it
+e	term::Session::close	libterm.man	term::Session::close	library	The console gone
+e	term::Session::wait_end	libterm.man	term::Session::wait_end	library	Its program's exit code
+e	term::Session::started	libterm.man	term::Session::started	library	Whether it has a console
+e	term::Session::changed	libterm.man	term::Session::changed	library	What changed since the last call
+e	term::Session::resize	libterm.man	term::Session::resize	library	Another size
+e	term::Session::update_title	libterm.man	term::Session::update_title	library	The title again, if another program is in front
+e	term::Session::frame	libterm.man	term::Session::frame	library	Whether a program's frame is shown
+e	term::Session::history	libterm.man	term::Session::history	library	The rows of history it has now
+e	term::Session::scroll_to	libterm.man	term::Session::scroll_to	library	Rows back into the history
+e	term::Session::send	libterm.man	term::Session::send	library	An input event for its programs
+e	term::file_name	libterm.man	term::file_name	library	The last part of a path
+e	term::draw_session	libterm.man	term::draw_session	library	A session's console in a window
+e	term::cell_of	libterm.man	term::cell_of	library	The cell under a point
+e	term::input_of	libterm.man	term::input_of	library	A window's key or mouse event as std::read_input gives it
+h	libterm	libterm.man	libterm	library	Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input
+h	Colors and fonts	libterm.man	colors-and-fonts	library	Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input
+h	Sessions	libterm.man	sessions	library	Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input
+h	Drawing and input	libterm.man	drawing-and-input	library	Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input

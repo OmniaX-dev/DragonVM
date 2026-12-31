@@ -1,0 +1,289 @@
+// dcurses-blaze: a dcurses App in a window of its own on Blaze, rather than on the screen or in a
+// terminal. Its cells are drawn in the Hack font (libterm: a GlyphGrid), the window's keys and mouse
+// are its input, the window's size its own (in cells), and its MenuBar is the window's menus in
+// Blaze's top bar. Everything else is the same program.
+//
+//     #import("dcurses-blaze")
+//     var window: dcurses::native::WindowBackend;
+//     window.set_title("Notes").set_size(100, 32);
+//     var app: dcurses::App;
+//     if (app.open_with(window) < 0 and app.open() < 0)     // no Blaze: the screen
+//         return 1;
+//     ref bar = app.root().add(std::new<dcurses::MenuBar>());
+//     ...                                                    // its menus
+//     window.use_menu_bar(bar);                              // in Blaze's top bar (hidden in the window)
+//     app.run();
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+#import("libterm")
+#import("dcurses")
+
+namespace dcurses::native {
+	const DEFAULT_COLUMNS: i32 = 100;
+	const DEFAULT_ROWS: i32 = 32;
+	const MIN_COLUMNS: u32 = 20;
+	const MIN_ROWS: u32 = 5;
+
+	// Whether a Blaze is running (the window can be made).
+	sub available() -> bool {
+		var probe: blaze::Connection;
+		if (probe.connect("probe") != std::Ok)
+			return false;
+		probe.close();
+		return true;
+	}
+
+	// A window on Blaze as an App's screen (App.open_with). Not copied; it outlives the App's open.
+	class WindowBackend ex dcurses::Backend {
+		priv var m_conn: blaze::Connection;
+		priv var m_window: blaze::Window;
+		priv var m_painter: gfx::Painter;
+		priv var m_font: gfx::Font;
+		priv var m_palette: std::Vector<u32>;			// the 256 colors (the screen's, a theme's from 232)
+		priv var m_title: std::String;
+		priv var m_app_id: std::String;
+		priv var m_icon: std::String;
+		priv var m_columns: i32 = DEFAULT_COLUMNS;		// what it asks for at first
+		priv var m_rows: i32 = DEFAULT_ROWS;
+		priv var m_size: u32 = term::DEFAULT_SIZE;		// hack 11, 13, 15
+		priv var m_cw: i32 = 8;
+		priv var m_ch: i32 = 16;
+		priv var m_cells: const u32* = null;			// the last ones shown
+		priv var m_shown_columns: i32 = 0;
+		priv var m_shown_rows: i32 = 0;
+		priv var m_queue: std::Vector<std::InputEvent>;
+		priv var m_close: bool = false;
+		priv var m_ended: bool = false;					// Blaze went away
+		priv var m_bar: dcurses::MenuBar* = null;		// its menus are the window's
+		priv var m_items: std::Vector<dcurses::MenuItem*>;	// a menu's id - 1
+		priv var m_menu_state: u32 = 0;					// what the items' marks and enabled were when sent
+
+		sub new() { m_title = "dcurses"; }
+		priv sub new(var o: const ref WindowBackend) { }
+
+		// Before App.open_with: the window's title (its program's name in the top bar too), its size in
+		// cells, the font (0: 11 pixels, 1: 13, 2: 15).
+		sub set_title(var title: const ref std::String) -> ref WindowBackend {
+			m_title = title;
+			if (m_window.valid())
+				m_window.set_title(title);
+			return *this;
+		}
+		sub set_size(var columns: i32, var rows: i32) -> ref WindowBackend {
+			m_columns = columns < cast<i32>(MIN_COLUMNS) ? cast<i32>(MIN_COLUMNS) : columns;
+			m_rows = rows < cast<i32>(MIN_ROWS) ? cast<i32>(MIN_ROWS) : rows;
+			return *this;
+		}
+		sub set_font_size(var size: u32) -> ref WindowBackend {
+			m_size = size < term::FONT_SIZES ? size : term::FONT_SIZES - 1;
+			return *this;
+		}
+		// The dock's entry it belongs to (a .app's id: /share/apps/<id>.app), the name Blaze knows it by.
+		sub set_app_id(var app_id: const ref std::String) -> ref WindowBackend {
+			m_app_id = app_id;
+			return *this;
+		}
+		readonly inline sub connection() -> const ref blaze::Connection { return m_conn; }
+		inline sub window() -> ref blaze::Window { return m_window; }
+		// A cell in pixels.
+		readonly inline sub cell_width() -> i32 { return m_cw; }
+		readonly inline sub cell_height() -> i32 { return m_ch; }
+
+		// ---- The menus ----
+		// bar's menus as the window's (the top bar shows them while it is focused); bar is hidden in it
+		// (its keys too: Alt+F and F10 then do nothing, the items' own keys still work).
+		sub use_menu_bar(var bar: ref dcurses::MenuBar) {
+			m_bar = &bar;
+			bar.set_visible(false);
+			this->send_menus();
+		}
+		// The menus again: their items' marks and enabled are sent by themselves when they change (each
+		// frame looks), new items aren't.
+		sub menus_changed() { this->send_menus(); }
+
+		priv sub item_state() -> u32 {
+			var state: u32 = 0;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				var item: dcurses::MenuItem* = m_items[i];
+				state = state * 31 + (item->enabled ? 1 : 0) + (item->checked ? 2 : 0) + (item->has_check ? 4 : 0);
+			}
+			return state;
+		}
+		priv sub send_menus() {
+			if (m_bar == null or not m_window.valid())
+				return;
+			m_items.clear();
+			var menu: blaze::Menu;
+			for (var m: u32 = 0; m < m_bar->menu_count(); m++) {
+				menu.menu(m_bar->menu_title(m));
+				ref items = m_bar->menu(m);
+				for (var i: u32 = 0; i < items.size(); i++) {
+					ref item = items.item(i);
+					if (item.separator) {
+						menu.separator();
+						continue;
+					}
+					m_items.push(&item);
+					var flags: u32 = 0;
+					if (item.has_check and item.checked)
+						flags |= blaze::MenuFlags.Checked;
+					if (not item.enabled)
+						flags |= blaze::MenuFlags.Disabled;
+					var label: std::String = item.text;
+					label.replaceFirst("&", "");
+					menu.item(m_items.size(), label, item.key.c_str(), flags);
+				}
+			}
+			m_window.set_menu(menu);
+			m_conn.flush();
+			m_menu_state = this->item_state();
+		}
+
+		// ---- dcurses::Backend ----
+		override sub start(var columns: ref i32, var rows: ref i32) -> i32 {
+			var r: i32 = m_font.load_named("hack", 11 + 2 * m_size);
+			if (r != std::Ok)
+				return r;
+			m_cw = cast<i32>(m_font.advance('M'));
+			m_ch = cast<i32>(m_font.line_height());
+			r = m_app_id.empty() ? m_conn.connect(m_title) : m_conn.connect(m_title, m_app_id);
+			if (r != std::Ok)
+				return r;
+			// (no bigger than the screen below the bar, nor than a console)
+			var most_columns: i32 = cast<i32>(m_conn.screen_width()) / m_cw - 1;
+			var most_rows: i32 = (cast<i32>(m_conn.screen_height()) - 56) / m_ch;
+			if (most_columns > cast<i32>(std::terminal::MaxColumns)) most_columns = cast<i32>(std::terminal::MaxColumns);
+			if (most_rows > cast<i32>(std::terminal::MaxRows)) most_rows = cast<i32>(std::terminal::MaxRows);
+			var c: i32 = m_columns < most_columns ? m_columns : most_columns;
+			var rw: i32 = m_rows < most_rows ? m_rows : most_rows;
+			r = m_window.create(m_conn, m_title, cast<u32>(c * m_cw), cast<u32>(rw * m_ch), blaze::WindowFlags.Resizable,
+				MIN_COLUMNS * cast<u32>(m_cw), MIN_ROWS * cast<u32>(m_ch));
+			if (r != std::Ok) {
+				m_conn.close();
+				return r;
+			}
+			term::screen_palette(m_palette);
+			m_close = false;
+			m_ended = false;
+			this->size(columns, rows);
+			return std::Ok;
+		}
+		override sub stop() {
+			m_window.destroy();
+			m_conn.close();
+			m_cells = null;
+			m_bar = null;
+			m_items.clear();
+			m_queue.clear();
+		}
+		override sub size(var columns: ref i32, var rows: ref i32) -> bool {
+			if (not m_window.valid())
+				return false;
+			columns = cast<i32>(m_window.width()) / m_cw;
+			rows = cast<i32>(m_window.height()) / m_ch;
+			if (columns < 1) columns = 1;
+			if (rows < 1) rows = 1;
+			return true;
+		}
+		override sub present(var cells: const u32*, var columns: i32, var rows: i32) {
+			m_cells = cells;
+			m_shown_columns = columns;
+			m_shown_rows = rows;
+			this->draw();
+			if (m_bar != null and this->item_state() != m_menu_state)
+				this->send_menus();
+		}
+		override sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8) {
+			term::screen_palette(m_palette);
+			for (var i: u32 = 0; i < colors.size() and cast<u32>(first) + i < 256; i++)
+				m_palette[cast<u32>(first) + i] = 0xFF000000 | (cast<u32>(colors[i].r) << 16) | (cast<u32>(colors[i].g) << 8) | cast<u32>(colors[i].b);
+		}
+		override sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32 {
+			if (not m_queue.empty()) {
+				out = m_queue[0];
+				m_queue.erase(0);
+				return std::Ok;
+			}
+			if (m_ended)
+				return std::FileErrors.BrokenPipe;
+			var e: blaze::Event;
+			var wait: i32 = wait_ms;
+			while (true) {
+				var r: i32 = m_conn.next(e, wait);
+				if (r != std::Ok) {
+					if (r == std::FileErrors.BrokenPipe) {
+						m_ended = true;
+						m_close = true;
+					}
+					return r == std::FileErrors.BrokenPipe ? std::SystemErrors.WouldBlock : r;
+				}
+				wait = 0;
+				if (this->translate(e, out))
+					return std::Ok;
+			}
+			return std::SystemErrors.WouldBlock;
+		}
+		override sub take_close() -> bool {
+			var c: bool = m_close;
+			m_close = false;
+			return c;
+		}
+
+		// ---- Inside ----
+		// A window's event as the App's input: false when it isn't one (or was dealt with here).
+		priv sub translate(var e: const ref blaze::Event, var out: ref std::InputEvent) -> bool {
+			if (e.kind == blaze::EventKinds.Configure) {
+				var columns: i32 = 0;
+				var rows: i32 = 0;
+				this->size(columns, rows);
+				if (columns != m_shown_columns or rows != m_shown_rows) {
+					out.kind = std::InputKinds.KeyPressed;
+					out.code = std::terminal::ResizeKey;
+					out.modifiers = 0;
+					out.x = 0;
+					out.y = 0;
+					return true;
+				}
+				this->draw();
+				return false;
+			}
+			if (e.kind == blaze::EventKinds.Close) {
+				m_close = true;
+				return false;
+			}
+			if (e.kind == blaze::EventKinds.Menu) {
+				if (e.tray == 0 and e.code >= 1 and e.code <= m_items.size()) {
+					var h: dcurses::Handler;
+					h.set(*m_items[e.code - 1], dcurses::MenuItem::run);
+					dcurses::app().post_handler(h);
+				}
+				return false;
+			}
+			if (e.kind == blaze::EventKinds.Key)
+				return e.input != std::InputKinds.KeyReleased and term::input_of(e, 0, out);	// (as std::read_input: no releases)
+			if (e.kind == blaze::EventKinds.Mouse) {
+				var position: u32 = 0;
+				var outside_ok: bool = e.input != std::InputKinds.MouseMoved and e.input != std::InputKinds.MouseWheel;
+				if (e.input == std::InputKinds.MouseMoved and e.code != 0)
+					outside_ok = true;				// (dragged: to the nearest cell)
+				if (not term::cell_of(e.x, e.y, 0, 0, m_cw, m_ch, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), outside_ok, position))
+					return false;
+				return term::input_of(e, position, out);
+			}
+			return false;
+		}
+		priv sub draw() {
+			if (m_cells == null or not m_window.valid())
+				return;
+			var surface: ref gfx::Surface = m_window.surface();
+			if (not surface.valid())
+				return;
+			// (what the cells don't cover, on the right and below: the first cell's background)
+			var bg: u32 = m_palette[(m_cells[0] >> 8) & 0xFF];
+			m_painter.begin(surface).clear(bg)
+				.text_grid(m_font, 0, 0, m_cells, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), cast<u32>(m_shown_columns * 4), m_palette);
+			m_window.present(m_painter);
+		}
+	}
+}

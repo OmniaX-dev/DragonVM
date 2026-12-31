@@ -2,7 +2,7 @@ name: terminal
 section: programs
 summary: The terminal on Blaze: shells and text programs in tabs and windows, resizable, with a history
 aliases: terminal-emulator, tabs
-see: blaze, terminal-config, wingsh, consoles, /dev/tty, std::terminal, font-hack
+see: blaze, terminal-config, wingsh, consoles, /dev/tty, std::terminal, font-hack, libterm, dcurses-terminal
 ---
 
 # Synopsis
@@ -48,3 +48,7 @@ Dragging the window's edge, or maximizing it, changes the console's columns and 
 # Limits
 
 16 consoles in the system: tabs and windows of every terminal together. The cells have the machine's 16 colors and the 256-color palette, a character each (Latin-1), no bold or underline: what a console has.
+
+# Inside
+
+What makes it a terminal is a library, [[libterm]] (since terminal 0.2.1): a console and its shell ([[term::Session]]), its cells drawn in the Hack font, the window's keys and mouse as the console's input. Another program can be a terminal the same way, or show one inside a dcurses program ([[dcurses::TerminalView]]).

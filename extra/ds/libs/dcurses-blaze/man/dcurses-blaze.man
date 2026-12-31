@@ -1,0 +1,199 @@
+name: dcurses-blaze
+section: library
+summary: dcurses programs in a window of their own on Blaze, their menus in its top bar
+aliases: dcurses::native
+see: dcurses, dcurses-backend, libterm, libblaze, blaze
+---
+
+# dcurses-blaze
+
+A dcurses program in a window of its own on Blaze, rather than on the screen or in a terminal: [[dcurses::native::WindowBackend]] is a [[dcurses::Backend]] for [[dcurses::App::open_with]]. Its cells are drawn in the Hack font ([[libterm]]: a GlyphGrid), the window's keys and mouse are its input, the window's size is its own, in cells (resized, the App lays itself out again), and its [[dcurses::MenuBar]] can be the window's menus in Blaze's top bar. Everything else is the same program: one that tries the window first and the screen if there is no Blaze runs anywhere. Its package (`arc -i dcurses-blaze`) has `/lib/dcurses-blaze.drl` and `.dlib`, and brings dcurses and libterm.
+
+```ds
+#import("dcurses-blaze")
+
+var window: dcurses::native::WindowBackend;
+window.set_title("Notes").set_size(100, 32);
+var app: dcurses::App;
+if (app.open_with(window) < 0 and app.open() < 0)     // no Blaze: the screen
+    return 1;
+ref bar = app.root().add(std::new<dcurses::MenuBar>());
+ref file = bar.add_menu("&File");
+file.add("Quit", "Ctrl+Q", app, dcurses::App::quit);
+window.use_menu_bar(bar);                              // in the top bar (only if the window is open)
+app.run();
+```
+
+The window's colors are the screen's 256, with the App's theme's exact ones in the places of the grays (232 to 255, [[dcurses-themes]]). Its close button quits the App, or does [[dcurses::App::on_close]]'s.
+
+@ dcurses::native::available: Whether Blaze runs
+
+```ds
+sub available() -> bool
+```
+
+Whether a window can be made (it connects, and closes again).
+
+@ dcurses::native::DEFAULT_COLUMNS: The window's width at first, in cells
+
+```ds
+const DEFAULT_COLUMNS: i32 = 100
+```
+
+@ dcurses::native::DEFAULT_ROWS: The window's height at first, in cells
+
+```ds
+const DEFAULT_ROWS: i32 = 32
+```
+
+@ dcurses::native::MIN_COLUMNS: The narrowest the window may be made
+
+```ds
+const MIN_COLUMNS: u32 = 20
+```
+
+@ dcurses::native::MIN_ROWS: The lowest the window may be made
+
+```ds
+const MIN_ROWS: u32 = 5
+```
+
+@ dcurses::native::WindowBackend: A window on Blaze as an App's screen
+
+```ds
+class WindowBackend ex dcurses::Backend {
+    sub new();
+};
+```
+
+For [[dcurses::App::open_with]]; it must outlive the App's open (a variable next to the App). Not copied. No larger than the screen below the top bar, nor than a console ([[std::terminal::MaxColumns]], `MaxRows`).
+
+@ dcurses::native::WindowBackend::set_title: The window's title
+
+```ds
+sub set_title(var title: const ref std::String) -> ref WindowBackend
+```
+
+Also the program's name in the top bar (the connection's, when it opens). Any time.
+
+@ dcurses::native::WindowBackend::set_size: The window's size at first, in cells
+
+```ds
+sub set_size(var columns: i32, var rows: i32) -> ref WindowBackend
+```
+
+Before `open_with`. [[dcurses::native::DEFAULT_COLUMNS]] x `DEFAULT_ROWS` if not given.
+
+@ dcurses::native::WindowBackend::set_font_size: The font
+
+```ds
+sub set_font_size(var size: u32) -> ref WindowBackend
+```
+
+Before `open_with`: 0 Hack at 11 pixels, 1 (the default) at 13, 2 at 15.
+
+@ dcurses::native::WindowBackend::set_app_id: The dock's entry it belongs to
+
+```ds
+sub set_app_id(var app_id: const ref std::String) -> ref WindowBackend
+```
+
+Before `open_with`: a `.app`'s id (`/share/apps/<id>.app`, [[blaze-apps]]), so the dock shows it as that one's.
+
+@ dcurses::native::WindowBackend::connection: Its connection to Blaze
+
+```ds
+readonly inline sub connection() -> const ref blaze::Connection
+```
+
+@ dcurses::native::WindowBackend::window: Its window
+
+```ds
+inline sub window() -> ref blaze::Window
+```
+
+To maximize it, for one ([[blaze::Window::set_state]]).
+
+@ dcurses::native::WindowBackend::cell_width: A cell's width, in pixels
+
+```ds
+readonly inline sub cell_width() -> i32
+```
+
+@ dcurses::native::WindowBackend::cell_height: A cell's height, in pixels
+
+```ds
+readonly inline sub cell_height() -> i32
+```
+
+@ dcurses::native::WindowBackend::use_menu_bar: A MenuBar's menus as the window's
+
+```ds
+sub use_menu_bar(var bar: ref dcurses::MenuBar)
+```
+
+After the App is open, with its menus added: the top bar shows them while the window is focused, and a choice there runs the item. The bar is hidden in the window, and its keys (F10, Alt with a letter) do nothing; the items' own keys still work. An item's mark and whether it is enabled are sent again by themselves when they change.
+
+@ dcurses::native::WindowBackend::menus_changed: The menus again
+
+```ds
+sub menus_changed()
+```
+
+After items were added to the bar's menus, or taken away.
+
+@ dcurses::native::WindowBackend::start: Backend::start, for a window
+
+```ds
+override sub start(var columns: ref i32, var rows: ref i32) -> i32
+```
+
+Loads the font, connects to Blaze and makes the window. Ok, or an error (`BrokenPipe`: no Blaze). Overrides [[dcurses::Backend::start]].
+
+@ dcurses::native::WindowBackend::stop: Backend::stop, for a window
+
+```ds
+override sub stop()
+```
+
+The window and the connection closed. Overrides [[dcurses::Backend::stop]].
+
+@ dcurses::native::WindowBackend::size: Backend::size, for a window
+
+```ds
+override sub size(var columns: ref i32, var rows: ref i32) -> bool
+```
+
+The cells that fit in the window. Overrides [[dcurses::Backend::size]].
+
+@ dcurses::native::WindowBackend::present: Backend::present, for a window
+
+```ds
+override sub present(var cells: const u32*, var columns: i32, var rows: i32)
+```
+
+Draws them and presents the window. Overrides [[dcurses::Backend::present]].
+
+@ dcurses::native::WindowBackend::set_palette: Backend::set_palette, for a window
+
+```ds
+override sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8)
+```
+
+Overrides [[dcurses::Backend::set_palette]].
+
+@ dcurses::native::WindowBackend::read_input: Backend::read_input, for a window
+
+```ds
+override sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32
+```
+
+The window's keys (no releases) and mouse, in cells; a new size as a [[std::terminal::ResizeKey]]; the menus' choices are run. Overrides [[dcurses::Backend::read_input]].
+
+@ dcurses::native::WindowBackend::take_close: Backend::take_close, for a window
+
+```ds
+override sub take_close() -> bool
+```
+
+Its close button was used, or Blaze went away. Overrides [[dcurses::Backend::take_close]].

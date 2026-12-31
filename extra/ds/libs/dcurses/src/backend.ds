@@ -1,0 +1,76 @@
+// Where an App's cells go, and where its keys and mouse come from: the screen (ScreenBackend: /dev/video,
+// the machine's or a terminal's console; App.open()), or a backend of another library's (dcurses-blaze:
+// a window on Blaze; App.open_with(backend)).
+#include(panel.ds)
+
+namespace dcurses {
+	abstract class Backend {
+		// Takes it: its size, in cells, into columns and rows. Ok, or an error.
+		pure sub start(var columns: ref i32, var rows: ref i32) -> i32;
+		// Gives it back (the App's cells aren't shown any more).
+		pure sub stop();
+		// Its size now, in cells (after a ResizeKey: it said it changed). false: it can't say.
+		pure sub size(var columns: ref i32, var rows: ref i32) -> bool;
+		// The App's cells, columns x rows (each the character << 24 | foreground << 16 | background << 8):
+		// to show now, or as soon as it can (they stay where they are until the next present or stop).
+		pure sub present(var cells: const u32*, var columns: i32, var rows: i32);
+		// The palette as it is at first, then colors from palette number first on (a theme's exact colors).
+		pure sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8);
+		// The next event (std::read_input's), waiting at most wait_ms (-1: until there is one). Ok, or an
+		// error (WouldBlock: none came). A KeyPressed of std::terminal::ResizeKey: another size (size()).
+		pure sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32;
+		// Asked to close (a window's close button): once, then false again.
+		virt sub take_close() -> bool { return false; }
+	}
+
+	// The screen: /dev/video, which is the console's when the program runs in a terminal.
+	class ScreenBackend ex Backend {
+		priv var m_video: i32 = -1;
+		priv var m_cells: u32* = null;					// the last frame shown (to take it away at the end)
+
+		override sub start(var columns: ref i32, var rows: ref i32) -> i32 {
+			m_video = std::fs::open("/dev/video", std::fs::OpenMode.Read);
+			if (m_video < 0)
+				return m_video;
+			if (not this->size(columns, rows)) {
+				std::fs::close(m_video);
+				m_video = -1;
+				return std::SystemErrors.InvalidArgument;		// (no screen to show cells on)
+			}
+			return std::Ok;
+		}
+		override sub stop() {
+			if (m_cells != null) {
+				var gone: std::video::Frame = { cast<u32>(m_cells), 0, 0 };
+				std::video::present_frame(m_video, gone);
+				std::video::reset_palette(m_video);
+				m_cells = null;
+			}
+			if (m_video >= 0)
+				std::fs::close(m_video);
+			m_video = -1;
+		}
+		override sub size(var columns: ref i32, var rows: ref i32) -> bool {
+			var info: std::video::Info;
+			if (m_video < 0 or std::video::get_info(m_video, info) < 0 or info.columns == 0 or info.rows == 0)
+				return false;
+			columns = cast<i32>(info.columns);
+			rows = cast<i32>(info.rows);
+			return true;
+		}
+		override sub present(var cells: const u32*, var columns: i32, var rows: i32) {
+			if (m_cells != null and m_cells != cells) {
+				var gone: std::video::Frame = { cast<u32>(m_cells), 0, 0 };	// (the old size's: not any more)
+				std::video::present_frame(m_video, gone);
+			}
+			m_cells = cast<u32*>(cells);
+			var frame: std::video::Frame = { cast<u32>(cells), cast<u32>(columns * rows * 4), 0 };
+			std::video::present_frame(m_video, frame);
+		}
+		override sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8) {
+			std::video::reset_palette(m_video);
+			std::video::set_palette(m_video, colors, first);
+		}
+		override sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32 { return std::read_input(out, wait_ms); }
+	}
+}

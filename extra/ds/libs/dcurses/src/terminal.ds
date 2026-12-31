@@ -1,0 +1,274 @@
+// TerminalView: a terminal in a panel. A virtual console (std::terminal, kernel 0.16.0) the size of the
+// widget, a program started in it, and its screen shown in the widget's cells (on the screen, in a
+// terminal, or in dcurses-blaze's window: the same). While it has the keyboard its program gets the keys
+// (but those the App binds: they still do what they do), and the mouse over it.
+//
+//     ref out = panel.add(std::new<dcurses::TerminalView>());
+//     out.on_exit(editor, Editor::program_ended);           // out.exit_code()
+//     out.start("/bin/wingsh", args);
+#include(app.ds)
+
+namespace dcurses {
+	const TERMINAL_HISTORY: u32 = 500;			// rows kept above the screen
+	const TERMINAL_POLL_MS: u32 = 40;			// how often it looks at the console
+
+	class TerminalView ex Widget {
+		priv var m_master: i32 = -1;
+		priv var m_view: std::ipc::SharedMemory;
+		priv var m_screen: std::terminal::Screen* = null;
+		priv var m_pid: i32 = -1;
+		priv var m_code: i32 = 0;
+		priv var m_ended: bool = false;
+		priv var m_timer: u32 = 0;
+		priv var m_scroll: u32 = 0;				// rows back in the history
+		priv var m_passed: bool = false;		// the last key was the App's: its character isn't sent
+		priv var m_pass: bool = true;
+		priv var m_on_exit: Handler;
+		priv var m_colors: u8[256];				// the programs' colors as the App's (their own palette, its grays)
+		priv var m_palette_at: u32 = 0;			// the palette they were made from
+		priv var m_title: std::String;
+
+		sub new() { }
+		sub del() { this->close(); }
+
+		// program with args in a new console the widget's size (the one before is closed first): Ok, or
+		// an error. Its screen stays when it ends, until the next start or close.
+		sub start(var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32 {
+			this->close();
+			var columns: u32 = 0;
+			var rows: u32 = 0;
+			this->console_size(columns, rows);
+			var tty: i32 = -1;
+			var r: i32 = std::terminal::create(columns, rows, m_master, tty, m_view, TERMINAL_HISTORY, std::terminal::MaxColumns, std::terminal::MaxRows);
+			if (r != std::Ok) {
+				m_master = -1;
+				return r;
+			}
+			m_screen = std::terminal::screen_of(m_view);
+			var io: std::Stdio = { tty, tty, tty };
+			m_pid = std::spawn(program, args, io, true);
+			std::fs::close(tty);
+			if (m_pid < 0) {
+				r = m_pid;
+				m_pid = -1;
+				this->close();
+				return r;
+			}
+			m_ended = false;
+			m_code = 0;
+			m_scroll = 0;
+			m_palette_at = 0xFFFFFFFF;
+			m_title = program;
+			if (m_timer == 0 and __internal::g_app != null)
+				m_timer = app().every(TERMINAL_POLL_MS, *this, TerminalView::poll);
+			this->invalidate();
+			return std::Ok;
+		}
+		// The console gone, its program ended (killed if it still runs): nothing is shown.
+		sub close() {
+			this->stop();
+			if (m_master >= 0)
+				std::fs::close(m_master);
+			m_master = -1;
+			m_view.close();
+			m_screen = null;
+			if (m_timer != 0 and __internal::g_app != null)
+				app().stop_timer(m_timer);
+			m_timer = 0;
+			this->invalidate();
+		}
+		// Its program ended (killed), the screen still there.
+		sub stop() {
+			if (m_pid > 0) {
+				if (not m_ended)
+					std::kill(cast<u32>(m_pid));
+				var c: i32 = 0;
+				std::wait(m_pid, c);
+				m_code = c;
+			}
+			m_pid = -1;
+		}
+		readonly inline sub running() -> bool { return m_screen != null and not m_ended; }
+		// Once it ended: the code its program ended with.
+		readonly inline sub exit_code() -> i32 { return m_code; }
+		readonly inline sub program() -> const ref std::String { return m_title; }
+		// The keys the App binds (bind, a menu's) do what they do while it has the keyboard (true, at
+		// first), or go to its program too.
+		sub pass_bound_keys(var pass: bool) { m_pass = pass; }
+		// Text for its programs, as if typed.
+		sub type(var text: const ref std::String) {
+			for (var i: u32 = 0; i < text.len(); i++)
+				this->send(std::InputKinds.Text, cast<u32>(text[i]), 0, 0);
+		}
+		// What is done when no program is left in it (its program and those it started ended).
+		template(T) { sub on_exit(var target: ref T, var handler: sub(ref T)) { m_on_exit.set(target, handler); } }
+		template(T) { sub on_exit(var target: ref T, var handler: sub(T*)) { m_on_exit.set(target, handler); } }
+
+		// ---- The console ----
+		priv sub console_size(var columns: ref u32, var rows: ref u32) {
+			var w: i32 = m_area.w < 2 ? 80 : m_area.w;
+			var h: i32 = m_area.h < 2 ? 24 : m_area.h;
+			columns = cast<u32>(w) > std::terminal::MaxColumns ? std::terminal::MaxColumns : cast<u32>(w);
+			rows = cast<u32>(h) > std::terminal::MaxRows ? std::terminal::MaxRows : cast<u32>(h);
+		}
+		priv sub send(var kind: u32, var code: u32, var modifiers: u32, var position: u32) {
+			if (m_master >= 0 and not m_ended)
+				std::terminal::send_input(m_master, (code & 0xFFFF) | ((modifiers & 0x7FF) << 16) | (kind << 27), position);
+		}
+		priv sub poll() {
+			if (m_master < 0)
+				return;
+			var r: i32 = std::terminal::changed(m_master);
+			if (r == 1)
+				this->invalidate();
+			if (r == std::FileErrors.BrokenPipe and not m_ended) {
+				m_ended = true;
+				if (m_pid > 0) {
+					var c: i32 = 0;
+					std::wait(m_pid, c);
+					m_code = c;
+					m_pid = -1;
+				}
+				if (m_timer != 0)
+					app().stop_timer(m_timer);
+				m_timer = 0;
+				this->invalidate();
+				var h: Handler = m_on_exit;
+				h.call();
+			}
+		}
+		readonly inline sub frame() -> bool { return m_screen != null and (m_screen->flags & std::terminal::ScreenFlags.Frame) != 0; }
+
+		// The programs' colors as the App's: their numbers, but 232 to 255 (the App's theme has those)
+		// as the nearest of the cube; with a palette of their own (a dcurses program's theme), the nearest
+		// of the cube to each.
+		priv sub make_colors() {
+			var own: u32 = m_screen->palette;
+			if (own == m_palette_at)
+				return;
+			m_palette_at = own;
+			var colors: const u32* = cast<const u32*>(own);
+			for (var i: u32 = 0; i < 256; i++) {
+				var r: u32 = 0;
+				var g: u32 = 0;
+				var b: u32 = 0;
+				if (own != 0) {
+					r = (colors[i] >> 16) & 0xFF;
+					g = (colors[i] >> 8) & 0xFF;
+					b = colors[i] & 0xFF;
+				}
+				else if (i >= std::video::FIRST_GRAY) {
+					var c: std::video::Rgb = std::video::default_color(cast<u8>(i));
+					r = c.r;
+					g = c.g;
+					b = c.b;
+				}
+				else {
+					m_colors[i] = cast<u8>(i);
+					continue;
+				}
+				if (own != 0 and i < 16 and std::video::default_color(cast<u8>(i)).r == r and std::video::default_color(cast<u8>(i)).g == g and std::video::default_color(cast<u8>(i)).b == b) {
+					m_colors[i] = cast<u8>(i);
+					continue;
+				}
+				m_colors[i] = cast<u8>(std::video::FIRST_CUBE_COLOR + std::video::cube_step(r) * 36 + std::video::cube_step(g) * 6 + std::video::cube_step(b));
+			}
+		}
+
+		// ---- Widget ----
+		override sub can_focus() -> bool { return true; }
+		override sub wanted_height(var width: i32) -> i32 { return -1; }	// (all there is)
+		override sub layout() {
+			if (m_master < 0 or m_ended)
+				return;
+			var columns: u32 = 0;
+			var rows: u32 = 0;
+			this->console_size(columns, rows);
+			if (columns >= 2 and rows >= 2 and (columns != m_screen->columns or rows != m_screen->rows))
+				std::terminal::resize(m_master, columns, rows);
+		}
+		override sub on_input(var e: const ref std::InputEvent) -> bool {
+			if (m_screen == null)
+				return false;
+			if (e.kind == std::InputKinds.KeyPressed) {
+				m_passed = false;
+				if (m_pass and app().is_bound(e)) {
+					// (a key that types, without Ctrl or Alt, is followed by its character: not sent either)
+					m_passed = not e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt) and e.code >= ' ' and e.code < 0x7F;
+					return false;
+				}
+			}
+			else if (e.kind == std::InputKinds.Text and m_passed) {
+				m_passed = false;
+				return true;					// (the bound key's character: nobody's)
+			}
+			if (m_ended)
+				return e.kind == std::InputKinds.Text;
+			if (m_scroll > 0) {
+				m_scroll = 0;					// (typing: back to the screen)
+				this->invalidate();
+			}
+			this->send(e.kind, e.code, e.modifiers, 0);
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (m_screen == null)
+				return false;
+			if (e.kind == MouseKinds.Pressed)
+				this->focus();
+			if (e.kind == MouseKinds.Wheel and not this->frame()) {
+				var most: i32 = cast<i32>(m_screen->history);
+				var s: i32 = cast<i32>(m_scroll) + e.steps * 3;
+				s = s < 0 ? 0 : (s > most ? most : s);
+				if (cast<u32>(s) != m_scroll) {
+					m_scroll = cast<u32>(s);
+					this->invalidate();
+				}
+				return true;
+			}
+			var x: i32 = e.x < 0 ? 0 : (e.x >= cast<i32>(m_screen->columns) ? cast<i32>(m_screen->columns) - 1 : e.x);
+			var y: i32 = e.y < 0 ? 0 : (e.y >= cast<i32>(m_screen->rows) ? cast<i32>(m_screen->rows) - 1 : e.y);
+			var position: u32 = (cast<u32>(x) << 16) | cast<u32>(y);
+			switch (e.kind) {
+				is MouseKinds.Pressed { this->send(std::InputKinds.MousePressed, e.button, e.modifiers, position); }
+				is MouseKinds.Released { this->send(std::InputKinds.MouseReleased, e.button, e.modifiers, position); }
+				is MouseKinds.Dragged { this->send(std::InputKinds.MouseMoved, 1, e.modifiers, position); }
+				is MouseKinds.Moved { this->send(std::InputKinds.MouseMoved, 0, e.modifiers, position); }
+				is MouseKinds.Wheel { this->send(std::InputKinds.MouseWheel, cast<u32>(e.steps) & 0xFFFF, e.modifiers, position); }
+				else { }
+			}
+			return true;
+		}
+		override sub draw(var canvas: ref Canvas) {
+			if (m_screen == null) {
+				canvas.fill(0, 0, m_area.w, m_area.h, 0);
+				return;
+			}
+			this->make_colors();
+			var sc: std::terminal::Screen* = m_screen;
+			var cells: const u32* = cast<const u32*>(sc->cells);
+			var stride: u32 = sc->pitch / 4;
+			var frame: bool = this->frame();
+			var ring: u32 = frame ? sc->shown_rows : sc->ring_rows;
+			var shown: u32 = frame ? sc->shown_rows : sc->rows;
+			var back: u32 = frame ? 0 : (m_scroll <= sc->history ? m_scroll : sc->history);
+			var first: u32 = (sc->first_row + ring - back) % ring;
+			canvas.fill(0, 0, m_area.w, m_area.h, 0);
+			for (var y: u32 = 0; y < shown and cast<i32>(y) < m_area.h; y++) {
+				var row: const u32* = cells + ((first + y) % ring) * stride;
+				for (var x: u32 = 0; x < sc->columns and cast<i32>(x) < m_area.w; x++) {
+					var cell: u32 = row[x];
+					var c: u8 = cast<u8>(cell >> 24);
+					canvas.put(cast<i32>(x), cast<i32>(y), c == 0 ? ' ' : c, m_colors[(cell >> 16) & 0xFF], m_colors[(cell >> 8) & 0xFF]);
+				}
+			}
+			// The cursor: its cell the other way round, while it has the keyboard.
+			var row_on: u32 = sc->cursor_y + back;
+			if (not frame and not m_ended and sc->cursor_shown != 0 and this->has_focus() and row_on < shown and sc->cursor_x < sc->columns) {
+				var cell: u32 = cells[((sc->first_row + sc->cursor_y) % ring) * stride + sc->cursor_x];
+				var c: u8 = cast<u8>(cell >> 24);
+				canvas.put(cast<i32>(sc->cursor_x), cast<i32>(row_on), c == 0 ? ' ' : c, m_colors[(cell >> 8) & 0xFF], m_colors[(cell >> 16) & 0xFF]);
+			}
+		}
+	}
+}

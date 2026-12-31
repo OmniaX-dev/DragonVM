@@ -1,0 +1,166 @@
+name: dcurses-terminal
+section: library
+summary: dcurses: TerminalView, a terminal in a panel: a program in a virtual console, its screen in the widget
+see: dcurses, dcurses-own, std::terminal, terminal
+---
+
+# TerminalView
+
+A terminal inside a dcurses program: a virtual console ([[std::terminal]], kernel 0.16.0) the size of the widget, a program started in it, and its screen shown in the widget's cells. It works wherever the App does: in text mode, in a [[terminal]]'s window, in a window of its own ([[dcurses-blaze]]). While it has the keyboard its program gets the keys, except the ones the App binds (its menus' too), which still do what they do; the mouse over it goes to its program too, and the wheel goes back through the history (500 rows), unless the program shows a frame of its own.
+
+```ds
+ref out = panel.add(std::new<dcurses::TerminalView>());
+out.set_height(dcurses::fixed(10));
+out.on_exit(editor, Editor::program_ended);      // out.exit_code()
+var args: std::Vector<std::String>;
+out.start("/bin/wingsh", args);
+```
+
+The console takes the widget's size, again whenever that changes (its programs get a [[std::terminal::ResizeKey]]). Its colors are its programs': the numbers of the screen's palette, but 232 to 255 (the App's theme has those places) are the nearest of the color cube; a palette of their own (a dcurses program's theme) the nearest of the cube too.
+
+@ dcurses::TerminalView: A terminal in a panel
+
+```ds
+class TerminalView ex Widget {
+    sub new();
+};
+```
+
+Black until `start`. All the room there is, by default.
+
+@ dcurses::TerminalView::start: A program in a new console
+
+```ds
+sub start(var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32
+```
+
+The console before is closed first. The program is in the console's foreground, with it as its stdin, stdout and stderr. Ok, or an error. When it ends its screen stays, until the next `start` or `close`.
+
+@ dcurses::TerminalView::close: The console gone
+
+```ds
+sub close()
+```
+
+Its program is ended (killed, if it still runs) and nothing is shown.
+
+@ dcurses::TerminalView::stop: Its program ended
+
+```ds
+sub stop()
+```
+
+Killed, and waited for. The screen stays.
+
+@ dcurses::TerminalView::running: Whether its program runs
+
+```ds
+readonly inline sub running() -> bool
+```
+
+@ dcurses::TerminalView::exit_code: The code its program ended with
+
+```ds
+readonly inline sub exit_code() -> i32
+```
+
+Once it ended.
+
+@ dcurses::TerminalView::program: The program it started
+
+```ds
+readonly inline sub program() -> const ref std::String
+```
+
+@ dcurses::TerminalView::pass_bound_keys: Whether the App's keys still work over it
+
+```ds
+sub pass_bound_keys(var pass: bool)
+```
+
+`true` (at first): a key the App binds ([[dcurses::App::is_bound]]) does what it does while the widget has the keyboard. `false`: every key goes to its programs.
+
+@ dcurses::TerminalView::type: Text for its programs, as if typed
+
+```ds
+sub type(var text: const ref std::String)
+```
+
+@ dcurses::TerminalView::on_exit: What is done when no program is left in it
+
+```ds
+sub on_exit(var target: ref T, var handler: sub(ref T))
+sub on_exit(var target: ref T, var handler: sub(T*))
+```
+
+When its program and those it started have ended. [[dcurses::TerminalView::exit_code]] says how.
+
+@ dcurses::TerminalView::frame: Whether its program shows a frame
+
+```ds
+readonly inline sub frame() -> bool
+```
+
+A dcurses program's, top's: no history then.
+
+@ dcurses::TERMINAL_HISTORY: The rows it keeps above the screen
+
+```ds
+const TERMINAL_HISTORY: u32 = 500
+```
+
+@ dcurses::TERMINAL_POLL_MS: How often it looks at the console
+
+```ds
+const TERMINAL_POLL_MS: u32 = 40
+```
+
+In ms: a timer of the App's.
+
+@ dcurses::TerminalView::can_focus: Widget::can_focus, for a TerminalView
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[dcurses::Widget::can_focus]].
+
+@ dcurses::TerminalView::wanted_height: Widget::wanted_height, for a TerminalView
+
+```ds
+override sub wanted_height(var width: i32) -> i32
+```
+
+All there is. Overrides [[dcurses::Widget::wanted_height]].
+
+@ dcurses::TerminalView::layout: Widget::layout, for a TerminalView
+
+```ds
+override sub layout()
+```
+
+The console its new size. Overrides [[dcurses::Widget::layout]].
+
+@ dcurses::TerminalView::on_input: Widget::on_input, for a TerminalView
+
+```ds
+override sub on_input(var e: const ref std::InputEvent) -> bool
+```
+
+The keys and characters to its programs. Overrides [[dcurses::Widget::on_input]].
+
+@ dcurses::TerminalView::on_mouse: Widget::on_mouse, for a TerminalView
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[dcurses::Widget::on_mouse]].
+
+@ dcurses::TerminalView::draw: Widget::draw, for a TerminalView
+
+```ds
+override sub draw(var canvas: ref Canvas)
+```
+
+Overrides [[dcurses::Widget::draw]].

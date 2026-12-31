@@ -133,6 +133,8 @@ namespace dcurses {
 			this->add_item("", "", h).separator = true;
 		}
 		readonly inline sub size() -> u32 { return m_items.size(); }
+		// Its item i (0 to size() - 1: a separator too).
+		inline sub item(var i: u32) -> ref MenuItem { return *m_items[i].get(); }
 		// Opens it at a place of the screen, and does what is chosen (a menu for the right button of the mouse).
 		sub open_at(var x: i32, var y: i32) -> bool {
 			var r: i32 = this->show(x, y, null);
@@ -184,8 +186,15 @@ namespace dcurses {
 		}
 		// Something to read, at the right end.
 		sub set_text(var text: const ref std::String) { m_text = text; this->invalidate(); }
-		// Until one of them is chosen, or it is closed.
+		// Its menus (another library shows them elsewhere: dcurses-blaze, in Blaze's top bar): how many,
+		// one's title (without the &), one.
+		readonly inline sub menu_count() -> u32 { return m_entries.size(); }
+		readonly sub menu_title(var i: u32) -> std::String { return m_entries[i]->text.c_str(); }
+		inline sub menu(var i: u32) -> ref Menu { return m_entries[i]->menu; }
+		// Until one of them is chosen, or it is closed. (Hidden: not, nor do its keys.)
 		sub open(var i: i32) {
+			if (not m_visible)
+				return;
 			while (i >= 0) {
 				m_open = i;
 				m_next = -1;

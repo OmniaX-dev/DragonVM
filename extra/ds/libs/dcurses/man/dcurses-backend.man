@@ -1,0 +1,141 @@
+name: dcurses-backend
+section: library
+summary: dcurses: where an App's cells go and its input comes from (Backend, ScreenBackend), App.open_with
+see: dcurses, dcurses-blaze, dcurses-terminal
+---
+
+# Backends
+
+An App draws its widgets in cells, the console's format (the character, the foreground and the background, each a byte), and gets std::read_input's events. Where the cells go and where the events come from is its backend. [[dcurses::App::open]] uses the screen, a [[dcurses::ScreenBackend]]: `/dev/video`, which is the machine's text mode, or the console of the terminal the program runs in. [[dcurses::App::open_with]] takes any other one: [[dcurses-blaze]] has [[dcurses::native::WindowBackend]], a window of its own on Blaze, with its menus in the top bar. The program is the same on both.
+
+```ds
+var window: dcurses::native::WindowBackend;
+window.set_title("Notes").set_size(100, 32);
+var app: dcurses::App;
+if (app.open_with(window) < 0 and app.open() < 0)    // no Blaze: the screen
+    return 1;
+```
+
+A backend of your own is a class that overrides [[dcurses::Backend]]'s subs.
+
+@ dcurses::Backend: Where an App's cells go, and its input comes from
+
+```ds
+abstract class Backend {
+};
+```
+
+What [[dcurses::App::open_with]] takes: the App calls `start` when it opens, `present` with each frame, `read_input` for its events, `set_palette` with its theme's colors, `stop` when it shuts down.
+
+@ dcurses::Backend::start: Takes it
+
+```ds
+pure sub start(var columns: ref i32, var rows: ref i32) -> i32
+```
+
+Its size, in cells, into `columns` and `rows`. Ok, or an error.
+
+@ dcurses::Backend::stop: Gives it back
+
+```ds
+pure sub stop()
+```
+
+The App's cells aren't shown any more.
+
+@ dcurses::Backend::size: Its size now, in cells
+
+```ds
+pure sub size(var columns: ref i32, var rows: ref i32) -> bool
+```
+
+Asked after a `KeyPressed` of [[std::terminal::ResizeKey]] (see `read_input`). `false`: it can't say.
+
+@ dcurses::Backend::present: The App's cells
+
+```ds
+pure sub present(var cells: const u32*, var columns: i32, var rows: i32)
+```
+
+`columns` x `rows` cells, each `character << 24 | foreground << 16 | background << 8`: to show now, or as soon as it can. They stay where they are until the next `present` or `stop`.
+
+@ dcurses::Backend::set_palette: The palette, with a theme's colors
+
+```ds
+pure sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8)
+```
+
+The palette as it is at first, then `colors` from the palette's number `first` on: a theme's exact colors take the places of the grays (232 to 255, [[dcurses-themes]]).
+
+@ dcurses::Backend::read_input: The next event
+
+```ds
+pure sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32
+```
+
+As [[std::read_input]]'s (presses and characters, the mouse in cells; no key releases), waiting at most `wait_ms` (-1: until there is one). Ok, or an error (`WouldBlock`: none came). A `KeyPressed` of [[std::terminal::ResizeKey]]: its size changed, and the App asks `size()` and lays everything out again.
+
+@ dcurses::Backend::take_close: Whether it was asked to close
+
+```ds
+virt sub take_close() -> bool
+```
+
+A window's close button: `true` once, then `false` again. The App asks after each round of events, and quits (or does [[dcurses::App::on_close]]'s). `false` by default.
+
+@ dcurses::ScreenBackend: The screen
+
+```ds
+class ScreenBackend ex Backend {
+};
+```
+
+`/dev/video` ([[std::video]]): the machine's text mode, or the console of the terminal the program runs in. What [[dcurses::App::open]] uses.
+
+@ dcurses::ScreenBackend::start: Backend::start, for the screen
+
+```ds
+override sub start(var columns: ref i32, var rows: ref i32) -> i32
+```
+
+Opens `/dev/video`; its size is the screen's. Overrides [[dcurses::Backend::start]].
+
+@ dcurses::ScreenBackend::stop: Backend::stop, for the screen
+
+```ds
+override sub stop()
+```
+
+An empty frame, the palette as it was, `/dev/video` closed. Overrides [[dcurses::Backend::stop]].
+
+@ dcurses::ScreenBackend::size: Backend::size, for the screen
+
+```ds
+override sub size(var columns: ref i32, var rows: ref i32) -> bool
+```
+
+Overrides [[dcurses::Backend::size]].
+
+@ dcurses::ScreenBackend::present: Backend::present, for the screen
+
+```ds
+override sub present(var cells: const u32*, var columns: i32, var rows: i32)
+```
+
+[[std::video::present_frame]]. Overrides [[dcurses::Backend::present]].
+
+@ dcurses::ScreenBackend::set_palette: Backend::set_palette, for the screen
+
+```ds
+override sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8)
+```
+
+Overrides [[dcurses::Backend::set_palette]].
+
+@ dcurses::ScreenBackend::read_input: Backend::read_input, for the screen
+
+```ds
+override sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32
+```
+
+[[std::read_input]]. Overrides [[dcurses::Backend::read_input]].

@@ -6,7 +6,7 @@
 //     ref ok = app.root().add(std::new<dcurses::Button>("OK"));
 //     ok.on_click(app, dcurses::App::quit);
 //     app.run();
-#include(panel.ds)
+#include(backend.ds)
 
 namespace dcurses {
 	// A window over the others: it has a border, a title and a shadow, and the mouse can move it. App.show shows
@@ -140,7 +140,10 @@ namespace dcurses {
 	}
 
 	class App {
-		priv var m_video: i32 = -1;
+		priv var m_screen: ScreenBackend;
+		priv var m_backend: Backend* = null;					// (open: m_screen)
+		priv var m_on_close: Handler;
+		priv var m_has_on_close: bool = false;
 		priv var m_cells: u32* = null;
 		priv var m_width: i32 = 0;
 		priv var m_height: i32 = 0;
@@ -162,20 +165,25 @@ namespace dcurses {
 		sub del() { this->shutdown(); }
 
 		// Takes the screen, with the user's theme. 0, or an error.
-		sub open() -> i32 {
-			m_video = std::fs::open("/dev/video", std::fs::OpenMode.Read);
-			if (m_video < 0)
-				return m_video;
-			var info: std::video::Info;
-			var r: i32 = std::video::get_info(m_video, info);
+		sub open() -> i32 { return this->open_with(m_screen); }
+		// The same with another backend (dcurses-blaze's window: dcurses::native): kept until shutdown.
+		sub open_with(var backend: ref Backend) -> i32 {
+			this->shutdown();
+			var columns: i32 = 0;
+			var rows: i32 = 0;
+			var r: i32 = backend.start(columns, rows);
 			if (r < 0)
 				return r;
-			m_width = cast<i32>(info.columns);
-			m_height = cast<i32>(info.rows);
-			m_cells = cast<u32*>(std::malloc(info.columns * info.rows * 4));
-			if (m_cells == null)
+			m_backend = &backend;
+			m_width = columns;
+			m_height = rows;
+			m_cells = cast<u32*>(std::malloc(cast<u32>(columns * rows * 4)));
+			if (m_cells == null) {
+				backend.stop();
+				m_backend = null;
 				return std::SystemErrors.NoMemory;
-			std::memset(m_cells, 0, info.columns * info.rows * 4);
+			}
+			std::memset(m_cells, 0, cast<u32>(columns * rows * 4));
 			__internal::g_app = this;
 			var wanted: std::String = __internal::user_theme();
 			if (not wanted.empty())
@@ -186,37 +194,31 @@ namespace dcurses {
 		// The screen is another size (a terminal's console was resized: kernel 0.16.0): everything is laid
 		// out again for it, and drawn.
 		priv sub resized() {
-			var info: std::video::Info;
-			if (std::video::get_info(m_video, info) < 0 or info.columns == 0 or info.rows == 0)
+			var columns: i32 = 0;
+			var rows: i32 = 0;
+			if (m_backend == null or not m_backend->size(columns, rows) or columns <= 0 or rows <= 0)
 				return;
-			if (cast<i32>(info.columns) == m_width and cast<i32>(info.rows) == m_height)
+			if (columns == m_width and rows == m_height)
 				return;
-			var cells: u32* = cast<u32*>(std::malloc(info.columns * info.rows * 4));
+			var cells: u32* = cast<u32*>(std::malloc(cast<u32>(columns * rows * 4)));
 			if (cells == null)
 				return;
-			std::memset(cells, 0, info.columns * info.rows * 4);
-			if (m_cells != null) {
-				var gone: std::video::Frame = { cast<u32>(m_cells), 0, 0 };
-				std::video::present_frame(m_video, gone);
+			std::memset(cells, 0, cast<u32>(columns * rows * 4));
+			if (m_cells != null)
 				std::free(m_cells);
-			}
 			m_cells = cells;
-			m_width = cast<i32>(info.columns);
-			m_height = cast<i32>(info.rows);
+			m_width = columns;
+			m_height = rows;
 			this->redraw();
 		}
 		// Gives the screen back. (Also when the App's scope ends.)
 		sub shutdown() {
-			if (m_cells != null) {
-				var gone: std::video::Frame = { cast<u32>(m_cells), 0, 0 };
-				std::video::present_frame(m_video, gone);
-				std::video::reset_palette(m_video);
+			if (m_backend != null)
+				m_backend->stop();
+			m_backend = null;
+			if (m_cells != null)
 				std::free(m_cells);
-				m_cells = null;
-			}
-			if (m_video >= 0)
-				std::fs::close(m_video);
-			m_video = -1;
+			m_cells = null;
 			if (__internal::g_app == this)
 				__internal::g_app = null;
 		}
@@ -235,9 +237,23 @@ namespace dcurses {
 		}
 		// After changing theme() itself.
 		sub theme_changed() {
-			__internal::use_theme(m_video);
+			var slots: std::Vector<std::video::Rgb>;
+			__internal::theme_slots(slots);
+			if (m_backend != null)
+				m_backend->set_palette(slots, cast<u8>(std::video::FIRST_GRAY));
 			this->redraw();
 		}
+		// What its backend's close (a window's close button) does: quit() unless this is set.
+		template(T) { sub on_close(var target: ref T, var handler: sub(ref T)) {
+			m_on_close.set(target, handler);
+			m_has_on_close = true;
+		} }
+		template(T) { sub on_close(var target: ref T, var handler: sub(T*)) {
+			m_on_close.set(target, handler);
+			m_has_on_close = true;
+		} }
+		// The backend it shows on (null: it isn't open).
+		inline sub backend() -> Backend* { return m_backend; }
 		sub redraw() {
 			m_all = true;
 			__internal::g_layout = 1;
@@ -256,6 +272,16 @@ namespace dcurses {
 			h.set(target, handler);
 			this->bind_handler(key, h);
 		} }
+		// Whether a key of bind's is this one (while no modal window is open: the keys work then).
+		readonly sub is_bound(var e: const ref std::InputEvent) -> bool {
+			if (e.kind != std::InputKinds.KeyPressed or (not m_windows.empty() and m_windows.back()->m_modal))
+				return false;
+			for (var i: u32 = 0; i < m_bindings.size(); i++) {
+				if (m_bindings[i].key.matches(e))
+					return true;
+			}
+			return false;
+		}
 		sub bind_handler(var key: const ref std::String, var handler: const ref Handler) {
 			var b: __internal::Binding;
 			b.key.new(key);
@@ -361,15 +387,27 @@ namespace dcurses {
 			var now: u32 = std::time::millis();
 			for (const ref t in m_timers)
 				wait = std::math::min(wait, std::math::max(cast<i32>(t.next - now), 0));
+			if (m_backend == null) {
+				m_quit = true;
+				return;
+			}
 			var e: std::InputEvent;
-			var r: i32 = std::read_input(e, wait);
+			var r: i32 = m_backend->read_input(e, wait);
 			if (r < 0 and r != std::SystemErrors.WouldBlock)
 				std::sleep(50);
 			// (all there is, before drawing again)
 			for (var n: u32 = 0; r >= 0 and n < 64 and not m_quit; n++) {
 				this->handle(e);
 				this->close_windows();
-				r = std::read_input(e, 0);
+				r = m_backend->read_input(e, 0);
+			}
+			if (m_backend != null and m_backend->take_close()) {
+				if (m_has_on_close) {
+					var h: Handler = m_on_close;
+					h.call();
+				}
+				else
+					m_quit = true;
 			}
 		}
 
@@ -536,6 +574,11 @@ namespace dcurses {
 			}
 			if (e.is_mouse()) {
 				this->handle_mouse(e);
+				return;
+			}
+			var first: Widget* = __internal::g_focus;
+			if (first != null and first->is_enabled() and first->on_input(e)) {
+				m_skip_text = false;
 				return;
 			}
 			if (e.kind == std::InputKinds.Text) {
@@ -761,8 +804,8 @@ namespace dcurses {
 			m_all = false;
 			if (not painted)
 				return;
-			var frame: std::video::Frame = { cast<u32>(m_cells), cast<u32>(m_width * m_height * 4), 0 };
-			std::video::present_frame(m_video, frame);
+			if (m_backend != null)
+				m_backend->present(m_cells, m_width, m_height);
 		}
 		priv sub canvas_for(var w: Widget*, var join: bool) -> Canvas {
 			var c: Canvas;

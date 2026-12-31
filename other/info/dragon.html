@@ -435,7 +435,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `src/storage` | DFS, for the host |
 | `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats. `Arcane.hpp`: the files of a [package repository](#arc-repo) |
 | `extra/ds/machine` | `bios`, `drake`, `dragon-sdk` |
-| `extra/ds/libs` | `libcore`, `libstd`, `dcurses`, `lumen`, `libgfx`, `libimg` |
+| `extra/ds/libs` | `libcore`, `libstd`, `dcurses`, `lumen`, `libgfx`, `libimg`, `libblaze`, `libterm`, `dcurses-blaze` |
 | `extra/ds/dragon-os` | The kernel |
 | `extra/ds/user_programs` | Programs. Each folder is one. `package.txt`, here and next to the libraries: its [package's description](#arc-make/the-description) |
 | `extra/dragon` | The disk image, BIOS and CMOS that are copied to `bin` when building |
@@ -7782,7 +7782,7 @@ while (running) {
 | `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
 | `/bin/compbench` | What a graphical desktop's frames would cost on this machine: one process plays the compositor (a wallpaper, six windows with shadows and title bars, a terminal's text, a cursor, all drawn by the [GPU](#lib-gfx)) and prints the milliseconds a frame (the CPU's list, the GPU, the whole frame, at the screen rate too), then the cycles of a system call, a pipe's message and a CPU copy of a window, and the GPU's commands one at a time. `-s`: 640 x 480; `-o <file>`; `-f <frames>`. Not on a new system: `sudo arc -i compbench` |
 | `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, with a top bar (menus, a tray, the clock), a dock and a search for apps, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size, `-t <theme>` a theme; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
-| `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text. `-e <program> [args]`, `-s <columns>x<rows>` |
+| `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text ([libterm](#lib-term)). `-e <program> [args]`, `-s <columns>x<rows>` |
 | `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus; menus in the top bar (Ctrl+N a new window), an item in the tray. Esc closes a window |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
@@ -11713,6 +11713,7 @@ class Lamp ex dcurses::Widget {
 | `on_text(character)`, `takes_text()` | For what is typed. `takes_text() == true`: letters aren't shortcuts while it has the keyboard |
 | `on_mouse(event)` | `x`, `y` in the widget; `kind`: `Pressed`, `Dragged`, `Released`, `Moved`, `Left`, `Wheel`. Whoever takes `Pressed` gets `Dragged` and `Released` too, wherever the mouse is. `clicks` is 2 for a double click |
 | `on_focus(focused)`, `layout()` | It got or lost the keyboard; its size has changed |
+| `on_input(event)` | Every key and character as it came, before `on_key`, `on_text` and the App's keys (since dcurses 0.2.0): for a widget that passes them on, as `TerminalView` does |
 
 | `Canvas` | |
 |---|---|
@@ -11737,6 +11738,47 @@ A dcurses program can give long work to [threads](#std-threads), and keep its wi
 - For everything else, a worker calls `app.post(target, handler)`, and the handler runs in the thread of `run()`, as if a timer had called it.
 
 The lock behind these subs is `dcurses::Mutex`, which is [`std::Mutex`](#std-threads/what-threads-share) (`sync.ds`). Since dcurses 0.1.1; before, it was a lock of its own that only worked while there was one thread. The *Threads* page of `dcdemo` looks for primes with up to 4 threads, each with a bar of its own, and shows how long it took.
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="dcurses-terminal" data-group="dcurses" data-title="A terminal inside, a window of its own">
+## A terminal in a panel
+
+`dcurses::TerminalView` (dcurses 0.2.0) is a terminal inside a dcurses program: a [virtual console](#os-ipc/virtual-consoles) the size of the widget, a program started in it, and its screen in the widget's cells. It works wherever the App does: in text mode, in the terminal's window, in a window of its own.
+
+```ds
+ref out = panel.add(std::new<dcurses::TerminalView>());
+out.set_height(dcurses::fixed(10));
+out.on_exit(editor, Editor::program_ended);          // out.exit_code() says how
+out.start("/bin/wingsh", args);                      // the console before is closed first
+```
+
+While it has the keyboard its program gets the keys, except those the App binds (`bind`, its menus' keys): they still do what they do (`pass_bound_keys(false)`: all of them to the program). Its program gets the mouse over it too, and the wheel goes back through the history (500 rows), unless the program shows a frame of its own (top, phoenix). The console takes the widget's size, again when that changes. Its colors are its programs': the screen's numbers, but the grays (232 to 255: the App's theme has those places) and a palette of their own (a dcurses theme's) become the nearest of the color cube. When its program ends the screen stays until the next `start` or `close`; `stop()` ends it, `type(text)` types for it. `man dcurses-terminal`.
+
+## Backends
+
+An App draws in cells and reads std::read_input's events; where the cells go and where the events come from is its **backend** (`dcurses::Backend`, dcurses 0.2.0). `app.open()` takes the screen (`dcurses::ScreenBackend`: `/dev/video`, the machine's text mode or the console of the terminal it runs in); `app.open_with(backend)` any other one. A backend says its size in cells (`start`, `size`), shows the cells (`present`), takes a theme's colors (`set_palette`), gives the events (`read_input`: a new size is a `KeyPressed` of `std::terminal::ResizeKey`), and may be asked to close (`take_close`: the App quits, or does `app.on_close(...)`). `man dcurses-backend`.
+
+## A window of its own
+
+**dcurses-blaze** (`arc -i dcurses-blaze`: `/lib/dcurses-blaze.drl` and `.dlib`, with dcurses and [libterm](#lib-term)) is a backend that is a window on Blaze: the cells in the Hack font, the window's keys and mouse, its size in cells (resized or maximized, the App lays itself out again), and the `MenuBar`'s menus in Blaze's top bar. The program is the same; one that tries the window first runs anywhere:
+
+```ds
+#import("dcurses-blaze")
+
+var window: dcurses::native::WindowBackend;
+window.set_title("Notes").set_size(100, 32);          // set_font_size(0 to 2), set_app_id("notes")
+var app: dcurses::App;
+var native: bool = app.open_with(window) >= 0;
+if (not native and app.open() < 0)                    // no Blaze: the screen
+    return 1;
+ref bar = app.root().add(std::new<dcurses::MenuBar>());
+...                                                   // its menus
+if (native)
+    window.use_menu_bar(bar);                         // in the top bar; hidden in the window
+app.run();
+```
+
+The menus' items run as they do from the bar (their keys work too); an item's mark and whether it is enabled reach the top bar by themselves when they change. The window's colors are the screen's 256, with the theme's exact ones in the places of the grays. `man dcurses-blaze`.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-lumen" data-group="lumen" data-title="Colors for code">
@@ -12116,7 +12158,46 @@ A program that ends without a word loses its windows; blaze goes on. One that se
 | Shift+PageUp, Shift+PageDown, Shift+Home, Shift+End, the wheel | the history: the last 1000 rows that went off the top. Typing goes back to the end |
 | the window's edge dragged, or maximized | the console's new size (`terminal::resize`): the text stays, the shell's line and dcurses' programs are laid out again |
 
-Every other key goes to the program in front, Ctrl+F1 and Ctrl+F2 too (they stop and end it); the mouse's clicks too, as the cell they're on. While a program shows a frame of its own (phoenix, top) there's no history: the wheel and the keys are its. The Shell, View and Tabs menus in the top bar have the same. A new window is 110 × 30 characters, as `/share/terminal/terminal.cfg` says (`size: <columns>x<rows>`); yours, `~/config/terminal/terminal.cfg`, goes over it (`man terminal-config`), and `-s` over both. Up to 16 consoles in the system, tabs and windows together. Its sources (`extra/ds/user_programs/terminal`) show how a console is hosted: `session.ds` a console and its shell, `main.ds` the windows, the drawing and the keys.
+Every other key goes to the program in front, Ctrl+F1 and Ctrl+F2 too (they stop and end it); the mouse's clicks too, as the cell they're on. While a program shows a frame of its own (phoenix, top) there's no history: the wheel and the keys are its. The Shell, View and Tabs menus in the top bar have the same. A new window is 110 × 30 characters, as `/share/terminal/terminal.cfg` says (`size: <columns>x<rows>`); yours, `~/config/terminal/terminal.cfg`, goes over it (`man terminal-config`), and `-s` over both. Up to 16 consoles in the system, tabs and windows together. Since terminal 0.2.1 what makes it a terminal is a library, [libterm](#lib-term): a console and its shell, the drawing of its cells, the window's keys and mouse as input. `extra/ds/user_programs/terminal/main.ds` is the rest: the windows, the tabs, the menus and the keys.
+</script>
+
+<script type="text/x-dsdoc" data-part="os" data-id="lib-term" data-group="libterm" data-title="Terminals in a window: libterm">
+libterm (`arc -i libterm`: `/lib/libterm.drl` and `.dlib`, with libblaze, libgfx and font-hack) is what makes the [terminal](#lib-blaze/the-terminal) a terminal, for any program that shows a console, or cells, in a window. A [virtual console](#os-ipc/virtual-consoles) does the work: its programs' output, the screen, the history. libterm starts a program in one, draws its cells in the Hack font (a GlyphGrid), and turns a window's keys and mouse into the console's input.
+
+```ds
+#import("libterm")
+
+var fonts: term::Fonts;
+fonts.load();                                       // Hack 11, 13 and 15 (font-hack)
+var palette: std::Vector<u32>;
+term::terminal_palette(palette);                    // the terminal's 256 colors
+var s: term::Session;
+s.start(80, 24, 120, 50, "/bin/wingsh", args);      // 80 x 24, up to 120 x 50 later, the shell in it
+
+// In the loop: the window's events, and the console's (poll s.master's fd)
+if (s.changed() == std::FileErrors.BrokenPipe)      // nothing is left in it
+    code = s.wait_end();
+var cell: u32 = 0;
+if (e.kind == blaze::EventKinds.Key)
+    s.send(e.input, e.code, e.modifiers);
+else if (e.kind == blaze::EventKinds.Mouse and term::cell_of(e.x, e.y, 6, 6, fonts.cell_width(1), fonts.cell_height(1), 80, 24, false, cell))
+    s.send(e.input, e.code, e.modifiers, cell);
+
+// Drawing: the cells, the cursor, the history's bar
+painter.begin(win.surface()).clear(term::BACKGROUND).blend(true);
+term::draw_session(painter, fonts.font(1), 6, 6, s, palette, colors, win.focused(), cast<i32>(win.width()));
+win.present(painter);
+```
+
+| | |
+|---|---|
+| `term::Session` | a console and the program started in it: `start`, `close`, `changed`, `resize`, `scroll_to` (the history), `update_title` (the program in front), `send`, `wait_end` |
+| `term::Fonts` | Hack at 11, 13 and 15 pixels: `load`, `font(size)`, `cell_width(size)`, `cell_height(size)` |
+| `term::draw_session` | a session's cells, with its programs' palette if they set one (a dcurses theme's), as far back as `scroll` says, the cursor, the bar |
+| `term::terminal_palette`, `term::screen_palette` | the terminal's 256 colors (a softer black and white), the screen's |
+| `term::cell_of`, `term::input_of` | a pixel's cell (std::read_input's position), a window's event as std::read_input's |
+
+[dcurses-blaze](#dcurses-terminal/a-window-of-its-own) draws a dcurses program's cells with it. `man libterm` has every name.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">

@@ -81,6 +81,9 @@ namespace dcurses {
 		// A character was typed.
 		virt sub on_text(var c: u8) -> bool { return false; }
 		virt sub on_mouse(var e: const ref MouseEvent) -> bool { return false; }
+		// Every key and character as it comes, while it has the keyboard, before anything else sees it
+		// (a TerminalView's: its programs'). true: that was for it.
+		virt sub on_input(var e: const ref std::InputEvent) -> bool { return false; }
 		// It got the keyboard, or lost it.
 		virt sub on_focus(var focused: bool) { this->invalidate(); }
 		// Its place has changed.

@@ -2,6 +2,9 @@ p	dcurses	dcurses.man		library	The library for programs that fill the screen: pa
 a	tui	dcurses.man		library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
 e	dcurses::App	dcurses.man	dcurses::App	library	The program on the screen
 e	dcurses::App::open	dcurses.man	dcurses::App::open	library	Takes the screen, with the user's theme
+e	dcurses::App::open_with	dcurses.man	dcurses::App::open_with	library	The same on another backend
+e	dcurses::App::backend	dcurses.man	dcurses::App::backend	library	The backend it shows on
+e	dcurses::App::on_close	dcurses.man	dcurses::App::on_close	library	What a close of the backend does
 e	dcurses::App::shutdown	dcurses.man	dcurses::App::shutdown	library	Gives the screen back
 e	dcurses::App::root	dcurses.man	dcurses::App::root	library	The panel that is the whole screen
 e	dcurses::App::width	dcurses.man	dcurses::App::width	library	The screen's width
@@ -11,6 +14,7 @@ e	dcurses::App::theme_changed	dcurses.man	dcurses::App::theme_changed	library	Af
 e	dcurses::App::redraw	dcurses.man	dcurses::App::redraw	library	Draws everything again
 e	dcurses::App::bind	dcurses.man	dcurses::App::bind	library	A key for the whole program
 e	dcurses::App::bind_handler	dcurses.man	dcurses::App::bind_handler	library	A key for the whole program, with a Handler
+e	dcurses::App::is_bound	dcurses.man	dcurses::App::is_bound	library	Whether a key of bind's is this one
 e	dcurses::App::every	dcurses.man	dcurses::App::every	library	Calls it again and again, every so many ms
 e	dcurses::App::after	dcurses.man	dcurses::App::after	library	Once, in so many ms
 e	dcurses::App::add_timer	dcurses.man	dcurses::App::add_timer	library	A timer, with a Handler
@@ -46,6 +50,23 @@ h	App	dcurses.man	app	library	The library for programs that fill the screen: pan
 h	Shortcut	dcurses.man	shortcut	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
 h	Guard	dcurses.man	guard	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
 h	Handler	dcurses.man	handler	library	The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
+p	dcurses-backend	dcurses-backend.man		library	dcurses: where an App's cells go and its input comes from (Backend, ScreenBackend), App.open_with
+e	dcurses::Backend	dcurses-backend.man	dcurses::Backend	library	Where an App's cells go, and its input comes from
+e	dcurses::Backend::start	dcurses-backend.man	dcurses::Backend::start	library	Takes it
+e	dcurses::Backend::stop	dcurses-backend.man	dcurses::Backend::stop	library	Gives it back
+e	dcurses::Backend::size	dcurses-backend.man	dcurses::Backend::size	library	Its size now, in cells
+e	dcurses::Backend::present	dcurses-backend.man	dcurses::Backend::present	library	The App's cells
+e	dcurses::Backend::set_palette	dcurses-backend.man	dcurses::Backend::set_palette	library	The palette, with a theme's colors
+e	dcurses::Backend::read_input	dcurses-backend.man	dcurses::Backend::read_input	library	The next event
+e	dcurses::Backend::take_close	dcurses-backend.man	dcurses::Backend::take_close	library	Whether it was asked to close
+e	dcurses::ScreenBackend	dcurses-backend.man	dcurses::ScreenBackend	library	The screen
+e	dcurses::ScreenBackend::start	dcurses-backend.man	dcurses::ScreenBackend::start	library	Backend::start, for the screen
+e	dcurses::ScreenBackend::stop	dcurses-backend.man	dcurses::ScreenBackend::stop	library	Backend::stop, for the screen
+e	dcurses::ScreenBackend::size	dcurses-backend.man	dcurses::ScreenBackend::size	library	Backend::size, for the screen
+e	dcurses::ScreenBackend::present	dcurses-backend.man	dcurses::ScreenBackend::present	library	Backend::present, for the screen
+e	dcurses::ScreenBackend::set_palette	dcurses-backend.man	dcurses::ScreenBackend::set_palette	library	Backend::set_palette, for the screen
+e	dcurses::ScreenBackend::read_input	dcurses-backend.man	dcurses::ScreenBackend::read_input	library	Backend::read_input, for the screen
+h	Backends	dcurses-backend.man	backends	library	dcurses: where an App's cells go and its input comes from (Backend, ScreenBackend), App.open_with
 p	dcurses-charts	dcurses-charts.man		library	dcurses: sparklines, bar charts, line charts, and gradients from good to bad
 e	dcurses::Sparkline	dcurses-charts.man	dcurses::Sparkline	library	The last values, one for each column, the newest at the right
 e	dcurses::Sparkline::add	dcurses-charts.man	dcurses::Sparkline::add	library	A new value, at the right
@@ -242,6 +263,7 @@ e	dcurses::Widget::can_focus	dcurses-own.man	dcurses::Widget::can_focus	library	
 e	dcurses::Widget::takes_text	dcurses-own.man	dcurses::Widget::takes_text	library	Whether letters are text for it, not shortcuts
 e	dcurses::Widget::on_key	dcurses-own.man	dcurses::Widget::on_key	library	A key was pressed
 e	dcurses::Widget::on_text	dcurses-own.man	dcurses::Widget::on_text	library	A character was typed
+e	dcurses::Widget::on_input	dcurses-own.man	dcurses::Widget::on_input	library	Every key and character, before anything else sees it
 e	dcurses::Widget::on_mouse	dcurses-own.man	dcurses::Widget::on_mouse	library	What the mouse did
 e	dcurses::Widget::on_focus	dcurses-own.man	dcurses::Widget::on_focus	library	It got the keyboard, or lost it
 e	dcurses::Widget::layout	dcurses-own.man	dcurses::Widget::layout	library	Its place has changed
@@ -297,6 +319,27 @@ h	Widgets of your own	dcurses-own.man	widgets-of-your-own	library	dcurses: widge
 h	Widget	dcurses-own.man	widget	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
 h	MouseEvent	dcurses-own.man	mouseevent	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
 h	Canvas	dcurses-own.man	canvas	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols
+p	dcurses-terminal	dcurses-terminal.man		library	dcurses: TerminalView, a terminal in a panel: a program in a virtual console, its screen in the widget
+e	dcurses::TerminalView	dcurses-terminal.man	dcurses::TerminalView	library	A terminal in a panel
+e	dcurses::TerminalView::start	dcurses-terminal.man	dcurses::TerminalView::start	library	A program in a new console
+e	dcurses::TerminalView::close	dcurses-terminal.man	dcurses::TerminalView::close	library	The console gone
+e	dcurses::TerminalView::stop	dcurses-terminal.man	dcurses::TerminalView::stop	library	Its program ended
+e	dcurses::TerminalView::running	dcurses-terminal.man	dcurses::TerminalView::running	library	Whether its program runs
+e	dcurses::TerminalView::exit_code	dcurses-terminal.man	dcurses::TerminalView::exit_code	library	The code its program ended with
+e	dcurses::TerminalView::program	dcurses-terminal.man	dcurses::TerminalView::program	library	The program it started
+e	dcurses::TerminalView::pass_bound_keys	dcurses-terminal.man	dcurses::TerminalView::pass_bound_keys	library	Whether the App's keys still work over it
+e	dcurses::TerminalView::type	dcurses-terminal.man	dcurses::TerminalView::type	library	Text for its programs, as if typed
+e	dcurses::TerminalView::on_exit	dcurses-terminal.man	dcurses::TerminalView::on_exit	library	What is done when no program is left in it
+e	dcurses::TerminalView::frame	dcurses-terminal.man	dcurses::TerminalView::frame	library	Whether its program shows a frame
+e	dcurses::TERMINAL_HISTORY	dcurses-terminal.man	dcurses::TERMINAL_HISTORY	library	The rows it keeps above the screen
+e	dcurses::TERMINAL_POLL_MS	dcurses-terminal.man	dcurses::TERMINAL_POLL_MS	library	How often it looks at the console
+e	dcurses::TerminalView::can_focus	dcurses-terminal.man	dcurses::TerminalView::can_focus	library	Widget::can_focus, for a TerminalView
+e	dcurses::TerminalView::wanted_height	dcurses-terminal.man	dcurses::TerminalView::wanted_height	library	Widget::wanted_height, for a TerminalView
+e	dcurses::TerminalView::layout	dcurses-terminal.man	dcurses::TerminalView::layout	library	Widget::layout, for a TerminalView
+e	dcurses::TerminalView::on_input	dcurses-terminal.man	dcurses::TerminalView::on_input	library	Widget::on_input, for a TerminalView
+e	dcurses::TerminalView::on_mouse	dcurses-terminal.man	dcurses::TerminalView::on_mouse	library	Widget::on_mouse, for a TerminalView
+e	dcurses::TerminalView::draw	dcurses-terminal.man	dcurses::TerminalView::draw	library	Widget::draw, for a TerminalView
+h	TerminalView	dcurses-terminal.man	terminalview	library	dcurses: TerminalView, a terminal in a panel: a program in a virtual console, its screen in the widget
 p	dcurses-themes	dcurses-themes.man		library	dcurses: themes, their files and names, the user's choice, and colors in a program
 a	.theme	dcurses-themes.man		library	dcurses: themes, their files and names, the user's choice, and colors in a program
 e	dcurses::ThemeColors	dcurses-themes.man	dcurses::ThemeColors	library	The theme's colors, by name
@@ -503,6 +546,7 @@ e	dcurses::Menu::add	dcurses-windows.man	dcurses::Menu::add	library	Another item
 e	dcurses::Menu::add_item	dcurses-windows.man	dcurses::Menu::add_item	library	Another item, with a Handler
 e	dcurses::Menu::add_separator	dcurses-windows.man	dcurses::Menu::add_separator	library	A line between items
 e	dcurses::Menu::size	dcurses-windows.man	dcurses::Menu::size	library	How many items
+e	dcurses::Menu::item	dcurses-windows.man	dcurses::Menu::item	library	Its item i
 e	dcurses::Menu::open_at	dcurses-windows.man	dcurses::Menu::open_at	library	Opens it at a place of the screen, and does what is chosen (a menu for the right...
 e	dcurses::Menu::show	dcurses-windows.man	dcurses::Menu::show	library	Opens it at x, y and waits
 e	dcurses::Menu::run	dcurses-windows.man	dcurses::Menu::run	library	Runs an item by its number
@@ -517,6 +561,9 @@ e	dcurses::MenuBar::Entry::show	dcurses-windows.man	dcurses::MenuBar::Entry::sho
 e	dcurses::MenuBar::add_menu	dcurses-windows.man	dcurses::MenuBar::add_menu	library	Another menu: its title, with & before its letter
 e	dcurses::MenuBar::set_text	dcurses-windows.man	dcurses::MenuBar::set_text	library	Something to read, at the right end
 e	dcurses::MenuBar::open	dcurses-windows.man	dcurses::MenuBar::open	library	Opens a menu, until one of its items is chosen or it is closed
+e	dcurses::MenuBar::menu_count	dcurses-windows.man	dcurses::MenuBar::menu_count	library	How many menus
+e	dcurses::MenuBar::menu_title	dcurses-windows.man	dcurses::MenuBar::menu_title	library	A menu's title
+e	dcurses::MenuBar::menu	dcurses-windows.man	dcurses::MenuBar::menu	library	A menu
 e	dcurses::MenuBar::on_mouse	dcurses-windows.man	dcurses::MenuBar::on_mouse	library	Widget::on_mouse, for a MenuBar
 e	dcurses::MenuBar::draw	dcurses-windows.man	dcurses::MenuBar::draw	library	Widget::draw, for a MenuBar
 e	dcurses::StatusBar	dcurses-windows.man	dcurses::StatusBar	library	The last line: keys, what they do, and a message

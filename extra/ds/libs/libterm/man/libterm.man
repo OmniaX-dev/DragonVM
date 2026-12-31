@@ -1,0 +1,286 @@
+name: libterm
+section: library
+summary: Terminals on Blaze: a virtual console and its program (Session), its cells drawn in a window, the window's keys and mouse as input
+aliases: term
+see: terminal, std::terminal, libblaze, libgfx, dcurses-blaze, font-hack
+---
+
+# libterm
+
+What makes a terminal on Blaze, for the [[terminal]] and for other programs that show text in a window. A virtual console ([[std::terminal]], kernel 0.16.0) does a terminal's work: its programs' output, the screen, the history. libterm starts a program in one ([[term::Session]]), draws a console's cells in the Hack font ([[term::draw_session]]: a GlyphGrid, GPU version 6), and turns a window's keys and mouse into a console's input ([[term::input_of]], [[term::cell_of]]). [[dcurses-blaze]] draws a dcurses program's cells with it. Its package (`arc -i libterm`) has `/lib/libterm.drl` and `.dlib`, and brings libblaze, libgfx and font-hack.
+
+```ds
+#import("libterm")
+
+var fonts: term::Fonts;
+fonts.load();                                     // hack 11, 13 and 15
+var palette: std::Vector<u32>;
+term::terminal_palette(palette);
+var s: term::Session;
+var args: std::Vector<std::String>;
+s.start(80, 24, 80, 24, "/bin/wingsh", args);     // a console of 80 x 24, the shell in it
+...
+var colors: std::Vector<u32>;
+painter.begin(win.surface()).clear(term::BACKGROUND).blend(true);
+term::draw_session(painter, fonts.font(1), 6, 6, s, palette, colors, win.focused(), cast<i32>(win.width()));
+win.present(painter);
+```
+
+# Colors and fonts
+
+@ term::BACKGROUND: The terminal's background
+
+```ds
+const BACKGROUND: u32 = 0xFF1C1C21
+```
+
+Its palette's color 0 too.
+
+@ term::FOREGROUND: The terminal's text
+
+```ds
+const FOREGROUND: u32 = 0xFFE4E4E8
+```
+
+Its palette's color 2 too (the screen's light gray).
+
+@ term::CURSOR: The cursor's color
+
+```ds
+const CURSOR: u32 = 0xFF6EA8FE
+```
+
+@ term::SCROLLBAR: The color of the bar that says where in the history
+
+```ds
+const SCROLLBAR: u32 = 0x80A0A0AA
+```
+
+@ term::terminal_palette: The terminal's 256 colors
+
+```ds
+sub terminal_palette(var out: ref std::Vector<u32>)
+```
+
+`0xAARRGGBB`, a GPU palette: the machine's 16 colors with a softer black ([[term::BACKGROUND]]) and white, then the 256-color terminals' cube and grays, as the screen's.
+
+@ term::screen_palette: The screen's 256 colors
+
+```ds
+sub screen_palette(var out: ref std::Vector<u32>)
+```
+
+As the video card has them at first ([[std::video::default_color]]).
+
+@ term::argb_of: One of the screen's colors as 0xFFRRGGBB
+
+```ds
+sub argb_of(var i: u8) -> u32
+```
+
+@ term::FONT_SIZES: How many sizes of the font
+
+```ds
+const FONT_SIZES: u32 = 3
+```
+
+Hack at 11, 13 and 15 pixels.
+
+@ term::DEFAULT_SIZE: The size a terminal starts with
+
+```ds
+const DEFAULT_SIZE: u32 = 1
+```
+
+13 pixels.
+
+@ term::Fonts: The text's fonts
+
+```ds
+struct Fonts {
+    var fonts: gfx::Font[FONT_SIZES];
+};
+```
+
+Hack at 11, 13 and 15 pixels, from `/share/fonts` (the [[font-hack]] package). Not copied.
+
+@ term::Fonts::load: All three
+
+```ds
+sub load() -> i32
+```
+
+Ok, or the error of the one that isn't there.
+
+@ term::Fonts::font: One of them
+
+```ds
+inline sub font(var size: u32) -> const ref gfx::Font
+```
+
+0 to 2 (more: the largest).
+
+@ term::Fonts::cell_width: A cell's width in that size
+
+```ds
+readonly inline sub cell_width(var size: u32) -> i32
+```
+
+In pixels: an `M`'s advance (Hack's characters are all as wide).
+
+@ term::Fonts::cell_height: A cell's height in that size
+
+```ds
+readonly inline sub cell_height(var size: u32) -> i32
+```
+
+The font's line height, in pixels.
+
+# Sessions
+
+@ term::HISTORY: The rows a session keeps above its screen
+
+```ds
+const HISTORY: u32 = 1000
+```
+
+@ term::Session: A virtual console and the program started in it
+
+```ds
+struct Session {
+    var master: i32;                   // the console's master: input to it, its changes
+    var view: std::ipc::SharedMemory;  // its screen, read-only
+    var screen: std::terminal::Screen*;
+    var pid: i32;                      // the program started in it
+    var program: std::String;          // its file's name
+    var title: std::String;            // the program in front's (update_title)
+    var foreground: u32;
+    var scroll: u32;                   // rows back into the history (0: the screen as it is)
+    var ended: bool;                   // nothing is left in it
+    var code: i32;                     // the program's exit code (wait_end)
+    var mouse_cell: u32;               // the cell of the last mouse move sent
+};
+```
+
+The console's screen is shared memory the kernel writes: the text's rows are a ring, with the history above them ([[std::terminal::Screen]]). Not copied; it closes the console when it goes.
+
+@ term::Session::start: A console, and a program in it
+
+```ds
+sub start(var columns: u32, var rows: u32, var max_columns: u32, var max_rows: u32, var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32
+```
+
+`columns` x `rows` (it may be made up to `max_columns` x `max_rows` later: [[term::Session::resize]]), [[term::HISTORY]] rows of history, and `program` in its foreground with it as its stdin, stdout and stderr. Ok, or an error.
+
+@ term::Session::close: The console gone
+
+```ds
+sub close()
+```
+
+Its programs read the end; the one it started is ended (if it still runs) and waited for.
+
+@ term::Session::wait_end: Its program's exit code
+
+```ds
+sub wait_end() -> i32
+```
+
+After [[term::Session::changed]] said `BrokenPipe`: waits for the program it started, and keeps its code in `code`. The screen is still there to read, until `close`.
+
+@ term::Session::started: Whether it has a console
+
+```ds
+readonly inline sub started() -> bool
+```
+
+@ term::Session::changed: What changed since the last call
+
+```ds
+sub changed() -> i32
+```
+
+1 the screen, 0 nothing, or `BrokenPipe` once nothing is left in it (`ended` is then true). A program polls its masters' fds ([[std::ipc::poll]]) and asks each one that has something.
+
+@ term::Session::resize: Another size
+
+```ds
+sub resize(var columns: u32, var rows: u32) -> i32
+```
+
+Up to its largest. Its programs get a `KeyPressed` of [[std::terminal::ResizeKey]]. Ok, or an error.
+
+@ term::Session::update_title: The title again, if another program is in front
+
+```ds
+sub update_title() -> bool
+```
+
+The foreground process's file's name ([[blaze::program_name]]), or the one it started. Whether it changed.
+
+@ term::Session::frame: Whether a program's frame is shown
+
+```ds
+readonly inline sub frame() -> bool
+```
+
+A dcurses program's, top's: not the text, and no history then.
+
+@ term::Session::history: The rows of history it has now
+
+```ds
+readonly inline sub history() -> u32
+```
+
+0 while a frame is shown.
+
+@ term::Session::scroll_to: Rows back into the history
+
+```ds
+sub scroll_to(var rows: i32) -> bool
+```
+
+Clamped to `history()`. Whether that changed anything.
+
+@ term::Session::send: An input event for its programs
+
+```ds
+sub send(var kind: u32, var code: u32, var modifiers: u32, var position: u32 = 0)
+```
+
+As [[std::read_input]] gives them: the kind (`std::InputKinds`), the code, the modifiers, and for the mouse its cell ([[term::cell_of]]).
+
+@ term::file_name: The last part of a path
+
+```ds
+sub file_name(var path: const ref std::String) -> std::String
+```
+
+`"/bin/wingsh"`: `"wingsh"`.
+
+# Drawing and input
+
+@ term::draw_session: A session's console in a window
+
+```ds
+sub draw_session(var painter: ref gfx::Painter, var font: const ref gfx::Font, var x0: i32, var y0: i32, var s: const ref Session,
+        var palette: const ref std::Vector<u32>, var colors: ref std::Vector<u32>, var focused: bool, var right_edge: i32)
+```
+
+Its cells at `x0`, `y0` in `font`: with its programs' palette if they set one (a dcurses theme's), else `palette`; as far back in the history as `s.scroll` says; the cursor, a block (`focused`) or an outline; and where in the history, a bar left of `right_edge`. `colors` is room for the programs' palette: the GPU reads it while it draws, so keep it until the painter is done (`present` waits). With the painter's blend on.
+
+@ term::cell_of: The cell under a point
+
+```ds
+sub cell_of(var x: i32, var y: i32, var x0: i32, var y0: i32, var cw: i32, var ch: i32, var columns: u32, var rows: u32, var clamp: bool, var out: ref u32) -> bool
+```
+
+Of a grid of `columns` x `rows` cells at `x0`, `y0`, each `cw` x `ch` pixels: as [[std::read_input]]'s position (`column << 16 | row`), in `out`. Outside it: `false`, or with `clamp` the nearest cell (a button held while the mouse left the grid).
+
+@ term::input_of: A window's key or mouse event as std::read_input gives it
+
+```ds
+sub input_of(var e: const ref blaze::Event, var position: u32, var out: ref std::InputEvent) -> bool
+```
+
+The kind, the code and the modifiers; a mouse event's `x`, `y` from `position` (a cell: [[term::cell_of]]). `false`: it isn't a `Key` or a `Mouse` event.

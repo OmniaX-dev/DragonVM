@@ -315,6 +315,14 @@ sub add_separator()
 readonly inline sub size() -> u32
 ```
 
+@ dcurses::Menu::item: Its item i
+
+```ds
+inline sub item(var i: u32) -> ref MenuItem
+```
+
+0 to `size() - 1`; a separator is one too ([[dcurses::MenuItem]]'s `separator`).
+
 @ dcurses::Menu::open_at: Opens it at a place of the screen, and does what is chosen (a menu for the right...
 
 ```ds
@@ -428,7 +436,29 @@ sub set_text(var text: const ref std::String)
 sub open(var i: i32)
 ```
 
-Until one of them is chosen, or it is closed.
+Until one of them is chosen, or it is closed. A hidden bar (`set_visible(false)`) opens nothing, so its keys (F10, Alt with a letter) do nothing either; the items' own keys still work.
+
+@ dcurses::MenuBar::menu_count: How many menus
+
+```ds
+readonly inline sub menu_count() -> u32
+```
+
+For a library that shows the menus elsewhere: [[dcurses::native::WindowBackend::use_menu_bar]] puts them in Blaze's top bar.
+
+@ dcurses::MenuBar::menu_title: A menu's title
+
+```ds
+readonly sub menu_title(var i: u32) -> std::String
+```
+
+Without the `&`.
+
+@ dcurses::MenuBar::menu: A menu
+
+```ds
+inline sub menu(var i: u32) -> ref Menu
+```
 
 @ dcurses::MenuBar::on_mouse: Widget::on_mouse, for a MenuBar
 

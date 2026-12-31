@@ -1,7 +1,7 @@
 // terminal: shells and text programs on Blaze, in tabs and windows. Each tab is a virtual console
-// (std::terminal, kernel 0.16.0) with a shell in it: the terminal gives it the window's keys and mouse,
-// and draws its screen (a GlyphGrid in the Hack font: GPU version 6) when it changes. The console has
-// the window's size, and a history the wheel scrolls through.
+// (std::terminal, kernel 0.16.0) with a shell in it, a libterm Session: the terminal gives it the
+// window's keys and mouse, and draws its screen (term::draw_session: a GlyphGrid in the Hack font) when
+// it changes. The console has the window's size, and a history the wheel scrolls through.
 //
 //     terminal [-e <program> [<argument>...]] [-s <columns>x<rows>]
 //
@@ -11,7 +11,7 @@
 #import("libstd")
 #import("libgfx")
 #import("libblaze")
-#include(session.ds)
+#import("libterm")
 
 const VERSION: string = "0.2.0";
 const PAD: i32 = 6;							// around the text
@@ -19,8 +19,8 @@ const TAB_H: i32 = 30;						// the tab bar (with two tabs or more)
 const TAB_MAX_W: i32 = 220;
 const PLUS_W: i32 = 32;						// the tab bar's "+"
 const MAX_TABS: u32 = 16;					// the kernel's consoles at most, in all
-const FONT_SIZES: u32 = 3;					// hack-11, 13, 15
-const DEFAULT_SIZE: u32 = 1;
+const FONT_SIZES: u32 = term::FONT_SIZES;	// hack-11, 13, 15
+const DEFAULT_SIZE: u32 = term::DEFAULT_SIZE;
 const WHEEL_ROWS: i32 = 3;
 
 // The menus' items.
@@ -38,21 +38,17 @@ const TABS_NEXT: u32 = 20;
 const TABS_PREVIOUS: u32 = 21;
 const TABS_FIRST: u32 = 100;				// + the tab's number
 
-// The colors: the window's, and the cells' (the machine's 16 with a softer black and white, then the
-// 256-color terminals' cube and grays, as the screen's palette).
-const BACKGROUND: u32 = 0xFF1C1C21;
-const FOREGROUND: u32 = 0xFFE4E4E8;
+// The colors: the window's (the cells': term::terminal_palette).
+const BACKGROUND: u32 = term::BACKGROUND;
 const BAR: u32 = 0xFF2A2A30;
 const BAR_LINE: u32 = 0xFF38383F;
 const TAB_TEXT: u32 = 0xFFE8E8EC;
 const TAB_DIM: u32 = 0xFF9A9AA4;
 const TAB_HOVER: u32 = 0xFF34343B;
-const CURSOR: u32 = 0xFF6EA8FE;
-const SCROLLBAR: u32 = 0x80A0A0AA;
 
 struct Term {
 	var window: blaze::Window;
-	var tabs: std::Vector<std::Ptr<Session>>;
+	var tabs: std::Vector<std::Ptr<term::Session>>;
 	var current: u32 = 0;
 	var size: u32 = DEFAULT_SIZE;			// its font: g_fonts[size]
 	var columns: u32 = 0;					// its consoles' size
@@ -70,14 +66,14 @@ struct Term {
 	sub new() { }
 	priv sub new(var o: const ref Term) { }
 
-	inline sub session() -> Session* { return this->current < this->tabs.size() ? this->tabs[this->current].get() : null; }
+	inline sub session() -> term::Session* { return this->current < this->tabs.size() ? this->tabs[this->current].get() : null; }
 	readonly inline sub bar() -> i32 { return this->tabs.size() >= 2 ? TAB_H : 0; }
 };
 
 var g_app: blaze::Connection;
 var g_painter: gfx::Painter;
 var g_ui: gfx::Font;						// the tabs' titles
-var g_fonts: gfx::Font[FONT_SIZES];			// the text's
+var g_fonts: term::Fonts;					// the text's
 var g_palette: std::Vector<u32>;
 var g_terms: std::Vector<std::Ptr<Term>>;
 var g_program: std::String;					// what a new tab runs
@@ -87,32 +83,13 @@ var g_first_args: std::Vector<std::String>;
 var g_max_columns: u32 = 80;				// the largest console the screen has room for (the smallest font)
 var g_max_rows: u32 = 24;
 
-inline sub cell_width(var t: const ref Term) -> i32 { return cast<i32>(g_fonts[t.size].advance('M')); }
-inline sub cell_height(var t: const ref Term) -> i32 { return cast<i32>(g_fonts[t.size].line_height()); }
+inline sub cell_width(var t: const ref Term) -> i32 { return g_fonts.cell_width(t.size); }
+inline sub cell_height(var t: const ref Term) -> i32 { return g_fonts.cell_height(t.size); }
 sub sessions() -> u32 {
 	var n: u32 = 0;
 	for (var i: u32 = 0; i < g_terms.size(); i++)
 		n += g_terms[i]->tabs.size();
 	return n;
-}
-
-sub make_palette() {
-	g_palette.clear();
-	var standard: u32[16];
-	standard[0] = BACKGROUND; standard[1] = 0xFF9D9D9D; standard[2] = FOREGROUND; standard[3] = 0xFFE0505C;
-	standard[4] = 0xFFE87E9A; standard[5] = 0xFF8A7454; standard[6] = 0xFFC07A34; standard[7] = 0xFFF0954A;
-	standard[8] = 0xFFF5DE76; standard[9] = 0xFF4C8A45; standard[10] = 0xFF62B83A; standard[11] = 0xFFB4DC48;
-	standard[12] = 0xFF2C3A4C; standard[13] = 0xFF2F7FC0; standard[14] = 0xFF4FB0F5; standard[15] = 0xFFB8E0F2;
-	for (var i: u32 = 0; i < 16; i++)
-		g_palette.push(standard[i]);
-	var levels: u32[6];
-	levels[0] = 0; levels[1] = 95; levels[2] = 135; levels[3] = 175; levels[4] = 215; levels[5] = 255;
-	for (var i: u32 = 0; i < 216; i++)
-		g_palette.push(0xFF000000 | (levels[i / 36] << 16) | (levels[(i / 6) % 6] << 8) | levels[i % 6]);
-	for (var i: u32 = 0; i < 24; i++) {
-		var g: u32 = 8 + 10 * i;
-		g_palette.push(0xFF000000 | (g << 16) | (g << 8) | g);
-	}
 }
 
 // ---- Windows and tabs ----
@@ -142,7 +119,7 @@ sub relayout(var t: ref Term) {
 sub new_tab(var t: ref Term, var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32 {
 	if (sessions() >= MAX_TABS)
 		return std::SystemErrors.TooMany;
-	var s: std::Ptr<Session> = std::new<Session>();
+	var s: std::Ptr<term::Session> = std::new<term::Session>();
 	if (not s)
 		return std::SystemErrors.NoMemory;
 	var c: u32 = t.columns;
@@ -157,7 +134,7 @@ sub new_tab(var t: ref Term, var program: const ref std::String, var args: const
 	if (c != t.columns or rows != t.rows)
 		for (var i: u32 = 0; i < t.tabs.size(); i++)
 			std::terminal::resize(t.tabs[i]->master, t.columns, t.rows);
-	t.tabs.push(std::Ptr<Session>.new(s.release()));
+	t.tabs.push(std::Ptr<term::Session>.new(s.release()));
 	t.current = t.tabs.size() - 1;
 	t.dirty = true;
 	t.menus_dirty = true;
@@ -196,8 +173,8 @@ sub new_window(var columns: u32, var rows: u32, var program: const ref std::Stri
 	if (not p)
 		return std::SystemErrors.NoMemory;
 	var t: ref Term = *p.get();
-	var cw: u32 = g_fonts[t.size].advance('M');
-	var ch: u32 = g_fonts[t.size].line_height();
+	var cw: u32 = cast<u32>(g_fonts.cell_width(t.size));
+	var ch: u32 = cast<u32>(g_fonts.cell_height(t.size));
 	var w: u32 = columns * cw + 2 * cast<u32>(PAD);
 	var h: u32 = rows * ch + 2 * cast<u32>(PAD);
 	var title: std::String = "Terminal";
@@ -249,7 +226,7 @@ sub send_menus(var t: ref Term) {
 	t.window.set_menu(m);
 }
 sub choose(var t: ref Term, var id: u32) {
-	var s: Session* = t.session();
+	var s: term::Session* = t.session();
 	if (id == SHELL_NEW_TAB)
 		new_tab(t, g_program, g_args);
 	else if (id == SHELL_NEW_WINDOW)
@@ -326,69 +303,13 @@ sub draw(var t: ref Term) {
 	var surface: ref gfx::Surface = t.window.surface();
 	if (not surface.valid())
 		return;
-	var font: const ref gfx::Font = g_fonts[t.size];
-	var cw: i32 = cell_width(t);
-	var ch: i32 = cell_height(t);
 	g_painter.begin(surface).clear(BACKGROUND).blend(true);
 	var top: i32 = t.bar();
 	if (top > 0)
 		draw_tabs(t);
-	var s: Session* = t.session();
-	if (s != null and s->screen != null) {
-		var sc: std::terminal::Screen* = s->screen;
-		var x0: i32 = PAD;
-		var y0: i32 = top + PAD;
-		var cells: const u32* = cast<const u32*>(sc->cells);
-		var columns: u32 = sc->columns;
-		var shown: u32 = sc->shown_rows;
-		// The colors: the terminal's, or those its programs set (a dcurses theme's: SetPaletteColors).
-		var use_own: bool = sc->palette == 0;
-		if (not use_own) {
-			t.colors.resize(256);
-			std::memcpy(t.colors.data(), cast<const void*>(sc->palette), 256 * 4);
-		}
-		var palette: const std::Vector<u32>* = use_own ? &g_palette : &t.colors;
-		if (s->frame()) {
-			g_painter.clip(x0, y0, cast<i32>(columns) * cw, cast<i32>(shown) * ch)
-				.text_grid(font, x0, y0, cells, columns, shown, sc->pitch, *palette, sc->first_row).no_clip();
-		}
-		else {
-			var ring: u32 = sc->ring_rows;
-			var back: u32 = s->scroll <= sc->history ? s->scroll : sc->history;
-			var first: u32 = (sc->first_row + ring - back) % ring;
-			g_painter.clip(x0, y0, cast<i32>(columns) * cw, cast<i32>(sc->rows) * ch)
-				.text_grid(font, x0, y0, cells, columns, ring, sc->pitch, *palette, first).no_clip();
-			// The cursor: a block where the next character goes, an outline when the window isn't focused.
-			var row: u32 = sc->cursor_y + back;
-			if (sc->cursor_shown != 0 and row < sc->rows and sc->cursor_x < columns) {
-				var cx: i32 = x0 + cast<i32>(sc->cursor_x) * cw;
-				var cy: i32 = y0 + cast<i32>(row) * ch;
-				if (t.window.focused()) {
-					var cell: u32 = cells[((sc->first_row + sc->cursor_y) % ring) * (sc->pitch / 4) + sc->cursor_x];
-					g_painter.fill_rect(cx, cy, cw, ch, CURSOR);
-					var c: u8 = cast<u8>(cell >> 24);
-					if (c > ' ') {
-						var one: std::String = "";
-						one.addChar(c);
-						g_painter.text(font, cx, cy, one, BACKGROUND);
-					}
-				}
-				else
-					g_painter.rect(cx, cy, cw, ch, CURSOR);
-			}
-			// Back in the history: where, on the right.
-			if (back > 0) {
-				var height: i32 = cast<i32>(sc->rows) * ch;
-				var total: u32 = sc->history + sc->rows;
-				var bar_h: i32 = height * cast<i32>(sc->rows) / cast<i32>(total);
-				if (bar_h < 12)
-					bar_h = 12;
-				var at: i32 = y0 + (height - bar_h) * cast<i32>(sc->history - back) / cast<i32>(sc->history);
-				var bx: i32 = cast<i32>(t.window.width()) - 6;
-				g_painter.fill_rect(bx, at + 2, 3, bar_h - 4, SCROLLBAR).fill_ellipse(bx, at, 3, 3, SCROLLBAR).fill_ellipse(bx, at + bar_h - 3, 3, 3, SCROLLBAR);
-			}
-		}
-	}
+	var s: term::Session* = t.session();
+	if (s != null)
+		term::draw_session(g_painter, g_fonts.font(t.size), PAD, top + PAD, *s, g_palette, t.colors, t.window.focused(), cast<i32>(t.window.width()));
 	t.window.present(g_painter);
 	t.frame_pending = true;
 }
@@ -403,7 +324,7 @@ sub shortcut(var t: ref Term, var e: const ref blaze::Event) -> bool {
 	var shift: bool = e.has(std::KeyModifiers.Shift);
 	var alt: bool = e.has(std::KeyModifiers.Alt);
 	var c: u32 = e.code;
-	var s: Session* = t.session();
+	var s: term::Session* = t.session();
 	if (ctrl and shift and not alt and (c == 't' or c == 'T')) { choose(t, SHELL_NEW_TAB); return true; }
 	if (ctrl and shift and not alt and (c == 'n' or c == 'N')) { choose(t, SHELL_NEW_WINDOW); return true; }
 	if (ctrl and shift and not alt and (c == 'w' or c == 'W')) { choose(t, SHELL_CLOSE_TAB); return true; }
@@ -421,7 +342,7 @@ sub shortcut(var t: ref Term, var e: const ref blaze::Event) -> bool {
 	return false;
 }
 sub key(var t: ref Term, var e: const ref blaze::Event) {
-	var s: Session* = t.session();
+	var s: term::Session* = t.session();
 	// (The shortcuts are all with Ctrl, which types nothing: no Text event follows them.)
 	if (e.input == std::InputKinds.KeyPressed and shortcut(t, e))
 		return;
@@ -471,7 +392,7 @@ sub mouse(var t: ref Term, var e: const ref blaze::Event) {
 		}
 		return;
 	}
-	var s: Session* = t.session();
+	var s: term::Session* = t.session();
 	if (s == null)
 		return;
 	if (e.input == std::InputKinds.MouseWheel and not s->frame()) {
@@ -479,19 +400,10 @@ sub mouse(var t: ref Term, var e: const ref blaze::Event) {
 		return;
 	}
 	// The programs get the mouse in cells (ReadInput's position: column << 16 | row).
-	var cw: i32 = cell_width(t);
-	var ch: i32 = cell_height(t);
-	var cx: i32 = (e.x - PAD) / cw;
-	var cy: i32 = (e.y - t.bar() - PAD) / ch;
-	if (e.x < PAD or e.y < t.bar() + PAD or cx >= cast<i32>(t.columns) or cy >= cast<i32>(t.rows)) {
-		if (e.input == std::InputKinds.MouseMoved or e.input == std::InputKinds.MouseWheel)
-			return;
-		cx = cx < 0 ? 0 : (cx >= cast<i32>(t.columns) ? cast<i32>(t.columns) - 1 : cx);
-		cy = cy < 0 ? 0 : (cy >= cast<i32>(t.rows) ? cast<i32>(t.rows) - 1 : cy);
-		if (e.x < PAD) cx = 0;
-		if (e.y < t.bar() + PAD) cy = 0;
-	}
-	var cell: u32 = (cast<u32>(cx) << 16) | cast<u32>(cy);
+	var moving: bool = e.input == std::InputKinds.MouseMoved or e.input == std::InputKinds.MouseWheel;
+	var cell: u32 = 0;
+	if (not term::cell_of(e.x, e.y, PAD, t.bar() + PAD, cell_width(t), cell_height(t), t.columns, t.rows, not moving, cell))
+		return;
 	if (e.input == std::InputKinds.MouseMoved) {
 		if (cell == s->mouse_cell)
 			return;
@@ -535,7 +447,7 @@ sub look_at_consoles() {
 		var t: ref Term = *g_terms[i].get();
 		var k: u32 = 0;
 		while (k < t.tabs.size()) {
-			var s: ref Session = *t.tabs[k].get();
+			var s: ref term::Session = *t.tabs[k].get();
 			var r: i32 = s.changed();
 			if (r == std::FileErrors.BrokenPipe) {
 				close_tab(t, k);
@@ -658,21 +570,19 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		std::err.println("terminal: no fonts in /share/fonts (arc -i font-inter)");
 		return 1;
 	}
-	for (var i: u32 = 0; i < FONT_SIZES; i++) {
-		if (g_fonts[i].load_named("hack", 11 + 2 * i) != std::Ok) {
-			std::err.println("terminal: the Hack fonts aren't in /share/fonts (arc -i font-hack)");
-			return 1;
-		}
+	if (g_fonts.load() != std::Ok) {
+		std::err.println("terminal: the Hack fonts aren't in /share/fonts (arc -i font-hack)");
+		return 1;
 	}
-	make_palette();
+	term::terminal_palette(g_palette);
 	var r: i32 = g_app.connect("Terminal");
 	if (r != std::Ok) {
 		std::err.print("terminal: no desktop (blaze): ").println(std::error_name(r));
 		return 1;
 	}
 	// The largest console: the whole screen in the smallest font.
-	var mc: u32 = (g_app.screen_width() - 2 * cast<u32>(PAD)) / g_fonts[0].advance('M');
-	var mr: u32 = (g_app.screen_height() - 2 * cast<u32>(PAD)) / g_fonts[0].line_height();
+	var mc: u32 = (g_app.screen_width() - 2 * cast<u32>(PAD)) / cast<u32>(g_fonts.cell_width(0));
+	var mr: u32 = (g_app.screen_height() - 2 * cast<u32>(PAD)) / cast<u32>(g_fonts.cell_height(0));
 	g_max_columns = mc > std::terminal::MaxColumns ? std::terminal::MaxColumns : (mc < 20 ? 20 : mc);
 	g_max_rows = mr > std::terminal::MaxRows ? std::terminal::MaxRows : (mr < 4 ? 4 : mr);
 	columns = columns > g_max_columns ? g_max_columns : columns;
@@ -706,7 +616,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			}
 			if (t.menus_dirty)
 				send_menus(t);
-			var s: Session* = t.session();
+			var s: term::Session* = t.session();
 			if (s != null and s->title != t.title) {
 				t.title = s->title;
 				var title: std::String = t.title;

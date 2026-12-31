@@ -2,7 +2,7 @@ name: dcurses
 section: library
 summary: The library for programs that fill the screen: panels, buttons, lists, text fields, charts, menus, windows, themes
 aliases: tui
-see: dcurses-layout, dcurses-widgets, dcurses-lists, dcurses-charts, dcurses-windows, dcurses-themes, dcurses-own, dcdemo
+see: dcurses-layout, dcurses-widgets, dcurses-lists, dcurses-charts, dcurses-windows, dcurses-terminal, dcurses-themes, dcurses-own, dcurses-backend, dcurses-blaze, dcdemo
 ---
 
 # dcurses
@@ -57,8 +57,10 @@ dsc counter.ds --dynamic -O
 | [[dcurses-lists]] | lists, tables, trees, logs |
 | [[dcurses-charts]] | sparklines, bar and line charts, gradients |
 | [[dcurses-windows]] | dialogs, windows, menus, the status bar |
+| [[dcurses-terminal]] | a terminal in a panel: a program and its screen |
 | [[dcurses-themes]] | themes: their files, their names, colors in a program |
 | [[dcurses-own]] | widgets of your own: Widget, Canvas, the mouse |
+| [[dcurses-backend]] | where the cells go: the screen, or a window of its own ([[dcurses-blaze]]) |
 
 ## The keys that always work
 
@@ -97,7 +99,38 @@ class App {
 sub open() -> i32
 ```
 
-0, or an error.
+0, or an error. The screen is a [[dcurses::ScreenBackend]]: `/dev/video`, the machine's text mode or the console of the terminal it runs in.
+
+@ dcurses::App::open_with: The same on another backend
+
+```ds
+sub open_with(var backend: ref Backend) -> i32
+```
+
+The App's cells go to `backend`, and its keys and mouse come from it (a [[dcurses::Backend]]): a window of its own on Blaze with [[dcurses-blaze]]'s [[dcurses::native::WindowBackend]]. `backend` is kept until [[dcurses::App::shutdown]], so it must outlive that. 0, or an error: then try `open()`, for the screen.
+
+```ds
+var window: dcurses::native::WindowBackend;
+if (app.open_with(window) < 0 and app.open() < 0)
+    return 1;
+```
+
+@ dcurses::App::backend: The backend it shows on
+
+```ds
+inline sub backend() -> Backend*
+```
+
+`null` while it isn't open.
+
+@ dcurses::App::on_close: What a close of the backend does
+
+```ds
+sub on_close(var target: ref T, var handler: sub(ref T))
+sub on_close(var target: ref T, var handler: sub(T*))
+```
+
+A window's close button ([[dcurses::Backend::take_close]]): [[dcurses::App::quit]], unless this is set (to ask about unsaved changes first, for one).
 
 @ dcurses::App::shutdown: Gives the screen back
 
@@ -167,6 +200,14 @@ sub bind_handler(var key: const ref std::String, var handler: const ref Handler)
 ```
 
 What [[dcurses::App::bind]] does with its target and sub.
+
+@ dcurses::App::is_bound: Whether a key of bind's is this one
+
+```ds
+readonly sub is_bound(var e: const ref std::InputEvent) -> bool
+```
+
+A `KeyPressed` that one of [[dcurses::App::bind]]'s keys (a menu item's too) matches, while no modal window is open. [[dcurses::TerminalView]] lets those keys do what they do.
 
 @ dcurses::App::every: Calls it again and again, every so many ms
 

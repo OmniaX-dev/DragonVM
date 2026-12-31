@@ -1,0 +1,218 @@
+// dcurses' backends and TerminalView (dcurses 0.2.0) in the running DragonOS: run_tests.sh puts this program
+// in /home/test/dcurses.drx, and wingsh's config.w runs it. An App on a backend of the test's own (its
+// cells kept, its events from a list): what it presents, a new size, a close, the menu bar's menus; a
+// TerminalView in it, with this program in its console.
+//     dcurses          every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+//     dcurses echo     prints "terminal-ok", ends with 3
+//     dcurses read     reads a line, prints "got <line>", ends with its length
+#import("libstd")
+#import("dcurses")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+
+// The test's backend: its size is what the test says, the cells are kept, the events come from a list.
+class TestBackend ex dcurses::Backend {
+	var columns: i32 = 40;
+	var rows: i32 = 12;
+	var cells: std::Vector<u32>;
+	var shown_columns: i32 = 0;
+	var presents: u32 = 0;
+	var started: u32 = 0;
+	var stopped: u32 = 0;
+	var palettes: u32 = 0;
+	var events: std::Vector<std::InputEvent>;
+	var close: bool = false;
+
+	sub new() { }
+	override sub start(var c: ref i32, var r: ref i32) -> i32 {
+		this->started++;
+		c = this->columns;
+		r = this->rows;
+		return std::Ok;
+	}
+	override sub stop() { this->stopped++; }
+	override sub size(var c: ref i32, var r: ref i32) -> bool {
+		c = this->columns;
+		r = this->rows;
+		return true;
+	}
+	override sub present(var p: const u32*, var c: i32, var r: i32) {
+		this->presents++;
+		this->shown_columns = c;
+		this->cells.resize(cast<u32>(c * r));
+		std::memcpy(this->cells.data(), cast<const void*>(p), cast<u32>(c * r * 4));
+	}
+	override sub set_palette(var colors: const ref std::Vector<std::video::Rgb>, var first: u8) { this->palettes++; }
+	override sub read_input(var out: ref std::InputEvent, var wait_ms: i32) -> i32 {
+		if (this->events.empty()) {
+			std::sleep(wait_ms < 0 or wait_ms > 10 ? 10 : cast<u32>(wait_ms));
+			return std::SystemErrors.WouldBlock;
+		}
+		out = this->events[0];
+		this->events.erase(0);
+		return std::Ok;
+	}
+	override sub take_close() -> bool {
+		var c: bool = this->close;
+		this->close = false;
+		return c;
+	}
+	sub push(var kind: u32, var code: u32, var modifiers: u32 = 0) {
+		var e: std::InputEvent;
+		e.kind = kind;
+		e.code = code;
+		e.modifiers = modifiers;
+		e.x = 0;
+		e.y = 0;
+		this->events.push(e);
+	}
+	// Whether text is somewhere in the cells shown.
+	readonly sub shows(var text: string) -> bool {
+		var w: u32 = cast<u32>(this->shown_columns);
+		if (w == 0)
+			return false;
+		var n: u32 = std::strlen(text);
+		for (var y: u32 = 0; y < this->cells.size() / w; y++) {
+			for (var x: u32 = 0; x + n <= w; x++) {
+				var i: u32 = 0;
+				while (i < n and cast<u8>(this->cells[y * w + x + i] >> 24) == cast<u8>(text[i]))
+					i++;
+				if (i == n)
+					return true;
+			}
+		}
+		return false;
+	}
+}
+
+class Test {
+	var app: dcurses::App;
+	var backend: TestBackend;
+	var closes: u32 = 0;
+	var exits: u32 = 0;
+	sub closed() {
+		this->closes++;
+		this->app.quit();
+	}
+	sub ended() { this->exits++; }
+	sub nothing() { }
+	// Steps the App until done says so, or 10 s went by.
+	sub steps_until(var view: dcurses::TerminalView*, var exits: u32) -> bool {
+		var start: u32 = std::time::millis();
+		while (std::time::millis() - start < 10000) {
+			this->app.step(10);
+			if (this->exits >= exits)
+				return true;
+		}
+		return false;
+	}
+}
+
+sub str(var t: string) -> std::String { var s: std::String = t; return s; }
+
+sub main(var argc: u32, var argv: string*) -> i32 {
+	if (argc >= 1 and std::strcmp(argv[0], "echo") == 0) {
+		std::out.println("terminal-ok");
+		return 3;
+	}
+	if (argc >= 1 and std::strcmp(argv[0], "read") == 0) {
+		var line: std::String;
+		std::in.read_line(line);
+		std::out.print("got ").println(line);
+		return cast<i32>(line.len());
+	}
+
+	var t: Test;
+	check(t.app.open_with(t.backend) == std::Ok, "open_with: the test's backend");
+	check(t.backend.started == 1 and t.app.width() == 40 and t.app.height() == 12, "open_with: its size");
+	check(t.app.backend() == &t.backend, "backend(): it");
+	check(t.backend.palettes >= 1, "open_with: the theme's colors to it");
+	ref bar = t.app.root().add(std::new<dcurses::MenuBar>());
+	ref file = bar.add_menu("&File");
+	file.add("Hello", "F2", t, Test::nothing);
+	file.add_separator();
+	file.add("Quit", "Ctrl+Q", t.app, dcurses::App::quit);
+	t.app.root().add(std::new<dcurses::Label>("hello there"));
+	t.app.update();
+	check(t.backend.presents >= 1 and t.backend.shows("File") and t.backend.shows("hello there"), "present: the cells");
+	check(bar.menu_count() == 1 and bar.menu_title(0) == "File", "MenuBar: menu_count, menu_title (without &)");
+	check(bar.menu(0).size() == 3 and bar.menu(0).item(0).text == "Hello" and bar.menu(0).item(1).separator and bar.menu(0).item(2).key == "Ctrl+Q", "Menu::item");
+	var f2: std::InputEvent;
+	f2.kind = std::InputKinds.KeyPressed;
+	f2.code = std::data::KeyCodes.F1 + 1;
+	f2.modifiers = 0;
+	var f3: std::InputEvent = f2;
+	f3.code = std::data::KeyCodes.F1 + 2;
+	check(t.app.is_bound(f2) and not t.app.is_bound(f3), "is_bound: a menu's key, not another");
+
+	// A new size: a ResizeKey, then size()
+	t.backend.columns = 50;
+	t.backend.rows = 15;
+	t.backend.push(std::InputKinds.KeyPressed, std::terminal::ResizeKey);
+	t.app.step(0);
+	t.app.step(0);
+	check(t.app.width() == 50 and t.app.height() == 15 and t.backend.shown_columns == 50, "ResizeKey: the backend's new size");
+
+	// A TerminalView: this program in its console
+	ref view = t.app.root().add(std::new<dcurses::TerminalView>());
+	view.on_exit(t, Test::ended);
+	t.app.update();
+	var args: std::Vector<std::String>;
+	args.push(str("echo"));
+	check(view.start("/home/test/dcurses.drx", args) == std::Ok and view.running(), "TerminalView: start");
+	check(t.steps_until(&view, 1), "TerminalView: on_exit when it ended");
+	t.app.update();
+	check(view.exit_code() == 3 and not view.running(), "TerminalView: exit_code");
+	check(t.backend.shows("terminal-ok"), "TerminalView: its screen in the App's cells");
+
+	// Typed: the keys to its program while it has the keyboard, but a bound key
+	var read_args: std::Vector<std::String>;
+	read_args.push(str("read"));
+	check(view.start("/home/test/dcurses.drx", read_args) == std::Ok, "TerminalView: start again");
+	view.focus();
+	t.backend.push(std::InputKinds.KeyPressed, f2.code);			// (F2: the App's, not the program's)
+	t.backend.push(std::InputKinds.Text, 'a');
+	t.backend.push(std::InputKinds.Text, 'b');
+	t.app.step(0);												// (they're read now: type() sends at once)
+	view.type(str("c"));
+	t.backend.push(std::InputKinds.KeyPressed, std::data::KeyCodes.Return);
+	check(t.steps_until(&view, 2), "TerminalView: the program read its line and ended");
+	t.app.update();
+	check(view.exit_code() == 3 and t.backend.shows("got abc"), "TerminalView: the keys and type() reached it");
+	if (not t.backend.shows("got abc")) {
+		std::out.print("     exit code ").print(view.exit_code()).print(", got: ").print(t.backend.shows("got ") ? 1 : 0).print(", rows:").nl();
+		var w: u32 = cast<u32>(t.backend.shown_columns);
+		for (var y: u32 = 0; y < t.backend.cells.size() / w; y++) {
+			var line: std::String = "     |";
+			for (var x: u32 = 0; x < w; x++) {
+				var c: u8 = cast<u8>(t.backend.cells[y * w + x] >> 24);
+				line.addChar(c < 32 ? '.' : c);
+			}
+			std::out.println(line);
+		}
+	}
+	view.close();
+	check(not view.running(), "TerminalView: close");
+
+	// Its close: quit, or on_close's (last: after run() ends, step() doesn't read events)
+	t.backend.close = true;
+	t.app.run();
+	check(true, "take_close: run() ends");
+	t.app.on_close(t, Test::closed);
+	t.backend.close = true;
+	t.app.run();
+	check(t.closes == 1, "take_close: on_close instead");
+
+	t.app.shutdown();
+	check(t.backend.stopped == 1 and t.app.backend() == null, "shutdown: stop");
+	std::out.print("failures: ").print(g_fail).nl();
+	return g_fail == 0 ? 0 : 1;
+}

@@ -130,6 +130,14 @@ A key was pressed (e.code: std::data::KeyCodes). true: that was for it; false: i
 virt sub on_text(var c: u8) -> bool
 ```
 
+@ dcurses::Widget::on_input: Every key and character, before anything else sees it
+
+```ds
+virt sub on_input(var e: const ref std::InputEvent) -> bool
+```
+
+While it has the keyboard: a `KeyPressed` or a `Text` event as it came, before [[dcurses::Widget::on_key]], `on_text` and the App's keys. `true`: that was for it. For a widget that passes the keys on as they are, as [[dcurses::TerminalView]] does to its programs.
+
 @ dcurses::Widget::on_mouse: What the mouse did
 
 ```ds
