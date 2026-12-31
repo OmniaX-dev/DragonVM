@@ -69,6 +69,14 @@ namespace dcurses::native {
 		priv var m_block: u32 = 0;						// a block cursor's cell (the GPU reads it when presented: not on the stack)
 		priv var m_cursor_on: bool = true;				// in its blink: drawn now
 		priv var m_blink_at: u32 = 0;					// when it goes on or off next
+		priv var m_native_marks: bool = true;			// it draws the cells' marks (Backend::draws_marks)
+		priv var m_ui: gfx::Font;						// the tabs' titles (Inter 11; without it, tabs stay cells)
+		priv var m_mark_normal: u8 = 0;					// a bar across's colors (set_mark_colors)
+		priv var m_mark_active: u8 = 0;
+		priv var m_fine_x: i32 = -1;					// the last mouse event, in its cell (fine_position)
+		priv var m_fine_y: i32 = -1;
+		priv var m_hover_tab: i32 = -1;					// the first cell of the tab under the mouse (-1: none)
+		priv var m_hover_close: bool = false;			// ... on its close button
 
 		sub new() { m_title = "dcurses"; }
 		priv sub new(var o: const ref WindowBackend) { }
@@ -99,6 +107,12 @@ namespace dcurses::native {
 		// ask for (true: the default), or leaves them to the widgets (a cell in other colors, as on the screen).
 		sub use_native_cursor(var native: bool) -> ref WindowBackend {
 			m_native_cursor = native;
+			return *this;
+		}
+		// Before App.open_with: whether it draws the cells' marks (true: the default): thin scroll bars, tabs as
+		// a window's. false: they are cells, as on the screen.
+		sub use_native_marks(var native: bool) -> ref WindowBackend {
+			m_native_marks = native;
 			return *this;
 		}
 		readonly inline sub connection() -> const ref blaze::Connection { return m_conn; }
@@ -164,6 +178,8 @@ namespace dcurses::native {
 				return r;
 			m_cw = cast<i32>(m_font.advance('M'));
 			m_ch = cast<i32>(m_font.line_height());
+			if (m_native_marks and not m_ui.valid())
+				m_ui.load_named("inter", 11);			// (none: tabs are drawn as cells)
 			r = m_app_id.empty() ? m_conn.connect(m_title) : m_conn.connect(m_title, m_app_id);
 			if (r != std::Ok)
 				return r;
@@ -263,6 +279,18 @@ namespace dcurses::native {
 			return std::SystemErrors.WouldBlock;
 		}
 		override sub draws_cursor() -> bool { return m_native_cursor; }
+		override sub draws_marks() -> bool { return m_native_marks; }
+		override sub set_mark_colors(var normal: u8, var active: u8) {
+			m_mark_normal = normal;
+			m_mark_active = active;
+		}
+		override sub fine_position(var x: ref i32, var y: ref i32) -> bool {
+			if (m_fine_x < 0)
+				return false;
+			x = m_fine_x;
+			y = m_fine_y;
+			return true;
+		}
 		override sub set_cursor(var x: i32, var y: i32, var shape: dcurses::CursorShapes, var color: u8, var shown: bool) {
 			m_cursor_color = color;
 			m_cursor_x = x;
@@ -325,6 +353,7 @@ namespace dcurses::native {
 				var outside_ok: bool = e.input != std::InputKinds.MouseMoved and e.input != std::InputKinds.MouseWheel;
 				if (e.input == std::InputKinds.MouseMoved and e.code != 0)
 					outside_ok = true;				// (dragged: to the nearest cell)
+				this->pointer_at(e.x, e.y);
 				if (not term::cell_of(e.x, e.y, 0, 0, m_cw, m_ch, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), outside_ok, position))
 					return false;
 				return term::input_of(e, position, out);
@@ -342,10 +371,194 @@ namespace dcurses::native {
 			// (what the cells don't cover, on the right and below: the first cell's background)
 			var bg: u32 = m_palette[(m_cells[0] >> 8) & 0xFF];
 			m_painter.begin(surface).clear(bg)
-				.text_grid(m_font, 0, 0, m_cells, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), cast<u32>(m_shown_columns * 4), m_palette);
+				.text_grid(m_font, 0, 0, m_cells, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), cast<u32>(m_shown_columns * 4), m_palette)
+				.blend(true);
+			if (m_native_marks)
+				this->paint_marks();
 			this->paint_cursor();
 			m_window.present(m_painter, x, y, w, h);
 		}
+		// ---- The marks (dcurses::Marks: the cells' last byte) ----
+		priv readonly inline sub cell(var column: i32, var row: i32) -> u32 { return m_cells[cast<u32>(row * m_shown_columns + column)]; }
+		priv readonly inline sub kind_at(var column: i32, var row: i32) -> u8 { return cast<u8>(this->cell(column, row) & 0x0F); }
+		priv readonly inline sub fg_of(var cell: u32) -> u32 { return m_palette[(cell >> 16) & 0xFF]; }
+		priv readonly inline sub bg_of(var cell: u32) -> u32 { return m_palette[(cell >> 8) & 0xFF]; }
+		// a with part of b (of 256), both 0xAARRGGBB.
+		priv static sub mix(var a: u32, var b: u32, var part: u32) -> u32 {
+			var out: u32 = 0xFF000000;
+			for (var shift: u32 = 0; shift < 24; shift += 8) {
+				var ca: u32 = (a >> shift) & 0xFF;
+				var cb: u32 = (b >> shift) & 0xFF;
+				out |= ((ca * (256 - part) + cb * part) >> 8) << shift;
+			}
+			return out;
+		}
+		// The mouse at x, y (the window's pixels): where in its cell (fine_position), and the tab under it.
+		priv sub pointer_at(var x: i32, var y: i32) {
+			var column: i32 = x >= 0 ? x / m_cw : -1;
+			var row: i32 = y >= 0 ? y / m_ch : -1;
+			var inside: bool = m_cells != null and column >= 0 and row >= 0 and column < m_shown_columns and row < m_shown_rows;
+			m_fine_x = inside ? (x - column * m_cw) * 100 / m_cw : -1;
+			m_fine_y = inside ? (y - row * m_ch) * 100 / m_ch : -1;
+			var tab: i32 = -1;
+			var close: bool = false;
+			if (inside and m_native_marks and m_ui.valid()) {
+				var kind: u8 = this->kind_at(column, row);
+				if (kind == dcurses::Marks.Tab or kind == dcurses::Marks.TabCurrent) {
+					close = (this->cell(column, row) & cast<u32>(dcurses::Marks.Close)) != 0;
+					var start: i32 = column;
+					while (start > 0 and (this->cell(start, row) & cast<u32>(dcurses::Marks.Start)) == 0 and this->kind_at(start - 1, row) == kind)
+						start--;
+					tab = row * m_shown_columns + start;
+				}
+			}
+			if (tab != m_hover_tab or close != m_hover_close) {
+				m_hover_tab = tab;
+				m_hover_close = close;
+				this->draw();
+			}
+		}
+		// Over the cells the painter drew: what their marks stand for.
+		priv sub paint_marks() {
+			for (var row: i32 = 0; row < m_shown_rows; row++) {
+				var column: i32 = 0;
+				while (column < m_shown_columns) {
+					var cell: u32 = this->cell(column, row);
+					var kind: u8 = cast<u8>(cell & 0x0F);
+					if (kind == 0) {
+						column++;
+						continue;
+					}
+					if (kind == dcurses::Marks.BarThumb) {
+						this->paint_thumb(column, row);
+						column++;
+					}
+					else if (kind == dcurses::Marks.Across) {
+						var end: i32 = column + 1;
+						while (end < m_shown_columns and this->kind_at(end, row) == dcurses::Marks.Across)
+							end++;
+						var active: bool = (cell & cast<u32>(dcurses::Marks.Active)) != 0;
+						var color: u32 = (m_palette[cast<u32>(active ? m_mark_active : m_mark_normal)] & 0x00FFFFFF) | 0xD0000000;
+						m_painter.fill_rect(column * m_cw + 2, row * m_ch + m_ch - 4, (end - column) * m_cw - 4, 3, color);
+						column = end;
+					}
+					else if (kind >= dcurses::Marks.TabBar and kind <= dcurses::Marks.TabCurrent) {
+						var end: i32 = column + 1;
+						while (end < m_shown_columns and this->kind_at(end, row) >= dcurses::Marks.TabBar and this->kind_at(end, row) <= dcurses::Marks.TabCurrent)
+							end++;
+						if (m_ui.valid())
+							this->paint_tabs(row, column, end);
+						column = end;
+					}
+					else
+						column++;
+				}
+			}
+		}
+		// A scroll bar's thumb in a cell: a thin line in the middle of its column, round where it ends.
+		priv sub paint_thumb(var column: i32, var row: i32) {
+			var color: u32 = this->fg_of(this->cell(column, row));
+			var w: i32 = m_cw >= 8 ? 4 : 3;
+			var x: i32 = column * m_cw + (m_cw - w) / 2;
+			var top: i32 = row * m_ch;
+			var bottom: i32 = top + m_ch;
+			var first: bool = row == 0 or this->kind_at(column, row - 1) != dcurses::Marks.BarThumb;
+			var last: bool = row + 1 >= m_shown_rows or this->kind_at(column, row + 1) != dcurses::Marks.BarThumb;
+			if (first) top += 2;
+			if (last) bottom -= 2;
+			if (first) {
+				m_painter.fill_ellipse(x, top, w, w, color);
+				top += w / 2;
+			}
+			if (last) {
+				m_painter.fill_ellipse(x, bottom - w, w, w, color);
+				bottom -= w / 2;
+			}
+			if (bottom > top)
+				m_painter.fill_rect(x, top, w, bottom - top, color);
+		}
+		// A strip of tabs in a row, columns from to end: as the terminal's, the titles in Inter, each part in its
+		// cells' background (the strip, the tabs that aren't seen, the one that is), a line under all but the one
+		// that is seen, the one under the mouse lit.
+		priv sub paint_tabs(var row: i32, var from: i32, var end: i32) {
+			var y: i32 = row * m_ch;
+			var strip: u32 = this->bg_of(this->cell(from, row));
+			var ink: u32 = this->fg_of(this->cell(from, row));	// (the tabs' text, for the lines and the light)
+			for (var c: i32 = end - 1; c >= from; c--) {
+				var k: u8 = this->kind_at(c, row);
+				if (k == dcurses::Marks.TabBar)
+					strip = this->bg_of(this->cell(c, row));
+				else if (k == dcurses::Marks.Tab)
+					ink = this->fg_of(this->cell(c, row));
+			}
+			var line: u32 = mix(strip, ink, 72);
+			m_painter.fill_rect(from * m_cw, y, (end - from) * m_cw, m_ch, strip).fill_rect(from * m_cw, y + m_ch - 1, (end - from) * m_cw, 1, line);
+			var c: i32 = from;
+			while (c < end) {
+				var kind: u8 = this->kind_at(c, row);
+				if (kind == dcurses::Marks.TabBar) {
+					c++;
+					continue;
+				}
+				var stop: i32 = c + 1;
+				while (stop < end and this->kind_at(stop, row) == kind and (this->cell(stop, row) & cast<u32>(dcurses::Marks.Start)) == 0)
+					stop++;
+				var current: bool = kind == dcurses::Marks.TabCurrent;
+				var hover: bool = row * m_shown_columns + c == m_hover_tab;
+				var x: i32 = c * m_cw;
+				var w: i32 = (stop - c) * m_cw;
+				var bg: u32 = this->bg_of(this->cell(c, row));
+				if (current)
+					m_painter.fill_rect(x, y, w, m_ch, bg);
+				else
+					m_painter.fill_rect(x, y, w, m_ch - 1, hover ? mix(bg, ink, 40) : bg);
+				// (a line between two tabs that aren't seen)
+				var next_current: bool = stop < end and this->kind_at(stop, row) == dcurses::Marks.TabCurrent;
+				if (not current and not next_current and stop < end and this->kind_at(stop, row) == dcurses::Marks.Tab)
+					m_painter.fill_rect(x + w - 1, y + 3, 1, m_ch - 6, line);
+				// The title: the cells' characters but the close button's, in the color of its first one.
+				var title: std::String;
+				var color: u32 = 0;
+				var close: i32 = -1;					// (its close button: the cells marked Close, close to close_end)
+				var close_end: i32 = -1;
+				for (var i: i32 = c; i < stop; i++) {
+					var cell: u32 = this->cell(i, row);
+					if ((cell & cast<u32>(dcurses::Marks.Close)) != 0) {
+						if (close < 0)
+							close = i;
+						close_end = i;
+						continue;
+					}
+					var ch: u8 = cast<u8>(cell >> 24);
+					if (ch == ' ' and title.empty())
+						continue;
+					if (title.empty())
+						color = this->fg_of(cell);
+					title.addChar(ch == 0 ? ' ' : ch);
+				}
+				title.trim();
+				var room: i32 = w - (close >= 0 ? 2 * (close_end - c + 1) * m_cw : 2 * m_cw);
+				if (room > 0 and not title.empty()) {
+					var n: u32 = m_ui.fit(title, cast<u32>(room));
+					if (n < title.len())
+						title.substr(0, cast<i32>(n));
+					var tw: i32 = cast<i32>(m_ui.width(title));
+					m_painter.text(m_ui, x + (w - tw) / 2, y + (m_ch - cast<i32>(m_ui.line_height())) / 2, title, color);
+				}
+				if (close >= 0 and (current or hover)) {
+					var cx: i32 = (close + close_end + 1) * m_cw / 2;
+					var cy: i32 = y + m_ch / 2;
+					var r: i32 = m_ch / 2 - 2;
+					if (hover and m_hover_close)
+						m_painter.fill_ellipse(cx - r, cy - r, 2 * r, 2 * r, mix(bg, ink, 48));
+					var arm: i32 = r / 2;
+					var cross: u32 = current ? color : ink;
+					m_painter.line(cx - arm, cy - arm, cx + arm, cy + arm, cross, 1).line(cx - arm, cy + arm, cx + arm, cy - arm, cross, 1);
+				}
+				c = stop;
+			}
+		}
+
 		// ---- The cursor ----
 		// The ms until it blinks (0: now), or -1: it doesn't (none, not blinking, the window not focused).
 		priv sub blink_left() -> i32 {

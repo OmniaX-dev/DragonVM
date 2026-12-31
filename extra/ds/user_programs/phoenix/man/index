@@ -7,6 +7,7 @@ e	phoenix::Host::native	libphoenix.man	phoenix::Host::native	library	Whether the
 e	phoenix::Host::ready	libphoenix.man	phoenix::Host::ready	library	The editor is made
 e	phoenix::Host::title	libphoenix.man	phoenix::Host::title	library	The file being edited changed
 e	phoenix::Host::closing	libphoenix.man	phoenix::Host::closing	library	The editor quits
+e	phoenix::Host::session_file	libphoenix.man	phoenix::Host::session_file	library	Where the editor keeps what was open
 h	libphoenix	libphoenix.man	libphoenix	library	Phoenix's editor as a library: phoenix::main with a Host, which opens the App and gets the menus and the title
 p	phoenix	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 a	ide	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5

@@ -86,3 +86,15 @@ virt sub closing()
 ```
 
 After the questions about unsaved changes, before the App ends.
+
+@ phoenix::Host::session_file: Where the editor keeps what was open
+
+```ds
+virt sub session_file() -> std::String
+```
+
+A file's name in `~/config/phoenix` (`""` by default: none, as `/bin/phoenix`). When it quits, the editor writes there the folder at the side, the open files (each with its cursor, scroll and folds) and the one that was seen, and the files' width; started without files, it opens all that again (a folder that is gone: as without a session). Phoenix Neo's is `neo-session.txt`:
+
+```ds
+override sub session_file() -> std::String { return "neo-session.txt"; }
+```

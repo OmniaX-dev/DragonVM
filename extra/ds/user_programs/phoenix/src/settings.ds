@@ -9,6 +9,7 @@
 //     cursor = beam             beam, block or underline: where the App's backend draws cursors (Phoenix
 //                               Neo's window); on the screen it's a cell in the accent's colors
 //     cursor_blink = true       ... and whether it blinks
+//     autosave = 0              a file is saved once it went so many ms without a change (0: never)
 #import("libstd")
 #import("lumen")
 #import("dcurses")
@@ -29,6 +30,7 @@ namespace phoenix::__internal {
 		var sidebar: bool = true;
 		var cursor: dcurses::CursorShapes = dcurses::CursorShapes.Beam;
 		var cursor_blink: bool = true;
+		var autosave: i32 = 0;					// ms (0: off)
 		var colors: std::String;				// "": auto
 		var scheme: lumen::Scheme;				// (use_colors loads it)
 
@@ -41,6 +43,7 @@ namespace phoenix::__internal {
 			this->sidebar = true;
 			this->cursor = dcurses::CursorShapes.Beam;
 			this->cursor_blink = true;
+			this->autosave = 0;
 			var lines: std::Vector<std::String>;
 			var first: std::String;
 			if (std::fs::read_lines(settings_path(), lines) >= 0) {
@@ -73,6 +76,12 @@ namespace phoenix::__internal {
 				if (not value.isInt() or value.toInt() < 1 or value.toInt() > 16)
 					return "tab_width is 1 to 16";
 				this->tab_width = value.toInt();
+				return "";
+			}
+			if (name == "autosave") {
+				if (not value.isInt() or value.toInt() < 0 or value.toInt() > 600000)
+					return "autosave is 0 (off) to 600000 ms";
+				this->autosave = value.toInt();
 				return "";
 			}
 			if (name == "cursor") {
@@ -111,6 +120,7 @@ namespace phoenix::__internal {
 			text.add("sidebar = ").add(this->sidebar ? "true" : "false").add("\n");
 			text.add("cursor = ").add(cursor_name(this->cursor)).add("\n");
 			text.add("cursor_blink = ").add(this->cursor_blink ? "true" : "false").add("\n");
+			text.add("autosave = ").add(this->autosave).add("\n");
 			text.add("colors = ").add(this->colors.empty() ? "auto" : this->colors.c_str()).add("\n");
 			return std::fs::write_text(settings_path(), text);
 		}

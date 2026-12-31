@@ -34,6 +34,8 @@ namespace dcurses {
 		var steps: i32;				// Wheel: > 0 up
 		var clicks: u32;			// Pressed: 2 for a double click, 3, ...
 		var modifiers: u32;			// std::KeyModifiers
+		var fine_x: i32;			// where in its cell, in hundredths across and down (-1: the backend can't say)
+		var fine_y: i32;
 	};
 
 	namespace __internal {

@@ -47,3 +47,6 @@ side = #0e0701
 gutter = #1a0e03
 gutter_marks = #1f1203
 folded = #2e1a05
+tab_bar = side
+tab = background
+tab_current = gutter_marks

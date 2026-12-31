@@ -107,3 +107,4 @@ That's the way to build the kernel, Drake and the BIOS in Phoenix. A `phoenix.pr
 | `colors` | `auto` | lumen's scheme: `auto` is `light` with a light dcurses theme, otherwise `dark` |
 | `cursor` | `beam` | `beam`, `block` or `underline`: in [[phoenix-neo]]'s window, which draws the cursor (View > Cursor). On the screen it's a cell in the theme's accent |
 | `cursor_blink` | `true` | ... and whether it blinks |
+| `autosave` | `0` | a file is saved once it has gone this many ms without a change (0: never; File > Autosave...). Only files with a name; a save that fails says so and tries again after another delay |

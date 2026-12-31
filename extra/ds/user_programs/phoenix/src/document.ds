@@ -61,6 +61,8 @@ namespace phoenix::__internal {
 		var left: i32 = 0;
 		var version: u32 = 0;					// +1 with each change
 		var folds: std::Vector<Fold>;			// the view's too: the blocks shown on one line, by y (not saved)
+		var seen_version: u32 = 0;				// (autosave: the version it last saw, and when it saw it change)
+		var changed_at: u32 = 0;
 
 		priv var m_hidden: std::Vector<i32>;	// the lines the folds hide: first, last, first, last, ... (in order)
 

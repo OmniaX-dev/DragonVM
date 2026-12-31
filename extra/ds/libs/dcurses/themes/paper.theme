@@ -45,3 +45,6 @@ side = #ece8de
 gutter = side
 gutter_marks = menu
 folded = selection_inactive
+tab_bar = menu
+tab = side
+tab_current = window

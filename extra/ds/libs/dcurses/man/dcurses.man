@@ -131,6 +131,14 @@ readonly inline sub draws_cursor() -> bool
 
 [[dcurses::Backend::draws_cursor]]'s answer, once it's open: `true` in [[dcurses-blaze]]'s window (a beam over the text), `false` on the screen. [[dcurses::Canvas::set_cursor]] answers the same.
 
+@ dcurses::App::draws_marks: Whether its backend draws marks
+
+```ds
+readonly inline sub draws_marks() -> bool
+```
+
+[[dcurses::Backend::draws_marks]]'s answer, once it's open: `true` in [[dcurses-blaze]]'s window (thin scroll bars, tabs as a window's: [[dcurses::Marks]]), `false` on the screen. [[dcurses::draws_marks]] says the same without the App.
+
 @ dcurses::App::set_cursor_blink: Whether a cursor the backend draws blinks
 
 ```ds

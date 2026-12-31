@@ -8206,6 +8206,7 @@ That's the way to build the kernel, Drake and the BIOS in Phoenix: its own defau
 | `colors` | `auto` | lumen's scheme: `auto` is `light` with a light dcurses theme, otherwise `dark` |
 | `cursor` | `beam` | `beam`, `block` or `underline`, where the App's backend draws the cursor (Phoenix Neo's window: View > Cursor). On the screen it's a cell in the theme's accent |
 | `cursor_blink` | `true` | ... and whether it blinks |
+| `autosave` | `0` | a file is saved once it has gone this many ms without a change (0: never; File > Autosave...). Only files with a name; a save that fails says so and tries again after another delay |
 :::
 
 ::: libphoenix
@@ -8223,7 +8224,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 
 ## Phoenix Neo
 
-`/bin/phoenix-neo`, a package of its own (`arc -i phoenix-neo`, which brings phoenix, [dcurses-blaze](#dcurses-terminal/a-window-of-its-own) and [libterm](#lib-term)), is Phoenix in a window on [Blaze](#lib-blaze): the same editor, its text in Hack, its menus in Blaze's top bar while it's focused (the menu bar in the window is gone), the file being edited in the window's title ("main.ds * - Phoenix" while it has changes). The window can be resized and maximized, and the editor takes the new size. Its cursor is a beam between the characters, in the theme's accent, blinking while the window is focused (View > Cursor: a block or an underline, steady or not; the settings `cursor` and `cursor_blink`); its dialogs' text fields have a beam too, the Run panel's programs a block. Its close button asks about unsaved changes, as Ctrl+Q does. F5 builds and runs in the Run panel: a graphical program opens its own window on Blaze, its output stays in the panel, and with `wait = false` the panel goes when it ended well. The dock and the search have it as "Phoenix" (`/share/apps/phoenix-neo.app`). Without Blaze it's Phoenix on the screen. Its settings and projects are Phoenix's. Its `main.ds` is a `phoenix::Host` with a `dcurses::native::WindowBackend`, about 50 lines. `man phoenix-neo`.
+`/bin/phoenix-neo`, a package of its own (`arc -i phoenix-neo`, which brings phoenix, [dcurses-blaze](#dcurses-terminal/a-window-of-its-own) and [libterm](#lib-term)), is Phoenix in a window on [Blaze](#lib-blaze): the same editor, its text in Hack, its menus in Blaze's top bar while it's focused (the menu bar in the window is gone), the file being edited in the window's title ("main.ds * - Phoenix" while it has changes). The window can be resized and maximized, and the editor takes the new size. Its cursor is a beam between the characters, in the theme's accent, blinking while the window is focused (View > Cursor: a block or an underline, steady or not; the settings `cursor` and `cursor_blink`); its dialogs' text fields have a beam too, the Run panel's programs a block. The open files are tabs as the terminal's (the one under the mouse lit, its close button on the left), and the scroll bars are thin lines; the one across doesn't take a row, it's drawn over the bottom of the last one (a press on that row's lower part takes it). When it quits it keeps what was open in `~/config/phoenix/neo-session.txt`: the folder at the side, the files (each with its cursor, scroll and folds) and the one that was seen, and the files' width; started without files, it opens all that again, after a restart too (the last one to quit wins). The tabs' colors are the theme's `tab_bar`, `tab` and `tab_current`. Its close button asks about unsaved changes, as Ctrl+Q does. F5 builds and runs in the Run panel: a graphical program opens its own window on Blaze, its output stays in the panel, and with `wait = false` the panel goes when it ended well. The dock and the search have it as "Phoenix" (`/share/apps/phoenix-neo.app`). Without Blaze it's Phoenix on the screen. Its settings and projects are Phoenix's. Its `main.ds` is a `phoenix::Host` with a `dcurses::native::WindowBackend`, about 50 lines. `man phoenix-neo`.
 
 ## man
 
@@ -11706,6 +11707,7 @@ They're looked for in `/home/config/dcurses/themes`, for your own, then in `/sha
 | `good`, `warning`, `bad`, `info` | |
 | `series1` … `series6` | Charts |
 | `side`, `gutter`, `gutter_marks`, `folded` | A panel at the side (Phoenix's files); beside text, its line numbers and the column of marks after them; a line that stands for more (a fold) |
+| `tab_bar`, `tab`, `tab_current` | A strip of tabs in a window (Phoenix Neo's files), a tab that isn't seen, the one that is |
 | `border_style`, `window_border_style`, `menu_border_style` | `none`, `single`, `double`, `double_top`, `double_sides`, `block`, `shade`, `ascii` |
 | `title_align`, `shadows` | `start`, `center`, `end`; `true`, `false` |
 
@@ -11824,6 +11826,8 @@ The menus' items run as they do from the bar (their keys work too); an item's ma
 if (active and not canvas.set_cursor(at - left, 0))      // the window draws it: a beam
     canvas.tint(at - left, 0, 1, dcurses::ThemeColors.AccentText, dcurses::ThemeColors.Accent);
 ```
+
+**Marks.** The window draws more over the cells: a cell's last byte is a mark (`dcurses::Marks`), which a widget puts there with `canvas.mark(x, y, width, mark)` after drawing them (`false`: the backend doesn't draw marks, the screen, and nothing changed). Scroll bars do it by themselves: `canvas.scroll_bar` is a thin rounded line in its column, and `canvas.scroll_bar_across` a thin line over the bottom of a row that stays the widget's (where `dcurses::draws_marks()`, a widget keeps no row for it; a press there is the bar's when the `MouseEvent`'s `fine_y`, where in its cell in hundredths, is 60 or more). A strip of tabs is a row of `Marks.TabBar`, each tab's cells `Tab` (or `TabCurrent`) with the first one `Start` and its close button's `Close`: the window draws it as its terminal's, the titles (the cells' characters) in Inter, the tab under the mouse lit. `dcurses::Tabs` does it; so does Phoenix's. A mark is only the cells': a window drawn over them takes it away with them. `window.use_native_marks(false)` before `open_with`: cells only.
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-lumen" data-group="lumen" data-title="Colors for code">

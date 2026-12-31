@@ -18,6 +18,12 @@ namespace phoenix::__internal {
 		sub set_current(var i: i32) { m_current = i; this->invalidate(); }
 
 		override sub wanted_height(var width: i32) -> i32 { return 1; }
+		// The cells tab i takes: its label and a line after it; where the backend draws marks, a tab as a
+		// window's (wider, its close button in its second and third cells).
+		priv readonly sub span(var i: u32) -> i32 {
+			var n: i32 = cast<i32>(this->label(i).len());
+			return dcurses::draws_marks() ? std::math::max(n + 6, 18) : n + 1;
+		}
 		priv readonly sub label(var i: u32) -> std::String {
 			ref d = (*m_docs)[i];
 			var out: std::String = " ";
@@ -26,7 +32,7 @@ namespace phoenix::__internal {
 			return out;
 		}
 		override sub draw(var canvas: ref dcurses::Canvas) {
-			canvas.clear(dcurses::ThemeColors.Bar);
+			canvas.clear(dcurses::draws_marks() ? cast<u32>(dcurses::ThemeColors.TabBar) : cast<u32>(dcurses::ThemeColors.Bar));
 			var n: u32 = m_docs->size();
 			m_starts.clear();
 			// From the first tab on, unless the current one wouldn't be seen: then from one that lets it be.
@@ -34,15 +40,32 @@ namespace phoenix::__internal {
 			while (m_current >= 0 and first < cast<u32>(m_current)) {
 				var width: i32 = 0;
 				for (var i: u32 = first; i <= cast<u32>(m_current); i++)
-					width += cast<i32>(this->label(i).len()) + 1;
+					width += this->span(i);
 				if (width <= m_area.w)
 					break;
 				first++;
 			}
+			var native: bool = canvas.mark(0, 0, m_area.w, dcurses::Marks.TabBar);
 			var x: i32 = 0;
 			for (var i: u32 = 0; i < n; i++) {
 				if (i < first or x >= m_area.w) {
 					m_starts.push(-1);
+					continue;
+				}
+				if (native) {
+					// (the window draws it: the title in the cells, then the marks)
+					var here_n: bool = cast<i32>(i) == m_current;
+					var w: i32 = this->span(i);
+					var tab_bg: u32 = here_n ? cast<u32>(dcurses::ThemeColors.TabCurrent) : cast<u32>(dcurses::ThemeColors.Tab);
+					var kind: u8 = here_n ? dcurses::Marks.TabCurrent : dcurses::Marks.Tab;
+					m_starts.push(x);
+					canvas.fill(x, 0, w, 1, tab_bg);
+					canvas.put(x + 1, 0, 'x', dcurses::ThemeColors.Dim, tab_bg);
+					canvas.text(x + 4, 0, this->label(i), here_n ? cast<u32>(dcurses::ThemeColors.Text) : cast<u32>(dcurses::ThemeColors.BarText), tab_bg, w - 4);
+					canvas.mark(x, 0, w, kind);
+					canvas.mark(x, 0, 1, kind | dcurses::Marks.Start);
+					canvas.mark(x + 1, 0, 2, kind | dcurses::Marks.Close);
+					x += w;
 					continue;
 				}
 				var text: std::String = this->label(i);
@@ -61,9 +84,10 @@ namespace phoenix::__internal {
 				return false;
 			for (var i: u32 = 0; i < m_starts.size(); i++) {
 				var start: i32 = m_starts[i];
-				if (start < 0 or e.x < start or e.x >= start + cast<i32>(this->label(i).len()))
+				var native: bool = dcurses::draws_marks();
+				if (start < 0 or e.x < start or e.x >= start + (native ? this->span(i) : cast<i32>(this->label(i).len())))
 					continue;
-				if (e.button == std::MouseButtons.Middle) {
+				if (e.button == std::MouseButtons.Middle or (native and (e.x == start + 1 or e.x == start + 2) and e.button == std::MouseButtons.Left)) {	// (or its close button)
 					m_closing = cast<i32>(i);
 					m_on_activate.call();
 				}

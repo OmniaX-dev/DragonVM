@@ -43,6 +43,7 @@ They're looked for in `~/config/dcurses/themes`, for your own, then in `/share/d
 | `good`, `warning`, `bad`, `info` | |
 | `series1` ... `series6` | charts |
 | `side`, `gutter`, `gutter_marks`, `folded` | a panel at the side (Phoenix's files); beside text, its line numbers and the column of marks after them; a line that stands for more (a fold) |
+| `tab_bar`, `tab`, `tab_current` | a strip of tabs in a window (where the backend draws them: [[dcurses::Marks]]), a tab that isn't seen, the one that is |
 | `border_style`, `window_border_style`, `menu_border_style` | `none`, `single`, `double`, `double_top`, `double_sides`, `block`, `shade`, `ascii` |
 | `title_align`, `shadows` | `start`, `center`, `end`; `true`, `false` |
 
@@ -104,6 +105,9 @@ enum ThemeColors: u32 {
     Gutter,               // beside text: its line numbers
     GutterMarks,          // ... and the marks between them and the text
     Folded,               // a line that stands for more
+    TabBar,               // a strip of tabs in a window
+    Tab,                  // ... a tab that isn't seen
+    TabCurrent,           // ... the one that is
     End
 };
 ```

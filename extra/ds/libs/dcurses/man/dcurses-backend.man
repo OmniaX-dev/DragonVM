@@ -115,6 +115,30 @@ enum CursorShapes: u8 { Block, Beam, Underline };
 
 Over the whole cell (its colors the other way round), a line on its left (where the next character goes), a line at its bottom. For a backend that draws cursors ([[dcurses::Canvas::set_cursor]]).
 
+@ dcurses::Backend::draws_marks: Whether it draws the cells' marks
+
+```ds
+virt sub draws_marks() -> bool
+```
+
+`true`: it draws the marks in the cells' last byte ([[dcurses::Marks]], [[dcurses::Canvas::mark]]) over them, in pixels: scroll bars as thin lines, tabs as a window's. Widgets then mark their cells ([[dcurses::Canvas::scroll_bar]] does by itself). `false` by default: the cells are all there is. Asked once, when the App opens.
+
+@ dcurses::Backend::set_mark_colors: The colors of the marks over text
+
+```ds
+virt sub set_mark_colors(var normal: u8, var active: u8)
+```
+
+The palette's numbers for a `Marks.Across` (a scroll bar across, drawn over what is in its row), as it is and with `Marks.Active`: the theme's dim and accent, given again whenever the theme changes. Does nothing by default.
+
+@ dcurses::Backend::fine_position: Where in its cell the mouse was
+
+```ds
+virt sub fine_position(var x: ref i32, var y: ref i32) -> bool
+```
+
+For the last mouse event it gave: where in its cell, in hundredths of the cell across and down (0 to 99), which the App puts in [[dcurses::MouseEvent]]'s `fine_x` and `fine_y`. `false` by default: it can't say (the screen), and they are `-1`.
+
 @ dcurses::ScreenBackend: The screen
 
 ```ds

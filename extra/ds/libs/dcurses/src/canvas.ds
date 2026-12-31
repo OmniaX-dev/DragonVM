@@ -12,7 +12,27 @@ namespace dcurses {
 		var g_cursor_y: i32 = 0;
 		var g_cursor_shape: CursorShapes = CursorShapes.Beam;
 		var g_cursor_color: u8 = 0;
+		var g_native_marks: bool = false;		// the App's backend draws marks (Backend::draws_marks)
 	}
+
+	// Marks on cells (Canvas::mark: their last byte) that a backend may draw itself, in pixels, over them
+	// (a window's: dcurses-blaze): thin scroll bars, and tabs like a window's. The screen doesn't: there
+	// the cells are all there is. A mark is a kind, and the flags that go with it.
+	const Marks: struct {
+		var None: u8 = 0;
+		var Bar: u8 = 1;				// a scroll bar's column (the cell's background), where the thumb isn't
+		var BarThumb: u8 = 2;			// ... where it is (in the cell's foreground)
+		var Across: u8 = 3;				// over what is there: a thin line at the bottom of the cell (a scroll bar across)
+		var TabBar: u8 = 4;				// a strip of tabs, where there is none (its background)
+		var Tab: u8 = 5;				// a tab: its title in the cells, in its colors; a tab's cells follow its Start
+		var TabCurrent: u8 = 6;			// the tab that is seen
+		var Kind: u8 = 0x0F;			// (a mark's kind: mark & Marks.Kind)
+		var Start: u8 = 0x10;			// a tab's first cell
+		var Active: u8 = 0x20;			// a scroll bar in use (the theme's accent)
+		var Close: u8 = 0x40;			// a tab's close button, its cells (drawn as a cross, on the tab that is seen and the one under the mouse)
+	};
+	// Whether the App's backend draws marks (Canvas::mark: a window's thin scroll bars and tabs).
+	inline sub draws_marks() -> bool { return __internal::g_native_marks; }
 
 	// The color nearest to this one that every theme has (the grays' numbers, 232 to 255, are the theme's).
 	sub rgb(var r: u32, var g: u32, var b: u32) -> u32 {
@@ -82,6 +102,19 @@ namespace dcurses {
 				__internal::g_cursor_y = y;
 				__internal::g_cursor_shape = shape;
 				__internal::g_cursor_color = resolve(color);
+			}
+			return true;
+		}
+		// Marks (Marks: a kind and its flags) on width cells from x, y, over what is there (drawing them again
+		// takes the marks away). true: the backend draws them; false: it doesn't (the screen), nothing changed.
+		sub mark(var x: i32, var y: i32, var width: i32, var mark: u8) -> bool {
+			if (not __internal::g_native_marks)
+				return false;
+			for (var i: i32 = 0; i < width; i++) {
+				if (this->m_clip.contains(this->m_x + x + i, this->m_y + y)) {
+					var at: u32 = cast<u32>((this->m_y + y) * this->m_width + this->m_x + x + i);
+					this->m_cells[at] = (this->m_cells[at] & 0xFFFFFF00) | cast<u32>(mark);
+				}
 			}
 			return true;
 		}
@@ -196,9 +229,41 @@ namespace dcurses {
 			var at: i32 = total <= shown ? 0 : (height - size) * top / (total - shown);
 			if (top > 0 and at == 0 and height > size)
 				at = 1;
+			var thumb: u32 = active ? ThemeColors.Accent : ThemeColors.Dim;
+			if (__internal::g_native_marks) {
+				// (a window's: a thin line in the column, none when everything is seen)
+				var flags: u8 = active ? Marks.Active : 0;
+				for (var i: i32 = 0; i < height; i++) {
+					var here: bool = total > shown and i >= at and i < at + size;
+					this->put(x, y + i, ' ', thumb, bg);
+					this->mark(x, y + i, 1, (here ? Marks.BarThumb : Marks.Bar) | flags);
+				}
+				return;
+			}
 			for (var i: i32 = 0; i < height; i++) {
 				var here: bool = i >= at and i < at + size;
-				this->put(x, y + i, here ? Symbols.Full : Symbols.Light, here ? (active ? ThemeColors.Accent : ThemeColors.Dim) : ThemeColors.Track, bg);
+				this->put(x, y + i, here ? Symbols.Full : Symbols.Light, here ? thumb : ThemeColors.Track, bg);
+			}
+		}
+		// A scroll bar across, in a row: total columns, of which shown can be seen, the first one left. On the
+		// screen it takes the row; where the backend draws marks (draws_marks()) it is a thin line over the
+		// bottom of what is in the row (the row stays the widget's: its text, say), and only when not all of
+		// it is seen.
+		sub scroll_bar_across(var x: i32, var y: i32, var width: i32, var total: i32, var shown: i32, var left: i32, var bg: u32, var active: bool = false) {
+			if (width <= 0)
+				return;
+			var all: i32 = std::math::max(total, left + shown);
+			var size: i32 = std::math::max(width * shown / std::math::max(all, 1), 1);
+			var at: i32 = all <= shown ? 0 : (width - size) * left / std::math::max(all - shown, 1);
+			if (__internal::g_native_marks) {
+				if (all > shown)
+					this->mark(x + at, y, std::math::min(size, width - at), Marks.Across | (active ? Marks.Active : 0));
+				return;
+			}
+			for (var i: i32 = 0; i < width; i++) {
+				var here: bool = i >= at and i < at + size;
+				this->put(x + i, y, here ? Symbols.Full : Symbols.Light,
+					here ? (active ? cast<u32>(ThemeColors.Accent) : cast<u32>(ThemeColors.Dim)) : cast<u32>(ThemeColors.Track), bg);
 			}
 		}
 		// A shadow under something: what is there is still seen, but dark.

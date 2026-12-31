@@ -180,6 +180,7 @@ namespace dcurses {
 				return r;
 			m_backend = &backend;
 			__internal::g_native_cursor = backend.draws_cursor();
+			__internal::g_native_marks = backend.draws_marks();
 			__internal::g_cursor_owner = null;
 			m_width = columns;
 			m_height = rows;
@@ -223,6 +224,7 @@ namespace dcurses {
 				m_backend->stop();
 			m_backend = null;
 			__internal::g_native_cursor = false;
+			__internal::g_native_marks = false;
 			if (m_cells != null)
 				std::free(m_cells);
 			m_cells = null;
@@ -246,8 +248,10 @@ namespace dcurses {
 		sub theme_changed() {
 			var slots: std::Vector<std::video::Rgb>;
 			__internal::theme_slots(slots);
-			if (m_backend != null)
+			if (m_backend != null) {
 				m_backend->set_palette(slots, cast<u8>(std::video::FIRST_GRAY));
+				m_backend->set_mark_colors(resolve(ThemeColors.Dim), resolve(ThemeColors.Accent));
+			}
 			this->redraw();
 		}
 		// What its backend's close (a window's close button) does: quit() unless this is set.
@@ -263,6 +267,8 @@ namespace dcurses {
 		inline sub backend() -> Backend* { return m_backend; }
 		// Whether the backend draws cursors (a window's: dcurses-blaze), as Canvas::set_cursor says.
 		readonly inline sub draws_cursor() -> bool { return __internal::g_native_cursor; }
+		// Whether it draws marks (a window's thin scroll bars and tabs), as Canvas::mark says.
+		readonly inline sub draws_marks() -> bool { return __internal::g_native_marks; }
 		// Whether that cursor blinks (the backend's choice at first).
 		sub set_cursor_blink(var blink: bool) { if (m_backend != null) m_backend->set_cursor_blink(blink); }
 		sub redraw() {
@@ -673,6 +679,12 @@ namespace dcurses {
 			m.steps = 0;
 			m.clicks = 0;
 			m.modifiers = e.modifiers;
+			m.fine_x = -1;
+			m.fine_y = -1;
+			if (m_backend != null and not m_backend->fine_position(m.fine_x, m.fine_y)) {
+				m.fine_x = -1;
+				m.fine_y = -1;
+			}
 			// The button that is down: everything is for the widget that got it.
 			if (__internal::g_grab != null and (e.kind == std::InputKinds.MouseMoved or e.kind == std::InputKinds.MouseReleased)) {
 				var w: Widget* = __internal::g_grab;

@@ -25,5 +25,9 @@ namespace phoenix {
 		virt sub title(var name: const ref std::String, var modified: bool) { }
 		// The App is shutting down (it quits).
 		virt sub closing() { }
+		// Where the editor keeps what was open when it last quit, in ~/config/phoenix ("": it doesn't): the
+		// folder, the files (where their cursors were), the files' width. Started without files, it opens
+		// that again.
+		virt sub session_file() -> std::String { return ""; }
 	}
 }

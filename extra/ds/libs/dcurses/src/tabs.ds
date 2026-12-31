@@ -10,7 +10,9 @@ namespace dcurses {
 			var titles: std::Vector<std::String>;
 			sub new(var tabs: Tabs*) { this->tabs = tabs; }
 			override sub can_focus() -> bool { return this->titles.size() > 1; }
-			override sub wanted_height(var width: i32) -> i32 { return 2; }
+			// (where the backend draws marks: one row of tabs like a window's; else the titles and a line)
+			override sub wanted_height(var width: i32) -> i32 { return draws_marks() ? 1 : 2; }
+			priv readonly sub tab_width(var i: u32) -> i32 { return cast<i32>(this->titles[i].len()) + (draws_marks() ? 6 : 2); }
 			override sub on_key(var e: const ref std::InputEvent) -> bool {
 				var i: i32 = this->tabs->selected();
 				if (e.code == std::data::KeyCodes.LeftArrow and i > 0) this->tabs->choose(i - 1);
@@ -23,7 +25,7 @@ namespace dcurses {
 					return e.kind != MouseKinds.Wheel;
 				var x: i32 = 1;
 				for (var i: u32 = 0; i < this->titles.size(); i++) {
-					var w: i32 = cast<i32>(this->titles[i].len()) + 2;
+					var w: i32 = this->tab_width(i);
 					if (e.x >= x and e.x < x + w)
 						this->tabs->choose(cast<i32>(i));
 					x += w + 1;
@@ -33,12 +35,28 @@ namespace dcurses {
 			// The titles, and a line below them, thick under the one that is seen.
 			override sub draw(var canvas: ref Canvas) {
 				var bg: u32 = this->background();
+				if (draws_marks()) {
+					canvas.clear(ThemeColors.TabBar);
+					canvas.mark(0, 0, this->width(), Marks.TabBar);
+					var at: i32 = 1;
+					for (var i: u32 = 0; i < this->titles.size(); i++) {
+						var here: bool = cast<i32>(i) == this->tabs->selected();
+						var w: i32 = this->tab_width(i);
+						var tab_bg: u32 = here ? cast<u32>(ThemeColors.TabCurrent) : cast<u32>(ThemeColors.Tab);
+						canvas.fill(at, 0, w, 1, tab_bg);
+						canvas.text(at + 3, 0, this->titles[i], here ? (this->has_focus() ? ThemeColors.Accent : ThemeColors.TitleFocused) : ThemeColors.Dim, tab_bg);
+						canvas.mark(at, 0, w, here ? Marks.TabCurrent : Marks.Tab);
+						canvas.mark(at, 0, 1, (here ? Marks.TabCurrent : Marks.Tab) | Marks.Start);
+						at += w + 1;
+					}
+					return;
+				}
 				canvas.clear(bg);
 				canvas.line(0, 1, this->width(), false, Borders.Single, ThemeColors.Border, bg);
 				var x: i32 = 1;
 				for (var i: u32 = 0; i < this->titles.size(); i++) {
 					var here: bool = cast<i32>(i) == this->tabs->selected();
-					var w: i32 = cast<i32>(this->titles[i].len()) + 2;
+					var w: i32 = this->tab_width(i);
 					canvas.text(x + 1, 0, this->titles[i], here ? (this->has_focus() ? ThemeColors.Accent : ThemeColors.TitleFocused) : ThemeColors.Dim, bg);
 					if (here)
 						canvas.fill(x, 1, w, 1, bg, 0xCD, ThemeColors.Accent);

@@ -472,7 +472,7 @@ class Tabs ex Panel {
 };
 ```
 
-Ctrl+PgUp and Ctrl+PgDn, or a click on a title.
+Ctrl+PgUp and Ctrl+PgDn, or a click on a title. Where the backend draws marks (a window's: [[dcurses::Marks]]) the titles are one row of tabs, as a window's; else the titles and a line under them.
 
 @ dcurses::Tabs::Strip: The titles' line
 

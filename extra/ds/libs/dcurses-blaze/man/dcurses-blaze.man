@@ -114,6 +114,14 @@ sub use_native_cursor(var native: bool) -> ref WindowBackend
 
 Before `open_with`. `true` (the default): it draws them over the text, in the shape and color each asks for ([[dcurses::Canvas::set_cursor]]: TextEdit's a beam, TerminalView's a block), blinking while the window is focused (on again with each key); `false`: the widgets color their cells, as on the screen.
 
+@ dcurses::native::WindowBackend::use_native_marks: Whether it draws the cells' marks
+
+```ds
+sub use_native_marks(var native: bool) -> ref WindowBackend
+```
+
+Before `open_with`. `true` (the default): it draws the marks widgets put on cells ([[dcurses::Marks]]): scroll bars as thin rounded lines (a bar across over the bottom of the last row, which stays the text's), strips of tabs as the terminal's, in Inter 11 (`font-inter`; without it they stay cells), the tab under the mouse lit and its close button shown. `false`: the cells are all there is, as on the screen.
+
 @ dcurses::native::WindowBackend::connection: Its connection to Blaze
 
 ```ds
@@ -219,6 +227,30 @@ override sub set_cursor(var x: i32, var y: i32, var shape: dcurses::CursorShapes
 ```
 
 Kept for the next present, and on at once (a blink starts again). Overrides [[dcurses::Backend::set_cursor]].
+
+@ dcurses::native::WindowBackend::draws_marks: Backend::draws_marks, for a window
+
+```ds
+override sub draws_marks() -> bool
+```
+
+What [[dcurses::native::WindowBackend::use_native_marks]] said: `true` by default. Overrides [[dcurses::Backend::draws_marks]].
+
+@ dcurses::native::WindowBackend::set_mark_colors: Backend::set_mark_colors, for a window
+
+```ds
+override sub set_mark_colors(var normal: u8, var active: u8)
+```
+
+The colors of a bar across, kept for the next frames. Overrides [[dcurses::Backend::set_mark_colors]].
+
+@ dcurses::native::WindowBackend::fine_position: Backend::fine_position, for a window
+
+```ds
+override sub fine_position(var x: ref i32, var y: ref i32) -> bool
+```
+
+Where in its cell the last mouse event was (the window's pixels), in hundredths. Overrides [[dcurses::Backend::fine_position]].
 
 @ dcurses::native::WindowBackend::set_cursor_blink: Backend::set_cursor_blink, for a window
 

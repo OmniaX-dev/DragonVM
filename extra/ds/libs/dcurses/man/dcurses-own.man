@@ -412,6 +412,8 @@ struct MouseEvent {
     var steps: i32; // Wheel: > 0 up
     var clicks: u32; // Pressed: 2 for a double click, 3, ...
     var modifiers: u32; // std::KeyModifiers
+    var fine_x: i32;    // where in its cell, in hundredths (-1: the backend can't say)
+    var fine_y: i32;
 };
 ```
 
@@ -523,7 +525,73 @@ sub line(var x: i32, var y: i32, var length: i32, var vertical: bool, var style:
 sub scroll_bar(var x: i32, var y: i32, var height: i32, var total: i32, var shown: i32, var top: i32, var bg: u32, var active: bool = false)
 ```
 
-A scroll bar in a column: total rows, of which shown can be seen, the first one top.
+A scroll bar in a column: total rows, of which shown can be seen, the first one top. Where the App's backend draws marks ([[dcurses::draws_marks]]: a window's), the column's cells are marked ([[dcurses::Marks]]) and the bar is a thin line there, which isn't drawn when everything is seen; `active`: in the theme's accent.
+
+@ dcurses::Canvas::scroll_bar_across: A scroll bar across, in a row
+
+```ds
+sub scroll_bar_across(var x: i32, var y: i32, var width: i32, var total: i32, var shown: i32, var left: i32, var bg: u32, var active: bool = false)
+```
+
+`total` columns, of which `shown` can be seen, the first one `left`, in `width` cells from `x`, `y`. On the screen the row is the bar's (the thumb and its track, on `bg`). Where the backend draws marks ([[dcurses::draws_marks]]) it's a thin line over the bottom of the row's cells, which stay what they were: so a widget there doesn't keep the row for it, and draws it over its last row of text. Nothing then when everything is seen. Phoenix's editor:
+
+```ds
+var room: i32 = height - (wide and not dcurses::draws_marks() ? 1 : 0);   // the rows of text
+...
+if (wide)
+    canvas.scroll_bar_across(0, height - 1, width - 1, longest, text_width, left, bg, focused);
+```
+
+A press on that row is the bar's where [[dcurses::MouseEvent]]'s `fine_y` says it's in the cell's lower part (`>= 60`).
+
+@ dcurses::Canvas::mark: Marks on cells, for the backend to draw
+
+```ds
+sub mark(var x: i32, var y: i32, var width: i32, var mark: u8) -> bool
+```
+
+[[dcurses::Marks]] on `width` cells from `x`, `y`, over what is drawn there (the mark is the cells' last byte: drawing on them again takes it away). `true`: the backend draws marks ([[dcurses::Backend::draws_marks]]: a window's, in pixels, over the cells); `false`: it doesn't (the screen), and nothing changed. A strip of tabs, as Phoenix's: the titles in the cells (the backend takes their characters and colors), then the marks:
+
+```ds
+var native: bool = canvas.mark(0, 0, width, dcurses::Marks.TabBar);   // where there are no tabs
+...
+canvas.fill(x, 0, w, 1, here ? dcurses::ThemeColors.Background : dcurses::ThemeColors.Bar);
+canvas.put(x + 1, 0, 'x', dcurses::ThemeColors.Dim, ...);              // its close button
+canvas.text(x + 4, 0, title, ...);
+canvas.mark(x, 0, w, kind);                                            // Marks.Tab, or TabCurrent
+canvas.mark(x, 0, 1, kind | dcurses::Marks.Start);
+canvas.mark(x + 1, 0, 2, kind | dcurses::Marks.Close);                 // (two cells: room for the mouse)
+```
+
+With `false` the strip draws itself in cells, as it did.
+
+@ dcurses::Marks: What a backend may draw over cells
+
+```ds
+const Marks: struct {
+    var None: u8 = 0;
+    var Bar: u8 = 1;          // a scroll bar's column, where the thumb isn't
+    var BarThumb: u8 = 2;     // ... where it is (in the cell's foreground)
+    var Across: u8 = 3;       // a thin line at the bottom of the cell, over it
+    var TabBar: u8 = 4;       // a strip of tabs, where there is none
+    var Tab: u8 = 5;          // a tab: its title in the cells, from a Start
+    var TabCurrent: u8 = 6;   // the tab that is seen
+    var Kind: u8 = 0x0F;      // (mark & Marks.Kind: its kind)
+    var Start: u8 = 0x10;     // a tab's first cell
+    var Active: u8 = 0x20;    // a scroll bar in use: the theme's accent
+    var Close: u8 = 0x40;     // a tab's close button (its cells)
+};
+```
+
+A kind and its flags, in a cell's last byte ([[dcurses::Canvas::mark]]). [[dcurses-blaze]]'s window draws them: a thumb as a thin rounded line in the middle of its column, `Across` as a line at the cells' bottom in [[dcurses::Backend::set_mark_colors]]'s colors, a strip of tabs as its terminal's (the titles in Inter, the tab that is seen in its own background and the others on the strip's, a line under them, the one under the mouse lit, the close button's cross on the one that is seen and the one under the mouse).
+
+@ dcurses::draws_marks: Whether the backend draws marks
+
+```ds
+inline sub draws_marks() -> bool
+```
+
+[[dcurses::Backend::draws_marks]]'s answer while an App is open (`false` when none is): a widget that lays itself out differently there asks it (a row a scroll bar across doesn't take, a strip of tabs one row high).
 
 @ dcurses::Canvas::shade: A shadow under something
 

@@ -28,6 +28,15 @@ namespace dcurses {
 		virt sub set_cursor(var x: i32, var y: i32, var shape: CursorShapes, var color: u8, var shown: bool) { }
 		// Whether a cursor it draws blinks.
 		virt sub set_cursor_blink(var blink: bool) { }
+		// Whether it draws the cells' marks (dcurses::Marks, their last byte) over them, in pixels: then
+		// scroll bars and tabs mark their cells (Canvas::mark).
+		virt sub draws_marks() -> bool { return false; }
+		// The colors of the marks drawn over what is there (Marks.Across): as it is, and Active (the palette's
+		// numbers: the theme's dim and accent).
+		virt sub set_mark_colors(var normal: u8, var active: u8) { }
+		// Where in its cell the last mouse event was, in hundredths of the cell across (x) and down (y).
+		// false: it can't say (the screen).
+		virt sub fine_position(var x: ref i32, var y: ref i32) -> bool { return false; }
 	}
 
 	// The screen: /dev/video, which is the console's when the program runs in a terminal.

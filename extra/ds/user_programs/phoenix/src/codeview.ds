@@ -100,7 +100,8 @@ namespace phoenix::__internal {
 		readonly inline sub has_bottom_bar() -> bool {
 			return m_doc != null and (m_widest > this->text_width() or m_doc->left > 0);
 		}
-		readonly inline sub text_height() -> i32 { return std::math::max(m_area.h - (this->has_bottom_bar() ? 1 : 0), 1); }
+		// (a window's bar across is a thin line over the last row: the row stays the text's)
+		readonly inline sub text_height() -> i32 { return std::math::max(m_area.h - (this->has_bottom_bar() and not dcurses::draws_marks() ? 1 : 0), 1); }
 		// The place under a cell of the widget.
 		readonly sub place_at(var x: i32, var y: i32) -> Place {
 			var row: i32 = m_doc->line_at_row(m_doc->row_of(m_doc->top) + y);
@@ -891,7 +892,7 @@ namespace phoenix::__internal {
 						this->bar_to(e.y);
 						return true;
 					}
-					if (e.y == bar_y) {
+					if (e.y == bar_y and (not dcurses::draws_marks() or e.fine_y >= 60)) {	// (a window's: its lower part)
 						m_drag = 3;
 						this->bar_across(e.x);
 						return true;
@@ -1147,17 +1148,8 @@ namespace phoenix::__internal {
 			}
 			// The bars.
 			canvas.scroll_bar(m_area.w - 1, 0, h, d.rows() + h / 2, h, d.row_of(d.top), bg, active);
-			if (this->has_bottom_bar()) {
-				var bw: i32 = m_area.w - 1;
-				var total: i32 = std::math::max(this->widest(), d.left + w);
-				var size: i32 = std::math::max(bw * w / std::math::max(total, 1), 1);
-				var at: i32 = total <= w ? 0 : (bw - size) * d.left / std::math::max(total - w, 1);
-				for (var x: i32 = 0; x < bw; x++) {
-					var here: bool = x >= at and x < at + size;
-					canvas.put(x, m_area.h - 1, here ? dcurses::Symbols.Full : dcurses::Symbols.Light,
-						here ? (active ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Dim)) : cast<u32>(dcurses::ThemeColors.Track), bg);
-				}
-			}
+			if (this->has_bottom_bar())
+				canvas.scroll_bar_across(0, m_area.h - 1, m_area.w - 1, std::math::max(this->widest(), d.left + w), w, d.left, bg, active);
 		}
 	}
 }

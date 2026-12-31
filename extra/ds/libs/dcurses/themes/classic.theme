@@ -49,3 +49,6 @@ side = field
 gutter = #000090
 gutter_marks = #000098
 folded = #0000c0
+tab_bar = field
+tab = background
+tab_current = folded

@@ -57,6 +57,8 @@ namespace phoenix::__internal {
 		var app: dcurses::App;
 		var host: Host* = null;
 		var side_folder: std::String;				// the files at the side: the project's folder, or F3's
+		var side_width: i32 = 26;					// ... their width (the session keeps it)
+		var autosave_timer: u32 = 0;				// (0: none)
 		var settings: Settings;
 		var project: Project;
 		var docs: std::Vector<std::Ptr<Document>>;
@@ -107,7 +109,7 @@ namespace phoenix::__internal {
 			middle.set_joined(true);
 			middle.set_resizable(true);
 			side = &middle.add_panel(dcurses::Layouts.Rows, "Files");
-			side->set_width(dcurses::fixed(26));
+			side->set_width(dcurses::fixed(side_width));
 			side->set_background(dcurses::ThemeColors.Side);
 			tree = &side->add(std::new<FileTree>());
 			tree->on_activate(*this, Phoenix::tree_used);
@@ -174,6 +176,7 @@ namespace phoenix::__internal {
 			file.add("Save", "Ctrl+S", *this, Phoenix::save);
 			file.add("Save as...", "Ctrl+Shift+S", *this, Phoenix::save_as);
 			file.add("Save all", "", *this, Phoenix::save_all_command);
+			file.add("Autosave...", "", *this, Phoenix::choose_autosave);
 			file.add_separator();
 			close_item = &file.add("Close", "Ctrl+W", *this, Phoenix::close_current);
 			file.add("Quit", "Ctrl+Q", *this, Phoenix::quit);
@@ -486,6 +489,66 @@ namespace phoenix::__internal {
 			return true;
 		}
 		sub save() { if (this->doc() != null) this->save_doc(*this->doc(), false); }
+
+		// ---- Autosave: a file that went settings.autosave ms without a change is saved (one with a path) ----
+		sub start_autosave() {
+			if (autosave_timer != 0)
+				app.stop_timer(autosave_timer);
+			autosave_timer = 0;
+			if (settings.autosave <= 0)
+				return;
+			var now: u32 = std::time::millis();
+			for (ref d in docs) {
+				d->seen_version = d->version;
+				d->changed_at = now;
+			}
+			// (looked at twice in the delay: a save comes at most half of it late)
+			var every: u32 = cast<u32>(std::math::clamp(settings.autosave / 2, 20, 500));
+			autosave_timer = app.every(every, *this, Phoenix::autosave_tick);
+		}
+		sub autosave_tick() {
+			var now: u32 = std::time::millis();
+			var saved: bool = false;
+			for (ref p in docs) {
+				ref d = *p.get();
+				if (d.version != d.seen_version) {
+					d.seen_version = d.version;
+					d.changed_at = now;
+					continue;
+				}
+				if (not d.is_modified() or d.path.empty() or now - d.changed_at < cast<u32>(settings.autosave))
+					continue;
+				var r: i32 = d.save(d.path);
+				saves++;
+				if (r < 0) {
+					var text: std::String = "Autosave: ";
+					this->say(text.add(d.title()).add(": ").add(std::error_name(r)));
+					d.changed_at = now;				// (again after another delay, not at once)
+					continue;
+				}
+				saved = true;
+			}
+			if (saved)
+				this->show_status();				// (the tabs' * go)
+		}
+		sub choose_autosave() {
+			var value: std::String;
+			value.add(settings.autosave);
+			if (not dcurses::ask("Autosave", "Save a file this many ms after its last change (0: never):", value))
+				return;
+			value.trim();
+			var problem: std::String = settings.set("autosave", value);
+			if (not problem.empty()) {
+				dcurses::error("Autosave", problem);
+				return;
+			}
+			settings.save();
+			this->start_autosave();
+			var said: std::String = "Autosave: ";
+			if (settings.autosave == 0) said.add("off");
+			else said.add(settings.autosave).add(" ms after a change");
+			this->say(said);
+		}
 		sub save_as() {
 			if (this->doc() != null and this->save_doc(*this->doc(), true))
 				this->refresh_tree();
@@ -533,11 +596,147 @@ namespace phoenix::__internal {
 				if (not this->may_close(*d.get()))
 					return;
 			}
+			this->save_session();
 			watch.end();
 			run_view->close();
 			if (host != null)
 				host->closing();
 			app.quit();
+		}
+
+		// ---- The session: what was open when it quit (a Host's session_file: Phoenix Neo's) ----
+		//     # Phoenix's session: what was open when it last quit
+		//     folder = /home/dragon/game
+		//     side = 30                      the files' width
+		//     file = 12 4 0 /home/dragon/game/main.ds      the cursor's line and column, the top line, its path
+		//     folds = 3-12 40-52             its folds: first line - last line (if the lines still are a block)
+		//     current = 0                    the file that was seen (of those)
+		sub session_path() -> std::String {
+			var name: std::String;
+			if (host != null)
+				name = host->session_file();
+			if (name.empty())
+				return name;
+			var path: std::fs::Path = std::fs::home_path() / "config/phoenix" / name.c_str();
+			return path.str();
+		}
+		sub save_session() {
+			var path: std::String = this->session_path();
+			if (path.empty())
+				return;
+			if (side->is_visible() and side->width() > 0)
+				side_width = side->width();
+			var text: std::String = "# Phoenix's session: what was open when it last quit\n";
+			text.add("folder = ").add(side_folder).add("\n");
+			text.add("side = ").add(side_width).add("\n");
+			var shown: i32 = -1;
+			var n: i32 = 0;
+			for (var i: u32 = 0; i < docs.size(); i++) {
+				ref d = *docs[i].get();
+				if (d.path.empty())
+					continue;					// (new, never saved: nowhere to open it from)
+				text.add("file = ").add(d.cursor.y).add(" ").add(d.cursor.x).add(" ").add(d.top).add(" ").add(d.path).add("\n");
+				if (not d.folds.empty()) {
+					text.add("folds =");
+					for (const ref f in d.folds)
+						text.add(" ").add(f.y).add("-").add(f.end);
+					text.add("\n");
+				}
+				if (cast<i32>(i) == current)
+					shown = n;
+				n++;
+			}
+			text.add("current = ").add(shown).add("\n");
+			var folder: std::fs::Path = std::fs::home_path() / "config/phoenix";
+			std::fs::make_dirs(folder.str());
+			std::fs::write_text(path, text);
+		}
+		// What was open when it last quit, open again. false: there is no session (or its folder is gone).
+		sub restore_session() -> bool {
+			var path: std::String = this->session_path();
+			var text: std::String;
+			if (path.empty() or std::fs::read_text(path, text) < 0)
+				return false;
+			var folder: std::String;
+			var shown: i32 = -1;
+			var at: u32 = 0;
+			var opened: std::Vector<i32>;			// (each file's place in docs)
+			var last: Document* = null;				// (the file a folds line is for)
+			while (at < text.len()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				var line: std::String = text.new_substr(at, end);
+				at = cast<u32>(end) + 1;
+				var equals: i32 = line.indexOf(cast<u8>('='));
+				if (line.startsWith("#") or equals < 0)
+					continue;
+				var key: std::String = line.new_substr(0, equals);
+				var value: std::String = line.new_substr(cast<u32>(equals) + 1);
+				key.trim();
+				value.trim();
+				if (key == "folder") {
+					if (not std::fs::is_dir(value))
+						return false;
+					folder = value;
+					project.find(folder);
+					this->show_folder(folder);
+				}
+				else if (key == "side" and value.toInt() >= 8) {
+					side_width = std::math::min(value.toInt(), std::math::max(app.width() / 2, 8));
+					side->set_width(dcurses::fixed(side_width));
+				}
+				else if (key == "current")
+					shown = value.toInt();
+				else if (key == "folds" and last != null) {
+					// "3-12 40-52": each only where its first line still opens a block that ends there
+					var rest: std::String = value;
+					rest.add(" ");
+					while (not rest.empty()) {
+						var space: i32 = rest.indexOf(cast<u8>(' '));
+						var one: std::String = rest.new_substr(0, space);
+						rest = rest.new_substr(cast<u32>(space) + 1);
+						var dash: i32 = one.indexOf(cast<u8>('-'));
+						if (dash <= 0)
+							continue;
+						var y: i32 = one.new_substr(0, dash).toInt();
+						var end: i32 = one.new_substr(cast<u32>(dash) + 1).toInt();
+						if (y >= 0 and y < last->count() and last->fold_end(y) == end)
+							last->fold(y, end, false);
+					}
+					last->refold();
+				}
+				else if (key == "file") {
+					// "<line> <column> <top> <path>"
+					var numbers: std::Vector<i32>;
+					var rest: std::String = value;
+					while (numbers.size() < 3) {
+						var space: i32 = rest.indexOf(cast<u8>(' '));
+						if (space < 0)
+							break;
+						numbers.push(rest.new_substr(0, space).toInt());
+						rest = rest.new_substr(cast<u32>(space) + 1);
+					}
+					if (numbers.size() < 3 or not std::fs::exists(rest) or std::fs::is_dir(rest) or not this->open_path(rest)) {
+						last = null;
+						continue;
+					}
+					ref d = *docs[cast<u32>(current)].get();
+					d.cursor = d.clamp(Place.new(numbers[1], numbers[0]));
+					d.anchor = d.cursor;
+					d.wish = view->column(d.line(d.cursor.y), d.cursor.x);
+					d.top = std::math::clamp(numbers[2], 0, d.count() - 1);
+					opened.push(current);
+					last = &d;
+				}
+			}
+			if (folder.empty())
+				return false;
+			if (shown >= 0 and shown < cast<i32>(opened.size()))
+				this->show_doc(opened[cast<u32>(shown)]);
+			else if (not docs.empty())
+				this->show_doc(cast<i32>(docs.size()) - 1);
+			return true;
 		}
 
 		// ---- Editing (the menus') ----

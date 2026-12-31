@@ -5,6 +5,7 @@ e	dcurses::App::open	dcurses.man	dcurses::App::open	library	Takes the screen, wi
 e	dcurses::App::open_with	dcurses.man	dcurses::App::open_with	library	The same on another backend
 e	dcurses::App::backend	dcurses.man	dcurses::App::backend	library	The backend it shows on
 e	dcurses::App::draws_cursor	dcurses.man	dcurses::App::draws_cursor	library	Whether its backend draws cursors
+e	dcurses::App::draws_marks	dcurses.man	dcurses::App::draws_marks	library	Whether its backend draws marks
 e	dcurses::App::set_cursor_blink	dcurses.man	dcurses::App::set_cursor_blink	library	Whether a cursor the backend draws blinks
 e	dcurses::App::on_close	dcurses.man	dcurses::App::on_close	library	What a close of the backend does
 e	dcurses::App::shutdown	dcurses.man	dcurses::App::shutdown	library	Gives the screen back
@@ -65,6 +66,9 @@ e	dcurses::Backend::draws_cursor	dcurses-backend.man	dcurses::Backend::draws_cur
 e	dcurses::Backend::set_cursor	dcurses-backend.man	dcurses::Backend::set_cursor	library	The cursor, where and how
 e	dcurses::Backend::set_cursor_blink	dcurses-backend.man	dcurses::Backend::set_cursor_blink	library	Whether its cursor blinks
 e	dcurses::CursorShapes	dcurses-backend.man	dcurses::CursorShapes	library	A cursor's shape
+e	dcurses::Backend::draws_marks	dcurses-backend.man	dcurses::Backend::draws_marks	library	Whether it draws the cells' marks
+e	dcurses::Backend::set_mark_colors	dcurses-backend.man	dcurses::Backend::set_mark_colors	library	The colors of the marks over text
+e	dcurses::Backend::fine_position	dcurses-backend.man	dcurses::Backend::fine_position	library	Where in its cell the mouse was
 e	dcurses::ScreenBackend	dcurses-backend.man	dcurses::ScreenBackend	library	The screen
 e	dcurses::ScreenBackend::start	dcurses-backend.man	dcurses::ScreenBackend::start	library	Backend::start, for the screen
 e	dcurses::ScreenBackend::stop	dcurses-backend.man	dcurses::ScreenBackend::stop	library	Backend::stop, for the screen
@@ -320,6 +324,10 @@ e	dcurses::Canvas::text_aligned	dcurses-own.man	dcurses::Canvas::text_aligned	li
 e	dcurses::Canvas::frame	dcurses-own.man	dcurses::Canvas::frame	library	A border around a part of the area
 e	dcurses::Canvas::line	dcurses-own.man	dcurses::Canvas::line	library	A line from side to side, or from top to bottom, that joins the border at both ends
 e	dcurses::Canvas::scroll_bar	dcurses-own.man	dcurses::Canvas::scroll_bar	library	A scroll bar in a column
+e	dcurses::Canvas::scroll_bar_across	dcurses-own.man	dcurses::Canvas::scroll_bar_across	library	A scroll bar across, in a row
+e	dcurses::Canvas::mark	dcurses-own.man	dcurses::Canvas::mark	library	Marks on cells, for the backend to draw
+e	dcurses::Marks	dcurses-own.man	dcurses::Marks	library	What a backend may draw over cells
+e	dcurses::draws_marks	dcurses-own.man	dcurses::draws_marks	library	Whether the backend draws marks
 e	dcurses::Canvas::shade	dcurses-own.man	dcurses::Canvas::shade	library	A shadow under something
 e	dcurses::Symbols	dcurses-own.man	dcurses::Symbols	library	Characters by name: checks, blocks, arrows, lines (code page 437)
 h	Widgets of your own	dcurses-own.man	widgets-of-your-own	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols

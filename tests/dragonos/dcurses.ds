@@ -34,8 +34,24 @@ class TestBackend ex dcurses::Backend {
 	var cursor_shown: bool = false;
 	var cursor_shape: dcurses::CursorShapes = dcurses::CursorShapes.Block;
 
+	var mark_colors: u32 = 0;			// set_mark_colors's (it draws marks: draws_marks)
+
 	sub new() { }
 	override sub draws_cursor() -> bool { return true; }
+	override sub draws_marks() -> bool { return true; }
+	override sub set_mark_colors(var normal: u8, var active: u8) { this->mark_colors++; }
+	override sub fine_position(var x: ref i32, var y: ref i32) -> bool {
+		x = 37;
+		y = 80;
+		return true;
+	}
+	// The cells shown with this mark (their last byte).
+	readonly sub marked(var mark: u8) -> u32 {
+		var n: u32 = 0;
+		for (var i: u32 = 0; i < this->cells.size(); i++)
+			if ((this->cells[i] & 0xFF) == cast<u32>(mark)) n++;
+		return n;
+	}
 	override sub set_cursor(var x: i32, var y: i32, var shape: dcurses::CursorShapes, var color: u8, var shown: bool) {
 		this->cursor_calls++;
 		this->cursor_shape = shape;
@@ -74,13 +90,13 @@ class TestBackend ex dcurses::Backend {
 		this->close = false;
 		return c;
 	}
-	sub push(var kind: u32, var code: u32, var modifiers: u32 = 0) {
+	sub push(var kind: u32, var code: u32, var modifiers: u32 = 0, var x: u32 = 0, var y: u32 = 0) {
 		var e: std::InputEvent;
 		e.kind = kind;
 		e.code = code;
 		e.modifiers = modifiers;
-		e.x = 0;
-		e.y = 0;
+		e.x = x;
+		e.y = y;
 		this->events.push(e);
 	}
 	// Whether text is somewhere in the cells shown.
@@ -99,6 +115,20 @@ class TestBackend ex dcurses::Backend {
 			}
 		}
 		return false;
+	}
+}
+
+// What the mouse said last: where in its cell.
+class Probe ex dcurses::Widget {
+	var fine_x: i32 = -2;
+	var fine_y: i32 = -2;
+	sub new() { }
+	override sub wanted_height(var width: i32) -> i32 { return 1; }
+	override sub draw(var canvas: ref dcurses::Canvas) { canvas.clear(dcurses::ThemeColors.Background); }
+	override sub on_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+		this->fine_x = e.fine_x;
+		this->fine_y = e.fine_y;
+		return true;
 	}
 }
 
@@ -243,6 +273,33 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 	edit.set_visible(false);
 	t.app.update();
 	check(not t.backend.cursor_shown, "set_cursor: none when its widget is hidden");
+
+	// Marks: the backend draws them; a Tabs strip is a row of marked tabs, a list's scroll bar marks its thumb
+	check(t.app.draws_marks() and dcurses::draws_marks() and t.backend.mark_colors > 0, "draws_marks: the backend's, and the colors of its marks");
+	ref tabs = t.app.root().add(std::new<dcurses::Tabs>());
+	tabs.add_page(str("One"));
+	tabs.add_page(str("Two"));
+	t.app.update();
+	check(t.backend.marked(dcurses::Marks.TabCurrent | dcurses::Marks.Start) == 1 and t.backend.marked(dcurses::Marks.Tab | dcurses::Marks.Start) == 1
+		and t.backend.marked(dcurses::Marks.TabBar) > 0, "Marks: a Tabs strip's tabs, the one seen and the other");
+	tabs.set_visible(false);
+	ref list = t.app.root().add(std::new<dcurses::ListBox>());
+	list.set_height(dcurses::fixed(4));
+	for (var i: i32 = 0; i < 30; i++)
+		list.add(str("item"));
+	t.app.update();
+	var thumb: u32 = t.backend.marked(dcurses::Marks.BarThumb) + t.backend.marked(dcurses::Marks.BarThumb | dcurses::Marks.Active);
+	var track: u32 = t.backend.marked(dcurses::Marks.Bar) + t.backend.marked(dcurses::Marks.Bar | dcurses::Marks.Active);
+	check(thumb >= 1 and thumb + track == 4, "Marks: a list's scroll bar, its thumb and the rest");
+	list.set_visible(false);
+	ref probe = t.app.root().add(std::new<Probe>());
+	t.app.update();
+	t.backend.push(std::InputKinds.MousePressed, std::MouseButtons.Left, 0, cast<u32>(probe.area().x), cast<u32>(probe.area().y));
+	t.backend.push(std::InputKinds.MouseReleased, std::MouseButtons.Left, 0, cast<u32>(probe.area().x), cast<u32>(probe.area().y));
+	t.app.step(10);
+	t.app.step(10);
+	check(probe.fine_x == 37 and probe.fine_y == 80, "fine_position: in the MouseEvent");
+	probe.set_visible(false);
 
 	// Its close: quit, or on_close's (last: after run() ends, step() doesn't read events)
 	t.backend.close = true;
