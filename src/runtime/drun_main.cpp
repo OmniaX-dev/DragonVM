@@ -190,7 +190,8 @@ static void useMouse(const std::string& events)
 
 static bool step(u64& cycles)
 {
-	DragonRuntime::cycle();			// (every core: its errors stop the run below)
+	if (!DragonRuntime::cycle() && DragonRuntime::isPoweredOff())
+		return false;				// (the PowerOff system signal: the machine is off)
 	DragonRuntime::vDiskInterface.cycleStep();
 	DragonRuntime::vTimer.cycleStep();
 	processVideoSignal();
@@ -540,9 +541,13 @@ int main(int argc, char** argv)
 			break;
 		}
 		if (!step(cycles))
+		{
+			if (DragonRuntime::isPoweredOff())
+				break;				// (switched off: a finished run)
 			return 1;
+		}
 	}
-	const bool finished = cpu.isHalted() || exited;
+	const bool finished = cpu.isHalted() || exited || DragonRuntime::isPoweredOff();
 	std::cout.flush();
 	if (!s_textBuffer.empty())
 		std::cout << s_textBuffer;

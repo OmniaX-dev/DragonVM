@@ -1,0 +1,44 @@
+// shutdown: turns the machine off (dvm's window closes), or with -r starts it again, at once. Root may, and
+// the user at the machine (a process of the same user as the screen's foreground one: the desktop, or the
+// shell in front): the kernel's rule (std::power_off, std::restart). What programs haven't saved is lost
+// (files that are written are safe); Blaze's menu asks its windows to close first.
+//
+//     shutdown        off
+//     shutdown -r     again (as reboot)
+#import("libstd")
+
+const VERSION: string = "0.1.0";
+
+sub usage() {
+	std::err.println("Usage: shutdown [-r]");
+	std::err.println("  Turns the machine off, at once (what programs haven't saved is lost).");
+	std::err.println("  -r  starts it again instead (as reboot)");
+	std::err.println("  -v  the version");
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var again: bool = false;
+	for (var i: u32 = 0; i < argc; i++) {
+		var a: std::String = argv[i];
+		if (a == "-r")
+			again = true;
+		else if (a == "-v") {
+			std::out.print("shutdown ").println(VERSION);
+			return 0;
+		}
+		else if (a == "-h" or a == "--help") {
+			usage();
+			return 0;
+		}
+		else {
+			usage();
+			return 2;
+		}
+	}
+	var r: i32 = again ? std::restart() : std::power_off();
+	std::err.print("shutdown: ").print(std::error_name(r));
+	if (r == std::ProcessErrors.NotPermitted)
+		std::err.print(" (root, or the user at the machine, may: sudo shutdown)");
+	std::err.println("");
+	return 1;
+}

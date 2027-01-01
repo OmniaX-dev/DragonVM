@@ -175,4 +175,11 @@ open: nothere: it isn't there
 mine.man: My pages (man)
   in Blaze:     /bin/terminal -e man /home/test/mine.man
   in a terminal: /bin/cat /home/test/mine.man -
+Usage: shutdown [-r]
+  Turns the machine off, at once (what programs haven't saved is lost).
+  -r  starts it again instead (as reboot)
+  -v  the version
+2
+/share/man/shutdown/shutdown.man
+/share/man/shutdown/shutdown.man
 done

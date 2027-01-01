@@ -195,6 +195,13 @@ sub as_root() -> i32 {
 	std::wait(pid, code);
 	check(pid > 0 and code == 1, "spawn_as with a Stdio: the same ids");
 
+	// Restart and PowerOff (kernel 0.16.2): root, or the user at the machine; uid 1234 isn't (were it let
+	// through, the machine would go off, and the run would fail)
+	pid = spawn_as("/home/test/users.drx", "power", 1234, 2000);
+	code = 0;
+	std::wait(pid, code);
+	check(pid > 0 and code == 1, "Restart, PowerOff: NotPermitted to a user not at the machine");
+
 	// The user's checks
 	check_result(run("/home/test/users.drx", "user", code), std::Ok, "the user's run");
 	g_fail += cast<u32>(code);
@@ -483,6 +490,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		std::fs::write_text("/home/test/u/mine/orphan", text);
 		return 0;
 	}
+	if (mode == "power")
+		return std::restart() == std::ProcessErrors.NotPermitted and std::power_off() == std::ProcessErrors.NotPermitted ? 1 : 0;
 	if (mode == "sleep") {
 		std::sleep(30000);
 		return 5;

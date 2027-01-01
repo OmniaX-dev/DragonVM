@@ -61,7 +61,8 @@ A refusal is `FsErrors.Denied` (-15): `Permission denied`.
 | `Resume` | Its ancestors, as whichever user |
 | `SetIds` | Root to any ids; the others only to their own real or effective ones |
 | `SetGroups`, `SetOwner` | Root |
-| `Mount`, `Unmount`, `Restart` | Root |
+| `Mount`, `Unmount` | Root |
+| `Restart`, `PowerOff` | Root, and the user at the machine: the user of the screen's foreground process |
 | `WriteTable`, `Format`, `SetBootDisk`, `DiskRead`, `DiskWrite` | Root: a disk's bytes are every file's |
 | Changing the packages ([[arc]]), the users ([[user]]) | Root: `sudo` |
 

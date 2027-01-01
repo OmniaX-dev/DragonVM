@@ -1,6 +1,6 @@
 name: calls-system
 section: calls
-summary: The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...
+summary: The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, PowerOff, Random, TimeMillis...
 see: syscalls, memory, std::memory, std::rand, std::time, std::process
 ---
 
@@ -48,7 +48,15 @@ The first `capacity` processes go into the array (at most 256); the result is ho
 0x0602  Restart()
 ```
 
-Unmounts the file systems (so they're clean on the disk), and resets the machine: the BIOS starts again. No program is asked: what one hasn't written is lost. Root only (`NotPermitted`): returns only then. If a new BIOS was staged by [[flash]], it's flashed now. libstd: [[std::restart]]; the program: [[reboot]].
+Unmounts the file systems (so they're clean on the disk), and resets the machine: the BIOS starts again. No program is asked: what one hasn't written is lost. Root may, and the user at the machine: a process whose real or effective user is the real user of the screen's foreground process (the desktop, or the program in front on the text screen), when that isn't root (kernel 0.16.2; before, root only). Anyone else gets `NotPermitted`: it returns only then. If a new BIOS was staged by [[flash]], it's flashed now. libstd: [[std::restart]]; the programs: [[reboot]], [[shutdown]] `-r`.
+
+@ PowerOff: Turns the machine off
+
+```text
+0x0603  PowerOff()
+```
+
+As `Restart`, but with the CMOS `SystemSignals` bit `PowerOff`: the machine stops, and `dvm`'s window closes. Kernel 0.16.2. libstd: [[std::power_off]]; the program: [[shutdown]].
 
 # Random numbers
 

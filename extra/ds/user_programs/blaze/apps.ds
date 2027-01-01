@@ -153,6 +153,36 @@ sub app_icon(var id: const ref std::String) -> ref gfx::Surface {
 	return icon(id);
 }
 
+// ---- Reboot, shut down ----
+
+// The power menu's choice: every window is asked to close (as its red button does), then, once they all
+// closed or POWER_WAIT went by (a program asking whether to save), the machine starts again or goes off:
+// the kernel lets the user at the machine do it (std::restart, std::power_off; as /bin/shutdown).
+const POWER_NONE: u32 = 0;
+const POWER_AGAIN: u32 = 1;
+const POWER_OFF_NOW: u32 = 2;
+const POWER_WAIT: u32 = 5000;
+var g_power: u32 = POWER_NONE;
+var g_power_since: u32 = 0;
+sub start_power(var again: bool) {
+	g_power = again ? POWER_AGAIN : POWER_OFF_NOW;
+	g_power_since = std::time::millis();
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		ask_close(cast<i32>(i));
+}
+// In the loop: how long poll() may wait (-1: as long as it likes).
+sub power_step() -> i32 {
+	if (g_power == POWER_NONE)
+		return -1;
+	if (not g_windows.empty() and std::time::millis() - g_power_since < POWER_WAIT)
+		return 100;
+	var again: bool = g_power == POWER_AGAIN;
+	g_power = POWER_NONE;
+	var r: i32 = again ? std::restart() : std::power_off();
+	std::err.print("blaze: ").print(again ? "reboot" : "shut down").print(": ").println(std::error_name(r));
+	return -1;
+}
+
 // ---- Starting programs ----
 
 // A program blaze started, until it connects (the dock shows it starting).

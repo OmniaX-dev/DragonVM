@@ -25,6 +25,9 @@ namespace dragon
 			// ESC closes the window only while the CMOS MachineFlags' EscapeQuits is set.
 			void handleSignal(ostd::Signal& signal) override;
 			// Ctrl+Shift+F11: fullscreen (the monitor's own size, the screen scaled into it) or back.
+			// Fullscreen grabs the keyboard: the host's shortcuts (Alt+Tab, Alt+F4, Super...) go to the
+			// guest. Ctrl+Alt, pressed and released without another key, lets them go to the host
+			// again, until a click in the window; Ctrl+Shift+F11 still leaves fullscreen.
 			void onSDLEvent(SDL_Event& event) override;
 			void toggleFullscreen(void);
 
@@ -35,10 +38,16 @@ namespace dragon
 
 		private:
 			void fit_monitor(void);
+			void set_keyboard_grab(bool grab);
+			// Ctrl+Alt alone: the grab let go (a key down or up).
+			void watch_release_chord(const SDL_KeyboardEvent& key);
 
 		private:
 			hw::VirtualDisplay m_display { *this };
 			String m_fontPath { "" };
 			std::chrono::steady_clock::time_point m_lastWindowStep;
+			bool m_grabReleased { false };		// fullscreen, but Ctrl+Alt let the keyboard go
+			bool m_chordArmed { false };		// Ctrl and Alt are held, and nothing else came since
+			bool m_chordSpoiled { false };		// another key came while Ctrl or Alt were held
 	};
 }

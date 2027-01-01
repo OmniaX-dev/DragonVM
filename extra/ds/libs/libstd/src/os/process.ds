@@ -132,9 +132,14 @@ namespace std {
 		return syscall4(SystemCalls.SysInfo, cast<u32>(&out));
 	}
 	// Starts the machine again, at once: the files are safe, but no program is asked whether it has something
-	// to save. Only returns if it can't.
+	// to save. Only returns if it can't: NotPermitted (root, or the user at the machine, may: a process of
+	// the same user as the screen's foreground one; before kernel 0.16.2 root only).
 	inline sub restart() -> i32 {
 		return syscall4(SystemCalls.Restart);
+	}
+	// Turns the machine off, at once (dvm's window closes), as restart(). Kernel 0.16.2 (before: NoSuchCall).
+	inline sub power_off() -> i32 {
+		return syscall4(SystemCalls.PowerOff);
 	}
 	// Every process (std::ProcessInfo) into out (its old contents replaced): how many, or an error.
 	sub process_list(var out: ref std::Vector<ProcessInfo>) -> i32 {

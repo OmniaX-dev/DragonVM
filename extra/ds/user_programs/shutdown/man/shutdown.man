@@ -1,0 +1,40 @@
+name: shutdown
+section: programs
+summary: Turns the machine off, or starts it again
+aliases: poweroff, power-off
+see: reboot, blaze, std::power_off, std::restart
+---
+
+# Synopsis
+
+synopsis: shutdown [-r]
+
+# What it does
+
+Turns the machine off, at once: the file systems are unmounted, and the machine stops (`dvm`'s window closes). With `-r` it starts again instead, as [[reboot]].
+
+Root may, and so may the user at the machine: a process of the same user as the screen's foreground process (the desktop, [[blaze]], or the program in front on the text screen). Anyone else gets `NotPermitted`: `sudo shutdown`.
+
+Files that were written are safe: every write is on the disk when it returns. But programs aren't asked whether they have something to save, so what an editor hasn't saved is lost. Blaze's power menu (the button on the far right of its bar) asks its windows to close first, and waits a few seconds for them.
+
+```sh
+shutdown        # off
+shutdown -r     # again
+```
+
+# Options
+
+| | |
+|---|---|
+| `-r` | starts the machine again instead |
+| `-v` | the version |
+| `-h` | the usage |
+
+# Exit codes
+
+It doesn't come back when it works. Otherwise:
+
+| | |
+|---|---|
+| 1 | Not permitted (see above), or the kernel refused |
+| 2 | An unknown option |

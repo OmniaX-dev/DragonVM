@@ -74,6 +74,7 @@ const SYSCALL_SYS_INFO: u32 							= 0x06_00;
 const SYSCALL_PROCESS_LIST: u32 						= 0x06_01;
 
 const SYSCALL_RESTART: u32 								= 0x06_02;
+const SYSCALL_POWER_OFF: u32 							= 0x06_03;
 
 const SYSCALL_NET_OPEN: u32 							= 0x07_00;
 
@@ -290,6 +291,7 @@ namespace __internal {
 			is SYSCALL_SYS_INFO 						{ rv = proc::sys_sysinfo(f->regs.R(8)); }
 			is SYSCALL_PROCESS_LIST 					{ rv = proc::sys_process_list(f->regs.R(8), f->regs.R(7)); }
 			is SYSCALL_RESTART 							{ rv = vfs::sys_restart(); }												// (doesn't return)
+			is SYSCALL_POWER_OFF 						{ rv = vfs::sys_power_off(); }												// (doesn't return)
 // ===========================================================================
 			is SYSCALL_NET_OPEN 						{ rv = vfs::sys_net_open(f->regs.R(8)); }									// request
 			is SYSCALL_HOST_OPEN 						{ rv = vfs::sys_host_open(f->regs.R(8)); }									// request

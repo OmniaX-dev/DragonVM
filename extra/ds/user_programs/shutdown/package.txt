@@ -1,0 +1,9 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: shutdown
+version: 0.1.0-1
+summary: Turns the machine off, or starts it again
+depends: libcore, libstd >= 0.17.1, kernel >= 0.16.2
+install: programs/shutdown.drx -> /bin/shutdown
+install: shutdown/man -> /share/man/shutdown

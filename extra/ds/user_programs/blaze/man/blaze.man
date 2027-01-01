@@ -32,7 +32,7 @@ On the left: the focused window's buttons (as on its title bar), or, when no win
 
 A maximized window has no title bar or border: the bar is its title bar, with its title in the middle (unless `bar_title: false`). An empty place of the bar, dragged, brings it out of being maximized (its old size, under the pointer); double-clicked, it maximizes the focused window or brings it back. `bar_buttons` in `blaze.cfg` ([[blaze-config]]) can put the buttons in the bar only while the focused window is maximized, or never: then the logo is always there, and maximized windows keep their title bars.
 
-On the right: the tray, the programs' items (an icon, a label: a click opens its menu), the search, and the clock (UTC, the machine's clock), whose click opens a calendar of the month (the arrows, or Left and Right: the others).
+On the right: the tray, the programs' items (an icon, a label: a click opens its menu), the search, the clock (UTC, the machine's clock), whose click opens a calendar of the month (the arrows, or Left and Right: the others), and the power button, whose menu has Reboot and Shut down (Ctrl+Alt+Delete opens it too). Either asks every window to close, as its red button does, and once they all closed, or after 5 seconds (a program asking whether to save), the machine starts again or goes off, as [[shutdown]]: no password, since the kernel lets the user at the machine do it.
 
 # The dock
 
@@ -65,12 +65,20 @@ Alt+Space, or the magnifier in the bar: a line in the middle of the screen, and 
 | the green button | maximizes it to the screen below the bar (above the dock when the dock never hides), or back; gray when the window can't be resized, there and in the top bar |
 | a click on the desktop | no window is focused (the bar has the logo then) |
 | Alt+Tab | the next window on top, a minimized one too |
+| Alt+Shift+Tab | the other way: the focused window to the bottom, the one under it on top |
 | Alt+F4 | asks the focused window to close |
+| Alt+F9, Alt+F10 | minimizes the focused window; maximizes it, or back |
+| Super+Up, Super+Down | maximizes the focused window; a maximized or tiled one back where it was, else minimized |
+| Super+Left, Super+Right | the focused window on the left or right half of the screen below the bar (tiled); on the other half already, back where it was |
 | Alt+Space | the search |
+| Ctrl+Alt+T | a new [[terminal]], in the focused program's folder (where the shell of a terminal's newest tab is) |
+| Ctrl+Alt+Delete | the power button's menu: Reboot, Shut down |
 | Ctrl+Alt+Backspace | blaze ends |
 | Ctrl+F1, Ctrl+F2 | go to the focused window, as other keys ([[std::video::pass_system_keys]]): in a [[terminal]] they stop and end the program in front, as on the text screen. Blaze itself isn't ended by them |
 
 The buttons are on the left; they show their signs while the pointer is over them, and are gray on a window that isn't focused.
+
+In `dvm`'s window the host keeps its own shortcuts (Alt+Tab, Alt+F4, Super...) until the window is fullscreen (Ctrl+Shift+F11): then they are blaze's. Ctrl+Alt, pressed and released alone, gives them back to the host until a click in the window.
 
 # Files
 

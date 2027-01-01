@@ -81,6 +81,7 @@ struct Win {
 	var state: u32 = 0;					// blaze::WindowStates
 	var saved: Rect;					// before it was maximized
 	var unminimized: u32 = 0;			// its state before it was minimized (what it comes back to)
+	var tiled: i32 = 0;					// Super+Left: -1, Super+Right: 1 (while it's still on that half); saved is where it was
 	var mapped: bool = false;			// it has presented once
 	var memory: std::ipc::SharedMemory[blaze::BufferSlots];
 	var surface: gfx::Surface[blaze::BufferSlots];

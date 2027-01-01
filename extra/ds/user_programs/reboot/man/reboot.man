@@ -2,16 +2,16 @@ name: reboot
 section: programs
 summary: Starts the machine again
 aliases: restart
-see: flash, sudo
+see: shutdown, flash, sudo
 ---
 
 # Synopsis
 
-synopsis: sudo reboot
+synopsis: reboot
 
 # What it does
 
-Starts the machine again, at once, as the reset button would: the BIOS, Drake, and the system. Only root may: `sudo reboot`.
+Starts the machine again, at once, as the reset button would: the BIOS, Drake, and the system. Root may, and so may the user at the machine: a process of the same user as the screen's foreground process (the desktop, or the program in front on the text screen; kernel 0.16.2, before: root only). Anyone else: `sudo reboot`. [[shutdown]] turns the machine off.
 
 Files that were written are safe: every write is on the disk when it returns. But programs aren't asked whether they have something to save, so what an editor hasn't saved is lost.
 
@@ -23,5 +23,5 @@ It doesn't come back when it works. Otherwise:
 
 | | |
 |---|---|
-| 1 | Not root, or the kernel refused |
+| 1 | Not permitted (see above), or the kernel refused |
 | 2 | It was given arguments |

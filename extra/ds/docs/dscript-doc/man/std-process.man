@@ -276,4 +276,12 @@ enum BlockReasons: u8 { None = 0, Sleep = 1, Wait = 2, Key = 3, Serial = 4, Net 
 inline sub restart() -> i32
 ```
 
-At once: the files are safe, but no program is asked whether it has something to save. Root only. It only returns when it can't (`ProcessErrors.NotPermitted`).
+At once: the files are safe, but no program is asked whether it has something to save. Root may, and the user at the machine: a process of the same user as the screen's foreground process (kernel 0.16.2; before, root only). It only returns when it can't (`ProcessErrors.NotPermitted`). [[reboot]] and `shutdown -r` call it.
+
+@ std::power_off: Turns the machine off
+
+```ds
+inline sub power_off() -> i32
+```
+
+As [[std::restart]], but the machine stops: `dvm`'s window closes, `drun` ends. Kernel 0.16.2 (before: `NoSuchCall`). [[shutdown]] calls it, and Blaze's power menu after its windows closed.

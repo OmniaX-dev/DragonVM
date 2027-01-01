@@ -1,0 +1,7 @@
+p	shutdown	shutdown.man		programs	Turns the machine off, or starts it again
+a	poweroff	shutdown.man		programs	Turns the machine off, or starts it again
+a	power-off	shutdown.man		programs	Turns the machine off, or starts it again
+h	Synopsis	shutdown.man	synopsis	programs	Turns the machine off, or starts it again
+h	What it does	shutdown.man	what-it-does	programs	Turns the machine off, or starts it again
+h	Options	shutdown.man	options	programs	Turns the machine off, or starts it again
+h	Exit codes	shutdown.man	exit-codes	programs	Turns the machine off, or starts it again

@@ -62,7 +62,7 @@ The high byte of a number is its group, the low byte the call. Each name is an e
 | `0x03` | [[ReadKey]], [[ReadInput]] | [[calls-devices]] |
 | `0x04` | [[Open]], [[Close]], [[Read]], [[Write]], [[Seek]], [[Truncate]], [[FStat]], [[Stat]], [[Ioctl]], [[Pipe]] | [[calls-files]] |
 | `0x05` | [[OpenDir]], [[ReadDir]], [[MakeDir]], [[Remove]], [[Rename]], [[Link]], [[StatFs]], [[SetAttributes]], [[Mount]], [[Unmount]], [[MountInfo]], [[PartitionInfo]], [[SetOwner]] | [[calls-files]] |
-| `0x06` | [[SysInfo]], [[ProcessList]], [[Restart]] | [[calls-system]] |
+| `0x06` | [[SysInfo]], [[ProcessList]], [[Restart]], [[PowerOff]] | [[calls-system]] |
 | `0x07` | [[NetOpen]] | [[calls-devices]] |
 | `0x08` | [[HashOpen]], [[Verify]] | [[calls-devices]] |
 | `0x09` | [[ClipboardCopy]], [[ClipboardFetch]], [[ClipboardPaste]] | [[calls-devices]] |

@@ -98,6 +98,29 @@ sub cycle() {
 	}
 }
 
+// Alt+Shift+Tab: back the other way (the focused window to the bottom, the one under it up).
+sub cycle_back() {
+	var f: i32 = index_of(g_focus);
+	if (f < 0 or g_windows.size() < 2) {
+		cycle();
+		return;
+	}
+	g_layout_changed = true;
+	damage(window_at(f).extent());
+	var raw: Win* = g_windows[cast<u32>(f)].release();
+	g_windows.erase(cast<u32>(f));
+	g_windows.insert(0, std::Ptr<Win>.new(raw));
+	var i: i32 = cast<i32>(g_windows.size()) - 1;
+	while (i > 0 and not window_at(i).mapped)
+		i--;
+	if (i > 0 and window_at(i).state == blaze::WindowStates.Minimized)
+		set_state(i, blaze::WindowStates.Normal);
+	else if (i > 0)
+		focus(window_at(i).serial);
+	else
+		focus_top();
+}
+
 // ---- States and sizes ----
 
 // The area windows have: below the bar, above the dock.
@@ -241,7 +264,9 @@ sub set_state(var i: i32, var state: u32) {
 		}
 	}
 	if (state == blaze::WindowStates.Maximized) {
-		w.saved = rect(w.x, w.y, w.w, w.h);
+		if (not is_tiled(i))
+			w.saved = rect(w.x, w.y, w.w, w.h);		// (tiled: saved is still where it was before)
+		w.tiled = 0;
 		w.state = state;
 		maximize_geometry(i);
 	}
@@ -254,6 +279,119 @@ sub set_state(var i: i32, var state: u32) {
 	focus(w.serial);
 	mark_bar();							// (its buttons and title there, or not)
 }
+// A half of the work area (side -1 the left, 1 the right): the window's contents there.
+sub tile_rect(var i: i32, var side: i32) -> Rect {
+	var w: ref Win = window_at(i);
+	var a: Rect = work_area();
+	var border: i32 = w.framed() ? 1 : 0;
+	var title: i32 = w.framed() ? g_theme.title_height + 1 : 0;
+	var half: i32 = a.w / 2;
+	var x: i32 = side < 0 ? a.x : a.x + half;
+	var width: i32 = side < 0 ? half : a.w - half;
+	return rect(x + border, a.y + title, width - 2 * border, a.h - title - border);
+}
+// Is it still on the half Super+Left or Super+Right put it on?
+sub is_tiled(var i: i32) -> bool {
+	var w: ref Win = window_at(i);
+	if (w.tiled == 0 or w.state != blaze::WindowStates.Normal)
+		return false;
+	var r: Rect = tile_rect(i, w.tiled);
+	return w.x == r.x and w.y == r.y and w.w == imax(r.w, w.min_w) and w.h == imax(r.h, w.min_h);
+}
+// Super+Left, Super+Right: the window on that half of the work area; on the other half already, back
+// where it was.
+sub tile(var i: i32, var side: i32) {
+	if (i < 0 or not window_at(i).resizable() or window_at(i).state == blaze::WindowStates.Minimized)
+		return;
+	var w: ref Win = window_at(i);
+	if (is_tiled(i)) {
+		if (w.tiled == side)
+			return;
+		untile(i);
+		return;
+	}
+	if (w.state == blaze::WindowStates.Maximized) {
+		w.state = blaze::WindowStates.Normal;		// (saved: where it was before it was maximized)
+		mark_bar();
+	}
+	else
+		w.saved = rect(w.x, w.y, w.w, w.h);
+	var r: Rect = tile_rect(i, side);
+	g_layout_changed = true;
+	damage(w.extent());
+	w.x = r.x;
+	w.y = r.y;
+	w.tiled = side;
+	resize(i, r.w, r.h, true);
+	var c: Client* = client_of(w.client);
+	if (c != null)
+		configure(*c, w);					// (the state too, when it was maximized)
+	damage(w.extent());
+	focus(w.serial);
+}
+// A tiled window back where it was.
+sub untile(var i: i32) {
+	var w: ref Win = window_at(i);
+	w.tiled = 0;
+	g_layout_changed = true;
+	damage(w.extent());
+	w.x = w.saved.x;
+	w.y = w.saved.y;
+	resize(i, w.saved.w, w.saved.h, true);
+	damage(w.extent());
+}
+// Super+Down: a maximized or tiled window back where it was, else minimized.
+sub restore_or_minimize(var i: i32) {
+	if (i < 0)
+		return;
+	if (window_at(i).state == blaze::WindowStates.Maximized)
+		set_state(i, blaze::WindowStates.Normal);
+	else if (is_tiled(i))
+		untile(i);
+	else
+		set_state(i, blaze::WindowStates.Minimized);
+}
+
+// Ctrl+Alt+T: a terminal, in the focused program's folder (none: blaze's). The folder of its newest
+// descendant, when it has one: a terminal's shell (its newest tab's), a program the shell runs.
+sub open_terminal() {
+	var folder: std::String;
+	var f: i32 = index_of(g_focus);
+	if (f >= 0) {
+		var c: Client* = client_of(window_at(f).client);
+		if (c != null and c->pid > 0) {
+			var list: std::Vector<std::ProcessInfo>;
+			std::process_list(list);
+			var at: u32 = cast<u32>(c->pid);
+			var deeper: bool = true;
+			while (deeper) {
+				deeper = false;
+				var child: u32 = 0;
+				for (const ref info in list) {
+					if (info.parent == at and info.pid > child and info.state != std::ProcessStates.Zombie)
+						child = info.pid;
+				}
+				var there: std::String;
+				if (child != 0 and std::fs::process_cwd(child, there) > 0) {
+					at = child;
+					deeper = true;
+				}
+			}
+			if (std::fs::process_cwd(at, folder) <= 0)
+				folder.clear();
+		}
+	}
+	// (terminal -d: its shells start there, not at home)
+	var args: std::Vector<std::String>;
+	var none: std::String;
+	var app: std::String = "terminal";
+	if (not folder.empty()) {
+		args.push("-d");
+		args.push(folder);
+	}
+	run_program("/bin/terminal", args, none, app);
+}
+
 // Maximized, or back.
 sub toggle_maximized(var i: i32) {
 	if (i < 0 or not window_at(i).resizable())
@@ -702,6 +840,9 @@ sub key(var e: const ref std::InputEvent) {
 		g_swallow_char = 0;
 		var alt: bool = e.has(std::KeyModifiers.Alt);
 		var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
+		var shift: bool = e.has(std::KeyModifiers.Shift);
+		var super: bool = e.has(std::KeyModifiers.LeftSuper | std::KeyModifiers.RightSuper);
+		var focused: i32 = index_of(g_focus);
 		var shortcut: bool = true;
 		if (alt and e.code == std::data::KeyCodes.Spacebar) {
 			if (g_popup == POP_SEARCH)
@@ -711,13 +852,47 @@ sub key(var e: const ref std::InputEvent) {
 		}
 		else if (alt and e.code == std::data::KeyCodes.Tab) {
 			close_popup();
-			cycle();
+			if (shift)
+				cycle_back();
+			else
+				cycle();
+		}
+		else if (ctrl and alt and (e.code == 't' or e.code == 'T')) {
+			close_popup();
+			open_terminal();
+		}
+		else if (alt and e.code == std::data::KeyCodes.F10) {
+			close_popup();
+			toggle_maximized(focused);
+		}
+		else if (alt and e.code == std::data::KeyCodes.F9 and focused >= 0) {
+			close_popup();
+			set_state(focused, blaze::WindowStates.Minimized);
+		}
+		else if (super and e.code == std::data::KeyCodes.UpArrow) {
+			close_popup();
+			if (focused >= 0 and window_at(focused).resizable() and window_at(focused).state != blaze::WindowStates.Maximized)
+				set_state(focused, blaze::WindowStates.Maximized);
+		}
+		else if (super and e.code == std::data::KeyCodes.DownArrow) {
+			close_popup();
+			restore_or_minimize(focused);
+		}
+		else if (super and (e.code == std::data::KeyCodes.LeftArrow or e.code == std::data::KeyCodes.RightArrow)) {
+			close_popup();
+			tile(focused, e.code == std::data::KeyCodes.LeftArrow ? -1 : 1);
 		}
 		else if (alt and e.code == std::data::KeyCodes.F4) {
 			close_popup();
 			var f: i32 = index_of(g_focus);
 			if (f >= 0)
 				ask_close(f);
+		}
+		else if (ctrl and alt and e.code == std::data::KeyCodes.Delete) {
+			if (g_popup == POP_MENU and g_pop_source == SRC_POWER)
+				close_popup();
+			else
+				open_power_menu();
 		}
 		else if (ctrl and alt and e.code == std::data::KeyCodes.Backspace)
 			g_running = false;

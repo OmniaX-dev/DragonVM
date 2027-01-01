@@ -41,6 +41,7 @@ kill
 pstree
 uname
 reboot
+shutdown
 
 # Files
 ls

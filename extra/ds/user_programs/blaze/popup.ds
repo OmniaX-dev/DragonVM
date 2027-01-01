@@ -11,6 +11,7 @@ const SRC_APP: u32 = 2;
 const SRC_WINDOW: u32 = 3;
 const SRC_TRAY: u32 = 4;
 const SRC_DOCK: u32 = 5;
+const SRC_POWER: u32 = 6;
 // Their items' ids (a window's and a tray item's are the client's own).
 const LOGO_SEARCH: u32 = 1;
 const LOGO_QUIT: u32 = 2;
@@ -20,6 +21,8 @@ const APP_QUIT: u32 = 2;
 const DOCK_OPEN: u32 = 1;
 const DOCK_PIN: u32 = 2;
 const DOCK_QUIT: u32 = 3;
+const POWER_REBOOT: u32 = 1;
+const POWER_OFF: u32 = 2;
 const POP_SHADOW: i32 = 10;
 
 var g_popup: u32 = POP_NONE;
@@ -108,6 +111,17 @@ sub item_at(var px: i32, var py: i32) -> i32 {
 	return -1;
 }
 
+// Ctrl+Alt+Delete: the power button's menu (Up, Down and Enter choose).
+sub open_power_menu() {
+	layout_bar();
+	for (var i: u32 = 0; i < g_bar_items.size(); i++) {
+		if (g_bar_items[i].kind == BAR_POWER) {
+			open_bar(cast<i32>(i));
+			return;
+		}
+	}
+}
+
 // The bar's item i opened (its menu, the search, the calendar), or a tray item without a menu told.
 sub open_bar(var i: i32) {
 	close_popup();
@@ -168,6 +182,13 @@ sub open_bar(var i: i32) {
 		}
 		g_pop_source = SRC_WINDOW;
 	}
+	else if (b.kind == BAR_POWER) {
+		g_pop_source = SRC_POWER;
+		var reboot: std::String = "Reboot";
+		add_pop(POWER_REBOOT, reboot);
+		var off: std::String = "Shut down";
+		add_pop(POWER_OFF, off);
+	}
 	else if (b.kind == BAR_TRAY) {
 		var t: TrayEntry* = tray_entry(b.client, b.index);
 		if (t == null)
@@ -188,7 +209,7 @@ sub open_bar(var i: i32) {
 		}
 	}
 	g_pop_bar = i;
-	show_menu(b.kind == BAR_TRAY ? b.x + b.w - 190 : b.x, g_theme.bar_height + 1, false);
+	show_menu(b.kind == BAR_TRAY or b.kind == BAR_POWER ? b.x + b.w - 190 : b.x, g_theme.bar_height + 1, false);
 }
 
 // The dock's menu for item i (its app), above x, y.
@@ -245,6 +266,8 @@ sub choose(var i: i32) {
 		if (c != null and c->out.room(3))
 			c->out.begin(blaze::Events.Menu).word(owner).word(id).end();
 	}
+	else if (source == SRC_POWER)
+		start_power(id == POWER_REBOOT);
 	else if (source == SRC_DOCK) {
 		var a: i32 = find_app(app);
 		if (id == DOCK_OPEN and a >= 0)

@@ -174,6 +174,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			timeout = 1000;			// (a launch that waited too long: the dock without it)
 		if (dock_wait >= 0 and dock_wait < timeout)
 			timeout = dock_wait;	// (the dock is to go then, or slides)
+		if (g_power != POWER_NONE and timeout > 100)
+			timeout = 100;			// (the windows closing before the machine goes off)
 		std::ipc::poll(entries, timeout);
 		accept_clients();
 		for (var k: u32 = 0; k < g_clients.size(); k++) {
@@ -203,6 +205,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		update_clock();
 		compose();
 		flush_clients();
+		power_step();
 	}
 	g_clients.clear();
 	g_windows.clear();

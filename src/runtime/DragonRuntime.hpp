@@ -136,6 +136,10 @@ namespace dragon
 			// The Reboot system signal: resetMachine() at once, or, with parallel cores, by the
 			// main thread with the cores' threads stopped (cycle() does it).
 			static void requestReset(void);
+			// The PowerOff system signal: cycle() returns false from then on (dvm's window closes, drun
+			// ends). A reset clears it.
+			inline static void requestPowerOff(void) { s_powerOffRequested.store(true, std::memory_order_release); }
+			inline static bool isPoweredOff(void) { return s_powerOffRequested.load(std::memory_order_acquire); }
 			// A device's interrupt, for core 0 (keyboard, disk, VSync): taken now between two
 			// instructions, before core 0's next one while another core runs. Unless it's in
 			// service already (when onlyIfIdle: the timer's and VSync's rule).
@@ -192,6 +196,7 @@ namespace dragon
 			inline static std::atomic<bool> s_stopCores { false };
 			inline static std::atomic<bool> s_pauseCores { false };
 			inline static std::atomic<bool> s_resetRequested { false };
+			inline static std::atomic<bool> s_powerOffRequested { false };
 			inline static std::atomic<bool> s_coreFailed { false };
 			inline static std::mutex s_control;					// pausing
 			inline static std::condition_variable s_controlChanged;

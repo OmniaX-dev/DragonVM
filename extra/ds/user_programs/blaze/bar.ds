@@ -1,6 +1,6 @@
 // The top bar, as macOS has it: on the left the logo (blaze's menu), the focused program's name (its
 // menu: hide, quit) and the focused window's menus; on the right the tray (the programs' items), the
-// search and the clock (a calendar). With blaze.cfg's bar_buttons, the focused window's buttons are
+// search, the clock (a calendar) and the power button (reboot, shut down). With blaze.cfg's bar_buttons, the focused window's buttons are
 // where the logo was, and a maximized window's title is in the middle: the bar is its title bar (an
 // empty place of it dragged or double-clicked: wm.ds).
 const BAR_LOGO: u32 = 1;
@@ -10,6 +10,7 @@ const BAR_TRAY: u32 = 4;		// client, index: its tray entry
 const BAR_SEARCH: u32 = 5;
 const BAR_CLOCK: u32 = 6;
 const BAR_BUTTONS: u32 = 7;		// the focused window's: close, minimize, zoom
+const BAR_POWER: u32 = 8;		// its menu: reboot, shut down
 
 struct BarItem {
 	var kind: u32 = 0;
@@ -97,8 +98,10 @@ sub layout_bar() {
 		return;
 	g_bar_dirty = false;
 	g_bar_items.clear();
-	// The right side, from the right: the clock, the search, the tray.
-	var right: i32 = g_width - 8;
+	// The right side, from the right: the power button, the clock, the search, the tray.
+	var right: i32 = g_width - 6;
+	right -= 30;
+	add_bar_item(BAR_POWER, 0, 0, right, 30);
 	var cw: i32 = cast<i32>(g_font.width(g_clock)) + 20;
 	right -= cw;
 	add_bar_item(BAR_CLOCK, 0, 0, right, cw);
@@ -166,6 +169,16 @@ sub draw_logo(var lx: i32, var ly: i32) {
 		.fill_ellipse(lx - 6, ly - 3, 13, 11, g_theme.logo_outer)
 		.fill_ellipse(lx - 3, ly + 1, 7, 6, g_theme.logo_inner);
 }
+// The power symbol, centered at cx, cy: a ring open at the top, and a line down into it.
+const POWER_SIN: i32[] = { 707, 924, 1000, 924, 707, 383, 0, -383, -707, -924, -1000, -924, -707 };
+const POWER_COS: i32[] = { -707, -383, 0, 383, 707, 924, 1000, 924, 707, 383, 0, -383, -707 };
+sub draw_power(var cx: i32, var cy: i32, var color: u32, var size: i32) {
+	var r: i32 = size * 6 / 14;
+	g_painter.blend(true);
+	for (var k: u32 = 0; k + 1 < 13; k++)
+		g_painter.line(cx + POWER_SIN[k] * r / 1000, cy + POWER_COS[k] * r / 1000, cx + POWER_SIN[k + 1] * r / 1000, cy + POWER_COS[k + 1] * r / 1000, color, 2);
+	g_painter.line(cx, cy - r - 1, cx, cy, color, 2).blend(false);
+}
 // A magnifying glass, centered at cx, cy.
 sub draw_magnifier(var cx: i32, var cy: i32, var color: u32, var size: i32) {
 	var r: i32 = size * 5 / 14;
@@ -217,6 +230,8 @@ sub draw_bar() {
 			draw_magnifier(b.x + b.w / 2, h / 2, g_theme.bar_text, 14);
 		else if (b.kind == BAR_CLOCK)
 			g_painter.text(g_font, b.x + 10, ty, g_clock, g_theme.bar_text);
+		else if (b.kind == BAR_POWER)
+			draw_power(b.x + b.w / 2, h / 2, g_theme.bar_text, 14);
 	}
 	draw_bar_title(ty);
 }

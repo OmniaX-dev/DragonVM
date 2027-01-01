@@ -86,6 +86,7 @@ namespace dr {
 	};
 	const SystemSignals: struct {
 		var Reboot: u16							= 0b00000000_00000001;
+		var PowerOff: u16						= 0b00000000_00000010;	// the machine stops (dvm's window closes)
 	};
 	// CMOS MachineFlags: set by the machine at start and on reset.
 	const MachineFlags: struct {

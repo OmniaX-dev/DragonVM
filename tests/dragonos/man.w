@@ -44,4 +44,8 @@ echo "name: My pages" >> /home/dragon/config/filetypes
 echo "text: cat %f -" >> /home/dragon/config/filetypes
 open -t mine.man
 rm /home/dragon/config/filetypes
+shutdown -x
+echo $?
+man -w shutdown
+man -w poweroff
 echo done

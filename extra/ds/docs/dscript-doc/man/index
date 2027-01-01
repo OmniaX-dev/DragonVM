@@ -1521,6 +1521,7 @@ e	std::PROCESS_NAME_MAX	std-process.man	std::PROCESS_NAME_MAX	library	A ProcessI
 e	std::ProcessStates	std-process.man	std::ProcessStates	library	A process's state
 e	std::BlockReasons	std-process.man	std::BlockReasons	library	What a blocked process waits for
 e	std::restart	std-process.man	std::restart	library	Starts the machine again
+e	std::power_off	std-process.man	std::power_off	library	Turns the machine off
 h	Programs and processes	std-process.man	programs-and-processes	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
 h	Starting processes	std-process.man	starting-processes	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state
 h	Waiting	std-process.man	waiting	library	Processes: spawn, wait, exit, kill, stop and resume; pids; the process list; the machine's state

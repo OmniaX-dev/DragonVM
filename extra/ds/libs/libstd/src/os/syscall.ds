@@ -65,6 +65,7 @@ namespace std {
 		SysInfo = 0x0600,
 		ProcessList = 0x0601,
 		Restart = 0x0602,
+		PowerOff = 0x0603,
 
 		NetOpen = 0x0700,
 

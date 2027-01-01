@@ -132,10 +132,11 @@ CMOS BiosFlash: whether the BIOS was flashed just now (the host's dtools bios-fl
 ```ds
 const SystemSignals: struct {
     var Reboot: u16                            = 0b00000000_00000001;
+    var PowerOff: u16                          = 0b00000000_00000010;
 };
 ```
 
-Reset, power off...
+`Reboot`: the machine resets before the next instruction. `PowerOff`: it stops (`dvm`'s window closes, `drun` ends; since DragonVM's dragon-sdk 0.4.2).
 
 @ dr::MachineFlags: CMOS MachineFlags: set by the machine at start and on reset
 

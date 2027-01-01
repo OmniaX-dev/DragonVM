@@ -615,6 +615,11 @@ namespace dragon
 				DragonRuntime::requestReset();
 				return true;
 			}
+			if (ostd::Bits::get(systemSignals, data::SystemSignals::PowerOff))
+			{
+				DragonRuntime::requestPowerOff();		// (the core runs nothing more; cycle() ends the run)
+				return true;
+			}
 			if (m_halt) return true;
 			m_currentExtension = nullptr;
 			m_currentExtInst = 0x00;

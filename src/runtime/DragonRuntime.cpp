@@ -594,6 +594,7 @@ namespace dragon
 			vBIOS.init(machine_config.bios_path);
 		vCMOS.write8(data::CMOSRegisters::BiosFlash, cast<i8>(flashed));
 		vCMOS.write16(data::CMOSRegisters::SystemSignals, 0);
+		s_powerOffRequested.store(false, std::memory_order_release);
 		vCMOS.write8(data::CMOSRegisters::MachineFlags, cast<i8>(data::MachineFlags::withCursorMode(machine_config.cursor_mode)));
 		vCMOS.write8(data::CMOSRegisters::StartedFrom, 0);
 		// (a kernel may have given the boot stack away: dr::cpu::release_boot_stack)
@@ -619,6 +620,8 @@ namespace dragon
 
 	bool DragonRuntime::cycle(void)
 	{
+		if (isPoweredOff())
+			return false;
 		if (s_parallel)
 		{
 			// The others run in their threads: core 0's instruction, and what they asked for.
@@ -888,7 +891,7 @@ namespace dragon
 				continue;
 			}
 			const bool wakes = c.hasPendingInterrupt() && c.readFlag(data::Flags::InterruptsEnabled);
-			if (t.failed || c.isParked() || c.isHalted() || (c.isWaiting() && !wakes) || s_resetRequested.load(std::memory_order_acquire))
+			if (t.failed || c.isParked() || c.isHalted() || (c.isWaiting() && !wakes) || s_resetRequested.load(std::memory_order_acquire) || isPoweredOff())
 			{
 				// Nothing to run: until something comes (an interrupt, a start, a pause, the end).
 				std::unique_lock<std::mutex> lock(t.mutex);

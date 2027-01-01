@@ -10,6 +10,8 @@ namespace dragon
 	void RuntimeWindow::create(const String& title, const String& fontPath)
 	{
 		m_fontPath = fontPath;
+		// (With the keyboard grabbed, Alt+Tab is the guest's too: SDL would leave it to the host.)
+		SDL_SetHint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, "0");
 		initialize(hw::VirtualDisplay::getScreenWidth(), hw::VirtualDisplay::getScreenHeight(), title);
 		fit_monitor();
 	}
@@ -58,8 +60,70 @@ namespace dragon
 
 	void RuntimeWindow::onSDLEvent(SDL_Event& event)
 	{
-		if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && DragonRuntime::vKeyboard.isFullscreenShortcut(cast<i32>(event.key.key)))
-			toggleFullscreen();
+		switch (event.type)
+		{
+			case SDL_EVENT_KEY_DOWN:
+				if (!event.key.repeat && DragonRuntime::vKeyboard.isFullscreenShortcut(cast<i32>(event.key.key)))
+					toggleFullscreen();
+				else if (!event.key.repeat)
+					watch_release_chord(event.key);
+				break;
+			case SDL_EVENT_KEY_UP:
+				watch_release_chord(event.key);
+				break;
+			case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+				m_grabReleased = false;
+				set_keyboard_grab(true);
+				break;
+			case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+				m_grabReleased = false;
+				set_keyboard_grab(false);
+				break;
+			case SDL_EVENT_MOUSE_BUTTON_DOWN:
+				// A click in the window takes the keyboard again (the guest gets the click too).
+				if (m_grabReleased && (SDL_GetWindowFlags(getSDLWindow()) & SDL_WINDOW_FULLSCREEN) != 0)
+				{
+					m_grabReleased = false;
+					set_keyboard_grab(true);
+				}
+				break;
+			default:
+				break;
+		}
+	}
+
+	void RuntimeWindow::set_keyboard_grab(bool grab)
+	{
+		if (!SDL_SetWindowKeyboardGrab(getSDLWindow(), grab) && grab)
+			SDL_Log("Keyboard grab failed: %s", SDL_GetError());
+	}
+
+	void RuntimeWindow::watch_release_chord(const SDL_KeyboardEvent& key)
+	{
+		const bool chordKey = key.key == SDLK_LCTRL || key.key == SDLK_RCTRL || key.key == SDLK_LALT || key.key == SDLK_RALT;
+		// (the event's mod: the state with this key pressed, or without it released)
+		const bool control = (key.mod & SDL_KMOD_CTRL) != 0;
+		const bool alt = (key.mod & SDL_KMOD_ALT) != 0;
+		if (key.down)
+		{
+			if (!chordKey)
+			{
+				m_chordSpoiled = true;
+				m_chordArmed = false;
+			}
+			else if (control && alt && !m_chordSpoiled && (key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_GUI)) == 0)
+				m_chordArmed = true;
+			return;
+		}
+		if (chordKey && m_chordArmed && SDL_GetWindowKeyboardGrab(getSDLWindow()))
+		{
+			m_grabReleased = true;
+			set_keyboard_grab(false);
+		}
+		if (chordKey)
+			m_chordArmed = false;
+		if (!control && !alt)
+			m_chordSpoiled = false;
 	}
 
 	void RuntimeWindow::toggleFullscreen(void)

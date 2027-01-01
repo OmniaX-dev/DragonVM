@@ -1,4 +1,4 @@
-// reboot: starts the machine again, at once. What programs haven't saved is lost (files that are written are
+// reboot: starts the machine again, at once (root, or the user at the machine: the kernel's rule). What programs haven't saved is lost (files that are written are
 // safe).
 #import("libstd")
 

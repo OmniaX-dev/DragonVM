@@ -439,6 +439,7 @@ namespace dragon
 		{
 			public:
 				inline static constexpr u8 Reboot                = 0x00;
+				inline static constexpr u8 PowerOff              = 0x01;	// the machine stops, and dvm's window closes
 		};
 
 		// CMOS MachineFlags: properties of the machine itself, set by the runtime at every start
