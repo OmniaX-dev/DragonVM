@@ -1,0 +1,26 @@
+name: fonts.conf
+section: files
+summary: /etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
+aliases: /etc/fonts.conf, fonts-conf, font-roles
+see: gfx::Font::load_role, font-inter, font-hack, font-firacode
+---
+
+# The file
+
+Lines of `role: family`; `#` starts a comment. A family is the start of the font files' names in `/share/fonts`: `inter` is `inter-11.dft`, `inter-13.dft` and so on. The roles:
+
+| Role | Default | |
+|---|---|---|
+| `ui` | `inter` | a program's text: Blaze, libgui's windows, the terminal's tabs |
+| `ui-bold` | `inter-semibold` | titles, menus, headings |
+| `mono` | `hack` | the terminal's grid and dcurses' windows: a monospaced font in DragonOS's screen's characters (`dtools font --cp437`) |
+
+A role the file doesn't name is its default, and so is a size the family has no file for (the terminal asks for 11, 13 and 15 pixels, Blaze for 13, 15 and 20). libgfx installs the file with the defaults; `arc` keeps it as it was changed. Root may change it:
+
+```
+ui: firacode
+ui-bold: firacode
+mono: firacode-mono
+```
+
+Programs read it when they load their fonts, as they start ([[gfx::Font::load_role]]): Blaze after a restart.

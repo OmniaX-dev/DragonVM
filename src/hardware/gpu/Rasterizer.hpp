@@ -78,6 +78,8 @@ namespace dragon
 			// A font of smooth glyphs (GlyphRun): each glyph a box of its atlas (one byte of coverage a
 			// pixel, 0 to 255), where it goes from the pen (left, top above the baseline) and how far the pen
 			// moves. Its table: an entry of 3 words a glyph, from character first on (GlyphEntryBytes).
+			// Version 2: each glyph drawn phases times (moved right by a phase's part of a pixel; a character's
+			// entries one after the other), the advances' fractions, the kerning, the flags.
 			struct tGlyphFont
 			{
 				const u8* table { nullptr };
@@ -86,10 +88,17 @@ namespace dragon
 				u32 count { 0 };
 				u32 atlasWidth { 0 };
 				u32 atlasHeight { 0 };
+				u32 phases { 1 };
+				u32 pairs { 0 };
+				u32 flags { 0 };
+				const u8* kerning { nullptr };					// count words (first pair << 8 | pairs), then the pairs
 			};
 			inline constexpr u32 GlyphFontMagic = 0x44464E54;		// "DFNT"
-			inline constexpr u32 GlyphFontHeaderBytes = 48;
-			inline constexpr u32 GlyphEntryBytes = 12;			// x << 16 | y; w << 24 | h << 16 | advance << 8; left << 16 | top (signed 16 bits each)
+			inline constexpr u32 GlyphFontHeaderBytes = 48;		// version 1
+			inline constexpr u32 GlyphFontHeaderBytes2 = 64;		// version 2: phases, kerning offset, pairs, flags
+			inline constexpr u32 GlyphFontLinear = 1;				// flags: the edges blended gamma-corrected (Rasterizer.cpp: TextGamma, Contrast)
+			inline constexpr u32 MaxGlyphPhases = 4;
+			inline constexpr u32 GlyphEntryBytes = 12;			// x << 16 | y; w << 24 | h << 16 | advance << 8 | its fraction (1/256, version 2); left << 16 | top (signed 16 bits each)
 			inline constexpr u32 MaxGlyphAtlasSide = 4096;
 
 			namespace eBlit

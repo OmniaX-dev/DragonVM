@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: guidemo
-version: 0.1.0-1
+version: 0.1.0-3
 summary: libgui's widgets in a window, to try them: buttons, check boxes, sliders, text edits, tabs, a canvas
 depends: libcore >= 0.14, libstd >= 0.17, libgfx >= 0.6, libblaze >= 0.3, libgui >= 0.1, libimg >= 0.1, blaze-icons, symbolic-icons, font-inter, kernel >= 0.16
 install: programs/guidemo.drx -> /bin/guidemo

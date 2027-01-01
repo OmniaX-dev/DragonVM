@@ -675,16 +675,24 @@ namespace gfx {
 				var n: u32 = std::math::min(left, max_chars);
 				this->command(std::gpu::Commands.GlyphRun, 6 + (n + 3) / 4, 0);
 				this->put(font.address()); this->put(cast<u32>(x + this->m_ox)); this->put(cast<u32>(baseline + this->m_oy)); this->put(color); this->put(n);
-				var width: u32 = 0;
 				for (var i: u32 = 0; i < n; i += 4) {
 					var word: u32 = 0;
 					for (var k: u32 = 0; k < 4; k++)
 						word = (word << 8) | (i + k < n ? cast<u32>(bytes[at + i + k]) : 0);
 					this->put(word);
 				}
-				for (var i: u32 = 0; i < n; i++)
-					width += font.advance(bytes[at + i]);
-				x += cast<i32>(width);
+				if (n < left) {
+					// The next command's first character: from this one's pen, kerned (the pen in 1/256 of a
+					// pixel is rounded to a pixel at each command: 1/2 a pixel off at most, once in 900 characters).
+					var pen: i32 = 0;
+					var previous: u8 = 0;
+					for (var i: u32 = 0; i < n; i++) {
+						pen += font.step(previous, bytes[at + i]);
+						previous = bytes[at + i];
+					}
+					pen += font.kerning(previous, bytes[at + n]);
+					x += (pen + 128) >> 8;
+				}
 				at += n;
 				left -= n;
 			}

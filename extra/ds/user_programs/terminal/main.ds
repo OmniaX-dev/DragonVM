@@ -586,7 +586,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	if (not sized)
 		load_settings(columns, rows);
-	if (g_ui.load_named("inter", 11) != std::Ok) {
+	if (g_ui.load_role("ui", 11) != std::Ok) {
 		std::err.println("terminal: no fonts in /share/fonts (arc -i font-inter)");
 		return 1;
 	}

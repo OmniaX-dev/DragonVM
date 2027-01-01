@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: kill
-version: 0.1.0-7
+version: 0.1.0-8
 summary: Ends, stops or lets go on processes, by pid or by name
 depends: libcore, libstd >= 0.13, kernel >= 0.14
 install: programs/kill.drx -> /bin/kill

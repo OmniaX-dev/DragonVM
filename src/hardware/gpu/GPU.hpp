@@ -161,7 +161,7 @@ namespace dragon
 			// 1366 x 768, 1600 x 900, 1920 x 1080) and anything between.
 			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1920, MaxHeight = 1080;
 			inline constexpr u32 IdValue = 0x47505530;			// "GPU0"
-			inline constexpr u32 VersionValue = 6;			// 4: TextGrid. 5: GlyphRun. 6: GlyphGrid
+			inline constexpr u32 VersionValue = 7;			// 4: TextGrid. 5: GlyphRun. 6: GlyphGrid. 7: version 2 fonts (phases, kerning, linear blending)
 			inline constexpr u32 MaxCallDepth = 4;				// Calls in lists in lists ...
 			inline constexpr u32 NoSource = 0xFFFF;				// BlitList: the current source (SetSource), not the table's
 			inline constexpr u32 PermissionMapBytes = 16384;	// the CPU's: 65536 pages of 4 KiB, 2 bits each

@@ -186,13 +186,13 @@ namespace dcurses::native {
 
 		// ---- dcurses::Backend ----
 		override sub start(var columns: ref i32, var rows: ref i32) -> i32 {
-			var r: i32 = m_font.load_named("hack", 11 + 2 * m_size);
+			var r: i32 = m_font.load_role("mono", 11 + 2 * m_size);
 			if (r != std::Ok)
 				return r;
 			m_cw = cast<i32>(m_font.advance('M'));
 			m_ch = cast<i32>(m_font.line_height());
 			if (m_native_marks and not m_ui.valid())
-				m_ui.load_named("inter", 11);			// (none: tabs are drawn as cells)
+				m_ui.load_role("ui", 11);			// (none: tabs are drawn as cells)
 			r = m_app_id.empty() ? m_conn.connect(m_title) : m_conn.connect(m_title, m_app_id);
 			if (r != std::Ok)
 				return r;

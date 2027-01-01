@@ -66,9 +66,10 @@ sub start(var programs: const ref std::Vector<std::Vector<std::String>>) {
 }
 
 sub load_fonts() -> bool {
-	return g_font.load_named("inter", 13) == std::Ok and g_bold.load_named("inter-semibold", 13) == std::Ok
-		and g_medium.load_named("inter", 15) == std::Ok and g_medium_bold.load_named("inter-semibold", 15) == std::Ok
-		and g_large.load_named("inter", 20) == std::Ok;
+	// (/etc/fonts.conf's ui and ui-bold: Inter)
+	return g_font.load_role("ui", 13) == std::Ok and g_bold.load_role("ui-bold", 13) == std::Ok
+		and g_medium.load_role("ui", 15) == std::Ok and g_medium_bold.load_role("ui-bold", 15) == std::Ok
+		and g_large.load_role("ui", 20) == std::Ok;
 }
 
 sub main(var argc: u32, var argv: u8**) -> i32 {

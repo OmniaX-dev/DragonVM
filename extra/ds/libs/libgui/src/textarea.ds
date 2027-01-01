@@ -689,10 +689,13 @@ namespace gui {
 		priv readonly sub width_of(var text: const ref std::String, var from: u32, var to: u32) -> i32 {
 			ref f = font();
 			var bytes: const u8* = cast<const u8*>(text.c_str());
-			var w: i32 = 0;
-			for (var i: u32 = from; i < to and i < text.len(); i++)
-				w += cast<i32>(f.advance(bytes[i]));
-			return w;
+			var pen: i32 = 0;						// (1/256 of a pixel; a row is drawn from its start)
+			var previous: u8 = 0;
+			for (var i: u32 = from; i < to and i < text.len(); i++) {
+				pen += f.step(previous, bytes[i]);
+				previous = bytes[i];
+			}
+			return pen <= 0 ? 0 : (pen + 128) >> 8;
 		}
 		// Where line, column is in the text's pixels (not scrolled).
 		priv readonly sub pos_xy(var line: i32, var column: i32, var out_x: ref i32, var out_y: ref i32) {
@@ -718,16 +721,18 @@ namespace gui {
 			ref f = font();
 			ref text = m_lines[row.line];
 			var bytes: const u8* = cast<const u8*>(text.c_str());
-			var at: i32 = 0;
+			var pen: i32 = 0;						// (1/256 of a pixel)
+			var previous: u8 = 0;
 			// (a wrapped row's end is before its break: the caret stays on it)
 			var end: u32 = row.end;
 			if (row.end < text.len() and end > row.start)
 				end--;
 			for (var i: u32 = row.start; i < end; i++) {
-				var a: i32 = cast<i32>(f.advance(bytes[i]));
-				if (x < at + a / 2)
+				var a: i32 = f.step(previous, bytes[i]);
+				previous = bytes[i];
+				if (x * 256 < pen + a / 2)
 					return cast<i32>(i);
-				at += a;
+				pen += a;
 			}
 			return cast<i32>(end);
 		}
@@ -758,12 +763,14 @@ namespace gui {
 					continue;
 				}
 				while (start < n) {
-					var w: i32 = 0;
+					var w: i32 = 0;						// (1/256 of a pixel)
 					var i: u32 = start;
 					var brk: u32 = 0;					// after the last space seen (0: none)
+					var previous: u8 = 0;
 					while (i < n) {
-						var a: i32 = cast<i32>(f.advance(bytes[i]));
-						if (w + a > room and i > start)
+						var a: i32 = f.step(previous, bytes[i]);
+						previous = bytes[i];
+						if (w + a > room * 256 and i > start)
 							break;
 						w += a;
 						i++;

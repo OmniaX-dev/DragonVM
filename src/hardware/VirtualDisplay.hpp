@@ -234,6 +234,11 @@ namespace dragon
 				// what palette.
 				stdvec<u8> m_shadow;
 				bool m_shadowValid { false };
+				// Shown larger than it is by a factor that isn't whole (1920 x 1080 on 2560 x 1440): each
+				// pixel drawn m_prescale x m_prescale in the canvas (the smallest whole factor at least as
+				// large), then the canvas shrunk smoothly to the window ("sharp bilinear"): every pixel
+				// as wide, its edges soft only where it meets the next. 1: the canvas is the frame.
+				i32 m_prescale { 1 };
 				u32 m_shownFormat { 0 };
 				u32 m_palette[256] {};
 				u32 m_shownPalette[256] {};

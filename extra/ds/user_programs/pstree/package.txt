@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: pstree
-version: 0.1.0-7
+version: 0.1.0-8
 summary: The processes as a tree, each one under the process that started it
 depends: libcore, libstd >= 0.13, kernel >= 0.13
 install: programs/pstree.drx -> /bin/pstree

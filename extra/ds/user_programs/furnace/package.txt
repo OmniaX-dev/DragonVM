@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: furnace
-version: 0.1.0-1
+version: 0.1.0-2
 summary: Keeps every core busy, to see how fast the machine runs
 depends: libcore, libstd >= 0.17.1, kernel >= 0.16.2
 install: programs/furnace.drx -> /bin/furnace

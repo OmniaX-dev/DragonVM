@@ -1,0 +1,29 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. The fonts are made by make.sh (dtools font) from Fira Code 6.002 with the Nerd Fonts
+# patches (the Retina weight), github.com/tonsky/FiraCode (the SIL Open Font License 1.1: OFL.txt, installed
+# with them); with nothing to build, the binary package is its own source (source: no). When the fonts are
+# made again, raise the number after the "-". Version 2 font files: libgfx 0.7 reads them.
+package: font-firacode
+version: 6.2.0-1
+summary: Fira Code, a monospaced typeface for code, as libgfx's smooth fonts: text (11 to 24) and the terminal's (11 to 20)
+depends: libgfx >= 0.7
+install: font-firacode/fonts/firacode-11.dft -> /share/fonts/firacode-11.dft
+install: font-firacode/fonts/firacode-12.dft -> /share/fonts/firacode-12.dft
+install: font-firacode/fonts/firacode-13.dft -> /share/fonts/firacode-13.dft
+install: font-firacode/fonts/firacode-14.dft -> /share/fonts/firacode-14.dft
+install: font-firacode/fonts/firacode-15.dft -> /share/fonts/firacode-15.dft
+install: font-firacode/fonts/firacode-16.dft -> /share/fonts/firacode-16.dft
+install: font-firacode/fonts/firacode-18.dft -> /share/fonts/firacode-18.dft
+install: font-firacode/fonts/firacode-20.dft -> /share/fonts/firacode-20.dft
+install: font-firacode/fonts/firacode-24.dft -> /share/fonts/firacode-24.dft
+install: font-firacode/fonts/firacode-mono-11.dft -> /share/fonts/firacode-mono-11.dft
+install: font-firacode/fonts/firacode-mono-12.dft -> /share/fonts/firacode-mono-12.dft
+install: font-firacode/fonts/firacode-mono-13.dft -> /share/fonts/firacode-mono-13.dft
+install: font-firacode/fonts/firacode-mono-14.dft -> /share/fonts/firacode-mono-14.dft
+install: font-firacode/fonts/firacode-mono-15.dft -> /share/fonts/firacode-mono-15.dft
+install: font-firacode/fonts/firacode-mono-16.dft -> /share/fonts/firacode-mono-16.dft
+install: font-firacode/fonts/firacode-mono-18.dft -> /share/fonts/firacode-mono-18.dft
+install: font-firacode/fonts/firacode-mono-20.dft -> /share/fonts/firacode-mono-20.dft
+install: font-firacode/OFL.txt -> /share/fonts/licenses/firacode.txt
+install: font-firacode/man -> /share/man/font-firacode
+source: no

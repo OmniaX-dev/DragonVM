@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: id
-version: 0.1.0-8
+version: 0.1.0-9
 summary: Who a process or a user is: ids and groups
 depends: libcore, libstd >= 0.13, kernel >= 0.13
 install: programs/id.drx -> /bin/id

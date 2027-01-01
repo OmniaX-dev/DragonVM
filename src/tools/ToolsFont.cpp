@@ -1,8 +1,15 @@
 #include "Tools.hpp"
 #include "SDLInclude.hpp"
 #include <SDL3_ttf/SDL_ttf.h>
+#if DTOOLS_FREETYPE
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+#include <hb.h>
+#endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -17,6 +24,14 @@
 //   offset, the descent. Then the table: 3 words a character (x << 16 | y in the atlas; w << 24 |
 //   h << 16 | advance << 8; left << 16 | top, signed 16 bits: from the pen, and above the baseline),
 //   then the atlas: a byte of coverage a pixel, its rows one after the other.
+// Version 2 (made when dtools has FreeType and HarfBuzz): 4 more header words: the phases (1 to 4:
+//   each glyph drawn that many times, moved right by a phase's part of a pixel, so that text can be
+//   placed at fractions of pixels), the kerning's offset (0: none), its pairs, the flags (bit 0
+//   Linear: the GPU blends the edges gamma-corrected). The table has count x phases entries (a
+//   character's phases one after the other), the low byte of an entry's second word the advance's
+//   fraction (1/256 of a pixel). The kerning: a word for each character (its pairs' first << 8 | how
+//   many), then the pairs, a word each (the next character << 16 | the distance in 1/256 of a pixel,
+//   signed 16 bits), each character's sorted by the next one.
 // The characters are Latin-1 (32 to 255), or with --cp437 DragonOS's screen's (code page 437: a
 // console's cells, std::ascii): 1 to 31 and 127 to 255 are then its characters (the symbols below 32:
 // the faces, the suits, the triangles and arrows dcurses draws, 7 a big dot as the machine's screen
@@ -29,7 +44,8 @@ namespace dragon
 	namespace
 	{
 		constexpr u32 FontMagic = 0x44464E54;
-		constexpr u32 HeaderBytes = 48;
+		constexpr u32 HeaderBytes = 48, HeaderBytes2 = 64;
+		constexpr u32 FlagLinear = 1;
 		constexpr u32 EntryBytes = 12;
 		constexpr u32 LatinFirst = 32, LatinCount = 224;
 		constexpr u32 Cp437First = 1, Cp437Count = 255;
@@ -45,7 +61,8 @@ namespace dragon
 			std::vector<u8> coverage;		// w x h
 			i32 w { 0 }, h { 0 };
 			i32 left { 0 }, top { 0 };
-			i32 advance { 0 };
+			i32 advance { 0 };				// whole pixels
+			i32 fraction { 0 };				// and 1/256 (version 2)
 			i32 x { 0 }, y { 0 };			// in the atlas
 		};
 
@@ -193,14 +210,123 @@ namespace dragon
 			SDL_DestroySurface(rgba);
 			return true;
 		}
+	#if DTOOLS_FREETYPE
+		// A face through FreeType (its glyphs, hinted as SDL_ttf's light hinting: only up and down, so
+		// that they can be moved right by fractions of a pixel) and HarfBuzz (its advances and kerning,
+		// in 1/256 of a pixel).
+		struct tFace
+		{
+			FT_Face ft { nullptr };
+			hb_blob_t* blob { nullptr };
+			hb_face_t* hface { nullptr };
+			hb_font_t* hb { nullptr };
+			hb_buffer_t* buffer { nullptr };
+
+			bool open(FT_Library lib, const std::string& path, i64 face, f32 size)
+			{
+				if (FT_New_Face(lib, path.c_str(), static_cast<FT_Long>(face), &ft) != 0)
+				{
+					ft = nullptr;
+					return false;
+				}
+				if (FT_Set_Char_Size(ft, 0, static_cast<FT_F26Dot6>(std::lround(size * 64)), 72, 72) != 0)
+					return false;
+				blob = hb_blob_create_from_file_or_fail(path.c_str());
+				if (blob == nullptr)
+					return false;
+				hface = hb_face_create(blob, static_cast<unsigned>(face));
+				hb = hb_font_create(hface);
+				const int scale = static_cast<int>(std::lround(size * 256));
+				hb_font_set_scale(hb, scale, scale);
+				buffer = hb_buffer_create();
+				return true;
+			}
+			void close(void)
+			{
+				if (buffer != nullptr) hb_buffer_destroy(buffer);
+				if (hb != nullptr) hb_font_destroy(hb);
+				if (hface != nullptr) hb_face_destroy(hface);
+				if (blob != nullptr) hb_blob_destroy(blob);
+				if (ft != nullptr) FT_Done_Face(ft);
+				buffer = nullptr; hb = nullptr; hface = nullptr; blob = nullptr; ft = nullptr;
+			}
+			bool has(u32 c) const { return FT_Get_Char_Index(ft, c) != 0; }
+			// How far the pen moves for c, in 1/256 of a pixel (0: not in the face).
+			i32 advance256(u32 c) const
+			{
+				hb_codepoint_t g = 0;
+				if (!hb_font_get_nominal_glyph(hb, c, &g))
+					return 0;
+				return static_cast<i32>(hb_font_get_glyph_h_advance(hb, g));
+			}
+			// How much closer (negative) or farther b comes after a, in 1/256 of a pixel: the pair shaped
+			// alone (no ligatures, no contextual alternates), its first advance less a's own.
+			i32 kern256(u32 a, u32 b) const
+			{
+				hb_codepoint_t ga = 0, gb = 0;
+				if (!hb_font_get_nominal_glyph(hb, a, &ga) || !hb_font_get_nominal_glyph(hb, b, &gb))
+					return 0;
+				static const hb_feature_t features[] = {
+					{ HB_TAG('l', 'i', 'g', 'a'), 0, 0, ~0u }, { HB_TAG('c', 'l', 'i', 'g'), 0, 0, ~0u },
+					{ HB_TAG('c', 'a', 'l', 't'), 0, 0, ~0u }, { HB_TAG('d', 'l', 'i', 'g'), 0, 0, ~0u } };
+				const hb_codepoint_t text[2] = { a, b };
+				hb_buffer_reset(buffer);
+				hb_buffer_add_codepoints(buffer, text, 2, 0, 2);
+				hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
+				hb_buffer_set_script(buffer, HB_SCRIPT_LATIN);
+				hb_buffer_set_language(buffer, hb_language_from_string("en", -1));
+				hb_shape(hb, buffer, features, 4);
+				unsigned count = 0;
+				const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buffer, &count);
+				const hb_glyph_position_t* pos = hb_buffer_get_glyph_positions(buffer, &count);
+				if (count != 2 || info[0].codepoint != ga || info[1].codepoint != gb)
+					return 0;
+				return static_cast<i32>(pos[0].x_advance) - static_cast<i32>(hb_font_get_glyph_h_advance(hb, ga));
+			}
+			// c's coverage, moved right by shift64 / 64 of a pixel, cropped to its ink.
+			bool render(u32 c, i32 shift64, Glyph& g) const
+			{
+				if (FT_Load_Char(ft, c, FT_LOAD_TARGET_LIGHT | FT_LOAD_NO_BITMAP) != 0)
+					return false;
+				FT_GlyphSlot slot = ft->glyph;
+				if (slot->format == FT_GLYPH_FORMAT_OUTLINE && shift64 != 0)
+					FT_Outline_Translate(&slot->outline, shift64, 0);
+				if (FT_Render_Glyph(slot, FT_RENDER_MODE_LIGHT) != 0)
+					return false;
+				const FT_Bitmap& b = slot->bitmap;
+				if (b.pixel_mode != FT_PIXEL_MODE_GRAY)
+					return true;
+				i32 x0 = static_cast<i32>(b.width), y0 = static_cast<i32>(b.rows), x1 = -1, y1 = -1;
+				for (i32 y = 0; y < static_cast<i32>(b.rows); y++)
+					for (i32 x = 0; x < static_cast<i32>(b.width); x++)
+						if (b.buffer[y * b.pitch + x] != 0)
+						{
+							x0 = std::min(x0, x); x1 = std::max(x1, x);
+							y0 = std::min(y0, y); y1 = std::max(y1, y);
+						}
+				if (x1 < 0)
+					return true;
+				g.w = x1 - x0 + 1;
+				g.h = y1 - y0 + 1;
+				g.left = slot->bitmap_left + x0;
+				g.top = slot->bitmap_top - y0;
+				g.coverage.resize(static_cast<std::size_t>(g.w) * g.h);
+				for (i32 y = 0; y < g.h; y++)
+					for (i32 x = 0; x < g.w; x++)
+						g.coverage[static_cast<std::size_t>(y) * g.w + x] = b.buffer[(y0 + y) * b.pitch + x0 + x];
+				return true;
+			}
+		};
+#endif
 	}
 
 	i32 Tools::tool_font(int argc, char** argv)
 	{
-		// font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>]
+		// font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>] [--phases <n>]
 		std::vector<std::string> plain;
 		i64 face = 0;
 		bool cp437 = false;
+		i32 phases = 4;
 		std::string fallbackPath;
 		for (int i = 2; i < argc; i++)
 		{
@@ -211,12 +337,14 @@ namespace dragon
 				cp437 = true;
 			else if (a == "--fallback" && i + 1 < argc)
 				fallbackPath = argv[++i];
+			else if (a == "--phases" && i + 1 < argc)
+				phases = std::atoi(argv[++i]);
 			else
 				plain.push_back(a);
 		}
-		if (plain.size() != 3)
+		if (plain.size() != 3 || phases < 1 || phases > 4)
 		{
-			std::cerr << "Usage: dtools font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>]\n";
+			std::cerr << "Usage: dtools font <font file> <pixel size> <out.dft> [--face <n>] [--cp437] [--fallback <font file>] [--phases <1 to 4>]\n";
 			return ErrorInvalidArgs;
 		}
 		const f32 size = static_cast<f32>(std::atof(plain[1].c_str()));
@@ -230,6 +358,7 @@ namespace dragon
 			std::cerr << "dtools: font: " << SDL_GetError() << "\n";
 			return ErrorInvalidArgs;
 		}
+		// SDL_ttf: the line's metrics (and the glyphs, without FreeType and HarfBuzz: version 1).
 		SDL_PropertiesID props = SDL_CreateProperties();
 		SDL_SetStringProperty(props, TTF_PROP_FONT_CREATE_FILENAME_STRING, plain[0].c_str());
 		SDL_SetFloatProperty(props, TTF_PROP_FONT_CREATE_SIZE_FLOAT, size);
@@ -258,16 +387,111 @@ namespace dragon
 		}
 		const u32 First = cp437 ? Cp437First : LatinFirst, Count = cp437 ? Cp437Count : LatinCount;
 		const i32 ascent = TTF_GetFontAscent(font), descent = -TTF_GetFontDescent(font), line = TTF_GetFontLineSkip(font);
-		std::vector<Glyph> glyphs(Count);
 		int cellWidth = 0;
 		TTF_GetGlyphMetrics(font, 'M', nullptr, nullptr, nullptr, nullptr, &cellWidth);
-		for (u32 i = 0; i < Count; i++)
-		{
+		// A terminal's grid places its characters in whole cells: no phases, no kerning.
+		if (cp437)
+			phases = 1;
+		auto unicode = [&](u32 i) {
 			u32 c = First + i;
 			if (cp437 && c < 32)
 				c = Cp437Low[c];
 			else if (cp437 && c >= 127)
 				c = c == 127 ? 0x2302 : Cp437[c - 128];
+			return c;
+		};
+		auto quit = [&](const std::string& error) {
+			if (!error.empty())
+				std::cerr << "dtools: font: " << error << "\n";
+			if (fallback != nullptr)
+				TTF_CloseFont(fallback);
+			TTF_CloseFont(font);
+			TTF_Quit();
+			return error.empty() ? ErrorNoError : ErrorInvalidArgs;
+		};
+
+#if DTOOLS_FREETYPE
+		const u32 version = 2;
+		FT_Library lib = nullptr;
+		tFace main, second;
+		if (FT_Init_FreeType(&lib) != 0)
+			return quit("FreeType didn't start");
+		auto done = [&](const std::string& error) {
+			main.close();
+			second.close();
+			FT_Done_FreeType(lib);
+			return quit(error);
+		};
+		if (!main.open(lib, plain[0], face, size))
+			return done(plain[0] + ": FreeType or HarfBuzz can't read it");
+		if (fallback != nullptr && !second.open(lib, fallbackPath, 0, size))
+			return done(fallbackPath + ": FreeType or HarfBuzz can't read it");
+		std::vector<Glyph> glyphs(static_cast<std::size_t>(Count) * phases);
+		std::vector<bool> fromMain(Count, false);
+		for (u32 i = 0; i < Count; i++)
+		{
+			const u32 c = unicode(i);
+			Glyph* g = &glyphs[static_cast<std::size_t>(i) * phases];
+			if (cp437 && drawCell(c, cellWidth, line, static_cast<i32>(size), ascent, g[0]))
+			{
+				g[0].advance = cellWidth;
+				continue;
+			}
+			const bool useFallback = fallback != nullptr && !main.has(c) && second.has(c);
+			const tFace& f = useFallback ? second : main;
+			fromMain[i] = !useFallback && main.has(c);
+			const i32 advance = f.advance256(c);
+			for (i32 k = 0; k < phases; k++)
+			{
+				if (c != ' ' && c != 0xA0 && !f.render(c, k * 64 / phases, g[k]))
+					return done("character " + std::to_string(First + i) + ": FreeType can't draw it");
+				if (cp437)
+				{
+					// A cell wide (in its middle when from the fallback).
+					if (useFallback)
+						g[k].left += (cellWidth - (advance + 128) / 256) / 2;
+					g[k].advance = cellWidth;
+				}
+				else
+				{
+					g[k].advance = advance >> 8;
+					g[k].fraction = advance & 0xFF;
+				}
+			}
+		}
+		// The kerning: the pairs of the face's own characters that aren't 0.
+		std::vector<u32> kernIndex, kernPairs;
+		if (!cp437)
+		{
+			kernIndex.assign(Count, 0);
+			for (u32 a = 0; a < Count; a++)
+			{
+				const std::size_t start = kernPairs.size();
+				if (fromMain[a])
+					for (u32 b = 0; b < Count; b++)
+					{
+						if (!fromMain[b])
+							continue;
+						const i32 k = std::clamp(main.kern256(unicode(a), unicode(b)), -32768, 32767);
+						if (k != 0)
+							kernPairs.push_back(((First + b) << 16) | static_cast<u16>(static_cast<int16_t>(k)));
+					}
+				kernIndex[a] = (static_cast<u32>(start) << 8) | static_cast<u32>(kernPairs.size() - start);
+			}
+			if (kernPairs.empty())
+				kernIndex.clear();
+		}
+		main.close();
+		second.close();
+		FT_Done_FreeType(lib);
+#else
+		const u32 version = 1;
+		phases = 1;
+		std::vector<Glyph> glyphs(Count);
+		std::vector<u32> kernIndex, kernPairs;
+		for (u32 i = 0; i < Count; i++)
+		{
+			const u32 c = unicode(i);
 			if (cp437 && drawCell(c, cellWidth, line, static_cast<i32>(size), ascent, glyphs[i]))
 			{
 				glyphs[i].advance = cellWidth;
@@ -277,13 +501,7 @@ namespace dragon
 			{
 				// (Its own ascent: where its surface's top is. The glyph's top is from the baseline.)
 				if (!render(fallback, c, TTF_GetFontAscent(fallback), glyphs[i]))
-				{
-					std::cerr << "dtools: font: character " << (First + i) << ": " << SDL_GetError() << "\n";
-					TTF_CloseFont(fallback);
-					TTF_CloseFont(font);
-					TTF_Quit();
-					return ErrorInvalidArgs;
-				}
+					return quit("character " + std::to_string(First + i) + ": " + SDL_GetError());
 				if (cp437)
 				{
 					// A cell wide, in its middle.
@@ -293,58 +511,70 @@ namespace dragon
 				continue;
 			}
 			if (!render(font, c, ascent, glyphs[i]))
-			{
-				std::cerr << "dtools: font: character " << (First + i) << ": " << SDL_GetError() << "\n";
-				TTF_CloseFont(font);
-				TTF_Quit();
-				return ErrorInvalidArgs;
-			}
+				return quit("character " + std::to_string(First + i) + ": " + SDL_GetError());
 		}
-		if (fallback != nullptr)
-			TTF_CloseFont(fallback);
-		TTF_CloseFont(font);
-		TTF_Quit();
+#endif
+		quit("");
 
-		// The atlas: the glyphs in rows (the tallest first), 256 wide, a pixel apart.
-		std::vector<u32> order(Count);
-		for (u32 i = 0; i < Count; i++)
+		// The atlas: the glyphs in rows (the tallest first), 256 wide (wider when that would be taller
+		// than 4096), a pixel apart.
+		const u32 entries = static_cast<u32>(glyphs.size());
+		std::vector<u32> order(entries);
+		for (u32 i = 0; i < entries; i++)
 			order[i] = i;
 		std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b) { return glyphs[a].h > glyphs[b].h; });
-		const i32 width = 256;
-		i32 x = 0, y = 0, row = 0;
-		for (u32 i : order)
+		i32 width = 256, height = 1;
+		for (; width <= 4096; width *= 2)
 		{
-			Glyph& g = glyphs[i];
-			if (g.w == 0)
-				continue;
-			if (x + g.w > width)
+			i32 x = 0, y = 0, row = 0;
+			for (u32 i : order)
 			{
-				x = 0;
-				y += row + 1;
-				row = 0;
+				Glyph& g = glyphs[i];
+				if (g.w == 0)
+					continue;
+				if (x + g.w > width)
+				{
+					x = 0;
+					y += row + 1;
+					row = 0;
+				}
+				g.x = x;
+				g.y = y;
+				x += g.w + 1;
+				row = std::max(row, g.h);
 			}
-			g.x = x;
-			g.y = y;
-			x += g.w + 1;
-			row = std::max(row, g.h);
+			height = std::max(1, y + row);
+			if (height <= 4096)
+				break;
 		}
-		const i32 height = std::max(1, y + row);
-		const u32 tableOffset = HeaderBytes, atlasOffset = HeaderBytes + Count * EntryBytes;
+		if (width > 4096)
+		{
+			std::cerr << "dtools: font: too large for an atlas of 4096 x 4096\n";
+			return ErrorInvalidArgs;
+		}
+		const u32 headerBytes = version == 2 ? HeaderBytes2 : HeaderBytes;
+		const u32 tableOffset = headerBytes, kernOffset = kernPairs.empty() ? 0 : tableOffset + entries * EntryBytes;
+		const u32 atlasOffset = tableOffset + entries * EntryBytes + static_cast<u32>((kernIndex.size() + kernPairs.size()) * 4);
 		std::vector<u8> out(atlasOffset + static_cast<std::size_t>(width) * height, 0);
-		const u32 header[12] = { FontMagic, 1, static_cast<u32>(size), static_cast<u32>(line), static_cast<u32>(ascent), First, Count,
-			static_cast<u32>(width), static_cast<u32>(height), tableOffset, atlasOffset, static_cast<u32>(descent) };
-		for (u32 i = 0; i < 12; i++)
+		const u32 header[16] = { FontMagic, version, static_cast<u32>(size), static_cast<u32>(line), static_cast<u32>(ascent), First, Count,
+			static_cast<u32>(width), static_cast<u32>(height), tableOffset, atlasOffset, static_cast<u32>(descent),
+			static_cast<u32>(phases), kernOffset, static_cast<u32>(kernPairs.size()), FlagLinear };
+		for (u32 i = 0; i < headerBytes / 4; i++)
 			put32(out, i * 4, header[i]);
-		for (u32 i = 0; i < Count; i++)
+		for (u32 i = 0; i < entries; i++)
 		{
 			const Glyph& g = glyphs[i];
 			const std::size_t e = tableOffset + i * EntryBytes;
 			put32(out, e, (static_cast<u32>(g.x) << 16) | static_cast<u32>(g.y));
-			put32(out, e + 4, (static_cast<u32>(std::min(g.w, 255)) << 24) | (static_cast<u32>(std::min(g.h, 255)) << 16) | (static_cast<u32>(std::clamp(g.advance, 0, 255)) << 8));
+			put32(out, e + 4, (static_cast<u32>(std::min(g.w, 255)) << 24) | (static_cast<u32>(std::min(g.h, 255)) << 16) | (static_cast<u32>(std::clamp(g.advance, 0, 255)) << 8) | static_cast<u32>(g.fraction & 0xFF));
 			put32(out, e + 8, (static_cast<u32>(static_cast<u16>(g.left)) << 16) | static_cast<u16>(g.top));
 			for (i32 r = 0; r < g.h; r++)
 				std::memcpy(&out[atlasOffset + static_cast<std::size_t>(g.y + r) * width + g.x], &g.coverage[static_cast<std::size_t>(r) * g.w], static_cast<std::size_t>(g.w));
 		}
+		for (std::size_t i = 0; i < kernIndex.size(); i++)
+			put32(out, kernOffset + i * 4, kernIndex[i]);
+		for (std::size_t i = 0; i < kernPairs.size(); i++)
+			put32(out, kernOffset + (kernIndex.size() + i) * 4, kernPairs[i]);
 		while (out.size() % 4 != 0)
 			out.push_back(0);
 		std::ofstream file(plain[2], std::ios::binary);
@@ -354,7 +584,8 @@ namespace dragon
 			std::cerr << "dtools: font: can't write " << plain[2] << "\n";
 			return ErrorInvalidArgs;
 		}
-		std::cout << plain[2] << ": " << size << " px, line " << line << ", ascent " << ascent << ", atlas " << width << " x " << height << ", " << out.size() << " bytes\n";
+		std::cout << plain[2] << ": " << size << " px, line " << line << ", ascent " << ascent << ", atlas " << width << " x " << height
+			<< ", " << phases << (phases == 1 ? " phase" : " phases") << ", " << kernPairs.size() << " kerning pairs, " << out.size() << " bytes\n";
 		return ErrorNoError;
 	}
 }

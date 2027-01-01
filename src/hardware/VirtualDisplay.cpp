@@ -2,6 +2,7 @@
 #include "Text16Console.hpp"
 #include "../runtime/DragonRuntime.hpp"
 #include "../tools/GlobalData.hpp"
+#include <cmath>
 #include "../tools/SDLInclude.hpp"
 #include <ogfx/gui/Window.hpp>
 #include <cctype>
@@ -96,6 +97,7 @@ namespace dragon
 			if (!m_textModeActive)
 			{
 				// Back from the pixel mode (or a reset in it): the text screen's size and rate.
+				m_prescale = 1;
 				if (getCanvasWidth() != getScreenWidth() || getCanvasHeight() != getScreenHeight())
 					setResolution(getScreenWidth(), getScreenHeight());
 				setFrameRate(DefaultFrameRate);
@@ -155,8 +157,9 @@ namespace dragon
 			// whole rows of pixels would be left out, and thin lines with them: smooth scaling keeps
 			// them. Otherwise the pixels stay sharp.
 			const bool smaller = getw() * getWindow().getScaleFactor() < getCanvasWidth() || geth() * getWindow().getScaleFactor() < getCanvasHeight();
-			if (smaller != isSmoothScaling())
-				setSmoothScaling(smaller);
+			const bool smooth = smaller || (m_videoMode == tVideoModeValues::Pixels && m_prescale > 1);
+			if (smooth != isSmoothScaling())
+				setSmoothScaling(smooth);
 			TextConsoleCanvas::onUpdate();
 		}
 
@@ -181,7 +184,7 @@ namespace dragon
 			}
 			// In characters, or in pixels in the pixel mode.
 			const bool pixels = (m_videoMode == tVideoModeValues::Pixels);
-			const i32 columns = (pixels ? getCanvasWidth() : getColumns()), rows = (pixels ? getCanvasHeight() : getRows());
+			const i32 columns = (pixels ? getCanvasWidth() / m_prescale : getColumns()), rows = (pixels ? getCanvasHeight() / m_prescale : getRows());
 			x = (x + 1) / 2 * cast<f32>(columns);
 			y = (y + 1) / 2 * cast<f32>(rows);
 			DragonRuntime::vMouse.move(cast<u32>(std::clamp(cast<i32>(x), 0, columns - 1)), cast<u32>(std::clamp(cast<i32>(y), 0, rows - 1)), DragonRuntime::vKeyboard.currentModifiers());
@@ -456,11 +459,22 @@ namespace dragon
 			gpu::GPU::tSurfaceDesc frame;
 			gpu.screen(frame);
 			const i32 width = cast<i32>(frame.width), height = cast<i32>(frame.height);
-			if (getCanvasWidth() != width || getCanvasHeight() != height)
+			// The window's pixels for each of the frame's (the display keeps the proportions): a whole
+			// factor (or less than 1) is shown as it is; between, the pixels drawn larger (m_prescale).
+			i32 prescale = 1;
+			if (width > 0 && height > 0)
 			{
-				setResolution(width, height);
+				const f64 factor = std::min(getw() * getWindow().getScaleFactor() / width, geth() * getWindow().getScaleFactor() / height);
+				if (factor > 1.0 && std::abs(factor - std::round(factor)) > 0.01)
+					prescale = std::min(4, cast<i32>(std::ceil(factor)));
+			}
+			if (prescale != m_prescale || getCanvasWidth() != width * prescale || getCanvasHeight() != height * prescale)
+			{
+				m_prescale = prescale;
+				setResolution(width * prescale, height * prescale);
 				m_shadowValid = false;
 			}
+			const i32 k = m_prescale, canvasWidth = width * k;
 			if (frame.format != m_shownFormat)
 			{
 				m_shownFormat = frame.format;
@@ -491,7 +505,7 @@ namespace dragon
 				// No frame (yet): black.
 				if (m_shadowValid || m_shadow.empty())
 				{
-					std::fill(pixels, pixels + cast<size_t>(width) * height, 0xFF000000);
+					std::fill(pixels, pixels + cast<size_t>(canvasWidth) * height * k, 0xFF000000);
 					markDirty();
 				}
 				m_shadow.assign(1, 0);
@@ -523,25 +537,40 @@ namespace dragon
 							const u8* in = src + cast<size_t>(y) * frame.pitch + cast<size_t>(tx) * bpp;
 							u8* copy = m_shadow.data() + cast<size_t>(y) * rowBytes + cast<size_t>(tx) * bpp;
 							std::memcpy(copy, in, cast<size_t>(tw) * bpp);
-							u32* out = pixels + cast<size_t>(y) * width + tx;
-							if (bpp == 1)
-								for (i32 x = 0; x < tw; x++)
-									out[x] = m_shownPalette[copy[x]] | 0xFF000000;
+							u32* out = pixels + cast<size_t>(y) * k * canvasWidth + cast<size_t>(tx) * k;
+							if (k == 1)
+							{
+								if (bpp == 1)
+									for (i32 x = 0; x < tw; x++)
+										out[x] = m_shownPalette[copy[x]] | 0xFF000000;
+								else
+									for (i32 x = 0; x < tw; x++)
+										out[x] = 0xFF000000 | (cast<u32>(copy[x * 4 + 1]) << 16) | (cast<u32>(copy[x * 4 + 2]) << 8) | cast<u32>(copy[x * 4 + 3]);
+							}
 							else
+							{
+								// Each pixel k wide, then the row k times.
 								for (i32 x = 0; x < tw; x++)
-									out[x] = 0xFF000000 | (cast<u32>(copy[x * 4 + 1]) << 16) | (cast<u32>(copy[x * 4 + 2]) << 8) | cast<u32>(copy[x * 4 + 3]);
+								{
+									const u32 c = bpp == 1 ? (m_shownPalette[copy[x]] | 0xFF000000)
+										: (0xFF000000 | (cast<u32>(copy[x * 4 + 1]) << 16) | (cast<u32>(copy[x * 4 + 2]) << 8) | cast<u32>(copy[x * 4 + 3]));
+									std::fill(out + x * k, out + (x + 1) * k, c);
+								}
+								for (i32 r = 1; r < k; r++)
+									std::memcpy(out + cast<size_t>(r) * canvasWidth, out, cast<size_t>(tw) * k * sizeof(u32));
+							}
 						}
 						if (runStart < 0)
 							runStart = tx;
 					}
 					else if (runStart >= 0)
 					{
-						markDirty(ostd::IRect(runStart, ty, tx - runStart, th));
+						markDirty(ostd::IRect(runStart * k, ty * k, (tx - runStart) * k, th * k));
 						runStart = -1;
 					}
 				}
 				if (runStart >= 0)
-					markDirty(ostd::IRect(runStart, ty, width - runStart, th));
+					markDirty(ostd::IRect(runStart * k, ty * k, (width - runStart) * k, th * k));
 			}
 			m_shadowValid = true;
 		}

@@ -615,7 +615,7 @@ namespace std::gpu {
 	const MaxConstants: u32 = 4096;
 	const MaxGridSide: u32 = 4096;					// TextGrid's columns and rows at most
 	const MaxCommandWords: u32 = 65535;				// a command's length at most (the header included: 16 bits)
-	const Version: u32 = 6;							// 3: textures, triangles, depth, shaders; 4: TextGrid; 5: GlyphRun; 6: GlyphGrid
+	const Version: u32 = 7;							// 3: textures, triangles, depth, shaders; 4: TextGrid; 5: GlyphRun; 6: GlyphGrid; 7: version 2 fonts
 
 	// A shader sub's binary (dsc: shader(compute, x, y) sub name(var params: const ref P) { ... }):
 	// the sub's name is one of these, its header, with the instructions after it (libgfx's Painter

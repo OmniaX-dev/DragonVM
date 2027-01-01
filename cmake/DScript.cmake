@@ -20,7 +20,7 @@
 #   libs/           the libraries DragonOS programs use: libcore, libstd, dcurses, lumen, libgfx, libimg, libblaze, libterm, dcurses-blaze, libgui
 #   dragon-os/      the kernel
 #   user_programs/  DragonOS's programs (one folder each, see below)
-#   fonts/, icons/  data packages: font-inter, font-hack; blaze-icons (the apps' icons, /share/icons),
+#   fonts/, icons/  data packages: font-inter, font-hack, font-firacode; blaze-icons (the apps' icons, /share/icons),
 #                   symbolic-icons (one-color icons for buttons and menus, /share/icons/symbolic)
 #
 # The libraries (each in extra/ds/<group>/<name>/src, built into <name>.dlib):
@@ -343,7 +343,7 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 	# bin/dragon/<name>.drx, its disassembly, and the disk image).
 	set(USER_PROGRAM_DRXS "")
 	set(USER_PROGRAM_STEPS "")
-	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/libs/libgfx/package.txt ${DS_SOURCE_DIR}/libs/libimg/package.txt ${DS_SOURCE_DIR}/libs/libblaze/package.txt ${DS_SOURCE_DIR}/libs/libterm/package.txt ${DS_SOURCE_DIR}/libs/dcurses-blaze/package.txt ${DS_SOURCE_DIR}/libs/libgui/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt ${DS_SOURCE_DIR}/docs/dscript-doc/package.txt ${DS_SOURCE_DIR}/fonts/inter/package.txt ${DS_SOURCE_DIR}/fonts/hack/package.txt ${DS_SOURCE_DIR}/icons/blaze-icons/package.txt ${DS_SOURCE_DIR}/icons/symbolic-icons/package.txt)
+	set(PACKAGES ${DS_SOURCE_DIR}/libs/libcore/package.txt ${DS_SOURCE_DIR}/libs/libstd/package.txt ${DS_SOURCE_DIR}/libs/dcurses/package.txt ${DS_SOURCE_DIR}/libs/lumen/package.txt ${DS_SOURCE_DIR}/libs/libgfx/package.txt ${DS_SOURCE_DIR}/libs/libimg/package.txt ${DS_SOURCE_DIR}/libs/libblaze/package.txt ${DS_SOURCE_DIR}/libs/libterm/package.txt ${DS_SOURCE_DIR}/libs/dcurses-blaze/package.txt ${DS_SOURCE_DIR}/libs/libgui/package.txt ${DS_SOURCE_DIR}/machine/dragon-sdk/package.txt ${DS_SOURCE_DIR}/machine/bios/package.txt ${DS_SOURCE_DIR}/dragon-os/package.txt ${DS_SOURCE_DIR}/docs/dscript-doc/package.txt ${DS_SOURCE_DIR}/fonts/inter/package.txt ${DS_SOURCE_DIR}/fonts/hack/package.txt ${DS_SOURCE_DIR}/fonts/firacode/package.txt ${DS_SOURCE_DIR}/icons/blaze-icons/package.txt ${DS_SOURCE_DIR}/icons/symbolic-icons/package.txt)
 	foreach(NAME ${DS_USER_PROGRAMS})
 		set(DRX ${OUT}/programs/${NAME}.drx)
 		string(MD5 DDS "dragon/${NAME}.drx")				# (the disassembly's name: the md5 of where it ends up)
@@ -643,6 +643,14 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/fonts/hack/LICENSE.txt ${OUT}/font-hack/LICENSE.txt
 		${HACK_FONT_STEPS}
 		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/font-hack/LICENSE.txt /share/fonts/licenses/hack.txt
+		# The Fira Code fonts, text and the terminal's (made by fonts/firacode/make.sh; the font-firacode
+		# package takes them from here; /etc/fonts.conf chooses them).
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/font-firacode
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}/font-firacode
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/fonts/firacode/fonts ${OUT}/font-firacode/fonts
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DS_SOURCE_DIR}/fonts/firacode/OFL.txt ${OUT}/font-firacode/OFL.txt
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put -r ${OUT}/font-firacode/fonts /share/fonts
+		COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/font-firacode/OFL.txt /share/fonts/licenses/firacode.txt
 		# The apps' icons (the blaze-icons package takes them from here: every .qoi of icons/blaze-icons/icons).
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/blaze-icons/icons
 		COMMAND ${CMAKE_COMMAND} -E copy_directory ${DS_SOURCE_DIR}/icons/blaze-icons/icons ${OUT}/blaze-icons/icons

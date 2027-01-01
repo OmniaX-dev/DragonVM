@@ -412,26 +412,23 @@ namespace gui {
 			return s;
 		}
 		priv readonly sub x_of(var shown: const ref std::String, var at: i32) -> i32 {
-			ref f = font();
-			var x: i32 = 0;
-			var bytes: const u8* = cast<const u8*>(shown.c_str());
-			for (var i: i32 = 0; i < at and i < cast<i32>(shown.len()); i++)
-				x += cast<i32>(f.advance(bytes[i]));
-			return x;
+			return at <= 0 ? 0 : cast<i32>(font().x_of(shown, cast<u32>(at)));
 		}
 		// The place between two characters nearest to x (in the widget).
 		priv readonly sub index_at(var x: i32) -> i32 {
 			var shown: std::String = this->shown();
 			ref f = font();
 			var target: i32 = x - this->padding() + m_scroll;
-			var at: i32 = 0;
+			var pen: i32 = 0;						// (1/256 of a pixel)
 			var bytes: const u8* = cast<const u8*>(shown.c_str());
 			var n: i32 = cast<i32>(shown.len());
+			var previous: u8 = 0;
 			for (var i: i32 = 0; i < n; i++) {
-				var a: i32 = cast<i32>(f.advance(bytes[i]));
-				if (target < at + a / 2)
+				var a: i32 = f.step(previous, bytes[i]);
+				previous = bytes[i];
+				if (target * 256 < pen + a / 2)
 					return i;
-				at += a;
+				pen += a;
 			}
 			return n;
 		}

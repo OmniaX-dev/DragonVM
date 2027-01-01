@@ -42,6 +42,21 @@ readonly inline sub valid() -> bool
 
 See [[gfx::Font::load]].
 
+@ gfx::Font::load_role: The font /etc/fonts.conf names for a role
+
+```ds
+sub load_role(var role: const ref std::String, var size: u32) -> i32
+```
+
+The font of the family [[fonts.conf]] names for `role` (`"ui"`, `"ui-bold"`, `"mono"`: [[gfx::font_family]]) at `size`; when that family has no such file, the role's default's ([[gfx::default_font_family]]). What it returns is [[gfx::Font::load]]'s. The desktop's programs load their fonts this way, so that the file chooses them:
+
+```ds
+var text: gfx::Font;
+var bold: gfx::Font;
+if (text.load_role("ui", 13) != std::Ok or bold.load_role("ui-bold", 13) != std::Ok)
+    return 1;
+```
+
 @ gfx::Font::clear: Frees the font
 
 See [[gfx::Font::load]].
@@ -78,18 +93,54 @@ See [[gfx::Font::size]].
 ```ds
 readonly sub width(var text: const ref std::String) -> u32
 readonly sub fit(var text: const ref std::String, var width: u32) -> u32
+readonly sub x_of(var text: const ref std::String, var n: u32) -> u32
 readonly sub advance(var c: u8) -> u32
 ```
 
-`width`: how wide `text` is drawn on one line. `fit`: how many of its first characters fit in `width` pixels (to cut a title). `advance`: how far the pen moves for `c` (0: not in the font, which draws nothing for it).
+`width`: how wide `text` is drawn on one line. `fit`: how many of its first characters fit in `width` pixels (to cut a title). `x_of`: where the pen is after its first `n` characters (where a caret before character `n` goes). `advance`: how far the pen moves for `c`, in whole pixels, rounded (0: not in the font, which draws nothing for it); a monospaced font's cell is `advance('M')`.
+
+They measure as the GPU places the characters: with a version 2 font at fractions of pixels and kerned, so the sum of the advances isn't the width. For text drawn from a place of its own (a row of a text area), [[gfx::Font::step]] adds up the same.
 
 @ gfx::Font::fit: How many characters fit in a width
+
+See [[gfx::Font::width]].
+
+@ gfx::Font::x_of: Where the pen is after some characters
 
 See [[gfx::Font::width]].
 
 @ gfx::Font::advance: How far the pen moves for a character
 
 See [[gfx::Font::width]].
+
+@ gfx::Font::step: How far the pen moves, in 1/256 of a pixel
+
+```ds
+readonly sub step(var previous: u8, var c: u8) -> i32
+readonly sub advance256(var c: u8) -> u32
+readonly sub kerning(var a: u8, var b: u8) -> i32
+```
+
+`step`: how far the pen moves for `c` after `previous` (0 when `c` is the first character), in 1/256 of a pixel: the kerning and `c`'s advance. A pen that adds these from 0 is where the GPU draws each character, `(pen + 128) >> 8` pixels from where the text starts:
+
+```ds
+var pen: i32 = 0;
+var previous: u8 = 0;
+for (var i: u32 = 0; i < n; i++) {
+    pen += font.step(previous, bytes[i]);
+    previous = bytes[i];
+}
+```
+
+`advance256`: `c`'s advance in 1/256 of a pixel. `kerning`: how much farther (negative: closer) `b` comes after `a`, 0 without a pair. A version 1 font has whole advances and no pairs.
+
+@ gfx::Font::advance256: A character's advance in 1/256 of a pixel
+
+See [[gfx::Font::step]].
+
+@ gfx::Font::kerning: How far a pair of characters is kerned
+
+See [[gfx::Font::step]].
 
 @ gfx::Font::address: Where the GPU reads it
 
@@ -101,7 +152,9 @@ The font block's address, for a `GlyphRun` command in a list of the program's ow
 
 # The file
 
-The file is the block the GPU reads, in big-endian words: a header of 12 words (`"DFNT"`, version 1, the size, the line height, the ascent, the first character, how many, the atlas's width and height, the table's offset, the atlas's offset, the descent), then 3 words a character (`x << 16 | y` in the atlas; `w << 24 | h << 16 | advance << 8`; `left << 16 | top`, 16 bits signed each: from the pen, and above the baseline), then the atlas, a byte a pixel.
+The file is the block the GPU reads, in big-endian words: a header of 12 words (`"DFNT"`, the version, the size, the line height, the ascent, the first character, how many, the atlas's width and height, the table's offset, the atlas's offset, the descent), then 3 words a character (`x << 16 | y` in the atlas; `w << 24 | h << 16 | advance << 8 | fraction`; `left << 16 | top`, 16 bits signed each: from the pen, and above the baseline), then the atlas, a byte a pixel.
+
+Version 2 (`dtools font` with FreeType and HarfBuzz; GPU version 7) has 4 more header words: the phases (1 to 4), the kerning's offset (0: none), its pairs, the flags (bit 0: the GPU blends the edges gamma-corrected). Each character has an entry for each phase, one after the other: its glyph moved right by that part of a pixel, drawn where the pen's fraction is nearest. The fraction is the advance's, in 1/256 of a pixel. The kerning: a word for each character (its first pair `<< 8 |` how many), then the pairs, a word each (the next character `<< 16 |` the distance in 1/256 of a pixel, 16 bits signed), each character's sorted by the next one. A terminal's font (`--cp437`) has one phase and no pairs.
 
 @ gfx::FontMagic: A font file's first word, "DFNT"
 
@@ -109,11 +162,32 @@ See [[gfx::Font]].
 
 @ gfx::FontHeaderBytes: A font file's header, 48 bytes
 
+See [[gfx::Font]]. Version 2's is 64 bytes ([[gfx::FontHeaderBytes2]]).
+
+@ gfx::FontHeaderBytes2: A version 2 font file's header, 64 bytes
+
 See [[gfx::Font]].
 
 @ gfx::FontEntryBytes: A glyph's entry in a font file, 12 bytes
 
 See [[gfx::Font]].
+
+@ gfx::FontsConfig: The file of the fonts' roles, /etc/fonts.conf
+
+See [[fonts.conf]] and [[gfx::Font::load_role]].
+
+@ gfx::font_family: The family /etc/fonts.conf names for a role
+
+```ds
+sub font_family(var role: const ref std::String) -> std::String
+sub default_font_family(var role: const ref std::String) -> std::String
+```
+
+`font_family`: the family [[fonts.conf]] names for `role` (`"ui"`, `"ui-bold"`, `"mono"`), or its default when it names none (no file too). `default_font_family`: `"inter"`, `"inter-semibold"`, `"hack"`; `""` for another role.
+
+@ gfx::default_font_family: A role's family when /etc/fonts.conf names none
+
+See [[gfx::font_family]].
 
 @ gfx::FontsFolder: Where DragonOS's fonts are, /share/fonts
 

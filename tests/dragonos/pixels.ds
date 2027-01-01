@@ -94,6 +94,19 @@ sub count(var s: const ref gfx::Surface, var color: u32) -> u32 {
 	return n;
 }
 
+// The pixels nearly white (each channel 0xC0 or more): a version 2 font's glyphs, placed at fractions
+// of pixels, seldom cover a pixel whole.
+sub bright(var s: const ref gfx::Surface) -> u32 {
+	var n: u32 = 0;
+	for (var y: i32 = 0; y < cast<i32>(s.height()); y++)
+		for (var x: i32 = 0; x < cast<i32>(s.width()); x++) {
+			var c: u32 = s.get_pixel(x, y);
+			if (((c >> 16) & 0xFF) >= 0xC0 and ((c >> 8) & 0xFF) >= 0xC0 and (c & 0xFF) >= 0xC0)
+				n++;
+		}
+	return n;
+}
+
 sub no_gpu() -> i32 {
 	var fd: i32 = std::fs::open("/dev/video", std::fs::OpenMode.Read);
 	var info: std::video::PixelInfo;
@@ -417,14 +430,28 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	// 10. Smooth text (GPU version 5): a font of /share/fonts, GlyphRun
 	var font: gfx::Font;
 	check(font.load_named("inter", 13) == std::Ok and font.valid() and font.size() == 13 and font.line_height() > 13 and font.ascent() > 8, "the Inter font of 13 pixels: loaded, its metrics");
-	check(font.width("il") < font.width("MW") and font.width("Save") == font.advance('S') + font.advance('a') + font.advance('v') + font.advance('e'), "its widths: each glyph's own, a text's their sum");
-	check(font.fit("Save", font.width("Sa")) == 2 and font.fit("Save", 1000) == 4 and font.advance(7) == 0, "fit(), and a character it hasn't");
+	var save: std::String = "Save";
+	var pen: i32 = 0;
+	var previous: u8 = 0;
+	for (var i: u32 = 0; i < save.len(); i++) {
+		pen += font.step(previous, save[i]);
+		previous = save[i];
+	}
+	check(font.width("il") < font.width("MW") and font.width(save) == cast<u32>((pen + 128) >> 8) and font.x_of(save, 4) == font.width(save) and font.x_of(save, 0) == 0, "its widths: each glyph's own, a text's the pen's steps (kerned, in 1/256 of a pixel)");
+	check(font.kerning('A', 'V') < 0 and font.kerning('V', 'x') == 0 and font.width("AV") < font.advance('A') + font.advance('V') and font.advance256('A') > 0, "version 2: A V kerned closer, fractions of pixels");
+	check(font.fit(save, font.width("Sa")) == 2 and font.fit(save, 1000) == 4 and font.advance(7) == 0, "fit(), and a character it hasn't");
+	var by_role: gfx::Font;
+	var mono_role: gfx::Font;
+	check(gfx::default_font_family("ui") == "inter" and gfx::default_font_family("mono") == "hack" and gfx::default_font_family("other").empty()
+		and gfx::font_family("ui") == "inter" and by_role.load_role("ui", 13) == std::Ok and by_role.size() == 13
+		and mono_role.load_role("mono", 13) == std::Ok and mono_role.advance('M') == 8, "/etc/fonts.conf's roles: Inter, Hack (its defaults)");
+	check(by_role.load_role("ui", 7) < 0 and not by_role.valid(), "a size no family has: the file's error");
 	var not_font: gfx::Font;
 	check(not_font.load("/etc/passwd") == std::SystemErrors.InvalidArgument and not not_font.valid() and not_font.load("/share/fonts/none.dft") < 0, "not a font: InvalidArgument; no file: its error");
 	var label_surface: gfx::Surface;
 	check(label_surface.create(80, 24) == std::Ok, "an 80 x 24 surface");
 	p.begin(label_surface).clear(gfx::Colors.Black).text(font, 4, 2, "Hello", gfx::Colors.White).wait();
-	var inked: u32 = count(label_surface, gfx::Colors.White);
+	var inked: u32 = bright(label_surface);
 	var edges: u32 = 0;
 	var outside: u32 = 0;
 	var text_right: i32 = 4 + cast<i32>(font.width("Hello"));
@@ -436,13 +463,13 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			if (c != gfx::Colors.Black and (x >= text_right + 1 or x < 3 or y < 2 or y >= 2 + cast<i32>(font.line_height())))
 				outside++;
 		}
-	check(p.result() == std::Ok and inked > 10 and edges > 40 and outside == 0, "text with a font: white ink, smooth edges, only where the text is");
+	check(p.result() == std::Ok and inked > 10 and edges > 40 and outside == 0, "text with a font: white ink (nearly), smooth edges, only where the text is");
 	if (not (inked > 10 and edges > 40 and outside == 0))
-		std::out.print("     white ").print(inked).print(", edges ").print(edges).print(", outside ").print(outside).print(", result ").print(p.result()).println("");
+		std::out.print("     bright ").print(inked).print(", edges ").print(edges).print(", outside ").print(outside).print(", result ").print(p.result()).println("");
 	p.begin(label_surface).clear(gfx::Colors.Black).text(font, 4, 2, "Hello", gfx::with_alpha(gfx::Colors.White, 128)).wait();
 	check(count(label_surface, gfx::Colors.White) == 0 and count(label_surface, gfx::Colors.Black) < 80 * 24, "a color's alpha: no full white");
 	p.begin(label_surface).clear(gfx::Colors.Black).glyphs(font, 4, 2 + cast<i32>(font.ascent()), "Hello", gfx::Colors.White).wait();
-	check(count(label_surface, gfx::Colors.White) == inked, "glyphs() from the baseline: the same as text() from the top");
+	check(bright(label_surface) == inked, "glyphs() from the baseline: the same as text() from the top");
 	label_surface.destroy();
 
 	// 11. A grid of cells in a font (GPU version 6): GlyphGrid, Hack in DragonOS's characters

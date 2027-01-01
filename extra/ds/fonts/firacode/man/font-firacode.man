@@ -1,0 +1,37 @@
+name: font-firacode
+section: files
+summary: The Fira Code fonts in /share/fonts: text, and monospaced for the terminal
+aliases: firacode, fira-code
+see: fonts.conf, gfx::Font, font-inter, font-hack
+---
+
+# What it has
+
+Fira Code (github.com/tonsky/FiraCode), a monospaced typeface made for code, in its Retina weight with the Nerd Fonts patches (nerdfonts.com). Each file is one size, as `dtools font` makes it on the host and the GPU draws it. There are two kinds:
+
+| Files | |
+|---|---|
+| `/share/fonts/firacode-11.dft` to `-24.dft` | Text (11, 12, 13, 14, 15, 16, 18, 20 and 24 pixels): Latin-1's characters, placed at quarters of a pixel, as Inter's are. For a program's text in place of Inter's |
+| `/share/fonts/firacode-mono-11.dft` to `-20.dft` | The terminal's (11, 12, 13, 14, 15, 16, 18 and 20 pixels): DragonOS's screen's characters (code page 437, a console's cells), all as wide, the box drawing filling the cells, in place of Hack's |
+
+They're version 2 files (libgfx 0.7, GPU version 7), blended gamma-corrected. Only Latin-1 and code page 437 are in them: not the Nerd Fonts' icons, nor Fira Code's ligatures (each character is drawn alone).
+
+# Using them
+
+[[fonts.conf]] says which fonts the desktop uses. For Fira Code everywhere, as root:
+
+```
+ui: firacode
+ui-bold: firacode
+mono: firacode-mono
+```
+
+Programs read it when they start: Blaze after a restart, the others when they're opened again. The terminal offers 11, 13 and 15 pixels.
+
+# The license
+
+The SIL Open Font License 1.1, in `/share/fonts/licenses/firacode.txt`.
+
+# Other sizes
+
+On the host, from the package's `make.sh` and the two `.ttf` files: `dtools font FiraCodeNerdFont-Retina.ttf <pixels> firacode-<pixels>.dft`, or `dtools font FiraCodeNerdFontMono-Retina.ttf <pixels> firacode-mono-<pixels>.dft --cp437 --fallback DejaVuSansMono.ttf`, then the file in `/share/fonts`.

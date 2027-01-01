@@ -5,12 +5,55 @@
 // font on the host:
 //     ./dtools font Inter.ttc 13 inter-13.dft
 // DragonOS has some in /share/fonts (FontsFolder). The characters are Latin-1 (32 to 255); the
-// widths are each glyph's own.
+// widths are each glyph's own. A version 2 file (GPU version 7) places text at fractions of pixels
+// (the advances in 1/256 of a pixel, each glyph drawn at up to 4 phases of a pixel), kerns pairs
+// of characters, and has the GPU blend the edges gamma-corrected; width, fit, x_of and step measure
+// as the GPU places the characters.
 namespace gfx {
 	const FontMagic: u32 = 0x44464E54;			// "DFNT"
 	const FontHeaderBytes: u32 = 48;
+	const FontHeaderBytes2: u32 = 64;			// version 2: the phases, the kerning's offset, its pairs, the flags
 	const FontEntryBytes: u32 = 12;
 	const FontsFolder: string = "/share/fonts";
+	// Which fonts the desktop's programs use: "role: family" lines (# a comment), the roles ui (their
+	// text), ui-bold (titles, menus) and mono (the terminal's grid, a monospaced font in DragonOS's
+	// screen's characters). Font::load_role reads it.
+	const FontsConfig: string = "/etc/fonts.conf";
+
+	// A role's family when /etc/fonts.conf doesn't name one (or has no file of the size asked for):
+	// inter, inter-semibold, hack ("" for a role that isn't one of them).
+	sub default_font_family(var role: const ref std::String) -> std::String {
+		var family: std::String;
+		if (role == "ui")
+			family = "inter";
+		else if (role == "ui-bold")
+			family = "inter-semibold";
+		else if (role == "mono")
+			family = "hack";
+		return family;
+	}
+
+	// The family /etc/fonts.conf names for role, or its default.
+	sub font_family(var role: const ref std::String) -> std::String {
+		var lines: std::Vector<std::String>;
+		var path: std::String = FontsConfig;
+		if (std::fs::read_lines(path, lines) >= 0) {				// (how many lines, or an error)
+			for (const ref line in lines) {
+				var colon: i32 = line.indexOf(':');
+				if (line.empty() or line[0] == '#' or colon <= 0)
+					continue;
+				var key: std::String = line.new_substr(0, colon);
+				key.trim();
+				if (key != role)
+					continue;
+				var value: std::String = line.new_substr(cast<u32>(colon) + 1);
+				value.trim();
+				if (not value.empty())
+					return value;
+			}
+		}
+		return default_font_family(role);
+	}
 
 	// A font file in memory (the GPU reads it there). Not copied: pass it by ref, and keep it while a
 	// Painter may draw with it (until its wait()).
@@ -19,6 +62,8 @@ namespace gfx {
 		priv var m_words: const u32* = null;		// the header (big-endian words: as the guest's)
 		priv var m_first: u32 = 0;
 		priv var m_count: u32 = 0;
+		priv var m_phases: u32 = 1;
+		priv var m_kerning: const u32* = null;		// count words (first pair << 8 | pairs), then the pairs
 
 		sub new() { }
 		priv sub new(var o: const ref Font) { }		// (no copies)
@@ -55,11 +100,25 @@ namespace gfx {
 			path.add("/").add(name.c_str()).add("-").add(size).add(".dft");
 			return this->load(path);
 		}
+		// The font /etc/fonts.conf names for role ("ui", "ui-bold", "mono": font_family) at size; when
+		// that family has no such file, the role's default family's (default_font_family).
+		sub load_role(var role: const ref std::String, var size: u32) -> i32 {
+			var family: std::String = font_family(role);
+			var r: i32 = this->load_named(family, size);
+			if (r != std::Ok) {
+				var standard: std::String = default_font_family(role);
+				if (not standard.empty() and standard != family)
+					r = this->load_named(standard, size);
+			}
+			return r;
+		}
 		sub clear() {
 			this->m_bytes.clear();
 			this->m_words = null;
 			this->m_first = 0;
 			this->m_count = 0;
+			this->m_phases = 1;
+			this->m_kerning = null;
 		}
 
 		readonly inline sub valid() -> bool { return this->m_words != null; }
@@ -72,31 +131,70 @@ namespace gfx {
 		// Where the GPU reads it.
 		readonly inline sub address() -> u32 { return cast<u32>(this->m_bytes.data()); }
 
-		// How far the pen moves for c (0: not in the font).
-		readonly sub advance(var c: u8) -> u32 {
+		// How far the pen moves for c, in whole pixels, rounded (0: not in the font).
+		readonly sub advance(var c: u8) -> u32 { return (this->advance256(c) + 128) >> 8; }
+		// ... in 1/256 of a pixel.
+		readonly sub advance256(var c: u8) -> u32 {
 			var n: u32 = cast<u32>(c);
 			if (not this->valid() or n < this->m_first or n >= this->m_first + this->m_count)
 				return 0;
-			var entry: const u32* = cast<const u32*>(this->address() + this->m_words[9] + (n - this->m_first) * FontEntryBytes);
-			return (entry[1] >> 8) & 0xFF;
+			var entry: const u32* = cast<const u32*>(this->address() + this->m_words[9] + (n - this->m_first) * this->m_phases * FontEntryBytes);
+			return ((entry[1] >> 8) & 0xFF) * 256 + (entry[1] & 0xFF);
+		}
+		// How much farther (closer: negative) b comes after a, in 1/256 of a pixel (0 without a pair).
+		readonly sub kerning(var a: u8, var b: u8) -> i32 {
+			var n: u32 = cast<u32>(a);
+			if (this->m_kerning == null or n < this->m_first or n >= this->m_first + this->m_count)
+				return 0;
+			var index: u32 = this->m_kerning[n - this->m_first];
+			var lo: u32 = index >> 8;
+			var hi: u32 = lo + (index & 0xFF);
+			var pairs: const u32* = this->m_kerning + this->m_count;
+			var want: u32 = cast<u32>(b);
+			while (lo < hi) {
+				var mid: u32 = (lo + hi) / 2;
+				var next: u32 = pairs[mid] >> 16;
+				if (next == want) {
+					var k: i32 = cast<i32>(pairs[mid] & 0xFFFF);
+					return k >= 32768 ? k - 65536 : k;
+				}
+				if (next < want)
+					lo = mid + 1;
+				else
+					hi = mid;
+			}
+			return 0;
+		}
+		// How far the pen moves for c after previous (0: c is the first), in 1/256 of a pixel: the
+		// kerning and c's advance. A pen that adds these from 0 is where the GPU draws each character
+		// (rounded: (pen + 128) >> 8 pixels).
+		readonly sub step(var previous: u8, var c: u8) -> i32 {
+			return this->kerning(previous, c) + cast<i32>(this->advance256(c));
 		}
 		// How wide text is drawn (one line).
-		readonly sub width(var text: const ref std::String) -> u32 {
-			var w: u32 = 0;
+		readonly sub width(var text: const ref std::String) -> u32 { return this->x_of(text, text.len()); }
+		// Where the pen is after text's first n characters, in pixels (where a caret before character n goes).
+		readonly sub x_of(var text: const ref std::String, var n: u32) -> u32 {
 			var bytes: const u8* = cast<const u8*>(text.c_str());
-			var n: u32 = text.len();
-			for (var i: u32 = 0; i < n; i++)
-				w += this->advance(bytes[i]);
-			return w;
+			var count: u32 = std::math::min(n, text.len());
+			var pen: i32 = 0;
+			var previous: u8 = 0;
+			for (var i: u32 = 0; i < count; i++) {
+				pen += this->step(previous, bytes[i]);
+				previous = bytes[i];
+			}
+			return pen <= 0 ? 0 : cast<u32>((pen + 128) >> 8);
 		}
 		// How many of text's first characters fit in width pixels.
 		readonly sub fit(var text: const ref std::String, var width: u32) -> u32 {
-			var w: u32 = 0;
 			var bytes: const u8* = cast<const u8*>(text.c_str());
 			var n: u32 = text.len();
+			var pen: i32 = 0;
+			var previous: u8 = 0;
 			for (var i: u32 = 0; i < n; i++) {
-				w += this->advance(bytes[i]);
-				if (w > width)
+				pen += this->step(previous, bytes[i]);
+				previous = bytes[i];
+				if (pen > 0 and cast<u32>((pen + 128) >> 8) > width)
 					return i;
 			}
 			return n;
@@ -111,13 +209,37 @@ namespace gfx {
 			var count: u32 = h[6];
 			var table: u32 = h[9];
 			var atlas: u32 = h[10];
-			if (h[0] != FontMagic or h[1] != 1 or count == 0 or first + count > 256 or h[7] == 0 or h[8] == 0 or h[7] > 4096 or h[8] > 4096)
+			if (h[0] != FontMagic or (h[1] != 1 and h[1] != 2) or count == 0 or first + count > 256 or h[7] == 0 or h[8] == 0 or h[7] > 4096 or h[8] > 4096)
 				return std::SystemErrors.InvalidArgument;
-			if (table < FontHeaderBytes or table % 4 != 0 or table + count * FontEntryBytes > size or atlas < FontHeaderBytes or atlas + h[7] * h[8] > size)
+			var header: u32 = FontHeaderBytes;
+			var phases: u32 = 1;
+			var kerning: u32 = 0;
+			var pairs: u32 = 0;
+			if (h[1] == 2) {
+				header = FontHeaderBytes2;
+				if (size < header)
+					return std::SystemErrors.InvalidArgument;
+				phases = h[12];
+				kerning = h[13];
+				pairs = h[14];
+				if (phases == 0 or phases > 4 or (kerning == 0 and pairs != 0) or pairs > 65536)
+					return std::SystemErrors.InvalidArgument;
+				if (kerning != 0 and (kerning < header or kerning % 4 != 0 or kerning + (count + pairs) * 4 > size))
+					return std::SystemErrors.InvalidArgument;
+			}
+			if (table < header or table % 4 != 0 or table + count * phases * FontEntryBytes > size or atlas < header or atlas + h[7] * h[8] > size)
 				return std::SystemErrors.InvalidArgument;
+			if (kerning != 0) {
+				var index: const u32* = cast<const u32*>(cast<u32>(h) + kerning);
+				for (var i: u32 = 0; i < count; i++)
+					if ((index[i] >> 8) + (index[i] & 0xFF) > pairs)
+						return std::SystemErrors.InvalidArgument;
+			}
 			this->m_words = h;
 			this->m_first = first;
 			this->m_count = count;
+			this->m_phases = phases;
+			this->m_kerning = kerning == 0 ? null : cast<const u32*>(cast<u32>(h) + kerning);
 			return std::Ok;
 		}
 	};

@@ -1,3 +1,8 @@
+p	fonts.conf	fonts-conf.man		files	/etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
+a	/etc/fonts.conf	fonts-conf.man		files	/etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
+a	fonts-conf	fonts-conf.man		files	/etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
+a	font-roles	fonts-conf.man		files	/etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
+h	The file	fonts-conf.man	the-file	files	/etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
 p	gfx-batches	gfx-batches.man		library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
 a	sprites	gfx-batches.man		library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
 a	textures	gfx-batches.man		library	libgfx: surfaces by number, many rectangles or sprites with one command, textures, vertices and triangles
@@ -68,6 +73,7 @@ a	gfx-font	gfx-font.man		library	libgfx's smooth text: a font at one size (dtool
 a	smooth-text	gfx-font.man		library	libgfx's smooth text: a font at one size (dtools font makes it), drawn by the GPU with Painter::text
 e	gfx::Font::load	gfx-font.man	gfx::Font::load	library	The font file at a path
 e	gfx::Font::load_named	gfx-font.man	gfx::Font::load_named	library	The font of a name and size in /share/fonts
+e	gfx::Font::load_role	gfx-font.man	gfx::Font::load_role	library	The font /etc/fonts.conf names for a role
 e	gfx::Font::clear	gfx-font.man	gfx::Font::clear	library	Frees the font
 e	gfx::Font::valid	gfx-font.man	gfx::Font::valid	library	Whether a font is loaded
 e	gfx::Font::size	gfx-font.man	gfx::Font::size	library	Its size and lines
@@ -76,11 +82,19 @@ e	gfx::Font::ascent	gfx-font.man	gfx::Font::ascent	library	How far the glyphs go
 e	gfx::Font::descent	gfx-font.man	gfx::Font::descent	library	How far the glyphs go below the baseline
 e	gfx::Font::width	gfx-font.man	gfx::Font::width	library	How wide a text is drawn
 e	gfx::Font::fit	gfx-font.man	gfx::Font::fit	library	How many characters fit in a width
+e	gfx::Font::x_of	gfx-font.man	gfx::Font::x_of	library	Where the pen is after some characters
 e	gfx::Font::advance	gfx-font.man	gfx::Font::advance	library	How far the pen moves for a character
+e	gfx::Font::step	gfx-font.man	gfx::Font::step	library	How far the pen moves, in 1/256 of a pixel
+e	gfx::Font::advance256	gfx-font.man	gfx::Font::advance256	library	A character's advance in 1/256 of a pixel
+e	gfx::Font::kerning	gfx-font.man	gfx::Font::kerning	library	How far a pair of characters is kerned
 e	gfx::Font::address	gfx-font.man	gfx::Font::address	library	Where the GPU reads it
 e	gfx::FontMagic	gfx-font.man	gfx::FontMagic	library	A font file's first word, "DFNT"
 e	gfx::FontHeaderBytes	gfx-font.man	gfx::FontHeaderBytes	library	A font file's header, 48 bytes
+e	gfx::FontHeaderBytes2	gfx-font.man	gfx::FontHeaderBytes2	library	A version 2 font file's header, 64 bytes
 e	gfx::FontEntryBytes	gfx-font.man	gfx::FontEntryBytes	library	A glyph's entry in a font file, 12 bytes
+e	gfx::FontsConfig	gfx-font.man	gfx::FontsConfig	library	The file of the fonts' roles, /etc/fonts.conf
+e	gfx::font_family	gfx-font.man	gfx::font_family	library	The family /etc/fonts.conf names for a role
+e	gfx::default_font_family	gfx-font.man	gfx::default_font_family	library	A role's family when /etc/fonts.conf names none
 e	gfx::FontsFolder	gfx-font.man	gfx::FontsFolder	library	Where DragonOS's fonts are, /share/fonts
 h	gfx::Font	gfx-font.man	gfx-font	library	libgfx's smooth text: a font at one size (dtools font makes it), drawn by the GPU with Painter::text
 h	The file	gfx-font.man	the-file	library	libgfx's smooth text: a font at one size (dtools font makes it), drawn by the GPU with Painter::text

@@ -61,6 +61,7 @@ blaze-apps                  (files) App entries and icons: how a graphical progr
 blaze-config                (files) Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)
 blaze-theme                 (files) Blaze's themes: the colors and sizes of the desktop, in a file
 blaze-icons                 (files) The icons of Blaze's apps, in /share/icons
+font-firacode               (files) The Fira Code fonts in /share/fonts: text, and monospaced for the terminal
 font-hack                   (files) The Hack fonts in /share/fonts: monospaced, for the terminal and text grids
 font-inter                  (files) The Inter fonts in /share/fonts, for smooth text with libgfx
 /etc                        (files) The system's settings in /etc: passwd, group, shadow, sudoers, login.cfg, cmdline, fstab, welcome, hostname
@@ -69,6 +70,7 @@ dlib-format                 (files) The .dlib format: a compiled DScript library
 dpt-format                  (files) The DPT, Dragon's partition table: its format, the flags, partition uids, the boot header
 drl-format                  (files) The DRL format: a shared library, with its text, its rw part, imports and exports
 drx-format                  (files) The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
+fonts.conf                  (files) /etc/fonts.conf: which fonts the desktop's programs use (text, bold, the terminal's)
 lumen-files                 (files) lumen's language files (.lang) and color schemes (.colors)
 man-format                  (files) How a man page is written: the .man format
 filetypes                   (files) /etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal

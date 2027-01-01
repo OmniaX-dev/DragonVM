@@ -1,10 +1,12 @@
 # The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
 # bin/ds-out/release. The fonts are made by make.sh (dtools font) from Inter 4.1, rsms.me/inter (the SIL
 # Open Font License 1.1: OFL.txt, installed with them); with nothing to build, the binary package is its own
-# source (source: no). When the fonts are made again, raise the number after the "-".
+# source (source: no). When the fonts are made again, raise the number after the "-". Version 2 font
+# files (dtools font with FreeType and HarfBuzz): libgfx 0.7 reads them.
 package: font-inter
-version: 4.1.0-1
+version: 4.1.0-3
 summary: Inter, a sans-serif typeface for screens, as libgfx's smooth fonts (Regular 11, 13, 15, 20; SemiBold 13, 15)
+depends: libgfx >= 0.7
 install: font-inter/fonts/inter-11.dft -> /share/fonts/inter-11.dft
 install: font-inter/fonts/inter-13.dft -> /share/fonts/inter-13.dft
 install: font-inter/fonts/inter-15.dft -> /share/fonts/inter-15.dft

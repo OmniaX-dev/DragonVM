@@ -7,7 +7,7 @@ see: gfx::Font
 
 # What it has
 
-Inter (rsms.me/inter), a sans-serif typeface made for screens, at the sizes the desktop uses. Each file is one size of one face, as `dtools font` makes it on the host and the GPU's GlyphRun command draws it: the glyphs of Latin-1 (characters 32 to 255), each with its own width, their edges smooth.
+Inter (rsms.me/inter), a sans-serif typeface made for screens, at the sizes the desktop uses. Each file is one size of one face, as `dtools font` makes it on the host and the GPU's GlyphRun command draws it: the glyphs of Latin-1 (characters 32 to 255), each with its own width, their edges smooth. They're version 2 files (libgfx 0.7, GPU version 7): the text is placed at quarters of a pixel and kerned (A and V closer, as the typeface has it), and its edges are blended gamma-corrected.
 
 | File | |
 |---|---|

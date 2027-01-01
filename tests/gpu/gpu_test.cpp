@@ -1806,7 +1806,103 @@ static void test_glyph_grid(void)
 	CHECK_EQ(lowImg.at(1, 4), 7);
 	CHECK_EQ(lowImg.count(7), 3);
 	CHECK_EQ(lowImg.count(9), 57);
-	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), 6u);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), VersionValue);
+}
+
+// A version 2 font block at addr: 2 phases; 'A' (1 x 1, advance 2.5: phase 0 the atlas's x 0, left 0;
+// phase 1 x 1, left 1) and 'B' (1 x 1 at x 2, advance 3, both phases); A then B kerned -1 pixel; the
+// atlas 255 200 255 128. a0: phase 0 of A's x in the atlas (3: coverage 128).
+static void put_glyph_font2(Machine& m, u32 addr, u32 flags, u32 a0 = 0, u32 phases = 2, u32 version = 2, u32 index = 1)
+{
+	const u32 table = 64, kerning = 64 + 4 * GlyphEntryBytes, atlas = kerning + 12;
+	const u32 header[16] = { GlyphFontMagic, version, 8, 10, 8, 'A', 2, 4, 1, table, atlas, 0, phases, kerning, 1, flags };
+	for (u32 i = 0; i < 16; i++)
+		m.put32(addr + i * 4, header[i]);
+	const u32 entries[12] = {
+		(a0 << 16), (1u << 24) | (1 << 16) | (2 << 8) | 128, 1,		// A, phase 0
+		(1u << 16), (1u << 24) | (1 << 16) | (2 << 8) | 128, (1u << 16) | 1,	// A, phase 1
+		(2u << 16), (1u << 24) | (1 << 16) | (3 << 8), 1,			// B
+		(2u << 16), (1u << 24) | (1 << 16) | (3 << 8), 1 };
+	for (u32 i = 0; i < 12; i++)
+		m.put32(addr + table + i * 4, entries[i]);
+	m.put32(addr + kerning, (0 << 8) | index);					// A: pair 0 on
+	m.put32(addr + kerning + 4, 0);							// B: none
+	m.put32(addr + kerning + 8, ('B' << 16) | 0xFF00);			// A B: -256 (-1 pixel)
+	m.put32(addr + atlas, (255u << 24) | (200 << 16) | (255 << 8) | 128);
+}
+
+static void test_glyph_font2(void)
+{
+	g_test = "glyph font 2";
+	Machine m;
+	const u32 frame = Machine::Base + 0x10000, font = Machine::Base + 0x20000;
+	m.gpu.writeRegister(tRegisters::PixelWidth, 16);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 10);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
+	auto px = [&](u32 x, u32 y) { return m.get32(frame + (y * 16 + x) * 4); };
+	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
+	// "AAB" from x 0: the first A at the pen 0 (pixel 0, phase 0); the second at 2.5 (pixel 2, phase 1:
+	// its glyph 1 to the right, at 3); B at 5 - 1 kerned = 4 (pixel 4, phase 0)
+	put_glyph_font2(m, font, 0);
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphRun, { font, 0, 1, 0xFFFFFFFF, 3, ('A' << 24) | ('A' << 16) | ('B' << 8) });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	CHECK_EQ(px(0, 0), 0xFFFFFFFFu);
+	CHECK_EQ(px(1, 0), 0xFF000000u);
+	CHECK_EQ(px(2, 0), 0xFF000000u);
+	CHECK_EQ(px(3, 0), blendOver(0xC8FFFFFFu, 0xFF000000u));	// phase 1's glyph (200), blended as version 1
+	CHECK_EQ(px(4, 0), 0xFFFFFFFFu);
+	CHECK_EQ(px(5, 0), 0xFF000000u);
+	// "BA": no pair (B A isn't kerned): A at 3 (pixel 3, phase 0)
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphRun, { font, 0, 1, 0xFFFFFFFF, 2, ('B' << 24) | ('A' << 16) });
+	CHECK_EQ(px(2, 0), 0xFF000000u);
+	CHECK_EQ(px(3, 0), 0xFFFFFFFFu);
+	// From x 1: the pens 1 and 3.5 (pixel 3, phase 1: at 4)
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphRun, { font, 1, 1, 0xFFFFFFFF, 2, ('A' << 24) | ('A' << 16) });
+	CHECK_EQ(px(1, 0), 0xFFFFFFFFu);
+	CHECK_EQ(px(4, 0), blendOver(0xC8FFFFFFu, 0xFF000000u));
+	// Linear (gamma 1.45): coverage 128 of white over black is 159 (half the "light"), not 128 (white: no
+	// more contrast)
+	put_glyph_font2(m, font + 0x1000, GlyphFontLinear, 3);
+	m.command(tCommands::Clear, { 0xFF000000 });
+	m.command(tCommands::GlyphRun, { font + 0x1000, 0, 1, 0xFFFFFFFF, 1, ('A' << 24) });
+	CHECK_EQ(px(0, 0), 0xFF9F9F9Fu);
+	// Black over white: the coverage's contrast raised first (c 0.6: 128 is 157), then 98 of white's
+	// light left, 132
+	m.command(tCommands::Clear, { 0xFFFFFFFF });
+	m.command(tCommands::GlyphRun, { font + 0x1000, 0, 1, 0xFF000000, 1, ('A' << 24) });
+	CHECK_EQ(px(0, 0), 0xFF848484u);
+	m.command(tCommands::Clear, { 0xFF000000 });				// full coverage: the color
+	m.command(tCommands::GlyphRun, { font + 0x1000, 0, 1, 0xFF336699, 1, ('B' << 24) });
+	CHECK_EQ(px(0, 0), 0xFF336699u);
+	// What it refuses: 0 or 5 phases, version 3, a character's pairs past the pairs
+	put_glyph_font2(m, font + 0x2000, 0, 0, 5);
+	put_glyph_font2(m, font + 0x3000, 0, 0, 0);
+	put_glyph_font2(m, font + 0x4000, 0, 0, 2, 3);
+	put_glyph_font2(m, font + 0x5000, 0, 0, 2, 2, 2);
+	for (u32 bad = 0x2000; bad <= 0x5000; bad += 0x1000)
+	{
+		m.command(tCommands::GlyphRun, { font + bad, 0, 1, 0xFFFFFFFF, 1, ('A' << 24) });
+		CHECK_EQ(m.gpu.readRegister(tRegisters::ErrorCode), tErrors::BadFont);
+		m.gpu.writeRegister(tRegisters::Status, 0);
+	}
+	// GlyphGrid draws phase 0 in whole cells, not kerned (cells 3 x 10, the baseline at the ascent, 8:
+	// the glyphs on row 7)
+	const u32 grid = Machine::Base + 0x30000;
+	m.put32(grid, ('A' << 24) | (1 << 16) | (0 << 8));
+	m.put32(grid + 4, ('B' << 24) | (1 << 16) | (0 << 8));
+	const u32 colors = Machine::Base + 0x31000;
+	m.put32(colors, 0xFF000000);
+	m.put32(colors + 4, 0xFFFFFFFF);
+	m.command(tCommands::GlyphGrid, { font, grid, 2, 1, 0, 0, 0, colors, 0, 3, 10 });
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	CHECK_EQ(px(0, 7), 0xFFFFFFFFu);
+	CHECK_EQ(px(3, 7), 0xFFFFFFFFu);
+	CHECK_EQ(px(1, 7), 0xFF000000u);
+	CHECK_EQ(px(2, 7), 0xFF000000u);
 }
 
 static void test_speed(void)
@@ -1851,6 +1947,7 @@ int main(void)
 	test_text_grid();
 	test_glyph_run();
 	test_glyph_grid();
+	test_glyph_font2();
 	test_speed();
 	if (g_failures == 0)
 		std::printf("gpu_test: all %d checks passed\n", g_checks);

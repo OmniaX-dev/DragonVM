@@ -7,7 +7,7 @@ see: gfx::Font, gfx::Painter, terminal, font-inter
 
 # What it has
 
-Hack (sourcefoundry.org/hack), a monospaced typeface made for source code, at the sizes the terminal offers. Each file is one size, as `dtools font` makes it on the host and the GPU draws it (GlyphRun, GlyphGrid): the characters of DragonOS's screen (32 to 255: code page 437, as in a console's cells), all of them as wide, their edges smooth. Its box drawing, blocks and shades fill the cell, so a dcurses program's frames and bars join from a cell to the next as on the machine's screen.
+Hack (sourcefoundry.org/hack), a monospaced typeface made for source code, at the sizes the terminal offers. Each file is one size, as `dtools font` makes it on the host and the GPU draws it (GlyphRun, GlyphGrid): the characters of DragonOS's screen (32 to 255: code page 437, as in a console's cells), all of them as wide, their edges smooth (version 2 files: blended gamma-corrected; libgfx 0.7, GPU version 7). Its box drawing, blocks and shades fill the cell, so a dcurses program's frames and bars join from a cell to the next as on the machine's screen.
 
 | File | A cell |
 |---|---|

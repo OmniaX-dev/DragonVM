@@ -60,7 +60,7 @@ namespace term {
 		// All three: Ok, or the error of the one that isn't there.
 		sub load() -> i32 {
 			for (var i: u32 = 0; i < FONT_SIZES; i++) {
-				var r: i32 = this->fonts[i].load_named("hack", 11 + 2 * i);
+				var r: i32 = this->fonts[i].load_role("mono", 11 + 2 * i);			// (/etc/fonts.conf: Hack)
 				if (r != std::Ok)
 					return r;
 			}

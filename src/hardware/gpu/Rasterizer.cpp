@@ -385,20 +385,119 @@ namespace dragon
 				}
 			}
 
-			// One glyph of font (character c) at the pen, its baseline at y, within [cx0, cx1) x [cy0, cy1)
-			// (inside the target): its advance (0: not in the font).
-			static i64 drawGlyph(const tContext& ctx, const tGlyphFont& font, u32 c, i64 pen, i64 y, u32 color, i64 cx0, i64 cy0, i64 cx1, i64 cy1)
+			namespace
 			{
-				if (c < font.first || c >= font.first + font.count)
+				// Text's edges are blended with a gamma between the pixels' values (1: as the old fonts) and
+				// light (sRGB's, about 2.2): all the way, light text on a dark background looks bold.
+				constexpr double TextGamma = 1.45;
+
+				// A channel's 256 values as 16-bit "light" (v ^ TextGamma), and 4096 steps of it (the top
+				// 12 bits) back to the nearest channel value.
+				struct tLinearTables
+				{
+					std::array<uint16_t, 256> toLinear {};
+					std::array<u8, 4096> fromLinear {};
+					tLinearTables(void)
+					{
+						auto lin = [](double v) { return std::pow(v, TextGamma); };
+						auto srgb = [](double v) { return std::pow(v, 1.0 / TextGamma); };
+						for (u32 i = 0; i < 256; i++)
+							toLinear[i] = static_cast<uint16_t>(std::lround(lin(i / 255.0) * 65535.0));
+						for (u32 i = 0; i < 4096; i++)
+							fromLinear[i] = static_cast<u8>(std::lround(std::clamp(srgb((i + 0.5) / 4096.0), 0.0, 1.0) * 255.0));
+					}
+				};
+				const tLinearTables& linearTables(void)
+				{
+					static const tLinearTables tables;
+					return tables;
+				}
+
+				// color (its alpha a, 1 to 254) over an opaque dst, mixed gamma-corrected (TextGamma).
+				inline u32 blendLinear(u32 color, u32 a, u32 dst)
+				{
+					const tLinearTables& t = linearTables();
+					const u32 ia = 255 - a;
+					auto mix = [&](u32 shift) {
+						const u32 l = (t.toLinear[(color >> shift) & 0xFF] * a + t.toLinear[(dst >> shift) & 0xFF] * ia) / 255;
+						return static_cast<u32>(t.fromLinear[l >> 4]) << shift;
+					};
+					return 0xFF000000u | mix(16) | mix(8) | mix(0);
+				}
+
+				// Blending in light makes dark text on a light background thin: the coverage's contrast
+				// raised for dark colors (as DirectWrite and Skia do): a' = a (1 + c) / (1 + c a), c =
+				// Contrast x (1 - 2 x the color's luminance), none from a luminance of 1/2 up. A table for
+				// the last color (a run's, a grid's cells of one color).
+				constexpr double Contrast = 0.6;
+				struct tCoverageCurve
+				{
+					u32 rgb { 0xFFFFFFFFu };
+					std::array<u8, 256> table {};
+					const u8* of(u32 color)
+					{
+						color &= 0x00FFFFFFu;
+						if (color != rgb)
+						{
+							rgb = color;
+							const tLinearTables& t = linearTables();
+							const double luminance = (0.2126 * t.toLinear[(color >> 16) & 0xFF] + 0.7152 * t.toLinear[(color >> 8) & 0xFF]
+								+ 0.0722 * t.toLinear[color & 0xFF]) / 65535.0;
+							const double c = Contrast * std::max(0.0, 1.0 - 2.0 * luminance);
+							for (u32 i = 0; i < 256; i++)
+							{
+								const double a = i / 255.0;
+								table[i] = static_cast<u8>(std::lround(a * (1.0 + c) / (1.0 + c * a) * 255.0));
+							}
+						}
+						return table.data();
+					}
+				};
+
+				// Character c's entry in font's table (its phase), null when it isn't in the font.
+				inline const u8* glyphEntry(const tGlyphFont& font, u32 c, u32 phase)
+				{
+					if (c < font.first || c >= font.first + font.count)
+						return nullptr;
+					return font.table + (static_cast<std::size_t>(c - font.first) * font.phases + phase) * GlyphEntryBytes;
+				}
+
+				// How far b moves from a's place in 1/256 of a pixel (version 2's kerning), 0 without a pair.
+				inline i64 glyphKerning(const tGlyphFont& font, u32 a, u32 b)
+				{
+					if (font.kerning == nullptr || a < font.first || a >= font.first + font.count)
+						return 0;
+					const u32 index = get32(font.kerning + static_cast<std::size_t>(a - font.first) * 4);
+					u32 lo = index >> 8, hi = lo + (index & 0xFF);
+					while (lo < hi)
+					{
+						const u32 mid = (lo + hi) / 2;
+						const u32 pair = get32(font.kerning + (static_cast<std::size_t>(font.count) + mid) * 4);
+						const u32 next = pair >> 16;
+						if (next == b)
+							return static_cast<int16_t>(pair & 0xFFFF);
+						if (next < b)
+							lo = mid + 1;
+						else
+							hi = mid;
+					}
 					return 0;
+				}
+			}
+
+			// One glyph (its entry e) with its pen at x, its baseline at y, within [cx0, cx1) x [cy0, cy1)
+			// (inside the target).
+			static void drawGlyph(const tContext& ctx, const tGlyphFont& font, const u8* e, i64 pen, i64 y, u32 color, i64 cx0, i64 cy0, i64 cx1, i64 cy1, tCoverageCurve& curve)
+			{
 				const bool indexed = ctx.target.format == eFormat::Indexed8;
+				const bool linear = (font.flags & GlyphFontLinear) != 0;
+				const u8* contrast = linear && !indexed ? curve.of(color) : nullptr;
 				const u32 alpha = color >> 24, rgb = color & 0x00FFFFFFu;
-				const u8* e = font.table + static_cast<std::size_t>(c - font.first) * GlyphEntryBytes;
 				const u32 pos = get32(e), size = get32(e + 4), offset = get32(e + 8);
-				const u32 gx = pos >> 16, gy = pos & 0xFFFF, gw = size >> 24, gh = (size >> 16) & 0xFF, advance = (size >> 8) & 0xFF;
+				const u32 gx = pos >> 16, gy = pos & 0xFFFF, gw = size >> 24, gh = (size >> 16) & 0xFF;
 				const i64 left = pen + static_cast<int16_t>(offset >> 16), top = y - static_cast<int16_t>(offset & 0xFFFF);
 				if (gw == 0 || gh == 0 || gx + gw > font.atlasWidth || gy + gh > font.atlasHeight)
-					return advance;
+					return;
 				const i64 x0 = std::max<i64>(left, cx0), x1 = std::min<i64>(left + gw, cx1);
 				const i64 y0 = std::max<i64>(top, cy0), y1 = std::min<i64>(top + gh, cy1);
 				for (i64 py = y0; py < y1; py++)
@@ -416,23 +515,44 @@ namespace dragon
 								*p = static_cast<u8>(color);
 							continue;
 						}
-						const u32 a = (k * alpha + 127) / 255;
+						const u32 a = ((contrast != nullptr ? contrast[k] : k) * alpha + 127) / 255;
 						if (a == 255)
 							put32(p, color);
 						else if (a != 0)
-							put32(p, blendOver((a << 24) | rgb, get32(p)));
+						{
+							const u32 d = get32(p);
+							put32(p, linear && (d >> 24) == 255 ? blendLinear(color, a, d) : blendOver((a << 24) | rgb, d));
+						}
 					}
 				}
-				return advance;
 			}
 
+			// The pen in 1/256 of a pixel: from x, each character kerned from the one before, drawn at the
+			// pen rounded to the nearest phase (its pixel and the phase's glyph), then its advance added.
 			void drawGlyphs(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, u32 color, const u8* text, u32 count)
 			{
 				if (text == nullptr || font.table == nullptr || ctx.clip.empty())
 					return;
-				i64 pen = x;
+				const i64 phases = font.phases;
+				i64 pen = static_cast<i64>(x) * 256;
+				u32 previous = 0;
+				tCoverageCurve curve;
 				for (u32 i = 0; i < count; i++)
-					pen += drawGlyph(ctx, font, text[i], pen, y, color, ctx.clip.x0, ctx.clip.y0, ctx.clip.x1, ctx.clip.y1);
+				{
+					const u32 c = text[i];
+					if (i > 0)
+						pen += glyphKerning(font, previous, c);
+					previous = c;
+					auto down = [](i64 n, i64 d) { return n >= 0 ? n / d : -((-n + d - 1) / d); };
+					const i64 q = down(pen * phases + 128, 256);
+					const i64 pixel = down(q, phases);
+					const u8* e = glyphEntry(font, c, static_cast<u32>(q - pixel * phases));
+					if (e == nullptr)
+						continue;
+					drawGlyph(ctx, font, e, pixel, y, color, ctx.clip.x0, ctx.clip.y0, ctx.clip.x1, ctx.clip.y1, curve);
+					const u32 size = get32(e + 4);
+					pen += static_cast<i64>((size >> 8) & 0xFF) * 256 + (size & 0xFF);
+				}
 			}
 
 			void drawGlyphGrid(const tContext& ctx, const tGlyphFont& font, i32 x, i32 y, i32 cellWidth, i32 cellHeight, i32 baseline, const u8* cells, u32 columns, u32 rows, u32 pitch, u32 firstRow, const u32* palette, bool transparent)
@@ -446,6 +566,7 @@ namespace dragon
 				const i64 r1 = std::min<i64>(rows, ctx.clip.y1 <= y ? 0 : (ctx.clip.y1 - y + chh - 1) / chh);
 				const i64 c1 = std::min<i64>(columns, ctx.clip.x1 <= x ? 0 : (ctx.clip.x1 - x + cw - 1) / cw);
 				const bool indexed = ctx.target.format == eFormat::Indexed8;
+				tCoverageCurve curve;
 				for (i64 r = r0; r < r1; r++)
 				{
 					const u8* row = cells + static_cast<std::size_t>((firstRow + r) % rows) * pitch;
@@ -462,7 +583,8 @@ namespace dragon
 								fillSpan(ctx, static_cast<i32>(py), clamp_i32(px0), clamp_i32(px1), bg);
 						// (Below 32 too: code page 437's symbols, in a font that has them: drawGlyph looks.)
 						if (cell[0] != 0 && cell[0] != ' ')
-							drawGlyph(ctx, font, cell[0], left, cy + baseline, fg, px0, py0, px1, py1);
+							if (const u8* e = glyphEntry(font, cell[0], 0))
+								drawGlyph(ctx, font, e, left, cy + baseline, fg, px0, py0, px1, py1, curve);
 					}
 				}
 			}

@@ -886,10 +886,17 @@ namespace dragon
 
 			bool GPU::glyphFont(u32 addr, tGlyphFont& font, u32* line, u32* ascent)
 			{
-				// The font block: a header of 12 words, its glyphs' table, its atlas (one byte of
-				// coverage a pixel). Checked whole, as the context's map allows it.
+				// The font block: a header of 12 words (version 2: 16), its glyphs' table, (version 2)
+				// its kerning, its atlas (one byte of coverage a pixel). Checked whole, as the context's
+				// map allows it.
 				const u8* h = access(addr, GlyphFontHeaderBytes, false);
 				if (h == nullptr)
+				{
+					fail(tErrors::NoAccess);
+					return false;
+				}
+				const u32 version = get32(h + 4);
+				if (version == 2 && (h = access(addr, GlyphFontHeaderBytes2, false)) == nullptr)
 				{
 					fail(tErrors::NoAccess);
 					return false;
@@ -898,12 +905,19 @@ namespace dragon
 				font.count = get32(h + 24);
 				font.atlasWidth = get32(h + 28);
 				font.atlasHeight = get32(h + 32);
+				font.phases = version == 2 ? get32(h + 48) : 1;
+				const u32 kerningOffset = version == 2 ? get32(h + 52) : 0;
+				font.pairs = version == 2 ? get32(h + 56) : 0;
+				font.flags = version == 2 ? get32(h + 60) : 0;
+				const u32 headerBytes = version == 2 ? GlyphFontHeaderBytes2 : GlyphFontHeaderBytes;
 				const u32 tableOffset = get32(h + 36), atlasOffset = get32(h + 40);
-				const u64 tableEnd = static_cast<u64>(tableOffset) + static_cast<u64>(font.count) * GlyphEntryBytes;
+				const u64 tableEnd = static_cast<u64>(tableOffset) + static_cast<u64>(font.count) * font.phases * GlyphEntryBytes;
 				const u64 atlasEnd = static_cast<u64>(atlasOffset) + static_cast<u64>(font.atlasWidth) * font.atlasHeight;
-				if (get32(h) != GlyphFontMagic || get32(h + 4) != 1 || font.count == 0 || font.first + font.count > 256
+				const u64 kerningEnd = kerningOffset == 0 ? 0 : static_cast<u64>(kerningOffset) + (static_cast<u64>(font.count) + font.pairs) * 4;
+				if (get32(h) != GlyphFontMagic || (version != 1 && version != 2) || font.count == 0 || font.first + font.count > 256
 					|| font.atlasWidth == 0 || font.atlasHeight == 0 || font.atlasWidth > MaxGlyphAtlasSide || font.atlasHeight > MaxGlyphAtlasSide
-					|| tableOffset < GlyphFontHeaderBytes || atlasOffset < GlyphFontHeaderBytes)
+					|| tableOffset < headerBytes || atlasOffset < headerBytes || font.phases == 0 || font.phases > MaxGlyphPhases
+					|| (kerningOffset != 0 && kerningOffset < headerBytes) || (kerningOffset == 0 && font.pairs != 0) || font.pairs > 65536)
 				{
 					fail(tErrors::BadFont);
 					return false;
@@ -912,7 +926,7 @@ namespace dragon
 					*line = get32(h + 12);
 				if (ascent != nullptr)
 					*ascent = get32(h + 16);
-				const u8* block = access(addr, static_cast<u32>(std::max(tableEnd, atlasEnd)), false);
+				const u8* block = access(addr, static_cast<u32>(std::max({ tableEnd, atlasEnd, kerningEnd })), false);
 				if (block == nullptr)
 				{
 					fail(tErrors::NoAccess);
@@ -920,6 +934,21 @@ namespace dragon
 				}
 				font.table = block + tableOffset;
 				font.atlas = block + atlasOffset;
+				font.kerning = kerningOffset == 0 ? nullptr : block + kerningOffset;
+				if (font.kerning != nullptr)
+				{
+					// Every character's pairs within the pairs (their order isn't checked: a wrong one
+					// only misses pairs).
+					for (u32 i = 0; i < font.count; i++)
+					{
+						const u32 index = get32(font.kerning + i * 4);
+						if ((index >> 8) + (index & 0xFF) > font.pairs)
+						{
+							fail(tErrors::BadFont);
+							return false;
+						}
+					}
+				}
 				return true;
 			}
 

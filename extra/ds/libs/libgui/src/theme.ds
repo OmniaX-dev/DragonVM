@@ -297,14 +297,15 @@ namespace gui {
 					out.push(n);
 			}
 		}
-		// Inter at the theme's size (again when it changed). false: the fonts aren't there.
+		// The ui and ui-bold fonts (/etc/fonts.conf: Inter) at the theme's size (again when it changed).
+		// false: the fonts aren't there.
 		sub load_fonts() -> bool {
 			var size: u32 = cast<u32>(std::math::max(g_theme.font_size, 6));
 			if (g_font_size == cast<i32>(size) and g_font.valid())
 				return true;
-			var ok: bool = g_font.load_named("inter", size) == std::Ok;
-			if (g_bold.load_named("inter-semibold", size) != std::Ok)
-				ok = ok and g_bold.load_named("inter", size) == std::Ok;
+			var ok: bool = g_font.load_role("ui", size) == std::Ok;
+			if (g_bold.load_role("ui-bold", size) != std::Ok)
+				ok = ok and g_bold.load_role("ui", size) == std::Ok;
 			g_font_size = ok ? cast<i32>(size) : 0;
 			return ok;
 		}
