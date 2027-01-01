@@ -1,0 +1,345 @@
+name: gui-textarea
+section: library
+summary: libgui's TextArea: text of many lines to type, wrapped or not, with undo, the clipboard, drag and drop
+see: libgui, gui-widgets, gui-dnd, gui-theme
+---
+
+# TextArea
+
+Text of many lines that is typed: notes, a message, a file's text. It scrolls with its own bars, draws only the lines that show, and keeps its text as lines (a long text costs what its visible lines cost).
+
+```ds
+ref notes = col.add(std::new<gui::TextArea>());
+notes.set_wrap(true);                               // long lines broken at its width
+notes.set_text(loaded);
+notes.set_placeholder("Write something");
+notes.on_change(app, App::edited);                  // notes.text(); the caret: caret_line(), caret_column()
+```
+
+**The keys.** The arrows; with Ctrl a word at a time. Home goes to the line's start after its indent (again: the very start); End to the line's end. Ctrl+Home and Ctrl+End go to the text's start and end, and Page Up and Page Down a page. Shift with any of them selects. Backspace and Delete take a character (with Ctrl, a word; at a line's start or end they join the lines). Enter starts a line with the same indent. Tab puts spaces up to the next tab stop; with lines selected, Tab indents them and Shift+Tab takes an indent back (`set_tab_moves_focus`: Tab moves the keyboard on; Ctrl+Tab always does). Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes (what was typed in a row is one step).
+
+**The mouse.** A click puts the caret there; dragging selects (past the edge, it scrolls). A double click selects a word, a triple one a line. The wheel scrolls (with Shift, across). The right button shows its menu (Undo, Redo, Cut, Copy, Paste, Delete, Select all).
+
+**Drag and drop** ([[gui-dnd]]). Selected text dragged with the mouse goes elsewhere: another widget, window or program. Within the TextArea it is moved (Ctrl: copied). Text dropped on it goes where the pointer is, and a line shows the place. A tab in a text put in becomes spaces to the next tab stop, and "\r\n" a line's end.
+
+Its theme: [[gui::Theme]]'s `field`, `field_border`, `accent` (the border with the keyboard, the drop's place), `selection`, `text`, `dim_text` (the placeholder).
+
+@ gui::TextArea: Text of many lines that is typed
+
+```ds
+class TextArea ex Widget
+```
+
+As wide and tall as it is given (part(1)); at least five lines' height by default.
+
+@ gui::TextArea::text: All of it, the lines joined by a '\n'
+
+```ds
+readonly sub text() -> std::String
+```
+
+@ gui::TextArea::set_text: The text, the caret at its start
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+The undo forgets what was before. Tabs become spaces.
+
+@ gui::TextArea::line_count: How many lines it has (at least one)
+
+```ds
+readonly inline sub line_count() -> u32
+```
+
+@ gui::TextArea::line: Line index, without its '\n'
+
+```ds
+readonly inline sub line(var index: u32) -> const ref std::String
+```
+
+@ gui::TextArea::is_empty: Has it no text?
+
+```ds
+readonly inline sub is_empty() -> bool
+```
+
+@ gui::TextArea::set_placeholder: What it shows, dim, while it has no text
+
+```ds
+sub set_placeholder(var text: const ref std::String)
+```
+
+@ gui::TextArea::set_read_only: It can be selected and copied, not changed
+
+```ds
+sub set_read_only(var read_only: bool)
+```
+
+No caret; its text can be dragged out (a copy).
+
+@ gui::TextArea::is_read_only: Is it read only?
+
+```ds
+readonly inline sub is_read_only() -> bool
+```
+
+@ gui::TextArea::set_wrap: Long lines broken at its width (no bar across), or not (the default)
+
+```ds
+sub set_wrap(var wrap: bool)
+```
+
+A line breaks after a space when it can. Up and Down move by the rows on the screen; Home and End go to the row's start and end.
+
+@ gui::TextArea::wraps: Does it wrap long lines?
+
+```ds
+readonly inline sub wraps() -> bool
+```
+
+@ gui::TextArea::set_tab_moves_focus: Tab moves the keyboard to the next widget, or indents (the default)
+
+```ds
+sub set_tab_moves_focus(var on: bool)
+```
+
+@ gui::TextArea::set_tab_size: The columns a tab stop is apart (4)
+
+```ds
+sub set_tab_size(var columns: i32)
+```
+
+@ gui::TextArea::caret_line: The caret's line (from 0)
+
+```ds
+readonly inline sub caret_line() -> i32
+```
+
+@ gui::TextArea::caret_column: The caret's column (from 0)
+
+```ds
+readonly inline sub caret_column() -> i32
+```
+
+@ gui::TextArea::has_selection: Is some text selected?
+
+```ds
+readonly inline sub has_selection() -> bool
+```
+
+@ gui::TextArea::select: line, column to line2, column2 selected (the caret at the second)
+
+```ds
+sub select(var line: i32, var column: i32, var line2: i32, var column2: i32)
+```
+
+@ gui::TextArea::select_all: All of it selected
+
+```ds
+sub select_all()
+```
+
+@ gui::TextArea::set_caret: The caret at line, column (nothing selected)
+
+```ds
+sub set_caret(var line: i32, var column: i32)
+```
+
+@ gui::TextArea::selected_text: What is selected (lines joined by '\n')
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ gui::TextArea::insert: text where the caret is, instead of what is selected
+
+```ds
+sub insert(var text: const ref std::String)
+```
+
+As typed: on_change, the undo has it.
+
+@ gui::TextArea::undo: The last change undone
+
+```ds
+sub undo()
+```
+
+@ gui::TextArea::redo: The last change undone done again
+
+```ds
+sub redo()
+```
+
+@ gui::TextArea::can_undo: Is there a change to undo?
+
+```ds
+readonly inline sub can_undo() -> bool
+```
+
+@ gui::TextArea::can_redo: Is there a change to redo?
+
+```ds
+readonly inline sub can_redo() -> bool
+```
+
+@ gui::TextArea::copy: What is selected to the clipboard
+
+```ds
+sub copy()
+```
+
+@ gui::TextArea::cut: What is selected to the clipboard, and taken out
+
+```ds
+sub cut()
+```
+
+@ gui::TextArea::paste: The clipboard's text where the caret is
+
+```ds
+sub paste()
+```
+
+@ gui::TextArea::scroll_to: Scrolled to x, y (as far as it goes)
+
+```ds
+sub scroll_to(var x: i32, var y: i32)
+```
+
+@ gui::TextArea::child_count: Widget::child_count, for a TextArea
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::TextArea::child: Widget::child, for a TextArea
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::TextArea::can_focus: Widget::can_focus, for a TextArea
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::TextArea::preferred_width: Widget::preferred_width, for a TextArea
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::TextArea::preferred_height: Widget::preferred_height, for a TextArea
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::TextArea::context_menu: Widget::context_menu, for a TextArea
+
+```ds
+override sub context_menu() -> Menu*
+```
+
+Overrides [[gui::Widget::context_menu]].
+
+@ gui::TextArea::on_focus: Widget::on_focus, for a TextArea
+
+```ds
+override sub on_focus(var focused: bool)
+```
+
+Overrides [[gui::Widget::on_focus]].
+
+@ gui::TextArea::tick: Widget::tick, for a TextArea
+
+```ds
+override sub tick(var now: u32) -> bool
+```
+
+Overrides [[gui::Widget::tick]].
+
+@ gui::TextArea::layout: Widget::layout, for a TextArea
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::TextArea::draw: Widget::draw, for a TextArea
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::TextArea::on_text: Widget::on_text, for a TextArea
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+Overrides [[gui::Widget::on_text]].
+
+@ gui::TextArea::on_key: Widget::on_key, for a TextArea
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::TextArea::on_mouse: Widget::on_mouse, for a TextArea
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::TextArea::drag_over: Widget::drag_over, for a TextArea
+
+```ds
+override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+Overrides [[gui::Widget::drag_over]].
+
+@ gui::TextArea::drag_leave: Widget::drag_leave, for a TextArea
+
+```ds
+override sub drag_leave()
+```
+
+Overrides [[gui::Widget::drag_leave]].
+
+@ gui::TextArea::drop: Widget::drop, for a TextArea
+
+```ds
+override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+Overrides [[gui::Widget::drop]].
+
+@ gui::TextArea::drag_done: Widget::drag_done, for a TextArea
+
+```ds
+override sub drag_done(var action: u32)
+```
+
+Overrides [[gui::Widget::drag_done]].

@@ -83,6 +83,17 @@ namespace gui {
 		priv var m_on_search: Handler;
 		priv var m_bar: std::Ptr<Widget>;			// the toolbar with the items, when blaze doesn't show them
 		priv var m_bar_dirty: bool = false;
+		// Drag and drop
+		priv var m_drag: DragData;					// the drag this window started
+		priv var m_dragging: bool = false;			// ... goes on
+		priv var m_drag_modifiers: u32 = 0;			// the keys held at its last move (Ctrl: a copy)
+		priv var m_drag_remote: bool = false;		// ... through Blaze (else within the window: it has the mouse)
+		priv var m_drag_source: Widget* = null;
+		priv var m_drop_target: Widget* = null;		// the widget the drag is over that takes it
+		priv var m_drop_action: u32 = 0;
+		priv var m_incoming: DragData;				// another window's drag (Blaze's DragOver)
+		priv var m_sent_status: i32 = -1;			// the last DragStatus sent to Blaze
+		priv var m_drag_shown: Rect;				// the label by the pointer (a drag within the window)
 
 		sub new() { }
 		sub del() { this->close(); }
@@ -407,6 +418,8 @@ namespace gui {
 				this->draw_widget(m_root.get(), p, r, 0, 0);
 			if (m_bar.get() != null)
 				this->draw_widget(m_bar.get(), p, r, 0, 0);
+			if (m_dragging and not m_drag_remote and not m_drag_shown.is_empty())
+				this->draw_drag_label(p, t);
 			var result: i32 = std::Ok;
 			if (m_offscreen)
 				result = p.wait();
@@ -458,6 +471,10 @@ namespace gui {
 				this->set_items_shown(e.focused);
 				return;
 			}
+			if (e.kind == blaze::EventKinds.DragOver or e.kind == blaze::EventKinds.DragLeave or e.kind == blaze::EventKinds.Drop or e.kind == blaze::EventKinds.DragDone) {
+				this->drag_event(e);
+				return;
+			}
 			if (e.kind == blaze::EventKinds.Configure) {
 				if (cast<i32>(e.width) != m_width or cast<i32>(e.height) != m_height) {
 					m_width = cast<i32>(e.width);
@@ -498,6 +515,15 @@ namespace gui {
 		priv sub key_event(var e: const ref blaze::Event) {
 			if (e.input == std::InputKinds.KeyPressed)
 				this->tooltip_done();
+			// Esc: a drag within the window is cancelled; Ctrl or Shift pressed or let go: the action again
+			// (Blaze's drags: Blaze does it).
+			if (m_dragging and not m_drag_remote) {
+				if (e.input == std::InputKinds.KeyPressed and e.code == std::data::KeyCodes.Escape)
+					this->end_local_drag(m_mouse_x, m_mouse_y, false);
+				else if (e.input == std::InputKinds.KeyPressed or e.input == std::InputKinds.KeyReleased)
+					this->drag_move(m_mouse_x, m_mouse_y, e.modifiers);
+				return;
+			}
 			// A popup of its (a menu, a list) has the keys: the top one.
 			for (var i: u32 = m_popups.size(); i > 0; i--) {
 				var p: Window* = m_popups[i - 1];
@@ -548,6 +574,15 @@ namespace gui {
 		priv sub mouse_event(var e: const ref blaze::Event) {
 			m_mouse_x = e.x;
 			m_mouse_y = e.y;
+			if (m_dragging) {
+				if (m_drag_remote)
+					return;						// (Blaze has the mouse)
+				if (e.input == std::InputKinds.MouseMoved)
+					this->drag_move(e.x, e.y, e.modifiers);
+				else if (e.input == std::InputKinds.MouseReleased)
+					this->end_local_drag(e.x, e.y, true);
+				return;
+			}
 			var m: MouseEvent;
 			m.modifiers = e.modifiers;
 			m.clicks = 1;
@@ -573,13 +608,29 @@ namespace gui {
 					}
 				}
 				// The right button: the context menu of the widget, or of the first of its parents that has one.
+				// (the widgets from there up to it get the press first, without keeping the mouse: a list
+				// selects the item under it)
 				if (e.code == std::MouseButtons.Right) {
 					for (var c: Widget* = target; c != null; c = c->m_parent) {
-						var menu: Menu* = c->is_enabled() ? c->context_menu() : null;
-						if (menu != null and menu->count() > 0) {
-							this->show_menu(*menu, e.x, e.y);
-							return;
+						if (not c->is_enabled() or c->context_menu() == null or c->context_menu()->count() == 0)
+							continue;
+						var rm: MouseEvent;
+						rm.kind = MouseKinds.Pressed;
+						rm.button = e.code;
+						rm.clicks = 1;
+						rm.modifiers = e.modifiers;
+						for (var w: Widget* = target; w != null; w = w->m_parent) {
+							if (not w->is_enabled())
+								continue;
+							rm.x = e.x - w->m_area.x;
+							rm.y = e.y - w->m_area.y;
+							if (w->on_mouse(rm) or w == c)
+								break;
 						}
+						var menu: Menu* = c->context_menu();
+						if (menu != null and menu->count() > 0)
+							this->show_menu(*menu, e.x, e.y);
+						return;
 					}
 				}
 				m.kind = MouseKinds.Pressed;
@@ -688,6 +739,204 @@ namespace gui {
 			var n: u32 = w->child_count();
 			for (var i: u32 = 0; i < n; i++)
 				this->focusables(w->child(i), out);
+		}
+
+		// ---- Drag and drop ----
+		// A drag this window started goes on (dragging(): not dropped yet).
+		readonly inline sub dragging() -> bool { return m_dragging; }
+		// The widget whose drag it is (null: none, or another window's).
+		readonly inline sub drag_source() -> Widget* { return m_dragging ? m_drag_source : null; }
+		// The widget the drag is over that would take it, and the action it said (0: none).
+		readonly inline sub drop_target() -> Widget* { return m_drop_target; }
+		readonly inline sub drop_action() -> u32 { return m_drop_action; }
+		// (Widget::start_drag)
+		sub __start_drag(var source: Widget*, var d: const ref DragData) {
+			if (m_dragging or not m_open)
+				return;
+			m_drag = d;
+			m_drag.complete = true;
+			// (files are text too, a path a line, for what takes text)
+			if (m_drag.has(DragKinds.Files) and m_drag.text.empty()) {
+				for (var i: u32 = 0; i < m_drag.files.size(); i++) {
+					if (i > 0)
+						m_drag.text.addChar('\n');
+					m_drag.text.add(m_drag.files[i]);
+				}
+				m_drag.kinds |= DragKinds.Text;
+			}
+			m_dragging = true;
+			m_drag_source = source;
+			m_grab = null;
+			m_drop_target = null;
+			m_drop_action = 0;
+			this->tooltip_done();
+			m_drag_remote = false;
+			if (not m_offscreen) {
+				var items: std::Vector<std::String>;
+				__internal::drag_items(m_drag, items);
+				m_drag_remote = m_blaze.start_drag(m_drag.actions, m_drag.kinds, m_drag.shown_label(), m_drag.icon, items);
+			}
+			if (not m_drag_remote)
+				this->drag_move(m_mouse_x, m_mouse_y, 0);
+		}
+		// What the drag over this window is: its own (all of it), or another's (as DragOver says).
+		priv readonly sub drag_data() -> const ref DragData {
+			if (m_dragging)
+				return m_drag;
+			return m_incoming;
+		}
+		// The drag is at x, y: the widget there (or the first of its parents) that takes it.
+		priv sub drag_move(var x: i32, var y: i32, var modifiers: u32) {
+			ref d = this->drag_data();
+			var target: Widget* = null;
+			var action: u32 = 0;
+			for (var w: Widget* = this->find(x, y); w != null; w = w->m_parent) {
+				if (not w->is_enabled())
+					continue;
+				var a: u32 = w->drag_over(d, x - w->m_area.x, y - w->m_area.y, modifiers) & d.actions;
+				if (a != 0) {
+					target = w;
+					action = a;
+					break;
+				}
+			}
+			if (m_drop_target != null and m_drop_target != target)
+				m_drop_target->drag_leave();
+			m_drop_target = target;
+			m_drop_action = action;
+			m_drag_modifiers = modifiers;
+			if (m_dragging and not m_drag_remote) {
+				// (the label by the pointer)
+				this->damage(m_drag_shown);
+				m_drag_shown = this->drag_label_rect(x, y);
+				this->damage(m_drag_shown);
+			}
+		}
+		// A drag within the window is dropped at x, y (or cancelled).
+		priv sub end_local_drag(var x: i32, var y: i32, var dropped: bool) {
+			var done: u32 = 0;
+			if (dropped)
+				this->drag_move(x, y, m_drag_modifiers);
+			var t: Widget* = m_drop_target;
+			if (dropped and t != null and m_drop_action != 0 and t->drop(m_drag, x - t->m_area.x, y - t->m_area.y, m_drop_action))
+				done = m_drop_action;
+			if (m_drop_target != null)
+				m_drop_target->drag_leave();
+			m_drop_target = null;
+			m_drop_action = 0;
+			this->finish_drag(done);
+		}
+		priv sub finish_drag(var done: u32) {
+			var source: Widget* = m_drag_source;
+			m_dragging = false;
+			m_drag_remote = false;
+			m_drag_source = null;
+			this->damage(m_drag_shown);
+			m_drag_shown = Rect.new();
+			if (source != null)
+				source->drag_done(done);
+			if (m_mouse_x >= 0)
+				this->set_hover(this->find(m_mouse_x, m_mouse_y));
+		}
+		// Blaze's DragOver, DragLeave, Drop (over this window) and DragDone (the drag it started).
+		priv sub drag_event(var e: const ref blaze::Event) {
+			if (e.kind == blaze::EventKinds.DragDone) {
+				if (m_dragging)
+					this->finish_drag(e.code);
+				return;
+			}
+			if (e.kind == blaze::EventKinds.DragLeave) {
+				if (m_drop_target != null)
+					m_drop_target->drag_leave();
+				m_drop_target = null;
+				m_drop_action = 0;
+				m_sent_status = -1;
+				return;
+			}
+			if (this->is_blocked())
+				return;
+			if (e.kind == blaze::EventKinds.DragOver) {
+				if (not m_dragging) {
+					var fresh: DragData;
+					m_incoming = fresh;
+					m_incoming.kinds = e.input;
+					m_incoming.actions = e.code;
+					m_incoming.complete = false;
+				}
+				m_mouse_x = e.x;
+				m_mouse_y = e.y;
+				this->drag_move(e.x, e.y, e.modifiers);
+				if (cast<i32>(m_drop_action) != m_sent_status) {
+					m_sent_status = cast<i32>(m_drop_action);
+					m_blaze.drag_status(m_drop_action);
+				}
+				return;
+			}
+			// Drop: what was dragged came with it.
+			if (not m_dragging) {
+				var d: DragData;
+				d.kinds = e.input;
+				d.actions = e.code;
+				if (d.has(DragKinds.Files)) {
+					for (var i: u32 = 0; i < e.items.size(); i++) {
+						d.files.push(e.items[i]);
+						if (i > 0)
+							d.text.addChar('\n');
+						d.text.add(e.items[i]);
+					}
+					d.kinds |= DragKinds.Text;
+				}
+				else {
+					for (var i: u32 = 0; i < e.items.size(); i++)
+						d.text.add(e.items[i]);
+				}
+				m_incoming = d;
+			}
+			this->drag_move(e.x, e.y, 0);
+			var done: u32 = 0;
+			var t: Widget* = m_drop_target;
+			var action: u32 = e.code;
+			if (t != null and action != 0 and t->drop(this->drag_data(), e.x - t->m_area.x, e.y - t->m_area.y, action))
+				done = action;
+			if (m_drop_target != null)
+				m_drop_target->drag_leave();
+			m_drop_target = null;
+			m_drop_action = 0;
+			m_sent_status = -1;
+			m_blaze.drop_done(done);
+		}
+		// The label by the pointer: where, and drawn (a drag within the window; Blaze draws its own).
+		priv readonly sub drag_label_rect(var x: i32, var y: i32) -> Rect {
+			if (x < 0 or y < 0)
+				return Rect.new();
+			var label: std::String = m_drag.shown_label();
+			var w: i32 = cast<i32>(font().width(label)) + 20 + (m_drag.icon.empty() ? 0 : 20) + 14;
+			return Rect.new(x + 14, y + 10, std::math::min(w, 260), 24);
+		}
+		priv sub draw_drag_label(var p: ref gfx::Painter, var t: const ref Theme) {
+			var r: Rect = m_drag_shown;
+			var on: bool = m_drop_action != 0;
+			p.blend(true);
+			p.fill_round_rect(r.x, r.y, r.w, r.h, 7, on ? t.tooltip_color : __internal::dim(t.tooltip_color));
+			var x: i32 = r.x + 10;
+			var color: u32 = on ? t.tooltip_text : t.dim_text;
+			var icon: const gfx::Surface* = icon_image(m_drag.icon, 16, color);
+			if (icon != null) {
+				draw_image(p, *icon, x, r.y + 4, 16, 16, ImageFit.Contain);
+				x += 20;
+			}
+			var label: std::String = __internal::elide(font(), m_drag.shown_label(), r.right() - x - 18);
+			p.text(font(), x, r.y + __internal::text_top(r.h), label, color);
+			// (Copy: a + in a circle; nothing to drop on: a line through one)
+			var cx: i32 = r.right() - 9;
+			var cy: i32 = r.y + 12;
+			if (m_drop_action == DragActions.Copy) {
+				p.fill_circle(cx, cy, 5, t.accent);
+				p.fill_rect(cx - 3, cy, 7, 1, t.accent_text).fill_rect(cx, cy - 3, 1, 7, t.accent_text);
+			}
+			else if (not on)
+				p.ellipse(cx - 5, cy - 5, 11, 11, t.dim_text).line(cx - 3, cy + 3, cx + 3, cy - 3, t.dim_text);
+			p.blend(false);
 		}
 
 		// ---- Animation ----
@@ -1078,6 +1327,8 @@ namespace gui {
 			if (m_click_widget == w) m_click_widget = null;
 			if (m_default == w) m_default = null;
 			if (m_cancel == w) m_cancel = null;
+			if (m_drag_source == w) m_drag_source = null;
+			if (m_drop_target == w) m_drop_target = null;
 			this->animate(w, false);
 		}
 		// It (and what is in it) can't be used: the keyboard and the mouse leave it.
@@ -1123,6 +1374,8 @@ namespace gui {
 			m_click_widget = null;
 			m_default = null;
 			m_cancel = null;
+			m_drag_source = null;
+			m_drop_target = null;
 			m_animated.clear();
 			m_tip_widget = null;
 			m_tip_due = 0;

@@ -1,7 +1,7 @@
 name: guidemo
 section: programs
-summary: libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs
-see: libgui, gui-widgets, gui-menus, gui-dialogs, gui-titlebar, gui-theme, blaze
+summary: libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs, lists, a tree, a TextArea, drag and drop
+see: libgui, gui-widgets, gui-lists, gui-textarea, gui-dnd, gui-menus, gui-dialogs, gui-titlebar, gui-theme, blaze
 ---
 
 # Synopsis
@@ -20,10 +20,12 @@ A window on [[blaze]] with [[libgui]]'s widgets in it. Its title bar has Reset, 
 | Canvas | drawn by the program: a wheel that turns (an App timer), dots where the mouse draws; the right button: a menu (clear the dots, turning, a submenu of dots' sizes) |
 | Images | icons by their names, symbolic icons in the theme's colors, and one fitted three ways |
 | Dialogs | message boxes (a message, a question, confirm, a warning; an error shown without waiting), a name to type, Options (a modal dialog of its own), a dialog that isn't modal |
+| Files | the disk's folders in a tree (read as they open) beside the chosen folder's files, in columns (Name, Size, Type: a click on a header sorts, folders first) or as icons, a splitter between them. Files dragged onto a folder of the tree or the list say what would be done (Ctrl: copy, Shift: move); it changes no files. Dragged to another program (a TextArea), they are their paths |
+| Notes | a TextArea (wrapped or not, read only or not) beside snippets: drag one into the text, or selected text elsewhere in it (Ctrl: a copy), or into another guidemo's window |
 
 The buttons have tooltips ([[gui-menus]]).
 
-It draws with Blaze's theme and follows it: pick another in Blaze's logo menu. Own theme (and View > The demo's own theme) puts the demo's theme file on top: `/share/guidemo/demo.theme`, a green accent and rounder, taller controls ([[gui-theme]]). The top bar has its menus: File (Reset, Quit: also Ctrl+Q), View. The status line at the bottom says what happened.
+It draws with Blaze's theme and follows it: pick another in Blaze's logo menu. Own theme (and View > The demo's own theme) puts the demo's theme file on top: `/share/guidemo/demo.theme`, a green accent and rounder, taller controls ([[gui-theme]]). The top bar has its menus: File (Reset, Quit: also Ctrl+Q), View. The status bar at the bottom says what happened; its right field, the files chosen or the caret's line and column.
 
 | Option | |
 |---|---|

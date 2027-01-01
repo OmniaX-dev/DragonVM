@@ -322,6 +322,8 @@ sub compose() {
 			draw_popup();
 		if (overlaps(tip_rect, r))
 			draw_tooltip();
+		if (overlaps(g_dnd_shown, r))
+			draw_dnd_label();
 		if (overlaps(cursor, r))
 			g_painter.draw(g_cursor, g_pointer_x, g_pointer_y, gfx::BlitMode.Alpha);
 	}

@@ -26,6 +26,7 @@ A theme file has one name and value a line: a color (`#RRGGBB`, or `#AARRGGBB` w
 | `control_height`, `control_radius`, `field_radius` | a button's height; their corners |
 | `padding`, `spacing` | inside a Panel; between a Box's widgets |
 | `font_size`, `scroll_bar_width`, `check_size` | Inter's size; a scroll bar; a check box's box |
+| `row_height` | a row of a list or a tree; a status bar (24) |
 
 A program can put its own theme file on top ([[gui::App::set_theme_file]]): only what it says changes, over whichever theme Blaze has. [[gui::App::set_theme_fixed]] leaves Blaze's theme out (the program's file over the built-in one), and [[gui::App::set_theme]] draws with one of Blaze's themes, not the one Blaze has. The names libgui doesn't know are kept ([[gui::App::theme_file]]): a program's own settings can be there too.
 

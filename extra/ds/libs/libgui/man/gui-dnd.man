@@ -1,0 +1,194 @@
+name: gui-dnd
+section: library
+summary: libgui's drag and drop: text and files dragged within a window, to another window, to another program (through Blaze)
+see: libgui, gui-lists, gui-widgets, gui-layout, blaze-protocol, libblaze
+---
+
+# Drag and drop
+
+A widget starts a drag from its `on_mouse`, when the mouse has moved [[gui::DragThreshold]] pixels with the button down: it fills a [[gui::DragData]] (a text, files' paths, a label and an icon, the actions it allows) and calls [[gui::Widget::start_drag]]. From then on the mouse is the drag's. The widgets it passes over are asked, through [[gui::Widget::drag_over]], what they would do with it. The first one that says an action (it, or one of its parents) shows where it would go. A label with the icon follows the pointer, with a "+" when it would be a copy and a crossed circle where nothing takes it. At the release the widget under the pointer gets [[gui::Widget::drop]]; then the source gets [[gui::Widget::drag_done]] with what was done. After a Move, the source takes what was dragged away. Esc cancels.
+
+```ds
+class Swatch ex gui::Widget {                           // a color that can be dragged as its name
+    ...
+    override sub on_mouse(var e: const ref gui::MouseEvent) -> bool {
+        if (e.kind == gui::MouseKinds.Pressed) { m_x = e.x; m_y = e.y; return true; }
+        if (e.kind == gui::MouseKinds.Dragged and std::math::abs(e.x - m_x) > gui::DragThreshold) {
+            var d: gui::DragData;
+            d.set_text(m_name);
+            d.actions = gui::DragActions.Copy;
+            d.icon = "image-x-generic";
+            this->start_drag(d);
+        }
+        return true;
+    }
+    // ... and takes a text dropped on it
+    override sub drag_over(var d: const ref gui::DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+        return d.has(gui::DragKinds.Text) ? gui::drag_action(d.actions, modifiers, gui::DragActions.Copy) : 0;
+    }
+    override sub drop(var d: const ref gui::DragData, var x: i32, var y: i32, var action: u32) -> bool {
+        m_name = d.text;
+        this->invalidate();
+        return true;
+    }
+};
+```
+
+**Where it goes.** With Blaze 0.5.0 (its DragDrop feature) a drag goes through Blaze: over every window, the program's own and other programs'. Blaze draws the label and tells each window the drag is over it ([[blaze-protocol]]: StartDrag, DragOver, Drop, DragDone). The window asks its widgets as above and answers. Without Blaze's feature, and in a [[gui::TestHost]], the drag stays within its window, which draws the label itself. A program writes the same code for both.
+
+**Another program's drag.** While it is over a window, a drag from elsewhere is only its kinds and actions (`DragData::complete` is false); its text and files come with the drop.
+
+**What has it.** ListView, DetailsList and TreeView drag their selection and take drops through handlers ([[gui-lists]]). TextEdit and TextArea drag their selected text: Ctrl makes it a copy, and within the same widget it is a move. They take text dropped where the pointer is, and a line marks the place.
+
+# What is dragged
+
+@ gui::DragData: What is dragged: a text, files' paths, how it shows, the actions allowed
+
+```ds
+struct DragData {
+	var kinds: u32 = 0;						// DragKinds
+	var actions: u32 = 3;					// DragActions it allows (Copy | Move)
+	var text: std::String;
+	var files: std::Vector<std::String>;
+	var label: std::String;					// by the pointer ("": the text's start, or the files' count)
+	var icon: std::String;					// a symbolic icon's name (or an app's)
+	var complete: bool = true;				// false: a drag from another program, in drag_over: only kinds and actions are known yet (drop() has all)
+
+	...
+};
+```
+
+Fill it with `set_text` and `add_file` (both, for files: a program that takes only text gets their paths, a line each; libgui adds the text when it's missing). `label`: what shows by the pointer ("": `shown_label()`); `icon`: a symbolic icon's name, or an icon's.
+
+@ gui::DragData::set_text: Its text (and the Text kind)
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ gui::DragData::add_file: A file's path more (and the Files kind)
+
+```ds
+sub add_file(var path: const ref std::String)
+```
+
+@ gui::DragData::has: Does it carry that DragKinds kind?
+
+```ds
+readonly inline sub has(var kind: u32) -> bool
+```
+
+@ gui::DragData::shown_label: The label shown: label, else the file's name, "3 files", or the text's start
+
+```ds
+readonly sub shown_label() -> std::String
+```
+
+@ gui::DragKinds: What a drag carries
+
+```ds
+const DragKinds: struct {
+	var Text: u32 = 1;
+	var Files: u32 = 2;
+};
+```
+
+Text, and Files (their paths). A drag of files carries Text too (the paths).
+
+@ gui::DragActions: What can be done with what is dragged
+
+```ds
+const DragActions: struct {
+	var Copy: u32 = 1;
+	var Move: u32 = 2;
+	var Link: u32 = 4;
+};
+```
+
+Copy, Move (the source takes it away when `drag_done` says so) and Link (a link to it, for files).
+
+@ gui::DragThreshold: Pixels the mouse moves with the button down before a drag starts
+
+```ds
+const DragThreshold: i32 = 5;
+```
+
+5: a click that moves a little is still a click.
+
+@ gui::drag_action: The action for a drag: Ctrl a copy, Shift a move, else preferred
+
+```ds
+sub drag_action(var allowed: u32, var modifiers: u32, var preferred: u32) -> u32
+```
+
+Each only when `allowed` has it; else the first of Move, Copy, Link it has (0: none). For `drag_over`: `preferred` is usually Move within the widget and Copy from elsewhere.
+
+# Widgets
+
+@ gui::Widget::start_drag: Starts a drag of d
+
+```ds
+sub start_drag(var d: const ref DragData)
+```
+
+From its `on_mouse` (a Dragged event). The window has the mouse until the drop: the widget gets no Released, then `drag_done()`. Through Blaze between windows and programs, else within the window.
+
+@ gui::Widget::drag_over: A drag is over it at x, y: the action it would do with it (0: none)
+
+```ds
+virt sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+x, y in the widget. 0: not for it, and its parent is asked. It can show where it would go (invalidate), and scroll when near an edge. Called at each move and when Ctrl or Shift changes.
+
+@ gui::Widget::drag_leave: The drag went elsewhere (or was dropped, or cancelled)
+
+```ds
+virt sub drag_leave()
+```
+
+What `drag_over` showed goes.
+
+@ gui::Widget::drop: Dropped on it at x, y with that action (its drag_over's): true if it took it
+
+```ds
+virt sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+d has everything now (`complete`), another program's text and files too.
+
+@ gui::Widget::drag_done: The drag it started ended: what was done with it
+
+```ds
+virt sub drag_done(var action: u32)
+```
+
+The action of the widget it was dropped on (0: nothing, or cancelled). Move: it takes what was dragged away.
+
+# The window
+
+@ gui::Window::dragging: Is a drag from this window going on?
+
+```ds
+readonly inline sub dragging() -> bool
+```
+
+@ gui::Window::drag_source: The widget whose drag goes on (null: none)
+
+```ds
+readonly inline sub drag_source() -> Widget*
+```
+
+A widget compares it with itself to know a drag over it is its own (a move within it).
+
+@ gui::Window::drop_target: The widget a drag is over that takes it (null: none)
+
+```ds
+readonly inline sub drop_target() -> Widget*
+```
+
+@ gui::Window::drop_action: What that widget would do (DragActions; 0: nothing)
+
+```ds
+readonly inline sub drop_action() -> u32
+```

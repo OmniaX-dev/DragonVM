@@ -22,6 +22,8 @@ namespace blaze {
 	const MaxTitleItems: u32 = 12;			// a window's title bar items (TitleItem)
 	const MaxItemText: u32 = 31;			// a title bar item's icon name and label, in bytes
 	const MaxSearchText: u32 = 63;			// the title bar's search box
+	const MaxDragText: u32 = 255;			// a DragItem's or DropItem's text, in bytes
+	const MaxDragItems: u32 = 256;			// a drag's items (a longer text: more items)
 
 	// What a blaze can do besides version 2's requests: Welcome's word after the theme's name (0: an
 	// older blaze, without them).
@@ -29,6 +31,7 @@ namespace blaze {
 		var Popups: u32 = 1;			// CreatePopup (blaze 0.5.0)
 		var Dialogs: u32 = 2;			// SetParent
 		var TitleItems: u32 = 4;		// TitleItems, TitleItem, TitleSearch
+		var DragDrop: u32 = 8;			// StartDrag, DragItem, DragStatus, DropDone
 	};
 
 	// From a client to the compositor.
@@ -53,6 +56,10 @@ namespace blaze {
 		var TitleItems: u32 = 18;		// window, flags (TitleFlags), count: its title bar's items are the next count TitleItem records (0: none)
 		var TitleItem: u32 = 19;		// window, id, kind (TitleItemKinds), state (TitleItemStates), width (Search: pixels; 0: blaze's), then the icon's name and the label (texts of at most MaxItemText: a tooltip, Search's placeholder)
 		var TitleSearch: u32 = 20;		// window, then the text (at most MaxSearchText): what the title bar's search box has
+		var StartDrag: u32 = 21;		// window, actions (DragActions it allows), kinds (DragKinds), count, then the label and the icon's name (texts of at most MaxItemText): while a button is down in the window, a drag starts; the next count DragItem records are what is dragged (blaze 0.5.0)
+		var DragItem: u32 = 22;			// window, then a text (at most MaxDragText): a file's path, or a part of the text
+		var DragStatus: u32 = 23;		// window, action: what the window would do with the drag where it is now (0: it doesn't take it), after a DragOver
+		var DropDone: u32 = 24;			// window, action: what the window did with the Drop (0: nothing); blaze tells the source (DragDone)
 	};
 	// From the compositor to a client.
 	const Events: struct {
@@ -76,6 +83,22 @@ namespace blaze {
 		var TitleClick: u32 = 118;		// window, id: a title bar button was clicked (in the title bar, or the top bar's menu)
 		var TitleSearch: u32 = 119;		// window, id, how (SearchActions), then the text
 		var TitleShown: u32 = 120;		// window, shown: 1 the items are in its title bar or the top bar, 0 they aren't (TitleFlags.ToolbarWhenMaximized, maximized): the program shows them itself
+		var DragOver: u32 = 121;		// window, x, y (signed), actions, kinds, modifiers: a drag is over the window there (answered by DragStatus)
+		var DragLeave: u32 = 122;		// window: the drag left it (or ended elsewhere, or was cancelled)
+		var Drop: u32 = 123;			// window, x, y (signed), action, kinds, count: dropped there, with the action its DragStatus said; the next count DropItem records are what was dragged (answered by DropDone)
+		var DropItem: u32 = 124;		// window, then a text
+		var DragDone: u32 = 125;		// window: the drag it started ended: action (what the window it was dropped on did; 0: nothing, or cancelled)
+	};
+	// What can be done with what is dragged (StartDrag says which it allows, DragStatus and Drop which).
+	const DragActions: struct {
+		var Copy: u32 = 1;
+		var Move: u32 = 2;				// (the source takes it away once DragDone says so)
+		var Link: u32 = 4;
+	};
+	// What is dragged: its items are text (a longer one in parts), or files' paths (one an item).
+	const DragKinds: struct {
+		var Text: u32 = 1;
+		var Files: u32 = 2;
 	};
 	const MenuFlags: struct {
 		var Separator: u32 = 1;			// a line between items (no label)

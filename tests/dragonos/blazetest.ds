@@ -1,8 +1,9 @@
 // Blaze (the compositor) and libblaze in the running DragonOS: run_tests.sh puts this program in
 // /home/test/blazetest.drx, and wingsh's config.w runs it. It starts /bin/blaze in the foreground and is
 // its client: the protocol's answers (Welcome, Configure, Focus, FrameDone, the buffers given back),
-// the states, menus and tray items, popups, dialogs and title bar items, a program blaze launches, what
-// it refuses, a second blaze, a client that dies, blaze's end.
+// the states, menus and tray items, popups, dialogs and title bar items, drag and drop (what it can
+// check without a mouse), a program blaze launches, what it refuses, a second blaze, a client that
+// dies, blaze's end.
 //     blazetest            every check, one line each ("ok" or "FAIL"), then "failures: <n>"
 //     blazetest client     connects, shows a window, ends without closing anything
 //     blazetest sleeper    is there for three seconds (what blaze launches)
@@ -244,6 +245,20 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_app.flush();
 	check(not wait_for(blaze::EventKinds.Error, 0, 800, e), "popups, the dialog, the items: no Error");
 	dlg.destroy();
+	forget_events();
+
+	// Drag and drop (blaze 0.5.0): without a button down in the window, a drag ends at once
+	check(g_app.has(blaze::Features.DragDrop), "Welcome: the DragDrop feature");
+	var drag_items: std::Vector<std::String>;
+	drag_items.push("/home/test/a.txt");
+	drag_items.push("/home/test/b.txt");
+	check(c.start_drag(blaze::DragActions.Copy | blaze::DragActions.Move, blaze::DragKinds.Files, "2 files", "folder", drag_items), "StartDrag and its items sent");
+	g_app.flush();
+	check(wait_for(blaze::EventKinds.DragDone, c.id(), 3000, e) and e.code == 0, "no button down: DragDone with nothing done");
+	c.drag_status(blaze::DragActions.Copy);
+	c.drop_done(blaze::DragActions.Copy);
+	g_app.flush();
+	check(not wait_for(blaze::EventKinds.Error, 0, 800, e) and not wait_for(blaze::EventKinds.DragDone, c.id(), 300, e), "DragStatus and DropDone without a drag: ignored");
 	c.destroy();
 	forget_events();
 

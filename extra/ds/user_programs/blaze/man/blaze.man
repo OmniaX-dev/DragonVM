@@ -82,6 +82,8 @@ A program can put its own items in its window's title bar, which is taller then 
 
 Dialogs are windows of another window's: above it, in its middle when they first show, minimized and shown again with it, with only a close button (not maximized or tiled). While a modal dialog is open its window takes no input: a click on it focuses the dialog, and Alt+Tab goes to the dialog instead. Popups (the programs' menus, lists and tooltips) are over every window, without a title bar; a press outside one closes it (and does nothing else), and so do a shortcut, another window focused, and its window minimized.
 
+Programs drag text and files between their windows through Blaze ([[gui-dnd]], [[blaze-protocol]]): while something is dragged, a label with its icon follows the pointer, with a "+" where it would be copied and a crossed circle where nothing takes it. The windows it passes over are asked what they would do with it, and the one it is released over gets it. Esc cancels the drag, and the keys go to no window meanwhile.
+
 In `dvm`'s window the host keeps its own shortcuts (Alt+Tab, Alt+F4, Super...) until the window is fullscreen (Ctrl+Shift+F11): then they are blaze's. Ctrl+Alt, pressed and released alone, gives them back to the host until a click in the window.
 
 # Files

@@ -1,0 +1,1273 @@
+// Lists of items: ListView (rows with an icon and a text, or icons in a grid) and DetailsList (rows in
+// columns, under headers that sort and resize). Both are ItemViews: items, a selection (one, or many:
+// Ctrl and Shift with the mouse and the keys, a rectangle drawn from an empty place), the keys (the
+// arrows, Home, End, Page Up, Page Down; a letter: the next item that starts with it; Enter:
+// on_activate), their own scroll bar, drawing only the rows that show, and drag and drop.
+//
+//     ref list = col.add(std::new<gui::ListView>());
+//     list.add_item("Documents", "folder");
+//     list.add_item("notes.txt", "text-x-generic").path = "/home/dragon/notes.txt";
+//     list.on_activate(app, App::open_item);        // Enter, a double click: list.current()
+//     list.on_change(app, App::selection_changed);  // list.selected_count(), list.is_selected(i)
+#include(scroll.ds)
+
+namespace gui {
+	enum SelectionModes: u8 { Single, Multiple };
+	enum ListModes: u8 {
+		List,			// rows: a small icon, the text
+		Icons			// a grid: a large icon, the text under it
+	};
+
+	// An item of a ListView or a DetailsList.
+	struct ListItem {
+		var text: std::String;
+		var icon: std::String;					// a symbolic icon's name (in the text's color), an icon's name, a path ("": none)
+		var cells: std::Vector<std::String>;	// DetailsList: the columns after the first
+		var path: std::String;					// a file's path: a drag of it carries the file
+		var data: u32 = 0;						// the program's
+		var dim: bool = false;					// drawn dim (a hidden file, one cut)
+		var selected: bool = false;
+	};
+
+	namespace __internal {
+		inline sub lower(var c: u8) -> u8 { return c >= 'A' and c <= 'Z' ? c + 32 : c; }
+		inline sub is_digit(var c: u8) -> bool { return c >= '0' and c <= '9'; }
+		// The order of two texts as people sort them: without case, and numbers by their value
+		// ("file2" before "file10"). < 0: a first.
+		sub natural_compare(var a: const ref std::String, var b: const ref std::String) -> i32 {
+			var i: u32 = 0;
+			var k: u32 = 0;
+			var na: u32 = a.len();
+			var nb: u32 = b.len();
+			while (i < na and k < nb) {
+				var ca: u8 = a[i];
+				var cb: u8 = b[k];
+				if (is_digit(ca) and is_digit(cb)) {
+					while (i < na and a[i] == '0') i++;
+					while (k < nb and b[k] == '0') k++;
+					var si: u32 = i;
+					var sk: u32 = k;
+					while (i < na and is_digit(a[i])) i++;
+					while (k < nb and is_digit(b[k])) k++;
+					var la: u32 = i - si;
+					var lb: u32 = k - sk;
+					if (la != lb)
+						return la < lb ? -1 : 1;
+					for (var d: u32 = 0; d < la; d++) {
+						if (a[si + d] != b[sk + d])
+							return a[si + d] < b[sk + d] ? -1 : 1;
+					}
+					continue;
+				}
+				var la2: u8 = lower(ca);
+				var lb2: u8 = lower(cb);
+				if (la2 != lb2)
+					return la2 < lb2 ? -1 : 1;
+				i++;
+				k++;
+			}
+			if (i < na) return 1;
+			if (k < nb) return -1;
+			return 0;
+		}
+		// An item's text in column (0: its text; then its cells).
+		sub column_text(var item: const ListItem*, var column: i32) -> const ref std::String {
+			if (column <= 0 or cast<u32>(column - 1) >= item->cells.size())
+				return item->text;
+			return item->cells[cast<u32>(column - 1)];
+		}
+		sub item_before(var a: const ListItem*, var b: const ListItem*, var column: i32, var ascending: bool) -> bool {
+			var c: i32 = natural_compare(column_text(a, column), column_text(b, column));
+			if (c == 0 and column > 0)
+				c = natural_compare(a->text, b->text);
+			return ascending ? c < 0 : c > 0;
+		}
+		// items sorted by column's text (stable: a merge sort).
+		sub sort_items(var items: ref std::Vector<ListItem*>, var column: i32, var ascending: bool) {
+			var n: u32 = items.size();
+			if (n < 2)
+				return;
+			var other: std::Vector<ListItem*>;
+			other.resize(n);
+			var from: std::Vector<ListItem*>* = &items;
+			var to: std::Vector<ListItem*>* = &other;
+			for (var width: u32 = 1; width < n; width *= 2) {
+				for (var lo: u32 = 0; lo < n; lo += 2 * width) {
+					var mid: u32 = std::math::min(lo + width, n);
+					var hi: u32 = std::math::min(lo + 2 * width, n);
+					var i: u32 = lo;
+					var k: u32 = mid;
+					var o: u32 = lo;
+					while (i < mid and k < hi) {
+						if (item_before((*from)[k], (*from)[i], column, ascending))
+							(*to)[o++] = (*from)[k++];
+						else
+							(*to)[o++] = (*from)[i++];
+					}
+					while (i < mid) (*to)[o++] = (*from)[i++];
+					while (k < hi) (*to)[o++] = (*from)[k++];
+				}
+				var t: std::Vector<ListItem*>* = from;
+				from = to;
+				to = t;
+			}
+			if (from != &items) {
+				for (var i: u32 = 0; i < n; i++)
+					items[i] = other[i];
+			}
+		}
+		// An item's icon at x, y in a box of size (a symbolic one at its own size, in color).
+		sub draw_icon(var p: ref gfx::Painter, var name: const ref std::String, var x: i32, var y: i32, var size: i32, var color: u32) {
+			if (name.empty())
+				return;
+			var sym: const gfx::Surface* = symbolic_icon(name, size, color);
+			if (sym != null) {
+				var s: i32 = cast<i32>(sym->width());
+				// (a large icon: the largest drawn, 24, scaled to it)
+				if (size >= s + 12)
+					p.blend(true).draw_scaled(*sym, x, y, size, size, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha).blend(false);
+				else
+					p.blend(true).draw(*sym, x + (size - s) / 2, y + (size - s) / 2, gfx::BlitMode.Alpha).blend(false);
+				return;
+			}
+			var pic: const gfx::Surface* = cached_image(name);
+			if (pic != null)
+				draw_image(p, *pic, x, y, size, size, ImageFit.Contain);
+		}
+	}
+
+	// Items with a selection, the keys, a scroll bar, drag and drop: what ListView and DetailsList have.
+	// A kind of it says where each item is (item_rect), draws one (draw_item), and how the arrows move.
+	abstract class ItemView ex Widget {
+		prot var m_items: std::Vector<std::Ptr<ListItem>>;
+		prot var m_selection: SelectionModes = SelectionModes.Single;
+		prot var m_current: i32 = -1;					// the item the keys are on (-1: none)
+		prot var m_anchor: i32 = -1;					// Shift's other end
+		prot var m_hover: i32 = -1;
+		prot var m_scroll: i32 = 0;						// pixels of the items above the view
+		prot var m_vbar: std::Ptr<ScrollBar>;
+		prot var m_framed: bool = true;
+		prot var m_empty_text: std::String;
+		// A press on an item: where, and whether the release selects it alone (not dragged)
+		prot var m_press: i32 = -1;
+		prot var m_press_x: i32 = 0;
+		prot var m_press_y: i32 = 0;
+		prot var m_press_alone: bool = false;
+		// The rectangle drawn from an empty place (in the items' pixels), and the selection before it
+		prot var m_band: bool = false;
+		prot var m_band_x0: i32 = 0;
+		prot var m_band_y0: i32 = 0;
+		prot var m_band_x1: i32 = 0;
+		prot var m_band_y1: i32 = 0;
+		prot var m_band_base: std::Vector<bool>;
+		// A letter typed: the items that start with what was typed since FindMs
+		prot var m_find: std::String;
+		prot var m_find_at: u32 = 0;
+		// Drag and drop
+		prot var m_drag_enabled: bool = false;
+		prot var m_drop_kinds: u32 = 0;					// DragKinds it takes (0: none)
+		prot var m_drop_on_items: bool = false;			// drops go on an item (a folder), else between them
+		prot var m_drop_index: i32 = -1;				// where a drag is: the item, or the gap before it (count(): after the last)
+		prot var m_drop_on: bool = false;				// ... on the item (else the gap)
+		prot var m_drop_data: DragData;
+		prot var m_drop_action: u32 = 0;
+		prot var m_done_action: u32 = 0;
+		prot var m_on_drop: Handler;
+		prot var m_on_drag_done: Handler;
+
+		sub new() {
+			m_vbar = std::new<ScrollBar>(Orientation.Vertical);
+			m_vbar->m_parent = this;
+			m_vbar->on_change(*this, ItemView::bar_moved);
+			m_width = part(1);
+			m_height = part(1);
+		}
+
+		// ---- The items ----
+		readonly inline sub count() -> u32 { return m_items.size(); }
+		// The item, to change (then items_changed()).
+		inline sub edit_item(var index: u32) -> ref ListItem { return *m_items[index].get(); }
+		readonly inline sub item(var index: u32) -> const ref ListItem { return *m_items[index].get(); }
+		// A new item at the end (at index: insert_item), given back to set its other fields.
+		sub add_item(var text: const ref std::String) -> ref ListItem {
+			var none: std::String;
+			return this->insert_item(m_items.size(), text, none);
+		}
+		sub add_item(var text: const ref std::String, var icon: const ref std::String) -> ref ListItem {
+			return this->insert_item(m_items.size(), text, icon);
+		}
+		sub insert_item(var index: u32, var text: const ref std::String, var icon: const ref std::String) -> ref ListItem {
+			var p: std::Ptr<ListItem> = std::new<ListItem>();
+			p->text = text;
+			p->icon = icon;
+			var raw: ListItem* = p.release();
+			index = std::math::min(index, m_items.size());
+			m_items.insert(index, std::Ptr<ListItem>.new(raw));
+			if (m_current >= cast<i32>(index)) m_current++;
+			if (m_anchor >= cast<i32>(index)) m_anchor++;
+			this->items_changed();
+			return *raw;
+		}
+		sub remove_item(var index: u32) {
+			if (index >= m_items.size())
+				return;
+			var was: bool = m_items[index]->selected;
+			m_items.erase(index);
+			if (m_current > cast<i32>(index) or m_current >= cast<i32>(m_items.size())) m_current--;
+			if (m_anchor > cast<i32>(index) or m_anchor >= cast<i32>(m_items.size())) m_anchor--;
+			if (m_hover >= cast<i32>(m_items.size())) m_hover = -1;
+			this->items_changed();
+			if (was)
+				this->changed();
+		}
+		sub clear() {
+			m_items.clear();
+			m_current = -1;
+			m_anchor = -1;
+			m_hover = -1;
+			m_scroll = 0;
+			this->items_changed();
+		}
+		// The item from moved to be at to (the others close up).
+		sub move_item(var from: u32, var to: u32) {
+			var n: u32 = m_items.size();
+			if (from >= n or to >= n or from == to)
+				return;
+			var raw: ListItem* = m_items[from].release();
+			m_items.erase(from);
+			m_items.insert(to, std::Ptr<ListItem>.new(raw));
+			if (m_current == cast<i32>(from)) m_current = cast<i32>(to);
+			this->items_changed();
+		}
+		// The first item with that text (-1: none).
+		readonly sub find_item(var text: const ref std::String) -> i32 {
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i]->text == text)
+					return cast<i32>(i);
+			return -1;
+		}
+		// The items in the order of their text (people's order: without case, numbers by value).
+		sub sort_by_text(var ascending: bool = true) { this->sort_column(0, ascending); }
+		// Call after changing items' texts or icons (add_item and the others do it).
+		sub items_changed() {
+			if (m_current >= cast<i32>(m_items.size())) m_current = cast<i32>(m_items.size()) - 1;
+			this->request_layout();
+			this->invalidate();
+		}
+		// What it says when it has no items.
+		sub set_empty_text(var text: const ref std::String) { m_empty_text = text; this->invalidate(); }
+		// A border and the field's color around it (the default), or not (a file manager's).
+		sub set_framed(var framed: bool) { m_framed = framed; this->request_layout(); }
+
+		// ---- The selection ----
+		sub set_selection_mode(var mode: SelectionModes) {
+			m_selection = mode;
+			if (mode == SelectionModes.Single) {
+				var keep: i32 = m_current;
+				this->set_only(keep);
+			}
+		}
+		readonly inline sub selection_mode() -> SelectionModes { return m_selection; }
+		readonly inline sub current() -> i32 { return m_current; }
+		readonly sub is_selected(var index: u32) -> bool { return index < m_items.size() and m_items[index]->selected; }
+		readonly sub selected_count() -> u32 {
+			var n: u32 = 0;
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i]->selected)
+					n++;
+			return n;
+		}
+		// The selected items' indexes, in order.
+		readonly sub selection(var out: ref std::Vector<u32>) {
+			out.clear();
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i]->selected)
+					out.push(i);
+		}
+		// The first selected item (-1: none).
+		readonly sub first_selected() -> i32 {
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i]->selected)
+					return cast<i32>(i);
+			return -1;
+		}
+		// That item alone selected, the keys on it, seen (-1: none).
+		sub select(var index: i32) {
+			this->set_only(index);
+			this->reveal_item(index);
+		}
+		// One item in the selection or out of it (Multiple; Single: select()).
+		sub set_selected(var index: u32, var on: bool) {
+			if (index >= m_items.size())
+				return;
+			if (m_selection == SelectionModes.Single) {
+				this->set_only(on ? cast<i32>(index) : -1);
+				return;
+			}
+			if (m_items[index]->selected == on)
+				return;
+			m_items[index]->selected = on;
+			this->invalidate();
+			this->changed();
+		}
+		sub select_all() {
+			if (m_selection == SelectionModes.Single)
+				return;
+			var any: bool = false;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (not m_items[i]->selected)
+					any = true;
+				m_items[i]->selected = true;
+			}
+			this->invalidate();
+			if (any)
+				this->changed();
+		}
+		sub clear_selection() {
+			var any: bool = false;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (m_items[i]->selected)
+					any = true;
+				m_items[i]->selected = false;
+			}
+			this->invalidate();
+			if (any)
+				this->changed();
+		}
+		// The view scrolled so that the item shows.
+		sub reveal_item(var index: i32) {
+			if (index < 0 or index >= cast<i32>(m_items.size()))
+				return;
+			var r: Rect = this->item_rect(cast<u32>(index));
+			var vh: i32 = this->view().h;
+			var s: i32 = m_scroll;
+			if (r.bottom() > s + vh) s = r.bottom() - vh;
+			if (r.y < s) s = r.y;
+			this->scroll_to(s);
+		}
+		readonly inline sub scroll_y() -> i32 { return m_scroll; }
+		sub scroll_to(var y: i32) {
+			y = std::math::clamp(y, 0, std::math::max(this->content_height() - this->view().h, 0));
+			if (y == m_scroll)
+				return;
+			m_scroll = y;
+			m_vbar->set_value(y);
+			this->invalidate();
+		}
+		// The item at x, y (in the widget; -1: none).
+		readonly sub item_at(var x: i32, var y: i32) -> i32 {
+			var v: Rect = this->view();
+			if (not v.contains(x, y))
+				return -1;
+			return this->index_at(x - v.x + this->scroll_x(), y - v.y + m_scroll);
+		}
+
+		// ---- Drag and drop ----
+		// The selected items can be dragged (their paths as files, their texts as text): on_drag_done
+		// says what was done with them (drag_done_action(); Move: take them away).
+		sub set_drag_enabled(var on: bool) { m_drag_enabled = on; }
+		// Drags of these DragKinds can be dropped on it (0: none): on_drop's handler takes them
+		// (drop_data(), drop_index(), drop_on_item(), drop_action()).
+		sub set_drop_kinds(var kinds: u32) { m_drop_kinds = kinds; }
+		// Drops go on the item under the pointer (a folder), not between items.
+		sub set_drop_on_items(var on: bool) { m_drop_on_items = on; }
+		readonly inline sub drop_data() -> const ref DragData { return m_drop_data; }
+		// Where it was dropped: the item (drop_on_item()) or the place before it (count(): at the end).
+		readonly inline sub drop_index() -> i32 { return m_drop_index; }
+		readonly inline sub drop_on_item() -> bool { return m_drop_on; }
+		readonly inline sub drop_action() -> u32 { return m_drop_action; }
+		// Was the drop from this list (reordering)?
+		readonly sub drop_from_self() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->drag_source() == this;
+		}
+		readonly inline sub drag_done_action() -> u32 { return m_done_action; }
+		template(T) { sub on_drop(var target: ref T, var handler: sub(ref T)) { m_on_drop.set(target, handler); } }
+		template(T) { sub on_drop(var target: ref T, var handler: sub(T*)) { m_on_drop.set(target, handler); } }
+		template(T) { sub on_drag_done(var target: ref T, var handler: sub(ref T)) { m_on_drag_done.set(target, handler); } }
+		template(T) { sub on_drag_done(var target: ref T, var handler: sub(T*)) { m_on_drag_done.set(target, handler); } }
+		// What a drag of the selection carries (a kind of list can say otherwise).
+		virt sub make_drag(var out: ref DragData) {
+			var n: u32 = 0;
+			var first: i32 = -1;
+			var text: std::String;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				var it: const ListItem* = m_items[i].get();
+				if (not it->selected)
+					continue;
+				if (first < 0)
+					first = cast<i32>(i);
+				if (n > 0)
+					text.addChar('\n');
+				if (it->path.empty())
+					text.add(it->text);
+				else
+					text.add(it->path);
+				if (not it->path.empty())
+					out.add_file(it->path);
+				n++;
+			}
+			out.set_text(text);
+			if (first >= 0) {
+				out.icon = m_items[cast<u32>(first)]->icon;
+				if (n == 1)
+					out.label = m_items[cast<u32>(first)]->text;
+				else
+					out.label.add(n).add(" items");
+			}
+		}
+
+		// ---- What a kind of list says ----
+		// Where item index is, in the items' pixels (0, 0: the first's corner; the view scrolls over them).
+		virt readonly sub item_rect(var index: u32) -> Rect { return Rect.new(); }
+		virt readonly sub content_height() -> i32 { return 0; }
+		// The item at x, y of the items' pixels (-1: none).
+		virt readonly sub index_at(var x: i32, var y: i32) -> i32 { return -1; }
+		// Draws item index in r (the widget's pixels).
+		virt sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) { }
+		// Where an arrow key goes from index (Up, Down, Left, Right).
+		virt readonly sub step(var index: i32, var code: u32) -> i32 {
+			if (code == std::data::KeyCodes.UpArrow) return index - 1;
+			if (code == std::data::KeyCodes.DownArrow) return index + 1;
+			return index;
+		}
+		// Pixels above the view that aren't items (DetailsList's headers).
+		virt readonly sub header_height() -> i32 { return 0; }
+		virt readonly sub scroll_x() -> i32 { return 0; }
+		// Draws what is above the items (the headers): p's 0, 0 is the widget's corner.
+		virt sub draw_header(var p: ref gfx::Painter, var t: const ref Theme) { }
+		// Pixels at the bottom of the view that a bar across takes.
+		virt readonly sub hbar_room() -> i32 { return 0; }
+
+		// ---- Widget ----
+		override sub child_count() -> u32 { return 1; }
+		override sub child(var i: u32) -> Widget* { return m_vbar.get(); }
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 { return 200; }
+		override sub preferred_height() -> i32 { return 160; }
+		override sub layout() {
+			var v: Rect = this->view_with_bar();
+			v.h = std::math::max(v.h - this->hbar_room(), 0);
+			var bar: i32 = theme().scroll_bar_width;
+			var total: i32 = this->content_height();
+			m_scroll = std::math::clamp(m_scroll, 0, std::math::max(total - v.h, 0));
+			m_vbar->m_visible = total > v.h;
+			m_vbar->set_range(total, v.h);
+			m_vbar->set_value(m_scroll);
+			m_vbar->set_step(theme().row_height * 3);
+			m_vbar->set_area(Rect.new(m_area.x + v.right() - bar, m_area.y + v.y, bar, v.h));
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var focused: bool = this->has_focus();
+			if (m_framed)
+				p.round_frame(0, 0, w, h, t.field_radius, focused and this->is_enabled() ? t.accent : t.field_border, t.field);
+			this->draw_header(p, t);
+			var v: Rect = this->view();
+			if (p.push_area(v.x, v.y, v.w, v.h)) {
+				// (only the items in the clip: the part drawn again)
+				var top: i32 = p.clip_y() - p.origin_y() + m_scroll;
+				var bottom: i32 = top + p.clip_h();
+				var sx: i32 = this->scroll_x();
+				for (var i: u32 = 0; i < m_items.size(); i++) {
+					var r: Rect = this->item_rect(i);
+					if (r.bottom() <= top or r.y >= bottom)
+						continue;
+					r.x -= sx;
+					r.y -= m_scroll;
+					this->draw_item(p, t, i, r);
+				}
+				if (m_items.empty() and not m_empty_text.empty()) {
+					ref f = font();
+					var tw: i32 = cast<i32>(f.width(m_empty_text));
+					p.text(f, (v.w - tw) / 2, 16, m_empty_text, t.dim_text);
+				}
+				this->draw_drop_place(p, t);
+				if (m_band) {
+					var bx: i32 = std::math::min(m_band_x0, m_band_x1) - sx;
+					var by: i32 = std::math::min(m_band_y0, m_band_y1) - m_scroll;
+					var bw: i32 = std::math::abs(m_band_x1 - m_band_x0);
+					var bh: i32 = std::math::abs(m_band_y1 - m_band_y0);
+					p.blend(true).fill_rect(bx, by, bw, bh, __internal::dim(t.selection)).rect(bx, by, bw, bh, t.accent).blend(false);
+				}
+			}
+			p.pop_area();
+			if (this->shows_focus())
+				__internal::focus_ring(p, t, 0, 0, w, h, t.field_radius);
+		}
+		override sub on_focus(var focused: bool) {
+			if (focused and m_current < 0 and not m_items.empty())
+				m_current = this->first_selected();
+			this->invalidate();
+		}
+		override sub on_hover(var hovered: bool) {
+			if (not hovered and m_hover >= 0) {
+				m_hover = -1;
+				this->invalidate();
+			}
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel) {
+				var before: i32 = m_scroll;
+				this->scroll_to(m_scroll - e.steps * theme().row_height * 3);
+				return m_scroll != before;
+			}
+			if (e.kind == MouseKinds.Moved) {
+				var at: i32 = this->item_at(e.x, e.y);
+				if (at != m_hover) {
+					m_hover = at;
+					this->invalidate();
+				}
+				return false;
+			}
+			var v: Rect = this->view();
+			if (e.kind == MouseKinds.Pressed) {
+				var at: i32 = this->item_at(e.x, e.y);
+				var ctrl: bool = e.has(std::KeyModifiers.Ctrl) and m_selection == SelectionModes.Multiple;
+				var shift: bool = e.has(std::KeyModifiers.Shift) and m_selection == SelectionModes.Multiple;
+				if (e.button == std::MouseButtons.Right) {
+					// (the item under it, for its context menu)
+					if (at >= 0 and not m_items[cast<u32>(at)]->selected)
+						this->set_only(at);
+					else if (at >= 0)
+						this->set_current(at);
+					return true;
+				}
+				if (e.button != std::MouseButtons.Left)
+					return false;
+				m_press = at;
+				m_press_x = e.x;
+				m_press_y = e.y;
+				m_press_alone = false;
+				if (at >= 0) {
+					if (ctrl) {
+						m_items[cast<u32>(at)]->selected = not m_items[cast<u32>(at)]->selected;
+						m_anchor = at;
+						this->set_current(at);
+						this->changed();
+					}
+					else if (shift)
+						this->select_range(m_anchor < 0 ? at : m_anchor, at);
+					else if (m_items[cast<u32>(at)]->selected and this->selected_count() > 1) {
+						m_press_alone = true;			// (it may be a drag of them all)
+						this->set_current(at);
+					}
+					else
+						this->set_only(at);
+					this->invalidate();
+					if (e.clicks == 2 and not ctrl and not shift)
+						this->activated();
+					return true;
+				}
+				if (not ctrl and not shift)
+					this->clear_selection();
+				if (m_selection == SelectionModes.Multiple) {
+					m_band = true;
+					m_band_x0 = e.x - v.x + this->scroll_x();
+					m_band_y0 = e.y - v.y + m_scroll;
+					m_band_x1 = m_band_x0;
+					m_band_y1 = m_band_y0;
+					m_band_base.clear();
+					for (var i: u32 = 0; i < m_items.size(); i++)
+						m_band_base.push(m_items[i]->selected);
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged) {
+				if (m_band) {
+					// (past the view's edge: it scrolls)
+					if (e.y < v.y) this->scroll_to(m_scroll - 12);
+					else if (e.y > v.bottom()) this->scroll_to(m_scroll + 12);
+					m_band_x1 = e.x - v.x + this->scroll_x();
+					m_band_y1 = e.y - v.y + m_scroll;
+					this->band_select();
+					return true;
+				}
+				if (m_press >= 0 and m_drag_enabled and (std::math::abs(e.x - m_press_x) > DragThreshold or std::math::abs(e.y - m_press_y) > DragThreshold)) {
+					m_press = -1;
+					m_press_alone = false;
+					var d: DragData;
+					this->make_drag(d);
+					if (d.kinds != 0)
+						this->start_drag(d);
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				if (m_press_alone and m_press >= 0)
+					this->set_only(m_press);
+				m_press = -1;
+				m_press_alone = false;
+				if (m_band) {
+					m_band = false;
+					this->invalidate();
+				}
+				return true;
+			}
+			return false;
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var n: i32 = cast<i32>(m_items.size());
+			var multiple: bool = m_selection == SelectionModes.Multiple;
+			if (e.is_ctrl('a') and multiple) {
+				this->select_all();
+				return true;
+			}
+			if (n == 0)
+				return false;
+			var to: i32 = m_current;
+			var page: i32 = std::math::max(this->view().h / std::math::max(theme().row_height, 1) - 1, 1);
+			switch (e.code) {
+				is std::data::KeyCodes.UpArrow or std::data::KeyCodes.DownArrow or std::data::KeyCodes.LeftArrow or std::data::KeyCodes.RightArrow {
+					to = m_current < 0 ? 0 : this->step(m_current, e.code);
+				}
+				is std::data::KeyCodes.Home { to = 0; }
+				is std::data::KeyCodes.End { to = n - 1; }
+				is std::data::KeyCodes.PageUp { to = m_current - page; }
+				is std::data::KeyCodes.PageDown { to = m_current + page; }
+				is std::data::KeyCodes.Spacebar {
+					if (m_current < 0)
+						return true;
+					if (e.ctrl() and multiple)
+						this->set_selected(cast<u32>(m_current), not m_items[cast<u32>(m_current)]->selected);
+					else
+						this->set_only(m_current);
+					return true;
+				}
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (m_current < 0)
+						return false;
+					this->activated();
+					return true;
+				}
+				else { return false; }
+			}
+			to = std::math::clamp(to, 0, n - 1);
+			if (e.shift() and multiple)
+				this->select_range(m_anchor < 0 ? to : m_anchor, to);
+			else if (e.ctrl() and multiple)
+				this->set_current(to);			// (moves without selecting: Ctrl+Space does)
+			else
+				this->set_only(to);
+			this->reveal_item(to);
+			return true;
+		}
+		// A letter: the next item that starts with what was typed (letters typed close together
+		// make a word).
+		override sub on_text(var c: u32) -> bool {
+			if (c <= 32 or c > 0xFF or m_items.empty())
+				return false;
+			var now: u32 = std::time::millis();
+			if (now - m_find_at > 900)
+				m_find.clear();
+			m_find_at = now;
+			m_find.addChar(__internal::lower(cast<u8>(c)));
+			var n: u32 = m_items.size();
+			// (the same letter again: the next one with it)
+			var start: u32 = m_current < 0 ? 0u : cast<u32>(m_current);
+			if (m_find.len() == 1)
+				start++;
+			for (var k: u32 = 0; k < n; k++) {
+				var i: u32 = (start + k) % n;
+				if (this->starts_with(m_items[i]->text, m_find)) {
+					this->select(cast<i32>(i));
+					return true;
+				}
+			}
+			return true;
+		}
+		override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+			if ((d.kinds & m_drop_kinds) == 0 or not m_on_drop.is_set())
+				return 0;
+			var v: Rect = this->view();
+			// (near the top or the bottom: it scrolls)
+			if (y < v.y + 12) this->scroll_to(m_scroll - 8);
+			else if (y > v.bottom() - 12) this->scroll_to(m_scroll + 8);
+			var index: i32 = -1;
+			var on: bool = false;
+			this->drop_place(x, y, index, on);
+			if (index != m_drop_index or on != m_drop_on) {
+				m_drop_index = index;
+				m_drop_on = on;
+				this->invalidate();
+			}
+			return drag_action(d.actions, modifiers, this->drop_from_self() ? DragActions.Move : DragActions.Copy);
+		}
+		override sub drag_leave() {
+			if (m_drop_index >= 0) {
+				m_drop_index = -1;
+				this->invalidate();
+			}
+		}
+		override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool {
+			var index: i32 = -1;
+			var on: bool = false;
+			this->drop_place(x, y, index, on);
+			m_drop_data = d;
+			m_drop_action = action;
+			m_drop_index = index;
+			m_drop_on = on;
+			m_on_drop.call();
+			m_drop_index = -1;
+			this->invalidate();
+			return true;
+		}
+		override sub drag_done(var action: u32) {
+			m_done_action = action;
+			m_on_drag_done.call();
+		}
+
+		// ---- Inside ----
+		// Where the items show (the widget's pixels), and with room for the bar.
+		prot readonly sub view_with_bar() -> Rect {
+			var in: i32 = m_framed ? 1 : 0;
+			var top: i32 = this->header_height();
+			return Rect.new(in, in + top, std::math::max(m_area.w - 2 * in, 0), std::math::max(m_area.h - 2 * in - top, 0));
+		}
+		prot readonly sub view() -> Rect {
+			var v: Rect = this->view_with_bar();
+			if (m_vbar->m_visible)
+				v.w = std::math::max(v.w - theme().scroll_bar_width, 0);
+			v.h = std::math::max(v.h - this->hbar_room(), 0);
+			return v;
+		}
+		prot sub set_current(var index: i32) {
+			if (index != m_current) {
+				m_current = index;
+				this->invalidate();
+			}
+		}
+		// index alone selected (-1: none), the keys there, Shift's start there.
+		prot sub set_only(var index: i32) {
+			var any: bool = false;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				var want: bool = cast<i32>(i) == index;
+				if (m_items[i]->selected != want) {
+					m_items[i]->selected = want;
+					any = true;
+				}
+			}
+			m_current = index;
+			m_anchor = index;
+			this->invalidate();
+			if (any)
+				this->changed();
+		}
+		prot sub select_range(var from: i32, var to: i32) {
+			var lo: i32 = std::math::min(from, to);
+			var hi: i32 = std::math::max(from, to);
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				m_items[i]->selected = cast<i32>(i) >= lo and cast<i32>(i) <= hi;
+			m_anchor = from;
+			m_current = to;
+			this->invalidate();
+			this->changed();
+		}
+		priv sub band_select() {
+			var band: Rect = Rect.new(std::math::min(m_band_x0, m_band_x1), std::math::min(m_band_y0, m_band_y1),
+				std::math::abs(m_band_x1 - m_band_x0) + 1, std::math::abs(m_band_y1 - m_band_y0) + 1);
+			var any: bool = false;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				var in: bool = not this->item_rect(i).common(band).is_empty();
+				var base: bool = i < m_band_base.size() and m_band_base[i];
+				var want: bool = in != base;
+				if (m_items[i]->selected != want) {
+					m_items[i]->selected = want;
+					any = true;
+				}
+			}
+			this->invalidate();
+			if (any)
+				this->changed();
+		}
+		priv sub bar_moved() {
+			m_scroll = m_vbar->value();
+			this->invalidate();
+		}
+		priv readonly sub starts_with(var text: const ref std::String, var prefix: const ref std::String) -> bool {
+			if (text.len() < prefix.len())
+				return false;
+			for (var i: u32 = 0; i < prefix.len(); i++)
+				if (__internal::lower(text[i]) != prefix[i])
+					return false;
+			return true;
+		}
+		// Where a drop at x, y (the widget's pixels) goes: on an item, or the gap before one.
+		prot readonly sub drop_place(var x: i32, var y: i32, var out_index: ref i32, var out_on: ref bool) {
+			var v: Rect = this->view();
+			var cx: i32 = x - v.x + this->scroll_x();
+			var cy: i32 = y - v.y + m_scroll;
+			var at: i32 = this->index_at(cx, cy);
+			if (m_drop_on_items) {
+				out_index = at;
+				out_on = at >= 0;
+				if (at < 0)
+					out_index = cast<i32>(m_items.size());
+				return;
+			}
+			out_on = false;
+			if (at < 0) {
+				out_index = cast<i32>(m_items.size());
+				return;
+			}
+			var r: Rect = this->item_rect(cast<u32>(at));
+			// (the half it is in: before this item or after it)
+			var after: bool = r.w > r.h * 2 ? cy >= r.y + r.h / 2 : cx >= r.x + r.w / 2;
+			out_index = after ? at + 1 : at;
+		}
+		// Where a drag would go: the item under it outlined, or a line in the gap.
+		priv sub draw_drop_place(var p: ref gfx::Painter, var t: const ref Theme) {
+			if (m_drop_index < 0)
+				return;
+			var sx: i32 = this->scroll_x();
+			if (m_drop_on) {
+				var r: Rect = this->item_rect(cast<u32>(m_drop_index));
+				p.blend(true).round_rect(r.x - sx + 1, r.y - m_scroll + 1, r.w - 2, r.h - 2, t.control_radius, t.accent, 2).blend(false);
+				return;
+			}
+			var n: i32 = cast<i32>(m_items.size());
+			if (n == 0) {
+				var v: Rect = this->view();
+				p.fill_rect(4, 2, v.w - 8, 2, t.accent);
+				return;
+			}
+			var last: bool = m_drop_index >= n;
+			var r: Rect = this->item_rect(cast<u32>(last ? n - 1 : m_drop_index));
+			var vertical: bool = r.w <= r.h * 2;				// (a grid: a line up and down)
+			if (vertical) {
+				var x: i32 = (last ? r.right() : r.x) - sx;
+				p.fill_rect(x - 1, r.y - m_scroll + 2, 2, r.h - 4, t.accent);
+			}
+			else {
+				var y: i32 = (last ? r.bottom() : r.y) - m_scroll;
+				p.fill_rect(r.x - sx + 4, y - 1, r.w - 8, 2, t.accent);
+				p.fill_circle(r.x - sx + 4, y, 3, t.accent);
+			}
+		}
+		prot sub sort_column(var column: i32, var ascending: bool) {
+			var raws: std::Vector<ListItem*>;
+			var current: ListItem* = m_current >= 0 ? m_items[cast<u32>(m_current)].get() : null;
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				raws.push(m_items[i].release());
+			m_items.clear();
+			__internal::sort_items(raws, column, ascending);
+			m_current = -1;
+			for (var i: u32 = 0; i < raws.size(); i++) {
+				if (raws[i] == current)
+					m_current = cast<i32>(i);
+				m_items.push(std::Ptr<ListItem>.new(raws[i]));
+			}
+			m_anchor = m_current;
+			this->items_changed();
+		}
+		// The selected look behind an item: the accent (dimmer without the keyboard), or the hover's.
+		prot sub draw_selection(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) {
+			var it: const ListItem* = m_items[index].get();
+			var focused: bool = this->has_focus();
+			if (it->selected)
+				p.blend(true).fill_round_rect(r.x + 2, r.y + 1, r.w - 4, r.h - 2, t.control_radius, focused ? t.selection : __internal::dim(t.selection)).blend(false);
+			else if (cast<i32>(index) == m_hover)
+				p.blend(true).fill_round_rect(r.x + 2, r.y + 1, r.w - 4, r.h - 2, t.control_radius, __internal::dim(t.control_hover)).blend(false);
+			if (cast<i32>(index) == m_current and focused and (m_selection == SelectionModes.Multiple or not it->selected))
+				p.blend(true).round_rect(r.x + 2, r.y + 1, r.w - 4, r.h - 2, t.control_radius, __internal::dim(t.accent), 1).blend(false);
+		}
+		prot readonly sub item_color(var index: u32, var t: const ref Theme) -> u32 {
+			var it: const ListItem* = m_items[index].get();
+			if (not this->is_enabled())
+				return t.disabled_text;
+			return it->dim ? t.dim_text : t.text;
+		}
+	};
+
+	// Items in rows (an icon, the text), or as large icons in a grid (ListModes.Icons).
+	class ListView ex ItemView {
+		prot var m_mode: ListModes = ListModes.List;
+		prot var m_cell_width: i32 = 96;			// Icons: a cell's width and height
+		prot var m_cell_height: i32 = 86;
+
+		sub new() { }
+		sub set_mode(var mode: ListModes) {
+			m_mode = mode;
+			this->request_layout();
+			this->invalidate();
+			this->reveal_item(m_current);
+		}
+		readonly inline sub mode() -> ListModes { return m_mode; }
+		// Icons: a cell's size (96 x 86: a 48 pixel icon, two lines of text).
+		sub set_cell_size(var width: i32, var height: i32) { m_cell_width = std::math::max(width, 32); m_cell_height = std::math::max(height, 32); this->request_layout(); }
+
+		override readonly sub item_rect(var index: u32) -> Rect {
+			if (m_mode == ListModes.List) {
+				var rh: i32 = theme().row_height;
+				return Rect.new(0, cast<i32>(index) * rh, this->view().w, rh);
+			}
+			var cols: i32 = this->columns();
+			var cw: i32 = this->cell_w(cols);
+			return Rect.new((cast<i32>(index) % cols) * cw, (cast<i32>(index) / cols) * m_cell_height, cw, m_cell_height);
+		}
+		override readonly sub content_height() -> i32 {
+			var n: i32 = cast<i32>(m_items.size());
+			if (m_mode == ListModes.List)
+				return n * theme().row_height;
+			var cols: i32 = this->columns_for(this->view_with_bar().w - theme().scroll_bar_width);
+			return ((n + cols - 1) / cols) * m_cell_height;
+		}
+		override readonly sub index_at(var x: i32, var y: i32) -> i32 {
+			if (y < 0 or x < 0)
+				return -1;
+			var i: i32 = -1;
+			if (m_mode == ListModes.List)
+				i = y / theme().row_height;
+			else {
+				var cols: i32 = this->columns();
+				var col: i32 = x / this->cell_w(cols);
+				if (col >= cols)
+					return -1;
+				i = (y / m_cell_height) * cols + col;
+			}
+			return i < cast<i32>(m_items.size()) ? i : -1;
+		}
+		override readonly sub step(var index: i32, var code: u32) -> i32 {
+			if (m_mode == ListModes.List)
+				return ItemView::step(index, code);
+			var cols: i32 = this->columns();
+			if (code == std::data::KeyCodes.LeftArrow) return index - 1;
+			if (code == std::data::KeyCodes.RightArrow) return index + 1;
+			if (code == std::data::KeyCodes.UpArrow) return index - cols >= 0 ? index - cols : index;
+			if (code == std::data::KeyCodes.DownArrow) return index + cols < cast<i32>(m_items.size()) ? index + cols : index;
+			return index;
+		}
+		override sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) {
+			var it: const ListItem* = m_items[index].get();
+			var color: u32 = this->item_color(index, t);
+			ref f = font();
+			if (m_mode == ListModes.List) {
+				this->draw_selection(p, t, index, r);
+				var x: i32 = r.x + 8;
+				if (not it->icon.empty()) {
+					__internal::draw_icon(p, it->icon, x, r.y + (r.h - 16) / 2, 16, color);
+					x += 22;
+				}
+				p.text(f, x, r.y + __internal::text_top(r.h), __internal::elide(f, it->text, r.right() - x - 6), color);
+				return;
+			}
+			// A large icon, and the text under it (two lines at most).
+			var icon: i32 = 40;
+			var back: Rect = Rect.new(r.x + 4, r.y + 2, r.w - 8, r.h - 4);
+			this->draw_selection(p, t, index, back);
+			__internal::draw_icon(p, it->icon, r.x + (r.w - icon) / 2, r.y + 6, icon, color);
+			var lines: std::Vector<std::String>;
+			this->wrap2(it->text, r.w - 12, lines);
+			var lh: i32 = cast<i32>(f.line_height());
+			for (var i: u32 = 0; i < lines.size(); i++) {
+				var tw: i32 = cast<i32>(f.width(lines[i]));
+				p.text(f, r.x + (r.w - tw) / 2, r.y + icon + 10 + cast<i32>(i) * lh, lines[i], color);
+			}
+		}
+
+		// ---- Inside ----
+		priv readonly sub columns_for(var width: i32) -> i32 { return std::math::max(width / m_cell_width, 1); }
+		priv readonly sub columns() -> i32 { return this->columns_for(this->view().w); }
+		priv readonly sub cell_w(var cols: i32) -> i32 { return std::math::max(this->view().w / cols, m_cell_width); }
+		// text in one or two lines of width (the second cut with "...").
+		priv readonly sub wrap2(var text: const ref std::String, var width: i32, var out: ref std::Vector<std::String>) {
+			ref f = font();
+			out.clear();
+			if (cast<i32>(f.width(text)) <= width) {
+				out.push(text);
+				return;
+			}
+			var fit: u32 = f.fit(text, cast<u32>(std::math::max(width, 1)));
+			// (the break after a space or a '-', '_', '.' when there is one)
+			var cut: u32 = fit;
+			while (cut > 0 and text[cut - 1] != ' ' and text[cut - 1] != '-' and text[cut - 1] != '_' and text[cut - 1] != '.')
+				cut--;
+			if (cut == 0)
+				cut = std::math::max(fit, 1u);
+			out.push(text.new_substr(0, cast<i32>(cut)));
+			var rest: std::String = text.new_substr(cut);
+			out.push(__internal::elide(f, rest, width));
+		}
+	};
+
+	// A DetailsList's column: its header, width, where its texts go.
+	struct Column {
+		var title: std::String;
+		var width: i32 = 100;
+		var align: Align = Align.Start;			// Start, or End (numbers, sizes)
+	};
+
+	// Items in rows of columns: the first column the item's icon and text, the others its cells. A
+	// click on a header sorts by it (again: the other way; on_sort's handler sorts, else by the texts);
+	// a header's edge dragged sizes its column. A bar across when the columns are wider than it.
+	class DetailsList ex ItemView {
+		prot var m_columns: std::Vector<Column>;
+		prot var m_sort: i32 = -1;					// the column it's sorted by (-1: none)
+		prot var m_ascending: bool = true;
+		prot var m_sortable: bool = true;
+		prot var m_sx: i32 = 0;						// pixels of the columns left of the view
+		prot var m_hbar: std::Ptr<ScrollBar>;
+		prot var m_hover_header: i32 = -1;
+		prot var m_resizing: i32 = -1;				// the column whose edge is dragged
+		prot var m_resize_from: i32 = 0;
+		prot var m_resize_width: i32 = 0;
+		prot var m_pressed_header: i32 = -1;
+		prot var m_on_sort: Handler;
+
+		sub new() {
+			m_hbar = std::new<ScrollBar>(Orientation.Horizontal);
+			m_hbar->m_parent = this;
+			m_hbar->on_change(*this, DetailsList::hbar_moved);
+		}
+		// A column at the end: its header, width (pixels), where its texts go. Its index.
+		sub add_column(var title: const ref std::String, var width: i32 = 120, var align: Align = Align.Start) -> u32 {
+			var c: Column;
+			c.title = title;
+			c.width = std::math::max(width, 24);
+			c.align = align;
+			m_columns.push(c);
+			this->request_layout();
+			return m_columns.size() - 1;
+		}
+		readonly inline sub column_count() -> u32 { return m_columns.size(); }
+		readonly inline sub column_width(var index: u32) -> i32 { return index < m_columns.size() ? m_columns[index].width : 0; }
+		sub set_column_width(var index: u32, var width: i32) {
+			if (index >= m_columns.size())
+				return;
+			m_columns[index].width = std::math::max(width, 24);
+			this->request_layout();
+			this->invalidate();
+		}
+		// The headers can be clicked to sort (the default), or not.
+		sub set_sortable(var on: bool) { m_sortable = on; }
+		// Sorted by that column (-1: not sorted; the items stay as they are). on_sort's handler
+		// sorts them if it's set, else they are sorted by that column's texts.
+		sub sort_by(var column: i32, var ascending: bool = true) {
+			m_sort = column;
+			m_ascending = ascending;
+			if (column >= 0) {
+				if (m_on_sort.is_set())
+					m_on_sort.call();
+				else
+					this->sort_column(column, ascending);
+			}
+			this->invalidate();
+		}
+		readonly inline sub sort_column_index() -> i32 { return m_sort; }
+		readonly inline sub sort_ascending() -> bool { return m_ascending; }
+		// The headers' clicks sort with the program's order (sort_column_index(), sort_ascending()):
+		// it moves the items (move_item, or clear and add again).
+		template(T) { sub on_sort(var target: ref T, var handler: sub(ref T)) { m_on_sort.set(target, handler); } }
+		template(T) { sub on_sort(var target: ref T, var handler: sub(T*)) { m_on_sort.set(target, handler); } }
+
+		override sub child_count() -> u32 { return 2; }
+		override sub child(var i: u32) -> Widget* {
+			if (i == 0)
+				return m_vbar.get();
+			return m_hbar.get();
+		}
+		override readonly sub header_height() -> i32 { return theme().control_height; }
+		override readonly sub scroll_x() -> i32 { return m_sx; }
+		override readonly sub item_rect(var index: u32) -> Rect {
+			var rh: i32 = theme().row_height;
+			return Rect.new(0, cast<i32>(index) * rh, std::math::max(this->total_width(), this->view().w), rh);
+		}
+		override readonly sub content_height() -> i32 { return cast<i32>(m_items.size()) * theme().row_height; }
+		override readonly sub index_at(var x: i32, var y: i32) -> i32 {
+			if (y < 0)
+				return -1;
+			var i: i32 = y / theme().row_height;
+			return i < cast<i32>(m_items.size()) ? i : -1;
+		}
+		override sub layout() {
+			// (the bar across takes a row's room at the bottom when the columns are wider)
+			var bar: i32 = theme().scroll_bar_width;
+			var v: Rect = this->view_with_bar();
+			var wide: bool = this->total_width() > v.w - (this->content_height() > v.h ? bar : 0);
+			m_hbar->m_visible = wide;
+			ItemView::layout();
+			v = this->view();
+			m_sx = std::math::clamp(m_sx, 0, std::math::max(this->total_width() - v.w, 0));
+			m_hbar->set_range(this->total_width(), v.w);
+			m_hbar->set_value(m_sx);
+			m_hbar->set_area(Rect.new(m_area.x + v.x, m_area.y + v.bottom(), v.w, bar));
+		}
+		override sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) {
+			var it: const ListItem* = m_items[index].get();
+			var color: u32 = this->item_color(index, t);
+			this->draw_selection(p, t, index, r);
+			ref f = font();
+			var x: i32 = r.x;
+			var ty: i32 = r.y + __internal::text_top(r.h);
+			for (var c: u32 = 0; c < m_columns.size(); c++) {
+				var cw: i32 = m_columns[c].width;
+				var left: i32 = x + 8;
+				var room: i32 = cw - 16;
+				if (c == 0 and not it->icon.empty()) {
+					__internal::draw_icon(p, it->icon, left, r.y + (r.h - 16) / 2, 16, color);
+					left += 22;
+					room -= 22;
+				}
+				var text: const ref std::String = __internal::column_text(it, cast<i32>(c));
+				if (room > 4 and not text.empty()) {
+					var shown: std::String = __internal::elide(f, text, room);
+					var tx: i32 = left;
+					if (m_columns[c].align == Align.End)
+						tx = left + room - cast<i32>(f.width(shown));
+					p.text(f, tx, ty, shown, c == 0 ? color : (it->dim or not this->is_enabled() ? color : t.dim_text));
+				}
+				x += cw;
+			}
+		}
+		override sub draw_header(var p: ref gfx::Painter, var t: const ref Theme) {
+			var in: i32 = m_framed ? 1 : 0;
+			var hh: i32 = this->header_height();
+			var v: Rect = this->view_with_bar();
+			if (not p.push_area(in, in, v.w, hh)) {
+				p.pop_area();
+				return;
+			}
+			p.fill_rect(0, 0, v.w, hh, t.panel);
+			p.fill_rect(0, hh - 1, v.w, 1, t.separator);
+			ref f = font();
+			var x: i32 = -m_sx;
+			for (var c: u32 = 0; c < m_columns.size(); c++) {
+				var col: const ref Column = m_columns[c];
+				if (cast<i32>(c) == m_pressed_header)
+					p.fill_rect(x, 0, col.width, hh - 1, t.control_pressed);
+				else if (cast<i32>(c) == m_hover_header and m_sortable)
+					p.fill_rect(x, 0, col.width, hh - 1, t.control_hover);
+				var room: i32 = col.width - 16 - (cast<i32>(c) == m_sort ? 14 : 0);
+				var title: std::String = __internal::elide(f, col.title, room);
+				var tx: i32 = x + 8;
+				if (col.align == Align.End)
+					tx = x + col.width - 8 - cast<i32>(f.width(title)) - (cast<i32>(c) == m_sort ? 14 : 0);
+				p.text(f, tx, __internal::text_top(hh), title, cast<i32>(c) == m_sort ? t.text : t.dim_text);
+				if (cast<i32>(c) == m_sort) {
+					// (a chevron: up ascending, down descending)
+					var cx: i32 = col.align == Align.End ? x + col.width - 14 : tx + cast<i32>(f.width(title)) + 8;
+					var cy: i32 = hh / 2;
+					var d: i32 = m_ascending ? -1 : 1;
+					p.blend(true).line(cx - 3, cy - d * 1, cx, cy + d * 2, t.dim_text, 2).line(cx, cy + d * 2, cx + 3, cy - d * 1, t.dim_text, 2).blend(false);
+				}
+				p.fill_rect(x + col.width - 1, 5, 1, hh - 10, t.separator);
+				x += col.width;
+			}
+			p.pop_area();
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var in: i32 = m_framed ? 1 : 0;
+			var hh: i32 = this->header_height();
+			var on_header: bool = e.y >= in and e.y < in + hh;
+			if (m_resizing >= 0) {
+				if (e.kind == MouseKinds.Dragged) {
+					this->set_column_width(cast<u32>(m_resizing), m_resize_width + e.x - m_resize_from);
+					return true;
+				}
+				if (e.kind == MouseKinds.Released) {
+					m_resizing = -1;
+					return true;
+				}
+			}
+			if (m_pressed_header >= 0) {
+				if (e.kind == MouseKinds.Released) {
+					var c: i32 = m_pressed_header;
+					m_pressed_header = -1;
+					this->invalidate();
+					if (this->header_at(e.x) == c and on_header)
+						this->sort_by(c, m_sort == c ? not m_ascending : true);
+					return true;
+				}
+				if (e.kind == MouseKinds.Dragged)
+					return true;
+			}
+			if (e.kind == MouseKinds.Moved) {
+				var h: i32 = on_header ? this->header_at(e.x) : -1;
+				if (h != m_hover_header) {
+					m_hover_header = h;
+					this->invalidate();
+				}
+				if (on_header) {
+					if (m_hover >= 0) {
+						m_hover = -1;
+						this->invalidate();
+					}
+					return false;
+				}
+			}
+			if (e.kind == MouseKinds.Pressed and on_header) {
+				if (e.button != std::MouseButtons.Left)
+					return true;
+				var edge: i32 = this->edge_at(e.x);
+				if (edge >= 0) {
+					m_resizing = edge;
+					m_resize_from = e.x;
+					m_resize_width = m_columns[cast<u32>(edge)].width;
+					return true;
+				}
+				var h: i32 = this->header_at(e.x);
+				if (h >= 0 and m_sortable) {
+					m_pressed_header = h;
+					this->invalidate();
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Wheel and e.has(std::KeyModifiers.Shift)) {
+				var before: i32 = m_sx;
+				this->scroll_x_to(m_sx - e.steps * 40);
+				return m_sx != before;
+			}
+			return ItemView::on_mouse(e);
+		}
+		override sub on_hover(var hovered: bool) {
+			if (not hovered and m_hover_header >= 0) {
+				m_hover_header = -1;
+				this->invalidate();
+			}
+			ItemView::on_hover(hovered);
+		}
+		sub scroll_x_to(var x: i32) {
+			x = std::math::clamp(x, 0, std::math::max(this->total_width() - this->view().w, 0));
+			if (x == m_sx)
+				return;
+			m_sx = x;
+			m_hbar->set_value(x);
+			this->invalidate();
+		}
+
+		// ---- Inside ----
+		priv readonly sub total_width() -> i32 {
+			var w: i32 = 0;
+			for (var c: u32 = 0; c < m_columns.size(); c++)
+				w += m_columns[c].width;
+			return w;
+		}
+		// The header at x (the widget's pixels; -1: none).
+		priv readonly sub header_at(var x: i32) -> i32 {
+			var cx: i32 = (m_framed ? 1 : 0) - m_sx;
+			for (var c: u32 = 0; c < m_columns.size(); c++) {
+				if (x >= cx and x < cx + m_columns[c].width)
+					return cast<i32>(c);
+				cx += m_columns[c].width;
+			}
+			return -1;
+		}
+		// The column whose right edge is near x (-1: none).
+		priv readonly sub edge_at(var x: i32) -> i32 {
+			var cx: i32 = (m_framed ? 1 : 0) - m_sx;
+			for (var c: u32 = 0; c < m_columns.size(); c++) {
+				cx += m_columns[c].width;
+				if (std::math::abs(x - cx) <= 4)
+					return cast<i32>(c);
+			}
+			return -1;
+		}
+		priv sub hbar_moved() {
+			m_sx = m_hbar->value();
+			this->invalidate();
+		}
+		// (the bar across is under the rows, in the view's room)
+		override readonly sub hbar_room() -> i32 { return m_hbar.get() != null and m_hbar->m_visible ? theme().scroll_bar_width : 0; }
+	};
+}

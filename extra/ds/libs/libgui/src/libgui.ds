@@ -42,6 +42,10 @@
 //     edit.ds         TextEdit
 //     scroll.ds       ScrollBar, ScrollPanel
 //     tabs.ds         TabPanel, ToolBar
+//     lists.ds        ItemView, ListView, DetailsList, ListItem, Column
+//     tree.ds         TreeView, TreeNode
+//     split.ds        Splitter, StatusBar
+//     textarea.ds     TextArea
 //     popup.ds        MenuView, ComboBox, TooltipView: what popups show
 //     titlebar.ds     the title bar's items when the window shows them (TitleToolBar)
 //     dialog.ds       Dialog, MessageBox, message, ask, confirm, ask_text
@@ -64,6 +68,10 @@
 #include(edit.ds)
 #include(scroll.ds)
 #include(tabs.ds)
+#include(lists.ds)
+#include(tree.ds)
+#include(split.ds)
+#include(textarea.ds)
 #include(popup.ds)
 #include(titlebar.ds)
 #include(dialog.ds)

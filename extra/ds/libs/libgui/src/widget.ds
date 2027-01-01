@@ -62,7 +62,79 @@ namespace gui {
 		var All: u32 = 15;
 	};
 
-	abstract class Widget friend Window, Box, FreePanel, App, TestHost, ScrollPanel, TabPanel {
+	// Drag and drop (man gui-dnd): what is dragged, and what can be done with it.
+	const DragKinds: struct {
+		var Text: u32 = 1;				// text
+		var Files: u32 = 2;				// files' paths
+	};
+	const DragActions: struct {
+		var Copy: u32 = 1;
+		var Move: u32 = 2;				// (the source takes it away: drag_done says so)
+		var Link: u32 = 4;
+	};
+	const DragThreshold: i32 = 5;		// pixels the mouse moves with the button down before a drag starts
+
+	// What is dragged: a text, files' paths (or both), how it shows by the pointer (a label, an icon),
+	// and the actions its source allows.
+	struct DragData {
+		var kinds: u32 = 0;						// DragKinds
+		var actions: u32 = 3;					// DragActions it allows (Copy | Move)
+		var text: std::String;
+		var files: std::Vector<std::String>;
+		var label: std::String;					// by the pointer ("": the text's start, or the files' count)
+		var icon: std::String;					// a symbolic icon's name (or an app's)
+		var complete: bool = true;				// false: a drag from another program, in drag_over: only kinds and actions are known yet (drop() has all)
+
+		sub set_text(var text: const ref std::String) {
+			this->text = text;
+			this->kinds |= DragKinds.Text;
+		}
+		sub add_file(var path: const ref std::String) {
+			this->files.push(path);
+			this->kinds |= DragKinds.Files;
+		}
+		readonly inline sub has(var kind: u32) -> bool { return (this->kinds & kind) != 0; }
+		// The label shown: label, else the text's start, or "3 files".
+		readonly sub shown_label() -> std::String {
+			if (not this->label.empty())
+				return this->label;
+			var s: std::String;
+			if (this->has(DragKinds.Files) and not this->files.empty()) {
+				if (this->files.size() == 1) {
+					var name: std::String = this->files[0];
+					var slash: i32 = name.lastIndexOf('/');
+					if (slash >= 0 and slash + 1 < cast<i32>(name.len()))
+						name.substr(cast<u32>(slash) + 1);
+					return name;
+				}
+				s.add(this->files.size()).add(" files");
+				return s;
+			}
+			for (var i: u32 = 0; i < this->text.len() and s.len() < 28; i++) {
+				var c: u8 = this->text[i];
+				s.addChar(c == '\n' or c == '\t' ? ' ' : c);
+			}
+			if (this->text.len() > s.len())
+				s.add("...");
+			return s;
+		}
+	};
+	// The action a drop does: Ctrl Copy, Shift Move (if allowed), else preferred (if allowed; else the
+	// first allowed of Move, Copy, Link).
+	sub drag_action(var allowed: u32, var modifiers: u32, var preferred: u32) -> u32 {
+		if ((modifiers & std::KeyModifiers.Ctrl) != 0 and (allowed & DragActions.Copy) != 0)
+			return DragActions.Copy;
+		if ((modifiers & std::KeyModifiers.Shift) != 0 and (allowed & DragActions.Move) != 0)
+			return DragActions.Move;
+		if ((allowed & preferred) != 0)
+			return preferred;
+		if ((allowed & DragActions.Move) != 0) return DragActions.Move;
+		if ((allowed & DragActions.Copy) != 0) return DragActions.Copy;
+		if ((allowed & DragActions.Link) != 0) return DragActions.Link;
+		return 0;
+	}
+
+	abstract class Widget friend Window, Box, FreePanel, App, TestHost, ScrollPanel, TabPanel, ItemView, DetailsList, TreeView, Splitter, TextArea {
 		prot var m_parent: Widget* = null;
 		prot var m_host: Window* = null;				// (the root's: its window)
 		prot var m_area: Rect;							// in the window
@@ -116,6 +188,17 @@ namespace gui {
 		// The menu a right click on it (or Shift+F10 while it has the keyboard) shows (null: none; its
 		// parent's then). A widget can override it: a menu of its own, made as it is now.
 		virt sub context_menu() -> Menu* { return m_context_menu.get(); }
+		// ---- Drag and drop ----
+		// A drag is over it at x, y: the action it would do with it (a DragActions; drag_action() picks
+		// one from the modifiers), or 0 (not for it: its parent is asked). It can show where it would go.
+		virt sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 { return 0; }
+		// The drag went elsewhere (or was dropped, or cancelled): what drag_over showed goes.
+		virt sub drag_leave() { }
+		// Dropped on it at x, y with that action (its drag_over's): true if it took it.
+		virt sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool { return false; }
+		// The drag it started (start_drag) ended: what the widget it was dropped on did (0: nothing, or
+		// cancelled). Move: it takes what was dragged away.
+		virt sub drag_done(var action: u32) { }
 
 		// ---- Size and place ----
 		sub set_width(var width: Size) { m_width = width; this->request_layout(); }
@@ -240,6 +323,14 @@ namespace gui {
 			if (w != null)
 				w->set_focus(this);
 		}
+		// Starts a drag of d (from its on_mouse, a Dragged event once the mouse moved DragThreshold
+		// pixels): the window has the mouse until it is dropped (this widget gets no Released), then
+		// drag_done(). Between windows and programs through Blaze (0.5.0), else within the window.
+		sub start_drag(var d: const ref DragData) {
+			var w: Window* = this->window();
+			if (w != null)
+				w->__start_drag(this, d);
+		}
 		// tick() about 25 times a second, or not any more.
 		sub animate(var on: bool) {
 			var w: Window* = this->window();
@@ -285,6 +376,22 @@ namespace gui {
 	};
 
 	namespace __internal {
+		// What Blaze gets of a drag: the files' paths, else the text in parts.
+		sub drag_items(var d: const ref DragData, var out: ref std::Vector<std::String>) {
+			out.clear();
+			if (d.has(DragKinds.Files) and not d.files.empty()) {
+				for (var i: u32 = 0; i < d.files.size(); i++)
+					out.push(d.files[i]);
+				return;
+			}
+			var n: u32 = d.text.len();
+			var at: u32 = 0;
+			while (at < n and out.size() < blaze::MaxDragItems) {
+				var end: u32 = std::math::min(at + blaze::MaxDragText, n);
+				out.push(d.text.new_substr(at, cast<i32>(end)));
+				at = end;
+			}
+		}
 		// The text color for a widget: disabled, or normal.
 		inline sub text_color(var w: const ref Widget, var t: const ref Theme) -> u32 { return w.is_enabled() ? t.text : t.disabled_text; }
 		// The ring around what has the keyboard: 2 pixels inside x, y, w x h (drawn last, over it).

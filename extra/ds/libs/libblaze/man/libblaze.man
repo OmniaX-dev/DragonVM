@@ -36,6 +36,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 
 A window can have a menu bar ([[blaze::Window::set_menu]]): the top bar shows it after the program's name while the window is focused, and a choice comes as a `Menu` event. A program can also put items in the bar's tray ([[blaze::TrayItem]]), each an icon and a label with a menu of its own.
 
+Text and files are dragged between windows and programs through Blaze (0.5.0): a window starts a drag while a button is held in it ([[blaze::Window::start_drag]]); the windows it goes over get `DragOver` and answer what they would do with it, the one it is dropped on gets `Drop` with the items, and the source learns what was done (`DragDone`). libgui does all of it for its widgets ([[gui-dnd]]).
+
 A window has two buffers: the program draws in one while the compositor shows the other, and [[blaze::Window::surface]] waits while the compositor still reads both (which keeps a program from drawing more frames than the screen shows). A program that moves things draws its next frame when `FrameDone` comes. The size is the compositor's: a resize or a maximize comes as `Configure`, and the next `surface()` has the new size. What the program and the compositor say to each other: [[blaze-protocol]].
 
 # Connection
@@ -147,7 +149,7 @@ readonly inline sub features() -> u32
 readonly inline sub has(var feature: u32) -> bool
 ```
 
-[[blaze::Features]]: Popups, Dialogs, TitleItems, as the Welcome said; 0 from a Blaze before 0.5.0. `has`: all of those asked. Since libblaze 0.3.0.
+[[blaze::Features]]: Popups, Dialogs, TitleItems, DragDrop, as the Welcome said; 0 from a Blaze before 0.5.0. `has`: all of those asked. Since libblaze 0.3.0.
 
 @ blaze::Connection::has: Can this Blaze do that?
 
@@ -302,6 +304,30 @@ sub set_title_search(var text: const ref std::String)
 
 Set by the program (at most `MaxSearchText` bytes): not a `TitleSearch` event.
 
+@ blaze::Window::start_drag: A drag from this window, while a button pressed in it is held
+
+```ds
+sub start_drag(var actions: u32, var kinds: u32, var label: const ref std::String, var icon: const ref std::String, var items: const ref std::Vector<std::String>) -> bool
+```
+
+Blaze shows the label and the icon (a symbolic icon's name, or an app's) by the pointer and sends `DragOver` to the windows it goes over (this one too), `Drop` to the one it is released over, and `DragDone` to this window at the end (`code`: what was done; Move: take it away). `actions`: the [[blaze::DragActions]] it allows; `kinds`: [[blaze::DragKinds]]; `items`: the files' paths, or the text in parts of at most `MaxDragText` bytes (at most `MaxDragItems`). Without a button held, `DragDone` 0 comes at once. false: a Blaze without drag and drop ([[blaze::Features]]: libgui keeps the drag within the window then, [[gui-dnd]]). Since libblaze 0.3.0.
+
+@ blaze::Window::drag_status: After a DragOver: what this window would do with the drag there
+
+```ds
+sub drag_status(var action: u32)
+```
+
+One of the [[blaze::DragActions]] the drag allows; 0: it doesn't take it (a drop there does nothing).
+
+@ blaze::Window::drop_done: After a Drop: what this window did with it
+
+```ds
+sub drop_done(var action: u32)
+```
+
+0: nothing. Blaze tells the drag's source (`DragDone`).
+
 @ blaze::TitleItem: A title bar item
 
 ```ds
@@ -344,6 +370,7 @@ struct Event {
     var focused: bool;      // Focus; TitleShown: shown by blaze
     var tray: u32;          // Menu, TrayClick: the tray item's id() (0: a window's menu)
     var text: std::String;  // TitleSearch: the search box's text
+    var items: std::Vector<std::String>;   // Drop: what was dropped (Text: its parts; Files: a path each)
 };
 ```
 
@@ -370,6 +397,10 @@ struct Event {
 | `TitleClick` (15) | a title bar item was clicked: `code` its id |
 | `TitleSearch` (16) | the title bar's search box changed: `code` its id, `input` how ([[blaze::SearchActions]]), `text` |
 | `TitleShown` (17) | Blaze shows the title bar items (`focused` true) or not (the program shows them) |
+| `DragOver` (18) | a drag is over the window at `x`, `y`: `code` the [[blaze::DragActions]] it allows, `input` its [[blaze::DragKinds]], `modifiers`; answer with [[blaze::Window::drag_status]] |
+| `DragLeave` (19) | the drag left the window |
+| `Drop` (20) | dropped at `x`, `y`: `code` the action, `input` the kinds, `items` what was dragged; answer with [[blaze::Window::drop_done]] |
+| `DragDone` (21) | the drag the window started ended: `code` what was done with it (0: nothing) |
 
 @ blaze::Event::has: Its modifiers, buttons and keys
 

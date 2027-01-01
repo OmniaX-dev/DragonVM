@@ -1,3 +1,3 @@
-p	guidemo	guidemo.man		programs	libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs
-h	Synopsis	guidemo.man	synopsis	programs	libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs
-h	What it does	guidemo.man	what-it-does	programs	libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs
+p	guidemo	guidemo.man		programs	libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs, lists, a tree, a TextArea, drag and drop
+h	Synopsis	guidemo.man	synopsis	programs	libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs, lists, a tree, a TextArea, drag and drop
+h	What it does	guidemo.man	what-it-does	programs	libgui's widgets in a window, to try them: buttons, sliders, text edits, tabs, a canvas, images, menus, dialogs, lists, a tree, a TextArea, drag and drop

@@ -36,6 +36,7 @@
 #include(wm.ds)
 #include(children.ds)
 #include(items.ds)
+#include(dnd.ds)
 
 const VERSION: string = "0.5.0";
 
@@ -177,6 +178,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			timeout = 1000;			// (a launch that waited too long: the dock without it)
 		if (dock_wait >= 0 and dock_wait < timeout)
 			timeout = dock_wait;	// (the dock is to go then, or slides)
+		if (dnd_busy() and timeout > 50)
+			timeout = 50;			// (a drop's items still to write, its answer waited for)
 		if (g_power != POWER_NONE and timeout > 100)
 			timeout = 100;			// (the windows closing before the machine goes off)
 		std::ipc::poll(entries, timeout);
@@ -202,11 +205,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		forget_launches();
 		update_dock();
 		dock_wait = update_dock_hiding();
-		if (g_layout_changed and g_drag == DRAG_NONE and g_grab == 0)
+		if (g_layout_changed and g_drag == DRAG_NONE and g_grab == 0 and not dragging_items())
 			pointer_moved();
 		g_layout_changed = false;
 		update_clock();
 		update_title_shown();
+		dnd_pump();
 		compose();
 		flush_clients();
 		power_step();

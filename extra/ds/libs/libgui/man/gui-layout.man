@@ -1,12 +1,12 @@
 name: gui-layout
 section: library
-summary: libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+summary: libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel, Splitter, StatusBar; the mouse and the keys
 see: libgui, gui-widgets, gui-theme
 ---
 
 # Layout
 
-A window's root widget takes all of it; containers put the widgets in them, each time the window's size or a widget's preferred size changes. [[gui::Box]] puts them one after the other, across (`Direction.Row`) or down (`Direction.Column`); [[gui::Panel]] is a Box with a background, a border and the theme's padding; [[gui::FreePanel]] puts each where its `place()` says; [[gui::ScrollPanel]] shows a part of a widget larger than itself; a [[gui::TabPanel]] one page at a time ([[gui-widgets]]).
+A window's root widget takes all of it; containers put the widgets in them, each time the window's size or a widget's preferred size changes. [[gui::Box]] puts them one after the other, across (`Direction.Row`) or down (`Direction.Column`); [[gui::Panel]] is a Box with a background, a border and the theme's padding; [[gui::FreePanel]] puts each where its `place()` says; [[gui::ScrollPanel]] shows a part of a widget larger than itself; a [[gui::Splitter]] two widgets with a handle between them; a [[gui::TabPanel]] one page at a time ([[gui-widgets]]).
 
 ```ds
 ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
@@ -1166,3 +1166,211 @@ override sub child(var i: u32) -> Widget*
 ```
 
 Overrides [[gui::Widget::child]].
+
+# Splitter and StatusBar
+
+A [[gui::Splitter]] puts two widgets side by side (or one above the other) with a handle between them: dragging it gives one more room and the other less, each keeping its least size; a double click on it shares the room in half. A [[gui::StatusBar]] is a line of texts at the bottom of a window, each in its field.
+
+```ds
+ref split = col.add(std::new<gui::Splitter>(gui::Orientation.Horizontal));
+ref tree = split.set_first(std::new<gui::TreeView>());
+ref list = split.set_second(std::new<gui::DetailsList>());
+split.set_position(200);                           // the tree 200 pixels wide
+split.set_min_sizes(120, 200);
+ref status = col.add(std::new<gui::StatusBar>());
+status.add_field("12 items");                      // the rest of the line
+status.add_field("3.2 MB", 90);
+status.set_text(1, "4 selected, 1.1 MB");
+```
+
+@ gui::Splitter: Two widgets side by side, or one above the other, with a handle between them
+
+```ds
+class Splitter ex Widget
+```
+
+Horizontal: side by side, the handle up and down between them. Takes the room it is given (part(1)). `on_change` when the handle moved.
+
+@ gui::Splitter::set_first: The first widget (the left, or the top one): given back
+
+```ds
+template(T) sub set_first(var widget: own std::Ptr<T>) -> ref T
+```
+
+@ gui::Splitter::set_second: The second widget (the right, or the bottom one): given back
+
+```ds
+template(T) sub set_second(var widget: own std::Ptr<T>) -> ref T
+```
+
+@ gui::Splitter::first: The first widget (null: none)
+
+```ds
+inline sub first() -> Widget*
+```
+
+@ gui::Splitter::second: The second widget (null: none)
+
+```ds
+inline sub second() -> Widget*
+```
+
+@ gui::Splitter::orientation: Side by side (Horizontal) or one above the other
+
+```ds
+readonly inline sub orientation() -> Orientation
+```
+
+@ gui::Splitter::set_position: The first widget's width (or height) in pixels (-1: half)
+
+```ds
+sub set_position(var pixels: i32)
+```
+
+Kept within the least sizes when it is laid out.
+
+@ gui::Splitter::position: Where the handle is: the first widget's width (or height)
+
+```ds
+readonly sub position() -> i32
+```
+
+@ gui::Splitter::set_min_sizes: The least each widget can be made (48 and 48)
+
+```ds
+sub set_min_sizes(var first: i32, var second: i32)
+```
+
+@ gui::Splitter::set_keep_second: When it changes size, the second widget keeps its size (true) or the first does (the default)
+
+```ds
+sub set_keep_second(var keep: bool)
+```
+
+A side panel on the left keeps its width by default; one on the right: true.
+
+@ gui::SplitterHandle: The handle's thickness (pixels)
+
+```ds
+const SplitterHandle: i32 = 7;
+```
+
+@ gui::Splitter::child_count: Widget::child_count, for a Splitter
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::Splitter::child: Widget::child, for a Splitter
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::Splitter::preferred_width: Widget::preferred_width, for a Splitter
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Splitter::preferred_height: Widget::preferred_height, for a Splitter
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Splitter::layout: Widget::layout, for a Splitter
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::Splitter::draw: Widget::draw, for a Splitter
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::Splitter::hit: Widget::hit, for a Splitter
+
+```ds
+override sub hit(var x: i32, var y: i32) -> bool
+```
+
+Overrides [[gui::Widget::hit]].
+
+@ gui::Splitter::on_hover: Widget::on_hover, for a Splitter
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::Splitter::on_mouse: Widget::on_mouse, for a Splitter
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::StatusBar: Texts in a line at the bottom of a window
+
+```ds
+class StatusBar ex Widget
+```
+
+Fields of a width each, or sharing what the others leave; dim text, a line above it, thin lines between its fields. As tall as a list's row (the theme's `row_height`).
+
+@ gui::StatusBar::add_field: A field at the end: its text and width (0: a share of what the others leave); its index
+
+```ds
+sub add_field(var text: const ref std::String, var width: i32 = 0) -> u32
+```
+
+@ gui::StatusBar::set_text: A field's text
+
+```ds
+sub set_text(var index: u32, var text: const ref std::String)
+```
+
+@ gui::StatusBar::text: A field's text ("" past the last)
+
+```ds
+readonly sub text(var index: u32) -> std::String
+```
+
+@ gui::StatusBar::field_count: How many fields it has
+
+```ds
+readonly inline sub field_count() -> u32
+```
+
+@ gui::StatusBar::preferred_height: Widget::preferred_height, for a StatusBar
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::StatusBar::draw: Widget::draw, for a StatusBar
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].

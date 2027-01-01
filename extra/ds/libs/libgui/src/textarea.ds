@@ -1,0 +1,1170 @@
+// TextArea: text of many lines that is typed. The caret and a selection (Shift with the keys, or the
+// mouse: a double click a word, a triple one a line), the clipboard, undo and redo (the edits, not
+// copies of the text), Ctrl with the arrows and Backspace a word at a time, Ctrl+Home and Ctrl+End,
+// Page Up and Page Down, Enter keeps the line's indent, Tab and Shift+Tab indent (or move the focus:
+// set_tab_moves_focus), lines wrapped at its width or not (set_wrap: a bar across then), its own scroll
+// bars, a placeholder, read only; selected text dragged elsewhere (or within it), text dropped in.
+// A tab in the text becomes spaces to the next tab stop.
+//
+//     ref notes = col.add(std::new<gui::TextArea>());
+//     notes.set_wrap(true);
+//     notes.set_text(loaded);
+//     notes.on_change(app, App::edited);            // notes.text()
+#include(split.ds)
+
+namespace gui {
+	namespace __internal {
+	// An edit, for the undo: at line, column, removed became inserted.
+	struct AreaEdit {
+		var line: i32 = 0;
+		var column: i32 = 0;
+		var removed: std::String;
+		var inserted: std::String;
+		var caret_line: i32 = 0;					// the caret and the selection before it
+		var caret_column: i32 = 0;
+		var anchor_line: i32 = 0;
+		var anchor_column: i32 = 0;
+	};
+	// A row on the screen: a line's characters from start to end (the whole line when it isn't wrapped).
+	struct AreaRow {
+		var line: u32 = 0;
+		var start: u32 = 0;
+		var end: u32 = 0;
+	};
+	}
+
+	class TextArea ex Widget {
+		prot var m_lines: std::Vector<std::String>;		// at least one
+		prot var m_line: i32 = 0;						// the caret
+		prot var m_column: i32 = 0;
+		prot var m_aline: i32 = 0;						// the selection's other end
+		prot var m_acolumn: i32 = 0;
+		prot var m_want_x: i32 = -1;					// the x Up and Down keep (-1: the caret's)
+		prot var m_sx: i32 = 0;							// pixels scrolled across, and down
+		prot var m_sy: i32 = 0;
+		prot var m_vbar: std::Ptr<ScrollBar>;
+		prot var m_hbar: std::Ptr<ScrollBar>;
+		prot var m_wrap: bool = false;
+		prot var m_rows: std::Vector<__internal::AreaRow>;			// wrapped: the rows (else a row is a line)
+		prot var m_rows_dirty: bool = true;
+		prot var m_rows_width: i32 = -1;
+		prot var m_max_width: i32 = 0;					// the widest line (not wrapped)
+		prot var m_max_dirty: bool = true;
+		prot var m_placeholder: std::String;
+		prot var m_read_only: bool = false;
+		prot var m_tab_size: i32 = 4;
+		prot var m_tab_focus: bool = false;
+		prot var m_undo: std::Vector<__internal::AreaEdit>;
+		prot var m_redo: std::Vector<__internal::AreaEdit>;
+		prot var m_typing: bool = false;				// the last edit was typed: the next character joins it
+		prot var m_caret_on: bool = true;
+		prot var m_blink_at: u32 = 0;
+		prot var m_selecting: bool = false;				// the mouse selects
+		prot var m_select_words: bool = false;			// ... words (a double click) or lines (triple)
+		prot var m_select_lines: bool = false;
+		prot var m_press_in_selection: bool = false;	// a press in the selection: a drag of it, or the caret there at the release
+		prot var m_press_x: i32 = 0;
+		prot var m_press_y: i32 = 0;
+		prot var m_self_moved: bool = false;			// (dropped within itself: drag_done doesn't take it away again)
+		prot var m_drop_line: i32 = -1;					// where a drag would go (-1: none)
+		prot var m_drop_column: i32 = 0;
+		priv var m_edit_menu: Menu;
+
+		sub new() {
+			var empty: std::String;
+			m_lines.push(empty);
+			m_vbar = std::new<ScrollBar>(Orientation.Vertical);
+			m_hbar = std::new<ScrollBar>(Orientation.Horizontal);
+			m_vbar->m_parent = this;
+			m_hbar->m_parent = this;
+			m_vbar->on_change(*this, TextArea::bars_moved);
+			m_hbar->on_change(*this, TextArea::bars_moved);
+			m_width = part(1);
+			m_height = part(1);
+		}
+		sub new(var text: const ref std::String) {
+			TextArea::new();
+			this->set_text(text);
+		}
+
+		// ---- The text ----
+		// All of it, the lines joined by '\n'.
+		readonly sub text() -> std::String {
+			var out: std::String;
+			for (var i: u32 = 0; i < m_lines.size(); i++) {
+				if (i > 0)
+					out.addChar('\n');
+				out.add(m_lines[i]);
+			}
+			return out;
+		}
+		// The text (the undo forgets what was before); the caret at its start.
+		sub set_text(var text: const ref std::String) {
+			m_lines.clear();
+			this->split_into(text, m_lines);
+			m_line = 0;
+			m_column = 0;
+			m_aline = 0;
+			m_acolumn = 0;
+			m_sx = 0;
+			m_sy = 0;
+			m_undo.clear();
+			m_redo.clear();
+			m_typing = false;
+			this->text_changed();
+			this->changed();
+		}
+		readonly inline sub line_count() -> u32 { return m_lines.size(); }
+		readonly inline sub line(var index: u32) -> const ref std::String { return m_lines[index]; }
+		readonly inline sub is_empty() -> bool { return m_lines.size() == 1 and m_lines[0].empty(); }
+		sub set_placeholder(var text: const ref std::String) { m_placeholder = text; this->invalidate(); }
+		sub set_read_only(var read_only: bool) { m_read_only = read_only; this->invalidate(); }
+		readonly inline sub is_read_only() -> bool { return m_read_only; }
+		// Long lines wrapped at its width (no bar across), or not (the default).
+		sub set_wrap(var wrap: bool) {
+			m_wrap = wrap;
+			m_sx = 0;
+			m_rows_dirty = true;
+			this->request_layout();
+			this->invalidate();
+		}
+		readonly inline sub wraps() -> bool { return m_wrap; }
+		// Tab moves the keyboard to the next widget (Ctrl+Tab does it always); else it indents.
+		sub set_tab_moves_focus(var on: bool) { m_tab_focus = on; }
+		// The columns a tab stop is apart (4).
+		sub set_tab_size(var columns: i32) { m_tab_size = std::math::clamp(columns, 1, 16); }
+
+		// ---- The caret and the selection ----
+		readonly inline sub caret_line() -> i32 { return m_line; }
+		readonly inline sub caret_column() -> i32 { return m_column; }
+		readonly inline sub has_selection() -> bool { return m_line != m_aline or m_column != m_acolumn; }
+		// line, column to line2, column2 selected (the caret at the second).
+		sub select(var line: i32, var column: i32, var line2: i32, var column2: i32) {
+			this->clamp_pos(line, column);
+			this->clamp_pos(line2, column2);
+			m_aline = line;
+			m_acolumn = column;
+			m_line = line2;
+			m_column = column2;
+			m_want_x = -1;
+			m_typing = false;
+			this->caret_moved();
+		}
+		sub select_all() {
+			var last: i32 = cast<i32>(m_lines.size()) - 1;
+			this->select(0, 0, last, cast<i32>(m_lines[cast<u32>(last)].len()));
+		}
+		sub set_caret(var line: i32, var column: i32) { this->select(line, column, line, column); }
+		readonly sub selected_text() -> std::String {
+			var l0: i32 = 0;
+			var c0: i32 = 0;
+			var l1: i32 = 0;
+			var c1: i32 = 0;
+			this->ordered(l0, c0, l1, c1);
+			return this->range_text(l0, c0, l1, c1);
+		}
+
+		// ---- Changes ----
+		// text where the caret is, instead of what is selected.
+		sub insert(var text: const ref std::String) {
+			if (not m_read_only)
+				this->replace_selection(text, false);
+		}
+		sub undo() {
+			if (m_undo.empty() or m_read_only)
+				return;
+			var e: __internal::AreaEdit = m_undo[m_undo.size() - 1];
+			m_undo.resize(m_undo.size() - 1);
+			var el: i32 = 0;
+			var ec: i32 = 0;
+			this->end_of(e.line, e.column, e.inserted, el, ec);
+			this->apply(e.line, e.column, el, ec, e.removed);
+			m_redo.push(e);
+			m_line = e.caret_line;
+			m_column = e.caret_column;
+			m_aline = e.anchor_line;
+			m_acolumn = e.anchor_column;
+			m_typing = false;
+			this->after_edit();
+		}
+		sub redo() {
+			if (m_redo.empty() or m_read_only)
+				return;
+			var e: __internal::AreaEdit = m_redo[m_redo.size() - 1];
+			m_redo.resize(m_redo.size() - 1);
+			var el: i32 = 0;
+			var ec: i32 = 0;
+			this->end_of(e.line, e.column, e.removed, el, ec);
+			this->apply(e.line, e.column, el, ec, e.inserted);
+			m_undo.push(e);
+			this->end_of(e.line, e.column, e.inserted, m_line, m_column);
+			m_aline = m_line;
+			m_acolumn = m_column;
+			m_typing = false;
+			this->after_edit();
+		}
+		readonly inline sub can_undo() -> bool { return not m_undo.empty(); }
+		readonly inline sub can_redo() -> bool { return not m_redo.empty(); }
+		sub copy() {
+			if (this->has_selection())
+				std::clipboard::set(this->selected_text());
+		}
+		sub cut() {
+			this->copy();
+			if (not m_read_only and this->has_selection())
+				this->replace_selection("", false);
+		}
+		sub paste() {
+			if (m_read_only)
+				return;
+			var text: std::String;
+			if (std::clipboard::get(text) > 0)
+				this->replace_selection(text, false);
+		}
+
+		// ---- Widget ----
+		override sub child_count() -> u32 { return 2; }
+		override sub child(var i: u32) -> Widget* {
+			if (i == 0)
+				return m_vbar.get();
+			return m_hbar.get();
+		}
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 { return 240; }
+		override sub preferred_height() -> i32 { return cast<i32>(font().line_height()) * 5 + 2 * this->pad(); }
+		override sub context_menu() -> Menu* {
+			if (m_context_menu.get() != null)
+				return m_context_menu.get();
+			ref m = m_edit_menu;
+			var writable: bool = not m_read_only and this->is_enabled();
+			var selected: bool = this->has_selection();
+			m.clear();
+			m.item(1, "Undo", "Ctrl+Z").item(2, "Redo", "Ctrl+Y").separator();
+			m.item(3, "Cut", "Ctrl+X").item(4, "Copy", "Ctrl+C").item(5, "Paste", "Ctrl+V").item(6, "Delete").separator();
+			m.item(7, "Select all", "Ctrl+A");
+			m.set_icon(1, "edit-undo");
+			m.set_icon(2, "edit-redo");
+			m.set_icon(3, "edit-cut");
+			m.set_icon(4, "edit-copy");
+			m.set_icon(5, "edit-paste");
+			m.set_icon(6, "edit-delete");
+			m.set_enabled(1, writable and this->can_undo());
+			m.set_enabled(2, writable and this->can_redo());
+			m.set_enabled(3, writable and selected);
+			m.set_enabled(4, selected);
+			m.set_enabled(5, writable);
+			m.set_enabled(6, writable and selected);
+			m.set_enabled(7, not this->is_empty());
+			m.on_choose(*this, TextArea::edit_menu_chosen);
+			return &m;
+		}
+		override sub on_focus(var focused: bool) {
+			m_typing = false;
+			m_caret_on = true;
+			m_blink_at = std::time::millis() + BlinkMs;
+			this->animate(focused);
+			this->invalidate();
+		}
+		override sub tick(var now: u32) -> bool {
+			if (not this->has_focus())
+				return false;
+			if (cast<i32>(now - m_blink_at) >= 0) {
+				m_caret_on = not m_caret_on;
+				m_blink_at = now + BlinkMs;
+				this->invalidate_caret();
+			}
+			return true;
+		}
+		override sub layout() {
+			var bar: i32 = theme().scroll_bar_width;
+			var w: i32 = std::math::max(m_area.w - 2, 0);
+			var h: i32 = std::math::max(m_area.h - 2, 0);
+			var lh: i32 = cast<i32>(font().line_height());
+			// (a bar up and down changes the width the rows wrap at: tried without, then with)
+			m_vbar->m_visible = false;
+			m_hbar->m_visible = false;
+			this->update_rows();
+			var total: i32 = cast<i32>(this->row_count()) * lh + 2 * this->pad();
+			if (total > h) {
+				m_vbar->m_visible = true;
+				this->update_rows();
+				total = cast<i32>(this->row_count()) * lh + 2 * this->pad();
+			}
+			var vw: i32 = w - (m_vbar->m_visible ? bar : 0);
+			var wide: i32 = this->content_width();
+			if (not m_wrap and wide > vw) {
+				m_hbar->m_visible = true;
+				if (not m_vbar->m_visible and total > h - bar) {
+					m_vbar->m_visible = true;
+					vw = w - bar;
+				}
+			}
+			var vh: i32 = h - (m_hbar->m_visible ? bar : 0);
+			m_sy = std::math::clamp(m_sy, 0, std::math::max(total - vh, 0));
+			m_sx = std::math::clamp(m_sx, 0, std::math::max(wide - vw, 0));
+			m_vbar->set_range(total, vh);
+			m_vbar->set_value(m_sy);
+			m_vbar->set_step(lh * 3);
+			m_hbar->set_range(wide, vw);
+			m_hbar->set_value(m_sx);
+			m_vbar->set_area(Rect.new(m_area.x + 1 + vw, m_area.y + 1, bar, vh));
+			m_hbar->set_area(Rect.new(m_area.x + 1, m_area.y + 1 + vh, vw, bar));
+			this->reveal_caret();
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			this->update_rows();
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var focused: bool = this->has_focus();
+			var enabled: bool = this->is_enabled();
+			p.round_frame(0, 0, w, h, t.field_radius, focused and enabled ? t.accent : t.field_border, enabled ? t.field : t.control);
+			var v: Rect = this->view();
+			if (p.push_area(v.x, v.y, v.w, v.h)) {
+				ref f = font();
+				var lh: i32 = cast<i32>(f.line_height());
+				var pad: i32 = this->pad();
+				if (this->is_empty() and not m_placeholder.empty())
+					p.text(f, pad, pad, m_placeholder, enabled ? t.dim_text : t.disabled_text);
+				var top: i32 = p.clip_y() - p.origin_y() + m_sy - pad;
+				var first: i32 = std::math::max(top / lh, 0);
+				var last: i32 = std::math::min((top + p.clip_h()) / lh + 1, cast<i32>(this->row_count()));
+				var l0: i32 = 0;
+				var c0: i32 = 0;
+				var l1: i32 = 0;
+				var c1: i32 = 0;
+				this->ordered(l0, c0, l1, c1);
+				var selected: bool = this->has_selection();
+				var sel: u32 = focused ? t.selection : __internal::dim(t.selection);
+				var color: u32 = enabled ? t.text : t.disabled_text;
+				for (var r: i32 = first; r < last; r++) {
+					var row: __internal::AreaRow = this->row(cast<u32>(r));
+					var y: i32 = pad + r * lh - m_sy;
+					var x: i32 = pad - m_sx;
+					ref text = m_lines[row.line];
+					var li: i32 = cast<i32>(row.line);
+					// The selection behind the row's part of it (and the line's end: a little more).
+					if (selected and li >= l0 and li <= l1) {
+						var from: i32 = li == l0 ? std::math::max(c0, cast<i32>(row.start)) : cast<i32>(row.start);
+						var to: i32 = li == l1 ? std::math::min(c1, cast<i32>(row.end)) : cast<i32>(row.end);
+						var ends: bool = li < l1 and row.end == text.len();
+						if (to >= from and (to > from or ends) and from <= cast<i32>(row.end) and to >= cast<i32>(row.start)) {
+							var x0: i32 = x + this->width_of(text, row.start, cast<u32>(from));
+							var x1: i32 = x + this->width_of(text, row.start, cast<u32>(to)) + (ends ? 6 : 0);
+							p.blend(true).fill_rect(x0, y, x1 - x0, lh, sel).blend(false);
+						}
+					}
+					if (row.start == 0 and row.end == text.len())
+						p.text(f, x, y, text, color);
+					else if (row.end > row.start)
+						p.text(f, x, y, text.new_substr(row.start, cast<i32>(row.end)), color);
+				}
+				// The caret, and where a drag would go.
+				if (focused and enabled and m_caret_on and not m_read_only) {
+					var cx: i32 = 0;
+					var cy: i32 = 0;
+					this->pos_xy(m_line, m_column, cx, cy);
+					p.fill_rect(cx - m_sx, cy - m_sy, 1, lh, t.text);
+				}
+				if (m_drop_line >= 0) {
+					var dx: i32 = 0;
+					var dy: i32 = 0;
+					this->pos_xy(m_drop_line, m_drop_column, dx, dy);
+					p.fill_rect(dx - m_sx - 1, dy - m_sy, 2, lh, t.accent);
+				}
+			}
+			p.pop_area();
+		}
+		override sub on_text(var c: u32) -> bool {
+			if (c < 32 or c == 0x7F or c > 0xFF)
+				return false;
+			if (m_read_only)
+				return true;
+			var one: std::String;
+			one.addChar(cast<u8>(c));
+			this->replace_selection(one, true);
+			return true;
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var shift: bool = e.shift();
+			var ctrl: bool = e.ctrl();
+			if (ctrl) {
+				if (e.is_ctrl('a')) { this->select_all(); return true; }
+				if (e.is_ctrl('c')) { this->copy(); return true; }
+				if (e.is_ctrl('x')) { this->cut(); return true; }
+				if (e.is_ctrl('v')) { this->paste(); return true; }
+				if (e.is_ctrl('z') and shift) { this->redo(); return true; }
+				if (e.is_ctrl('z')) { this->undo(); return true; }
+				if (e.is_ctrl('y')) { this->redo(); return true; }
+			}
+			var lh: i32 = cast<i32>(font().line_height());
+			var page: i32 = std::math::max(this->view().h / std::math::max(lh, 1) - 1, 1);
+			var l: i32 = m_line;
+			var c: i32 = m_column;
+			switch (e.code) {
+				is std::data::KeyCodes.LeftArrow {
+					if (not shift and this->has_selection()) {
+						this->collapse(true);
+						return true;
+					}
+					this->step_left(l, c, ctrl);
+					this->move_to(l, c, shift, true);
+				}
+				is std::data::KeyCodes.RightArrow {
+					if (not shift and this->has_selection()) {
+						this->collapse(false);
+						return true;
+					}
+					this->step_right(l, c, ctrl);
+					this->move_to(l, c, shift, true);
+				}
+				is std::data::KeyCodes.UpArrow { this->move_rows(-1, shift); }
+				is std::data::KeyCodes.DownArrow { this->move_rows(1, shift); }
+				is std::data::KeyCodes.PageUp { this->move_rows(-page, shift); }
+				is std::data::KeyCodes.PageDown { this->move_rows(page, shift); }
+				is std::data::KeyCodes.Home {
+					if (ctrl)
+						this->move_to(0, 0, shift, true);
+					else {
+						// (the row's start; again, after the indent: or the other way)
+						var r: __internal::AreaRow = this->row(this->row_of(m_line, m_column));
+						var indent: i32 = 0;
+						ref text = m_lines[cast<u32>(m_line)];
+						if (r.start == 0)
+							while (indent < cast<i32>(text.len()) and text[cast<u32>(indent)] == ' ')
+								indent++;
+						var to: i32 = cast<i32>(r.start);
+						if (r.start == 0 and m_column != indent)
+							to = indent;
+						this->move_to(m_line, to, shift, true);
+					}
+				}
+				is std::data::KeyCodes.End {
+					if (ctrl) {
+						var last: i32 = cast<i32>(m_lines.size()) - 1;
+						this->move_to(last, cast<i32>(m_lines[cast<u32>(last)].len()), shift, true);
+					}
+					else {
+						var r: __internal::AreaRow = this->row(this->row_of(m_line, m_column));
+						var to: i32 = cast<i32>(r.end);
+						// (a wrapped row ends before its break's space: the caret stays on the row)
+						if (r.end < m_lines[r.line].len() and to > cast<i32>(r.start))
+							to--;
+						this->move_to(m_line, to, shift, true);
+					}
+				}
+				is std::data::KeyCodes.Backspace {
+					if (m_read_only)
+						return true;
+					if (this->has_selection())
+						this->replace_selection("", false);
+					else {
+						var tl: i32 = m_line;
+						var tc: i32 = m_column;
+						this->step_left(tl, tc, ctrl);
+						this->replace_range(tl, tc, m_line, m_column, "", false);
+					}
+				}
+				is std::data::KeyCodes.Delete {
+					if (m_read_only)
+						return true;
+					if (this->has_selection())
+						this->replace_selection("", false);
+					else {
+						var tl: i32 = m_line;
+						var tc: i32 = m_column;
+						this->step_right(tl, tc, ctrl);
+						this->replace_range(m_line, m_column, tl, tc, "", false);
+					}
+				}
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (m_read_only)
+						return true;
+					// (the new line starts with this one's indent)
+					var nl: std::String = "\n";
+					ref text = m_lines[cast<u32>(m_line)];
+					for (var i: u32 = 0; i < text.len() and i < cast<u32>(m_column) and text[i] == ' '; i++)
+						nl.addChar(' ');
+					this->replace_selection(nl, false);
+				}
+				is std::data::KeyCodes.Tab {
+					if (ctrl or m_tab_focus or e.alt())
+						return false;				// (the window: the next widget)
+					if (m_read_only)
+						return true;
+					if (shift or m_line != m_aline)
+						this->indent_lines(not shift);
+					else {
+						var spaces: std::String;
+						var n: i32 = m_tab_size - (m_column % m_tab_size);
+						for (var i: i32 = 0; i < n; i++)
+							spaces.addChar(' ');
+						this->replace_selection(spaces, true);
+					}
+				}
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel) {
+				var lh: i32 = cast<i32>(font().line_height());
+				var bx: i32 = m_sx;
+				var by: i32 = m_sy;
+				if (e.has(std::KeyModifiers.Shift) and not m_wrap)
+					this->scroll_to(m_sx - e.steps * 40, m_sy);
+				else
+					this->scroll_to(m_sx, m_sy - e.steps * lh * 3);
+				return bx != m_sx or by != m_sy;
+			}
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				var l: i32 = 0;
+				var c: i32 = 0;
+				this->pos_at(e.x, e.y, l, c);
+				m_press_x = e.x;
+				m_press_y = e.y;
+				m_press_in_selection = e.clicks == 1 and not e.has(std::KeyModifiers.Shift) and this->in_selection(l, c);
+				m_selecting = not m_press_in_selection;
+				m_select_words = e.clicks == 2;
+				m_select_lines = e.clicks >= 3;
+				if (m_press_in_selection)
+					return true;
+				if (e.clicks == 2) {
+					var from: i32 = c;
+					var to: i32 = c;
+					this->word_at(l, c, from, to);
+					this->select(l, from, l, to);
+				}
+				else if (e.clicks >= 3)
+					this->select_line_of(l);
+				else
+					this->move_to(l, c, e.has(std::KeyModifiers.Shift), true);
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged) {
+				if (m_press_in_selection) {
+					if (std::math::abs(e.x - m_press_x) > DragThreshold or std::math::abs(e.y - m_press_y) > DragThreshold) {
+						m_press_in_selection = false;
+						var d: DragData;
+						d.set_text(this->selected_text());
+						d.icon = "text-x-generic";
+						d.actions = m_read_only ? DragActions.Copy : (DragActions.Copy | DragActions.Move);
+						m_self_moved = false;
+						this->start_drag(d);
+					}
+					return true;
+				}
+				if (not m_selecting)
+					return true;
+				// (past the edge: it scrolls)
+				var v: Rect = this->view();
+				var lh: i32 = cast<i32>(font().line_height());
+				if (e.y < v.y) this->scroll_to(m_sx, m_sy - lh);
+				else if (e.y > v.bottom()) this->scroll_to(m_sx, m_sy + lh);
+				var l: i32 = 0;
+				var c: i32 = 0;
+				this->pos_at(e.x, e.y, l, c);
+				if (m_select_lines) {
+					// (whole lines from the first one)
+					var al: i32 = m_aline;
+					if (l >= al)
+						this->select(al, 0, l, cast<i32>(m_lines[cast<u32>(l)].len()));
+					else
+						this->select(al + 1 <= cast<i32>(m_lines.size()) - 1 ? al : al, cast<i32>(m_lines[cast<u32>(al)].len()), l, 0);
+				}
+				else
+					this->move_to(l, c, true, true);
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				if (m_press_in_selection) {
+					var l: i32 = 0;
+					var c: i32 = 0;
+					this->pos_at(e.x, e.y, l, c);
+					this->move_to(l, c, false, true);
+				}
+				m_press_in_selection = false;
+				m_selecting = false;
+				return true;
+			}
+			return false;
+		}
+		override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+			if (not d.has(DragKinds.Text) or m_read_only or not this->is_enabled())
+				return 0;
+			var l: i32 = 0;
+			var c: i32 = 0;
+			this->pos_at(x, y, l, c);
+			var v: Rect = this->view();
+			var lh: i32 = cast<i32>(font().line_height());
+			if (y < v.y + lh / 2) this->scroll_to(m_sx, m_sy - lh);
+			else if (y > v.bottom() - lh / 2) this->scroll_to(m_sx, m_sy + lh);
+			if (l != m_drop_line or c != m_drop_column) {
+				m_drop_line = l;
+				m_drop_column = c;
+				this->invalidate();
+			}
+			return drag_action(d.actions, modifiers, this->from_self() ? DragActions.Move : DragActions.Copy);
+		}
+		override sub drag_leave() {
+			if (m_drop_line >= 0) {
+				m_drop_line = -1;
+				this->invalidate();
+			}
+		}
+		override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool {
+			var l: i32 = 0;
+			var c: i32 = 0;
+			this->pos_at(x, y, l, c);
+			m_drop_line = -1;
+			if (this->from_self() and action == DragActions.Move) {
+				// (moved within itself: taken out, then put where it was dropped)
+				if (this->in_selection(l, c))
+					return false;
+				var l0: i32 = 0;
+				var c0: i32 = 0;
+				var l1: i32 = 0;
+				var c1: i32 = 0;
+				this->ordered(l0, c0, l1, c1);
+				var moved: std::String = this->selected_text();
+				this->replace_range(l0, c0, l1, c1, "", false);
+				if (l > l1 or (l == l1 and c >= c1)) {
+					if (l == l1) {
+						c = c0 + (c - c1);
+						l = l0;
+					}
+					else
+						l -= l1 - l0;
+				}
+				this->replace_range(l, c, l, c, moved, false);
+				this->select_inserted(l, c, moved);
+				m_self_moved = true;
+				this->focus();
+				return true;
+			}
+			this->replace_range(l, c, l, c, d.text, false);
+			this->select_inserted(l, c, d.text);
+			this->focus();
+			return true;
+		}
+		override sub drag_done(var action: u32) {
+			if (action == DragActions.Move and not m_self_moved and not m_read_only and this->has_selection())
+				this->replace_selection("", false);
+			m_self_moved = false;
+		}
+
+		// ---- Inside: rows and places ----
+		priv readonly sub pad() -> i32 { return 6; }
+		// Where the text shows (the widget's pixels).
+		priv readonly sub view() -> Rect {
+			var bar: i32 = theme().scroll_bar_width;
+			return Rect.new(1, 1, std::math::max(m_area.w - 2 - (m_vbar->m_visible ? bar : 0), 0), std::math::max(m_area.h - 2 - (m_hbar->m_visible ? bar : 0), 0));
+		}
+		priv readonly sub row_count() -> u32 { return m_wrap ? m_rows.size() : m_lines.size(); }
+		priv readonly sub row(var r: u32) -> __internal::AreaRow {
+			if (m_wrap and r < m_rows.size())
+				return m_rows[r];
+			var out: __internal::AreaRow;
+			out.line = std::math::min(r, m_lines.size() - 1);
+			out.end = m_lines[out.line].len();
+			return out;
+		}
+		// The row line, column is on (a wrapped line's: the row it's in; at a break: the next row).
+		priv readonly sub row_of(var line: i32, var column: i32) -> u32 {
+			if (not m_wrap)
+				return cast<u32>(line);
+			// (a binary search for the line's first row, then its rows)
+			var lo: u32 = 0;
+			var hi: u32 = m_rows.size();
+			while (lo < hi) {
+				var mid: u32 = (lo + hi) / 2;
+				if (m_rows[mid].line < cast<u32>(line)) lo = mid + 1;
+				else hi = mid;
+			}
+			var r: u32 = lo;
+			while (r + 1 < m_rows.size() and m_rows[r + 1].line == cast<u32>(line) and cast<i32>(m_rows[r + 1].start) <= column)
+				r++;
+			return std::math::min(r, m_rows.size() > 0 ? m_rows.size() - 1 : 0u);
+		}
+		// Pixels of text's characters from to to.
+		priv readonly sub width_of(var text: const ref std::String, var from: u32, var to: u32) -> i32 {
+			ref f = font();
+			var bytes: const u8* = cast<const u8*>(text.c_str());
+			var w: i32 = 0;
+			for (var i: u32 = from; i < to and i < text.len(); i++)
+				w += cast<i32>(f.advance(bytes[i]));
+			return w;
+		}
+		// Where line, column is in the text's pixels (not scrolled).
+		priv readonly sub pos_xy(var line: i32, var column: i32, var out_x: ref i32, var out_y: ref i32) {
+			var r: u32 = this->row_of(line, column);
+			var row: __internal::AreaRow = this->row(r);
+			out_x = this->pad() + this->width_of(m_lines[cast<u32>(line)], row.start, cast<u32>(column));
+			out_y = this->pad() + cast<i32>(r) * cast<i32>(font().line_height());
+		}
+		// The line and column nearest to x, y (the widget's pixels).
+		priv readonly sub pos_at(var x: i32, var y: i32, var out_line: ref i32, var out_column: ref i32) {
+			var v: Rect = this->view();
+			var lh: i32 = cast<i32>(font().line_height());
+			var r: i32 = (y - v.y - this->pad() + m_sy) / std::math::max(lh, 1);
+			if (y - v.y - this->pad() + m_sy < 0)
+				r = 0;
+			r = std::math::clamp(r, 0, cast<i32>(this->row_count()) - 1);
+			var row: __internal::AreaRow = this->row(cast<u32>(r));
+			out_line = cast<i32>(row.line);
+			out_column = this->column_at(row, x - v.x - this->pad() + m_sx);
+		}
+		// The column of row nearest to x (pixels from the row's start).
+		priv readonly sub column_at(var row: const ref __internal::AreaRow, var x: i32) -> i32 {
+			ref f = font();
+			ref text = m_lines[row.line];
+			var bytes: const u8* = cast<const u8*>(text.c_str());
+			var at: i32 = 0;
+			// (a wrapped row's end is before its break: the caret stays on it)
+			var end: u32 = row.end;
+			if (row.end < text.len() and end > row.start)
+				end--;
+			for (var i: u32 = row.start; i < end; i++) {
+				var a: i32 = cast<i32>(f.advance(bytes[i]));
+				if (x < at + a / 2)
+					return cast<i32>(i);
+				at += a;
+			}
+			return cast<i32>(end);
+		}
+		// The rows again when the text or the width changed (wrapped: each line broken after a space,
+		// or where it must).
+		priv sub update_rows() {
+			var width: i32 = this->view().w - 2 * this->pad();
+			if (not m_wrap) {
+				m_rows.clear();
+				return;
+			}
+			if (not m_rows_dirty and width == m_rows_width)
+				return;
+			m_rows_dirty = false;
+			m_rows_width = width;
+			m_rows.clear();
+			ref f = font();
+			var room: i32 = std::math::max(width, 16);
+			for (var l: u32 = 0; l < m_lines.size(); l++) {
+				ref text = m_lines[l];
+				var bytes: const u8* = cast<const u8*>(text.c_str());
+				var n: u32 = text.len();
+				var start: u32 = 0;
+				var row: __internal::AreaRow;
+				row.line = l;
+				if (n == 0) {
+					m_rows.push(row);
+					continue;
+				}
+				while (start < n) {
+					var w: i32 = 0;
+					var i: u32 = start;
+					var brk: u32 = 0;					// after the last space seen (0: none)
+					while (i < n) {
+						var a: i32 = cast<i32>(f.advance(bytes[i]));
+						if (w + a > room and i > start)
+							break;
+						w += a;
+						i++;
+						if (bytes[i - 1] == ' ')
+							brk = i;
+					}
+					var end: u32 = i;
+					if (i < n and brk > start)
+						end = brk;
+					row.start = start;
+					row.end = end;
+					m_rows.push(row);
+					start = end;
+				}
+			}
+		}
+		// The widest line's pixels (not wrapped), and the padding.
+		priv sub content_width() -> i32 {
+			if (m_wrap)
+				return 0;
+			if (m_max_dirty) {
+				m_max_dirty = false;
+				m_max_width = 0;
+				for (var l: u32 = 0; l < m_lines.size(); l++)
+					m_max_width = std::math::max(m_max_width, this->width_of(m_lines[l], 0, m_lines[l].len()));
+			}
+			return m_max_width + 2 * this->pad() + 2;
+		}
+
+		// ---- Inside: editing ----
+		// text split at its '\n's (a "\r\n" too) into out, a tab to spaces.
+		priv readonly sub split_into(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+			var line: std::String;
+			for (var i: u32 = 0; i < text.len(); i++) {
+				var c: u8 = text[i];
+				if (c == '\n') {
+					out.push(line);
+					line.clear();
+				}
+				else if (c == '\t') {
+					var n: i32 = m_tab_size - (cast<i32>(line.len()) % m_tab_size);
+					for (var k: i32 = 0; k < n; k++)
+						line.addChar(' ');
+				}
+				else if (c != '\r')
+					line.addChar(c);
+			}
+			out.push(line);
+		}
+		priv sub clamp_pos(var line: ref i32, var column: ref i32) {
+			line = std::math::clamp(line, 0, cast<i32>(m_lines.size()) - 1);
+			column = std::math::clamp(column, 0, cast<i32>(m_lines[cast<u32>(line)].len()));
+		}
+		// The selection's start and end, in order.
+		priv readonly sub ordered(var l0: ref i32, var c0: ref i32, var l1: ref i32, var c1: ref i32) {
+			if (m_aline < m_line or (m_aline == m_line and m_acolumn <= m_column)) {
+				l0 = m_aline; c0 = m_acolumn; l1 = m_line; c1 = m_column;
+			}
+			else {
+				l0 = m_line; c0 = m_column; l1 = m_aline; c1 = m_acolumn;
+			}
+		}
+		priv readonly sub in_selection(var line: i32, var column: i32) -> bool {
+			if (not this->has_selection())
+				return false;
+			var l0: i32 = 0;
+			var c0: i32 = 0;
+			var l1: i32 = 0;
+			var c1: i32 = 0;
+			this->ordered(l0, c0, l1, c1);
+			if (line < l0 or line > l1)
+				return false;
+			if (line == l0 and column < c0)
+				return false;
+			if (line == l1 and column > c1)
+				return false;
+			return true;
+		}
+		priv readonly sub range_text(var l0: i32, var c0: i32, var l1: i32, var c1: i32) -> std::String {
+			if (l0 == l1)
+				return m_lines[cast<u32>(l0)].new_substr(cast<u32>(c0), c1);
+			var out: std::String = m_lines[cast<u32>(l0)].new_substr(cast<u32>(c0));
+			for (var l: i32 = l0 + 1; l < l1; l++) {
+				out.addChar('\n');
+				out.add(m_lines[cast<u32>(l)]);
+			}
+			out.addChar('\n');
+			out.add(m_lines[cast<u32>(l1)].new_substr(0, c1));
+			return out;
+		}
+		// Where text put at line, column ends.
+		priv readonly sub end_of(var line: i32, var column: i32, var text: const ref std::String, var out_line: ref i32, var out_column: ref i32) {
+			out_line = line;
+			out_column = column;
+			for (var i: u32 = 0; i < text.len(); i++) {
+				if (text[i] == '\n') {
+					out_line++;
+					out_column = 0;
+				}
+				else
+					out_column++;
+			}
+		}
+		// l0, c0 to l1, c1 becomes text (no undo: replace_range records it). The widest line as needed.
+		priv sub apply(var l0: i32, var c0: i32, var l1: i32, var c1: i32, var text: const ref std::String) {
+			var prefix: std::String = m_lines[cast<u32>(l0)].new_substr(0, c0);
+			var suffix: std::String = m_lines[cast<u32>(l1)].new_substr(cast<u32>(c1));
+			// (a line as wide as the widest going: measured again later)
+			for (var l: i32 = l0; l <= l1 and not m_max_dirty; l++)
+				if (this->width_of(m_lines[cast<u32>(l)], 0, m_lines[cast<u32>(l)].len()) >= m_max_width)
+					m_max_dirty = true;
+			var parts: std::Vector<std::String>;
+			this->split_into(text, parts);
+			parts[0] = prefix.add(parts[0]);
+			parts[parts.size() - 1].add(suffix);
+			// lines l0..l1 become the parts
+			var old: u32 = cast<u32>(l1 - l0 + 1);
+			var k: u32 = 0;
+			while (k < old and k < parts.size()) {
+				m_lines[cast<u32>(l0) + k] = parts[k];
+				k++;
+			}
+			if (parts.size() < old) {
+				for (var i: u32 = parts.size(); i < old; i++)
+					m_lines.erase(cast<u32>(l0) + parts.size());
+			}
+			else {
+				for (var i: u32 = old; i < parts.size(); i++)
+					m_lines.insert(cast<u32>(l0) + i, parts[i]);
+			}
+			if (not m_max_dirty)
+				for (var i: u32 = 0; i < parts.size(); i++)
+					m_max_width = std::math::max(m_max_width, this->width_of(parts[i], 0, parts[i].len()));
+			m_rows_dirty = true;
+		}
+		// l0, c0 to l1, c1 becomes text: the undo has it, the caret after it.
+		priv sub replace_range(var l0: i32, var c0: i32, var l1: i32, var c1: i32, var text: const ref std::String, var typed: bool) {
+			this->clamp_pos(l0, c0);
+			this->clamp_pos(l1, c1);
+			if (l1 < l0 or (l1 == l0 and c1 < c0)) {
+				var tl: i32 = l0; l0 = l1; l1 = tl;
+				var tc: i32 = c0; c0 = c1; c1 = tc;
+			}
+			if (l0 == l1 and c0 == c1 and text.empty())
+				return;
+			var removed: std::String = this->range_text(l0, c0, l1, c1);
+			var join: bool = typed and m_typing and l0 == l1 and c0 == c1 and not m_undo.empty();
+			if (join) {
+				// (the character typed after the last one: the same edit)
+				ref last = m_undo[m_undo.size() - 1];
+				var el: i32 = 0;
+				var ec: i32 = 0;
+				this->end_of(last.line, last.column, last.inserted, el, ec);
+				join = el == l0 and ec == c0;
+				if (join)
+					last.inserted.add(text);
+			}
+			if (not join) {
+				var e: __internal::AreaEdit;
+				e.line = l0;
+				e.column = c0;
+				e.removed = removed;
+				e.inserted = text;
+				e.caret_line = m_line;
+				e.caret_column = m_column;
+				e.anchor_line = m_aline;
+				e.anchor_column = m_acolumn;
+				m_undo.push(e);
+				if (m_undo.size() > MaxUndo)
+					m_undo.erase(0);
+			}
+			m_redo.clear();
+			m_typing = typed;
+			this->apply(l0, c0, l1, c1, text);
+			var el2: i32 = 0;
+			var ec2: i32 = 0;
+			// (the text as it went in: tabs became spaces)
+			var parts: std::Vector<std::String>;
+			this->split_into(text, parts);
+			el2 = l0 + cast<i32>(parts.size()) - 1;
+			ec2 = parts.size() == 1 ? c0 + cast<i32>(parts[0].len()) : cast<i32>(parts[parts.size() - 1].len());
+			m_line = el2;
+			m_column = ec2;
+			m_aline = m_line;
+			m_acolumn = m_column;
+			this->after_edit();
+		}
+		priv sub replace_selection(var text: const ref std::String, var typed: bool) {
+			var l0: i32 = 0;
+			var c0: i32 = 0;
+			var l1: i32 = 0;
+			var c1: i32 = 0;
+			this->ordered(l0, c0, l1, c1);
+			this->replace_range(l0, c0, l1, c1, text, typed);
+		}
+		priv sub select_inserted(var line: i32, var column: i32, var text: const ref std::String) {
+			var parts: std::Vector<std::String>;
+			this->split_into(text, parts);
+			var el: i32 = line + cast<i32>(parts.size()) - 1;
+			var ec: i32 = parts.size() == 1 ? column + cast<i32>(parts[0].len()) : cast<i32>(parts[parts.size() - 1].len());
+			this->select(line, column, el, ec);
+		}
+		// Tab with lines selected: each gets the tab size's spaces more at its start (or fewer).
+		priv sub indent_lines(var more: bool) {
+			var l0: i32 = 0;
+			var c0: i32 = 0;
+			var l1: i32 = 0;
+			var c1: i32 = 0;
+			this->ordered(l0, c0, l1, c1);
+			if (l1 > l0 and c1 == 0)
+				l1--;					// (a selection to a line's start: not that line)
+			var before: std::String = this->range_text(l0, 0, l1, cast<i32>(m_lines[cast<u32>(l1)].len()));
+			var after: std::String;
+			for (var l: i32 = l0; l <= l1; l++) {
+				ref text = m_lines[cast<u32>(l)];
+				if (l > l0)
+					after.addChar('\n');
+				if (more) {
+					if (not text.empty())
+						for (var k: i32 = 0; k < m_tab_size; k++)
+							after.addChar(' ');
+					after.add(text);
+				}
+				else {
+					var skip: u32 = 0;
+					while (skip < cast<u32>(m_tab_size) and skip < text.len() and text[skip] == ' ')
+						skip++;
+					after.add(text.new_substr(skip));
+				}
+			}
+			if (after == before)
+				return;
+			this->replace_range(l0, 0, l1, cast<i32>(m_lines[cast<u32>(l1)].len()), after, false);
+			this->select(l0, 0, l1, cast<i32>(m_lines[cast<u32>(l1)].len()));
+		}
+		priv sub after_edit() {
+			m_want_x = -1;
+			m_caret_on = true;
+			m_blink_at = std::time::millis() + BlinkMs;
+			this->text_changed();
+			this->changed();
+		}
+		priv sub text_changed() {
+			m_rows_dirty = true;
+			this->request_layout();
+			this->invalidate();
+		}
+
+		// ---- Inside: moving ----
+		priv sub move_to(var line: i32, var column: i32, var selecting: bool, var reset_x: bool) {
+			this->clamp_pos(line, column);
+			m_line = line;
+			m_column = column;
+			if (not selecting) {
+				m_aline = line;
+				m_acolumn = column;
+			}
+			if (reset_x)
+				m_want_x = -1;
+			m_typing = false;
+			this->caret_moved();
+		}
+		priv sub caret_moved() {
+			m_caret_on = true;
+			m_blink_at = std::time::millis() + BlinkMs;
+			this->reveal_caret();
+			this->invalidate();
+		}
+		// Up and Down by rows: the x kept.
+		priv sub move_rows(var rows: i32, var selecting: bool) {
+			this->update_rows();
+			var x: i32 = 0;
+			var y: i32 = 0;
+			this->pos_xy(m_line, m_column, x, y);
+			if (m_want_x < 0)
+				m_want_x = x;
+			var r: i32 = cast<i32>(this->row_of(m_line, m_column)) + rows;
+			var last: i32 = cast<i32>(this->row_count()) - 1;
+			if (r < 0) {
+				this->move_to(0, 0, selecting, true);
+				return;
+			}
+			if (r > last) {
+				var ll: i32 = cast<i32>(m_lines.size()) - 1;
+				this->move_to(ll, cast<i32>(m_lines[cast<u32>(ll)].len()), selecting, true);
+				return;
+			}
+			var row: __internal::AreaRow = this->row(cast<u32>(r));
+			var keep: i32 = m_want_x;
+			this->move_to(cast<i32>(row.line), this->column_at(row, m_want_x - this->pad()), selecting, false);
+			m_want_x = keep;
+		}
+		priv sub collapse(var to_start: bool) {
+			var l0: i32 = 0;
+			var c0: i32 = 0;
+			var l1: i32 = 0;
+			var c1: i32 = 0;
+			this->ordered(l0, c0, l1, c1);
+			if (to_start)
+				this->move_to(l0, c0, false, true);
+			else
+				this->move_to(l1, c1, false, true);
+		}
+		priv readonly sub step_left(var line: ref i32, var column: ref i32, var words: bool) {
+			if (column == 0) {
+				if (line > 0) {
+					line--;
+					column = cast<i32>(m_lines[cast<u32>(line)].len());
+				}
+				return;
+			}
+			column = words ? __internal::word_left(m_lines[cast<u32>(line)], column) : column - 1;
+		}
+		priv readonly sub step_right(var line: ref i32, var column: ref i32, var words: bool) {
+			var n: i32 = cast<i32>(m_lines[cast<u32>(line)].len());
+			if (column >= n) {
+				if (line + 1 < cast<i32>(m_lines.size())) {
+					line++;
+					column = 0;
+				}
+				return;
+			}
+			column = words ? __internal::word_right(m_lines[cast<u32>(line)], column) : column + 1;
+		}
+		priv readonly sub word_at(var line: i32, var column: i32, var from: ref i32, var to: ref i32) {
+			ref text = m_lines[cast<u32>(line)];
+			var n: i32 = cast<i32>(text.len());
+			from = column;
+			to = column;
+			while (from > 0 and __internal::is_word(text[cast<u32>(from) - 1])) from--;
+			while (to < n and __internal::is_word(text[cast<u32>(to)])) to++;
+			if (from == to and to < n) to++;
+		}
+		priv sub select_line_of(var line: i32) {
+			if (line + 1 < cast<i32>(m_lines.size()))
+				this->select(line, 0, line + 1, 0);
+			else
+				this->select(line, 0, line, cast<i32>(m_lines[cast<u32>(line)].len()));
+		}
+		sub scroll_to(var x: i32, var y: i32) {
+			var v: Rect = this->view();
+			var lh: i32 = cast<i32>(font().line_height());
+			var total: i32 = cast<i32>(this->row_count()) * lh + 2 * this->pad();
+			x = std::math::clamp(x, 0, std::math::max(this->content_width() - v.w, 0));
+			y = std::math::clamp(y, 0, std::math::max(total - v.h, 0));
+			if (x == m_sx and y == m_sy)
+				return;
+			m_sx = x;
+			m_sy = y;
+			m_vbar->set_value(y);
+			m_hbar->set_value(x);
+			this->invalidate();
+		}
+		// The caret seen: scrolled to it.
+		priv sub reveal_caret() {
+			var v: Rect = this->view();
+			if (v.w <= 0 or v.h <= 0)
+				return;
+			this->update_rows();
+			var lh: i32 = cast<i32>(font().line_height());
+			var x: i32 = 0;
+			var y: i32 = 0;
+			this->pos_xy(m_line, m_column, x, y);
+			var sx: i32 = m_sx;
+			var sy: i32 = m_sy;
+			if (y + lh + this->pad() > sy + v.h) sy = y + lh + this->pad() - v.h;
+			if (y - this->pad() < sy) sy = y - this->pad();
+			if (not m_wrap) {
+				if (x + this->pad() > sx + v.w) sx = x + this->pad() - v.w + v.w / 4;
+				if (x - this->pad() < sx) sx = std::math::max(x - this->pad() - v.w / 4, 0);
+			}
+			this->scroll_to(sx, sy);
+		}
+		priv sub invalidate_caret() {
+			var w: Window* = this->window();
+			if (w == null)
+				return;
+			var x: i32 = 0;
+			var y: i32 = 0;
+			this->pos_xy(m_line, m_column, x, y);
+			var v: Rect = this->view();
+			w->damage(Rect.new(m_area.x + v.x + x - m_sx - 1, m_area.y + v.y + y - m_sy, 3, cast<i32>(font().line_height())).common(Rect.new(m_area.x + v.x, m_area.y + v.y, v.w, v.h)));
+		}
+		priv sub bars_moved() {
+			m_sx = m_hbar->value();
+			m_sy = m_vbar->value();
+			this->invalidate();
+		}
+		priv readonly sub from_self() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->drag_source() == this;
+		}
+		priv sub edit_menu_chosen() {
+			var id: u32 = m_edit_menu.chosen();
+			if (id == 1) this->undo();
+			else if (id == 2) this->redo();
+			else if (id == 3) this->cut();
+			else if (id == 4) this->copy();
+			else if (id == 5) this->paste();
+			else if (id == 6 and not m_read_only) this->replace_selection("", false);
+			else if (id == 7) this->select_all();
+		}
+	};
+}

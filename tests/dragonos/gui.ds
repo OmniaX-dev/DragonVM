@@ -2,8 +2,8 @@
 // wingsh's config.w runs it. Its theme files (layers, Blaze's themes with the widgets' names), libgfx's
 // areas and rounded shapes, and widgets in a TestHost (a window without Blaze): layouts, the mouse, the
 // keys, the focus, what is drawn again; menus, a ComboBox, tooltips, dialogs and the title bar's items
-// (the TestHost's popups and dialogs are offscreen windows, placed as Blaze would); then how long
-// frames take.
+// (the TestHost's popups and dialogs are offscreen windows, placed as Blaze would); lists, a tree, a
+// splitter and a status bar, the TextArea, drag and drop within a window; then how long frames take.
 //     gui          every check, one line each ("ok" or "FAIL"), then "failures: <n>"
 #import("libstd")
 #import("libgfx")
@@ -819,6 +819,477 @@ sub title_items() {
 	check(host.window.title_toolbar() == null and content.y() == 0, "no items: no toolbar");
 }
 
+struct DropWatch {
+	var list: gui::ItemView* = null;
+	var tree: gui::TreeView* = null;
+	var text: std::String;
+	var index: i32 = -2;
+	var action: u32 = 99;
+	var n: i32 = 0;
+	var done: u32 = 99;
+	var dones: i32 = 0;
+	var expanded: i32 = 0;
+};
+sub list_dropped(var w: ref DropWatch) {
+	w.text = w.list->drop_data().text;
+	w.index = w.list->drop_index();
+	w.action = w.list->drop_action();
+	w.n++;
+}
+sub list_drag_done(var w: ref DropWatch) {
+	w.done = w.list->drag_done_action();
+	w.dones++;
+}
+sub tree_expanded(var w: ref DropWatch) {
+	var n: gui::TreeNode* = w.tree->expanded_node();
+	w.expanded++;
+	if (n != null and n->text == "lazy" and n->count() == 0)
+		n->add("late");
+}
+sub tree_dropped(var w: ref DropWatch) {
+	w.text = w.tree->drop_node()->text;
+	w.action = w.tree->drop_action();
+	w.n++;
+}
+
+sub names(var list: const ref gui::ItemView) -> std::String {
+	var s: std::String;
+	for (var i: u32 = 0; i < list.count(); i++) {
+		if (i > 0)
+			s.addChar(',');
+		s.add(list.item(i).text);
+	}
+	return s;
+}
+
+sub lists() {
+	check(gui::__internal::natural_compare("file2", "file10") < 0 and gui::__internal::natural_compare("File1", "file1") == 0 and gui::__internal::natural_compare("b", "a") > 0, "natural order: numbers by value, no case");
+	var host: gui::TestHost;
+	host.open(300, 200);
+	var changes: Counter;
+	var enters: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref list = col.add(std::new<gui::ListView>());
+	for (var i: i32 = 1; i <= 20; i++) {
+		var s: std::String = "item ";
+		s.add(i);
+		list.add_item(s, "folder");
+	}
+	list.on_change(changes, count);
+	list.on_activate(enters, count);
+	host.frame();
+	var rh: i32 = gui::theme().row_height;
+	check(list.count() == 20 and list.item_at(50, 1 + rh / 2) == 0 and list.item_at(50, 1 + rh + rh / 2) == 1, "ListView: rows of row_height");
+	host.click(50, 1 + rh + rh / 2);
+	check(list.current() == 1 and list.is_selected(1) and list.selected_count() == 1 and list.has_focus(), "a click chooses the item (and takes the keyboard)");
+	check(changes.n == 1, "... on_change");
+	host.key(std::data::KeyCodes.DownArrow);
+	check(list.current() == 2 and list.selected_count() == 1, "Down: the next");
+	host.key(std::data::KeyCodes.DownArrow, std::KeyModifiers.LeftShift);
+	check(list.selected_count() == 1, "one at a time (Single): Shift changes nothing");
+	host.key(std::data::KeyCodes.End);
+	check(list.current() == 19 and list.scroll_y() == 20 * rh - (200 - 2), "End: the last, scrolled to");
+	host.key(std::data::KeyCodes.Home);
+	check(list.current() == 0 and list.scroll_y() == 0, "Home: the first");
+	host.key(std::data::KeyCodes.PageDown);
+	check(list.current() > 5, "Page Down: a page further");
+	host.key(std::data::KeyCodes.Return);
+	check(enters.n == 1, "Enter: on_activate");
+	list.set_selection_mode(gui::SelectionModes.Multiple);
+	list.scroll_to(0);
+	host.click(50, 1 + rh / 2);
+	host.click(50, 1 + 3 * rh + rh / 2, 1, std::KeyModifiers.LeftShift);
+	check(list.selected_count() == 4 and list.current() == 3, "Multiple: Shift+click, a range");
+	host.click(50, 1 + rh + rh / 2, 1, std::KeyModifiers.LeftCtrl);
+	check(list.selected_count() == 3 and not list.is_selected(1), "Ctrl+click: one out");
+	host.key(std::data::KeyCodes.LowerCase_a, std::KeyModifiers.LeftCtrl);
+	check(list.selected_count() == 20, "Ctrl+A: all");
+	list.remove_item(0);
+	check(list.count() == 19 and list.item(0).text == "item 2", "remove_item");
+	// A letter: the next item that starts with it
+	list.clear();
+	var fruit: string[] = { "banana", "apple", "cherry", "avocado" };
+	for (var i: u32 = 0; i < 4; i++) {
+		var s: std::String = fruit[i];
+		list.add_item(s);
+	}
+	host.frame();
+	host.type("c");
+	check(list.current() == 2, "type-ahead: a letter finds the item");
+	host.advance(1000);
+	list.sort_by_text();
+	check(names(list) == "apple,avocado,banana,cherry" and list.current() == 3, "sort_by_text (the current item follows)");
+	// A rectangle from an empty place selects what it crosses
+	list.clear_selection();
+	host.drag(150, 180, 150, 1 + rh + 4);
+	check(list.selected_count() == 3 and not list.is_selected(0), "a rectangle drawn from below: the items it crosses");
+	// Icons
+	list.set_mode(gui::ListModes.Icons);
+	host.frame();
+	check(list.item_at(10, 10) == 0 and list.item_at(1 + 100, 10) == 1, "Icons: a grid");
+	host.click(10, 10);
+	host.key(std::data::KeyCodes.RightArrow);
+	check(list.current() == 1, "... Right: the next");
+	check(host.window.frames() > 0, "drawn");
+
+	// DetailsList: columns under headers
+	var host2: gui::TestHost;
+	host2.open(300, 160);
+	ref col2 = host2.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref d = col2.add(std::new<gui::DetailsList>());
+	d.add_column("Name", 100);
+	d.add_column("Size", 60, gui::Align.End);
+	var nm: string[] = { "b10", "a", "b9" };
+	var sz: string[] = { "3", "20", "100" };
+	for (var i: u32 = 0; i < 3; i++) {
+		var s: std::String = nm[i];
+		ref it = d.add_item(s);
+		s = sz[i];
+		it.cells.push(s);
+	}
+	host2.frame();
+	var hh: i32 = gui::theme().control_height;
+	check(d.column_count() == 2 and d.item_at(20, 1 + hh + rh / 2) == 0, "DetailsList: the rows below the headers");
+	host2.click(30, 1 + hh / 2);
+	check(names(d) == "a,b9,b10" and d.sort_column_index() == 0 and d.sort_ascending(), "a header clicked: sorted by it (naturally)");
+	host2.click(30, 1 + hh / 2);
+	check(names(d) == "b10,b9,a" and not d.sort_ascending(), "... again: the other way");
+	host2.click(1 + 100 + 30, 1 + hh / 2);
+	check(names(d) == "b10,a,b9" and d.sort_column_index() == 1, "another column: by its cells (3, 20, 100)");
+	host2.drag(1 + 100, 1 + hh / 2, 1 + 150, 1 + hh / 2);
+	check(d.column_width(0) >= 145 and d.column_width(0) <= 155, "a header's edge dragged: the column wider");
+	check(d.sort_column_index() == 1, "... (not a click: the order stays)");
+	d.set_column_width(0, 400);
+	host2.frame();
+	d.scroll_x_to(1000);
+	check(d.scroll_x() > 0, "columns wider than it: it scrolls across");
+}
+
+sub tree() {
+	var host: gui::TestHost;
+	host.open(240, 200);
+	var w: DropWatch;
+	var changes: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref t = col.add(std::new<gui::TreeView>());
+	w.tree = &t;
+	ref a = t.root().add("a", "folder");
+	a.add("a1");
+	a.add("a2");
+	ref lazy = t.root().add("lazy", "folder");
+	lazy.has_children = true;
+	t.on_expand(w, tree_expanded);
+	t.on_change(changes, count);
+	host.frame();
+	var rh: i32 = gui::theme().row_height;
+	check(t.row_count() == 2 and a.depth() == 0 and a.child(0).depth() == 1, "TreeView: the top nodes show");
+	host.click(1 + 4 + 7, 1 + rh / 2);
+	check(a.expanded and t.row_count() == 4 and t.current() == null, "a chevron clicked: open (not chosen)");
+	check(w.expanded == 1, "... on_expand");
+	host.click(80, 1 + rh + rh / 2);
+	check(t.current() == &a.child(0) and changes.n == 1, "a click chooses the node");
+	host.key(std::data::KeyCodes.LeftArrow);
+	check(t.current() == &a, "Left: the parent");
+	host.key(std::data::KeyCodes.LeftArrow);
+	check(not a.expanded and t.row_count() == 2, "Left again: closed");
+	host.key(std::data::KeyCodes.DownArrow);
+	check(t.current() == &lazy, "Down: the next row");
+	host.key(std::data::KeyCodes.RightArrow);
+	check(lazy.expanded and lazy.count() == 1 and t.row_count() == 3, "Right: open (on_expand added its child)");
+	host.key(std::data::KeyCodes.RightArrow);
+	check(t.current() != null and t.current()->text == "late", "Right again: its first child");
+	t.select(&a.child(1));
+	check(a.expanded and t.current() == &a.child(1), "select: the parents opened");
+	a.remove(1);
+	check(t.current() == null and a.count() == 1, "a node removed: no longer chosen");
+	host.frame();
+	check(host.window.frames() > 0, "drawn");
+}
+
+struct Panes {
+	var a: gui::Label* = null;
+	var b: gui::Label* = null;
+};
+sub splitter() {
+	var host: gui::TestHost;
+	host.open(400, 200);
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_spacing(0);
+	ref sp = col.add(std::new<gui::Splitter>(gui::Orientation.Horizontal));
+	ref a = sp.set_first(std::new<gui::Label>("left"));
+	ref b = sp.set_second(std::new<gui::Label>("right"));
+	sp.set_position(100);
+	ref status = col.add(std::new<gui::StatusBar>());
+	status.add_field("3 items");
+	status.add_field("2 KB", 80);
+	host.frame();
+	var h: i32 = 200 - gui::theme().row_height;
+	check(same_rect(a.area(), 0, 0, 100, h) and same_rect(b.area(), 100 + gui::SplitterHandle, 0, 400 - 100 - gui::SplitterHandle, h), "Splitter: the first 100 wide, the handle, the second the rest");
+	host.drag(103, 50, 203, 50);
+	host.frame();
+	check(sp.position() == 200 and a.area().w == 200, "the handle dragged");
+	host.drag(203, 50, 399, 50);
+	check(sp.position() == 400 - gui::SplitterHandle - 48, "... not past the second's least size");
+	sp.set_min_sizes(120, 48);
+	sp.set_position(10);
+	host.frame();
+	check(a.area().w == 120, "the first's least size");
+	sp.set_position(-1);
+	host.frame();
+	check(sp.position() == (400 - gui::SplitterHandle) / 2, "-1: half");
+	check(status.area().h == gui::theme().row_height and status.field_count() == 2 and status.text(1) == "2 KB", "StatusBar: its fields");
+	status.set_text(0, "1 selected");
+	check(status.text(0) == "1 selected", "set_text");
+	host.frame();
+	check(host.window.frames() > 0, "drawn");
+}
+
+sub text_area() {
+	var host: gui::TestHost;
+	host.open(300, 150);
+	var changes: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref t = col.add(std::new<gui::TextArea>());
+	t.on_change(changes, count);
+	host.frame();
+	host.click(50, 20);
+	check(t.has_focus() and host.window.animating(), "TextArea: a click gives it the keyboard");
+	host.type("hello\nworld");
+	check(t.line_count() == 2 and t.text() == "hello\nworld" and t.caret_line() == 1 and t.caret_column() == 5, "typed, Enter a new line");
+	host.key(std::data::KeyCodes.UpArrow);
+	check(t.caret_line() == 0 and t.caret_column() == 5, "Up: the line above, the same place");
+	host.key(std::data::KeyCodes.Home);
+	check(t.caret_column() == 0, "Home");
+	host.key(std::data::KeyCodes.End, std::KeyModifiers.LeftCtrl);
+	check(t.caret_line() == 1 and t.caret_column() == 5, "Ctrl+End: the end");
+	host.key(std::data::KeyCodes.Home, std::KeyModifiers.LeftCtrl | std::KeyModifiers.LeftShift);
+	check(t.selected_text() == "hello\nworld", "Ctrl+Shift+Home: all of it selected");
+	host.key(std::data::KeyCodes.LowerCase_z, std::KeyModifiers.LeftCtrl);
+	check(t.text() == "hello\n", "Ctrl+Z: undone (what was typed since Enter, one step)");
+	host.key(std::data::KeyCodes.LowerCase_y, std::KeyModifiers.LeftCtrl);
+	check(t.text() == "hello\nworld", "Ctrl+Y: redone");
+	t.set_caret(1, 0);
+	host.key(std::data::KeyCodes.Backspace);
+	check(t.text() == "helloworld" and t.line_count() == 1 and t.caret_column() == 5, "Backspace at a line's start joins the lines");
+	host.key(std::data::KeyCodes.Backspace, std::KeyModifiers.LeftCtrl);
+	check(t.text() == "world", "Ctrl+Backspace: the word before");
+	t.set_text("    indented");
+	check(not t.can_undo(), "set_text: the undo forgets");
+	host.key(std::data::KeyCodes.End, std::KeyModifiers.LeftCtrl);
+	host.key(std::data::KeyCodes.Return);
+	check(t.line_count() == 2 and t.line(1) == "    " and t.caret_column() == 4, "Enter keeps the indent");
+	host.key(std::data::KeyCodes.Home);
+	check(t.caret_column() == 0, "Home: the line's start (from the indent's end)");
+	t.set_text("");
+	host.type("ab");
+	host.key(std::data::KeyCodes.Tab);
+	check(t.text() == "ab  ", "Tab: spaces to the next stop");
+	t.set_text("one\ntwo");
+	t.select_all();
+	host.key(std::data::KeyCodes.Tab);
+	check(t.text() == "    one\n    two", "Tab with lines selected: indented");
+	host.key(std::data::KeyCodes.Tab, std::KeyModifiers.LeftShift);
+	check(t.text() == "one\ntwo", "Shift+Tab: back");
+	t.set_text("a\tb\r\nc");
+	check(t.line(0) == "a   b" and t.line(1) == "c", "a tab becomes spaces, \\r\\n a line's end");
+	// The mouse
+	var lh: i32 = cast<i32>(gui::font().line_height());
+	t.set_text("first line\nsecond line here");
+	host.frame();
+	host.click(1 + 6 + 1, 1 + 6 + lh + lh / 2);
+	check(t.caret_line() == 1 and t.caret_column() == 0, "a click: the caret there");
+	var wx: i32 = 1 + 6 + cast<i32>(gui::font().width("second li"));
+	host.advance(1000);
+	host.click(wx, 1 + 6 + lh + lh / 2);
+	host.click(wx, 1 + 6 + lh + lh / 2);
+	check(t.selected_text() == "line", "a double click: the word");
+	host.click(wx, 1 + 6 + lh + lh / 2);
+	check(t.selected_text() == "second line here", "a triple click: the line");
+	host.advance(1000);
+	host.drag(1 + 6 + 1, 1 + 6 + lh / 2, wx, 1 + 6 + lh + lh / 2);
+	check(t.selected_text() == "first line\nsecond li", "dragged: selected");
+	t.copy();
+	var clip: std::String;
+	std::clipboard::get(clip);
+	check(clip == "first line\nsecond li", "copied");
+	host.key(std::data::KeyCodes.LowerCase_x, std::KeyModifiers.LeftCtrl);
+	check(t.text() == "ne here", "Ctrl+X: cut");
+	host.key(std::data::KeyCodes.LowerCase_v, std::KeyModifiers.LeftCtrl);
+	check(t.text() == "first line\nsecond line here", "Ctrl+V: pasted back");
+	// Wrapped: a long line is rows, Down moves within it
+	t.set_wrap(true);
+	t.set_text("the quick brown fox jumps over the lazy dog and keeps running along the long road until night");
+	host.frame();
+	t.set_caret(0, 0);
+	host.key(std::data::KeyCodes.DownArrow);
+	check(t.caret_line() == 0 and t.caret_column() > 10, "wrapped: Down, the next row of the same line");
+	host.key(std::data::KeyCodes.End);
+	var end_col: i32 = t.caret_column();
+	check(end_col < 93 and end_col > t.caret_column() - 1, "End: the row's end");
+	t.set_wrap(false);
+	host.frame();
+	t.set_caret(0, 0);
+	host.key(std::data::KeyCodes.End);
+	check(t.caret_column() == 93, "not wrapped: End, the line's end");
+	// Many lines: the caret seen
+	var many: std::String;
+	for (var i: i32 = 0; i < 60; i++) {
+		many.add("line ").add(i).addChar('\n');
+	}
+	t.set_text(many);
+	host.frame();
+	host.key(std::data::KeyCodes.End, std::KeyModifiers.LeftCtrl);
+	check(t.caret_line() == 60, "Ctrl+End: the last line");
+	host.key(std::data::KeyCodes.PageUp);
+	check(t.caret_line() < 60 and t.caret_line() > 40, "Page Up");
+	t.set_read_only(true);
+	host.type("zz");
+	check(t.line_count() == 61, "read only: typing changes nothing");
+	check(changes.n > 0, "on_change");
+	host.frame();
+	check(host.window.frames() > 0, "drawn");
+}
+
+sub drag_and_drop() {
+	var fd: gui::DragData;
+	fd.add_file("/home/dragon/notes.txt");
+	check(fd.has(gui::DragKinds.Files) and fd.shown_label() == "notes.txt", "DragData: a file, its name");
+	fd.add_file("/a");
+	fd.add_file("/b");
+	check(fd.shown_label() == "3 files", "... three files");
+	var td: gui::DragData;
+	td.set_text("a text that is longer than the label shows it");
+	check(td.shown_label() == "a text that is longer than t...", "a text: its start");
+	var both: u32 = gui::DragActions.Copy | gui::DragActions.Move;
+	check(gui::drag_action(both, std::KeyModifiers.LeftCtrl, gui::DragActions.Move) == gui::DragActions.Copy and gui::drag_action(both, std::KeyModifiers.LeftShift, gui::DragActions.Copy) == gui::DragActions.Move and gui::drag_action(both, 0, gui::DragActions.Copy) == gui::DragActions.Copy and gui::drag_action(gui::DragActions.Copy, std::KeyModifiers.LeftShift, gui::DragActions.Move) == gui::DragActions.Copy, "drag_action: Ctrl copies, Shift moves, else the preferred");
+
+	var host: gui::TestHost;
+	host.open(400, 200);
+	var src: DropWatch;
+	var dst: DropWatch;
+	ref row = host.window.set_root(std::new<gui::Box>(gui::Direction.Row));
+	row.set_spacing(0);
+	ref a = row.add(std::new<gui::ListView>());
+	a.set_width(gui::fixed(120));
+	a.add_item("one");
+	a.add_item("two");
+	a.set_drag_enabled(true);
+	src.list = &a;
+	a.on_drag_done(src, list_drag_done);
+	ref b = row.add(std::new<gui::ListView>());
+	b.set_width(gui::fixed(120));
+	b.add_item("x");
+	b.add_item("y");
+	b.set_drop_kinds(gui::DragKinds.Text);
+	dst.list = &b;
+	b.on_drop(dst, list_dropped);
+	ref t = row.add(std::new<gui::TextArea>());
+	host.frame();
+	var rh: i32 = gui::theme().row_height;
+	// A list's item to another list, between its items
+	host.move(40, 1 + rh / 2);
+	host.press(40, 1 + rh / 2);
+	host.move(50, 1 + rh / 2, 1);
+	check(host.window.dragging() and host.window.drag_source() == &a, "past the threshold: a drag from the list");
+	host.move(180, 1 + rh + 2, 1);
+	check(host.window.drop_target() == &b and host.window.drop_action() == gui::DragActions.Copy, "over the other list: it takes it (a copy)");
+	host.release(180, 1 + rh + 2);
+	check(not host.window.dragging() and dst.n == 1 and dst.text == "one" and dst.index == 1, "dropped: on_drop with the text, where (between x and y)");
+	check(src.dones == 1 and src.done == gui::DragActions.Copy, "... the source told (on_drag_done)");
+	// Esc: nothing dropped
+	host.move(40, 1 + rh + rh / 2);
+	host.press(40, 1 + rh + rh / 2);
+	host.move(180, 1 + rh / 2, 1);
+	host.key(std::data::KeyCodes.Escape);
+	check(not host.window.dragging() and src.dones == 2 and src.done == 0, "Esc: the drag ends, nothing done");
+	host.release(180, 1 + rh / 2);
+	check(dst.n == 1, "... and the release drops nothing");
+	// Over something that doesn't take it
+	host.move(40, 1 + rh / 2);
+	host.press(40, 1 + rh / 2);
+	host.move(60, 150, 1);
+	check(host.window.dragging() and host.window.drop_target() == null, "over the empty list below: not taken");
+	host.release(60, 150);
+	check(src.dones == 3 and src.done == 0, "released there: nothing done");
+	// Into the TextArea
+	host.move(40, 1 + rh / 2);
+	host.press(40, 1 + rh / 2);
+	host.move(300, 20, 1);
+	check(host.window.drop_target() == &t, "over the TextArea");
+	host.release(300, 20);
+	check(t.text() == "one" and t.has_focus(), "dropped into it: the text");
+	// Moved within the TextArea: the selection taken out and put where it's dropped
+	t.set_text("abc def");
+	host.frame();
+	t.select(0, 0, 0, 3);
+	var tx: i32 = t.x() + 1 + 6;
+	var ty: i32 = t.y() + 1 + 6 + cast<i32>(gui::font().line_height()) / 2;
+	host.move(tx + 4, ty);
+	host.press(tx + 4, ty);
+	host.move(tx + 20, ty, 1);
+	check(host.window.dragging() and host.window.drag_source() == &t, "selected text dragged");
+	host.move(tx + cast<i32>(gui::font().width("abc def")) + 2, ty, 1);
+	check(host.window.drop_action() == gui::DragActions.Move, "... within itself: a move");
+	host.release(tx + cast<i32>(gui::font().width("abc def")) + 2, ty);
+	check(t.text() == " defabc" and t.selected_text() == "abc", "moved to the end");
+	// Ctrl: a copy
+	t.set_text("ab cd");
+	t.select(0, 0, 0, 2);
+	// (on the b: a press near the last one would be a double click)
+	var bx: i32 = tx + cast<i32>(gui::font().width("a")) + 2;
+	host.move(bx, ty);
+	host.press(bx, ty);
+	host.move(tx + 20, ty, 1);
+	host.move(tx + cast<i32>(gui::font().width("ab cd")) + 2, ty, 1);
+	check(host.window.drop_action() == gui::DragActions.Move, "... a move");
+	host.key(std::data::KeyCodes.LeftCTRL, std::KeyModifiers.LeftCtrl);
+	check(host.window.drop_action() == gui::DragActions.Copy, "Ctrl pressed: a copy");
+	host.release(tx + cast<i32>(gui::font().width("ab cd")) + 2, ty);
+	check(t.text() == "ab cdab", "Ctrl held: copied");
+	// A tree takes files on its nodes
+	var host2: gui::TestHost;
+	host2.open(300, 200);
+	var tw: DropWatch;
+	ref row2 = host2.window.set_root(std::new<gui::Box>(gui::Direction.Row));
+	ref files = row2.add(std::new<gui::ListView>());
+	files.set_width(gui::fixed(120));
+	files.add_item("a.txt").path = "/home/a.txt";
+	files.set_drag_enabled(true);
+	ref tr = row2.add(std::new<gui::TreeView>());
+	tr.root().add("Documents").path = "/home/Documents";
+	tr.set_drop_kinds(gui::DragKinds.Files);
+	tw.tree = &tr;
+	tr.on_drop(tw, tree_dropped);
+	host2.frame();
+	host2.drag(40, 1 + rh / 2, tr.x() + 60, 1 + rh / 2, 6);
+	check(tw.n == 1 and tw.text == "Documents" and tw.action == gui::DragActions.Copy, "TreeView: a file dropped on a node");
+	// A TextEdit: text dropped in, its selection moved within it
+	var host3: gui::TestHost;
+	host3.open(300, 120);
+	ref col3 = host3.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref words = col3.add(std::new<gui::ListView>());
+	words.add_item("hello");
+	words.set_drag_enabled(true);
+	ref line = col3.add(std::new<gui::TextEdit>("ab"));
+	host3.frame();
+	var pad: i32 = std::math::max(gui::theme().field_radius, 6);
+	var ly: i32 = line.y() + line.height() / 2;
+	var end_x: i32 = line.x() + pad + cast<i32>(gui::font().width("ab")) + 3;
+	host3.drag(40, 1 + rh / 2, end_x, ly, 6);
+	check(line.text() == "abhello" and line.selected_text() == "hello", "TextEdit: text dropped at its end (selected)");
+	line.select(0, 2);
+	var in_x: i32 = line.x() + pad + 3;
+	host3.advance(1000);
+	host3.move(in_x, ly);
+	host3.press(in_x, ly);
+	host3.move(in_x + 12, ly, 1);
+	check(host3.window.drag_source() == &line, "... its selection dragged");
+	var last_x: i32 = line.x() + pad + cast<i32>(gui::font().width("abhello")) + 3;
+	host3.move(last_x, ly, 1);
+	host3.release(last_x, ly);
+	check(line.text() == "helloab", "... moved to its end");
+}
+
 sub main() -> i32 {
 	theme_files();
 	painter_areas();
@@ -834,6 +1305,11 @@ sub main() -> i32 {
 	tooltips();
 	dialogs();
 	title_items();
+	lists();
+	tree();
+	splitter();
+	text_area();
+	drag_and_drop();
 	timing();
 	std::out.print("failures: ").print(g_fail).println("");
 	return g_fail == 0 ? 0 : 1;

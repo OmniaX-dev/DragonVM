@@ -2,7 +2,10 @@
 // search box that finds a tab), then tabs: Buttons (buttons, check boxes, radio buttons, a button's
 // menu), Values (sliders, progress bars, a ComboBox, a list that scrolls), Text (text edits, their
 // context menu), Canvas (drawn by the program, the mouse on it, its context menu), Images (icons,
-// fitted) and Dialogs (message boxes, a line to type, a dialog of its own, modal or not). It draws with
+// fitted), Dialogs (message boxes, a line to type, a dialog of its own, modal or not), Files (the disk's
+// folders in a tree beside their files in columns or icons, a splitter between; files dragged to a
+// folder, or out to another window) and Notes (a TextArea; snippets dragged into it, its text dragged
+// out). A status bar at the bottom. It draws with
 // Blaze's theme and follows it; "Own theme" puts the demo's theme file on top
 // (/share/guidemo/demo.theme). Tooltips say what the buttons do.
 //     guidemo [-t <theme>]      -t: that Blaze theme, not the one Blaze has
@@ -26,10 +29,18 @@ const MENU_QUIT: u32 = 1;
 const MENU_RESET: u32 = 2;
 const MENU_OWN_THEME: u32 = 3;
 
+// A file of the folder the Files tab shows.
+struct FileEntry {
+	var name: std::String;
+	var path: std::String;
+	var folder: bool = false;
+	var size: u32 = 0;
+};
+
 struct Demo {
 	var app: gui::App;
 	var window: gui::Window;
-	var status: gui::Label* = null;
+	var status: gui::StatusBar* = null;
 	var tabs: gui::TabPanel* = null;
 	var own_theme: bool = false;
 	// Buttons
@@ -73,9 +84,31 @@ struct Demo {
 	var free: gui::Dialog;
 	var free_count: i32 = 0;
 	var free_label: gui::Label* = null;
+	// Files
+	var tree: gui::TreeView* = null;
+	var details: gui::DetailsList* = null;
+	var icons: gui::ListView* = null;
+	var details_button: gui::Button* = null;
+	var icons_button: gui::Button* = null;
+	var folder_label: gui::Label* = null;
+	var folder: std::String;
+	var entries: std::Vector<FileEntry>;
+	// Notes
+	var notes: gui::TextArea* = null;
+	var snippets: gui::ListView* = null;
+	var wrap: gui::CheckBox* = null;
+	var notes_read_only: gui::CheckBox* = null;
 };
 
-sub set_status(var d: ref Demo, var text: const ref std::String) { d.status->set_text(text); }
+// The status bar's texts (it comes after the tabs: nothing before it's there).
+sub set_status(var d: ref Demo, var text: const ref std::String) {
+	if (d.status != null)
+		d.status->set_text(0, text);
+}
+sub set_info(var d: ref Demo, var text: const ref std::String) {
+	if (d.status != null)
+		d.status->set_text(1, text);
+}
 
 // ---- Buttons ----
 sub clicked(var d: ref Demo) {
@@ -635,6 +668,378 @@ sub dialogs_page(var d: ref Demo, var page: ref gui::Box) {
 }
 
 // ---- The window ----
+// ---- Files ----
+
+sub is_image(var name: const ref std::String) -> bool {
+	return name.endsWith(".qoi") or name.endsWith(".png") or name.endsWith(".bmp") or name.endsWith(".jpg");
+}
+sub size_text(var size: u32) -> std::String {
+	var s: std::String;
+	if (size < 1024)
+		s.add(size).add(" bytes");
+	else if (size < 1024 * 1024)
+		s.add((size + 512) / 1024).add(" KB");
+	else
+		s.add(size / (1024 * 1024)).addChar('.').add((size % (1024 * 1024)) * 10 / (1024 * 1024)).add(" MB");
+	return s;
+}
+sub child_path(var folder: const ref std::String, var name: const ref std::String) -> std::String {
+	var p: std::String = folder;
+	if (not p.endsWith("/"))
+		p.addChar('/');
+	p.add(name);
+	return p;
+}
+// A tree node's folders, read when it opens (none: no chevron any more).
+sub fill_node(var node: ref gui::TreeNode) {
+	if (node.count() > 0)
+		return;
+	var entries: std::Vector<std::fs::DirEntry>;
+	if (std::fs::list_dir(node.path, entries) < 0) {
+		node.has_children = false;
+		return;
+	}
+	var names: std::Vector<std::String>;
+	for (var i: u32 = 0; i < entries.size(); i++) {
+		if (entries[i].type != std::fs::FileTypes.Directory)
+			continue;
+		var name: std::String = &entries[i].name[0];
+		// (in order: each one before the first that comes after it)
+		var at: u32 = 0;
+		while (at < names.size() and gui::__internal::natural_compare(names[at], name) < 0)
+			at++;
+		names.insert(at, name);
+	}
+	for (var i: u32 = 0; i < names.size(); i++) {
+		ref child = node.add(names[i], "folder");
+		child.path = child_path(node.path, names[i]);
+		child.has_children = true;
+	}
+	node.has_children = names.size() > 0;
+}
+sub folder_expanded(var d: ref Demo) {
+	var n: gui::TreeNode* = d.tree->expanded_node();
+	if (n != null)
+		fill_node(*n);
+}
+// The folder's files, folders first, in the order the headers say.
+sub entry_before(var a: const ref FileEntry, var b: const ref FileEntry, var column: i32, var ascending: bool) -> bool {
+	if (a.folder != b.folder)
+		return a.folder;
+	var c: i32 = 0;
+	if (column == 1)
+		c = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
+	else if (column == 2)
+		c = gui::__internal::natural_compare(a.name.new_substr(cast<u32>(a.name.lastIndexOf('.') + 1)), b.name.new_substr(cast<u32>(b.name.lastIndexOf('.') + 1)));
+	if (c == 0)
+		c = gui::__internal::natural_compare(a.name, b.name);
+	return ascending ? c < 0 : c > 0;
+}
+sub kind_of(var e: const ref FileEntry) -> std::String {
+	var s: std::String;
+	if (e.folder)
+		s = "Folder";
+	else if (is_image(e.name))
+		s = "Picture";
+	else if (e.name.endsWith(".ds") or e.name.endsWith(".txt") or e.name.endsWith(".man") or e.name.endsWith(".w"))
+		s = "Text";
+	else
+		s = "File";
+	return s;
+}
+sub icon_of(var e: const ref FileEntry) -> std::String {
+	var s: std::String;
+	if (e.folder)
+		s = "folder";
+	else if (is_image(e.name))
+		s = "image-x-generic";
+	else
+		s = "text-x-generic";
+	return s;
+}
+sub show_entries(var d: ref Demo) {
+	// (sorted: an insertion each, there are few)
+	var order: std::Vector<u32>;
+	var column: i32 = std::math::max(d.details->sort_column_index(), 0);
+	var up: bool = d.details->sort_ascending();
+	for (var i: u32 = 0; i < d.entries.size(); i++) {
+		var at: u32 = 0;
+		while (at < order.size() and entry_before(d.entries[order[at]], d.entries[i], column, up))
+			at++;
+		order.insert(at, i);
+	}
+	d.details->clear();
+	d.icons->clear();
+	for (var k: u32 = 0; k < order.size(); k++) {
+		ref e = d.entries[order[k]];
+		var icon: std::String = icon_of(e);
+		ref row = d.details->add_item(e.name, icon);
+		row.path = e.path;
+		row.data = order[k];
+		row.dim = e.name.startsWith(".");
+		var size: std::String;
+		if (not e.folder)
+			size = size_text(e.size);
+		row.cells.push(size);
+		row.cells.push(kind_of(e));
+		ref cell = d.icons->add_item(e.name, icon);
+		cell.path = e.path;
+		cell.data = order[k];
+		cell.dim = row.dim;
+	}
+	d.details->items_changed();
+	d.icons->items_changed();
+	var s: std::String;
+	s.add(d.entries.size()).add(d.entries.size() == 1 ? " item" : " items");
+	set_info(d, s);
+}
+sub show_folder(var d: ref Demo, var folder: const ref std::String) {
+	d.folder = folder;
+	d.folder_label->set_text(folder);
+	d.entries.clear();
+	var list: std::Vector<std::fs::DirEntry>;
+	var r: i32 = std::fs::list_dir(folder, list);
+	for (var i: u32 = 0; r >= 0 and i < list.size(); i++) {
+		var e: FileEntry;
+		e.name = &list[i].name[0];
+		e.path = child_path(folder, e.name);
+		e.folder = list[i].type == std::fs::FileTypes.Directory;
+		e.size = list[i].size;
+		d.entries.push(e);
+	}
+	var s: std::String = "An empty folder";
+	if (r < 0) {
+		s = "It can't be read: ";
+		s.add(std::error_name(r));
+	}
+	d.details->set_empty_text(s);
+	d.icons->set_empty_text(s);
+	show_entries(d);
+}
+sub folder_chosen(var d: ref Demo) {
+	var n: gui::TreeNode* = d.tree->current();
+	if (n != null and n->path != d.folder)
+		show_folder(d, n->path);
+}
+// Enter or a double click on a folder: into it (the tree follows).
+sub file_activated(var d: ref Demo, var list: ref gui::ItemView) {
+	var i: i32 = list.current();
+	if (i < 0)
+		return;
+	ref e = d.entries[list.item(cast<u32>(i)).data];
+	if (not e.folder) {
+		var s: std::String = "Opened ";
+		s.add(e.name).add(" (the demo only says so)");
+		set_status(d, s);
+		return;
+	}
+	var n: gui::TreeNode* = d.tree->current();
+	if (n != null and n->path == d.folder) {
+		d.tree->expand(*n, true);
+		var child: gui::TreeNode* = n->find(e.name);
+		if (child != null) {
+			d.tree->select(child);
+			return;
+		}
+	}
+	show_folder(d, e.path);
+}
+sub details_activated(var d: ref Demo) { file_activated(d, *d.details); }
+sub icons_activated(var d: ref Demo) { file_activated(d, *d.icons); }
+sub files_selected(var d: ref Demo, var list: ref gui::ItemView) {
+	var n: u32 = list.selected_count();
+	var s: std::String;
+	if (n == 0)
+		s.add(d.entries.size()).add(" items");
+	else if (n == 1) {
+		ref e = d.entries[list.item(cast<u32>(list.first_selected())).data];
+		s = e.name;
+		if (not e.folder)
+			s.add(", ").add(size_text(e.size));
+	}
+	else {
+		var total: u32 = 0;
+		var sel: std::Vector<u32>;
+		list.selection(sel);
+		for (var i: u32 = 0; i < sel.size(); i++)
+			total += d.entries[list.item(sel[i]).data].size;
+		s.add(n).add(" selected, ").add(size_text(total));
+	}
+	set_info(d, s);
+}
+sub details_selected(var d: ref Demo) { files_selected(d, *d.details); }
+sub icons_selected(var d: ref Demo) { files_selected(d, *d.icons); }
+sub files_sorted(var d: ref Demo) { show_entries(d); }
+sub set_files_mode(var d: ref Demo, var icons: bool) {
+	d.details->set_visible(not icons);
+	d.icons->set_visible(icons);
+	d.details_button->set_checked(not icons);
+	d.icons_button->set_checked(icons);
+}
+sub details_mode(var d: ref Demo) { set_files_mode(d, false); }
+sub icons_mode(var d: ref Demo) { set_files_mode(d, true); }
+// What a drop would do, said (the demo changes no files).
+sub dropped_files(var d: ref Demo, var data: const ref gui::DragData, var action: u32, var where: const ref std::String) {
+	var s: std::String = action == gui::DragActions.Move ? "Would move " : "Would copy ";
+	if (data.files.size() == 1) {
+		var name: std::String = data.files[0].new_substr(cast<u32>(data.files[0].lastIndexOf('/') + 1));
+		s.add(name);
+	}
+	else
+		s.add(data.files.size()).add(" files");
+	s.add(" to ").add(where).add(" (Ctrl: copy, Shift: move)");
+	set_status(d, s);
+}
+sub tree_dropped(var d: ref Demo) {
+	var n: gui::TreeNode* = d.tree->drop_node();
+	if (n != null)
+		dropped_files(d, d.tree->drop_data(), d.tree->drop_action(), n->path);
+}
+sub list_dropped(var d: ref Demo, var list: ref gui::ItemView) {
+	if (list.drop_from_self() and not list.drop_on_item())
+		return;
+	var where: std::String = d.folder;
+	if (list.drop_on_item() and list.drop_index() >= 0)
+		where = d.entries[list.item(cast<u32>(list.drop_index())).data].path;
+	dropped_files(d, list.drop_data(), list.drop_action(), where);
+}
+sub details_dropped(var d: ref Demo) { list_dropped(d, *d.details); }
+sub icons_dropped(var d: ref Demo) { list_dropped(d, *d.icons); }
+
+sub files_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding);
+	ref bar = page.add(std::new<gui::Box>(gui::Direction.Row));
+	var s: std::String = "Details";
+	d.details_button = &bar.add(std::new<gui::Button>(s, "view-list"));
+	d.details_button->set_checkable(true);
+	d.details_button->on_activate(d, details_mode);
+	s = "Icons";
+	d.icons_button = &bar.add(std::new<gui::Button>(s, "view-grid"));
+	d.icons_button->set_checkable(true);
+	d.icons_button->on_activate(d, icons_mode);
+	s = "/";
+	d.folder_label = &bar.add(std::new<gui::Label>(s));
+	d.folder_label->set_dim(true);
+	d.folder_label->set_width(gui::part(1));
+
+	ref split = page.add(std::new<gui::Splitter>(gui::Orientation.Horizontal));
+	split.set_position(170);
+	split.set_min_sizes(90, 160);
+	d.tree = &split.set_first(std::new<gui::TreeView>());
+	s = "Computer";
+	ref top = d.tree->root().add(s, "computer");
+	top.path = "/";
+	top.has_children = true;
+	d.tree->on_expand(d, folder_expanded);
+	d.tree->on_change(d, folder_chosen);
+	d.tree->set_drop_kinds(gui::DragKinds.Files);
+	d.tree->on_drop(d, tree_dropped);
+	d.tree->set_drag_enabled(true);
+	ref right = split.set_second(std::new<gui::Box>(gui::Direction.Column));
+	right.set_spacing(0);
+	d.details = &right.add(std::new<gui::DetailsList>());
+	s = "Name";
+	d.details->add_column(s, 200);
+	s = "Size";
+	d.details->add_column(s, 90, gui::Align.End);
+	s = "Type";
+	d.details->add_column(s, 80);
+	d.details->set_selection_mode(gui::SelectionModes.Multiple);
+	d.details->on_sort(d, files_sorted);
+	d.details->on_activate(d, details_activated);
+	d.details->on_change(d, details_selected);
+	d.details->set_drag_enabled(true);
+	d.details->set_drop_kinds(gui::DragKinds.Files);
+	d.details->set_drop_on_items(true);
+	d.details->on_drop(d, details_dropped);
+	d.icons = &right.add(std::new<gui::ListView>());
+	d.icons->set_mode(gui::ListModes.Icons);
+	d.icons->set_selection_mode(gui::SelectionModes.Multiple);
+	d.icons->on_activate(d, icons_activated);
+	d.icons->on_change(d, icons_selected);
+	d.icons->set_drag_enabled(true);
+	d.icons->set_drop_kinds(gui::DragKinds.Files);
+	d.icons->set_drop_on_items(true);
+	d.icons->on_drop(d, icons_dropped);
+	set_files_mode(d, false);
+	d.tree->expand(top, true);
+	d.tree->select(&top);
+	s = "/";
+	show_folder(d, s);
+}
+
+// ---- Notes ----
+
+const Snippets: string[] = {
+	"Hello from the snippets!",
+	"The quick brown fox jumps over the lazy dog.",
+	"- [ ] something to do",
+	"sub main() -> i32 {\n\treturn 0;\n}",
+	"Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
+};
+const SnippetNames: string[] = { "A greeting", "The fox", "A to-do", "DScript's main", "Lorem ipsum" };
+
+sub notes_changed(var d: ref Demo) {
+	var s: std::String = "Line ";
+	s.add(d.notes->caret_line() + 1).add(", column ").add(d.notes->caret_column() + 1);
+	set_info(d, s);
+}
+sub wrap_changed(var d: ref Demo) { d.notes->set_wrap(d.wrap->is_checked()); }
+sub notes_read_only_changed(var d: ref Demo) { d.notes->set_read_only(d.notes_read_only->is_checked()); }
+sub snippet_activated(var d: ref Demo) {
+	var i: i32 = d.snippets->current();
+	if (i < 0)
+		return;
+	d.notes->insert(d.snippets->item(cast<u32>(i)).path);
+	d.notes->focus();
+}
+// A snippet is dragged as its text (the item's path holds it: make_drag takes a path as a file, so
+// the list makes its own drag).
+class SnippetList ex gui::ListView {
+	override sub make_drag(var out: ref gui::DragData) {
+		var i: i32 = this->current();
+		if (i < 0)
+			return;
+		ref it = this->item(cast<u32>(i));
+		out.set_text(it.path);
+		out.label = it.text;
+		out.icon = "text-x-generic";
+		out.actions = gui::DragActions.Copy;
+	}
+};
+
+sub notes_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding);
+	ref bar = page.add(std::new<gui::Box>(gui::Direction.Row));
+	var s: std::String = "Wrap lines";
+	d.wrap = &bar.add(std::new<gui::CheckBox>(s));
+	d.wrap->set_checked(true);
+	d.wrap->on_change(d, wrap_changed);
+	s = "Read only";
+	d.notes_read_only = &bar.add(std::new<gui::CheckBox>(s));
+	d.notes_read_only->on_change(d, notes_read_only_changed);
+	bar.add(std::new<gui::Spacer>());
+	s = "Drag a snippet into the text, or selected text out of it";
+	ref hint = bar.add(std::new<gui::Label>(s));
+	hint.set_dim(true);
+
+	ref split = page.add(std::new<gui::Splitter>(gui::Orientation.Horizontal));
+	split.set_position(150);
+	d.snippets = &split.set_first(std::new<SnippetList>());
+	for (var i: u32 = 0; i < 5; i++) {
+		s = SnippetNames[i];
+		d.snippets->add_item(s, "text-x-generic").path = Snippets[i];
+	}
+	d.snippets->set_drag_enabled(true);
+	d.snippets->on_activate(d, snippet_activated);
+	s = "Notes\n\nThis is a TextArea: type, select with the mouse or Shift and the arrows, Ctrl+Z undoes. Long lines wrap at the width (or not: \"Wrap lines\"). Tab indents, Shift+Tab takes it back.\n\nDrag a snippet from the left into the text, or select some text and drag it elsewhere in it (Ctrl: a copy). Text dragged out of another program lands here too.";
+	d.notes = &split.set_second(std::new<gui::TextArea>(s));
+	d.notes->set_wrap(true);
+	s = "Write something";
+	d.notes->set_placeholder(s);
+	d.notes->on_change(d, notes_changed);
+}
+
 sub reset(var d: ref Demo) {
 	d.clicks = 0;
 	var s: std::String = "Not clicked yet";
@@ -685,8 +1090,20 @@ sub tool(var d: ref Demo) {
 }
 sub tab_changed(var d: ref Demo) {
 	var s: std::String = "The ";
-	s.add(d.tabs->title(cast<u32>(d.tabs->selected()))).add(" tab (Ctrl+Tab: the next one)");
+	var title: std::String = d.tabs->title(cast<u32>(d.tabs->selected()));
+	s.add(title).add(" tab (Ctrl+Tab: the next one)");
 	set_status(d, s);
+	// (the second field: the files' selection, the caret's line; empty elsewhere)
+	var none: std::String;
+	if (title == "Files")
+		if (d.icons->is_visible())
+			files_selected(d, *d.icons);
+		else
+			files_selected(d, *d.details);
+	else if (title == "Notes")
+		notes_changed(d);
+	else
+		set_info(d, none);
 }
 sub theme_changed(var d: ref Demo) {
 	var s: std::String = "The theme changed: ";
@@ -797,15 +1214,16 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	images_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
 	s = "Dialogs";
 	dialogs_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Files";
+	files_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Notes";
+	notes_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
 	d.tabs->on_change(d, tab_changed);
 
-	ref line = root.add(std::new<gui::Panel>(gui::Direction.Row));
-	line.set_padding(6);
-	line.set_flat(true);
+	d.status = &root.add(std::new<gui::StatusBar>());
 	s = "Ready";
-	d.status = &line.add(std::new<gui::Label>(s));
-	d.status->set_dim(true);
-	d.status->set_width(gui::part(1));
+	d.status->add_field(s);
+	d.status->add_field(none, 170);
 
 	d.window.on_menu(d, menu);
 	d.window.on_key(d, key);

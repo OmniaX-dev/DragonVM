@@ -1,6 +1,7 @@
 // TextEdit: a line of text that is typed. The caret and a selection (Shift with the keys, or the mouse:
 // a double click a word, a triple one all), the clipboard (Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+A all), undo
-// and redo (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z), Ctrl with the arrows and Backspace a word at a time.
+// and redo (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z), Ctrl with the arrows and Backspace a word at a time;
+// selected text dragged out (or within it), text dropped in (its first line).
 // on_change at each change of the text, on_activate at Enter (without that handler, Enter goes to the
 // window: its default button).
 #include(values.ds)
@@ -49,6 +50,10 @@ namespace gui {
 		prot var m_caret_on: bool = true;
 		prot var m_blink_at: u32 = 0;
 		prot var m_dragging: bool = false;
+		prot var m_press_in_selection: bool = false;	// a press in the selection: a drag of it (or the caret there at the release)
+		prot var m_press_x: i32 = 0;
+		prot var m_drop_at: i32 = -1;					// where a drag would go (-1: none)
+		prot var m_self_moved: bool = false;
 
 		sub new() { }
 		sub new(var text: const ref std::String) { this->set_text(text); }
@@ -234,6 +239,8 @@ namespace gui {
 				var cx: i32 = this->x_of(shown, m_at) - m_scroll;
 				p.fill_rect(cx, ty, 1, cast<i32>(f.line_height()), t.text);
 			}
+			if (m_drop_at >= 0)
+				p.fill_rect(this->x_of(shown, m_drop_at) - m_scroll - 1, ty, 2, cast<i32>(f.line_height()), t.accent);
 			p.pop_area();
 		}
 		override sub on_text(var c: u32) -> bool {
@@ -297,6 +304,14 @@ namespace gui {
 		override sub on_mouse(var e: const ref MouseEvent) -> bool {
 			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
 				var at: i32 = this->index_at(e.x);
+				// (a press in the selection: it may be dragged)
+				m_press_in_selection = e.clicks == 1 and not m_password and this->has_selection() and not e.has(std::KeyModifiers.Shift)
+					and at >= this->selection_start() and at <= this->selection_end();
+				m_press_x = e.x;
+				if (m_press_in_selection) {
+					m_dragging = false;
+					return true;
+				}
 				if (e.clicks == 2 and not m_password) {
 					// (the word there: its letters on both sides)
 					var n: i32 = cast<i32>(m_text.len());
@@ -315,15 +330,73 @@ namespace gui {
 				return true;
 			}
 			if (e.kind == MouseKinds.Dragged) {
-				if (m_dragging)
+				if (m_press_in_selection and std::math::abs(e.x - m_press_x) > DragThreshold) {
+					m_press_in_selection = false;
+					var d: DragData;
+					d.set_text(this->selected_text());
+					d.icon = "text-x-generic";
+					d.actions = m_read_only ? DragActions.Copy : (DragActions.Copy | DragActions.Move);
+					m_self_moved = false;
+					this->start_drag(d);
+				}
+				else if (m_dragging)
 					this->move(this->index_at(e.x), true);
 				return true;
 			}
 			if (e.kind == MouseKinds.Released) {
+				if (m_press_in_selection)
+					this->move(this->index_at(e.x), false);
+				m_press_in_selection = false;
 				m_dragging = false;
 				return true;
 			}
 			return false;
+		}
+		override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+			if (not d.has(DragKinds.Text) or m_read_only or not this->is_enabled())
+				return 0;
+			var at: i32 = this->index_at(x);
+			if (at != m_drop_at) {
+				m_drop_at = at;
+				this->invalidate();
+			}
+			return drag_action(d.actions, modifiers, this->from_self() ? DragActions.Move : DragActions.Copy);
+		}
+		override sub drag_leave() {
+			if (m_drop_at >= 0) {
+				m_drop_at = -1;
+				this->invalidate();
+			}
+		}
+		override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool {
+			var at: i32 = this->index_at(x);
+			m_drop_at = -1;
+			if (this->from_self() and action == DragActions.Move) {
+				// (moved within itself: taken out, then put where it was dropped)
+				var from: i32 = this->selection_start();
+				var to: i32 = this->selection_end();
+				if (at >= from and at <= to)
+					return false;
+				var moved: std::String = this->selected_text();
+				this->replace_range(from, to, "", false);
+				if (at > to)
+					at -= to - from;
+				this->replace_range(at, at, moved, false);
+				this->select(at, at + cast<i32>(moved.len()));
+				m_self_moved = true;
+				this->focus();
+				return true;
+			}
+			var before: i32 = cast<i32>(m_text.len());
+			this->replace_range(at, at, d.text, false);
+			this->select(at, at + cast<i32>(m_text.len()) - before);
+			this->focus();
+			return true;
+		}
+		override sub drag_done(var action: u32) {
+			if (action == DragActions.Move and not m_self_moved and not m_read_only and this->has_selection())
+				this->replace_selection("", false);
+			m_self_moved = false;
 		}
 		override sub layout() { this->reveal_caret(); }
 
@@ -386,6 +459,10 @@ namespace gui {
 				m_scroll = std::math::max(cx - inner / 3, 0);
 			// (no room after the text's end when it could fit)
 			m_scroll = std::math::clamp(m_scroll, 0, std::math::max(total - inner + 1, 0));
+		}
+		priv readonly sub from_self() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->drag_source() == this;
 		}
 		priv sub replace_selection(var text: const ref std::String, var typed: bool) {
 			this->replace_range(this->selection_start(), this->selection_end(), text, typed);

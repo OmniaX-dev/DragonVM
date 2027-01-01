@@ -574,6 +574,11 @@ sub mouse(var e: const ref std::InputEvent) {
 	else if (e.kind == std::InputKinds.MouseReleased)
 		g_buttons &= ~(1u << (e.code - 1));
 
+	// Something dragged between windows: the mouse is its.
+	if (dragging_items()) {
+		dnd_mouse(e);
+		return;
+	}
 	// A drag goes on until the button is up.
 	if (g_drag != DRAG_NONE) {
 		drag(e);
@@ -915,6 +920,10 @@ sub ask_close(var i: i32) {
 // ---- The keyboard ----
 
 sub key(var e: const ref std::InputEvent) {
+	if (dragging_items()) {
+		dnd_key(e);
+		return;
+	}
 	if (e.kind == std::InputKinds.Text and g_swallow_char != 0) {
 		var same: bool = e.code == g_swallow_char or (g_swallow_char >= 'a' and g_swallow_char <= 'z' and e.code == g_swallow_char - 32);
 		g_swallow_char = 0;

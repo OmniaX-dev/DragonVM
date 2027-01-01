@@ -1,0 +1,543 @@
+// TreeView: nodes in a tree, each with its children under it while it's open (a chevron opens and
+// closes it; Left and Right too). A node can say it has children before they are added: they come when
+// it opens (on_expand), as a file manager reads a folder.
+//
+//     ref tree = row.add(std::new<gui::TreeView>());
+//     ref home = tree.root().add("Home", "go-home");
+//     home.add("Documents", "folder").has_children = true;     // (its children: on_expand)
+//     home.expanded = true;
+//     tree.nodes_changed();
+//     tree.on_expand(app, App::read_folder);                   // tree.expanded_node()
+//     tree.on_change(app, App::folder_chosen);                 // tree.current()
+#include(lists.ds)
+
+namespace gui {
+	// A node of a TreeView: its text, icon, children.
+	class TreeNode friend TreeView {
+		var text: std::String;
+		var icon: std::String;					// a symbolic icon's name, an icon's, a path ("": none)
+		var path: std::String;					// a file's path: a drag of it carries the file
+		var data: u32 = 0;						// the program's
+		var expanded: bool = false;				// its children show (set it, then TreeView::nodes_changed(); or expand())
+		var has_children: bool = false;			// a chevron even without children yet (they come at on_expand)
+		var dim: bool = false;
+		prot var m_children: std::Vector<std::Ptr<TreeNode>>;
+		prot var m_parent: TreeNode* = null;
+		prot var m_view: TreeView* = null;
+
+		sub new() { }
+		// A child at the end (at index: insert), given back to set its other fields.
+		sub add(var text: const ref std::String) -> ref TreeNode {
+			var none: std::String;
+			return this->insert(m_children.size(), text, none);
+		}
+		sub add(var text: const ref std::String, var icon: const ref std::String) -> ref TreeNode {
+			return this->insert(m_children.size(), text, icon);
+		}
+		sub insert(var index: u32, var text: const ref std::String, var icon: const ref std::String) -> ref TreeNode {
+			var p: std::Ptr<TreeNode> = std::new<TreeNode>();
+			var raw: TreeNode* = p.release();
+			raw->text = text;
+			raw->icon = icon;
+			raw->m_parent = this;
+			raw->m_view = m_view;
+			m_children.insert(std::math::min(index, m_children.size()), std::Ptr<TreeNode>.new(raw));
+			this->changed();
+			return *raw;
+		}
+		// Child index taken away (and what is under it).
+		sub remove(var index: u32) {
+			if (index >= m_children.size())
+				return;
+			if (m_view != null)
+				m_view->__forget(m_children[index].get());
+			m_children.erase(index);
+			this->changed();
+		}
+		sub clear() {
+			if (m_view != null)
+				for (var i: u32 = 0; i < m_children.size(); i++)
+					m_view->__forget(m_children[i].get());
+			m_children.clear();
+			this->changed();
+		}
+		readonly inline sub count() -> u32 { return m_children.size(); }
+		inline sub child(var index: u32) -> ref TreeNode { return *m_children[index].get(); }
+		readonly inline sub parent() -> TreeNode* { return m_parent; }
+		// How deep it is: 0 for the top nodes.
+		readonly sub depth() -> i32 {
+			var d: i32 = -1;
+			for (var n: const TreeNode* = m_parent; n != null; n = n->m_parent)
+				d++;
+			return d;
+		}
+		// The child with that text (null: none).
+		sub find(var text: const ref std::String) -> TreeNode* {
+			for (var i: u32 = 0; i < m_children.size(); i++)
+				if (m_children[i]->text == text)
+					return m_children[i].get();
+			return null;
+		}
+		// Does it show a chevron: children, or has_children?
+		readonly inline sub can_expand() -> bool { return this->has_children or not m_children.empty(); }
+		priv sub changed() {
+			if (m_view != null)
+				m_view->nodes_changed();
+		}
+	};
+
+	class TreeView ex Widget {
+		prot var m_root: TreeNode;
+		prot var m_rows: std::Vector<TreeNode*>;		// the nodes that show, in order
+		prot var m_rows_dirty: bool = true;
+		prot var m_current: TreeNode* = null;
+		prot var m_hover: TreeNode* = null;
+		prot var m_hover_chevron: bool = false;
+		prot var m_expanded: TreeNode* = null;			// on_expand's node
+		prot var m_scroll: i32 = 0;
+		prot var m_vbar: std::Ptr<ScrollBar>;
+		prot var m_framed: bool = true;
+		prot var m_indent: i32 = 16;
+		prot var m_find: std::String;
+		prot var m_find_at: u32 = 0;
+		prot var m_press: TreeNode* = null;
+		prot var m_press_x: i32 = 0;
+		prot var m_press_y: i32 = 0;
+		prot var m_on_expand: Handler;
+		// Drag and drop
+		prot var m_drag_enabled: bool = false;
+		prot var m_drop_kinds: u32 = 0;
+		prot var m_drop_node: TreeNode* = null;
+		prot var m_drop_data: DragData;
+		prot var m_drop_action: u32 = 0;
+		prot var m_done_action: u32 = 0;
+		prot var m_on_drop: Handler;
+		prot var m_on_drag_done: Handler;
+
+		sub new() {
+			m_root.m_view = this;
+			m_root.expanded = true;
+			m_vbar = std::new<ScrollBar>(Orientation.Vertical);
+			m_vbar->m_parent = this;
+			m_vbar->on_change(*this, TreeView::bar_moved);
+			m_width = part(1);
+			m_height = part(1);
+		}
+
+		// ---- The nodes ----
+		// The hidden node the top nodes are children of.
+		inline sub root() -> ref TreeNode { return m_root; }
+		// Call after changing nodes' fields (expanded, text, icon); adding and removing do it.
+		sub nodes_changed() {
+			m_rows_dirty = true;
+			this->request_layout();
+			this->invalidate();
+		}
+		sub clear() {
+			m_root.clear();
+			m_current = null;
+			m_hover = null;
+			m_scroll = 0;
+		}
+		// Opened (its children shown: on_expand first, which may add them) or closed.
+		sub expand(var node: ref TreeNode, var open: bool) {
+			if (node.expanded == open)
+				return;
+			node.expanded = open;
+			if (open) {
+				m_expanded = &node;
+				m_on_expand.call();
+			}
+			else if (m_current != null and this->is_under(m_current, &node))
+				this->set_current(&node);			// (what had the keys went in)
+			this->nodes_changed();
+		}
+		// The node on_expand's handler is for (it is open: add its children if it has none yet).
+		readonly inline sub expanded_node() -> TreeNode* { return m_expanded; }
+		template(T) { sub on_expand(var target: ref T, var handler: sub(ref T)) { m_on_expand.set(target, handler); } }
+		template(T) { sub on_expand(var target: ref T, var handler: sub(T*)) { m_on_expand.set(target, handler); } }
+		sub set_framed(var framed: bool) { m_framed = framed; this->request_layout(); }
+		// Pixels each level is further right (16).
+		sub set_indent(var pixels: i32) { m_indent = std::math::max(pixels, 8); this->invalidate(); }
+
+		// ---- The node chosen ----
+		readonly inline sub current() -> TreeNode* { return m_current; }
+		// That node chosen (its parents opened), seen (null: none).
+		sub select(var node: TreeNode*) {
+			if (node != null) {
+				for (var p: TreeNode* = node->m_parent; p != null and p != &m_root; p = p->m_parent)
+					if (not p->expanded)
+						this->expand(*p, true);
+			}
+			this->set_current(node);
+			this->reveal_node(node);
+		}
+		sub reveal_node(var node: TreeNode*) {
+			this->update_rows();
+			var i: i32 = this->row_of(node);
+			if (i < 0)
+				return;
+			var rh: i32 = theme().row_height;
+			var vh: i32 = this->view().h;
+			var s: i32 = m_scroll;
+			if ((i + 1) * rh > s + vh) s = (i + 1) * rh - vh;
+			if (i * rh < s) s = i * rh;
+			this->scroll_to(s);
+		}
+		sub scroll_to(var y: i32) {
+			this->update_rows();
+			y = std::math::clamp(y, 0, std::math::max(cast<i32>(m_rows.size()) * theme().row_height - this->view().h, 0));
+			if (y == m_scroll)
+				return;
+			m_scroll = y;
+			m_vbar->set_value(y);
+			this->invalidate();
+		}
+		// The node at x, y (the widget's pixels; null: none).
+		sub node_at(var x: i32, var y: i32) -> TreeNode* {
+			this->update_rows();
+			var v: Rect = this->view();
+			if (not v.contains(x, y))
+				return null;
+			var i: i32 = (y - v.y + m_scroll) / theme().row_height;
+			return i >= 0 and i < cast<i32>(m_rows.size()) ? m_rows[cast<u32>(i)] : null;
+		}
+		// The nodes that show, from the top (after a layout).
+		sub row_count() -> u32 {
+			this->update_rows();
+			return m_rows.size();
+		}
+
+		// ---- Drag and drop ----
+		// The node chosen can be dragged (its path as a file, its text as text): on_drag_done.
+		sub set_drag_enabled(var on: bool) { m_drag_enabled = on; }
+		// Drags of these DragKinds can be dropped on its nodes: on_drop's handler takes them
+		// (drop_node(), drop_data(), drop_action()).
+		sub set_drop_kinds(var kinds: u32) { m_drop_kinds = kinds; }
+		readonly inline sub drop_node() -> TreeNode* { return m_drop_node; }
+		readonly inline sub drop_data() -> const ref DragData { return m_drop_data; }
+		readonly inline sub drop_action() -> u32 { return m_drop_action; }
+		readonly inline sub drag_done_action() -> u32 { return m_done_action; }
+		template(T) { sub on_drop(var target: ref T, var handler: sub(ref T)) { m_on_drop.set(target, handler); } }
+		template(T) { sub on_drop(var target: ref T, var handler: sub(T*)) { m_on_drop.set(target, handler); } }
+		template(T) { sub on_drag_done(var target: ref T, var handler: sub(ref T)) { m_on_drag_done.set(target, handler); } }
+		template(T) { sub on_drag_done(var target: ref T, var handler: sub(T*)) { m_on_drag_done.set(target, handler); } }
+
+		// ---- Widget ----
+		override sub child_count() -> u32 { return 1; }
+		override sub child(var i: u32) -> Widget* { return m_vbar.get(); }
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 { return 180; }
+		override sub preferred_height() -> i32 { return 160; }
+		override sub layout() {
+			this->update_rows();
+			var v: Rect = this->view_with_bar();
+			var bar: i32 = theme().scroll_bar_width;
+			var total: i32 = cast<i32>(m_rows.size()) * theme().row_height;
+			m_scroll = std::math::clamp(m_scroll, 0, std::math::max(total - v.h, 0));
+			m_vbar->m_visible = total > v.h;
+			m_vbar->set_range(total, v.h);
+			m_vbar->set_value(m_scroll);
+			m_vbar->set_step(theme().row_height * 3);
+			m_vbar->set_area(Rect.new(m_area.x + v.right() - bar, m_area.y + v.y, bar, v.h));
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			this->update_rows();
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var focused: bool = this->has_focus();
+			if (m_framed)
+				p.round_frame(0, 0, w, h, t.field_radius, focused and this->is_enabled() ? t.accent : t.field_border, t.field);
+			var v: Rect = this->view();
+			if (p.push_area(v.x, v.y, v.w, v.h)) {
+				var rh: i32 = t.row_height;
+				var top: i32 = p.clip_y() - p.origin_y() + m_scroll;
+				var first: i32 = std::math::max(top / rh, 0);
+				var last: i32 = std::math::min((top + p.clip_h()) / rh + 1, cast<i32>(m_rows.size()));
+				ref f = font();
+				for (var i: i32 = first; i < last; i++) {
+					var n: TreeNode* = m_rows[cast<u32>(i)];
+					var y: i32 = i * rh - m_scroll;
+					var color: u32 = not this->is_enabled() ? t.disabled_text : (n->dim ? t.dim_text : t.text);
+					if (n == m_current)
+						p.blend(true).fill_round_rect(2, y + 1, v.w - 4, rh - 2, t.control_radius, focused ? t.selection : __internal::dim(t.selection)).blend(false);
+					else if (n == m_hover)
+						p.blend(true).fill_round_rect(2, y + 1, v.w - 4, rh - 2, t.control_radius, __internal::dim(t.control_hover)).blend(false);
+					if (n == m_drop_node)
+						p.blend(true).round_rect(3, y + 2, v.w - 6, rh - 4, t.control_radius, t.accent, 2).blend(false);
+					var x: i32 = 4 + n->depth() * m_indent;
+					if (n->can_expand()) {
+						// (a chevron: right closed, down open)
+						var cx: i32 = x + 7;
+						var cy: i32 = y + rh / 2;
+						var c: u32 = n == m_hover and m_hover_chevron ? t.text : t.dim_text;
+						p.blend(true);
+						if (n->expanded)
+							p.line(cx - 4, cy - 2, cx, cy + 2, c, 2).line(cx, cy + 2, cx + 4, cy - 2, c, 2);
+						else
+							p.line(cx - 2, cy - 4, cx + 2, cy, c, 2).line(cx + 2, cy, cx - 2, cy + 4, c, 2);
+						p.blend(false);
+					}
+					x += 16;
+					if (not n->icon.empty()) {
+						__internal::draw_icon(p, n->icon, x + 2, y + (rh - 16) / 2, 16, color);
+						x += 22;
+					}
+					p.text(f, x + 2, y + __internal::text_top(rh), __internal::elide(f, n->text, v.w - x - 8), color);
+				}
+			}
+			p.pop_area();
+			if (this->shows_focus())
+				__internal::focus_ring(p, t, 0, 0, w, h, t.field_radius);
+		}
+		override sub on_hover(var hovered: bool) {
+			if (not hovered and m_hover != null) {
+				m_hover = null;
+				this->invalidate();
+			}
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel) {
+				var before: i32 = m_scroll;
+				this->scroll_to(m_scroll - e.steps * theme().row_height * 3);
+				return m_scroll != before;
+			}
+			var n: TreeNode* = this->node_at(e.x, e.y);
+			var on_chevron: bool = n != null and n->can_expand() and this->chevron_hit(n, e.x);
+			if (e.kind == MouseKinds.Moved) {
+				if (n != m_hover or on_chevron != m_hover_chevron) {
+					m_hover = n;
+					m_hover_chevron = on_chevron;
+					this->invalidate();
+				}
+				return false;
+			}
+			if (e.kind == MouseKinds.Pressed) {
+				if (n == null)
+					return e.button == std::MouseButtons.Left;
+				if (e.button == std::MouseButtons.Right) {
+					this->set_current(n);
+					return true;
+				}
+				if (e.button != std::MouseButtons.Left)
+					return false;
+				if (on_chevron) {
+					this->expand(*n, not n->expanded);
+					return true;
+				}
+				this->set_current(n);
+				m_press = n;
+				m_press_x = e.x;
+				m_press_y = e.y;
+				if (e.clicks == 2) {
+					if (n->can_expand())
+						this->expand(*n, not n->expanded);
+					this->activated();
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged) {
+				if (m_press != null and m_drag_enabled and (std::math::abs(e.x - m_press_x) > DragThreshold or std::math::abs(e.y - m_press_y) > DragThreshold)) {
+					var d: DragData;
+					if (not m_press->path.empty())
+						d.add_file(m_press->path);
+					else
+						d.set_text(m_press->text);
+					d.icon = m_press->icon;
+					d.label = m_press->text;
+					m_press = null;
+					this->start_drag(d);
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				m_press = null;
+				return true;
+			}
+			return false;
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			this->update_rows();
+			var rows: i32 = cast<i32>(m_rows.size());
+			if (rows == 0)
+				return false;
+			var at: i32 = this->row_of(m_current);
+			var page: i32 = std::math::max(this->view().h / std::math::max(theme().row_height, 1) - 1, 1);
+			var to: i32 = at;
+			switch (e.code) {
+				is std::data::KeyCodes.UpArrow { to = at < 0 ? 0 : at - 1; }
+				is std::data::KeyCodes.DownArrow { to = at + 1; }
+				is std::data::KeyCodes.Home { to = 0; }
+				is std::data::KeyCodes.End { to = rows - 1; }
+				is std::data::KeyCodes.PageUp { to = at - page; }
+				is std::data::KeyCodes.PageDown { to = at + page; }
+				is std::data::KeyCodes.LeftArrow {
+					if (m_current == null)
+						return true;
+					if (m_current->expanded and m_current->can_expand())
+						this->expand(*m_current, false);
+					else if (m_current->m_parent != null and m_current->m_parent != &m_root)
+						this->select(m_current->m_parent);
+					return true;
+				}
+				is std::data::KeyCodes.RightArrow {
+					if (m_current == null)
+						return true;
+					if (not m_current->expanded and m_current->can_expand())
+						this->expand(*m_current, true);
+					else if (m_current->expanded and m_current->count() > 0)
+						this->select(&m_current->child(0));
+					return true;
+				}
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (m_current == null)
+						return false;
+					this->activated();
+					return true;
+				}
+				else { return false; }
+			}
+			to = std::math::clamp(to, 0, rows - 1);
+			this->select(m_rows[cast<u32>(to)]);
+			return true;
+		}
+		override sub on_text(var c: u32) -> bool {
+			this->update_rows();
+			if (c <= 32 or c > 0xFF or m_rows.empty())
+				return false;
+			var now: u32 = std::time::millis();
+			if (now - m_find_at > 900)
+				m_find.clear();
+			m_find_at = now;
+			m_find.addChar(__internal::lower(cast<u8>(c)));
+			var n: u32 = m_rows.size();
+			var at: i32 = this->row_of(m_current);
+			var start: u32 = at < 0 ? 0u : cast<u32>(at);
+			if (m_find.len() == 1)
+				start++;
+			for (var k: u32 = 0; k < n; k++) {
+				var i: u32 = (start + k) % n;
+				var text: const ref std::String = m_rows[i]->text;
+				var ok: bool = text.len() >= m_find.len();
+				for (var j: u32 = 0; ok and j < m_find.len(); j++)
+					ok = __internal::lower(text[j]) == m_find[j];
+				if (ok) {
+					this->select(m_rows[i]);
+					return true;
+				}
+			}
+			return true;
+		}
+		override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+			if ((d.kinds & m_drop_kinds) == 0 or not m_on_drop.is_set())
+				return 0;
+			var v: Rect = this->view();
+			if (y < v.y + 12) this->scroll_to(m_scroll - 8);
+			else if (y > v.bottom() - 12) this->scroll_to(m_scroll + 8);
+			var n: TreeNode* = this->node_at(x, y);
+			if (n != m_drop_node) {
+				m_drop_node = n;
+				this->invalidate();
+			}
+			if (n == null)
+				return 0;
+			var w: Window* = this->window();
+			var from_self: bool = w != null and w->drag_source() == this;
+			return drag_action(d.actions, modifiers, from_self ? DragActions.Move : DragActions.Copy);
+		}
+		override sub drag_leave() {
+			if (m_drop_node != null) {
+				m_drop_node = null;
+				this->invalidate();
+			}
+		}
+		override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool {
+			var n: TreeNode* = this->node_at(x, y);
+			if (n == null)
+				return false;
+			m_drop_node = n;
+			m_drop_data = d;
+			m_drop_action = action;
+			m_on_drop.call();
+			m_drop_node = null;
+			this->invalidate();
+			return true;
+		}
+		override sub drag_done(var action: u32) {
+			m_done_action = action;
+			m_on_drag_done.call();
+		}
+
+		// ---- Inside ----
+		// (TreeNode: a node going away, and what is under it)
+		sub __forget(var gone: TreeNode*) {
+			if (m_current != null and this->is_under(m_current, gone)) {
+				m_current = null;
+				this->changed();
+			}
+			if (m_hover != null and this->is_under(m_hover, gone)) m_hover = null;
+			if (m_press != null and this->is_under(m_press, gone)) m_press = null;
+			if (m_drop_node != null and this->is_under(m_drop_node, gone)) m_drop_node = null;
+			if (m_expanded != null and this->is_under(m_expanded, gone)) m_expanded = null;
+			// (the rows point to it: they're made again before they're used)
+			m_rows.clear();
+			m_rows_dirty = true;
+		}
+		// Is n node, or under it?
+		priv readonly sub is_under(var n: const TreeNode*, var node: const TreeNode*) -> bool {
+			for (var p: const TreeNode* = n; p != null; p = p->m_parent)
+				if (p == node)
+					return true;
+			return false;
+		}
+		priv sub set_current(var node: TreeNode*) {
+			if (node == m_current)
+				return;
+			m_current = node;
+			this->invalidate();
+			this->changed();
+		}
+		priv sub update_rows() {
+			if (not m_rows_dirty)
+				return;
+			m_rows_dirty = false;
+			m_rows.clear();
+			this->add_rows(&m_root);
+		}
+		priv sub add_rows(var n: TreeNode*) {
+			for (var i: u32 = 0; i < n->m_children.size(); i++) {
+				var c: TreeNode* = n->m_children[i].get();
+				m_rows.push(c);
+				if (c->expanded)
+					this->add_rows(c);
+			}
+		}
+		priv readonly sub row_of(var node: const TreeNode*) -> i32 {
+			if (node == null)
+				return -1;
+			for (var i: u32 = 0; i < m_rows.size(); i++)
+				if (m_rows[i] == node)
+					return cast<i32>(i);
+			return -1;
+		}
+		priv readonly sub chevron_hit(var n: const TreeNode*, var x: i32) -> bool {
+			var v: Rect = this->view();
+			var cx: i32 = v.x + 4 + n->depth() * m_indent;
+			return x >= cx - 2 and x < cx + 16;
+		}
+		priv readonly sub view_with_bar() -> Rect {
+			var in: i32 = m_framed ? 1 : 0;
+			return Rect.new(in, in, std::math::max(m_area.w - 2 * in, 0), std::math::max(m_area.h - 2 * in, 0));
+		}
+		priv readonly sub view() -> Rect {
+			var v: Rect = this->view_with_bar();
+			if (m_vbar->m_visible)
+				v.w = std::math::max(v.w - theme().scroll_bar_width, 0);
+			return v;
+		}
+		priv sub bar_moved() {
+			m_scroll = m_vbar->value();
+			this->invalidate();
+		}
+	};
+}

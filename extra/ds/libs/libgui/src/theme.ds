@@ -159,6 +159,7 @@ namespace gui {
 		var font_size: i32 = 13;					// Inter's
 		var scroll_bar_width: i32 = 10;
 		var check_size: i32 = 16;					// a check box's box, a radio button's circle
+		var row_height: i32 = 24;					// a list's, a tree's rows
 
 		// The color or size field of that name (null: no such).
 		sub color_field(var name: const ref std::String) -> u32* {
@@ -207,6 +208,7 @@ namespace gui {
 			if (name == "font_size") return &this->font_size;
 			if (name == "scroll_bar_width") return &this->scroll_bar_width;
 			if (name == "check_size") return &this->check_size;
+			if (name == "row_height") return &this->row_height;
 			return null;
 		}
 		// What the file says of the names it knows; the rest stays.

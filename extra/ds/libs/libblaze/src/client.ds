@@ -36,6 +36,10 @@ namespace blaze {
 		var TitleClick: u32 = 15;	// a title bar item was clicked: code (its id)
 		var TitleSearch: u32 = 16;	// the title bar's search box: code (its id), input (SearchActions), text
 		var TitleShown: u32 = 17;	// the title bar items are shown by blaze (focused: true) or not (false: the program shows them)
+		var DragOver: u32 = 18;		// a drag is over the window at x, y: code (the DragActions it allows), input (its DragKinds), modifiers; answer with Window::drag_status (libblaze 0.3.0)
+		var DragLeave: u32 = 19;	// the drag left the window
+		var Drop: u32 = 20;			// dropped at x, y: code (the action), input (DragKinds), items (the text's parts, or the files' paths); answer with Window::drop_done
+		var DragDone: u32 = 21;		// the drag the window started ended: code (what was done with it: a DragActions; 0: nothing)
 	};
 
 	// Menus: a window's menu bar (the top bar shows it while the window is focused), or a tray item's
@@ -116,6 +120,7 @@ namespace blaze {
 		var focused: bool = false;		// Focus
 		var tray: u32 = 0;				// Menu, TrayClick: the tray item's id (TrayItem::id; 0: a window's menu)
 		var text: std::String;			// TitleSearch: the search box's text
+		var items: std::Vector<std::String>;	// Drop: what was dragged (Text: parts of it, one after the other; Files: a path each)
 
 		readonly inline sub has(var modifiers: u32) -> bool { return (this->modifiers & modifiers) != 0; }
 		// Mouse, MouseMoved: is this button (std::MouseButtons) held down?
@@ -144,6 +149,8 @@ namespace blaze {
 		priv var m_version: u32 = 0;
 		priv var m_theme: std::String;					// what blaze said its theme is ("": an older blaze)
 		priv var m_features: u32 = 0;					// Features (0: an older blaze)
+		priv var m_drop: Event;							// a Drop whose DropItems are still coming
+		priv var m_drop_left: u32 = 0;
 		priv var m_next_launch: u32 = 1;
 		priv var m_launch: u32 = 0;						// the Launch waited for (0: none)
 		priv var m_launch_done: bool = false;
@@ -204,7 +211,7 @@ namespace blaze {
 		// The theme blaze draws with (the name of its file: /share/blaze/themes/<name>.theme), as Welcome
 		// said it and Theme events since; "": a blaze before 0.5.0 (libblaze 0.3.0).
 		readonly inline sub theme_name() -> const ref std::String { return this->m_theme; }
-		// What this blaze can do besides version 2's requests (Features: Popups, Dialogs, TitleItems; 0: a
+		// What this blaze can do besides version 2's requests (Features: Popups, Dialogs, TitleItems, DragDrop; 0: a
 		// blaze before 0.5.0).
 		readonly inline sub features() -> u32 { return this->m_features; }
 		readonly inline sub has(var feature: u32) -> bool { return (this->m_features & feature) == feature; }
@@ -375,9 +382,32 @@ namespace blaze {
 				this->m_queue.push(t);
 				return;
 			}
+			if (rec.kind == Events.DropItem) {
+				if (this->m_drop_left > 0) {
+					this->m_drop.items.push(rec.text(1, MaxDragText));
+					this->m_drop_left--;
+					if (this->m_drop_left == 0)
+						this->m_queue.push(this->m_drop);
+				}
+				return;
+			}
 			var e: Event;
 			e.window = rec.word(0);
 			var w: Window* = this->find(e.window);
+			if (rec.kind == Events.Drop) {
+				var d: Event;
+				d.kind = EventKinds.Drop;
+				d.window = e.window;
+				d.x = rec.signed(1);
+				d.y = rec.signed(2);
+				d.code = rec.word(3);
+				d.input = rec.word(4);
+				this->m_drop = d;
+				this->m_drop_left = std::math::min(rec.word(5), MaxDragItems);
+				if (this->m_drop_left == 0)
+					this->m_queue.push(this->m_drop);
+				return;
+			}
 			if (rec.kind == Events.Release) {
 				if (w != null)
 					w->__released(rec.word(1));
@@ -439,6 +469,20 @@ namespace blaze {
 			else if (rec.kind == Events.TitleShown) {
 				e.kind = EventKinds.TitleShown;
 				e.focused = rec.word(1) != 0;
+			}
+			else if (rec.kind == Events.DragOver) {
+				e.kind = EventKinds.DragOver;
+				e.x = rec.signed(1);
+				e.y = rec.signed(2);
+				e.code = rec.word(3);
+				e.input = rec.word(4);
+				e.modifiers = rec.word(5);
+			}
+			else if (rec.kind == Events.DragLeave)
+				e.kind = EventKinds.DragLeave;
+			else if (rec.kind == Events.DragDone) {
+				e.kind = EventKinds.DragDone;
+				e.code = rec.word(1);
 			}
 			else if (rec.kind == Events.Close)
 				e.kind = EventKinds.Close;
@@ -606,6 +650,41 @@ namespace blaze {
 			}
 			this->m_conn->flush();
 			return true;
+		}
+		// A drag from this window, while a button is down in it (from a press in it): blaze shows label
+		// and icon (a symbolic icon's name, or an app's) by the pointer, and sends DragOver to the windows
+		// it goes over (this one too), Drop to the one it is dropped on, and DragDone to this window at
+		// the end. actions: the DragActions it allows; kinds: DragKinds; items: the files' paths, or the
+		// text in parts of at most MaxDragText. false: blaze can't (Features.DragDrop).
+		sub start_drag(var actions: u32, var kinds: u32, var label: const ref std::String, var icon: const ref std::String, var items: const ref std::Vector<std::String>) -> bool {
+			if (this->m_conn == null or not this->m_conn->has(Features.DragDrop))
+				return false;
+			var n: u32 = std::math::min(items.size(), MaxDragItems);
+			this->m_conn->__room(6 + 2 * (MaxItemText + 4) / 4 + 2);
+			this->m_conn->__request().begin(Requests.StartDrag).word(this->m_id).word(actions).word(kinds).word(n)
+				.text(label, MaxItemText).text(icon, MaxItemText).end();
+			for (var i: u32 = 0; i < n; i++) {
+				this->m_conn->__room(3 + (MaxDragText + 4) / 4);
+				this->m_conn->__request().begin(Requests.DragItem).word(this->m_id).text(items[i], MaxDragText).end();
+			}
+			this->m_conn->flush();
+			return true;
+		}
+		// After a DragOver: what this window would do with the drag there (a DragActions; 0: not take it).
+		sub drag_status(var action: u32) {
+			if (this->m_conn == null or not this->m_conn->has(Features.DragDrop))
+				return;
+			this->m_conn->__room(3);
+			this->m_conn->__request().begin(Requests.DragStatus).word(this->m_id).word(action).end();
+			this->m_conn->flush();
+		}
+		// After a Drop: what this window did with it (0: nothing).
+		sub drop_done(var action: u32) {
+			if (this->m_conn == null or not this->m_conn->has(Features.DragDrop))
+				return;
+			this->m_conn->__room(3);
+			this->m_conn->__request().begin(Requests.DropDone).word(this->m_id).word(action).end();
+			this->m_conn->flush();
 		}
 		// The text of its title bar's search box (the program's: a search it restores, cleared).
 		sub set_title_search(var text: const ref std::String) {

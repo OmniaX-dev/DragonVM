@@ -1,0 +1,293 @@
+// Drag and drop between windows (blaze 0.5.0): a window asks (StartDrag) while a button is down in it;
+// then the mouse is the drag's: the windows it goes over get DragOver (the source too) and answer with
+// DragStatus, the one it is released over gets Drop and the items (when its DragStatus took it) and
+// answers DropDone, which goes to the source as DragDone. Esc, a window gone, or no answer in
+// DND_WAIT_MS end it: DragDone with 0. The label and the icon are drawn by the pointer.
+const DND_NONE: u32 = 0;
+const DND_DRAGGING: u32 = 1;			// the button is down: the drag follows the pointer
+const DND_DROPPING: u32 = 2;			// dropped: the items go to the target, then its DropDone is waited for
+const DND_WAIT_MS: u32 = 3000;
+
+var g_dnd: u32 = DND_NONE;
+var g_dnd_source: u32 = 0;				// the window (serial) that started it
+var g_dnd_actions: u32 = 0;				// the DragActions it allows
+var g_dnd_kinds: u32 = 0;
+var g_dnd_label: std::String;
+var g_dnd_icon: std::String;
+var g_dnd_items: std::Vector<std::String>;
+var g_dnd_expected: u32 = 0;			// the DragItems it said come
+var g_dnd_over: u32 = 0;				// the window the pointer is over (its contents; 0: none)
+var g_dnd_status: u32 = 0;				// what that window's DragStatus said it would do
+var g_dnd_modifiers: u32 = 0;
+var g_dnd_target: u32 = 0;				// DND_DROPPING: the window dropped on
+var g_dnd_sent: u32 = 0;				// ... the items written to it so far
+var g_dnd_until: u32 = 0;				// ... the time its DropDone must come by
+var g_dnd_shown: Rect;					// where the label was drawn
+
+inline sub dragging_items() -> bool { return g_dnd == DND_DRAGGING; }
+// Blaze has something to do about a drag soon (items to write, an answer to wait for): a short poll.
+inline sub dnd_busy() -> bool { return g_dnd == DND_DROPPING; }
+
+// StartDrag: accepted while a button is down in the window and it has the mouse; else DragDone at once.
+sub start_drag_request(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
+	var w: ref Win = window_at(i);
+	if (g_dnd != DND_NONE or g_grab != w.serial or g_buttons == 0 or g_drag != DRAG_NONE) {
+		drag_done_to(w.serial, 0);
+		return;
+	}
+	g_dnd = DND_DRAGGING;
+	g_dnd_source = w.serial;
+	g_dnd_actions = rec.word(1) & (blaze::DragActions.Copy | blaze::DragActions.Move | blaze::DragActions.Link);
+	g_dnd_kinds = rec.word(2);
+	g_dnd_expected = imin(cast<i32>(rec.word(3)), cast<i32>(blaze::MaxDragItems));
+	var at: u32 = 4;
+	g_dnd_label = rec.text(at, blaze::MaxItemText);
+	at = rec.after_text(at);
+	g_dnd_icon = rec.text(at, blaze::MaxItemText);
+	g_dnd_items.clear();
+	g_dnd_over = 0;
+	g_dnd_status = 0;
+	g_dnd_modifiers = 0;
+	g_grab = 0;
+	// (the window had the pointer: now the drag has it; it gets DragOver like the others)
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(2))
+		m->begin(blaze::Events.Leave).word(w.id).end();
+	g_hover = 0;
+	dnd_moved();
+}
+sub drag_item_request(var i: i32, var rec: const ref blaze::Record) {
+	if (g_dnd == DND_NONE or window_at(i).serial != g_dnd_source or g_dnd_items.size() >= g_dnd_expected)
+		return;
+	g_dnd_items.push(rec.text(1, blaze::MaxDragText));
+}
+sub drag_status_request(var i: i32, var rec: const ref blaze::Record) {
+	if (g_dnd != DND_DRAGGING or window_at(i).serial != g_dnd_over)
+		return;
+	var action: u32 = rec.word(1) & g_dnd_actions;
+	if (action != g_dnd_status) {
+		g_dnd_status = action;
+		damage(g_dnd_shown);
+	}
+}
+sub drop_done_request(var i: i32, var rec: const ref blaze::Record) {
+	if (g_dnd != DND_DROPPING or window_at(i).serial != g_dnd_target)
+		return;
+	dnd_end(rec.word(1) & g_dnd_actions);
+}
+
+// The mouse while dragging: DragOver where it is; the button up drops.
+sub dnd_mouse(var e: const ref std::InputEvent) {
+	if (e.kind == std::InputKinds.MouseReleased and g_buttons == 0) {
+		dnd_drop();
+		return;
+	}
+	g_dnd_modifiers = e.modifiers;
+	if (e.kind == std::InputKinds.MouseMoved)
+		dnd_moved();
+}
+// The keys while dragging: Esc ends it; the modifiers (Ctrl copies, Shift moves) go with a DragOver.
+sub dnd_key(var e: const ref std::InputEvent) {
+	if (e.kind == std::InputKinds.KeyPressed and e.code == std::data::KeyCodes.Escape) {
+		dnd_cancel();
+		return;
+	}
+	if (e.kind == std::InputKinds.KeyPressed or e.kind == std::InputKinds.KeyReleased) {
+		if (e.modifiers != g_dnd_modifiers) {
+			g_dnd_modifiers = e.modifiers;
+			dnd_send_over();
+		}
+	}
+}
+// The window under the pointer (its contents, not one a modal dialog blocks), and DragOver to it.
+sub dnd_moved() {
+	damage(g_dnd_shown);
+	g_dnd_shown = dnd_label_rect();
+	damage(g_dnd_shown);
+	var serial: u32 = 0;
+	if (g_pointer_y >= g_theme.bar_height and dock_hit(g_pointer_x, g_pointer_y) == -1) {
+		var part: u32 = 0;
+		var button: i32 = 0;
+		var edges: u32 = 0;
+		var i: i32 = hit(g_pointer_x, g_pointer_y, part, button, edges);
+		if (i >= 0 and part == PART_CONTENTS and modal_child(window_at(i).serial) == 0)
+			serial = window_at(i).serial;
+	}
+	if (serial != g_dnd_over) {
+		dnd_leave();
+		g_dnd_over = serial;
+	}
+	dnd_send_over();
+}
+sub dnd_send_over() {
+	var i: i32 = index_of(g_dnd_over);
+	if (i < 0)
+		return;
+	var w: ref Win = window_at(i);
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(7))
+		m->begin(blaze::Events.DragOver).word(w.id).word(cast<u32>(g_pointer_x - w.x)).word(cast<u32>(g_pointer_y - w.y))
+			.word(g_dnd_actions).word(g_dnd_kinds).word(g_dnd_modifiers).end();
+}
+// DragLeave to the window it was over.
+sub dnd_leave() {
+	var i: i32 = index_of(g_dnd_over);
+	if (i >= 0) {
+		var m: blaze::Message* = to_window(i);
+		if (m != null and m->room(2))
+			m->begin(blaze::Events.DragLeave).word(window_at(i).id).end();
+	}
+	g_dnd_over = 0;
+	if (g_dnd_status != 0) {
+		g_dnd_status = 0;
+		damage(g_dnd_shown);
+	}
+}
+// Released: dropped on the window that said it takes it, else nothing happens.
+sub dnd_drop() {
+	var i: i32 = index_of(g_dnd_over);
+	if (i < 0 or g_dnd_status == 0 or g_dnd_items.size() < g_dnd_expected) {
+		dnd_cancel();
+		return;
+	}
+	var w: ref Win = window_at(i);
+	var m: blaze::Message* = to_window(i);
+	if (m == null or not m->room(7)) {
+		dnd_cancel();
+		return;
+	}
+	m->begin(blaze::Events.Drop).word(w.id).word(cast<u32>(g_pointer_x - w.x)).word(cast<u32>(g_pointer_y - w.y))
+		.word(g_dnd_status).word(g_dnd_kinds).word(g_dnd_items.size()).end();
+	g_dnd = DND_DROPPING;
+	g_dnd_target = w.serial;
+	g_dnd_sent = 0;
+	g_dnd_until = std::time::millis() + DND_WAIT_MS;
+	g_dnd_over = 0;
+	damage(g_dnd_shown);
+	g_dnd_shown = rect(0, 0, 0, 0);
+	dnd_pump();
+	pointer_moved();
+}
+// Dropping: the items that fit written to the target (the rest after it read those); no answer in
+// time: nothing was done.
+sub dnd_pump() {
+	if (g_dnd != DND_DROPPING)
+		return;
+	var i: i32 = index_of(g_dnd_target);
+	if (i < 0) {
+		dnd_end(0);
+		return;
+	}
+	var m: blaze::Message* = to_window(i);
+	if (m == null) {
+		dnd_end(0);
+		return;
+	}
+	var id: u32 = window_at(i).id;
+	while (g_dnd_sent < g_dnd_items.size()) {
+		ref item = g_dnd_items[g_dnd_sent];
+		if (not m->room(3 + (item.len() + 4) / 4))
+			break;
+		m->begin(blaze::Events.DropItem).word(id).text(item, blaze::MaxDragText).end();
+		g_dnd_sent++;
+	}
+	if (g_dnd_sent < g_dnd_items.size())
+		g_dnd_until = std::time::millis() + DND_WAIT_MS;	// (still writing: the wait starts after)
+	else if (cast<i32>(std::time::millis() - g_dnd_until) >= 0)
+		dnd_end(0);
+}
+// Esc, a press elsewhere, or a drop nothing took: the source is told nothing was done.
+sub dnd_cancel() {
+	if (g_dnd == DND_NONE)
+		return;
+	dnd_leave();
+	dnd_end(0);
+}
+// The end: DragDone(action) to the source.
+sub dnd_end(var action: u32) {
+	var source: u32 = g_dnd_source;
+	var was_dragging: bool = g_dnd == DND_DRAGGING;
+	g_dnd = DND_NONE;
+	g_dnd_source = 0;
+	g_dnd_target = 0;
+	g_dnd_over = 0;
+	g_dnd_items.clear();
+	damage(g_dnd_shown);
+	g_dnd_shown = rect(0, 0, 0, 0);
+	drag_done_to(source, action);
+	if (was_dragging)
+		pointer_moved();
+}
+sub drag_done_to(var serial: u32, var action: u32) {
+	var i: i32 = index_of(serial);
+	if (i < 0)
+		return;
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(3))
+		m->begin(blaze::Events.DragDone).word(window_at(i).id).word(action).end();
+}
+// A window going away: the drag it started, or the drop it was to answer, ends.
+sub dnd_window_gone(var serial: u32) {
+	if (g_dnd == DND_NONE)
+		return;
+	if (serial == g_dnd_source) {
+		g_dnd_source = 0;				// (no DragDone to it: it's gone)
+		dnd_cancel();
+		return;
+	}
+	if (serial == g_dnd_over)
+		g_dnd_over = 0;
+	if (g_dnd == DND_DROPPING and serial == g_dnd_target)
+		dnd_end(0);
+}
+
+// The label by the pointer: the icon, the text, a "+" when it would be copied, a circle with a line
+// when the window under it doesn't take it.
+sub dnd_label_rect() -> Rect {
+	if (g_dnd != DND_DRAGGING)
+		return rect(0, 0, 0, 0);
+	var lh: i32 = cast<i32>(g_font.line_height());
+	var h: i32 = imax(lh, 16) + 10;
+	var w: i32 = imin(cast<i32>(g_font.width(g_dnd_label)), 240) + 20 + (g_dnd_icon.empty() ? 0 : 22) + 18;
+	// (a little more for the shadow)
+	return rect(g_pointer_x + 14 - 4, g_pointer_y + 18 - 4, w + 8, h + 10);
+}
+sub draw_dnd_label() {
+	var e: Rect = dnd_label_rect();
+	if (e.w == 0)
+		return;
+	var r: Rect = rect(e.x + 4, e.y + 4, e.w - 8, e.h - 10);
+	g_painter.blend(true);
+	round_rect(r.x, r.y + 2, r.w, r.h, r.h / 2, 0x30000000);
+	round_rect(r.x, r.y, r.w, r.h, r.h / 2, gfx::with_alpha(g_theme.tooltip_color, 0xE8));
+	g_painter.blend(false);
+	var x: i32 = r.x + 10;
+	if (not g_dnd_icon.empty()) {
+		var sym: const gfx::Surface* = gui::symbolic_icon(g_dnd_icon, 16, g_theme.tooltip_text);
+		if (sym != null)
+			g_painter.draw(*sym, x, r.y + (r.h - 16) / 2, gfx::BlitMode.Alpha);
+		else
+			g_painter.draw_scaled(icon(g_dnd_icon), x, r.y + (r.h - 16) / 2, 16, 16, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+		x += 22;
+	}
+	var lh: i32 = cast<i32>(g_font.line_height());
+	var fit: u32 = g_font.fit(g_dnd_label, 240);
+	if (fit < g_dnd_label.len())
+		g_painter.text(g_font, x, r.y + (r.h - lh) / 2, g_dnd_label.new_substr(0, cast<i32>(fit)), g_theme.tooltip_text);
+	else
+		g_painter.text(g_font, x, r.y + (r.h - lh) / 2, g_dnd_label, g_theme.tooltip_text);
+	// The badge at the right end.
+	var bx: i32 = r.x + r.w - 16;
+	var by: i32 = r.y + r.h / 2;
+	g_painter.blend(true);
+	if (g_dnd_over == 0 or g_dnd_status == 0) {
+		var c: u32 = g_theme.tooltip_text;
+		g_painter.ellipse(bx - 5, by - 5, 11, 11, c, 2).line(bx - 3, by + 3, bx + 3, by - 3, c, 2);
+	}
+	else if (g_dnd_status == blaze::DragActions.Copy) {
+		var c: u32 = g_theme.accent;
+		g_painter.fill_ellipse(bx - 6, by - 6, 13, 13, c);
+		g_painter.fill_rect(bx - 3, by, 7, 1, g_theme.accent_text).fill_rect(bx, by - 3, 1, 7, g_theme.accent_text);
+	}
+	g_painter.blend(false);
+}

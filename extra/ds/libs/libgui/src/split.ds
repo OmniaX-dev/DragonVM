@@ -1,0 +1,221 @@
+// Splitter: two widgets side by side (or one above the other) with a handle between them that the
+// mouse drags; StatusBar: a line of texts at the bottom of a window.
+//
+//     ref split = col.add(std::new<gui::Splitter>(gui::Orientation.Horizontal));
+//     split.set_first(std::new<gui::TreeView>());
+//     split.set_second(std::new<gui::DetailsList>());
+//     split.set_position(200);                      // the first 200 pixels wide
+//     ref status = col.add(std::new<gui::StatusBar>());
+//     status.add_field("12 items");                 // (the rest of the line)
+//     status.add_field("3.2 MB", 90);               // 90 pixels
+#include(tree.ds)
+
+namespace gui {
+	const SplitterHandle: i32 = 7;				// the handle's thickness (pixels)
+
+	class Splitter ex Widget {
+		prot var m_first: std::Ptr<Widget>;
+		prot var m_second: std::Ptr<Widget>;
+		prot var m_orientation: Orientation;		// Horizontal: side by side (the handle up and down)
+		prot var m_position: i32 = -1;				// the first's pixels (-1: half)
+		prot var m_min_first: i32 = 48;
+		prot var m_min_second: i32 = 48;
+		prot var m_keep_second: bool = false;		// a new size changes the first (else the second)
+		prot var m_dragging: bool = false;
+		prot var m_grab: i32 = 0;
+		prot var m_hovered: bool = false;
+
+		sub new(var orientation: Orientation = Orientation.Horizontal) {
+			m_orientation = orientation;
+			m_width = part(1);
+			m_height = part(1);
+		}
+		// The first (left, or top) widget and the second: given back as references.
+		template(T) { sub set_first(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			this->invalidate();
+			m_first = std::Ptr<Widget>.new(p);
+			this->adopt(p);
+			return *p;
+		} }
+		template(T) { sub set_second(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			this->invalidate();
+			m_second = std::Ptr<Widget>.new(p);
+			this->adopt(p);
+			return *p;
+		} }
+		inline sub first() -> Widget* { return m_first.get(); }
+		inline sub second() -> Widget* { return m_second.get(); }
+		readonly inline sub orientation() -> Orientation { return m_orientation; }
+		// The first widget's width (or height) in pixels (-1: half of it), kept within the least sizes.
+		sub set_position(var pixels: i32) {
+			m_position = pixels;
+			this->request_layout();
+		}
+		readonly sub position() -> i32 { return this->placed(); }
+		// The least each side can be made (48 and 48).
+		sub set_min_sizes(var first: i32, var second: i32) {
+			m_min_first = std::math::max(first, 0);
+			m_min_second = std::math::max(second, 0);
+			this->request_layout();
+		}
+		// When the splitter changes size, the second widget keeps its size (true) or the first (false:
+		// the default; a side panel on the left).
+		sub set_keep_second(var keep: bool) { m_keep_second = keep; }
+
+		override sub child_count() -> u32 { return (m_first.get() != null ? 1u : 0u) + (m_second.get() != null ? 1u : 0u); }
+		override sub child(var i: u32) -> Widget* {
+			if (i == 0 and m_first.get() != null)
+				return m_first.get();
+			return m_second.get();
+		}
+		override sub preferred_width() -> i32 {
+			var a: i32 = m_first.get() != null ? m_first->preferred_width() : 0;
+			var b: i32 = m_second.get() != null ? m_second->preferred_width() : 0;
+			return m_orientation == Orientation.Horizontal ? a + b + SplitterHandle : std::math::max(a, b);
+		}
+		override sub preferred_height() -> i32 {
+			var a: i32 = m_first.get() != null ? m_first->preferred_height() : 0;
+			var b: i32 = m_second.get() != null ? m_second->preferred_height() : 0;
+			return m_orientation == Orientation.Vertical ? a + b + SplitterHandle : std::math::max(a, b);
+		}
+		override sub layout() {
+			var pos: i32 = this->placed();
+			var across: bool = m_orientation == Orientation.Horizontal;
+			var total: i32 = across ? m_area.w : m_area.h;
+			if (m_first.get() != null) {
+				if (across) m_first->set_area(Rect.new(m_area.x, m_area.y, pos, m_area.h));
+				else m_first->set_area(Rect.new(m_area.x, m_area.y, m_area.w, pos));
+			}
+			if (m_second.get() != null) {
+				var at: i32 = pos + SplitterHandle;
+				var rest: i32 = std::math::max(total - at, 0);
+				if (across) m_second->set_area(Rect.new(m_area.x + at, m_area.y, rest, m_area.h));
+				else m_second->set_area(Rect.new(m_area.x, m_area.y + at, m_area.w, rest));
+			}
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var pos: i32 = this->placed();
+			var c: u32 = m_dragging ? t.accent : (m_hovered ? t.thumb : t.separator);
+			var mid: i32 = pos + SplitterHandle / 2;
+			if (m_orientation == Orientation.Horizontal)
+				p.fill_rect(mid, 0, m_dragging or m_hovered ? 2 : 1, m_area.h, c);
+			else
+				p.fill_rect(0, mid, m_area.w, m_dragging or m_hovered ? 2 : 1, c);
+		}
+		// (the handle: the children have the rest)
+		override sub hit(var x: i32, var y: i32) -> bool {
+			var pos: i32 = this->placed();
+			var at: i32 = m_orientation == Orientation.Horizontal ? x : y;
+			return at >= pos and at < pos + SplitterHandle;
+		}
+		override sub on_hover(var hovered: bool) {
+			m_hovered = hovered;
+			this->invalidate();
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var at: i32 = m_orientation == Orientation.Horizontal ? e.x : e.y;
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				if (e.clicks == 2) {
+					// (a double click: half and half)
+					m_position = -1;
+					this->request_layout();
+					this->changed();
+					return true;
+				}
+				m_dragging = true;
+				m_grab = at - this->placed();
+				this->invalidate();
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged and m_dragging) {
+				var before: i32 = this->placed();
+				m_position = at - m_grab;
+				m_position = this->placed();
+				if (m_position != before) {
+					this->request_layout();
+					this->invalidate();
+					this->changed();
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				m_dragging = false;
+				this->invalidate();
+				return true;
+			}
+			return false;
+		}
+		// Where the handle is: the position kept within the least sizes.
+		priv readonly sub placed() -> i32 {
+			var total: i32 = m_orientation == Orientation.Horizontal ? m_area.w : m_area.h;
+			var room: i32 = std::math::max(total - SplitterHandle, 0);
+			var pos: i32 = m_position < 0 ? room / 2 : m_position;
+			pos = std::math::min(pos, room - m_min_second);
+			pos = std::math::max(pos, m_min_first);
+			return std::math::clamp(pos, 0, room);
+		}
+	};
+
+	namespace __internal {
+		struct StatusField {
+			var text: std::String;
+			var width: i32 = 0;					// pixels (0: what the others leave)
+		};
+	}
+
+	// Texts in a line, at the bottom of a window: fields, each with its width (or the rest of the line).
+	class StatusBar ex Widget {
+		prot var m_fields: std::Vector<__internal::StatusField>;
+
+		sub new() { m_width = part(1); }
+		// A field at the end: its text and width (0: what the others leave). Its index.
+		sub add_field(var text: const ref std::String, var width: i32 = 0) -> u32 {
+			var f: __internal::StatusField;
+			f.text = text;
+			f.width = std::math::max(width, 0);
+			m_fields.push(f);
+			this->invalidate();
+			return m_fields.size() - 1;
+		}
+		sub set_text(var index: u32, var text: const ref std::String) {
+			if (index >= m_fields.size() or m_fields[index].text == text)
+				return;
+			m_fields[index].text = text;
+			this->invalidate();
+		}
+		readonly sub text(var index: u32) -> std::String {
+			var s: std::String;
+			if (index < m_fields.size())
+				s = m_fields[index].text;
+			return s;
+		}
+		readonly inline sub field_count() -> u32 { return m_fields.size(); }
+
+		override sub preferred_height() -> i32 { return theme().row_height; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			p.fill_rect(0, 0, w, h, t.panel);
+			p.fill_rect(0, 0, w, 1, t.separator);
+			var fixed: i32 = 0;
+			var rests: i32 = 0;
+			for (var i: u32 = 0; i < m_fields.size(); i++) {
+				if (m_fields[i].width > 0) fixed += m_fields[i].width;
+				else rests++;
+			}
+			var rest: i32 = rests > 0 ? std::math::max(w - fixed, 0) / rests : 0;
+			ref f = font();
+			var x: i32 = 0;
+			for (var i: u32 = 0; i < m_fields.size(); i++) {
+				var fw: i32 = m_fields[i].width > 0 ? m_fields[i].width : rest;
+				if (i > 0)
+					p.fill_rect(x, 5, 1, h - 9, t.separator);
+				var shown: std::String = __internal::elide(f, m_fields[i].text, fw - 20);
+				p.text(f, x + 10, __internal::text_top(h) + 1, shown, this->is_enabled() ? t.dim_text : t.disabled_text);
+				x += fw;
+			}
+		}
+	};
+}

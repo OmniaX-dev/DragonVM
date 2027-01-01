@@ -1,7 +1,7 @@
 name: gui-widgets
 section: library
 summary: libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
-see: libgui, gui-layout, gui-menus, gui-dialogs, gui-theme, guidemo
+see: libgui, gui-layout, gui-lists, gui-textarea, gui-menus, gui-dialogs, gui-dnd, gui-theme, guidemo
 ---
 
 # Widgets
@@ -31,7 +31,7 @@ ref dark = col.add(std::new<gui::CheckBox>("Dark mode", true));
 | [[gui::TabPanel]] | pages chosen by tabs (Ctrl+Tab), closable |
 | [[gui::ToolBar]] | a row of flat buttons and separators |
 
-Each draws itself in the theme's colors ([[gui-theme]]); a disabled one is dim and gets no events. A TextEdit: the arrows, Home, End (Shift: selecting), Ctrl with the arrows, Backspace and Delete a word at a time; Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes; a double click selects a word, a triple one all of it.
+Each draws itself in the theme's colors ([[gui-theme]]); a disabled one is dim and gets no events. A TextEdit: the arrows, Home, End (Shift: selecting), Ctrl with the arrows, Backspace and Delete a word at a time; Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes; a double click selects a word, a triple one all of it; selected text is dragged out with the mouse (within it: moved, Ctrl: copied), and text dropped on it goes where the pointer is ([[gui-dnd]]).
 
 # Label
 
@@ -1290,6 +1290,38 @@ override sub layout()
 ```
 
 Overrides [[gui::Widget::layout]].
+
+@ gui::TextEdit::drag_over: Widget::drag_over, for a TextEdit
+
+```ds
+override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+Overrides [[gui::Widget::drag_over]].
+
+@ gui::TextEdit::drag_leave: Widget::drag_leave, for a TextEdit
+
+```ds
+override sub drag_leave()
+```
+
+Overrides [[gui::Widget::drag_leave]].
+
+@ gui::TextEdit::drop: Widget::drop, for a TextEdit
+
+```ds
+override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+Overrides [[gui::Widget::drop]].
+
+@ gui::TextEdit::drag_done: Widget::drag_done, for a TextEdit
+
+```ds
+override sub drag_done(var action: u32)
+```
+
+Overrides [[gui::Widget::drag_done]].
 
 @ gui::EditState: A TextEdit's text, caret and selection (its undo's steps)
 

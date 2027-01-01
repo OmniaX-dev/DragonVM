@@ -76,9 +76,11 @@ namespace gui {
 		// The pixel drawn at x, y (after frame()).
 		readonly sub pixel(var x: i32, var y: i32) -> u32 { return this->window.m_surface.get_pixel(x, y); }
 
-		sub move(var x: i32, var y: i32, var buttons: u32 = 0) {
+		// Moved there (buttons: the ones held, a bit each; modifiers: the keys held, std::KeyModifiers).
+		sub move(var x: i32, var y: i32, var buttons: u32 = 0, var modifiers: u32 = 0) {
 			var e: blaze::Event = this->mouse(std::InputKinds.MouseMoved, x, y);
 			e.code = buttons;
+			e.modifiers = modifiers;
 			this->window.deliver(e);
 		}
 		sub press(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0) {

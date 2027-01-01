@@ -17,7 +17,11 @@ e	blaze::MaxLaunchArgs	blaze-protocol.man	blaze::MaxLaunchArgs	library	A Launch'
 e	blaze::MaxTitleItems	blaze-protocol.man	blaze::MaxTitleItems	library	A window's title bar items, 12 at most
 e	blaze::MaxItemText	blaze-protocol.man	blaze::MaxItemText	library	A title bar item's texts, 31 bytes at most
 e	blaze::MaxSearchText	blaze-protocol.man	blaze::MaxSearchText	library	The search box's text, 63 bytes at most
+e	blaze::MaxDragText	blaze-protocol.man	blaze::MaxDragText	library	A drag's item, 255 bytes at most
+e	blaze::MaxDragItems	blaze-protocol.man	blaze::MaxDragItems	library	A drag's items, 256 at most
 e	blaze::Features	blaze-protocol.man	blaze::Features	library	What a compositor can do besides version 2's requests
+e	blaze::DragActions	blaze-protocol.man	blaze::DragActions	library	What can be done with what is dragged
+e	blaze::DragKinds	blaze-protocol.man	blaze::DragKinds	library	What is dragged
 e	blaze::PopupFlags	blaze-protocol.man	blaze::PopupFlags	library	How a popup is placed
 e	blaze::TitleFlags	blaze-protocol.man	blaze::TitleFlags	library	How the title bar items are shown
 e	blaze::TitleItemKinds	blaze-protocol.man	blaze::TitleItemKinds	library	A title bar item
@@ -81,6 +85,9 @@ e	blaze::Window::dismissed	libblaze.man	blaze::Window::dismissed	library	Did Bla
 e	blaze::Window::set_parent	libblaze.man	blaze::Window::set_parent	library	A dialog of another window
 e	blaze::Window::set_title_items	libblaze.man	blaze::Window::set_title_items	library	Its title bar's items
 e	blaze::Window::set_title_search	libblaze.man	blaze::Window::set_title_search	library	The title bar's search box's text
+e	blaze::Window::start_drag	libblaze.man	blaze::Window::start_drag	library	A drag from this window, while a button pressed in it is held
+e	blaze::Window::drag_status	libblaze.man	blaze::Window::drag_status	library	After a DragOver: what this window would do with the drag there
+e	blaze::Window::drop_done	libblaze.man	blaze::Window::drop_done	library	After a Drop: what this window did with it
 e	blaze::TitleItem	libblaze.man	blaze::TitleItem	library	A title bar item
 e	blaze::WindowStates	libblaze.man	blaze::WindowStates	library	Normal, maximized, minimized
 e	blaze::Event	libblaze.man	blaze::Event	library	What happened to a window

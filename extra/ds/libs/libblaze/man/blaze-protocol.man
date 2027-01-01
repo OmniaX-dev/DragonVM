@@ -35,6 +35,10 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `TitleItems` | 18 | window, flags ([[blaze::TitleFlags]]), count (at most `MaxTitleItems`): the title bar's items are written again; the count `TitleItem`s follow. 0: none. The title bar is taller with items (the theme's `toolbar_height`), which changes the window's place, not its size. Since blaze 0.5.0 |
 | `TitleItem` | 19 | window, id, kind ([[blaze::TitleItemKinds]]), state ([[blaze::TitleItemStates]]), width (a search box's: 0 is 180), the icon's name, the label (texts, at most `MaxItemText` bytes): the label is a button's tooltip, or its text without an icon, or a search box's placeholder |
 | `TitleSearch` | 20 | window, the search box's text (at most `MaxSearchText` bytes), set by the program |
+| `StartDrag` | 21 | window, actions ([[blaze::DragActions]] it allows), kinds ([[blaze::DragKinds]]), count (at most `MaxDragItems`), the label, the icon's name (texts, at most `MaxItemText` bytes): a drag starts, while a button pressed in the window is held (else the answer is `DragDone` 0 at once). The count `DragItem`s follow. From then on the mouse is the drag's: the compositor draws the label and the icon by the pointer and sends `DragOver` to the windows it goes over (this one too), `Drop` to the one it is released over, and `DragDone` to this one at the end. Esc cancels it. Since blaze 0.5.0 |
+| `DragItem` | 22 | window, a text (at most `MaxDragText` bytes): a file's path, or a part of the text (a longer text: more items, in order) |
+| `DragStatus` | 23 | window, action: after a `DragOver`, what the window would do with the drag there (one of the actions allowed; 0: it doesn't take it). The label shows it (a "+": a copy) |
+| `DropDone` | 24 | window, action: after a `Drop`, what the window did with it (0: nothing). The compositor sends it to the source as `DragDone`; without an answer in 3 seconds, or when the window goes away, the source gets `DragDone` 0 |
 
 @ blaze::Events: From the compositor to a client
 
@@ -60,6 +64,11 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `TitleClick` | 118 | window, id: a title bar button or toggle was clicked (in the title bar, or in the top bar's menu of the program's name) |
 | `TitleSearch` | 119 | window, id, how ([[blaze::SearchActions]]), the text: the search box changed |
 | `TitleShown` | 120 | window, 1 or 0: the compositor shows the title bar's items, or not (maximized with `ToolbarWhenMaximized`): then the program shows them itself. After `TitleItems` and at each change |
+| `DragOver` | 121 | window, x, y (signed, in the window), actions, kinds, modifiers: a drag is over the window there (and at each move, and when the modifiers change). The answer is `DragStatus` |
+| `DragLeave` | 122 | window: the drag left the window (or was dropped elsewhere, or cancelled) |
+| `Drop` | 123 | window, x, y, action (its last `DragStatus`), kinds, count: dropped there; the count `DropItem`s follow (the compositor sends them as the channel has room). The answer is `DropDone` |
+| `DropItem` | 124 | window, a text: an item of the drag |
+| `DragDone` | 125 | window, action: the drag the window started ended: what the window it was dropped on did (0: nothing, or cancelled, or not started). Move: the source takes what was dragged away |
 
 A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
 
@@ -88,6 +97,8 @@ A client that doesn't read its channel gets no more than 32 messages queued ([[i
 | `MaxTitleItems` | 12: a window's title bar items |
 | `MaxItemText` | 31: a title bar item's icon name or label, in bytes |
 | `MaxSearchText` | 63: the search box's text, in bytes |
+| `MaxDragText` | 255: a `DragItem`'s or `DropItem`'s text, in bytes |
+| `MaxDragItems` | 256: a drag's items |
 
 @ blaze::MaxAppName: A program's name, 31 bytes at most
 
@@ -137,6 +148,14 @@ See [[blaze::MaxTitle]].
 
 See [[blaze::MaxTitle]].
 
+@ blaze::MaxDragText: A drag's item, 255 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxDragItems: A drag's items, 256 at most
+
+See [[blaze::MaxTitle]].
+
 @ blaze::Features: What a compositor can do besides version 2's requests
 
 | | |
@@ -144,8 +163,26 @@ See [[blaze::MaxTitle]].
 | `Popups` (1) | `CreatePopup` |
 | `Dialogs` (2) | `SetParent` |
 | `TitleItems` (4) | `TitleItems`, `TitleItem`, `TitleSearch` |
+| `DragDrop` (8) | `StartDrag`, `DragItem`, `DragStatus`, `DropDone` |
 
 `Welcome`'s word after the theme's name; 0 from a blaze before 0.5.0 (libblaze: [[blaze::Connection::features]]).
+
+@ blaze::DragActions: What can be done with what is dragged
+
+| | |
+|---|---|
+| `Copy` (1) | a copy of it |
+| `Move` (2) | moved: the source takes it away once `DragDone` says so |
+| `Link` (4) | a link to it (files) |
+
+`StartDrag` says which the source allows, `DragStatus` and `Drop` which one.
+
+@ blaze::DragKinds: What is dragged
+
+| | |
+|---|---|
+| `Text` (1) | text: the items are its parts, in order |
+| `Files` (2) | files: an item is a path |
 
 @ blaze::PopupFlags: How a popup is placed
 

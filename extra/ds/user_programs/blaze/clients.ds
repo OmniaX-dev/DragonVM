@@ -67,7 +67,7 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 		// (then the theme's name: libgui draws with it; and what this blaze can do: Features; older
 		// clients read only the first three)
 		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).text(g_theme_name)
-			.word(blaze::Features.Popups | blaze::Features.Dialogs | blaze::Features.TitleItems).end();
+			.word(blaze::Features.Popups | blaze::Features.Dialogs | blaze::Features.TitleItems | blaze::Features.DragDrop).end();
 		if (rec.word(0) != blaze::ProtocolVersion)
 			return;					// (it closes: another version)
 		c.pid = rec.signed(1);
@@ -135,6 +135,14 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 		set_parent(c, i, rec);
 	else if (kind == blaze::Requests.TitleItems or kind == blaze::Requests.TitleItem or kind == blaze::Requests.TitleSearch)
 		title_request(c, i, rec);
+	else if (kind == blaze::Requests.StartDrag)
+		start_drag_request(c, i, rec);
+	else if (kind == blaze::Requests.DragItem)
+		drag_item_request(i, rec);
+	else if (kind == blaze::Requests.DragStatus)
+		drag_status_request(i, rec);
+	else if (kind == blaze::Requests.DropDone)
+		drop_done_request(i, rec);
 	else
 		error(c, kind, id, std::SystemErrors.InvalidArgument);
 }
@@ -354,6 +362,7 @@ sub remove_window(var i: i32) {
 	damage(window_at(i).extent());
 	var was_focused: bool = window_at(i).serial == g_focus;
 	orphan_children(window_at(i).serial);
+	dnd_window_gone(window_at(i).serial);
 	if (g_title_search == window_at(i).serial)
 		g_title_search = 0;
 	if (g_grab == window_at(i).serial)

@@ -1,0 +1,1256 @@
+name: gui-lists
+section: library
+summary: libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+see: libgui, gui-widgets, gui-layout, gui-dnd, gui-theme
+---
+
+# Lists
+
+Three widgets show many items and scroll over them with their own bar: a **ListView** (rows with an icon and a text, or big icons in a grid), a **DetailsList** (rows in columns under headers that sort and resize) and a **TreeView** (nodes that open to show their children). Only the rows that show are drawn, so a list of thousands costs what its visible rows cost.
+
+```ds
+struct Files {
+    var list: gui::DetailsList* = null;
+};
+sub opened(var f: ref Files) {
+    var i: i32 = f.list->current();                   // Enter or a double click
+    ...
+}
+...
+ref list = col.add(std::new<gui::DetailsList>());
+list.add_column("Name", 200);
+list.add_column("Size", 80, gui::Align.End);
+ref it = list.add_item("notes.txt", "text-x-generic");
+it.cells.push("2 KB");                                // the columns after the first
+it.path = "/home/dragon/notes.txt";                   // a drag of it carries the file
+list.set_selection_mode(gui::SelectionModes.Multiple);
+list.set_drag_enabled(true);
+list.on_activate(files, opened);
+list.on_change(files, Files::selection_changed);      // list.selected_count(), list.is_selected(i)
+
+ref tree = row.add(std::new<gui::TreeView>());
+ref home = tree.root().add("Home", "go-home");
+home.add("Documents", "folder").has_children = true;  // its children come when it opens
+tree.on_expand(app, App::read_folder);                // tree.expanded_node()
+```
+
+**The mouse.** A click chooses an item (and gives the list the keyboard); with Ctrl it goes in or out of the selection, with Shift the items from the last one to it are selected (SelectionModes.Multiple). A press on an empty place draws a rectangle: the items it crosses are selected (with Ctrl, added). A double click is `on_activate`. The wheel scrolls. A right click chooses the item under it, then the context menu shows.
+
+**The keys.** Up and Down (in a grid also Left and Right), Home, End, Page Up, Page Down move the current item; with Shift the selection grows, with Ctrl only the current item moves, and Ctrl+Space puts it in the selection or takes it out. Ctrl+A selects all of them. Enter is `on_activate`. A letter goes to the next item that starts with it; letters typed soon after each other find an item that starts with all of them. A TreeView: Right opens a node (again: its first child), Left closes it (again: its parent).
+
+**Drag and drop** ([[gui-dnd]]). With `set_drag_enabled`, the selected items are dragged once the mouse moves a few pixels with the button down: their paths as files (items with a `path`), their texts as text. `set_drop_kinds` says what it takes: the place a drop would go is drawn (a line between items, or a frame around the item with `set_drop_on_items`), and near its top or bottom edge the list scrolls. The program's `on_drop` handler does the work; `on_drag_done` tells the source what was done (with Move, the source takes the items away).
+
+Its theme: [[gui::Theme]]'s `row_height` (24), `selection`, `accent`, `field`, `field_border`.
+
+# Items
+
+@ gui::ListItem: An item of a ListView or a DetailsList
+
+```ds
+struct ListItem {
+	var text: std::String;
+	var icon: std::String;					// a symbolic icon's name (in the text's color), an icon's name, a path ("": none)
+	var cells: std::Vector<std::String>;	// DetailsList: the columns after the first
+	var path: std::String;					// a file's path: a drag of it carries the file
+	var data: u32 = 0;						// the program's
+	var dim: bool = false;					// drawn dim (a hidden file, one cut)
+	var selected: bool = false;
+};
+```
+
+Set its fields after `add_item` (which gives it back), or through `edit_item`, then call `items_changed()`. A symbolic icon is drawn in the text's color (a selected item's too); another icon in its own colors.
+
+@ gui::SelectionModes: One item at a time, or many
+
+```ds
+enum SelectionModes: u8 { Single, Multiple };
+```
+
+Single (the default): a click or a key chooses one item. Multiple: Ctrl and Shift with the mouse and the keys, a rectangle, Ctrl+A.
+
+@ gui::ListModes: A ListView's look
+
+```ds
+enum ListModes: u8 { List, Icons };
+```
+
+List: rows with a small icon and the text. Icons: a grid of cells (96 x 86 by default), a large icon with the text under it in two lines at most.
+
+# ItemView
+
+What ListView and DetailsList have in common: the items, the selection, the keys, the scroll bar, drag and drop. A kind of list says where each item is and draws it (the virtual subs below); a program can make its own kind the same way.
+
+@ gui::ItemView: Items with a selection: the base of ListView and DetailsList
+
+```ds
+abstract class ItemView ex Widget
+```
+
+An abstract widget: use a ListView or a DetailsList, or extend it (`item_rect`, `index_at`, `content_height`, `draw_item`; `step` for the arrows). As wide and tall as it is given (part(1)).
+
+@ gui::ItemView::count: How many items it has
+
+```ds
+readonly inline sub count() -> u32
+```
+
+@ gui::ItemView::item: Its item at index, to read
+
+```ds
+readonly inline sub item(var index: u32) -> const ref ListItem
+```
+
+@ gui::ItemView::edit_item: Its item at index, to change
+
+```ds
+inline sub edit_item(var index: u32) -> ref ListItem
+```
+
+Call `items_changed()` after changing it.
+
+@ gui::ItemView::add_item: A new item at the end: given back, to set its other fields
+
+```ds
+sub add_item(var text: const ref std::String) -> ref ListItem
+sub add_item(var text: const ref std::String, var icon: const ref std::String) -> ref ListItem
+```
+
+`icon`: a symbolic icon's name, an icon's name in /share/icons, or a path ("": none).
+
+@ gui::ItemView::insert_item: A new item at index (the ones after it move down)
+
+```ds
+sub insert_item(var index: u32, var text: const ref std::String, var icon: const ref std::String) -> ref ListItem
+```
+
+The current item and the selection stay on the same items.
+
+@ gui::ItemView::remove_item: The item at index taken away
+
+```ds
+sub remove_item(var index: u32)
+```
+
+A selected one: `on_change`.
+
+@ gui::ItemView::clear: No items any more
+
+```ds
+sub clear()
+```
+
+Scrolled to the top.
+
+@ gui::ItemView::move_item: The item from moved to be at to (the others close up)
+
+```ds
+sub move_item(var from: u32, var to: u32)
+```
+
+For reordering after a drop within the list.
+
+@ gui::ItemView::find_item: The first item with that text (-1: none)
+
+```ds
+readonly sub find_item(var text: const ref std::String) -> i32
+```
+
+@ gui::ItemView::sort_by_text: The items in the order of their texts
+
+```ds
+sub sort_by_text(var ascending: bool = true)
+```
+
+People's order: without case, numbers by their value ("file2" before "file10"). Stable: items with the same text keep their order. The current item stays the same item.
+
+@ gui::ItemView::items_changed: Call after changing items' texts, icons or cells
+
+```ds
+sub items_changed()
+```
+
+`add_item` and the others do it.
+
+@ gui::ItemView::set_empty_text: What it says when it has no items
+
+```ds
+sub set_empty_text(var text: const ref std::String)
+```
+
+Dim, in the middle ("": nothing).
+
+@ gui::ItemView::set_framed: A border and the field's color around it (the default), or not
+
+```ds
+sub set_framed(var framed: bool)
+```
+
+Without it, as a file manager's list: the panel's color shows.
+
+@ gui::ItemView::set_selection_mode: One item at a time (Single) or many (Multiple)
+
+```ds
+sub set_selection_mode(var mode: SelectionModes)
+```
+
+Back to Single: only the current item stays selected.
+
+@ gui::ItemView::selection_mode: Its SelectionModes
+
+```ds
+readonly inline sub selection_mode() -> SelectionModes
+```
+
+@ gui::ItemView::current: The item the keys are on (-1: none)
+
+```ds
+readonly inline sub current() -> i32
+```
+
+The one `on_activate` is for.
+
+@ gui::ItemView::is_selected: Is the item at index selected?
+
+```ds
+readonly sub is_selected(var index: u32) -> bool
+```
+
+@ gui::ItemView::selected_count: How many items are selected
+
+```ds
+readonly sub selected_count() -> u32
+```
+
+@ gui::ItemView::selection: The selected items' indexes, in order
+
+```ds
+readonly sub selection(var out: ref std::Vector<u32>)
+```
+
+@ gui::ItemView::first_selected: The first selected item (-1: none)
+
+```ds
+readonly sub first_selected() -> i32
+```
+
+@ gui::ItemView::select: That item alone selected, the keys on it, seen (-1: none selected)
+
+```ds
+sub select(var index: i32)
+```
+
+Calls `on_change` when the selection changed.
+
+@ gui::ItemView::set_selected: One item in the selection or out of it
+
+```ds
+sub set_selected(var index: u32, var on: bool)
+```
+
+Multiple; with Single, selecting one is `select()`.
+
+@ gui::ItemView::select_all: Every item selected (Multiple)
+
+```ds
+sub select_all()
+```
+
+@ gui::ItemView::clear_selection: No item selected
+
+```ds
+sub clear_selection()
+```
+
+@ gui::ItemView::reveal_item: Scrolled so that the item shows
+
+```ds
+sub reveal_item(var index: i32)
+```
+
+@ gui::ItemView::scroll_y: Pixels of the items above the view
+
+```ds
+readonly inline sub scroll_y() -> i32
+```
+
+@ gui::ItemView::scroll_to: Scrolled to y (as far as it goes)
+
+```ds
+sub scroll_to(var y: i32)
+```
+
+@ gui::ItemView::item_at: The item at x, y (the widget's pixels; -1: none)
+
+```ds
+readonly sub item_at(var x: i32, var y: i32) -> i32
+```
+
+@ gui::ItemView::set_drag_enabled: The selected items can be dragged
+
+```ds
+sub set_drag_enabled(var on: bool)
+```
+
+Their paths as files (the items with a `path`), their texts as text, a line each; the first one's icon. `on_drag_done` says what was done with them. See `make_drag`.
+
+@ gui::ItemView::set_drop_kinds: What can be dropped on it: DragKinds (0: nothing, the default)
+
+```ds
+sub set_drop_kinds(var kinds: u32)
+```
+
+A drop needs an `on_drop` handler too.
+
+@ gui::ItemView::set_drop_on_items: Drops go on the item under the pointer (a folder), not between items
+
+```ds
+sub set_drop_on_items(var on: bool)
+```
+
+Over an empty place the drop is at the end.
+
+@ gui::ItemView::drop_data: What was dropped (on_drop's)
+
+```ds
+readonly inline sub drop_data() -> const ref DragData
+```
+
+@ gui::ItemView::drop_index: Where it was dropped: the item, or the place before it (count(): at the end)
+
+```ds
+readonly inline sub drop_index() -> i32
+```
+
+@ gui::ItemView::drop_on_item: Was it dropped on the item (set_drop_on_items), not before it?
+
+```ds
+readonly inline sub drop_on_item() -> bool
+```
+
+@ gui::ItemView::drop_action: What to do with the drop: DragActions Copy, Move or Link
+
+```ds
+readonly inline sub drop_action() -> u32
+```
+
+Ctrl held: a copy; Shift: a move; else a move within the list, a copy from elsewhere.
+
+@ gui::ItemView::drop_from_self: Was the drop dragged from this list? (reordering)
+
+```ds
+readonly sub drop_from_self() -> bool
+```
+
+@ gui::ItemView::drag_done_action: What was done with its drag (on_drag_done's): DragActions, 0: nothing
+
+```ds
+readonly inline sub drag_done_action() -> u32
+```
+
+@ gui::ItemView::on_drop: Something was dropped on it
+
+```ds
+template(T) sub on_drop(var target: ref T, var handler: sub(ref T))
+template(T) sub on_drop(var target: ref T, var handler: sub(T*))
+```
+
+The handler reads `drop_data()`, `drop_index()`, `drop_on_item()`, `drop_action()`. Without a handler, nothing can be dropped.
+
+@ gui::ItemView::on_drag_done: Its drag ended
+
+```ds
+template(T) sub on_drag_done(var target: ref T, var handler: sub(ref T))
+template(T) sub on_drag_done(var target: ref T, var handler: sub(T*))
+```
+
+`drag_done_action()`: what the place it was dropped on did (Move: take the items away; 0: nothing, or cancelled).
+
+@ gui::ItemView::make_drag: What a drag of the selection carries
+
+```ds
+virt sub make_drag(var out: ref DragData)
+```
+
+The selected items' paths as files and their texts (or paths) as text, a line each; their first one's icon; a label: the item's text, or "N items". A kind of list overrides it to carry something else (called when the drag starts; `current()` is the item pressed).
+
+@ gui::ItemView::item_rect: Where item index is, in the items' pixels
+
+```ds
+virt readonly sub item_rect(var index: u32) -> Rect
+```
+
+For a kind of list to say: (0, 0) is the first item's corner; the view scrolls over them.
+
+@ gui::ItemView::content_height: How tall all the items are (pixels)
+
+```ds
+virt readonly sub content_height() -> i32
+```
+
+For a kind of list to say.
+
+@ gui::ItemView::index_at: The item at x, y of the items' pixels (-1: none)
+
+```ds
+virt readonly sub index_at(var x: i32, var y: i32) -> i32
+```
+
+For a kind of list to say.
+
+@ gui::ItemView::draw_item: Draws item index in r (the widget's pixels)
+
+```ds
+virt sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect)
+```
+
+For a kind of list to say: `draw_selection` draws the selected look, `item_color` is the text's color.
+
+@ gui::ItemView::step: Where an arrow key goes from index
+
+```ds
+virt readonly sub step(var index: i32, var code: u32) -> i32
+```
+
+Up and Down: the item before and after (a grid: Left, Right too, Up and Down a row).
+
+@ gui::ItemView::header_height: Pixels above the items that aren't items (0)
+
+```ds
+virt readonly sub header_height() -> i32
+```
+
+A DetailsList's headers.
+
+@ gui::ItemView::scroll_x: Pixels scrolled across (0)
+
+```ds
+virt readonly sub scroll_x() -> i32
+```
+
+A DetailsList with columns wider than it.
+
+@ gui::ItemView::draw_header: Draws what is above the items
+
+```ds
+virt sub draw_header(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+p's (0, 0) is the widget's corner.
+
+@ gui::ItemView::hbar_room: Pixels at the bottom of the view that a bar across takes (0)
+
+```ds
+virt readonly sub hbar_room() -> i32
+```
+
+@ gui::ItemView::view_with_bar: Where the items show (the widget's pixels), the scroll bar's room included
+
+```ds
+prot readonly sub view_with_bar() -> Rect
+```
+
+For a kind of list.
+
+@ gui::ItemView::view: Where the items show (the widget's pixels)
+
+```ds
+prot readonly sub view() -> Rect
+```
+
+For a kind of list.
+
+@ gui::ItemView::set_current: The keys on index, the selection as it was
+
+```ds
+prot sub set_current(var index: i32)
+```
+
+For a kind of list.
+
+@ gui::ItemView::set_only: index alone selected (-1: none), the keys and Shift's start there
+
+```ds
+prot sub set_only(var index: i32)
+```
+
+For a kind of list: `on_change` if the selection changed.
+
+@ gui::ItemView::select_range: The items from from to to selected, the others not
+
+```ds
+prot sub select_range(var from: i32, var to: i32)
+```
+
+For a kind of list.
+
+@ gui::ItemView::drop_place: Where a drop at x, y (the widget's pixels) goes: an item, or the place before one
+
+```ds
+prot readonly sub drop_place(var x: i32, var y: i32, var out_index: ref i32, var out_on: ref bool)
+```
+
+For a kind of list.
+
+@ gui::ItemView::sort_column: The items in the order of a column's texts
+
+```ds
+prot sub sort_column(var column: i32, var ascending: bool)
+```
+
+Column 0: their texts; then their cells. People's order, stable.
+
+@ gui::ItemView::draw_selection: The selected look behind an item
+
+```ds
+prot sub draw_selection(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect)
+```
+
+The selection's color (dimmer without the keyboard), the hover's, a frame for the current item with the keyboard.
+
+@ gui::ItemView::item_color: An item's text color: disabled, dim, or the text's
+
+```ds
+prot readonly sub item_color(var index: u32, var t: const ref Theme) -> u32
+```
+
+@ gui::ItemView::child_count: Widget::child_count, for an ItemView
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::ItemView::child: Widget::child, for an ItemView
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::ItemView::can_focus: Widget::can_focus, for an ItemView
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::ItemView::preferred_width: Widget::preferred_width, for an ItemView
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::ItemView::preferred_height: Widget::preferred_height, for an ItemView
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::ItemView::layout: Widget::layout, for an ItemView
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::ItemView::draw: Widget::draw, for an ItemView
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::ItemView::on_focus: Widget::on_focus, for an ItemView
+
+```ds
+override sub on_focus(var focused: bool)
+```
+
+Overrides [[gui::Widget::on_focus]].
+
+@ gui::ItemView::on_hover: Widget::on_hover, for an ItemView
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::ItemView::on_mouse: Widget::on_mouse, for an ItemView
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::ItemView::on_key: Widget::on_key, for an ItemView
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::ItemView::on_text: Widget::on_text, for an ItemView
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+Overrides [[gui::Widget::on_text]].
+
+@ gui::ItemView::drag_over: Widget::drag_over, for an ItemView
+
+```ds
+override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+Overrides [[gui::Widget::drag_over]].
+
+@ gui::ItemView::drag_leave: Widget::drag_leave, for an ItemView
+
+```ds
+override sub drag_leave()
+```
+
+Overrides [[gui::Widget::drag_leave]].
+
+@ gui::ItemView::drop: Widget::drop, for an ItemView
+
+```ds
+override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+Overrides [[gui::Widget::drop]].
+
+@ gui::ItemView::drag_done: Widget::drag_done, for an ItemView
+
+```ds
+override sub drag_done(var action: u32)
+```
+
+Overrides [[gui::Widget::drag_done]].
+
+# ListView
+
+@ gui::ListView: Items in rows (a small icon, the text) or icons in a grid
+
+```ds
+class ListView ex ItemView
+```
+
+Rows of the theme's `row_height`; in a grid, cells of `set_cell_size`, as many across as fit, the text under the icon in two lines at most.
+
+@ gui::ListView::set_mode: Rows (List) or a grid (Icons)
+
+```ds
+sub set_mode(var mode: ListModes)
+```
+
+@ gui::ListView::mode: Its ListModes
+
+```ds
+readonly inline sub mode() -> ListModes
+```
+
+@ gui::ListView::set_cell_size: The grid's cells (96 x 86)
+
+```ds
+sub set_cell_size(var width: i32, var height: i32)
+```
+
+At least 32 x 32; wider when there's room: the cells share the width.
+
+@ gui::ListView::item_rect: ItemView::item_rect, for a ListView
+
+```ds
+override readonly sub item_rect(var index: u32) -> Rect
+```
+
+Overrides [[gui::ItemView::item_rect]].
+
+@ gui::ListView::content_height: ItemView::content_height, for a ListView
+
+```ds
+override readonly sub content_height() -> i32
+```
+
+Overrides [[gui::ItemView::content_height]].
+
+@ gui::ListView::index_at: ItemView::index_at, for a ListView
+
+```ds
+override readonly sub index_at(var x: i32, var y: i32) -> i32
+```
+
+Overrides [[gui::ItemView::index_at]].
+
+@ gui::ListView::step: ItemView::step, for a ListView
+
+```ds
+override readonly sub step(var index: i32, var code: u32) -> i32
+```
+
+Overrides [[gui::ItemView::step]].
+
+@ gui::ListView::draw_item: ItemView::draw_item, for a ListView
+
+```ds
+override sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect)
+```
+
+Overrides [[gui::ItemView::draw_item]].
+
+# DetailsList
+
+@ gui::Column: A DetailsList's column
+
+```ds
+struct Column {
+	var title: std::String;
+	var width: i32 = 100;
+	var align: Align = Align.Start;			// Start, or End (numbers, sizes)
+};
+```
+
+@ gui::DetailsList: Items in rows of columns, under headers
+
+```ds
+class DetailsList ex ItemView
+```
+
+The first column is the item's icon and text, the others its `cells`. A click on a header sorts by that column (again: the other way; a chevron shows which): the `on_sort` handler, or the texts in people's order. Dragging a header's right edge sizes its column; columns wider than the list scroll across with a bar under it (Shift with the wheel).
+
+@ gui::DetailsList::add_column: A column at the right: its title, width (pixels), how its texts align; its index
+
+```ds
+sub add_column(var title: const ref std::String, var width: i32 = 120, var align: Align = Align.Start) -> u32
+```
+
+@ gui::DetailsList::column_count: How many columns it has
+
+```ds
+readonly inline sub column_count() -> u32
+```
+
+@ gui::DetailsList::column_width: A column's width (pixels)
+
+```ds
+readonly inline sub column_width(var index: u32) -> i32
+```
+
+@ gui::DetailsList::set_column_width: A column's width (at least 24)
+
+```ds
+sub set_column_width(var index: u32, var width: i32)
+```
+
+@ gui::DetailsList::set_sortable: A click on a header sorts (true, the default), or does nothing
+
+```ds
+sub set_sortable(var on: bool)
+```
+
+@ gui::DetailsList::sort_by: Sorted by that column
+
+```ds
+sub sort_by(var column: i32, var ascending: bool = true)
+```
+
+As a click on its header: the `on_sort` handler, else `sort_column`. -1: not sorted (no chevron).
+
+@ gui::DetailsList::sort_column_index: The column it is sorted by (-1: none)
+
+```ds
+readonly inline sub sort_column_index() -> i32
+```
+
+@ gui::DetailsList::sort_ascending: Sorted up (true) or down
+
+```ds
+readonly inline sub sort_ascending() -> bool
+```
+
+@ gui::DetailsList::on_sort: A header was clicked: the program sorts
+
+```ds
+template(T) sub on_sort(var target: ref T, var handler: sub(ref T))
+template(T) sub on_sort(var target: ref T, var handler: sub(T*))
+```
+
+The handler reads `sort_column_index()` and `sort_ascending()` and puts the items in order (the list doesn't): by a value rather than the text, folders first. Without a handler the list sorts the texts.
+
+@ gui::DetailsList::scroll_x_to: Scrolled across to x (as far as it goes)
+
+```ds
+sub scroll_x_to(var x: i32)
+```
+
+@ gui::DetailsList::header_height: ItemView::header_height, for a DetailsList
+
+```ds
+override readonly sub header_height() -> i32
+```
+
+Overrides [[gui::ItemView::header_height]].
+
+@ gui::DetailsList::scroll_x: ItemView::scroll_x, for a DetailsList
+
+```ds
+override readonly sub scroll_x() -> i32
+```
+
+Overrides [[gui::ItemView::scroll_x]].
+
+@ gui::DetailsList::hbar_room: ItemView::hbar_room, for a DetailsList
+
+```ds
+override readonly sub hbar_room() -> i32
+```
+
+Overrides [[gui::ItemView::hbar_room]].
+
+@ gui::DetailsList::item_rect: ItemView::item_rect, for a DetailsList
+
+```ds
+override readonly sub item_rect(var index: u32) -> Rect
+```
+
+Overrides [[gui::ItemView::item_rect]].
+
+@ gui::DetailsList::content_height: ItemView::content_height, for a DetailsList
+
+```ds
+override readonly sub content_height() -> i32
+```
+
+Overrides [[gui::ItemView::content_height]].
+
+@ gui::DetailsList::index_at: ItemView::index_at, for a DetailsList
+
+```ds
+override readonly sub index_at(var x: i32, var y: i32) -> i32
+```
+
+Overrides [[gui::ItemView::index_at]].
+
+@ gui::DetailsList::draw_item: ItemView::draw_item, for a DetailsList
+
+```ds
+override sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect)
+```
+
+Overrides [[gui::ItemView::draw_item]].
+
+@ gui::DetailsList::draw_header: ItemView::draw_header, for a DetailsList
+
+```ds
+override sub draw_header(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::ItemView::draw_header]].
+
+@ gui::DetailsList::child_count: Widget::child_count, for a DetailsList
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::DetailsList::child: Widget::child, for a DetailsList
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::DetailsList::layout: Widget::layout, for a DetailsList
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::DetailsList::on_hover: Widget::on_hover, for a DetailsList
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::DetailsList::on_mouse: Widget::on_mouse, for a DetailsList
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+# TreeView
+
+@ gui::TreeNode: A node of a TreeView: its text, icon, children
+
+```ds
+class TreeNode {
+	var text: std::String;
+	var icon: std::String;				// a symbolic icon's name, an icon's, a path ("": none)
+	var path: std::String;				// a file's path: a drag of it carries the file
+	var data: u32 = 0;					// the program's
+	var expanded: bool = false;			// its children show
+	var has_children: bool = false;		// a chevron even without children yet
+	var dim: bool = false;
+	...
+};
+```
+
+Its children show under it, further right, while it is `expanded`. `has_children` puts a chevron on a node before its children are added: they come in the `on_expand` handler (a folder read when it opens). Changing a field: then [[gui::TreeView::nodes_changed]]; adding and removing do it.
+
+@ gui::TreeNode::add: A child at the end: given back, to set its other fields
+
+```ds
+sub add(var text: const ref std::String) -> ref TreeNode
+sub add(var text: const ref std::String, var icon: const ref std::String) -> ref TreeNode
+```
+
+@ gui::TreeNode::insert: A child at index
+
+```ds
+sub insert(var index: u32, var text: const ref std::String, var icon: const ref std::String) -> ref TreeNode
+```
+
+@ gui::TreeNode::remove: The child at index taken away, with what is under it
+
+```ds
+sub remove(var index: u32)
+```
+
+A node that was chosen isn't any more (`on_change`).
+
+@ gui::TreeNode::clear: No children any more
+
+```ds
+sub clear()
+```
+
+@ gui::TreeNode::count: How many children it has
+
+```ds
+readonly inline sub count() -> u32
+```
+
+@ gui::TreeNode::child: Its child at index
+
+```ds
+inline sub child(var index: u32) -> ref TreeNode
+```
+
+@ gui::TreeNode::parent: Its parent (the root's children: the root; the root: null)
+
+```ds
+readonly inline sub parent() -> TreeNode*
+```
+
+@ gui::TreeNode::depth: How deep it is: 0 for the top nodes
+
+```ds
+readonly sub depth() -> i32
+```
+
+@ gui::TreeNode::find: The child with that text (null: none)
+
+```ds
+sub find(var text: const ref std::String) -> TreeNode*
+```
+
+@ gui::TreeNode::can_expand: Does it show a chevron: children, or has_children?
+
+```ds
+readonly inline sub can_expand() -> bool
+```
+
+@ gui::TreeView: Nodes in a tree, each one's children under it while it is open
+
+```ds
+class TreeView ex Widget
+```
+
+The top nodes are the children of `root()`, which doesn't show. A node opens and closes with a click on its chevron, a double click, Right and Left; `on_expand` runs as one opens. `on_change` when another node is chosen, `on_activate` at Enter or a double click.
+
+@ gui::TreeView::root: The hidden node the top nodes are children of
+
+```ds
+inline sub root() -> ref TreeNode
+```
+
+@ gui::TreeView::nodes_changed: Call after changing nodes' fields (expanded, text, icon)
+
+```ds
+sub nodes_changed()
+```
+
+Adding and removing nodes do it.
+
+@ gui::TreeView::clear: No nodes any more
+
+```ds
+sub clear()
+```
+
+@ gui::TreeView::expand: A node opened (on_expand first, which may add its children) or closed
+
+```ds
+sub expand(var node: ref TreeNode, var open: bool)
+```
+
+Closing a node whose child was chosen chooses the node.
+
+@ gui::TreeView::expanded_node: The node on_expand's handler is for
+
+```ds
+readonly inline sub expanded_node() -> TreeNode*
+```
+
+It is open: add its children if it has none yet (and set `has_children` false if it has none at all).
+
+@ gui::TreeView::on_expand: A node opened
+
+```ds
+template(T) sub on_expand(var target: ref T, var handler: sub(ref T))
+template(T) sub on_expand(var target: ref T, var handler: sub(T*))
+```
+
+@ gui::TreeView::set_framed: A border and the field's color around it (the default), or not
+
+```ds
+sub set_framed(var framed: bool)
+```
+
+@ gui::TreeView::set_indent: Pixels each level is further right (16)
+
+```ds
+sub set_indent(var pixels: i32)
+```
+
+@ gui::TreeView::current: The node chosen (null: none)
+
+```ds
+readonly inline sub current() -> TreeNode*
+```
+
+@ gui::TreeView::select: That node chosen, its parents opened, seen (null: none)
+
+```ds
+sub select(var node: TreeNode*)
+```
+
+@ gui::TreeView::reveal_node: Scrolled so that the node shows
+
+```ds
+sub reveal_node(var node: TreeNode*)
+```
+
+@ gui::TreeView::scroll_to: Scrolled to y (as far as it goes)
+
+```ds
+sub scroll_to(var y: i32)
+```
+
+@ gui::TreeView::node_at: The node at x, y (the widget's pixels; null: none)
+
+```ds
+sub node_at(var x: i32, var y: i32) -> TreeNode*
+```
+
+@ gui::TreeView::row_count: How many nodes show (the open ones' children too)
+
+```ds
+sub row_count() -> u32
+```
+
+@ gui::TreeView::set_drag_enabled: The node pressed can be dragged
+
+```ds
+sub set_drag_enabled(var on: bool)
+```
+
+Its path as a file, else its text; `on_drag_done`.
+
+@ gui::TreeView::set_drop_kinds: What can be dropped on its nodes: DragKinds (0: nothing)
+
+```ds
+sub set_drop_kinds(var kinds: u32)
+```
+
+The node under the pointer is framed; near the top or the bottom it scrolls. A drop needs `on_drop`.
+
+@ gui::TreeView::drop_node: The node it was dropped on (on_drop's)
+
+```ds
+readonly inline sub drop_node() -> TreeNode*
+```
+
+@ gui::TreeView::drop_data: What was dropped
+
+```ds
+readonly inline sub drop_data() -> const ref DragData
+```
+
+@ gui::TreeView::drop_action: What to do with it: DragActions
+
+```ds
+readonly inline sub drop_action() -> u32
+```
+
+@ gui::TreeView::drag_done_action: What was done with its drag (on_drag_done's)
+
+```ds
+readonly inline sub drag_done_action() -> u32
+```
+
+@ gui::TreeView::on_drop: Something was dropped on a node
+
+```ds
+template(T) sub on_drop(var target: ref T, var handler: sub(ref T))
+template(T) sub on_drop(var target: ref T, var handler: sub(T*))
+```
+
+@ gui::TreeView::on_drag_done: Its drag ended
+
+```ds
+template(T) sub on_drag_done(var target: ref T, var handler: sub(ref T))
+template(T) sub on_drag_done(var target: ref T, var handler: sub(T*))
+```
+
+@ gui::TreeView::child_count: Widget::child_count, for a TreeView
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::TreeView::child: Widget::child, for a TreeView
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::TreeView::can_focus: Widget::can_focus, for a TreeView
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::TreeView::preferred_width: Widget::preferred_width, for a TreeView
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::TreeView::preferred_height: Widget::preferred_height, for a TreeView
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::TreeView::layout: Widget::layout, for a TreeView
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::TreeView::draw: Widget::draw, for a TreeView
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::TreeView::on_hover: Widget::on_hover, for a TreeView
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::TreeView::on_mouse: Widget::on_mouse, for a TreeView
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::TreeView::on_key: Widget::on_key, for a TreeView
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::TreeView::on_text: Widget::on_text, for a TreeView
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+Overrides [[gui::Widget::on_text]].
+
+@ gui::TreeView::drag_over: Widget::drag_over, for a TreeView
+
+```ds
+override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+Overrides [[gui::Widget::drag_over]].
+
+@ gui::TreeView::drag_leave: Widget::drag_leave, for a TreeView
+
+```ds
+override sub drag_leave()
+```
+
+Overrides [[gui::Widget::drag_leave]].
+
+@ gui::TreeView::drop: Widget::drop, for a TreeView
+
+```ds
+override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+Overrides [[gui::Widget::drop]].
+
+@ gui::TreeView::drag_done: Widget::drag_done, for a TreeView
+
+```ds
+override sub drag_done(var action: u32)
+```
+
+Overrides [[gui::Widget::drag_done]].

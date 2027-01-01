@@ -1,7 +1,7 @@
 name: libgui
 section: library
 summary: libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
-see: gui-layout, gui-widgets, gui-menus, gui-dialogs, gui-titlebar, gui-theme, libblaze, libgfx, blaze, guidemo
+see: gui-layout, gui-widgets, gui-lists, gui-textarea, gui-menus, gui-dialogs, gui-titlebar, gui-dnd, gui-theme, libblaze, libgfx, blaze, guidemo
 ---
 
 # libgui
@@ -37,13 +37,13 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 }
 ```
 
-A program has one [[gui::App]]: its connection to Blaze, the theme, the timers, and the loop (`run()`). A [[gui::Window]] holds one root widget, which takes all of it; containers hold the others ([[gui-layout]]: Box, Panel, FreePanel, ScrollPanel, TabPanel). What a widget does is told to the program through handlers: a sub and its target, set with `on_activate`, `on_change` and the like ([[gui::Handler]]); the sub asks the widget what happened (its `value()`, `is_checked()`, `text()`).
+A program has one [[gui::App]]: its connection to Blaze, the theme, the timers, and the loop (`run()`). A [[gui::Window]] holds one root widget, which takes all of it; containers hold the others ([[gui-layout]]: Box, Panel, FreePanel, ScrollPanel, Splitter, TabPanel). Besides the widgets of [[gui-widgets]] there are lists and trees ([[gui-lists]]: ListView, DetailsList, TreeView), a TextArea for text of many lines ([[gui-textarea]]) and a StatusBar. What a widget does is told to the program through handlers: a sub and its target, set with `on_activate`, `on_change` and the like ([[gui::Handler]]); the sub asks the widget what happened (its `value()`, `is_checked()`, `text()`).
 
 The keyboard goes to the widget that has the focus (a click gives it to the one under the mouse that takes it; Tab and Shift+Tab move it). A key it doesn't take goes to its parents, then the window: Tab, Enter (the default button), Esc (the cancel button), then the window's `on_key` handler (shortcuts). A press of the mouse goes to the widget under it, or the first of its parents that takes it; the drag and the release go to that one too.
 
 What changed is drawn again, and only that: a widget's `invalidate()` marks its area, and the next frame draws the window's background and the widgets over what was marked (and what the other buffer misses: a window's buffers take turns, [[libblaze]]). A change of size (`request_layout()`) lays the window out again. At 12 MHz, a frame of a window of widgets takes a few milliseconds; a character typed in a text edit, 2.
 
-Menus (a widget's context menu, a button's menu, submenus), a ComboBox's list and tooltips are popups: windows of the window's over everything, next to a place of it ([[gui-menus]]). Dialogs are windows of another window's, above it, modal or not: message boxes, a line to ask for, a program's own ([[gui-dialogs]]). A window can put buttons and a search box in Blaze's title bar ([[gui-titlebar]]).
+Menus (a widget's context menu, a button's menu, submenus), a ComboBox's list and tooltips are popups: windows of the window's over everything, next to a place of it ([[gui-menus]]). Dialogs are windows of another window's, above it, modal or not: message boxes, a line to ask for, a program's own ([[gui-dialogs]]). A window can put buttons and a search box in Blaze's title bar ([[gui-titlebar]]). Text and files are dragged and dropped within a window, between windows and between programs ([[gui-dnd]]).
 
 [[gui::TestHost]] is a window without Blaze, for tests: the program gives it the mouse and the keys and looks at what it drew.
 
@@ -564,8 +564,10 @@ readonly sub pixel(var x: i32, var y: i32) -> u32
 @ gui::TestHost::move: The mouse moved to x, y (buttons: those held, a bit each)
 
 ```ds
-sub move(var x: i32, var y: i32, var buttons: u32 = 0)
+sub move(var x: i32, var y: i32, var buttons: u32 = 0, var modifiers: u32 = 0)
 ```
+
+modifiers: the keys held ([[std::KeyModifiers]]; Ctrl during a drag: a copy).
 
 @ gui::TestHost::press: A button pressed at x, y
 
