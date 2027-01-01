@@ -15,6 +15,12 @@ namespace dscript
 		s_overlay = files;
 	}
 
+	static std::string s_sourceRoot;
+	void Preprocessor::setSourceRoot(const std::string& dir)
+	{
+		s_sourceRoot = dir;
+	}
+
 	static bool readFile(const std::string& path, std::string& out)
 	{
 		if (s_overlay != nullptr)
@@ -36,14 +42,19 @@ namespace dscript
 	// build writes it in its output folder and copies it next to its sources, e.g. into
 	// extra/ds/libs/libstd/lib) may sit at another depth: then the recorded path's tail (what
 	// follows its leading ".."s) is looked for from each folder above the library.
-	static std::string locateLibrarySource(const std::string& libDir, const std::string& recorded)
+	static std::string locateLibrarySource(const std::string& libDir, const std::string& recorded, const std::string& library, bool& found)
 	{
+		found = true;
 		namespace files = dragon::files;
 		const std::string direct = files::normal(files::join(libDir, recorded));
-		if (files::isAbsolute(recorded) || files::exists(direct))
+		if (files::isAbsolute(recorded))
+		{
+			found = files::exists(direct);
 			return direct;
+		}
 		// (The parts of a path: the guest's are split on '/' too, which the host's understand.)
 		std::filesystem::path tail;
+		std::vector<std::string> parts;
 		bool leading = true;
 		for (const std::filesystem::path& part : std::filesystem::path(files::normal(recorded)))
 		{
@@ -51,9 +62,32 @@ namespace dscript
 				continue;
 			leading = false;
 			tail /= part;
+			parts.push_back(part.generic_string());
 		}
-		if (tail.empty() || tail == std::filesystem::path(recorded))
+		// The source root's folder of this library: the tail there, or what follows each of its
+		// first parts ("extra/ds/libs/libstd/src/x.ds": "libs/libstd/src/x.ds" in a source package).
+		if (!s_sourceRoot.empty() && !library.empty())
+		{
+			const std::string base = files::join(s_sourceRoot, library);
+			if (files::isDirectory(base))
+			{
+				for (size_t first = 0; first + 1 < parts.size(); first++)
+				{
+					std::string candidate = base;
+					for (size_t k = first; k < parts.size(); k++)
+						candidate += "/" + parts[k];
+					if (files::exists(candidate))
+						return files::normal(candidate);
+				}
+			}
+		}
+		if (files::exists(direct))
 			return direct;
+		if (tail.empty() || tail == std::filesystem::path(recorded))
+		{
+			found = false;
+			return direct;
+		}
 		for (std::string d = libDir; ; )
 		{
 			const std::string candidate = files::join(d, tail.generic_string());
@@ -64,6 +98,7 @@ namespace dscript
 				break;
 			d = up;
 		}
+		found = false;
 		return direct;
 	}
 
@@ -503,7 +538,12 @@ namespace dscript
 			{
 				auto it = located.find(l.file);
 				if (it == located.end())
-					it = located.emplace(l.file, locateLibrarySource(libDir, l.file)).first;
+				{
+					const std::string name = std::filesystem::path(canonical).stem().string();
+					bool found = false;
+					it = located.emplace(l.file, locateLibrarySource(libDir, l.file, name, found)).first;
+					m_librarySources[it->second] = { name, found };
+				}
 				l.file = it->second;
 			}
 			lines[l.line] = &l;

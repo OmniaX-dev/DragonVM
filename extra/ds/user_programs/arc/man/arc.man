@@ -71,6 +71,8 @@ Everything that changes what is installed, or the repositories, needs root: `sud
     Whether the files are still what was installed, and whether everything they need is there.
 -g, --get-source <name> [<folder>]
     Only unpacks its source package, into `<folder>/<name>-<version>` (`.` without one), and shows how it's built. The description is at the top, as `source.txt`: [[phoenix]] builds the folder with it.
+--dev <name>...
+    The sources of the installed version, for [[dsls]] (Phoenix Neo's go to definition): its source package in `/share/src/<library>` for each library the package installs (`/lib/<library>.dlib`), or `/share/src/<name>` when it has none, with `source.txt`. `<name>` is a package's name or a library's (the package that has `/lib/<name>.dlib`: `arc --dev libphoenix` is phoenix's). What was there goes first. An update of the package brings its new sources there, a removal takes them away. Needs root, as the other changes.
 
 # Repositories
 

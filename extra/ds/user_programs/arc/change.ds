@@ -207,6 +207,13 @@ sub apply(var asked: bool) {
 		return;
 	if (not download() or not check_files() or not check_space())
 		return;
+	// (the packages as they were: those whose sources are in /share/src get their new ones)
+	var before: std::Vector<Package>;
+	for (const ref i in g_chosen) {
+		var old: const Package* = find_installed(g_available[i].name);
+		if (old != null)
+			before.push(*old);
+	}
 	if (not g_arrivals.empty() and not install_arrivals(asked, wanted))
 		return;
 	if (g_arrivals.empty() and (not wanted.empty() or g_groups_changed))
@@ -214,6 +221,7 @@ sub apply(var asked: bool) {
 	// The source packages, when the binaries are there (what building them needs, too).
 	if (not build_chosen(asked))
 		return;
+	refresh_dev_sources(before);
 	std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
 	var new_kernel: bool = false;
 	for (const ref i in g_chosen) {
@@ -743,6 +751,11 @@ sub remove(var names: const ref std::Vector<std::String>) {
 	var r: i32 = journal.commit();
 	if (r < 0)
 		complain(is_pending() ? "not all of it could be done. It will be tried again at the next start" : "nothing was changed");
-	else
+	else {
+		for (var i: u32 = 0; i < g_installed.size(); i++) {
+			if (leaving[i])
+				remove_dev_sources(g_installed[i]);
+		}
 		std::out.fg(std::video::Colors.Green).println("Done.").fg(TEXT);
+	}
 }

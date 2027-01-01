@@ -31,6 +31,8 @@ namespace phoenix::__internal {
 		priv var m_find: std::String;			// shown wherever it is
 		priv var m_drag: i32 = 0;				// what the button that is down drags: 1 the text, 2 and 3 the bars
 		priv var m_tip: bool = false;			// (hover: a problem's tip is shown)
+		priv var m_on_definition: dcurses::Handler;	// Ctrl+click (the cursor put there first)
+		priv var m_has_on_definition: bool = false;
 		priv var m_lines_mode: bool = false;	// (a triple click, or the numbers: whole lines)
 		priv var m_widest: i32 = 0;				// the longest line (for the bar at the bottom), and when that was
 		priv var m_widest_version: u32 = 0;
@@ -110,6 +112,9 @@ namespace phoenix::__internal {
 			return Place.new(this->index_at(m_doc->line(row), col), row);
 		}
 
+		// What Ctrl+click does, after putting the cursor there (Phoenix Neo: go to the definition).
+		template(T) { sub on_definition(var target: ref T, var handler: sub(ref T)) { m_on_definition.set(target, handler); m_has_on_definition = true; } }
+		template(T) { sub on_definition(var target: ref T, var handler: sub(T*)) { m_on_definition.set(target, handler); m_has_on_definition = true; } }
 		// The mouse over x, y (-1: it went): over a problem, its tip (where the backend draws them).
 		sub hover(var x: i32, var y: i32) {
 			var text: std::String;
@@ -786,6 +791,8 @@ namespace phoenix::__internal {
 			var shift: bool = e.has(std::KeyModifiers.Shift);
 			var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
 			var alt: bool = e.has(std::KeyModifiers.Alt);
+			if (alt and not ctrl and (e.code == std::data::KeyCodes.LeftArrow or e.code == std::data::KeyCodes.RightArrow))
+				return false;						// (the App's: Alt+Left goes back, in Phoenix Neo)
 			if (ctrl) {
 				if (e.code == std::data::KeyCodes.PageUp or e.code == std::data::KeyCodes.PageDown)
 					return false;					// (the tabs': the App's keys)
@@ -928,6 +935,11 @@ namespace phoenix::__internal {
 						and d.left + e.x - this->gutter() > this->column(d.line(p.y), d.length(p.y))) {
 						d.unfold(p.y);
 						this->move_to(Place.new(d.length(p.y), p.y), false);
+						return true;
+					}
+					if (m_has_on_definition and on_text and e.x >= this->gutter() and (e.modifiers & std::KeyModifiers.Ctrl) != 0) {
+						this->move_to(p, false);
+						m_on_definition.call();
 						return true;
 					}
 					m_drag = 1;

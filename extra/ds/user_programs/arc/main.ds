@@ -40,6 +40,7 @@ sub usage() -> i32 {
 	e.println("  -o, --owner path...       the package that a file belongs to");
 	e.println("  -c, --check [name...]     whether the files are still what was installed");
 	e.println("  -g, --get-source name [folder]   unpacks its source package (into folder/name-version)");
+	e.println("  --dev name...             the sources of the installed version in /share/src, for dsls");
 	e.println("  --orphans                 removes what was only needed by others, and isn't any more");
 	e.println("  --add-url url             adds a repository (or a folder that is one)");
 	e.println("  --remove-url url, --urls  removes one, lists them");
@@ -72,6 +73,7 @@ sub letter_of(var name: const ref std::String) -> u8 {
 	if (name == "--again") return 'A';
 	if (name == "--source") return 'S';
 	if (name == "--orphans") return 'O';
+	if (name == "--dev") return 'D';
 	if (name == "--add-url") return '+';
 	if (name == "--remove-url") return '-';
 	if (name == "--urls") return '/';
@@ -88,7 +90,7 @@ sub take_option(var letter: u8, var is_long: bool) -> bool {
 	else if (letter == 'A' and is_long) g_again = true;
 	else if (letter == 'S' and is_long) g_source = true;
 	else {
-		var letters: std::String = is_long ? "iruUsHlqdwfocgO+-/!" : "iruUsHlqdwfocg";
+		var letters: std::String = is_long ? "iruUsHlqdwfocgO+-/!D" : "iruUsHlqdwfocg";
 		if (letter == 0 or not letters.contains(letter) or (g_action != 0 and g_action != letter))
 			return false;
 		g_action = letter;
@@ -161,6 +163,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	else if (a == 'o') show_owners(names);
 	else if (a == 'c') check_installed(names);
 	else if (a == 'g') get_source(names);
+	else if (a == 'D') get_dev_sources(names);
 	else if (a == '/') show_repositories();
 	else if (a == '+' or a == '-') {
 		for (const ref name in names) {

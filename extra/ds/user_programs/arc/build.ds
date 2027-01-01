@@ -590,3 +590,109 @@ sub get_source(var names: const ref std::Vector<std::String>) {
 			std::out.print("  ").print(o.name).print(o.on ? " (on) " : " (off) ").println(o.summary);
 	}
 }
+
+// ---- --dev: the sources of the installed version, where dsls finds them (Phoenix Neo's checks: go to a
+// definition in a library). /share/src/<library> for each library the package installs (/lib/<name>.dlib,
+// where dsc finds it), or /share/src/<package> when it has none; as its source package is (the paths as in
+// extra/ds), and its source.txt. An update brings them along; a removal takes them away.
+const DEV_SOURCES: string = "/share/src";
+
+// The folders of a package's sources (its libraries' names; or its own).
+sub dev_folders(var p: const ref Package) -> std::Vector<std::String> {
+	var out: std::Vector<std::String>;
+	for (const ref f in p.files) {
+		if (f.path.startsWith("/lib/") and f.path.endsWith(".dlib") and f.path.indexOf(cast<u8>('/'), 5) < 0) {
+			var folder: std::String = DEV_SOURCES;
+			folder.add("/").add(f.path.new_substr(5, cast<i32>(f.path.len()) - 5));
+			out.push(folder);
+		}
+	}
+	if (out.empty()) {
+		var folder: std::String = DEV_SOURCES;
+		out.push(folder.add("/").add(p.name));
+	}
+	return out;
+}
+// The source package of name at that version, in each folder (what was there goes). false: it was said why.
+sub put_dev_sources(var name: const ref std::String, var version: const ref Version, var folders: const ref std::Vector<std::String>) -> bool {
+	var source: const Package* = null;
+	for (const ref p in g_available) {
+		if (p.kind == Kinds.Source and p.name == name and p.version.compare(version) == 0)
+			source = &p;
+	}
+	if (source == null) {
+		var what: std::String = name;
+		complain(what.add(" ").add(version.text()), "the repositories have no source package of this version");
+		return false;
+	}
+	var r: i32 = std::fs::make_dirs(CACHE);
+	if (r < 0 and r != std::FsErrors.Exists) {
+		complain(CACHE, r);
+		return false;
+	}
+	var archive: std::String = CACHE;
+	archive.add("/").add(source->full_name()).add(".src.arc");
+	if (not get_archive(*source, archive))
+		return false;
+	for (const ref folder in folders) {
+		if (std::fs::exists(folder))
+			std::fs::remove_all(folder);
+		r = std::fs::make_dirs(folder);
+		if (r >= 0)
+			r = unpack_sources(archive, folder);
+		if (r < 0) {
+			complain(folder, r);
+			std::fs::remove(archive);
+			return false;
+		}
+		var description: std::String = folder;
+		description.add("/source.txt");
+		var text: std::String = "# The source package's description, from the index (arc --dev)\n";
+		text.add(source->text);
+		std::fs::write_text(description, text);
+		std::out.print(source->title()).print(": ").print(r).print(r == 1 ? " file in " : " files in ").println(folder);
+	}
+	std::fs::remove(archive);
+	return true;
+}
+// arc --dev name...: an installed package's name, or a library's (the package that has /lib/<name>.dlib).
+sub get_dev_sources(var names: const ref std::Vector<std::String>) {
+	if (not update_indexes())
+		return;
+	for (const ref name in names) {
+		var p: const Package* = find_installed(name);
+		if (p == null) {
+			var lib: std::String = "/lib/";
+			p = owner_of(lib.add(name).add(".dlib"));
+		}
+		if (p == null) {
+			complain(name, "isn't installed (a package's name, or a library's)");
+			continue;
+		}
+		put_dev_sources(p->name, p->version, dev_folders(*p));
+	}
+}
+// After an update: the sources of those that had them, of their new version.
+sub refresh_dev_sources(var old: const ref std::Vector<Package>) {
+	for (const ref o in old) {
+		var folders: std::Vector<std::String> = dev_folders(o);
+		var had: bool = false;
+		for (const ref f in folders)
+			had = had or std::fs::exists(f);
+		if (not had)
+			continue;
+		for (const ref i in g_chosen) {
+			const ref p = g_available[i];
+			if (p.kind == Kinds.Binary and p.name == o.name and p.version.compare(o.version) != 0)
+				put_dev_sources(p.name, p.version, folders);
+		}
+	}
+}
+// After a removal: its sources go too.
+sub remove_dev_sources(var p: const ref Package) {
+	var folders: std::Vector<std::String> = dev_folders(p);
+	for (const ref f in folders) {
+		if (std::fs::exists(f))
+			std::fs::remove_all(f);
+	}
+}

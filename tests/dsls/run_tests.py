@@ -413,6 +413,8 @@ with tempfile.TemporaryDirectory() as tmp:
     c.request("shutdown", None)
     c.notify("exit", None)
     c.proc.wait(timeout=10)
+import shutil
+
 # dsls --host-call: DragonOS's Phoenix Neo's checks (a host call; src/tools/HostCall.hpp). A guest of
 # our own answers its file requests from a folder (the guest's /).
 import struct
@@ -436,17 +438,28 @@ class Guest:
 
     def check(self, cid, cwd, args, texts=None):
         self.stats = self.reads = self.read_bytes = 0
+        self.asked = []
         for path, text in (texts or {}).items():
             data = text.encode()
             for at in range(0, max(len(data), 1), 30000):       # (in pieces: T, then A)
                 self.send(b"Q" + (b"T " if at == 0 else b"A ") + path.encode() + b"\n" + data[at:at + 30000])
         self.send(b"QC " + cid.encode() + b"\n" + "\n".join([cwd] + args).encode())
+        lines = self.answer(cid)
+        return lines[0], [l.split("\t") for l in lines[1:] if l]
+
+    def definition(self, cid, path, line, column):
+        self.stats = self.reads = self.read_bytes = 0
+        self.send(b"QG " + cid.encode() + b"\n" + ("%s\t%d\t%d" % (path, line, column)).encode())
+        return self.answer(cid)[0]
+
+    def answer(self, cid):
         answer = b""
         while True:
             m = self.recv()
             kind = m[:1]
             if kind == b"S":
                 self.stats += 1
+                self.asked.append(m[1:].decode())
                 h = self.root + m[1:].decode()
                 t = 1 if os.path.isfile(h) else 2 if os.path.isdir(h) else -2
                 self.send(b"a" + struct.pack(">iI", t, os.path.getsize(h) if t == 1 else 0))
@@ -465,10 +478,9 @@ class Guest:
                 head, _, body = m[1:].partition(b"\n")
                 answer += body
                 if head.split()[1] == b"0":
-                    check("a check's answer is for its id", head.split()[0].decode() == cid, head.decode())
+                    check("an answer is for its id", head.split()[0].decode() == cid, head.decode())
                     break
-        lines = answer.decode().split("\n")
-        return lines[0], [l.split("\t") for l in lines[1:] if l]
+        return answer.decode().split("\n")
 
     def close(self):
         self.proc.stdin.close()
@@ -500,10 +512,10 @@ with tempfile.TemporaryDirectory() as tmp:
     # A library in the guest's /lib: read once, then kept while its size is the same. (Built where the
     # guest can't see its sources: where they could be is looked for, and not found.)
     geo = tempfile.mkdtemp()
-    os.makedirs(os.path.join(geo, "geo", "src"))
-    with open(os.path.join(geo, "geo", "src", "geo.ds"), "w") as f:
+    os.makedirs(os.path.join(geo, "extra", "ds", "libs", "geo", "src"))
+    with open(os.path.join(geo, "extra", "ds", "libs", "geo", "src", "geo.ds"), "w") as f:
         f.write("namespace Geo {\n\tsub area(w: i32, h: i32) -> i32 {\n\t\treturn w * h;\n\t}\n}\n")
-    subprocess.run([os.path.join(ROOT, "bin", "dsc"), "--lib", "src/geo.ds", "-o", os.path.join(tmp, "lib", "geo.dlib")], cwd=os.path.join(geo, "geo"), check=True)
+    subprocess.run([os.path.join(ROOT, "bin", "dsc"), "--lib", "src/geo.ds", "-o", os.path.join(tmp, "lib", "geo.dlib")], cwd=os.path.join(geo, "extra", "ds", "libs", "geo"), check=True)
     with open(os.path.join(tmp, "p", "app.ds"), "w") as f:
         f.write("#import(\"geo\")\nsub main() -> i32 {\n\treturn Geo::area(2, 3);\n}\n")
     status, problems = g.check("4", "/p", ["app.ds"])
@@ -513,11 +525,27 @@ with tempfile.TemporaryDirectory() as tmp:
     status, problems = g.check("5", "/p", ["app.ds"], {"/p/app.ds": "#import(\"geo\")\nsub main() -> i32 {\n\treturn Geo::area(2);\n}\n"})
     check("host call: the library kept (not read again)", g.read_bytes == 0 and len(problems) == 1, "%d bytes, %s" % (g.read_bytes, problems))
     check("host call: paths outside the project that weren't there aren't asked again", g.stats < first_stats, "%d, then %d" % (first_stats, g.stats))
-    with open(os.path.join(geo, "geo", "src", "geo.ds"), "a") as f:
+    with open(os.path.join(geo, "extra", "ds", "libs", "geo", "src", "geo.ds"), "a") as f:
         f.write("namespace Geo {\n\tsub twice(n: i32) -> i32 {\n\t\treturn n * 2;\n\t}\n}\n")
-    subprocess.run([os.path.join(ROOT, "bin", "dsc"), "--lib", "src/geo.ds", "-o", os.path.join(tmp, "lib", "geo.dlib")], cwd=os.path.join(geo, "geo"), check=True)
+    subprocess.run([os.path.join(ROOT, "bin", "dsc"), "--lib", "src/geo.ds", "-o", os.path.join(tmp, "lib", "geo.dlib")], cwd=os.path.join(geo, "extra", "ds", "libs", "geo"), check=True)
     status, problems = g.check("6", "/p", ["app.ds"], {"/p/app.ds": "#import(\"geo\")\nsub main() -> i32 {\n\treturn Geo::twice(2);\n}\n"})
     check("host call: a library rebuilt (another size) is read again", g.read_bytes > 0 and problems == [], "%d bytes, %s" % (g.read_bytes, problems))
+    # Go to a definition (G): in the program; in a library without its sources; with them in
+    # /share/src/<library> (as arc --dev puts them: the paths as in its source package).
+    with open(os.path.join(tmp, "p", "app.ds"), "w") as f:
+        f.write("#import(\"geo\")\nsub half(var n: i32) -> i32 {\n\treturn n / 2;\n}\nsub main() -> i32 {\n\treturn half(Geo::twice(2));\n}\n")
+    status, problems = g.check("9", "/p", ["app.ds"])
+    check("host call: G: a sub of the program", g.definition("10", "/p/app.ds", 6, 9) == "ok /p/app.ds\t2\t5", g.definition("10b", "/p/app.ds", 6, 9))
+    answer = g.definition("11", "/p/app.ds", 6, 20)
+    check("host call: G: a library's sub without its sources: nosource", answer.startswith("nosource geo\t"), answer)
+    check("host call: G: nothing there", g.definition("12", "/p/app.ds", 1, 1) == "none", g.definition("12b", "/p/app.ds", 1, 1))
+    os.makedirs(os.path.join(tmp, "share", "src", "geo", "libs", "geo", "src"))
+    shutil.copy(os.path.join(geo, "extra", "ds", "libs", "geo", "src", "geo.ds"), os.path.join(tmp, "share", "src", "geo", "libs", "geo", "src", "geo.ds"))
+    status, problems = g.check("13", "/p", ["app.ds"])
+    answer = g.definition("14", "/p/app.ds", 6, 20)
+    check("host call: G: into /share/src/<library> (arc --dev)", answer == "ok /share/src/geo/libs/geo/src/geo.ds\t7\t6", answer)
+    status, problems = g.check("15", "/p", ["app.ds"])
+    check("host call: what is under /share/src/<library> isn't asked again", not any(x.startswith("/share/src/geo/") for x in g.asked), str(g.asked))
     # A library's files together (--lib), as a source package's dsc line.
     os.makedirs(os.path.join(tmp, "q"))
     with open(os.path.join(tmp, "q", "a.ds"), "w") as f:
@@ -530,7 +558,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check("host call: no file: fail", status.startswith("fail "), status)
     g.close()
     check("host call: it ends when the guest goes", g.proc.returncode is not None)
-    import shutil
     shutil.rmtree(geo)
 
 print("%d passed, %d failed" % (passed, failed))

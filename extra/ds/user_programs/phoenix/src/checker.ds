@@ -8,6 +8,8 @@
 // isn't saved; "A <path>": more of it) then "C <id>\n<cwd>\n<dsc's arguments, one a line>"; dsls asks for
 // files (Stat, Read) and answers with Data messages, "<id> <more>\n<a piece>", the pieces making
 // "ok <ms>\n" or "fail <why>\n", then "<severity>\t<line>\t<column>\t<file>\t<message>\n" a problem.
+// "G <id>\n<file>\t<line>\t<column>": where what is there is declared, by the last check: "ok <file>\t<line>\t
+// <column>", "none", or "nosource <library>\t<file>" (its sources aren't in /share/src: arc --dev).
 #import("libstd")
 
 namespace phoenix::__internal {
@@ -30,7 +32,9 @@ namespace phoenix::__internal {
 		var busy: bool = false;				// a check was sent, its answer hasn't all come
 		var answer: std::String;			// the answer, once it came (take it with take_answer)
 		var has_answer: bool = false;
+		var answer_kind: u8 = 0;			// 'C' a check's, 'G' a definition's
 		priv var m_id: u32 = 0;
+		priv var m_kind: u8 = 0;
 		priv var m_pieces: std::String;
 		priv var m_in: u8* = null;
 		priv var m_out: u8* = null;
@@ -116,6 +120,26 @@ namespace phoenix::__internal {
 				return false;
 			}
 			this->busy = true;
+			m_kind = 'C';
+			m_pieces.clear();
+			return true;
+		}
+		// Where what is at line, column (from 1; the byte's) of path is declared, by the last check. false: not
+		// now (as check).
+		sub definition(var path: const ref std::String, var line: i32, var column: i32) -> bool {
+			if (this->busy or this->start() < 0)
+				return false;
+			m_id++;
+			var head: std::String = "G ";
+			head.add(m_id);
+			var body: std::String = path;
+			body.add("\t").add(line).add("\t").add(column);
+			if (not this->query(head, cast<const u8*>(body.c_str()), body.len())) {
+				this->stop();
+				return false;
+			}
+			this->busy = true;
+			m_kind = 'G';
 			m_pieces.clear();
 			return true;
 		}
@@ -168,6 +192,7 @@ namespace phoenix::__internal {
 						mine.add(m_id);
 						if (id == mine) {
 							this->answer = m_pieces;
+							this->answer_kind = m_kind;
 							this->has_answer = true;
 							this->busy = false;
 							came = true;

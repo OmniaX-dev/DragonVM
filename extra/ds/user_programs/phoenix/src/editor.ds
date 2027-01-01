@@ -64,6 +64,12 @@ namespace phoenix::__internal {
 		var check_changed: u32 = 0;
 		var check_wanted: bool = false;				// a check is owed (the texts changed since the last one began)
 		var check_said: bool = false;				// (why dsls can't check: said once)
+		var wanted_definition: bool = false;		// F12, Ctrl+click: asked for where, after the check that is owed
+		var definition_path: std::String;
+		var definition_at: Place;
+		var back_paths: std::Vector<std::String>;	// where F12 went from (Alt+Left: back)
+		var back_places: std::Vector<Place>;
+		var check_main: std::String;				// the file checked without a project (not a library's source)
 		var settings: Settings;
 		var project: Project;
 		var docs: std::Vector<std::Ptr<Document>>;
@@ -193,6 +199,10 @@ namespace phoenix::__internal {
 			edit.add("Find next", "F3", *this, Phoenix::find_next);
 			edit.add("Find the one before", "Shift+F3", *this, Phoenix::find_previous);
 			edit.add("Go to line...", "Ctrl+G", *this, Phoenix::go_to_line);
+			if (host != null and host->analysis() and app.draws_marks()) {		// (dsls: start_checks)
+				edit.add("Go to definition", "F12", *this, Phoenix::go_to_definition);
+				edit.add("Back", "Alt+Left", *this, Phoenix::go_back);
+			}
 			ref view_menu = menu.add_menu("&View");
 			side_item = &view_menu.add("Files", "Ctrl+B", *this, Phoenix::toggle_side);
 			view_menu.add("Output", "F8", *this, Phoenix::toggle_output);
@@ -515,14 +525,21 @@ namespace phoenix::__internal {
 		sub start_checks() {
 			if (host == null or not host->analysis() or not app.draws_marks())
 				return;
+			app.bind("F12", *this, Phoenix::go_to_definition);
+			app.bind("Alt+Left", *this, Phoenix::go_back);
+			view->on_definition(*this, Phoenix::go_to_definition);
 			check_wanted = true;
 			check_changed = std::time::millis();
 			app.every(40, *this, Phoenix::check_tick);
 		}
 		// (every 40 ms: what came, for 12 ms at most; a check once the texts went 500 ms without a change)
 		sub check_tick() {
-			if (checker.poll(12))
-				this->use_answer();
+			if (checker.poll(12)) {
+				if (checker.answer_kind == 'G')
+					this->use_definition();
+				else
+					this->use_answer();
+			}
 			var key: u32 = cast<u32>(current) * 7919 + docs.size() * 104729;
 			for (var i: u32 = 0; i < docs.size(); i++)
 				key += docs[i]->version * (i + 1) + cast<u32>(docs[i]->path.len());
@@ -532,7 +549,14 @@ namespace phoenix::__internal {
 				check_changed = now;
 				check_wanted = true;
 			}
-			if (not check_wanted or checker.busy or now - check_changed < 500)
+			// F12: once the last check is of the texts as they are (one at once, else)
+			if (wanted_definition and not checker.busy and not check_wanted) {
+				wanted_definition = false;
+				if (not checker.definition(definition_path, definition_at.y + 1, definition_at.x + 1))
+					this->say("No definitions: dsls can't be asked");
+				return;
+			}
+			if (not check_wanted or checker.busy or (now - check_changed < 500 and not wanted_definition))
 				return;
 			check_wanted = false;
 			var cwd: std::String;
@@ -558,6 +582,71 @@ namespace phoenix::__internal {
 				this->say(text);
 			}
 		}
+		// F12 (and Ctrl+click): where the name at the cursor is declared, asked of dsls.
+		sub go_to_definition() {
+			var d: Document* = this->doc();
+			if (d == null or d->path.empty())
+				return;
+			definition_path = d->path;
+			definition_at = d->cursor;
+			wanted_definition = true;
+			this->say("Looking for the definition...");
+		}
+		// Its answer: the file opened there (where it was goes on the way back, Alt+Left).
+		sub use_definition() {
+			checker.has_answer = false;
+			var text: std::String = checker.answer;
+			var eol: i32 = text.indexOf(cast<u8>('\n'));
+			if (eol >= 0)
+				text = text.new_substr(0, eol);
+			if (text.startsWith("nosource ")) {
+				var tab: i32 = text.indexOf(cast<u8>('\t'));
+				var library: std::String = text.new_substr(9, tab);
+				var said: std::String = "In ";
+				said.add(library).add(", whose sources aren't here: sudo arc --dev ").add(library);
+				this->say(said);
+				return;
+			}
+			if (not text.startsWith("ok ")) {
+				this->say("No definition there");
+				return;
+			}
+			var fields: std::Vector<std::String>;
+			var from: u32 = 3;
+			while (true) {
+				var tab: i32 = text.indexOf(cast<u8>('\t'), from);
+				fields.push(text.new_substr(from, tab));
+				if (tab < 0)
+					break;
+				from = cast<u32>(tab) + 1;
+			}
+			if (fields.size() < 3)
+				return;
+			var d: Document* = this->doc();
+			if (d != null and not d->path.empty()) {
+				back_paths.push(d->path);
+				back_places.push(d->cursor);
+			}
+			if (not std::fs::exists(fields[0]) or not this->open_path(fields[0])) {
+				var said: std::String = fields[0];
+				this->say(said.add(" isn't here"));
+				return;
+			}
+			view->go_to(Place.new(fields[2].toInt() - 1, fields[1].toInt() - 1));
+			view->focus();
+			this->show_status();
+		}
+		// Alt+Left: back to where the last F12 went from.
+		sub go_back() {
+			if (back_paths.empty())
+				return;
+			var path: std::String = back_paths.back();
+			var place: Place = back_places.back();
+			back_paths.pop();
+			back_places.pop();
+			if (this->open_path(path))
+				view->go_to(place);
+		}
 		// What dsc would build (F7's), and from where. false: nothing to check (a new file, no project).
 		sub check_arguments(var cwd: ref std::String, var args: ref std::Vector<std::String>) -> bool {
 			args.clear();
@@ -580,10 +669,13 @@ namespace phoenix::__internal {
 			}
 			var main: std::String;
 			if (not project.exists() or project.main.empty()) {
+				// (a library's source, from arc --dev: the program that went there stays the one checked)
 				var d: Document* = this->doc();
-				if (d == null or d->path.empty() or not d->path.endsWith(".ds"))
+				if (d != null and not d->path.empty() and d->path.endsWith(".ds") and not d->path.startsWith("/share/src/"))
+					check_main = d->path;
+				if (check_main.empty() or not std::fs::exists(check_main))
 					return false;
-				main = d->path;
+				main = check_main;
 			}
 			var program: std::String;
 			project.dsc_arguments(main, args, program);
@@ -1584,6 +1676,7 @@ namespace phoenix::__internal {
 				"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line, which Ctrl+V puts on a line of its own, below the cursor's after Ctrl+C, above after Ctrl+X), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
 				"Folds: Ctrl+[ shows the block the line opens (or the one the cursor is in) on one line, \"sub main() { ... }\"; Ctrl+] opens it again, Ctrl+Shift+[ folds all, Ctrl+Shift+] unfolds all. The mark beside the numbers does it too, a click on the ... opens it. A fold moves, copies and deletes as one line; typing in it opens it.\n\n"
 				"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
+				"Phoenix Neo (with the host's dsls): what it finds as you type has a wavy line under it, its message over it with the mouse. F12 or Ctrl+click goes where the name is declared (a library's sources: sudo arc --dev <library>), Alt+Left back.\n\n"
 				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
 				"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 		}

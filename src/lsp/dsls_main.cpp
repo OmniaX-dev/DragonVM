@@ -256,6 +256,9 @@ namespace
 		}
 		for (const auto& f : pp.files())
 			out["files"].push_back(f);
+		out["sources"] = json::array();
+		for (const auto& s : pp.librarySources())
+			out["sources"].push_back({ s.first, s.second.library, s.second.found });
 		if (program != nullptr)
 		{
 			CodeGenOptions cg;
@@ -1858,6 +1861,8 @@ namespace
 //   C <id>\n<cwd>\n<arg>\n<arg>...   check: dsc's arguments (the files, -I, -L, -D, --lib, --rom,
 //                          --raw; the rest don't matter), relative to cwd. The T's count for this
 //                          check only.
+//   G <id>\n<file>\t<line>\t<column>   where what is there is declared, by the last check (the
+//                          column: the byte's, from 1)
 //
 // It answers a check with Data messages, "<id> <more>\n" and a piece of the answer each (more: 1
 // while more pieces come, 0 on the last one). The answer:
@@ -1865,7 +1870,12 @@ namespace
 //   ok <ms>\n                                 or: fail <why>\n
 //   <severity>\t<line>\t<column>\t<file>\t<message>\n    each problem (severity: 1 error, 2 warning)
 //
-// The guest sends nothing else while a check runs: the service asks it for files then (Stat, Read).
+// and a G with "ok <file>\t<line>\t<column>\n", "none\n", or "nosource <library>\t<file>\n" (it is
+// in a library whose sources aren't in /share/src: arc --dev <library>).
+//
+// The guest sends nothing else while a check or a G runs: the service asks it for files then (Stat,
+// Read). The libraries' sources are looked for in /share/src/<library> first (arc --dev puts them
+// there); what is found under those folders is kept, the folders themselves asked each time.
 // A check runs in a child, as the server's (the compiler never frees its memory); the libraries'
 // .dlib files it read stay in the service (the same size: not read again), so only the first check
 // of a program waits for them.
@@ -1885,6 +1895,25 @@ namespace
 	std::set<std::string> s_missing;
 	std::vector<std::string> s_newMissing;			// (the child's)
 	std::string s_project;
+	const std::string SourceRoot = "/share/src";
+	// Paths under a library's folder there (not the folder itself): their type and size, kept.
+	std::map<std::string, std::pair<int32_t, uint32_t>> s_known;
+	std::vector<std::string> s_newKnown;			// (the child's)
+	// The last check's index, and where its libraries' sources were looked for (path: library, found).
+	dscript::Index s_index;
+	std::map<std::string, std::pair<std::string, bool>> s_sources;
+
+	// Under a library's folder of the source root (deeper than the folder).
+	bool isUnderSources(const std::string& file)
+	{
+		if (file.rfind(SourceRoot + "/", 0) != 0)
+			return false;
+		return file.find('/', SourceRoot.size() + 1) != std::string::npos;
+	}
+	bool isSourceFolder(const std::string& file)
+	{
+		return file.rfind(SourceRoot + "/", 0) == 0 && file.find('/', SourceRoot.size() + 1) == std::string::npos;
+	}
 
 	bool endsWith(const std::string& s, const std::string& tail)
 	{
@@ -1907,13 +1936,24 @@ namespace
 					size = 0;
 					return -1;
 				}
+				auto known = s_known.find(file);
+				if (it == m_stats.end() && known != s_known.end())
+				{
+					size = known->second.second;
+					return known->second.first;
+				}
 				if (it == m_stats.end())
 				{
 					std::string request(1, hc::Kinds::Stat);
 					request += file;
 					const std::string answer = hc::Client::ask(request);
 					it = m_stats.emplace(file, std::make_pair((int32_t)hc::getWord(answer, 0), hc::getWord(answer, 4))).first;
-					if (it->second.first < 0 && file.rfind(s_project, 0) != 0)
+					if (isUnderSources(file))
+					{
+						s_known[file] = it->second;
+						s_newKnown.push_back(file);
+					}
+					else if (it->second.first < 0 && file.rfind(s_project, 0) != 0 && !isSourceFolder(file))
 						s_newMissing.push_back(file);
 				}
 				size = it->second.second;
@@ -2003,6 +2043,7 @@ namespace
 			close(fds[0]);
 			s_added.clear();
 			s_newMissing.clear();
+			s_newKnown.clear();
 			std::string data;
 			try
 			{
@@ -2019,6 +2060,10 @@ namespace
 			for (const std::string& m : s_newMissing)
 				missing += m + "\n";
 			putText(out, missing);
+			std::string known;
+			for (const std::string& k : s_newKnown)
+				known += std::to_string(s_known[k].first) + " " + std::to_string(s_known[k].second) + " " + k + "\n";
+			putText(out, known);
 			for (const std::string& f : s_added)
 			{
 				putText(out, f);
@@ -2061,9 +2106,9 @@ namespace
 			ok = !timedOut && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 		}
 		close(fds[0]);
-		std::string data, missing;
+		std::string data, missing, known;
 		size_t at = 0;
-		if (!ok || !getText(output, at, data) || !getText(output, at, missing))
+		if (!ok || !getText(output, at, data) || !getText(output, at, missing) || !getText(output, at, known))
 		{
 			why = "the compiler crashed or did not finish";
 			return false;
@@ -2071,6 +2116,13 @@ namespace
 		std::stringstream ms(missing);
 		for (std::string m; std::getline(ms, m); )
 			s_missing.insert(m);
+		std::stringstream ks(known);
+		for (std::string k; std::getline(ks, k); )
+		{
+			const size_t a = k.find(' '), b = k.find(' ', a + 1);
+			if (a != std::string::npos && b != std::string::npos)
+				s_known[k.substr(b + 1)] = { std::stoi(k.substr(0, a)), (uint32_t)std::stoul(k.substr(a + 1, b - a - 1)) };
+		}
 		std::string path, bytes;
 		while (getText(output, at, path) && getText(output, at, bytes))
 			s_cache[path] = { (uint32_t)bytes.size(), bytes };
@@ -2158,6 +2210,16 @@ namespace
 		}
 		if (answer.empty())
 		{
+			// (for G: what the names are, and where the libraries' sources are)
+			s_index = dscript::Index();
+			for (const auto& e : r["entries"])
+			{
+				s_index.add({ e[0].get<std::string>(), e[1].get<int>(), e[2].get<int>() }, e[3].get<int>(),
+					{ e[4].get<std::string>(), e[5].get<int>(), e[6].get<int>() }, e[7].get<std::string>());
+			}
+			s_sources.clear();
+			for (const auto& s : r["sources"])
+				s_sources[s[0].get<std::string>()] = { s[1].get<std::string>(), s[2].get<bool>() };
 			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
 			answer = "ok " + std::to_string(ms) + "\n";
 			for (const json& d : r["diagnostics"])
@@ -2169,10 +2231,36 @@ namespace
 		sendAnswer(id, answer);
 	}
 
+	// G: where what is at file, line, column is declared.
+	void definition(const std::string& id, const std::string& body)
+	{
+		std::vector<std::string> f;
+		std::stringstream ss(body);
+		for (std::string part; std::getline(ss, part, '\t'); )
+			f.push_back(part);
+		std::string answer = "none\n";
+		if (f.size() >= 3)
+		{
+			const std::string file = dragon::files::canonical(f[0]);
+			const int line = std::atoi(f[1].c_str()), column = std::atoi(f[2].c_str());
+			const dscript::IndexEntry* e = s_index.at(file, line, column);
+			if (e != nullptr && !e->def.file.empty() && e->def.file[0] != '<')
+			{
+				auto s = s_sources.find(e->def.file);
+				if (s != s_sources.end() && !s->second.second)
+					answer = "nosource " + s->second.first + "\t" + e->def.file + "\n";
+				else
+					answer = "ok " + e->def.file + "\t" + std::to_string(e->def.line) + "\t" + std::to_string(e->def.column) + "\n";
+			}
+		}
+		sendAnswer(id, answer);
+	}
+
 	int runHostCall(const std::string& cwd)
 	{
 		hc::Client::start(cwd);
 		dragon::files::use(std::make_unique<CachedGuestFiles>(cwd));
+		dscript::Preprocessor::setSourceRoot(SourceRoot);
 		std::map<std::string, std::string> docs;
 		while (true)
 		{
@@ -2196,6 +2284,8 @@ namespace
 				check(head.substr(2), lines, docs);
 				docs.clear();
 			}
+			else if (head.rfind("G ", 0) == 0)
+				definition(head.substr(2), body);
 		}
 	}
 }

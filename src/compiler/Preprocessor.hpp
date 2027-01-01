@@ -40,6 +40,13 @@ namespace dscript
 			// For the language server: the text of files open in the editor (by canonical path),
 			// used instead of what is on the disk; the #includes go in the index.
 			static void setOverlay(const std::map<std::string, std::string>* files);
+			// For dsls --host-call: where libraries' sources may be put (DragonOS's /share/src: arc --dev),
+			// a folder per library (its .dlib's name), as its source package has them. Tried first.
+			static void setSourceRoot(const std::string& dir);
+			// The sources of the imported libraries' declarations: where each was looked for, the
+			// library's name, and whether it is there.
+			struct LibrarySource { std::string library; bool found { false }; };
+			const std::map<std::string, LibrarySource>& librarySources(void) const { return m_librarySources; }
 			void setIndex(Index* index) { m_index = index; }
 			// Every file read (canonical paths).
 			const std::set<std::string>& files(void) const { return m_files; }
@@ -113,6 +120,7 @@ namespace dscript
 			std::set<std::string> m_onceFiles;
 			std::vector<std::string> m_includeStack;
 			std::set<std::string> m_files;
+			std::map<std::string, LibrarySource> m_librarySources;
 			std::vector<std::string> m_libraryDirs;
 			std::vector<ImportedLibrary> m_imports;
 			std::vector<std::string> m_importStack;
