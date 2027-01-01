@@ -4,7 +4,7 @@
 #import("dcurses")
 
 namespace phoenix {
-	const VERSION: string = "0.4.0";
+	const VERSION: string = "0.5.0";
 	const DSC: string = "/bin/dsc";
 	// The program F5 starts in the Run panel (or on the screen) to build and run: phoenix --run <plan>.
 	const RUNNER: string = "/bin/phoenix";

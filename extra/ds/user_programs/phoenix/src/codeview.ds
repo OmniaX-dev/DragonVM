@@ -31,6 +31,16 @@ namespace phoenix::__internal {
 		priv var m_find: std::String;			// shown wherever it is
 		priv var m_drag: i32 = 0;				// what the button that is down drags: 1 the text, 2 and 3 the bars
 		priv var m_tip: bool = false;			// (hover: a problem's tip is shown)
+		priv var m_resting: bool = false;		// the mouse on a name's character (hover): where, since when, asked about
+		priv var m_rest: Place;
+		priv var m_rest_cell_x: i32 = 0;		// (the screen's cell under the mouse there)
+		priv var m_rest_cell_y: i32 = 0;
+		priv var m_rest_since: u32 = 0;
+		priv var m_rest_asked: bool = false;
+		priv var m_info: bool = false;			// what the name is (show_info) is the tip shown: on line m_info_y, m_info_x0 to m_info_x1
+		priv var m_info_y: i32 = 0;
+		priv var m_info_x0: i32 = 0;
+		priv var m_info_x1: i32 = 0;
 		priv var m_on_definition: dcurses::Handler;	// Ctrl+click (the cursor put there first)
 		priv var m_has_on_definition: bool = false;
 		priv var m_lines_mode: bool = false;	// (a triple click, or the numbers: whole lines)
@@ -118,19 +128,70 @@ namespace phoenix::__internal {
 		// The mouse over x, y (-1: it went): over a problem, its tip (where the backend draws them).
 		sub hover(var x: i32, var y: i32) {
 			var text: std::String;
-			if (m_doc != null and x >= this->gutter() and y >= 0 and y < this->text_height() and x < m_area.w - 1 and not m_doc->problems.empty()) {
-				var p: Place = this->place_at(x, y);
+			var on_char: bool = false;
+			var p: Place;
+			if (m_doc != null and x >= this->gutter() and y >= 0 and y < this->text_height() and x < m_area.w - 1) {
+				p = this->place_at(x, y);
 				// (the cell must be the character's: not after the line's end)
+				on_char = p.x < m_doc->length(p.y) and this->column(m_doc->line(p.y), p.x) <= m_doc->left + x - this->gutter();
+			}
+			if (on_char and not m_doc->problems.empty()) {
 				var i: i32 = m_doc->problem_at(p.y, p.x);
-				if (i >= 0 and this->column(m_doc->line(p.y), p.x) <= m_doc->left + x - this->gutter())
+				if (i >= 0)
 					text = m_doc->problems[cast<u32>(i)].text;
 				if (i >= 0 and not text.empty() and dcurses::show_tip(m_area.x + x, m_area.y + y, text)) {
 					m_tip = true;
+					m_info = false;
+					m_resting = false;
 					return;
 				}
 			}
-			if (m_tip)
+			// A name's character: what it is, once the mouse rested on it (resting_at: the editor asks)
+			var on_name: bool = on_char and util::is_word(m_doc->line(p.y).at(cast<u32>(p.x)));
+			if (m_info and on_name and p.y == m_info_y and p.x >= m_info_x0 and p.x < m_info_x1)
+				return;								// (still on the name it is about)
+			if (m_tip or m_info)
 				dcurses::hide_tip();
+			m_tip = false;
+			m_info = false;
+			if (not on_name) {
+				m_resting = false;
+				return;
+			}
+			if (not m_resting or not p.is(m_rest)) {
+				m_resting = true;
+				m_rest = p;
+				m_rest_since = std::time::millis();
+				m_rest_asked = false;
+			}
+			m_rest_cell_x = m_area.x + x;
+			m_rest_cell_y = m_area.y + y;
+		}
+		// Where the mouse rests on a name, for half a second, not asked about yet (the editor asks dsls, then
+		// rest_asked).
+		readonly sub resting_at(var at: ref Place) -> bool {
+			if (not m_resting or m_rest_asked or std::time::millis() - m_rest_since < 500)
+				return false;
+			at = m_rest;
+			return true;
+		}
+		sub rest_asked() { m_rest_asked = true; }
+		// What the name on line y from x0 (length characters) is, in a tip, if the mouse is still on it.
+		sub show_info(var y: i32, var x0: i32, var length: i32, var text: const ref std::String) {
+			if (not m_resting or m_rest.y != y or m_rest.x < x0 or m_rest.x >= x0 + length)
+				return;
+			if (dcurses::show_tip(m_rest_cell_x, m_rest_cell_y, text)) {
+				m_info = true;
+				m_tip = false;
+				m_info_y = y;
+				m_info_x0 = x0;
+				m_info_x1 = x0 + length;
+			}
+		}
+		// (a key, a press: no more of the tip, nor of the rest)
+		priv sub stop_rest() {
+			m_resting = false;
+			m_info = false;
 			m_tip = false;
 		}
 
@@ -305,17 +366,23 @@ namespace phoenix::__internal {
 		// ---- Changes ----
 		// The selection (or nothing, at the cursor) becomes text.
 		sub type(var text: const ref std::String) {
+			if (this->locked())
+				return;
 			var a: Place; var b: Place;
 			this->selection(a, b);
 			m_doc->replace(a, b, text);
 			this->changed();
 		}
+		// A read-only document (a library's source): nothing changes it here.
+		readonly inline sub locked() -> bool { return m_doc == null or m_doc->read_only; }
 		priv sub changed() {
 			this->show_cursor();
 			m_on_change.call();
 		}
 		// Whole lines y0..y1 become text (one step of undo); the selection: lines first..last of it, if last >= 0.
 		priv sub replace_lines(var y0: i32, var y1: i32, var text: const ref std::String, var first: i32 = -1, var last: i32 = -1) {
+			if (this->locked())
+				return;
 			var d: ref Document = *m_doc;
 			d.replace(Place.new(0, y0), Place.new(d.length(y1), y1), text);
 			if (last >= 0) {
@@ -335,10 +402,10 @@ namespace phoenix::__internal {
 			return m_doc->copy(Place.new(0, y0), Place.new(m_doc->length(y1), y1));
 		}
 
-		sub undo() { if (m_doc != null and m_doc->undo()) this->changed(); }
-		sub redo() { if (m_doc != null and m_doc->redo()) this->changed(); }
+		sub undo() { if (not this->locked() and m_doc->undo()) this->changed(); }
+		sub redo() { if (not this->locked() and m_doc->redo()) this->changed(); }
 		sub cut() {
-			if (m_doc == null)
+			if (this->locked())
 				return;
 			if (not this->has_selection()) {		// (the whole line)
 				this->copy();
@@ -367,7 +434,7 @@ namespace phoenix::__internal {
 		// again adds the next one below); after Ctrl+X, above it. Anything else goes in at the cursor.
 		sub paste() {
 			var text: std::String;
-			if (m_doc == null or std::clipboard::get(text) <= 0)
+			if (this->locked() or std::clipboard::get(text) <= 0)
 				return;
 			text.replaceAll("\r", "");
 			if (m_line_copy.empty() or text != m_line_copy or this->has_selection()) {
@@ -404,7 +471,7 @@ namespace phoenix::__internal {
 			this->select(Place.new(0, 0), Place.new(m_doc->length(last), last));
 		}
 		sub duplicate() {
-			if (m_doc == null)
+			if (this->locked())
 				return;
 			if (this->has_selection()) {
 				var a: Place; var b: Place;
@@ -423,7 +490,7 @@ namespace phoenix::__internal {
 			this->move_to(Place.new(x, last + 1), false);
 		}
 		sub delete_lines() {
-			if (m_doc == null)
+			if (this->locked())
 				return;
 			var y0: i32; var y1: i32;
 			this->selected_lines(y0, y1);
@@ -438,7 +505,7 @@ namespace phoenix::__internal {
 		}
 		// Alt+Up, Alt+Down: the lines of the selection change places with the one above or below.
 		sub move_lines(var by: i32) {
-			if (m_doc == null)
+			if (this->locked())
 				return;
 			var y0: i32; var y1: i32;
 			this->selected_lines(y0, y1);
@@ -478,6 +545,8 @@ namespace phoenix::__internal {
 		}
 		// Tab with lines selected, Shift+Tab: an indent more or less on each.
 		sub indent_lines(var more: bool) {
+			if (this->locked())
+				return;
 			var y0: i32; var y1: i32;
 			this->selected_lines(y0, y1);
 			var unit: std::String = m_settings->indent_unit();
@@ -512,7 +581,7 @@ namespace phoenix::__internal {
 		}
 		// Ctrl+/: the lines become comments (the language's line comment), or stop being.
 		sub toggle_comment() {
-			if (m_doc == null)
+			if (this->locked())
 				return;
 			var mark: std::String = m_doc->language.line_comment();
 			if (mark.empty())
@@ -556,6 +625,8 @@ namespace phoenix::__internal {
 
 		// Enter: the indent of the line; one more after an opening bracket, and the closing one on a line of its own.
 		priv sub new_line() {
+			if (this->locked())
+				return;
 			var d: ref Document = *m_doc;
 			var a: Place; var b: Place;
 			this->selection(a, b);
@@ -618,6 +689,8 @@ namespace phoenix::__internal {
 			return false;
 		}
 		priv sub backspace(var word: bool) {
+			if (this->locked())
+				return;
 			var d: ref Document = *m_doc;
 			if (this->has_selection()) {
 				this->type("");
@@ -660,6 +733,8 @@ namespace phoenix::__internal {
 			this->changed();
 		}
 		priv sub delete_forward(var word: bool) {
+			if (this->locked())
+				return;
 			var d: ref Document = *m_doc;
 			if (this->has_selection()) {
 				this->type("");
@@ -732,8 +807,11 @@ namespace phoenix::__internal {
 		override sub takes_text() -> bool { return true; }
 		override sub wanted_height(var width: i32) -> i32 { return -1; }
 		override sub on_text(var c: u8) -> bool {
+			this->stop_rest();
 			if (m_doc == null or c < ' ' or c == 0x7F)
 				return false;
+			if (m_doc->read_only)
+				return true;						// (typed where nothing changes)
 			var d: ref Document = *m_doc;
 			var one: std::String;
 			one.addChar(c);
@@ -785,6 +863,7 @@ namespace phoenix::__internal {
 			return true;
 		}
 		override sub on_key(var e: const ref std::InputEvent) -> bool {
+			this->stop_rest();
 			if (m_doc == null)
 				return false;
 			var d: ref Document = *m_doc;
@@ -891,6 +970,8 @@ namespace phoenix::__internal {
 			if (m_doc == null)
 				return false;
 			var d: ref Document = *m_doc;
+			if (e.kind == dcurses::MouseKinds.Pressed or e.kind == dcurses::MouseKinds.Wheel)
+				this->stop_rest();
 			var bar_x: i32 = m_area.w - 1;
 			var bar_y: i32 = this->has_bottom_bar() ? m_area.h - 1 : -1;
 			switch (e.kind) {

@@ -63,6 +63,7 @@ namespace phoenix::__internal {
 		var version: u32 = 0;					// +1 with each change
 		var folds: std::Vector<Fold>;			// the view's too: the blocks shown on one line, by y (not saved)
 		var problems: std::Vector<Problem>;		// what dsls found (Phoenix Neo's checks), by line; moved with the changes
+		var read_only: bool = false;			// a library's source (in /share/src, from arc --dev): the view changes nothing
 		var seen_version: u32 = 0;				// (autosave: the version it last saw, and when it saw it change)
 		var changed_at: u32 = 0;
 
@@ -153,6 +154,14 @@ namespace phoenix::__internal {
 			this->version++;
 		}
 		readonly sub is_modified() -> bool { return cast<i32>(m_done) != m_saved; }
+		// Whether dsls found an error in it (the tab's red dot).
+		readonly sub has_errors() -> bool {
+			for (const ref p in this->problems) {
+				if (p.severity == 1)
+					return true;
+			}
+			return false;
+		}
 		// The name on its tab.
 		readonly sub title() -> std::String {
 			if (this->path.empty())

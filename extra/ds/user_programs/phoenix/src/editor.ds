@@ -70,6 +70,12 @@ namespace phoenix::__internal {
 		var back_paths: std::Vector<std::String>;	// where F12 went from (Alt+Left: back)
 		var back_places: std::Vector<Place>;
 		var check_main: std::String;				// the file checked without a project (not a library's source)
+		// A library's sources (/share/src/<library>, read-only): checked once, quietly (their problems
+		// aren't shown), for F12 and the hover in them; those checked, those that can't be, the one now.
+		var libraries_checked: std::Vector<std::String>;
+		var libraries_failed: std::Vector<std::String>;
+		var library_checking: std::String;
+		var hover_path: std::String;				// (the file the hover asked about)
 		var settings: Settings;
 		var project: Project;
 		var docs: std::Vector<std::Ptr<Document>>;
@@ -301,6 +307,8 @@ namespace phoenix::__internal {
 					if (warnings > 0)
 						text.add(warnings).add(warnings == 1 ? " warning   " : " warnings   ");
 				}
+				if (d.read_only)
+					text.add("Read only   ");
 				text.add("Ln ").add(d.cursor.y + 1).add(", Col ").add(view->column(d.line(d.cursor.y), d.cursor.x) + 1);
 				text.add("   ").add(d.language.is_empty() ? "Text" : d.language.name().c_str());
 				text.add("   ").add(settings.use_tabs ? "Tabs " : "Spaces ").add(settings.tab_width);
@@ -351,6 +359,7 @@ namespace phoenix::__internal {
 				return false;
 			}
 			var d: std::Ptr<Document> = std::new<Document>();
+			d->read_only = full.startsWith("/share/src/");		// (a library's source: arc --dev)
 			if (std::fs::exists(full)) {
 				var r: i32 = d->load(full);
 				if (r < 0) {
@@ -537,6 +546,10 @@ namespace phoenix::__internal {
 			if (checker.poll(12)) {
 				if (checker.answer_kind == 'G')
 					this->use_definition();
+				else if (checker.answer_kind == 'H')
+					this->use_hover();
+				else if (not library_checking.empty())
+					this->use_library_answer();
 				else
 					this->use_answer();
 			}
@@ -551,9 +564,26 @@ namespace phoenix::__internal {
 			}
 			// F12: once the last check is of the texts as they are (one at once, else)
 			if (wanted_definition and not checker.busy and not check_wanted) {
+				var ready: i32 = this->library_ready(definition_path);
+				if (ready == 0)
+					return;						// (its library's check first)
 				wanted_definition = false;
-				if (not checker.definition(definition_path, definition_at.y + 1, definition_at.x + 1))
+				if (ready < 0)
+					this->say("No definitions there: dsls can't check its library's sources");
+				else if (not checker.definition(definition_path, definition_at.y + 1, definition_at.x + 1))
 					this->say("No definitions: dsls can't be asked");
+				return;
+			}
+			// The mouse resting on a name: what it is (by the last check: of the texts as they are)
+			var rest: Place;
+			if (not checker.busy and not check_wanted and view->resting_at(rest)) {
+				var d: Document* = this->doc();
+				var ready: i32 = d == null or d->path.empty() ? -1 : this->library_ready(d->path);
+				if (ready == 0)
+					return;
+				view->rest_asked();
+				if (ready > 0 and checker.hover(d->path, rest.y + 1, rest.x + 1))
+					hover_path = d->path;
 				return;
 			}
 			if (not check_wanted or checker.busy or (now - check_changed < 500 and not wanted_definition))
@@ -647,26 +677,120 @@ namespace phoenix::__internal {
 			if (this->open_path(path))
 				view->go_to(place);
 		}
+		// The hover's answer: the declaration (the cells' font: its lines start with a tab), and where it is.
+		sub use_hover() {
+			checker.has_answer = false;
+			const ref text = checker.answer;
+			var d: Document* = this->doc();
+			var eol: i32 = text.indexOf(cast<u8>('\n'));
+			if (not text.startsWith("ok ") or eol < 0 or d == null or d->path != hover_path)
+				return;
+			var fields: std::Vector<std::String>;
+			var head: std::String = text.new_substr(3, eol);
+			var from: u32 = 0;
+			while (true) {
+				var tab: i32 = head.indexOf(cast<u8>('\t'), from);
+				fields.push(head.new_substr(from, tab));
+				if (tab < 0)
+					break;
+				from = cast<u32>(tab) + 1;
+			}
+			if (fields.size() < 5)
+				return;
+			var tip: std::String;
+			var at: u32 = cast<u32>(eol) + 1;
+			while (at < text.len()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				if (not tip.empty())
+					tip.add("\n");
+				tip.add("\t").add(text.new_substr(at, end));
+				at = cast<u32>(end) + 1;
+			}
+			// (declared in another file: which, and its line; a library's: its name too)
+			const ref file = fields[3];
+			if (not file.empty() and file != d->path) {
+				var name: std::fs::Path = std::fs::Path.new(file.c_str());
+				tip.add("\n\n").add(name.filename().str()).add(", line ").add(fields[4]);
+				var library: std::String = this->library_root(file);
+				if (not library.empty())
+					tip.add(" (").add(library.new_substr(11)).add(")");
+			}
+			view->show_info(fields[0].toInt() - 1, fields[1].toInt() - 1, fields[2].toInt(), tip);
+		}
+		// A library's sources from arc --dev ("/share/src/<library>"), the file's; "": not one.
+		sub library_root(var path: const ref std::String) -> std::String {
+			if (not path.startsWith("/share/src/"))
+				return "";
+			var slash: i32 = path.indexOf(cast<u8>('/'), 11);
+			if (slash < 0)
+				return "";
+			return path.new_substr(0, slash);
+		}
+		// Whether dsls has checked the sources of the library path is in (1: yes, or it's not a library's;
+		// 0: not yet, its check began now or runs; -1: it can't: no source.txt, it failed).
+		sub library_ready(var path: const ref std::String) -> i32 {
+			var root: std::String = this->library_root(path);
+			if (root.empty() or libraries_checked.contains(root))
+				return 1;
+			if (libraries_failed.contains(root))
+				return -1;
+			if (checker.busy)
+				return 0;
+			var p: Project;
+			var parent: std::fs::Path = std::fs::Path.new(path.c_str()).parent_path();
+			var cwd: std::String;
+			var args: std::Vector<std::String>;
+			var none: std::Vector<std::String>;
+			if (not p.find(parent.str()) or not p.is_source_package() or not this->source_arguments(p, cwd, args) or not checker.check(cwd, args, none, none)) {
+				libraries_failed.push(root);
+				return -1;
+			}
+			library_checking = root;
+			var said: std::String = "dsls is reading ";
+			this->say(said.add(root.new_substr(11)).add("'s sources..."));
+			return 0;
+		}
+		// A library's check: it can be used (its problems aren't shown), or it can't.
+		sub use_library_answer() {
+			checker.has_answer = false;
+			if (checker.answer.startsWith("ok "))
+				libraries_checked.push(library_checking);
+			else {
+				libraries_failed.push(library_checking);
+				var eol: i32 = checker.answer.indexOf(cast<u8>('\n'));
+				var said: std::String = "dsls can't check ";
+				said.add(library_checking.new_substr(11)).add(": ").add(checker.answer.new_substr(5, eol));
+				this->say(said);
+			}
+			library_checking = "";
+			this->show_status();
+		}
+		// A source package's dsc line (its source.txt's), and where it runs.
+		sub source_arguments(var p: ref Project, var cwd: ref std::String, var args: ref std::Vector<std::String>) -> bool {
+			args.clear();
+			for (const ref line in p.builds) {
+				var words: std::Vector<std::String>;
+				util::split_words(line, words);
+				if (words.empty() or words[0] != "dsc")
+					continue;
+				for (var i: u32 = 1; i < words.size(); i++)
+					args.push(words[i]);
+				for (const ref d in p.defines) {
+					args.push("-D");
+					args.push(d);
+				}
+				cwd = p.root;
+				return true;
+			}
+			return false;
+		}
 		// What dsc would build (F7's), and from where. false: nothing to check (a new file, no project).
 		sub check_arguments(var cwd: ref std::String, var args: ref std::Vector<std::String>) -> bool {
 			args.clear();
-			if (project.is_source_package()) {
-				for (const ref line in project.builds) {
-					var words: std::Vector<std::String>;
-					util::split_words(line, words);
-					if (words.empty() or words[0] != "dsc")
-						continue;
-					for (var i: u32 = 1; i < words.size(); i++)
-						args.push(words[i]);
-					for (const ref d in project.defines) {
-						args.push("-D");
-						args.push(d);
-					}
-					cwd = project.root;
-					return true;
-				}
-				return false;
-			}
+			if (project.is_source_package())
+				return this->source_arguments(project, cwd, args);
 			var main: std::String;
 			if (not project.exists() or project.main.empty()) {
 				// (a library's source, from arc --dev: the program that went there stays the one checked)
@@ -1069,7 +1193,7 @@ namespace phoenix::__internal {
 		// The selection, if it is what Find looks for, becomes the replacement; then the next one.
 		sub replace_one() {
 			var d: Document* = this->doc();
-			if (d == null or find_box->text().empty())
+			if (d == null or find_box->text().empty() or d->read_only)
 				return;
 			if (view->selected_text() == find_box->text())
 				view->type(replace_box->text());
@@ -1078,7 +1202,7 @@ namespace phoenix::__internal {
 		sub replace_all() {
 			var d: Document* = this->doc();
 			const ref what = find_box->text();
-			if (d == null or what.empty())
+			if (d == null or what.empty() or d->read_only)
 				return;
 			var count: u32 = 0;
 			var y: i32 = 0;
@@ -1676,7 +1800,7 @@ namespace phoenix::__internal {
 				"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line, which Ctrl+V puts on a line of its own, below the cursor's after Ctrl+C, above after Ctrl+X), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
 				"Folds: Ctrl+[ shows the block the line opens (or the one the cursor is in) on one line, \"sub main() { ... }\"; Ctrl+] opens it again, Ctrl+Shift+[ folds all, Ctrl+Shift+] unfolds all. The mark beside the numbers does it too, a click on the ... opens it. A fold moves, copies and deletes as one line; typing in it opens it.\n\n"
 				"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
-				"Phoenix Neo (with the host's dsls): what it finds as you type has a wavy line under it, its message over it with the mouse. F12 or Ctrl+click goes where the name is declared (a library's sources: sudo arc --dev <library>), Alt+Left back.\n\n"
+				"Phoenix Neo (with the host's dsls): what it finds as you type has a wavy line under it, its message over it with the mouse. F12 or Ctrl+click goes where the name is declared (a library's sources: sudo arc --dev <library>, opened read-only), Alt+Left back. The mouse resting on a name shows its declaration. A red dot on a tab: its file has errors.\n\n"
 				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
 				"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 		}

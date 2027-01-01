@@ -582,10 +582,11 @@ const Marks: struct {
     var Start: u8 = 0x10;     // a tab's first cell
     var Active: u8 = 0x20;    // a scroll bar in use: the theme's accent
     var Close: u8 = 0x40;     // a tab's close button (its cells)
+    var Dot: u8 = 0x80;       // on a tab's Start: a dot on its right (the error color)
 };
 ```
 
-A kind and its flags, in a cell's last byte ([[dcurses::Canvas::mark]]). [[dcurses-blaze]]'s window draws them: a thumb as a thin rounded line in the middle of its column, `Across` as a line at the cells' bottom in [[dcurses::Backend::set_mark_colors]]'s colors, a strip of tabs as its terminal's (the titles in Inter, the tab that is seen in its own background and the others on the strip's, a line under them, the one under the mouse lit, the close button's cross on the one that is seen and the one under the mouse), `Error` and `Warning` as a wavy line under the cells (what a check found, as Phoenix Neo's: the theme's bad and warning).
+A kind and its flags, in a cell's last byte ([[dcurses::Canvas::mark]]). [[dcurses-blaze]]'s window draws them: a thumb as a thin rounded line in the middle of its column, `Across` as a line at the cells' bottom in [[dcurses::Backend::set_mark_colors]]'s colors, a strip of tabs as its terminal's (the titles in Inter, the tab that is seen in its own background and the others on the strip's, a line under them, the one under the mouse lit, the close button's cross on the one that is seen and the one under the mouse, `Dot` a red dot on a tab's right: its file has errors), `Error` and `Warning` as a wavy line under the cells (what a check found, as Phoenix Neo's: the theme's bad and warning).
 
 @ dcurses::draws_marks: Whether the backend draws marks
 

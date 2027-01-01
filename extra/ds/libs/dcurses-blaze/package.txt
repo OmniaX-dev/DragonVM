@@ -2,9 +2,9 @@
 # bin/ds-out/release. A published version never changes: when the library does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: dcurses-blaze
-version: 0.1.0-1
+version: 0.1.1-1
 summary: dcurses programs in a window of their own on Blaze, their menus in its top bar
-depends: libcore >= 0.14, libstd >= 0.16, dcurses >= 0.2, libgfx >= 0.5, libblaze >= 0.2.1, libterm >= 0.1, font-inter, kernel >= 0.16
+depends: libcore >= 0.14, libstd >= 0.16, dcurses >= 0.2.1, libgfx >= 0.5, libblaze >= 0.2.1, libterm >= 0.1, font-inter, kernel >= 0.16
 install: lib/dcurses-blaze.drl -> /lib/dcurses-blaze.drl
 install: lib/guest/dcurses-blaze.dlib -> /lib/dcurses-blaze.dlib
 install: dcurses-blaze/man -> /share/man/dcurses-blaze

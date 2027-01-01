@@ -137,7 +137,7 @@ The palette's numbers for a `Marks.Across` (a scroll bar across, drawn over what
 virt sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
 ```
 
-Text in a box of its own by the cell at column x, row y: under it, or over it where there is no room below, in these colors (the palette's numbers; [[dcurses::App::show_tip]] gives the theme's window, window text and window border). Until [[dcurses::Backend::hide_tip]] or another tip; before the present that shows it. `false` by default: it doesn't draw tips (the screen).
+Text in a box of its own by the cell at column x, row y (lines end at `\n`; a line that starts with a tab is code: in the cells' font, without the tab): under it, or over it where there is no room below, in these colors (the palette's numbers; [[dcurses::App::show_tip]] gives the theme's window, window text and window border). Until [[dcurses::Backend::hide_tip]] or another tip; before the present that shows it. `false` by default: it doesn't draw tips (the screen).
 
 @ dcurses::Backend::hide_tip: The tip goes
 

@@ -32,6 +32,7 @@ namespace dcurses {
 		var Start: u8 = 0x10;			// a tab's first cell
 		var Active: u8 = 0x20;			// a scroll bar in use (the theme's accent)
 		var Close: u8 = 0x40;			// a tab's close button, its cells (drawn as a cross, on the tab that is seen and the one under the mouse)
+		var Dot: u8 = 0x80;				// on a tab's first cell (with Start): a dot on its right, in the error marks' color (its file has errors)
 	};
 	// Whether the App's backend draws marks (Canvas::mark: a window's thin scroll bars and tabs).
 	inline sub draws_marks() -> bool { return __internal::g_native_marks; }

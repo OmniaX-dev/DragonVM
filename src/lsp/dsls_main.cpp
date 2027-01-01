@@ -31,6 +31,8 @@
 #include "../tools/HostCall.hpp"
 #include "../tools/HostCallClient.hpp"
 #include <chrono>
+#include <deque>
+#include <set>
 #include <ostd/vendor/nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
@@ -1861,8 +1863,10 @@ namespace
 //   C <id>\n<cwd>\n<arg>\n<arg>...   check: dsc's arguments (the files, -I, -L, -D, --lib, --rom,
 //                          --raw; the rest don't matter), relative to cwd. The T's count for this
 //                          check only.
-//   G <id>\n<file>\t<line>\t<column>   where what is there is declared, by the last check (the
-//                          column: the byte's, from 1)
+//   G <id>\n<file>\t<line>\t<column>   where what is there is declared (the column: the byte's,
+//                          from 1), by the last check that had the file (the last four are kept, one
+//                          for each set of arguments: the program's, a library's sources')
+//   H <id>\n<file>\t<line>\t<column>   what is there: its declaration (the type, the signature)
 //
 // It answers a check with Data messages, "<id> <more>\n" and a piece of the answer each (more: 1
 // while more pieces come, 0 on the last one). The answer:
@@ -1871,7 +1875,9 @@ namespace
 //   <severity>\t<line>\t<column>\t<file>\t<message>\n    each problem (severity: 1 error, 2 warning)
 //
 // and a G with "ok <file>\t<line>\t<column>\n", "none\n", or "nosource <library>\t<file>\n" (it is
-// in a library whose sources aren't in /share/src: arc --dev <library>).
+// in a library whose sources aren't in /share/src: arc --dev <library>); an H with "none\n" or
+// "ok <line>\t<column>\t<length>\t<declared in>\t<its line>\n" (the name's place; the file empty when
+// it's the language's) and the declaration's text, lines.
 //
 // The guest sends nothing else while a check or a G runs: the service asks it for files then (Stat,
 // Read). The libraries' sources are looked for in /share/src/<library> first (arc --dev puts them
@@ -1899,9 +1905,26 @@ namespace
 	// Paths under a library's folder there (not the folder itself): their type and size, kept.
 	std::map<std::string, std::pair<int32_t, uint32_t>> s_known;
 	std::vector<std::string> s_newKnown;			// (the child's)
-	// The last check's index, and where its libraries' sources were looked for (path: library, found).
-	dscript::Index s_index;
-	std::map<std::string, std::pair<std::string, bool>> s_sources;
+	// The last checks' indexes (the last one first; one for each set of arguments: the program's, a
+	// library's from its source.txt), with the files in each and where its libraries' sources were looked
+	// for (path: library, found). G and H look in the first one that has the file.
+	struct Kept
+	{
+		std::string key;							// (the check's folder and arguments)
+		dscript::Index index;
+		std::set<std::string> files;
+		std::map<std::string, std::pair<std::string, bool>> sources;
+	};
+	std::deque<Kept> s_kept;
+	const size_t MostKept = 4;
+
+	const Kept* keptFor(const std::string& file)
+	{
+		for (const Kept& k : s_kept)
+			if (k.files.count(file) > 0)
+				return &k;
+		return nullptr;
+	}
 
 	// Under a library's folder of the source root (deeper than the folder).
 	bool isUnderSources(const std::string& file)
@@ -2210,16 +2233,31 @@ namespace
 		}
 		if (answer.empty())
 		{
-			// (for G: what the names are, and where the libraries' sources are)
-			s_index = dscript::Index();
+			// (for G and H: what the names are, and where the libraries' sources are)
+			std::string key = cwd;
+			for (size_t i = 1; i < lines.size(); i++)
+				key += "\n" + lines[i];
+			for (auto it = s_kept.begin(); it != s_kept.end(); ++it)
+				if (it->key == key)
+				{
+					s_kept.erase(it);
+					break;
+				}
+			s_kept.emplace_front();
+			Kept& k = s_kept.front();
+			k.key = key;
 			for (const auto& e : r["entries"])
 			{
-				s_index.add({ e[0].get<std::string>(), e[1].get<int>(), e[2].get<int>() }, e[3].get<int>(),
+				k.index.add({ e[0].get<std::string>(), e[1].get<int>(), e[2].get<int>() }, e[3].get<int>(),
 					{ e[4].get<std::string>(), e[5].get<int>(), e[6].get<int>() }, e[7].get<std::string>());
+				k.files.insert(e[0].get<std::string>());
 			}
-			s_sources.clear();
+			for (const std::string& f : files)
+				k.files.insert(f);
 			for (const auto& s : r["sources"])
-				s_sources[s[0].get<std::string>()] = { s[1].get<std::string>(), s[2].get<bool>() };
+				k.sources[s[0].get<std::string>()] = { s[1].get<std::string>(), s[2].get<bool>() };
+			while (s_kept.size() > MostKept)
+				s_kept.pop_back();
 			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
 			answer = "ok " + std::to_string(ms) + "\n";
 			for (const json& d : r["diagnostics"])
@@ -2231,27 +2269,54 @@ namespace
 		sendAnswer(id, answer);
 	}
 
-	// G: where what is at file, line, column is declared.
-	void definition(const std::string& id, const std::string& body)
+	// What is at "<file>\t<line>\t<column>" (G's, H's), by the kept check that has the file; k: that check.
+	const dscript::IndexEntry* entryAt(const std::string& body, const Kept*& k)
 	{
 		std::vector<std::string> f;
 		std::stringstream ss(body);
 		for (std::string part; std::getline(ss, part, '\t'); )
 			f.push_back(part);
+		k = nullptr;
+		if (f.size() < 3)
+			return nullptr;
+		const std::string file = dragon::files::canonical(f[0]);
+		k = keptFor(file);
+		return k == nullptr ? nullptr : k->index.at(file, std::atoi(f[1].c_str()), std::atoi(f[2].c_str()));
+	}
+
+	// G: where what is at file, line, column is declared.
+	void definition(const std::string& id, const std::string& body)
+	{
 		std::string answer = "none\n";
-		if (f.size() >= 3)
+		const Kept* k = nullptr;
+		const dscript::IndexEntry* e = entryAt(body, k);
 		{
-			const std::string file = dragon::files::canonical(f[0]);
-			const int line = std::atoi(f[1].c_str()), column = std::atoi(f[2].c_str());
-			const dscript::IndexEntry* e = s_index.at(file, line, column);
 			if (e != nullptr && !e->def.file.empty() && e->def.file[0] != '<')
 			{
-				auto s = s_sources.find(e->def.file);
-				if (s != s_sources.end() && !s->second.second)
+				auto s = k->sources.find(e->def.file);
+				if (s != k->sources.end() && !s->second.second)
 					answer = "nosource " + s->second.first + "\t" + e->def.file + "\n";
 				else
 					answer = "ok " + e->def.file + "\t" + std::to_string(e->def.line) + "\t" + std::to_string(e->def.column) + "\n";
 			}
+		}
+		sendAnswer(id, answer);
+	}
+
+	// H: what is at file, line, column: "ok <line>\t<column>\t<length>\t<declared in>\t<its line>\n" and
+	// the declaration (its hover text, lines), or "none".
+	void hoverAt(const std::string& id, const std::string& body)
+	{
+		std::string answer = "none\n";
+		const Kept* k = nullptr;
+		const dscript::IndexEntry* e = entryAt(body, k);
+		if (e != nullptr && !e->hover.empty())
+		{
+			const bool declared = !e->def.file.empty() && e->def.file[0] != '<';
+			answer = "ok " + std::to_string(e->pos.line) + "\t" + std::to_string(e->pos.column) + "\t" + std::to_string(e->length) + "\t"
+				+ (declared ? e->def.file : std::string()) + "\t" + std::to_string(declared ? e->def.line : 0) + "\n" + e->hover;
+			if (answer.back() != '\n')
+				answer += "\n";
 		}
 		sendAnswer(id, answer);
 	}
@@ -2286,6 +2351,8 @@ namespace
 			}
 			else if (head.rfind("G ", 0) == 0)
 				definition(head.substr(2), body);
+			else if (head.rfind("H ", 0) == 0)
+				hoverAt(head.substr(2), body);
 		}
 	}
 }

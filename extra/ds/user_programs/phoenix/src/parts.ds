@@ -4,7 +4,8 @@
 #include(document.ds)
 
 namespace phoenix::__internal {
-	// A row of tabs, one for each open file (a * when it has changes). A click chooses one (on_change), a click
+	// A row of tabs, one for each open file (a * when it has changes; a read-only one's title dim; where the
+	// backend draws marks, a red dot on the right of one with errors). A click chooses one (on_change), a click
 	// with the middle button asks to close it (on_activate: closing() says which).
 	class TabStrip ex dcurses::Widget {
 		priv var m_docs: std::Vector<std::Ptr<Document>>* = null;
@@ -61,16 +62,18 @@ namespace phoenix::__internal {
 					m_starts.push(x);
 					canvas.fill(x, 0, w, 1, tab_bg);
 					canvas.put(x + 1, 0, 'x', dcurses::ThemeColors.Dim, tab_bg);
-					canvas.text(x + 4, 0, this->label(i), here_n ? cast<u32>(dcurses::ThemeColors.Text) : cast<u32>(dcurses::ThemeColors.BarText), tab_bg, w - 4);
+					ref d = (*m_docs)[i];
+					var title_fg: u32 = d->read_only ? cast<u32>(dcurses::ThemeColors.Dim) : here_n ? cast<u32>(dcurses::ThemeColors.Text) : cast<u32>(dcurses::ThemeColors.BarText);
+					canvas.text(x + 4, 0, this->label(i), title_fg, tab_bg, w - 4);
 					canvas.mark(x, 0, w, kind);
-					canvas.mark(x, 0, 1, kind | dcurses::Marks.Start);
+					canvas.mark(x, 0, 1, kind | dcurses::Marks.Start | (not d->read_only and d->has_errors() ? dcurses::Marks.Dot : 0));
 					canvas.mark(x + 1, 0, 2, kind | dcurses::Marks.Close);
 					x += w;
 					continue;
 				}
 				var text: std::String = this->label(i);
 				var here: bool = cast<i32>(i) == m_current;
-				var fg: u32 = here ? cast<u32>(dcurses::ThemeColors.AccentText) : cast<u32>(dcurses::ThemeColors.BarText);
+				var fg: u32 = here ? cast<u32>(dcurses::ThemeColors.AccentText) : (*m_docs)[i]->read_only ? cast<u32>(dcurses::ThemeColors.Dim) : cast<u32>(dcurses::ThemeColors.BarText);
 				var bg: u32 = here ? cast<u32>(dcurses::ThemeColors.Accent) : cast<u32>(dcurses::ThemeColors.Bar);
 				m_starts.push(x);
 				canvas.text(x, 0, text, fg, bg);

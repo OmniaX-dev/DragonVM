@@ -503,28 +503,46 @@ namespace dcurses::native {
 		// show_tip's: its text in Inter, in lines no wider than 60 cells (cut where there is a space), in a box
 		// under its cell, or over it when there is no room below; moved left to stay in the window.
 		priv sub paint_tip() {
-			var most: i32 = std::math::min(60 * m_cw, m_shown_columns * m_cw - 16);
+			var most: i32 = std::math::min(72 * m_cw, m_shown_columns * m_cw - 16);
 			var lines: std::Vector<std::String>;
-			var rest: std::String = m_tip;
+			var code: std::Vector<bool>;				// (a line that started with a tab: the cells' font)
 			var widest: i32 = 0;
-			while (not rest.empty() and lines.size() < 12) {
-				var n: u32 = m_ui.fit(rest, cast<u32>(most));
-				if (n == 0)
-					n = 1;
-				if (n < rest.len()) {
-					var space: i32 = rest.new_substr(0, n).lastIndexOf(cast<u8>(' '));
-					if (space > 0)
-						n = cast<u32>(space) + 1;
+			var h: i32 = 10;
+			var from: u32 = 0;
+			while (from <= m_tip.len() and lines.size() < 16) {
+				var eol: i32 = m_tip.indexOf(cast<u8>('\n'), from);
+				var end: u32 = eol < 0 ? m_tip.len() : cast<u32>(eol);
+				var rest: std::String = m_tip.new_substr(from, cast<i32>(end));
+				from = end + 1;
+				var is_code: bool = rest.startsWith("\t");
+				if (is_code)
+					rest = rest.new_substr(1);
+				var font: gfx::Font* = is_code ? &m_font : &m_ui;
+				if (rest.empty()) {						// (an empty line: half of one)
+					h += cast<i32>(font->line_height()) / 2;
+					lines.push(rest);
+					code.push(is_code);
+					continue;
 				}
-				var line: std::String = rest.new_substr(0, n);
-				rest = rest.new_substr(n);
-				line.trim();
-				widest = std::math::max(widest, cast<i32>(m_ui.width(line)));
-				lines.push(line);
+				while (not rest.empty() and lines.size() < 16) {
+					var n: u32 = font->fit(rest, cast<u32>(most));
+					if (n == 0)
+						n = 1;
+					if (n < rest.len()) {
+						var space: i32 = rest.new_substr(0, n).lastIndexOf(cast<u8>(' '));
+						if (space > 0)
+							n = cast<u32>(space) + 1;
+					}
+					var line: std::String = rest.new_substr(0, n);
+					rest = rest.new_substr(n);
+					line.rtrim();
+					widest = std::math::max(widest, cast<i32>(font->width(line)));
+					h += cast<i32>(font->line_height());
+					lines.push(line);
+					code.push(is_code);
+				}
 			}
-			var lh: i32 = cast<i32>(m_ui.line_height());
 			var w: i32 = widest + 16;
-			var h: i32 = cast<i32>(lines.size()) * lh + 10;
 			var x: i32 = std::math::max(4, std::math::min(m_tip_x * m_cw - 8, m_shown_columns * m_cw - w - 4));
 			var y: i32 = (m_tip_y + 1) * m_ch + 3;
 			if (y + h > m_shown_rows * m_ch)
@@ -533,8 +551,16 @@ namespace dcurses::native {
 			m_painter.fill_rect(x + 2, y + 3, w, h, 0x50000000)			// (a shadow)
 				.fill_rect(x, y, w, h, bg)
 				.rect(x, y, w, h, m_palette[cast<u32>(m_tip_colors[2])]);
-			for (var i: u32 = 0; i < lines.size(); i++)
-				m_painter.text(m_ui, x + 8, y + 5 + cast<i32>(i) * lh, lines[i], m_palette[cast<u32>(m_tip_colors[1])]);
+			var ty: i32 = y + 5;
+			for (var i: u32 = 0; i < lines.size(); i++) {
+				var font: gfx::Font* = code[i] ? &m_font : &m_ui;
+				if (lines[i].empty()) {
+					ty += cast<i32>(font->line_height()) / 2;
+					continue;
+				}
+				m_painter.text(*font, x + 8, ty, lines[i], m_palette[cast<u32>(m_tip_colors[1])]);
+				ty += cast<i32>(font->line_height());
+			}
 		}
 		// A scroll bar's thumb in a cell: a thin line in the middle of its column, round where it ends.
 		priv sub paint_thumb(var column: i32, var row: i32) {
@@ -625,6 +651,12 @@ namespace dcurses::native {
 						title.substr(0, cast<i32>(n));
 					var tw: i32 = cast<i32>(m_ui.width(title));
 					m_painter.text(m_ui, x + (w - tw) / 2, y + (m_ch - cast<i32>(m_ui.line_height())) / 2, title, color);
+				}
+				// (Dot: a dot on the right, where the close button's room is on the left)
+				if ((this->cell(c, row) & cast<u32>(dcurses::Marks.Dot)) != 0) {
+					var dr: i32 = std::math::max(m_ch / 5, 2);
+					var dx: i32 = x + w - (close >= 0 ? (close_end + 1 - c) * m_cw : 2 * m_cw) / 2 - m_cw / 2;
+					m_painter.fill_ellipse(dx - dr, y + m_ch / 2 - dr, 2 * dr, 2 * dr, m_palette[cast<u32>(m_mark_error)]);
 				}
 				if (close >= 0 and (current or hover)) {
 					var cx: i32 = (close + close_end + 1) * m_cw / 2;

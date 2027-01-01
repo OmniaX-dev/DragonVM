@@ -120,7 +120,7 @@ Before `open_with`. `true` (the default): it draws them over the text, in the sh
 sub use_native_marks(var native: bool) -> ref WindowBackend
 ```
 
-Before `open_with`. `true` (the default): it draws the marks widgets put on cells ([[dcurses::Marks]]): scroll bars as thin rounded lines (a bar across over the bottom of the last row, which stays the text's), strips of tabs as the terminal's, in Inter 11 (`font-inter`; without it they stay cells), the tab under the mouse lit and its close button shown. `false`: the cells are all there is, as on the screen.
+Before `open_with`. `true` (the default): it draws the marks widgets put on cells ([[dcurses::Marks]]): scroll bars as thin rounded lines (a bar across over the bottom of the last row, which stays the text's), strips of tabs as the terminal's, in Inter 11 (`font-inter`; without it they stay cells), the tab under the mouse lit and its close button shown, a dot on the right of a tab marked `Dot` (in the error marks' color). `false`: the cells are all there is, as on the screen.
 
 @ dcurses::native::WindowBackend::connection: Its connection to Blaze
 
@@ -250,7 +250,7 @@ The colors of a bar across and of the wavy lines (`Marks.Error`, `Marks.Warning`
 override sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
 ```
 
-The text in Inter, in lines no wider than 60 cells (cut at a space), in a box with a shadow under the cell (over it, near the bottom), moved left to stay in the window; drawn over everything with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
+The text in Inter, a line that starts with a tab in the cells' font (code), in lines no wider than 72 cells (cut at a space; `\n` ends one, an empty one is half as high, 16 at most), in a box with a shadow under the cell (over it, near the bottom), moved left to stay in the window; drawn over everything with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
 
 @ dcurses::native::WindowBackend::hide_tip: Backend::hide_tip, for a window
 

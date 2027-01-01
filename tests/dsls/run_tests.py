@@ -452,6 +452,11 @@ class Guest:
         self.send(b"QG " + cid.encode() + b"\n" + ("%s\t%d\t%d" % (path, line, column)).encode())
         return self.answer(cid)[0]
 
+    def hover(self, cid, path, line, column):
+        self.stats = self.reads = self.read_bytes = 0
+        self.send(b"QH " + cid.encode() + b"\n" + ("%s\t%d\t%d" % (path, line, column)).encode())
+        return "\n".join(self.answer(cid)).rstrip("\n")
+
     def answer(self, cid):
         answer = b""
         while True:
@@ -546,6 +551,20 @@ with tempfile.TemporaryDirectory() as tmp:
     check("host call: G: into /share/src/<library> (arc --dev)", answer == "ok /share/src/geo/libs/geo/src/geo.ds\t7\t6", answer)
     status, problems = g.check("15", "/p", ["app.ds"])
     check("host call: what is under /share/src/<library> isn't asked again", not any(x.startswith("/share/src/geo/") for x in g.asked), str(g.asked))
+    # H: what a name is; a library's own check (its source.txt's line, in /share/src/<library>), kept
+    # with the program's: G and H in its files, the program's still answered.
+    answer = g.hover("16", "/p/app.ds", 6, 9)
+    check("host call: H: a sub of the program", answer.startswith("ok 6\t9\t4\t/p/app.ds\t2\n") and "half(var n: i32) -> i32" in answer, answer)
+    check("host call: H: nothing there", g.hover("17", "/p/app.ds", 4, 1) == "none", g.hover("17b", "/p/app.ds", 4, 1))
+    lib = "/share/src/geo/libs/geo/src/geo.ds"
+    check("host call: H: a library's file before its check: none", g.hover("18", lib, 8, 10) == "none", g.hover("18b", lib, 8, 10))
+    status, problems = g.check("19", "/share/src/geo", ["libs/geo/src/geo.ds", "--lib", "--shared", "-o", "geo.dlib", "-O", "--arch", "dragon1"])
+    check("host call: a library's check from its /share/src folder", status.startswith("ok ") and problems == [], status + str(problems))
+    answer = g.definition("20", lib, 8, 10)
+    check("host call: G in a library's file", answer.startswith("ok " + lib + "\t7\t"), answer)
+    answer = g.hover("21", lib, 8, 10)
+    check("host call: H in a library's file", answer.startswith("ok 8\t10\t1\t" + lib + "\t7\n") and "n: i32" in answer, answer)
+    check("host call: the program's check is still kept", g.definition("22", "/p/app.ds", 6, 9) == "ok /p/app.ds\t2\t5", g.definition("22b", "/p/app.ds", 6, 9))
     # A library's files together (--lib), as a source package's dsc line.
     os.makedirs(os.path.join(tmp, "q"))
     with open(os.path.join(tmp, "q", "a.ds"), "w") as f:
