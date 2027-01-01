@@ -30,12 +30,17 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `TrayAdd` | 13 | item (not 0), the icon's name, the label: a tray item, or the item changed (at most `MaxTrayItems` a client) |
 | `TrayRemove` | 14 | item |
 | `Launch` | 15 | id (the client's), the program's path, the folder it starts in (`""`: the compositor's), the arguments' count (at most `MaxLaunchArgs`), the arguments (each text at most `MaxLaunchText` bytes): the compositor starts the program as its own child, as from its dock. Only for a client of the compositor's user, or root's (by `Hello`'s pid). The answer is `Launched`. Since blaze 0.4.1; an older one answers `Error` |
+| `CreatePopup` | 16 | popup (the client's number), parent (a window of the client's), anchor x, y, w, h in the parent (signed), width, height, flags ([[blaze::PopupFlags]]): a window with no title bar or border, over every window, below the anchor (Beside: on its right), flipped or moved to stay on the screen. The answers are `Configure` (its size: made to fit the screen) and `Placed`. The compositor ends it (`PopupDone`) at a press outside it, unless it's a Tooltip, and when its parent is minimized or loses the focus. It takes no focus: the keys go to the focused window (libgui gives them to its top popup). A client has 24 windows at most, popups too. Since blaze 0.5.0 |
+| `SetParent` | 17 | window, parent (0: none), modal (1 or 0): a dialog of the parent: above it, in its middle when it is first shown (before its first commit), minimized with it; modal: a press on the parent focuses the dialog, Alt+Tab skips the parent. A popup, or a loop of parents: `Error`. Since blaze 0.5.0 |
+| `TitleItems` | 18 | window, flags ([[blaze::TitleFlags]]), count (at most `MaxTitleItems`): the title bar's items are written again; the count `TitleItem`s follow. 0: none. The title bar is taller with items (the theme's `toolbar_height`), which changes the window's place, not its size. Since blaze 0.5.0 |
+| `TitleItem` | 19 | window, id, kind ([[blaze::TitleItemKinds]]), state ([[blaze::TitleItemStates]]), width (a search box's: 0 is 180), the icon's name, the label (texts, at most `MaxItemText` bytes): the label is a button's tooltip, or its text without an icon, or a search box's placeholder |
+| `TitleSearch` | 20 | window, the search box's text (at most `MaxSearchText` bytes), set by the program |
 
 @ blaze::Events: From the compositor to a client
 
 | Record | Kind | Fields |
 |---|---|---|
-| `Welcome` | 101 | the version, the screen's width and height, then the theme's name (a text; since blaze 0.5.0: an older one ends after the height): the answer to `Hello` |
+| `Welcome` | 101 | the version, the screen's width and height, then the theme's name (a text) and what the compositor can do besides version 2's requests ([[blaze::Features]]); both since blaze 0.5.0: an older one ends after the height. The answer to `Hello` |
 | `Configure` | 102 | window, width, height, state: the size its buffers should have now (after `CreateWindow`, a resize, a state) |
 | `Release` | 103 | window, slot: the compositor doesn't read that buffer any more |
 | `FrameDone` | 104 | window: its last commit is on the screen |
@@ -50,6 +55,11 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `TrayClick` | 113 | item, button: a click on a tray item without a menu |
 | `Launched` | 114 | id, the pid of the program `Launch` started (signed: an error, as `NotPermitted`) |
 | `Theme` | 115 | the theme's name (a text): the compositor changed its theme (libgui's programs draw with it: [[gui-theme]]). Since blaze 0.5.0; a client that doesn't know it ignores it |
+| `Placed` | 116 | popup, x, y: where the popup is in its parent (signed), after `CreatePopup` |
+| `PopupDone` | 117 | popup: the compositor ended it (a press outside it...): it is hidden, the client destroys it |
+| `TitleClick` | 118 | window, id: a title bar button or toggle was clicked (in the title bar, or in the top bar's menu of the program's name) |
+| `TitleSearch` | 119 | window, id, how ([[blaze::SearchActions]]), the text: the search box changed |
+| `TitleShown` | 120 | window, 1 or 0: the compositor shows the title bar's items, or not (maximized with `ToolbarWhenMaximized`): then the program shows them itself. After `TitleItems` and at each change |
 
 A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
 
@@ -75,6 +85,9 @@ A client that doesn't read its channel gets no more than 32 messages queued ([[i
 | `MaxTrayItems` | 4: a client's tray items |
 | `MaxLaunchText` | 255: `Launch`'s program, folder or argument, in bytes |
 | `MaxLaunchArgs` | 16: `Launch`'s arguments |
+| `MaxTitleItems` | 12: a window's title bar items |
+| `MaxItemText` | 31: a title bar item's icon name or label, in bytes |
+| `MaxSearchText` | 63: the search box's text, in bytes |
 
 @ blaze::MaxAppName: A program's name, 31 bytes at most
 
@@ -111,6 +124,67 @@ See [[blaze::MaxTitle]].
 @ blaze::MaxLaunchArgs: A Launch's arguments, 16 at most
 
 See [[blaze::MaxTitle]].
+
+@ blaze::MaxTitleItems: A window's title bar items, 12 at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxItemText: A title bar item's texts, 31 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxSearchText: The search box's text, 63 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::Features: What a compositor can do besides version 2's requests
+
+| | |
+|---|---|
+| `Popups` (1) | `CreatePopup` |
+| `Dialogs` (2) | `SetParent` |
+| `TitleItems` (4) | `TitleItems`, `TitleItem`, `TitleSearch` |
+
+`Welcome`'s word after the theme's name; 0 from a blaze before 0.5.0 (libblaze: [[blaze::Connection::features]]).
+
+@ blaze::PopupFlags: How a popup is placed
+
+| | |
+|---|---|
+| `Beside` (1) | on the anchor's right (a submenu), not below it |
+| `Tooltip` (2) | a press outside doesn't end it; it is drawn over the other popups |
+
+@ blaze::TitleFlags: How the title bar items are shown
+
+| | |
+|---|---|
+| `HideTitle` (1) | the title isn't drawn: the items have its place |
+| `ToolbarWhenMaximized` (2) | maximized, the compositor doesn't show them (`TitleShown` 0): the program does. Else they go to the top bar: the buttons at the top of the menu of the program's name, the search box left of the search icon |
+
+@ blaze::TitleItemKinds: A title bar item
+
+| | |
+|---|---|
+| `Button` (1) | a button: its icon, or its label |
+| `Toggle` (2) | a button that is down while it's `Checked` (the program flips it) |
+| `Separator` (3) | a line |
+| `Search` (4) | the search box (one), on the right: a click in it gives it the keys |
+| `Space` (5) | what follows goes to the right end |
+
+@ blaze::TitleItemStates: A title bar item's state
+
+| | |
+|---|---|
+| `Checked` (1) | a toggle is down |
+| `Disabled` (2) | dim, not clicked |
+
+@ blaze::SearchActions: What happened in the search box
+
+| | |
+|---|---|
+| `Changed` (0) | a character typed or taken away |
+| `Enter` (1) | Enter |
+| `Cleared` (2) | Esc, or its x: the text is empty |
 
 # Writing and reading records
 

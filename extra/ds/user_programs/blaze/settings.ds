@@ -186,6 +186,8 @@ sub apply_sizes() {
 		g_theme.title_height = g_title_height;
 	if (g_theme.button_size > g_theme.title_height - 6)
 		g_theme.button_size = imax(6, g_theme.title_height - 6);
+	if (g_theme.toolbar_height < g_theme.title_height)
+		g_theme.toolbar_height = g_theme.title_height;
 	if (g_dock_icon_size > 0)
 		g_theme.dock_icon = g_dock_icon_size;
 }

@@ -1,0 +1,225 @@
+name: gui-titlebar
+section: library
+summary: libgui's title bar items: buttons, toggles and a search box in Blaze's title bar (maximized: in the top bar)
+see: libgui, gui-widgets, blaze, blaze-protocol
+---
+
+# Title bar items
+
+A window can put buttons, toggles (buttons that stay down) and a search box in Blaze's title bar, and hide its title to make room. Maximized, Blaze puts the buttons at the top of the menu of the program's name in the top bar, and the search box in the top bar, left of the search icon; with `set_toolbar_when_maximized(true)` the window shows them itself instead.
+
+```ds
+var none: std::String;
+win.add_title_button(1, "document-new", "New");      // an icon (or none: its tooltip is its label)
+win.add_title_toggle(2, none, "Bold", false);
+win.add_title_separator();
+win.add_title_space();                                // the rest on the right
+win.add_title_button(3, none, "About");
+win.set_title_search(9, "Search", 180);
+win.on_title_item(app, App::title_item);              // win.title_item_id()
+win.on_search(app, App::search);                      // win.search_text(), win.search_action()
+```
+
+When Blaze doesn't show them (a Blaze before 0.5.0, a TestHost's window, maximized with set_toolbar_when_maximized), the window has a toolbar at its top with the same items ([[gui::TitleToolBar]]); the program's handlers are the same. `title_items_shown()` says which. The search box tells each change (SearchActions.Changed), Enter, and Esc (Cleared: its text empty).
+
+In Blaze's search box: typing, Backspace (Ctrl: all of it), Enter, Esc (cleared, and the box is left), Tab leaves it; a click in the window leaves it too. The keys it doesn't take go to the window.
+
+# The window's items
+
+@ gui::Window::add_title_button: A button in its title bar
+
+```ds
+sub add_title_button(var id: u32, var icon: const ref std::String, var tooltip: const ref std::String)
+```
+
+Buttons and toggles in its title bar (after a space: on the right), a search box on the right. Maximized, Blaze puts the buttons in the menu of the program's name in the top bar and the search box in the top bar; with set_toolbar_when_maximized(true), or a Blaze before 0.5.0 (or a TestHost's window), the window shows them itself in a toolbar at its top. on_title_item: one was clicked (title_item_id()); on_search: the search box changed (search_text(), search_action()).
+
+@ gui::Window::add_title_separator: A line between title bar items
+
+```ds
+sub add_title_separator()
+```
+
+@ gui::Window::add_title_space: What follows goes to the right
+
+```ds
+sub add_title_space()
+```
+
+@ gui::Window::add_title_toggle: A button in its title bar that stays down
+
+```ds
+sub add_title_toggle(var id: u32, var icon: const ref std::String, var tooltip: const ref std::String, var checked: bool)
+```
+
+As add_title_button; a click flips it (title_checked) before on_title_item.
+
+@ gui::Window::clear_title_items: No title bar items (nor search box)
+
+```ds
+sub clear_title_items()
+```
+
+@ gui::Window::on_search: The search box changed
+
+```ds
+template(T) sub on_search(var target: ref T, var handler: sub(ref T))
+template(T) sub on_search(var target: ref T, var handler: sub(T*))
+```
+
+`search_text()` is its text, `search_action()` what happened.
+
+@ gui::Window::on_title_item: A title bar item was clicked
+
+```ds
+template(T) sub on_title_item(var target: ref T, var handler: sub(ref T))
+template(T) sub on_title_item(var target: ref T, var handler: sub(T*))
+```
+
+`title_item_id()` says which (a toggle is flipped first).
+
+@ gui::Window::search_action: What happened in the search box
+
+```ds
+readonly inline sub search_action() -> u32
+```
+
+blaze::SearchActions: Changed (typed), Enter, Cleared (Esc).
+
+@ gui::Window::search_text: The search box's text
+
+```ds
+readonly inline sub search_text() -> const ref std::String
+```
+
+@ gui::Window::set_search_text: The search box's text, set by the program
+
+```ds
+sub set_search_text(var text: const ref std::String)
+```
+
+Not an on_search.
+
+@ gui::Window::set_title_checked: A toggle down or not
+
+```ds
+sub set_title_checked(var id: u32, var on: bool)
+```
+
+@ gui::Window::set_title_enabled: A title bar item can be clicked, or is dim
+
+```ds
+sub set_title_enabled(var id: u32, var on: bool)
+```
+
+@ gui::Window::set_title_hidden: The title isn't shown in the title bar
+
+```ds
+sub set_title_hidden(var hidden: bool)
+```
+
+The title isn't shown in the title bar (the items have its place).
+
+@ gui::Window::set_title_search: The search box in its title bar
+
+```ds
+sub set_title_search(var id: u32, var placeholder: const ref std::String, var width: u32)
+```
+
+The search box (one; width 0: Blaze's, 180), with its id for on_search.
+
+@ gui::Window::set_toolbar_when_maximized: Maximized, the items are in a toolbar of the window's
+
+```ds
+sub set_toolbar_when_maximized(var on: bool)
+```
+
+Maximized, the items are in a toolbar of the window's (not in the top bar).
+
+@ gui::Window::title_checked: Is that toggle down?
+
+```ds
+readonly sub title_checked(var id: u32) -> bool
+```
+
+@ gui::Window::title_item_count: How many title bar items it has
+
+```ds
+readonly inline sub title_item_count() -> u32
+```
+
+@ gui::Window::title_item_id: The item on_title_item's handler is for
+
+```ds
+readonly inline sub title_item_id() -> u32
+```
+
+The item on_title_item's (or on_search's) handler is for.
+
+@ gui::Window::title_items_shown: Does Blaze show the title bar items?
+
+```ds
+readonly inline sub title_items_shown() -> bool
+```
+
+Does Blaze show them (false: the window's toolbar does)?
+
+@ gui::Window::title_toolbar: The window's toolbar with the title bar items
+
+```ds
+inline sub title_toolbar() -> Widget*
+```
+
+The window's toolbar with them (null: Blaze shows them, or there are none).
+
+# Without Blaze's
+
+@ gui::TitleToolBar: The title bar items' toolbar
+
+```ds
+class TitleToolBar ex ToolBar
+```
+
+When Blaze doesn't show them: a toolbar at the top of the window with the same buttons, toggles and search box ([[gui::Window::title_toolbar]]).
+
+@ gui::TitleToolBar::search_edit: Its search box (null: none)
+
+```ds
+inline sub search_edit() -> TextEdit*
+```
+
+@ gui::TitleToolBar::set_search: The search box's text as the program set it
+
+```ds
+sub set_search(var text: const ref std::String)
+```
+
+@ gui::TitleSearchEdit: The title bar toolbar's search box
+
+```ds
+class TitleSearchEdit ex TextEdit
+```
+
+The toolbar's search box: each change, Enter and Esc (cleared) to the window's on_search.
+
+@ gui::TitleSearchEdit::on_key: Widget::on_key, for a TitleSearchEdit
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::TextEdit::on_key]].
+
+@ gui::TitleSearchEdit::set_quietly: Its text, without an on_search
+
+```ds
+sub set_quietly(var text: const ref std::String)
+```
+
+Its text, without telling the window (the program set it).
+
+@ gui::ToolBar::button: Its button with that id (null: none)
+
+```ds
+sub button(var id: i32) -> ToolButton*
+```

@@ -45,7 +45,7 @@ sub dock_travel() -> i32 { return g_dock_rect.w == 0 ? 0 : g_height - g_dock_rec
 sub dock_covered() -> bool {
 	for (var i: u32 = 0; i < g_windows.size(); i++) {
 		var w: ref Win = *g_windows[i].get();
-		if (w.visible() and overlaps(w.frame(), g_dock_rect))
+		if (w.visible() and w.normal() and overlaps(w.frame(), g_dock_rect))
 			return true;
 	}
 	return false;

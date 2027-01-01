@@ -1,3 +1,48 @@
+p	gui-dialogs	gui-dialogs.man		library	libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
+e	gui::message	gui-dialogs.man	gui::message	library	A message with an OK button, until it's closed
+e	gui::ask	gui-dialogs.man	gui::ask	library	A question: Yes or No
+e	gui::confirm	gui-dialogs.man	gui::confirm	library	OK or Cancel
+e	gui::ask_text	gui-dialogs.man	gui::ask_text	library	A line to type
+e	gui::MessageBox	gui-dialogs.man	gui::MessageBox	library	A message, a sign, and buttons to answer it with
+e	gui::MessageBox::exec	gui-dialogs.man	gui::MessageBox::exec	library	Shown over owner until it's answered: the button
+e	gui::MessageBox::on_done	gui-dialogs.man	gui::MessageBox::on_done	library	It was answered
+e	gui::MessageBox::result	gui-dialogs.man	gui::MessageBox::result	library	The button that answered it (0: not yet)
+e	gui::MessageBox::show	gui-dialogs.man	gui::MessageBox::show	library	Shown over owner, without waiting
+e	gui::MessageBox::window	gui-dialogs.man	gui::MessageBox::window	library	Its dialog's window
+e	gui::MessageButtons	gui-dialogs.man	gui::MessageButtons	library	A MessageBox's buttons
+e	gui::MessageIcons	gui-dialogs.man	gui::MessageIcons	library	A MessageBox's sign
+e	gui::MessageButton	gui-dialogs.man	gui::MessageButton	library	A MessageBox's button
+e	gui::MessageButton::value	gui-dialogs.man	gui::MessageButton::value	library	Its MessageButtons value
+e	gui::MessageIcon	gui-dialogs.man	gui::MessageIcon	library	A MessageBox's sign
+e	gui::MessageIcon::draw	gui-dialogs.man	gui::MessageIcon::draw	library	Widget::draw, for a MessageIcon
+e	gui::MessageIcon::preferred_height	gui-dialogs.man	gui::MessageIcon::preferred_height	library	Widget::preferred_height, for a MessageIcon
+e	gui::MessageIcon::preferred_width	gui-dialogs.man	gui::MessageIcon::preferred_width	library	Widget::preferred_width, for a MessageIcon
+e	gui::Dialog	gui-dialogs.man	gui::Dialog	library	A window of another window's, modal or not
+e	gui::Dialog::cancel	gui-dialogs.man	gui::Dialog::cancel	library	Done with the cancel result
+e	gui::Dialog::done	gui-dialogs.man	gui::Dialog::done	library	Done with that result
+e	gui::Dialog::exec	gui-dialogs.man	gui::Dialog::exec	library	Until it's done: the result
+e	gui::Dialog::is_done	gui-dialogs.man	gui::Dialog::is_done	library	Was it done (or cancelled) since open()?
+e	gui::Dialog::on_done	gui-dialogs.man	gui::Dialog::on_done	library	It's done
+e	gui::Dialog::open	gui-dialogs.man	gui::Dialog::open	library	Opens it over owner
+e	gui::Dialog::result	gui-dialogs.man	gui::Dialog::result	library	The result (done()'s, or the cancel result)
+e	gui::Dialog::set_cancel_result	gui-dialogs.man	gui::Dialog::set_cancel_result	library	The result of a dialog closed or cancelled
+e	gui::TextDialog	gui-dialogs.man	gui::TextDialog	library	ask_text()'s dialog
+e	gui::TextDialog::show	gui-dialogs.man	gui::TextDialog::show	library	Shown over owner: the prompt, a line with text in it
+e	gui::Window::set_owner	gui-dialogs.man	gui::Window::set_owner	library	A dialog of owner
+e	gui::Window::is_modal	gui-dialogs.man	gui::Window::is_modal	library	Is it a modal dialog?
+e	gui::Window::dialog_count	gui-dialogs.man	gui::Window::dialog_count	library	How many dialogs of its are open
+e	gui::Window::dialog	gui-dialogs.man	gui::Window::dialog	library	Its dialog at index (null: none)
+e	gui::Window::is_blocked	gui-dialogs.man	gui::Window::is_blocked	library	Does a modal dialog take its input?
+e	gui::Window::modal_dialog	gui-dialogs.man	gui::Window::modal_dialog	library	Its top modal dialog (null: none)
+e	gui::Window::app	gui-dialogs.man	gui::Window::app	library	The App it is on (null: a TestHost's)
+e	gui::App::run_until_closed	gui-dialogs.man	gui::App::run_until_closed	library	The loop while a window is open
+e	gui::TestHost::top	gui-dialogs.man	gui::TestHost::top	library	Where the input goes: the modal dialog, else the window
+e	gui::TestHost::popup	gui-dialogs.man	gui::TestHost::popup	library	The top popup open (not a tooltip)
+h	Dialogs	gui-dialogs.man	dialogs	library	libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
+h	Waiting for an answer	gui-dialogs.man	waiting-for-an-answer	library	libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
+h	MessageBox	gui-dialogs.man	messagebox	library	libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
+h	Dialog	gui-dialogs.man	dialog	library	libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
+h	A window's dialogs	gui-dialogs.man	a-window-s-dialogs	library	libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
 p	gui-layout	gui-layout.man		library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
 e	gui::Rect	gui-layout.man	gui::Rect	library	A rectangle: x, y, w, h
 e	gui::Rect::right	gui-layout.man	gui::Rect::right	library	The first column after it (x + w)
@@ -165,6 +210,95 @@ h	Panel	gui-layout.man	panel	library	libgui: Widget, sizes and places; Box, Pane
 h	FreePanel	gui-layout.man	freepanel	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
 h	Spacer and Separator	gui-layout.man	spacer-and-separator	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
 h	ScrollPanel	gui-layout.man	scrollpanel	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+p	gui-menus	gui-menus.man		library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+e	gui::Menu	gui-menus.man	gui::Menu	library	Items to choose one of: a context menu, a button's menu, a submenu
+e	gui::Menu::at	gui-menus.man	gui::Menu::at	library	Its item at index
+e	gui::Menu::check	gui-menus.man	gui::Menu::check	library	An item with a check mark
+e	gui::Menu::choose	gui-menus.man	gui::Menu::choose	library	The item with that id chosen, as a click on it
+e	gui::Menu::chosen	gui-menus.man	gui::Menu::chosen	library	The id of the item chosen (on_choose's)
+e	gui::Menu::clear	gui-menus.man	gui::Menu::clear	library	No items any more
+e	gui::Menu::count	gui-menus.man	gui::Menu::count	library	How many items it has (separators too)
+e	gui::Menu::find	gui-menus.man	gui::Menu::find	library	The item with that id, here or in a submenu
+e	gui::Menu::is_checked	gui-menus.man	gui::Menu::is_checked	library	Is the item with that id checked?
+e	gui::Menu::item	gui-menus.man	gui::Menu::item	library	An item at the end; the menu given back
+e	gui::Menu::item_at	gui-menus.man	gui::Menu::item_at	library	Its item at index, not to change
+e	gui::Menu::on_choose	gui-menus.man	gui::Menu::on_choose	library	An item was chosen
+e	gui::Menu::separator	gui-menus.man	gui::Menu::separator	library	A line between items; the menu given back
+e	gui::Menu::set_checked	gui-menus.man	gui::Menu::set_checked	library	A check item checked or not
+e	gui::Menu::set_enabled	gui-menus.man	gui::Menu::set_enabled	library	The item can be chosen, or is dim
+e	gui::Menu::set_icon	gui-menus.man	gui::Menu::set_icon	library	The item's icon: a name in /share/icons, or a path
+e	gui::Menu::set_text	gui-menus.man	gui::Menu::set_text	library	The item's text
+e	gui::Menu::submenu	gui-menus.man	gui::Menu::submenu	library	An item that opens a submenu: the submenu given back
+e	gui::MenuItem	gui-menus.man	gui::MenuItem	library	A menu's item
+e	gui::MenuView	gui-menus.man	gui::MenuView	library	A menu's items in its popup
+e	gui::MenuView::can_focus	gui-menus.man	gui::MenuView::can_focus	library	Widget::can_focus, for a MenuView
+e	gui::MenuView::draw	gui-menus.man	gui::MenuView::draw	library	Widget::draw, for a MenuView
+e	gui::MenuView::hovered	gui-menus.man	gui::MenuView::hovered	library	The item under the mouse or the keys (-1: none)
+e	gui::MenuView::menu	gui-menus.man	gui::MenuView::menu	library	The menu it shows
+e	gui::MenuView::on_hover	gui-menus.man	gui::MenuView::on_hover	library	Widget::on_hover, for a MenuView
+e	gui::MenuView::on_key	gui-menus.man	gui::MenuView::on_key	library	Widget::on_key, for a MenuView
+e	gui::MenuView::on_mouse	gui-menus.man	gui::MenuView::on_mouse	library	Widget::on_mouse, for a MenuView
+e	gui::MenuView::on_text	gui-menus.man	gui::MenuView::on_text	library	Widget::on_text, for a MenuView
+e	gui::MenuView::preferred_height	gui-menus.man	gui::MenuView::preferred_height	library	Widget::preferred_height, for a MenuView
+e	gui::MenuView::preferred_width	gui-menus.man	gui::MenuView::preferred_width	library	Widget::preferred_width, for a MenuView
+e	gui::MenuView::set_hovered	gui-menus.man	gui::MenuView::set_hovered	library	The item the keys are on
+e	gui::MenuPadding	gui-menus.man	gui::MenuPadding	library	Pixels above a menu's first item and below its last
+e	gui::MenuMinWidth	gui-menus.man	gui::MenuMinWidth	library	A menu's narrowest width
+e	gui::Widget::context_menu	gui-menus.man	gui::Widget::context_menu	library	The menu a right click on it shows
+e	gui::Widget::set_context_menu	gui-menus.man	gui::Widget::set_context_menu	library	Its context menu: given back, to add its items
+e	gui::TextEdit::context_menu	gui-menus.man	gui::TextEdit::context_menu	library	Widget::context_menu, for a TextEdit
+e	gui::Button::set_menu	gui-menus.man	gui::Button::set_menu	library	A menu it shows below itself when clicked
+e	gui::Button::menu	gui-menus.man	gui::Button::menu	library	Its menu (null: none)
+e	gui::ComboBox	gui-menus.man	gui::ComboBox	library	A button that shows a list to choose one item of
+e	gui::ComboBox::add	gui-menus.man	gui::ComboBox::add	library	An item at the end; the ComboBox given back
+e	gui::ComboBox::can_focus	gui-menus.man	gui::ComboBox::can_focus	library	Widget::can_focus, for a ComboBox
+e	gui::ComboBox::clear	gui-menus.man	gui::ComboBox::clear	library	No items; nothing selected
+e	gui::ComboBox::count	gui-menus.man	gui::ComboBox::count	library	How many items it has
+e	gui::ComboBox::draw	gui-menus.man	gui::ComboBox::draw	library	Widget::draw, for a ComboBox
+e	gui::ComboBox::is_open	gui-menus.man	gui::ComboBox::is_open	library	Is its list shown?
+e	gui::ComboBox::on_key	gui-menus.man	gui::ComboBox::on_key	library	Widget::on_key, for a ComboBox
+e	gui::ComboBox::on_mouse	gui-menus.man	gui::ComboBox::on_mouse	library	Widget::on_mouse, for a ComboBox
+e	gui::ComboBox::on_text	gui-menus.man	gui::ComboBox::on_text	library	Widget::on_text, for a ComboBox
+e	gui::ComboBox::open	gui-menus.man	gui::ComboBox::open	library	Its list shown
+e	gui::ComboBox::preferred_height	gui-menus.man	gui::ComboBox::preferred_height	library	Widget::preferred_height, for a ComboBox
+e	gui::ComboBox::preferred_width	gui-menus.man	gui::ComboBox::preferred_width	library	Widget::preferred_width, for a ComboBox
+e	gui::ComboBox::remove	gui-menus.man	gui::ComboBox::remove	library	Its item at index taken out
+e	gui::ComboBox::selected	gui-menus.man	gui::ComboBox::selected	library	The selected item's index (-1: none)
+e	gui::ComboBox::selected_text	gui-menus.man	gui::ComboBox::selected_text	library	The selected item's text ("": none)
+e	gui::ComboBox::set_placeholder	gui-menus.man	gui::ComboBox::set_placeholder	library	What it says while nothing is selected
+e	gui::ComboBox::set_selected	gui-menus.man	gui::ComboBox::set_selected	library	The item selected (-1: none)
+e	gui::ComboBox::text	gui-menus.man	gui::ComboBox::text	library	Its item at index
+e	gui::TooltipMs	gui-menus.man	gui::TooltipMs	library	How long the mouse rests on a widget before its tooltip shows
+e	gui::TooltipView	gui-menus.man	gui::TooltipView	library	A tooltip's text in its popup
+e	gui::TooltipView::draw	gui-menus.man	gui::TooltipView::draw	library	Widget::draw, for a TooltipView
+e	gui::TooltipView::hit	gui-menus.man	gui::TooltipView::hit	library	Widget::hit, for a TooltipView
+e	gui::TooltipView::preferred_height	gui-menus.man	gui::TooltipView::preferred_height	library	Widget::preferred_height, for a TooltipView
+e	gui::TooltipView::preferred_width	gui-menus.man	gui::TooltipView::preferred_width	library	Widget::preferred_width, for a TooltipView
+e	gui::Window::open_popup	gui-menus.man	gui::Window::open_popup	library	A popup of owner, next to an anchor
+e	gui::Window::show_menu	gui-menus.man	gui::Window::show_menu	library	A menu at x, y of the window
+e	gui::Window::show_menu_below	gui-menus.man	gui::Window::show_menu_below	library	A menu below an area of the window (a button's)
+e	gui::Window::close_popups	gui-menus.man	gui::Window::close_popups	library	Its popups closed
+e	gui::Window::popup_count	gui-menus.man	gui::Window::popup_count	library	How many popups are open over it
+e	gui::Window::popup	gui-menus.man	gui::Window::popup	library	Its popup at index (null: none)
+e	gui::Window::popup_x	gui-menus.man	gui::Window::popup_x	library	A popup: where it is, across, in its owner
+e	gui::Window::popup_y	gui-menus.man	gui::Window::popup_y	library	A popup: where it is, down, in its owner
+e	gui::Window::is_popup	gui-menus.man	gui::Window::is_popup	library	Is it a popup (open_popup)?
+e	gui::Window::is_tooltip	gui-menus.man	gui::Window::is_tooltip	library	Is it a tooltip's popup?
+e	gui::Window::owner	gui-menus.man	gui::Window::owner	library	The window it is a popup or a dialog of (null: none)
+e	gui::Window::absolute_x	gui-menus.man	gui::Window::absolute_x	library	Where a popup is across in the window under the popups
+e	gui::Window::absolute_y	gui-menus.man	gui::Window::absolute_y	library	Where a popup is down in the window under the popups
+e	gui::Window::reap	gui-menus.man	gui::Window::reap	library	Its popups that closed destroyed
+e	gui::Window::deliver	gui-menus.man	gui::Window::deliver	library	An input event as Blaze would give it (TestHost's)
+e	gui::Window::poll	gui-menus.man	gui::Window::poll	library	Its tooltip shown when it is due
+e	gui::Window::poll_in	gui-menus.man	gui::Window::poll_in	library	Milliseconds until poll() has something to do
+e	gui::Window::tooltip_window	gui-menus.man	gui::Window::tooltip_window	library	The tooltip shown (null: none)
+e	gui::Window::hide_tooltip	gui-menus.man	gui::Window::hide_tooltip	library	The tooltip shown closed
+h	Popups	gui-menus.man	popups	library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+h	Menu	gui-menus.man	menu	library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+h	Context menus and a button's menu	gui-menus.man	context-menus-and-a-button-s-menu	library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+h	ComboBox	gui-menus.man	combobox	library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+h	Tooltips	gui-menus.man	tooltips	library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+h	A window's popups	gui-menus.man	a-window-s-popups	library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
 p	gui-theme	gui-theme.man		library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
 e	gui::ThemeEntry	gui-theme.man	gui::ThemeEntry	library	A name and its value, as text
 e	gui::ThemeFile	gui-theme.man	gui::ThemeFile	library	A theme file's names and values, as text
@@ -189,6 +323,37 @@ e	gui::bold_font	gui-theme.man	gui::bold_font	library	The theme's bold font
 h	The theme	gui-theme.man	the-theme	library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
 h	Theme files	gui-theme.man	theme-files	library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
 h	Theme	gui-theme.man	theme	library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
+p	gui-titlebar	gui-titlebar.man		library	libgui's title bar items: buttons, toggles and a search box in Blaze's title bar (maximized: in the top bar)
+e	gui::Window::add_title_button	gui-titlebar.man	gui::Window::add_title_button	library	A button in its title bar
+e	gui::Window::add_title_separator	gui-titlebar.man	gui::Window::add_title_separator	library	A line between title bar items
+e	gui::Window::add_title_space	gui-titlebar.man	gui::Window::add_title_space	library	What follows goes to the right
+e	gui::Window::add_title_toggle	gui-titlebar.man	gui::Window::add_title_toggle	library	A button in its title bar that stays down
+e	gui::Window::clear_title_items	gui-titlebar.man	gui::Window::clear_title_items	library	No title bar items (nor search box)
+e	gui::Window::on_search	gui-titlebar.man	gui::Window::on_search	library	The search box changed
+e	gui::Window::on_title_item	gui-titlebar.man	gui::Window::on_title_item	library	A title bar item was clicked
+e	gui::Window::search_action	gui-titlebar.man	gui::Window::search_action	library	What happened in the search box
+e	gui::Window::search_text	gui-titlebar.man	gui::Window::search_text	library	The search box's text
+e	gui::Window::set_search_text	gui-titlebar.man	gui::Window::set_search_text	library	The search box's text, set by the program
+e	gui::Window::set_title_checked	gui-titlebar.man	gui::Window::set_title_checked	library	A toggle down or not
+e	gui::Window::set_title_enabled	gui-titlebar.man	gui::Window::set_title_enabled	library	A title bar item can be clicked, or is dim
+e	gui::Window::set_title_hidden	gui-titlebar.man	gui::Window::set_title_hidden	library	The title isn't shown in the title bar
+e	gui::Window::set_title_search	gui-titlebar.man	gui::Window::set_title_search	library	The search box in its title bar
+e	gui::Window::set_toolbar_when_maximized	gui-titlebar.man	gui::Window::set_toolbar_when_maximized	library	Maximized, the items are in a toolbar of the window's
+e	gui::Window::title_checked	gui-titlebar.man	gui::Window::title_checked	library	Is that toggle down?
+e	gui::Window::title_item_count	gui-titlebar.man	gui::Window::title_item_count	library	How many title bar items it has
+e	gui::Window::title_item_id	gui-titlebar.man	gui::Window::title_item_id	library	The item on_title_item's handler is for
+e	gui::Window::title_items_shown	gui-titlebar.man	gui::Window::title_items_shown	library	Does Blaze show the title bar items?
+e	gui::Window::title_toolbar	gui-titlebar.man	gui::Window::title_toolbar	library	The window's toolbar with the title bar items
+e	gui::TitleToolBar	gui-titlebar.man	gui::TitleToolBar	library	The title bar items' toolbar
+e	gui::TitleToolBar::search_edit	gui-titlebar.man	gui::TitleToolBar::search_edit	library	Its search box (null: none)
+e	gui::TitleToolBar::set_search	gui-titlebar.man	gui::TitleToolBar::set_search	library	The search box's text as the program set it
+e	gui::TitleSearchEdit	gui-titlebar.man	gui::TitleSearchEdit	library	The title bar toolbar's search box
+e	gui::TitleSearchEdit::on_key	gui-titlebar.man	gui::TitleSearchEdit::on_key	library	Widget::on_key, for a TitleSearchEdit
+e	gui::TitleSearchEdit::set_quietly	gui-titlebar.man	gui::TitleSearchEdit::set_quietly	library	Its text, without an on_search
+e	gui::ToolBar::button	gui-titlebar.man	gui::ToolBar::button	library	Its button with that id (null: none)
+h	Title bar items	gui-titlebar.man	title-bar-items	library	libgui's title bar items: buttons, toggles and a search box in Blaze's title bar (maximized: in the top bar)
+h	The window's items	gui-titlebar.man	the-window-s-items	library	libgui's title bar items: buttons, toggles and a search box in Blaze's title bar (maximized: in the top bar)
+h	Without Blaze's	gui-titlebar.man	without-blaze-s	library	libgui's title bar items: buttons, toggles and a search box in Blaze's title bar (maximized: in the top bar)
 p	gui-widgets	gui-widgets.man		library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
 e	gui::Label	gui-widgets.man	gui::Label	library	Text
 e	gui::Label::set_text	gui-widgets.man	gui::Label::set_text	library	Its text

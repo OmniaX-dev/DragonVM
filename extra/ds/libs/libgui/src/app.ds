@@ -34,6 +34,7 @@ namespace gui {
 		priv var m_fixed: bool = false;
 		priv var m_file: ThemeFile;
 		priv var m_on_theme: Handler;
+		priv var m_depth: u32 = 0;					// loops running (a dialog's exec() in run(): 2)
 
 		sub new() {
 			__internal::reset_theme(m_file);
@@ -56,13 +57,22 @@ namespace gui {
 		// Events, timers and frames until quit() or the last window closed: quit()'s code (0).
 		sub run() -> i32 {
 			m_quit = false;
-			while (not m_quit and not m_windows.empty()) {
+			this->run_while(null);
+			return m_code;
+		}
+		// The loop while the window is open (a dialog's exec()), or quit() (which ends run() too).
+		sub run_until_closed(var window: ref Window) { this->run_while(&window); }
+		priv sub run_while(var window: Window*) {
+			m_depth++;
+			while (not m_quit and not m_windows.empty() and (window == null or window->is_open())) {
 				this->frames();
 				var wait: i32 = this->wait_ms();
 				var e: blaze::Event;
 				var r: i32 = m_conn.next(e, wait);
-				if (r == std::FileErrors.BrokenPipe)
-					return m_code;
+				if (r == std::FileErrors.BrokenPipe) {
+					m_quit = true;
+					return;
+				}
 				if (r == std::Ok) {
 					this->dispatch(e);
 					while (not m_quit and m_conn.next(e, 0) == std::Ok)
@@ -72,7 +82,7 @@ namespace gui {
 				this->run_animations();
 			}
 			this->frames();
-			return m_code;
+			m_depth--;
 		}
 		// run() returns code (after the events it has).
 		sub quit(var code: i32 = 0) {
@@ -97,13 +107,20 @@ namespace gui {
 		}
 		// Draws the windows that changed (run() does it).
 		sub frames() {
+			var now: u32 = std::time::millis();
 			var i: u32 = 0;
 			while (i < m_windows.size()) {
 				var w: Window* = m_windows[i];
+				w->poll(now);
 				if (w->needs_frame())
 					w->frame();
 				i++;
 			}
+			// (the popups that closed: destroyed, now that none of their events runs; not in a dialog's
+			// loop, which a menu's handler may have started)
+			for (var k: u32 = 0; k < m_windows.size() and m_depth <= 1; k++)
+				if (not m_windows[k]->is_popup())
+					m_windows[k]->reap();
 		}
 
 		// ---- Timers ----
@@ -219,6 +236,9 @@ namespace gui {
 					wait = left;
 			}
 			for (var k: u32 = 0; k < m_windows.size(); k++) {
+				var tip: i32 = m_windows[k]->poll_in(now);
+				if (tip >= 0 and (wait < 0 or tip < wait))
+					wait = tip;
 				if (m_windows[k]->animating()) {
 					var left: i32 = AnimationMs - cast<i32>(now - m_windows[k]->last_tick());
 					if (left < 0)
@@ -269,6 +289,8 @@ namespace gui {
 		sub theme_changed(var w: ref Window) {
 			if (w.root() != null)
 				theme_changed_in(w.root());
+			if (w.title_toolbar() != null)
+				theme_changed_in(w.title_toolbar());
 			w.request_layout();
 			w.damage_all();
 		}

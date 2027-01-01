@@ -12,6 +12,7 @@
 namespace gui {
 	const DoubleClickMs: u32 = 450;
 	const AnimationMs: i32 = 40;					// (tick(): 25 times a second)
+	const TooltipMs: u32 = 600;						// the mouse resting on a widget this long: its tooltip
 
 	class Window friend Widget, App, TestHost {
 		priv var m_app: App* = null;
@@ -53,6 +54,35 @@ namespace gui {
 		priv var m_on_key: Handler;
 		priv var m_menu_id: u32 = 0;
 		priv var m_key: KeyEvent;
+		// Popups and dialogs
+		priv var m_owner: Window* = null;			// a popup's or a dialog's window
+		priv var m_is_popup: bool = false;
+		priv var m_popup_flags: u32 = 0;			// blaze::PopupFlags
+		priv var m_x: i32 = 0;						// a popup: where it is in its owner
+		priv var m_y: i32 = 0;
+		priv var m_modal: bool = false;
+		priv var m_popups: std::Vector<Window*>;	// the popups open over it (its own)
+		priv var m_dialogs: std::Vector<Window*>;	// its dialogs that are open (modal or not)
+		priv var m_owned: std::Vector<std::Ptr<Window>>;	// popups it made itself (menus, lists, its tooltip): destroyed once closed
+		priv var m_test_grab: Window* = null;		// (deliver(): the popup a press went to)
+		priv var m_menu_chosen: Handler;			// (a menu of its: the popup calls it)
+		// Tooltips
+		priv var m_tip: Window* = null;				// shown (one of m_owned)
+		priv var m_tip_widget: Widget* = null;		// whose tooltip is shown, or waits
+		priv var m_tip_due: u32 = 0;				// when it shows (0: not waiting)
+		priv var m_tip_done: bool = false;			// (a press or a key: not again until the mouse goes to another widget)
+		// The title bar's items
+		priv var m_items: std::Vector<blaze::TitleItem>;
+		priv var m_items_flags: u32 = 0;			// blaze::TitleFlags
+		priv var m_items_dirty: bool = false;
+		priv var m_items_shown: bool = false;		// blaze shows them (else the window's own toolbar)
+		priv var m_search: std::String;
+		priv var m_search_action: u32 = 0;			// blaze::SearchActions
+		priv var m_title_id: u32 = 0;
+		priv var m_on_title_item: Handler;
+		priv var m_on_search: Handler;
+		priv var m_bar: std::Ptr<Widget>;			// the toolbar with the items, when blaze doesn't show them
+		priv var m_bar_dirty: bool = false;
 
 		sub new() { }
 		sub del() { this->close(); }
@@ -95,6 +125,16 @@ namespace gui {
 			if (not m_open)
 				return;
 			m_open = false;
+			// Its popups and dialogs go first; it leaves its owner's lists.
+			while (not m_popups.empty())
+				m_popups[m_popups.size() - 1]->close();
+			while (not m_dialogs.empty())
+				m_dialogs[m_dialogs.size() - 1]->close();
+			this->hide_tooltip();
+			if (m_owner != null) {
+				m_owner->unlink(this);
+				m_owner = null;
+			}
 			if (m_app != null)
 				m_app->remove_window(this);
 			m_app = null;
@@ -102,6 +142,132 @@ namespace gui {
 				m_blaze.destroy();
 		}
 		readonly inline sub is_open() -> bool { return m_open; }
+
+		// ---- Popups and dialogs ----
+		// A popup of owner: no title bar, over every window, next to the anchor ax, ay, aw x ah of owner
+		// (below it; blaze::PopupFlags.Beside: on its right), kept on the screen. Blaze closes it at a click
+		// outside it (on_close's handler, else close()), unless it's a Tooltip. The keys go to owner, which
+		// gives them to its top popup. Ok, or an error (NotSupported: a Blaze before 0.5.0).
+		sub open_popup(var owner: ref Window, var ax: i32, var ay: i32, var aw: i32, var ah: i32, var width: u32, var height: u32, var flags: u32 = 0) -> i32 {
+			this->close();
+			if (not owner.m_open)
+				return std::SystemErrors.InvalidArgument;
+			if (owner.m_offscreen) {
+				// (a TestHost's: placed as Blaze would, in the host's window)
+				var r: i32 = m_surface.create(width, height);
+				if (r != std::Ok)
+					return r;
+				m_offscreen = true;
+				m_width = cast<i32>(width);
+				m_height = cast<i32>(height);
+				this->place_offscreen(owner, ax, ay, aw, ah, flags);
+			}
+			else {
+				var r: i32 = m_blaze.create_popup(owner.m_app->connection(), owner.m_blaze, ax, ay, aw, ah, width, height, flags);
+				if (r != std::Ok)
+					return r;
+				m_offscreen = false;
+				m_width = cast<i32>(m_blaze.width());
+				m_height = cast<i32>(m_blaze.height());
+				m_x = m_blaze.x();
+				m_y = m_blaze.y();
+			}
+			m_app = owner.m_app;
+			m_open = true;
+			m_active = true;
+			m_is_popup = true;
+			m_popup_flags = flags;
+			m_owner = &owner;
+			owner.m_popups.push(this);
+			if (m_app != null)
+				m_app->add_window(this);
+			this->damage_all();
+			this->request_layout();
+			return std::Ok;
+		}
+		// A dialog of owner (after open()): above it, in its middle; modal: owner gets no input while it
+		// is open (Blaze focuses the dialog at a click on owner). null: none.
+		sub set_owner(var owner: Window*, var modal: bool) {
+			if (m_owner != null)
+				m_owner->unlink(this);
+			m_owner = owner;
+			m_modal = owner != null and modal;
+			if (owner == null)
+				return;
+			if (not m_is_popup)
+				owner->m_dialogs.push(this);
+			if (not m_offscreen and m_blaze.valid() and owner->m_blaze.valid())
+				m_blaze.set_parent(&owner->m_blaze, modal);
+		}
+		readonly inline sub owner() -> Window* { return m_owner; }
+		// The App it is on (null: a TestHost's).
+		inline sub app() -> App* { return m_app; }
+		// A menu at x, y of the window (the mouse: a menu of its own), or below the area (a button's).
+		// true: shown. The menu must stay while it's shown.
+		sub show_menu(var menu: ref Menu, var x: i32, var y: i32) -> bool {
+			return __internal::open_menu(*this, menu, x, y, 0, 0, 0, 0, -1) != null;
+		}
+		sub show_menu_below(var menu: ref Menu, var area: const ref Rect) -> bool {
+			return __internal::open_menu(*this, menu, area.x, area.y, area.w, area.h, 0, area.w, -1) != null;
+		}
+		readonly inline sub is_popup() -> bool { return m_is_popup; }
+		readonly inline sub is_tooltip() -> bool { return m_is_popup and (m_popup_flags & blaze::PopupFlags.Tooltip) != 0; }
+		readonly inline sub is_modal() -> bool { return m_modal; }
+		// A popup: where it is, in its owner.
+		readonly inline sub popup_x() -> i32 { return m_x; }
+		readonly inline sub popup_y() -> i32 { return m_y; }
+		// The popups open over it (its own, not theirs), and its dialogs open (modal or not).
+		readonly inline sub popup_count() -> u32 { return m_popups.size(); }
+		inline sub popup(var index: u32) -> Window* { return index < m_popups.size() ? m_popups[index] : null; }
+		readonly inline sub dialog_count() -> u32 { return m_dialogs.size(); }
+		inline sub dialog(var index: u32) -> Window* { return index < m_dialogs.size() ? m_dialogs[index] : null; }
+		// Does a modal dialog take its input?
+		readonly sub is_blocked() -> bool {
+			for (var i: u32 = 0; i < m_dialogs.size(); i++)
+				if (m_dialogs[i]->m_modal)
+					return true;
+			return false;
+		}
+		// The top modal dialog (null: none).
+		sub modal_dialog() -> Window* {
+			for (var i: u32 = m_dialogs.size(); i > 0; i--)
+				if (m_dialogs[i - 1]->m_modal)
+					return m_dialogs[i - 1];
+			return null;
+		}
+		// Its popups closed (menus, lists; tooltips: with tooltips true).
+		sub close_popups(var tooltips: bool = false) {
+			var i: u32 = m_popups.size();
+			while (i > 0) {
+				i--;
+				if (i >= m_popups.size())
+					continue;
+				var p: Window* = m_popups[i];
+				if (tooltips or (p->m_popup_flags & blaze::PopupFlags.Tooltip) == 0)
+					p->close();
+			}
+		}
+		// A popup it owns and destroys once it closed (menus, lists: __internal's): null if it couldn't open.
+		sub __own_popup(var ax: i32, var ay: i32, var aw: i32, var ah: i32, var width: u32, var height: u32, var flags: u32) -> Window* {
+			var p: std::Ptr<Window> = std::new<Window>();
+			if (not p or p->open_popup(*this, ax, ay, aw, ah, width, height, flags) != std::Ok)
+				return null;
+			var raw: Window* = p.get();
+			m_owned.push(std::Ptr<Window>.new(p.release()));
+			return raw;
+		}
+		// Its popups that closed destroyed (not from their own events: App's loop, TestHost's frame()).
+		sub reap() {
+			var i: u32 = 0;
+			while (i < m_owned.size()) {
+				if (m_owned[i]->is_open()) {
+					m_owned[i]->reap();
+					i++;
+				}
+				else
+					m_owned.erase(i);
+			}
+		}
 		readonly inline sub width() -> i32 { return m_width; }
 		readonly inline sub height() -> i32 { return m_height; }
 		// Blaze's focus: the keys come to it.
@@ -171,6 +337,8 @@ namespace gui {
 		// The next widget that takes the keyboard (or the one before it), in the order they are in.
 		sub focus_next(var forward: bool) {
 			var all: std::Vector<Widget*>;
+			if (m_bar.get() != null)
+				this->focusables(m_bar.get(), all);
 			if (m_root.get() != null)
 				this->focusables(m_root.get(), all);
 			if (all.empty())
@@ -204,16 +372,22 @@ namespace gui {
 		}
 		sub request_layout() { m_layout_wanted = true; }
 		// Does the next frame draw something?
-		readonly sub needs_frame() -> bool { return m_open and (m_layout_wanted or not m_damage.is_empty()); }
+		readonly sub needs_frame() -> bool { return m_open and (m_layout_wanted or not m_damage.is_empty() or m_items_dirty or m_bar_dirty); }
 		// Lays out and draws what changed (App's loop does it after the events). Ok, or an error.
 		sub frame() -> i32 {
 			if (not m_open)
 				return std::Ok;
 			var start: u32 = std::time::millis();
+			this->update_items();
 			if (m_layout_wanted) {
 				m_layout_wanted = false;
+				var top: i32 = 0;
+				if (m_bar.get() != null) {
+					top = std::math::min(m_bar->preferred_height(), m_height);
+					m_bar->set_area(Rect.new(0, 0, m_width, top));
+				}
 				if (m_root.get() != null)
-					m_root->set_area(Rect.new(0, 0, m_width, m_height));
+					m_root->set_area(Rect.new(0, top, m_width, m_height - top));
 				this->damage(Rect.new(0, 0, m_width, m_height));
 			}
 			if (m_damage.is_empty())
@@ -228,9 +402,11 @@ namespace gui {
 			ref p = m_painter;
 			ref t = theme();
 			p.begin(*target).clip(r.x, r.y, r.w, r.h).blend(false);
-			p.fill_rect(0, 0, m_width, m_height, t.window_background);
+			p.fill_rect(0, 0, m_width, m_height, m_is_popup ? 0u : t.window_background);		// (a popup's corners: clear)
 			if (m_root.get() != null)
 				this->draw_widget(m_root.get(), p, r, 0, 0);
+			if (m_bar.get() != null)
+				this->draw_widget(m_bar.get(), p, r, 0, 0);
 			var result: i32 = std::Ok;
 			if (m_offscreen)
 				result = p.wait();
@@ -257,6 +433,31 @@ namespace gui {
 		// ---- Events ----
 		// A Blaze event for this window (App gives them).
 		sub handle(var e: const ref blaze::Event) {
+			// A modal dialog of its takes the keys and the mouse (Blaze gives them to it already).
+			if (this->is_blocked() and (e.kind == blaze::EventKinds.Key or e.kind == blaze::EventKinds.Mouse or e.kind == blaze::EventKinds.Enter))
+				return;
+			if (e.kind == blaze::EventKinds.PopupDone) {
+				if (m_on_close.is_set())
+					m_on_close.call();
+				else
+					this->close();
+				return;
+			}
+			if (e.kind == blaze::EventKinds.TitleClick) {
+				this->title_clicked(e.code);
+				return;
+			}
+			if (e.kind == blaze::EventKinds.TitleSearch) {
+				m_search = e.text;
+				m_search_action = e.input;
+				m_title_id = e.code;
+				m_on_search.call();
+				return;
+			}
+			if (e.kind == blaze::EventKinds.TitleShown) {
+				this->set_items_shown(e.focused);
+				return;
+			}
 			if (e.kind == blaze::EventKinds.Configure) {
 				if (cast<i32>(e.width) != m_width or cast<i32>(e.height) != m_height) {
 					m_width = cast<i32>(e.width);
@@ -287,6 +488,7 @@ namespace gui {
 					this->set_hover(null);
 				m_mouse_x = -1;
 				m_mouse_y = -1;
+				this->tooltip_hover(null);
 			}
 			else if (e.kind == blaze::EventKinds.Menu) {
 				m_menu_id = e.code;
@@ -294,6 +496,16 @@ namespace gui {
 			}
 		}
 		priv sub key_event(var e: const ref blaze::Event) {
+			if (e.input == std::InputKinds.KeyPressed)
+				this->tooltip_done();
+			// A popup of its (a menu, a list) has the keys: the top one.
+			for (var i: u32 = m_popups.size(); i > 0; i--) {
+				var p: Window* = m_popups[i - 1];
+				if ((p->m_popup_flags & blaze::PopupFlags.Tooltip) == 0) {
+					p->key_event(e);
+					return;
+				}
+			}
 			if (e.input == std::InputKinds.Text) {
 				if (m_focus != null and m_focus->is_enabled())
 					m_focus->on_text(e.code);
@@ -311,6 +523,16 @@ namespace gui {
 			if (k.code == std::data::KeyCodes.Tab and not k.ctrl() and not k.alt()) {
 				this->focus_next(not k.shift());
 				return;
+			}
+			// Shift+F10: the context menu of what has the keyboard, at its bottom left.
+			if (k.code == std::data::KeyCodes.F10 and k.shift()) {
+				for (var c: Widget* = m_focus; c != null; c = c->m_parent) {
+					var menu: Menu* = c->context_menu();
+					if (menu != null and menu->count() > 0) {
+						this->show_menu(*menu, m_focus->m_area.x, m_focus->m_area.y + m_focus->m_area.h);
+						return;
+					}
+				}
 			}
 			if (k.is_enter() and m_default != null and m_default->is_shown() and m_default->is_enabled()) {
 				m_default->activated();
@@ -331,6 +553,7 @@ namespace gui {
 			m.clicks = 1;
 			if (e.input == std::InputKinds.MousePressed) {
 				m_focus_visible = false;
+				this->tooltip_done();
 				var target: Widget* = this->find(e.x, e.y);
 				var now: u32 = std::time::millis();
 				if (target == m_click_widget and now - m_click_at <= DoubleClickMs
@@ -347,6 +570,16 @@ namespace gui {
 					if (f->can_focus() and f->is_enabled()) {
 						this->set_focus(f);
 						break;
+					}
+				}
+				// The right button: the context menu of the widget, or of the first of its parents that has one.
+				if (e.code == std::MouseButtons.Right) {
+					for (var c: Widget* = target; c != null; c = c->m_parent) {
+						var menu: Menu* = c->is_enabled() ? c->context_menu() : null;
+						if (menu != null and menu->count() > 0) {
+							this->show_menu(*menu, e.x, e.y);
+							return;
+						}
 					}
 				}
 				m.kind = MouseKinds.Pressed;
@@ -419,6 +652,7 @@ namespace gui {
 				return;
 			var old: Widget* = m_hover;
 			m_hover = w;
+			this->tooltip_hover(w);
 			if (old != null)
 				old->on_hover(false);
 			if (w != null)
@@ -426,6 +660,11 @@ namespace gui {
 		}
 		// The widget under x, y (the deepest; null: none).
 		sub find(var x: i32, var y: i32) -> Widget* {
+			if (m_bar.get() != null) {
+				var b: Widget* = this->find_in(m_bar.get(), x, y);
+				if (b != null)
+					return b;
+			}
 			if (m_root.get() == null)
 				return null;
 			return this->find_in(m_root.get(), x, y);
@@ -480,9 +719,359 @@ namespace gui {
 		}
 		readonly inline sub last_tick() -> u32 { return m_last_tick; }
 
+		// ---- The title bar's items ----
+		// Buttons and toggles in its title bar (after a space: on the right), a search box on the right.
+		// Maximized, Blaze puts the buttons in the menu of the program's name in the top bar and the search
+		// box in the top bar; with set_toolbar_when_maximized(true), or a Blaze before 0.5.0 (or a
+		// TestHost's window), the window shows them itself in a toolbar at its top. on_title_item: one was
+		// clicked (title_item_id()); on_search: the search box changed (search_text(), search_action()).
+		sub add_title_button(var id: u32, var icon: const ref std::String, var tooltip: const ref std::String) {
+			this->push_item(id, blaze::TitleItemKinds.Button, 0, 0, icon, tooltip);
+		}
+		sub add_title_toggle(var id: u32, var icon: const ref std::String, var tooltip: const ref std::String, var checked: bool) {
+			this->push_item(id, blaze::TitleItemKinds.Toggle, checked ? blaze::TitleItemStates.Checked : 0, 0, icon, tooltip);
+		}
+		sub add_title_separator() {
+			var none: std::String;
+			this->push_item(0, blaze::TitleItemKinds.Separator, 0, 0, none, none);
+		}
+		// What follows goes to the right.
+		sub add_title_space() {
+			var none: std::String;
+			this->push_item(0, blaze::TitleItemKinds.Space, 0, 0, none, none);
+		}
+		// The search box (one; width 0: Blaze's, 180), with its id for on_search.
+		sub set_title_search(var id: u32, var placeholder: const ref std::String, var width: u32) {
+			var none: std::String;
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (m_items[i].kind == blaze::TitleItemKinds.Search) {
+					m_items.erase(i);
+					break;
+				}
+			}
+			this->push_item(id, blaze::TitleItemKinds.Search, 0, width, none, placeholder);
+		}
+		sub clear_title_items() {
+			m_items.clear();
+			this->items_changed();
+		}
+		readonly inline sub title_item_count() -> u32 { return m_items.size(); }
+		sub set_title_checked(var id: u32, var on: bool) { this->set_item_state(id, blaze::TitleItemStates.Checked, on); }
+		sub set_title_enabled(var id: u32, var on: bool) { this->set_item_state(id, blaze::TitleItemStates.Disabled, not on); }
+		readonly sub title_checked(var id: u32) -> bool {
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i].id == id and m_items[i].kind != blaze::TitleItemKinds.Search)
+					return (m_items[i].state & blaze::TitleItemStates.Checked) != 0;
+			return false;
+		}
+		// The title isn't shown in the title bar (the items have its place).
+		sub set_title_hidden(var hidden: bool) { this->set_items_flag(blaze::TitleFlags.HideTitle, hidden); }
+		// Maximized, the items are in a toolbar of the window's (not in the top bar).
+		sub set_toolbar_when_maximized(var on: bool) { this->set_items_flag(blaze::TitleFlags.ToolbarWhenMaximized, on); }
+		template(T) { sub on_title_item(var target: ref T, var handler: sub(ref T)) { m_on_title_item.set(target, handler); } }
+		template(T) { sub on_title_item(var target: ref T, var handler: sub(T*)) { m_on_title_item.set(target, handler); } }
+		template(T) { sub on_search(var target: ref T, var handler: sub(ref T)) { m_on_search.set(target, handler); } }
+		template(T) { sub on_search(var target: ref T, var handler: sub(T*)) { m_on_search.set(target, handler); } }
+		// The item on_title_item's (or on_search's) handler is for.
+		readonly inline sub title_item_id() -> u32 { return m_title_id; }
+		readonly inline sub search_text() -> const ref std::String { return m_search; }
+		// blaze::SearchActions: Changed (typed), Enter, Cleared (Esc).
+		readonly inline sub search_action() -> u32 { return m_search_action; }
+		sub set_search_text(var text: const ref std::String) {
+			m_search = text;
+			if (not m_offscreen and m_open)
+				m_blaze.set_title_search(text);
+			if (m_bar.get() != null)
+				__internal::set_bar_search(*m_bar.get(), text);
+		}
+		// Does Blaze show them (false: the window's toolbar does)?
+		readonly inline sub title_items_shown() -> bool { return m_items_shown; }
+		// The window's toolbar with them (null: Blaze shows them, or there are none).
+		inline sub title_toolbar() -> Widget* { return m_bar.get(); }
+		readonly inline sub __items() -> const ref std::Vector<blaze::TitleItem> { return m_items; }
+		// (the toolbar's: a button clicked, the search box typed in)
+		sub __bar_clicked(var id: u32) { this->title_clicked(id); }
+		sub __bar_search(var text: const ref std::String, var action: u32) {
+			m_search = text;
+			m_search_action = action;
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i].kind == blaze::TitleItemKinds.Search)
+					m_title_id = m_items[i].id;
+			m_on_search.call();
+		}
+		priv sub push_item(var id: u32, var kind: u32, var state: u32, var width: u32, var icon: const ref std::String, var label: const ref std::String) {
+			if (m_items.size() >= blaze::MaxTitleItems)
+				return;
+			var it: blaze::TitleItem;
+			it.id = id;
+			it.kind = kind;
+			it.state = state;
+			it.width = width;
+			it.icon = icon;
+			it.label = label;
+			m_items.push(it);
+			this->items_changed();
+		}
+		priv sub set_item_state(var id: u32, var bit: u32, var on: bool) {
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (m_items[i].id != id or m_items[i].kind == blaze::TitleItemKinds.Separator or m_items[i].kind == blaze::TitleItemKinds.Space)
+					continue;
+				var state: u32 = on ? (m_items[i].state | bit) : (m_items[i].state & ~bit);
+				if (state != m_items[i].state) {
+					m_items[i].state = state;
+					this->items_changed();
+				}
+			}
+		}
+		priv sub set_items_flag(var bit: u32, var on: bool) {
+			var flags: u32 = on ? (m_items_flags | bit) : (m_items_flags & ~bit);
+			if (flags != m_items_flags) {
+				m_items_flags = flags;
+				this->items_changed();
+			}
+		}
+		priv sub items_changed() {
+			m_items_dirty = true;
+			m_bar_dirty = true;
+		}
+		priv sub title_clicked(var id: u32) {
+			// (a toggle: down or up at each click)
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (m_items[i].id == id and m_items[i].kind == blaze::TitleItemKinds.Toggle) {
+					m_items[i].state ^= blaze::TitleItemStates.Checked;
+					this->items_changed();
+				}
+			}
+			m_title_id = id;
+			m_on_title_item.call();
+		}
+		priv sub set_items_shown(var shown: bool) {
+			if (shown == m_items_shown)
+				return;
+			m_items_shown = shown;
+			m_bar_dirty = true;
+		}
+		// The items to Blaze, and the window's toolbar made (or taken away) as needed: before a frame.
+		priv sub update_items() {
+			if (m_items_dirty) {
+				m_items_dirty = false;
+				var sent: bool = not m_offscreen and m_open and m_blaze.set_title_items(m_items_flags, m_items);
+				if (not sent)
+					m_items_shown = false;
+				else if (m_items_shown == false and m_bar.get() == null)
+					m_items_shown = true;			// (TitleShown says otherwise when it's so)
+			}
+			if (not m_bar_dirty)
+				return;
+			m_bar_dirty = false;
+			var want: bool = not m_items.empty() and not m_items_shown;
+			if (m_bar.get() != null)
+				this->forget_tree(m_bar.get());
+			if (want) {
+				m_bar = __internal::make_title_bar(*this);
+				if (m_bar.get() != null)
+					m_bar->m_host = this;
+			}
+			else
+				m_bar.reset();
+			this->request_layout();
+			this->damage_all();
+		}
+		// Nothing points to w or what is in it any more (a toolbar replaced).
+		priv sub forget_tree(var w: Widget*) {
+			this->forget(w);
+			for (var i: u32 = 0; i < w->child_count(); i++)
+				this->forget_tree(w->child(i));
+		}
+
+		// ---- Tooltips ----
+		// Its tooltip's popup, if the mouse rested on a widget with one long enough (App's loop; now:
+		// std::time::millis(), or a TestHost's time).
+		sub poll(var now: u32) {
+			if (m_tip_due == 0 or cast<i32>(now - m_tip_due) < 0)
+				return;
+			m_tip_due = 0;
+			if (m_tip_widget != null and m_tip_widget == m_hover and not m_tip_done and m_grab == null and m_popups.empty())
+				this->show_tooltip(m_tip_widget);
+		}
+		// Milliseconds until poll() has something to do (-1: nothing waits).
+		readonly sub poll_in(var now: u32) -> i32 {
+			if (m_tip_due == 0)
+				return -1;
+			var left: i32 = cast<i32>(m_tip_due - now);
+			return left < 0 ? 0 : left;
+		}
+		// The tooltip shown (null: none).
+		inline sub tooltip_window() -> Window* { return m_tip; }
+		sub hide_tooltip() {
+			if (m_tip != null) {
+				var t: Window* = m_tip;
+				m_tip = null;
+				t->close();
+			}
+		}
+		priv sub show_tooltip(var w: Widget*) {
+			this->hide_tooltip();
+			if (m_mouse_x < 0)
+				return;
+			m_tip = __internal::open_tooltip(*this, w->tooltip(), m_mouse_x, m_mouse_y);
+		}
+		// The widget under the mouse changed: its tooltip waits (the one shown goes).
+		priv sub tooltip_hover(var w: Widget*) {
+			var with_tip: Widget* = w;
+			while (with_tip != null and with_tip->tooltip().empty())
+				with_tip = with_tip->m_parent;
+			if (with_tip == m_tip_widget and with_tip != null)
+				return;
+			this->hide_tooltip();
+			m_tip_widget = with_tip;
+			m_tip_done = false;
+			m_tip_due = 0;
+			if (with_tip != null and not m_is_popup) {
+				m_tip_due = std::time::millis() + TooltipMs;
+				if (m_tip_due == 0)
+					m_tip_due = 1;
+			}
+		}
+		// A press, a key: the tooltip goes, and doesn't come again on that widget.
+		priv sub tooltip_done() {
+			this->hide_tooltip();
+			m_tip_done = true;
+			m_tip_due = 0;
+		}
+		// (TestHost: its time for the tooltip)
+		sub __tooltip_due() -> u32 { return m_tip_due; }
+		sub __set_tooltip_due(var due: u32) { m_tip_due = due; }
+
+		// ---- For TestHost ----
+		// An input event at x, y of this window (offscreen) as Blaze gives it: to its modal dialog (at
+		// the same x, y of the dialog), to a popup under it (a press outside them closes them), or to it.
+		sub deliver(var e: const ref blaze::Event) {
+			var modal: Window* = this->modal_dialog();
+			if (modal != null) {
+				modal->deliver(e);
+				return;
+			}
+			if (e.kind == blaze::EventKinds.Mouse) {
+				if (m_test_grab != null) {
+					var g: Window* = m_test_grab;
+					if (e.input == std::InputKinds.MouseReleased)
+						m_test_grab = null;
+					if (g->is_open() and this->has_popup(g)) {
+						var moved: blaze::Event = e;
+						moved.x = e.x - g->absolute_x();
+						moved.y = e.y - g->absolute_y();
+						g->handle(moved);
+						return;
+					}
+				}
+				if (this->grabbing_popups()) {
+					var p: Window* = this->popup_at(e.x, e.y);
+					if (p != null) {
+						var moved: blaze::Event = e;
+						moved.x = e.x - p->absolute_x();
+						moved.y = e.y - p->absolute_y();
+						if (e.input == std::InputKinds.MousePressed)
+							m_test_grab = p;
+						p->handle(moved);
+					}
+					else if (e.input == std::InputKinds.MousePressed) {
+						var done: blaze::Event;
+						done.kind = blaze::EventKinds.PopupDone;
+						this->dismiss_all(done);
+					}
+					return;
+				}
+			}
+			this->handle(e);
+		}
+		// (deliver(): where a popup is in the top window)
+		readonly sub absolute_x() -> i32 { return m_is_popup and m_owner != null ? m_owner->absolute_x() + m_x : 0; }
+		readonly sub absolute_y() -> i32 { return m_is_popup and m_owner != null ? m_owner->absolute_y() + m_y : 0; }
+		priv sub grabbing_popups() -> bool {
+			for (var i: u32 = 0; i < m_popups.size(); i++)
+				if ((m_popups[i]->m_popup_flags & blaze::PopupFlags.Tooltip) == 0)
+					return true;
+			return false;
+		}
+		priv sub has_popup(var p: Window*) -> bool {
+			for (var i: u32 = 0; i < m_popups.size(); i++)
+				if (m_popups[i] == p or m_popups[i]->has_popup(p))
+					return true;
+			return false;
+		}
+		// The top popup at x, y of the top window (a popup's popups first).
+		priv sub popup_at(var x: i32, var y: i32) -> Window* {
+			var i: u32 = m_popups.size();
+			while (i > 0) {
+				i--;
+				var p: Window* = m_popups[i];
+				if ((p->m_popup_flags & blaze::PopupFlags.Tooltip) != 0)
+					continue;
+				var deeper: Window* = p->popup_at(x, y);
+				if (deeper != null)
+					return deeper;
+				var px: i32 = p->absolute_x();
+				var py: i32 = p->absolute_y();
+				if (x >= px and y >= py and x < px + p->m_width and y < py + p->m_height)
+					return p;
+			}
+			return null;
+		}
+		priv sub dismiss_all(var done: const ref blaze::Event) {
+			var i: u32 = m_popups.size();
+			while (i > 0) {
+				i--;
+				if (i < m_popups.size() and (m_popups[i]->m_popup_flags & blaze::PopupFlags.Tooltip) == 0)
+					m_popups[i]->handle(done);
+			}
+		}
+		// A popup placed as Blaze places them, within the top window (offscreen).
+		priv sub place_offscreen(var owner: ref Window, var ax: i32, var ay: i32, var aw: i32, var ah: i32, var flags: u32) {
+			var top: Window* = &owner;
+			while (top->m_is_popup and top->m_owner != null)
+				top = top->m_owner;
+			var ox: i32 = owner.absolute_x();
+			var oy: i32 = owner.absolute_y();
+			var sx: i32 = ox + ax;
+			var sy: i32 = oy + ay;
+			var right: i32 = top->m_width;
+			var bottom: i32 = top->m_height;
+			var x: i32 = sx;
+			var y: i32 = sy + ah;
+			if ((flags & blaze::PopupFlags.Beside) != 0) {
+				x = sx + aw;
+				y = sy;
+				if (x + m_width > right and sx - m_width >= 0)
+					x = sx - m_width;
+				if (y + m_height > bottom)
+					y = bottom - m_height;
+			}
+			else if (y + m_height > bottom and sy - m_height >= 0)
+				y = sy - m_height;
+			x = std::math::max(0, std::math::min(x, right - m_width));
+			y = std::math::max(0, std::math::min(y, bottom - m_height));
+			m_x = x - ox;
+			m_y = y - oy;
+		}
+		// The popups and dialogs it owns drawn too (TestHost's frame()).
+		sub __frame_all() -> i32 {
+			var r: i32 = this->frame();
+			for (var i: u32 = 0; i < m_popups.size(); i++)
+				m_popups[i]->__frame_all();
+			for (var i: u32 = 0; i < m_dialogs.size(); i++)
+				m_dialogs[i]->__frame_all();
+			return r;
+		}
+
 		// ---- For the widgets ----
 		// A widget goes away: nothing points to it any more.
 		priv sub forget(var w: Widget*) {
+			if (m_tip_widget == w) {
+				m_tip_widget = null;
+				m_tip_due = 0;
+				this->hide_tooltip();
+			}
 			if (m_focus == w) m_focus = null;
 			if (m_hover == w) m_hover = null;
 			if (m_grab == w) m_grab = null;
@@ -508,6 +1097,25 @@ namespace gui {
 				}
 			}
 		}
+		// A popup or dialog of its closed: not in its lists any more.
+		priv sub unlink(var w: Window*) {
+			for (var i: u32 = 0; i < m_popups.size(); i++) {
+				if (m_popups[i] == w) {
+					m_popups.erase(i);
+					break;
+				}
+			}
+			for (var i: u32 = 0; i < m_dialogs.size(); i++) {
+				if (m_dialogs[i] == w) {
+					m_dialogs.erase(i);
+					break;
+				}
+			}
+			if (m_test_grab == w)
+				m_test_grab = null;
+			if (m_tip == w)
+				m_tip = null;
+		}
 		priv sub forget_all() {
 			m_focus = null;
 			m_hover = null;
@@ -516,6 +1124,8 @@ namespace gui {
 			m_default = null;
 			m_cancel = null;
 			m_animated.clear();
+			m_tip_widget = null;
+			m_tip_due = 0;
 		}
 	};
 }

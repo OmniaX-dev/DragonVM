@@ -8,7 +8,7 @@
 //     host.frame();
 //     host.click(100, 50);                        // counter.n is 1
 //     var c: u32 = host.pixel(100, 50);
-#include(tabs.ds)
+#include(dialog.ds)
 
 namespace gui {
 	class TestHost {
@@ -39,26 +39,58 @@ namespace gui {
 			if (this->window.is_open())
 				__internal::theme_changed(this->window);
 		}
-		// Lays out and draws what changed; Ok, or an error.
-		sub frame() -> i32 { return this->window.frame(); }
+		// Lays out and draws what changed (its popups and dialogs too); Ok, or an error.
+		sub frame() -> i32 {
+			this->window.reap();
+			return this->window.__frame_all();
+		}
+		// Where the input goes: the window's modal dialog (the top one), else the window. The mouse's
+		// x, y are in it (a popup's: in the window; a dialog's: in the dialog).
+		sub top() -> ref Window {
+			var w: Window* = &this->window;
+			while (w->modal_dialog() != null)
+				w = w->modal_dialog();
+			return *w;
+		}
+		// The top popup open (over the window or its dialog; not a tooltip; null: none), a menu's
+		// submenu first.
+		sub popup() -> Window* {
+			var w: Window* = &this->top();
+			var p: Window* = null;
+			while (w->popup_count() > 0) {
+				var last: Window* = null;
+				for (var i: u32 = w->popup_count(); i > 0; i--) {
+					var c: Window* = w->popup(i - 1);
+					if (c->is_tooltip())
+						continue;
+					last = c;
+					break;
+				}
+				if (last == null)
+					break;
+				p = last;
+				w = last;
+			}
+			return p;
+		}
 		// The pixel drawn at x, y (after frame()).
 		readonly sub pixel(var x: i32, var y: i32) -> u32 { return this->window.m_surface.get_pixel(x, y); }
 
 		sub move(var x: i32, var y: i32, var buttons: u32 = 0) {
 			var e: blaze::Event = this->mouse(std::InputKinds.MouseMoved, x, y);
 			e.code = buttons;
-			this->window.handle(e);
+			this->window.deliver(e);
 		}
 		sub press(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0) {
 			var e: blaze::Event = this->mouse(std::InputKinds.MousePressed, x, y);
 			e.code = button;
 			e.modifiers = modifiers;
-			this->window.handle(e);
+			this->window.deliver(e);
 		}
 		sub release(var x: i32, var y: i32, var button: u32 = 1) {
 			var e: blaze::Event = this->mouse(std::InputKinds.MouseReleased, x, y);
 			e.code = button;
-			this->window.handle(e);
+			this->window.deliver(e);
 		}
 		// Moved there, pressed and released (clicks a second time in a row soon after: a double click).
 		sub click(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0) {
@@ -77,7 +109,7 @@ namespace gui {
 		sub wheel(var x: i32, var y: i32, var steps: i32) {
 			var e: blaze::Event = this->mouse(std::InputKinds.MouseWheel, x, y);
 			e.code = steps >= 0 ? cast<u32>(steps) : cast<u32>(steps + 0x10000);
-			this->window.handle(e);
+			this->window.deliver(e);
 		}
 		// A key pressed (std::data::KeyCodes; modifiers: std::KeyModifiers).
 		sub key(var code: u32, var modifiers: u32 = 0) {
@@ -87,7 +119,7 @@ namespace gui {
 			e.input = std::InputKinds.KeyPressed;
 			e.code = code;
 			e.modifiers = modifiers;
-			this->window.handle(e);
+			this->window.deliver(e);
 		}
 		// The characters of text typed (Text events; a '\n': Enter pressed).
 		sub type(var text: const ref std::String) {
@@ -100,11 +132,16 @@ namespace gui {
 				e.kind = blaze::EventKinds.Key;
 				e.input = std::InputKinds.Text;
 				e.code = cast<u32>(text[i]);
-				this->window.handle(e);
+				this->window.deliver(e);
 			}
 		}
-		// The animated widgets' tick(), as if ms had passed.
-		sub advance(var ms: u32) { this->window.tick(this->window.last_tick() + ms); }
+		// The animated widgets' tick(), as if ms had passed; a tooltip waiting that long shows.
+		sub advance(var ms: u32) {
+			this->window.tick(this->window.last_tick() + ms);
+			var due: u32 = this->window.__tooltip_due();
+			if (due != 0 and ms >= TooltipMs)
+				this->window.poll(due);
+		}
 		// The window as if Blaze made it width x height.
 		sub resize(var width: u32, var height: u32) {
 			var e: blaze::Event;

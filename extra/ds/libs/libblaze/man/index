@@ -14,6 +14,15 @@ e	blaze::MaxMenuItems	blaze-protocol.man	blaze::MaxMenuItems	library	A menu's it
 e	blaze::MaxTrayItems	blaze-protocol.man	blaze::MaxTrayItems	library	A client's tray items, 4 at most
 e	blaze::MaxLaunchText	blaze-protocol.man	blaze::MaxLaunchText	library	A Launch's texts, 255 bytes at most
 e	blaze::MaxLaunchArgs	blaze-protocol.man	blaze::MaxLaunchArgs	library	A Launch's arguments, 16 at most
+e	blaze::MaxTitleItems	blaze-protocol.man	blaze::MaxTitleItems	library	A window's title bar items, 12 at most
+e	blaze::MaxItemText	blaze-protocol.man	blaze::MaxItemText	library	A title bar item's texts, 31 bytes at most
+e	blaze::MaxSearchText	blaze-protocol.man	blaze::MaxSearchText	library	The search box's text, 63 bytes at most
+e	blaze::Features	blaze-protocol.man	blaze::Features	library	What a compositor can do besides version 2's requests
+e	blaze::PopupFlags	blaze-protocol.man	blaze::PopupFlags	library	How a popup is placed
+e	blaze::TitleFlags	blaze-protocol.man	blaze::TitleFlags	library	How the title bar items are shown
+e	blaze::TitleItemKinds	blaze-protocol.man	blaze::TitleItemKinds	library	A title bar item
+e	blaze::TitleItemStates	blaze-protocol.man	blaze::TitleItemStates	library	A title bar item's state
+e	blaze::SearchActions	blaze-protocol.man	blaze::SearchActions	library	What happened in the search box
 e	blaze::Message	blaze-protocol.man	blaze::Message	library	A channel message being written
 e	blaze::Message::begin	blaze-protocol.man	blaze::Message::begin	library	A record of a kind
 e	blaze::Message::word	blaze-protocol.man	blaze::Message::word	library	A word of the record
@@ -49,6 +58,8 @@ e	blaze::Connection::pending	libblaze.man	blaze::Connection::pending	library	Whe
 e	blaze::Connection::screen_width	libblaze.man	blaze::Connection::screen_width	library	The screen's size
 e	blaze::Connection::screen_height	libblaze.man	blaze::Connection::screen_height	library	The screen's height
 e	blaze::Connection::theme_name	libblaze.man	blaze::Connection::theme_name	library	The theme Blaze draws with
+e	blaze::Connection::features	libblaze.man	blaze::Connection::features	library	What this Blaze can do besides version 2's requests
+e	blaze::Connection::has	libblaze.man	blaze::Connection::has	library	Can this Blaze do that?
 e	blaze::Window	libblaze.man	blaze::Window	library	A window on the desktop
 e	blaze::Window::create	libblaze.man	blaze::Window::create	library	A new window
 e	blaze::Window::destroy	libblaze.man	blaze::Window::destroy	library	The window gone
@@ -63,6 +74,14 @@ e	blaze::Window::id	libblaze.man	blaze::Window::id	library	Its number, in events
 e	blaze::Window::set_title	libblaze.man	blaze::Window::set_title	library	Another title
 e	blaze::Window::set_state	libblaze.man	blaze::Window::set_state	library	Maximized, minimized or normal
 e	blaze::WindowFlags	libblaze.man	blaze::WindowFlags	library	How a window is
+e	blaze::Window::create_popup	libblaze.man	blaze::Window::create_popup	library	A popup of another window
+e	blaze::Window::x	libblaze.man	blaze::Window::x	library	Where a popup is in its parent
+e	blaze::Window::y	libblaze.man	blaze::Window::y	library	Where a popup is in its parent, down
+e	blaze::Window::dismissed	libblaze.man	blaze::Window::dismissed	library	Did Blaze end the popup?
+e	blaze::Window::set_parent	libblaze.man	blaze::Window::set_parent	library	A dialog of another window
+e	blaze::Window::set_title_items	libblaze.man	blaze::Window::set_title_items	library	Its title bar's items
+e	blaze::Window::set_title_search	libblaze.man	blaze::Window::set_title_search	library	The title bar's search box's text
+e	blaze::TitleItem	libblaze.man	blaze::TitleItem	library	A title bar item
 e	blaze::WindowStates	libblaze.man	blaze::WindowStates	library	Normal, maximized, minimized
 e	blaze::Event	libblaze.man	blaze::Event	library	What happened to a window
 e	blaze::EventKinds	libblaze.man	blaze::EventKinds	library	The events

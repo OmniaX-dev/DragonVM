@@ -45,6 +45,19 @@ struct TrayEntry {
 	priv sub new(var o: const ref TrayEntry) { }
 };
 
+// A title bar's item, as a client sent it (TitleItem), and where it is in the title bar.
+struct TitleEntry {
+	var id: u32 = 0;
+	var kind: u32 = 0;					// blaze::TitleItemKinds
+	var state: u32 = 0;					// blaze::TitleItemStates
+	var width: i32 = 0;
+	var icon: std::String;
+	var label: std::String;
+	var x: i32 = 0;						// from the title bar's left (layout_items)
+	var w: i32 = 0;
+	var right: bool = false;			// on the right side (after a Space, or the search box)
+};
+
 // A connected program.
 struct Client {
 	var fd: i32 = -1;
@@ -93,6 +106,20 @@ struct Win {
 	var want_w: i32 = 0;				// a resize waiting for the client to catch up
 	var want_h: i32 = 0;
 	var menu: Menus;					// its menu bar
+	// Popups and dialogs
+	var parent: u32 = 0;				// a popup's or a dialog's parent (a serial; 0: none)
+	var modal: bool = false;			// a dialog its parent gets no input while it's shown
+	var is_popup: bool = false;
+	var popup_flags: u32 = 0;			// blaze::PopupFlags
+	var dismissed: bool = false;		// a popup blaze closed (PopupDone): hidden until it's destroyed
+	var centered: bool = false;			// a dialog put in its parent's middle (when it was first shown)
+	var parent_hidden: bool = false;	// a dialog whose parent is minimized: hidden with it
+	// The title bar's items
+	var items: std::Vector<TitleEntry>;
+	var items_flags: u32 = 0;			// blaze::TitleFlags
+	var items_coming: u32 = 0;			// TitleItem records still to come
+	var search: std::String;			// the search box's text
+	var items_shown: i32 = -1;			// the last TitleShown sent (-1: none yet)
 
 	sub new() { }
 	priv sub new(var o: const ref Win) { }
@@ -104,7 +131,15 @@ struct Win {
 	}
 	readonly inline sub decorated() -> bool { return (this->flags & blaze::WindowFlags.NoDecorations) == 0; }
 	readonly inline sub resizable() -> bool { return (this->flags & blaze::WindowFlags.Resizable) != 0; }
-	readonly inline sub visible() -> bool { return this->mapped and this->state != blaze::WindowStates.Minimized; }
+	readonly inline sub visible() -> bool { return this->mapped and this->state != blaze::WindowStates.Minimized and not this->dismissed and not this->parent_hidden; }
+	// A window of the desktop's: not a popup (the dock, Alt+Tab, the focus know only these).
+	readonly inline sub normal() -> bool { return not this->is_popup; }
+	readonly inline sub is_dialog() -> bool { return (this->flags & blaze::WindowFlags.Dialog) != 0 or this->parent != 0; }
+	readonly inline sub has_items() -> bool { return not this->items.empty(); }
+	// Its title bar's height: taller with items.
+	readonly inline sub title_h() -> i32 { return this->has_items() ? g_theme.toolbar_height : g_theme.title_height; }
+	// Has it that button (0 close, 1 minimize, 2 zoom)? A dialog has only the close button.
+	readonly inline sub has_button(var b: i32) -> bool { return b == 0 or (this->flags & blaze::WindowFlags.Dialog) == 0; }
 	// Maximized, with its buttons in the bar (blaze.cfg's bar_buttons): no title bar, no border.
 	readonly inline sub in_bar() -> bool {
 		return g_bar_buttons != BAR_BUTTONS_NEVER and this->state == blaze::WindowStates.Maximized and this->decorated();
@@ -115,7 +150,7 @@ struct Win {
 	readonly sub frame() -> Rect {
 		if (not this->framed())
 			return rect(this->x, this->y, this->w, this->h);
-		return rect(this->x - 1, this->y - g_theme.title_height - 1, this->w + 2, this->h + g_theme.title_height + 2);
+		return rect(this->x - 1, this->y - this->title_h() - 1, this->w + 2, this->h + this->title_h() + 2);
 	}
 	// And its shadow: what drawing it again covers.
 	readonly sub extent() -> Rect {
@@ -123,21 +158,23 @@ struct Win {
 		if (this->state == blaze::WindowStates.Maximized)
 			return f;							// (no shadow)
 		var s: i32 = g_theme.shadow_size;
+		if (this->is_popup)
+			s = (this->popup_flags & blaze::PopupFlags.Tooltip) != 0 ? 6 : 12;
 		return rect(f.x - s, f.y - s + 4, f.w + 2 * s, f.h + 2 * s);
 	}
 	readonly sub title_bar() -> Rect {
 		var f: Rect = this->frame();
-		return rect(f.x, f.y, f.w, g_theme.title_height + 1);
+		return rect(f.x, f.y, f.w, this->title_h() + 1);
 	}
 	// The buttons: 0 close, 1 minimize, 2 zoom.
 	readonly sub button(var which: i32) -> Rect {
 		var f: Rect = this->frame();
 		var size: i32 = g_theme.button_size;
-		return rect(f.x + g_theme.button_left + which * (size + g_theme.button_gap), f.y + (g_theme.title_height - size) / 2 + 1, size, size);
+		return rect(f.x + g_theme.button_left + which * (size + g_theme.button_gap), f.y + (this->title_h() - size) / 2 + 1, size, size);
 	}
 	readonly sub buttons() -> Rect {
 		var a: Rect = this->button(0);
-		var c: Rect = this->button(2);
+		var c: Rect = this->button(this->has_button(2) ? 2 : 0);
 		return rect(a.x - 2, a.y - 2, c.x + c.w - a.x + 4, a.h + 4);
 	}
 };

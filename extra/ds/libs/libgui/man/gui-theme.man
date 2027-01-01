@@ -21,7 +21,8 @@ A theme file has one name and value a line: a color (`#RRGGBB`, or `#AARRGGBB` w
 | `selection`, `selection_text` | behind selected text; a checked flat button |
 | `track`, `thumb`, `thumb_hover`, `progress` | sliders, scroll bars, progress bars |
 | `separator`, `panel`, `panel_border` | lines; panels, a tab strip |
-| `menu_*`, `tooltip_*`, `shadow` | Blaze's, the same for libgui's |
+| `warning`, `error` | a MessageBox's signs ([[gui-dialogs]]) |
+| `menu_*`, `tooltip_*`, `shadow` | Blaze's, the same for libgui's menus, lists and tooltips ([[gui-menus]]) |
 | `control_height`, `control_radius`, `field_radius` | a button's height; their corners |
 | `padding`, `spacing` | inside a Panel; between a Box's widgets |
 | `font_size`, `scroll_bar_width`, `check_size` | Inter's size; a scroll bar; a check box's box |

@@ -1,0 +1,670 @@
+name: gui-menus
+section: library
+summary: libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
+see: libgui, gui-widgets, gui-dialogs, gui-titlebar, blaze-protocol
+---
+
+# Popups
+
+A popup is a window of another window's with no title bar, over every window, next to a place of its owner (below it, or beside it: a submenu), kept on the screen; Blaze closes it at a click outside it. libgui shows menus, a ComboBox's list and tooltips in popups (Blaze 0.5.0's CreatePopup, [[blaze-protocol]]). While a menu is open the keys go to it.
+
+```ds
+struct Editor {
+    var text: gui::TextEdit* = null;
+    var menu: gui::Menu* = null;
+};
+sub chosen(var e: ref Editor) {
+    if (e.menu->chosen() == 1) ...                     // Open
+}
+...
+ref canvas = col.add(std::new<gui::Canvas>());
+ref m = canvas.set_context_menu(std::new<gui::Menu>());   // a right click on it shows it
+m.item(1, "Open", "Ctrl+O").item(2, "Save", "Ctrl+S").separator();
+m.check(3, "Wrap lines", true);
+ref more = m.submenu("Zoom");
+more.item(10, "In").item(11, "Out");
+m.on_choose(editor, chosen);                           // a choice in a submenu too
+editor.menu = &m;
+
+ref share = row.add(std::new<gui::Button>("Share"));   // a button's menu, below it
+share.set_menu(std::new<gui::Menu>()).item(20, "Copy a link").item(21, "Print...");
+
+ref kind = row.add(std::new<gui::ComboBox>());
+kind.add("Text").add("Picture").add("Sound");
+kind.set_selected(0);
+kind.on_change(form, Form::kind_changed);              // kind.selected()
+b.set_tooltip("Saves the file");                       // the mouse resting on it
+```
+
+A right click on a widget shows its context menu, or the first of its parents' that has one ([[gui::Widget::context_menu]]); Shift+F10 shows the one of the widget with the keyboard, below it. A TextEdit has its own (Undo, Redo, Cut, Copy, Paste, Delete, Select all). In a menu: Up, Down, Home, End choose, Enter or Space takes the item, Right (or the mouse resting on it) opens a submenu and Left closes it, Esc closes the menu, a letter goes to the next item that starts with it. Choosing an item closes every menu open, then the menu's `on_choose` handler runs (a check item is changed first).
+
+A ComboBox shows its list at a click, Space, Enter, Alt+Down or F4; without it Up and Down, Home and End, a letter choose. A tooltip shows when the mouse rests on a widget for [[gui::TooltipMs]] and goes when it leaves, at a key or a click (not again on that widget until the mouse leaves it).
+
+In a [[gui::TestHost]] popups are offscreen windows placed as Blaze would place them; `TestHost::popup()` is the top one.
+
+# Menu
+
+@ gui::Menu: Items to choose one of: a context menu, a button's menu, a submenu
+
+```ds
+class Menu
+```
+
+Items (an id and a text each, a shortcut shown on the right, an icon), check items, separators, submenus. A window shows it in a popup ([[gui::Window::show_menu]], a widget's context menu, a button's menu); choosing an item closes every menu open and calls the menu's `on_choose` handler, which asks `chosen()`. It must stay while it is shown (a field of the program's, a widget's).
+
+@ gui::Menu::at: Its item at index
+
+```ds
+inline sub at(var index: u32) -> ref MenuItem
+```
+
+To change it; [[gui::Menu::find]] by its id.
+
+@ gui::Menu::check: An item with a check mark
+
+```ds
+sub check(var id: u32, var text: const ref std::String, var checked: bool) -> ref Menu
+```
+
+An item with a check mark (checked, or not): a click changes it, then the handler runs.
+
+@ gui::Menu::choose: The item with that id chosen, as a click on it
+
+```ds
+sub choose(var id: u32)
+```
+
+The item with that id chosen, as a click on it does (a check item changes first): its menu's handler (a submenu's: the menu it's in).
+
+@ gui::Menu::chosen: The id of the item chosen (on_choose's)
+
+```ds
+readonly inline sub chosen() -> u32
+```
+
+@ gui::Menu::clear: No items any more
+
+```ds
+sub clear()
+```
+
+@ gui::Menu::count: How many items it has (separators too)
+
+```ds
+readonly inline sub count() -> u32
+```
+
+@ gui::Menu::find: The item with that id, here or in a submenu
+
+```ds
+sub find(var id: u32) -> MenuItem*
+```
+
+The item with that id, here or in a submenu (null: none).
+
+@ gui::Menu::is_checked: Is the item with that id checked?
+
+```ds
+sub is_checked(var id: u32) -> bool
+```
+
+@ gui::Menu::item: An item at the end; the menu given back
+
+```ds
+sub item(var id: u32, var text: const ref std::String) -> ref Menu
+sub item(var id: u32, var text: const ref std::String, var shortcut: const ref std::String) -> ref Menu
+```
+
+An item at the end; the menu given back (item(...).item(...)).
+
+@ gui::Menu::item_at: Its item at index, not to change
+
+```ds
+readonly inline sub item_at(var index: u32) -> const ref MenuItem
+```
+
+@ gui::Menu::on_choose: An item was chosen
+
+```ds
+template(T) sub on_choose(var target: ref T, var handler: sub(ref T))
+template(T) sub on_choose(var target: ref T, var handler: sub(T*))
+```
+
+An item was chosen (here or in a submenu): chosen() is its id.
+
+@ gui::Menu::separator: A line between items; the menu given back
+
+```ds
+sub separator() -> ref Menu
+```
+
+@ gui::Menu::set_checked: A check item checked or not
+
+```ds
+sub set_checked(var id: u32, var checked: bool)
+```
+
+@ gui::Menu::set_enabled: The item can be chosen, or is dim
+
+```ds
+sub set_enabled(var id: u32, var enabled: bool)
+```
+
+@ gui::Menu::set_icon: The item's icon: a name in /share/icons, or a path
+
+```ds
+sub set_icon(var id: u32, var icon: const ref std::String)
+```
+
+Shown left of its text (a check item: its mark instead, when checked).
+
+@ gui::Menu::set_text: The item's text
+
+```ds
+sub set_text(var id: u32, var text: const ref std::String)
+```
+
+@ gui::Menu::submenu: An item that opens a submenu: the submenu given back
+
+```ds
+sub submenu(var text: const ref std::String) -> ref Menu
+```
+
+An item that opens a submenu: the submenu given back (its choices run this menu's handler).
+
+@ gui::MenuItem: A menu's item
+
+```ds
+struct MenuItem {
+	var id: u32 = 0;
+	var text: std::String;
+	var shortcut: std::String;
+	var icon: std::String;				// /share/icons/<name>.qoi ("": none)
+	var separator: bool = false;
+	var checkable: bool = false;		// a check mark when checked (a click: checked or not)
+	var checked: bool = false;
+	var enabled: bool = true;
+	var submenu: std::Ptr<Menu>;
+	
+	sub new() { }
+	priv sub new(var o: const ref MenuItem) { }
+};
+```
+
+A separator has only `separator`; a submenu's item its `submenu`. Change one through [[gui::Menu::at]] or [[gui::Menu::find]] (while the menu is shown, the change is seen when it opens again).
+
+@ gui::MenuView: A menu's items in its popup
+
+```ds
+class MenuView ex Widget
+```
+
+A menu's items in its popup: the mouse and the keys choose (Up, Down, Home, End, Enter, Space; Right or a pause on it opens a submenu, Left closes it, Esc closes the menu; a letter: the next item with it). Choosing an item closes every menu open and runs the menu's handler.
+
+@ gui::MenuView::can_focus: Widget::can_focus, for a MenuView
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::MenuView::draw: Widget::draw, for a MenuView
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::MenuView::hovered: The item under the mouse or the keys (-1: none)
+
+```ds
+readonly inline sub hovered() -> i32
+```
+
+@ gui::MenuView::menu: The menu it shows
+
+```ds
+inline sub menu() -> ref Menu
+```
+
+@ gui::MenuView::on_hover: Widget::on_hover, for a MenuView
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::MenuView::on_key: Widget::on_key, for a MenuView
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::MenuView::on_mouse: Widget::on_mouse, for a MenuView
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::MenuView::on_text: Widget::on_text, for a MenuView
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+A letter: the next item whose text starts with it. Overrides [[gui::Widget::on_text]].
+
+@ gui::MenuView::preferred_height: Widget::preferred_height, for a MenuView
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::MenuView::preferred_width: Widget::preferred_width, for a MenuView
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::MenuView::set_hovered: The item the keys are on
+
+```ds
+sub set_hovered(var index: i32)
+```
+
+The item the keys are on (-1: none), as if the mouse were there.
+
+@ gui::MenuPadding: Pixels above a menu's first item and below its last
+
+```ds
+const MenuPadding: i32 = 4;
+```
+
+@ gui::MenuMinWidth: A menu's narrowest width
+
+```ds
+const MenuMinWidth: i32 = 160;
+```
+
+Pixels; wider when its items need it.
+
+# Context menus and a button's menu
+
+@ gui::Widget::context_menu: The menu a right click on it shows
+
+```ds
+virt sub context_menu() -> Menu*
+```
+
+The menu a right click on it (or Shift+F10 while it has the keyboard) shows (null: none; its parent's then). A widget can override it: a menu of its own, made as it is now.
+
+@ gui::Widget::set_context_menu: Its context menu: given back, to add its items
+
+```ds
+sub set_context_menu(var menu: own std::Ptr<Menu>) -> ref Menu
+```
+
+Its context menu (the one before goes): given back, to add its items.
+
+@ gui::TextEdit::context_menu: Widget::context_menu, for a TextEdit
+
+```ds
+override sub context_menu() -> Menu*
+```
+
+The program's context menu, or its own: Undo, Redo, Cut, Copy, Paste, Delete, Select all (those it can't do now dim). Overrides [[gui::Widget::context_menu]].
+
+@ gui::Button::set_menu: A menu it shows below itself when clicked
+
+```ds
+sub set_menu(var menu: own std::Ptr<Menu>) -> ref Menu
+```
+
+A menu it shows below itself when clicked (instead of on_activate): given back, to add its items.
+
+@ gui::Button::menu: Its menu (null: none)
+
+```ds
+inline sub menu() -> Menu*
+```
+
+See [[gui::Button::set_menu]].
+
+# ComboBox
+
+@ gui::ComboBox: A button that shows a list to choose one item of
+
+```ds
+class ComboBox ex Widget
+```
+
+A button that shows its list to choose one item of (the mouse, Space, Enter, Alt+Down); Up and Down, Home and End, a letter choose without it. on_change: selected() changed.
+
+@ gui::ComboBox::add: An item at the end; the ComboBox given back
+
+```ds
+sub add(var text: const ref std::String) -> ref ComboBox
+```
+
+An item at the end; the ComboBox given back (add(...).add(...)).
+
+@ gui::ComboBox::can_focus: Widget::can_focus, for a ComboBox
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::ComboBox::clear: No items; nothing selected
+
+```ds
+sub clear()
+```
+
+@ gui::ComboBox::count: How many items it has
+
+```ds
+readonly inline sub count() -> u32
+```
+
+@ gui::ComboBox::draw: Widget::draw, for a ComboBox
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::ComboBox::is_open: Is its list shown?
+
+```ds
+sub is_open() -> bool
+```
+
+@ gui::ComboBox::on_key: Widget::on_key, for a ComboBox
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::ComboBox::on_mouse: Widget::on_mouse, for a ComboBox
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::ComboBox::on_text: Widget::on_text, for a ComboBox
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+Overrides [[gui::Widget::on_text]].
+
+@ gui::ComboBox::open: Its list shown
+
+```ds
+sub open()
+```
+
+Its list shown, the selected item under the keys.
+
+@ gui::ComboBox::preferred_height: Widget::preferred_height, for a ComboBox
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::ComboBox::preferred_width: Widget::preferred_width, for a ComboBox
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::ComboBox::remove: Its item at index taken out
+
+```ds
+sub remove(var index: u32)
+```
+
+The selection follows its item (the last one when it was after the end).
+
+@ gui::ComboBox::selected: The selected item's index (-1: none)
+
+```ds
+readonly inline sub selected() -> i32
+```
+
+@ gui::ComboBox::selected_text: The selected item's text ("": none)
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ gui::ComboBox::set_placeholder: What it says while nothing is selected
+
+```ds
+sub set_placeholder(var text: const ref std::String)
+```
+
+@ gui::ComboBox::set_selected: The item selected (-1: none)
+
+```ds
+sub set_selected(var index: i32)
+```
+
+Calls on_change when it changes.
+
+@ gui::ComboBox::text: Its item at index
+
+```ds
+readonly inline sub text(var index: u32) -> const ref std::String
+```
+
+# Tooltips
+
+@ gui::TooltipMs: How long the mouse rests on a widget before its tooltip shows
+
+```ds
+const TooltipMs: u32 = 600;
+```
+
+Milliseconds (600). See [[gui::Widget::set_tooltip]].
+
+@ gui::TooltipView: A tooltip's text in its popup
+
+```ds
+class TooltipView ex Widget
+```
+
+A tooltip's text (lines at '\n') in its popup.
+
+@ gui::TooltipView::draw: Widget::draw, for a TooltipView
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::TooltipView::hit: Widget::hit, for a TooltipView
+
+```ds
+override sub hit(var x: i32, var y: i32) -> bool
+```
+
+Overrides [[gui::Widget::hit]].
+
+@ gui::TooltipView::preferred_height: Widget::preferred_height, for a TooltipView
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::TooltipView::preferred_width: Widget::preferred_width, for a TooltipView
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+# A window's popups
+
+@ gui::Window::open_popup: A popup of owner, next to an anchor
+
+```ds
+sub open_popup(var owner: ref Window, var ax: i32, var ay: i32, var aw: i32, var ah: i32, var width: u32, var height: u32, var flags: u32 = 0) -> i32
+```
+
+A popup of owner: no title bar, over every window, next to the anchor ax, ay, aw x ah of owner (below it; blaze::PopupFlags.Beside: on its right), kept on the screen. Blaze closes it at a click outside it (on_close's handler, else close()), unless it's a Tooltip. The keys go to owner, which gives them to its top popup. Ok, or an error (NotSupported: a Blaze before 0.5.0).
+
+@ gui::Window::show_menu: A menu at x, y of the window
+
+```ds
+sub show_menu(var menu: ref Menu, var x: i32, var y: i32) -> bool
+```
+
+A menu at x, y of the window (the mouse: a menu of its own), or below the area (a button's). true: shown. The menu must stay while it's shown.
+
+@ gui::Window::show_menu_below: A menu below an area of the window (a button's)
+
+```ds
+sub show_menu_below(var menu: ref Menu, var area: const ref Rect) -> bool
+```
+
+As wide as the area at least. true: shown.
+
+@ gui::Window::close_popups: Its popups closed
+
+```ds
+sub close_popups(var tooltips: bool = false)
+```
+
+Its popups closed (menus, lists; tooltips: with tooltips true).
+
+@ gui::Window::popup_count: How many popups are open over it
+
+```ds
+readonly inline sub popup_count() -> u32
+```
+
+Its own, not theirs (a submenu is its menu's).
+
+@ gui::Window::popup: Its popup at index (null: none)
+
+```ds
+inline sub popup(var index: u32) -> Window*
+```
+
+@ gui::Window::popup_x: A popup: where it is, across, in its owner
+
+```ds
+readonly inline sub popup_x() -> i32
+```
+
+@ gui::Window::popup_y: A popup: where it is, down, in its owner
+
+```ds
+readonly inline sub popup_y() -> i32
+```
+
+@ gui::Window::is_popup: Is it a popup (open_popup)?
+
+```ds
+readonly inline sub is_popup() -> bool
+```
+
+@ gui::Window::is_tooltip: Is it a tooltip's popup?
+
+```ds
+readonly inline sub is_tooltip() -> bool
+```
+
+@ gui::Window::owner: The window it is a popup or a dialog of (null: none)
+
+```ds
+readonly inline sub owner() -> Window*
+```
+
+@ gui::Window::absolute_x: Where a popup is across in the window under the popups
+
+```ds
+readonly sub absolute_x() -> i32
+```
+
+For deliver(): a popup of a popup adds its owner's place.
+
+@ gui::Window::absolute_y: Where a popup is down in the window under the popups
+
+```ds
+readonly sub absolute_y() -> i32
+```
+
+@ gui::Window::reap: Its popups that closed destroyed
+
+```ds
+sub reap()
+```
+
+Its popups that closed destroyed (not from their own events: App's loop, TestHost's frame()).
+
+@ gui::Window::deliver: An input event as Blaze would give it (TestHost's)
+
+```ds
+sub deliver(var e: const ref blaze::Event)
+```
+
+An input event at x, y of this window (offscreen) as Blaze gives it: to its modal dialog (at the same x, y of the dialog), to a popup under it (a press outside them closes them), or to it.
+
+@ gui::Window::poll: Its tooltip shown when it is due
+
+```ds
+sub poll(var now: u32)
+```
+
+Its tooltip's popup, if the mouse rested on a widget with one long enough (App's loop; now: std::time::millis(), or a TestHost's time).
+
+@ gui::Window::poll_in: Milliseconds until poll() has something to do
+
+```ds
+readonly sub poll_in(var now: u32) -> i32
+```
+
+Milliseconds until poll() has something to do (-1: nothing waits).
+
+@ gui::Window::tooltip_window: The tooltip shown (null: none)
+
+```ds
+inline sub tooltip_window() -> Window*
+```
+
+@ gui::Window::hide_tooltip: The tooltip shown closed
+
+```ds
+sub hide_tooltip()
+```
+
+It shows again when the mouse rests on another widget.

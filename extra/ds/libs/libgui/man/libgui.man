@@ -1,7 +1,7 @@
 name: libgui
 section: library
 summary: libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
-see: gui-layout, gui-widgets, gui-theme, libblaze, libgfx, blaze, guidemo
+see: gui-layout, gui-widgets, gui-menus, gui-dialogs, gui-titlebar, gui-theme, libblaze, libgfx, blaze, guidemo
 ---
 
 # libgui
@@ -42,6 +42,8 @@ A program has one [[gui::App]]: its connection to Blaze, the theme, the timers, 
 The keyboard goes to the widget that has the focus (a click gives it to the one under the mouse that takes it; Tab and Shift+Tab move it). A key it doesn't take goes to its parents, then the window: Tab, Enter (the default button), Esc (the cancel button), then the window's `on_key` handler (shortcuts). A press of the mouse goes to the widget under it, or the first of its parents that takes it; the drag and the release go to that one too.
 
 What changed is drawn again, and only that: a widget's `invalidate()` marks its area, and the next frame draws the window's background and the widgets over what was marked (and what the other buffer misses: a window's buffers take turns, [[libblaze]]). A change of size (`request_layout()`) lays the window out again. At 12 MHz, a frame of a window of widgets takes a few milliseconds; a character typed in a text edit, 2.
+
+Menus (a widget's context menu, a button's menu, submenus), a ComboBox's list and tooltips are popups: windows of the window's over everything, next to a place of it ([[gui-menus]]). Dialogs are windows of another window's, above it, modal or not: message boxes, a line to ask for, a program's own ([[gui-dialogs]]). A window can put buttons and a search box in Blaze's title bar ([[gui-titlebar]]).
 
 [[gui::TestHost]] is a window without Blaze, for tests: the program gives it the mouse and the keys and looks at what it drew.
 
@@ -551,7 +553,7 @@ sub use_theme(var name: const ref std::String)
 sub frame() -> i32
 ```
 
-Lays out and draws what changed; Ok, or an error.
+Lays out and draws what changed, in its popups and dialogs too (those that closed are destroyed first); Ok, or an error.
 
 @ gui::TestHost::pixel: The pixel drawn at x, y (after frame())
 
@@ -614,6 +616,8 @@ sub type(var text: const ref std::String)
 ```ds
 sub advance(var ms: u32)
 ```
+
+A tooltip waiting ([[gui::TooltipMs]] or more) shows.
 
 @ gui::TestHost::resize: The window as if Blaze made it width x height
 

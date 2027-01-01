@@ -1,0 +1,530 @@
+// What libgui shows in popups (Blaze's, Window::open_popup): a Menu (MenuView: a context menu, a
+// button's menu, a ComboBox's list, submenus), a tooltip (TooltipView); and ComboBox, a button that
+// shows a list to choose one of.
+//
+//     ref kind = row.add(std::new<gui::ComboBox>());
+//     kind.add("Text").add("Picture").add("Sound");
+//     kind.set_selected(0);
+//     kind.on_change(form, Form::kind_changed);   // form.kind_changed: kind.selected()
+#include(tabs.ds)
+
+namespace gui {
+	const MenuPadding: i32 = 4;					// above the first item and below the last
+	const MenuMinWidth: i32 = 160;
+
+	// A menu's items in its popup: the mouse and the keys choose (Up, Down, Home, End, Enter, Space;
+	// Right or a pause on it opens a submenu, Left closes it, Esc closes the menu; a letter: the next
+	// item with it). Choosing an item closes every menu open and runs the menu's handler.
+	class MenuView ex Widget {
+		priv var m_menu: Menu* = null;
+		priv var m_hover: i32 = -1;
+		priv var m_sub: Window* = null;			// the submenu open (one of its window's popups)
+		priv var m_sub_index: i32 = -1;
+		priv var m_scroll: i32 = 0;				// (more items than fit: pixels scrolled)
+
+		sub new(var menu: const ref Menu) { m_menu = cast<Menu*>(&menu); }		// (std::new gives it const)
+		inline sub menu() -> ref Menu { return *m_menu; }
+		readonly inline sub hovered() -> i32 { return m_hover; }
+		// The item the keys are on (-1: none), as if the mouse were there.
+		sub set_hovered(var index: i32) {
+			if (index == m_hover)
+				return;
+			m_hover = index;
+			this->reveal_item(index);
+			this->invalidate();
+		}
+
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 {
+			ref f = font();
+			var w: i32 = 0;
+			for (var i: u32 = 0; i < m_menu->count(); i++) {
+				ref it = m_menu->at(i);
+				var iw: i32 = cast<i32>(f.width(it.text)) + 44;
+				if (not it.shortcut.empty())
+					iw += cast<i32>(f.width(it.shortcut)) + 28;
+				if (it.submenu.get() != null)
+					iw += 16;
+				w = std::math::max(w, iw);
+			}
+			return std::math::max(w, MenuMinWidth);
+		}
+		override sub preferred_height() -> i32 {
+			var h: i32 = 2 * MenuPadding;
+			for (var i: u32 = 0; i < m_menu->count(); i++)
+				h += this->item_height(i);
+			return h;
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			// (opaque, not blended: the corners outside stay clear, Blaze blends them)
+			p.round_frame(0, 0, w, h, t.menu_corner, gfx::with_alpha(t.menu_border, 0xFF), gfx::with_alpha(t.menu_color, 0xFF));
+			ref f = font();
+			var lh: i32 = cast<i32>(f.line_height());
+			var y: i32 = MenuPadding - m_scroll;
+			for (var i: u32 = 0; i < m_menu->count(); i++) {
+				ref it = m_menu->at(i);
+				var ih: i32 = this->item_height(i);
+				if (y + ih > 0 and y < h) {
+					if (it.separator)
+						p.fill_rect(10, y + ih / 2, w - 20, 1, t.menu_separator);
+					else {
+						var hover: bool = cast<i32>(i) == m_hover and it.enabled;
+						if (hover)
+							p.fill_round_rect(4, y, w - 8, ih, 5, t.accent);
+						var color: u32 = hover ? t.accent_text : (it.enabled ? t.menu_text : t.menu_dim_text);
+						if (it.checkable and it.checked) {
+							var cy: i32 = y + ih / 2;
+							p.blend(true).line(11, cy, 14, cy + 3, color, 2).line(14, cy + 3, 20, cy - 4, color, 2).blend(false);
+						}
+						else if (not it.icon.empty()) {
+							var img: const gfx::Surface* = cached_image(it.icon);
+							if (img != null)
+								p.draw_scaled(*img, 8, y + (ih - 16) / 2, 16, 16, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+						}
+						p.text(f, 30, y + (ih - lh) / 2, it.text, color);
+						if (not it.shortcut.empty())
+							p.text(f, w - 14 - cast<i32>(f.width(it.shortcut)), y + (ih - lh) / 2, it.shortcut, hover ? t.accent_text : t.menu_dim_text);
+						if (it.submenu.get() != null) {
+							var ax: i32 = w - 16;
+							var ay: i32 = y + ih / 2;
+							p.blend(true).line(ax, ay - 4, ax + 4, ay, color, 2).line(ax + 4, ay, ax, ay + 4, color, 2).blend(false);
+						}
+					}
+				}
+				y += ih;
+			}
+			// (more above or below: a fade of the menu's color at that edge)
+			if (m_scroll > 0)
+				p.blend(true).fill_rect(2, 1, w - 4, 6, gfx::with_alpha(t.menu_color, 0xC0)).blend(false);
+			if (m_scroll < this->most_scroll())
+				p.blend(true).fill_rect(2, h - 7, w - 4, 6, gfx::with_alpha(t.menu_color, 0xC0)).blend(false);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Moved or e.kind == MouseKinds.Dragged) {
+				var i: i32 = this->item_at(e.y);
+				if (i != m_hover) {
+					m_hover = i;
+					this->invalidate();
+				}
+				if (i >= 0 and m_menu->at(cast<u32>(i)).submenu.get() != null and m_menu->at(cast<u32>(i)).enabled)
+					this->open_sub(i, false);
+				else if (i >= 0)
+					this->close_sub();
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				var i: i32 = this->item_at(e.y);
+				if (i >= 0)
+					this->activate(i, false);
+				return true;
+			}
+			if (e.kind == MouseKinds.Wheel) {
+				this->scroll_by(-e.steps * 3 * theme().menu_item_height);
+				return true;
+			}
+			return e.kind == MouseKinds.Pressed;
+		}
+		override sub on_hover(var hovered: bool) {
+			if (not hovered and m_hover >= 0 and not this->sub_open()) {
+				m_hover = -1;
+				this->invalidate();
+			}
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var code: u32 = e.code;
+			if (code == std::data::KeyCodes.DownArrow)
+				this->move_hover(1);
+			else if (code == std::data::KeyCodes.UpArrow)
+				this->move_hover(-1);
+			else if (code == std::data::KeyCodes.Home) {
+				m_hover = -1;
+				this->move_hover(1);
+			}
+			else if (code == std::data::KeyCodes.End) {
+				m_hover = cast<i32>(m_menu->count());
+				this->move_hover(-1);
+			}
+			else if (e.is_enter() or code == std::data::KeyCodes.Spacebar) {
+				if (m_hover >= 0)
+					this->activate(m_hover, true);
+			}
+			else if (code == std::data::KeyCodes.RightArrow) {
+				if (m_hover >= 0 and m_menu->at(cast<u32>(m_hover)).submenu.get() != null)
+					this->open_sub(m_hover, true);
+			}
+			else if (code == std::data::KeyCodes.LeftArrow or code == std::data::KeyCodes.Escape) {
+				// (a submenu: only it closes; the keys go back to the menu it came from)
+				var w: Window* = this->window();
+				if (w != null and (code == std::data::KeyCodes.Escape or (w->owner() != null and w->owner()->is_popup())))
+					w->close();
+			}
+			else
+				return false;
+			return true;
+		}
+		// A letter: the next item whose text starts with it.
+		override sub on_text(var c: u32) -> bool {
+			var n: i32 = cast<i32>(m_menu->count());
+			if (n == 0 or c < 32)
+				return false;
+			var lower: u32 = c >= 'A' and c <= 'Z' ? c + 32 : c;
+			for (var k: i32 = 1; k <= n; k++) {
+				var i: i32 = ((m_hover < 0 ? -1 : m_hover) + k + n) % n;
+				ref it = m_menu->at(cast<u32>(i));
+				if (it.separator or not it.enabled or it.text.empty())
+					continue;
+				var first: u32 = cast<u32>(it.text[0]);
+				if (first >= 'A' and first <= 'Z')
+					first += 32;
+				if (first == lower) {
+					this->set_hovered(i);
+					return true;
+				}
+			}
+			return true;
+		}
+
+		// ---- Its items ----
+		priv sub item_height(var i: u32) -> i32 {
+			if (m_menu->at(i).separator)
+				return 9;
+			return std::math::max(theme().menu_item_height, cast<i32>(font().line_height()) + 8);
+		}
+		priv sub item_top(var index: i32) -> i32 {
+			var y: i32 = MenuPadding;
+			for (var i: i32 = 0; i < index; i++)
+				y += this->item_height(cast<u32>(i));
+			return y;
+		}
+		// The item at y (-1: none, or a separator).
+		priv sub item_at(var y: i32) -> i32 {
+			var at: i32 = MenuPadding - m_scroll;
+			for (var i: u32 = 0; i < m_menu->count(); i++) {
+				var ih: i32 = this->item_height(i);
+				if (y >= at and y < at + ih)
+					return m_menu->at(i).separator ? -1 : cast<i32>(i);
+				at += ih;
+			}
+			return -1;
+		}
+		priv sub move_hover(var step: i32) {
+			var n: i32 = cast<i32>(m_menu->count());
+			var i: i32 = m_hover;
+			for (var k: i32 = 0; k < n; k++) {
+				i = i < 0 ? (step > 0 ? 0 : n - 1) : i + step;
+				if (i < 0 or i >= n)
+					i = step > 0 ? 0 : n - 1;
+				ref it = m_menu->at(cast<u32>(i));
+				if (not it.separator and it.enabled) {
+					this->set_hovered(i);
+					return;
+				}
+			}
+		}
+		priv sub most_scroll() -> i32 { return std::math::max(0, this->preferred_height() - m_area.h); }
+		priv sub scroll_by(var dy: i32) {
+			var s: i32 = std::math::max(0, std::math::min(m_scroll + dy, this->most_scroll()));
+			if (s != m_scroll) {
+				m_scroll = s;
+				this->invalidate();
+			}
+		}
+		priv sub reveal_item(var index: i32) {
+			if (index < 0 or m_area.h <= 0)
+				return;
+			var top: i32 = this->item_top(index);
+			var bottom: i32 = top + this->item_height(cast<u32>(index));
+			if (top - m_scroll < MenuPadding)
+				this->scroll_by(top - MenuPadding - m_scroll);
+			else if (bottom - m_scroll > m_area.h - MenuPadding)
+				this->scroll_by(bottom - (m_area.h - MenuPadding) - m_scroll);
+		}
+		// Item i used: a submenu opens, else it is chosen (every menu closes, then the handler).
+		priv sub activate(var i: i32, var keyboard: bool) {
+			ref it = m_menu->at(cast<u32>(i));
+			if (it.separator or not it.enabled)
+				return;
+			if (it.submenu.get() != null) {
+				this->open_sub(i, keyboard);
+				return;
+			}
+			var id: u32 = it.id;
+			var menu: Menu* = m_menu;
+			// (the window that opened the first menu: all of them close, then the handler runs)
+			var w: Window* = this->window();
+			while (w != null and w->is_popup() and w->owner() != null)
+				w = w->owner();
+			if (w != null)
+				w->close_popups();
+			menu->choose(id);
+		}
+		priv sub sub_open() -> bool {
+			var w: Window* = this->window();
+			if (m_sub == null or w == null)
+				return false;
+			for (var k: u32 = 0; k < w->popup_count(); k++)
+				if (w->popup(k) == m_sub)
+					return true;
+			m_sub = null;
+			m_sub_index = -1;
+			return false;
+		}
+		priv sub open_sub(var i: i32, var keyboard: bool) {
+			if (this->sub_open() and m_sub_index == i) {
+				if (keyboard)
+					__internal::hover_first(*m_sub);
+				return;
+			}
+			this->close_sub();
+			var w: Window* = this->window();
+			if (w == null)
+				return;
+			var top: i32 = this->item_top(i) - m_scroll;
+			m_sub = __internal::open_menu(*w, *m_menu->at(cast<u32>(i)).submenu.get(), 0, top - MenuPadding, m_area.w - 2, this->item_height(cast<u32>(i)),
+				blaze::PopupFlags.Beside, 0, keyboard ? 0 : -1);
+			m_sub_index = m_sub != null ? i : -1;
+		}
+		priv sub close_sub() {
+			if (this->sub_open())
+				m_sub->close();
+			m_sub = null;
+			m_sub_index = -1;
+		}
+	};
+
+	// A tooltip's text (lines at '\\n') in its popup.
+	class TooltipView ex Widget {
+		priv var m_lines: std::Vector<std::String>;
+
+		sub new(var text: const ref std::String) { __internal::split_lines(text, m_lines); }
+		override sub preferred_width() -> i32 {
+			var w: i32 = 0;
+			for (var i: u32 = 0; i < m_lines.size(); i++)
+				w = std::math::max(w, cast<i32>(font().width(m_lines[i])));
+			return std::math::min(w + 16, 480);
+		}
+		override sub preferred_height() -> i32 { return cast<i32>(m_lines.size()) * cast<i32>(font().line_height()) + 10; }
+		override sub hit(var x: i32, var y: i32) -> bool { return false; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			p.round_frame(0, 0, m_area.w, m_area.h, 5, gfx::with_alpha(t.menu_border, 0xFF), gfx::with_alpha(t.tooltip_color, 0xFF));
+			var lh: i32 = cast<i32>(font().line_height());
+			for (var i: u32 = 0; i < m_lines.size(); i++)
+				p.text(font(), 8, 5 + cast<i32>(i) * lh, m_lines[i], t.tooltip_text);
+		}
+	};
+
+	// A button that shows its list to choose one item of (the mouse, Space, Enter, Alt+Down); Up and
+	// Down, Home and End, a letter choose without it. on_change: selected() changed.
+	class ComboBox ex Widget {
+		priv var m_items: std::Vector<std::String>;
+		priv var m_selected: i32 = -1;
+		priv var m_placeholder: std::String;
+		priv var m_list: Menu;
+		priv var m_popup: Window* = null;
+
+		sub new() { }
+		// An item at the end; the ComboBox given back (add(...).add(...)).
+		sub add(var text: const ref std::String) -> ref ComboBox {
+			m_items.push(text);
+			this->content_changed();
+			return *this;
+		}
+		sub remove(var index: u32) {
+			if (index >= m_items.size())
+				return;
+			m_items.erase(index);
+			if (m_selected >= cast<i32>(m_items.size()))
+				this->set_selected(cast<i32>(m_items.size()) - 1);
+			else if (m_selected > cast<i32>(index))
+				m_selected--;
+			this->content_changed();
+		}
+		sub clear() {
+			m_items.clear();
+			this->set_selected(-1);
+			this->content_changed();
+		}
+		readonly inline sub count() -> u32 { return m_items.size(); }
+		readonly inline sub text(var index: u32) -> const ref std::String { return m_items[index]; }
+		readonly inline sub selected() -> i32 { return m_selected; }
+		// The selected item's text ("": none).
+		readonly sub selected_text() -> std::String {
+			var none: std::String;
+			if (m_selected < 0)
+				return none;
+			return m_items[cast<u32>(m_selected)];
+		}
+		sub set_selected(var index: i32) {
+			if (index < -1 or index >= cast<i32>(m_items.size()) or index == m_selected)
+				return;
+			m_selected = index;
+			this->invalidate();
+			this->changed();
+		}
+		// What it says while nothing is selected.
+		sub set_placeholder(var text: const ref std::String) { m_placeholder = text; this->invalidate(); }
+		// Is its list shown?
+		sub is_open() -> bool {
+			var w: Window* = this->window();
+			if (m_popup == null or w == null)
+				return false;
+			for (var k: u32 = 0; k < w->popup_count(); k++)
+				if (w->popup(k) == m_popup)
+					return true;
+			m_popup = null;
+			return false;
+		}
+		// Its list shown, the selected item under the keys.
+		sub open() {
+			var w: Window* = this->window();
+			if (w == null or m_items.empty() or this->is_open())
+				return;
+			m_list.clear();
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				m_list.check(i, m_items[i], cast<i32>(i) == m_selected);
+			m_list.on_choose(*this, ComboBox::chosen);
+			m_popup = __internal::open_menu(*w, m_list, m_area.x, m_area.y, m_area.w, m_area.h, 0, m_area.w, std::math::max(m_selected, 0));
+			this->invalidate();
+		}
+
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 {
+			var w: i32 = cast<i32>(font().width(m_placeholder));
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				w = std::math::max(w, cast<i32>(font().width(m_items[i])));
+			return std::math::max(w + 48, 90);
+		}
+		override sub preferred_height() -> i32 { return theme().control_height; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var back: u32 = t.control;
+			if (this->is_enabled() and (this->is_pressed() or this->is_open()))
+				back = t.control_pressed;
+			else if (this->is_enabled() and this->is_hovered())
+				back = t.control_hover;
+			p.round_frame(0, 0, w, h, t.control_radius, t.control_border, back);
+			ref f = font();
+			var shown: std::String = m_placeholder;
+			var color: u32 = t.dim_text;
+			if (m_selected >= 0) {
+				shown = m_items[cast<u32>(m_selected)];
+				color = t.text;
+			}
+			if (not this->is_enabled())
+				color = t.disabled_text;
+			shown = __internal::elide(f, shown, w - 40);
+			p.text(f, 10, __internal::text_top(h), shown, color);
+			var cx: i32 = w - 16;
+			var cy: i32 = h / 2;
+			var mark: u32 = this->is_enabled() ? t.dim_text : t.disabled_text;
+			p.blend(true).line(cx - 4, cy - 2, cx, cy + 2, mark, 2).line(cx, cy + 2, cx + 4, cy - 2, mark, 2).blend(false);
+			if (this->shows_focus())
+				__internal::focus_ring(p, t, 0, 0, w, h, t.control_radius);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				this->open();
+				return true;
+			}
+			if (e.kind == MouseKinds.Wheel)
+				return false;
+			return e.kind == MouseKinds.Released or e.kind == MouseKinds.Dragged;
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var code: u32 = e.code;
+			var n: i32 = cast<i32>(m_items.size());
+			if (code == std::data::KeyCodes.Spacebar or e.is_enter() or code == std::data::KeyCodes.F4 or (e.alt() and code == std::data::KeyCodes.DownArrow))
+				this->open();
+			else if (code == std::data::KeyCodes.DownArrow and n > 0)
+				this->set_selected(std::math::min(m_selected + 1, n - 1));
+			else if (code == std::data::KeyCodes.UpArrow and n > 0)
+				this->set_selected(std::math::max(m_selected - 1, 0));
+			else if (code == std::data::KeyCodes.Home and n > 0)
+				this->set_selected(0);
+			else if (code == std::data::KeyCodes.End and n > 0)
+				this->set_selected(n - 1);
+			else
+				return false;
+			return true;
+		}
+		override sub on_text(var c: u32) -> bool {
+			var n: i32 = cast<i32>(m_items.size());
+			if (n == 0 or c < 32)
+				return false;
+			var lower: u32 = c >= 'A' and c <= 'Z' ? c + 32 : c;
+			for (var k: i32 = 1; k <= n; k++) {
+				var i: i32 = (m_selected + k + n) % n;
+				if (m_items[cast<u32>(i)].empty())
+					continue;
+				var first: u32 = cast<u32>(m_items[cast<u32>(i)][0]);
+				if (first >= 'A' and first <= 'Z')
+					first += 32;
+				if (first == lower) {
+					this->set_selected(i);
+					return true;
+				}
+			}
+			return true;
+		}
+		priv sub chosen() {
+			this->set_selected(cast<i32>(m_list.chosen()));
+			this->invalidate();
+		}
+	};
+
+	namespace __internal {
+		// A menu in a popup of owner next to the anchor (flags: blaze::PopupFlags; min_width: at least
+		// that wide; hover: the item under the keys, -1 none). The popups open over owner close first
+		// (a submenu's: its own). null: it couldn't open (no items, a Blaze before 0.5.0).
+		sub open_menu(var owner: ref Window, var menu: ref Menu, var ax: i32, var ay: i32, var aw: i32, var ah: i32,
+				var flags: u32, var min_width: i32, var hover: i32) -> Window* {
+			if (menu.count() == 0)
+				return null;
+			owner.close_popups(true);
+			var view: std::Ptr<MenuView> = std::new<MenuView>(menu);
+			var w: i32 = std::math::max(view->preferred_width(), min_width);
+			var h: i32 = view->preferred_height();
+			var win: Window* = owner.__own_popup(ax, ay, aw, ah, cast<u32>(w), cast<u32>(h), flags);
+			if (win == null)
+				return null;
+			ref v = win->set_root(std::Ptr<MenuView>.new(view.release()));
+			win->set_focus(&v);
+			if (hover >= 0) {
+				win->frame();						// (laid out: the item shown)
+				hover_at(v, hover);
+			}
+			return win;
+		}
+		// The first item that can be chosen of a menu's popup under the keys.
+		sub hover_first(var popup: ref Window) {
+			if (popup.root() == null)
+				return;
+			var v: MenuView* = static_cast<MenuView*>(popup.root());
+			hover_at(*v, 0);
+		}
+		sub hover_at(var v: ref MenuView, var index: i32) {
+			var n: i32 = cast<i32>(v.menu().count());
+			for (var i: i32 = index; i < n; i++) {
+				ref it = v.menu().at(cast<u32>(i));
+				if (not it.separator and it.enabled) {
+					v.set_hovered(i);
+					return;
+				}
+			}
+		}
+		// A tooltip under the mouse at x, y of owner (null: it couldn't open).
+		sub open_tooltip(var owner: ref Window, var text: const ref std::String, var x: i32, var y: i32) -> Window* {
+			var view: std::Ptr<TooltipView> = std::new<TooltipView>(text);
+			var w: i32 = view->preferred_width();
+			var h: i32 = view->preferred_height();
+			var win: Window* = owner.__own_popup(x, y, 1, 22, cast<u32>(w), cast<u32>(h), blaze::PopupFlags.Tooltip);
+			if (win == null)
+				return null;
+			win->set_root(std::Ptr<TooltipView>.new(view.release()));
+			return win;
+		}
+	}
+}

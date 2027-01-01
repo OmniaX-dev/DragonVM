@@ -34,8 +34,10 @@
 #include(apps.ds)
 #include(clients.ds)
 #include(wm.ds)
+#include(children.ds)
+#include(items.ds)
 
-const VERSION: string = "0.4.1";
+const VERSION: string = "0.5.0";
 
 sub usage() -> i32 {
 	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]");
@@ -204,6 +206,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			pointer_moved();
 		g_layout_changed = false;
 		update_clock();
+		update_title_shown();
 		compose();
 		flush_clients();
 		power_step();

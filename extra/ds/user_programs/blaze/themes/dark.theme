@@ -67,6 +67,8 @@ progress: #3D7BFD
 separator: #38383D
 panel: #252529
 panel_border: #38383D
+warning: #E5A50A
+error: #E5484D
 control_height: 26
 control_radius: 6
 field_radius: 5

@@ -31,6 +31,11 @@ namespace blaze {
 		var Menu: u32 = 10;			// an item of a menu was chosen: code (its id); window (the window's menus) or tray (a tray item's)
 		var TrayClick: u32 = 11;	// a tray item without a menu was clicked: tray, code (the button)
 		var Theme: u32 = 12;		// blaze changed its theme: Connection::theme_name() says to which (libblaze 0.3.0)
+		var Placed: u32 = 13;		// a popup is at x, y in its parent (Window::x(), y())
+		var PopupDone: u32 = 14;	// blaze closed a popup (a click outside it...): it is hidden; destroy it
+		var TitleClick: u32 = 15;	// a title bar item was clicked: code (its id)
+		var TitleSearch: u32 = 16;	// the title bar's search box: code (its id), input (SearchActions), text
+		var TitleShown: u32 = 17;	// the title bar items are shown by blaze (focused: true) or not (false: the program shows them)
 	};
 
 	// Menus: a window's menu bar (the top bar shows it while the window is focused), or a tray item's
@@ -110,6 +115,7 @@ namespace blaze {
 		var state: u32 = 0;				// Configure: WindowStates
 		var focused: bool = false;		// Focus
 		var tray: u32 = 0;				// Menu, TrayClick: the tray item's id (TrayItem::id; 0: a window's menu)
+		var text: std::String;			// TitleSearch: the search box's text
 
 		readonly inline sub has(var modifiers: u32) -> bool { return (this->modifiers & modifiers) != 0; }
 		// Mouse, MouseMoved: is this button (std::MouseButtons) held down?
@@ -137,6 +143,7 @@ namespace blaze {
 		priv var m_reader: Reader;
 		priv var m_version: u32 = 0;
 		priv var m_theme: std::String;					// what blaze said its theme is ("": an older blaze)
+		priv var m_features: u32 = 0;					// Features (0: an older blaze)
 		priv var m_next_launch: u32 = 1;
 		priv var m_launch: u32 = 0;						// the Launch waited for (0: none)
 		priv var m_launch_done: bool = false;
@@ -197,6 +204,10 @@ namespace blaze {
 		// The theme blaze draws with (the name of its file: /share/blaze/themes/<name>.theme), as Welcome
 		// said it and Theme events since; "": a blaze before 0.5.0 (libblaze 0.3.0).
 		readonly inline sub theme_name() -> const ref std::String { return this->m_theme; }
+		// What this blaze can do besides version 2's requests (Features: Popups, Dialogs, TitleItems; 0: a
+		// blaze before 0.5.0).
+		readonly inline sub features() -> u32 { return this->m_features; }
+		readonly inline sub has(var feature: u32) -> bool { return (this->m_features & feature) == feature; }
 
 		// The next event into out, waiting wait_ms for one (-1: as long as it takes, 0: not at all). Ok,
 		// WouldBlock (none came), or BrokenPipe (the compositor ended: the windows are gone).
@@ -354,6 +365,7 @@ namespace blaze {
 				this->m_width = rec.word(1);
 				this->m_height = rec.word(2);
 				this->m_theme = rec.text(3);
+				this->m_features = rec.word(rec.after_text(3));
 				return;
 			}
 			if (rec.kind == Events.Theme) {
@@ -402,6 +414,32 @@ namespace blaze {
 			}
 			else if (rec.kind == Events.Leave)
 				e.kind = EventKinds.Leave;
+			else if (rec.kind == Events.Placed) {
+				e.kind = EventKinds.Placed;
+				e.x = rec.signed(1);
+				e.y = rec.signed(2);
+				if (w != null)
+					w->__placed(e.x, e.y);
+			}
+			else if (rec.kind == Events.PopupDone) {
+				e.kind = EventKinds.PopupDone;
+				if (w != null)
+					w->__dismissed();
+			}
+			else if (rec.kind == Events.TitleClick) {
+				e.kind = EventKinds.TitleClick;
+				e.code = rec.word(1);
+			}
+			else if (rec.kind == Events.TitleSearch) {
+				e.kind = EventKinds.TitleSearch;
+				e.code = rec.word(1);
+				e.input = rec.word(2);
+				e.text = rec.text(3, MaxSearchText);
+			}
+			else if (rec.kind == Events.TitleShown) {
+				e.kind = EventKinds.TitleShown;
+				e.focused = rec.word(1) != 0;
+			}
 			else if (rec.kind == Events.Close)
 				e.kind = EventKinds.Close;
 			else if (rec.kind == Events.Menu) {
@@ -430,11 +468,25 @@ namespace blaze {
 				e.input = rec.word(0);
 				e.window = rec.word(1);
 				e.code = rec.word(2);
+				// (a popup refused: create_popup() stops waiting)
+				var refused: Window* = this->find(e.window);
+				if (e.input == Requests.CreatePopup and refused != null)
+					refused->__dismissed();
 			}
 			else
 				return;
 			this->m_queue.push(e);
 		}
+	};
+
+	// A title bar item (Window::set_title_items).
+	struct TitleItem {
+		var id: u32 = 0;
+		var kind: u32 = 1;				// TitleItemKinds
+		var state: u32 = 0;				// TitleItemStates
+		var width: u32 = 0;				// Search: its width (0: blaze's)
+		var icon: std::String;			// /share/icons/<name>.qoi ("": the label instead)
+		var label: std::String;			// a button's tooltip (or its text, without an icon), Search's placeholder
 	};
 
 	// A window on the desktop: its contents are what the program draws in surface() and present()s;
@@ -452,6 +504,10 @@ namespace blaze {
 		priv var m_busy: bool[BufferSlots];		// committed, not released yet
 		priv var m_current: u32 = 0;				// the one surface() gave
 		priv var m_drawing: bool = false;			// ... and present() hasn't sent it yet
+		priv var m_x: i32 = 0;						// a popup: where it is in its parent (Placed)
+		priv var m_y: i32 = 0;
+		priv var m_placed: bool = false;
+		priv var m_dismissed: bool = false;			// a popup blaze closed
 
 		sub new() {
 			for (var i: u32 = 0; i < BufferSlots; i++) {
@@ -485,6 +541,78 @@ namespace blaze {
 			if (r != std::Ok)
 				this->destroy();
 			return r;
+		}
+		// A popup of parent (a window of the same connection): no title bar or border, over everything,
+		// next to the anchor ax, ay, aw x ah in the parent (below it, or with PopupFlags.Beside on its
+		// right; flipped or moved to stay on the screen). blaze closes it (PopupDone) at a click outside
+		// it, unless it's a Tooltip. It is shown with its first present(); x(), y(): where it is. Ok, or
+		// an error (NotSupported: a blaze before 0.5.0).
+		sub create_popup(var conn: ref Connection, var parent: const ref Window, var ax: i32, var ay: i32, var aw: i32, var ah: i32,
+				var width: u32, var height: u32, var flags: u32 = 0) -> i32 {
+			this->destroy();
+			if (not conn.connected())
+				return std::FileErrors.BrokenPipe;
+			if (not conn.has(Features.Popups))
+				return std::FileErrors.NotSupported;
+			if (width == 0 or height == 0 or width > 4096 or height > 4096 or not parent.valid())
+				return std::SystemErrors.InvalidArgument;
+			this->m_conn = &conn;
+			this->m_id = conn.__add(this);
+			this->m_placed = false;
+			this->m_dismissed = false;
+			conn.__room(10);
+			conn.__request().begin(Requests.CreatePopup).word(this->m_id).word(parent.id()).word(cast<u32>(ax)).word(cast<u32>(ay))
+				.word(cast<u32>(aw)).word(cast<u32>(ah)).word(width).word(height).word(flags).end();
+			var r: i32 = conn.flush();
+			while (r == std::Ok and (this->m_width == 0 or not this->m_placed) and this->m_conn != null and not this->m_dismissed)
+				r = conn.__pump(-1);
+			if (this->m_conn == null)
+				r = std::FileErrors.BrokenPipe;
+			else if (r == std::Ok and this->m_dismissed)
+				r = std::SystemErrors.InvalidArgument;		// (refused: the compositor's Error says why)
+			if (r != std::Ok)
+				this->destroy();
+			return r;
+		}
+		readonly inline sub x() -> i32 { return this->m_x; }
+		readonly inline sub y() -> i32 { return this->m_y; }
+		// A popup blaze closed (PopupDone): hidden until it is destroyed.
+		readonly inline sub dismissed() -> bool { return this->m_dismissed; }
+		// A dialog of parent (null: none): above it, in its middle when it is first shown; modal: the
+		// parent gets no input while it is shown (a click on it focuses the dialog). Before the first
+		// present(). Nothing with a blaze before 0.5.0.
+		sub set_parent(var parent: const Window*, var modal: bool) {
+			if (this->m_conn == null or not this->m_conn->has(Features.Dialogs))
+				return;
+			this->m_conn->__room(4);
+			this->m_conn->__request().begin(Requests.SetParent).word(this->m_id).word(parent != null ? parent->id() : 0).word(modal ? 1 : 0).end();
+		}
+		// Its title bar's items (at most MaxTitleItems): buttons and toggles after the window's buttons,
+		// a search box on the right; maximized, blaze puts the buttons in the menu of the program's name
+		// in the top bar and the search box in the top bar, or with TitleFlags.ToolbarWhenMaximized
+		// doesn't show them (TitleShown). Clicks come as TitleClick, the search box as TitleSearch. An
+		// empty list: none. false: a blaze before 0.5.0 (the program shows them itself).
+		sub set_title_items(var flags: u32, var items: const ref std::Vector<TitleItem>) -> bool {
+			if (this->m_conn == null or not this->m_conn->has(Features.TitleItems))
+				return false;
+			var n: u32 = std::math::min(items.size(), MaxTitleItems);
+			this->m_conn->__room(4);
+			this->m_conn->__request().begin(Requests.TitleItems).word(this->m_id).word(flags).word(n).end();
+			for (var i: u32 = 0; i < n; i++) {
+				var it: const ref TitleItem = items[i];
+				this->m_conn->__room(6 + 2 * (MaxItemText + 4) / 4 + 2);
+				this->m_conn->__request().begin(Requests.TitleItem).word(this->m_id).word(it.id).word(it.kind).word(it.state).word(it.width)
+					.text(it.icon, MaxItemText).text(it.label, MaxItemText).end();
+			}
+			this->m_conn->flush();
+			return true;
+		}
+		// The text of its title bar's search box (the program's: a search it restores, cleared).
+		sub set_title_search(var text: const ref std::String) {
+			if (this->m_conn == null or not this->m_conn->has(Features.TitleItems))
+				return;
+			this->m_conn->__room(3 + (MaxSearchText + 4) / 4);
+			this->m_conn->__request().begin(Requests.TitleSearch).word(this->m_id).text(text, MaxSearchText).end();
 		}
 		sub destroy() {
 			if (this->m_conn != null) {
@@ -589,6 +717,12 @@ namespace blaze {
 			this->m_state = state;
 		}
 		sub __focused(var on: bool) { this->m_focused = on; }
+		sub __placed(var x: i32, var y: i32) {
+			this->m_x = x;
+			this->m_y = y;
+			this->m_placed = true;
+		}
+		sub __dismissed() { this->m_dismissed = true; }
 
 		// A slot the compositor doesn't read (waiting for one): BufferSlots if the connection went.
 		priv sub free_slot() -> u32 {

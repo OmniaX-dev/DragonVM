@@ -1,0 +1,368 @@
+// Dialogs: windows of another window's (Blaze keeps them above it, in its middle); a modal one takes
+// its owner's input while it's open. exec() waits until it's done (the App's loop runs meanwhile);
+// show() and on_done don't wait.
+//
+//     if (gui::ask(win, "Save", "Save the changes?"))            // Yes, No: true for Yes
+//         save();
+//     gui::message(win, "Saved", "notes.txt was saved.");
+//     var name: std::String = "notes";
+//     if (gui::ask_text(win, "Rename", "The new name:", name)) ...
+//
+//     var d: gui::Dialog;                          // a dialog of the program's own
+//     d.open(win, "Options", 320, 200);
+//     ref col = d.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+//     ...                                          // a button's handler calls d.done(1)
+//     if (d.exec() == 1) ...                       // 0: closed (set_cancel_result)
+#include(titlebar.ds)
+
+namespace gui {
+	class Dialog {
+		var window: Window;
+		priv var m_result: i32 = 0;
+		priv var m_cancel_result: i32 = 0;
+		priv var m_done: bool = false;
+		priv var m_on_done: Handler;
+
+		sub new() { }
+		sub del() { this->window.close(); }
+
+		// A dialog of owner: width x height, title; modal (the default: owner gets no input while it's
+		// open), resizable (or not: the default). Its close button and Esc (without a cancel button)
+		// cancel it. Ok, or an error.
+		sub open(var owner: ref Window, var title: const ref std::String, var width: u32, var height: u32) -> i32 {
+			return this->open(owner, title, width, height, true, false);
+		}
+		sub open(var owner: ref Window, var title: const ref std::String, var width: u32, var height: u32, var modal: bool, var resizable: bool) -> i32 {
+			m_done = false;
+			m_result = m_cancel_result;
+			var r: i32 = std::Ok;
+			if (owner.app() == null)
+				r = this->window.open_offscreen(width, height);		// (a TestHost's)
+			else {
+				var flags: u32 = blaze::WindowFlags.Dialog;
+				if (resizable)
+					flags |= blaze::WindowFlags.Resizable;
+				r = this->window.open(*owner.app(), title, width, height, flags, 64, 32);
+			}
+			if (r != std::Ok)
+				return r;
+			this->window.set_owner(&owner, modal);
+			this->window.on_close(*this, Dialog::cancel);
+			this->window.on_key(*this, Dialog::key);
+			return std::Ok;
+		}
+		// Until it's done (or the program quits): the result (the cancel result when it was closed).
+		// In a TestHost's window it doesn't wait.
+		sub exec() -> i32 {
+			var app: App* = this->window.app();
+			if (app != null and this->window.is_open() and not m_done)
+				app->run_until_closed(this->window);
+			return m_result;
+		}
+		// Done with that result: it closes, then on_done's handler.
+		sub done(var result: i32) {
+			if (m_done)
+				return;
+			m_result = result;
+			m_done = true;
+			this->window.close();
+			m_on_done.call();
+		}
+		// Done with the cancel result (its close button, Esc).
+		sub cancel() { this->done(m_cancel_result); }
+		// The result of a dialog closed or cancelled (0).
+		sub set_cancel_result(var result: i32) {
+			m_cancel_result = result;
+			if (not m_done)
+				m_result = result;
+		}
+		readonly inline sub result() -> i32 { return m_result; }
+		readonly inline sub is_done() -> bool { return m_done; }
+		template(T) { sub on_done(var target: ref T, var handler: sub(ref T)) { m_on_done.set(target, handler); } }
+		template(T) { sub on_done(var target: ref T, var handler: sub(T*)) { m_on_done.set(target, handler); } }
+		priv sub key() {
+			if (this->window.last_key().code == std::data::KeyCodes.Escape)
+				this->cancel();
+		}
+	};
+
+	const MessageButtons: struct {
+		var Ok: u32 = 1;
+		var Cancel: u32 = 2;
+		var Yes: u32 = 4;
+		var No: u32 = 8;
+		var Retry: u32 = 16;
+		var Close: u32 = 32;
+	};
+	const MessageIcons: struct {
+		var None: u32 = 0;
+		var Info: u32 = 1;
+		var Question: u32 = 2;
+		var Warning: u32 = 3;
+		var Error: u32 = 4;
+	};
+
+	// A message, a sign, and buttons to answer it with (MessageButtons, together: Yes | No); the
+	// result is the button clicked. The default button (Enter) is the last of them: OK, Yes or Retry;
+	// Esc and its close button are Cancel, No or Close (OK when it's the only one).
+	class MessageBox {
+		var title: std::String;
+		var text: std::String;
+		var icon: u32 = 1;						// MessageIcons
+		var buttons: u32 = 1;					// MessageButtons
+		priv var m_dialog: Dialog;
+		priv var m_result: u32 = 0;
+		priv var m_on_done: Handler;
+
+		sub new() { }
+		sub new(var title: const ref std::String, var text: const ref std::String, var icon: u32, var buttons: u32) {
+			this->title = title;
+			this->text = text;
+			this->icon = icon;
+			this->buttons = buttons;
+		}
+		// Shown over owner, without waiting: on_done's handler says when it's answered (result()). Ok,
+		// or an error.
+		sub show(var owner: ref Window) -> i32 {
+			m_result = 0;
+			var lines: std::Vector<std::String>;
+			ref f = font();
+			var text_width: i32 = 300;
+			__internal::wrap(f, this->text, text_width, lines);
+			var widest: i32 = 0;
+			for (var i: u32 = 0; i < lines.size(); i++)
+				widest = std::math::max(widest, cast<i32>(f.width(lines[i])));
+			ref t = theme();
+			var sign: i32 = this->icon == MessageIcons.None ? 0 : 54;
+			var width: i32 = std::math::max(300, 2 * 20 + sign + widest + 8);
+			var lh: i32 = cast<i32>(f.line_height());
+			var height: i32 = 20 + std::math::max(sign > 0 ? 40 : 0, cast<i32>(lines.size()) * lh) + 22 + t.control_height + 18;
+			var r: i32 = m_dialog.open(owner, this->title, cast<u32>(width), cast<u32>(height));
+			if (r != std::Ok)
+				return r;
+			ref win = m_dialog.window;
+			ref col = win.set_root(std::new<Box>(Direction.Column));
+			col.set_padding(20);
+			col.set_spacing(0);
+			ref row = col.add(std::new<Box>(Direction.Row));
+			row.set_spacing(14);
+			row.set_height(part(1));
+			if (sign > 0) {
+				ref s = row.add(std::new<MessageIcon>(this->icon));
+				s.set_align(Align.Start);
+			}
+			var joined: std::String;
+			for (var i: u32 = 0; i < lines.size(); i++) {
+				if (i > 0)
+					joined.add("\n");
+				joined.add(lines[i].c_str());
+			}
+			ref label = row.add(std::new<Label>(joined));
+			label.set_align(Align.Start);
+			label.set_width(part(1));
+			ref bar = col.add(std::new<Box>(Direction.Row));
+			bar.set_content_align(Align.End);
+			bar.set_spacing(8);
+			// (left to right; the default last)
+			var order: u32[6] = { MessageButtons.Close, MessageButtons.Cancel, MessageButtons.No, MessageButtons.Retry, MessageButtons.Yes, MessageButtons.Ok };
+			var names: string[6] = { "Close", "Cancel", "No", "Retry", "Yes", "OK" };
+			var all: u32 = this->buttons == 0 ? MessageButtons.Ok : this->buttons;
+			var last: MessageButton* = null;
+			var cancel: MessageButton* = null;
+			var count: u32 = 0;
+			for (var k: u32 = 0; k < 6; k++) {
+				if ((all & order[k]) == 0)
+					continue;
+				var name: std::String = names[k];
+				ref b = bar.add(std::new<MessageButton>(name, *this, order[k]));
+				b.set_width(fixed(std::math::max(b.preferred_width(), 84)));
+				last = &b;
+				count++;
+				if (cancel == null and (order[k] == MessageButtons.Cancel or order[k] == MessageButtons.No or order[k] == MessageButtons.Close))
+					cancel = &b;
+			}
+			if (cancel == null and count == 1)
+				cancel = last;
+			if (last != null) {
+				win.set_default_button(*last);
+				win.set_focus(last);
+			}
+			if (cancel != null) {
+				win.set_cancel_button(*cancel);
+				m_dialog.set_cancel_result(cast<i32>(cancel->value()));
+			}
+			m_dialog.on_done(*this, MessageBox::finished);
+			return std::Ok;
+		}
+		// Shown over owner until it's answered: the button (MessageButtons).
+		sub exec(var owner: ref Window) -> u32 {
+			if (this->show(owner) != std::Ok)
+				return 0;
+			m_dialog.exec();
+			return m_result;
+		}
+		// The button that answered it (0: not yet).
+		readonly inline sub result() -> u32 { return m_result; }
+		// Its dialog's window (a TestHost's test clicks in it).
+		inline sub window() -> ref Window { return m_dialog.window; }
+		template(T) { sub on_done(var target: ref T, var handler: sub(ref T)) { m_on_done.set(target, handler); } }
+		template(T) { sub on_done(var target: ref T, var handler: sub(T*)) { m_on_done.set(target, handler); } }
+		sub __clicked(var button: u32) { m_dialog.done(cast<i32>(button)); }
+		priv sub finished() {
+			m_result = cast<u32>(m_dialog.result());
+			m_on_done.call();
+		}
+	};
+
+	// A MessageBox's button: its value is the answer.
+	class MessageButton ex Button {
+		priv var m_box: MessageBox* = null;
+		priv var m_value: u32 = 0;
+
+		sub new(var text: const ref std::String, var box: const ref MessageBox, var value: u32) {
+			m_text = text;
+			m_box = cast<MessageBox*>(&box);		// (std::new gives it const)
+			m_value = value;
+			this->on_activate(*this, MessageButton::answer);	// (a click, Enter, Esc)
+		}
+		readonly inline sub value() -> u32 { return m_value; }
+		priv sub answer() { m_box->__clicked(m_value); }
+	};
+
+	// A MessageBox's sign: a circle with i or ?, a triangle with !, a circle with x.
+	class MessageIcon ex Widget {
+		priv var m_icon: u32 = 0;
+
+		sub new(var icon: u32) { m_icon = icon; }
+		override sub preferred_width() -> i32 { return 40; }
+		override sub preferred_height() -> i32 { return 40; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			ref f = bold_font();
+			var s: i32 = 40;
+			if (m_icon == MessageIcons.Warning) {
+				p.fill_triangle(s / 2, 2, s - 1, s - 4, 0, s - 4, t.warning);
+				p.fill_rect(s / 2 - 2, 13, 4, 13, 0xFF1D1D1F).fill_rect(s / 2 - 2, 29, 4, 4, 0xFF1D1D1F);
+				return;
+			}
+			var color: u32 = m_icon == MessageIcons.Error ? t.error : t.accent;
+			p.fill_ellipse(0, 0, s, s, color);
+			if (m_icon == MessageIcons.Error) {
+				p.blend(true).line(13, 13, 27, 27, 0xFFFFFFFF, 3).line(27, 13, 13, 27, 0xFFFFFFFF, 3).blend(false);
+				return;
+			}
+			var sign: std::String = m_icon == MessageIcons.Question ? "?" : "i";
+			p.text(f, (s - cast<i32>(f.width(sign))) / 2, (s - cast<i32>(f.line_height())) / 2, sign, 0xFFFFFFFF);
+		}
+	};
+
+	// ---- Waiting for an answer ----
+
+	// A message with an OK button (icon: MessageIcons), until it's closed.
+	sub message(var owner: ref Window, var title: const ref std::String, var text: const ref std::String) {
+		var box: MessageBox(title, text, MessageIcons.Info, MessageButtons.Ok);
+		box.exec(owner);
+	}
+	sub message(var owner: ref Window, var title: const ref std::String, var text: const ref std::String, var icon: u32) {
+		var box: MessageBox(title, text, icon, MessageButtons.Ok);
+		box.exec(owner);
+	}
+	// Yes or No: true for Yes.
+	sub ask(var owner: ref Window, var title: const ref std::String, var text: const ref std::String) -> bool {
+		var box: MessageBox(title, text, MessageIcons.Question, MessageButtons.Yes | MessageButtons.No);
+		return box.exec(owner) == MessageButtons.Yes;
+	}
+	// OK or Cancel: true for OK.
+	sub confirm(var owner: ref Window, var title: const ref std::String, var text: const ref std::String) -> bool {
+		var box: MessageBox(title, text, MessageIcons.Warning, MessageButtons.Ok | MessageButtons.Cancel);
+		return box.exec(owner) == MessageButtons.Ok;
+	}
+	// A line to type, with the prompt above it, text in it at first: true and text what was typed
+	// (OK, Enter), or false (Cancel, Esc).
+	sub ask_text(var owner: ref Window, var title: const ref std::String, var prompt: const ref std::String, var text: ref std::String) -> bool {
+		var d: TextDialog;
+		if (d.show(owner, title, prompt, text) != std::Ok)
+			return false;
+		if (d.dialog.exec() != 1)
+			return false;
+		text = d.edit->text();
+		return true;
+	}
+
+	// ask_text()'s dialog (show() doesn't wait: dialog.on_done, dialog.result() 1 for OK).
+	class TextDialog {
+		var dialog: Dialog;
+		var edit: TextEdit* = null;
+
+		sub new() { }
+		sub show(var owner: ref Window, var title: const ref std::String, var prompt: const ref std::String, var text: const ref std::String) -> i32 {
+			ref t = theme();
+			var lh: i32 = cast<i32>(font().line_height());
+			var height: i32 = 18 + lh + 8 + t.control_height + 20 + t.control_height + 18;
+			var r: i32 = this->dialog.open(owner, title, 360, cast<u32>(height));
+			if (r != std::Ok)
+				return r;
+			ref win = this->dialog.window;
+			ref col = win.set_root(std::new<Box>(Direction.Column));
+			col.set_padding(18);
+			col.set_spacing(8);
+			col.add(std::new<Label>(prompt));
+			ref e = col.add(std::new<TextEdit>());
+			e.set_text(text);
+			e.select_all();
+			e.on_activate(*this, TextDialog::ok);
+			this->edit = &e;
+			col.add(std::new<Spacer>());
+			ref bar = col.add(std::new<Box>(Direction.Row));
+			bar.set_content_align(Align.End);
+			var cancel_text: std::String = "Cancel";
+			var ok_text: std::String = "OK";
+			ref cancel = bar.add(std::new<Button>(cancel_text));
+			cancel.set_width(fixed(84));
+			cancel.on_activate(this->dialog, Dialog::cancel);
+			ref ok = bar.add(std::new<Button>(ok_text));
+			ok.set_width(fixed(84));
+			ok.on_activate(*this, TextDialog::ok);
+			win.set_default_button(ok);
+			win.set_cancel_button(cancel);
+			win.set_focus(&e);
+			return std::Ok;
+		}
+		priv sub ok() { this->dialog.done(1); }
+	};
+
+	namespace __internal {
+		// text's words in lines of at most width (a word longer than that: a line of its own), its
+		// lines at '\n' kept.
+		sub wrap(var f: const ref gfx::Font, var text: const ref std::String, var width: i32, var out: ref std::Vector<std::String>) {
+			out.clear();
+			var paragraphs: std::Vector<std::String>;
+			split_lines(text, paragraphs);
+			for (var i: u32 = 0; i < paragraphs.size(); i++) {
+				var line: std::String;
+				var word: std::String;
+				var p: const ref std::String = paragraphs[i];
+				for (var k: u32 = 0; k <= p.len(); k++) {
+					var end: bool = k == p.len() or p[k] == ' ';
+					if (not end) {
+						word.addChar(p[k]);
+						continue;
+					}
+					if (word.empty() and k < p.len())
+						continue;
+					var tried: std::String = line;
+					if (not tried.empty())
+						tried.add(" ");
+					tried.add(word.c_str());
+					if (cast<i32>(f.width(tried)) <= width or line.empty())
+						line = tried;
+					else {
+						out.push(line);
+						line = word;
+					}
+					word.clear();
+				}
+				out.push(line);
+			}
+		}
+	}
+}

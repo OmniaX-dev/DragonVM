@@ -1,0 +1,308 @@
+// Windows with a parent: popups (CreatePopup: menus, lists, tooltips) and dialogs (SetParent).
+//
+// A popup has no title bar or border; it is over every window, next to the anchor its client asked
+// for (below it, or beside it: a submenu), moved or flipped to stay on the screen. It never has the
+// focus: the keys go on to its parent's window, and its client gives them to the popup. While one that
+// isn't a tooltip is shown, the mouse is the popups': a press outside them closes them all (PopupDone
+// to each: hidden, until the client destroys them), and is for nothing else; so does another window
+// focused, a shortcut, the parent minimized.
+//
+// A dialog is a window that stays above its parent, in its middle when it is first shown; hidden while
+// the parent is minimized. A modal one takes the parent's input: a click on the parent focuses it.
+
+// ---- Popups ----
+
+sub create_popup(var c: ref Client, var rec: const ref blaze::Record) {
+	var id: u32 = rec.word(0);
+	var count: u32 = 0;
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		if (g_windows[i]->client == c.number)
+			count++;
+	if (g_windows.size() >= MAX_WINDOWS or count >= 24 or find_window(c.number, id) >= 0 or id == 0) {
+		error(c, blaze::Requests.CreatePopup, id, std::SystemErrors.TooMany);
+		return;
+	}
+	var pi: i32 = find_window(c.number, rec.word(1));
+	if (pi < 0) {
+		error(c, blaze::Requests.CreatePopup, id, std::SystemErrors.BadHandle);
+		return;
+	}
+	var p: std::Ptr<Win> = std::new<Win>();
+	if (not p) {
+		error(c, blaze::Requests.CreatePopup, id, std::SystemErrors.NoMemory);
+		return;
+	}
+	var w: ref Win = *p.get();
+	w.serial = g_next_serial++;
+	w.client = c.number;
+	w.id = id;
+	w.flags = blaze::WindowFlags.NoDecorations;
+	w.is_popup = true;
+	w.popup_flags = rec.word(8);
+	w.parent = window_at(pi).serial;
+	w.min_w = 4;
+	w.min_h = 4;
+	w.w = imax(imin(cast<i32>(rec.word(6)), g_width - 8), 4);
+	w.h = imax(imin(cast<i32>(rec.word(7)), g_height - g_theme.bar_height - 8), 4);
+	place_popup(w, window_at(pi), rec.signed(2), rec.signed(3), rec.signed(4), rec.signed(5));
+	w.saved = rect(w.x, w.y, w.w, w.h);
+	var px: i32 = window_at(pi).x;
+	var py: i32 = window_at(pi).y;
+	g_windows.push(std::Ptr<Win>.new(p.release()));
+	var added: ref Win = window_at(cast<i32>(g_windows.size() - 1));
+	configure(c, added);
+	c.out.begin(blaze::Events.Placed).word(id).word(cast<u32>(added.x - px)).word(cast<u32>(added.y - py)).end();
+}
+
+// Where a popup goes: next to the anchor ax, ay, aw x ah of its parent, on the screen (below the bar).
+sub place_popup(var w: ref Win, var parent: const ref Win, var ax: i32, var ay: i32, var aw: i32, var ah: i32) {
+	var sx: i32 = parent.x + ax;
+	var sy: i32 = parent.y + ay;
+	var top: i32 = g_theme.bar_height;
+	var right: i32 = g_width - 2;
+	var bottom: i32 = g_height - 2;
+	var x: i32 = sx;
+	var y: i32 = sy + ah;
+	if ((w.popup_flags & blaze::PopupFlags.Beside) != 0) {
+		x = sx + aw;
+		y = sy;
+		if (x + w.w > right and sx - w.w >= 2)
+			x = sx - w.w;						// (on the left: no room on the right)
+		if (y + w.h > bottom)
+			y = bottom - w.h;
+	}
+	else if (y + w.h > bottom and sy - w.h >= top)
+		y = sy - w.h;							// (above: no room below)
+	x = imax(2, imin(x, right - w.w));
+	y = imax(top, imin(y, bottom - w.h));
+	w.x = x;
+	w.y = y;
+}
+
+// Is a popup shown that takes the mouse (not a tooltip)?
+sub grabbing_popups() -> bool {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.is_popup and w.visible() and (w.popup_flags & blaze::PopupFlags.Tooltip) == 0)
+			return true;
+	}
+	return false;
+}
+// The top popup at x, y that takes the mouse (-1: none).
+sub popup_at(var x: i32, var y: i32) -> i32 {
+	var i: i32 = cast<i32>(g_windows.size()) - 1;
+	while (i >= 0) {
+		var w: ref Win = window_at(i);
+		if (w.is_popup and w.visible() and (w.popup_flags & blaze::PopupFlags.Tooltip) == 0 and inside(rect(w.x, w.y, w.w, w.h), x, y))
+			return i;
+		i--;
+	}
+	return -1;
+}
+// The popup closed by blaze: hidden, PopupDone to its client (its popups too, which go with it).
+sub dismiss(var i: i32) {
+	var w: ref Win = window_at(i);
+	if (not w.is_popup or w.dismissed)
+		return;
+	w.dismissed = true;
+	g_layout_changed = true;
+	damage(w.extent());
+	if (g_grab == w.serial)
+		g_grab = 0;
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(2))
+		m->begin(blaze::Events.PopupDone).word(w.id).end();
+	if (g_hover == w.serial)
+		g_hover = 0;
+}
+// Every popup (of the parent, or of all windows with parent 0; tooltips too: all of them) closed.
+sub dismiss_popups(var parent: u32, var tooltips: bool) {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (not w.is_popup or w.dismissed)
+			continue;
+		if (not tooltips and (w.popup_flags & blaze::PopupFlags.Tooltip) != 0)
+			continue;
+		if (parent == 0 or w.parent == parent or root_of(w.serial) == parent)
+			dismiss(cast<i32>(i));
+	}
+}
+// The window a popup (or a popup of a popup, a dialog) belongs to: the one without a parent.
+sub root_of(var serial: u32) -> u32 {
+	var at: u32 = serial;
+	for (var depth: u32 = 0; depth < 16; depth++) {
+		var i: i32 = index_of(at);
+		if (i < 0 or window_at(i).parent == 0)
+			return at;
+		at = window_at(i).parent;
+	}
+	return at;
+}
+
+// ---- Dialogs ----
+
+sub set_parent(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
+	var w: ref Win = window_at(i);
+	if (w.is_popup) {
+		error(c, blaze::Requests.SetParent, w.id, std::SystemErrors.InvalidArgument);
+		return;
+	}
+	var parent: u32 = 0;
+	if (rec.word(1) != 0) {
+		var pi: i32 = find_window(c.number, rec.word(1));
+		if (pi < 0 or pi == i or window_at(pi).is_popup or root_of(window_at(pi).serial) == w.serial) {
+			error(c, blaze::Requests.SetParent, w.id, std::SystemErrors.BadHandle);
+			return;
+		}
+		parent = window_at(pi).serial;
+	}
+	w.parent = parent;
+	w.modal = parent != 0 and rec.word(2) != 0;
+	w.parent_hidden = false;
+	if (parent != 0 and w.mapped) {
+		restack();
+		if (w.modal and g_focus == parent)
+			focus(w.serial);
+	}
+	g_layout_changed = true;
+	mark_dock();
+}
+
+// A dialog shown for the first time: in its parent's middle (in the work area).
+sub center_on_parent(var w: ref Win) {
+	var pi: i32 = index_of(w.parent);
+	if (pi < 0 or w.centered)
+		return;
+	w.centered = true;
+	var p: ref Win = window_at(pi);
+	var a: Rect = work_area();
+	var title: i32 = w.decorated() ? w.title_h() + 1 : 0;
+	var x: i32 = p.x + (p.w - w.w) / 2;
+	var y: i32 = p.y + (p.h - w.h) / 3;
+	w.x = imax(1, imin(x, g_width - w.w - 1));
+	w.y = imax(a.y + title, imin(y, a.y + a.h - w.h - 1));
+	w.saved = rect(w.x, w.y, w.w, w.h);
+}
+
+// The top modal dialog shown over the window (its own dialogs' first: the deepest); 0: none.
+sub modal_child(var serial: u32) -> u32 {
+	if (serial == 0)
+		return 0;
+	var i: i32 = cast<i32>(g_windows.size()) - 1;
+	while (i >= 0) {
+		var w: ref Win = window_at(i);
+		if (w.parent == serial and w.modal and w.visible()) {
+			var deeper: u32 = modal_child(w.serial);
+			return deeper != 0 ? deeper : w.serial;
+		}
+		i--;
+	}
+	return 0;
+}
+
+// The window's dialogs hidden with it (minimized), or shown again with it; its popups closed.
+sub hide_children(var serial: u32, var hidden: bool) {
+	if (hidden)
+		dismiss_popups(serial, true);
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.parent == serial and not w.is_popup and w.parent_hidden != hidden) {
+			w.parent_hidden = hidden;
+			damage(w.extent());
+			hide_children(w.serial, hidden);
+		}
+	}
+}
+
+// The window gone: its popups closed, its dialogs without a parent.
+sub orphan_children(var serial: u32) {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.parent != serial)
+			continue;
+		if (w.is_popup)
+			dismiss(cast<i32>(i));
+		else {
+			w.parent = 0;
+			w.modal = false;
+			if (w.parent_hidden) {
+				w.parent_hidden = false;
+				damage(w.extent());
+			}
+		}
+	}
+}
+
+// ---- The order ----
+
+// The windows in their order again: each window without a parent, its dialogs just above it (as they
+// were among them), then the popups over everything.
+sub restack() {
+	var order: std::Vector<u32>;
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.is_popup or (w.parent != 0 and index_of(w.parent) >= 0))
+			continue;
+		order.push(i);
+		add_dialogs(w.serial, order, 0);
+	}
+	for (var i: u32 = 0; i < g_windows.size(); i++)
+		if (g_windows[i]->is_popup)
+			order.push(i);
+	// (a dialog whose parent's chain loops: at the end, as it was)
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var seen: bool = false;
+		for (var k: u32 = 0; k < order.size(); k++)
+			if (order[k] == i)
+				seen = true;
+		if (not seen)
+			order.push(i);
+	}
+	var same: bool = true;
+	for (var k: u32 = 0; k < order.size(); k++)
+		if (order[k] != k)
+			same = false;
+	if (same)
+		return;
+	var raw: std::Vector<Win*>;
+	for (var k: u32 = 0; k < order.size(); k++)
+		raw.push(g_windows[order[k]].release());
+	g_windows.clear();
+	for (var k: u32 = 0; k < raw.size(); k++) {
+		g_windows.push(std::Ptr<Win>.new(raw[k]));
+		damage(raw[k]->extent());
+	}
+	g_layout_changed = true;
+}
+sub add_dialogs(var parent: u32, var order: ref std::Vector<u32>, var depth: u32) {
+	if (depth > 8)
+		return;
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (w.parent == parent and not w.is_popup) {
+			order.push(i);
+			add_dialogs(w.serial, order, depth + 1);
+		}
+	}
+}
+
+// ---- Drawing ----
+
+// A popup: its shadow (a menu's, a smaller one for a tooltip), then its contents with their alpha (the
+// client draws its rounded corners).
+sub draw_popup_window(var w: ref Win) {
+	var tip: bool = (w.popup_flags & blaze::PopupFlags.Tooltip) != 0;
+	var s: i32 = tip ? 5 : 10;
+	g_painter.blend(true);
+	var corner: i32 = tip ? 5 : g_theme.menu_corner;
+	var layers: i32 = imin(5, s);
+	for (var k: i32 = layers; k >= 1; k--) {
+		var e: i32 = s * k / layers;
+		round_rect(w.x - e, w.y - e + s / 2, w.w + 2 * e, w.h + 2 * e, corner + e, (((g_theme.shadow >> 24) / cast<u32>(layers + 3)) << 24) | (g_theme.shadow & 0xFFFFFF));
+	}
+	if (w.current >= 0) {
+		var buffer: ref gfx::Surface = w.surface[cast<u32>(w.current)];
+		g_painter.source(buffer).blit(0, 0, imin(cast<i32>(buffer.width()), w.w), imin(cast<i32>(buffer.height()), w.h), w.x, w.y, gfx::BlitMode.Alpha);
+	}
+	g_painter.blend(false);
+}

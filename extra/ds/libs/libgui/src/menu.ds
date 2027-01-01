@@ -1,0 +1,137 @@
+// Menu: items to choose from, shown in a popup: a widget's context menu (a right click, Shift+F10), a
+// button's menu, Window::show_menu(), a ComboBox's list. An item has an id, a text, a shortcut shown
+// on its right (the program handles the key itself), a check mark, or a submenu.
+//
+//     ref m = edit.set_context_menu(std::new<gui::Menu>());
+//     m.item(1, "Copy", "Ctrl+C").item(2, "Paste", "Ctrl+V").separator();
+//     m.submenu("Insert").item(10, "Date").item(11, "Time");
+//     m.check(20, "Wrap lines", true);
+//     m.on_choose(notes, Notes::menu);            // notes.menu: m.chosen() is the item's id
+#include(handler.ds)
+
+namespace gui {
+	struct MenuItem {
+		var id: u32 = 0;
+		var text: std::String;
+		var shortcut: std::String;
+		var icon: std::String;				// /share/icons/<name>.qoi ("": none)
+		var separator: bool = false;
+		var checkable: bool = false;		// a check mark when checked (a click: checked or not)
+		var checked: bool = false;
+		var enabled: bool = true;
+		var submenu: std::Ptr<Menu>;
+
+		sub new() { }
+		priv sub new(var o: const ref MenuItem) { }
+	};
+
+	class Menu {
+		priv var m_items: std::Vector<std::Ptr<MenuItem>>;
+		priv var m_on_choose: Handler;
+		priv var m_chosen: u32 = 0;
+		priv var m_parent: Menu* = null;		// a submenu's menu
+
+		sub new() { }
+
+		// ---- Its items ----
+		// An item at the end; the menu given back (item(...).item(...)).
+		sub item(var id: u32, var text: const ref std::String) -> ref Menu {
+			var none: std::String;
+			return this->item(id, text, none);
+		}
+		sub item(var id: u32, var text: const ref std::String, var shortcut: const ref std::String) -> ref Menu {
+			var p: std::Ptr<MenuItem> = std::new<MenuItem>();
+			p->id = id;
+			p->text = text;
+			p->shortcut = shortcut;
+			m_items.push(std::Ptr<MenuItem>.new(p.release()));
+			return *this;
+		}
+		// An item with a check mark (checked, or not): a click changes it, then the handler runs.
+		sub check(var id: u32, var text: const ref std::String, var checked: bool) -> ref Menu {
+			this->item(id, text);
+			ref it = *m_items[m_items.size() - 1].get();
+			it.checkable = true;
+			it.checked = checked;
+			return *this;
+		}
+		sub separator() -> ref Menu {
+			var p: std::Ptr<MenuItem> = std::new<MenuItem>();
+			p->separator = true;
+			m_items.push(std::Ptr<MenuItem>.new(p.release()));
+			return *this;
+		}
+		// An item that opens a submenu: the submenu given back (its choices run this menu's handler).
+		sub submenu(var text: const ref std::String) -> ref Menu {
+			var p: std::Ptr<MenuItem> = std::new<MenuItem>();
+			p->text = text;
+			p->submenu = std::new<Menu>();
+			p->submenu->m_parent = this;
+			ref sub_menu = *p->submenu.get();
+			m_items.push(std::Ptr<MenuItem>.new(p.release()));
+			return sub_menu;
+		}
+		sub clear() { m_items.clear(); }
+		readonly inline sub count() -> u32 { return m_items.size(); }
+		inline sub at(var index: u32) -> ref MenuItem { return *m_items[index].get(); }
+		readonly inline sub item_at(var index: u32) -> const ref MenuItem { return *m_items[index].get(); }
+		// The item with that id, here or in a submenu (null: none).
+		sub find(var id: u32) -> MenuItem* {
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				var it: MenuItem* = m_items[i].get();
+				if (not it->separator and it->submenu.get() == null and it->id == id)
+					return it;
+				if (it->submenu.get() != null) {
+					var deeper: MenuItem* = it->submenu->find(id);
+					if (deeper != null)
+						return deeper;
+				}
+			}
+			return null;
+		}
+		sub set_checked(var id: u32, var checked: bool) {
+			var it: MenuItem* = this->find(id);
+			if (it != null)
+				it->checked = checked;
+		}
+		sub is_checked(var id: u32) -> bool {
+			var it: MenuItem* = this->find(id);
+			return it != null and it->checked;
+		}
+		sub set_enabled(var id: u32, var enabled: bool) {
+			var it: MenuItem* = this->find(id);
+			if (it != null)
+				it->enabled = enabled;
+		}
+		sub set_text(var id: u32, var text: const ref std::String) {
+			var it: MenuItem* = this->find(id);
+			if (it != null)
+				it->text = text;
+		}
+		sub set_icon(var id: u32, var icon: const ref std::String) {
+			var it: MenuItem* = this->find(id);
+			if (it != null)
+				it->icon = icon;
+		}
+
+		// ---- Choosing ----
+		// An item was chosen (here or in a submenu): chosen() is its id.
+		template(T) { sub on_choose(var target: ref T, var handler: sub(ref T)) { m_on_choose.set(target, handler); } }
+		template(T) { sub on_choose(var target: ref T, var handler: sub(T*)) { m_on_choose.set(target, handler); } }
+		readonly inline sub chosen() -> u32 { return m_chosen; }
+		// The item with that id chosen, as a click on it does (a check item changes first): its menu's
+		// handler (a submenu's: the menu it's in).
+		sub choose(var id: u32) {
+			var it: MenuItem* = this->find(id);
+			if (it == null or not it->enabled)
+				return;
+			if (it->checkable)
+				it->checked = not it->checked;
+			var top: Menu* = this;
+			while (top->m_parent != null)
+				top = top->m_parent;
+			top->m_chosen = id;
+			top->m_on_choose.call();
+		}
+	};
+}

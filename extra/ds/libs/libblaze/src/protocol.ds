@@ -19,6 +19,17 @@ namespace blaze {
 	const TrayOwner: u32 = 0x80000000;		// a menu's owner with this bit: a tray item (else a window)
 	const MaxLaunchText: u32 = 255;			// Launch: the program's path, the folder, an argument, in bytes
 	const MaxLaunchArgs: u32 = 16;
+	const MaxTitleItems: u32 = 12;			// a window's title bar items (TitleItem)
+	const MaxItemText: u32 = 31;			// a title bar item's icon name and label, in bytes
+	const MaxSearchText: u32 = 63;			// the title bar's search box
+
+	// What a blaze can do besides version 2's requests: Welcome's word after the theme's name (0: an
+	// older blaze, without them).
+	const Features: struct {
+		var Popups: u32 = 1;			// CreatePopup (blaze 0.5.0)
+		var Dialogs: u32 = 2;			// SetParent
+		var TitleItems: u32 = 4;		// TitleItems, TitleItem, TitleSearch
+	};
 
 	// From a client to the compositor.
 	const Requests: struct {
@@ -37,10 +48,15 @@ namespace blaze {
 		var TrayAdd: u32 = 13;			// item, then the icon's name (/share/icons/<name>.qoi) and a label: a tray item, or the item changed
 		var TrayRemove: u32 = 14;		// item
 		var Launch: u32 = 15;			// id (the client's), then the program's path, the folder it starts in ("": blaze's), the arguments' count, the arguments (texts of at most MaxLaunchText): blaze starts it as its own child (libblaze 0.2.2, blaze 0.4.1; an older blaze answers Error)
+		var CreatePopup: u32 = 16;		// popup (a new window id), parent (a window of the client's), the anchor's x, y, w, h (in the parent, signed), width, height, flags (PopupFlags): answered by Configure and Placed (blaze 0.5.0)
+		var SetParent: u32 = 17;		// window, parent (0: none), modal (1: the parent gets no input while it is shown): a dialog, above its parent, in its middle when it is shown
+		var TitleItems: u32 = 18;		// window, flags (TitleFlags), count: its title bar's items are the next count TitleItem records (0: none)
+		var TitleItem: u32 = 19;		// window, id, kind (TitleItemKinds), state (TitleItemStates), width (Search: pixels; 0: blaze's), then the icon's name and the label (texts of at most MaxItemText: a tooltip, Search's placeholder)
+		var TitleSearch: u32 = 20;		// window, then the text (at most MaxSearchText): what the title bar's search box has
 	};
 	// From the compositor to a client.
 	const Events: struct {
-		var Welcome: u32 = 101;			// version, the screen's width, height, then the theme's name (a text: since blaze 0.5.0; older ones end there)
+		var Welcome: u32 = 101;			// version, the screen's width, height, then the theme's name (a text) and Features (a word; both since blaze 0.5.0: older ones end there)
 		var Configure: u32 = 102;		// window, width, height, state: the size its buffers should have now
 		var Release: u32 = 103;			// window, slot: the compositor doesn't read that buffer any more
 		var FrameDone: u32 = 104;		// window: its last commit is on the screen (time for the next frame)
@@ -55,6 +71,11 @@ namespace blaze {
 		var TrayClick: u32 = 113;		// item, button: a click on a tray item without a menu
 		var Launched: u32 = 114;		// id, then the pid of the program started (signed: an error)
 		var Theme: u32 = 115;			// the theme's name (a text): blaze changed to it (since blaze 0.5.0)
+		var Placed: u32 = 116;			// popup, x, y: where it is, in its parent (signed)
+		var PopupDone: u32 = 117;		// popup: blaze closed it (a click outside, another window focused): it is hidden, the client destroys it
+		var TitleClick: u32 = 118;		// window, id: a title bar button was clicked (in the title bar, or the top bar's menu)
+		var TitleSearch: u32 = 119;		// window, id, how (SearchActions), then the text
+		var TitleShown: u32 = 120;		// window, shown: 1 the items are in its title bar or the top bar, 0 they aren't (TitleFlags.ToolbarWhenMaximized, maximized): the program shows them itself
 	};
 	const MenuFlags: struct {
 		var Separator: u32 = 1;			// a line between items (no label)
@@ -64,6 +85,31 @@ namespace blaze {
 	const WindowFlags: struct {
 		var Resizable: u32 = 1;
 		var NoDecorations: u32 = 2;		// no title bar or border (a splash, a popup)
+		var Dialog: u32 = 4;			// only the close button (blaze 0.5.0)
+	};
+	const PopupFlags: struct {
+		var Beside: u32 = 1;			// right of the anchor (else below it): a submenu; flipped when it doesn't fit
+		var Tooltip: u32 = 2;			// no input, and no closing by a click outside (the client closes it)
+	};
+	const TitleFlags: struct {
+		var HideTitle: u32 = 1;			// the title isn't shown in the title bar (the items have its place)
+		var ToolbarWhenMaximized: u32 = 2;	// maximized (in the top bar): the items aren't shown; the program does (TitleShown)
+	};
+	const TitleItemKinds: struct {
+		var Button: u32 = 1;
+		var Toggle: u32 = 2;			// a button that is down or not (state Checked)
+		var Separator: u32 = 3;
+		var Search: u32 = 4;			// a search box (one a window), on the right
+		var Space: u32 = 5;				// what follows goes to the right
+	};
+	const TitleItemStates: struct {
+		var Checked: u32 = 1;
+		var Disabled: u32 = 2;
+	};
+	const SearchActions: struct {
+		var Changed: u32 = 0;			// typed in
+		var Enter: u32 = 1;
+		var Cleared: u32 = 2;			// Esc, or its clear button
 	};
 	const WindowStates: struct {
 		var Normal: u32 = 0;

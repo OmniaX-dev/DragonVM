@@ -42,6 +42,9 @@ The same file is the theme of libgui's programs: Blaze tells them its theme's na
 | `tooltip_color`, `tooltip_text` | the name over a dock's icon |
 | `search_color`, `search_border`, `search_text`, `search_dim_text` | the search |
 | `cursor_fill`, `cursor_edge` | the pointer |
+| `warning`, `error` | libgui's message boxes' signs |
+
+A theme has libgui's colors and sizes too (`control`, `field`, `selection`, `control_height`...: [[gui-theme]]): the programs that use [[libgui]] draw their widgets with Blaze's theme.
 
 # Sizes
 
@@ -49,6 +52,7 @@ The same file is the theme of libgui's programs: Blaze tells them its theme's na
 |---|---|
 | `bar_height` | the top bar (26) |
 | `title_height`, `corner` | a window's title bar (20; the settings' `title_height` goes over it), its rounded corners (9) |
+| `toolbar_height` | a title bar with a program's items in it (38; not below `title_height`) |
 | `shadow_size`, `shadow_inactive_size` | a window's shadow, focused (14) or not (8) |
 | `resize_margin` | outside the border: where dragging resizes (6) |
 | `button_size`, `button_gap`, `button_left` | the buttons (12), between them (8), from the window's left (12) |

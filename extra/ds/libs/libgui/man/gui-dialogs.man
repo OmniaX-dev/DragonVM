@@ -1,0 +1,352 @@
+name: gui-dialogs
+section: library
+summary: libgui's dialogs: message boxes, ask, confirm, ask_text, a Dialog of the program's own, modal or not
+see: libgui, gui-menus, gui-widgets, blaze-protocol
+---
+
+# Dialogs
+
+A dialog is a window of another window's (its owner): Blaze keeps it above it, in its middle when it is first shown, and it has only a close button. A modal dialog takes its owner's input while it is open (a click on the owner focuses the dialog). `exec()` waits until it's done: the App's loop runs meanwhile (the other windows are drawn, timers run), then exec() returns its result. `show()` and `on_done` don't wait.
+
+```ds
+if (gui::ask(win, "Save", "Save the changes to notes.txt?"))     // Yes or No
+    save();
+gui::message(win, "Saved", "notes.txt was saved.");
+gui::message(win, "No disk", "The disk is not there.", gui::MessageIcons.Error);
+if (gui::confirm(win, "Delete", "notes.txt will be deleted.")) ... // OK or Cancel
+var name: std::String = "notes";
+if (gui::ask_text(win, "Rename", "The new name:", name)) ...       // name: what was typed
+
+var box: gui::MessageBox("Save", "Save the changes?", gui::MessageIcons.Question,
+    gui::MessageButtons.Yes | gui::MessageButtons.No | gui::MessageButtons.Cancel);
+if (box.exec(win) == gui::MessageButtons.Cancel) ...
+
+var d: gui::Dialog;                          // a dialog of the program's own
+d.open(win, "Options", 320, 200);            // modal; open(..., false, true): not modal, resizable
+ref col = d.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+...                                          // the OK button's handler: d.done(1)
+if (d.exec() == 1) ...                       // 0: closed or cancelled
+```
+
+A MessageBox's default button (Enter) is the last one, on the right: OK, Yes or Retry; Esc and its close button are Cancel, No or Close (OK when it's the only one). Its text is wrapped at 300 pixels, and lines at '\n' are kept.
+
+A dialog must stay while it is open (exec() keeps it; with show(), a field of the program's). In a [[gui::TestHost]] a dialog is an offscreen window, exec() doesn't wait, and the host's input goes to its modal dialog (`TestHost::top()`).
+
+# Waiting for an answer
+
+@ gui::message: A message with an OK button, until it's closed
+
+```ds
+sub message(var owner: ref Window, var title: const ref std::String, var text: const ref std::String)
+sub message(var owner: ref Window, var title: const ref std::String, var text: const ref std::String, var icon: u32)
+```
+
+A message with an OK button (icon: MessageIcons), until it's closed.
+
+@ gui::ask: A question: Yes or No
+
+```ds
+sub ask(var owner: ref Window, var title: const ref std::String, var text: const ref std::String) -> bool
+```
+
+Until it's answered: true for Yes.
+
+@ gui::confirm: OK or Cancel
+
+```ds
+sub confirm(var owner: ref Window, var title: const ref std::String, var text: const ref std::String) -> bool
+```
+
+Until it's answered: true for OK. Its sign is a warning's.
+
+@ gui::ask_text: A line to type
+
+```ds
+sub ask_text(var owner: ref Window, var title: const ref std::String, var prompt: const ref std::String, var text: ref std::String) -> bool
+```
+
+A line to type, with the prompt above it, text in it at first: true and text what was typed (OK, Enter), or false (Cancel, Esc).
+
+# MessageBox
+
+@ gui::MessageBox: A message, a sign, and buttons to answer it with
+
+```ds
+class MessageBox
+```
+
+A message, a sign, and buttons to answer it with (MessageButtons, together: Yes | No); the result is the button clicked. The default button (Enter) is the last of them: OK, Yes or Retry; Esc and its close button are Cancel, No or Close (OK when it's the only one).
+
+@ gui::MessageBox::exec: Shown over owner until it's answered: the button
+
+```ds
+sub exec(var owner: ref Window) -> u32
+```
+
+Shown over owner until it's answered: the button (MessageButtons).
+
+@ gui::MessageBox::on_done: It was answered
+
+```ds
+template(T) sub on_done(var target: ref T, var handler: sub(ref T))
+template(T) sub on_done(var target: ref T, var handler: sub(T*))
+```
+
+`result()` is the button.
+
+@ gui::MessageBox::result: The button that answered it (0: not yet)
+
+```ds
+readonly inline sub result() -> u32
+```
+
+@ gui::MessageBox::show: Shown over owner, without waiting
+
+```ds
+sub show(var owner: ref Window) -> i32
+```
+
+Shown over owner, without waiting: on_done's handler says when it's answered (result()). Ok, or an error.
+
+@ gui::MessageBox::window: Its dialog's window
+
+```ds
+inline sub window() -> ref Window
+```
+
+Its dialog's window (a TestHost's test clicks in it).
+
+@ gui::MessageButtons: A MessageBox's buttons
+
+```ds
+const MessageButtons: struct {
+	var Ok: u32 = 1;
+	var Cancel: u32 = 2;
+	var Yes: u32 = 4;
+	var No: u32 = 8;
+	var Retry: u32 = 16;
+	var Close: u32 = 32;
+};
+```
+
+Together: `Yes | No`. The result is one of them.
+
+@ gui::MessageIcons: A MessageBox's sign
+
+```ds
+const MessageIcons: struct {
+	var None: u32 = 0;
+	var Info: u32 = 1;
+	var Question: u32 = 2;
+	var Warning: u32 = 3;
+	var Error: u32 = 4;
+};
+```
+
+Info (a circle with i, in the accent), Question (?), Warning (a triangle with !, in the theme's warning color), Error (a circle with x, in its error color); None: no sign.
+
+@ gui::MessageButton: A MessageBox's button
+
+```ds
+class MessageButton ex Button
+```
+
+A MessageBox's button: its value is the answer.
+
+@ gui::MessageButton::value: Its MessageButtons value
+
+```ds
+readonly inline sub value() -> u32
+```
+
+@ gui::MessageIcon: A MessageBox's sign
+
+```ds
+class MessageIcon ex Widget
+```
+
+A MessageBox's sign: a circle with i or ?, a triangle with !, a circle with x.
+
+@ gui::MessageIcon::draw: Widget::draw, for a MessageIcon
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::MessageIcon::preferred_height: Widget::preferred_height, for a MessageIcon
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::MessageIcon::preferred_width: Widget::preferred_width, for a MessageIcon
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+# Dialog
+
+@ gui::Dialog: A window of another window's, modal or not
+
+```ds
+class Dialog
+```
+
+Its public `window` is a [[gui::Window]]: after `open()`, give it a root and widgets. `exec()` waits until it's done, `on_done` doesn't; `done(result)` ends it (a button's handler), its close button and Esc cancel it. See the page's start.
+
+@ gui::Dialog::cancel: Done with the cancel result
+
+```ds
+sub cancel()
+```
+
+Done with the cancel result (its close button, Esc).
+
+@ gui::Dialog::done: Done with that result
+
+```ds
+sub done(var result: i32)
+```
+
+Done with that result: it closes, then on_done's handler.
+
+@ gui::Dialog::exec: Until it's done: the result
+
+```ds
+sub exec() -> i32
+```
+
+Until it's done (or the program quits): the result (the cancel result when it was closed). In a TestHost's window it doesn't wait.
+
+@ gui::Dialog::is_done: Was it done (or cancelled) since open()?
+
+```ds
+readonly inline sub is_done() -> bool
+```
+
+@ gui::Dialog::on_done: It's done
+
+```ds
+template(T) sub on_done(var target: ref T, var handler: sub(ref T))
+template(T) sub on_done(var target: ref T, var handler: sub(T*))
+```
+
+After it closed: `result()` says how.
+
+@ gui::Dialog::open: Opens it over owner
+
+```ds
+sub open(var owner: ref Window, var title: const ref std::String, var width: u32, var height: u32) -> i32
+sub open(var owner: ref Window, var title: const ref std::String, var width: u32, var height: u32, var modal: bool, var resizable: bool) -> i32
+```
+
+A dialog of owner: width x height, title; modal (the default: owner gets no input while it's open), resizable (or not: the default). Its close button and Esc (without a cancel button) cancel it. Ok, or an error.
+
+@ gui::Dialog::result: The result (done()'s, or the cancel result)
+
+```ds
+readonly inline sub result() -> i32
+```
+
+@ gui::Dialog::set_cancel_result: The result of a dialog closed or cancelled
+
+```ds
+sub set_cancel_result(var result: i32)
+```
+
+The result of a dialog closed or cancelled (0).
+
+@ gui::TextDialog: ask_text()'s dialog
+
+```ds
+class TextDialog
+```
+
+Its public `dialog` ([[gui::Dialog]]) and `edit` (the TextEdit). `show()` doesn't wait: `dialog.on_done`, then `dialog.result()` is 1 for OK and `edit->text()` what was typed.
+
+@ gui::TextDialog::show: Shown over owner: the prompt, a line with text in it
+
+```ds
+sub show(var owner: ref Window, var title: const ref std::String, var prompt: const ref std::String, var text: const ref std::String) -> i32
+```
+
+Ok, or an error.
+
+# A window's dialogs
+
+@ gui::Window::set_owner: A dialog of owner
+
+```ds
+sub set_owner(var owner: Window*, var modal: bool)
+```
+
+A dialog of owner (after open()): above it, in its middle; modal: owner gets no input while it is open (Blaze focuses the dialog at a click on owner). null: none.
+
+@ gui::Window::is_modal: Is it a modal dialog?
+
+```ds
+readonly inline sub is_modal() -> bool
+```
+
+@ gui::Window::dialog_count: How many dialogs of its are open
+
+```ds
+readonly inline sub dialog_count() -> u32
+```
+
+Modal or not.
+
+@ gui::Window::dialog: Its dialog at index (null: none)
+
+```ds
+inline sub dialog(var index: u32) -> Window*
+```
+
+@ gui::Window::is_blocked: Does a modal dialog take its input?
+
+```ds
+readonly sub is_blocked() -> bool
+```
+
+@ gui::Window::modal_dialog: Its top modal dialog (null: none)
+
+```ds
+sub modal_dialog() -> Window*
+```
+
+@ gui::Window::app: The App it is on (null: a TestHost's)
+
+```ds
+inline sub app() -> App*
+```
+
+@ gui::App::run_until_closed: The loop while a window is open
+
+```ds
+sub run_until_closed(var window: ref Window)
+```
+
+The loop while the window is open (a dialog's exec()), or quit() (which ends run() too).
+
+@ gui::TestHost::top: Where the input goes: the modal dialog, else the window
+
+```ds
+sub top() -> ref Window
+```
+
+Where the input goes: the window's modal dialog (the top one), else the window. The mouse's x, y are in it (a popup's: in the window; a dialog's: in the dialog).
+
+@ gui::TestHost::popup: The top popup open (not a tooltip)
+
+```ds
+sub popup() -> Window*
+```
+
+The top popup open (over the window or its dialog; not a tooltip; null: none), a menu's submenu first.

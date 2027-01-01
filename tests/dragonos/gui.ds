@@ -1,7 +1,9 @@
 // libgui (0.1.0) in the running DragonOS: run_tests.sh puts this program in /home/test/gui.drx, and
 // wingsh's config.w runs it. Its theme files (layers, Blaze's themes with the widgets' names), libgfx's
 // areas and rounded shapes, and widgets in a TestHost (a window without Blaze): layouts, the mouse, the
-// keys, the focus, what is drawn again; then how long frames take.
+// keys, the focus, what is drawn again; menus, a ComboBox, tooltips, dialogs and the title bar's items
+// (the TestHost's popups and dialogs are offscreen windows, placed as Blaze would); then how long
+// frames take.
 //     gui          every check, one line each ("ok" or "FAIL"), then "failures: <n>"
 #import("libstd")
 #import("libgfx")
@@ -24,6 +26,50 @@ struct Counter {
 	var n: i32 = 0;
 };
 sub count(var c: ref Counter) { c.n++; }
+
+struct MenuWatch {
+	var menu: gui::Menu* = null;
+	var chosen: u32 = 0;
+	var n: i32 = 0;
+};
+sub menu_chosen(var w: ref MenuWatch) {
+	w.chosen = w.menu->chosen();
+	w.n++;
+}
+struct TitleWatch {
+	var window: gui::Window* = null;
+	var id: u32 = 0;
+	var n: i32 = 0;
+	var search: std::String;
+	var action: u32 = 99;
+	var searches: i32 = 0;
+};
+sub title_item(var w: ref TitleWatch) {
+	w.id = w.window->title_item_id();
+	w.n++;
+}
+sub title_search(var w: ref TitleWatch) {
+	w.search = w.window->search_text();
+	w.action = w.window->search_action();
+	w.searches++;
+}
+// The button of the window's widgets with that text (null: none).
+sub find_button(var w: gui::Widget*, var text: string) -> gui::Button* {
+	if (w == null)
+		return null;
+	for (var i: u32 = 0; i < w->child_count(); i++) {
+		var c: gui::Widget* = w->child(i);
+		var found: gui::Button* = find_button(c, text);
+		if (found != null)
+			return found;
+	}
+	if (w->child_count() == 0 and w->can_focus()) {
+		var b: gui::Button* = static_cast<gui::Button*>(w);
+		if (b->text() == text)
+			return b;
+	}
+	return null;
+}
 
 sub theme_files() {
 	var p: std::String = "/home/test/gui-a.theme";
@@ -475,6 +521,275 @@ sub timing() {
 	check(true, "timing");
 }
 
+sub menus() {
+	var host: gui::TestHost;
+	host.open(320, 260);
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(10);
+	ref b = col.add(std::new<gui::Button>("Target"));
+	b.set_align(gui::Align.Start);
+	ref m = b.set_context_menu(std::new<gui::Menu>());
+	m.item(1, "One").item(2, "Two", "Ctrl+T").separator().check(3, "Three", false);
+	ref more = m.submenu("More");
+	more.item(10, "Ten").item(11, "Eleven");
+	m.item(4, "Off");
+	m.set_enabled(4, false);
+	var watch: MenuWatch;
+	watch.menu = &m;
+	m.on_choose(watch, menu_chosen);
+	host.frame();
+	var bx: i32 = b.x() + 10;
+	var by: i32 = b.y() + 5;
+	host.click(bx, by, std::MouseButtons.Right);
+	var p: gui::Window* = host.popup();
+	check(p != null and p->root() != null and p->popup_x() == bx and p->popup_y() == by, "a right click: the context menu, at the mouse");
+	host.frame();
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.Return);
+	check(watch.n == 1 and watch.chosen == 2 and host.popup() == null, "Down, Down, Enter: the second item; the menu closed");
+	host.click(bx, by, std::MouseButtons.Right);
+	p = host.popup();
+	host.frame();
+	host.click(p->popup_x() + 40, p->popup_y() + gui::MenuPadding + 12);
+	check(watch.n == 2 and watch.chosen == 1 and host.popup() == null, "a click on an item");
+	host.click(bx, by, std::MouseButtons.Right);
+	p = host.popup();
+	host.frame();
+	var ih: i32 = gui::theme().menu_item_height;
+	host.click(p->popup_x() + 40, p->popup_y() + gui::MenuPadding + 2 * ih + 9 + ih / 2);
+	check(watch.chosen == 3 and m.is_checked(3), "a check item: checked when chosen");
+	host.click(bx, by, std::MouseButtons.Right);
+	p = host.popup();
+	host.frame();
+	host.move(p->popup_x() + 40, p->popup_y() + gui::MenuPadding + 3 * ih + 9 + ih / 2);
+	var sub_menu: gui::Window* = host.popup();
+	check(sub_menu != null and sub_menu != p and sub_menu->owner() == p, "the mouse on a submenu's item: the submenu opens");
+	host.frame();
+	host.key(std::data::KeyCodes.LeftArrow);
+	check(host.popup() == p, "Left: the submenu closes");
+	host.key(std::data::KeyCodes.RightArrow);
+	check(host.popup() != p and host.popup() != null, "Right: it opens again");
+	host.frame();
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.Return);
+	check(watch.chosen == 11 and host.popup() == null, "the keys in the submenu: its item chosen, every menu closed");
+	host.click(bx, by, std::MouseButtons.Right);
+	host.frame();
+	host.key(std::data::KeyCodes.Escape);
+	check(host.popup() == null, "Esc closes the menu");
+	var before: i32 = watch.n;
+	host.click(bx, by, std::MouseButtons.Right);
+	host.frame();
+	host.click(310, 250);
+	check(host.popup() == null and watch.n == before, "a click outside closes it (nothing chosen)");
+	host.frame();
+	host.window.set_focus(&b);
+	host.key(std::data::KeyCodes.F10, std::KeyModifiers.LeftShift);
+	p = host.popup();
+	check(p != null and p->popup_x() == b.x() and p->popup_y() == b.y() + b.height(), "Shift+F10: the menu below what has the keyboard");
+	host.key(std::data::KeyCodes.Escape);
+	ref mb = col.add(std::new<gui::Button>("Menu"));
+	mb.set_align(gui::Align.Start);
+	ref bm = mb.set_menu(std::new<gui::Menu>());
+	bm.item(5, "Five").item(6, "Six");
+	bm.on_choose(watch, menu_chosen);
+	watch.menu = &bm;
+	host.frame();
+	host.click(mb.x() + 10, mb.y() + 5);
+	p = host.popup();
+	check(p != null and p->popup_y() == mb.y() + mb.height() and p->width() >= mb.width(), "a button's menu: below it");
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.Return);
+	check(watch.chosen == 5, "... its item chosen");
+
+	// A TextEdit's own menu
+	ref e = col.add(std::new<gui::TextEdit>());
+	e.set_text("hello world");
+	host.frame();
+	host.click(e.x() + 10, e.y() + 5, std::MouseButtons.Right);
+	check(host.popup() != null and e.has_focus(), "a TextEdit: its own context menu");
+	host.frame();
+	host.key(std::data::KeyCodes.End);
+	host.key(std::data::KeyCodes.Return);
+	check(e.selected_text() == "hello world", "... Select all");
+	host.click(e.x() + 10, e.y() + 5, std::MouseButtons.Right);
+	host.frame();
+	host.key(std::data::KeyCodes.Home);			// (Undo and Redo dim: Cut)
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.Return);
+	check(e.text().empty(), "... Delete: the selection gone");
+	host.click(e.x() + 10, e.y() + 5, std::MouseButtons.Right);
+	host.frame();
+	host.key(std::data::KeyCodes.Home);
+	host.key(std::data::KeyCodes.Return);
+	check(e.text() == "hello world", "... Undo");
+	host.frame();
+}
+
+sub combo_box() {
+	var host: gui::TestHost;
+	host.open(300, 220);
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(10);
+	ref cb = col.add(std::new<gui::ComboBox>());
+	cb.add("Red").add("Green").add("Blue");
+	cb.set_align(gui::Align.Start);
+	var changes: Counter;
+	cb.on_change(changes, count);
+	host.frame();
+	check(cb.selected() == -1 and cb.selected_text().empty() and cb.width() >= 90, "a ComboBox: nothing selected");
+	host.click(cb.x() + 10, cb.y() + 5);
+	var p: gui::Window* = host.popup();
+	check(cb.is_open() and p != null and p->width() >= cb.width() and p->popup_y() == cb.y() + cb.height(), "a click: its list, below it, as wide at least");
+	host.frame();
+	host.key(std::data::KeyCodes.DownArrow);
+	host.key(std::data::KeyCodes.Return);
+	check(cb.selected() == 1 and cb.selected_text() == "Green" and changes.n == 1 and not cb.is_open(), "Down, Enter: the second item");
+	host.key(std::data::KeyCodes.DownArrow);
+	check(cb.selected() == 2, "Down without the list: the next item");
+	host.type("r");
+	check(cb.selected() == 0, "a letter: the item it starts");
+	host.key(std::data::KeyCodes.Spacebar);
+	p = host.popup();
+	host.frame();
+	var ih: i32 = gui::theme().menu_item_height;
+	host.click(p->popup_x() + 30, p->popup_y() + gui::MenuPadding + 2 * ih + ih / 2);
+	check(cb.selected() == 2 and host.popup() == null, "Space, a click on an item of the list");
+}
+
+sub tooltips() {
+	var host: gui::TestHost;
+	host.open(300, 160);
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(10);
+	ref tb = col.add(std::new<gui::Button>("Tip"));
+	tb.set_tooltip("Says what it does");
+	ref other = col.add(std::new<gui::Button>("Other"));
+	host.frame();
+	host.move(tb.x() + 5, tb.y() + 5);
+	check(host.window.tooltip_window() == null, "a tooltip: not at once");
+	host.advance(700);
+	var tw: gui::Window* = host.window.tooltip_window();
+	check(tw != null and tw->is_tooltip() and tw->popup_y() >= tb.y() + 5 and host.popup() == null, "the mouse resting on the widget: its tooltip, under the mouse");
+	host.frame();
+	host.move(other.x() + 5, other.y() + 5);
+	check(host.window.tooltip_window() == null, "the mouse on another widget: it goes");
+	host.move(tb.x() + 5, tb.y() + 5);
+	host.click(tb.x() + 5, tb.y() + 5);
+	host.advance(700);
+	check(host.window.tooltip_window() == null, "after a click: not again on that widget");
+}
+
+sub dialogs() {
+	var host: gui::TestHost;
+	host.open(360, 260);
+	ref behind = host.window.set_root(std::new<gui::Button>("Behind"));
+	var pressed: Counter;
+	behind.on_activate(pressed, count);
+	host.frame();
+	var box: gui::MessageBox("Save", "Save the changes to notes.txt before it closes?", gui::MessageIcons.Question,
+		gui::MessageButtons.Yes | gui::MessageButtons.No | gui::MessageButtons.Cancel);
+	var answered: Counter;
+	box.on_done(answered, count);
+	check(box.show(host.window) == std::Ok and host.window.dialog_count() == 1 and host.window.is_blocked()
+		and box.window().owner() == &host.window and box.window().is_modal(), "a MessageBox: a modal dialog of the window");
+	host.frame();
+	check(box.window().width() >= 300, "... its size");
+	var e: blaze::Event;
+	e.kind = blaze::EventKinds.Mouse;
+	e.input = std::InputKinds.MousePressed;
+	e.code = std::MouseButtons.Left;
+	e.x = 100;
+	e.y = 100;
+	host.window.handle(e);
+	e.input = std::InputKinds.MouseReleased;
+	host.window.handle(e);
+	check(pressed.n == 0, "the window gets no input while it's open");
+	host.key(std::data::KeyCodes.Return);
+	check(box.result() == gui::MessageButtons.Yes and answered.n == 1 and host.window.dialog_count() == 0, "Enter: the default button (Yes); it closed");
+	box.show(host.window);
+	host.frame();
+	host.key(std::data::KeyCodes.Escape);
+	check(box.result() == gui::MessageButtons.Cancel, "Esc: Cancel");
+	box.show(host.window);
+	host.frame();
+	var no: gui::Button* = find_button(box.window().root(), "No");
+	check(no != null, "its No button");
+	if (no != null)
+		host.click(no->x() + 10, no->y() + 5);
+	check(box.result() == gui::MessageButtons.No and answered.n == 3, "a click on No");
+	box.show(host.window);
+	host.frame();
+	var close: blaze::Event;
+	close.kind = blaze::EventKinds.Close;
+	box.window().handle(close);
+	check(box.result() == gui::MessageButtons.Cancel and host.window.dialog_count() == 0, "its close button: Cancel");
+	host.click(50, 50);
+	check(pressed.n == 1, "the window gets input again");
+
+	var d: gui::TextDialog;
+	var name: std::String = "notes";
+	check(d.show(host.window, "Rename", "The new name:", name) == std::Ok and d.edit->selected_text() == "notes", "ask_text's dialog: the text in it, selected");
+	host.frame();
+	host.type("todo\n");
+	check(d.dialog.is_done() and d.dialog.result() == 1 and d.edit->text() == "todo", "typed, Enter: OK");
+
+	var own: gui::Dialog;
+	check(own.open(host.window, "Options", 240, 120, false, false) == std::Ok and not host.window.is_blocked() and own.window.owner() == &host.window, "a Dialog that isn't modal");
+	own.set_cancel_result(7);
+	own.window.handle(close);
+	check(own.is_done() and own.result() == 7 and own.exec() == 7, "... closed: the cancel result (exec doesn't wait in a TestHost)");
+}
+
+sub title_items() {
+	var host: gui::TestHost;
+	host.open(360, 200);
+	ref content = host.window.set_root(std::new<gui::Label>("content"));
+	var none: std::String;
+	host.window.add_title_button(1, none, "New");
+	host.window.add_title_toggle(2, none, "Bold", false);
+	host.window.add_title_separator();
+	host.window.set_title_search(9, "Search", 120);
+	var tw: TitleWatch;
+	tw.window = &host.window;
+	host.window.on_title_item(tw, title_item);
+	host.window.on_search(tw, title_search);
+	host.frame();
+	var bar: gui::Widget* = host.window.title_toolbar();
+	check(not host.window.title_items_shown() and bar != null, "title bar items without Blaze: the window's own toolbar");
+	check(bar != null and bar->y() == 0 and content.y() == bar->height() and content.height() == 200 - bar->height(), "... at its top, the contents below it");
+	var tbar: gui::TitleToolBar* = static_cast<gui::TitleToolBar*>(bar);
+	var b1: gui::Button* = bar != null ? tbar->button(1) : null;
+	if (b1 != null)
+		host.click(b1->x() + 5, b1->y() + 5);
+	check(b1 != null and tw.id == 1 and tw.n == 1, "its button: on_title_item");
+	var b2: gui::Button* = bar != null ? tbar->button(2) : null;
+	if (b2 != null)
+		host.click(b2->x() + 5, b2->y() + 5);
+	check(tw.id == 2 and host.window.title_checked(2), "a toggle: down");
+	host.frame();
+	bar = host.window.title_toolbar();
+	var edit: gui::TextEdit* = static_cast<gui::TitleToolBar*>(bar)->search_edit();
+	check(edit != null and edit->placeholder() == "Search" and edit->width() == 120, "the search box");
+	if (edit != null)
+		host.click(edit->x() + 5, edit->y() + 5);
+	host.type("abc");
+	check(tw.search == "abc" and tw.action == blaze::SearchActions.Changed and tw.searches == 3, "typed in it: on_search (Changed)");
+	host.key(std::data::KeyCodes.Return);
+	check(tw.action == blaze::SearchActions.Enter, "Enter");
+	host.key(std::data::KeyCodes.Escape);
+	check(tw.action == blaze::SearchActions.Cleared and tw.search.empty(), "Esc: cleared");
+	var n: i32 = tw.searches;
+	host.window.set_search_text("again");
+	check(edit != null and edit->text() == "again" and tw.searches == n and host.window.search_text() == "again", "set_search_text: not an on_search");
+	host.window.clear_title_items();
+	host.frame();
+	check(host.window.title_toolbar() == null and content.y() == 0, "no items: no toolbar");
+}
+
 sub main() -> i32 {
 	theme_files();
 	painter_areas();
@@ -485,6 +800,11 @@ sub main() -> i32 {
 	scrolling();
 	tabs();
 	toolbar();
+	menus();
+	combo_box();
+	tooltips();
+	dialogs();
+	title_items();
 	timing();
 	std::out.print("failures: ").print(g_fail).println("");
 	return g_fail == 0 ? 0 : 1;

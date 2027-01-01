@@ -22,6 +22,7 @@ struct Theme {
 	var logo_inner: u32 = 0xFFFFC34D;
 	// Windows
 	var title_height: i32 = 20;
+	var toolbar_height: i32 = 38;				// a title bar with items (buttons, a search box: libgui's)
 	var corner: i32 = 9;						// the title bar's rounded corners
 	var title_active: u32 = 0xFF2C2C30;
 	var title_inactive: u32 = 0xFF242427;
@@ -78,6 +79,7 @@ struct Theme {
 };
 
 var g_theme: Theme;
+var g_widgets: gui::Theme;					// the same file's widgets' colors (the title bars' items draw with them)
 var g_theme_name: std::String = "dark";
 var g_wallpaper_path: std::String;			// the theme's picture ("": its gradient)
 const THEMES_FOLDER: string = "/share/blaze/themes";
@@ -133,6 +135,7 @@ sub theme_color(var t: ref Theme, var name: const ref std::String) -> u32* {
 sub theme_size(var t: ref Theme, var name: const ref std::String) -> i32* {
 	if (name == "bar_height") return &t.bar_height;
 	if (name == "title_height") return &t.title_height;
+	if (name == "toolbar_height") return &t.toolbar_height;
 	if (name == "corner") return &t.corner;
 	if (name == "shadow_size") return &t.shadow_size;
 	if (name == "shadow_inactive_size") return &t.shadow_inactive_size;
@@ -179,6 +182,8 @@ sub load_theme(var name: const ref std::String) -> bool {
 sub load_theme_file(var name: const ref std::String) -> bool {
 	var fresh: Theme;
 	g_theme = fresh;
+	var widgets: gui::Theme;
+	g_widgets = widgets;
 	g_wallpaper_path.clear();
 	g_theme_name = name;
 	var path: std::String = theme_path(name);
@@ -188,6 +193,7 @@ sub load_theme_file(var name: const ref std::String) -> bool {
 		return false;
 	for (var i: u32 = 0; i < file.problems.size(); i++)
 		std::err.print("blaze: ").println(file.problems[i]);
+	g_widgets.apply(file);
 	for (var i: u32 = 0; i < file.entries.size(); i++) {
 		var key: const ref std::String = file.entries[i].name;
 		var value: const ref std::String = file.entries[i].value;

@@ -30,6 +30,7 @@
 //
 //     geometry.ds     Rect, Size (fixed, percent, part, automatic), Align, Direction, Orientation
 //     handler.ds      Handler: a sub and what it gets
+//     menu.ds         Menu, MenuItem
 //     theme.ds        ThemeFile, Theme, parse_color, find_theme, theme_names
 //     widget.ds       Widget, MouseEvent, KeyEvent, Anchors
 //     window.ds       Window: events, focus, damage, frames
@@ -41,6 +42,9 @@
 //     edit.ds         TextEdit
 //     scroll.ds       ScrollBar, ScrollPanel
 //     tabs.ds         TabPanel, ToolBar
+//     popup.ds        MenuView, ComboBox, TooltipView: what popups show
+//     titlebar.ds     the title bar's items when the window shows them (TitleToolBar)
+//     dialog.ds       Dialog, MessageBox, message, ask, confirm, ask_text
 //     testhost.ds     TestHost: a window without Blaze, for tests
 #import("libstd")
 #import("libgfx")
@@ -48,6 +52,7 @@
 #import("libimg")
 #include(geometry.ds)
 #include(handler.ds)
+#include(menu.ds)
 #include(theme.ds)
 #include(widget.ds)
 #include(window.ds)
@@ -59,4 +64,7 @@
 #include(edit.ds)
 #include(scroll.ds)
 #include(tabs.ds)
+#include(popup.ds)
+#include(titlebar.ds)
+#include(dialog.ds)
 #include(testhost.ds)

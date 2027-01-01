@@ -1,0 +1,110 @@
+// The title bar's items when Blaze doesn't show them (Window::add_title_button ...): a toolbar at the
+// top of the window with the same buttons, toggles and search box. Blaze before 0.5.0, a TestHost's
+// window, or a window maximized with set_toolbar_when_maximized(true).
+#include(popup.ds)
+
+namespace gui {
+	// The title bar items' toolbar (Window::title_toolbar()).
+	class TitleToolBar ex ToolBar {
+		priv var m_window: Window* = null;
+		priv var m_search: TitleSearchEdit* = null;
+
+		sub new(var window: const ref Window) {
+			m_window = cast<Window*>(&window);		// (std::new gives it const)
+			this->on_click(*this, TitleToolBar::clicked);
+			var items: const ref std::Vector<blaze::TitleItem> = m_window->__items();
+			var search: i32 = -1;
+			for (var i: u32 = 0; i < items.size(); i++) {
+				var it: const ref blaze::TitleItem = items[i];
+				if (it.kind == blaze::TitleItemKinds.Button or it.kind == blaze::TitleItemKinds.Toggle) {
+					var text: std::String;
+					if (it.icon.empty())
+						text = it.label;
+					ref b = this->add_button(cast<i32>(it.id), text, it.icon);
+					b.set_tooltip(it.label);
+					if (it.kind == blaze::TitleItemKinds.Toggle) {
+						b.set_checkable(true);
+						b.set_checked((it.state & blaze::TitleItemStates.Checked) != 0);
+					}
+					if ((it.state & blaze::TitleItemStates.Disabled) != 0)
+						b.set_enabled(false);
+				}
+				else if (it.kind == blaze::TitleItemKinds.Separator)
+					this->add_separator();
+				else if (it.kind == blaze::TitleItemKinds.Space)
+					this->add_stretch();
+				else if (it.kind == blaze::TitleItemKinds.Search)
+					search = cast<i32>(i);
+			}
+			if (search >= 0) {
+				var it: const ref blaze::TitleItem = items[cast<u32>(search)];
+				if (this->child_count() == 0 or items.size() == 1)
+					this->add_stretch();
+				else {
+					// (after the others: on the right, unless a space put some there already)
+					var spaced: bool = false;
+					for (var i: u32 = 0; i < items.size(); i++)
+						if (items[i].kind == blaze::TitleItemKinds.Space)
+							spaced = true;
+					if (not spaced)
+						this->add_stretch();
+				}
+				ref edit = this->add(std::new<TitleSearchEdit>(*m_window));
+				edit.set_placeholder(it.label);
+				edit.set_quietly(m_window->search_text());
+				edit.set_width(fixed(it.width == 0 ? 180 : cast<i32>(it.width)));
+				edit.set_align(Align.Center);
+				m_search = &edit;
+			}
+		}
+		// The search box's text as the program set it.
+		sub set_search(var text: const ref std::String) {
+			if (m_search != null)
+				m_search->set_quietly(text);
+		}
+		inline sub search_edit() -> TextEdit* { return m_search; }
+		priv sub clicked() { m_window->__bar_clicked(cast<u32>(this->clicked_id())); }
+	};
+
+	// The toolbar's search box: each change, Enter and Esc (cleared) to the window's on_search.
+	class TitleSearchEdit ex TextEdit {
+		priv var m_window: Window* = null;
+		priv var m_quiet: bool = false;			// (set_quietly: not the program's on_search)
+
+		sub new(var window: const ref Window) {
+			m_window = cast<Window*>(&window);
+			this->on_change(*this, TitleSearchEdit::typed);
+			this->on_activate(*this, TitleSearchEdit::entered);
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			if (e.code == std::data::KeyCodes.Escape and not this->text().empty()) {
+				var none: std::String;
+				this->set_quietly(none);
+				m_window->__bar_search(this->text(), blaze::SearchActions.Cleared);
+				return true;
+			}
+			return TextEdit::on_key(e);
+		}
+		// Its text, without telling the window (the program set it).
+		sub set_quietly(var text: const ref std::String) {
+			m_quiet = true;
+			this->set_text(text);
+			m_quiet = false;
+		}
+		priv sub typed() {
+			if (not m_quiet)
+				m_window->__bar_search(this->text(), blaze::SearchActions.Changed);
+		}
+		priv sub entered() { m_window->__bar_search(this->text(), blaze::SearchActions.Enter); }
+	};
+
+	namespace __internal {
+		sub make_title_bar(var w: ref Window) -> std::Ptr<Widget> {
+			var bar: std::Ptr<TitleToolBar> = std::new<TitleToolBar>(w);
+			return std::Ptr<Widget>.new(bar.release());
+		}
+		sub set_bar_search(var bar: ref Widget, var text: const ref std::String) {
+			static_cast<TitleToolBar*>(&bar)->set_search(text);
+		}
+	}
+}

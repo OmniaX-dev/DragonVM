@@ -65,3 +65,5 @@ progress: #2F6FEB
 separator: #DCDCE0
 panel: #F2F2F5
 panel_border: #DCDCE0
+warning: #D08A00
+error: #D93036

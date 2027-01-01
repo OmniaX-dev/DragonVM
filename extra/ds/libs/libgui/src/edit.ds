@@ -42,6 +42,7 @@ namespace gui {
 		prot var m_max: i32 = 0;						// characters (0: any number)
 		prot var m_password: bool = false;
 		prot var m_read_only: bool = false;
+		priv var m_edit_menu: Menu;					// (its own context menu: undo, cut, copy, paste...)
 		prot var m_undo: std::Vector<EditState>;
 		prot var m_redo: std::Vector<EditState>;
 		prot var m_typing: bool = false;				// (the last change was typed: the next joins it in the undo)
@@ -142,8 +143,40 @@ namespace gui {
 			if (std::clipboard::get(text) > 0)
 				this->replace_selection(text, false);
 		}
+		priv sub edit_menu_chosen() {
+			var id: u32 = m_edit_menu.chosen();
+			if (id == 1) this->undo();
+			else if (id == 2) this->redo();
+			else if (id == 3) this->cut();
+			else if (id == 4) this->copy();
+			else if (id == 5) this->paste();
+			else if (id == 6 and not m_read_only) this->replace_selection("", false);
+			else if (id == 7) this->select_all();
+		}
 
 		// ---- Widget ----
+		// The program's context menu, or its own: Undo, Redo, Cut, Copy, Paste, Delete, Select all (those
+		// it can't do now dim).
+		override sub context_menu() -> Menu* {
+			if (m_context_menu.get() != null)
+				return m_context_menu.get();
+			ref m = m_edit_menu;
+			var writable: bool = not m_read_only and this->is_enabled();
+			var selected: bool = this->has_selection();
+			m.clear();
+			m.item(1, "Undo", "Ctrl+Z").item(2, "Redo", "Ctrl+Y").separator();
+			m.item(3, "Cut", "Ctrl+X").item(4, "Copy", "Ctrl+C").item(5, "Paste", "Ctrl+V").item(6, "Delete").separator();
+			m.item(7, "Select all", "Ctrl+A");
+			m.set_enabled(1, writable and this->can_undo());
+			m.set_enabled(2, writable and this->can_redo());
+			m.set_enabled(3, writable and selected and not m_password);
+			m.set_enabled(4, selected and not m_password);
+			m.set_enabled(5, writable);
+			m.set_enabled(6, writable and selected);
+			m.set_enabled(7, not m_text.empty());
+			m.on_choose(*this, TextEdit::edit_menu_chosen);
+			return &m;
+		}
 		override sub can_focus() -> bool { return true; }
 		override sub preferred_width() -> i32 { return 180; }
 		override sub preferred_height() -> i32 { return theme().control_height; }

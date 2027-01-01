@@ -7796,7 +7796,7 @@ while (running) {
 | `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, with a top bar (menus, a tray, the clock), a dock and a search for apps, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size, `-t <theme>` a theme; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
 | `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text ([libterm](#lib-term)). `-e <program> [args]`, `-s <columns>x<rows>`, `-d <folder>` (where the first tab starts) |
 | `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus; menus in the top bar (Ctrl+N a new window), an item in the tray. Esc closes a window |
-| `/bin/guidemo` | A [libgui](#lib-gui) program: its widgets in a window, in tabs (buttons, check boxes and radio buttons; sliders, progress bars and a list that scrolls; text edits; a canvas; images), in Blaze's theme and following it; its toolbar's Own theme puts `/share/guidemo/demo.theme` on top (`-t <theme>`: another of Blaze's themes) |
+| `/bin/guidemo` | A [libgui](#lib-gui) program: its widgets in a window, in tabs (buttons, check boxes and radio buttons, a button's menu; sliders, progress bars, a ComboBox and a list that scrolls; text edits and their menu; a canvas with a context menu; images; message boxes and dialogs), in Blaze's theme and following it; its title bar has Reset, Own theme (`/share/guidemo/demo.theme` on top), About and a search box that finds a tab (`-t <theme>`: another of Blaze's themes) |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 
@@ -12216,9 +12216,9 @@ while (running) {
 | Ctrl+Alt+Delete | the power button's menu: Reboot, Shut down |
 | Ctrl+Alt+Backspace | blaze ends (so does Quit Blaze in the logo's menu): its programs see the connection end, the text screen is back |
 
-The keys go to the focused window, the mouse to the one under it (or to the one a button was pressed in, until it's released), in the window's own coordinates. The fonts are the package font-inter's (`gfx::Font`, [smooth text](#lib-gfx/smooth-text)).
+The keys go to the focused window, the mouse to the one under it (or to the one a button was pressed in, until it's released), in the window's own coordinates. Dialogs stay above their window, in its middle, with only a close button (they aren't maximized or tiled), and are minimized and shown with it; while a modal one is open, a click on its window focuses the dialog and Alt+Tab goes to the dialog. Popups (menus, lists, tooltips of the programs') are over every window; a press outside one closes it and does nothing else, and so do a shortcut and another window focused. A program's items in its title bar (buttons, toggles, a search box: the title bar is taller then) are clicked as the window's buttons; a click in the search box gives it the keys until Esc, Tab or a click in the window. The fonts are the package font-inter's (`gfx::Font`, [smooth text](#lib-gfx/smooth-text)).
 
-**The top bar**, from the left: the focused window's buttons, or, when no window is focused, the logo, whose menu has the search, the themes (a click changes to one at once) and Quit Blaze; the focused window's program in bold, whose menu hides or quits it (quit asks each of its windows to close); then the window's own menus. On the right: the programs' tray items, the search, the clock, whose click opens a calendar of the month, and the power button: Reboot and Shut down ask every window to close, then, once they closed or after 5 seconds, restart the machine or turn it off (`std::restart`, `std::power_off`: the user at the machine may, without a password). With a menu open, the one under the pointer along the bar opens; Up, Down, Enter, Left, Right and Esc work in them. A maximized window has no title bar or border: the top bar is its title bar, with its title in the middle (`bar_title: false` leaves it out); an empty place of the bar, dragged, brings the window out of being maximized, and double-clicked maximizes the focused window or brings it back. `blaze.cfg`'s `bar_buttons` can put the buttons in the bar only while the focused window is maximized, or never (then the logo is always there, and maximized windows keep their title bars).
+**The top bar**, from the left: the focused window's buttons, or, when no window is focused, the logo, whose menu has the search, the themes (a click changes to one at once) and Quit Blaze; the focused window's program in bold, whose menu hides or quits it (quit asks each of its windows to close); then the window's own menus. On the right: the programs' tray items, the search, the clock, whose click opens a calendar of the month, and the power button: Reboot and Shut down ask every window to close, then, once they closed or after 5 seconds, restart the machine or turn it off (`std::restart`, `std::power_off`: the user at the machine may, without a password). With a menu open, the one under the pointer along the bar opens; Up, Down, Enter, Left, Right and Esc work in them. A maximized window has no title bar or border: the top bar is its title bar, with its title in the middle (`bar_title: false` leaves it out), its title bar items' buttons at the top of its program's menu and its search box on the right; an empty place of the bar, dragged, brings the window out of being maximized, and double-clicked maximizes the focused window or brings it back. `blaze.cfg`'s `bar_buttons` can put the buttons in the bar only while the focused window is maximized, or never (then the logo is always there, and maximized windows keep their title bars).
 
 **The dock**, at the bottom in the middle, floating: the pinned apps, then after a line the other apps that have windows, with a dot under those that run. A click starts an app, brings its windows up, or minimizes them when it's the focused one; the right button has New window (or Open), Pin to the dock or Unpin, and Quit. By default it hides, sliding down, while a window is over it (so a maximized window fills the screen below the bar), and comes back when none is, or while the pointer is at the bottom of the screen; `dock.cfg` can make it hide always or never (then maximized windows stop above it).
 
@@ -12252,8 +12252,11 @@ and an icon, `/share/icons/<name>.qoi`, 48 x 48 with its alpha (another size is 
 | `present(painter[, x, y, w, h])` | The painter's commands done, then that buffer to the screen at blaze's next frame; a rectangle: only that part changed |
 | `width()`, `height()`, `state()`, `focused()`, `id()` | As blaze last said |
 | `set_title(title)`, `set_state(state)`, `destroy()` | `WindowStates.Normal`, `Maximized`, `Minimized` |
+| `Window::create_popup(conn, parent, ax, ay, aw, ah, width, height, flags = 0)` | A popup of parent: no title bar, over every window, below the anchor ax, ay, aw x ah of the parent (`PopupFlags.Beside`: on its right), kept on the screen; `x()`, `y()`: where it is. Blaze ends it at a press outside it (unless `PopupFlags.Tooltip`), when the parent is minimized or another window is focused: a `PopupDone` event (`dismissed()`). It takes no keys. Since libblaze 0.3.0 and blaze 0.5.0 (`NotSupported` before) |
+| `set_parent(parent, modal)` | A dialog of parent (before its first `present()`; created with `WindowFlags.Dialog`: only a close button): above it, in its middle, minimized with it; modal: a press on the parent focuses the dialog, Alt+Tab skips the parent |
+| `set_title_items(flags, items)`, `set_title_search(text)` | Buttons, toggles and a search box in its title bar (`TitleItem`: id, kind, state, width, icon, label), the title hidden with `TitleFlags.HideTitle`; maximized, in the top bar (unless `ToolbarWhenMaximized`). `TitleClick`, `TitleSearch` and `TitleShown` events. false: an older blaze |
 
-An `Event` has its `kind` (`EventKinds`) and `window`: `Configure` (a new `width`, `height`, `state`: the next `surface()` has that size), `Close` (the user asked), `Focus` (`focused`), `Key` and `Mouse` (`input`, `code`, `modifiers` as [std::read_input](#std-input)'s, `x`, `y`; `is_key(code)`, `is_text()`, `is_press(button)`, `is_release(button)`, `is_down(button)`, `wheel_steps()`), `Enter` and `Leave`, `FrameDone` (its last frame is on the screen: a program that moves things draws the next one then), `Error`, `Menu` and `TrayClick`.
+An `Event` has its `kind` (`EventKinds`) and `window`: `Configure` (a new `width`, `height`, `state`: the next `surface()` has that size), `Close` (the user asked), `Focus` (`focused`), `Key` and `Mouse` (`input`, `code`, `modifiers` as [std::read_input](#std-input)'s, `x`, `y`; `is_key(code)`, `is_text()`, `is_press(button)`, `is_release(button)`, `is_down(button)`, `wheel_steps()`), `Enter` and `Leave`, `FrameDone` (its last frame is on the screen: a program that moves things draws the next one then), `Error`, `Menu` and `TrayClick`, `Theme`, `Placed` and `PopupDone` (a popup's), `TitleClick` (`code`: the item's id), `TitleSearch` (`code`, `input`: `SearchActions.Changed`, `Enter`, `Cleared`, `text`) and `TitleShown` (`focused`: blaze shows the items). `Connection::features()` says what the blaze can do besides version 2's requests: `Features.Popups`, `Dialogs`, `TitleItems` (0: a blaze before 0.5.0).
 
 ## Menus and the tray
 
@@ -12284,7 +12287,7 @@ if (e.kind == blaze::EventKinds.Menu)             // e.code: the item's id; e.tr
 
 A window's contents are [shared memory](#os-ipc): the program makes two buffers, gives blaze their descriptors over the channel, draws a frame in one with the GPU and commits it; blaze maps them read-only and copies the committed one to the screen with the GPU. When a newer one is shown the older is the program's again (`Release`), so the program draws in one while blaze shows the other, and never more frames than the screen shows. The size is blaze's to say (`Configure`): while a window is resized, the program draws each size the pointer comes to, a frame at a time, and blaze shows the last one it has until the new one comes.
 
-The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`, `Launch` (blaze starts a program as its own child, as from the dock: `Connection::launch(program, args, folder)`, since libblaze 0.2.2 and blaze 0.4.1; only for blaze's user); the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`, `Launched` (the pid, or an error), `Theme` (blaze changed its theme: its name; since blaze 0.5.0, as the name after `Welcome`'s size: `Connection::theme_name()`, libblaze 0.3.0). `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
+The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`, `Launch` (blaze starts a program as its own child, as from the dock: `Connection::launch(program, args, folder)`, since libblaze 0.2.2 and blaze 0.4.1; only for blaze's user); the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`, `Launched` (the pid, or an error), `Theme` (blaze changed its theme: its name; since blaze 0.5.0, as the name after `Welcome`'s size: `Connection::theme_name()`, libblaze 0.3.0). Blaze 0.5.0 adds, still in version 2 (the `Welcome` says them in a word of `Features` after the theme's name): `CreatePopup` (answered by `Configure` and `Placed`; `PopupDone` when blaze ends it), `SetParent`, `TitleItems`, `TitleItem`, `TitleSearch`, and the events `TitleClick`, `TitleSearch`, `TitleShown`. `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
 
 A program that ends without a word loses its windows; blaze goes on. One that sends what blaze refuses gets an `Error` and stays connected.
 
@@ -12343,7 +12346,7 @@ win.present(painter);
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="lib-gui" data-group="libgui" data-title="Windows with widgets: libgui">
-libgui is for programs with windows of widgets on [Blaze](#lib-blaze): buttons, labels, check boxes, radio buttons, sliders, progress bars, text edits, images, a canvas the program draws, tabs, toolbars and scrolling, laid out by boxes. It's retained: a program makes its widgets once and changes them (a label's text, a slider's value); libgui lays them out, draws what changed, and gives them the keys and the mouse. The widgets draw with Blaze's theme, so a program looks like the desktop around it and follows it when the user picks another. Its package (`arc -i libgui`) has `/lib/libgui.drl` and `.dlib`, and brings libgfx, libblaze and libimg; `guidemo` shows what there is (`man libgui`, `gui-layout`, `gui-widgets`, `gui-theme`).
+libgui is for programs with windows of widgets on [Blaze](#lib-blaze): buttons, labels, check boxes, radio buttons, sliders, progress bars, text edits, combo boxes, images, a canvas the program draws, tabs, toolbars and scrolling, laid out by boxes; menus, tooltips, dialogs and message boxes; buttons and a search box in Blaze's title bar. It's retained: a program makes its widgets once and changes them (a label's text, a slider's value); libgui lays them out, draws what changed, and gives them the keys and the mouse. The widgets draw with Blaze's theme, so a program looks like the desktop around it and follows it when the user picks another. Its package (`arc -i libgui`) has `/lib/libgui.drl` and `.dlib`, and brings libgfx, libblaze and libimg; `guidemo` shows what there is (`man libgui`, `gui-layout`, `gui-widgets`, `gui-menus`, `gui-dialogs`, `gui-titlebar`, `gui-theme`).
 
 ```ds
 #import("libgui")
@@ -12395,14 +12398,70 @@ The keyboard goes to the widget with the focus: a click gives it to the one unde
 | `TextEdit` | a line typed: the caret and a selection (Shift, the mouse, double and triple clicks), the clipboard, undo and redo (Ctrl+Z, Ctrl+Y), a placeholder, a password, read only, a maximum length; it scrolls |
 | `Image` | a picture (a file through libimg, an icon's name, a surface), read once, fitted |
 | `Canvas` | drawn by the program (`on_draw`: `painter()`), the mouse and the keys to it |
+| `ComboBox` | a button that shows a list to choose one item of (a click, Space, Alt+Down); Up, Down and letters choose without it |
 | `ToolBar` | flat buttons and separators; `on_click` with `clicked_id()` |
 | `Spacer`, `Separator` | room; a line |
+
+A widget's `set_tooltip(text)` shows when the mouse rests on it (600 ms).
+
+## Menus and popups
+
+Menus, a ComboBox's list and tooltips are popups: windows of the window's with no title bar, over every window, next to a place of it (below it, or beside it: a submenu), kept on the screen; Blaze closes one at a press outside it (Blaze 0.5.0's `CreatePopup`). A `gui::Menu` has items (an id, a text, a shortcut shown, an icon), check items, separators and submenus; choosing one closes every menu open and calls its `on_choose` handler, which asks `chosen()`.
+
+```ds
+ref m = canvas.set_context_menu(std::new<gui::Menu>());   // a right click on it, or Shift+F10
+m.item(1, "Clear").check(2, "Turning", true).separator();
+m.submenu("Dots").item(10, "Small").item(11, "Large");
+m.on_choose(demo, chosen);                                  // demo.menu->chosen()
+share.set_menu(std::new<gui::Menu>()).item(20, "Copy a link");   // a button's menu, below it
+win.show_menu(menu, x, y);                                  // anywhere
+```
+
+A right click shows the context menu of the widget under the mouse, or of the first of its parents that has one; a TextEdit has its own (Undo, Redo, Cut, Copy, Paste, Delete, Select all). In a menu Up, Down, Home and End choose, Enter takes the item, Right (or the mouse resting on it) opens a submenu and Left closes it, Esc closes the menu, a letter goes to the next item that starts with it.
+
+## Dialogs
+
+A dialog is a window of another window's: Blaze keeps it above it, in its middle, with only a close button, and minimizes it with it. A modal one takes its owner's input while it is open (a click on the owner focuses the dialog). `exec()` waits until it's done, with the App's loop running meanwhile; `show()` and `on_done` don't wait.
+
+```ds
+if (gui::ask(win, "Save", "Save the changes to notes.txt?")) save();     // Yes or No
+gui::message(win, "Saved", "notes.txt was saved.");
+if (gui::confirm(win, "Delete", "notes.txt will be deleted.")) ...       // OK or Cancel
+var name: std::String = "notes";
+if (gui::ask_text(win, "Rename", "The new name:", name)) ...
+
+var box: gui::MessageBox("No disk", "The disk is not there.", gui::MessageIcons.Error,
+    gui::MessageButtons.Retry | gui::MessageButtons.Cancel);
+box.on_done(app, App::answered);                 // box.result()
+box.show(win);                                   // without waiting
+
+var d: gui::Dialog;                              // its own: d.window is a gui::Window
+d.open(win, "Options", 320, 200);                // modal; (..., false, true): not modal, resizable
+...                                              // the OK button's handler: d.done(1)
+if (d.exec() == 1) ...                           // 0: closed, Esc
+```
+
+A MessageBox's default button (Enter) is the last one: OK, Yes or Retry; Esc and its close button are Cancel, No or Close. Its sign is Info, Question, Warning or Error, in the theme's `accent`, `warning` and `error` colors.
+
+## Title bar items
+
+A window can put buttons, toggles and a search box in Blaze's title bar (which is taller then), and hide its title to make room. Maximized, Blaze puts the buttons at the top of the menu of the program's name in the top bar and the search box in the top bar; with `set_toolbar_when_maximized(true)` the window shows them itself. Without Blaze's (an older Blaze, a TestHost), the window has a toolbar at its top with the same items, and the same handlers.
+
+```ds
+var none: std::String;
+win.add_title_button(1, "document-new", "New");   // an icon, or none: its label as its text
+win.add_title_toggle(2, none, "Bold", false);
+win.add_title_space();                            // the rest on the right
+win.set_title_search(9, "Search", 180);
+win.on_title_item(app, App::title_item);          // win.title_item_id(); a toggle: win.title_checked(2)
+win.on_search(app, App::search);                  // win.search_text(), win.search_action(): Changed, Enter, Cleared
+```
 
 ## The theme
 
 The widgets' colors and sizes are names in Blaze's theme files (`text`, `dim_text`, `control`, `control_hover`, `field`, `focus_ring`, `selection`, `track`, `thumb`, `progress`, `panel`, `control_height`, `control_radius`, `padding`, `spacing`, `font_size`, ...: `man gui-theme`), next to Blaze's own; what a file doesn't say is the dark theme's. Blaze says its theme's name when a program connects and again when the user picks another, and `App` draws every window again with it. A program can put its own file on top, where only what it says changes (`app.set_theme_file(path)`), leave Blaze's theme out (`set_theme_fixed(true)`), or draw with another of Blaze's themes (`set_theme(name)`); `gui::theme()` is what the widgets draw with. `gui::ThemeFile` reads such files (layers: a later one's values win).
 
-`gui::TestHost` is a window without Blaze, drawn in a surface of its own, for tests: the program clicks, types and drags in it, draws a frame and looks at the pixels (`tests/dragonos/gui.ds`).
+`gui::TestHost` is a window without Blaze, drawn in a surface of its own, for tests: the program clicks, types and drags in it, draws a frame and looks at the pixels (`tests/dragonos/gui.ds`). Its popups and dialogs are offscreen windows placed as Blaze would place them (`popup()`: the top popup; the input goes to its modal dialog), and `advance(ms)` shows a tooltip that waited that long.
 </script>
 <script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">
 libimg reads and writes pictures in the common formats: PNG, JPEG, BMP, GIF, QOI and whatever else SDL_image reads, into and out of libgfx's [`gfx::Surface`](#lib-gfx/surface). The host's `dtools` does the decoding and encoding, through a [host call](#vm-hostcall); the pixels come and go in the host call's messages, already as a surface holds them. The host decodes a PNG or a JPEG at once, where the guest's CPU would take a long time. Its package (`arc -i libimg`) has `/lib/libimg.drl` and `.dlib`, and brings libgfx. No GPU is needed: a surface is only memory.

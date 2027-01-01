@@ -133,6 +133,10 @@ sub round_top(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var co
 // One window: its shadow, border, title bar and buttons, its contents.
 sub draw_window(var i: i32) {
 	var win: ref Win = window_at(i);
+	if (win.is_popup) {
+		draw_popup_window(win);
+		return;
+	}
 	var focused: bool = win.serial == g_focus;
 	var f: Rect = win.frame();
 	// The shadow: rounded layers, each a little larger, together darker toward the window.
@@ -150,10 +154,12 @@ sub draw_window(var i: i32) {
 	if (win.framed()) {
 		var r: i32 = g_theme.corner;
 		round_top(f.x, f.y, f.w, f.h, r, focused ? g_theme.border : g_theme.border_inactive);
-		round_top(f.x + 1, f.y + 1, f.w - 2, g_theme.title_height, r - 1, focused ? g_theme.title_active : g_theme.title_inactive);
+		round_top(f.x + 1, f.y + 1, f.w - 2, win.title_h(), r - 1, focused ? g_theme.title_active : g_theme.title_inactive);
 		// The buttons, with their signs while the pointer is over them.
 		var hover: bool = g_hover_buttons == win.serial;
 		for (var b: i32 = 0; b < 3; b++) {
+			if (not win.has_button(b))
+				continue;
 			var br: Rect = win.button(b);
 			var color: u32 = g_theme.button_inactive;
 			var disabled: bool = b == 2 and not win.resizable();		// (a zoom it can't do: gray, as on the bar)
@@ -165,9 +171,19 @@ sub draw_window(var i: i32) {
 			if (hover and not disabled)
 				draw_mark(b, br);
 		}
-		// The title, in the middle (cut to what fits between the buttons and the edge).
-		var room: i32 = f.w - 2 * (g_theme.button_left + 3 * (g_theme.button_size + g_theme.button_gap));
-		if (room > 16 and win.title.len() > 0) {
+		// The items (buttons, a search box), and the title in the middle (cut to what fits between the
+		// buttons and items, and the edge).
+		var left: i32 = g_theme.button_left + 3 * (g_theme.button_size + g_theme.button_gap);
+		var right: i32 = left;
+		if (win.has_items()) {
+			layout_items(win);
+			draw_title_items(win, focused);
+			left = imax(left, items_left_end(win) + 8);
+			right = imax(right, f.w - items_right_start(win) + 8);
+		}
+		var side: i32 = imax(left, right);
+		var room: i32 = f.w - 2 * side;
+		if (room > 16 and win.title.len() > 0 and (win.items_flags & blaze::TitleFlags.HideTitle) == 0) {
 			var title: std::String = win.title;
 			var tw: i32 = cast<i32>(g_bold.width(title));
 			if (tw > room) {
@@ -176,7 +192,7 @@ sub draw_window(var i: i32) {
 				title.add("...");
 				tw = cast<i32>(g_bold.width(title));
 			}
-			var ty: i32 = f.y + 1 + (g_theme.title_height - cast<i32>(g_bold.line_height())) / 2;
+			var ty: i32 = f.y + 1 + (win.title_h() - cast<i32>(g_bold.line_height())) / 2;
 			g_painter.text(g_bold, f.x + (f.w - tw) / 2, ty, title, focused ? g_theme.title_text : g_theme.title_dim_text);
 		}
 	}
@@ -272,7 +288,7 @@ sub compose() {
 		g_painter.source(g_wallpaper).blit(r.x, r.y, r.w, r.h, r.x, r.y);
 		for (var i: u32 = 0; i < g_windows.size(); i++) {
 			var w: ref Win = *g_windows[i].get();
-			if (w.visible() and overlaps(w.extent(), r))
+			if (w.visible() and not w.is_popup and overlaps(w.extent(), r))
 				draw_window(cast<i32>(i));
 		}
 		if (g_snap and overlaps(snap_rect(), r))
@@ -281,6 +297,12 @@ sub compose() {
 			draw_dock();
 		if (overlaps(bar_rect, r))
 			draw_bar();
+		// The programs' popups: over the bar and the dock too.
+		for (var i: u32 = 0; i < g_windows.size(); i++) {
+			var w: ref Win = *g_windows[i].get();
+			if (w.visible() and w.is_popup and overlaps(w.extent(), r))
+				draw_window(cast<i32>(i));
+		}
 		if (g_popup != POP_NONE and overlaps(popup_rect, r))
 			draw_popup();
 		if (overlaps(tip_rect, r))

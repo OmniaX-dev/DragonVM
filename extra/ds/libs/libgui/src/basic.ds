@@ -102,6 +102,7 @@ namespace gui {
 		prot var m_checked: bool = false;
 		prot var m_armed: bool = false;					// (pressed, and the mouse is still on it)
 		prot var m_id: i32 = 0;
+		prot var m_menu: std::Ptr<Menu>;
 
 		sub new() { }
 		sub new(var text: const ref std::String) { m_text = text; }
@@ -129,10 +130,23 @@ namespace gui {
 		virt sub click() {
 			if (not this->is_enabled())
 				return;
+			if (m_menu.get() != null) {
+				var w: Window* = this->window();
+				if (w != null)
+					w->show_menu_below(*m_menu.get(), m_area);
+				return;
+			}
 			if (m_checkable)
 				this->set_checked(not m_checked);
 			this->activated();
 		}
+		// A menu it shows below itself when clicked (instead of on_activate): given back, to add its items.
+		sub set_menu(var menu: own std::Ptr<Menu>) -> ref Menu {
+			m_menu = std::Ptr<Menu>.new(menu.release());
+			this->content_changed();
+			return *m_menu.get();
+		}
+		inline sub menu() -> Menu* { return m_menu.get(); }
 
 		override sub can_focus() -> bool { return m_style != ButtonStyles.Flat; }
 		override sub preferred_width() -> i32 {
@@ -147,6 +161,8 @@ namespace gui {
 			w += 2 * pad;
 			if (m_style != ButtonStyles.Flat and not m_text.empty())
 				w = std::math::max(w, 76);
+			if (m_menu.get() != null)
+				w += 14;						// (its chevron)
 			return w;
 		}
 		override sub preferred_height() -> i32 { return theme().control_height; }
@@ -179,6 +195,8 @@ namespace gui {
 			var is: i32 = icon != null ? this->icon_size() : 0;
 			ref f = font();
 			var label: std::String = m_text;
+			var chevron: i32 = m_menu.get() != null ? 14 : 0;
+			w -= chevron;
 			var room: i32 = w - 2 * 6 - (is > 0 ? is + 6 : 0);
 			if (not label.empty())
 				label = __internal::elide(f, m_text, room);
@@ -192,6 +210,12 @@ namespace gui {
 			}
 			if (tw > 0)
 				p.text(f, x, __internal::text_top(h) + shift, label, text);
+			if (chevron > 0) {
+				var cx: i32 = w + 2;
+				var cy: i32 = h / 2 + shift;
+				p.blend(true).line(cx - 3, cy - 2, cx, cy + 1, text, 2).line(cx, cy + 1, cx + 3, cy - 2, text, 2).blend(false);
+				w += chevron;
+			}
 			if (this->shows_focus())
 				__internal::focus_ring(p, t, 0, 0, w, h, t.control_radius);
 		}

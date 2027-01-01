@@ -18,6 +18,7 @@
 //         }
 //     }
 #include(geometry.ds)
+#include(menu.ds)
 #include(handler.ds)
 #include(theme.ds)
 
@@ -73,6 +74,7 @@ namespace gui {
 		prot var m_visible: bool = true;
 		prot var m_enabled: bool = true;
 		prot var m_tooltip: std::String;
+		prot var m_context_menu: std::Ptr<Menu>;
 		prot var m_on_change: Handler;
 		prot var m_on_activate: Handler;
 
@@ -111,6 +113,9 @@ namespace gui {
 		virt sub reveal(var area: const ref Rect) { if (m_parent != null) m_parent->reveal(area); }
 		// Is x, y (in it) part of it, for the mouse?
 		virt sub hit(var x: i32, var y: i32) -> bool { return true; }
+		// The menu a right click on it (or Shift+F10 while it has the keyboard) shows (null: none; its
+		// parent's then). A widget can override it: a menu of its own, made as it is now.
+		virt sub context_menu() -> Menu* { return m_context_menu.get(); }
 
 		// ---- Size and place ----
 		sub set_width(var width: Size) { m_width = width; this->request_layout(); }
@@ -185,6 +190,11 @@ namespace gui {
 			return true;
 		}
 		sub set_tooltip(var text: const ref std::String) { m_tooltip = text; }
+		// Its context menu (the one before goes): given back, to add its items.
+		sub set_context_menu(var menu: own std::Ptr<Menu>) -> ref Menu {
+			m_context_menu = std::Ptr<Menu>.new(menu.release());
+			return *m_context_menu.get();
+		}
 		readonly inline sub tooltip() -> const ref std::String { return m_tooltip; }
 		readonly inline sub parent() -> Widget* { return m_parent; }
 		// The window it is in (null: none yet).

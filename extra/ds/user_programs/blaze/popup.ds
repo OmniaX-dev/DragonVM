@@ -18,6 +18,7 @@ const LOGO_QUIT: u32 = 2;
 const LOGO_THEMES: u32 = 100;		// + the theme's number in g_theme_list
 const APP_HIDE: u32 = 1;
 const APP_QUIT: u32 = 2;
+const APP_ITEMS: u32 = 1000;		// + the item's index: a maximized window's title bar button (items.ds)
 const DOCK_OPEN: u32 = 1;
 const DOCK_PIN: u32 = 2;
 const DOCK_QUIT: u32 = 3;
@@ -138,6 +139,12 @@ sub open_bar(var i: i32) {
 	}
 	if (b.kind == BAR_BUTTONS)
 		return;
+	if (b.kind == BAR_TITLE_SEARCH) {
+		var f: i32 = index_of(g_focus);
+		if (f >= 0)
+			press_search(f, g_pointer_x >= b.x + b.w - SEARCH_CLEAR);
+		return;
+	}
 	g_pop_items.clear();
 	g_pop_client = b.client;
 	if (b.kind == BAR_LOGO) {
@@ -165,6 +172,32 @@ sub open_bar(var i: i32) {
 		if (c == null)
 			return;
 		g_pop_source = SRC_APP;
+		// A maximized window's title bar buttons first (their labels).
+		var f: i32 = index_of(g_focus);
+		if (f >= 0 and items_in_bar(window_at(f))) {
+			var w: ref Win = window_at(f);
+			g_pop_owner = w.id;
+			var added: bool = false;
+			for (var k: u32 = 0; k < w.items.size(); k++) {
+				var e: ref TitleEntry = w.items[k];
+				if (e.kind == blaze::TitleItemKinds.Separator and added)
+					add_pop_separator();
+				else if (e.kind == blaze::TitleItemKinds.Button or e.kind == blaze::TitleItemKinds.Toggle) {
+					var flags: u32 = 0;
+					if ((e.state & blaze::TitleItemStates.Disabled) != 0)
+						flags |= blaze::MenuFlags.Disabled;
+					if (e.kind == blaze::TitleItemKinds.Toggle and (e.state & blaze::TitleItemStates.Checked) != 0)
+						flags |= blaze::MenuFlags.Checked;
+					var label: std::String = e.label;
+					if (label.empty())
+						label = e.icon;
+					add_pop(APP_ITEMS + k, label, "", flags);
+					added = true;
+				}
+			}
+			if (added)
+				add_pop_separator();
+		}
 		var hide: std::String = "Hide ";
 		hide.add(c->name.c_str());
 		add_pop(APP_HIDE, hide);
@@ -173,7 +206,7 @@ sub open_bar(var i: i32) {
 		add_pop(APP_QUIT, quit);
 	}
 	else if (b.kind == BAR_MENU) {
-		var f: i32 = index_of(g_focus);
+		var f: i32 = menu_window();
 		if (f >= 0) {
 			var shown: const ref std::Vector<MenuEntry> = window_at(f).menu.shown;
 			for (var k: u32 = b.index + 1; k < shown.size() and not shown[k].top; k++)
@@ -256,7 +289,12 @@ sub choose(var i: i32) {
 			apply_theme(g_theme_list[id - LOGO_THEMES], true);
 	}
 	else if (source == SRC_APP) {
-		if (id == APP_HIDE)
+		if (id >= APP_ITEMS) {
+			var f: i32 = index_of(g_focus);
+			if (f >= 0 and window_at(f).id == owner and id - APP_ITEMS < window_at(f).items.size())
+				title_click(f, window_at(f).items[id - APP_ITEMS].id);
+		}
+		else if (id == APP_HIDE)
 			hide_client(client);
 		else if (id == APP_QUIT)
 			quit_client(client);

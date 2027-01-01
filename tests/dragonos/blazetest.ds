@@ -1,8 +1,8 @@
 // Blaze (the compositor) and libblaze in the running DragonOS: run_tests.sh puts this program in
 // /home/test/blazetest.drx, and wingsh's config.w runs it. It starts /bin/blaze in the foreground and is
 // its client: the protocol's answers (Welcome, Configure, Focus, FrameDone, the buffers given back),
-// the states, menus and tray items, a program blaze launches, what it refuses, a second blaze, a client
-// that dies, blaze's end.
+// the states, menus and tray items, popups, dialogs and title bar items, a program blaze launches, what
+// it refuses, a second blaze, a client that dies, blaze's end.
 //     blazetest            every check, one line each ("ok" or "FAIL"), then "failures: <n>"
 //     blazetest client     connects, shows a window, ends without closing anything
 //     blazetest sleeper    is there for three seconds (what blaze launches)
@@ -188,6 +188,63 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(wait_for(blaze::EventKinds.Error, 0, 3000, e) and e.input == blaze::Requests.MenuItem and cast<i32>(e.code) == std::SystemErrors.TooMany, "an item more than MaxMenuItems: TooMany");
 	tray.destroy();
 	check(not tray.valid(), "the tray item destroyed");
+	forget_events();
+
+	// Popups, dialogs and title bar items (blaze 0.5.0)
+	var all: u32 = blaze::Features.Popups | blaze::Features.Dialogs | blaze::Features.TitleItems;
+	check((g_app.features() & all) == all and g_app.has(blaze::Features.Popups), "Welcome: the features (popups, dialogs, title items)");
+	var c: blaze::Window;
+	check(c.create(g_app, "C", 300, 200) == std::Ok, "a window for the popups");
+	show(c, gfx::Colors.Blue);
+	wait_for(blaze::EventKinds.Focus, c.id(), 3000, e);
+	var pop: blaze::Window;
+	check(pop.create_popup(g_app, c, 10, 20, 50, 10, 100, 80) == std::Ok and pop.width() == 100 and pop.height() == 80, "a popup: Configure with its size");
+	check(pop.x() == 10 and pop.y() == 30, "... and Placed: below the anchor");
+	show(pop, gfx::Colors.White);
+	var side: blaze::Window;
+	check(side.create_popup(g_app, c, 10, 20, 50, 10, 100, 80, blaze::PopupFlags.Beside) == std::Ok and side.x() == 60 and side.y() == 20, "Beside: on the anchor's right");
+	show(side, gfx::Colors.White);
+	var tall: blaze::Window;
+	check(tall.create_popup(g_app, c, 10, 20, 50, 10, 100, sh) == std::Ok and tall.height() <= sh, "a popup taller than the screen: made to fit");
+	tall.destroy();
+	var nested: blaze::Window;
+	check(nested.create_popup(g_app, pop, 0, 0, 10, 10, 50, 50) == std::Ok, "a popup of a popup (a submenu)");
+	nested.destroy();
+	c.set_state(blaze::WindowStates.Minimized);
+	check(wait_for(blaze::EventKinds.PopupDone, pop.id(), 3000, e) and pop.dismissed(), "its window minimized: PopupDone");
+	pop.destroy();
+	side.destroy();
+	c.set_state(blaze::WindowStates.Normal);
+	wait_for(blaze::EventKinds.Configure, c.id(), 3000, e);
+	show(c, gfx::Colors.Blue);
+	forget_events();
+	var dlg: blaze::Window;
+	check(dlg.create(g_app, "Dialog", 120, 80, blaze::WindowFlags.Dialog) == std::Ok, "a dialog's window");
+	dlg.set_parent(&c, true);
+	show(dlg, gfx::Colors.Gray);
+	check(wait_for(blaze::EventKinds.Focus, dlg.id(), 3000, e) and e.focused, "a modal dialog: focused when shown");
+	dlg.set_state(blaze::WindowStates.Maximized);
+	var maximized: bool = false;
+	while (wait_for(blaze::EventKinds.Configure, dlg.id(), 600, e))
+		maximized = maximized or e.state == blaze::WindowStates.Maximized;
+	check(not maximized and dlg.state() != blaze::WindowStates.Maximized, "a dialog isn't maximized");
+	var items: std::Vector<blaze::TitleItem>;
+	var item: blaze::TitleItem;
+	item.id = 1;
+	item.label = "New";
+	items.push(item);
+	item.id = 2;
+	item.kind = blaze::TitleItemKinds.Search;
+	item.label = "Search";
+	item.width = 120;
+	items.push(item);
+	check(c.set_title_items(0, items), "title bar items sent");
+	var sm: std::String = "abc";
+	c.set_title_search(sm);
+	g_app.flush();
+	check(not wait_for(blaze::EventKinds.Error, 0, 800, e), "popups, the dialog, the items: no Error");
+	dlg.destroy();
+	c.destroy();
 	forget_events();
 
 	// Launch: blaze starts a program as its own child (libblaze 0.2.2), in the folder asked for

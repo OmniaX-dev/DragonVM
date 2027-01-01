@@ -297,6 +297,7 @@ namespace gui {
 		prot var m_clicked: i32 = -1;
 		prot var m_on_click: Handler;
 		prot var m_line: bool = true;
+		prot var m_buttons: std::Vector<ToolButton*>;
 
 		sub new() {
 			m_direction = Direction.Row;
@@ -307,7 +308,19 @@ namespace gui {
 		sub add_button(var id: i32, var text: const ref std::String, var icon: const ref std::String) -> ref ToolButton {
 			ref b = this->add(std::new<ToolButton>(text, icon));
 			b.set_id(id);
+			m_buttons.push(&b);
 			return b;
+		}
+		// Its button with that id (null: none).
+		sub button(var id: i32) -> ToolButton* {
+			// (one removed from it since: not looked at)
+			for (var i: u32 = 0; i < m_buttons.size(); i++) {
+				var b: Widget* = m_buttons[i];
+				for (var k: u32 = 0; k < this->child_count(); k++)
+					if (this->child(k) == b and m_buttons[i]->id() == id)
+						return m_buttons[i];
+			}
+			return null;
 		}
 		sub add_separator() { this->add(std::new<Separator>(Orientation.Vertical)); }
 		// Room: what is added after it goes to the right end.

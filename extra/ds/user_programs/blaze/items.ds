@@ -1,0 +1,420 @@
+// A window's title bar items (TitleItems, TitleItem): buttons and toggles after the window's buttons
+// (after a Space: on the right), a search box on the right; the title bar is taller with them
+// (toolbar_height). Drawn with the widgets' colors of the theme (libgui's), so that they look as the
+// program's own. A click sends TitleClick; the search box, once clicked, has the keys (typed, Enter,
+// Esc: TitleSearch) until another window is focused, a click in the window's contents, or Tab.
+//
+// Maximized in the top bar, the buttons are in the menu of the program's name and the search box is in
+// the top bar (bar.ds); with TitleFlags.ToolbarWhenMaximized they aren't shown at all, and TitleShown
+// tells the program to show them itself.
+
+var g_title_search: u32 = 0;			// the window (serial) whose search box has the keys (0: none)
+var g_item_hover_window: u32 = 0;		// the item the pointer is over
+var g_item_hover: i32 = -1;
+var g_pressed_item: i32 = -1;			// held (DRAG_ITEM), of g_pressed_item_window
+var g_pressed_item_window: u32 = 0;
+const SEARCH_WIDTH: i32 = 180;
+const SEARCH_CLEAR: i32 = 20;			// the search box's clear button, at its right
+
+// ---- Requests ----
+
+sub title_request(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
+	var w: ref Win = window_at(i);
+	var kind: u32 = rec.kind;
+	if (kind == blaze::Requests.TitleSearch) {
+		w.search = rec.text(1, blaze::MaxSearchText);
+		damage(w.title_bar());
+		mark_bar();
+		return;
+	}
+	var old: Rect = w.extent();
+	var old_h: i32 = w.title_h();
+	if (kind == blaze::Requests.TitleItems) {
+		w.items.clear();
+		w.items_flags = rec.word(1);
+		w.items_coming = imin(cast<i32>(rec.word(2)), cast<i32>(blaze::MaxTitleItems));
+	}
+	else {
+		var k: u32 = rec.word(2);
+		if (w.items_coming == 0 or k < blaze::TitleItemKinds.Button or k > blaze::TitleItemKinds.Space) {
+			error(c, kind, w.id, std::SystemErrors.InvalidArgument);
+			return;
+		}
+		w.items_coming--;
+		var e: TitleEntry;
+		e.id = rec.word(1);
+		e.kind = k;
+		e.state = rec.word(3);
+		e.width = cast<i32>(rec.word(4));
+		if (e.kind == blaze::TitleItemKinds.Search)
+			e.width = e.width == 0 ? SEARCH_WIDTH : imax(80, imin(e.width, 400));
+		e.icon = rec.text(5, blaze::MaxItemText);
+		if (e.icon.indexOf('/') >= 0 or e.icon.startsWith("."))
+			e.icon.clear();					// (a name in /share/icons, not a path)
+		e.label = rec.text(rec.after_text(5), blaze::MaxItemText);
+		w.items.push(e);
+	}
+	if (w.items.empty() and g_title_search == w.serial)
+		end_title_search();
+	// Taller or back (the contents stay where they are; a maximized one is fitted again).
+	if (w.title_h() != old_h) {
+		if (w.state == blaze::WindowStates.Maximized and w.framed())
+			maximize_geometry(i);
+		else if (w.framed() and w.y - w.title_h() - 1 < g_theme.bar_height)
+			w.y = g_theme.bar_height + w.title_h() + 1;
+	}
+	damage(old);
+	damage(w.extent());
+	mark_bar();
+	g_layout_changed = true;
+}
+
+// ---- Where they are ----
+
+// The items' places in the title bar (from its left).
+sub layout_items(var w: ref Win) {
+	var f: Rect = w.frame();
+	var h: i32 = button_height(w);
+	var buttons: i32 = w.has_button(2) ? 3 : 1;
+	var x: i32 = g_theme.button_left + buttons * (g_theme.button_size + g_theme.button_gap) + 6;
+	var right: i32 = f.w - 8;
+	// The search box: at the right end.
+	for (var k: u32 = 0; k < w.items.size(); k++) {
+		var e: ref TitleEntry = w.items[k];
+		if (e.kind == blaze::TitleItemKinds.Search) {
+			right -= e.width;
+			e.x = right;
+			e.w = e.width;
+			e.right = true;
+			right -= 6;
+		}
+	}
+	// Those after a Space: on the right, in their order; the others from the left.
+	var space: i32 = -1;
+	for (var k: u32 = 0; k < w.items.size(); k++)
+		if (w.items[k].kind == blaze::TitleItemKinds.Space and space < 0)
+			space = cast<i32>(k);
+	var total: i32 = 0;
+	for (var k: u32 = 0; k < w.items.size(); k++) {
+		var e: ref TitleEntry = w.items[k];
+		if (e.kind == blaze::TitleItemKinds.Search)
+			continue;
+		e.w = item_width(e, h);
+		e.right = space >= 0 and cast<i32>(k) > space;
+		if (e.right)
+			total += e.w + 2;
+	}
+	var rx: i32 = right - total;
+	for (var k: u32 = 0; k < w.items.size(); k++) {
+		var e: ref TitleEntry = w.items[k];
+		if (e.kind == blaze::TitleItemKinds.Search)
+			continue;
+		if (e.right) {
+			e.x = rx;
+			rx += e.w + 2;
+		}
+		else {
+			e.x = x;
+			x += e.w + 2;
+		}
+	}
+}
+sub button_height(var w: const ref Win) -> i32 { return imax(12, imin(w.title_h() - 10, 28)); }
+sub item_width(var e: const ref TitleEntry, var h: i32) -> i32 {
+	if (e.kind == blaze::TitleItemKinds.Separator)
+		return 9;
+	if (e.kind == blaze::TitleItemKinds.Space)
+		return 0;
+	if (not e.icon.empty())
+		return h + 4;
+	return cast<i32>(g_font.width(e.label)) + 18;
+}
+// Where the left side's items end, and the right side's start (from the title bar's left).
+sub items_left_end(var w: const ref Win) -> i32 {
+	var end: i32 = 0;
+	for (var k: u32 = 0; k < w.items.size(); k++)
+		if (not w.items[k].right)
+			end = imax(end, w.items[k].x + w.items[k].w);
+	return end;
+}
+sub items_right_start(var w: const ref Win) -> i32 {
+	var start: i32 = w.frame().w;
+	for (var k: u32 = 0; k < w.items.size(); k++)
+		if (w.items[k].right and w.items[k].kind != blaze::TitleItemKinds.Space)
+			start = imin(start, w.items[k].x);
+	return start;
+}
+// An item's rectangle on the screen.
+sub item_rect(var w: const ref Win, var e: const ref TitleEntry) -> Rect {
+	var f: Rect = w.frame();
+	var h: i32 = button_height(w);
+	if (e.kind == blaze::TitleItemKinds.Search)
+		h = imin(h, 26);
+	return rect(f.x + e.x, f.y + 1 + (w.title_h() - h) / 2, e.w, h);
+}
+// The item at x, y of the window's title bar (-1: none; separators and spaces aren't).
+sub title_item_at(var w: ref Win, var x: i32, var y: i32) -> i32 {
+	if (not w.has_items() or not w.framed())
+		return -1;
+	layout_items(w);
+	for (var k: u32 = 0; k < w.items.size(); k++) {
+		var e: ref TitleEntry = w.items[k];
+		if (e.kind == blaze::TitleItemKinds.Separator or e.kind == blaze::TitleItemKinds.Space)
+			continue;
+		if (inside(item_rect(w, e), x, y))
+			return cast<i32>(k);
+	}
+	return -1;
+}
+// The window's search box (-1: none).
+sub search_item(var w: const ref Win) -> i32 {
+	for (var k: u32 = 0; k < w.items.size(); k++)
+		if (w.items[k].kind == blaze::TitleItemKinds.Search)
+			return cast<i32>(k);
+	return -1;
+}
+// Are its items in the top bar (maximized there, and not left to the program)?
+sub items_in_bar(var w: const ref Win) -> bool {
+	return w.has_items() and w.in_bar() and (w.items_flags & blaze::TitleFlags.ToolbarWhenMaximized) == 0;
+}
+
+// ---- The mouse ----
+
+sub set_item_hover(var serial: u32, var item: i32) {
+	if (serial == g_item_hover_window and item == g_item_hover)
+		return;
+	var old: i32 = index_of(g_item_hover_window);
+	if (old >= 0)
+		damage(window_at(old).title_bar());
+	g_item_hover_window = serial;
+	g_item_hover = item;
+	var i: i32 = index_of(serial);
+	if (i >= 0)
+		damage(window_at(i).title_bar());
+}
+sub press_title_item(var serial: u32, var item: i32) {
+	var i: i32 = index_of(serial);
+	if (i < 0 or item < 0 or cast<u32>(item) >= window_at(i).items.size())
+		return;
+	var w: ref Win = window_at(i);
+	var e: ref TitleEntry = w.items[cast<u32>(item)];
+	if ((e.state & blaze::TitleItemStates.Disabled) != 0)
+		return;
+	if (e.kind == blaze::TitleItemKinds.Search) {
+		var r: Rect = item_rect(w, e);
+		press_search(i, g_pointer_x >= r.x + r.w - SEARCH_CLEAR);
+		return;
+	}
+	g_drag = DRAG_ITEM;
+	g_drag_window = serial;
+	g_pressed_item = item;
+	g_pressed_item_window = serial;
+	damage(w.title_bar());
+}
+// The held item released: clicked if the pointer is still on it.
+sub release_title_item(var i: i32) {
+	var w: ref Win = window_at(i);
+	var item: i32 = g_pressed_item;
+	g_pressed_item = -1;
+	g_pressed_item_window = 0;
+	damage(w.title_bar());
+	if (item >= 0 and title_item_at(w, g_pointer_x, g_pointer_y) == item)
+		title_click(i, w.items[cast<u32>(item)].id);
+}
+sub title_click(var i: i32, var id: u32) {
+	var m: blaze::Message* = to_window(i);
+	if (m != null and m->room(3))
+		m->begin(blaze::Events.TitleClick).word(window_at(i).id).word(id).end();
+}
+
+// ---- The search box ----
+
+// A press on the window's search box (clear: on its clear button): it has the keys now.
+sub press_search(var i: i32, var clear: bool) {
+	var w: ref Win = window_at(i);
+	var s: i32 = search_item(w);
+	if (s < 0)
+		return;
+	if (clear and not w.search.empty()) {
+		w.search.clear();
+		send_search(i, blaze::SearchActions.Cleared);
+	}
+	if (g_title_search != w.serial)
+		end_title_search();
+	g_title_search = w.serial;
+	damage(w.title_bar());
+	mark_bar();
+}
+sub end_title_search() {
+	if (g_title_search == 0)
+		return;
+	var i: i32 = index_of(g_title_search);
+	if (i >= 0)
+		damage(window_at(i).title_bar());
+	g_title_search = 0;
+	mark_bar();
+}
+sub send_search(var i: i32, var how: u32) {
+	var w: ref Win = window_at(i);
+	var s: i32 = search_item(w);
+	var m: blaze::Message* = to_window(i);
+	if (s >= 0 and m != null and m->room(5 + (blaze::MaxSearchText + 4) / 4))
+		m->begin(blaze::Events.TitleSearch).word(w.id).word(w.items[cast<u32>(s)].id).word(how).text(w.search, blaze::MaxSearchText).end();
+	damage(w.title_bar());
+	mark_bar();
+}
+// A key for the search box: characters, Backspace, Enter, Esc (cleared, and the keys go back to the
+// window), Tab (back to the window). Keys with Ctrl or Alt, the arrows up and down and Page Up and
+// Down still go to the window (its shortcuts, a list of results).
+sub title_search_key(var e: const ref std::InputEvent) {
+	var i: i32 = index_of(g_title_search);
+	if (i < 0 or search_item(window_at(i)) < 0) {
+		g_title_search = 0;
+		return;
+	}
+	var w: ref Win = window_at(i);
+	var pass: bool = false;
+	if (e.kind == std::InputKinds.Text) {
+		if (e.code >= 32 and e.code != 0x7F and e.code <= 0xFF and w.search.len() < blaze::MaxSearchText) {
+			w.search.addChar(cast<u8>(e.code));
+			send_search(i, blaze::SearchActions.Changed);
+		}
+	}
+	else if (e.kind == std::InputKinds.KeyPressed) {
+		var code: u32 = e.code;
+		var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
+		if (code == std::data::KeyCodes.Escape) {
+			if (not w.search.empty()) {
+				w.search.clear();
+				send_search(i, blaze::SearchActions.Cleared);
+			}
+			end_title_search();
+		}
+		else if (code == std::data::KeyCodes.Return or code == std::data::KeyCodes.KeyPadEnter)
+			send_search(i, blaze::SearchActions.Enter);
+		else if (code == std::data::KeyCodes.Backspace) {
+			if (not w.search.empty()) {
+				if (ctrl)
+					w.search.clear();
+				else
+					w.search.substr(0, cast<i32>(w.search.len()) - 1);
+				send_search(i, blaze::SearchActions.Changed);
+			}
+		}
+		else if (code == std::data::KeyCodes.Tab)
+			end_title_search();
+		else if (ctrl or e.has(std::KeyModifiers.Alt) or code == std::data::KeyCodes.UpArrow or code == std::data::KeyCodes.DownArrow
+				or code == std::data::KeyCodes.PageUp or code == std::data::KeyCodes.PageDown)
+			pass = true;
+	}
+	else
+		pass = true;
+	if (pass) {
+		var m: blaze::Message* = to_window(i);
+		if (m != null and m->room(5))
+			m->begin(blaze::Events.Key).word(w.id).word(e.kind).word(e.code).word(e.modifiers).end();
+	}
+}
+
+// ---- Drawing ----
+
+sub draw_title_items(var w: ref Win, var focused: bool) {
+	for (var k: u32 = 0; k < w.items.size(); k++) {
+		var e: ref TitleEntry = w.items[k];
+		var r: Rect = item_rect(w, e);
+		if (e.kind == blaze::TitleItemKinds.Separator) {
+			g_painter.fill_rect(r.x + 4, r.y + 4, 1, r.h - 8, g_widgets.separator);
+			continue;
+		}
+		if (e.kind == blaze::TitleItemKinds.Space)
+			continue;
+		if (e.kind == blaze::TitleItemKinds.Search) {
+			draw_search_box(r, w.search, e.label, g_title_search == w.serial and focused);
+			continue;
+		}
+		var disabled: bool = (e.state & blaze::TitleItemStates.Disabled) != 0;
+		var checked: bool = e.kind == blaze::TitleItemKinds.Toggle and (e.state & blaze::TitleItemStates.Checked) != 0;
+		var hover: bool = g_item_hover_window == w.serial and g_item_hover == cast<i32>(k) and not disabled;
+		var pressed: bool = g_pressed_item_window == w.serial and g_pressed_item == cast<i32>(k) and hover;
+		var back: u32 = 0;
+		if (pressed)
+			back = g_widgets.control_pressed;
+		else if (checked)
+			back = g_widgets.selection;
+		else if (hover)
+			back = g_widgets.control_hover;
+		if ((back >> 24) != 0) {
+			g_painter.blend(true);
+			round_rect(r.x, r.y, r.w, r.h, 6, back);
+			g_painter.blend(false);
+		}
+		var color: u32 = disabled ? g_widgets.disabled_text : (focused ? g_theme.title_text : g_theme.title_dim_text);
+		if (not e.icon.empty()) {
+			var size: i32 = imin(18, r.h - 6);
+			g_painter.draw_scaled(icon(e.icon), r.x + (r.w - size) / 2, r.y + (r.h - size) / 2, size, size, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+			if (disabled or not focused) {
+				// (dimmed: the title bar's color over it)
+				g_painter.blend(true);
+				round_rect(r.x + (r.w - size) / 2, r.y + (r.h - size) / 2, size, size, 2, gfx::with_alpha(focused ? g_theme.title_active : g_theme.title_inactive, disabled ? 0xA0 : 0x60));
+				g_painter.blend(false);
+			}
+		}
+		else {
+			var lh: i32 = cast<i32>(g_font.line_height());
+			g_painter.text(g_font, r.x + 9, r.y + (r.h - lh) / 2, e.label, color);
+		}
+	}
+}
+
+// A search box at r: a magnifier, the text (or the placeholder, dim), the caret when it has the keys,
+// a clear button when it has text.
+sub draw_search_box(var r: const ref Rect, var text: const ref std::String, var placeholder: const ref std::String, var active: bool) {
+	var border: u32 = active ? g_theme.accent : g_widgets.field_border;
+	g_painter.round_frame(r.x, r.y, r.w, r.h, 6, border, g_widgets.field);
+	draw_magnifier(r.x + 13, r.y + r.h / 2, g_widgets.dim_text, 11);
+	var lh: i32 = cast<i32>(g_font.line_height());
+	var tx: i32 = r.x + 25;
+	var ty: i32 = r.y + (r.h - lh) / 2;
+	var room: i32 = r.w - 25 - (text.empty() ? 8 : SEARCH_CLEAR + 2);
+	if (text.empty()) {
+		if (not placeholder.empty() and room > 10) {
+			var shown: std::String = placeholder;
+			if (cast<i32>(g_font.width(shown)) > room)
+				shown.substr(0, cast<i32>(g_font.fit(shown, cast<u32>(room))));
+			g_painter.text(g_font, tx, ty, shown, g_widgets.dim_text);
+		}
+		if (active)
+			g_painter.fill_rect(tx, r.y + 5, 1, r.h - 10, g_widgets.text);
+		return;
+	}
+	// (the end of a text too long for it)
+	var shown: std::String = text;
+	while (shown.len() > 1 and cast<i32>(g_font.width(shown)) > room)
+		shown.substr(1);
+	g_painter.text(g_font, tx, ty, shown, g_widgets.text);
+	if (active)
+		g_painter.fill_rect(tx + cast<i32>(g_font.width(shown)) + 1, r.y + 5, 1, r.h - 10, g_widgets.text);
+	var cx: i32 = r.x + r.w - SEARCH_CLEAR / 2 - 2;
+	var cy: i32 = r.y + r.h / 2;
+	g_painter.blend(true).line(cx - 3, cy - 3, cx + 3, cy + 3, g_widgets.dim_text).line(cx + 3, cy - 3, cx - 3, cy + 3, g_widgets.dim_text).blend(false);
+}
+
+// ---- TitleShown ----
+
+// Each window with items told whether blaze shows them (after a change of state, of the bar's buttons).
+sub update_title_shown() {
+	for (var i: u32 = 0; i < g_windows.size(); i++) {
+		var w: ref Win = *g_windows[i].get();
+		if (not w.has_items() and w.items_shown < 0)
+			continue;
+		var shown: i32 = (w.in_bar() and (w.items_flags & blaze::TitleFlags.ToolbarWhenMaximized) != 0) ? 0 : 1;
+		if (not w.has_items())
+			shown = 1;
+		if (shown == w.items_shown)
+			continue;
+		w.items_shown = shown;
+		var c: Client* = client_of(w.client);
+		if (c != null and c->out.room(3))
+			c->out.begin(blaze::Events.TitleShown).word(w.id).word(cast<u32>(shown)).end();
+	}
+}

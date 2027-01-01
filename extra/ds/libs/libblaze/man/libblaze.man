@@ -140,6 +140,19 @@ readonly sub theme_name() -> const ref std::String
 
 The name of its file (`/share/blaze/themes/<name>.theme`, [[blaze-theme]]), as the Welcome said it and `Theme` events since: a `Theme` event says Blaze changed it. "": a Blaze before 0.5.0. libgui draws with that theme ([[gui-theme]]). Since libblaze 0.3.0.
 
+@ blaze::Connection::features: What this Blaze can do besides version 2's requests
+
+```ds
+readonly inline sub features() -> u32
+readonly inline sub has(var feature: u32) -> bool
+```
+
+[[blaze::Features]]: Popups, Dialogs, TitleItems, as the Welcome said; 0 from a Blaze before 0.5.0. `has`: all of those asked. Since libblaze 0.3.0.
+
+@ blaze::Connection::has: Can this Blaze do that?
+
+See [[blaze::Connection::features]].
+
 # Windows
 
 @ blaze::Window: A window on the desktop
@@ -232,7 +245,77 @@ See [[blaze::Window::set_title]].
 | | |
 |---|---|
 | `Resizable` (1) | the user may resize and maximize it |
-| `NoDecorations` (2) | no title bar or border (a splash, a popup) |
+| `NoDecorations` (2) | no title bar or border (a splash) |
+| `Dialog` (4) | a dialog: only a close button, not maximized or tiled (with `set_parent`: above its parent) |
+
+@ blaze::Window::create_popup: A popup of another window
+
+```ds
+sub create_popup(var conn: ref Connection, var parent: const ref Window, var ax: i32, var ay: i32, var aw: i32, var ah: i32,
+        var width: u32, var height: u32, var flags: u32 = 0) -> i32
+```
+
+No title bar or border, over every window, next to the anchor ax, ay, aw x ah in the parent (below it; [[blaze::PopupFlags]] `Beside`: on its right; flipped or moved to stay on the screen). It waits for its `Configure` (its size: made to fit the screen) and `Placed` (`x()`, `y()`: where it is in the parent). Shown at its first `present()`. Blaze ends it at a press outside it (unless it's a `Tooltip`), and when the parent is minimized or another window is focused: a `PopupDone` event, `dismissed()`; then destroy it. It takes no keys: they go to the focused window. Ok, or an error: `NotSupported` (a Blaze before 0.5.0), `InvalidArgument` (refused). libgui's menus, lists and tooltips are popups ([[gui-menus]]). Since libblaze 0.3.0.
+
+@ blaze::Window::x: Where a popup is in its parent
+
+```ds
+readonly inline sub x() -> i32
+readonly inline sub y() -> i32
+```
+
+As the `Placed` event said (0 for a window that isn't a popup).
+
+@ blaze::Window::y: Where a popup is in its parent, down
+
+See [[blaze::Window::x]].
+
+@ blaze::Window::dismissed: Did Blaze end the popup?
+
+```ds
+readonly inline sub dismissed() -> bool
+```
+
+After a `PopupDone` event: it is hidden until it's destroyed.
+
+@ blaze::Window::set_parent: A dialog of another window
+
+```ds
+sub set_parent(var parent: const Window*, var modal: bool)
+```
+
+Above the parent (null: none), in its middle when it's first shown, minimized with it; modal: a press on the parent focuses the dialog, and Alt+Tab skips the parent. Before the first `present()`. Nothing with a Blaze before 0.5.0. Since libblaze 0.3.0.
+
+@ blaze::Window::set_title_items: Its title bar's items
+
+```ds
+sub set_title_items(var flags: u32, var items: const ref std::Vector<TitleItem>) -> bool
+```
+
+Buttons and toggles after the window's buttons (after a `Space`: on the right), a search box on the right, at most `MaxTitleItems` ([[blaze::TitleItem]], [[blaze::TitleFlags]]). The title bar is taller with them (the theme's `toolbar_height`). Maximized, Blaze puts the buttons at the top of the menu of the program's name in the top bar and the search box in the top bar, or with `ToolbarWhenMaximized` doesn't show them. Clicks come as `TitleClick` events (`code`: the id), the search box as `TitleSearch` (`code`: its id, `input`: [[blaze::SearchActions]], `text`); `TitleShown` says whether Blaze shows them (`focused`). An empty list: none. false: a Blaze before 0.5.0 (the program shows them itself, as libgui does: [[gui-titlebar]]). Since libblaze 0.3.0.
+
+@ blaze::Window::set_title_search: The title bar's search box's text
+
+```ds
+sub set_title_search(var text: const ref std::String)
+```
+
+Set by the program (at most `MaxSearchText` bytes): not a `TitleSearch` event.
+
+@ blaze::TitleItem: A title bar item
+
+```ds
+struct TitleItem {
+	var id: u32 = 0;
+	var kind: u32 = 1;				// TitleItemKinds
+	var state: u32 = 0;				// TitleItemStates
+	var width: u32 = 0;				// Search: its width (0: blaze's)
+	var icon: std::String;			// /share/icons/<name>.qoi ("": the label instead)
+	var label: std::String;			// a button's tooltip (or its text, without an icon), Search's placeholder
+};
+```
+
+Its kind: [[blaze::TitleItemKinds]]; its state: [[blaze::TitleItemStates]]. Texts of at most `MaxItemText` bytes.
 
 @ blaze::WindowStates: Normal, maximized, minimized
 
@@ -258,8 +341,9 @@ struct Event {
     var width: u32;         // Configure
     var height: u32;
     var state: u32;         // Configure: WindowStates
-    var focused: bool;      // Focus
+    var focused: bool;      // Focus; TitleShown: shown by blaze
     var tray: u32;          // Menu, TrayClick: the tray item's id() (0: a window's menu)
+    var text: std::String;  // TitleSearch: the search box's text
 };
 ```
 
@@ -281,6 +365,11 @@ struct Event {
 | `Menu` (10) | an item of a menu was chosen: `code` its id; the window's menu bar (`window`), or a tray item's menu (`tray`) |
 | `TrayClick` (11) | a tray item without a menu was clicked: `tray`, `code` the button |
 | `Theme` (12) | Blaze changed its theme: [[blaze::Connection::theme_name]] says to which (libblaze 0.3.0, Blaze 0.5.0) |
+| `Placed` (13) | a popup is at `x`, `y` in its parent ([[blaze::Window::x]]) |
+| `PopupDone` (14) | Blaze ended a popup (a press outside it...): it is hidden; destroy it |
+| `TitleClick` (15) | a title bar item was clicked: `code` its id |
+| `TitleSearch` (16) | the title bar's search box changed: `code` its id, `input` how ([[blaze::SearchActions]]), `text` |
+| `TitleShown` (17) | Blaze shows the title bar items (`focused` true) or not (the program shows them) |
 
 @ blaze::Event::has: Its modifiers, buttons and keys
 

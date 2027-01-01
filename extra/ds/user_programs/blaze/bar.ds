@@ -11,6 +11,7 @@ const BAR_SEARCH: u32 = 5;
 const BAR_CLOCK: u32 = 6;
 const BAR_BUTTONS: u32 = 7;		// the focused window's: close, minimize, zoom
 const BAR_POWER: u32 = 8;		// its menu: reboot, shut down
+const BAR_TITLE_SEARCH: u32 = 9;	// a maximized window's search box (its title bar's, items.ds)
 
 struct BarItem {
 	var kind: u32 = 0;
@@ -69,6 +70,20 @@ sub mark_bar() {
 	damage(bar());
 }
 
+// The window whose menus the bar shows: the focused one, or the window a dialog that isn't modal and
+// has no menus of its own belongs to (-1: none).
+sub menu_window() -> i32 {
+	var f: i32 = index_of(g_focus);
+	if (f < 0)
+		return -1;
+	ref w = window_at(f);
+	if (w.parent != 0 and not w.modal and w.menu.shown.empty()) {
+		var r: i32 = index_of(root_of(w.serial));
+		if (r >= 0)
+			return r;
+	}
+	return f;
+}
 // The focused window's client (null: none).
 sub focused_client() -> Client* {
 	var i: i32 = index_of(g_focus);
@@ -107,6 +122,16 @@ sub layout_bar() {
 	add_bar_item(BAR_CLOCK, 0, 0, right, cw);
 	right -= 30;
 	add_bar_item(BAR_SEARCH, 0, 0, right, 30);
+	// The focused window's search box, when it's maximized in the bar.
+	var fi: i32 = index_of(g_focus);
+	if (fi >= 0 and items_in_bar(window_at(fi))) {
+		var s: i32 = search_item(window_at(fi));
+		if (s >= 0) {
+			var sw: i32 = window_at(fi).items[cast<u32>(s)].width;
+			right -= sw + 8;
+			add_bar_item(BAR_TITLE_SEARCH, cast<u32>(s), 0, right, sw);
+		}
+	}
 	for (var c: u32 = 0; c < g_clients.size(); c++) {
 		var client: ref Client = *g_clients[c].get();
 		for (var t: u32 = 0; t < client.tray.size(); t++) {
@@ -133,7 +158,7 @@ sub layout_bar() {
 	var nw: i32 = cast<i32>(g_bold.width(name)) + 22;
 	add_bar_item(BAR_APP, 0, c != null ? c->number : 0, x, nw);
 	x += nw;
-	var f: i32 = index_of(g_focus);
+	var f: i32 = menu_window();
 	if (f >= 0) {
 		var shown: const ref std::Vector<MenuEntry> = window_at(f).menu.shown;
 		for (var i: u32 = 0; i < shown.size(); i++) {
@@ -210,7 +235,7 @@ sub draw_bar() {
 			g_painter.text(g_bold, b.x + 11, ty, name, g_theme.bar_text);
 		}
 		else if (b.kind == BAR_MENU) {
-			var f: i32 = index_of(g_focus);
+			var f: i32 = menu_window();
 			if (f >= 0 and b.index < window_at(f).menu.shown.size())
 				g_painter.text(g_font, b.x + 10, ty, window_at(f).menu.shown[b.index].label, g_theme.bar_text);
 		}
@@ -232,6 +257,11 @@ sub draw_bar() {
 			g_painter.text(g_font, b.x + 10, ty, g_clock, g_theme.bar_text);
 		else if (b.kind == BAR_POWER)
 			draw_power(b.x + b.w / 2, h / 2, g_theme.bar_text, 14);
+		else if (b.kind == BAR_TITLE_SEARCH) {
+			var f: i32 = index_of(g_focus);
+			if (f >= 0 and b.index < window_at(f).items.size())
+				draw_search_box(rect(b.x, 3, b.w, h - 6), window_at(f).search, window_at(f).items[b.index].label, g_title_search == g_focus);
+		}
 	}
 	draw_bar_title(ty);
 }

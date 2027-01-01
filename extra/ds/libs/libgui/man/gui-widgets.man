@@ -1,7 +1,7 @@
 name: gui-widgets
 section: library
 summary: libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
-see: libgui, gui-layout, gui-theme, guidemo
+see: libgui, gui-layout, gui-menus, gui-dialogs, gui-theme, guidemo
 ---
 
 # Widgets

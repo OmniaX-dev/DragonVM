@@ -148,6 +148,8 @@ namespace gui {
 		var separator: u32 = 0xFF38383D;
 		var panel: u32 = 0xFF252529;
 		var panel_border: u32 = 0xFF38383D;
+		var warning: u32 = 0xFFE5A50A;				// a message's warning sign
+		var error: u32 = 0xFFE5484D;				// an error's
 		// Sizes
 		var control_height: i32 = 26;
 		var control_radius: i32 = 6;
@@ -190,6 +192,8 @@ namespace gui {
 			if (name == "separator") return &this->separator;
 			if (name == "panel") return &this->panel;
 			if (name == "panel_border") return &this->panel_border;
+			if (name == "warning") return &this->warning;
+			if (name == "error") return &this->error;
 			return null;
 		}
 		sub size_field(var name: const ref std::String) -> i32* {

@@ -64,8 +64,10 @@ sub error(var c: ref Client, var request: u32, var window: u32, var code: i32) {
 sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	var kind: u32 = rec.kind;
 	if (kind == blaze::Requests.Hello) {
-		// (then the theme's name: libgui draws with it; older clients read only the first three)
-		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).text(g_theme_name).end();
+		// (then the theme's name: libgui draws with it; and what this blaze can do: Features; older
+		// clients read only the first three)
+		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).text(g_theme_name)
+			.word(blaze::Features.Popups | blaze::Features.Dialogs | blaze::Features.TitleItems).end();
 		if (rec.word(0) != blaze::ProtocolVersion)
 			return;					// (it closes: another version)
 		c.pid = rec.signed(1);
@@ -83,6 +85,10 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	}
 	if (kind == blaze::Requests.CreateWindow) {
 		create_window(c, rec);
+		return;
+	}
+	if (kind == blaze::Requests.CreatePopup) {
+		create_popup(c, rec);
 		return;
 	}
 	if (kind >= blaze::Requests.MenuClear and kind <= blaze::Requests.MenuShow) {
@@ -125,6 +131,10 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 		commit(c, i, rec);
 	else if (kind == blaze::Requests.SetState)
 		set_state(i, rec.word(1));
+	else if (kind == blaze::Requests.SetParent)
+		set_parent(c, i, rec);
+	else if (kind == blaze::Requests.TitleItems or kind == blaze::Requests.TitleItem or kind == blaze::Requests.TitleSearch)
+		title_request(c, i, rec);
 	else
 		error(c, kind, id, std::SystemErrors.InvalidArgument);
 }
@@ -271,7 +281,11 @@ sub commit(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
 	if (not w.mapped) {
 		w.mapped = true;
 		g_layout_changed = true;
-		focus(w.serial);
+		if (w.parent != 0 and not w.is_popup)
+			center_on_parent(w);
+		restack();
+		if (not w.is_popup)
+			focus(w.serial);
 		damage(w.extent());
 		mark_dock();
 	}
@@ -339,6 +353,11 @@ sub remove_window(var i: i32) {
 	g_layout_changed = true;
 	damage(window_at(i).extent());
 	var was_focused: bool = window_at(i).serial == g_focus;
+	orphan_children(window_at(i).serial);
+	if (g_title_search == window_at(i).serial)
+		g_title_search = 0;
+	if (g_grab == window_at(i).serial)
+		g_grab = 0;
 	if (g_popup == POP_MENU and g_pop_source == SRC_WINDOW and g_pop_client == window_at(i).client and g_pop_owner == window_at(i).id)
 		close_popup();
 	g_windows.erase(cast<u32>(i));

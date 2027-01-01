@@ -1,7 +1,10 @@
-// guidemo: libgui's widgets in a window, to try them. A toolbar, then tabs: Buttons (buttons, check
-// boxes, radio buttons), Values (sliders, progress bars, a list that scrolls), Text (text edits),
-// Canvas (drawn by the program, the mouse on it) and Images (icons, fitted). It draws with Blaze's theme
-// and follows it; the toolbar's "Own theme" puts the demo's theme file on top (/share/guidemo/demo.theme).
+// guidemo: libgui's widgets in a window, to try them. Items in the title bar (Reset, Own theme, About, a
+// search box that finds a tab), then tabs: Buttons (buttons, check boxes, radio buttons, a button's
+// menu), Values (sliders, progress bars, a ComboBox, a list that scrolls), Text (text edits, their
+// context menu), Canvas (drawn by the program, the mouse on it, its context menu), Images (icons,
+// fitted) and Dialogs (message boxes, a line to type, a dialog of its own, modal or not). It draws with
+// Blaze's theme and follows it; "Own theme" puts the demo's theme file on top
+// (/share/guidemo/demo.theme). Tooltips say what the buttons do.
 //     guidemo [-t <theme>]      -t: that Blaze theme, not the one Blaze has
 #import("libstd")
 #import("libgfx")
@@ -11,6 +14,14 @@ const DemoTheme: string = "/share/guidemo/demo.theme";
 const TOOL_RESET: i32 = 1;
 const TOOL_THEME: i32 = 2;
 const TOOL_ABOUT: i32 = 3;
+const TOOL_SEARCH: u32 = 4;
+const CANVAS_CLEAR: u32 = 1;
+const CANVAS_TURN: u32 = 2;
+const CANVAS_SMALL: u32 = 3;
+const CANVAS_LARGE: u32 = 4;
+const SHARE_COPY: u32 = 1;
+const SHARE_MAIL: u32 = 2;
+const SHARE_PRINT: u32 = 3;
 const MENU_QUIT: u32 = 1;
 const MENU_RESET: u32 = 2;
 const MENU_OWN_THEME: u32 = 3;
@@ -20,8 +31,7 @@ struct Demo {
 	var window: gui::Window;
 	var status: gui::Label* = null;
 	var tabs: gui::TabPanel* = null;
-	var own_theme: gui::ToolButton* = null;
-	var toolbar: gui::ToolBar* = null;
+	var own_theme: bool = false;
 	// Buttons
 	var clicks: i32 = 0;
 	var clicks_label: gui::Label* = null;
@@ -47,6 +57,22 @@ struct Demo {
 	var angle: i32 = 0;
 	var spinning: bool = true;
 	var spin: gui::Button* = null;
+	var canvas_menu: gui::Menu* = null;
+	var dot_size: i32 = 3;
+	// Buttons' menu
+	var share_menu: gui::Menu* = null;
+	// Values
+	var bar_text: gui::ComboBox* = null;
+	// Dialogs
+	var answer: gui::Label* = null;
+	var typed: std::String;
+	var box: gui::MessageBox;					// (shown without waiting: it must stay)
+	var options: gui::Dialog;
+	var options_check: gui::CheckBox* = null;
+	var options_slider: gui::Slider* = null;
+	var free: gui::Dialog;
+	var free_count: i32 = 0;
+	var free_label: gui::Label* = null;
 };
 
 sub set_status(var d: ref Demo, var text: const ref std::String) { d.status->set_text(text); }
@@ -88,6 +114,12 @@ sub size_changed(var d: ref Demo) {
 	d.size_label->set_text(s);
 }
 
+sub share_chosen(var d: ref Demo) {
+	var s: std::String = "Share: ";
+	s.add(d.share_menu->find(d.share_menu->chosen())->text);
+	set_status(d, s);
+}
+
 sub buttons_page(var d: ref Demo, var page: ref gui::Box) {
 	page.set_padding(gui::theme().padding + 4);
 	var s: std::String = "Buttons";
@@ -100,6 +132,7 @@ sub buttons_page(var d: ref Demo, var page: ref gui::Box) {
 	s = "Default";
 	ref def = row.add(std::new<gui::Button>(s));
 	def.on_activate(d, default_clicked);
+	def.set_tooltip("Enter clicks it, wherever the keyboard is");
 	d.window.set_default_button(def);
 	s = "Accent";
 	row.add(std::new<gui::Button>(s)).set_style(gui::ButtonStyles.Accent);
@@ -107,6 +140,14 @@ sub buttons_page(var d: ref Demo, var page: ref gui::Box) {
 	ref t = row.add(std::new<gui::Button>(s));
 	t.set_checkable(true);
 	t.on_change(d, toggled);
+	t.set_tooltip("It stays down until it's clicked again");
+	s = "Share";
+	ref share = row.add(std::new<gui::Button>(s));
+	ref sm = share.set_menu(std::new<gui::Menu>());
+	sm.item(SHARE_COPY, "Copy a link", "Ctrl+L").item(SHARE_MAIL, "Send by mail").separator().item(SHARE_PRINT, "Print...");
+	sm.on_choose(d, share_chosen);
+	d.share_menu = &sm;
+	share.set_tooltip("A button with a menu");
 	s = "Disabled";
 	row.add(std::new<gui::Button>(s)).set_enabled(false);
 	s = "Not clicked yet";
@@ -158,10 +199,21 @@ sub slider_changed(var d: ref Demo) {
 	d.value_label->set_text(s);
 	d.bar->set_value(d.slider->value());
 	d.vslider->set_value(d.slider->value());
+	if (d.bar_text != null)
+		bar_text_changed(d);
 }
 sub vslider_changed(var d: ref Demo) { d.slider->set_value(d.vslider->value()); }
 sub busy_changed(var d: ref Demo) { d.busy->set_indeterminate(d.busy_check->is_checked()); }
 
+sub bar_text_changed(var d: ref Demo) {
+	var i: i32 = d.bar_text->selected();
+	var s: std::String;
+	if (i == 0)
+		s = "%";
+	else if (i == 1)
+		s.add(d.slider->value()).add(" of 100");
+	d.bar->set_text(s);
+}
 sub values_page(var d: ref Demo, var page: ref gui::Box) {
 	page.set_direction(gui::Direction.Row);
 	page.set_padding(gui::theme().padding + 4);
@@ -178,6 +230,15 @@ sub values_page(var d: ref Demo, var page: ref gui::Box) {
 	d.bar = &left.add(std::new<gui::ProgressBar>(100));
 	d.bar->set_value(40);
 	d.bar->set_text("%");
+	ref combo_row = left.add(std::new<gui::Box>(gui::Direction.Row));
+	s = "The bar says";
+	ref cl = combo_row.add(std::new<gui::Label>(s));
+	cl.set_align(gui::Align.Center);
+	d.bar_text = &combo_row.add(std::new<gui::ComboBox>());
+	d.bar_text->add("The percent").add("The value").add("Nothing");
+	d.bar_text->set_selected(0);
+	d.bar_text->on_change(d, bar_text_changed);
+	d.bar_text->set_tooltip("A ComboBox: a click, Space or Alt+Down shows its list");
 	s = "Working on it";
 	d.busy_check = &left.add(std::new<gui::CheckBox>(s, true));
 	d.busy_check->on_change(d, busy_changed);
@@ -260,7 +321,7 @@ sub text_page(var d: ref Demo, var page: ref gui::Box) {
 	d.counts->set_dim(true);
 	s = "Hello!";
 	d.greeting = &page.add(std::new<gui::Label>(s));
-	s = "Ctrl+Z undoes, Ctrl+Y redoes; Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V; a double click selects a word.";
+	s = "Ctrl+Z undoes, Ctrl+Y redoes; Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V; a double click selects a word; the right button: a menu.";
 	page.add(std::new<gui::Spacer>());
 	page.add(std::new<gui::Label>(s)).set_dim(true);
 }
@@ -291,18 +352,13 @@ sub draw_canvas(var d: ref Demo) {
 	// The dots the mouse put.
 	p.blend(true);
 	for (var i: u32 = 0; i + 1 < d.dots.size(); i += 2)
-		p.fill_circle(d.dots[i], d.dots[i + 1], 3, t.selection);
+		p.fill_circle(d.dots[i], d.dots[i + 1], d.dot_size, t.selection);
 	p.blend(false);
-	var hint: std::String = "Click or drag to draw; the right button clears";
+	var hint: std::String = "Click or drag to draw; the right button: a menu";
 	p.text(gui::font(), 10, h - cast<i32>(gui::font().line_height()) - 8, hint, t.dim_text);
 }
 sub canvas_mouse(var d: ref Demo) {
 	ref e = d.canvas->mouse();
-	if (e.kind == gui::MouseKinds.Pressed and e.button == std::MouseButtons.Right) {
-		d.dots.clear();
-		d.canvas->redraw();
-		return;
-	}
 	if ((e.kind == gui::MouseKinds.Pressed and e.button == std::MouseButtons.Left) or e.kind == gui::MouseKinds.Dragged) {
 		if (d.dots.size() < 4000) {
 			d.dots.push(e.x);
@@ -321,6 +377,23 @@ sub spin_clicked(var d: ref Demo) {
 	d.spinning = not d.spinning;
 	var s: std::String = d.spinning ? "Stop" : "Turn";
 	d.spin->set_text(s);
+	d.canvas_menu->set_checked(CANVAS_TURN, d.spinning);
+}
+sub canvas_chosen(var d: ref Demo) {
+	var id: u32 = d.canvas_menu->chosen();
+	if (id == CANVAS_CLEAR) {
+		d.dots.clear();
+		d.canvas->redraw();
+	}
+	else if (id == CANVAS_TURN) {
+		spin_clicked(d);
+	}
+	else if (id == CANVAS_SMALL or id == CANVAS_LARGE) {
+		d.dot_size = id == CANVAS_SMALL ? 3 : 7;
+		d.canvas_menu->find(CANVAS_SMALL)->checked = id == CANVAS_SMALL;
+		d.canvas_menu->find(CANVAS_LARGE)->checked = id == CANVAS_LARGE;
+		d.canvas->redraw();
+	}
 }
 sub canvas_page(var d: ref Demo, var page: ref gui::Box) {
 	page.set_padding(gui::theme().padding + 4);
@@ -328,6 +401,12 @@ sub canvas_page(var d: ref Demo, var page: ref gui::Box) {
 	d.canvas->set_height(gui::part(1));
 	d.canvas->on_draw(d, draw_canvas);
 	d.canvas->on_mouse_event(d, canvas_mouse);
+	ref cm = d.canvas->set_context_menu(std::new<gui::Menu>());
+	cm.item(CANVAS_CLEAR, "Clear the dots").check(CANVAS_TURN, "Turning", true).separator();
+	ref dots = cm.submenu("Dots");
+	dots.check(CANVAS_SMALL, "Small", true).check(CANVAS_LARGE, "Large", false);
+	cm.on_choose(d, canvas_chosen);
+	d.canvas_menu = &cm;
 	ref row = page.add(std::new<gui::Box>(gui::Direction.Row));
 	row.set_content_align(gui::Align.End);
 	var s: std::String = "Stop";
@@ -367,6 +446,161 @@ sub images_page(var d: ref Demo, var page: ref gui::Box) {
 	}
 }
 
+// ---- Dialogs ----
+sub answered(var d: ref Demo, var text: const ref std::String) {
+	d.answer->set_text(text);
+	set_status(d, text);
+}
+sub show_message(var d: ref Demo) {
+	gui::message(d.window, "A message", "This is a message box. It waits until it's closed: OK, Enter, Esc or its close button.");
+	answered(d, "The message was closed");
+}
+sub show_ask(var d: ref Demo) {
+	var s: std::String = gui::ask(d.window, "A question", "Do you like the new dialogs?") ? "Yes, you like them" : "No, you don't";
+	answered(d, s);
+}
+sub show_confirm(var d: ref Demo) {
+	var s: std::String = gui::confirm(d.window, "Forget the dots", "The dots drawn on the canvas will be forgotten.") ? "OK: the dots are gone" : "Cancelled: the dots stay";
+	if (s == "OK: the dots are gone") {
+		d.dots.clear();
+		d.canvas->redraw();
+	}
+	answered(d, s);
+}
+sub box_done(var d: ref Demo) {
+	var s: std::String = "The error box said ";
+	var r: u32 = d.box.result();
+	if (r == gui::MessageButtons.Retry)
+		s.add("Retry");
+	else if (r == gui::MessageButtons.Cancel)
+		s.add("Cancel");
+	else
+		s.add(r);
+	answered(d, s);
+}
+// Shown without waiting: box_done says what was clicked.
+sub show_error(var d: ref Demo) {
+	d.box.title = "An error";
+	d.box.text = "The disk is not there. It was shown with show(): the program didn't wait for it.";
+	d.box.icon = gui::MessageIcons.Error;
+	d.box.buttons = gui::MessageButtons.Retry | gui::MessageButtons.Cancel;
+	d.box.on_done(d, box_done);
+	d.box.show(d.window);
+}
+sub show_warning(var d: ref Demo) {
+	gui::message(d.window, "A warning", "Something could go wrong. This box has a warning's sign.", gui::MessageIcons.Warning);
+	answered(d, "The warning was read");
+}
+sub show_ask_text(var d: ref Demo) {
+	if (d.typed.empty())
+		d.typed = "Dragon";
+	var s: std::String;
+	if (gui::ask_text(d.window, "A name", "What's your name?", d.typed))
+		s.add("Hello, ").add(d.typed.c_str()).add("!");
+	else
+		s = "You didn't say";
+	answered(d, s);
+}
+sub options_ok(var d: ref Demo) { d.options.done(1); }
+sub options_cancel(var d: ref Demo) { d.options.cancel(); }
+// A dialog of the program's own, modal: exec() waits for OK or Cancel.
+sub show_options(var d: ref Demo) {
+	if (d.options.open(d.window, "Options", 340, 190) != std::Ok)
+		return;
+	ref w = d.options.window;
+	ref col = w.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(18);
+	var s: std::String = "Turn the wheel";
+	d.options_check = &col.add(std::new<gui::CheckBox>(s, d.spinning));
+	s = "Dots' size";
+	col.add(std::new<gui::Label>(s));
+	d.options_slider = &col.add(std::new<gui::Slider>(1, 12, d.dot_size));
+	col.add(std::new<gui::Spacer>());
+	ref bar = col.add(std::new<gui::Box>(gui::Direction.Row));
+	bar.set_content_align(gui::Align.End);
+	s = "Cancel";
+	ref cancel = bar.add(std::new<gui::Button>(s));
+	cancel.on_activate(d, options_cancel);
+	s = "OK";
+	ref ok = bar.add(std::new<gui::Button>(s));
+	ok.on_activate(d, options_ok);
+	w.set_default_button(ok);
+	w.set_cancel_button(cancel);
+	w.set_focus(d.options_check);
+	if (d.options.exec() == 1) {
+		if (d.options_check->is_checked() != d.spinning)
+			spin_clicked(d);
+		d.dot_size = d.options_slider->value();
+		d.canvas->redraw();
+		answered(d, "The options were changed");
+	}
+	else
+		answered(d, "The options stay as they were");
+}
+sub free_clicked(var d: ref Demo) {
+	d.free_count++;
+	var s: std::String = "Clicked ";
+	s.add(d.free_count).add(" times; the demo's window still takes the mouse and the keys");
+	d.free_label->set_text(s);
+}
+sub free_close(var d: ref Demo) { d.free.done(0); }
+// A dialog that isn't modal: it stays above the window, which still takes input.
+sub show_free(var d: ref Demo) {
+	if (d.free.window.is_open())
+		return;
+	if (d.free.open(d.window, "Not modal", 360, 150, false, true) != std::Ok)
+		return;
+	ref w = d.free.window;
+	ref col = w.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(18);
+	var s: std::String = "Not clicked yet";
+	d.free_label = &col.add(std::new<gui::Label>(s));
+	col.add(std::new<gui::Spacer>());
+	ref row = col.add(std::new<gui::Box>(gui::Direction.Row));
+	row.set_content_align(gui::Align.End);
+	s = "Click";
+	row.add(std::new<gui::Button>(s)).on_activate(d, free_clicked);
+	s = "Close";
+	ref close = row.add(std::new<gui::Button>(s));
+	close.on_activate(d, free_close);
+	w.set_cancel_button(close);
+	answered(d, "A dialog that isn't modal is open");
+}
+sub dialogs_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding + 4);
+	var s: std::String = "Message boxes (they wait for an answer)";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref r1 = page.add(std::new<gui::Box>(gui::Direction.Row));
+	s = "Message";
+	r1.add(std::new<gui::Button>(s)).on_activate(d, show_message);
+	s = "Question";
+	r1.add(std::new<gui::Button>(s)).on_activate(d, show_ask);
+	s = "Confirm";
+	r1.add(std::new<gui::Button>(s)).on_activate(d, show_confirm);
+	s = "Warning";
+	r1.add(std::new<gui::Button>(s)).on_activate(d, show_warning);
+	s = "Error";
+	ref err = r1.add(std::new<gui::Button>(s));
+	err.on_activate(d, show_error);
+	err.set_tooltip("Shown without waiting: a handler hears the answer");
+	page.add(std::new<gui::Separator>());
+	s = "Dialogs";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref r2 = page.add(std::new<gui::Box>(gui::Direction.Row));
+	s = "Your name";
+	r2.add(std::new<gui::Button>(s)).on_activate(d, show_ask_text);
+	s = "Options (modal)";
+	r2.add(std::new<gui::Button>(s)).on_activate(d, show_options);
+	s = "Not modal";
+	r2.add(std::new<gui::Button>(s)).on_activate(d, show_free);
+	s = "Nothing asked yet";
+	d.answer = &page.add(std::new<gui::Label>(s));
+	d.answer->set_dim(true);
+	page.add(std::new<gui::Spacer>());
+	s = "A modal dialog takes its window's input until it's closed; Blaze keeps dialogs above their window.";
+	page.add(std::new<gui::Label>(s)).set_dim(true);
+}
+
 // ---- The window ----
 sub reset(var d: ref Demo) {
 	d.clicks = 0;
@@ -388,24 +622,27 @@ sub use_own_theme(var d: ref Demo, var on: bool) {
 			s = "No ";
 			s.add(DemoTheme);
 			set_status(d, s);
-			d.own_theme->set_checked(false);
+			d.own_theme = false;
+			d.window.set_title_checked(cast<u32>(TOOL_THEME), false);
 			return;
 		}
 		s = "The demo's theme file on top of Blaze's";
+		d.own_theme = true;
 	}
 	else {
 		d.app.set_theme_file(s);
 		s = "Blaze's theme";
+		d.own_theme = false;
 	}
 	set_status(d, s);
 	send_menu(d);
 }
 sub tool(var d: ref Demo) {
-	var id: i32 = d.toolbar->clicked_id();
+	var id: i32 = cast<i32>(d.window.title_item_id());
 	if (id == TOOL_RESET)
 		reset(d);
 	else if (id == TOOL_THEME)
-		use_own_theme(d, d.own_theme->is_checked());
+		use_own_theme(d, d.window.title_checked(cast<u32>(TOOL_THEME)));
 	else if (id == TOOL_ABOUT) {
 		var s: std::String = "guidemo: libgui's widgets, in Blaze's theme ";
 		var name: std::String = d.app.theme_name();
@@ -432,7 +669,7 @@ sub send_menu(var d: ref Demo) {
 	var quit: std::String = "Quit";
 	var own: std::String = "The demo's own theme";
 	m.menu(file).item(MENU_RESET, reset_item).separator().item(MENU_QUIT, quit, "Ctrl+Q");
-	m.menu(view).check(MENU_OWN_THEME, own, d.own_theme->is_checked());
+	m.menu(view).check(MENU_OWN_THEME, own, d.own_theme);
 	d.window.set_menu(m);
 }
 sub menu(var d: ref Demo) {
@@ -442,9 +679,27 @@ sub menu(var d: ref Demo) {
 	else if (id == MENU_RESET)
 		reset(d);
 	else if (id == MENU_OWN_THEME) {
-		d.own_theme->set_checked(not d.own_theme->is_checked());
-		use_own_theme(d, d.own_theme->is_checked());
+		d.window.set_title_checked(cast<u32>(TOOL_THEME), not d.own_theme);
+		use_own_theme(d, not d.own_theme);
 	}
+}
+// The search box: the first tab whose name has what was typed (in any case).
+sub search(var d: ref Demo) {
+	var text: std::String = d.window.search_text();
+	if (text.empty())
+		return;
+	text.toLower();
+	for (var i: u32 = 0; i < d.tabs->count(); i++) {
+		var title: std::String = d.tabs->title(i);
+		title.toLower();
+		if (title.contains(text.c_str())) {
+			d.tabs->select(cast<i32>(i));
+			return;
+		}
+	}
+	var s: std::String = "No tab has \"";
+	s.add(d.window.search_text()).add("\"");
+	set_status(d, s);
 }
 sub key(var d: ref Demo) {
 	ref k = d.window.last_key();
@@ -482,18 +737,20 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	}
 	ref root = d.window.set_root(std::new<gui::Box>(gui::Direction.Column));
 	root.set_spacing(0);
-	ref bar = root.add(std::new<gui::ToolBar>());
-	d.toolbar = &bar;
+	// In Blaze's title bar (maximized: the program's menu in the top bar, the search box there too);
+	// without Blaze's title items, a toolbar at the window's top.
+	var none: std::String;
 	var s: std::String = "Reset";
-	bar.add_button(TOOL_RESET, s, "").set_tooltip(s);
-	bar.add_separator();
+	d.window.add_title_button(cast<u32>(TOOL_RESET), none, s);
+	d.window.add_title_separator();
 	s = "Own theme";
-	d.own_theme = &bar.add_button(TOOL_THEME, s, "");
-	d.own_theme->set_checkable(true);
-	bar.add_stretch();
+	d.window.add_title_toggle(cast<u32>(TOOL_THEME), none, s, false);
+	d.window.add_title_space();
 	s = "About";
-	bar.add_button(TOOL_ABOUT, s, "");
-	bar.on_click(d, tool);
+	d.window.add_title_button(cast<u32>(TOOL_ABOUT), none, s);
+	d.window.set_title_search(TOOL_SEARCH, "Find a tab", 150);
+	d.window.on_title_item(d, tool);
+	d.window.on_search(d, search);
 
 	d.tabs = &root.add(std::new<gui::TabPanel>());
 	s = "Buttons";
@@ -506,6 +763,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	canvas_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
 	s = "Images";
 	images_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Dialogs";
+	dialogs_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
 	d.tabs->on_change(d, tab_changed);
 
 	ref line = root.add(std::new<gui::Panel>(gui::Direction.Row));
