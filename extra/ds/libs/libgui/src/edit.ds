@@ -1,0 +1,405 @@
+// TextEdit: a line of text that is typed. The caret and a selection (Shift with the keys, or the mouse:
+// a double click a word, a triple one all), the clipboard (Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+A all), undo
+// and redo (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z), Ctrl with the arrows and Backspace a word at a time.
+// on_change at each change of the text, on_activate at Enter (without that handler, Enter goes to the
+// window: its default button).
+#include(values.ds)
+
+namespace gui {
+	const BlinkMs: u32 = 530;
+	const MaxUndo: u32 = 100;
+
+	struct EditState {
+		var text: std::String;
+		var at: i32 = 0;
+		var anchor: i32 = 0;
+	};
+
+	namespace __internal {
+		inline sub is_word(var c: u8) -> bool {
+			return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c >= 0x80;
+		}
+		// The start of the word before at; the end of the one after it.
+		sub word_left(var text: const ref std::String, var at: i32) -> i32 {
+			while (at > 0 and not is_word(text[cast<u32>(at) - 1])) at--;
+			while (at > 0 and is_word(text[cast<u32>(at) - 1])) at--;
+			return at;
+		}
+		sub word_right(var text: const ref std::String, var at: i32) -> i32 {
+			var n: i32 = cast<i32>(text.len());
+			while (at < n and not is_word(text[cast<u32>(at)])) at++;
+			while (at < n and is_word(text[cast<u32>(at)])) at++;
+			return at;
+		}
+	}
+
+	class TextEdit ex Widget {
+		prot var m_text: std::String;
+		prot var m_placeholder: std::String;
+		prot var m_at: i32 = 0;							// the caret
+		prot var m_anchor: i32 = 0;						// the selection's other end
+		prot var m_scroll: i32 = 0;						// pixels of the text left of what is seen
+		prot var m_max: i32 = 0;						// characters (0: any number)
+		prot var m_password: bool = false;
+		prot var m_read_only: bool = false;
+		prot var m_undo: std::Vector<EditState>;
+		prot var m_redo: std::Vector<EditState>;
+		prot var m_typing: bool = false;				// (the last change was typed: the next joins it in the undo)
+		prot var m_caret_on: bool = true;
+		prot var m_blink_at: u32 = 0;
+		prot var m_dragging: bool = false;
+
+		sub new() { }
+		sub new(var text: const ref std::String) { this->set_text(text); }
+
+		// ---- The text ----
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		// The text (the undo forgets what was before); the caret at its end.
+		sub set_text(var text: const ref std::String) {
+			m_text = text;
+			if (m_max > 0 and cast<i32>(m_text.len()) > m_max)
+				m_text.substr(0, m_max);
+			m_at = cast<i32>(m_text.len());
+			m_anchor = m_at;
+			m_scroll = 0;
+			m_undo.clear();
+			m_redo.clear();
+			m_typing = false;
+			this->reveal_caret();
+			this->invalidate();
+			this->changed();
+		}
+		// What it says, dim, while it is empty.
+		sub set_placeholder(var text: const ref std::String) { m_placeholder = text; this->invalidate(); }
+		readonly inline sub placeholder() -> const ref std::String { return m_placeholder; }
+		// The characters are seen as *, and can't be copied.
+		sub set_password(var password: bool) { m_password = password; this->invalidate(); }
+		sub set_max_length(var characters: i32) { m_max = std::math::max(characters, 0); }
+		sub set_read_only(var read_only: bool) { m_read_only = read_only; this->invalidate(); }
+		readonly inline sub is_read_only() -> bool { return m_read_only; }
+
+		// ---- The caret and the selection ----
+		readonly inline sub caret() -> i32 { return m_at; }
+		readonly inline sub selection_start() -> i32 { return std::math::min(m_at, m_anchor); }
+		readonly inline sub selection_end() -> i32 { return std::math::max(m_at, m_anchor); }
+		readonly inline sub has_selection() -> bool { return m_at != m_anchor; }
+		// from to to selected (the caret at to).
+		sub select(var from: i32, var to: i32) {
+			var n: i32 = cast<i32>(m_text.len());
+			m_anchor = std::math::clamp(from, 0, n);
+			m_at = std::math::clamp(to, 0, n);
+			m_typing = false;
+			this->reveal_caret();
+			this->invalidate();
+		}
+		sub select_all() { this->select(0, cast<i32>(m_text.len())); }
+		readonly sub selected_text() -> std::String {
+			return m_text.new_substr(cast<u32>(this->selection_start()), this->selection_end());
+		}
+		sub set_caret(var at: i32) { this->select(at, at); }
+
+		// ---- Changes ----
+		// text put where the caret is, instead of what is selected (a line's: up to its first '\n').
+		sub insert(var text: const ref std::String) {
+			if (m_read_only)
+				return;
+			this->replace_selection(text, false);
+		}
+		sub undo() {
+			if (m_undo.empty() or m_read_only)
+				return;
+			m_redo.push(this->state());
+			this->restore(m_undo[m_undo.size() - 1]);
+			m_undo.resize(m_undo.size() - 1);
+		}
+		sub redo() {
+			if (m_redo.empty() or m_read_only)
+				return;
+			m_undo.push(this->state());
+			this->restore(m_redo[m_redo.size() - 1]);
+			m_redo.resize(m_redo.size() - 1);
+		}
+		readonly inline sub can_undo() -> bool { return not m_undo.empty(); }
+		readonly inline sub can_redo() -> bool { return not m_redo.empty(); }
+		sub copy() {
+			if (this->has_selection() and not m_password)
+				std::clipboard::set(this->selected_text());
+		}
+		sub cut() {
+			if (m_read_only) {
+				this->copy();
+				return;
+			}
+			if (not this->has_selection() or m_password)
+				return;
+			this->copy();
+			this->replace_selection("", false);
+		}
+		sub paste() {
+			if (m_read_only)
+				return;
+			var text: std::String;
+			if (std::clipboard::get(text) > 0)
+				this->replace_selection(text, false);
+		}
+
+		// ---- Widget ----
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 { return 180; }
+		override sub preferred_height() -> i32 { return theme().control_height; }
+		override sub on_focus(var focused: bool) {
+			m_typing = false;
+			m_caret_on = true;
+			m_blink_at = std::time::millis() + BlinkMs;
+			this->animate(focused);
+			this->invalidate();
+		}
+		override sub tick(var now: u32) -> bool {
+			if (not this->has_focus())
+				return false;
+			if (cast<i32>(now - m_blink_at) >= 0) {
+				m_caret_on = not m_caret_on;
+				m_blink_at = now + BlinkMs;
+				this->invalidate();
+			}
+			return true;
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var focused: bool = this->has_focus();
+			var enabled: bool = this->is_enabled();
+			var border: u32 = focused and enabled ? t.accent : t.field_border;
+			p.round_frame(0, 0, w, h, t.field_radius, border, enabled ? t.field : t.control);
+			if (focused and enabled)
+				p.round_rect(0, 0, w, h, t.field_radius, t.accent, 2);
+			var pad: i32 = this->padding();
+			ref f = font();
+			var ty: i32 = __internal::text_top(h);
+			if (not p.push_area(pad, 2, std::math::max(w - 2 * pad, 0), std::math::max(h - 4, 0))) {
+				p.pop_area();
+				return;
+			}
+			ty -= 2;
+			var shown: std::String = this->shown();
+			if (m_text.empty() and not m_placeholder.empty())
+				p.text(f, 0, ty, m_placeholder, enabled ? t.dim_text : t.disabled_text);
+			// The selection behind the text.
+			if (this->has_selection()) {
+				var x0: i32 = this->x_of(shown, this->selection_start()) - m_scroll;
+				var x1: i32 = this->x_of(shown, this->selection_end()) - m_scroll;
+				p.blend(true).fill_rect(x0, ty, x1 - x0, cast<i32>(f.line_height()), focused ? t.selection : __internal::dim(t.selection)).blend(false);
+			}
+			p.text(f, -m_scroll, ty, shown, enabled ? t.text : t.disabled_text);
+			if (focused and enabled and m_caret_on and not m_read_only) {
+				var cx: i32 = this->x_of(shown, m_at) - m_scroll;
+				p.fill_rect(cx, ty, 1, cast<i32>(f.line_height()), t.text);
+			}
+			p.pop_area();
+		}
+		override sub on_text(var c: u32) -> bool {
+			if (c < 32 or c == 0x7F or c > 0xFF)
+				return false;
+			if (m_read_only)
+				return true;
+			var one: std::String;
+			one.addChar(cast<u8>(c));
+			this->replace_selection(one, true);
+			return true;
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var shift: bool = e.shift();
+			var ctrl: bool = e.ctrl();
+			var n: i32 = cast<i32>(m_text.len());
+			if (ctrl) {
+				if (e.is_ctrl('a')) { this->select_all(); return true; }
+				if (e.is_ctrl('c')) { this->copy(); return true; }
+				if (e.is_ctrl('x')) { this->cut(); return true; }
+				if (e.is_ctrl('v')) { this->paste(); return true; }
+				if (e.is_ctrl('z') and shift) { this->redo(); return true; }
+				if (e.is_ctrl('z')) { this->undo(); return true; }
+				if (e.is_ctrl('y')) { this->redo(); return true; }
+			}
+			var words: bool = ctrl and not m_password;
+			switch (e.code) {
+				is std::data::KeyCodes.LeftArrow {
+					if (not shift and this->has_selection()) this->move(this->selection_start(), false);
+					else this->move(words ? __internal::word_left(m_text, m_at) : m_at - 1, shift);
+				}
+				is std::data::KeyCodes.RightArrow {
+					if (not shift and this->has_selection()) this->move(this->selection_end(), false);
+					else this->move(words ? __internal::word_right(m_text, m_at) : m_at + 1, shift);
+				}
+				is std::data::KeyCodes.Home { this->move(0, shift); }
+				is std::data::KeyCodes.End { this->move(n, shift); }
+				is std::data::KeyCodes.Backspace {
+					if (m_read_only) return true;
+					if (this->has_selection())
+						this->replace_selection("", false);
+					else
+						this->replace_range(std::math::max(words ? __internal::word_left(m_text, m_at) : m_at - 1, 0), m_at, "", false);
+				}
+				is std::data::KeyCodes.Delete {
+					if (m_read_only) return true;
+					if (this->has_selection())
+						this->replace_selection("", false);
+					else
+						this->replace_range(m_at, std::math::min(words ? __internal::word_right(m_text, m_at) : m_at + 1, n), "", false);
+				}
+				is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter {
+					if (not m_on_activate.is_set())
+						return false;
+					this->activated();
+				}
+				else { return false; }
+			}
+			return true;
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				var at: i32 = this->index_at(e.x);
+				if (e.clicks == 2 and not m_password) {
+					// (the word there: its letters on both sides)
+					var n: i32 = cast<i32>(m_text.len());
+					var from: i32 = at;
+					var to: i32 = at;
+					while (from > 0 and __internal::is_word(m_text[cast<u32>(from) - 1])) from--;
+					while (to < n and __internal::is_word(m_text[cast<u32>(to)])) to++;
+					if (from == to and to < n) to++;
+					this->select(from, to);
+				}
+				else if (e.clicks >= 3 or (e.clicks == 2 and m_password))
+					this->select_all();
+				else
+					this->move(at, e.has(std::KeyModifiers.Shift));
+				m_dragging = e.clicks == 1;
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged) {
+				if (m_dragging)
+					this->move(this->index_at(e.x), true);
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				m_dragging = false;
+				return true;
+			}
+			return false;
+		}
+		override sub layout() { this->reveal_caret(); }
+
+		// ---- Inside ----
+		priv readonly sub padding() -> i32 { return std::math::max(theme().field_radius, 6); }
+		// What is drawn: the text, or a * for each of its characters.
+		priv readonly sub shown() -> std::String {
+			if (not m_password)
+				return m_text;
+			var s: std::String;
+			for (var i: u32 = 0; i < m_text.len(); i++)
+				s.addChar('*');
+			return s;
+		}
+		priv readonly sub x_of(var shown: const ref std::String, var at: i32) -> i32 {
+			ref f = font();
+			var x: i32 = 0;
+			var bytes: const u8* = cast<const u8*>(shown.c_str());
+			for (var i: i32 = 0; i < at and i < cast<i32>(shown.len()); i++)
+				x += cast<i32>(f.advance(bytes[i]));
+			return x;
+		}
+		// The place between two characters nearest to x (in the widget).
+		priv readonly sub index_at(var x: i32) -> i32 {
+			var shown: std::String = this->shown();
+			ref f = font();
+			var target: i32 = x - this->padding() + m_scroll;
+			var at: i32 = 0;
+			var bytes: const u8* = cast<const u8*>(shown.c_str());
+			var n: i32 = cast<i32>(shown.len());
+			for (var i: i32 = 0; i < n; i++) {
+				var a: i32 = cast<i32>(f.advance(bytes[i]));
+				if (target < at + a / 2)
+					return i;
+				at += a;
+			}
+			return n;
+		}
+		priv sub move(var to: i32, var selecting: bool) {
+			m_at = std::math::clamp(to, 0, cast<i32>(m_text.len()));
+			if (not selecting)
+				m_anchor = m_at;
+			m_typing = false;
+			m_caret_on = true;
+			m_blink_at = std::time::millis() + BlinkMs;
+			this->reveal_caret();
+			this->invalidate();
+		}
+		// The caret seen: m_scroll so that it's within the inside.
+		priv sub reveal_caret() {
+			var inner: i32 = m_area.w - 2 * this->padding();
+			if (inner <= 0)
+				return;
+			var shown: std::String = this->shown();
+			var cx: i32 = this->x_of(shown, m_at);
+			var total: i32 = this->x_of(shown, cast<i32>(shown.len()));
+			if (cx - m_scroll > inner - 1)
+				m_scroll = cx - inner + 1;
+			if (cx - m_scroll < 0)
+				m_scroll = std::math::max(cx - inner / 3, 0);
+			// (no room after the text's end when it could fit)
+			m_scroll = std::math::clamp(m_scroll, 0, std::math::max(total - inner + 1, 0));
+		}
+		priv sub replace_selection(var text: const ref std::String, var typed: bool) {
+			this->replace_range(this->selection_start(), this->selection_end(), text, typed);
+		}
+		// from to to becomes text (the undo has what was before).
+		priv sub replace_range(var from: i32, var to: i32, var text: const ref std::String, var typed: bool) {
+			var more: std::String;
+			for (var i: u32 = 0; i < text.len() and text[i] != '\n' and text[i] != '\r'; i++) {
+				if (m_max > 0 and cast<i32>(m_text.len() + more.len()) - (to - from) >= m_max)
+					break;
+				more.addChar(text[i] == '\t' ? ' ' : text[i]);
+			}
+			if (from == to and more.empty())
+				return;
+			var join: bool = typed and m_typing and from == to;
+			if (not join) {
+				m_undo.push(this->state());
+				if (m_undo.size() > MaxUndo)
+					m_undo.erase(0);
+			}
+			m_redo.clear();
+			m_typing = typed;
+			var out: std::String = m_text.new_substr(0, from);
+			out.add(more).add(m_text.new_substr(cast<u32>(to)));
+			m_text = out;
+			m_at = from + cast<i32>(more.len());
+			m_anchor = m_at;
+			m_caret_on = true;
+			m_blink_at = std::time::millis() + BlinkMs;
+			this->reveal_caret();
+			this->invalidate();
+			this->changed();
+		}
+		priv readonly sub state() -> EditState {
+			var s: EditState;
+			s.text = m_text;
+			s.at = m_at;
+			s.anchor = m_anchor;
+			return s;
+		}
+		priv sub restore(var s: const ref EditState) {
+			m_text = s.text;
+			m_at = s.at;
+			m_anchor = s.anchor;
+			m_typing = false;
+			this->reveal_caret();
+			this->invalidate();
+			this->changed();
+		}
+	};
+
+	namespace __internal {
+		// The color with half its alpha.
+		inline sub dim(var color: u32) -> u32 { return (((color >> 24) / 2) << 24) | (color & 0xFFFFFF); }
+	}
+}

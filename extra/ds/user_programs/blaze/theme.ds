@@ -153,24 +153,7 @@ sub theme_size(var t: ref Theme, var name: const ref std::String) -> i32* {
 }
 
 // "#RRGGBB" or "#AARRGGBB" into out; false if it isn't one.
-sub parse_color(var text: const ref std::String, var out: ref u32) -> bool {
-	var bytes: const u8* = cast<const u8*>(text.c_str());
-	var n: u32 = text.len();
-	if ((n != 7 and n != 9) or bytes[0] != '#')
-		return false;
-	var v: u32 = 0;
-	for (var i: u32 = 1; i < n; i++) {
-		var c: u8 = bytes[i];
-		var d: u32 = 0;
-		if (c >= '0' and c <= '9') d = cast<u32>(c - '0');
-		else if (c >= 'a' and c <= 'f') d = cast<u32>(c - 'a') + 10;
-		else if (c >= 'A' and c <= 'F') d = cast<u32>(c - 'A') + 10;
-		else return false;
-		v = (v << 4) | d;
-	}
-	out = n == 7 ? 0xFF000000 | v : v;
-	return true;
-}
+sub parse_color(var text: const ref std::String, var out: ref u32) -> bool { return gui::parse_color(text, out); }
 
 // Where theme name's file is ("" if nowhere).
 sub theme_path(var name: const ref std::String) -> std::String {
@@ -199,23 +182,15 @@ sub load_theme_file(var name: const ref std::String) -> bool {
 	g_wallpaper_path.clear();
 	g_theme_name = name;
 	var path: std::String = theme_path(name);
-	var lines: std::Vector<std::String>;
-	if (path.empty() or std::fs::read_lines(path, lines) < 0)
+	// (the file's names and values as libgui reads them: its programs draw with the same file)
+	var file: gui::ThemeFile;
+	if (path.empty() or file.load(path) < 0)
 		return false;
-	for (var i: u32 = 0; i < lines.size(); i++) {
-		var line: std::String = lines[i];
-		line.trim();
-		if (line.empty() or line.startsWith("#"))
-			continue;
-		var colon: i32 = line.indexOf(':');
-		if (colon <= 0) {
-			std::err.print("blaze: ").print(path).print(":").print(i + 1).println(": not \"name: value\"");
-			continue;
-		}
-		var key: std::String = line;
-		key.substr(0, colon).trim();
-		var value: std::String = line;
-		value.substr(cast<u32>(colon) + 1).trim();
+	for (var i: u32 = 0; i < file.problems.size(); i++)
+		std::err.print("blaze: ").println(file.problems[i]);
+	for (var i: u32 = 0; i < file.entries.size(); i++) {
+		var key: const ref std::String = file.entries[i].name;
+		var value: const ref std::String = file.entries[i].value;
 		var color: u32* = theme_color(g_theme, key);
 		var size: i32* = theme_size(g_theme, key);
 		var c: u32 = 0;
@@ -225,8 +200,8 @@ sub load_theme_file(var name: const ref std::String) -> bool {
 			*color = c;
 		else if (size != null and value.isInt() and value.toInt() >= 0 and value.toInt() <= 400)
 			*size = cast<i32>(value.toInt());
-		else
-			std::err.print("blaze: ").print(path).print(":").print(i + 1).print(": ").print(key).println(": no such setting, or not its kind of value");
+		else if (not gui::is_widget_key(key))		// (libgui's widgets': not blaze's own)
+			std::err.print("blaze: ").print(path).print(": ").print(key).println(": no such setting, or not its kind of value");
 	}
 	return true;
 }

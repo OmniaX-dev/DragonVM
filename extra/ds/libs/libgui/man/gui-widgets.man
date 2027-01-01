@@ -1,0 +1,1542 @@
+name: gui-widgets
+section: library
+summary: libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+see: libgui, gui-layout, gui-theme, guidemo
+---
+
+# Widgets
+
+Those that hold a value call their `on_change` handler when it changes, and those that are used (a button clicked, Enter in a text edit) their `on_activate` handler ([[gui::Widget::on_change]], [[gui::Widget::on_activate]]). The sub gets the target it was set with, and asks the widget what happened.
+
+```ds
+ref volume = col.add(std::new<gui::Slider>(0, 100, 50));
+volume.on_change(player, Player::volume_changed);    // sub volume_changed(var p: Player*) ... p->slider->value()
+ref name = col.add(std::new<gui::TextEdit>());
+name.set_placeholder("Your name");
+name.on_activate(form, Form::submit);                // Enter
+ref dark = col.add(std::new<gui::CheckBox>("Dark mode", true));
+```
+
+| Widget | |
+|---|---|
+| [[gui::Label]] | text, lines at '\n', "..." when too long |
+| [[gui::Button]] | text and an icon; Normal, Accent (and the window's default button) or Flat; checkable |
+| [[gui::Canvas]] | drawn by the program (on_draw), the mouse and the keys to it |
+| [[gui::Image]] | a picture: a file, an icon by its name, a surface; fitted |
+| [[gui::CheckBox]] | checked or not, or Mixed (tristate) |
+| [[gui::RadioButton]] | one choice of a [[gui::RadioGroup]] |
+| [[gui::Slider]] | a value from min to max, across or up and down |
+| [[gui::ProgressBar]] | how far, or (indeterminate) that it goes on |
+| [[gui::TextEdit]] | a line typed: selection, clipboard, undo, placeholder, password, read only |
+| [[gui::TabPanel]] | pages chosen by tabs (Ctrl+Tab), closable |
+| [[gui::ToolBar]] | a row of flat buttons and separators |
+
+Each draws itself in the theme's colors ([[gui-theme]]); a disabled one is dim and gets no events. A TextEdit: the arrows, Home, End (Shift: selecting), Ctrl with the arrows, Backspace and Delete a word at a time; Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes; a double click selects a word, a triple one all of it.
+
+# Label
+
+@ gui::Label: Text
+
+```ds
+class Label ex Widget
+```
+
+Text: one line, or more (split at '\n'). Too long for its width, a line ends with "...".
+
+@ gui::Label::set_text: Its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+Lines split at '\n'.
+
+@ gui::Label::text: Its text
+
+```ds
+readonly sub text() -> const ref std::String
+```
+
+@ gui::Label::set_text_align: Where its lines go in it
+
+```ds
+sub set_text_align(var align: Align)
+```
+
+Where its lines go in it: Start (left), Center, End.
+
+@ gui::Label::set_color: 0
+
+```ds
+sub set_color(var color: u32)
+```
+
+0: the theme's text color.
+
+@ gui::Label::set_bold: In the bold font
+
+```ds
+sub set_bold(var bold: bool)
+```
+
+@ gui::Label::set_dim: The theme's dim text color (what matters less)
+
+```ds
+sub set_dim(var dim: bool)
+```
+
+@ gui::Label::font_of: The font it draws with
+
+```ds
+readonly sub font_of() -> const ref gfx::Font
+```
+
+The theme's bold font with set_bold(true), else its font.
+
+@ gui::Label::preferred_width: Widget::preferred_width, for a Label
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Label::preferred_height: Widget::preferred_height, for a Label
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Label::draw: Widget::draw, for a Label
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+# Button
+
+@ gui::ButtonStyles: How a button looks
+
+```ds
+enum ButtonStyles: u8 {
+	Normal,
+	Accent,			// in the accent color (what the window's default button is too)
+	Flat			// no background until the mouse is over it (toolbars)
+};
+```
+
+@ gui::Button: A button
+
+```ds
+class Button ex Widget
+```
+
+A button: on_activate's handler when it is clicked (or Space, Enter while it has the keyboard). Checkable: it stays down (is_checked()) until clicked again; on_change too.
+
+@ gui::Button::set_text: Its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ gui::Button::text: Its text
+
+```ds
+readonly sub text() -> const ref std::String
+```
+
+@ gui::Button::set_icon: Its icon: a name in /share/icons, or a path ("": none)
+
+```ds
+sub set_icon(var icon: const ref std::String)
+```
+
+@ gui::Button::icon: Its icon's name
+
+```ds
+readonly sub icon() -> const ref std::String
+```
+
+@ gui::Button::set_style: Normal, Accent or Flat
+
+```ds
+sub set_style(var style: ButtonStyles)
+```
+
+@ gui::Button::style: Its style
+
+```ds
+readonly sub style() -> ButtonStyles
+```
+
+@ gui::Button::set_checkable: It stays down when clicked, until clicked again
+
+```ds
+sub set_checkable(var checkable: bool)
+```
+
+@ gui::Button::set_checked: Down or not (checkable)
+
+```ds
+sub set_checked(var checked: bool)
+```
+
+Calls on_change when it changes.
+
+@ gui::Button::is_checked: Is it down? (checkable)
+
+```ds
+readonly sub is_checked() -> bool
+```
+
+@ gui::Button::set_id: A number of the program's
+
+```ds
+sub set_id(var id: i32)
+```
+
+A number of the program's, for a handler that several buttons share (a ToolBar's).
+
+@ gui::Button::id: Its number
+
+```ds
+readonly sub id() -> i32
+```
+
+What set_id() gave it (0).
+
+@ gui::Button::click: What a click does
+
+```ds
+virt sub click()
+```
+
+@ gui::Button::can_focus: Widget::can_focus, for a Button
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::Button::preferred_width: Widget::preferred_width, for a Button
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Button::preferred_height: Widget::preferred_height, for a Button
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Button::draw: Widget::draw, for a Button
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::Button::on_mouse: Widget::on_mouse, for a Button
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::Button::on_hover: Widget::on_hover, for a Button
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::Button::on_key: Widget::on_key, for a Button
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+# Canvas
+
+@ gui::Canvas: Drawn by the program
+
+```ds
+class Canvas ex Widget
+```
+
+Drawn by the program: on_draw's handler draws with painter() (0, 0 is its corner, width() x height() its size), or a class that extends it overrides paint(). The mouse and the keys go to on_mouse_event's and on_key_event's handlers (mouse(), key() say what came).      ref c = col.add(std::new<gui::Canvas>());     c.set_height(gui::part(1));     c.on_draw(game, Game::draw);                // sub draw(var g: ref Game) { g.canvas->painter().fill_rect(...) }
+
+@ gui::Canvas::on_draw: The handler that draws it
+
+```ds
+template(T) sub on_draw(var target: ref T, var handler: sub(ref T))
+template(T) sub on_draw(var target: ref T, var handler: sub(T*))
+```
+
+It draws with painter(), its 0, 0 the canvas' corner.
+
+@ gui::Canvas::on_mouse_event: The handler for the mouse on it
+
+```ds
+template(T) sub on_mouse_event(var target: ref T, var handler: sub(ref T))
+template(T) sub on_mouse_event(var target: ref T, var handler: sub(T*))
+```
+
+mouse() says what came. With it, the canvas takes a press (and the drag and release after it).
+
+@ gui::Canvas::on_key_event: The handler for the keys while it has the keyboard
+
+```ds
+template(T) sub on_key_event(var target: ref T, var handler: sub(ref T))
+template(T) sub on_key_event(var target: ref T, var handler: sub(T*))
+```
+
+key() is the key. See set_focusable().
+
+@ gui::Canvas::on_text_event: The handler for the characters typed while it has the keyboard
+
+```ds
+template(T) sub on_text_event(var target: ref T, var handler: sub(ref T))
+template(T) sub on_text_event(var target: ref T, var handler: sub(T*))
+```
+
+typed() is the character. See set_focusable().
+
+@ gui::Canvas::painter: The painter, while on_draw's handler runs
+
+```ds
+sub painter() -> ref gfx::Painter
+```
+
+@ gui::Canvas::mouse: The mouse event on_mouse_event's handler is for
+
+```ds
+readonly sub mouse() -> const ref MouseEvent
+```
+
+x and y are in the canvas.
+
+@ gui::Canvas::key: The key on_key_event's handler is for
+
+```ds
+readonly sub key() -> const ref KeyEvent
+```
+
+@ gui::Canvas::typed: The character on_text_event's handler is for
+
+```ds
+readonly sub typed() -> u32
+```
+
+@ gui::Canvas::set_preferred_size: Its preferred size
+
+```ds
+sub set_preferred_size(var width: i32, var height: i32)
+```
+
+100 x 100 if not given.
+
+@ gui::Canvas::set_focusable: It takes the keyboard (a click, Tab)
+
+```ds
+sub set_focusable(var focusable: bool)
+```
+
+@ gui::Canvas::set_background: Filled with it before paint() (0: nothing: the window's background)
+
+```ds
+sub set_background(var color: u32)
+```
+
+@ gui::Canvas::redraw: Draw it again (at the next frame)
+
+```ds
+sub redraw()
+```
+
+@ gui::Canvas::paint: Draws it
+
+```ds
+virt sub paint(var p: ref gfx::Painter)
+```
+
+Calls on_draw's handler; a class that extends Canvas can override it instead.
+
+@ gui::Canvas::preferred_width: Widget::preferred_width, for a Canvas
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Canvas::preferred_height: Widget::preferred_height, for a Canvas
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Canvas::can_focus: Widget::can_focus, for a Canvas
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::Canvas::draw: Widget::draw, for a Canvas
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::Canvas::on_mouse: Widget::on_mouse, for a Canvas
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::Canvas::on_key: Widget::on_key, for a Canvas
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::Canvas::on_text: Widget::on_text, for a Canvas
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+Overrides [[gui::Widget::on_text]].
+
+# Image
+
+@ gui::Image: A picture: a file, an icon, or a surface of the program's
+
+```ds
+class Image ex Widget
+```
+
+See the page's start. Its preferred size is the picture's (set_preferred_size: another).
+
+@ gui::Image::set_image: Another picture: a path, or an icon's name
+
+```ds
+sub set_image(var name: const ref std::String)
+```
+
+@ gui::Image::set_surface: The program's surface (it must stay while the Image shows it; invalidate()...
+
+```ds
+sub set_surface(var surface: const ref gfx::Surface)
+```
+
+The program's surface (it must stay while the Image shows it; invalidate() after it changes).
+
+@ gui::Image::image: Its picture's name
+
+```ds
+readonly sub image() -> const ref std::String
+```
+
+@ gui::Image::set_fit: How the picture fills it
+
+```ds
+sub set_fit(var fit: ImageFit)
+```
+
+ImageFit: None, Contain (the default), Stretch, Shrink.
+
+@ gui::Image::set_preferred_size: Its preferred size (0, 0: the picture's)
+
+```ds
+sub set_preferred_size(var width: i32, var height: i32)
+```
+
+@ gui::Image::surface: What it shows (null: nothing: no such picture)
+
+```ds
+readonly sub surface() -> const gfx::Surface*
+```
+
+@ gui::Image::preferred_width: Widget::preferred_width, for a Image
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Image::preferred_height: Widget::preferred_height, for a Image
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Image::draw: Widget::draw, for a Image
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::ImageFit: How a picture fills its widget
+
+```ds
+enum ImageFit: u8 {
+	None,			// its own size, centered (cut when larger)
+	Contain,		// as large as fits, its sides' ratio kept (the default)
+	Stretch,		// all of the widget
+	Shrink			// Contain, but never larger than its own size
+};
+```
+
+@ gui::cached_image: The picture of that name (a path, or an icon's name), read the first time
+
+```ds
+sub cached_image(var name: const ref std::String) -> const gfx::Surface*
+```
+
+The picture of that name (a path, or an icon's name), read the first time; null: there's none, or it isn't a picture. It stays while the program runs (forget_image(): not any more).
+
+@ gui::forget_image: A cached picture read again next time
+
+```ds
+sub forget_image(var name: const ref std::String)
+```
+
+@ gui::draw_image: Surface drawn in x, y, w x h the way fit says (blended by its alpha)
+
+```ds
+sub draw_image(var p: ref gfx::Painter, var surface: const ref gfx::Surface, var x: i32, var y: i32, var w: i32, var h: i32, var fit: ImageFit)
+```
+
+surface drawn in x, y, w x h the way fit says (blended by its alpha).
+
+@ gui::CachedImage: A picture cached_image() read
+
+```ds
+struct CachedImage
+```
+
+Its name, the surface, and whether it could be read.
+
+# CheckBox
+
+@ gui::CheckStates: A check box's states
+
+```ds
+enum CheckStates: u8 { Unchecked, Checked, Mixed };
+```
+
+@ gui::CheckBox: A box with a check and a text
+
+```ds
+class CheckBox ex Widget
+```
+
+A box with a check and a text: a click (or Space) checks it or not. Tristate: Mixed (some of several things) is one of its states too, in turn.
+
+@ gui::CheckBox::set_text: Its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ gui::CheckBox::text: Its text
+
+```ds
+readonly sub text() -> const ref std::String
+```
+
+@ gui::CheckBox::is_checked: Is it checked?
+
+```ds
+readonly sub is_checked() -> bool
+```
+
+false when Mixed.
+
+@ gui::CheckBox::state: Unchecked, Checked or Mixed
+
+```ds
+readonly sub state() -> CheckStates
+```
+
+@ gui::CheckBox::set_checked: Checked or not
+
+```ds
+sub set_checked(var checked: bool)
+```
+
+Calls on_change when it changes.
+
+@ gui::CheckBox::set_state: Unchecked, Checked or Mixed
+
+```ds
+sub set_state(var state: CheckStates)
+```
+
+Calls on_change when it changes.
+
+@ gui::CheckBox::set_tristate: Clicks go Unchecked, Checked, Mixed (else: Mixed becomes Checked
+
+```ds
+sub set_tristate(var tristate: bool)
+```
+
+Clicks go Unchecked, Checked, Mixed (else: Mixed becomes Checked, then as usual).
+
+@ gui::CheckBox::toggle: What a click does
+
+```ds
+sub toggle()
+```
+
+The next state (see set_tristate()), then on_activate.
+
+@ gui::CheckBox::can_focus: Widget::can_focus, for a CheckBox
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::CheckBox::preferred_width: Widget::preferred_width, for a CheckBox
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::CheckBox::preferred_height: Widget::preferred_height, for a CheckBox
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::CheckBox::draw: Widget::draw, for a CheckBox
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::CheckBox::on_mouse: Widget::on_mouse, for a CheckBox
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::CheckBox::on_hover: Widget::on_hover, for a CheckBox
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::CheckBox::on_key: Widget::on_key, for a CheckBox
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+# RadioButton
+
+@ gui::RadioGroup: Radio buttons
+
+```ds
+class RadioGroup
+```
+
+Radio buttons: one of a group is chosen. The group is the program's; each button is added to it.      var sizes: gui::RadioGroup;                 (it must stay while its buttons are there)     sizes.add(col.add(std::new<gui::RadioButton>("Small")));     sizes.add(col.add(std::new<gui::RadioButton>("Large")));     sizes.select(0);     sizes.on_change(app, App::size_changed);    // sizes.selected(): which
+
+@ gui::RadioGroup::add: The button is one of the group's (the next index)
+
+```ds
+sub add(var button: ref RadioButton) -> ref RadioButton
+```
+
+The button is one of the group's (the next index). Given back.
+
+@ gui::RadioGroup::count: How many buttons it has
+
+```ds
+readonly sub count() -> u32
+```
+
+@ gui::RadioGroup::selected: The index of the one chosen (-1: none)
+
+```ds
+readonly sub selected() -> i32
+```
+
+@ gui::RadioGroup::button: The button at index
+
+```ds
+sub button(var index: u32) -> ref RadioButton
+```
+
+@ gui::RadioGroup::select: That one chosen (-1: none)
+
+```ds
+sub select(var index: i32)
+```
+
+@ gui::RadioGroup::on_change: Another one was chosen
+
+```ds
+template(T) sub on_change(var target: ref T, var handler: sub(ref T))
+template(T) sub on_change(var target: ref T, var handler: sub(T*))
+```
+
+selected() says which.
+
+@ gui::RadioButton: One choice of a RadioGroup
+
+```ds
+class RadioButton ex Widget
+```
+
+See RadioGroup. Space chooses it; the arrows choose the next one of its group.
+
+@ gui::RadioButton::set_text: Its text
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ gui::RadioButton::text: Its text
+
+```ds
+readonly sub text() -> const ref std::String
+```
+
+@ gui::RadioButton::is_selected: Is it its group's choice?
+
+```ds
+readonly sub is_selected() -> bool
+```
+
+@ gui::RadioButton::select: It becomes its group's choice
+
+```ds
+sub select()
+```
+
+@ gui::RadioButton::can_focus: Widget::can_focus, for a RadioButton
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::RadioButton::preferred_width: Widget::preferred_width, for a RadioButton
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::RadioButton::preferred_height: Widget::preferred_height, for a RadioButton
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::RadioButton::draw: Widget::draw, for a RadioButton
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::RadioButton::on_mouse: Widget::on_mouse, for a RadioButton
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::RadioButton::on_hover: Widget::on_hover, for a RadioButton
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::RadioButton::on_key: Widget::on_key, for a RadioButton
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+# Slider
+
+@ gui::Slider: A value from min to max, chosen with the mouse (drag the knob
+
+```ds
+class Slider ex Widget
+```
+
+A value from min to max, chosen with the mouse (drag the knob, click the track) or the keys (the arrows, Page Up and Down, Home, End). on_change at each change.
+
+@ gui::Slider::set_range: From min to max
+
+```ds
+sub set_range(var min: i32, var max: i32)
+```
+
+@ gui::Slider::set_steps: The arrows' step, and Page Up and Down's
+
+```ds
+sub set_steps(var step: i32, var page: i32)
+```
+
+@ gui::Slider::set_value: Its value (within the range, on a step)
+
+```ds
+sub set_value(var value: i32)
+```
+
+Calls on_change when it changes.
+
+@ gui::Slider::value: Its value
+
+```ds
+readonly sub value() -> i32
+```
+
+@ gui::Slider::min: Its minimum
+
+```ds
+readonly sub min() -> i32
+```
+
+@ gui::Slider::max: Its maximum
+
+```ds
+readonly sub max() -> i32
+```
+
+@ gui::Slider::can_focus: Widget::can_focus, for a Slider
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::Slider::preferred_width: Widget::preferred_width, for a Slider
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Slider::preferred_height: Widget::preferred_height, for a Slider
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Slider::draw: Widget::draw, for a Slider
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::Slider::on_mouse: Widget::on_mouse, for a Slider
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::Slider::on_hover: Widget::on_hover, for a Slider
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::Slider::on_key: Widget::on_key, for a Slider
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+# ProgressBar
+
+@ gui::ProgressBar: How far something is
+
+```ds
+class ProgressBar ex Widget
+```
+
+How far something is: value of max, or (indeterminate) that it goes on, a part moving to and fro. With a text (set_text), it's in the middle ("%": the percent).
+
+@ gui::ProgressBar::set_max: Its maximum (100)
+
+```ds
+sub set_max(var max: i32)
+```
+
+@ gui::ProgressBar::set_value: How far it is: 0 to max()
+
+```ds
+sub set_value(var value: i32)
+```
+
+@ gui::ProgressBar::value: How far it is
+
+```ds
+readonly sub value() -> i32
+```
+
+@ gui::ProgressBar::max: Its maximum
+
+```ds
+readonly sub max() -> i32
+```
+
+@ gui::ProgressBar::set_indeterminate: A part moving to and fro, not a value
+
+```ds
+sub set_indeterminate(var on: bool)
+```
+
+@ gui::ProgressBar::is_indeterminate: Does it only say that it goes on?
+
+```ds
+readonly sub is_indeterminate() -> bool
+```
+
+@ gui::ProgressBar::set_text: A text in its middle ("%": the percent)
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+@ gui::ProgressBar::preferred_width: Widget::preferred_width, for a ProgressBar
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::ProgressBar::preferred_height: Widget::preferred_height, for a ProgressBar
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::ProgressBar::draw: Widget::draw, for a ProgressBar
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::ProgressBar::tick: Widget::tick, for a ProgressBar
+
+```ds
+override sub tick(var now: u32) -> bool
+```
+
+Overrides [[gui::Widget::tick]].
+
+@ gui::ProgressBar::on_theme: Widget::on_theme, for a ProgressBar
+
+```ds
+override sub on_theme()
+```
+
+Overrides [[gui::Widget::on_theme]].
+
+# TextEdit
+
+@ gui::TextEdit: A line of text that is typed
+
+```ds
+class TextEdit ex Widget
+```
+
+See the page's start.
+
+@ gui::TextEdit::text: text
+
+```ds
+readonly sub text() -> const ref std::String
+```
+
+@ gui::TextEdit::set_text: The text (the undo forgets what was before)
+
+```ds
+sub set_text(var text: const ref std::String)
+```
+
+The text (the undo forgets what was before); the caret at its end.
+
+@ gui::TextEdit::set_placeholder: What it says, dim, while it is empty
+
+```ds
+sub set_placeholder(var text: const ref std::String)
+```
+
+@ gui::TextEdit::placeholder: What it says while it is empty
+
+```ds
+readonly sub placeholder() -> const ref std::String
+```
+
+@ gui::TextEdit::set_password: The characters are seen as `*`, and can't be copied
+
+```ds
+sub set_password(var password: bool)
+```
+
+@ gui::TextEdit::set_max_length: Characters at most (0: any number)
+
+```ds
+sub set_max_length(var characters: i32)
+```
+
+@ gui::TextEdit::set_read_only: It can be selected and copied, not changed
+
+```ds
+sub set_read_only(var read_only: bool)
+```
+
+@ gui::TextEdit::is_read_only: Can it only be read?
+
+```ds
+readonly sub is_read_only() -> bool
+```
+
+@ gui::TextEdit::caret: caret
+
+```ds
+readonly sub caret() -> i32
+```
+
+@ gui::TextEdit::selection_start: Where the selection starts
+
+```ds
+readonly sub selection_start() -> i32
+```
+
+The caret, when nothing is selected.
+
+@ gui::TextEdit::selection_end: Where the selection ends
+
+```ds
+readonly sub selection_end() -> i32
+```
+
+@ gui::TextEdit::has_selection: Is something selected?
+
+```ds
+readonly sub has_selection() -> bool
+```
+
+@ gui::TextEdit::select: From to to selected (the caret at to)
+
+```ds
+sub select(var from: i32, var to: i32)
+```
+
+from to to selected (the caret at to).
+
+@ gui::TextEdit::select_all: All of it selected (Ctrl+A)
+
+```ds
+sub select_all()
+```
+
+@ gui::TextEdit::selected_text: What is selected
+
+```ds
+readonly sub selected_text() -> std::String
+```
+
+@ gui::TextEdit::set_caret: The caret there, nothing selected
+
+```ds
+sub set_caret(var at: i32)
+```
+
+@ gui::TextEdit::insert: Text put where the caret is
+
+```ds
+sub insert(var text: const ref std::String)
+```
+
+text put where the caret is, instead of what is selected (a line's: up to its first '\n').
+
+@ gui::TextEdit::undo: The last change undone (Ctrl+Z)
+
+```ds
+sub undo()
+```
+
+Characters typed one after the other are one step.
+
+@ gui::TextEdit::redo: What was undone, again (Ctrl+Y, Ctrl+Shift+Z)
+
+```ds
+sub redo()
+```
+
+@ gui::TextEdit::can_undo: Is there something to undo?
+
+```ds
+readonly sub can_undo() -> bool
+```
+
+@ gui::TextEdit::can_redo: Is there something to redo?
+
+```ds
+readonly sub can_redo() -> bool
+```
+
+@ gui::TextEdit::copy: The selection to the clipboard (Ctrl+C)
+
+```ds
+sub copy()
+```
+
+Not a password's.
+
+@ gui::TextEdit::cut: The selection to the clipboard, and out (Ctrl+X)
+
+```ds
+sub cut()
+```
+
+@ gui::TextEdit::paste: The clipboard's text where the caret is (Ctrl+V)
+
+```ds
+sub paste()
+```
+
+Its first line.
+
+@ gui::TextEdit::can_focus: Widget::can_focus, for a TextEdit
+
+```ds
+override sub can_focus() -> bool
+```
+
+Overrides [[gui::Widget::can_focus]].
+
+@ gui::TextEdit::preferred_width: Widget::preferred_width, for a TextEdit
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::TextEdit::preferred_height: Widget::preferred_height, for a TextEdit
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::TextEdit::on_focus: Widget::on_focus, for a TextEdit
+
+```ds
+override sub on_focus(var focused: bool)
+```
+
+Overrides [[gui::Widget::on_focus]].
+
+@ gui::TextEdit::tick: Widget::tick, for a TextEdit
+
+```ds
+override sub tick(var now: u32) -> bool
+```
+
+Overrides [[gui::Widget::tick]].
+
+@ gui::TextEdit::draw: Widget::draw, for a TextEdit
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::TextEdit::on_text: Widget::on_text, for a TextEdit
+
+```ds
+override sub on_text(var c: u32) -> bool
+```
+
+Overrides [[gui::Widget::on_text]].
+
+@ gui::TextEdit::on_key: Widget::on_key, for a TextEdit
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::TextEdit::on_mouse: Widget::on_mouse, for a TextEdit
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::TextEdit::layout: Widget::layout, for a TextEdit
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::EditState: A TextEdit's text, caret and selection (its undo's steps)
+
+```ds
+struct EditState
+```
+
+@ gui::BlinkMs: How long the caret is seen, and not
+
+```ds
+const BlinkMs: u32 = 530;
+```
+
+A TextEdit's caret blinks every BlinkMs milliseconds.
+
+@ gui::MaxUndo: How many steps a TextEdit can undo
+
+```ds
+const MaxUndo: u32 = 100;
+```
+
+# TabPanel
+
+@ gui::TabPanel: Pages, one seen at a time, chosen by their tabs
+
+```ds
+class TabPanel ex Widget
+```
+
+See the page's start. The pages not selected aren't visible (is_shown() is false in them).
+
+The tabs take the keyboard: a click on them, or on a page where nothing else takes it, gives it to them, and so does a change of page while a widget of the old page had it. Ctrl+Tab and Ctrl+Page Down choose the next page, Ctrl+Shift+Tab and Ctrl+Page Up the one before (from any widget in it); while the tabs themselves have the keyboard, Left, Right, Home and End too. The wheel over the tabs chooses the page before or after; over a page, it is the page's (a ScrollPanel in it, or what is around the TabPanel).
+
+@ gui::TabPanel::add_tab: A page with that title (the first one added is selected)
+
+```ds
+template(T) sub add_tab(var title: const ref std::String, var page: own std::Ptr<T>) -> ref T
+```
+
+A page with that title (the first one added is selected); given back as a reference.
+
+@ gui::TabPanel::remove_tab: Takes the page out, and destroys it
+
+```ds
+sub remove_tab(var index: i32)
+```
+
+@ gui::TabPanel::count: How many pages
+
+```ds
+readonly sub count() -> u32
+```
+
+@ gui::TabPanel::selected: The page seen (-1: none)
+
+```ds
+readonly sub selected() -> i32
+```
+
+@ gui::TabPanel::page: The page at index
+
+```ds
+sub page(var index: u32) -> ref Widget
+```
+
+@ gui::TabPanel::title: A tab's title
+
+```ds
+readonly sub title(var index: u32) -> const ref std::String
+```
+
+@ gui::TabPanel::set_title: A tab's title
+
+```ds
+sub set_title(var index: u32, var title: const ref std::String)
+```
+
+@ gui::TabPanel::select: That page seen
+
+```ds
+sub select(var index: i32)
+```
+
+Calls on_change when it changes. What had the keyboard on the page before loses it.
+
+@ gui::TabPanel::set_closable: Each tab has a close button
+
+```ds
+sub set_closable(var closable: bool)
+```
+
+Each tab has a close button: on_close's handler says what happens (closing_tab(): which); without that handler the tab goes.
+
+@ gui::TabPanel::on_close: A tab's close button was clicked (or the middle button)
+
+```ds
+template(T) sub on_close(var target: ref T, var handler: sub(ref T))
+template(T) sub on_close(var target: ref T, var handler: sub(T*))
+```
+
+closing_tab() says which; the handler removes it (remove_tab), or not. Without it, the tab goes.
+
+@ gui::TabPanel::closing_tab: The tab on_close's handler is for
+
+```ds
+readonly sub closing_tab() -> i32
+```
+
+@ gui::TabPanel::child_count: Widget::child_count, for a TabPanel
+
+```ds
+override sub child_count() -> u32
+```
+
+(all the pages: the ones not selected aren't visible) Overrides [[gui::Widget::child_count]].
+
+@ gui::TabPanel::child: Widget::child, for a TabPanel
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::TabPanel::preferred_width: Widget::preferred_width, for a TabPanel
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::TabPanel::preferred_height: Widget::preferred_height, for a TabPanel
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::TabPanel::layout: Widget::layout, for a TabPanel
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::TabPanel::hit: Widget::hit, for a TabPanel
+
+```ds
+override sub hit(var x: i32, var y: i32) -> bool
+```
+
+Overrides [[gui::Widget::hit]].
+
+@ gui::TabPanel::can_focus: Widget::can_focus, for a TabPanel
+
+```ds
+override sub can_focus() -> bool
+```
+
+true once it has a page. Overrides [[gui::Widget::can_focus]].
+
+@ gui::TabPanel::draw: Widget::draw, for a TabPanel
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::TabPanel::on_mouse: Widget::on_mouse, for a TabPanel
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::TabPanel::on_hover: Widget::on_hover, for a TabPanel
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::TabPanel::on_key: Widget::on_key, for a TabPanel
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+@ gui::TabPanel::close_tab: The tab asked to close
+
+```ds
+sub close_tab(var index: i32)
+```
+
+The tab asked to close: the handler, or it goes.
+
+# ToolBar
+
+@ gui::ToolBar: A row of flat buttons
+
+```ds
+class ToolBar ex Box
+```
+
+A row of flat buttons: each has its own on_activate, or the toolbar's on_click handler gets them all (clicked_id(): the button's id). Tooltips say what the icons do.      ref bar = col.add(std::new<gui::ToolBar>());     bar.add_button(1, "", "document-new").set_tooltip("New");     bar.add_separator();     bar.add_button(2, "Run", "run");     bar.on_click(app, App::tool);
+
+@ gui::ToolBar::add_button: A button with that id, a text and an icon (either may be "")
+
+```ds
+sub add_button(var id: i32, var text: const ref std::String, var icon: const ref std::String) -> ref ToolButton
+```
+
+A button with that id, a text and an icon (either may be ""); given back.
+
+@ gui::ToolBar::add_separator: A line between buttons
+
+```ds
+sub add_separator()
+```
+
+@ gui::ToolBar::add_stretch: Room
+
+```ds
+sub add_stretch()
+```
+
+Room: what is added after it goes to the right end.
+
+@ gui::ToolBar::on_click: A button of it was clicked
+
+```ds
+template(T) sub on_click(var target: ref T, var handler: sub(ref T))
+template(T) sub on_click(var target: ref T, var handler: sub(T*))
+```
+
+clicked_id() says which (its own on_activate is called first).
+
+@ gui::ToolBar::clicked_id: The id of the button on_click's handler is for
+
+```ds
+readonly sub clicked_id() -> i32
+```
+
+@ gui::ToolBar::set_line: A line under it (the default), or not
+
+```ds
+sub set_line(var line: bool)
+```
+
+@ gui::ToolBar::draw: Widget::draw, for a ToolBar
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::ToolButton: A ToolBar's button
+
+```ds
+class ToolButton ex Button
+```
+
+A ToolBar's button: flat, and it tells its toolbar when it's clicked.
+
+@ gui::ToolButton::click: Button::click, for a ToolButton
+
+```ds
+override sub click()
+```
+
+Overrides [[gui::Button::click]].

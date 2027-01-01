@@ -1,0 +1,326 @@
+// Label (text), Button, Canvas (the program draws it).
+#include(image.ds)
+
+namespace gui {
+	namespace __internal {
+		// text cut to width pixels with "..." at its end, when it doesn't fit.
+		sub elide(var f: const ref gfx::Font, var text: const ref std::String, var width: i32) -> std::String {
+			if (cast<i32>(f.width(text)) <= width)
+				return text;
+			var dots: i32 = cast<i32>(f.width("..."));
+			var keep: u32 = width > dots ? f.fit(text, cast<u32>(width - dots)) : 0;
+			var out: std::String = text.new_substr(0, cast<i32>(keep));
+			out.add("...");
+			return out;
+		}
+		sub split_lines(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+			out.clear();
+			var line: std::String;
+			for (var i: u32 = 0; i < text.len(); i++) {
+				if (text[i] == '\n') {
+					out.push(line);
+					line.clear();
+				}
+				else
+					line.addChar(text[i]);
+			}
+			out.push(line);
+		}
+	}
+
+	// Text: one line, or more (split at '\n'). Too long for its width, a line ends with "...".
+	class Label ex Widget {
+		prot var m_text: std::String;
+		prot var m_lines: std::Vector<std::String>;
+		prot var m_text_align: Align = Align.Start;
+		prot var m_color: u32 = 0;						// (0: the theme's text)
+		prot var m_bold: bool = false;
+		prot var m_dim: bool = false;
+
+		sub new() { }
+		sub new(var text: const ref std::String) { this->set_text(text); }
+		sub set_text(var text: const ref std::String) {
+			if (text == m_text)
+				return;
+			m_text = text;
+			__internal::split_lines(m_text, m_lines);
+			this->content_changed();
+		}
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		// Where its lines go in it: Start (left), Center, End.
+		sub set_text_align(var align: Align) { m_text_align = align; this->invalidate(); }
+		// 0: the theme's text color.
+		sub set_color(var color: u32) { m_color = color; this->invalidate(); }
+		sub set_bold(var bold: bool) { m_bold = bold; this->content_changed(); }
+		// The theme's dim text color (what matters less).
+		sub set_dim(var dim: bool) { m_dim = dim; this->invalidate(); }
+		readonly sub font_of() -> const ref gfx::Font {
+			if (m_bold)
+				return bold_font();
+			return font();
+		}
+		override sub preferred_width() -> i32 {
+			var most: i32 = 0;
+			for (var i: u32 = 0; i < m_lines.size(); i++)
+				most = std::math::max(most, cast<i32>(this->font_of().width(m_lines[i])));
+			return most;
+		}
+		override sub preferred_height() -> i32 { return cast<i32>(font().line_height()) * cast<i32>(std::math::max(m_lines.size(), 1u)); }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			ref f = this->font_of();
+			var color: u32 = m_color != 0 ? m_color : (m_dim ? t.dim_text : t.text);
+			if (not this->is_enabled())
+				color = t.disabled_text;
+			var lh: i32 = cast<i32>(f.line_height());
+			var total: i32 = lh * cast<i32>(m_lines.size());
+			var y: i32 = (m_area.h - total) / 2;
+			for (var i: u32 = 0; i < m_lines.size(); i++) {
+				var line: std::String = __internal::elide(f, m_lines[i], m_area.w);
+				var w: i32 = cast<i32>(f.width(line));
+				var x: i32 = 0;
+				if (m_text_align == Align.Center) x = (m_area.w - w) / 2;
+				else if (m_text_align == Align.End) x = m_area.w - w;
+				p.text(f, x, y, line, color);
+				y += lh;
+			}
+		}
+	};
+
+	enum ButtonStyles: u8 {
+		Normal,
+		Accent,			// in the accent color (what the window's default button is too)
+		Flat			// no background until the mouse is over it (toolbars)
+	};
+
+	// A button: on_activate's handler when it is clicked (or Space, Enter while it has the keyboard).
+	// Checkable: it stays down (is_checked()) until clicked again; on_change too.
+	class Button ex Widget {
+		prot var m_text: std::String;
+		prot var m_icon: std::String;
+		prot var m_style: ButtonStyles = ButtonStyles.Normal;
+		prot var m_checkable: bool = false;
+		prot var m_checked: bool = false;
+		prot var m_armed: bool = false;					// (pressed, and the mouse is still on it)
+		prot var m_id: i32 = 0;
+
+		sub new() { }
+		sub new(var text: const ref std::String) { m_text = text; }
+		// With an icon (a name in /share/icons, or a path) before the text ("": the icon only).
+		sub new(var text: const ref std::String, var icon: const ref std::String) { m_text = text; m_icon = icon; }
+		sub set_text(var text: const ref std::String) { m_text = text; this->content_changed(); }
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		sub set_icon(var icon: const ref std::String) { m_icon = icon; this->content_changed(); }
+		readonly inline sub icon() -> const ref std::String { return m_icon; }
+		sub set_style(var style: ButtonStyles) { m_style = style; this->invalidate(); }
+		readonly inline sub style() -> ButtonStyles { return m_style; }
+		sub set_checkable(var checkable: bool) { m_checkable = checkable; this->invalidate(); }
+		sub set_checked(var checked: bool) {
+			if (checked == m_checked)
+				return;
+			m_checked = checked;
+			this->invalidate();
+			this->changed();
+		}
+		readonly inline sub is_checked() -> bool { return m_checked; }
+		// A number of the program's, for a handler that several buttons share (a ToolBar's).
+		sub set_id(var id: i32) { m_id = id; }
+		readonly inline sub id() -> i32 { return m_id; }
+		// What a click does.
+		virt sub click() {
+			if (not this->is_enabled())
+				return;
+			if (m_checkable)
+				this->set_checked(not m_checked);
+			this->activated();
+		}
+
+		override sub can_focus() -> bool { return m_style != ButtonStyles.Flat; }
+		override sub preferred_width() -> i32 {
+			ref t = theme();
+			var w: i32 = 0;
+			var icon: const gfx::Surface* = cached_image(m_icon);
+			if (icon != null)
+				w += this->icon_size();
+			if (not m_text.empty())
+				w += cast<i32>(font().width(m_text)) + (icon != null ? 6 : 0);
+			var pad: i32 = m_text.empty() ? (t.control_height - this->icon_size()) / 2 : t.padding + 4;
+			w += 2 * pad;
+			if (m_style != ButtonStyles.Flat and not m_text.empty())
+				w = std::math::max(w, 76);
+			return w;
+		}
+		override sub preferred_height() -> i32 { return theme().control_height; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var enabled: bool = this->is_enabled();
+			var hover: bool = enabled and this->is_hovered();
+			var down: bool = enabled and (m_armed or (m_checkable and m_checked));
+			var win: Window* = this->window();
+			var accent: bool = m_style == ButtonStyles.Accent
+				or (m_style == ButtonStyles.Normal and win != null and win->default_button() == this);
+			var fill: u32 = t.control;
+			var text: u32 = enabled ? t.text : t.disabled_text;
+			var border: u32 = t.control_border;
+			if (accent and enabled) {
+				fill = m_armed ? __internal::shade(t.accent, -24) : (hover ? __internal::shade(t.accent, 16) : t.accent);
+				text = t.accent_text;
+				border = 0;
+			}
+			else if (m_style == ButtonStyles.Flat) {
+				fill = m_armed ? t.control_pressed : ((m_checkable and m_checked) ? t.selection : (hover ? t.control_hover : 0));
+				border = 0;
+			}
+			else
+				fill = down ? t.control_pressed : (hover ? t.control_hover : t.control);
+			p.round_frame(0, 0, w, h, t.control_radius, border, fill);
+			// The icon and the text, together in the middle.
+			var icon: const gfx::Surface* = cached_image(m_icon);
+			var is: i32 = icon != null ? this->icon_size() : 0;
+			ref f = font();
+			var label: std::String = m_text;
+			var room: i32 = w - 2 * 6 - (is > 0 ? is + 6 : 0);
+			if (not label.empty())
+				label = __internal::elide(f, m_text, room);
+			var tw: i32 = label.empty() ? 0 : cast<i32>(f.width(label));
+			var total: i32 = is + tw + (is > 0 and tw > 0 ? 6 : 0);
+			var x: i32 = (w - total) / 2;
+			var shift: i32 = m_armed ? 1 : 0;
+			if (icon != null) {
+				draw_image(p, *icon, x, (h - is) / 2 + shift, is, is, ImageFit.Contain);
+				x += is + 6;
+			}
+			if (tw > 0)
+				p.text(f, x, __internal::text_top(h) + shift, label, text);
+			if (this->shows_focus())
+				__internal::focus_ring(p, t, 0, 0, w, h, t.control_radius);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				m_armed = true;
+				this->invalidate();
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged) {
+				var inside: bool = e.x >= 0 and e.y >= 0 and e.x < m_area.w and e.y < m_area.h;
+				if (inside != m_armed) {
+					m_armed = inside;
+					this->invalidate();
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				var was: bool = m_armed;
+				m_armed = false;
+				this->invalidate();
+				if (was)
+					this->click();
+				return true;
+			}
+			return false;
+		}
+		override sub on_hover(var hovered: bool) { this->invalidate(); }
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			if (e.code == std::data::KeyCodes.Spacebar or e.is_enter()) {
+				this->click();
+				return true;
+			}
+			return false;
+		}
+		priv readonly sub icon_size() -> i32 {
+			var h: i32 = m_area.h > 0 ? m_area.h : theme().control_height;
+			return m_text.empty() ? std::math::min(std::math::max(h - 8, 12), 24) : 16;
+		}
+	};
+
+	// Drawn by the program: on_draw's handler draws with painter() (0, 0 is its corner, width() x
+	// height() its size), or a class that extends it overrides paint(). The mouse and the keys go to
+	// on_mouse_event's and on_key_event's handlers (mouse(), key() say what came).
+	//
+	//     ref c = col.add(std::new<gui::Canvas>());
+	//     c.set_height(gui::part(1));
+	//     c.on_draw(game, Game::draw);                // sub draw(var g: ref Game) { g.canvas->painter().fill_rect(...) }
+	class Canvas ex Widget {
+		prot var m_painter: gfx::Painter* = null;
+		prot var m_on_draw: Handler;
+		prot var m_on_mouse: Handler;
+		prot var m_on_key: Handler;
+		prot var m_on_text: Handler;
+		prot var m_mouse: MouseEvent;
+		prot var m_key: KeyEvent;
+		prot var m_char: u32 = 0;
+		prot var m_pw: i32 = 100;
+		prot var m_ph: i32 = 100;
+		prot var m_focusable: bool = false;
+		prot var m_background: u32 = 0;				// (0: none)
+
+		sub new() { }
+		sub new(var width: i32, var height: i32) { m_pw = width; m_ph = height; }
+		template(T) { sub on_draw(var target: ref T, var handler: sub(ref T)) { m_on_draw.set(target, handler); } }
+		template(T) { sub on_draw(var target: ref T, var handler: sub(T*)) { m_on_draw.set(target, handler); } }
+		template(T) { sub on_mouse_event(var target: ref T, var handler: sub(ref T)) { m_on_mouse.set(target, handler); } }
+		template(T) { sub on_mouse_event(var target: ref T, var handler: sub(T*)) { m_on_mouse.set(target, handler); } }
+		// (the keys while it has the keyboard: set_focusable(true))
+		template(T) { sub on_key_event(var target: ref T, var handler: sub(ref T)) { m_on_key.set(target, handler); } }
+		template(T) { sub on_key_event(var target: ref T, var handler: sub(T*)) { m_on_key.set(target, handler); } }
+		template(T) { sub on_text_event(var target: ref T, var handler: sub(ref T)) { m_on_text.set(target, handler); } }
+		template(T) { sub on_text_event(var target: ref T, var handler: sub(T*)) { m_on_text.set(target, handler); } }
+		// The painter, while on_draw's handler runs.
+		inline sub painter() -> ref gfx::Painter { return *m_painter; }
+		readonly inline sub mouse() -> const ref MouseEvent { return m_mouse; }
+		readonly inline sub key() -> const ref KeyEvent { return m_key; }
+		readonly inline sub typed() -> u32 { return m_char; }
+		sub set_preferred_size(var width: i32, var height: i32) { m_pw = width; m_ph = height; this->request_layout(); }
+		sub set_focusable(var focusable: bool) { m_focusable = focusable; }
+		// Filled with it before paint() (0: nothing: the window's background).
+		sub set_background(var color: u32) { m_background = color; this->invalidate(); }
+		// Draw it again (at the next frame).
+		inline sub redraw() { this->invalidate(); }
+
+		virt sub paint(var p: ref gfx::Painter) {
+			m_painter = &p;
+			m_on_draw.call();
+			m_painter = null;
+		}
+		override sub preferred_width() -> i32 { return m_pw; }
+		override sub preferred_height() -> i32 { return m_ph; }
+		override sub can_focus() -> bool { return m_focusable; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			if (m_background != 0)
+				p.fill_rect(0, 0, m_area.w, m_area.h, m_background);
+			this->paint(p);
+			p.blend(false);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (not m_on_mouse.is_set())
+				return false;
+			m_mouse = e;
+			m_on_mouse.call();
+			return true;
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			if (not m_on_key.is_set())
+				return false;
+			m_key = e;
+			m_on_key.call();
+			return true;
+		}
+		override sub on_text(var c: u32) -> bool {
+			if (not m_on_text.is_set())
+				return false;
+			m_char = c;
+			m_on_text.call();
+			return true;
+		}
+	};
+
+	namespace __internal {
+		// color lighter (amount > 0) or darker, its alpha kept.
+		sub shade(var color: u32, var amount: i32) -> u32 {
+			var r: i32 = std::math::clamp(((color >> 16) & 0xFF) + amount, 0, 255);
+			var g: i32 = std::math::clamp(((color >> 8) & 0xFF) + amount, 0, 255);
+			var b: i32 = std::math::clamp(cast<i32>(color & 0xFF) + amount, 0, 255);
+			return (color & 0xFF000000) | (cast<u32>(r) << 16) | (cast<u32>(g) << 8) | cast<u32>(b);
+		}
+	}
+}

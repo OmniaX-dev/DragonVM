@@ -44,3 +44,24 @@ search_dim_text: #8A8A90
 
 cursor_fill: #FFFFFF
 cursor_edge: #000000
+
+# The widgets of libgui's programs (man gui-theme); the sizes are the dark theme's.
+text: #1D1D1F
+dim_text: #6E6E75
+disabled_text: #ABABB2
+control: #FFFFFF
+control_hover: #F0F0F3
+control_pressed: #E2E2E7
+control_border: #C6C6CC
+field: #FFFFFF
+field_border: #C6C6CC
+focus_ring: #A02F6FEB
+selection: #502F6FEB
+selection_text: #1D1D1F
+track: #DCDCE1
+thumb: #8C8C94
+thumb_hover: #6A6A72
+progress: #2F6FEB
+separator: #DCDCE0
+panel: #F2F2F5
+panel_border: #DCDCE0

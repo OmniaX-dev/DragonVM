@@ -46,3 +46,32 @@ search_color: #F4202024
 search_border: #48484F
 search_text: #F0F0F2
 search_dim_text: #8A8A92
+
+# The widgets of libgui's programs (man gui-theme)
+text: #E6E6E9
+dim_text: #9A9AA2
+disabled_text: #5C5C64
+control: #3A3A40
+control_hover: #45454C
+control_pressed: #2E2E33
+control_border: #4C4C53
+field: #18181B
+field_border: #45454C
+focus_ring: #C03D7BFD
+selection: #703D7BFD
+selection_text: #FFFFFF
+track: #3A3A40
+thumb: #BEBEC6
+thumb_hover: #E0E0E6
+progress: #3D7BFD
+separator: #38383D
+panel: #252529
+panel_border: #38383D
+control_height: 26
+control_radius: 6
+field_radius: 5
+padding: 10
+spacing: 8
+font_size: 13
+scroll_bar_width: 10
+check_size: 16

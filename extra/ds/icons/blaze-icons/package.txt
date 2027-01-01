@@ -4,7 +4,7 @@
 # that drew some of them (not installed). With nothing to build, the binary package is its own source
 # (source: no). When an icon is added or changed, raise the number after the "-"; the version when one goes.
 package: blaze-icons
-version: 0.1.0-1
+version: 0.1.0-2
 summary: The icons of Blaze's apps, in /share/icons: the terminal's, Phoenix's, blazedemo's
 install: blaze-icons/icons -> /share/icons
 install: blaze-icons/man -> /share/man/blaze-icons

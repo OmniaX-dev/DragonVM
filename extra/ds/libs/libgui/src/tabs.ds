@@ -1,0 +1,329 @@
+// TabPanel: pages, one seen at a time, chosen by their tabs (or Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Up
+// and Down). ToolBar: a row of flat buttons (icons, text), separators between them.
+//
+//     ref tabs = col.add(std::new<gui::TabPanel>());
+//     ref page = tabs.add_tab("General", std::new<gui::Box>(gui::Direction.Column));
+//     tabs.on_change(app, App::tab_changed);      // tabs.selected(): which
+#include(scroll.ds)
+
+namespace gui {
+	class TabPanel ex Widget {
+		prot var m_titles: std::Vector<std::String>;
+		prot var m_pages: std::Vector<std::Ptr<Widget>>;
+		prot var m_selected: i32 = -1;
+		prot var m_closable: bool = false;
+		prot var m_hover_tab: i32 = -1;
+		prot var m_hover_close: bool = false;
+		prot var m_pressed_close: i32 = -1;
+		prot var m_closing: i32 = -1;
+		prot var m_on_close: Handler;
+
+		sub new() {
+			m_width = part(1);
+			m_height = part(1);
+		}
+
+		// ---- Pages ----
+		// A page with that title (the first one added is selected); given back as a reference.
+		template(T) { sub add_tab(var title: const ref std::String, var page: own std::Ptr<T>) -> ref T {
+			var p: T* = page.release();
+			m_titles.push(title);
+			m_pages.push(std::Ptr<Widget>.new(p));
+			this->adopt(p);
+			p->m_visible = false;
+			if (m_selected < 0)
+				this->select(0);
+			this->invalidate();
+			return *p;
+		} }
+		// Takes the page out, and destroys it.
+		sub remove_tab(var index: i32) {
+			if (index < 0 or index >= cast<i32>(m_pages.size()))
+				return;
+			this->invalidate();
+			m_pages.erase(cast<u32>(index));
+			m_titles.erase(cast<u32>(index));
+			var n: i32 = cast<i32>(m_pages.size());
+			var was: i32 = m_selected;
+			if (m_selected >= n)
+				m_selected = n - 1;
+			else if (index < m_selected)
+				m_selected--;
+			m_hover_tab = -1;
+			this->show_selected();
+			this->request_layout();
+			if (was == index or m_selected != was)
+				this->changed();
+		}
+		readonly inline sub count() -> u32 { return m_pages.size(); }
+		readonly inline sub selected() -> i32 { return m_selected; }
+		inline sub page(var index: u32) -> ref Widget { return *m_pages[index].get(); }
+		readonly inline sub title(var index: u32) -> const ref std::String { return m_titles[index]; }
+		sub set_title(var index: u32, var title: const ref std::String) {
+			if (index >= m_titles.size())
+				return;
+			m_titles[index] = title;
+			this->invalidate();
+		}
+		sub select(var index: i32) {
+			if (index < 0 or index >= cast<i32>(m_pages.size()) or index == m_selected)
+				return;
+			var had_focus: bool = this->contains_focus();
+			m_selected = index;
+			this->show_selected();
+			this->request_layout();
+			this->invalidate();
+			if (had_focus) {
+				// What had the keyboard is hidden: the tabs take it (Ctrl+Tab still works).
+				var w: Window* = this->window();
+				if (w != null)
+					w->set_focus(this);
+			}
+			this->changed();
+		}
+		// Each tab has a close button: on_close's handler says what happens (closing_tab(): which);
+		// without that handler the tab goes.
+		sub set_closable(var closable: bool) { m_closable = closable; this->invalidate(); }
+		template(T) { sub on_close(var target: ref T, var handler: sub(ref T)) { m_on_close.set(target, handler); } }
+		template(T) { sub on_close(var target: ref T, var handler: sub(T*)) { m_on_close.set(target, handler); } }
+		readonly inline sub closing_tab() -> i32 { return m_closing; }
+
+		// ---- Widget ----
+		// (all the pages: the ones not selected aren't visible)
+		override sub child_count() -> u32 { return m_pages.size(); }
+		override sub child(var i: u32) -> Widget* { return m_pages[i].get(); }
+		override sub preferred_width() -> i32 {
+			var most: i32 = 0;
+			for (var i: u32 = 0; i < m_pages.size(); i++)
+				most = std::math::max(most, m_pages[i]->preferred_width());
+			return std::math::max(most, this->tabs_width());
+		}
+		override sub preferred_height() -> i32 {
+			var most: i32 = 0;
+			for (var i: u32 = 0; i < m_pages.size(); i++)
+				most = std::math::max(most, m_pages[i]->preferred_height());
+			return most + this->strip_height();
+		}
+		override sub layout() {
+			if (m_selected < 0)
+				return;
+			var s: i32 = this->strip_height();
+			m_pages[cast<u32>(m_selected)]->set_area(Rect.new(m_area.x, m_area.y + s, m_area.w, std::math::max(m_area.h - s, 0)));
+		}
+		override sub hit(var x: i32, var y: i32) -> bool { return y < this->strip_height(); }
+		// The tabs take the keyboard (a click on them, or on a page where nothing else does): Ctrl+Tab
+		// works on any page, Left and Right too while they have it.
+		override sub can_focus() -> bool { return m_pages.size() > 0; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var s: i32 = this->strip_height();
+			p.fill_rect(0, 0, m_area.w, s, t.panel);
+			p.fill_rect(0, s - 1, m_area.w, 1, t.separator);
+			ref f = font();
+			var x: i32 = 4;
+			for (var i: u32 = 0; i < m_titles.size(); i++) {
+				var w: i32 = this->tab_width(i);
+				var selected: bool = cast<i32>(i) == m_selected;
+				var hover: bool = cast<i32>(i) == m_hover_tab;
+				if (selected) {
+					p.fill_round_rect(x, 3, w, s - 3 + 6, t.control_radius, t.window_background);
+					p.fill_rect(x + 6, s - 2, w - 12, 2, t.accent);
+					if (this->shows_focus())
+						__internal::focus_ring(p, t, x + 2, 5, w - 4, s - 9, t.control_radius);
+				}
+				else if (hover)
+					p.blend(true).fill_round_rect(x, 4, w, s - 8, t.control_radius, t.control_hover).blend(false);
+				var color: u32 = selected ? t.text : t.dim_text;
+				if (not this->is_enabled())
+					color = t.disabled_text;
+				p.text(f, x + 12, (s - cast<i32>(f.line_height())) / 2 + 1, m_titles[i], color);
+				if (m_closable) {
+					var cx: i32 = x + w - 20;
+					var cy: i32 = s / 2 - 7;
+					if (hover and m_hover_close)
+						p.blend(true).fill_round_rect(cx, cy, 14, 14, 4, t.control_pressed).blend(false);
+					var mark: u32 = (selected or hover) ? t.dim_text : __internal::dim(t.dim_text);
+					p.blend(true).line(cx + 4, cy + 4, cx + 9, cy + 9, mark).line(cx + 9, cy + 4, cx + 4, cy + 9, mark).blend(false);
+				}
+				x += w + 2;
+			}
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Moved) {
+				var tab: i32 = this->tab_at(e.x, e.y);
+				var close: bool = tab >= 0 and this->on_close_button(cast<u32>(tab), e.x, e.y);
+				if (tab != m_hover_tab or close != m_hover_close) {
+					m_hover_tab = tab;
+					m_hover_close = close;
+					this->invalidate();
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Wheel) {
+				// Only over the tabs: a wheel over a page is the page's (and what is around the panel's).
+				if (e.y >= this->strip_height())
+					return false;
+				var next: i32 = m_selected - e.steps;
+				this->select(std::math::clamp(next, 0, cast<i32>(m_pages.size()) - 1));
+				return true;
+			}
+			if (e.kind == MouseKinds.Pressed) {
+				var tab: i32 = this->tab_at(e.x, e.y);
+				if (tab < 0)
+					return false;
+				if (e.button == std::MouseButtons.Middle and m_closable) {
+					m_pressed_close = tab;
+					return true;
+				}
+				if (e.button != std::MouseButtons.Left)
+					return false;
+				if (this->on_close_button(cast<u32>(tab), e.x, e.y))
+					m_pressed_close = tab;
+				else
+					this->select(tab);
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				var tab: i32 = this->tab_at(e.x, e.y);
+				if (m_pressed_close >= 0 and tab == m_pressed_close)
+					this->close_tab(tab);
+				m_pressed_close = -1;
+				return true;
+			}
+			return e.kind == MouseKinds.Dragged;
+		}
+		override sub on_hover(var hovered: bool) {
+			if (not hovered and m_hover_tab >= 0) {
+				m_hover_tab = -1;
+				m_hover_close = false;
+				this->invalidate();
+			}
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var n: i32 = cast<i32>(m_pages.size());
+			if (n == 0)
+				return false;
+			if (not e.ctrl()) {
+				if (not this->has_focus() or e.alt() or e.shift())
+					return false;
+				if (e.code == std::data::KeyCodes.LeftArrow) { this->select(std::math::max(m_selected - 1, 0)); return true; }
+				if (e.code == std::data::KeyCodes.RightArrow) { this->select(std::math::min(m_selected + 1, n - 1)); return true; }
+				if (e.code == std::data::KeyCodes.Home) { this->select(0); return true; }
+				if (e.code == std::data::KeyCodes.End) { this->select(n - 1); return true; }
+				return false;
+			}
+			var d: i32 = 0;
+			if (e.code == std::data::KeyCodes.Tab) d = e.shift() ? -1 : 1;
+			else if (e.code == std::data::KeyCodes.PageDown) d = 1;
+			else if (e.code == std::data::KeyCodes.PageUp) d = -1;
+			else return false;
+			this->select(((m_selected + d) % n + n) % n);
+			return true;
+		}
+
+		// The tab asked to close: the handler, or it goes.
+		sub close_tab(var index: i32) {
+			m_closing = index;
+			if (m_on_close.is_set())
+				m_on_close.call();
+			else
+				this->remove_tab(index);
+			m_closing = -1;
+		}
+		priv readonly sub strip_height() -> i32 { return theme().control_height + 8; }
+		priv sub show_selected() {
+			for (var i: u32 = 0; i < m_pages.size(); i++)
+				m_pages[i]->m_visible = cast<i32>(i) == m_selected;
+		}
+		priv readonly sub tab_width(var i: u32) -> i32 {
+			return cast<i32>(font().width(m_titles[i])) + 24 + (m_closable ? 20 : 0);
+		}
+		priv readonly sub tabs_width() -> i32 {
+			var w: i32 = 4;
+			for (var i: u32 = 0; i < m_titles.size(); i++)
+				w += this->tab_width(i) + 2;
+			return w;
+		}
+		priv readonly sub tab_at(var x: i32, var y: i32) -> i32 {
+			if (y < 0 or y >= this->strip_height())
+				return -1;
+			var at: i32 = 4;
+			for (var i: u32 = 0; i < m_titles.size(); i++) {
+				var w: i32 = this->tab_width(i);
+				if (x >= at and x < at + w)
+					return cast<i32>(i);
+				at += w + 2;
+			}
+			return -1;
+		}
+		priv readonly sub on_close_button(var tab: u32, var x: i32, var y: i32) -> bool {
+			if (not m_closable)
+				return false;
+			var at: i32 = 4;
+			for (var i: u32 = 0; i < tab; i++)
+				at += this->tab_width(i) + 2;
+			var cx: i32 = at + this->tab_width(tab) - 20;
+			var cy: i32 = this->strip_height() / 2 - 7;
+			return x >= cx and x < cx + 14 and y >= cy and y < cy + 14;
+		}
+	};
+
+	// A ToolBar's button: flat, and it tells its toolbar when it's clicked.
+	class ToolButton ex Button {
+		sub new(var text: const ref std::String, var icon: const ref std::String) {
+			m_text = text;
+			m_icon = icon;
+			m_style = ButtonStyles.Flat;
+		}
+		override sub click() {
+			if (not this->is_enabled())
+				return;
+			if (m_checkable)
+				this->set_checked(not m_checked);
+			this->activated();
+			if (m_parent != null)
+				static_cast<ToolBar*>(m_parent)->__clicked(this);
+		}
+	};
+
+	// A row of flat buttons: each has its own on_activate, or the toolbar's on_click handler gets them
+	// all (clicked_id(): the button's id). Tooltips say what the icons do.
+	//
+	//     ref bar = col.add(std::new<gui::ToolBar>());
+	//     bar.add_button(1, "", "document-new").set_tooltip("New");
+	//     bar.add_separator();
+	//     bar.add_button(2, "Run", "run");
+	//     bar.on_click(app, App::tool);
+	class ToolBar ex Box {
+		prot var m_clicked: i32 = -1;
+		prot var m_on_click: Handler;
+		prot var m_line: bool = true;
+
+		sub new() {
+			m_direction = Direction.Row;
+			m_padding = 3;
+			m_spacing = 2;
+		}
+		// A button with that id, a text and an icon (either may be ""); given back.
+		sub add_button(var id: i32, var text: const ref std::String, var icon: const ref std::String) -> ref ToolButton {
+			ref b = this->add(std::new<ToolButton>(text, icon));
+			b.set_id(id);
+			return b;
+		}
+		sub add_separator() { this->add(std::new<Separator>(Orientation.Vertical)); }
+		// Room: what is added after it goes to the right end.
+		sub add_stretch() { this->add(std::new<Spacer>()); }
+		template(T) { sub on_click(var target: ref T, var handler: sub(ref T)) { m_on_click.set(target, handler); } }
+		template(T) { sub on_click(var target: ref T, var handler: sub(T*)) { m_on_click.set(target, handler); } }
+		readonly inline sub clicked_id() -> i32 { return m_clicked; }
+		// A line under it (the default), or not.
+		sub set_line(var line: bool) { m_line = line; this->invalidate(); }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			if (m_line)
+				p.fill_rect(0, m_area.h - 1, m_area.w, 1, t.separator);
+		}
+		sub __clicked(var b: ToolButton*) {
+			m_clicked = b->id();
+			m_on_click.call();
+		}
+	};
+}

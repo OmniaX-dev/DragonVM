@@ -1,0 +1,128 @@
+// TestHost: a Window without Blaze, drawn in a surface of its own, for tests: the program gives it the
+// mouse and the keys, draws a frame, and looks at the pixels and the widgets.
+//
+//     var host: gui::TestHost;
+//     host.open(200, 100);
+//     ref b = host.window.set_root(std::new<gui::Button>("OK"));
+//     b.on_activate(counter, Counter::add);
+//     host.frame();
+//     host.click(100, 50);                        // counter.n is 1
+//     var c: u32 = host.pixel(100, 50);
+#include(tabs.ds)
+
+namespace gui {
+	class TestHost {
+		var window: Window;
+
+		sub new() { }
+		// A window of width x height, in Blaze's theme of that name ("": the built-in one). Ok, or an error
+		// (no memory, no fonts: NotFound).
+		sub open(var width: u32, var height: u32) -> i32 {
+			var none: std::String;
+			return this->open(width, height, none);
+		}
+		sub open(var width: u32, var height: u32, var theme_name: const ref std::String) -> i32 {
+			this->use_theme(theme_name);
+			if (not font().valid())
+				return std::FsErrors.NotFound;
+			return this->window.open_offscreen(width, height);
+		}
+		// The widgets draw with that Blaze theme from now on ("": the built-in one).
+		sub use_theme(var name: const ref std::String) {
+			var file: ThemeFile;
+			if (not name.empty())
+				load_theme(name, file);
+			var fresh: Theme;
+			__internal::g_theme = fresh;
+			__internal::g_theme.apply(file);
+			__internal::load_fonts();
+			if (this->window.is_open())
+				__internal::theme_changed(this->window);
+		}
+		// Lays out and draws what changed; Ok, or an error.
+		sub frame() -> i32 { return this->window.frame(); }
+		// The pixel drawn at x, y (after frame()).
+		readonly sub pixel(var x: i32, var y: i32) -> u32 { return this->window.m_surface.get_pixel(x, y); }
+
+		sub move(var x: i32, var y: i32, var buttons: u32 = 0) {
+			var e: blaze::Event = this->mouse(std::InputKinds.MouseMoved, x, y);
+			e.code = buttons;
+			this->window.handle(e);
+		}
+		sub press(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0) {
+			var e: blaze::Event = this->mouse(std::InputKinds.MousePressed, x, y);
+			e.code = button;
+			e.modifiers = modifiers;
+			this->window.handle(e);
+		}
+		sub release(var x: i32, var y: i32, var button: u32 = 1) {
+			var e: blaze::Event = this->mouse(std::InputKinds.MouseReleased, x, y);
+			e.code = button;
+			this->window.handle(e);
+		}
+		// Moved there, pressed and released (clicks a second time in a row soon after: a double click).
+		sub click(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0) {
+			this->move(x, y);
+			this->press(x, y, button, modifiers);
+			this->release(x, y, button);
+		}
+		// Pressed at x, y, moved to tx, ty in steps, released there.
+		sub drag(var x: i32, var y: i32, var tx: i32, var ty: i32, var steps: i32 = 4) {
+			this->move(x, y);
+			this->press(x, y);
+			for (var i: i32 = 1; i <= steps; i++)
+				this->move(x + (tx - x) * i / steps, y + (ty - y) * i / steps, 1);
+			this->release(tx, ty);
+		}
+		sub wheel(var x: i32, var y: i32, var steps: i32) {
+			var e: blaze::Event = this->mouse(std::InputKinds.MouseWheel, x, y);
+			e.code = steps >= 0 ? cast<u32>(steps) : cast<u32>(steps + 0x10000);
+			this->window.handle(e);
+		}
+		// A key pressed (std::data::KeyCodes; modifiers: std::KeyModifiers).
+		sub key(var code: u32, var modifiers: u32 = 0) {
+			var e: blaze::Event;
+			e.kind = blaze::EventKinds.Key;
+			e.window = 0;
+			e.input = std::InputKinds.KeyPressed;
+			e.code = code;
+			e.modifiers = modifiers;
+			this->window.handle(e);
+		}
+		// The characters of text typed (Text events; a '\n': Enter pressed).
+		sub type(var text: const ref std::String) {
+			for (var i: u32 = 0; i < text.len(); i++) {
+				if (text[i] == '\n') {
+					this->key(std::data::KeyCodes.Return);
+					continue;
+				}
+				var e: blaze::Event;
+				e.kind = blaze::EventKinds.Key;
+				e.input = std::InputKinds.Text;
+				e.code = cast<u32>(text[i]);
+				this->window.handle(e);
+			}
+		}
+		// The animated widgets' tick(), as if ms had passed.
+		sub advance(var ms: u32) { this->window.tick(this->window.last_tick() + ms); }
+		// The window as if Blaze made it width x height.
+		sub resize(var width: u32, var height: u32) {
+			var e: blaze::Event;
+			e.kind = blaze::EventKinds.Configure;
+			e.width = width;
+			e.height = height;
+			this->window.m_surface.destroy();
+			this->window.m_surface.create(width, height);
+			this->window.handle(e);
+		}
+
+		priv sub mouse(var input: u32, var x: i32, var y: i32) -> blaze::Event {
+			var e: blaze::Event;
+			e.kind = blaze::EventKinds.Mouse;
+			e.input = input;
+			e.x = x;
+			e.y = y;
+			return e;
+		}
+	};
+}

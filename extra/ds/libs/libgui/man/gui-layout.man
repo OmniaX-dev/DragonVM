@@ -1,0 +1,1168 @@
+name: gui-layout
+section: library
+summary: libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+see: libgui, gui-widgets, gui-theme
+---
+
+# Layout
+
+A window's root widget takes all of it; containers put the widgets in them, each time the window's size or a widget's preferred size changes. [[gui::Box]] puts them one after the other, across (`Direction.Row`) or down (`Direction.Column`); [[gui::Panel]] is a Box with a background, a border and the theme's padding; [[gui::FreePanel]] puts each where its `place()` says; [[gui::ScrollPanel]] shows a part of a widget larger than itself; a [[gui::TabPanel]] one page at a time ([[gui-widgets]]).
+
+```ds
+ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
+col.set_padding(12);
+ref row = col.add(std::new<gui::Box>(gui::Direction.Row));
+row.add(std::new<gui::Label>("Name")).set_align(gui::Align.Center);
+row.add(std::new<gui::TextEdit>()).set_width(gui::part(1));   // the rest of the row
+col.add(std::new<gui::Spacer>());                              // the rest of the column
+ref buttons = col.add(std::new<gui::Box>(gui::Direction.Row));
+buttons.set_content_align(gui::Align.End);                     // at the right
+buttons.add(std::new<gui::Button>("Cancel"));
+buttons.add(std::new<gui::Button>("OK"));
+```
+
+Along a Box, a widget gets its [[gui::Size]]: `fixed(pixels)`, `percent(n)` of the box, `automatic()` (its preferred size: the default) or `part(n)` of what the others leave. Across it, its align: `Fill` (all of it: the default), or its preferred size at the `Start`, `Center` or `End`. When none takes the rest, the box's content align says where they go. A box's preferred size is its widgets' together, with its spacing and padding.
+
+A FreePanel's widgets keep their distances to the sides their [[gui::Anchors]] say when it changes size from its design size (its first): Right keeps the distance to the right side, Left and Right to both (the widget gets wider).
+
+A new kind of widget extends [[gui::Widget]]: it draws itself with a [[gfx::Painter]] whose 0, 0 is its corner (what it draws outside itself isn't seen), says its preferred size, and takes the mouse and the keys it wants (true: it took them). A container says its children (`child_count`, `child`) and puts them in its `layout()`.
+
+# Geometry
+
+@ gui::Rect: A rectangle: x, y, w, h
+
+```ds
+struct Rect
+```
+
+In a window's pixels (a widget's area()).
+
+@ gui::Rect::right: The first column after it (x + w)
+
+```ds
+readonly sub right() -> i32
+```
+
+@ gui::Rect::bottom: The first row under it (y + h)
+
+```ds
+readonly sub bottom() -> i32
+```
+
+@ gui::Rect::is_empty: No width or no height
+
+```ds
+readonly sub is_empty() -> bool
+```
+
+@ gui::Rect::contains: Is px, py in it?
+
+```ds
+readonly sub contains(var px: i32, var py: i32) -> bool
+```
+
+@ gui::Rect::same_as: The same x, y, w and h
+
+```ds
+readonly sub same_as(var o: const ref Rect) -> bool
+```
+
+@ gui::Rect::common: What both have (empty: nothing)
+
+```ds
+readonly sub common(var o: const ref Rect) -> Rect
+```
+
+@ gui::Rect::around: The smallest rectangle around both (an empty one doesn't count)
+
+```ds
+readonly sub around(var o: const ref Rect) -> Rect
+```
+
+@ gui::Rect::inset: Smaller by d on each side (larger: d < 0)
+
+```ds
+readonly sub inset(var d: i32) -> Rect
+```
+
+@ gui::SizeKinds: How wide or high a widget is in a Box
+
+```ds
+enum SizeKinds: u8 { Automatic, Fixed, Percent, Part };
+```
+
+How wide or high a widget is in a Box:     button.set_width(gui::fixed(120));     120 pixels     list.set_width(gui::percent(40));      40 % of what the box has     text.set_width(gui::part(2));          2 parts of what the others leave     gui::automatic()                       what it would like (preferred_width, preferred_height)
+
+@ gui::Size: How wide or high a widget is in a Box
+
+```ds
+struct Size
+```
+
+Made by automatic(), fixed(), percent() and part().
+
+@ gui::automatic: The Size a widget would like
+
+```ds
+sub automatic() -> Size
+```
+
+Its preferred_width() or preferred_height().
+
+@ gui::fixed: A Size in pixels
+
+```ds
+sub fixed(var pixels: i32) -> Size
+```
+
+@ gui::percent: A Size: a percent of the Box
+
+```ds
+sub percent(var value: i32) -> Size
+```
+
+Of what is left once the spacing is taken.
+
+@ gui::part: A Size: parts of what the others leave
+
+```ds
+sub part(var value: i32 = 1) -> Size
+```
+
+Two part(1) widgets share it equally; part(2) gets twice what part(1) gets.
+
+@ gui::Align: Where a widget goes across a Box (a row's widgets up and down
+
+```ds
+enum Align: u8 { Start, Center, End, Fill };
+```
+
+Where a widget goes across a Box (a row's widgets up and down, a column's left and right), and a text in its widget: Fill takes all of it (the default for widgets; text: Start).
+
+@ gui::Direction: A Box's children
+
+```ds
+enum Direction: u8 { Row, Column };
+```
+
+A Box's children: one after the other from left to right (Row), or from top to bottom (Column).
+
+@ gui::Orientation: Sliders, scroll bars, separators
+
+```ds
+enum Orientation: u8 { Horizontal, Vertical };
+```
+
+# Widget
+
+@ gui::Widget: What everything in a window is
+
+```ds
+abstract class Widget
+```
+
+See the page's start.
+
+@ gui::Widget::draw: Draws it
+
+```ds
+virt sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Draws it: the painter's 0, 0 is its corner, and what is drawn outside it isn't seen.
+
+@ gui::Widget::preferred_width: The size it would like
+
+```ds
+virt sub preferred_width() -> i32
+```
+
+The size it would like: an automatic Size's.
+
+@ gui::Widget::preferred_height: The height it would like
+
+```ds
+virt sub preferred_height() -> i32
+```
+
+Used when its height is automatic().
+
+@ gui::Widget::can_focus: Does it take the keyboard?
+
+```ds
+virt sub can_focus() -> bool
+```
+
+A click gives it the keyboard, and Tab stops at it.
+
+@ gui::Widget::on_key: A key was pressed while it had the keyboard (or something in it had
+
+```ds
+virt sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+A key was pressed while it had the keyboard (or something in it had, and didn't take it). true: the key was for it.
+
+@ gui::Widget::on_text: A character was typed while it had the keyboard
+
+```ds
+virt sub on_text(var c: u32) -> bool
+```
+
+@ gui::Widget::on_mouse: The mouse, for it
+
+```ds
+virt sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+true: it took the event (a press: the drag and the release come to it too; a wheel: not its parents).
+
+@ gui::Widget::on_focus: It got the keyboard, or lost it
+
+```ds
+virt sub on_focus(var focused: bool)
+```
+
+@ gui::Widget::on_hover: The mouse came over it, or went
+
+```ds
+virt sub on_hover(var hovered: bool)
+```
+
+@ gui::Widget::on_theme: The theme changed (the sizes, the fonts: its preferred size may be another)
+
+```ds
+virt sub on_theme()
+```
+
+@ gui::Widget::tick: While animate(true)
+
+```ds
+virt sub tick(var now: u32) -> bool
+```
+
+While animate(true): called about 25 times a second. false: it stops.
+
+@ gui::Widget::layout: Its area has changed
+
+```ds
+virt sub layout()
+```
+
+Its area has changed: it puts what is in it.
+
+@ gui::Widget::child_count: How many children it has
+
+```ds
+virt sub child_count() -> u32
+```
+
+@ gui::Widget::child: The child at i
+
+```ds
+virt sub child(var i: u32) -> Widget*
+```
+
+Containers say their children: those are laid out, drawn and get events.
+
+@ gui::Widget::reveal: Makes that part of the window seen (a ScrollPanel scrolls)
+
+```ds
+virt sub reveal(var area: const ref Rect)
+```
+
+@ gui::Widget::hit: Is x, y (in it) part of it, for the mouse?
+
+```ds
+virt sub hit(var x: i32, var y: i32) -> bool
+```
+
+@ gui::Widget::set_width: set_width
+
+```ds
+sub set_width(var width: Size)
+```
+
+@ gui::Widget::set_height: Its height in a Box
+
+```ds
+sub set_height(var height: Size)
+```
+
+@ gui::Widget::set_size: Its width and height in a Box
+
+```ds
+sub set_size(var width: Size, var height: Size)
+```
+
+@ gui::Widget::width_size: Its width's Size
+
+```ds
+readonly sub width_size() -> Size
+```
+
+@ gui::Widget::height_size: Its height's Size
+
+```ds
+readonly sub height_size() -> Size
+```
+
+@ gui::Widget::set_align: Across its Box
+
+```ds
+sub set_align(var align: Align)
+```
+
+Across its Box: Fill (all of it, the default), Start, Center, End.
+
+@ gui::Widget::align: Where it goes across its Box
+
+```ds
+readonly sub align() -> Align
+```
+
+@ gui::Widget::place: In a FreePanel
+
+```ds
+sub place(var x: i32, var y: i32, var width: i32 = 0, var height: i32 = 0, var anchors: u32 = 3)
+```
+
+In a FreePanel: where it is (a width or height of 0: its preferred one), and the sides it keeps to.
+
+@ gui::Widget::area: Where it is, in the window
+
+```ds
+readonly sub area() -> const ref Rect
+```
+
+@ gui::Widget::x: Where it is across the window
+
+```ds
+readonly sub x() -> i32
+```
+
+@ gui::Widget::y: Where it is down the window
+
+```ds
+readonly sub y() -> i32
+```
+
+@ gui::Widget::width: Its width
+
+```ds
+readonly sub width() -> i32
+```
+
+@ gui::Widget::height: Its height
+
+```ds
+readonly sub height() -> i32
+```
+
+@ gui::Widget::set_area: Its place in the window (layouts do it; then layout())
+
+```ds
+sub set_area(var area: const ref Rect)
+```
+
+@ gui::Widget::move_by: Moves it and all that is in it by dx, dy (a ScrollPanel's scrolling)
+
+```ds
+sub move_by(var dx: i32, var dy: i32)
+```
+
+@ gui::Widget::set_visible: set_visible
+
+```ds
+sub set_visible(var visible: bool)
+```
+
+@ gui::Widget::is_visible: Is it visible? (its own flag)
+
+```ds
+readonly sub is_visible() -> bool
+```
+
+is_shown(): its parents too.
+
+@ gui::Widget::is_shown: It and its parents are visible
+
+```ds
+readonly sub is_shown() -> bool
+```
+
+@ gui::Widget::set_enabled: It can be used, or not
+
+```ds
+sub set_enabled(var enabled: bool)
+```
+
+A disabled one is drawn dim, gets no events, and loses the keyboard; what is in it too.
+
+@ gui::Widget::is_enabled: It and its parents are enabled
+
+```ds
+readonly sub is_enabled() -> bool
+```
+
+@ gui::Widget::set_tooltip: A text that says what it does
+
+```ds
+sub set_tooltip(var text: const ref std::String)
+```
+
+Kept now; shown from step 4 (Blaze's popups).
+
+@ gui::Widget::tooltip: Its tooltip
+
+```ds
+readonly sub tooltip() -> const ref std::String
+```
+
+@ gui::Widget::parent: Its parent (null: the root)
+
+```ds
+readonly sub parent() -> Widget*
+```
+
+@ gui::Widget::window: The window it is in (null: none yet)
+
+```ds
+readonly sub window() -> Window*
+```
+
+@ gui::Widget::has_focus: Has it the keyboard?
+
+```ds
+readonly sub has_focus() -> bool
+```
+
+@ gui::Widget::shows_focus: It has the keyboard, in the active window
+
+```ds
+readonly sub shows_focus() -> bool
+```
+
+It has the keyboard, in the active window, and the keyboard moved it there (Tab): a ring around it says so.
+
+@ gui::Widget::is_hovered: Is the mouse over it?
+
+```ds
+readonly sub is_hovered() -> bool
+```
+
+@ gui::Widget::is_pressed: It took a press of the mouse that is still down
+
+```ds
+readonly sub is_pressed() -> bool
+```
+
+@ gui::Widget::contains_focus: It, or something in it, has the keyboard
+
+```ds
+readonly sub contains_focus() -> bool
+```
+
+@ gui::Widget::focus: Takes the keyboard
+
+```ds
+sub focus()
+```
+
+@ gui::Widget::animate: Tick() about 25 times a second, or not any more
+
+```ds
+sub animate(var on: bool)
+```
+
+tick() about 25 times a second, or not any more.
+
+@ gui::Widget::invalidate: Draw it again
+
+```ds
+sub invalidate()
+```
+
+@ gui::Widget::request_layout: Sizes have changed
+
+```ds
+sub request_layout()
+```
+
+Sizes have changed: everything finds its place again, and is drawn.
+
+@ gui::Widget::content_changed: What it shows has changed
+
+```ds
+sub content_changed()
+```
+
+What it shows has changed: drawn again, put again when its preferred size is another.
+
+@ gui::Widget::on_change: Its value has changed (by the user, or set_...)
+
+```ds
+template(T) sub on_change(var target: ref T, var handler: sub(ref T))
+template(T) sub on_change(var target: ref T, var handler: sub(T*))
+```
+
+@ gui::Widget::on_activate: It was used
+
+```ds
+template(T) sub on_activate(var target: ref T, var handler: sub(ref T))
+template(T) sub on_activate(var target: ref T, var handler: sub(T*))
+```
+
+It was used: a button clicked, Enter in a TextEdit.
+
+@ gui::Widget::adopt: Where a child goes, for a layout
+
+```ds
+prot sub adopt(var child: Widget*)
+```
+
+Where a child goes, for a layout: its parent (an Fill/Start/Center/End of what is there across).
+
+@ gui::Widget::changed: Calls on_change's handler (for the widgets)
+
+```ds
+prot sub changed()
+```
+
+@ gui::Widget::activated: Calls on_activate's handler (for the widgets)
+
+```ds
+prot sub activated()
+```
+
+@ gui::MouseKinds: What the mouse did
+
+```ds
+enum MouseKinds: u8 {
+	Pressed,
+	Released,		// (to the widget that took the press, wherever the mouse is now)
+	Dragged,		// moved with a button down: to that widget too
+	Moved,			// over the widget, no button down
+	Wheel			// (to the widget under the mouse, then its parents until one takes it)
+};
+```
+
+@ gui::MouseEvent: What the mouse did, for a widget
+
+```ds
+struct MouseEvent
+```
+
+x and y are in the widget. See MouseKinds.
+
+@ gui::MouseEvent::has: Is one of those modifiers held?
+
+```ds
+readonly sub has(var modifiers: u32) -> bool
+```
+
+@ gui::KeyEvent: A key pressed
+
+```ds
+struct KeyEvent
+```
+
+Its code (std::data::KeyCodes) and the modifiers held (std::KeyModifiers).
+
+@ gui::KeyEvent::has: Is one of those modifiers held?
+
+```ds
+readonly sub has(var modifiers: u32) -> bool
+```
+
+@ gui::KeyEvent::ctrl: Is Ctrl held?
+
+```ds
+readonly sub ctrl() -> bool
+```
+
+@ gui::KeyEvent::shift: Is Shift held?
+
+```ds
+readonly sub shift() -> bool
+```
+
+@ gui::KeyEvent::alt: Is Alt held?
+
+```ds
+readonly sub alt() -> bool
+```
+
+@ gui::KeyEvent::is_ctrl: Ctrl and a letter ('a'), with or without Shift
+
+```ds
+readonly sub is_ctrl(var letter: u32) -> bool
+```
+
+@ gui::KeyEvent::is_enter: Enter, or the keypad's
+
+```ds
+readonly sub is_enter() -> bool
+```
+
+@ gui::Anchors: FreePanel
+
+```ds
+const Anchors: struct {
+	var Left: u32 = 1;
+	var Top: u32 = 2;
+	var Right: u32 = 4;
+	var Bottom: u32 = 8;
+	var All: u32 = 15;
+};
+```
+
+FreePanel: which of its sides a widget keeps its distance to when the panel changes size (Left and Right: it gets wider with it).
+
+# Box
+
+@ gui::Box: Widgets one after the other, across or down
+
+```ds
+class Box ex Widget
+```
+
+A row (Direction.Row) or a column (Direction.Column) of widgets: along it each gets its Size, across it its align(). See the page's start.
+
+@ gui::Box::add: The box keeps the widget, and gives it back as a reference
+
+```ds
+template(T) sub add(var widget: own std::Ptr<T>) -> ref T
+```
+
+@ gui::Box::insert: The same, before the one at index
+
+```ds
+template(T) sub insert(var index: u32, var widget: own std::Ptr<T>) -> ref T
+```
+
+@ gui::Box::remove: Takes it out, and destroys it
+
+```ds
+sub remove(var widget: ref Widget)
+```
+
+@ gui::Box::remove_all: Takes out all of them, and destroys them
+
+```ds
+sub remove_all()
+```
+
+@ gui::Box::child_count: Widget::child_count, for a Box
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::Box::child: Widget::child, for a Box
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::Box::set_direction: set_direction
+
+```ds
+sub set_direction(var direction: Direction)
+```
+
+@ gui::Box::direction: Row or Column
+
+```ds
+readonly sub direction() -> Direction
+```
+
+@ gui::Box::set_padding: Pixels between its edge and what is in it
+
+```ds
+sub set_padding(var pixels: i32)
+```
+
+@ gui::Box::set_spacing: Pixels between one widget and the next (-1: the theme's spacing)
+
+```ds
+sub set_spacing(var pixels: i32)
+```
+
+@ gui::Box::set_content_align: Where they go along it when they don't need all of it
+
+```ds
+sub set_content_align(var align: Align)
+```
+
+Where they go along it when they don't need all of it: Start, Center, End.
+
+@ gui::Box::padding: Pixels between its edge and what is in it
+
+```ds
+readonly sub padding() -> i32
+```
+
+@ gui::Box::spacing: Pixels between one widget and the next
+
+```ds
+readonly sub spacing() -> i32
+```
+
+The theme's spacing when set_spacing() wasn't given one (or -1).
+
+@ gui::Box::preferred_width: Widget::preferred_width, for a Box
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Box::preferred_height: Widget::preferred_height, for a Box
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Box::layout: Widget::layout, for a Box
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+# Panel
+
+@ gui::Panel: A Box with the theme's panel color behind it and a border (rounded)
+
+```ds
+class Panel ex Box
+```
+
+A Box with the theme's panel color behind it and a border (rounded), and the theme's padding.
+
+@ gui::Panel::set_flat: No border, no background
+
+```ds
+sub set_flat(var flat: bool)
+```
+
+No border, no background: only the padding.
+
+@ gui::Panel::draw: Widget::draw, for a Panel
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::Panel::on_theme: Widget::on_theme, for a Panel
+
+```ds
+override sub on_theme()
+```
+
+Overrides [[gui::Widget::on_theme]].
+
+# FreePanel
+
+@ gui::FreePanel: Each widget where its place() says (x
+
+```ds
+class FreePanel ex Widget
+```
+
+Each widget where its place() says (x, y from the panel's corner; a width or a height of 0: its preferred one). When the panel gets larger or smaller than its design size (its first, or set_design_size()), a widget keeps its distance to the sides its anchors say: Right, its distance to the right side; Left and Right, to both (it gets wider).
+
+@ gui::FreePanel::add: A widget in it (placed with its place())
+
+```ds
+template(T) sub add(var widget: own std::Ptr<T>) -> ref T
+```
+
+The panel keeps it, and gives it back as a reference.
+
+@ gui::FreePanel::put: The same, placed
+
+```ds
+template(T) sub put(var widget: own std::Ptr<T>, var x: i32, var y: i32, var width: i32 = 0, var height: i32 = 0, var anchors: u32 = 3) -> ref T
+```
+
+The same, placed: x, y, width, height, anchors.
+
+@ gui::FreePanel::remove: Takes it out, and destroys it
+
+```ds
+sub remove(var widget: ref Widget)
+```
+
+@ gui::FreePanel::remove_all: Takes out all of them, and destroys them
+
+```ds
+sub remove_all()
+```
+
+@ gui::FreePanel::set_design_size: The size the places are for (0, 0: the panel's first)
+
+```ds
+sub set_design_size(var width: i32, var height: i32)
+```
+
+@ gui::FreePanel::child_count: Widget::child_count, for a FreePanel
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::FreePanel::child: Widget::child, for a FreePanel
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::FreePanel::preferred_width: Widget::preferred_width, for a FreePanel
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::FreePanel::preferred_height: Widget::preferred_height, for a FreePanel
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::FreePanel::layout: Widget::layout, for a FreePanel
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+# Spacer and Separator
+
+@ gui::Spacer: Room
+
+```ds
+class Spacer ex Widget
+```
+
+Room: in a Box, the rest of it (part(1)), or pixels of it (along the box; across it, all of it).
+
+@ gui::Spacer::preferred_width: Widget::preferred_width, for a Spacer
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Spacer::preferred_height: Widget::preferred_height, for a Spacer
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Separator: A line between widgets
+
+```ds
+class Separator ex Widget
+```
+
+A line between widgets: across a column (Horizontal), or up and down in a row (Vertical).
+
+@ gui::Separator::preferred_width: Widget::preferred_width, for a Separator
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::Separator::preferred_height: Widget::preferred_height, for a Separator
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::Separator::draw: Widget::draw, for a Separator
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+# ScrollPanel
+
+@ gui::ScrollPolicy: When a ScrollPanel has a bar
+
+```ds
+enum ScrollPolicy: u8 {
+	Auto,			// a bar when the content is larger
+	Always,
+	Never			// no bar, and the content as wide (or high) as the panel
+};
+```
+
+@ gui::ScrollPanel: A part of a larger widget, which it scrolls
+
+```ds
+class ScrollPanel ex Widget
+```
+
+See the page's start. Its content gets its preferred height (and, with a bar across, width); the wheel scrolls it (Shift: across), so do its bars, and a widget in it that takes the keyboard is scrolled to.
+
+@ gui::ScrollPanel::set_content: What it shows (the one before is destroyed)
+
+```ds
+template(T) sub set_content(var widget: own std::Ptr<T>) -> ref T
+```
+
+What it shows (the one before is destroyed); given back as a reference.
+
+@ gui::ScrollPanel::content: What it shows (null: nothing yet)
+
+```ds
+sub content() -> Widget*
+```
+
+@ gui::ScrollPanel::set_policy: When there is a bar across (Horizontal) and up and down
+
+```ds
+sub set_policy(var horizontal: ScrollPolicy, var vertical: ScrollPolicy)
+```
+
+When there is a bar across (Horizontal) and up and down: Never across is the default (the content as wide as the panel), Auto up and down.
+
+@ gui::ScrollPanel::scroll_x: How far it is scrolled across
+
+```ds
+readonly sub scroll_x() -> i32
+```
+
+@ gui::ScrollPanel::scroll_y: How far it is scrolled down
+
+```ds
+readonly sub scroll_y() -> i32
+```
+
+@ gui::ScrollPanel::scroll_to: The content's x, y at the view's corner (as far as it goes)
+
+```ds
+sub scroll_to(var x: i32, var y: i32)
+```
+
+@ gui::ScrollPanel::view_width: The width of what is seen
+
+```ds
+readonly sub view_width() -> i32
+```
+
+Its width without the bar up and down.
+
+@ gui::ScrollPanel::view_height: The height of what is seen
+
+```ds
+readonly sub view_height() -> i32
+```
+
+Its height without the bar across.
+
+@ gui::ScrollPanel::child_count: Widget::child_count, for a ScrollPanel
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::ScrollPanel::child: Widget::child, for a ScrollPanel
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::ScrollPanel::preferred_width: Widget::preferred_width, for a ScrollPanel
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::ScrollPanel::preferred_height: Widget::preferred_height, for a ScrollPanel
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::ScrollPanel::layout: Widget::layout, for a ScrollPanel
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::ScrollPanel::reveal: Widget::reveal, for a ScrollPanel
+
+```ds
+override sub reveal(var area: const ref Rect)
+```
+
+Overrides [[gui::Widget::reveal]].
+
+@ gui::ScrollPanel::on_mouse: Widget::on_mouse, for a ScrollPanel
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::ScrollBar: A value from 0 to total - page
+
+```ds
+class ScrollBar ex Widget
+```
+
+A value from 0 to total - page: where a view of page pixels is in total pixels. on_change when the user moves it.
+
+@ gui::ScrollBar::set_range: total pixels, of which page are seen
+
+```ds
+sub set_range(var total: i32, var page: i32)
+```
+
+@ gui::ScrollBar::set_step: The wheel's and the arrows' step (pixels)
+
+```ds
+sub set_step(var step: i32)
+```
+
+@ gui::ScrollBar::set_value: Its value (the panel sets it: on_change isn't called)
+
+```ds
+sub set_value(var value: i32)
+```
+
+@ gui::ScrollBar::value: Where the view is
+
+```ds
+readonly sub value() -> i32
+```
+
+@ gui::ScrollBar::total: The total
+
+```ds
+readonly sub total() -> i32
+```
+
+@ gui::ScrollBar::page: How much is seen
+
+```ds
+readonly sub page() -> i32
+```
+
+@ gui::ScrollBar::most: Its largest value: total - page
+
+```ds
+readonly sub most() -> i32
+```
+
+@ gui::ScrollBar::preferred_width: Widget::preferred_width, for a ScrollBar
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::ScrollBar::preferred_height: Widget::preferred_height, for a ScrollBar
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::ScrollBar::draw: Widget::draw, for a ScrollBar
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::ScrollBar::on_hover: Widget::on_hover, for a ScrollBar
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::ScrollBar::on_mouse: Widget::on_mouse, for a ScrollBar
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::ScrollBar::move_to: Moved by the user
+
+```ds
+sub move_to(var value: i32)
+```
+
+Moved by the user: on_change.
+
+@ gui::Viewport: (What a ScrollPanel shows its content in: it cuts it to itself.)
+
+```ds
+class Viewport ex Widget
+```
+
+@ gui::Viewport::child_count: Widget::child_count, for a Viewport
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::Viewport::child: Widget::child, for a Viewport
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].

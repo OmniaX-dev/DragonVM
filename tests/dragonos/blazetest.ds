@@ -100,6 +100,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		r = g_app.connect("Test");
 	}
 	check(r == std::Ok and g_app.connected() and g_app.screen_width() >= 320 and g_app.screen_height() >= 200, "connected: Welcome with the screen's size");
+	check(not g_app.theme_name().empty(), "Welcome: the theme's name (libblaze 0.3.0)");
 	var sw: u32 = g_app.screen_width();
 	var sh: u32 = g_app.screen_height();
 

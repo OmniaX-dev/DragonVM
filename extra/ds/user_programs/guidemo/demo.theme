@@ -1,0 +1,9 @@
+# guidemo's own theme file (man gui-theme): on top of Blaze's theme, only what it says changes. The
+# toolbar's "Own theme" puts it on (App::set_theme_file).
+accent: #1FA37A
+progress: #1FA37A
+focus_ring: #C01FA37A
+selection: #701FA37A
+control_radius: 12
+field_radius: 10
+control_height: 30

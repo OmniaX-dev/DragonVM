@@ -1,0 +1,494 @@
+p	gui-layout	gui-layout.man		library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+e	gui::Rect	gui-layout.man	gui::Rect	library	A rectangle: x, y, w, h
+e	gui::Rect::right	gui-layout.man	gui::Rect::right	library	The first column after it (x + w)
+e	gui::Rect::bottom	gui-layout.man	gui::Rect::bottom	library	The first row under it (y + h)
+e	gui::Rect::is_empty	gui-layout.man	gui::Rect::is_empty	library	No width or no height
+e	gui::Rect::contains	gui-layout.man	gui::Rect::contains	library	Is px, py in it?
+e	gui::Rect::same_as	gui-layout.man	gui::Rect::same_as	library	The same x, y, w and h
+e	gui::Rect::common	gui-layout.man	gui::Rect::common	library	What both have (empty: nothing)
+e	gui::Rect::around	gui-layout.man	gui::Rect::around	library	The smallest rectangle around both (an empty one doesn't count)
+e	gui::Rect::inset	gui-layout.man	gui::Rect::inset	library	Smaller by d on each side (larger: d < 0)
+e	gui::SizeKinds	gui-layout.man	gui::SizeKinds	library	How wide or high a widget is in a Box
+e	gui::Size	gui-layout.man	gui::Size	library	How wide or high a widget is in a Box
+e	gui::automatic	gui-layout.man	gui::automatic	library	The Size a widget would like
+e	gui::fixed	gui-layout.man	gui::fixed	library	A Size in pixels
+e	gui::percent	gui-layout.man	gui::percent	library	A Size: a percent of the Box
+e	gui::part	gui-layout.man	gui::part	library	A Size: parts of what the others leave
+e	gui::Align	gui-layout.man	gui::Align	library	Where a widget goes across a Box (a row's widgets up and down
+e	gui::Direction	gui-layout.man	gui::Direction	library	A Box's children
+e	gui::Orientation	gui-layout.man	gui::Orientation	library	Sliders, scroll bars, separators
+e	gui::Widget	gui-layout.man	gui::Widget	library	What everything in a window is
+e	gui::Widget::draw	gui-layout.man	gui::Widget::draw	library	Draws it
+e	gui::Widget::preferred_width	gui-layout.man	gui::Widget::preferred_width	library	The size it would like
+e	gui::Widget::preferred_height	gui-layout.man	gui::Widget::preferred_height	library	The height it would like
+e	gui::Widget::can_focus	gui-layout.man	gui::Widget::can_focus	library	Does it take the keyboard?
+e	gui::Widget::on_key	gui-layout.man	gui::Widget::on_key	library	A key was pressed while it had the keyboard (or something in it had
+e	gui::Widget::on_text	gui-layout.man	gui::Widget::on_text	library	A character was typed while it had the keyboard
+e	gui::Widget::on_mouse	gui-layout.man	gui::Widget::on_mouse	library	The mouse, for it
+e	gui::Widget::on_focus	gui-layout.man	gui::Widget::on_focus	library	It got the keyboard, or lost it
+e	gui::Widget::on_hover	gui-layout.man	gui::Widget::on_hover	library	The mouse came over it, or went
+e	gui::Widget::on_theme	gui-layout.man	gui::Widget::on_theme	library	The theme changed (the sizes, the fonts: its preferred size may be another)
+e	gui::Widget::tick	gui-layout.man	gui::Widget::tick	library	While animate(true)
+e	gui::Widget::layout	gui-layout.man	gui::Widget::layout	library	Its area has changed
+e	gui::Widget::child_count	gui-layout.man	gui::Widget::child_count	library	How many children it has
+e	gui::Widget::child	gui-layout.man	gui::Widget::child	library	The child at i
+e	gui::Widget::reveal	gui-layout.man	gui::Widget::reveal	library	Makes that part of the window seen (a ScrollPanel scrolls)
+e	gui::Widget::hit	gui-layout.man	gui::Widget::hit	library	Is x, y (in it) part of it, for the mouse?
+e	gui::Widget::set_width	gui-layout.man	gui::Widget::set_width	library	set_width
+e	gui::Widget::set_height	gui-layout.man	gui::Widget::set_height	library	Its height in a Box
+e	gui::Widget::set_size	gui-layout.man	gui::Widget::set_size	library	Its width and height in a Box
+e	gui::Widget::width_size	gui-layout.man	gui::Widget::width_size	library	Its width's Size
+e	gui::Widget::height_size	gui-layout.man	gui::Widget::height_size	library	Its height's Size
+e	gui::Widget::set_align	gui-layout.man	gui::Widget::set_align	library	Across its Box
+e	gui::Widget::align	gui-layout.man	gui::Widget::align	library	Where it goes across its Box
+e	gui::Widget::place	gui-layout.man	gui::Widget::place	library	In a FreePanel
+e	gui::Widget::area	gui-layout.man	gui::Widget::area	library	Where it is, in the window
+e	gui::Widget::x	gui-layout.man	gui::Widget::x	library	Where it is across the window
+e	gui::Widget::y	gui-layout.man	gui::Widget::y	library	Where it is down the window
+e	gui::Widget::width	gui-layout.man	gui::Widget::width	library	Its width
+e	gui::Widget::height	gui-layout.man	gui::Widget::height	library	Its height
+e	gui::Widget::set_area	gui-layout.man	gui::Widget::set_area	library	Its place in the window (layouts do it; then layout())
+e	gui::Widget::move_by	gui-layout.man	gui::Widget::move_by	library	Moves it and all that is in it by dx, dy (a ScrollPanel's scrolling)
+e	gui::Widget::set_visible	gui-layout.man	gui::Widget::set_visible	library	set_visible
+e	gui::Widget::is_visible	gui-layout.man	gui::Widget::is_visible	library	Is it visible? (its own flag)
+e	gui::Widget::is_shown	gui-layout.man	gui::Widget::is_shown	library	It and its parents are visible
+e	gui::Widget::set_enabled	gui-layout.man	gui::Widget::set_enabled	library	It can be used, or not
+e	gui::Widget::is_enabled	gui-layout.man	gui::Widget::is_enabled	library	It and its parents are enabled
+e	gui::Widget::set_tooltip	gui-layout.man	gui::Widget::set_tooltip	library	A text that says what it does
+e	gui::Widget::tooltip	gui-layout.man	gui::Widget::tooltip	library	Its tooltip
+e	gui::Widget::parent	gui-layout.man	gui::Widget::parent	library	Its parent (null: the root)
+e	gui::Widget::window	gui-layout.man	gui::Widget::window	library	The window it is in (null: none yet)
+e	gui::Widget::has_focus	gui-layout.man	gui::Widget::has_focus	library	Has it the keyboard?
+e	gui::Widget::shows_focus	gui-layout.man	gui::Widget::shows_focus	library	It has the keyboard, in the active window
+e	gui::Widget::is_hovered	gui-layout.man	gui::Widget::is_hovered	library	Is the mouse over it?
+e	gui::Widget::is_pressed	gui-layout.man	gui::Widget::is_pressed	library	It took a press of the mouse that is still down
+e	gui::Widget::contains_focus	gui-layout.man	gui::Widget::contains_focus	library	It, or something in it, has the keyboard
+e	gui::Widget::focus	gui-layout.man	gui::Widget::focus	library	Takes the keyboard
+e	gui::Widget::animate	gui-layout.man	gui::Widget::animate	library	Tick() about 25 times a second, or not any more
+e	gui::Widget::invalidate	gui-layout.man	gui::Widget::invalidate	library	Draw it again
+e	gui::Widget::request_layout	gui-layout.man	gui::Widget::request_layout	library	Sizes have changed
+e	gui::Widget::content_changed	gui-layout.man	gui::Widget::content_changed	library	What it shows has changed
+e	gui::Widget::on_change	gui-layout.man	gui::Widget::on_change	library	Its value has changed (by the user, or set_...)
+e	gui::Widget::on_activate	gui-layout.man	gui::Widget::on_activate	library	It was used
+e	gui::Widget::adopt	gui-layout.man	gui::Widget::adopt	library	Where a child goes, for a layout
+e	gui::Widget::changed	gui-layout.man	gui::Widget::changed	library	Calls on_change's handler (for the widgets)
+e	gui::Widget::activated	gui-layout.man	gui::Widget::activated	library	Calls on_activate's handler (for the widgets)
+e	gui::MouseKinds	gui-layout.man	gui::MouseKinds	library	What the mouse did
+e	gui::MouseEvent	gui-layout.man	gui::MouseEvent	library	What the mouse did, for a widget
+e	gui::MouseEvent::has	gui-layout.man	gui::MouseEvent::has	library	Is one of those modifiers held?
+e	gui::KeyEvent	gui-layout.man	gui::KeyEvent	library	A key pressed
+e	gui::KeyEvent::has	gui-layout.man	gui::KeyEvent::has	library	Is one of those modifiers held?
+e	gui::KeyEvent::ctrl	gui-layout.man	gui::KeyEvent::ctrl	library	Is Ctrl held?
+e	gui::KeyEvent::shift	gui-layout.man	gui::KeyEvent::shift	library	Is Shift held?
+e	gui::KeyEvent::alt	gui-layout.man	gui::KeyEvent::alt	library	Is Alt held?
+e	gui::KeyEvent::is_ctrl	gui-layout.man	gui::KeyEvent::is_ctrl	library	Ctrl and a letter ('a'), with or without Shift
+e	gui::KeyEvent::is_enter	gui-layout.man	gui::KeyEvent::is_enter	library	Enter, or the keypad's
+e	gui::Anchors	gui-layout.man	gui::Anchors	library	FreePanel
+e	gui::Box	gui-layout.man	gui::Box	library	Widgets one after the other, across or down
+e	gui::Box::add	gui-layout.man	gui::Box::add	library	The box keeps the widget, and gives it back as a reference
+e	gui::Box::insert	gui-layout.man	gui::Box::insert	library	The same, before the one at index
+e	gui::Box::remove	gui-layout.man	gui::Box::remove	library	Takes it out, and destroys it
+e	gui::Box::remove_all	gui-layout.man	gui::Box::remove_all	library	Takes out all of them, and destroys them
+e	gui::Box::child_count	gui-layout.man	gui::Box::child_count	library	Widget::child_count, for a Box
+e	gui::Box::child	gui-layout.man	gui::Box::child	library	Widget::child, for a Box
+e	gui::Box::set_direction	gui-layout.man	gui::Box::set_direction	library	set_direction
+e	gui::Box::direction	gui-layout.man	gui::Box::direction	library	Row or Column
+e	gui::Box::set_padding	gui-layout.man	gui::Box::set_padding	library	Pixels between its edge and what is in it
+e	gui::Box::set_spacing	gui-layout.man	gui::Box::set_spacing	library	Pixels between one widget and the next (-1: the theme's spacing)
+e	gui::Box::set_content_align	gui-layout.man	gui::Box::set_content_align	library	Where they go along it when they don't need all of it
+e	gui::Box::padding	gui-layout.man	gui::Box::padding	library	Pixels between its edge and what is in it
+e	gui::Box::spacing	gui-layout.man	gui::Box::spacing	library	Pixels between one widget and the next
+e	gui::Box::preferred_width	gui-layout.man	gui::Box::preferred_width	library	Widget::preferred_width, for a Box
+e	gui::Box::preferred_height	gui-layout.man	gui::Box::preferred_height	library	Widget::preferred_height, for a Box
+e	gui::Box::layout	gui-layout.man	gui::Box::layout	library	Widget::layout, for a Box
+e	gui::Panel	gui-layout.man	gui::Panel	library	A Box with the theme's panel color behind it and a border (rounded)
+e	gui::Panel::set_flat	gui-layout.man	gui::Panel::set_flat	library	No border, no background
+e	gui::Panel::draw	gui-layout.man	gui::Panel::draw	library	Widget::draw, for a Panel
+e	gui::Panel::on_theme	gui-layout.man	gui::Panel::on_theme	library	Widget::on_theme, for a Panel
+e	gui::FreePanel	gui-layout.man	gui::FreePanel	library	Each widget where its place() says (x
+e	gui::FreePanel::add	gui-layout.man	gui::FreePanel::add	library	A widget in it (placed with its place())
+e	gui::FreePanel::put	gui-layout.man	gui::FreePanel::put	library	The same, placed
+e	gui::FreePanel::remove	gui-layout.man	gui::FreePanel::remove	library	Takes it out, and destroys it
+e	gui::FreePanel::remove_all	gui-layout.man	gui::FreePanel::remove_all	library	Takes out all of them, and destroys them
+e	gui::FreePanel::set_design_size	gui-layout.man	gui::FreePanel::set_design_size	library	The size the places are for (0, 0: the panel's first)
+e	gui::FreePanel::child_count	gui-layout.man	gui::FreePanel::child_count	library	Widget::child_count, for a FreePanel
+e	gui::FreePanel::child	gui-layout.man	gui::FreePanel::child	library	Widget::child, for a FreePanel
+e	gui::FreePanel::preferred_width	gui-layout.man	gui::FreePanel::preferred_width	library	Widget::preferred_width, for a FreePanel
+e	gui::FreePanel::preferred_height	gui-layout.man	gui::FreePanel::preferred_height	library	Widget::preferred_height, for a FreePanel
+e	gui::FreePanel::layout	gui-layout.man	gui::FreePanel::layout	library	Widget::layout, for a FreePanel
+e	gui::Spacer	gui-layout.man	gui::Spacer	library	Room
+e	gui::Spacer::preferred_width	gui-layout.man	gui::Spacer::preferred_width	library	Widget::preferred_width, for a Spacer
+e	gui::Spacer::preferred_height	gui-layout.man	gui::Spacer::preferred_height	library	Widget::preferred_height, for a Spacer
+e	gui::Separator	gui-layout.man	gui::Separator	library	A line between widgets
+e	gui::Separator::preferred_width	gui-layout.man	gui::Separator::preferred_width	library	Widget::preferred_width, for a Separator
+e	gui::Separator::preferred_height	gui-layout.man	gui::Separator::preferred_height	library	Widget::preferred_height, for a Separator
+e	gui::Separator::draw	gui-layout.man	gui::Separator::draw	library	Widget::draw, for a Separator
+e	gui::ScrollPolicy	gui-layout.man	gui::ScrollPolicy	library	When a ScrollPanel has a bar
+e	gui::ScrollPanel	gui-layout.man	gui::ScrollPanel	library	A part of a larger widget, which it scrolls
+e	gui::ScrollPanel::set_content	gui-layout.man	gui::ScrollPanel::set_content	library	What it shows (the one before is destroyed)
+e	gui::ScrollPanel::content	gui-layout.man	gui::ScrollPanel::content	library	What it shows (null: nothing yet)
+e	gui::ScrollPanel::set_policy	gui-layout.man	gui::ScrollPanel::set_policy	library	When there is a bar across (Horizontal) and up and down
+e	gui::ScrollPanel::scroll_x	gui-layout.man	gui::ScrollPanel::scroll_x	library	How far it is scrolled across
+e	gui::ScrollPanel::scroll_y	gui-layout.man	gui::ScrollPanel::scroll_y	library	How far it is scrolled down
+e	gui::ScrollPanel::scroll_to	gui-layout.man	gui::ScrollPanel::scroll_to	library	The content's x, y at the view's corner (as far as it goes)
+e	gui::ScrollPanel::view_width	gui-layout.man	gui::ScrollPanel::view_width	library	The width of what is seen
+e	gui::ScrollPanel::view_height	gui-layout.man	gui::ScrollPanel::view_height	library	The height of what is seen
+e	gui::ScrollPanel::child_count	gui-layout.man	gui::ScrollPanel::child_count	library	Widget::child_count, for a ScrollPanel
+e	gui::ScrollPanel::child	gui-layout.man	gui::ScrollPanel::child	library	Widget::child, for a ScrollPanel
+e	gui::ScrollPanel::preferred_width	gui-layout.man	gui::ScrollPanel::preferred_width	library	Widget::preferred_width, for a ScrollPanel
+e	gui::ScrollPanel::preferred_height	gui-layout.man	gui::ScrollPanel::preferred_height	library	Widget::preferred_height, for a ScrollPanel
+e	gui::ScrollPanel::layout	gui-layout.man	gui::ScrollPanel::layout	library	Widget::layout, for a ScrollPanel
+e	gui::ScrollPanel::reveal	gui-layout.man	gui::ScrollPanel::reveal	library	Widget::reveal, for a ScrollPanel
+e	gui::ScrollPanel::on_mouse	gui-layout.man	gui::ScrollPanel::on_mouse	library	Widget::on_mouse, for a ScrollPanel
+e	gui::ScrollBar	gui-layout.man	gui::ScrollBar	library	A value from 0 to total - page
+e	gui::ScrollBar::set_range	gui-layout.man	gui::ScrollBar::set_range	library	total pixels, of which page are seen
+e	gui::ScrollBar::set_step	gui-layout.man	gui::ScrollBar::set_step	library	The wheel's and the arrows' step (pixels)
+e	gui::ScrollBar::set_value	gui-layout.man	gui::ScrollBar::set_value	library	Its value (the panel sets it: on_change isn't called)
+e	gui::ScrollBar::value	gui-layout.man	gui::ScrollBar::value	library	Where the view is
+e	gui::ScrollBar::total	gui-layout.man	gui::ScrollBar::total	library	The total
+e	gui::ScrollBar::page	gui-layout.man	gui::ScrollBar::page	library	How much is seen
+e	gui::ScrollBar::most	gui-layout.man	gui::ScrollBar::most	library	Its largest value: total - page
+e	gui::ScrollBar::preferred_width	gui-layout.man	gui::ScrollBar::preferred_width	library	Widget::preferred_width, for a ScrollBar
+e	gui::ScrollBar::preferred_height	gui-layout.man	gui::ScrollBar::preferred_height	library	Widget::preferred_height, for a ScrollBar
+e	gui::ScrollBar::draw	gui-layout.man	gui::ScrollBar::draw	library	Widget::draw, for a ScrollBar
+e	gui::ScrollBar::on_hover	gui-layout.man	gui::ScrollBar::on_hover	library	Widget::on_hover, for a ScrollBar
+e	gui::ScrollBar::on_mouse	gui-layout.man	gui::ScrollBar::on_mouse	library	Widget::on_mouse, for a ScrollBar
+e	gui::ScrollBar::move_to	gui-layout.man	gui::ScrollBar::move_to	library	Moved by the user
+e	gui::Viewport	gui-layout.man	gui::Viewport	library	(What a ScrollPanel shows its content in: it cuts it to itself.)
+e	gui::Viewport::child_count	gui-layout.man	gui::Viewport::child_count	library	Widget::child_count, for a Viewport
+e	gui::Viewport::child	gui-layout.man	gui::Viewport::child	library	Widget::child, for a Viewport
+h	Layout	gui-layout.man	layout	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	Geometry	gui-layout.man	geometry	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	Widget	gui-layout.man	widget	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	Box	gui-layout.man	box	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	Panel	gui-layout.man	panel	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	FreePanel	gui-layout.man	freepanel	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	Spacer and Separator	gui-layout.man	spacer-and-separator	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+h	ScrollPanel	gui-layout.man	scrollpanel	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel; the mouse and the keys
+p	gui-theme	gui-theme.man		library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
+e	gui::ThemeEntry	gui-theme.man	gui::ThemeEntry	library	A name and its value, as text
+e	gui::ThemeFile	gui-theme.man	gui::ThemeFile	library	A theme file's names and values, as text
+e	gui::ThemeFile::load	gui-theme.man	gui::ThemeFile::load	library	The file's lines on top of what is there
+e	gui::ThemeFile::set	gui-theme.man	gui::ThemeFile::set	library	A name's value (added, or changed)
+e	gui::ThemeFile::clear	gui-theme.man	gui::ThemeFile::clear	library	Nothing in it
+e	gui::ThemeFile::value	gui-theme.man	gui::ThemeFile::value	library	The value of that name (null: the files don't say it)
+e	gui::ThemeFile::color	gui-theme.man	gui::ThemeFile::color	library	The color or size of that name into out
+e	gui::ThemeFile::size	gui-theme.man	gui::ThemeFile::size	library	The size of that name into out
+e	gui::parse_color	gui-theme.man	gui::parse_color	library	"#RRGGBB" or "#AARRGGBB" into out
+e	gui::find_theme	gui-theme.man	gui::find_theme	library	Where theme name's file is
+e	gui::load_theme	gui-theme.man	gui::load_theme	library	Theme name's file on top of what out has
+e	gui::theme_names	gui-theme.man	gui::theme_names	library	The themes there are (their files' names, without .theme), sorted, each once
+e	gui::Theme	gui-theme.man	gui::Theme	library	What libgui's widgets draw with
+e	gui::Theme::color_field	gui-theme.man	gui::Theme::color_field	library	The color or size field of that name (null: no such)
+e	gui::Theme::size_field	gui-theme.man	gui::Theme::size_field	library	The size of that name (null: no such)
+e	gui::Theme::apply	gui-theme.man	gui::Theme::apply	library	What the file says of the names it knows
+e	gui::is_widget_key	gui-theme.man	gui::is_widget_key	library	Is name one of the widgets' (a Theme field)?
+e	gui::theme	gui-theme.man	gui::theme	library	The theme the widgets draw with now (App sets it), and its fonts
+e	gui::font	gui-theme.man	gui::font	library	The theme's font
+e	gui::bold_font	gui-theme.man	gui::bold_font	library	The theme's bold font
+h	The theme	gui-theme.man	the-theme	library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
+h	Theme files	gui-theme.man	theme-files	library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
+h	Theme	gui-theme.man	theme	library	libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
+p	gui-widgets	gui-widgets.man		library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+e	gui::Label	gui-widgets.man	gui::Label	library	Text
+e	gui::Label::set_text	gui-widgets.man	gui::Label::set_text	library	Its text
+e	gui::Label::text	gui-widgets.man	gui::Label::text	library	Its text
+e	gui::Label::set_text_align	gui-widgets.man	gui::Label::set_text_align	library	Where its lines go in it
+e	gui::Label::set_color	gui-widgets.man	gui::Label::set_color	library	0
+e	gui::Label::set_bold	gui-widgets.man	gui::Label::set_bold	library	In the bold font
+e	gui::Label::set_dim	gui-widgets.man	gui::Label::set_dim	library	The theme's dim text color (what matters less)
+e	gui::Label::font_of	gui-widgets.man	gui::Label::font_of	library	The font it draws with
+e	gui::Label::preferred_width	gui-widgets.man	gui::Label::preferred_width	library	Widget::preferred_width, for a Label
+e	gui::Label::preferred_height	gui-widgets.man	gui::Label::preferred_height	library	Widget::preferred_height, for a Label
+e	gui::Label::draw	gui-widgets.man	gui::Label::draw	library	Widget::draw, for a Label
+e	gui::ButtonStyles	gui-widgets.man	gui::ButtonStyles	library	How a button looks
+e	gui::Button	gui-widgets.man	gui::Button	library	A button
+e	gui::Button::set_text	gui-widgets.man	gui::Button::set_text	library	Its text
+e	gui::Button::text	gui-widgets.man	gui::Button::text	library	Its text
+e	gui::Button::set_icon	gui-widgets.man	gui::Button::set_icon	library	Its icon: a name in /share/icons, or a path ("": none)
+e	gui::Button::icon	gui-widgets.man	gui::Button::icon	library	Its icon's name
+e	gui::Button::set_style	gui-widgets.man	gui::Button::set_style	library	Normal, Accent or Flat
+e	gui::Button::style	gui-widgets.man	gui::Button::style	library	Its style
+e	gui::Button::set_checkable	gui-widgets.man	gui::Button::set_checkable	library	It stays down when clicked, until clicked again
+e	gui::Button::set_checked	gui-widgets.man	gui::Button::set_checked	library	Down or not (checkable)
+e	gui::Button::is_checked	gui-widgets.man	gui::Button::is_checked	library	Is it down? (checkable)
+e	gui::Button::set_id	gui-widgets.man	gui::Button::set_id	library	A number of the program's
+e	gui::Button::id	gui-widgets.man	gui::Button::id	library	Its number
+e	gui::Button::click	gui-widgets.man	gui::Button::click	library	What a click does
+e	gui::Button::can_focus	gui-widgets.man	gui::Button::can_focus	library	Widget::can_focus, for a Button
+e	gui::Button::preferred_width	gui-widgets.man	gui::Button::preferred_width	library	Widget::preferred_width, for a Button
+e	gui::Button::preferred_height	gui-widgets.man	gui::Button::preferred_height	library	Widget::preferred_height, for a Button
+e	gui::Button::draw	gui-widgets.man	gui::Button::draw	library	Widget::draw, for a Button
+e	gui::Button::on_mouse	gui-widgets.man	gui::Button::on_mouse	library	Widget::on_mouse, for a Button
+e	gui::Button::on_hover	gui-widgets.man	gui::Button::on_hover	library	Widget::on_hover, for a Button
+e	gui::Button::on_key	gui-widgets.man	gui::Button::on_key	library	Widget::on_key, for a Button
+e	gui::Canvas	gui-widgets.man	gui::Canvas	library	Drawn by the program
+e	gui::Canvas::on_draw	gui-widgets.man	gui::Canvas::on_draw	library	The handler that draws it
+e	gui::Canvas::on_mouse_event	gui-widgets.man	gui::Canvas::on_mouse_event	library	The handler for the mouse on it
+e	gui::Canvas::on_key_event	gui-widgets.man	gui::Canvas::on_key_event	library	The handler for the keys while it has the keyboard
+e	gui::Canvas::on_text_event	gui-widgets.man	gui::Canvas::on_text_event	library	The handler for the characters typed while it has the keyboard
+e	gui::Canvas::painter	gui-widgets.man	gui::Canvas::painter	library	The painter, while on_draw's handler runs
+e	gui::Canvas::mouse	gui-widgets.man	gui::Canvas::mouse	library	The mouse event on_mouse_event's handler is for
+e	gui::Canvas::key	gui-widgets.man	gui::Canvas::key	library	The key on_key_event's handler is for
+e	gui::Canvas::typed	gui-widgets.man	gui::Canvas::typed	library	The character on_text_event's handler is for
+e	gui::Canvas::set_preferred_size	gui-widgets.man	gui::Canvas::set_preferred_size	library	Its preferred size
+e	gui::Canvas::set_focusable	gui-widgets.man	gui::Canvas::set_focusable	library	It takes the keyboard (a click, Tab)
+e	gui::Canvas::set_background	gui-widgets.man	gui::Canvas::set_background	library	Filled with it before paint() (0: nothing: the window's background)
+e	gui::Canvas::redraw	gui-widgets.man	gui::Canvas::redraw	library	Draw it again (at the next frame)
+e	gui::Canvas::paint	gui-widgets.man	gui::Canvas::paint	library	Draws it
+e	gui::Canvas::preferred_width	gui-widgets.man	gui::Canvas::preferred_width	library	Widget::preferred_width, for a Canvas
+e	gui::Canvas::preferred_height	gui-widgets.man	gui::Canvas::preferred_height	library	Widget::preferred_height, for a Canvas
+e	gui::Canvas::can_focus	gui-widgets.man	gui::Canvas::can_focus	library	Widget::can_focus, for a Canvas
+e	gui::Canvas::draw	gui-widgets.man	gui::Canvas::draw	library	Widget::draw, for a Canvas
+e	gui::Canvas::on_mouse	gui-widgets.man	gui::Canvas::on_mouse	library	Widget::on_mouse, for a Canvas
+e	gui::Canvas::on_key	gui-widgets.man	gui::Canvas::on_key	library	Widget::on_key, for a Canvas
+e	gui::Canvas::on_text	gui-widgets.man	gui::Canvas::on_text	library	Widget::on_text, for a Canvas
+e	gui::Image	gui-widgets.man	gui::Image	library	A picture: a file, an icon, or a surface of the program's
+e	gui::Image::set_image	gui-widgets.man	gui::Image::set_image	library	Another picture: a path, or an icon's name
+e	gui::Image::set_surface	gui-widgets.man	gui::Image::set_surface	library	The program's surface (it must stay while the Image shows it; invalidate()...
+e	gui::Image::image	gui-widgets.man	gui::Image::image	library	Its picture's name
+e	gui::Image::set_fit	gui-widgets.man	gui::Image::set_fit	library	How the picture fills it
+e	gui::Image::set_preferred_size	gui-widgets.man	gui::Image::set_preferred_size	library	Its preferred size (0, 0: the picture's)
+e	gui::Image::surface	gui-widgets.man	gui::Image::surface	library	What it shows (null: nothing: no such picture)
+e	gui::Image::preferred_width	gui-widgets.man	gui::Image::preferred_width	library	Widget::preferred_width, for a Image
+e	gui::Image::preferred_height	gui-widgets.man	gui::Image::preferred_height	library	Widget::preferred_height, for a Image
+e	gui::Image::draw	gui-widgets.man	gui::Image::draw	library	Widget::draw, for a Image
+e	gui::ImageFit	gui-widgets.man	gui::ImageFit	library	How a picture fills its widget
+e	gui::cached_image	gui-widgets.man	gui::cached_image	library	The picture of that name (a path, or an icon's name), read the first time
+e	gui::forget_image	gui-widgets.man	gui::forget_image	library	A cached picture read again next time
+e	gui::draw_image	gui-widgets.man	gui::draw_image	library	Surface drawn in x, y, w x h the way fit says (blended by its alpha)
+e	gui::CachedImage	gui-widgets.man	gui::CachedImage	library	A picture cached_image() read
+e	gui::CheckStates	gui-widgets.man	gui::CheckStates	library	A check box's states
+e	gui::CheckBox	gui-widgets.man	gui::CheckBox	library	A box with a check and a text
+e	gui::CheckBox::set_text	gui-widgets.man	gui::CheckBox::set_text	library	Its text
+e	gui::CheckBox::text	gui-widgets.man	gui::CheckBox::text	library	Its text
+e	gui::CheckBox::is_checked	gui-widgets.man	gui::CheckBox::is_checked	library	Is it checked?
+e	gui::CheckBox::state	gui-widgets.man	gui::CheckBox::state	library	Unchecked, Checked or Mixed
+e	gui::CheckBox::set_checked	gui-widgets.man	gui::CheckBox::set_checked	library	Checked or not
+e	gui::CheckBox::set_state	gui-widgets.man	gui::CheckBox::set_state	library	Unchecked, Checked or Mixed
+e	gui::CheckBox::set_tristate	gui-widgets.man	gui::CheckBox::set_tristate	library	Clicks go Unchecked, Checked, Mixed (else: Mixed becomes Checked
+e	gui::CheckBox::toggle	gui-widgets.man	gui::CheckBox::toggle	library	What a click does
+e	gui::CheckBox::can_focus	gui-widgets.man	gui::CheckBox::can_focus	library	Widget::can_focus, for a CheckBox
+e	gui::CheckBox::preferred_width	gui-widgets.man	gui::CheckBox::preferred_width	library	Widget::preferred_width, for a CheckBox
+e	gui::CheckBox::preferred_height	gui-widgets.man	gui::CheckBox::preferred_height	library	Widget::preferred_height, for a CheckBox
+e	gui::CheckBox::draw	gui-widgets.man	gui::CheckBox::draw	library	Widget::draw, for a CheckBox
+e	gui::CheckBox::on_mouse	gui-widgets.man	gui::CheckBox::on_mouse	library	Widget::on_mouse, for a CheckBox
+e	gui::CheckBox::on_hover	gui-widgets.man	gui::CheckBox::on_hover	library	Widget::on_hover, for a CheckBox
+e	gui::CheckBox::on_key	gui-widgets.man	gui::CheckBox::on_key	library	Widget::on_key, for a CheckBox
+e	gui::RadioGroup	gui-widgets.man	gui::RadioGroup	library	Radio buttons
+e	gui::RadioGroup::add	gui-widgets.man	gui::RadioGroup::add	library	The button is one of the group's (the next index)
+e	gui::RadioGroup::count	gui-widgets.man	gui::RadioGroup::count	library	How many buttons it has
+e	gui::RadioGroup::selected	gui-widgets.man	gui::RadioGroup::selected	library	The index of the one chosen (-1: none)
+e	gui::RadioGroup::button	gui-widgets.man	gui::RadioGroup::button	library	The button at index
+e	gui::RadioGroup::select	gui-widgets.man	gui::RadioGroup::select	library	That one chosen (-1: none)
+e	gui::RadioGroup::on_change	gui-widgets.man	gui::RadioGroup::on_change	library	Another one was chosen
+e	gui::RadioButton	gui-widgets.man	gui::RadioButton	library	One choice of a RadioGroup
+e	gui::RadioButton::set_text	gui-widgets.man	gui::RadioButton::set_text	library	Its text
+e	gui::RadioButton::text	gui-widgets.man	gui::RadioButton::text	library	Its text
+e	gui::RadioButton::is_selected	gui-widgets.man	gui::RadioButton::is_selected	library	Is it its group's choice?
+e	gui::RadioButton::select	gui-widgets.man	gui::RadioButton::select	library	It becomes its group's choice
+e	gui::RadioButton::can_focus	gui-widgets.man	gui::RadioButton::can_focus	library	Widget::can_focus, for a RadioButton
+e	gui::RadioButton::preferred_width	gui-widgets.man	gui::RadioButton::preferred_width	library	Widget::preferred_width, for a RadioButton
+e	gui::RadioButton::preferred_height	gui-widgets.man	gui::RadioButton::preferred_height	library	Widget::preferred_height, for a RadioButton
+e	gui::RadioButton::draw	gui-widgets.man	gui::RadioButton::draw	library	Widget::draw, for a RadioButton
+e	gui::RadioButton::on_mouse	gui-widgets.man	gui::RadioButton::on_mouse	library	Widget::on_mouse, for a RadioButton
+e	gui::RadioButton::on_hover	gui-widgets.man	gui::RadioButton::on_hover	library	Widget::on_hover, for a RadioButton
+e	gui::RadioButton::on_key	gui-widgets.man	gui::RadioButton::on_key	library	Widget::on_key, for a RadioButton
+e	gui::Slider	gui-widgets.man	gui::Slider	library	A value from min to max, chosen with the mouse (drag the knob
+e	gui::Slider::set_range	gui-widgets.man	gui::Slider::set_range	library	From min to max
+e	gui::Slider::set_steps	gui-widgets.man	gui::Slider::set_steps	library	The arrows' step, and Page Up and Down's
+e	gui::Slider::set_value	gui-widgets.man	gui::Slider::set_value	library	Its value (within the range, on a step)
+e	gui::Slider::value	gui-widgets.man	gui::Slider::value	library	Its value
+e	gui::Slider::min	gui-widgets.man	gui::Slider::min	library	Its minimum
+e	gui::Slider::max	gui-widgets.man	gui::Slider::max	library	Its maximum
+e	gui::Slider::can_focus	gui-widgets.man	gui::Slider::can_focus	library	Widget::can_focus, for a Slider
+e	gui::Slider::preferred_width	gui-widgets.man	gui::Slider::preferred_width	library	Widget::preferred_width, for a Slider
+e	gui::Slider::preferred_height	gui-widgets.man	gui::Slider::preferred_height	library	Widget::preferred_height, for a Slider
+e	gui::Slider::draw	gui-widgets.man	gui::Slider::draw	library	Widget::draw, for a Slider
+e	gui::Slider::on_mouse	gui-widgets.man	gui::Slider::on_mouse	library	Widget::on_mouse, for a Slider
+e	gui::Slider::on_hover	gui-widgets.man	gui::Slider::on_hover	library	Widget::on_hover, for a Slider
+e	gui::Slider::on_key	gui-widgets.man	gui::Slider::on_key	library	Widget::on_key, for a Slider
+e	gui::ProgressBar	gui-widgets.man	gui::ProgressBar	library	How far something is
+e	gui::ProgressBar::set_max	gui-widgets.man	gui::ProgressBar::set_max	library	Its maximum (100)
+e	gui::ProgressBar::set_value	gui-widgets.man	gui::ProgressBar::set_value	library	How far it is: 0 to max()
+e	gui::ProgressBar::value	gui-widgets.man	gui::ProgressBar::value	library	How far it is
+e	gui::ProgressBar::max	gui-widgets.man	gui::ProgressBar::max	library	Its maximum
+e	gui::ProgressBar::set_indeterminate	gui-widgets.man	gui::ProgressBar::set_indeterminate	library	A part moving to and fro, not a value
+e	gui::ProgressBar::is_indeterminate	gui-widgets.man	gui::ProgressBar::is_indeterminate	library	Does it only say that it goes on?
+e	gui::ProgressBar::set_text	gui-widgets.man	gui::ProgressBar::set_text	library	A text in its middle ("%": the percent)
+e	gui::ProgressBar::preferred_width	gui-widgets.man	gui::ProgressBar::preferred_width	library	Widget::preferred_width, for a ProgressBar
+e	gui::ProgressBar::preferred_height	gui-widgets.man	gui::ProgressBar::preferred_height	library	Widget::preferred_height, for a ProgressBar
+e	gui::ProgressBar::draw	gui-widgets.man	gui::ProgressBar::draw	library	Widget::draw, for a ProgressBar
+e	gui::ProgressBar::tick	gui-widgets.man	gui::ProgressBar::tick	library	Widget::tick, for a ProgressBar
+e	gui::ProgressBar::on_theme	gui-widgets.man	gui::ProgressBar::on_theme	library	Widget::on_theme, for a ProgressBar
+e	gui::TextEdit	gui-widgets.man	gui::TextEdit	library	A line of text that is typed
+e	gui::TextEdit::text	gui-widgets.man	gui::TextEdit::text	library	text
+e	gui::TextEdit::set_text	gui-widgets.man	gui::TextEdit::set_text	library	The text (the undo forgets what was before)
+e	gui::TextEdit::set_placeholder	gui-widgets.man	gui::TextEdit::set_placeholder	library	What it says, dim, while it is empty
+e	gui::TextEdit::placeholder	gui-widgets.man	gui::TextEdit::placeholder	library	What it says while it is empty
+e	gui::TextEdit::set_password	gui-widgets.man	gui::TextEdit::set_password	library	The characters are seen as `*`, and can't be copied
+e	gui::TextEdit::set_max_length	gui-widgets.man	gui::TextEdit::set_max_length	library	Characters at most (0: any number)
+e	gui::TextEdit::set_read_only	gui-widgets.man	gui::TextEdit::set_read_only	library	It can be selected and copied, not changed
+e	gui::TextEdit::is_read_only	gui-widgets.man	gui::TextEdit::is_read_only	library	Can it only be read?
+e	gui::TextEdit::caret	gui-widgets.man	gui::TextEdit::caret	library	caret
+e	gui::TextEdit::selection_start	gui-widgets.man	gui::TextEdit::selection_start	library	Where the selection starts
+e	gui::TextEdit::selection_end	gui-widgets.man	gui::TextEdit::selection_end	library	Where the selection ends
+e	gui::TextEdit::has_selection	gui-widgets.man	gui::TextEdit::has_selection	library	Is something selected?
+e	gui::TextEdit::select	gui-widgets.man	gui::TextEdit::select	library	From to to selected (the caret at to)
+e	gui::TextEdit::select_all	gui-widgets.man	gui::TextEdit::select_all	library	All of it selected (Ctrl+A)
+e	gui::TextEdit::selected_text	gui-widgets.man	gui::TextEdit::selected_text	library	What is selected
+e	gui::TextEdit::set_caret	gui-widgets.man	gui::TextEdit::set_caret	library	The caret there, nothing selected
+e	gui::TextEdit::insert	gui-widgets.man	gui::TextEdit::insert	library	Text put where the caret is
+e	gui::TextEdit::undo	gui-widgets.man	gui::TextEdit::undo	library	The last change undone (Ctrl+Z)
+e	gui::TextEdit::redo	gui-widgets.man	gui::TextEdit::redo	library	What was undone, again (Ctrl+Y, Ctrl+Shift+Z)
+e	gui::TextEdit::can_undo	gui-widgets.man	gui::TextEdit::can_undo	library	Is there something to undo?
+e	gui::TextEdit::can_redo	gui-widgets.man	gui::TextEdit::can_redo	library	Is there something to redo?
+e	gui::TextEdit::copy	gui-widgets.man	gui::TextEdit::copy	library	The selection to the clipboard (Ctrl+C)
+e	gui::TextEdit::cut	gui-widgets.man	gui::TextEdit::cut	library	The selection to the clipboard, and out (Ctrl+X)
+e	gui::TextEdit::paste	gui-widgets.man	gui::TextEdit::paste	library	The clipboard's text where the caret is (Ctrl+V)
+e	gui::TextEdit::can_focus	gui-widgets.man	gui::TextEdit::can_focus	library	Widget::can_focus, for a TextEdit
+e	gui::TextEdit::preferred_width	gui-widgets.man	gui::TextEdit::preferred_width	library	Widget::preferred_width, for a TextEdit
+e	gui::TextEdit::preferred_height	gui-widgets.man	gui::TextEdit::preferred_height	library	Widget::preferred_height, for a TextEdit
+e	gui::TextEdit::on_focus	gui-widgets.man	gui::TextEdit::on_focus	library	Widget::on_focus, for a TextEdit
+e	gui::TextEdit::tick	gui-widgets.man	gui::TextEdit::tick	library	Widget::tick, for a TextEdit
+e	gui::TextEdit::draw	gui-widgets.man	gui::TextEdit::draw	library	Widget::draw, for a TextEdit
+e	gui::TextEdit::on_text	gui-widgets.man	gui::TextEdit::on_text	library	Widget::on_text, for a TextEdit
+e	gui::TextEdit::on_key	gui-widgets.man	gui::TextEdit::on_key	library	Widget::on_key, for a TextEdit
+e	gui::TextEdit::on_mouse	gui-widgets.man	gui::TextEdit::on_mouse	library	Widget::on_mouse, for a TextEdit
+e	gui::TextEdit::layout	gui-widgets.man	gui::TextEdit::layout	library	Widget::layout, for a TextEdit
+e	gui::EditState	gui-widgets.man	gui::EditState	library	A TextEdit's text, caret and selection (its undo's steps)
+e	gui::BlinkMs	gui-widgets.man	gui::BlinkMs	library	How long the caret is seen, and not
+e	gui::MaxUndo	gui-widgets.man	gui::MaxUndo	library	How many steps a TextEdit can undo
+e	gui::TabPanel	gui-widgets.man	gui::TabPanel	library	Pages, one seen at a time, chosen by their tabs
+e	gui::TabPanel::add_tab	gui-widgets.man	gui::TabPanel::add_tab	library	A page with that title (the first one added is selected)
+e	gui::TabPanel::remove_tab	gui-widgets.man	gui::TabPanel::remove_tab	library	Takes the page out, and destroys it
+e	gui::TabPanel::count	gui-widgets.man	gui::TabPanel::count	library	How many pages
+e	gui::TabPanel::selected	gui-widgets.man	gui::TabPanel::selected	library	The page seen (-1: none)
+e	gui::TabPanel::page	gui-widgets.man	gui::TabPanel::page	library	The page at index
+e	gui::TabPanel::title	gui-widgets.man	gui::TabPanel::title	library	A tab's title
+e	gui::TabPanel::set_title	gui-widgets.man	gui::TabPanel::set_title	library	A tab's title
+e	gui::TabPanel::select	gui-widgets.man	gui::TabPanel::select	library	That page seen
+e	gui::TabPanel::set_closable	gui-widgets.man	gui::TabPanel::set_closable	library	Each tab has a close button
+e	gui::TabPanel::on_close	gui-widgets.man	gui::TabPanel::on_close	library	A tab's close button was clicked (or the middle button)
+e	gui::TabPanel::closing_tab	gui-widgets.man	gui::TabPanel::closing_tab	library	The tab on_close's handler is for
+e	gui::TabPanel::child_count	gui-widgets.man	gui::TabPanel::child_count	library	Widget::child_count, for a TabPanel
+e	gui::TabPanel::child	gui-widgets.man	gui::TabPanel::child	library	Widget::child, for a TabPanel
+e	gui::TabPanel::preferred_width	gui-widgets.man	gui::TabPanel::preferred_width	library	Widget::preferred_width, for a TabPanel
+e	gui::TabPanel::preferred_height	gui-widgets.man	gui::TabPanel::preferred_height	library	Widget::preferred_height, for a TabPanel
+e	gui::TabPanel::layout	gui-widgets.man	gui::TabPanel::layout	library	Widget::layout, for a TabPanel
+e	gui::TabPanel::hit	gui-widgets.man	gui::TabPanel::hit	library	Widget::hit, for a TabPanel
+e	gui::TabPanel::can_focus	gui-widgets.man	gui::TabPanel::can_focus	library	Widget::can_focus, for a TabPanel
+e	gui::TabPanel::draw	gui-widgets.man	gui::TabPanel::draw	library	Widget::draw, for a TabPanel
+e	gui::TabPanel::on_mouse	gui-widgets.man	gui::TabPanel::on_mouse	library	Widget::on_mouse, for a TabPanel
+e	gui::TabPanel::on_hover	gui-widgets.man	gui::TabPanel::on_hover	library	Widget::on_hover, for a TabPanel
+e	gui::TabPanel::on_key	gui-widgets.man	gui::TabPanel::on_key	library	Widget::on_key, for a TabPanel
+e	gui::TabPanel::close_tab	gui-widgets.man	gui::TabPanel::close_tab	library	The tab asked to close
+e	gui::ToolBar	gui-widgets.man	gui::ToolBar	library	A row of flat buttons
+e	gui::ToolBar::add_button	gui-widgets.man	gui::ToolBar::add_button	library	A button with that id, a text and an icon (either may be "")
+e	gui::ToolBar::add_separator	gui-widgets.man	gui::ToolBar::add_separator	library	A line between buttons
+e	gui::ToolBar::add_stretch	gui-widgets.man	gui::ToolBar::add_stretch	library	Room
+e	gui::ToolBar::on_click	gui-widgets.man	gui::ToolBar::on_click	library	A button of it was clicked
+e	gui::ToolBar::clicked_id	gui-widgets.man	gui::ToolBar::clicked_id	library	The id of the button on_click's handler is for
+e	gui::ToolBar::set_line	gui-widgets.man	gui::ToolBar::set_line	library	A line under it (the default), or not
+e	gui::ToolBar::draw	gui-widgets.man	gui::ToolBar::draw	library	Widget::draw, for a ToolBar
+e	gui::ToolButton	gui-widgets.man	gui::ToolButton	library	A ToolBar's button
+e	gui::ToolButton::click	gui-widgets.man	gui::ToolButton::click	library	Button::click, for a ToolButton
+h	Widgets	gui-widgets.man	widgets	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	Label	gui-widgets.man	label	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	Button	gui-widgets.man	button	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	Canvas	gui-widgets.man	canvas	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	Image	gui-widgets.man	image	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	CheckBox	gui-widgets.man	checkbox	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	RadioButton	gui-widgets.man	radiobutton	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	Slider	gui-widgets.man	slider	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	ProgressBar	gui-widgets.man	progressbar	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	TextEdit	gui-widgets.man	textedit	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	TabPanel	gui-widgets.man	tabpanel	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+h	ToolBar	gui-widgets.man	toolbar	library	libgui's widgets: Label, Button, Canvas, Image, CheckBox, RadioButton, Slider, ProgressBar, TextEdit, TabPanel, ToolBar
+p	libgui	libgui.man		library	libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
+e	gui::App	libgui.man	gui::App	library	A program's connection to Blaze, its theme, its windows and its loop
+e	gui::App::start	libgui.man	gui::App::start	library	Connects to Blaze as name (its top bar shows it; app_id: its .app file's name
+e	gui::App::connection	libgui.man	gui::App::connection	library	Its connection to Blaze
+e	gui::App::run	libgui.man	gui::App::run	library	Events, timers and frames until quit() or the last window closed
+e	gui::App::quit	libgui.man	gui::App::quit	library	Run() returns code (after the events it has)
+e	gui::App::dispatch	libgui.man	gui::App::dispatch	library	The event to its window (run() does it)
+e	gui::App::frames	libgui.man	gui::App::frames	library	Draws the windows that changed (run() does it)
+e	gui::App::add_timer	libgui.man	gui::App::add_timer	library	The handler every ms (or once: repeat false) while run() runs
+e	gui::App::remove_timer	libgui.man	gui::App::remove_timer	library	Stops a timer
+e	gui::App::timer_id	libgui.man	gui::App::timer_id	library	The timer whose handler runs now
+e	gui::App::set_theme_file	libgui.man	gui::App::set_theme_file	library	The program's own theme file on top of Blaze's theme
+e	gui::App::set_theme_fixed	libgui.man	gui::App::set_theme_fixed	library	True
+e	gui::App::set_theme	libgui.man	gui::App::set_theme	library	Draws with Blaze's theme of that name instead of the one Blaze has (then...
+e	gui::App::theme_name	libgui.man	gui::App::theme_name	library	The name of the Blaze theme it draws with ("": the built-in one)
+e	gui::App::theme_file	libgui.man	gui::App::theme_file	library	All the theme's names and values (Blaze's
+e	gui::App::on_theme	libgui.man	gui::App::on_theme	library	The theme changed (Blaze's, or set_theme...)
+e	gui::Timer	libgui.man	gui::Timer	library	An App's timer
+e	gui::Window	libgui.man	gui::Window	library	A window on Blaze with widgets in it
+e	gui::Window::open	libgui.man	gui::Window::open	library	A window on app's Blaze connection
+e	gui::Window::open_offscreen	libgui.man	gui::Window::open_offscreen	library	A window without Blaze, drawn in a surface of its own (TestHost's)
+e	gui::Window::close	libgui.man	gui::Window::close	library	Closes it (the Blaze window goes)
+e	gui::Window::is_open	libgui.man	gui::Window::is_open	library	Is it open?
+e	gui::Window::width	libgui.man	gui::Window::width	library	Its width
+e	gui::Window::height	libgui.man	gui::Window::height	library	Its height
+e	gui::Window::is_active	libgui.man	gui::Window::is_active	library	Blaze's focus
+e	gui::Window::focus_visible	libgui.man	gui::Window::focus_visible	library	Did the keyboard move the focus (Tab)?
+e	gui::Window::blaze	libgui.man	gui::Window::blaze	library	The Blaze window (its id, set_state(), ...)
+e	gui::Window::set_title	libgui.man	gui::Window::set_title	library	Its title
+e	gui::Window::set_menu	libgui.man	gui::Window::set_menu	library	Its menu bar (Blaze's top bar shows it)
+e	gui::Window::set_state	libgui.man	gui::Window::set_state	library	Blaze::WindowStates
+e	gui::Window::frames	libgui.man	gui::Window::frames	library	Frames drawn, and how long the last one took (ms)
+e	gui::Window::last_frame_ms	libgui.man	gui::Window::last_frame_ms	library	How long the last frame took (ms)
+e	gui::Window::surface	libgui.man	gui::Window::surface	library	The surface an offscreen window draws in
+e	gui::Window::set_root	libgui.man	gui::Window::set_root	library	The widget that takes all of the window (the one before is destroyed)
+e	gui::Window::root	libgui.man	gui::Window::root	library	The widget that takes all of it
+e	gui::Window::set_default_button	libgui.man	gui::Window::set_default_button	library	Enter clicks it (when what has the keyboard doesn't take Enter)
+e	gui::Window::set_cancel_button	libgui.man	gui::Window::set_cancel_button	library	The button Esc clicks
+e	gui::Window::default_button	libgui.man	gui::Window::default_button	library	The button Enter clicks (null: none)
+e	gui::Window::on_close	libgui.man	gui::Window::on_close	library	The user asked it to close (its close button, Alt+F4)
+e	gui::Window::on_menu	libgui.man	gui::Window::on_menu	library	An item of its menu (set_menu) was chosen
+e	gui::Window::menu_id	libgui.man	gui::Window::menu_id	library	The id of the menu item on_menu's handler is for
+e	gui::Window::on_key	libgui.man	gui::Window::on_key	library	A key that no widget took (shortcuts)
+e	gui::Window::last_key	libgui.man	gui::Window::last_key	library	The key on_key's handler is for
+e	gui::Window::focused_widget	libgui.man	gui::Window::focused_widget	library	focused_widget
+e	gui::Window::hovered_widget	libgui.man	gui::Window::hovered_widget	library	The widget under the mouse
+e	gui::Window::pressed_widget	libgui.man	gui::Window::pressed_widget	library	The widget that took the press of the mouse button that is down
+e	gui::Window::set_focus	libgui.man	gui::Window::set_focus	library	That widget takes the keyboard (null: none)
+e	gui::Window::focus_next	libgui.man	gui::Window::focus_next	library	The next widget that takes the keyboard (or the one before it)
+e	gui::Window::damage	libgui.man	gui::Window::damage	library	That part of the window is drawn again at the next frame
+e	gui::Window::damage_all	libgui.man	gui::Window::damage_all	library	All of it drawn again at the next frame
+e	gui::Window::request_layout	libgui.man	gui::Window::request_layout	library	Laid out again at the next frame
+e	gui::Window::needs_frame	libgui.man	gui::Window::needs_frame	library	Does the next frame draw something?
+e	gui::Window::frame	libgui.man	gui::Window::frame	library	Lays out and draws what changed (App's loop does it after the events)
+e	gui::Window::handle	libgui.man	gui::Window::handle	library	A Blaze event for this window (App gives them)
+e	gui::Window::find	libgui.man	gui::Window::find	library	The widget under x, y (the deepest; null: none)
+e	gui::Window::animate	libgui.man	gui::Window::animate	library	animate
+e	gui::Window::animating	libgui.man	gui::Window::animating	library	Has it animated widgets?
+e	gui::Window::tick	libgui.man	gui::Window::tick	library	Calls the animated widgets' tick() (App's loop does it, every AnimationMs)
+e	gui::Window::last_tick	libgui.man	gui::Window::last_tick	library	When the animated widgets' tick() was last called
+e	gui::DoubleClickMs	libgui.man	gui::DoubleClickMs	library	How soon a second click is a double click
+e	gui::AnimationMs	libgui.man	gui::AnimationMs	library	How often tick() is called
+e	gui::Handler	libgui.man	gui::Handler	library	A sub to call later, and the target it gets
+e	gui::Handler::set	libgui.man	gui::Handler::set	library	The sub, and its target
+e	gui::Handler::clear	libgui.man	gui::Handler::clear	library	Not set any more
+e	gui::Handler::is_set	libgui.man	gui::Handler::is_set	library	Has it a sub?
+e	gui::Handler::call	libgui.man	gui::Handler::call	library	Calls the sub with its target
+e	gui::TestHost	libgui.man	gui::TestHost	library	A window without Blaze, for tests
+e	gui::TestHost::open	libgui.man	gui::TestHost::open	library	A window of width x height
+e	gui::TestHost::use_theme	libgui.man	gui::TestHost::use_theme	library	The widgets draw with that Blaze theme from now on ("": the built-in one)
+e	gui::TestHost::frame	libgui.man	gui::TestHost::frame	library	Lays out and draws what changed
+e	gui::TestHost::pixel	libgui.man	gui::TestHost::pixel	library	The pixel drawn at x, y (after frame())
+e	gui::TestHost::move	libgui.man	gui::TestHost::move	library	The mouse moved to x, y (buttons: those held, a bit each)
+e	gui::TestHost::press	libgui.man	gui::TestHost::press	library	A button pressed at x, y
+e	gui::TestHost::release	libgui.man	gui::TestHost::release	library	A button released at x, y
+e	gui::TestHost::click	libgui.man	gui::TestHost::click	library	Moved there, pressed and released (clicks a second time in a row soon...
+e	gui::TestHost::drag	libgui.man	gui::TestHost::drag	library	Pressed at x, y, moved to tx, ty in steps, released there
+e	gui::TestHost::wheel	libgui.man	gui::TestHost::wheel	library	The wheel at x, y (steps > 0: up)
+e	gui::TestHost::key	libgui.man	gui::TestHost::key	library	A key pressed (std::data::KeyCodes; modifiers: std::KeyModifiers)
+e	gui::TestHost::type	libgui.man	gui::TestHost::type	library	The characters of text typed (Text events; a '\n': Enter pressed)
+e	gui::TestHost::advance	libgui.man	gui::TestHost::advance	library	The animated widgets' tick(), as if ms had passed
+e	gui::TestHost::resize	libgui.man	gui::TestHost::resize	library	The window as if Blaze made it width x height
+h	libgui	libgui.man	libgui	library	libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
+h	App	libgui.man	app	library	libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
+h	Window	libgui.man	window	library	libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
+h	Handler	libgui.man	handler	library	libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
+h	TestHost	libgui.man	testhost	library	libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme

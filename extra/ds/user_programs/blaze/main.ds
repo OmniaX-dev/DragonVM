@@ -21,6 +21,7 @@
 #import("libstd")
 #import("libgfx")
 #import("libblaze")
+#import("libgui")
 #include(util.ds)
 #include(settings.ds)
 #include(theme.ds)

@@ -40,7 +40,7 @@ namespace blaze {
 	};
 	// From the compositor to a client.
 	const Events: struct {
-		var Welcome: u32 = 101;			// version, the screen's width, height
+		var Welcome: u32 = 101;			// version, the screen's width, height, then the theme's name (a text: since blaze 0.5.0; older ones end there)
 		var Configure: u32 = 102;		// window, width, height, state: the size its buffers should have now
 		var Release: u32 = 103;			// window, slot: the compositor doesn't read that buffer any more
 		var FrameDone: u32 = 104;		// window: its last commit is on the screen (time for the next frame)
@@ -54,6 +54,7 @@ namespace blaze {
 		var Menu: u32 = 112;			// owner, id: the user chose that item
 		var TrayClick: u32 = 113;		// item, button: a click on a tray item without a menu
 		var Launched: u32 = 114;		// id, then the pid of the program started (signed: an error)
+		var Theme: u32 = 115;			// the theme's name (a text): blaze changed to it (since blaze 0.5.0)
 	};
 	const MenuFlags: struct {
 		var Separator: u32 = 1;			// a line between items (no label)

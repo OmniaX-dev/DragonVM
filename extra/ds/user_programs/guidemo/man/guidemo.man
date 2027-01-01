@@ -1,0 +1,29 @@
+name: guidemo
+section: programs
+summary: libgui's widgets in a window, to try them: buttons, check boxes, sliders, text edits, tabs, a canvas, images
+see: libgui, gui-widgets, gui-theme, blaze
+---
+
+# Synopsis
+
+synopsis: guidemo [-t <theme>]
+
+# What it does
+
+A window on [[blaze]] with [[libgui]]'s widgets in it. A toolbar (Reset, Own theme, About), then tabs:
+
+| Tab | |
+|---|---|
+| Buttons | buttons (the default one: Enter; an accent one, a checkable one, a disabled one), check boxes (the first is Mixed while only some of the others are checked), radio buttons |
+| Values | a slider and a progress bar that follows it, an indeterminate progress bar, an upright slider, a list that scrolls |
+| Text | text edits: a name (Enter greets it), a password, one of eight characters at most, one read only, one disabled |
+| Canvas | drawn by the program: a wheel that turns (an App timer), dots where the mouse draws (the right button clears them) |
+| Images | icons by their names, and one fitted three ways |
+
+It draws with Blaze's theme and follows it: pick another in Blaze's logo menu. The toolbar's Own theme (and View > The demo's own theme) puts the demo's theme file on top: `/share/guidemo/demo.theme`, a green accent and rounder, taller controls ([[gui-theme]]). The top bar has its menus: File (Reset, Quit: also Ctrl+Q), View. The status line at the bottom says what happened.
+
+| Option | |
+|---|---|
+| `-t <theme>` | draws with that one of Blaze's themes (dark, light, ...), not the one Blaze has |
+
+Without Blaze it says "no desktop". Its app entry (`/share/apps/guidemo.app`) puts it in the dock and the search ([[blaze-apps]]).

@@ -64,7 +64,8 @@ sub error(var c: ref Client, var request: u32, var window: u32, var code: i32) {
 sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	var kind: u32 = rec.kind;
 	if (kind == blaze::Requests.Hello) {
-		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).end();
+		// (then the theme's name: libgui draws with it; older clients read only the first three)
+		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).text(g_theme_name).end();
 		if (rec.word(0) != blaze::ProtocolVersion)
 			return;					// (it closes: another version)
 		c.pid = rec.signed(1);

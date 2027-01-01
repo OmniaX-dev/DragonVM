@@ -1,0 +1,491 @@
+// libgui (0.1.0) in the running DragonOS: run_tests.sh puts this program in /home/test/gui.drx, and
+// wingsh's config.w runs it. Its theme files (layers, Blaze's themes with the widgets' names), libgfx's
+// areas and rounded shapes, and widgets in a TestHost (a window without Blaze): layouts, the mouse, the
+// keys, the focus, what is drawn again; then how long frames take.
+//     gui          every check, one line each ("ok" or "FAIL"), then "failures: <n>"
+#import("libstd")
+#import("libgfx")
+#import("libgui")
+
+var g_fail: u32 = 0;
+sub check(var ok: bool, var what: string) {
+	if (ok)
+		std::out.print("ok   ").println(what);
+	else {
+		std::out.print("FAIL ").println(what);
+		g_fail++;
+	}
+}
+sub same_rect(var r: const ref gui::Rect, var x: i32, var y: i32, var w: i32, var h: i32) -> bool {
+	return r.x == x and r.y == y and r.w == w and r.h == h;
+}
+
+struct Counter {
+	var n: i32 = 0;
+};
+sub count(var c: ref Counter) { c.n++; }
+
+sub theme_files() {
+	var p: std::String = "/home/test/gui-a.theme";
+	std::fs::write_text(p, "# a comment\naccent: #112233\ncontrol_height: 30\nmy_setting: hello\nnot a line\n\n");
+	var q: std::String = "/home/test/gui-b.theme";
+	std::fs::write_text(q, "accent: #80445566\n");
+	var f: gui::ThemeFile;
+	check(f.load(p) == std::Ok, "ThemeFile::load");
+	var c: u32 = 0;
+	check(f.color("accent", c) and c == 0xFF112233, "a #RRGGBB color is opaque");
+	var s: i32 = 0;
+	check(f.size("control_height", s) and s == 30, "a size");
+	var v: const std::String* = f.value("my_setting");
+	check(v != null and *v == "hello", "a name libgui doesn't know is kept");
+	check(f.problems.size() == 1, "a line without a colon is a problem");
+	check(f.load(q) == std::Ok and f.color("accent", c) and c == 0x80445566, "a second file on top: its value");
+	check(f.size("control_height", s) and s == 30, "... the first's others stay");
+	var missing: std::String = "/home/test/no-such.theme";
+	check(f.load(missing) < 0, "no such file: an error");
+	var t: gui::Theme;
+	t.apply(f);
+	check(t.accent == 0x80445566 and t.control_height == 30, "Theme::apply");
+	check(gui::parse_color("#zz0000", c) == false and gui::parse_color("#123", c) == false, "parse_color refuses what isn't a color");
+	check(gui::is_widget_key("control_hover") and not gui::is_widget_key("bar_color"), "is_widget_key");
+	// Blaze's themes have the widgets' names.
+	var dark: gui::ThemeFile;
+	check(gui::load_theme("dark", dark) == std::Ok and dark.value("control") != null and dark.value("wallpaper_top") != null, "the dark theme: blaze's and the widgets' names");
+	var light: gui::ThemeFile;
+	check(gui::load_theme("light", light) == std::Ok and light.color("field", c) and c == 0xFFFFFFFF, "the light theme");
+	var d: gui::Theme;
+	var defaults: gui::Theme;
+	d.apply(dark);
+	check(d.control == defaults.control and d.text == defaults.text and d.accent == defaults.accent and d.control_height == defaults.control_height,
+		"the built-in theme is the dark one");
+	var names: std::Vector<std::String>;
+	gui::theme_names(names);
+	check(names.find("dark") >= 0 and names.find("light") >= 0, "theme_names");
+	var none: gui::ThemeFile;
+	check(gui::load_theme("no-such-theme", none) == std::FsErrors.NotFound, "no such theme: NotFound");
+	std::fs::remove(p);
+	std::fs::remove(q);
+}
+
+sub painter_areas() {
+	var s: gfx::Surface;
+	s.create(64, 64);
+	var p: gfx::Painter;
+	p.begin(s).clear(0xFF000000);
+	check(p.push_area(10, 10, 20, 20), "push_area");
+	p.fill_rect(0, 0, 100, 100, 0xFFFF0000);
+	check(p.push_area(5, 5, 100, 100), "a nested area");
+	p.fill_rect(0, 0, 3, 3, 0xFF00FF00);
+	p.pop_area();
+	p.pop_area();
+	check(not p.push_area(70, 0, 10, 10), "an area outside the target: false");
+	p.fill_rect(0, 0, 64, 64, 0xFF0000FF);
+	p.pop_area();
+	p.origin(40, 40).fill_rect(0, 0, 4, 4, 0xFFFFFFFF).origin(0, 0);
+	p.fill_round_rect(0, 40, 20, 20, 8, 0xFFFFFF00);
+	p.round_rect(44, 0, 20, 20, 6, 0xFF00FFFF, 2);
+	p.wait();
+	check(s.get_pixel(5, 5) == 0xFF000000 and s.get_pixel(12, 12) == 0xFFFF0000 and s.get_pixel(31, 31) == 0xFF000000, "the area clips, and moves 0, 0");
+	check(s.get_pixel(16, 16) == 0xFF00FF00 and s.get_pixel(19, 19) == 0xFFFF0000, "the nested one moves again");
+	check(s.get_pixel(50, 50) == 0xFF000000, "nothing drawn in an area that can't be seen");
+	check(s.get_pixel(41, 41) == 0xFFFFFFFF and s.get_pixel(45, 45) == 0xFF000000, "origin()");
+	check(s.get_pixel(0, 40) == 0xFF000000 and s.get_pixel(10, 50) == 0xFFFFFF00 and s.get_pixel(10, 40) == 0xFFFFFF00, "fill_round_rect: its corners round");
+	check(s.get_pixel(54, 0) == 0xFF00FFFF and s.get_pixel(54, 10) == 0xFF000000 and s.get_pixel(44, 0) == 0xFF000000, "round_rect: a border only");
+	p.begin(s).clear(0xFF000000);
+	p.push_area(8, 8, 8, 8);
+	p.pop_area();
+	p.fill_rect(0, 0, 4, 4, 0xFFFFFFFF);
+	p.wait();
+	check(s.get_pixel(1, 1) == 0xFFFFFFFF, "pop_area: the clip and origin as before");
+}
+
+sub layouts() {
+	var host: gui::TestHost;
+	check(host.open(200, 150) == std::Ok, "TestHost::open");
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(10);
+	col.set_spacing(5);
+	ref a = col.add(std::new<gui::Spacer>(20));
+	ref b = col.add(std::new<gui::Button>("B"));
+	ref c = col.add(std::new<gui::Spacer>());
+	ref d = col.add(std::new<gui::Button>("D"));
+	d.set_align(gui::Align.End);
+	host.frame();
+	var bh: i32 = gui::theme().control_height;
+	check(same_rect(a.area(), 10, 10, 180, 20), "a column: a fixed size");
+	check(same_rect(b.area(), 10, 35, 180, bh), "... an automatic one, all across (Fill)");
+	check(c.area().y == 40 + bh and c.area().h == 130 - 15 - 20 - 2 * bh, "... a part: the rest");
+	check(d.area().right() == 190 and d.area().w == d.preferred_width() and d.area().bottom() == 140, "... Align.End: its preferred width, at the right");
+	host.resize(300, 200);
+	host.frame();
+	check(c.area().h == 180 - 15 - 20 - 2 * bh and d.area().right() == 290, "a new size: laid out again");
+	// A row: percent, parts, content_align
+	ref row = host.window.set_root(std::new<gui::Box>(gui::Direction.Row));
+	row.set_spacing(0);
+	ref p1 = row.add(std::new<gui::Spacer>());
+	p1.set_width(gui::percent(50));
+	ref p2 = row.add(std::new<gui::Spacer>());
+	p2.set_width(gui::part(1));
+	ref p3 = row.add(std::new<gui::Spacer>());
+	p3.set_width(gui::part(3));
+	host.frame();
+	check(p1.area().w == 150 and p2.area().w == 37 and p3.area().w == 113 and p3.area().x == 187, "a row: percent and parts");
+	ref row2 = host.window.set_root(std::new<gui::Box>(gui::Direction.Row));
+	row2.set_content_align(gui::Align.Center);
+	ref only = row2.add(std::new<gui::Spacer>(100));
+	only.set_align(gui::Align.Center);
+	host.frame();
+	check(same_rect(only.area(), 100, 50, 100, 100), "content_align Center, align Center");
+	// A FreePanel keeps distances to the sides its anchors say.
+	ref free = host.window.set_root(std::new<gui::FreePanel>());
+	ref l = free.put(std::new<gui::Spacer>(), 10, 10, 50, 20);
+	ref r = free.put(std::new<gui::Spacer>(), 240, 170, 50, 20, gui::Anchors.Right | gui::Anchors.Bottom);
+	ref wide = free.put(std::new<gui::Spacer>(), 10, 40, 280, 20, gui::Anchors.Left | gui::Anchors.Right | gui::Anchors.Top);
+	host.frame();
+	host.resize(400, 250);
+	host.frame();
+	check(same_rect(l.area(), 10, 10, 50, 20), "FreePanel: Left and Top stay");
+	check(same_rect(r.area(), 340, 220, 50, 20), "... Right and Bottom keep their distance");
+	check(same_rect(wide.area(), 10, 40, 380, 20), "... Left and Right: it gets wider");
+	// A Panel: the theme's padding
+	ref panel = host.window.set_root(std::new<gui::Panel>());
+	ref inside = panel.add(std::new<gui::Spacer>());
+	host.frame();
+	var pad: i32 = gui::theme().padding;
+	check(same_rect(inside.area(), pad, pad, 400 - 2 * pad, 250 - 2 * pad), "Panel: the theme's padding");
+}
+
+sub buttons() {
+	var host: gui::TestHost;
+	host.open(300, 120);
+	var clicks: Counter;
+	var cancels: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(10);
+	ref ok = col.add(std::new<gui::Button>("OK"));
+	ref cancel = col.add(std::new<gui::Button>("Cancel"));
+	ref off = col.add(std::new<gui::Button>("Off"));
+	ok.on_activate(clicks, count);
+	cancel.on_activate(cancels, count);
+	off.on_activate(clicks, count);
+	off.set_enabled(false);
+	host.window.set_default_button(ok);
+	host.window.set_cancel_button(cancel);
+	host.frame();
+	var cx: i32 = ok.x() + ok.width() / 2;
+	var cy: i32 = ok.y() + ok.height() / 2;
+	host.click(cx, cy);
+	check(clicks.n == 1, "a click on a button: on_activate");
+	check(ok.has_focus(), "... it takes the keyboard");
+	host.press(cx, cy);
+	host.move(cx, cy + 200, 1);
+	host.release(cx, cy + 200);
+	check(clicks.n == 1, "released elsewhere: no click");
+	host.click(off.x() + 5, off.y() + 5);
+	check(clicks.n == 1, "a disabled button: nothing");
+	host.key(std::data::KeyCodes.Tab);
+	check(cancel.has_focus(), "Tab: the next one (the disabled one isn't)");
+	host.key(std::data::KeyCodes.Tab);
+	check(ok.has_focus(), "... around again");
+	host.key(std::data::KeyCodes.Tab, std::KeyModifiers.LeftShift);
+	check(cancel.has_focus(), "Shift+Tab: back");
+	host.key(std::data::KeyCodes.Spacebar);
+	check(cancels.n == 1, "Space: the focused button");
+	// Enter: the default button, unless what has the keyboard takes it.
+	host.window.set_focus(null);
+	host.key(std::data::KeyCodes.Return);
+	check(clicks.n == 2, "Enter: the default button");
+	host.key(std::data::KeyCodes.Escape);
+	check(cancels.n == 2, "Esc: the cancel button");
+	// Drawing: the default button is in the accent color.
+	host.frame();
+	check(host.pixel(ok.x() + 8, ok.y() + ok.height() / 2) == gui::theme().accent, "the default button: the accent");
+	check(host.pixel(cancel.x() + 8, cancel.y() + cancel.height() / 2) == gui::theme().control, "a button: the control color");
+	// What is drawn again: nothing when nothing changed; a label's area when it did.
+	var frames: u32 = host.window.frames();
+	host.frame();
+	check(host.window.frames() == frames and not host.window.needs_frame(), "nothing changed: no frame");
+	ok.set_text("Yes");
+	check(host.window.needs_frame(), "a change: a frame");
+	host.frame();
+	check(host.window.frames() == frames + 1, "... drawn");
+	// A checkable button
+	ok.set_checkable(true);
+	host.click(cx, cy);
+	check(ok.is_checked(), "checkable: it stays down");
+	// Another theme: all of it drawn again, in its colors.
+	host.use_theme("light");
+	check(host.window.needs_frame(), "another theme: a frame");
+	host.frame();
+	check(gui::theme().control == 0xFFFFFFFF and host.pixel(cancel.x() + 8, cancel.y() + cancel.height() / 2) == 0xFFFFFFFF, "... in its colors");
+	host.use_theme("");
+}
+
+sub values() {
+	var host: gui::TestHost;
+	host.open(300, 240);
+	var changes: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref cb = col.add(std::new<gui::CheckBox>("Check"));
+	cb.on_change(changes, count);
+	ref tri = col.add(std::new<gui::CheckBox>("Three"));
+	tri.set_tristate(true);
+	var group: gui::RadioGroup;
+	ref r1 = group.add(col.add(std::new<gui::RadioButton>("One")));
+	ref r2 = group.add(col.add(std::new<gui::RadioButton>("Two")));
+	ref r3 = group.add(col.add(std::new<gui::RadioButton>("Three")));
+	var picks: Counter;
+	group.on_change(picks, count);
+	ref slider = col.add(std::new<gui::Slider>(0, 100, 50));
+	ref bar = col.add(std::new<gui::ProgressBar>());
+	host.frame();
+	host.click(cb.x() + 5, cb.y() + cb.height() / 2);
+	check(cb.is_checked() and changes.n == 1, "CheckBox: a click checks it, on_change");
+	host.key(std::data::KeyCodes.Spacebar);
+	check(not cb.is_checked() and changes.n == 2, "... Space: not any more");
+	tri.toggle();
+	tri.toggle();
+	check(tri.state() == gui::CheckStates.Mixed, "tristate: Checked, then Mixed");
+	tri.toggle();
+	check(tri.state() == gui::CheckStates.Unchecked, "... then Unchecked");
+	host.click(r2.x() + 5, r2.y() + r2.height() / 2);
+	check(group.selected() == 1 and r2.is_selected() and not r1.is_selected() and picks.n == 1, "RadioButton: a click chooses it in its group");
+	host.key(std::data::KeyCodes.DownArrow);
+	check(group.selected() == 2 and r3.has_focus(), "... Down: the next one, with the keyboard");
+	host.key(std::data::KeyCodes.DownArrow);
+	check(group.selected() == 0, "... around");
+	host.window.set_focus(&slider);
+	host.key(std::data::KeyCodes.RightArrow);
+	check(slider.value() == 51, "Slider: Right");
+	host.key(std::data::KeyCodes.PageDown);
+	check(slider.value() == 41, "... Page Down");
+	host.key(std::data::KeyCodes.End);
+	check(slider.value() == 100, "... End");
+	host.click(slider.x() + 7, slider.y() + slider.height() / 2);
+	check(slider.value() == 0, "... a click at its start");
+	host.drag(slider.x() + 7, slider.y() + 5, slider.x() + 7 + (slider.width() - 14) / 4, slider.y() + 5);
+	check(slider.value() == 25, "... dragged a quarter along");
+	bar.set_value(40);
+	host.frame();
+	var inside: u32 = host.pixel(bar.x() + bar.width() / 4, bar.y() + bar.height() / 2);
+	var outside: u32 = host.pixel(bar.x() + bar.width() * 3 / 4, bar.y() + bar.height() / 2);
+	check(inside == gui::theme().progress and outside == gui::theme().track, "ProgressBar: 40 of 100");
+	bar.set_indeterminate(true);
+	host.frame();
+	check(host.window.animating(), "indeterminate: it animates");
+	var before: u32 = host.window.frames();
+	host.advance(300);
+	check(host.window.needs_frame(), "... a tick: drawn again");
+	bar.set_indeterminate(false);
+	host.advance(40);
+	check(not host.window.animating(), "... not any more");
+}
+
+sub text_edit() {
+	var host: gui::TestHost;
+	host.open(240, 60);
+	var changes: Counter;
+	var enters: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref e = col.add(std::new<gui::TextEdit>());
+	e.on_change(changes, count);
+	e.set_placeholder("Name");
+	host.frame();
+	host.click(e.x() + 10, e.y() + 5);
+	check(e.has_focus() and host.window.animating(), "TextEdit: a click gives it the keyboard (the caret blinks)");
+	host.type("hello world");
+	check(e.text() == "hello world" and e.caret() == 11, "typed");
+	check(changes.n == 11, "... on_change for each");
+	host.key(std::data::KeyCodes.LeftArrow, std::KeyModifiers.LeftCtrl);
+	check(e.caret() == 6, "Ctrl+Left: the word's start");
+	host.key(std::data::KeyCodes.Backspace, std::KeyModifiers.LeftCtrl);
+	check(e.text() == "world" and e.caret() == 0, "Ctrl+Backspace: the word before");
+	host.key(std::data::KeyCodes.LowerCase_z, std::KeyModifiers.LeftCtrl);
+	check(e.text() == "hello world", "Ctrl+Z: undone");
+	host.key(std::data::KeyCodes.LowerCase_z, std::KeyModifiers.LeftCtrl);
+	check(e.text().empty(), "... the typing was one step");
+	host.key(std::data::KeyCodes.LowerCase_y, std::KeyModifiers.LeftCtrl);
+	check(e.text() == "hello world", "Ctrl+Y: redone");
+	host.key(std::data::KeyCodes.End);
+	host.key(std::data::KeyCodes.Home, std::KeyModifiers.LeftShift);
+	check(e.selection_start() == 0 and e.selection_end() == 11, "Shift+Home: selected");
+	host.type("x");
+	check(e.text() == "x", "typing replaces the selection");
+	e.set_text("one two three");
+	check(not e.can_undo() and e.caret() == 13, "set_text: the undo forgets");
+	var wx: i32 = e.x() + 6 + cast<i32>(gui::font().width("one t"));
+	host.click(wx, e.y() + 10);
+	host.click(wx, e.y() + 10);
+	check(e.selected_text() == "two", "a double click: the word");
+	host.click(wx, e.y() + 10);
+	check(e.selected_text() == "one two three", "a triple click: all of it");
+	host.click(e.x() + 6, e.y() + 10);
+	check(e.caret() == 0 and not e.has_selection(), "a click at its start: the caret there");
+	e.set_max_length(15);
+	host.key(std::data::KeyCodes.End);
+	host.type("456789");
+	check(e.text() == "one two three45", "the max length");
+	// Long text scrolls: the caret stays in it (what is left of it isn't drawn).
+	e.set_max_length(0);
+	e.set_text("a very long line of text that goes on and on, much wider than the edit is");
+	host.frame();
+	check(host.window.frames() > 0, "a long text drawn");
+	// Enter: on_activate; without a handler, the window's.
+	e.on_activate(enters, count);
+	host.key(std::data::KeyCodes.Return);
+	check(enters.n == 1, "Enter: on_activate");
+	e.set_password(true);
+	e.set_text("secret");
+	e.select_all();
+	e.copy();
+	var clip: std::String;
+	std::clipboard::get(clip);
+	check(clip != "secret", "a password can't be copied");
+	e.set_read_only(true);
+	host.type("zz");
+	check(e.text() == "secret", "read only: typing changes nothing");
+}
+
+sub scrolling() {
+	var host: gui::TestHost;
+	host.open(200, 100);
+	ref sp = host.window.set_root(std::new<gui::ScrollPanel>());
+	ref list = sp.set_content(std::new<gui::Box>(gui::Direction.Column));
+	list.set_spacing(0);
+	var last: gui::Button* = null;
+	for (var i: i32 = 0; i < 20; i++) {
+		var s: std::String = "Item ";
+		s.add(i);
+		last = &list.add(std::new<gui::Button>(s));
+	}
+	host.frame();
+	var h: i32 = gui::theme().control_height;
+	var bar: i32 = gui::theme().scroll_bar_width;
+	check(list.height() == 20 * h and list.width() == 200 - bar, "ScrollPanel: the content's height, the bar's room");
+	host.wheel(50, 50, -1);
+	check(sp.scroll_y() == 40 and list.y() == -40, "the wheel scrolls it");
+	sp.scroll_to(0, 100000);
+	check(sp.scroll_y() == 20 * h - 100, "scroll_to: as far as it goes");
+	sp.scroll_to(0, 0);
+	host.window.set_focus(last);
+	check(sp.scroll_y() == 20 * h - 100 and last->area().bottom() == 100, "a widget that takes the keyboard is seen (reveal)");
+	// The mouse on something scrolled
+	var clicks: Counter;
+	last->on_activate(clicks, count);
+	host.frame();
+	host.click(50, 100 - h / 2);
+	check(clicks.n == 1, "a click on what scrolled there");
+	// Its bar: dragged to the top
+	host.drag(200 - bar / 2, 95, 200 - bar / 2, -100);
+	check(sp.scroll_y() == 0, "the bar dragged up: at the top");
+}
+
+sub tabs() {
+	var host: gui::TestHost;
+	host.open(300, 150);
+	var changes: Counter;
+	ref tp = host.window.set_root(std::new<gui::TabPanel>());
+	ref one = tp.add_tab("One", std::new<gui::Button>("first"));
+	ref two = tp.add_tab("Two", std::new<gui::Button>("second"));
+	tp.add_tab("Three", std::new<gui::Label>("third"));
+	tp.on_change(changes, count);
+	host.frame();
+	check(tp.selected() == 0 and one.is_shown() and one.area().y > 0, "TabPanel: the first tab");
+	var tab2: i32 = 4 + cast<i32>(gui::font().width("One")) + 24 + 2 + 10;
+	host.click(tab2, 10);
+	check(tp.selected() == 1 and changes.n == 1, "a click on a tab");
+	host.frame();
+	host.click(two.x() + 10, two.y() + 5);
+	host.key(std::data::KeyCodes.Tab, std::KeyModifiers.LeftCtrl);
+	check(tp.selected() == 2, "Ctrl+Tab (from a page's widget)");
+	check(tp.has_focus(), "the page's widget hidden: the tabs have the keyboard");
+	host.frame();
+	host.click(150, 100);                                       // the Label: it doesn't take the keyboard
+	host.key(std::data::KeyCodes.Tab, std::KeyModifiers.LeftCtrl);
+	check(tp.selected() == 0, "Ctrl+Tab on a page where nothing takes the keyboard");
+	host.key(std::data::KeyCodes.LeftArrow);
+	check(tp.selected() == 0, "Left at the first tab");
+	host.key(std::data::KeyCodes.RightArrow);
+	check(tp.selected() == 1, "Right: the next tab (the tabs have the keyboard)");
+	host.frame();
+	host.wheel(150, 100, -1);
+	check(tp.selected() == 1, "the wheel over a page doesn't change the tab");
+	host.wheel(tab2, 10, -1);
+	check(tp.selected() == 2, "the wheel over the tabs does");
+	host.window.set_focus(&one);
+	check(not one.has_focus(), "a page not seen can't take the keyboard");
+	tp.set_closable(true);
+	tp.close_tab(0);
+	check(tp.count() == 2 and tp.title(0) == "Two" and tp.selected() == 1, "close_tab (without a handler: it goes)");
+}
+
+sub toolbar() {
+	var host: gui::TestHost;
+	host.open(300, 80);
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref bar = col.add(std::new<gui::ToolBar>());
+	ref b1 = bar.add_button(1, "New", "");
+	bar.add_separator();
+	ref b2 = bar.add_button(2, "Open", "");
+	var c: Counter;
+	bar.on_click(c, count);
+	host.frame();
+	host.click(b2.x() + 5, b2.y() + 5);
+	check(c.n == 1 and bar.clicked_id() == 2, "ToolBar: on_click, clicked_id");
+	check(not b1.can_focus(), "... its buttons don't take the keyboard");
+	// Image: an icon by its name, shared.
+	ref img = col.add(std::new<gui::Image>("terminal"));
+	check(img.surface() != null and img.preferred_width() == 48, "Image: an icon by its name");
+	check(gui::cached_image("terminal") == img.surface(), "... read once");
+	check(gui::cached_image("no-such-icon") == null, "... no such icon: null");
+}
+
+// How long frames take (printed; not checked).
+sub timing() {
+	var host: gui::TestHost;
+	host.open(480, 320);
+	ref col = host.window.set_root(std::new<gui::Panel>());
+	ref row = col.add(std::new<gui::Box>(gui::Direction.Row));
+	for (var i: i32 = 0; i < 4; i++)
+		row.add(std::new<gui::Button>("Button"));
+	for (var i: i32 = 0; i < 4; i++)
+		col.add(std::new<gui::CheckBox>("A check box"));
+	ref e = col.add(std::new<gui::TextEdit>("Some text"));
+	col.add(std::new<gui::Slider>(0, 100, 30));
+	col.add(std::new<gui::ProgressBar>()).set_value(60);
+	var start: u32 = std::time::millis();
+	host.frame();
+	var first: u32 = std::time::millis() - start;
+	start = std::time::millis();
+	for (var i: i32 = 0; i < 10; i++) {
+		host.window.damage_all();
+		host.frame();
+	}
+	var full: u32 = (std::time::millis() - start) / 10;
+	host.click(e.x() + 10, e.y() + 5);
+	host.frame();
+	start = std::time::millis();
+	for (var i: i32 = 0; i < 10; i++) {
+		host.type("x");
+		host.frame();
+	}
+	var typed: u32 = (std::time::millis() - start) / 10;
+	std::out.print("time: the first frame (layout) ").print(first).print(" ms, a whole frame ").print(full)
+		.print(" ms, a character typed ").print(typed).println(" ms");
+	check(true, "timing");
+}
+
+sub main() -> i32 {
+	theme_files();
+	painter_areas();
+	layouts();
+	buttons();
+	values();
+	text_edit();
+	scrolling();
+	tabs();
+	toolbar();
+	timing();
+	std::out.print("failures: ").print(g_fail).println("");
+	return g_fail == 0 ? 0 : 1;
+}

@@ -1,0 +1,30 @@
+// Handlers: a sub to call later, and what to call it with.
+#import("libstd")
+
+namespace gui {
+	// Set with a sub that takes a reference, one that takes a pointer, or a method:
+	// button.on_click(game, Game::restart). What happened is asked of the widget in the sub (its
+	// value(), the toolbar's clicked_id(), ...).
+	struct Handler {
+		priv var m_run: sub(void*) = null;
+		priv var m_target: void* = null;
+
+		template(T) { sub set(var target: ref T, var handler: sub(ref T)) {
+			this->m_target = cast<void*>(&target);
+			this->m_run = cast<sub(void*)>(handler);
+		} }
+		template(T) { sub set(var target: ref T, var handler: sub(T*)) {
+			this->m_target = cast<void*>(&target);
+			this->m_run = cast<sub(void*)>(handler);
+		} }
+		sub clear() {
+			this->m_run = null;
+			this->m_target = null;
+		}
+		readonly inline sub is_set() -> bool { return this->m_run != null; }
+		readonly sub call() {
+			if (this->m_run != null)
+				this->m_run(this->m_target);
+		}
+	};
+}

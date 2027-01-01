@@ -75,6 +75,66 @@ Within the target. `no_clip`: all of it.
 
 See [[gfx::Painter::clip]].
 
+@ gfx::Painter::clip_x: The clip's x on the target
+
+```ds
+readonly sub clip_x() -> i32
+readonly sub clip_y() -> i32
+readonly sub clip_w() -> i32
+readonly sub clip_h() -> i32
+```
+
+A width of 0: all of the target (no clip). Since libgfx 0.6.0.
+
+@ gfx::Painter::clip_y: The clip's y on the target
+
+See [[gfx::Painter::clip_x]].
+
+@ gfx::Painter::clip_w: The clip's width (0: all of the target)
+
+See [[gfx::Painter::clip_x]].
+
+@ gfx::Painter::clip_h: The clip's height
+
+See [[gfx::Painter::clip_x]].
+
+@ gfx::Painter::origin: Where 0, 0 is on the target
+
+```ds
+sub origin(var x: i32, var y: i32) -> ref Painter
+readonly sub origin_x() -> i32
+readonly sub origin_y() -> i32
+```
+
+What is drawn after it is moved by x, y: the shapes, the copies' destinations (copy_rect's source too), text and grids. Not `clip()`, which stays on the target, nor the batches (fill_rects, blits, triangles), whose coordinates are their own. `begin()` puts it back at the target's corner. Since libgfx 0.6.0.
+
+@ gfx::Painter::origin_x: The origin's x
+
+See [[gfx::Painter::origin]].
+
+@ gfx::Painter::origin_y: The origin's y
+
+See [[gfx::Painter::origin]].
+
+@ gfx::Painter::push_area: Draws in a part of what is drawn in now
+
+```ds
+sub push_area(var x: i32, var y: i32, var w: i32, var h: i32) -> bool
+sub pop_area() -> ref Painter
+```
+
+x, y, w x h from the origin becomes where things are drawn: the origin moves to its corner, and the clip is what it shares with the clip there was. false: none of it can be seen (what is drawn until `pop_area()` is dropped). Each `push_area` has its `pop_area`, which puts the origin and the clip back: they nest, as widgets in widgets do (libgui draws each widget so: [[libgui]]). Since libgfx 0.6.0.
+
+```ds
+if (p.push_area(20, 20, 100, 40))               // a button's place
+    p.fill_rect(0, 0, 100, 40, back).text(font, 8, 10, "OK", fore);
+p.pop_area();
+```
+
+@ gfx::Painter::pop_area: Back to the area before push_area
+
+See [[gfx::Painter::push_area]].
+
 @ gfx::Painter::font: text()'s font
 
 ```ds
@@ -177,6 +237,29 @@ See [[gfx::Painter::fill_ellipse]].
 @ gfx::Painter::fill_circle: A filled circle
 
 See [[gfx::Painter::fill_ellipse]].
+
+@ gfx::Painter::fill_round_rect: A rectangle with rounded corners
+
+```ds
+sub fill_round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) -> ref Painter
+sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32, var thickness: i32 = 1) -> ref Painter
+sub round_frame(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var border: u32, var fill: u32, var thickness: i32 = 1) -> ref Painter
+sub round_shadow(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var size: i32, var color: u32) -> ref Painter
+```
+
+The corners' radius is r (smaller for a small rectangle). Every pixel is drawn once, so with `blend(true)` a color with alpha is even; each corner is drawn in a clip of its own within the clip there is, which is put back. `round_rect`: the border only, thickness pixels inside it. `round_frame`: fill inside a border (a color whose alpha is 0 isn't drawn; one with alpha is blended). `round_shadow`: a soft shadow under the rectangle, size pixels of layers around it that together are color (its alpha: the darkest), a little lower (size / 2), blended. Since libgfx 0.6.0.
+
+@ gfx::Painter::round_rect: A rounded rectangle's border
+
+See [[gfx::Painter::fill_round_rect]].
+
+@ gfx::Painter::round_frame: A rounded rectangle, filled, with a border
+
+See [[gfx::Painter::fill_round_rect]].
+
+@ gfx::Painter::round_shadow: A soft shadow under a rounded rectangle
+
+See [[gfx::Painter::fill_round_rect]].
 
 @ gfx::Painter::fill_triangle: A filled triangle
 

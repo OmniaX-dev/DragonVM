@@ -1,0 +1,287 @@
+// Widget: what everything in a window is. A new kind of widget extends it and says how it draws itself
+// (draw: 0, 0 is its corner, width() x height() its size), how much room it would like, and what it does
+// with the keys and the mouse:
+//
+//     class Lamp ex gui::Widget {
+//         var on: bool = false;
+//         override sub draw(var p: ref gfx::Painter, var t: const ref gui::Theme) {
+//             p.fill_circle(this->width() / 2, this->height() / 2, 8, this->on ? t.accent : t.track);
+//         }
+//         override sub preferred_width() -> i32 { return 24; }
+//         override sub preferred_height() -> i32 { return 24; }
+//         override sub on_mouse(var e: const ref gui::MouseEvent) -> bool {
+//             if (e.kind != gui::MouseKinds.Pressed)
+//                 return false;
+//             this->on = not this->on;
+//             this->invalidate();                 // draw it again
+//             return true;                        // the event was for it
+//         }
+//     }
+#include(geometry.ds)
+#include(handler.ds)
+#include(theme.ds)
+
+namespace gui {
+	enum MouseKinds: u8 {
+		Pressed,
+		Released,		// (to the widget that took the press, wherever the mouse is now)
+		Dragged,		// moved with a button down: to that widget too
+		Moved,			// over the widget, no button down
+		Wheel			// (to the widget under the mouse, then its parents until one takes it)
+	};
+	struct MouseEvent {
+		var kind: MouseKinds;
+		var button: u32;			// Pressed, Released: std::MouseButtons
+		var x: i32;					// in the widget: 0, 0 is its corner
+		var y: i32;
+		var clicks: u32;			// Pressed: 1, 2 for a double click, 3 for a triple one
+		var steps: i32;				// Wheel: > 0 up
+		var modifiers: u32;			// std::KeyModifiers
+		readonly inline sub has(var modifiers: u32) -> bool { return (this->modifiers & modifiers) != 0; }
+	};
+	struct KeyEvent {
+		var code: u32;				// std::data::KeyCodes
+		var modifiers: u32;			// std::KeyModifiers
+		readonly inline sub has(var modifiers: u32) -> bool { return (this->modifiers & modifiers) != 0; }
+		readonly inline sub ctrl() -> bool { return this->has(std::KeyModifiers.Ctrl); }
+		readonly inline sub shift() -> bool { return this->has(std::KeyModifiers.Shift); }
+		readonly inline sub alt() -> bool { return this->has(std::KeyModifiers.Alt); }
+		// Ctrl and a letter ('a'), with or without Shift.
+		readonly inline sub is_ctrl(var letter: u32) -> bool { return this->ctrl() and (this->code == letter or this->code == letter - 32); }
+		readonly inline sub is_enter() -> bool { return this->code == std::data::KeyCodes.Return or this->code == std::data::KeyCodes.KeyPadEnter; }
+	};
+
+	// FreePanel: which of its sides a widget keeps its distance to when the panel changes size (Left and
+	// Right: it gets wider with it).
+	const Anchors: struct {
+		var Left: u32 = 1;
+		var Top: u32 = 2;
+		var Right: u32 = 4;
+		var Bottom: u32 = 8;
+		var All: u32 = 15;
+	};
+
+	abstract class Widget friend Window, Box, FreePanel, App, TestHost, ScrollPanel, TabPanel {
+		prot var m_parent: Widget* = null;
+		prot var m_host: Window* = null;				// (the root's: its window)
+		prot var m_area: Rect;							// in the window
+		prot var m_width: Size;
+		prot var m_height: Size;
+		prot var m_align: Align = Align.Fill;
+		prot var m_place: Rect;							// in a FreePanel
+		prot var m_anchors: u32 = 3;					// (Left | Top)
+		prot var m_visible: bool = true;
+		prot var m_enabled: bool = true;
+		prot var m_tooltip: std::String;
+		prot var m_on_change: Handler;
+		prot var m_on_activate: Handler;
+
+		sub del() {
+			var w: Window* = this->window();
+			if (w != null)
+				w->forget(this);
+		}
+
+		// ---- What a new kind of widget says ----
+		// Draws it: the painter's 0, 0 is its corner, and what is drawn outside it isn't seen.
+		virt sub draw(var p: ref gfx::Painter, var t: const ref Theme) { }
+		// The size it would like: an automatic Size's.
+		virt sub preferred_width() -> i32 { return 0; }
+		virt sub preferred_height() -> i32 { return 0; }
+		virt sub can_focus() -> bool { return false; }
+		// A key was pressed while it had the keyboard (or something in it had, and didn't take it).
+		// true: the key was for it.
+		virt sub on_key(var e: const ref KeyEvent) -> bool { return false; }
+		// A character was typed while it had the keyboard.
+		virt sub on_text(var c: u32) -> bool { return false; }
+		virt sub on_mouse(var e: const ref MouseEvent) -> bool { return false; }
+		// It got the keyboard, or lost it.
+		virt sub on_focus(var focused: bool) { this->invalidate(); }
+		// The mouse came over it, or went.
+		virt sub on_hover(var hovered: bool) { }
+		// The theme changed (the sizes, the fonts: its preferred size may be another).
+		virt sub on_theme() { }
+		// While animate(true): called about 25 times a second. false: it stops.
+		virt sub tick(var now: u32) -> bool { return false; }
+		// Its area has changed: it puts what is in it.
+		virt sub layout() { }
+		virt sub child_count() -> u32 { return 0; }
+		virt sub child(var i: u32) -> Widget* { return null; }
+		// Makes that part of the window seen (a ScrollPanel scrolls).
+		virt sub reveal(var area: const ref Rect) { if (m_parent != null) m_parent->reveal(area); }
+		// Is x, y (in it) part of it, for the mouse?
+		virt sub hit(var x: i32, var y: i32) -> bool { return true; }
+
+		// ---- Size and place ----
+		sub set_width(var width: Size) { m_width = width; this->request_layout(); }
+		sub set_height(var height: Size) { m_height = height; this->request_layout(); }
+		sub set_size(var width: Size, var height: Size) { m_width = width; m_height = height; this->request_layout(); }
+		readonly inline sub width_size() -> Size { return m_width; }
+		readonly inline sub height_size() -> Size { return m_height; }
+		// Across its Box: Fill (all of it, the default), Start, Center, End.
+		sub set_align(var align: Align) { m_align = align; this->request_layout(); }
+		readonly inline sub align() -> Align { return m_align; }
+		// In a FreePanel: where it is (a width or height of 0: its preferred one), and the sides it
+		// keeps to.
+		sub place(var x: i32, var y: i32, var width: i32 = 0, var height: i32 = 0, var anchors: u32 = 3) {
+			m_place = Rect.new(x, y, width, height);
+			m_anchors = anchors;
+			this->request_layout();
+		}
+		readonly inline sub area() -> const ref Rect { return m_area; }		// (in the window)
+		readonly inline sub x() -> i32 { return m_area.x; }
+		readonly inline sub y() -> i32 { return m_area.y; }
+		readonly inline sub width() -> i32 { return m_area.w; }
+		readonly inline sub height() -> i32 { return m_area.h; }
+		// Its place in the window (layouts do it; then layout()).
+		sub set_area(var area: const ref Rect) {
+			var same: bool = m_area.same_as(area);
+			m_area = area;
+			if (not same)
+				this->invalidate();
+			this->layout();
+		}
+		// Moves it and all that is in it by dx, dy (a ScrollPanel's scrolling).
+		sub move_by(var dx: i32, var dy: i32) {
+			m_area.x += dx;
+			m_area.y += dy;
+			for (var i: u32 = 0; i < this->child_count(); i++)
+				this->child(i)->move_by(dx, dy);
+		}
+
+		// ---- State ----
+		sub set_visible(var visible: bool) {
+			if (visible == m_visible)
+				return;
+			m_visible = visible;
+			this->request_layout();
+		}
+		readonly inline sub is_visible() -> bool { return m_visible; }
+		// It and its parents are visible.
+		readonly sub is_shown() -> bool {
+			for (var w: const Widget* = this; w != null; w = w->m_parent) {
+				if (not w->m_visible)
+					return false;
+			}
+			return true;
+		}
+		sub set_enabled(var enabled: bool) {
+			if (enabled == m_enabled)
+				return;
+			m_enabled = enabled;
+			if (not enabled) {
+				var w: Window* = this->window();
+				if (w != null)
+					w->disabled(this);
+			}
+			this->invalidate();
+		}
+		// It and its parents are enabled.
+		readonly sub is_enabled() -> bool {
+			for (var w: const Widget* = this; w != null; w = w->m_parent) {
+				if (not w->m_enabled)
+					return false;
+			}
+			return true;
+		}
+		sub set_tooltip(var text: const ref std::String) { m_tooltip = text; }
+		readonly inline sub tooltip() -> const ref std::String { return m_tooltip; }
+		readonly inline sub parent() -> Widget* { return m_parent; }
+		// The window it is in (null: none yet).
+		readonly sub window() -> Window* {
+			var w: const Widget* = this;
+			while (w->m_parent != null)
+				w = w->m_parent;
+			return w->m_host;
+		}
+		readonly sub has_focus() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->focused_widget() == this;
+		}
+		// It has the keyboard, in the active window, and the keyboard moved it there (Tab): a ring
+		// around it says so.
+		readonly sub shows_focus() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->focused_widget() == this and w->is_active() and w->focus_visible();
+		}
+		readonly sub is_hovered() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->hovered_widget() == this;
+		}
+		// It took a press of the mouse that is still down.
+		readonly sub is_pressed() -> bool {
+			var w: Window* = this->window();
+			return w != null and w->pressed_widget() == this;
+		}
+		// It, or something in it, has the keyboard.
+		readonly sub contains_focus() -> bool {
+			var w: Window* = this->window();
+			if (w == null)
+				return false;
+			for (var f: const Widget* = w->focused_widget(); f != null; f = f->m_parent) {
+				if (f == this)
+					return true;
+			}
+			return false;
+		}
+		// Takes the keyboard.
+		sub focus() {
+			var w: Window* = this->window();
+			if (w != null)
+				w->set_focus(this);
+		}
+		// tick() about 25 times a second, or not any more.
+		sub animate(var on: bool) {
+			var w: Window* = this->window();
+			if (w != null)
+				w->animate(this, on);
+		}
+
+		// Draw it again.
+		sub invalidate() {
+			var w: Window* = this->window();
+			if (w != null)
+				w->damage(m_area);
+		}
+		// Sizes have changed: everything finds its place again, and is drawn.
+		sub request_layout() {
+			var w: Window* = this->window();
+			if (w != null)
+				w->request_layout();
+		}
+		// What it shows has changed: drawn again, put again when its preferred size is another.
+		sub content_changed() {
+			if (m_width.kind == SizeKinds.Automatic or m_height.kind == SizeKinds.Automatic)
+				this->request_layout();
+			this->invalidate();
+		}
+
+		// ---- Handlers: the sub gets target ----
+		// Its value has changed (by the user, or set_...).
+		template(T) { sub on_change(var target: ref T, var handler: sub(ref T)) { m_on_change.set(target, handler); } }
+		template(T) { sub on_change(var target: ref T, var handler: sub(T*)) { m_on_change.set(target, handler); } }
+		// It was used: a button clicked, Enter in a TextEdit.
+		template(T) { sub on_activate(var target: ref T, var handler: sub(ref T)) { m_on_activate.set(target, handler); } }
+		template(T) { sub on_activate(var target: ref T, var handler: sub(T*)) { m_on_activate.set(target, handler); } }
+
+		// ---- For the widgets ----
+		// Where a child goes, for a layout: its parent (an Fill/Start/Center/End of what is there across).
+		prot sub adopt(var child: Widget*) {
+			child->m_parent = this;
+			this->request_layout();
+		}
+		prot sub changed() { m_on_change.call(); }
+		prot sub activated() { m_on_activate.call(); }
+	};
+
+	namespace __internal {
+		// The text color for a widget: disabled, or normal.
+		inline sub text_color(var w: const ref Widget, var t: const ref Theme) -> u32 { return w.is_enabled() ? t.text : t.disabled_text; }
+		// The ring around what has the keyboard: 2 pixels inside x, y, w x h (drawn last, over it).
+		sub focus_ring(var p: ref gfx::Painter, var t: const ref Theme, var x: i32, var y: i32, var w: i32, var h: i32, var radius: i32) {
+			p.blend(true).round_rect(x, y, w, h, radius, t.focus_ring, 2).blend(false);
+		}
+		// text's baseline top, centered in h.
+		inline sub text_top(var h: i32) -> i32 { return (h - cast<i32>(font().line_height())) / 2; }
+	}
+}

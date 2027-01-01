@@ -132,6 +132,14 @@ readonly inline sub screen_height() -> u32
 
 See [[blaze::Connection::screen_width]].
 
+@ blaze::Connection::theme_name: The theme Blaze draws with
+
+```ds
+readonly sub theme_name() -> const ref std::String
+```
+
+The name of its file (`/share/blaze/themes/<name>.theme`, [[blaze-theme]]), as the Welcome said it and `Theme` events since: a `Theme` event says Blaze changed it. "": a Blaze before 0.5.0. libgui draws with that theme ([[gui-theme]]). Since libblaze 0.3.0.
+
 # Windows
 
 @ blaze::Window: A window on the desktop
@@ -272,6 +280,7 @@ struct Event {
 | `Error` (9) | the compositor refused a request: `code` (the error), `input` (the request) |
 | `Menu` (10) | an item of a menu was chosen: `code` its id; the window's menu bar (`window`), or a tray item's menu (`tray`) |
 | `TrayClick` (11) | a tray item without a menu was clicked: `tray`, `code` the button |
+| `Theme` (12) | Blaze changed its theme: [[blaze::Connection::theme_name]] says to which (libblaze 0.3.0, Blaze 0.5.0) |
 
 @ blaze::Event::has: Its modifiers, buttons and keys
 

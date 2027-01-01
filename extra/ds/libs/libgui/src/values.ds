@@ -1,0 +1,466 @@
+// Values: CheckBox, RadioButton (in a RadioGroup), Slider, ProgressBar.
+#include(basic.ds)
+
+namespace gui {
+	enum CheckStates: u8 { Unchecked, Checked, Mixed };
+
+	// A box with a check and a text: a click (or Space) checks it or not. Tristate: Mixed (some of
+	// several things) is one of its states too, in turn.
+	class CheckBox ex Widget {
+		prot var m_text: std::String;
+		prot var m_state: CheckStates = CheckStates.Unchecked;
+		prot var m_tristate: bool = false;
+		prot var m_armed: bool = false;
+
+		sub new() { }
+		sub new(var text: const ref std::String, var checked: bool = false) {
+			m_text = text;
+			m_state = checked ? CheckStates.Checked : CheckStates.Unchecked;
+		}
+		sub set_text(var text: const ref std::String) { m_text = text; this->content_changed(); }
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		readonly inline sub is_checked() -> bool { return m_state == CheckStates.Checked; }
+		readonly inline sub state() -> CheckStates { return m_state; }
+		sub set_checked(var checked: bool) { this->set_state(checked ? CheckStates.Checked : CheckStates.Unchecked); }
+		sub set_state(var state: CheckStates) {
+			if (state == m_state)
+				return;
+			m_state = state;
+			this->invalidate();
+			this->changed();
+		}
+		// Clicks go Unchecked, Checked, Mixed (else: Mixed becomes Checked, then as usual).
+		sub set_tristate(var tristate: bool) { m_tristate = tristate; }
+		sub toggle() {
+			if (m_state == CheckStates.Unchecked) this->set_state(CheckStates.Checked);
+			else if (m_state == CheckStates.Checked) this->set_state(m_tristate ? CheckStates.Mixed : CheckStates.Unchecked);
+			else this->set_state(CheckStates.Unchecked);
+			this->activated();
+		}
+
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 {
+			ref t = theme();
+			return t.check_size + (m_text.empty() ? 0 : 8 + cast<i32>(font().width(m_text))) + 4;
+		}
+		override sub preferred_height() -> i32 { return std::math::max(theme().check_size + 4, cast<i32>(font().line_height()) + 4); }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var s: i32 = t.check_size;
+			var y: i32 = (m_area.h - s) / 2;
+			var enabled: bool = this->is_enabled();
+			var on: bool = m_state != CheckStates.Unchecked;
+			var hover: bool = enabled and (this->is_hovered() or m_armed);
+			var r: i32 = std::math::max(s / 4, 2);
+			if (on and enabled)
+				p.round_frame(2, y, s, s, r, 0, hover ? __internal::shade(t.accent, 16) : t.accent);
+			else
+				p.round_frame(2, y, s, s, r, t.control_border, hover ? t.control_hover : t.field);
+			var mark: u32 = enabled ? t.accent_text : t.disabled_text;
+			if (m_state == CheckStates.Checked) {
+				// A check: two strokes, 2 pixels thick.
+				var x0: i32 = 2 + s * 22 / 100;
+				var ym: i32 = y + s * 52 / 100;
+				var x1: i32 = 2 + s * 42 / 100;
+				var y1: i32 = y + s * 72 / 100;
+				var x2: i32 = 2 + s * 78 / 100;
+				var y2: i32 = y + s * 30 / 100;
+				for (var k: i32 = 0; k < 2; k++) {
+					p.line(x0, ym + k, x1, y1 + k, mark);
+					p.line(x1, y1 + k, x2, y2 + k, mark);
+				}
+			}
+			else if (m_state == CheckStates.Mixed)
+				p.fill_rect(2 + s / 4, y + s / 2 - 1, s - s / 2, 2, mark);
+			if (not m_text.empty())
+				p.text(font(), 2 + s + 8, __internal::text_top(m_area.h), m_text, __internal::text_color(*this, t));
+			if (this->shows_focus())
+				__internal::focus_ring(p, t, 0, y - 2, s + 4, s + 4, r + 2);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				m_armed = true;
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged)
+				return true;
+			if (e.kind == MouseKinds.Released) {
+				var inside: bool = e.x >= 0 and e.y >= 0 and e.x < m_area.w and e.y < m_area.h;
+				m_armed = false;
+				if (inside)
+					this->toggle();
+				this->invalidate();
+				return true;
+			}
+			return false;
+		}
+		override sub on_hover(var hovered: bool) { this->invalidate(); }
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			if (e.code != std::data::KeyCodes.Spacebar)
+				return false;
+			this->toggle();
+			return true;
+		}
+	};
+
+	// Radio buttons: one of a group is chosen. The group is the program's; each button is added to it.
+	//
+	//     var sizes: gui::RadioGroup;                 (it must stay while its buttons are there)
+	//     sizes.add(col.add(std::new<gui::RadioButton>("Small")));
+	//     sizes.add(col.add(std::new<gui::RadioButton>("Large")));
+	//     sizes.select(0);
+	//     sizes.on_change(app, App::size_changed);    // sizes.selected(): which
+	class RadioGroup {
+		priv var m_buttons: std::Vector<RadioButton*>;
+		priv var m_selected: i32 = -1;
+		priv var m_on_change: Handler;
+
+		sub new() { }
+		sub del() {
+			for (var i: u32 = 0; i < m_buttons.size(); i++)
+				m_buttons[i]->m_group = null;
+		}
+		// The button is one of the group's (the next index). Given back.
+		sub add(var button: ref RadioButton) -> ref RadioButton {
+			button.m_group = this;
+			m_buttons.push(&button);
+			if (button.m_selected)
+				this->select(cast<i32>(m_buttons.size()) - 1);
+			return button;
+		}
+		readonly inline sub count() -> u32 { return m_buttons.size(); }
+		readonly inline sub selected() -> i32 { return m_selected; }
+		inline sub button(var index: u32) -> ref RadioButton { return *m_buttons[index]; }
+		// That one chosen (-1: none).
+		sub select(var index: i32) {
+			if (index >= cast<i32>(m_buttons.size()))
+				return;
+			var changed: bool = index != m_selected;
+			m_selected = index;
+			for (var i: u32 = 0; i < m_buttons.size(); i++) {
+				var on: bool = cast<i32>(i) == index;
+				if (m_buttons[i]->m_selected != on) {
+					m_buttons[i]->m_selected = on;
+					m_buttons[i]->invalidate();
+				}
+			}
+			if (changed)
+				m_on_change.call();
+		}
+		template(T) { sub on_change(var target: ref T, var handler: sub(ref T)) { m_on_change.set(target, handler); } }
+		template(T) { sub on_change(var target: ref T, var handler: sub(T*)) { m_on_change.set(target, handler); } }
+
+		sub __forget(var button: RadioButton*) {
+			for (var i: u32 = 0; i < m_buttons.size(); i++) {
+				if (m_buttons[i] == button) {
+					m_buttons.erase(i);
+					if (m_selected == cast<i32>(i)) m_selected = -1;
+					else if (m_selected > cast<i32>(i)) m_selected--;
+					return;
+				}
+			}
+		}
+		readonly sub __index(var button: const RadioButton*) -> i32 {
+			for (var i: u32 = 0; i < m_buttons.size(); i++) {
+				if (m_buttons[i] == button)
+					return cast<i32>(i);
+			}
+			return -1;
+		}
+	};
+
+	class RadioButton ex Widget friend RadioGroup {
+		prot var m_text: std::String;
+		prot var m_group: RadioGroup* = null;
+		prot var m_selected: bool = false;
+		prot var m_armed: bool = false;
+
+		sub new() { }
+		sub new(var text: const ref std::String) { m_text = text; }
+		sub del() {
+			if (m_group != null)
+				m_group->__forget(this);
+		}
+		sub set_text(var text: const ref std::String) { m_text = text; this->content_changed(); }
+		readonly inline sub text() -> const ref std::String { return m_text; }
+		readonly inline sub is_selected() -> bool { return m_selected; }
+		// It becomes its group's choice.
+		sub select() {
+			if (m_group != null)
+				m_group->select(m_group->__index(this));
+			else if (not m_selected) {
+				m_selected = true;
+				this->invalidate();
+				this->changed();
+			}
+			this->activated();
+		}
+
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 {
+			return theme().check_size + (m_text.empty() ? 0 : 8 + cast<i32>(font().width(m_text))) + 4;
+		}
+		override sub preferred_height() -> i32 { return std::math::max(theme().check_size + 4, cast<i32>(font().line_height()) + 4); }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var s: i32 = t.check_size;
+			var y: i32 = (m_area.h - s) / 2;
+			var enabled: bool = this->is_enabled();
+			var hover: bool = enabled and (this->is_hovered() or m_armed);
+			if (m_selected and enabled) {
+				p.fill_ellipse(2, y, s, s, hover ? __internal::shade(t.accent, 16) : t.accent);
+				var d: i32 = std::math::max(s * 40 / 100, 4);
+				p.fill_ellipse(2 + (s - d) / 2, y + (s - d) / 2, d, d, t.accent_text);
+			}
+			else {
+				p.fill_ellipse(2, y, s, s, t.control_border);
+				p.fill_ellipse(3, y + 1, s - 2, s - 2, hover ? t.control_hover : t.field);
+				if (m_selected) {
+					var d: i32 = std::math::max(s * 40 / 100, 4);
+					p.fill_ellipse(2 + (s - d) / 2, y + (s - d) / 2, d, d, t.disabled_text);
+				}
+			}
+			if (not m_text.empty())
+				p.text(font(), 2 + s + 8, __internal::text_top(m_area.h), m_text, __internal::text_color(*this, t));
+			if (this->shows_focus())
+				p.blend(true).ellipse(0, y - 2, s + 4, s + 4, t.focus_ring, 2).blend(false);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				m_armed = true;
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged)
+				return true;
+			if (e.kind == MouseKinds.Released) {
+				var inside: bool = e.x >= 0 and e.y >= 0 and e.x < m_area.w and e.y < m_area.h;
+				m_armed = false;
+				if (inside)
+					this->select();
+				this->invalidate();
+				return true;
+			}
+			return false;
+		}
+		override sub on_hover(var hovered: bool) { this->invalidate(); }
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			if (e.code == std::data::KeyCodes.Spacebar) {
+				this->select();
+				return true;
+			}
+			// The arrows choose the next one of the group (and it takes the keyboard).
+			if (m_group == null)
+				return false;
+			var d: i32 = 0;
+			if (e.code == std::data::KeyCodes.DownArrow or e.code == std::data::KeyCodes.RightArrow) d = 1;
+			else if (e.code == std::data::KeyCodes.UpArrow or e.code == std::data::KeyCodes.LeftArrow) d = -1;
+			else return false;
+			var n: i32 = cast<i32>(m_group->count());
+			var at: i32 = m_group->__index(this);
+			for (var k: i32 = 1; k < n; k++) {
+				var i: i32 = ((at + d * k) % n + n) % n;
+				ref b = m_group->button(cast<u32>(i));
+				if (b.is_shown() and b.is_enabled()) {
+					b.focus();
+					b.select();
+					break;
+				}
+			}
+			return true;
+		}
+	};
+
+	// A value from min to max, chosen with the mouse (drag the knob, click the track) or the keys (the
+	// arrows, Page Up and Down, Home, End). on_change at each change.
+	class Slider ex Widget {
+		prot var m_min: i32 = 0;
+		prot var m_max: i32 = 100;
+		prot var m_value: i32 = 0;
+		prot var m_step: i32 = 1;
+		prot var m_page: i32 = 10;
+		prot var m_orientation: Orientation;
+		prot var m_dragging: bool = false;
+
+		sub new(var orientation: Orientation = Orientation.Horizontal) { m_orientation = orientation; }
+		sub new(var min: i32, var max: i32, var value: i32, var orientation: Orientation = Orientation.Horizontal) {
+			m_orientation = orientation;
+			m_min = min;
+			m_max = std::math::max(max, min);
+			m_value = std::math::clamp(value, m_min, m_max);
+			m_page = std::math::max((m_max - m_min) / 10, 1);
+		}
+		sub set_range(var min: i32, var max: i32) {
+			m_min = min;
+			m_max = std::math::max(max, min);
+			m_page = std::math::max((m_max - m_min) / 10, 1);
+			this->set_value(m_value);
+			this->invalidate();
+		}
+		// The arrows' step, and Page Up and Down's.
+		sub set_steps(var step: i32, var page: i32) { m_step = std::math::max(step, 1); m_page = std::math::max(page, 1); }
+		sub set_value(var value: i32) {
+			value = std::math::clamp(value, m_min, m_max);
+			if (m_step > 1)
+				value = m_min + (value - m_min + m_step / 2) / m_step * m_step;
+			value = std::math::clamp(value, m_min, m_max);
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+			this->changed();
+		}
+		readonly inline sub value() -> i32 { return m_value; }
+		readonly inline sub min() -> i32 { return m_min; }
+		readonly inline sub max() -> i32 { return m_max; }
+
+		override sub can_focus() -> bool { return true; }
+		override sub preferred_width() -> i32 { return m_orientation == Orientation.Horizontal ? 160 : 22; }
+		override sub preferred_height() -> i32 { return m_orientation == Orientation.Horizontal ? 22 : 160; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var horizontal: bool = m_orientation == Orientation.Horizontal;
+			var knob: i32 = 14;
+			var length: i32 = (horizontal ? m_area.w : m_area.h) - knob;
+			var at: i32 = this->knob_at(length);
+			var across: i32 = horizontal ? m_area.h : m_area.w;
+			var mid: i32 = across / 2;
+			var enabled: bool = this->is_enabled();
+			var fill: u32 = enabled ? t.accent : t.disabled_text;
+			var knob_color: u32 = enabled ? ((this->is_hovered() or m_dragging) ? t.thumb_hover : t.thumb) : t.track;
+			if (horizontal) {
+				p.fill_round_rect(knob / 2, mid - 2, length, 4, 2, t.track);
+				p.fill_round_rect(knob / 2, mid - 2, at, 4, 2, fill);
+				p.fill_circle(knob / 2 + at, mid, knob / 2, knob_color);
+				if (this->shows_focus())
+					p.blend(true).ellipse(at - 2, mid - knob / 2 - 2, knob + 4, knob + 4, t.focus_ring, 2).blend(false);
+			}
+			else {
+				// (the minimum at the bottom)
+				var y: i32 = knob / 2 + length - at;
+				p.fill_round_rect(mid - 2, knob / 2, 4, length, 2, t.track);
+				p.fill_round_rect(mid - 2, y, 4, at, 2, fill);
+				p.fill_circle(mid, y, knob / 2, knob_color);
+				if (this->shows_focus())
+					p.blend(true).ellipse(mid - knob / 2 - 2, y - knob / 2 - 2, knob + 4, knob + 4, t.focus_ring, 2).blend(false);
+			}
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Wheel) {
+				this->set_value(m_value + e.steps * m_step);
+				return true;
+			}
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				m_dragging = true;
+				this->set_from(e.x, e.y);
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged and m_dragging) {
+				this->set_from(e.x, e.y);
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				m_dragging = false;
+				this->invalidate();
+				return true;
+			}
+			return false;
+		}
+		override sub on_hover(var hovered: bool) { this->invalidate(); }
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			var up: bool = e.code == std::data::KeyCodes.RightArrow or e.code == std::data::KeyCodes.UpArrow;
+			var down: bool = e.code == std::data::KeyCodes.LeftArrow or e.code == std::data::KeyCodes.DownArrow;
+			if (up) this->set_value(m_value + m_step);
+			else if (down) this->set_value(m_value - m_step);
+			else if (e.code == std::data::KeyCodes.PageUp) this->set_value(m_value + m_page);
+			else if (e.code == std::data::KeyCodes.PageDown) this->set_value(m_value - m_page);
+			else if (e.code == std::data::KeyCodes.Home) this->set_value(m_min);
+			else if (e.code == std::data::KeyCodes.End) this->set_value(m_max);
+			else return false;
+			return true;
+		}
+		// Where the knob is along length pixels.
+		priv readonly sub knob_at(var length: i32) -> i32 {
+			if (m_max <= m_min or length <= 0)
+				return 0;
+			return ((m_value - m_min) * (length) / (m_max - m_min));
+		}
+		priv sub set_from(var x: i32, var y: i32) {
+			var knob: i32 = 14;
+			var horizontal: bool = m_orientation == Orientation.Horizontal;
+			var length: i32 = (horizontal ? m_area.w : m_area.h) - knob;
+			if (length <= 0)
+				return;
+			var at: i32 = horizontal ? x - knob / 2 : length - (y - knob / 2);
+			at = std::math::clamp(at, 0, length);
+			this->set_value(m_min + (((at) * (m_max - m_min) + (length / 2)) / (length)));
+		}
+	};
+
+	// How far something is: value of max, or (indeterminate) that it goes on, a part moving to and fro.
+	// With a text (set_text), it's in the middle ("%": the percent).
+	class ProgressBar ex Widget {
+		prot var m_value: i32 = 0;
+		prot var m_max: i32 = 100;
+		prot var m_indeterminate: bool = false;
+		prot var m_phase: i32 = 0;					// (0..999: where the moving part is)
+		prot var m_text: std::String;
+
+		sub new() { }
+		sub new(var max: i32) { m_max = std::math::max(max, 1); }
+		sub set_max(var max: i32) { m_max = std::math::max(max, 1); this->invalidate(); }
+		sub set_value(var value: i32) {
+			value = std::math::clamp(value, 0, m_max);
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+		}
+		readonly inline sub value() -> i32 { return m_value; }
+		readonly inline sub max() -> i32 { return m_max; }
+		sub set_indeterminate(var on: bool) {
+			m_indeterminate = on;
+			this->animate(on);
+			this->invalidate();
+		}
+		readonly inline sub is_indeterminate() -> bool { return m_indeterminate; }
+		sub set_text(var text: const ref std::String) { m_text = text; this->content_changed(); }
+
+		override sub preferred_width() -> i32 { return 160; }
+		override sub preferred_height() -> i32 { return m_text.empty() ? 8 : std::math::max(cast<i32>(font().line_height()) + 4, 8); }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = std::math::min(m_area.h, m_text.empty() ? 8 : m_area.h);
+			var y: i32 = (m_area.h - h) / 2;
+			var r: i32 = std::math::min(h / 2, t.control_radius);
+			p.fill_round_rect(0, y, w, h, r, t.track);
+			var color: u32 = this->is_enabled() ? t.progress : t.disabled_text;
+			if (m_indeterminate) {
+				this->animate(true);				// (made indeterminate before it was in a window)
+				var part: i32 = std::math::max(w / 4, 8);
+				// (to and fro: 0..999 is there and back)
+				var f: i32 = m_phase < 500 ? m_phase : 999 - m_phase;
+				var x: i32 = (w - part) * f / 499;
+				p.fill_round_rect(x, y, part, h, r, color);
+			}
+			else {
+				var fill: i32 = ((w) * (m_value) / (m_max));
+				if (fill > 0)
+					p.fill_round_rect(0, y, std::math::max(fill, 2 * r), h, r, color);
+			}
+			if (not m_text.empty()) {
+				var s: std::String = m_text;
+				if (s == "%") {
+					s.clear();
+					s.add(((m_value) * 100 / (m_max))).add("%");
+				}
+				var tw: i32 = cast<i32>(font().width(s));
+				p.text(font(), (w - tw) / 2, __internal::text_top(m_area.h), s, t.text);
+			}
+		}
+		override sub tick(var now: u32) -> bool {
+			if (not m_indeterminate)
+				return false;
+			m_phase = ((now / 2) % 1000);
+			this->invalidate();
+			return true;
+		}
+		override sub on_theme() { }
+	};
+}

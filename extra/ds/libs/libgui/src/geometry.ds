@@ -1,0 +1,72 @@
+// Places and sizes, in pixels: x goes right and y down, from a window's top left corner.
+#import("libstd")
+
+namespace gui {
+	struct Rect {
+		var x: i32;
+		var y: i32;
+		var w: i32;
+		var h: i32;
+		sub new(var x: i32 = 0, var y: i32 = 0, var w: i32 = 0, var h: i32 = 0) {
+			this->x = x;
+			this->y = y;
+			this->w = w;
+			this->h = h;
+		}
+		readonly inline sub right() -> i32 { return this->x + this->w; }		// (the first column after it)
+		readonly inline sub bottom() -> i32 { return this->y + this->h; }
+		readonly inline sub is_empty() -> bool { return this->w <= 0 or this->h <= 0; }
+		readonly inline sub contains(var px: i32, var py: i32) -> bool {
+			return px >= this->x and py >= this->y and px < this->x + this->w and py < this->y + this->h;
+		}
+		readonly sub same_as(var o: const ref Rect) -> bool {
+			return this->x == o.x and this->y == o.y and this->w == o.w and this->h == o.h;
+		}
+		// What both have (empty: nothing).
+		readonly sub common(var o: const ref Rect) -> Rect {
+			var left: i32 = std::math::max(this->x, o.x);
+			var top: i32 = std::math::max(this->y, o.y);
+			return Rect.new(left, top, std::math::max(std::math::min(this->right(), o.right()) - left, 0),
+				std::math::max(std::math::min(this->bottom(), o.bottom()) - top, 0));
+		}
+		// The smallest rectangle around both (an empty one doesn't count).
+		readonly sub around(var o: const ref Rect) -> Rect {
+			if (o.is_empty())
+				return *this;
+			if (this->is_empty())
+				return o;
+			var left: i32 = std::math::min(this->x, o.x);
+			var top: i32 = std::math::min(this->y, o.y);
+			return Rect.new(left, top, std::math::max(this->right(), o.right()) - left, std::math::max(this->bottom(), o.bottom()) - top);
+		}
+		// Smaller by d on each side (larger: d < 0).
+		readonly sub inset(var d: i32) -> Rect { return Rect.new(this->x + d, this->y + d, std::math::max(this->w - 2 * d, 0), std::math::max(this->h - 2 * d, 0)); }
+	};
+
+	// How wide or high a widget is in a Box:
+	//     button.set_width(gui::fixed(120));     120 pixels
+	//     list.set_width(gui::percent(40));      40 % of what the box has
+	//     text.set_width(gui::part(2));          2 parts of what the others leave
+	//     gui::automatic()                       what it would like (preferred_width, preferred_height)
+	enum SizeKinds: u8 { Automatic, Fixed, Percent, Part };
+	struct Size {
+		var kind: SizeKinds;
+		var value: i32;
+		sub new(var kind: SizeKinds = SizeKinds.Automatic, var value: i32 = 0) {
+			this->kind = kind;
+			this->value = value;
+		}
+	};
+	inline sub automatic() -> Size { return Size.new(); }
+	inline sub fixed(var pixels: i32) -> Size { return Size.new(SizeKinds.Fixed, pixels); }
+	inline sub percent(var value: i32) -> Size { return Size.new(SizeKinds.Percent, value); }
+	inline sub part(var value: i32 = 1) -> Size { return Size.new(SizeKinds.Part, value); }
+
+	// Where a widget goes across a Box (a row's widgets up and down, a column's left and right), and a
+	// text in its widget: Fill takes all of it (the default for widgets; text: Start).
+	enum Align: u8 { Start, Center, End, Fill };
+	// A Box's children: one after the other from left to right (Row), or from top to bottom (Column).
+	enum Direction: u8 { Row, Column };
+	// Sliders, scroll bars, separators.
+	enum Orientation: u8 { Horizontal, Vertical };
+}

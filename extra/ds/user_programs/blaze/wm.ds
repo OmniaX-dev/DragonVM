@@ -226,6 +226,12 @@ sub apply_theme(var name: const ref std::String, var save: bool) {
 	fit_maximized();
 	g_layout_changed = true;
 	damage_all();
+	// The clients draw with it too (libgui): Theme to each.
+	for (var i: u32 = 0; i < g_clients.size(); i++) {
+		var c: ref Client = *g_clients[i].get();
+		if (c.out.room(2 + (blaze::MaxTitle + 4) / 4))
+			c.out.begin(blaze::Events.Theme).text(g_theme_name).end();
+	}
 }
 
 sub set_state(var i: i32, var state: u32) {

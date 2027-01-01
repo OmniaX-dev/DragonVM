@@ -1,0 +1,521 @@
+// Window: a window on Blaze with widgets in it. Its root widget (set_root) takes all of it; the window
+// puts the widgets, draws what changed, and gives them the keys and the mouse.
+//
+//     var win: gui::Window;
+//     win.open(app, "Notes", 480, 320);
+//     ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
+//     ref ok = col.add(std::new<gui::Button>("OK"));
+//     ok.on_activate(notes, Notes::save);
+//     win.set_default_button(ok);                 // Enter clicks it
+#include(widget.ds)
+
+namespace gui {
+	const DoubleClickMs: u32 = 450;
+	const AnimationMs: i32 = 40;					// (tick(): 25 times a second)
+
+	class Window friend Widget, App, TestHost {
+		priv var m_app: App* = null;
+		priv var m_blaze: blaze::Window;
+		priv var m_offscreen: bool = false;			// (a TestHost's: it draws in m_surface)
+		priv var m_surface: gfx::Surface;
+		priv var m_painter: gfx::Painter;
+		priv var m_root: std::Ptr<Widget>;
+		priv var m_width: i32 = 0;
+		priv var m_height: i32 = 0;
+		priv var m_open: bool = false;
+		priv var m_active: bool = true;				// (Blaze's focus)
+		// What the events go to
+		priv var m_focus: Widget* = null;
+		priv var m_hover: Widget* = null;
+		priv var m_grab: Widget* = null;			// took the press of the button that is down
+		priv var m_grab_button: u32 = 0;
+		priv var m_focus_visible: bool = false;		// (the keyboard moved the focus: a ring shows it)
+		priv var m_mouse_x: i32 = -1;
+		priv var m_mouse_y: i32 = -1;
+		priv var m_click_at: u32 = 0;
+		priv var m_click_x: i32 = 0;
+		priv var m_click_y: i32 = 0;
+		priv var m_clicks: u32 = 0;
+		priv var m_click_widget: Widget* = null;
+		priv var m_default: Widget* = null;			// Enter clicks it
+		priv var m_cancel: Widget* = null;			// Esc
+		priv var m_animated: std::Vector<Widget*>;
+		priv var m_last_tick: u32 = 0;
+		// What to draw: this frame's changes, and the last frame's (the buffer is two frames old)
+		priv var m_damage: Rect;
+		priv var m_last_damage: Rect;
+		priv var m_layout_wanted: bool = true;
+		priv var m_frames: u32 = 0;
+		priv var m_last_frame_ms: u32 = 0;
+		// Handlers
+		priv var m_on_close: Handler;
+		priv var m_on_menu: Handler;
+		priv var m_on_key: Handler;
+		priv var m_menu_id: u32 = 0;
+		priv var m_key: KeyEvent;
+
+		sub new() { }
+		sub del() { this->close(); }
+
+		// ---- Open, close ----
+		// A window on app's Blaze connection: Ok, or an error (no connection, the compositor refused).
+		// flags: blaze::WindowFlags (Resizable, NoDecorations).
+		sub open(var app: ref App, var title: const ref std::String, var width: u32, var height: u32,
+			var flags: u32 = 1, var min_width: u32 = 64, var min_height: u32 = 32) -> i32 {
+			this->close();
+			var r: i32 = m_blaze.create(app.connection(), title, width, height, flags, min_width, min_height);
+			if (r != std::Ok)
+				return r;
+			m_app = &app;
+			m_open = true;
+			m_offscreen = false;
+			m_width = cast<i32>(m_blaze.width() != 0 ? m_blaze.width() : width);
+			m_height = cast<i32>(m_blaze.height() != 0 ? m_blaze.height() : height);
+			m_active = true;
+			app.add_window(this);
+			this->damage_all();
+			this->request_layout();
+			return std::Ok;
+		}
+		// A window without Blaze, drawn in a surface of its own (TestHost's).
+		sub open_offscreen(var width: u32, var height: u32) -> i32 {
+			this->close();
+			var r: i32 = m_surface.create(width, height);
+			if (r != std::Ok)
+				return r;
+			m_offscreen = true;
+			m_open = true;
+			m_width = cast<i32>(width);
+			m_height = cast<i32>(height);
+			this->damage_all();
+			this->request_layout();
+			return std::Ok;
+		}
+		sub close() {
+			if (not m_open)
+				return;
+			m_open = false;
+			if (m_app != null)
+				m_app->remove_window(this);
+			m_app = null;
+			if (not m_offscreen)
+				m_blaze.destroy();
+		}
+		readonly inline sub is_open() -> bool { return m_open; }
+		readonly inline sub width() -> i32 { return m_width; }
+		readonly inline sub height() -> i32 { return m_height; }
+		// Blaze's focus: the keys come to it.
+		readonly inline sub is_active() -> bool { return m_active; }
+		readonly inline sub focus_visible() -> bool { return m_focus_visible; }
+		// The Blaze window (its id, set_state(), ...).
+		inline sub blaze() -> ref blaze::Window { return m_blaze; }
+		sub set_title(var title: const ref std::String) { if (not m_offscreen) m_blaze.set_title(title); }
+		sub set_menu(var menu: const ref blaze::Menu) { if (not m_offscreen) m_blaze.set_menu(menu); }
+		// blaze::WindowStates: Normal, Maximized, Minimized.
+		sub set_state(var state: u32) { if (not m_offscreen) m_blaze.set_state(state); }
+		// Frames drawn, and how long the last one took (ms).
+		readonly inline sub frames() -> u32 { return m_frames; }
+		readonly inline sub last_frame_ms() -> u32 { return m_last_frame_ms; }
+		// The surface an offscreen window draws in.
+		inline sub surface() -> ref gfx::Surface { return m_surface; }
+
+		// ---- What is in it ----
+		// The widget that takes all of the window (the one before is destroyed); given back as a reference.
+		template(T) { sub set_root(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			this->forget_all();
+			m_root = std::Ptr<Widget>.new(p);
+			p->m_host = this;
+			this->request_layout();
+			return *p;
+		} }
+		inline sub root() -> Widget* { return m_root.get(); }
+		// Enter clicks it (when what has the keyboard doesn't take Enter); Esc the cancel one.
+		sub set_default_button(var button: ref Widget) { m_default = &button; this->damage_all(); }
+		sub set_cancel_button(var button: ref Widget) { m_cancel = &button; }
+		readonly inline sub default_button() -> Widget* { return m_default; }
+
+		// ---- Handlers ----
+		// The user asked it to close (its close button, Alt+F4): without this handler it closes; with it,
+		// the handler says (close()).
+		template(T) { sub on_close(var target: ref T, var handler: sub(ref T)) { m_on_close.set(target, handler); } }
+		template(T) { sub on_close(var target: ref T, var handler: sub(T*)) { m_on_close.set(target, handler); } }
+		// An item of its menu (set_menu) was chosen: menu_id() is its id.
+		template(T) { sub on_menu(var target: ref T, var handler: sub(ref T)) { m_on_menu.set(target, handler); } }
+		template(T) { sub on_menu(var target: ref T, var handler: sub(T*)) { m_on_menu.set(target, handler); } }
+		readonly inline sub menu_id() -> u32 { return m_menu_id; }
+		// A key that no widget took (shortcuts): last_key() is it.
+		template(T) { sub on_key(var target: ref T, var handler: sub(ref T)) { m_on_key.set(target, handler); } }
+		template(T) { sub on_key(var target: ref T, var handler: sub(T*)) { m_on_key.set(target, handler); } }
+		readonly inline sub last_key() -> const ref KeyEvent { return m_key; }
+
+		// ---- Focus ----
+		readonly inline sub focused_widget() -> Widget* { return m_focus; }
+		readonly inline sub hovered_widget() -> Widget* { return m_hover; }
+		readonly inline sub pressed_widget() -> Widget* { return m_grab; }
+		sub set_focus(var w: Widget*) {
+			if (w == m_focus)
+				return;
+			if (w != null and (not w->is_shown() or not w->is_enabled()))
+				return;
+			var old: Widget* = m_focus;
+			m_focus = w;
+			if (old != null)
+				old->on_focus(false);
+			if (w != null) {
+				w->on_focus(true);
+				if (w->m_parent != null)
+					w->m_parent->reveal(w->m_area);
+			}
+		}
+		// The next widget that takes the keyboard (or the one before it), in the order they are in.
+		sub focus_next(var forward: bool) {
+			var all: std::Vector<Widget*>;
+			if (m_root.get() != null)
+				this->focusables(m_root.get(), all);
+			if (all.empty())
+				return;
+			var at: i32 = -1;
+			for (var i: u32 = 0; i < all.size(); i++) {
+				if (all[i] == m_focus)
+					at = cast<i32>(i);
+			}
+			var n: i32 = cast<i32>(all.size());
+			var next: i32 = 0;
+			if (at < 0)
+				next = forward ? 0 : n - 1;
+			else
+				next = forward ? (at + 1) % n : (at + n - 1) % n;
+			m_focus_visible = true;
+			this->set_focus(all[cast<u32>(next)]);
+			if (m_focus != null)
+				m_focus->invalidate();
+		}
+
+		// ---- Drawing ----
+		// That part of the window is drawn again at the next frame.
+		sub damage(var area: const ref Rect) {
+			var r: Rect = area.common(Rect.new(0, 0, m_width, m_height));
+			m_damage = m_damage.around(r);
+		}
+		sub damage_all() {
+			m_damage = Rect.new(0, 0, m_width, m_height);
+			m_last_damage = m_damage;
+		}
+		sub request_layout() { m_layout_wanted = true; }
+		// Does the next frame draw something?
+		readonly sub needs_frame() -> bool { return m_open and (m_layout_wanted or not m_damage.is_empty()); }
+		// Lays out and draws what changed (App's loop does it after the events). Ok, or an error.
+		sub frame() -> i32 {
+			if (not m_open)
+				return std::Ok;
+			var start: u32 = std::time::millis();
+			if (m_layout_wanted) {
+				m_layout_wanted = false;
+				if (m_root.get() != null)
+					m_root->set_area(Rect.new(0, 0, m_width, m_height));
+				this->damage(Rect.new(0, 0, m_width, m_height));
+			}
+			if (m_damage.is_empty())
+				return std::Ok;
+			var now: Rect = m_damage;
+			var r: Rect = now;
+			if (not m_offscreen)
+				r = now.around(m_last_damage);
+			var target: gfx::Surface* = m_offscreen ? &m_surface : &m_blaze.surface();
+			if (not target->valid())
+				return std::SystemErrors.InvalidArgument;
+			ref p = m_painter;
+			ref t = theme();
+			p.begin(*target).clip(r.x, r.y, r.w, r.h).blend(false);
+			p.fill_rect(0, 0, m_width, m_height, t.window_background);
+			if (m_root.get() != null)
+				this->draw_widget(m_root.get(), p, r, 0, 0);
+			var result: i32 = std::Ok;
+			if (m_offscreen)
+				result = p.wait();
+			else
+				result = m_blaze.present(p, r.x, r.y, cast<u32>(r.w), cast<u32>(r.h));
+			m_last_damage = now;
+			m_damage = Rect.new();
+			m_frames++;
+			m_last_frame_ms = std::time::millis() - start;
+			return result;
+		}
+		priv sub draw_widget(var w: Widget*, var p: ref gfx::Painter, var r: const ref Rect, var px: i32, var py: i32) {
+			if (not w->m_visible or w->m_area.is_empty() or w->m_area.common(r).is_empty())
+				return;
+			if (p.push_area(w->m_area.x - px, w->m_area.y - py, w->m_area.w, w->m_area.h)) {
+				w->draw(p, theme());
+				var n: u32 = w->child_count();
+				for (var i: u32 = 0; i < n; i++)
+					this->draw_widget(w->child(i), p, r, w->m_area.x, w->m_area.y);
+			}
+			p.pop_area();
+		}
+
+		// ---- Events ----
+		// A Blaze event for this window (App gives them).
+		sub handle(var e: const ref blaze::Event) {
+			if (e.kind == blaze::EventKinds.Configure) {
+				if (cast<i32>(e.width) != m_width or cast<i32>(e.height) != m_height) {
+					m_width = cast<i32>(e.width);
+					m_height = cast<i32>(e.height);
+					this->damage_all();
+					this->request_layout();
+				}
+			}
+			else if (e.kind == blaze::EventKinds.Close) {
+				if (m_on_close.is_set())
+					m_on_close.call();
+				else
+					this->close();
+			}
+			else if (e.kind == blaze::EventKinds.Focus) {
+				m_active = e.focused;
+				if (m_focus != null)
+					m_focus->invalidate();
+				if (m_default != null)
+					m_default->invalidate();
+			}
+			else if (e.kind == blaze::EventKinds.Key)
+				this->key_event(e);
+			else if (e.kind == blaze::EventKinds.Mouse)
+				this->mouse_event(e);
+			else if (e.kind == blaze::EventKinds.Leave) {
+				if (m_grab == null)
+					this->set_hover(null);
+				m_mouse_x = -1;
+				m_mouse_y = -1;
+			}
+			else if (e.kind == blaze::EventKinds.Menu) {
+				m_menu_id = e.code;
+				m_on_menu.call();
+			}
+		}
+		priv sub key_event(var e: const ref blaze::Event) {
+			if (e.input == std::InputKinds.Text) {
+				if (m_focus != null and m_focus->is_enabled())
+					m_focus->on_text(e.code);
+				return;
+			}
+			if (e.input != std::InputKinds.KeyPressed)
+				return;
+			var k: KeyEvent;
+			k.code = e.code;
+			k.modifiers = e.modifiers;
+			for (var w: Widget* = m_focus; w != null; w = w->m_parent) {
+				if (w->is_enabled() and w->on_key(k))
+					return;
+			}
+			if (k.code == std::data::KeyCodes.Tab and not k.ctrl() and not k.alt()) {
+				this->focus_next(not k.shift());
+				return;
+			}
+			if (k.is_enter() and m_default != null and m_default->is_shown() and m_default->is_enabled()) {
+				m_default->activated();
+				return;
+			}
+			if (k.code == std::data::KeyCodes.Escape and m_cancel != null and m_cancel->is_shown() and m_cancel->is_enabled()) {
+				m_cancel->activated();
+				return;
+			}
+			m_key = k;
+			m_on_key.call();
+		}
+		priv sub mouse_event(var e: const ref blaze::Event) {
+			m_mouse_x = e.x;
+			m_mouse_y = e.y;
+			var m: MouseEvent;
+			m.modifiers = e.modifiers;
+			m.clicks = 1;
+			if (e.input == std::InputKinds.MousePressed) {
+				m_focus_visible = false;
+				var target: Widget* = this->find(e.x, e.y);
+				var now: u32 = std::time::millis();
+				if (target == m_click_widget and now - m_click_at <= DoubleClickMs
+					and std::math::abs(e.x - m_click_x) <= 4 and std::math::abs(e.y - m_click_y) <= 4 and e.code == std::MouseButtons.Left)
+					m_clicks = m_clicks >= 3 ? 1 : m_clicks + 1;
+				else
+					m_clicks = 1;
+				m_click_widget = target;
+				m_click_at = now;
+				m_click_x = e.x;
+				m_click_y = e.y;
+				// The keyboard goes to what takes it, there or around it.
+				for (var f: Widget* = target; f != null; f = f->m_parent) {
+					if (f->can_focus() and f->is_enabled()) {
+						this->set_focus(f);
+						break;
+					}
+				}
+				m.kind = MouseKinds.Pressed;
+				m.button = e.code;
+				m.clicks = m_clicks;
+				for (var w: Widget* = target; w != null; w = w->m_parent) {
+					if (not w->is_enabled())
+						continue;
+					m.x = e.x - w->m_area.x;
+					m.y = e.y - w->m_area.y;
+					if (w->on_mouse(m)) {
+						m_grab = w;
+						m_grab_button = e.code;
+						w->invalidate();
+						break;
+					}
+				}
+				return;
+			}
+			if (e.input == std::InputKinds.MouseReleased) {
+				var g: Widget* = m_grab;
+				if (g != null and e.code == m_grab_button) {
+					m_grab = null;
+					m.kind = MouseKinds.Released;
+					m.button = e.code;
+					m.x = e.x - g->m_area.x;
+					m.y = e.y - g->m_area.y;
+					g->on_mouse(m);
+					g->invalidate();
+				}
+				this->set_hover(this->find(e.x, e.y));
+				return;
+			}
+			if (e.input == std::InputKinds.MouseMoved) {
+				if (m_grab != null) {
+					m.kind = MouseKinds.Dragged;
+					m.button = m_grab_button;
+					m.x = e.x - m_grab->m_area.x;
+					m.y = e.y - m_grab->m_area.y;
+					m_grab->on_mouse(m);
+					return;
+				}
+				var over: Widget* = this->find(e.x, e.y);
+				this->set_hover(over);
+				if (over != null and over->is_enabled()) {
+					m.kind = MouseKinds.Moved;
+					m.x = e.x - over->m_area.x;
+					m.y = e.y - over->m_area.y;
+					over->on_mouse(m);
+				}
+				return;
+			}
+			if (e.input == std::InputKinds.MouseWheel) {
+				m.kind = MouseKinds.Wheel;
+				m.steps = e.wheel_steps();
+				for (var w: Widget* = this->find(e.x, e.y); w != null; w = w->m_parent) {
+					if (not w->is_enabled())
+						continue;
+					m.x = e.x - w->m_area.x;
+					m.y = e.y - w->m_area.y;
+					if (w->on_mouse(m))
+						break;
+				}
+				// (what moved under the mouse)
+				this->set_hover(this->find(e.x, e.y));
+			}
+		}
+		priv sub set_hover(var w: Widget*) {
+			if (w == m_hover)
+				return;
+			var old: Widget* = m_hover;
+			m_hover = w;
+			if (old != null)
+				old->on_hover(false);
+			if (w != null)
+				w->on_hover(true);
+		}
+		// The widget under x, y (the deepest; null: none).
+		sub find(var x: i32, var y: i32) -> Widget* {
+			if (m_root.get() == null)
+				return null;
+			return this->find_in(m_root.get(), x, y);
+		}
+		priv sub find_in(var w: Widget*, var x: i32, var y: i32) -> Widget* {
+			if (not w->m_visible or not w->m_area.contains(x, y))
+				return null;
+			var n: u32 = w->child_count();
+			for (var i: u32 = n; i > 0; i--) {
+				var c: Widget* = this->find_in(w->child(i - 1), x, y);
+				if (c != null)
+					return c;
+			}
+			return w->hit(x - w->m_area.x, y - w->m_area.y) ? w : null;
+		}
+		priv sub focusables(var w: Widget*, var out: ref std::Vector<Widget*>) {
+			if (not w->m_visible or not w->m_enabled)
+				return;
+			if (w->can_focus())
+				out.push(w);
+			var n: u32 = w->child_count();
+			for (var i: u32 = 0; i < n; i++)
+				this->focusables(w->child(i), out);
+		}
+
+		// ---- Animation ----
+		sub animate(var w: Widget*, var on: bool) {
+			var at: i32 = -1;
+			for (var i: u32 = 0; i < m_animated.size(); i++) {
+				if (m_animated[i] == w)
+					at = cast<i32>(i);
+			}
+			if (on and at < 0) {
+				m_animated.push(w);
+				m_last_tick = std::time::millis();
+			}
+			else if (not on and at >= 0)
+				m_animated.erase(cast<u32>(at));
+		}
+		readonly inline sub animating() -> bool { return not m_animated.empty(); }
+		// Calls the animated widgets' tick() (App's loop does it, every AnimationMs).
+		sub tick(var now: u32) {
+			m_last_tick = now;
+			var i: u32 = 0;
+			while (i < m_animated.size()) {
+				var w: Widget* = m_animated[i];
+				if (w->tick(now))
+					i++;
+				else
+					this->animate(w, false);
+			}
+		}
+		readonly inline sub last_tick() -> u32 { return m_last_tick; }
+
+		// ---- For the widgets ----
+		// A widget goes away: nothing points to it any more.
+		priv sub forget(var w: Widget*) {
+			if (m_focus == w) m_focus = null;
+			if (m_hover == w) m_hover = null;
+			if (m_grab == w) m_grab = null;
+			if (m_click_widget == w) m_click_widget = null;
+			if (m_default == w) m_default = null;
+			if (m_cancel == w) m_cancel = null;
+			this->animate(w, false);
+		}
+		// It (and what is in it) can't be used: the keyboard and the mouse leave it.
+		priv sub disabled(var w: Widget*) {
+			for (var f: Widget* = m_focus; f != null; f = f->m_parent) {
+				if (f == w) {
+					this->set_focus(null);
+					break;
+				}
+			}
+			if (m_grab != null) {
+				for (var g: Widget* = m_grab; g != null; g = g->m_parent) {
+					if (g == w) {
+						m_grab = null;
+						break;
+					}
+				}
+			}
+		}
+		priv sub forget_all() {
+			m_focus = null;
+			m_hover = null;
+			m_grab = null;
+			m_click_widget = null;
+			m_default = null;
+			m_cancel = null;
+			m_animated.clear();
+		}
+	};
+}

@@ -48,6 +48,7 @@ std::users::hash_password   (library) A password, as /etc/shadow keeps it
 std::users::password_matches (library) Whether a password is what a hash was made of
 std::users::check_password  (library) Whether a password is the user's
 std::users::read_password   (library) A password typed at the keyboard
+gui::TextEdit::set_password (library) The characters are seen as `*`, and can't be copied
 user > user password        (programs) Lists, adds, removes and changes users
 std::users                  (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 passwd                      (programs) Changes a password

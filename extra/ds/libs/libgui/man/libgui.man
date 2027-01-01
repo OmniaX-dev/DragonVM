@@ -1,0 +1,622 @@
+name: libgui
+section: library
+summary: libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
+see: gui-layout, gui-widgets, gui-theme, libblaze, libgfx, blaze, guidemo
+---
+
+# libgui
+
+Windows with widgets in them, on [[blaze]]. Retained: a program makes its widgets once and changes them (a label's text, a slider's value); libgui lays them out, draws what changed, and gives them the keys and the mouse. The widgets draw with Blaze's theme ([[gui-theme]]), so a libgui program looks like the desktop around it, and follows it when the user picks another theme. Its package (`arc -i libgui`) has `/lib/libgui.drl` and `.dlib`, and brings libgfx, libblaze and libimg. [[guidemo]] shows what there is.
+
+```ds
+#import("libgui")
+
+struct Hello {
+    var label: gui::Label* = null;
+    var clicks: i32 = 0;
+};
+sub clicked(var h: ref Hello) {
+    h.clicks++;
+    var s: std::String = "Clicked ";
+    h.label->set_text(s.add(h.clicks).add(" times"));
+}
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var app: gui::App;
+    if (app.start("Hello") != std::Ok)            // no desktop
+        return 1;
+    var win: gui::Window;
+    win.open(app, "Hello", 320, 160);
+    var h: Hello;
+    ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
+    col.set_padding(16);
+    h.label = &col.add(std::new<gui::Label>("Not clicked yet"));
+    ref b = col.add(std::new<gui::Button>("Click me"));
+    b.set_align(gui::Align.Start);
+    b.on_activate(h, clicked);                    // clicked(h) at each click
+    return app.run();                             // until the window closes
+}
+```
+
+A program has one [[gui::App]]: its connection to Blaze, the theme, the timers, and the loop (`run()`). A [[gui::Window]] holds one root widget, which takes all of it; containers hold the others ([[gui-layout]]: Box, Panel, FreePanel, ScrollPanel, TabPanel). What a widget does is told to the program through handlers: a sub and its target, set with `on_activate`, `on_change` and the like ([[gui::Handler]]); the sub asks the widget what happened (its `value()`, `is_checked()`, `text()`).
+
+The keyboard goes to the widget that has the focus (a click gives it to the one under the mouse that takes it; Tab and Shift+Tab move it). A key it doesn't take goes to its parents, then the window: Tab, Enter (the default button), Esc (the cancel button), then the window's `on_key` handler (shortcuts). A press of the mouse goes to the widget under it, or the first of its parents that takes it; the drag and the release go to that one too.
+
+What changed is drawn again, and only that: a widget's `invalidate()` marks its area, and the next frame draws the window's background and the widgets over what was marked (and what the other buffer misses: a window's buffers take turns, [[libblaze]]). A change of size (`request_layout()`) lays the window out again. At 12 MHz, a frame of a window of widgets takes a few milliseconds; a character typed in a text edit, 2.
+
+[[gui::TestHost]] is a window without Blaze, for tests: the program gives it the mouse and the keys and looks at what it drew.
+
+# App
+
+@ gui::App: A program's connection to Blaze, its theme, its windows and its loop
+
+```ds
+class App
+```
+
+One a program. `start()` connects to Blaze and reads its theme; `run()` gives the windows their events, runs the timers and draws what changed, until `quit()` or the last window closes.
+
+@ gui::App::start: Connects to Blaze as name (its top bar shows it; app_id: its .app file's name
+
+```ds
+sub start(var name: const ref std::String) -> i32
+sub start(var name: const ref std::String, var app_id: const ref std::String) -> i32
+```
+
+Connects to Blaze as name (its top bar shows it; app_id: its .app file's name, for the dock), and reads the theme. Ok, or an error: no desktop (NotFound), ...
+
+@ gui::App::connection: Its connection to Blaze
+
+```ds
+sub connection() -> ref blaze::Connection
+```
+
+libblaze's Connection, for what libgui doesn't do itself (the tray, launch()).
+
+@ gui::App::run: Events, timers and frames until quit() or the last window closed
+
+```ds
+sub run() -> i32
+```
+
+Events, timers and frames until quit() or the last window closed: quit()'s code (0).
+
+@ gui::App::quit: Run() returns code (after the events it has)
+
+```ds
+sub quit(var code: i32 = 0)
+```
+
+run() returns code (after the events it has).
+
+@ gui::App::dispatch: The event to its window (run() does it)
+
+```ds
+sub dispatch(var e: const ref blaze::Event)
+```
+
+@ gui::App::frames: Draws the windows that changed (run() does it)
+
+```ds
+sub frames()
+```
+
+@ gui::App::add_timer: The handler every ms (or once: repeat false) while run() runs
+
+```ds
+template(T) sub add_timer(var ms: u32, var target: ref T, var handler: sub(ref T), var repeat: bool = true) -> u32
+template(T) sub add_timer(var ms: u32, var target: ref T, var handler: sub(T*), var repeat: bool = true) -> u32
+```
+
+The handler every ms (or once: repeat false) while run() runs: its id, for remove_timer().
+
+@ gui::App::remove_timer: Stops a timer
+
+```ds
+sub remove_timer(var id: u32)
+```
+
+The timer with that id (add_timer's) doesn't run any more.
+
+@ gui::App::timer_id: The timer whose handler runs now
+
+```ds
+readonly sub timer_id() -> u32
+```
+
+@ gui::App::set_theme_file: The program's own theme file on top of Blaze's theme
+
+```ds
+sub set_theme_file(var path: const ref std::String) -> i32
+```
+
+The program's own theme file on top of Blaze's theme: only what it says changes (the same names: man gui-theme). "": none. Ok, or the file's error (the theme stays as it was).
+
+@ gui::App::set_theme_fixed: True
+
+```ds
+sub set_theme_fixed(var fixed: bool)
+```
+
+true: Blaze's theme isn't used (nor followed when it changes): the program's file on top of the built-in dark theme.
+
+@ gui::App::set_theme: Draws with Blaze's theme of that name instead of the one Blaze has (then...
+
+```ds
+sub set_theme(var name: const ref std::String) -> i32
+```
+
+Draws with Blaze's theme of that name instead of the one Blaze has (then fixed).
+
+@ gui::App::theme_name: The name of the Blaze theme it draws with ("": the built-in one)
+
+```ds
+readonly sub theme_name() -> std::String
+```
+
+@ gui::App::theme_file: All the theme's names and values (Blaze's
+
+```ds
+readonly sub theme_file() -> const ref ThemeFile
+```
+
+All the theme's names and values (Blaze's, the program's file's; names libgui doesn't know too): a program's own settings can be in its theme file.
+
+@ gui::App::on_theme: The theme changed (Blaze's, or set_theme...)
+
+```ds
+template(T) sub on_theme(var target: ref T, var handler: sub(ref T))
+template(T) sub on_theme(var target: ref T, var handler: sub(T*))
+```
+
+The theme changed (Blaze's, or set_theme...): after the widgets have it.
+
+@ gui::Timer: An App's timer
+
+```ds
+struct Timer
+```
+
+Its id, how often, when next, whether it repeats, its handler.
+
+# Window
+
+@ gui::Window: A window on Blaze with widgets in it
+
+```ds
+class Window
+```
+
+See the page's start.
+
+@ gui::Window::open: A window on app's Blaze connection
+
+```ds
+sub open(var app: ref App, var title: const ref std::String, var width: u32, var height: u32,
+```
+
+A window on app's Blaze connection: Ok, or an error (no connection, the compositor refused). flags: blaze::WindowFlags (Resizable, NoDecorations).
+
+@ gui::Window::open_offscreen: A window without Blaze, drawn in a surface of its own (TestHost's)
+
+```ds
+sub open_offscreen(var width: u32, var height: u32) -> i32
+```
+
+@ gui::Window::close: Closes it (the Blaze window goes)
+
+```ds
+sub close()
+```
+
+App::run() ends when the last one closed.
+
+@ gui::Window::is_open: Is it open?
+
+```ds
+readonly sub is_open() -> bool
+```
+
+@ gui::Window::width: Its width
+
+```ds
+readonly sub width() -> i32
+```
+
+@ gui::Window::height: Its height
+
+```ds
+readonly sub height() -> i32
+```
+
+@ gui::Window::is_active: Blaze's focus
+
+```ds
+readonly sub is_active() -> bool
+```
+
+Blaze's focus: the keys come to it.
+
+@ gui::Window::focus_visible: Did the keyboard move the focus (Tab)?
+
+```ds
+readonly sub focus_visible() -> bool
+```
+
+Then a ring shows where it is; a click hides it.
+
+@ gui::Window::blaze: The Blaze window (its id, set_state(), ...)
+
+```ds
+sub blaze() -> ref blaze::Window
+```
+
+@ gui::Window::set_title: Its title
+
+```ds
+sub set_title(var title: const ref std::String)
+```
+
+@ gui::Window::set_menu: Its menu bar (Blaze's top bar shows it)
+
+```ds
+sub set_menu(var menu: const ref blaze::Menu)
+```
+
+libblaze's Menu; on_menu says what was chosen.
+
+@ gui::Window::set_state: Blaze::WindowStates
+
+```ds
+sub set_state(var state: u32)
+```
+
+blaze::WindowStates: Normal, Maximized, Minimized.
+
+@ gui::Window::frames: Frames drawn, and how long the last one took (ms)
+
+```ds
+readonly sub frames() -> u32
+```
+
+@ gui::Window::last_frame_ms: How long the last frame took (ms)
+
+```ds
+readonly sub last_frame_ms() -> u32
+```
+
+@ gui::Window::surface: The surface an offscreen window draws in
+
+```ds
+sub surface() -> ref gfx::Surface
+```
+
+@ gui::Window::set_root: The widget that takes all of the window (the one before is destroyed)
+
+```ds
+template(T) sub set_root(var widget: own std::Ptr<T>) -> ref T
+```
+
+The widget that takes all of the window (the one before is destroyed); given back as a reference.
+
+@ gui::Window::root: The widget that takes all of it
+
+```ds
+sub root() -> Widget*
+```
+
+@ gui::Window::set_default_button: Enter clicks it (when what has the keyboard doesn't take Enter)
+
+```ds
+sub set_default_button(var button: ref Widget)
+```
+
+Enter clicks it (when what has the keyboard doesn't take Enter); Esc the cancel one.
+
+@ gui::Window::set_cancel_button: The button Esc clicks
+
+```ds
+sub set_cancel_button(var button: ref Widget)
+```
+
+@ gui::Window::default_button: The button Enter clicks (null: none)
+
+```ds
+readonly sub default_button() -> Widget*
+```
+
+@ gui::Window::on_close: The user asked it to close (its close button, Alt+F4)
+
+```ds
+template(T) sub on_close(var target: ref T, var handler: sub(ref T))
+template(T) sub on_close(var target: ref T, var handler: sub(T*))
+```
+
+The user asked it to close (its close button, Alt+F4): without this handler it closes; with it, the handler says (close()).
+
+@ gui::Window::on_menu: An item of its menu (set_menu) was chosen
+
+```ds
+template(T) sub on_menu(var target: ref T, var handler: sub(ref T))
+template(T) sub on_menu(var target: ref T, var handler: sub(T*))
+```
+
+An item of its menu (set_menu) was chosen: menu_id() is its id.
+
+@ gui::Window::menu_id: The id of the menu item on_menu's handler is for
+
+```ds
+readonly sub menu_id() -> u32
+```
+
+@ gui::Window::on_key: A key that no widget took (shortcuts)
+
+```ds
+template(T) sub on_key(var target: ref T, var handler: sub(ref T))
+template(T) sub on_key(var target: ref T, var handler: sub(T*))
+```
+
+A key that no widget took (shortcuts): last_key() is it.
+
+@ gui::Window::last_key: The key on_key's handler is for
+
+```ds
+readonly sub last_key() -> const ref KeyEvent
+```
+
+@ gui::Window::focused_widget: focused_widget
+
+```ds
+readonly sub focused_widget() -> Widget*
+```
+
+@ gui::Window::hovered_widget: The widget under the mouse
+
+```ds
+readonly sub hovered_widget() -> Widget*
+```
+
+@ gui::Window::pressed_widget: The widget that took the press of the mouse button that is down
+
+```ds
+readonly sub pressed_widget() -> Widget*
+```
+
+@ gui::Window::set_focus: That widget takes the keyboard (null: none)
+
+```ds
+sub set_focus(var w: Widget*)
+```
+
+Not one that isn't shown or enabled. A ScrollPanel it is in scrolls to it.
+
+@ gui::Window::focus_next: The next widget that takes the keyboard (or the one before it)
+
+```ds
+sub focus_next(var forward: bool)
+```
+
+The next widget that takes the keyboard (or the one before it), in the order they are in.
+
+@ gui::Window::damage: That part of the window is drawn again at the next frame
+
+```ds
+sub damage(var area: const ref Rect)
+```
+
+@ gui::Window::damage_all: All of it drawn again at the next frame
+
+```ds
+sub damage_all()
+```
+
+@ gui::Window::request_layout: Laid out again at the next frame
+
+```ds
+sub request_layout()
+```
+
+@ gui::Window::needs_frame: Does the next frame draw something?
+
+```ds
+readonly sub needs_frame() -> bool
+```
+
+@ gui::Window::frame: Lays out and draws what changed (App's loop does it after the events)
+
+```ds
+sub frame() -> i32
+```
+
+Lays out and draws what changed (App's loop does it after the events). Ok, or an error.
+
+@ gui::Window::handle: A Blaze event for this window (App gives them)
+
+```ds
+sub handle(var e: const ref blaze::Event)
+```
+
+@ gui::Window::find: The widget under x, y (the deepest; null: none)
+
+```ds
+sub find(var x: i32, var y: i32) -> Widget*
+```
+
+@ gui::Window::animate: animate
+
+```ds
+sub animate(var w: Widget*, var on: bool)
+```
+
+@ gui::Window::animating: Has it animated widgets?
+
+```ds
+readonly sub animating() -> bool
+```
+
+@ gui::Window::tick: Calls the animated widgets' tick() (App's loop does it, every AnimationMs)
+
+```ds
+sub tick(var now: u32)
+```
+
+@ gui::Window::last_tick: When the animated widgets' tick() was last called
+
+```ds
+readonly sub last_tick() -> u32
+```
+
+@ gui::DoubleClickMs: How soon a second click is a double click
+
+```ds
+const DoubleClickMs: u32 = 450;
+```
+
+Milliseconds, with the mouse moved 4 pixels at most; a third: a triple click.
+
+@ gui::AnimationMs: How often tick() is called
+
+```ds
+const AnimationMs: i32 = 40;
+```
+
+Milliseconds between two calls of an animated widget's `tick()` (25 a second).
+
+# Handler
+
+@ gui::Handler: A sub to call later, and the target it gets
+
+```ds
+struct Handler
+```
+
+Set with a sub that takes a reference to the target, one that takes a pointer, or a method (`button.on_activate(game, Game::restart)`). What happened is asked of the widget in the sub (its `value()`, the toolbar's `clicked_id()`, ...).
+
+@ gui::Handler::set: The sub, and its target
+
+```ds
+template(T) sub set(var target: ref T, var handler: sub(ref T))
+template(T) sub set(var target: ref T, var handler: sub(T*))
+```
+
+A sub that takes a reference to the target, or a pointer (a method: `Game::restart`).
+
+@ gui::Handler::clear: Not set any more
+
+```ds
+sub clear()
+```
+
+@ gui::Handler::is_set: Has it a sub?
+
+```ds
+readonly sub is_set() -> bool
+```
+
+@ gui::Handler::call: Calls the sub with its target
+
+```ds
+readonly sub call()
+```
+
+Nothing when it isn't set.
+
+# TestHost
+
+@ gui::TestHost: A window without Blaze, for tests
+
+```ds
+class TestHost
+```
+
+See the page's start.
+
+@ gui::TestHost::open: A window of width x height
+
+```ds
+sub open(var width: u32, var height: u32) -> i32
+sub open(var width: u32, var height: u32, var theme_name: const ref std::String) -> i32
+```
+
+A window of width x height, in Blaze's theme of that name ("": the built-in one). Ok, or an error (no memory, no fonts: NotFound).
+
+@ gui::TestHost::use_theme: The widgets draw with that Blaze theme from now on ("": the built-in one)
+
+```ds
+sub use_theme(var name: const ref std::String)
+```
+
+@ gui::TestHost::frame: Lays out and draws what changed
+
+```ds
+sub frame() -> i32
+```
+
+Lays out and draws what changed; Ok, or an error.
+
+@ gui::TestHost::pixel: The pixel drawn at x, y (after frame())
+
+```ds
+readonly sub pixel(var x: i32, var y: i32) -> u32
+```
+
+@ gui::TestHost::move: The mouse moved to x, y (buttons: those held, a bit each)
+
+```ds
+sub move(var x: i32, var y: i32, var buttons: u32 = 0)
+```
+
+@ gui::TestHost::press: A button pressed at x, y
+
+```ds
+sub press(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0)
+```
+
+@ gui::TestHost::release: A button released at x, y
+
+```ds
+sub release(var x: i32, var y: i32, var button: u32 = 1)
+```
+
+@ gui::TestHost::click: Moved there, pressed and released (clicks a second time in a row soon...
+
+```ds
+sub click(var x: i32, var y: i32, var button: u32 = 1, var modifiers: u32 = 0)
+```
+
+Moved there, pressed and released (clicks a second time in a row soon after: a double click).
+
+@ gui::TestHost::drag: Pressed at x, y, moved to tx, ty in steps, released there
+
+```ds
+sub drag(var x: i32, var y: i32, var tx: i32, var ty: i32, var steps: i32 = 4)
+```
+
+@ gui::TestHost::wheel: The wheel at x, y (steps > 0: up)
+
+```ds
+sub wheel(var x: i32, var y: i32, var steps: i32)
+```
+
+@ gui::TestHost::key: A key pressed (std::data::KeyCodes; modifiers: std::KeyModifiers)
+
+```ds
+sub key(var code: u32, var modifiers: u32 = 0)
+```
+
+@ gui::TestHost::type: The characters of text typed (Text events; a '\n': Enter pressed)
+
+```ds
+sub type(var text: const ref std::String)
+```
+
+@ gui::TestHost::advance: The animated widgets' tick(), as if ms had passed
+
+```ds
+sub advance(var ms: u32)
+```
+
+@ gui::TestHost::resize: The window as if Blaze made it width x height
+
+```ds
+sub resize(var width: u32, var height: u32)
+```

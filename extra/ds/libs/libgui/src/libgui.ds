@@ -1,0 +1,62 @@
+// libgui: windows with widgets in them, on Blaze. Retained: a program makes its widgets once, and
+// changes them; libgui puts them (layouts), draws what changed, and gives them the keys and the mouse.
+// They look like Blaze: they draw with its theme (man gui-theme), and follow it when it changes.
+//
+//     #import("libgui")
+//     struct Hello {
+//         var label: gui::Label* = null;
+//         var clicks: i32 = 0;
+//     };
+//     sub clicked(var h: ref Hello) {
+//         h.clicks++;
+//         var s: std::String = "Clicked ";
+//         h.label->set_text(s.add(h.clicks).add(" times"));
+//     }
+//     sub main() -> i32 {
+//         var app: gui::App;
+//         if (app.start("Hello") != std::Ok)
+//             return 1;
+//         var win: gui::Window;
+//         win.open(app, "Hello", 320, 160);
+//         var h: Hello;
+//         ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
+//         col.set_padding(16);
+//         h.label = &col.add(std::new<gui::Label>("Not clicked yet"));
+//         ref b = col.add(std::new<gui::Button>("Click me"));
+//         b.set_align(gui::Align.Start);
+//         b.on_activate(h, clicked);
+//         return app.run();
+//     }
+//
+//     geometry.ds     Rect, Size (fixed, percent, part, automatic), Align, Direction, Orientation
+//     handler.ds      Handler: a sub and what it gets
+//     theme.ds        ThemeFile, Theme, parse_color, find_theme, theme_names
+//     widget.ds       Widget, MouseEvent, KeyEvent, Anchors
+//     window.ds       Window: events, focus, damage, frames
+//     app.ds          App: the connection, the theme, timers, the loop
+//     box.ds          Box, Panel, FreePanel, Spacer, Separator
+//     image.ds        Image, cached_image, draw_image
+//     basic.ds        Label, Button, Canvas
+//     values.ds       CheckBox, RadioButton, RadioGroup, Slider, ProgressBar
+//     edit.ds         TextEdit
+//     scroll.ds       ScrollBar, ScrollPanel
+//     tabs.ds         TabPanel, ToolBar
+//     testhost.ds     TestHost: a window without Blaze, for tests
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+#import("libimg")
+#include(geometry.ds)
+#include(handler.ds)
+#include(theme.ds)
+#include(widget.ds)
+#include(window.ds)
+#include(app.ds)
+#include(box.ds)
+#include(image.ds)
+#include(basic.ds)
+#include(values.ds)
+#include(edit.ds)
+#include(scroll.ds)
+#include(tabs.ds)
+#include(testhost.ds)

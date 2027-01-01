@@ -2,7 +2,7 @@ name: blaze-theme
 section: files
 summary: Blaze's themes: the colors and sizes of the desktop, in a file
 aliases: blaze-themes, /share/blaze/themes
-see: blaze, blaze-config
+see: blaze, blaze-config, gui-theme
 ---
 
 # Themes
@@ -17,7 +17,9 @@ accent: #3FAE6A
 dock_icon: 40
 ```
 
-A color is `#RRGGBB`, or `#AARRGGBB` with its alpha (`00` none of it, `FF` all of it: over what is under it); a size is pixels. A line with a name blaze doesn't know, or a value that isn't of its kind, is skipped (blaze says so on its error output).
+A color is `#RRGGBB`, or `#AARRGGBB` with its alpha (`00` none of it, `FF` all of it: over what is under it); a size is pixels. A line with a name blaze doesn't know, or a value that isn't of its kind, is skipped (blaze says so on its error output; the widgets' names aren't blaze's own, and it says nothing of them).
+
+The same file is the theme of libgui's programs: Blaze tells them its theme's name, and again when it changes, and they draw their widgets with it, so that the desktop and its programs look the same. Its widgets' names (`text`, `control`, `field`, `control_height`, ...) are in [[gui-theme]]; the dark and light themes have them all.
 
 # Colors
 

@@ -10,6 +10,7 @@
 	  "-L", "extra/ds/libs/libblaze/lib",
 	  "-L", "extra/ds/libs/libterm/lib",
 	  "-L", "extra/ds/libs/dcurses-blaze/lib",
+	  "-L", "extra/ds/libs/libgui/lib",
 	  "-L", "extra/ds/user_programs/phoenix/lib"],
 	"files": {
 		"extra/ds/machine/bios/entry.ds": ["--rom"]

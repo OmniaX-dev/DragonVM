@@ -1,0 +1,145 @@
+// Pictures: Image shows one, from a file, an icon's name (/share/icons/<name>.qoi) or a surface of the
+// program's. Files are read once: the next Image or Button with the same one shares it.
+//
+//     col.add(std::new<gui::Image>("terminal"));                    // the terminal's icon
+//     ref photo = col.add(std::new<gui::Image>("/home/dragon/cat.png"));
+//     photo.set_fit(gui::ImageFit.Contain);                           // as large as fits, not stretched
+#include(widget.ds)
+
+namespace gui {
+	const IconsFolder: string = "/share/icons";
+
+	enum ImageFit: u8 {
+		None,			// its own size, centered (cut when larger)
+		Contain,		// as large as fits, its sides' ratio kept (the default)
+		Stretch,		// all of the widget
+		Shrink			// Contain, but never larger than its own size
+	};
+
+	struct CachedImage {
+		var key: std::String;
+		var surface: gfx::Surface;
+		var ok: bool = false;
+	};
+
+	namespace __internal {
+		var g_images: std::Vector<std::Ptr<CachedImage>>;
+
+		// Where an image's name is: a path (with a '/'), or an icon's name.
+		sub image_path(var name: const ref std::String) -> std::String {
+			if (name.indexOf('/') >= 0)
+				return name;
+			var p: std::String = IconsFolder;
+			p.add("/").add(name.c_str()).add(".qoi");
+			return p;
+		}
+	}
+
+	// The picture of that name (a path, or an icon's name), read the first time; null: there's none, or
+	// it isn't a picture. It stays while the program runs (forget_image(): not any more).
+	sub cached_image(var name: const ref std::String) -> const gfx::Surface* {
+		if (name.empty())
+			return null;
+		for (var i: u32 = 0; i < __internal::g_images.size(); i++) {
+			var c: CachedImage* = __internal::g_images[i].get();
+			if (c->key == name)
+				return c->ok ? &c->surface : null;
+		}
+		var p: std::Ptr<CachedImage> = std::new<CachedImage>();
+		p->key = name;
+		var path: std::String = __internal::image_path(name);
+		var r: i32 = -1;
+		if (path.endsWith(".qoi"))
+			r = gfx::load_image(path, p->surface);
+		else
+			r = img::load(path, p->surface);
+		p->ok = r == std::Ok and p->surface.valid();
+		var c: CachedImage* = p.get();
+		__internal::g_images.push(std::Ptr<CachedImage>.new(p.release()));
+		return c->ok ? &c->surface : null;
+	}
+	sub forget_image(var name: const ref std::String) {
+		for (var i: u32 = 0; i < __internal::g_images.size(); i++) {
+			if (__internal::g_images[i]->key == name) {
+				__internal::g_images.erase(i);
+				return;
+			}
+		}
+	}
+	// surface drawn in x, y, w x h the way fit says (blended by its alpha).
+	sub draw_image(var p: ref gfx::Painter, var surface: const ref gfx::Surface, var x: i32, var y: i32, var w: i32, var h: i32, var fit: ImageFit) {
+		var sw: i32 = cast<i32>(surface.width());
+		var sh: i32 = cast<i32>(surface.height());
+		if (sw <= 0 or sh <= 0 or w <= 0 or h <= 0)
+			return;
+		var dw: i32 = w;
+		var dh: i32 = h;
+		if (fit == ImageFit.None or (fit == ImageFit.Shrink and sw <= w and sh <= h)) {
+			dw = sw;
+			dh = sh;
+		}
+		else if (fit != ImageFit.Stretch) {
+			// (the smaller of w / sw and h / sh)
+			if (w * sh <= h * sw) {
+				dw = w;
+				dh = sh * w / sw;
+			}
+			else {
+				dh = h;
+				dw = sw * h / sh;
+			}
+		}
+		var dx: i32 = x + (w - dw) / 2;
+		var dy: i32 = y + (h - dh) / 2;
+		if (dw == sw and dh == sh)
+			p.draw(surface, dx, dy, gfx::BlitMode.Alpha);
+		else
+			p.draw_scaled(surface, dx, dy, dw, dh, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
+	}
+
+	class Image ex Widget {
+		prot var m_name: std::String;
+		prot var m_own: const gfx::Surface* = null;		// (set_surface: the program's)
+		prot var m_fit: ImageFit = ImageFit.Contain;
+		prot var m_pw: i32 = 0;							// (0: the picture's size)
+		prot var m_ph: i32 = 0;
+
+		sub new() { }
+		// A path, or an icon's name.
+		sub new(var name: const ref std::String) { m_name = name; }
+		sub set_image(var name: const ref std::String) {
+			m_name = name;
+			m_own = null;
+			this->content_changed();
+		}
+		// The program's surface (it must stay while the Image shows it; invalidate() after it changes).
+		sub set_surface(var surface: const ref gfx::Surface) {
+			m_own = &surface;
+			m_name.clear();
+			this->content_changed();
+		}
+		readonly inline sub image() -> const ref std::String { return m_name; }
+		sub set_fit(var fit: ImageFit) { m_fit = fit; this->invalidate(); }
+		// Its preferred size (0, 0: the picture's).
+		sub set_preferred_size(var width: i32, var height: i32) { m_pw = width; m_ph = height; this->request_layout(); }
+		// What it shows (null: nothing: no such picture).
+		readonly sub surface() -> const gfx::Surface* { return m_own != null ? m_own : cached_image(m_name); }
+		override sub preferred_width() -> i32 {
+			if (m_pw > 0)
+				return m_pw;
+			var s: const gfx::Surface* = this->surface();
+			return s != null ? cast<i32>(s->width()) : 0;
+		}
+		override sub preferred_height() -> i32 {
+			if (m_ph > 0)
+				return m_ph;
+			var s: const gfx::Surface* = this->surface();
+			return s != null ? cast<i32>(s->height()) : 0;
+		}
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var s: const gfx::Surface* = this->surface();
+			if (s != null)
+				draw_image(p, *s, 0, 0, m_area.w, m_area.h, m_fit);
+		}
+	};
+}

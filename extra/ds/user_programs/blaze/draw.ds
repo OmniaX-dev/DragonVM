@@ -100,37 +100,10 @@ sub make_wallpaper() -> i32 {
 	return g_painter.wait();
 }
 
-// The clip: x, y, w, h within this pass's (false: nothing of it is left, and the clip is the pass's).
-sub clip_to(var x: i32, var y: i32, var w: i32, var h: i32) -> bool {
-	var x0: i32 = imax(x, g_pass.x);
-	var y0: i32 = imax(y, g_pass.y);
-	var x1: i32 = imin(x + w, g_pass.x + g_pass.w);
-	var y1: i32 = imin(y + h, g_pass.y + g_pass.h);
-	if (x0 >= x1 or y0 >= y1)
-		return false;
-	g_painter.clip(x0, y0, x1 - x0, y1 - y0);
-	return true;
-}
-inline sub reclip() { g_painter.clip(g_pass.x, g_pass.y, g_pass.w, g_pass.h); }
-
 // A rectangle with rounded corners (radius r), every pixel drawn once: with blend(true), a color
-// with alpha is even (each corner its own clip).
-sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
-	r = imin(r, imin(w, h) / 2);
-	if (w <= 0 or h <= 0)
-		return;
-	if (r <= 0) {
-		g_painter.fill_rect(x, y, w, h, color);
-		return;
-	}
-	g_painter.fill_rect(x, y + r, w, h - 2 * r, color)
-		.fill_rect(x + r, y, w - 2 * r, r, color)
-		.fill_rect(x + r, y + h - r, w - 2 * r, r, color);
-	if (clip_to(x, y, r, r)) g_painter.fill_ellipse(x, y, 2 * r, 2 * r, color);
-	if (clip_to(x + w - r, y, r, r)) g_painter.fill_ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color);
-	if (clip_to(x, y + h - r, r, r)) g_painter.fill_ellipse(x, y + h - 2 * r, 2 * r, 2 * r, color);
-	if (clip_to(x + w - r, y + h - r, r, r)) g_painter.fill_ellipse(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, color);
-	reclip();
+// with alpha is even (libgfx's: each corner its own clip within the pass's).
+inline sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
+	g_painter.fill_round_rect(x, y, w, h, r, color);
 }
 // A panel: its shadow, a border (1 pixel) and its color inside, rounded.
 sub panel(var r: const ref Rect, var corner: i32, var border: u32, var color: u32, var shadow: i32) {

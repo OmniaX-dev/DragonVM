@@ -1,6 +1,6 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
-# scripts, threads, the pixel mode, libimg, users and permissions: pipes.ds, threads.ds, pixels.ds, images.ds, users.ds; shared memory, channels and poll: ipc.ds; the desktop (blaze, libblaze): blazetest.ds; dcurses' backends and TerminalView: dcurses.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
+# scripts, threads, the pixel mode, libimg, users and permissions: pipes.ds, threads.ds, pixels.ds, images.ds, users.ds; shared memory, channels and poll: ipc.ds; the desktop (blaze, libblaze): blazetest.ds; dcurses' backends and TerminalView: dcurses.ds; libgui's theme files, areas and widgets: gui.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
 # language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; flash: flash.w; man and the pages, open and the file types:
 # man.w; their output compared with shell.expected, lang.expected, accounts.expected, flash.expected and
 # man.expected).
@@ -19,7 +19,7 @@ DVM=""
 trap '[ -n "$DVM" ] && kill "$DVM" 2> /dev/null; [ -z "$KEEP" ] && rm -rf "$OUT"' EXIT
 pass=0; fail=0
 
-for p in pipes threads pixels images users ipc blazetest dcurses; do
+for p in pipes threads pixels images users ipc blazetest dcurses gui; do
 	"$BIN/dsc" "$HERE/$p.ds" -L "$BIN/ds-out/release/lib" --dynamic -O -o "$OUT/$p.drx" > "$OUT/dsc.log" 2>&1 || { cat "$OUT/dsc.log"; echo "FAIL: dsc $p.ds"; exit 1; }
 done
 
@@ -51,13 +51,13 @@ printf '#!\n' > "$OUT/s5.w"											# no interpreter
 printf '#!/home/test/not-there\n' > "$OUT/s6.w"
 printf 'TIMEOUT=0\n' > "$OUT/config.cfg"
 # (pipes.drx last: it says when everything is done)
-printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\nwingsh flash.w > flash.txt 2>&1\nwingsh man.w > man.txt 2>&1\n/home/test/ipc.drx > /home/test/ipc.txt\n/home/test/blazetest.drx > /home/test/blazetest.txt\n/home/test/dcurses.drx > /home/test/dcurses.txt\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
+printf 'cd /home/test\nwingsh shell.w > shell.txt 2>&1\nwingsh lang.w one two > lang.txt 2>&1\n/home/test/threads.drx > /home/test/threads.txt\n/home/test/pixels.drx > /home/test/pixels.txt\n/home/test/images.drx > /home/test/images.txt\necho "" | sudo -S /home/test/users.drx > /home/test/users.txt\nwingsh accounts.w > accounts.txt 2>&1\nwingsh flash.w > flash.txt 2>&1\nwingsh man.w > man.txt 2>&1\n/home/test/ipc.drx > /home/test/ipc.txt\n/home/test/blazetest.drx > /home/test/blazetest.txt\n/home/test/dcurses.drx > /home/test/dcurses.txt\n/home/test/gui.drx > /home/test/gui.txt 2>&1\n/home/test/pipes.drx > /home/test/pipes.txt\n' > "$OUT/config.w"
 CONFIG=/home/dragon/config/wingsh/config.w
 dfs mkdir -p /home/test
 dfs chown 1000:1000 /home/test
 dfs mkdir -p /home/dragon/config/wingsh
 dfs chown 1000:1000 /home/dragon/config/wingsh
-for f in pipes.drx threads.drx pixels.drx images.drx users.drx ipc.drx blazetest.drx dcurses.drx s1.w s2.w s3.w s4.w s5.w s6.w; do dfs put "$OUT/$f" "/home/test/$f"; done
+for f in pipes.drx threads.drx pixels.drx images.drx users.drx ipc.drx blazetest.drx dcurses.drx gui.drx s1.w s2.w s3.w s4.w s5.w s6.w; do dfs put "$OUT/$f" "/home/test/$f"; done
 for f in s1.w s2.w s3.w s4.w s5.w s6.w; do dfs chmod 755 "/home/test/$f"; done		# (run by their #!: x, as on Unix)
 dfs put "$HERE/shell.w" /home/test/shell.w
 dfs put "$HERE/lang.w" /home/test/lang.w
@@ -104,6 +104,7 @@ results users.txt users.ds
 results ipc.txt ipc.ds
 results blazetest.txt blazetest.ds
 results dcurses.txt dcurses.ds
+results gui.txt gui.ds
 
 # shell.w, lang.w, accounts.w, flash.w and man.w: line by line as their .expected has it
 for t in shell lang accounts flash man; do

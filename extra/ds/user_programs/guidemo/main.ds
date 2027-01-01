@@ -1,0 +1,524 @@
+// guidemo: libgui's widgets in a window, to try them. A toolbar, then tabs: Buttons (buttons, check
+// boxes, radio buttons), Values (sliders, progress bars, a list that scrolls), Text (text edits),
+// Canvas (drawn by the program, the mouse on it) and Images (icons, fitted). It draws with Blaze's theme
+// and follows it; the toolbar's "Own theme" puts the demo's theme file on top (/share/guidemo/demo.theme).
+//     guidemo [-t <theme>]      -t: that Blaze theme, not the one Blaze has
+#import("libstd")
+#import("libgfx")
+#import("libgui")
+
+const DemoTheme: string = "/share/guidemo/demo.theme";
+const TOOL_RESET: i32 = 1;
+const TOOL_THEME: i32 = 2;
+const TOOL_ABOUT: i32 = 3;
+const MENU_QUIT: u32 = 1;
+const MENU_RESET: u32 = 2;
+const MENU_OWN_THEME: u32 = 3;
+
+struct Demo {
+	var app: gui::App;
+	var window: gui::Window;
+	var status: gui::Label* = null;
+	var tabs: gui::TabPanel* = null;
+	var own_theme: gui::ToolButton* = null;
+	var toolbar: gui::ToolBar* = null;
+	// Buttons
+	var clicks: i32 = 0;
+	var clicks_label: gui::Label* = null;
+	var all: gui::CheckBox* = null;
+	var parts: std::Vector<gui::CheckBox*>;
+	var sizes: gui::RadioGroup;
+	var size_label: gui::Label* = null;
+	// Values
+	var slider: gui::Slider* = null;
+	var vslider: gui::Slider* = null;
+	var value_label: gui::Label* = null;
+	var bar: gui::ProgressBar* = null;
+	var busy: gui::ProgressBar* = null;
+	var busy_check: gui::CheckBox* = null;
+	// Text
+	var name: gui::TextEdit* = null;
+	var password: gui::TextEdit* = null;
+	var greeting: gui::Label* = null;
+	var counts: gui::Label* = null;
+	// Canvas
+	var canvas: gui::Canvas* = null;
+	var dots: std::Vector<i32>;					// x, y of each
+	var angle: i32 = 0;
+	var spinning: bool = true;
+	var spin: gui::Button* = null;
+};
+
+sub set_status(var d: ref Demo, var text: const ref std::String) { d.status->set_text(text); }
+
+// ---- Buttons ----
+sub clicked(var d: ref Demo) {
+	d.clicks++;
+	var s: std::String = "Clicked ";
+	s.add(d.clicks).add(d.clicks == 1 ? " time" : " times");
+	d.clicks_label->set_text(s);
+}
+sub default_clicked(var d: ref Demo) {
+	var s: std::String = "The default button (Enter clicks it too)";
+	set_status(d, s);
+}
+sub toggled(var d: ref Demo) {
+	var s: std::String = "A checkable button: it stays down";
+	set_status(d, s);
+}
+sub all_changed(var d: ref Demo) {
+	if (d.all->state() == gui::CheckStates.Mixed)
+		return;
+	for (var i: u32 = 0; i < d.parts.size(); i++)
+		d.parts[i]->set_checked(d.all->is_checked());
+}
+sub part_changed(var d: ref Demo) {
+	var n: u32 = 0;
+	for (var i: u32 = 0; i < d.parts.size(); i++) {
+		if (d.parts[i]->is_checked())
+			n++;
+	}
+	if (n == 0) d.all->set_state(gui::CheckStates.Unchecked);
+	else if (n == d.parts.size()) d.all->set_state(gui::CheckStates.Checked);
+	else d.all->set_state(gui::CheckStates.Mixed);
+}
+sub size_changed(var d: ref Demo) {
+	var s: std::String = "Size: ";
+	s.add(d.sizes.button(cast<u32>(d.sizes.selected())).text());
+	d.size_label->set_text(s);
+}
+
+sub buttons_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding + 4);
+	var s: std::String = "Buttons";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref row = page.add(std::new<gui::Box>(gui::Direction.Row));
+	s = "Click me";
+	ref b = row.add(std::new<gui::Button>(s));
+	b.on_activate(d, clicked);
+	b.set_tooltip(s);
+	s = "Default";
+	ref def = row.add(std::new<gui::Button>(s));
+	def.on_activate(d, default_clicked);
+	d.window.set_default_button(def);
+	s = "Accent";
+	row.add(std::new<gui::Button>(s)).set_style(gui::ButtonStyles.Accent);
+	s = "Checkable";
+	ref t = row.add(std::new<gui::Button>(s));
+	t.set_checkable(true);
+	t.on_change(d, toggled);
+	s = "Disabled";
+	row.add(std::new<gui::Button>(s)).set_enabled(false);
+	s = "Not clicked yet";
+	d.clicks_label = &page.add(std::new<gui::Label>(s));
+	d.clicks_label->set_dim(true);
+	page.add(std::new<gui::Separator>());
+
+	ref cols = page.add(std::new<gui::Box>(gui::Direction.Row));
+	cols.set_spacing(40);
+	ref checks = cols.add(std::new<gui::Box>(gui::Direction.Column));
+	checks.set_spacing(4);
+	s = "Check boxes";
+	checks.add(std::new<gui::Label>(s)).set_bold(true);
+	s = "All of them";
+	d.all = &checks.add(std::new<gui::CheckBox>(s));
+	d.all->set_tristate(true);
+	d.all->on_change(d, all_changed);
+	var names: string[] = { "Wheels", "Doors", "Windows" };
+	for (var i: u32 = 0; i < 3; i++) {
+		s = names[i];
+		ref c = checks.add(std::new<gui::CheckBox>(s, i == 0));
+		c.on_change(d, part_changed);
+		d.parts.push(&c);
+	}
+	s = "Not this one";
+	checks.add(std::new<gui::CheckBox>(s)).set_enabled(false);
+	part_changed(d);
+
+	ref radios = cols.add(std::new<gui::Box>(gui::Direction.Column));
+	radios.set_spacing(4);
+	s = "Radio buttons";
+	radios.add(std::new<gui::Label>(s)).set_bold(true);
+	var sizes: string[] = { "Small", "Medium", "Large" };
+	for (var i: u32 = 0; i < 3; i++) {
+		s = sizes[i];
+		d.sizes.add(radios.add(std::new<gui::RadioButton>(s)));
+	}
+	s = "Size: Medium";
+	d.size_label = &radios.add(std::new<gui::Label>(s));
+	d.size_label->set_dim(true);
+	d.sizes.select(1);
+	d.sizes.on_change(d, size_changed);
+}
+
+// ---- Values ----
+sub slider_changed(var d: ref Demo) {
+	var s: std::String = "Value: ";
+	s.add(d.slider->value());
+	d.value_label->set_text(s);
+	d.bar->set_value(d.slider->value());
+	d.vslider->set_value(d.slider->value());
+}
+sub vslider_changed(var d: ref Demo) { d.slider->set_value(d.vslider->value()); }
+sub busy_changed(var d: ref Demo) { d.busy->set_indeterminate(d.busy_check->is_checked()); }
+
+sub values_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_direction(gui::Direction.Row);
+	page.set_padding(gui::theme().padding + 4);
+	page.set_spacing(24);
+	ref left = page.add(std::new<gui::Box>(gui::Direction.Column));
+	left.set_width(gui::part(1));
+	var s: std::String = "Slider and progress";
+	left.add(std::new<gui::Label>(s)).set_bold(true);
+	d.slider = &left.add(std::new<gui::Slider>(0, 100, 40));
+	d.slider->on_change(d, slider_changed);
+	s = "Value: 40";
+	d.value_label = &left.add(std::new<gui::Label>(s));
+	d.value_label->set_dim(true);
+	d.bar = &left.add(std::new<gui::ProgressBar>(100));
+	d.bar->set_value(40);
+	d.bar->set_text("%");
+	s = "Working on it";
+	d.busy_check = &left.add(std::new<gui::CheckBox>(s, true));
+	d.busy_check->on_change(d, busy_changed);
+	d.busy = &left.add(std::new<gui::ProgressBar>());
+	d.busy->set_indeterminate(true);
+	left.add(std::new<gui::Spacer>());
+
+	d.vslider = &page.add(std::new<gui::Slider>(0, 100, 40, gui::Orientation.Vertical));
+	d.vslider->on_change(d, vslider_changed);
+
+	ref right = page.add(std::new<gui::Box>(gui::Direction.Column));
+	right.set_width(gui::part(1));
+	s = "A list that scrolls";
+	right.add(std::new<gui::Label>(s)).set_bold(true);
+	ref sp = right.add(std::new<gui::ScrollPanel>());
+	ref list = sp.set_content(std::new<gui::Box>(gui::Direction.Column));
+	list.set_spacing(2);
+	list.set_padding(4);
+	for (var i: i32 = 1; i <= 40; i++) {
+		s = "Item ";
+		s.add(i);
+		list.add(std::new<gui::CheckBox>(s, i % 3 == 0));
+	}
+}
+
+// ---- Text ----
+sub name_changed(var d: ref Demo) {
+	var s: std::String;
+	s.add(cast<i32>(d.name->text().len())).add(" characters; the password ").add(cast<i32>(d.password->text().len()));
+	d.counts->set_text(s);
+}
+sub name_entered(var d: ref Demo) {
+	var s: std::String = "Hello, ";
+	if (d.name->text().empty())
+		s.add("whoever you are");
+	else
+		s.add(d.name->text());
+	s.add("!");
+	d.greeting->set_text(s);
+}
+
+sub labeled(var page: ref gui::Box, var label: string) -> ref gui::Box {
+	ref row = page.add(std::new<gui::Box>(gui::Direction.Row));
+	var s: std::String = label;
+	ref l = row.add(std::new<gui::Label>(s));
+	l.set_width(gui::fixed(110));
+	l.set_align(gui::Align.Center);
+	return row;
+}
+sub text_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding + 4);
+	var s: std::String = "Text edits";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref r1 = labeled(page, "Name");
+	d.name = &r1.add(std::new<gui::TextEdit>());
+	d.name->set_width(gui::part(1));
+	s = "Type a name, then Enter";
+	d.name->set_placeholder(s);
+	d.name->on_change(d, name_changed);
+	d.name->on_activate(d, name_entered);
+	ref r2 = labeled(page, "Password");
+	d.password = &r2.add(std::new<gui::TextEdit>());
+	d.password->set_width(gui::part(1));
+	d.password->set_password(true);
+	d.password->on_change(d, name_changed);
+	ref r3 = labeled(page, "Eight at most");
+	ref short = r3.add(std::new<gui::TextEdit>());
+	short.set_max_length(8);
+	short.set_width(gui::fixed(120));
+	ref r4 = labeled(page, "Read only");
+	s = "This can be selected and copied, not changed";
+	ref ro = r4.add(std::new<gui::TextEdit>(s));
+	ro.set_read_only(true);
+	ro.set_width(gui::part(1));
+	ref r5 = labeled(page, "Disabled");
+	s = "Nothing to do here";
+	r5.add(std::new<gui::TextEdit>(s)).set_enabled(false);
+	s = "0 characters; the password 0";
+	d.counts = &page.add(std::new<gui::Label>(s));
+	d.counts->set_dim(true);
+	s = "Hello!";
+	d.greeting = &page.add(std::new<gui::Label>(s));
+	s = "Ctrl+Z undoes, Ctrl+Y redoes; Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V; a double click selects a word.";
+	page.add(std::new<gui::Spacer>());
+	page.add(std::new<gui::Label>(s)).set_dim(true);
+}
+
+// ---- Canvas ----
+const SIN16: i32[] = { 0, 98, 191, 278, 354, 416, 462, 490, 500, 490, 462, 416, 354, 278, 191, 98, 0, -98, -191, -278, -354, -416, -462, -490, -500, -490, -462, -416, -354, -278, -191, -98 };
+
+sub draw_canvas(var d: ref Demo) {
+	ref p = d.canvas->painter();
+	ref t = gui::theme();
+	var w: i32 = d.canvas->width();
+	var h: i32 = d.canvas->height();
+	p.round_frame(0, 0, w, h, t.control_radius + 2, t.panel_border, t.panel);
+	// A wheel of dots that turns (the App's timer), in the theme's colors.
+	var cx: i32 = w / 2;
+	var cy: i32 = h / 2;
+	var r: i32 = std::math::min(w, h) / 3;
+	for (var k: i32 = 0; k < 12; k++) {
+		var a: i32 = (d.angle + k * 32 / 12) % 32;
+		var x: i32 = cx + SIN16[cast<u32>((a + 8) % 32)] * r / 500;
+		var y: i32 = cy + SIN16[cast<u32>(a)] * r / 500;
+		var size: i32 = 4 + k;
+		p.fill_circle(x, y, size, k == 11 ? t.accent : (k % 2 == 0 ? t.thumb : t.control_hover));
+	}
+	p.round_frame(cx - 40, cy - 14, 80, 28, 14, t.control_border, t.control);
+	var label: std::String = "libgui";
+	p.text(gui::font(), cx - cast<i32>(gui::font().width(label)) / 2, cy - cast<i32>(gui::font().line_height()) / 2, label, t.text);
+	// The dots the mouse put.
+	p.blend(true);
+	for (var i: u32 = 0; i + 1 < d.dots.size(); i += 2)
+		p.fill_circle(d.dots[i], d.dots[i + 1], 3, t.selection);
+	p.blend(false);
+	var hint: std::String = "Click or drag to draw; the right button clears";
+	p.text(gui::font(), 10, h - cast<i32>(gui::font().line_height()) - 8, hint, t.dim_text);
+}
+sub canvas_mouse(var d: ref Demo) {
+	ref e = d.canvas->mouse();
+	if (e.kind == gui::MouseKinds.Pressed and e.button == std::MouseButtons.Right) {
+		d.dots.clear();
+		d.canvas->redraw();
+		return;
+	}
+	if ((e.kind == gui::MouseKinds.Pressed and e.button == std::MouseButtons.Left) or e.kind == gui::MouseKinds.Dragged) {
+		if (d.dots.size() < 4000) {
+			d.dots.push(e.x);
+			d.dots.push(e.y);
+		}
+		d.canvas->redraw();
+	}
+}
+sub turn(var d: ref Demo) {
+	if (not d.spinning or d.tabs->selected() != 3)
+		return;
+	d.angle = (d.angle + 1) % 32;
+	d.canvas->redraw();
+}
+sub spin_clicked(var d: ref Demo) {
+	d.spinning = not d.spinning;
+	var s: std::String = d.spinning ? "Stop" : "Turn";
+	d.spin->set_text(s);
+}
+sub canvas_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding + 4);
+	d.canvas = &page.add(std::new<gui::Canvas>());
+	d.canvas->set_height(gui::part(1));
+	d.canvas->on_draw(d, draw_canvas);
+	d.canvas->on_mouse_event(d, canvas_mouse);
+	ref row = page.add(std::new<gui::Box>(gui::Direction.Row));
+	row.set_content_align(gui::Align.End);
+	var s: std::String = "Stop";
+	d.spin = &row.add(std::new<gui::Button>(s));
+	d.spin->on_activate(d, spin_clicked);
+	d.app.add_timer(80, d, turn);
+}
+
+// ---- Images ----
+sub images_page(var d: ref Demo, var page: ref gui::Box) {
+	page.set_padding(gui::theme().padding + 4);
+	var s: std::String = "Icons by their names (/share/icons), read once";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref row = page.add(std::new<gui::Box>(gui::Direction.Row));
+	row.set_spacing(16);
+	var icons: string[] = { "terminal", "phoenix-neo", "blazedemo", "guidemo" };
+	for (var i: u32 = 0; i < 4; i++) {
+		ref col = row.add(std::new<gui::Box>(gui::Direction.Column));
+		col.set_spacing(4);
+		s = icons[i];
+		col.add(std::new<gui::Image>(s)).set_align(gui::Align.Center);
+		col.add(std::new<gui::Label>(s)).set_text_align(gui::Align.Center);
+	}
+	page.add(std::new<gui::Separator>());
+	s = "The same one fitted: None, Contain, Stretch";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref fits = page.add(std::new<gui::Box>(gui::Direction.Row));
+	fits.set_height(gui::part(1));
+	var kinds: gui::ImageFit[] = { gui::ImageFit.None, gui::ImageFit.Contain, gui::ImageFit.Stretch };
+	for (var i: u32 = 0; i < 3; i++) {
+		ref panel = fits.add(std::new<gui::Panel>());
+		panel.set_width(gui::part(1));
+		s = "terminal";
+		ref img = panel.add(std::new<gui::Image>(s));
+		img.set_height(gui::part(1));
+		img.set_fit(kinds[i]);
+	}
+}
+
+// ---- The window ----
+sub reset(var d: ref Demo) {
+	d.clicks = 0;
+	var s: std::String = "Not clicked yet";
+	d.clicks_label->set_text(s);
+	d.slider->set_value(40);
+	d.name->set_text("");
+	d.password->set_text("");
+	d.dots.clear();
+	d.canvas->redraw();
+	s = "Everything as it was";
+	set_status(d, s);
+}
+sub use_own_theme(var d: ref Demo, var on: bool) {
+	var s: std::String;
+	if (on) {
+		s = DemoTheme;
+		if (d.app.set_theme_file(s) != std::Ok) {
+			s = "No ";
+			s.add(DemoTheme);
+			set_status(d, s);
+			d.own_theme->set_checked(false);
+			return;
+		}
+		s = "The demo's theme file on top of Blaze's";
+	}
+	else {
+		d.app.set_theme_file(s);
+		s = "Blaze's theme";
+	}
+	set_status(d, s);
+	send_menu(d);
+}
+sub tool(var d: ref Demo) {
+	var id: i32 = d.toolbar->clicked_id();
+	if (id == TOOL_RESET)
+		reset(d);
+	else if (id == TOOL_THEME)
+		use_own_theme(d, d.own_theme->is_checked());
+	else if (id == TOOL_ABOUT) {
+		var s: std::String = "guidemo: libgui's widgets, in Blaze's theme ";
+		var name: std::String = d.app.theme_name();
+		s.add("(\"").add(name.empty() ? "built-in" : name.c_str()).add("\")");
+		set_status(d, s);
+	}
+}
+sub tab_changed(var d: ref Demo) {
+	var s: std::String = "The ";
+	s.add(d.tabs->title(cast<u32>(d.tabs->selected()))).add(" tab (Ctrl+Tab: the next one)");
+	set_status(d, s);
+}
+sub theme_changed(var d: ref Demo) {
+	var s: std::String = "The theme changed: ";
+	var name: std::String = d.app.theme_name();
+	s.add(name.empty() ? "the built-in one" : name.c_str());
+	set_status(d, s);
+}
+sub send_menu(var d: ref Demo) {
+	var m: blaze::Menu;
+	var file: std::String = "File";
+	var view: std::String = "View";
+	var reset_item: std::String = "Reset";
+	var quit: std::String = "Quit";
+	var own: std::String = "The demo's own theme";
+	m.menu(file).item(MENU_RESET, reset_item).separator().item(MENU_QUIT, quit, "Ctrl+Q");
+	m.menu(view).check(MENU_OWN_THEME, own, d.own_theme->is_checked());
+	d.window.set_menu(m);
+}
+sub menu(var d: ref Demo) {
+	var id: u32 = d.window.menu_id();
+	if (id == MENU_QUIT)
+		d.app.quit();
+	else if (id == MENU_RESET)
+		reset(d);
+	else if (id == MENU_OWN_THEME) {
+		d.own_theme->set_checked(not d.own_theme->is_checked());
+		use_own_theme(d, d.own_theme->is_checked());
+	}
+}
+sub key(var d: ref Demo) {
+	ref k = d.window.last_key();
+	if (k.is_ctrl('q'))
+		d.app.quit();
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var theme: std::String;
+	for (var i: u32 = 1; i < argc; i++) {
+		var a: std::String = argv[i];
+		if (a == "-t" and i + 1 < argc) {
+			i++;
+			theme = argv[i];
+		}
+		else {
+			std::err.println("usage: guidemo [-t <theme>]");
+			return 2;
+		}
+	}
+	var d: ref Demo = *std::new<Demo>().release();
+	var name: std::String = "libgui demo";
+	var id: std::String = "guidemo";
+	if (d.app.start(name, id) != std::Ok) {
+		std::err.println("guidemo: no desktop (start it in Blaze)");
+		return 1;
+	}
+	if (not theme.empty() and d.app.set_theme(theme) != std::Ok) {
+		std::err.print("guidemo: no theme \"").print(theme).println("\"");
+		return 1;
+	}
+	if (d.window.open(d.app, name, 680, 470, blaze::WindowFlags.Resizable, 480, 360) != std::Ok) {
+		std::err.println("guidemo: no window");
+		return 1;
+	}
+	ref root = d.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	root.set_spacing(0);
+	ref bar = root.add(std::new<gui::ToolBar>());
+	d.toolbar = &bar;
+	var s: std::String = "Reset";
+	bar.add_button(TOOL_RESET, s, "").set_tooltip(s);
+	bar.add_separator();
+	s = "Own theme";
+	d.own_theme = &bar.add_button(TOOL_THEME, s, "");
+	d.own_theme->set_checkable(true);
+	bar.add_stretch();
+	s = "About";
+	bar.add_button(TOOL_ABOUT, s, "");
+	bar.on_click(d, tool);
+
+	d.tabs = &root.add(std::new<gui::TabPanel>());
+	s = "Buttons";
+	buttons_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Values";
+	values_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Text";
+	text_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Canvas";
+	canvas_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	s = "Images";
+	images_page(d, d.tabs->add_tab(s, std::new<gui::Box>(gui::Direction.Column)));
+	d.tabs->on_change(d, tab_changed);
+
+	ref line = root.add(std::new<gui::Panel>(gui::Direction.Row));
+	line.set_padding(6);
+	line.set_flat(true);
+	s = "Ready";
+	d.status = &line.add(std::new<gui::Label>(s));
+	d.status->set_dim(true);
+	d.status->set_width(gui::part(1));
+
+	d.window.on_menu(d, menu);
+	d.window.on_key(d, key);
+	d.app.on_theme(d, theme_changed);
+	send_menu(d);
+	return d.app.run();
+}

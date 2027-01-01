@@ -1,0 +1,182 @@
+name: gui-theme
+section: library
+summary: libgui's theme: Blaze's theme files (the widgets' names), a program's own file on top, ThemeFile, Theme
+see: libgui, blaze-theme, gui-widgets, blaze
+---
+
+# The theme
+
+libgui's widgets draw with Blaze's theme: the file `/share/blaze/themes/<name>.theme` (or `~/config/blaze/themes/<name>.theme` first) that Blaze draws its bar, menus and window frames with ([[blaze-theme]]). Blaze says its theme's name to each program (the Welcome, and a Theme event when the user picks another in its logo menu: [[blaze-protocol]]); [[gui::App]] reads the file and draws every window again with it. So Blaze and libgui's programs look the same.
+
+A theme file has one name and value a line: a color (`#RRGGBB`, or `#AARRGGBB` with its alpha) or a size in pixels; `#` starts a comment. The names libgui knows are [[gui::Theme]]'s; Blaze's themes have them next to Blaze's own (the light theme's sizes are the dark theme's). What a file doesn't say is the built-in value: the dark theme's.
+
+| Name | What |
+|---|---|
+| `accent`, `accent_text` | what is chosen: a default button, a check, a slider's part; the text on it |
+| `window_background` | behind the widgets |
+| `text`, `dim_text`, `disabled_text` | text; what matters less (hints, a placeholder); what can't be used |
+| `control`, `control_hover`, `control_pressed`, `control_border` | buttons, tabs, the insides of check boxes |
+| `field`, `field_border` | text edits |
+| `focus_ring` | around what has the keyboard (after Tab) |
+| `selection`, `selection_text` | behind selected text; a checked flat button |
+| `track`, `thumb`, `thumb_hover`, `progress` | sliders, scroll bars, progress bars |
+| `separator`, `panel`, `panel_border` | lines; panels, a tab strip |
+| `menu_*`, `tooltip_*`, `shadow` | Blaze's, the same for libgui's |
+| `control_height`, `control_radius`, `field_radius` | a button's height; their corners |
+| `padding`, `spacing` | inside a Panel; between a Box's widgets |
+| `font_size`, `scroll_bar_width`, `check_size` | Inter's size; a scroll bar; a check box's box |
+
+A program can put its own theme file on top ([[gui::App::set_theme_file]]): only what it says changes, over whichever theme Blaze has. [[gui::App::set_theme_fixed]] leaves Blaze's theme out (the program's file over the built-in one), and [[gui::App::set_theme]] draws with one of Blaze's themes, not the one Blaze has. The names libgui doesn't know are kept ([[gui::App::theme_file]]): a program's own settings can be there too.
+
+```ds
+var app: gui::App;
+app.start("Notes");
+app.set_theme_file("/share/notes/notes.theme");     // accent: #1FA37A ...
+var c: u32 = gui::theme().accent;                   // what the widgets draw with
+```
+
+# Theme files
+
+@ gui::ThemeEntry: A name and its value, as text
+
+```ds
+struct ThemeEntry
+```
+
+@ gui::ThemeFile: A theme file's names and values, as text
+
+```ds
+struct ThemeFile
+```
+
+A theme file's names and values, as text. load() more than once: layers (a later file's values replace the earlier ones of the same name; the others stay).
+
+@ gui::ThemeFile::load: The file's lines on top of what is there
+
+```ds
+sub load(var path: const ref std::String) -> i32
+```
+
+The file's lines on top of what is there. Ok, or the file's error (NotFound...).
+
+@ gui::ThemeFile::set: A name's value (added, or changed)
+
+```ds
+sub set(var name: const ref std::String, var value: const ref std::String)
+```
+
+@ gui::ThemeFile::clear: Nothing in it
+
+```ds
+sub clear()
+```
+
+@ gui::ThemeFile::value: The value of that name (null: the files don't say it)
+
+```ds
+readonly sub value(var name: const ref std::String) -> const std::String*
+```
+
+@ gui::ThemeFile::color: The color or size of that name into out
+
+```ds
+readonly sub color(var name: const ref std::String, var out: ref u32) -> bool
+```
+
+The color or size of that name into out: false when the files don't say it, or not as one.
+
+@ gui::ThemeFile::size: The size of that name into out
+
+```ds
+readonly sub size(var name: const ref std::String, var out: ref i32) -> bool
+```
+
+false when the files don't say it, or not as a number from 0 to 400.
+
+@ gui::parse_color: "#RRGGBB" or "#AARRGGBB" into out
+
+```ds
+sub parse_color(var text: const ref std::String, var out: ref u32) -> bool
+```
+
+"#RRGGBB" or "#AARRGGBB" into out; false if it isn't one.
+
+@ gui::find_theme: Where theme name's file is
+
+```ds
+sub find_theme(var name: const ref std::String) -> std::String
+```
+
+Where theme name's file is: ~/config/blaze/themes first, then /share/blaze/themes ("": nowhere).
+
+@ gui::load_theme: Theme name's file on top of what out has
+
+```ds
+sub load_theme(var name: const ref std::String, var out: ref ThemeFile) -> i32
+```
+
+Theme name's file on top of what out has: Ok, or NotFound (no such theme).
+
+@ gui::theme_names: The themes there are (their files' names, without .theme), sorted, each once
+
+```ds
+sub theme_names(var out: ref std::Vector<std::String>)
+```
+
+# Theme
+
+@ gui::Theme: What libgui's widgets draw with
+
+```ds
+struct Theme
+```
+
+What libgui's widgets draw with. The defaults are Blaze's dark theme.
+
+@ gui::Theme::color_field: The color or size field of that name (null: no such)
+
+```ds
+sub color_field(var name: const ref std::String) -> u32*
+```
+
+@ gui::Theme::size_field: The size of that name (null: no such)
+
+```ds
+sub size_field(var name: const ref std::String) -> i32*
+```
+
+@ gui::Theme::apply: What the file says of the names it knows
+
+```ds
+sub apply(var file: const ref ThemeFile)
+```
+
+What the file says of the names it knows; the rest stays.
+
+@ gui::is_widget_key: Is name one of the widgets' (a Theme field)?
+
+```ds
+sub is_widget_key(var name: const ref std::String) -> bool
+```
+
+@ gui::theme: The theme the widgets draw with now (App sets it), and its fonts
+
+```ds
+sub theme() -> ref Theme
+```
+
+@ gui::font: The theme's font
+
+```ds
+sub font() -> ref gfx::Font
+```
+
+Inter at the theme's font_size.
+
+@ gui::bold_font: The theme's bold font
+
+```ds
+sub bold_font() -> ref gfx::Font
+```
+
+Inter Semibold at the theme's font_size.

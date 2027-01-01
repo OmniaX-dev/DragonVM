@@ -30,6 +30,7 @@ namespace blaze {
 		var Error: u32 = 9;			// the compositor refused a request: code (an error), input (the request)
 		var Menu: u32 = 10;			// an item of a menu was chosen: code (its id); window (the window's menus) or tray (a tray item's)
 		var TrayClick: u32 = 11;	// a tray item without a menu was clicked: tray, code (the button)
+		var Theme: u32 = 12;		// blaze changed its theme: Connection::theme_name() says to which (libblaze 0.3.0)
 	};
 
 	// Menus: a window's menu bar (the top bar shows it while the window is focused), or a tray item's
@@ -135,6 +136,7 @@ namespace blaze {
 		priv var m_in_fds: std::Vector<i32>;
 		priv var m_reader: Reader;
 		priv var m_version: u32 = 0;
+		priv var m_theme: std::String;					// what blaze said its theme is ("": an older blaze)
 		priv var m_next_launch: u32 = 1;
 		priv var m_launch: u32 = 0;						// the Launch waited for (0: none)
 		priv var m_launch_done: bool = false;
@@ -192,6 +194,9 @@ namespace blaze {
 		readonly inline sub pending() -> bool { return not this->m_queue.empty(); }
 		readonly inline sub screen_width() -> u32 { return this->m_width; }
 		readonly inline sub screen_height() -> u32 { return this->m_height; }
+		// The theme blaze draws with (the name of its file: /share/blaze/themes/<name>.theme), as Welcome
+		// said it and Theme events since; "": a blaze before 0.5.0 (libblaze 0.3.0).
+		readonly inline sub theme_name() -> const ref std::String { return this->m_theme; }
 
 		// The next event into out, waiting wait_ms for one (-1: as long as it takes, 0: not at all). Ok,
 		// WouldBlock (none came), or BrokenPipe (the compositor ended: the windows are gone).
@@ -348,6 +353,14 @@ namespace blaze {
 				this->m_version = rec.word(0);
 				this->m_width = rec.word(1);
 				this->m_height = rec.word(2);
+				this->m_theme = rec.text(3);
+				return;
+			}
+			if (rec.kind == Events.Theme) {
+				this->m_theme = rec.text(0);
+				var t: Event;
+				t.kind = EventKinds.Theme;
+				this->m_queue.push(t);
 				return;
 			}
 			var e: Event;

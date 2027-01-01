@@ -35,7 +35,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 
 | Record | Kind | Fields |
 |---|---|---|
-| `Welcome` | 101 | the version, the screen's width and height: the answer to `Hello` |
+| `Welcome` | 101 | the version, the screen's width and height, then the theme's name (a text; since blaze 0.5.0: an older one ends after the height): the answer to `Hello` |
 | `Configure` | 102 | window, width, height, state: the size its buffers should have now (after `CreateWindow`, a resize, a state) |
 | `Release` | 103 | window, slot: the compositor doesn't read that buffer any more |
 | `FrameDone` | 104 | window: its last commit is on the screen |
@@ -49,6 +49,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `Menu` | 112 | owner, id: the user chose that item |
 | `TrayClick` | 113 | item, button: a click on a tray item without a menu |
 | `Launched` | 114 | id, the pid of the program `Launch` started (signed: an error, as `NotPermitted`) |
+| `Theme` | 115 | the theme's name (a text): the compositor changed its theme (libgui's programs draw with it: [[gui-theme]]). Since blaze 0.5.0; a client that doesn't know it ignores it |
 
 A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
 

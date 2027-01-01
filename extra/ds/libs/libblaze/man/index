@@ -48,6 +48,7 @@ e	blaze::Connection::fd	libblaze.man	blaze::Connection::fd	library	Its channel's
 e	blaze::Connection::pending	libblaze.man	blaze::Connection::pending	library	Whether events wait in it
 e	blaze::Connection::screen_width	libblaze.man	blaze::Connection::screen_width	library	The screen's size
 e	blaze::Connection::screen_height	libblaze.man	blaze::Connection::screen_height	library	The screen's height
+e	blaze::Connection::theme_name	libblaze.man	blaze::Connection::theme_name	library	The theme Blaze draws with
 e	blaze::Window	libblaze.man	blaze::Window	library	A window on the desktop
 e	blaze::Window::create	libblaze.man	blaze::Window::create	library	A new window
 e	blaze::Window::destroy	libblaze.man	blaze::Window::destroy	library	The window gone

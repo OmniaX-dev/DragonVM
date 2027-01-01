@@ -1,0 +1,289 @@
+// Layouts: Box puts its widgets one after the other, across (Direction.Row) or down (Column); Panel is a
+// Box with a background and a border; FreePanel puts each where its place() says.
+//
+//     ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
+//     col.set_padding(12);
+//     ref bar = col.add(std::new<gui::Box>(gui::Direction.Row));
+//     bar.add(std::new<gui::Label>("Name:")).set_align(gui::Align.Center);
+//     bar.add(std::new<gui::TextEdit>()).set_width(gui::part(1));     // the rest of the row
+//     col.add(std::new<gui::Spacer>());                                // the rest of the column
+//     ref buttons = col.add(std::new<gui::Box>(gui::Direction.Row));
+//     buttons.set_content_align(gui::Align.End);                       // at the right
+//
+// Along a box a widget gets its Size: fixed, percent of the box, automatic (its preferred size) or
+// part (of what the others leave). Across it, its align(): Fill (all of it), or its preferred size at
+// the Start, Center or End.
+#include(widget.ds)
+
+namespace gui {
+	class Box ex Widget {
+		prot var m_children: std::Vector<std::Ptr<Widget>>;
+		prot var m_direction: Direction;
+		prot var m_padding: i32 = 0;
+		prot var m_spacing: i32 = -1;					// (-1: the theme's)
+		prot var m_content_align: Align = Align.Start;
+
+		sub new(var direction: Direction = Direction.Column) { m_direction = direction; }
+
+		// ---- What is in it ----
+		// The box keeps the widget, and gives it back as a reference.
+		template(T) { sub add(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			m_children.push(std::Ptr<Widget>.new(p));
+			this->adopt(p);
+			return *p;
+		} }
+		// The same, before the one at index.
+		template(T) { sub insert(var index: u32, var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			m_children.insert(std::math::min(index, m_children.size()), std::Ptr<Widget>.new(p));
+			this->adopt(p);
+			return *p;
+		} }
+		// Takes it out, and destroys it.
+		sub remove(var widget: ref Widget) {
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				if (m_children[i].get() == &widget) {
+					this->invalidate();
+					m_children.erase(i);
+					this->request_layout();
+					return;
+				}
+			}
+		}
+		sub remove_all() {
+			this->invalidate();
+			m_children.clear();
+			this->request_layout();
+		}
+		override sub child_count() -> u32 { return m_children.size(); }
+		override sub child(var i: u32) -> Widget* { return m_children[i].get(); }
+
+		// ---- How ----
+		sub set_direction(var direction: Direction) { m_direction = direction; this->request_layout(); }
+		readonly inline sub direction() -> Direction { return m_direction; }
+		// Pixels between its edge and what is in it.
+		sub set_padding(var pixels: i32) { m_padding = pixels; this->request_layout(); }
+		// Pixels between one widget and the next (-1: the theme's spacing).
+		sub set_spacing(var pixels: i32) { m_spacing = pixels; this->request_layout(); }
+		// Where they go along it when they don't need all of it: Start, Center, End.
+		sub set_content_align(var align: Align) { m_content_align = align; this->request_layout(); }
+		readonly inline sub padding() -> i32 { return m_padding; }
+		readonly inline sub spacing() -> i32 { return m_spacing < 0 ? theme().spacing : m_spacing; }
+
+		// ---- Layout ----
+		override sub preferred_width() -> i32 { return this->preferred(true); }
+		override sub preferred_height() -> i32 { return this->preferred(false); }
+		override sub layout() {
+			var inner: Rect = m_area.inset(m_padding);
+			var row: bool = m_direction == Direction.Row;
+			var main: i32 = row ? inner.w : inner.h;
+			var cross: i32 = row ? inner.h : inner.w;
+			var shown: std::Vector<Widget*>;
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				if (m_children[i]->m_visible)
+					shown.push(m_children[i].get());
+			}
+			var n: u32 = shown.size();
+			if (n == 0)
+				return;
+			var gap: i32 = this->spacing();
+			var room: i32 = std::math::max(main - gap * (cast<i32>(n) - 1), 0);
+			var sizes: std::Vector<i32>;
+			var used: i32 = 0;
+			var parts: i32 = 0;
+			for (var i: u32 = 0; i < n; i++) {
+				var w: Widget* = shown[i];
+				var s: Size = *(row ? &w->m_width : &w->m_height);
+				var v: i32 = 0;
+				if (s.kind == SizeKinds.Fixed) v = s.value;
+				else if (s.kind == SizeKinds.Percent) v = room * s.value / 100;
+				else if (s.kind == SizeKinds.Part) parts += std::math::max(s.value, 1);
+				else v = row ? w->preferred_width() : w->preferred_height();
+				v = std::math::max(v, 0);
+				sizes.push(v);
+				used += v;
+			}
+			var rest: i32 = room - used;
+			var at: i32 = 0;
+			if (parts > 0) {
+				var left: i32 = std::math::max(rest, 0);
+				var given: i32 = 0;
+				var seen: i32 = 0;
+				for (var i: u32 = 0; i < n; i++) {
+					var w: Widget* = shown[i];
+					var s: Size = *(row ? &w->m_width : &w->m_height);
+					if (s.kind != SizeKinds.Part)
+						continue;
+					seen += std::math::max(s.value, 1);
+					var upto: i32 = left * seen / parts;
+					sizes[i] = upto - given;
+					given = upto;
+				}
+			}
+			else if (rest > 0) {
+				if (m_content_align == Align.Center) at = rest / 2;
+				else if (m_content_align == Align.End) at = rest;
+			}
+			for (var i: u32 = 0; i < n; i++) {
+				var w: Widget* = shown[i];
+				var s: Size = *(row ? &w->m_height : &w->m_width);
+				var c: i32 = cross;
+				if (s.kind == SizeKinds.Fixed) c = s.value;
+				else if (s.kind == SizeKinds.Percent) c = cross * s.value / 100;
+				else if (w->m_align != Align.Fill) c = row ? w->preferred_height() : w->preferred_width();
+				c = std::math::min(std::math::max(c, 0), cross);
+				var o: i32 = 0;
+				if (w->m_align == Align.Center) o = (cross - c) / 2;
+				else if (w->m_align == Align.End) o = cross - c;
+				if (row)
+					w->set_area(Rect.new(inner.x + at, inner.y + o, sizes[i], c));
+				else
+					w->set_area(Rect.new(inner.x + o, inner.y + at, c, sizes[i]));
+				at += sizes[i] + gap;
+			}
+		}
+		// Its preferred width (across: true) or height.
+		priv sub preferred(var across: bool) -> i32 {
+			var along: bool = (m_direction == Direction.Row) == across;
+			var total: i32 = 0;
+			var most: i32 = 0;
+			var n: i32 = 0;
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				var w: Widget* = m_children[i].get();
+				if (not w->m_visible)
+					continue;
+				var s: Size = *(across ? &w->m_width : &w->m_height);
+				var v: i32 = s.kind == SizeKinds.Fixed ? s.value : (across ? w->preferred_width() : w->preferred_height());
+				total += v;
+				most = std::math::max(most, v);
+				n++;
+			}
+			var content: i32 = along ? total + this->spacing() * std::math::max(n - 1, 0) : most;
+			return content + 2 * m_padding;
+		}
+	};
+
+	// A Box with the theme's panel color behind it and a border (rounded), and the theme's padding.
+	class Panel ex Box {
+		prot var m_flat: bool = false;
+
+		sub new(var direction: Direction = Direction.Column) {
+			m_direction = direction;
+			m_padding = theme().padding;
+		}
+		// No border, no background: only the padding.
+		sub set_flat(var flat: bool) { m_flat = flat; this->invalidate(); }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			if (not m_flat)
+				p.round_frame(0, 0, m_area.w, m_area.h, t.control_radius + 2, t.panel_border, t.panel);
+		}
+		override sub on_theme() { m_padding = theme().padding; }
+	};
+
+	// Each widget where its place() says (x, y from the panel's corner; a width or a height of 0: its
+	// preferred one). When the panel gets larger or smaller than its design size (its first, or
+	// set_design_size()), a widget keeps its distance to the sides its anchors say: Right, its distance
+	// to the right side; Left and Right, to both (it gets wider).
+	class FreePanel ex Widget {
+		prot var m_children: std::Vector<std::Ptr<Widget>>;
+		prot var m_design_w: i32 = 0;
+		prot var m_design_h: i32 = 0;
+
+		sub new() { }
+		template(T) { sub add(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			m_children.push(std::Ptr<Widget>.new(p));
+			this->adopt(p);
+			return *p;
+		} }
+		// The same, placed: x, y, width, height, anchors.
+		template(T) { sub put(var widget: own std::Ptr<T>, var x: i32, var y: i32, var width: i32 = 0, var height: i32 = 0, var anchors: u32 = 3) -> ref T {
+			var p: T* = widget.release();
+			p->place(x, y, width, height, anchors);
+			m_children.push(std::Ptr<Widget>.new(p));
+			this->adopt(p);
+			return *p;
+		} }
+		sub remove(var widget: ref Widget) {
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				if (m_children[i].get() == &widget) {
+					this->invalidate();
+					m_children.erase(i);
+					this->request_layout();
+					return;
+				}
+			}
+		}
+		sub remove_all() { this->invalidate(); m_children.clear(); this->request_layout(); }
+		// The size the places are for (0, 0: the panel's first).
+		sub set_design_size(var width: i32, var height: i32) { m_design_w = width; m_design_h = height; this->request_layout(); }
+		override sub child_count() -> u32 { return m_children.size(); }
+		override sub child(var i: u32) -> Widget* { return m_children[i].get(); }
+		override sub preferred_width() -> i32 {
+			var most: i32 = m_design_w;
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				var w: Widget* = m_children[i].get();
+				most = std::math::max(most, w->m_place.x + (w->m_place.w > 0 ? w->m_place.w : w->preferred_width()));
+			}
+			return most;
+		}
+		override sub preferred_height() -> i32 {
+			var most: i32 = m_design_h;
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				var w: Widget* = m_children[i].get();
+				most = std::math::max(most, w->m_place.y + (w->m_place.h > 0 ? w->m_place.h : w->preferred_height()));
+			}
+			return most;
+		}
+		override sub layout() {
+			if (m_design_w == 0 and m_design_h == 0 and m_area.w > 0) {
+				m_design_w = m_area.w;
+				m_design_h = m_area.h;
+			}
+			var dw: i32 = m_area.w - m_design_w;
+			var dh: i32 = m_area.h - m_design_h;
+			for (var i: u32 = 0; i < m_children.size(); i++) {
+				var w: Widget* = m_children[i].get();
+				var r: Rect = w->m_place;
+				if (r.w <= 0) r.w = w->preferred_width();
+				if (r.h <= 0) r.h = w->preferred_height();
+				var a: u32 = w->m_anchors;
+				var left: bool = (a & Anchors.Left) != 0;
+				var right: bool = (a & Anchors.Right) != 0;
+				var top: bool = (a & Anchors.Top) != 0;
+				var bottom: bool = (a & Anchors.Bottom) != 0;
+				if (left and right) r.w = std::math::max(r.w + dw, 0);
+				else if (right) r.x += dw;
+				else if (not left) r.x += dw / 2;
+				if (top and bottom) r.h = std::math::max(r.h + dh, 0);
+				else if (bottom) r.y += dh;
+				else if (not top) r.y += dh / 2;
+				w->set_area(Rect.new(m_area.x + r.x, m_area.y + r.y, r.w, r.h));
+			}
+		}
+	};
+
+	// Room: in a Box, the rest of it (part(1)), or pixels of it (along the box; across it, all of it).
+	class Spacer ex Widget {
+		prot var m_pixels: i32 = 0;
+		sub new() { m_width = part(1); m_height = part(1); }
+		sub new(var pixels: i32) { m_pixels = pixels; }
+		override sub preferred_width() -> i32 { return m_pixels; }
+		override sub preferred_height() -> i32 { return m_pixels; }
+	};
+
+	// A line between widgets: across a column (Horizontal), or up and down in a row (Vertical).
+	class Separator ex Widget {
+		prot var m_orientation: Orientation;
+		sub new(var orientation: Orientation = Orientation.Horizontal) { m_orientation = orientation; }
+		override sub preferred_width() -> i32 { return m_orientation == Orientation.Vertical ? 9 : 0; }
+		override sub preferred_height() -> i32 { return m_orientation == Orientation.Horizontal ? 9 : 0; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			if (m_orientation == Orientation.Horizontal)
+				p.fill_rect(0, m_area.h / 2, m_area.w, 1, t.separator);
+			else
+				p.fill_rect(m_area.w / 2, 4, 1, std::math::max(m_area.h - 8, 0), t.separator);
+		}
+	};
+}

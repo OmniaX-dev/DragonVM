@@ -93,6 +93,15 @@ e	gfx::Painter::begin_at	gfx-painter.man	gfx::Painter::begin_at	library	A table'
 e	gfx::Painter::source_at	gfx-painter.man	gfx::Painter::source_at	library	A table's surface as the source
 e	gfx::Painter::clip	gfx-painter.man	gfx::Painter::clip	library	Only this rectangle is drawn in
 e	gfx::Painter::no_clip	gfx-painter.man	gfx::Painter::no_clip	library	All of the target is drawn in
+e	gfx::Painter::clip_x	gfx-painter.man	gfx::Painter::clip_x	library	The clip's x on the target
+e	gfx::Painter::clip_y	gfx-painter.man	gfx::Painter::clip_y	library	The clip's y on the target
+e	gfx::Painter::clip_w	gfx-painter.man	gfx::Painter::clip_w	library	The clip's width (0: all of the target)
+e	gfx::Painter::clip_h	gfx-painter.man	gfx::Painter::clip_h	library	The clip's height
+e	gfx::Painter::origin	gfx-painter.man	gfx::Painter::origin	library	Where 0, 0 is on the target
+e	gfx::Painter::origin_x	gfx-painter.man	gfx::Painter::origin_x	library	The origin's x
+e	gfx::Painter::origin_y	gfx-painter.man	gfx::Painter::origin_y	library	The origin's y
+e	gfx::Painter::push_area	gfx-painter.man	gfx::Painter::push_area	library	Draws in a part of what is drawn in now
+e	gfx::Painter::pop_area	gfx-painter.man	gfx::Painter::pop_area	library	Back to the area before push_area
 e	gfx::Painter::font	gfx-painter.man	gfx::Painter::font	library	text()'s font
 e	gfx::Painter::default_font	gfx-painter.man	gfx::Painter::default_font	library	The screen's font again
 e	gfx::Painter::blend	gfx-painter.man	gfx::Painter::blend	library	Alpha blending, or not
@@ -108,6 +117,10 @@ e	gfx::Painter::line	gfx-painter.man	gfx::Painter::line	library	A line
 e	gfx::Painter::fill_ellipse	gfx-painter.man	gfx::Painter::fill_ellipse	library	The filled ellipse in a rectangle
 e	gfx::Painter::ellipse	gfx-painter.man	gfx::Painter::ellipse	library	The ellipse's border
 e	gfx::Painter::fill_circle	gfx-painter.man	gfx::Painter::fill_circle	library	A filled circle
+e	gfx::Painter::fill_round_rect	gfx-painter.man	gfx::Painter::fill_round_rect	library	A rectangle with rounded corners
+e	gfx::Painter::round_rect	gfx-painter.man	gfx::Painter::round_rect	library	A rounded rectangle's border
+e	gfx::Painter::round_frame	gfx-painter.man	gfx::Painter::round_frame	library	A rounded rectangle, filled, with a border
+e	gfx::Painter::round_shadow	gfx-painter.man	gfx::Painter::round_shadow	library	A soft shadow under a rounded rectangle
 e	gfx::Painter::fill_triangle	gfx-painter.man	gfx::Painter::fill_triangle	library	A filled triangle
 e	gfx::Painter::pixel	gfx-painter.man	gfx::Painter::pixel	library	One pixel
 e	gfx::Painter::pixels	gfx-painter.man	gfx::Painter::pixels	library	Many pixels of one color

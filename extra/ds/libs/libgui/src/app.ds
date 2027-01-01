@@ -1,0 +1,281 @@
+// App: a program's connection to Blaze, its theme and its windows, and the loop that gives them the
+// events and draws them.
+//
+//     var app: gui::App;
+//     if (app.start("Notes") != std::Ok) ...        // no desktop
+//     var win: gui::Window;
+//     win.open(app, "Notes", 480, 320);
+//     ...
+//     return app.run();                           // until the last window closes, or quit()
+//
+// The theme is Blaze's (and follows it when it changes): the names in /share/blaze/themes/<name>.theme
+// that libgui knows (man gui-theme). set_theme_file() puts the program's own file on top of it.
+#include(window.ds)
+
+namespace gui {
+	struct Timer {
+		var id: u32 = 0;
+		var every: u32 = 0;
+		var due: u32 = 0;
+		var repeat: bool = true;
+		var handler: Handler;
+	};
+
+	class App friend Window {
+		priv var m_conn: blaze::Connection;
+		priv var m_windows: std::Vector<Window*>;
+		priv var m_timers: std::Vector<Timer>;
+		priv var m_next_timer: u32 = 1;
+		priv var m_timer_id: u32 = 0;				// (the timer being run)
+		priv var m_quit: bool = false;
+		priv var m_code: i32 = 0;
+		priv var m_theme_name: std::String;			// Blaze's
+		priv var m_theme_path: std::String;			// the program's own, on top
+		priv var m_fixed: bool = false;
+		priv var m_file: ThemeFile;
+		priv var m_on_theme: Handler;
+
+		sub new() {
+			__internal::reset_theme(m_file);
+		}
+
+		// Connects to Blaze as name (its top bar shows it; app_id: its .app file's name, for the dock),
+		// and reads the theme. Ok, or an error: no desktop (NotFound), ...
+		sub start(var name: const ref std::String) -> i32 { return this->start(name, name); }
+		sub start(var name: const ref std::String, var app_id: const ref std::String) -> i32 {
+			var r: i32 = m_conn.connect(name, app_id);
+			if (r != std::Ok)
+				return r;
+			m_theme_name = m_conn.theme_name();
+			this->load_theme();
+			return std::Ok;
+		}
+		inline sub connection() -> ref blaze::Connection { return m_conn; }
+
+		// ---- The loop ----
+		// Events, timers and frames until quit() or the last window closed: quit()'s code (0).
+		sub run() -> i32 {
+			m_quit = false;
+			while (not m_quit and not m_windows.empty()) {
+				this->frames();
+				var wait: i32 = this->wait_ms();
+				var e: blaze::Event;
+				var r: i32 = m_conn.next(e, wait);
+				if (r == std::FileErrors.BrokenPipe)
+					return m_code;
+				if (r == std::Ok) {
+					this->dispatch(e);
+					while (not m_quit and m_conn.next(e, 0) == std::Ok)
+						this->dispatch(e);
+				}
+				this->run_timers();
+				this->run_animations();
+			}
+			this->frames();
+			return m_code;
+		}
+		// run() returns code (after the events it has).
+		sub quit(var code: i32 = 0) {
+			m_quit = true;
+			m_code = code;
+		}
+		// The event to its window (run() does it).
+		sub dispatch(var e: const ref blaze::Event) {
+			if (e.kind == blaze::EventKinds.Theme) {
+				if (not m_fixed) {
+					m_theme_name = m_conn.theme_name();
+					this->load_theme();
+				}
+				return;
+			}
+			for (var i: u32 = 0; i < m_windows.size(); i++) {
+				if (m_windows[i]->m_blaze.id() == e.window) {
+					m_windows[i]->handle(e);
+					return;
+				}
+			}
+		}
+		// Draws the windows that changed (run() does it).
+		sub frames() {
+			var i: u32 = 0;
+			while (i < m_windows.size()) {
+				var w: Window* = m_windows[i];
+				if (w->needs_frame())
+					w->frame();
+				i++;
+			}
+		}
+
+		// ---- Timers ----
+		// The handler every ms (or once: repeat false) while run() runs: its id, for remove_timer().
+		template(T) { sub add_timer(var ms: u32, var target: ref T, var handler: sub(ref T), var repeat: bool = true) -> u32 {
+			var t: Timer;
+			t.handler.set(target, handler);
+			return this->push_timer(t, ms, repeat);
+		} }
+		template(T) { sub add_timer(var ms: u32, var target: ref T, var handler: sub(T*), var repeat: bool = true) -> u32 {
+			var t: Timer;
+			t.handler.set(target, handler);
+			return this->push_timer(t, ms, repeat);
+		} }
+		sub remove_timer(var id: u32) {
+			for (var i: u32 = 0; i < m_timers.size(); i++) {
+				if (m_timers[i].id == id) {
+					m_timers.erase(i);
+					return;
+				}
+			}
+		}
+		// The timer whose handler runs now.
+		readonly inline sub timer_id() -> u32 { return m_timer_id; }
+
+		// ---- The theme ----
+		// The program's own theme file on top of Blaze's theme: only what it says changes (the same
+		// names: man gui-theme). "": none. Ok, or the file's error (the theme stays as it was).
+		sub set_theme_file(var path: const ref std::String) -> i32 {
+			if (not path.empty() and not std::fs::is_file(path))
+				return std::FsErrors.NotFound;
+			m_theme_path = path;
+			this->load_theme();
+			return std::Ok;
+		}
+		// true: Blaze's theme isn't used (nor followed when it changes): the program's file on top of
+		// the built-in dark theme.
+		sub set_theme_fixed(var fixed: bool) {
+			m_fixed = fixed;
+			if (not fixed)
+				m_theme_name = m_conn.theme_name();
+			this->load_theme();
+		}
+		// Draws with Blaze's theme of that name instead of the one Blaze has (then fixed).
+		sub set_theme(var name: const ref std::String) -> i32 {
+			if (find_theme(name).empty())
+				return std::FsErrors.NotFound;
+			m_fixed = false;
+			m_theme_name = name;
+			this->load_theme();
+			m_fixed = true;
+			return std::Ok;
+		}
+		// The name of the Blaze theme it draws with ("": the built-in one).
+		readonly sub theme_name() -> std::String {
+			var none: std::String;
+			if (m_fixed and m_theme_path.empty())
+				return none;
+			return m_theme_name;
+		}
+		// All the theme's names and values (Blaze's, the program's file's; names libgui doesn't know
+		// too): a program's own settings can be in its theme file.
+		readonly inline sub theme_file() -> const ref ThemeFile { return m_file; }
+		// The theme changed (Blaze's, or set_theme...): after the widgets have it.
+		template(T) { sub on_theme(var target: ref T, var handler: sub(ref T)) { m_on_theme.set(target, handler); } }
+		template(T) { sub on_theme(var target: ref T, var handler: sub(T*)) { m_on_theme.set(target, handler); } }
+
+		// ---- For Window ----
+		priv sub add_window(var w: Window*) { m_windows.push(w); }
+		priv sub remove_window(var w: Window*) {
+			for (var i: u32 = 0; i < m_windows.size(); i++) {
+				if (m_windows[i] == w) {
+					m_windows.erase(i);
+					return;
+				}
+			}
+		}
+
+		priv sub load_theme() {
+			__internal::reset_theme(m_file);
+			if (not m_fixed) {
+				var name: std::String = m_theme_name;
+				if (name.empty())
+					name = "dark";
+				gui::load_theme(name, m_file);
+			}
+			if (not m_theme_path.empty())
+				m_file.load(m_theme_path);
+			var fresh: Theme;
+			__internal::g_theme = fresh;
+			__internal::g_theme.apply(m_file);
+			__internal::load_fonts();
+			for (var i: u32 = 0; i < m_windows.size(); i++)
+				__internal::theme_changed(*m_windows[i]);
+			m_on_theme.call();
+		}
+		priv sub push_timer(var t: ref Timer, var ms: u32, var repeat: bool) -> u32 {
+			t.id = m_next_timer++;
+			t.every = std::math::max(ms, 1u);
+			t.due = std::time::millis() + t.every;
+			t.repeat = repeat;
+			m_timers.push(t);
+			return t.id;
+		}
+		priv sub wait_ms() -> i32 {
+			var now: u32 = std::time::millis();
+			var wait: i32 = -1;
+			for (var i: u32 = 0; i < m_timers.size(); i++) {
+				var left: i32 = cast<i32>(m_timers[i].due - now);
+				if (left < 0)
+					left = 0;
+				if (wait < 0 or left < wait)
+					wait = left;
+			}
+			for (var k: u32 = 0; k < m_windows.size(); k++) {
+				if (m_windows[k]->animating()) {
+					var left: i32 = AnimationMs - cast<i32>(now - m_windows[k]->last_tick());
+					if (left < 0)
+						left = 0;
+					if (wait < 0 or left < wait)
+						wait = left;
+				}
+			}
+			return wait;
+		}
+		priv sub run_timers() {
+			var now: u32 = std::time::millis();
+			var i: u32 = 0;
+			while (i < m_timers.size()) {
+				if (cast<i32>(now - m_timers[i].due) < 0) {
+					i++;
+					continue;
+				}
+				var t: Timer = m_timers[i];
+				if (t.repeat) {
+					m_timers[i].due = now + t.every;
+					i++;
+				}
+				else
+					m_timers.erase(i);
+				m_timer_id = t.id;
+				t.handler.call();
+				m_timer_id = 0;
+				// (the handler may have removed timers: start again, those that ran are due later)
+				if (i > m_timers.size())
+					i = m_timers.size();
+			}
+		}
+		priv sub run_animations() {
+			var now: u32 = std::time::millis();
+			for (var k: u32 = 0; k < m_windows.size(); k++) {
+				var w: Window* = m_windows[k];
+				if (w->animating() and now - w->last_tick() >= cast<u32>(AnimationMs) - 5)
+					w->tick(now);
+			}
+		}
+	};
+
+	namespace __internal {
+		// The built-in theme's file: nothing (Theme's defaults are the dark theme's).
+		sub reset_theme(var file: ref ThemeFile) { file.clear(); }
+		// Every widget in the window: on_theme(); then all of it is put and drawn again.
+		sub theme_changed(var w: ref Window) {
+			if (w.root() != null)
+				theme_changed_in(w.root());
+			w.request_layout();
+			w.damage_all();
+		}
+		sub theme_changed_in(var w: Widget*) {
+			w->on_theme();
+			for (var i: u32 = 0; i < w->child_count(); i++)
+				theme_changed_in(w->child(i));
+		}
+	}
+}

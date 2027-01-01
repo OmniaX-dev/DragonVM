@@ -435,7 +435,7 @@ Describe it in a small text file, then `dtools repo add`. [Making a repository](
 | `src/storage` | DFS, for the host |
 | `src/tools` | `dtools`, and what several tools share: the addresses and opcodes, the DRX and DRL formats. `Arcane.hpp`: the files of a [package repository](#arc-repo) |
 | `extra/ds/machine` | `bios`, `drake`, `dragon-sdk` |
-| `extra/ds/libs` | `libcore`, `libstd`, `dcurses`, `lumen`, `libgfx`, `libimg`, `libblaze`, `libterm`, `dcurses-blaze` |
+| `extra/ds/libs` | `libcore`, `libstd`, `dcurses`, `lumen`, `libgfx`, `libimg`, `libblaze`, `libterm`, `dcurses-blaze`, `libgui` |
 | `extra/ds/dragon-os` | The kernel |
 | `extra/ds/user_programs` | Programs. Each folder is one. `package.txt`, here and next to the libraries: its [package's description](#arc-make/the-description) |
 | `extra/dragon` | The disk image, BIOS and CMOS that are copied to `bin` when building |
@@ -7796,6 +7796,7 @@ while (running) {
 | `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, with a top bar (menus, a tray, the clock), a dock and a search for apps, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size, `-t <theme>` a theme; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
 | `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text ([libterm](#lib-term)). `-e <program> [args]`, `-s <columns>x<rows>`, `-d <folder>` (where the first tab starts) |
 | `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus; menus in the top bar (Ctrl+N a new window), an item in the tray. Esc closes a window |
+| `/bin/guidemo` | A [libgui](#lib-gui) program: its widgets in a window, in tabs (buttons, check boxes and radio buttons; sliders, progress bars and a list that scrolls; text edits; a canvas; images), in Blaze's theme and following it; its toolbar's Own theme puts `/share/guidemo/demo.theme` on top (`-t <theme>`: another of Blaze's themes) |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
 
@@ -12033,7 +12034,10 @@ Collects commands and sends them with `submit()`. Each sub returns the painter, 
 | | |
 |---|---|
 | `begin(surface)` | What it draws on, from now on; the clip: all of it |
-| `clip(x, y, w, h)`, `no_clip()` | Only inside this rectangle |
+| `clip(x, y, w, h)`, `no_clip()` | Only inside this rectangle (on the target). `clip_x()` ... `clip_h()`: where it is |
+| `origin(x, y)` | Where 0, 0 is for what is drawn after it (the shapes, the copies' destinations, text, grids; not the batches or `clip`). `begin` puts it back at the corner. libgfx 0.6.0 |
+| `push_area(x, y, w, h)`, `pop_area()` | x, y, w x h from the origin becomes where things are drawn: the origin moves to its corner, the clip is what it shares with the clip there was (false: nothing of it can be seen); `pop_area` puts both back. They nest: libgui draws each widget so. libgfx 0.6.0 |
+| `fill_round_rect(x, y, w, h, r, color)`, `round_rect(…, color, thickness = 1)`, `round_frame(…, r, border, fill, thickness = 1)`, `round_shadow(x, y, w, h, r, size, color)` | Rounded corners, every pixel drawn once (with `blend`, a color with alpha is even): filled, the border only, filled in a border, a soft shadow under it. libgfx 0.6.0 |
 | `blend(on)` | Shapes with an alpha below 255 are mixed with what's there (ARGB32) |
 | `clear(color)`, `fill_rect`, `rect(…, thickness = 1)`, `line(x1, y1, x2, y2, color, thickness = 1)` | |
 | `fill_ellipse(x, y, w, h, color)`, `ellipse`, `fill_circle(cx, cy, r, color)`, `fill_triangle(x1, y1, x2, y2, x3, y3, color)` | Pixels whose centers are inside: triangles that share an edge leave no gap |
@@ -12220,7 +12224,7 @@ The keys go to the focused window, the mouse to the one under it (or to the one 
 
 **The search** (Alt+Space or the magnifier) matches the apps' names, ids and keywords, and when the first word is a program in `/bin`, offers to run the line. Enter or a click starts the one chosen.
 
-**Themes** are files of `name: value` lines, colors (`#RRGGBB`, `#AARRGGBB`) and sizes: `/share/blaze/themes/dark.theme` and `light.theme`, and yours in `~/config/blaze/themes` first (`man blaze-theme` lists the keys). What a theme doesn't say is the dark one's. **Settings** are in two files (`man blaze-config`): `blaze.cfg` for the desktop (`theme`, `title_height`, `bar_buttons: focused|maximized|never`, `bar_title`) and `dock.cfg` for the dock (`pinned`, `hide: smart|always|never`, `icon_size`), the system's in `/share/blaze` and yours over them, a line at a time, in `~/config/blaze`. Blaze writes the theme chosen and the dock's apps into yours, keeping your other lines.
+**Themes** are files of `name: value` lines, colors (`#RRGGBB`, `#AARRGGBB`) and sizes: `/share/blaze/themes/dark.theme` and `light.theme`, and yours in `~/config/blaze/themes` first (`man blaze-theme` lists the keys). What a theme doesn't say is the dark one's. The same file is the theme of [libgui](#lib-gui)'s programs: Blaze tells them its theme's name (the `Welcome`, and a `Theme` event when another is chosen), and the themes have the widgets' names too (`text`, `control`, `field`, `control_height`, ...: `man gui-theme`). **Settings** are in two files (`man blaze-config`): `blaze.cfg` for the desktop (`theme`, `title_height`, `bar_buttons: focused|maximized|never`, `bar_title`) and `dock.cfg` for the dock (`pinned`, `hide: smart|always|never`, `icon_size`), the system's in `/share/blaze` and yours over them, a line at a time, in `~/config/blaze`. Blaze writes the theme chosen and the dock's apps into yours, keeping your other lines.
 
 ## Apps and icons
 
@@ -12280,7 +12284,7 @@ if (e.kind == blaze::EventKinds.Menu)             // e.code: the item's id; e.tr
 
 A window's contents are [shared memory](#os-ipc): the program makes two buffers, gives blaze their descriptors over the channel, draws a frame in one with the GPU and commits it; blaze maps them read-only and copies the committed one to the screen with the GPU. When a newer one is shown the older is the program's again (`Release`), so the program draws in one while blaze shows the other, and never more frames than the screen shows. The size is blaze's to say (`Configure`): while a window is resized, the program draws each size the pointer comes to, a frame at a time, and blaze shows the last one it has until the new one comes.
 
-The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`, `Launch` (blaze starts a program as its own child, as from the dock: `Connection::launch(program, args, folder)`, since libblaze 0.2.2 and blaze 0.4.1; only for blaze's user); the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`, `Launched` (the pid, or an error). `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
+The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`, `Launch` (blaze starts a program as its own child, as from the dock: `Connection::launch(program, args, folder)`, since libblaze 0.2.2 and blaze 0.4.1; only for blaze's user); the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`, `Launched` (the pid, or an error), `Theme` (blaze changed its theme: its name; since blaze 0.5.0, as the name after `Welcome`'s size: `Connection::theme_name()`, libblaze 0.3.0). `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
 
 A program that ends without a word loses its windows; blaze goes on. One that sends what blaze refuses gets an `Error` and stays connected.
 
@@ -12338,6 +12342,68 @@ win.present(painter);
 [dcurses-blaze](#dcurses-terminal/a-window-of-its-own) draws a dcurses program's cells with it. `man libterm` has every name.
 </script>
 
+<script type="text/x-dsdoc" data-part="os" data-id="lib-gui" data-group="libgui" data-title="Windows with widgets: libgui">
+libgui is for programs with windows of widgets on [Blaze](#lib-blaze): buttons, labels, check boxes, radio buttons, sliders, progress bars, text edits, images, a canvas the program draws, tabs, toolbars and scrolling, laid out by boxes. It's retained: a program makes its widgets once and changes them (a label's text, a slider's value); libgui lays them out, draws what changed, and gives them the keys and the mouse. The widgets draw with Blaze's theme, so a program looks like the desktop around it and follows it when the user picks another. Its package (`arc -i libgui`) has `/lib/libgui.drl` and `.dlib`, and brings libgfx, libblaze and libimg; `guidemo` shows what there is (`man libgui`, `gui-layout`, `gui-widgets`, `gui-theme`).
+
+```ds
+#import("libgui")
+
+struct Hello {
+    var label: gui::Label* = null;
+    var clicks: i32 = 0;
+};
+sub clicked(var h: ref Hello) {
+    h.clicks++;
+    var s: std::String = "Clicked ";
+    h.label->set_text(s.add(h.clicks).add(" times"));
+}
+sub main(var argc: u32, var argv: u8**) -> i32 {
+    var app: gui::App;
+    if (app.start("Hello") != std::Ok)            // no desktop
+        return 1;
+    var win: gui::Window;
+    win.open(app, "Hello", 320, 160);
+    var h: Hello;
+    ref col = win.set_root(std::new<gui::Box>(gui::Direction.Column));
+    col.set_padding(16);
+    h.label = &col.add(std::new<gui::Label>("Not clicked yet"));
+    ref b = col.add(std::new<gui::Button>("Click me"));
+    b.set_align(gui::Align.Start);
+    b.on_activate(h, clicked);                    // clicked(h) at each click
+    return app.run();                             // until the window closes
+}
+```
+
+## App, windows, widgets
+
+A program has one `gui::App`: its connection to Blaze, the theme, timers (`add_timer(ms, target, handler)`), and the loop, `run()`, until `quit()` or the last window closed. A `gui::Window` has a root widget that takes all of it (`set_root`); containers hold the others, and keep them (`add(std::new<T>(...))` gives back a reference). What a widget does reaches the program through handlers, a sub and the target it gets: `on_activate` (a button clicked, Enter in a text edit), `on_change` (a value changed), a window's `on_close`, `on_menu`, `on_key` (shortcuts no widget took). The sub asks the widget what happened: its `value()`, `is_checked()`, `text()`.
+
+The keyboard goes to the widget with the focus: a click gives it to the one under the mouse that takes it, Tab and Shift+Tab move it (a ring shows where, then). A key it doesn't take goes to its parents, then the window: Enter clicks the default button (`set_default_button`, drawn in the accent), Esc the cancel one. A press of the mouse goes to the widget under it, or the first of its parents that takes it, and the drag and the release to that one too; double and triple clicks are counted. What changed is drawn again, only that: at 12 MHz a whole frame of a window of widgets takes about 8 ms, a character typed in a text edit 2.
+
+## Layout
+
+`gui::Box` puts its widgets one after the other, across (`Direction.Row`) or down (`Direction.Column`), with its padding and spacing: along it, each gets its `Size`: `fixed(pixels)`, `percent(n)`, `automatic()` (its preferred size: the default) or `part(n)` of what the others leave; across it, its align: `Fill` (the default), `Start`, `Center`, `End`. `Panel` is a Box with the theme's background, border and padding; `FreePanel` puts each where its `place(x, y, w, h, anchors)` says (anchored Right, it keeps its distance to the right side when the panel grows); `ScrollPanel` shows a part of a larger widget (thin bars, the wheel, and it scrolls to what takes the keyboard); `TabPanel` one page at a time (Ctrl+Tab). A new kind of widget extends `gui::Widget`: it draws itself with a [Painter](#lib-gfx/painter) whose 0, 0 is its corner (`push_area`), says its preferred size, and takes the events it wants.
+
+## The widgets
+
+| | |
+|---|---|
+| `Label` | text, lines at `\n`, "..." when too long; bold, dim |
+| `Button` | text and an icon (by its name, `/share/icons`); Normal, Accent or Flat; checkable |
+| `CheckBox`, `RadioButton` + `RadioGroup` | checked, or Mixed (tristate); one choice of a group (the arrows move it) |
+| `Slider`, `ProgressBar` | a value from min to max, across or up and down; how far, or (indeterminate) that it goes on |
+| `TextEdit` | a line typed: the caret and a selection (Shift, the mouse, double and triple clicks), the clipboard, undo and redo (Ctrl+Z, Ctrl+Y), a placeholder, a password, read only, a maximum length; it scrolls |
+| `Image` | a picture (a file through libimg, an icon's name, a surface), read once, fitted |
+| `Canvas` | drawn by the program (`on_draw`: `painter()`), the mouse and the keys to it |
+| `ToolBar` | flat buttons and separators; `on_click` with `clicked_id()` |
+| `Spacer`, `Separator` | room; a line |
+
+## The theme
+
+The widgets' colors and sizes are names in Blaze's theme files (`text`, `dim_text`, `control`, `control_hover`, `field`, `focus_ring`, `selection`, `track`, `thumb`, `progress`, `panel`, `control_height`, `control_radius`, `padding`, `spacing`, `font_size`, ...: `man gui-theme`), next to Blaze's own; what a file doesn't say is the dark theme's. Blaze says its theme's name when a program connects and again when the user picks another, and `App` draws every window again with it. A program can put its own file on top, where only what it says changes (`app.set_theme_file(path)`), leave Blaze's theme out (`set_theme_fixed(true)`), or draw with another of Blaze's themes (`set_theme(name)`); `gui::theme()` is what the widgets draw with. `gui::ThemeFile` reads such files (layers: a later one's values win).
+
+`gui::TestHost` is a window without Blaze, drawn in a surface of its own, for tests: the program clicks, types and drags in it, draws a frame and looks at the pixels (`tests/dragonos/gui.ds`).
+</script>
 <script type="text/x-dsdoc" data-part="os" data-id="lib-img" data-group="libimg" data-title="Pictures in files">
 libimg reads and writes pictures in the common formats: PNG, JPEG, BMP, GIF, QOI and whatever else SDL_image reads, into and out of libgfx's [`gfx::Surface`](#lib-gfx/surface). The host's `dtools` does the decoding and encoding, through a [host call](#vm-hostcall); the pixels come and go in the host call's messages, already as a surface holds them. The host decodes a PNG or a JPEG at once, where the guest's CPU would take a long time. Its package (`arc -i libimg`) has `/lib/libimg.drl` and `.dlib`, and brings libgfx. No GPU is needed: a surface is only memory.
 

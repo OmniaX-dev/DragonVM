@@ -1,0 +1,277 @@
+// Scrolling: ScrollBar (thin, rounded; wider under the mouse), and ScrollPanel, which shows a part of a
+// widget larger than itself and scrolls it (its bars, the wheel: Shift for across, reveal()).
+//
+//     ref sp = col.add(std::new<gui::ScrollPanel>());
+//     sp.set_height(gui::part(1));
+//     ref list = sp.set_content(std::new<gui::Box>(gui::Direction.Column));
+//     for (...) list.add(std::new<gui::CheckBox>(name));
+#include(edit.ds)
+
+namespace gui {
+	enum ScrollPolicy: u8 {
+		Auto,			// a bar when the content is larger
+		Always,
+		Never			// no bar, and the content as wide (or high) as the panel
+	};
+
+	// A value from 0 to total - page: where a view of page pixels is in total pixels. on_change when the
+	// user moves it.
+	class ScrollBar ex Widget {
+		prot var m_orientation: Orientation;
+		prot var m_total: i32 = 0;
+		prot var m_page: i32 = 0;
+		prot var m_value: i32 = 0;
+		prot var m_step: i32 = 40;
+		prot var m_dragging: bool = false;
+		prot var m_grab: i32 = 0;						// (where on the thumb it was taken)
+
+		sub new(var orientation: Orientation = Orientation.Vertical) { m_orientation = orientation; }
+		sub set_range(var total: i32, var page: i32) {
+			m_total = std::math::max(total, 0);
+			m_page = std::math::max(page, 0);
+			m_value = std::math::clamp(m_value, 0, this->most());
+			this->invalidate();
+		}
+		// The wheel's and the arrows' step (pixels).
+		sub set_step(var step: i32) { m_step = std::math::max(step, 1); }
+		// Its value (the panel sets it: on_change isn't called).
+		sub set_value(var value: i32) {
+			value = std::math::clamp(value, 0, this->most());
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+		}
+		readonly inline sub value() -> i32 { return m_value; }
+		readonly inline sub total() -> i32 { return m_total; }
+		readonly inline sub page() -> i32 { return m_page; }
+		readonly inline sub most() -> i32 { return std::math::max(m_total - m_page, 0); }
+
+		override sub preferred_width() -> i32 { return m_orientation == Orientation.Vertical ? theme().scroll_bar_width : 100; }
+		override sub preferred_height() -> i32 { return m_orientation == Orientation.Horizontal ? theme().scroll_bar_width : 100; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			if (m_total <= m_page or m_total <= 0)
+				return;
+			var vertical: bool = m_orientation == Orientation.Vertical;
+			var length: i32 = vertical ? m_area.h : m_area.w;
+			var thick: i32 = vertical ? m_area.w : m_area.h;
+			var wide: bool = this->is_hovered() or m_dragging;
+			var size: i32 = wide ? thick - 2 : std::math::max(thick / 2, 3);
+			var off: i32 = thick - size - 1;
+			var tl: i32 = this->thumb_length(length);
+			var tp: i32 = this->thumb_pos(length, tl);
+			var color: u32 = m_dragging ? t.thumb_hover : (wide ? t.thumb : __internal::dim(t.thumb));
+			if (wide) {
+				if (vertical) p.fill_round_rect(off, 0, size, length, size / 2, t.track);
+				else p.fill_round_rect(0, off, length, size, size / 2, t.track);
+			}
+			p.blend(true);
+			if (vertical) p.fill_round_rect(off, tp, size, tl, size / 2, color);
+			else p.fill_round_rect(tp, off, tl, size, size / 2, color);
+			p.blend(false);
+		}
+		override sub on_hover(var hovered: bool) { this->invalidate(); }
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var vertical: bool = m_orientation == Orientation.Vertical;
+			var length: i32 = vertical ? m_area.h : m_area.w;
+			var at: i32 = vertical ? e.y : e.x;
+			if (e.kind == MouseKinds.Wheel) {
+				var before: i32 = m_value;
+				this->move_to(m_value - e.steps * m_step);
+				return m_value != before;
+			}
+			if (m_total <= m_page)
+				return false;
+			var tl: i32 = this->thumb_length(length);
+			var tp: i32 = this->thumb_pos(length, tl);
+			if (e.kind == MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				if (at >= tp and at < tp + tl) {
+					m_dragging = true;
+					m_grab = at - tp;
+				}
+				else
+					this->move_to(m_value + (at < tp ? -m_page : m_page));
+				this->invalidate();
+				return true;
+			}
+			if (e.kind == MouseKinds.Dragged and m_dragging) {
+				var room: i32 = length - tl;
+				if (room > 0)
+					this->move_to(((at - m_grab) * (this->most()) / (room)));
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				m_dragging = false;
+				this->invalidate();
+				return true;
+			}
+			return false;
+		}
+		// Moved by the user: on_change.
+		sub move_to(var value: i32) {
+			value = std::math::clamp(value, 0, this->most());
+			if (value == m_value)
+				return;
+			m_value = value;
+			this->invalidate();
+			this->changed();
+		}
+		priv readonly sub thumb_length(var length: i32) -> i32 {
+			if (m_total <= 0)
+				return length;
+			return std::math::clamp(((length) * (m_page) / (m_total)), std::math::min(24, length), length);
+		}
+		priv readonly sub thumb_pos(var length: i32, var thumb: i32) -> i32 {
+			var most: i32 = this->most();
+			if (most <= 0)
+				return 0;
+			return ((length - thumb) * (m_value) / (most));
+		}
+	};
+
+	// (What a ScrollPanel shows its content in: it cuts it to itself.)
+	class Viewport ex Widget {
+		prot var m_content: std::Ptr<Widget>;
+		sub new() { }
+		override sub child_count() -> u32 { return m_content.get() != null ? 1u : 0u; }
+		override sub child(var i: u32) -> Widget* { return m_content.get(); }
+		sub __set(var content: Widget*) {
+			this->invalidate();
+			m_content = std::Ptr<Widget>.new(content);
+			this->adopt(content);
+		}
+		inline sub __content() -> Widget* { return m_content.get(); }
+	};
+
+	class ScrollPanel ex Widget {
+		prot var m_view: std::Ptr<Viewport>;
+		prot var m_vbar: std::Ptr<ScrollBar>;
+		prot var m_hbar: std::Ptr<ScrollBar>;
+		prot var m_sx: i32 = 0;
+		prot var m_sy: i32 = 0;
+		prot var m_hpolicy: ScrollPolicy = ScrollPolicy.Never;
+		prot var m_vpolicy: ScrollPolicy = ScrollPolicy.Auto;
+
+		sub new() {
+			m_view = std::new<Viewport>();
+			m_vbar = std::new<ScrollBar>(Orientation.Vertical);
+			m_hbar = std::new<ScrollBar>(Orientation.Horizontal);
+			m_view->m_parent = this;
+			m_vbar->m_parent = this;
+			m_hbar->m_parent = this;
+			m_vbar->on_change(*this, ScrollPanel::bars_moved);
+			m_hbar->on_change(*this, ScrollPanel::bars_moved);
+			m_width = part(1);
+			m_height = part(1);
+		}
+		// What it shows (the one before is destroyed); given back as a reference.
+		template(T) { sub set_content(var widget: own std::Ptr<T>) -> ref T {
+			var p: T* = widget.release();
+			m_sx = 0;
+			m_sy = 0;
+			m_view->__set(p);
+			this->request_layout();
+			return *p;
+		} }
+		inline sub content() -> Widget* { return m_view->__content(); }
+		// When there is a bar across (Horizontal) and up and down: Never across is the default (the
+		// content as wide as the panel), Auto up and down.
+		sub set_policy(var horizontal: ScrollPolicy, var vertical: ScrollPolicy) {
+			m_hpolicy = horizontal;
+			m_vpolicy = vertical;
+			this->request_layout();
+		}
+		readonly inline sub scroll_x() -> i32 { return m_sx; }
+		readonly inline sub scroll_y() -> i32 { return m_sy; }
+		// The content's x, y at the view's corner (as far as it goes).
+		sub scroll_to(var x: i32, var y: i32) {
+			var c: Widget* = this->content();
+			if (c == null)
+				return;
+			var view: const ref Rect = m_view->m_area;
+			x = std::math::clamp(x, 0, std::math::max(c->m_area.w - view.w, 0));
+			y = std::math::clamp(y, 0, std::math::max(c->m_area.h - view.h, 0));
+			if (x == m_sx and y == m_sy)
+				return;
+			c->move_by(m_sx - x, m_sy - y);
+			m_sx = x;
+			m_sy = y;
+			m_hbar->set_value(x);
+			m_vbar->set_value(y);
+			m_view->invalidate();
+		}
+		readonly inline sub view_width() -> i32 { return m_view->m_area.w; }
+		readonly inline sub view_height() -> i32 { return m_view->m_area.h; }
+
+		override sub child_count() -> u32 { return 3; }
+		override sub child(var i: u32) -> Widget* {
+			if (i == 0) return m_view.get();
+			if (i == 1) return m_vbar.get();
+			return m_hbar.get();
+		}
+		override sub preferred_width() -> i32 {
+			var c: Widget* = this->content();
+			return c != null ? c->preferred_width() + theme().scroll_bar_width : 0;
+		}
+		override sub preferred_height() -> i32 {
+			var c: Widget* = this->content();
+			return c != null ? std::math::min(c->preferred_height(), 200) : 0;
+		}
+		override sub layout() {
+			var bar: i32 = theme().scroll_bar_width;
+			var c: Widget* = this->content();
+			var pw: i32 = c != null ? c->preferred_width() : 0;
+			var ph: i32 = c != null ? c->preferred_height() : 0;
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var need_v: bool = m_vpolicy == ScrollPolicy.Always or (m_vpolicy == ScrollPolicy.Auto and ph > h);
+			var need_h: bool = m_hpolicy == ScrollPolicy.Always or (m_hpolicy == ScrollPolicy.Auto and pw > w - (need_v ? bar : 0));
+			if (not need_v and m_vpolicy == ScrollPolicy.Auto and need_h and ph > h - bar)
+				need_v = true;
+			var vw: i32 = std::math::max(w - (need_v ? bar : 0), 0);
+			var vh: i32 = std::math::max(h - (need_h ? bar : 0), 0);
+			m_vbar->m_visible = need_v;
+			m_hbar->m_visible = need_h;
+			m_view->set_area(Rect.new(m_area.x, m_area.y, vw, vh));
+			var cw: i32 = m_hpolicy == ScrollPolicy.Never ? vw : std::math::max(pw, vw);
+			var ch: i32 = m_vpolicy == ScrollPolicy.Never ? vh : std::math::max(ph, vh);
+			m_sx = std::math::clamp(m_sx, 0, std::math::max(cw - vw, 0));
+			m_sy = std::math::clamp(m_sy, 0, std::math::max(ch - vh, 0));
+			if (c != null)
+				c->set_area(Rect.new(m_area.x - m_sx, m_area.y - m_sy, cw, ch));
+			m_vbar->set_range(ch, vh);
+			m_vbar->set_value(m_sy);
+			m_hbar->set_range(cw, vw);
+			m_hbar->set_value(m_sx);
+			m_vbar->set_area(Rect.new(m_area.x + vw, m_area.y, bar, vh));
+			m_hbar->set_area(Rect.new(m_area.x, m_area.y + vh, vw, bar));
+		}
+		override sub reveal(var area: const ref Rect) {
+			var view: Rect = m_view->m_area;
+			var x: i32 = m_sx;
+			var y: i32 = m_sy;
+			if (area.bottom() > view.bottom()) y += area.bottom() - view.bottom();
+			if (area.y < view.y) y -= view.y - area.y;
+			if (area.right() > view.right()) x += area.right() - view.right();
+			if (area.x < view.x) x -= view.x - area.x;
+			this->scroll_to(x, y);
+			if (m_parent != null)
+				m_parent->reveal(m_area);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind != MouseKinds.Wheel)
+				return false;
+			var x: i32 = m_sx;
+			var y: i32 = m_sy;
+			if (e.has(std::KeyModifiers.Shift) or not m_vbar->m_visible)
+				x -= e.steps * 40;
+			else
+				y -= e.steps * 40;
+			var bx: i32 = m_sx;
+			var by: i32 = m_sy;
+			this->scroll_to(x, y);
+			return bx != m_sx or by != m_sy;			// (at its end: the panel it's in may scroll)
+		}
+		priv sub bars_moved() { this->scroll_to(m_hbar->value(), m_vbar->value()); }
+	};
+}

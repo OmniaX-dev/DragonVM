@@ -1,0 +1,311 @@
+// The look: Blaze's theme files, which Blaze and libgui's programs share, so that both look the same.
+// A theme is /share/blaze/themes/<name>.theme (or ~/config/blaze/themes/<name>.theme first):
+//     # a comment
+//     accent: #3D7BFD              (a color: #RRGGBB, or #AARRGGBB with its alpha)
+//     control_height: 26           (a size, in pixels)
+// ThemeFile reads one into names and values (the ones libgui doesn't know too: Blaze's own); Theme
+// has what the widgets draw with. A program's own theme file goes on top (App::set_theme_file):
+// only what it says changes.
+#import("libstd")
+#import("libgfx")
+
+namespace gui {
+	const ThemesFolder: string = "/share/blaze/themes";
+
+	// "#RRGGBB" or "#AARRGGBB" into out; false if it isn't one.
+	sub parse_color(var text: const ref std::String, var out: ref u32) -> bool {
+		var bytes: const u8* = cast<const u8*>(text.c_str());
+		var n: u32 = text.len();
+		if ((n != 7 and n != 9) or bytes[0] != '#')
+			return false;
+		var v: u32 = 0;
+		for (var i: u32 = 1; i < n; i++) {
+			var c: u8 = bytes[i];
+			var d: u32 = 0;
+			if (c >= '0' and c <= '9') d = cast<u32>(c - '0');
+			else if (c >= 'a' and c <= 'f') d = cast<u32>(c - 'a') + 10;
+			else if (c >= 'A' and c <= 'F') d = cast<u32>(c - 'A') + 10;
+			else return false;
+			v = (v << 4) | d;
+		}
+		out = n == 7 ? 0xFF000000 | v : v;
+		return true;
+	}
+
+	struct ThemeEntry {
+		var name: std::String;
+		var value: std::String;
+	};
+
+	// A theme file's names and values, as text. load() more than once: layers (a later file's values
+	// replace the earlier ones of the same name; the others stay).
+	struct ThemeFile {
+		var entries: std::Vector<ThemeEntry>;
+		var problems: std::Vector<std::String>;		// "<path>:<line>: not \"name: value\""
+
+		sub new() { }
+		// The file's lines on top of what is there. Ok, or the file's error (NotFound...).
+		sub load(var path: const ref std::String) -> i32 {
+			var lines: std::Vector<std::String>;
+			var r: i32 = std::fs::read_lines(path, lines);
+			if (r < 0)
+				return r;
+			for (var i: u32 = 0; i < lines.size(); i++) {
+				var line: std::String = lines[i];
+				line.trim();
+				if (line.empty() or line.startsWith("#"))
+					continue;
+				var colon: i32 = line.indexOf(':');
+				if (colon <= 0) {
+					var p: std::String = path;
+					p.add(":").add(i + 1).add(": not \"name: value\"");
+					this->problems.push(p);
+					continue;
+				}
+				var key: std::String = line;
+				key.substr(0, colon).trim();
+				var value: std::String = line;
+				value.substr(cast<u32>(colon) + 1).trim();
+				this->set(key, value);
+			}
+			return std::Ok;
+		}
+		sub set(var name: const ref std::String, var value: const ref std::String) {
+			for (var i: u32 = 0; i < this->entries.size(); i++) {
+				if (this->entries[i].name == name) {
+					this->entries[i].value = value;
+					return;
+				}
+			}
+			var e: ThemeEntry;
+			e.name = name;
+			e.value = value;
+			this->entries.push(e);
+		}
+		sub clear() {
+			this->entries.clear();
+			this->problems.clear();
+		}
+		// The value of that name (null: the files don't say it).
+		readonly sub value(var name: const ref std::String) -> const std::String* {
+			for (var i: u32 = 0; i < this->entries.size(); i++) {
+				if (this->entries[i].name == name)
+					return &this->entries[i].value;
+			}
+			return null;
+		}
+		// The color or size of that name into out: false when the files don't say it, or not as one.
+		readonly sub color(var name: const ref std::String, var out: ref u32) -> bool {
+			var v: const std::String* = this->value(name);
+			return v != null and parse_color(*v, out);
+		}
+		readonly sub size(var name: const ref std::String, var out: ref i32) -> bool {
+			var v: const std::String* = this->value(name);
+			if (v == null or not v->isInt() or v->toInt() < 0 or v->toInt() > 400)
+				return false;
+			out = cast<i32>(v->toInt());
+			return true;
+		}
+	};
+
+	// What libgui's widgets draw with. The defaults are Blaze's dark theme.
+	struct Theme {
+		// Shared with Blaze
+		var accent: u32 = 0xFF3D7BFD;				// what is chosen: a default button, a check, a slider's part
+		var accent_text: u32 = 0xFFFFFFFF;			// on the accent
+		var window_background: u32 = 0xFF1E1E21;
+		var menu_color: u32 = 0xF6252529;
+		var menu_border: u32 = 0xFF44444B;
+		var menu_text: u32 = 0xFFE8E8EA;
+		var menu_dim_text: u32 = 0xFF7E7E86;
+		var menu_separator: u32 = 0xFF3C3C42;
+		var tooltip_color: u32 = 0xF0303035;
+		var tooltip_text: u32 = 0xFFEDEDEF;
+		var shadow: u32 = 0x60000000;
+		var menu_corner: i32 = 8;
+		var menu_item_height: i32 = 24;
+		// Text
+		var text: u32 = 0xFFE6E6E9;
+		var dim_text: u32 = 0xFF9A9AA2;				// what matters less: hints, a placeholder
+		var disabled_text: u32 = 0xFF5C5C64;
+		// Controls: buttons, tabs, check boxes' and radio buttons' insides
+		var control: u32 = 0xFF3A3A40;
+		var control_hover: u32 = 0xFF45454C;
+		var control_pressed: u32 = 0xFF2E2E33;
+		var control_border: u32 = 0xFF4C4C53;
+		// Fields: text edits (and lists)
+		var field: u32 = 0xFF18181B;
+		var field_border: u32 = 0xFF45454C;
+		var focus_ring: u32 = 0xC03D7BFD;			// around what has the keyboard
+		var selection: u32 = 0x703D7BFD;			// behind selected text
+		var selection_text: u32 = 0xFFFFFFFF;
+		// Sliders, scroll bars, progress bars
+		var track: u32 = 0xFF3A3A40;
+		var thumb: u32 = 0xFFBEBEC6;
+		var thumb_hover: u32 = 0xFFE0E0E6;
+		var progress: u32 = 0xFF3D7BFD;
+		// Panels, lines
+		var separator: u32 = 0xFF38383D;
+		var panel: u32 = 0xFF252529;
+		var panel_border: u32 = 0xFF38383D;
+		// Sizes
+		var control_height: i32 = 26;
+		var control_radius: i32 = 6;
+		var field_radius: i32 = 5;
+		var padding: i32 = 10;						// inside panels, around a window's widgets
+		var spacing: i32 = 8;						// between widgets
+		var font_size: i32 = 13;					// Inter's
+		var scroll_bar_width: i32 = 10;
+		var check_size: i32 = 16;					// a check box's box, a radio button's circle
+
+		// The color or size field of that name (null: no such).
+		sub color_field(var name: const ref std::String) -> u32* {
+			if (name == "accent") return &this->accent;
+			if (name == "accent_text") return &this->accent_text;
+			if (name == "window_background") return &this->window_background;
+			if (name == "menu_color") return &this->menu_color;
+			if (name == "menu_border") return &this->menu_border;
+			if (name == "menu_text") return &this->menu_text;
+			if (name == "menu_dim_text") return &this->menu_dim_text;
+			if (name == "menu_separator") return &this->menu_separator;
+			if (name == "tooltip_color") return &this->tooltip_color;
+			if (name == "tooltip_text") return &this->tooltip_text;
+			if (name == "shadow") return &this->shadow;
+			if (name == "text") return &this->text;
+			if (name == "dim_text") return &this->dim_text;
+			if (name == "disabled_text") return &this->disabled_text;
+			if (name == "control") return &this->control;
+			if (name == "control_hover") return &this->control_hover;
+			if (name == "control_pressed") return &this->control_pressed;
+			if (name == "control_border") return &this->control_border;
+			if (name == "field") return &this->field;
+			if (name == "field_border") return &this->field_border;
+			if (name == "focus_ring") return &this->focus_ring;
+			if (name == "selection") return &this->selection;
+			if (name == "selection_text") return &this->selection_text;
+			if (name == "track") return &this->track;
+			if (name == "thumb") return &this->thumb;
+			if (name == "thumb_hover") return &this->thumb_hover;
+			if (name == "progress") return &this->progress;
+			if (name == "separator") return &this->separator;
+			if (name == "panel") return &this->panel;
+			if (name == "panel_border") return &this->panel_border;
+			return null;
+		}
+		sub size_field(var name: const ref std::String) -> i32* {
+			if (name == "menu_corner") return &this->menu_corner;
+			if (name == "menu_item_height") return &this->menu_item_height;
+			if (name == "control_height") return &this->control_height;
+			if (name == "control_radius") return &this->control_radius;
+			if (name == "field_radius") return &this->field_radius;
+			if (name == "padding") return &this->padding;
+			if (name == "spacing") return &this->spacing;
+			if (name == "font_size") return &this->font_size;
+			if (name == "scroll_bar_width") return &this->scroll_bar_width;
+			if (name == "check_size") return &this->check_size;
+			return null;
+		}
+		// What the file says of the names it knows; the rest stays.
+		sub apply(var file: const ref ThemeFile) {
+			for (var i: u32 = 0; i < file.entries.size(); i++) {
+				var e: const ref ThemeEntry = file.entries[i];
+				var c: u32* = this->color_field(e.name);
+				var s: i32* = this->size_field(e.name);
+				var color: u32 = 0;
+				if (c != null and parse_color(e.value, color))
+					*c = color;
+				else if (s != null and e.value.isInt() and e.value.toInt() >= 0 and e.value.toInt() <= 400)
+					*s = cast<i32>(e.value.toInt());
+			}
+		}
+	};
+	// Is name one of the widgets' (a Theme field)?
+	sub is_widget_key(var name: const ref std::String) -> bool {
+		var t: Theme;
+		return t.color_field(name) != null or t.size_field(name) != null;
+	}
+
+	// Where theme name's file is: ~/config/blaze/themes first, then /share/blaze/themes ("": nowhere).
+	sub find_theme(var name: const ref std::String) -> std::String {
+		var path: std::String;
+		var home: std::String;
+		if (std::env::get("HOME", home) and not home.empty()) {
+			path = home;
+			path.add("/config/blaze/themes/").add(name.c_str()).add(".theme");
+			if (std::fs::is_file(path))
+				return path;
+		}
+		path = ThemesFolder;
+		path.add("/").add(name.c_str()).add(".theme");
+		if (std::fs::is_file(path))
+			return path;
+		path.clear();
+		return path;
+	}
+	// Theme name's file on top of what out has: Ok, or NotFound (no such theme).
+	sub load_theme(var name: const ref std::String, var out: ref ThemeFile) -> i32 {
+		var path: std::String = find_theme(name);
+		if (path.empty())
+			return std::FsErrors.NotFound;
+		return out.load(path);
+	}
+	// The themes there are (their files' names, without .theme), sorted, each once.
+	sub theme_names(var out: ref std::Vector<std::String>) {
+		out.clear();
+		var home: std::String;
+		if (std::env::get("HOME", home) and not home.empty()) {
+			var mine: std::String = home;
+			mine.add("/config/blaze/themes");
+			__internal::add_theme_names(mine, out);
+		}
+		var shared: std::String = ThemesFolder;
+		__internal::add_theme_names(shared, out);
+		// (sorted: a few names)
+		for (var i: u32 = 1; i < out.size(); i++) {
+			var k: u32 = i;
+			while (k > 0 and out[k] < out[k - 1]) {
+				var t: std::String = out[k - 1];
+				out[k - 1] = out[k];
+				out[k] = t;
+				k--;
+			}
+		}
+	}
+
+	namespace __internal {
+		var g_theme: Theme;
+		var g_font: gfx::Font;
+		var g_bold: gfx::Font;
+		var g_font_size: i32 = 0;			// the size the fonts have (0: not loaded)
+
+		sub add_theme_names(var folder: const ref std::String, var out: ref std::Vector<std::String>) {
+			var entries: std::Vector<std::fs::DirEntry>;
+			if (std::fs::list_dir(folder, entries) < 0)
+				return;
+			for (var i: u32 = 0; i < entries.size(); i++) {
+				var n: std::String = cast<string>(&entries[i].name[0]);
+				if (entries[i].type == std::fs::FileTypes.Directory or not n.endsWith(".theme"))
+					continue;
+				n.substr(0, cast<i32>(n.len() - 6));
+				if (not n.empty() and out.find(n) < 0)
+					out.push(n);
+			}
+		}
+		// Inter at the theme's size (again when it changed). false: the fonts aren't there.
+		sub load_fonts() -> bool {
+			var size: u32 = cast<u32>(std::math::max(g_theme.font_size, 6));
+			if (g_font_size == cast<i32>(size) and g_font.valid())
+				return true;
+			var ok: bool = g_font.load_named("inter", size) == std::Ok;
+			if (g_bold.load_named("inter-semibold", size) != std::Ok)
+				ok = ok and g_bold.load_named("inter", size) == std::Ok;
+			g_font_size = ok ? cast<i32>(size) : 0;
+			return ok;
+		}
+	}
+
+	// The theme the widgets draw with now (App sets it), and its fonts.
+	inline sub theme() -> ref Theme { return __internal::g_theme; }
+	inline sub font() -> ref gfx::Font { return __internal::g_font; }
+	inline sub bold_font() -> ref gfx::Font { return __internal::g_bold; }
+}

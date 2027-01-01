@@ -83,9 +83,14 @@ namespace gfx {
 		priv var m_clip_sent: bool = false;
 		priv var m_font_sent: bool = true;
 		priv var m_table_sent: bool = false;
+		// origin() and push_area(): where 0, 0 is, and the areas pushed (their origin and clip before)
+		priv var m_ox: i32 = 0;
+		priv var m_oy: i32 = 0;
+		priv var m_areas: std::Vector<i32>;		// 7 words each: origin x, y, clip x, y, w, h, had a clip
 
 		sub new() {
 			this->m_font[0] = 0; this->m_font[1] = 0; this->m_font[2] = 0;
+			this->m_clip[0] = 0; this->m_clip[1] = 0; this->m_clip[2] = 0; this->m_clip[3] = 0;
 			for (var i: u32 = 0; i < 6; i++)
 				this->m_shaders[i] = 0;
 			this->m_half_fence[0] = 0; this->m_half_fence[1] = 0;
@@ -113,6 +118,9 @@ namespace gfx {
 			this->m_has_target = true;
 			this->m_has_clip = false;
 			this->m_target_sent = false;
+			this->m_ox = 0;
+			this->m_oy = 0;
+			this->m_areas.clear();
 			return *this;
 		}
 		// What blit() and draw() copy from.
@@ -153,6 +161,80 @@ namespace gfx {
 			return *this;
 		}
 		sub no_clip() -> ref Painter { return this->clip(0, 0, 0, 0); }
+
+		// ---- The origin and areas ----
+		// Where 0, 0 is on the target for what is drawn after it: the shapes, the copies' destinations
+		// (copy_rect's source too), text and grids. Not clip(), which stays on the target, nor the
+		// batches (fill_rects, blits, triangles), whose coordinates are their own. begin() puts it back
+		// at the target's corner.
+		sub origin(var x: i32, var y: i32) -> ref Painter {
+			this->m_ox = x;
+			this->m_oy = y;
+			return *this;
+		}
+		readonly inline sub origin_x() -> i32 { return this->m_ox; }
+		readonly inline sub origin_y() -> i32 { return this->m_oy; }
+		// The clip on the target: x, y, w, h (w 0: all of the target).
+		readonly inline sub clip_x() -> i32 { return this->m_has_clip ? this->m_clip[0] : 0; }
+		readonly inline sub clip_y() -> i32 { return this->m_has_clip ? this->m_clip[1] : 0; }
+		readonly inline sub clip_w() -> i32 { return this->m_has_clip ? this->m_clip[2] : 0; }
+		readonly inline sub clip_h() -> i32 { return this->m_has_clip ? this->m_clip[3] : 0; }
+		// x, y, w x h from the origin becomes where things are drawn: the origin moves to its corner,
+		// and the clip is what it shares with the clip there was. false: none of it can be seen (what
+		// is drawn until pop_area() is dropped). Each push_area() has its pop_area(): they nest.
+		sub push_area(var x: i32, var y: i32, var w: i32, var h: i32) -> bool {
+			this->m_areas.push(this->m_ox);
+			this->m_areas.push(this->m_oy);
+			this->m_areas.push(this->m_clip[0]);
+			this->m_areas.push(this->m_clip[1]);
+			this->m_areas.push(this->m_clip[2]);
+			this->m_areas.push(this->m_clip[3]);
+			this->m_areas.push(this->m_has_clip ? 1 : 0);
+			var ax: i32 = this->m_ox + x;
+			var ay: i32 = this->m_oy + y;
+			this->m_ox = ax;
+			this->m_oy = ay;
+			return this->clip_within(ax, ay, w, h);
+		}
+		sub pop_area() -> ref Painter {
+			var n: u32 = this->m_areas.size();
+			if (n < 7)
+				return *this;
+			var a: const i32* = this->m_areas.data() + (n - 7);
+			this->m_ox = a[0];
+			this->m_oy = a[1];
+			if (a[6] != 0)
+				this->clip(a[2], a[3], a[4], a[5]);
+			else
+				this->clip(0, 0, 0, 0);				// (all of the target: a clip sent before is undone)
+			this->m_areas.resize(n - 7);
+			return *this;
+		}
+		// The clip: x, y, w, h on the target within the clip there is (false: nothing is left; then
+		// the clip is outside the target, so that nothing is drawn).
+		priv sub clip_within(var x: i32, var y: i32, var w: i32, var h: i32) -> bool {
+			var cx: i32 = 0;
+			var cy: i32 = 0;
+			var cw: i32 = this->m_target_index == NoIndex ? cast<i32>(this->m_target[1]) : 4096;
+			var ch: i32 = this->m_target_index == NoIndex ? cast<i32>(this->m_target[2]) : 4096;
+			if (not this->m_has_target) {
+				cw = 4096;
+				ch = 4096;
+			}
+			if (this->m_has_clip and this->m_clip[2] > 0 and this->m_clip[3] > 0) {
+				cx = this->m_clip[0]; cy = this->m_clip[1]; cw = this->m_clip[2]; ch = this->m_clip[3];
+			}
+			var x0: i32 = std::math::max(x, cx);
+			var y0: i32 = std::math::max(y, cy);
+			var x1: i32 = std::math::min(x + w, cx + cw);
+			var y1: i32 = std::math::min(y + h, cy + ch);
+			if (x1 <= x0 or y1 <= y0 or w <= 0 or h <= 0) {
+				this->clip(-8, -8, 1, 1);
+				return false;
+			}
+			this->clip(x0, y0, x1 - x0, y1 - y0);
+			return true;
+		}
 		// text()'s font: a sheet of 16 x 16 cells (Indexed8: a byte that isn't 0 is ink), character 0 at
 		// the top left.
 		sub font(var sheet: const ref Surface, var cell_width: u32, var cell_height: u32) -> ref Painter {
@@ -217,42 +299,137 @@ namespace gfx {
 		}
 		sub fill_rect(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> ref Painter {
 			this->command(std::gpu::Commands.FillRect, 6, this->m_flags);
-			this->put4(x, y, w, h); this->put(color);
+			this->put4(x + this->m_ox, y + this->m_oy, w, h); this->put(color);
 			return *this;
 		}
 		// The border, thickness pixels inside the rectangle.
 		sub rect(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
 			this->command(std::gpu::Commands.Rect, 7, this->m_flags);
-			this->put4(x, y, w, h); this->put(color); this->put(cast<u32>(thickness));
+			this->put4(x + this->m_ox, y + this->m_oy, w, h); this->put(color); this->put(cast<u32>(thickness));
 			return *this;
 		}
 		sub line(var x1: i32, var y1: i32, var x2: i32, var y2: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
 			this->command(std::gpu::Commands.Line, 7, this->m_flags);
-			this->put4(x1, y1, x2, y2); this->put(color); this->put(cast<u32>(thickness));
+			this->put4(x1 + this->m_ox, y1 + this->m_oy, x2 + this->m_ox, y2 + this->m_oy); this->put(color); this->put(cast<u32>(thickness));
 			return *this;
 		}
 		// The ellipse in the rectangle (a circle: w == h).
 		sub fill_ellipse(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32) -> ref Painter {
 			this->command(std::gpu::Commands.FillEllipse, 6, this->m_flags);
-			this->put4(x, y, w, h); this->put(color);
+			this->put4(x + this->m_ox, y + this->m_oy, w, h); this->put(color);
 			return *this;
 		}
 		sub ellipse(var x: i32, var y: i32, var w: i32, var h: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
 			this->command(std::gpu::Commands.Ellipse, 7, this->m_flags);
-			this->put4(x, y, w, h); this->put(color); this->put(cast<u32>(thickness));
+			this->put4(x + this->m_ox, y + this->m_oy, w, h); this->put(color); this->put(cast<u32>(thickness));
 			return *this;
 		}
 		sub fill_circle(var cx: i32, var cy: i32, var radius: i32, var color: u32) -> ref Painter {
 			return this->fill_ellipse(cx - radius, cy - radius, radius * 2, radius * 2, color);
 		}
+		// A rectangle with rounded corners (radius r, made smaller for a small rectangle), every pixel
+		// drawn once: with blend(true), a color with alpha is even. (Each corner is drawn in its own
+		// clip within the clip there is, which is put back.)
+		sub fill_round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) -> ref Painter {
+			r = std::math::min(r, std::math::min(w, h) / 2);
+			if (w <= 0 or h <= 0)
+				return *this;
+			if (r <= 0)
+				return this->fill_rect(x, y, w, h, color);
+			this->fill_rect(x, y + r, w, h - 2 * r, color)
+				.fill_rect(x + r, y, w - 2 * r, r, color)
+				.fill_rect(x + r, y + h - r, w - 2 * r, r, color);
+			var had: bool = this->m_has_clip;
+			var c0: i32 = this->m_clip[0];
+			var c1: i32 = this->m_clip[1];
+			var c2: i32 = this->m_clip[2];
+			var c3: i32 = this->m_clip[3];
+			var ax: i32 = x + this->m_ox;
+			var ay: i32 = y + this->m_oy;
+			if (this->clip_within(ax, ay, r, r)) this->fill_ellipse(x, y, 2 * r, 2 * r, color);
+			this->restore_clip(had, c0, c1, c2, c3);
+			if (this->clip_within(ax + w - r, ay, r, r)) this->fill_ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color);
+			this->restore_clip(had, c0, c1, c2, c3);
+			if (this->clip_within(ax, ay + h - r, r, r)) this->fill_ellipse(x, y + h - 2 * r, 2 * r, 2 * r, color);
+			this->restore_clip(had, c0, c1, c2, c3);
+			if (this->clip_within(ax + w - r, ay + h - r, r, r)) this->fill_ellipse(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, color);
+			this->restore_clip(had, c0, c1, c2, c3);
+			return *this;
+		}
+		// A rounded rectangle's border, thickness pixels inside it, every pixel drawn once.
+		sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32, var thickness: i32 = 1) -> ref Painter {
+			r = std::math::min(r, std::math::min(w, h) / 2);
+			if (w <= 0 or h <= 0 or thickness <= 0)
+				return *this;
+			if (r <= 0)
+				return this->rect(x, y, w, h, color, thickness);
+			var t: i32 = std::math::min(thickness, r);
+			this->fill_rect(x + r, y, w - 2 * r, t, color)
+				.fill_rect(x + r, y + h - t, w - 2 * r, t, color)
+				.fill_rect(x, y + r, t, h - 2 * r, color)
+				.fill_rect(x + w - t, y + r, t, h - 2 * r, color);
+			var had: bool = this->m_has_clip;
+			var c0: i32 = this->m_clip[0];
+			var c1: i32 = this->m_clip[1];
+			var c2: i32 = this->m_clip[2];
+			var c3: i32 = this->m_clip[3];
+			var ax: i32 = x + this->m_ox;
+			var ay: i32 = y + this->m_oy;
+			if (this->clip_within(ax, ay, r, r)) this->ellipse(x, y, 2 * r, 2 * r, color, t);
+			this->restore_clip(had, c0, c1, c2, c3);
+			if (this->clip_within(ax + w - r, ay, r, r)) this->ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color, t);
+			this->restore_clip(had, c0, c1, c2, c3);
+			if (this->clip_within(ax, ay + h - r, r, r)) this->ellipse(x, y + h - 2 * r, 2 * r, 2 * r, color, t);
+			this->restore_clip(had, c0, c1, c2, c3);
+			if (this->clip_within(ax + w - r, ay + h - r, r, r)) this->ellipse(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, color, t);
+			this->restore_clip(had, c0, c1, c2, c3);
+			return *this;
+		}
+		// A rounded rectangle filled with fill and a border of border around it (an alpha of 0: not
+		// drawn). Colors with alpha are blended.
+		sub round_frame(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var border: u32, var fill: u32, var thickness: i32 = 1) -> ref Painter {
+			var was: u32 = this->m_flags;
+			if ((fill >> 24) != 0) {
+				this->m_flags = (fill >> 24) != 0xFF ? std::gpu::Flags.Blend : 0;
+				this->fill_round_rect(x + thickness, y + thickness, w - 2 * thickness, h - 2 * thickness, std::math::max(r - thickness, 0), fill);
+			}
+			if ((border >> 24) != 0) {
+				this->m_flags = (border >> 24) != 0xFF ? std::gpu::Flags.Blend : 0;
+				this->round_rect(x, y, w, h, r, border, thickness);
+			}
+			this->m_flags = was;
+			return *this;
+		}
+		// A soft shadow under a rounded rectangle x, y, w x h: size pixels of layers around it, together
+		// color (its alpha: the darkest), a little lower than the rectangle (size / 2). Blended.
+		sub round_shadow(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var size: i32, var color: u32) -> ref Painter {
+			if (size <= 0)
+				return *this;
+			var was: u32 = this->m_flags;
+			this->m_flags = std::gpu::Flags.Blend;
+			var layers: i32 = std::math::min(5, size);
+			var alpha: u32 = ((color >> 24) / cast<u32>(layers + 3)) << 24;
+			for (var k: i32 = layers; k >= 1; k--) {
+				var e: i32 = size * k / layers;
+				this->fill_round_rect(x - e, y - e + size / 2, w + 2 * e, h + 2 * e, r + e, alpha | (color & 0xFFFFFF));
+			}
+			this->m_flags = was;
+			return *this;
+		}
+		priv sub restore_clip(var had: bool, var x: i32, var y: i32, var w: i32, var h: i32) {
+			if (had)
+				this->clip(x, y, w, h);
+			else
+				this->clip(0, 0, 0, 0);
+		}
 		sub fill_triangle(var x1: i32, var y1: i32, var x2: i32, var y2: i32, var x3: i32, var y3: i32, var color: u32) -> ref Painter {
 			this->command(std::gpu::Commands.FillTriangle, 8, this->m_flags);
-			this->put4(x1, y1, x2, y2); this->put(cast<u32>(x3)); this->put(cast<u32>(y3)); this->put(color);
+			this->put4(x1 + this->m_ox, y1 + this->m_oy, x2 + this->m_ox, y2 + this->m_oy); this->put(cast<u32>(x3 + this->m_ox)); this->put(cast<u32>(y3 + this->m_oy)); this->put(color);
 			return *this;
 		}
 		sub pixel(var x: i32, var y: i32, var color: u32) -> ref Painter {
 			this->command(std::gpu::Commands.Pixels, 3, this->m_flags);
-			this->put(color); this->put(point(x, y));
+			this->put(color); this->put(point(x + this->m_ox, y + this->m_oy));
 			return *this;
 		}
 		// Many pixels of one color: points[i] is (x << 16) | y (point()).
@@ -262,8 +439,16 @@ namespace gfx {
 				var n: u32 = std::math::min(points.size() - at, PainterMaxCommandWords - 2);
 				this->command(std::gpu::Commands.Pixels, n + 2, this->m_flags);
 				this->put(color);
-				for (var i: u32 = 0; i < n; i++)
-					this->put(points[at + i]);
+				if (this->m_ox == 0 and this->m_oy == 0) {
+					for (var i: u32 = 0; i < n; i++)
+						this->put(points[at + i]);
+				}
+				else {
+					for (var i: u32 = 0; i < n; i++) {
+						var p: u32 = points[at + i];
+						this->put(point(cast<i32>(cast<i16>(p >> 16)) + this->m_ox, cast<i32>(cast<i16>(p & 0xFFFF)) + this->m_oy));
+					}
+				}
 				at += n;
 			}
 			return *this;
@@ -274,7 +459,7 @@ namespace gfx {
 		// (Indexed8 sources: its number) aren't copied; Alpha: blended by the source's alpha.
 		sub blit(var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter {
 			this->command(std::gpu::Commands.Blit, 9, 0);
-			this->put4(sx, sy, w, h); this->put(cast<u32>(dx)); this->put(cast<u32>(dy)); this->put(mode); this->put(key);
+			this->put4(sx, sy, w, h); this->put(cast<u32>(dx + this->m_ox)); this->put(cast<u32>(dy + this->m_oy)); this->put(mode); this->put(key);
 			return *this;
 		}
 		// All of surface at x, y (it becomes the source).
@@ -287,7 +472,7 @@ namespace gfx {
 		// blit()'s.
 		sub stretch(var sx: i32, var sy: i32, var sw: i32, var sh: i32, var dx: i32, var dy: i32, var dw: i32, var dh: i32, var sampler: u32 = 0, var mode: u32 = BlitMode.Copy, var key: u32 = 0) -> ref Painter {
 			this->command(std::gpu::Commands.StretchBlit, 11, 0);
-			this->put4(sx, sy, sw, sh); this->put4(dx, dy, dw, dh); this->put((mode & 0xFF) | ((sampler & 0xFF) << 8)); this->put(key);
+			this->put4(sx, sy, sw, sh); this->put4(dx + this->m_ox, dy + this->m_oy, dw, dh); this->put((mode & 0xFF) | ((sampler & 0xFF) << 8)); this->put(key);
 			return *this;
 		}
 		// All of surface as x, y, w x h (it becomes the source).
@@ -445,7 +630,7 @@ namespace gfx {
 		// Within the target (the rectangles may overlap: a scroll).
 		sub copy_rect(var sx: i32, var sy: i32, var w: i32, var h: i32, var dx: i32, var dy: i32) -> ref Painter {
 			this->command(std::gpu::Commands.CopyRect, 7, 0);
-			this->put4(sx, sy, w, h); this->put(cast<u32>(dx)); this->put(cast<u32>(dy));
+			this->put4(sx + this->m_ox, sy + this->m_oy, w, h); this->put(cast<u32>(dx + this->m_ox)); this->put(cast<u32>(dy + this->m_oy));
 			return *this;
 		}
 
@@ -460,7 +645,7 @@ namespace gfx {
 			while (left > 0) {
 				var n: u32 = std::math::min(left, max_chars);
 				this->command(std::gpu::Commands.Text, 7 + (n + 3) / 4, background ? 0 : std::gpu::Flags.NoBackground);
-				this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(fg); this->put(bg); this->put(scale); this->put(n);
+				this->put(cast<u32>(x + this->m_ox)); this->put(cast<u32>(y + this->m_oy)); this->put(fg); this->put(bg); this->put(scale); this->put(n);
 				for (var i: u32 = 0; i < n; i += 4) {
 					var word: u32 = 0;
 					for (var k: u32 = 0; k < 4; k++)
@@ -489,7 +674,7 @@ namespace gfx {
 			while (left > 0) {
 				var n: u32 = std::math::min(left, max_chars);
 				this->command(std::gpu::Commands.GlyphRun, 6 + (n + 3) / 4, 0);
-				this->put(font.address()); this->put(cast<u32>(x)); this->put(cast<u32>(baseline)); this->put(color); this->put(n);
+				this->put(font.address()); this->put(cast<u32>(x + this->m_ox)); this->put(cast<u32>(baseline + this->m_oy)); this->put(color); this->put(n);
 				var width: u32 = 0;
 				for (var i: u32 = 0; i < n; i += 4) {
 					var word: u32 = 0;
@@ -555,7 +740,7 @@ namespace gfx {
 			}
 			this->command(std::gpu::Commands.GlyphGrid, 12, background ? 0 : std::gpu::Flags.NoBackground);
 			this->put(font.address()); this->put(cast<u32>(cells)); this->put(columns); this->put(rows); this->put(pitch);
-			this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(palette.size() == 0 ? 0 : cast<u32>(palette.data()));
+			this->put(cast<u32>(x + this->m_ox)); this->put(cast<u32>(y + this->m_oy)); this->put(palette.size() == 0 ? 0 : cast<u32>(palette.data()));
 			this->put(first_row % rows); this->put(font.advance('M')); this->put(font.line_height());
 			return *this;
 		}
@@ -764,7 +949,7 @@ namespace gfx {
 			}
 			this->command(std::gpu::Commands.TextGrid, 9, background ? 0 : std::gpu::Flags.NoBackground);
 			this->put(cells); this->put(columns); this->put(rows); this->put(pitch);
-			this->put(cast<u32>(x)); this->put(cast<u32>(y)); this->put(palette); this->put(first_row % rows);
+			this->put(cast<u32>(x + this->m_ox)); this->put(cast<u32>(y + this->m_oy)); this->put(palette); this->put(first_row % rows);
 			return *this;
 		}
 		priv readonly inline sub cell_width() -> u32 { return this->m_font[0] == 0 ? FontWidth : this->m_font[1]; }
