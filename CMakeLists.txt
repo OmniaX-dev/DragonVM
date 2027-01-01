@@ -344,6 +344,7 @@ if(NOT WIN32)
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/CodeGen.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/compiler/ShaderGen.cpp
 		${CMAKE_CURRENT_LIST_DIR}/src/tools/Files.cpp
+		${CMAKE_CURRENT_LIST_DIR}/src/tools/HostCallClient.cpp
 	)
 	target_include_directories(${LSP_TARGET} PUBLIC ${INCLUDE_DIRS})
 endif()

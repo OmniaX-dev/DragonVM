@@ -139,6 +139,20 @@ readonly inline sub draws_marks() -> bool
 
 [[dcurses::Backend::draws_marks]]'s answer, once it's open: `true` in [[dcurses-blaze]]'s window (thin scroll bars, tabs as a window's: [[dcurses::Marks]]), `false` on the screen. [[dcurses::draws_marks]] says the same without the App.
 
+@ dcurses::App::show_tip: A tip by a cell
+
+```ds
+sub show_tip(var x: i32, var y: i32, var text: const ref std::String) -> bool
+```
+
+The backend draws text in a box of its own by the cell at column x, row y of the screen, over everything ([[dcurses::Backend::show_tip]], in the theme's window colors), until [[dcurses::App::hide_tip]], another tip, a key, a press or the wheel. `false`: its backend doesn't draw tips (the screen). A widget without the App: [[dcurses::show_tip]].
+
+@ dcurses::App::hide_tip: The tip goes
+
+```ds
+sub hide_tip()
+```
+
 @ dcurses::App::set_cursor_blink: Whether a cursor the backend draws blinks
 
 ```ds

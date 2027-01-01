@@ -25,6 +25,11 @@ see: dscript-tools, dscript-compiling, dsc-options, dscript-output, dscript-stat
 Each analysis compiles the program that the file belongs to, without generating code, using the unsaved contents of open files. A file with a `main` sub is a program; any other file is checked as part of the closest program that includes it, or on its own. Errors are reported one per declaration or sub (the first in each). Since the line being typed rarely compiles, completion analyzes the program without it.
 
 
+## In DragonOS
+
+Phoenix Neo has the same analysis as you type, through a [[host-call]] to the host's `dsls`: the machine file lists it (`"host_call": { "services": [..., "dsls"] }`), and `dsls --host-call` stays running for the editor. It checks what F7 would build, with the texts that aren't saved, and answers with the problems (see [[phoenix-neo]]). Libraries come from `/lib`, as DragonOS's `dsc` finds them; the first check reads them through the guest, and the service keeps them (read again when a library's size changes). Not on Windows.
+
+
 ## Completion and templates
 
 Completion offers the names visible where you type, from the innermost scope out, as well as the members after `.` and `->`, what a namespace or struct contains after `::`, and only types where a type is expected. `priv` members show up only inside their struct's subs. Code inside templates is understood too: dsls analyzes a template's body with stand-in arguments, so hover and completion work while writing the template itself, and instances such as `Array<u32>.` complete with their real members.

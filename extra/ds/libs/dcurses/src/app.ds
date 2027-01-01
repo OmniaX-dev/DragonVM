@@ -157,6 +157,7 @@ namespace dcurses {
 		priv var m_quit: bool = false;
 		priv var m_all: bool = true;							// draw everything
 		priv var m_skip_text: bool = false;
+		priv var m_tip: bool = false;				// (show_tip: a tip is shown)
 		priv var m_click_time: u32 = 0;
 		priv var m_click_x: i32 = -1;
 		priv var m_click_y: i32 = -1;
@@ -250,7 +251,7 @@ namespace dcurses {
 			__internal::theme_slots(slots);
 			if (m_backend != null) {
 				m_backend->set_palette(slots, cast<u8>(std::video::FIRST_GRAY));
-				m_backend->set_mark_colors(resolve(ThemeColors.Dim), resolve(ThemeColors.Accent));
+				m_backend->set_mark_colors(resolve(ThemeColors.Dim), resolve(ThemeColors.Accent), resolve(ThemeColors.Bad), resolve(ThemeColors.Warning));
 			}
 			this->redraw();
 		}
@@ -269,6 +270,20 @@ namespace dcurses {
 		readonly inline sub draws_cursor() -> bool { return __internal::g_native_cursor; }
 		// Whether it draws marks (a window's thin scroll bars and tabs), as Canvas::mark says.
 		readonly inline sub draws_marks() -> bool { return __internal::g_native_marks; }
+		// A tip by the cell at column x, row y of the screen (a widget's area() is where it is): the backend
+		// draws it over everything (a window's: dcurses-blaze), until hide_tip, a key or a press. false: it
+		// doesn't draw tips.
+		sub show_tip(var x: i32, var y: i32, var text: const ref std::String) -> bool {
+			if (m_backend == null or not m_backend->show_tip(x, y, text, resolve(ThemeColors.Window), resolve(ThemeColors.WindowText), resolve(ThemeColors.WindowBorder)))
+				return false;
+			m_tip = true;
+			return true;
+		}
+		sub hide_tip() {
+			if (m_tip and m_backend != null)
+				m_backend->hide_tip();
+			m_tip = false;
+		}
 		// Whether that cursor blinks (the backend's choice at first).
 		sub set_cursor_blink(var blink: bool) { if (m_backend != null) m_backend->set_cursor_blink(blink); }
 		sub redraw() {
@@ -589,6 +604,8 @@ namespace dcurses {
 				this->resized();
 				return;
 			}
+			if (m_tip and (e.kind == std::InputKinds.KeyPressed or e.kind == std::InputKinds.MousePressed or e.kind == std::InputKinds.MouseWheel))
+				this->hide_tip();
 			if (e.is_mouse()) {
 				this->handle_mouse(e);
 				return;
@@ -910,4 +927,8 @@ namespace dcurses {
 	}
 	// The App that is open.
 	inline sub app() -> ref App { return *__internal::g_app; }
+	// The App's show_tip and hide_tip, for a widget (the App that is open; false: there is none, or its backend
+	// doesn't draw tips).
+	sub show_tip(var x: i32, var y: i32, var text: const ref std::String) -> bool { return __internal::g_app != null and __internal::g_app->show_tip(x, y, text); }
+	sub hide_tip() { if (__internal::g_app != null) __internal::g_app->hide_tip(); }
 }

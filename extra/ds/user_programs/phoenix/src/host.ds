@@ -29,5 +29,9 @@ namespace phoenix {
 		// folder, the files (where their cursors were), the files' width. Started without files, it opens
 		// that again.
 		virt sub session_file() -> std::String { return ""; }
+		// Whether the program is checked as it is typed, by the host's dsls (a host call: the machine file's
+		// "host_call": { "services": [..., "dsls"] }): a wavy line under what it finds, a tip over it. Only
+		// where the App's backend draws marks and tips (Phoenix Neo's window).
+		virt sub analysis() -> bool { return false; }
 	}
 }

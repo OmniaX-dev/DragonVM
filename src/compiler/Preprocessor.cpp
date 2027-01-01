@@ -20,7 +20,8 @@ namespace dscript
 		if (s_overlay != nullptr)
 		{
 			std::error_code ec;
-			auto it = s_overlay->find(std::filesystem::weakly_canonical(path, ec).string());		// (dsls: always the host's files)
+			// (dsls: the host's files; dsls --host-call: the guest's)
+			auto it = s_overlay->find(dragon::files::isRemote() ? dragon::files::canonical(path) : std::filesystem::weakly_canonical(path, ec).string());
 			if (it != s_overlay->end())
 			{
 				out = it->second;

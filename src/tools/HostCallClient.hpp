@@ -22,6 +22,11 @@ namespace dragon
 				static void print(char kind, const std::string& text);
 				// Everything printed, sent.
 				static void flush(void);
+				// For a service that keeps running (dsls): a message of its own to the guest (its kind
+				// first), and the guest's next message, whatever its kind. The guest is gone: the
+				// program ends.
+				static void send(const std::string& message);
+				static std::string next(void);
 		};
 	}
 }

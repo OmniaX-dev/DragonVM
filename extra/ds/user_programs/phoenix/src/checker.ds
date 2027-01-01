@@ -1,0 +1,183 @@
+// checker.ds - the program checked as it is typed, by the host's dsls (a host call that keeps running: the
+// machine file's "host_call": { "services": [..., "dsls"] }). Only where the Host wants it (Host::analysis:
+// Phoenix Neo's window). The host does the work; here the call is only looked at from a timer, without
+// waiting, and the files dsls asks for are answered a few at a time (the libraries' .dlib files, the first
+// time: megabytes), so the editor never stalls.
+//
+// What is said (src/lsp/dsls_main.cpp, "dsls --host-call"): Query messages, "T <path>\n<text>" (a file that
+// isn't saved; "A <path>": more of it) then "C <id>\n<cwd>\n<dsc's arguments, one a line>"; dsls asks for
+// files (Stat, Read) and answers with Data messages, "<id> <more>\n<a piece>", the pieces making
+// "ok <ms>\n" or "fail <why>\n", then "<severity>\t<line>\t<column>\t<file>\t<message>\n" a problem.
+#import("libstd")
+
+namespace phoenix::__internal {
+	const QUERY: u8 = 'Q';
+	const DATA: u8 = 'D';
+
+	// What dsls found, on a line of a Document: its place (the line's index x, the characters it takes),
+	// 1 an error or 2 a warning, what it says.
+	struct Problem {
+		var y: i32;
+		var x: i32;
+		var length: i32;
+		var severity: i32;
+		var text: std::String;
+	};
+
+	class Checker {
+		var fd: i32 = -1;
+		var failed: i32 = 0;				// the call couldn't be had (its error; 0: it could, or wasn't tried)
+		var busy: bool = false;				// a check was sent, its answer hasn't all come
+		var answer: std::String;			// the answer, once it came (take it with take_answer)
+		var has_answer: bool = false;
+		priv var m_id: u32 = 0;
+		priv var m_pieces: std::String;
+		priv var m_in: u8* = null;
+		priv var m_out: u8* = null;
+
+		sub new() { }
+		sub del() { this->stop(); }
+
+		// The call (once). 0, or an error (HostErrors.NoService: the machine file doesn't list dsls).
+		sub start() -> i32 {
+			if (this->fd >= 0)
+				return 0;
+			if (this->failed != 0)
+				return this->failed;
+			var args: std::Vector<std::String>;
+			var cwd: std::String = "/";
+			var r: i32 = std::host::open("dsls", args, cwd);
+			if (r < 0) {
+				this->failed = r;
+				return r;
+			}
+			m_in = cast<u8*>(std::malloc(std::host::MaxMessage));
+			m_out = cast<u8*>(std::malloc(std::host::MaxMessage));
+			if (m_in == null or m_out == null) {
+				this->stop();
+				this->failed = std::SystemErrors.NoMemory;
+				return this->failed;
+			}
+			this->fd = r;
+			return 0;
+		}
+		sub stop() {
+			if (this->fd >= 0)
+				std::fs::close(this->fd);
+			this->fd = -1;
+			if (m_in != null)
+				std::free(m_in);
+			if (m_out != null)
+				std::free(m_out);
+			m_in = null;
+			m_out = null;
+			this->busy = false;
+		}
+		priv sub query(var head: const ref std::String, var body: const u8*, var size: u32) -> bool {
+			var n: u32 = 1 + head.len() + 1 + size;
+			if (n > std::host::MaxMessage)
+				return false;
+			m_out[0] = QUERY;
+			std::memcpy(m_out + 1, head.c_str(), head.len());
+			m_out[1 + head.len()] = '\n';
+			if (size > 0)
+				std::memcpy(m_out + 2 + head.len(), body, size);
+			return std::fs::write(this->fd, m_out, n) == cast<i32>(n);
+		}
+		// Check: dsc's arguments from cwd, with these files' texts instead of what is saved. false: it can't
+		// be now (a check is still on; the call can't be had, or went).
+		sub check(var cwd: const ref std::String, var args: const ref std::Vector<std::String>, var paths: const ref std::Vector<std::String>, var texts: const ref std::Vector<std::String>) -> bool {
+			if (this->busy or this->start() < 0)
+				return false;
+			const PIECE: u32 = 60000;
+			for (var i: u32 = 0; i < paths.size(); i++) {
+				const ref text = texts[i];
+				var at: u32 = 0;
+				do {
+					var n: u32 = std::math::min(PIECE, text.len() - at);
+					var head: std::String = at == 0 ? "T " : "A ";
+					head.add(paths[i]);
+					if (not this->query(head, cast<const u8*>(text.c_str()) + at, n)) {
+						this->stop();
+						return false;
+					}
+					at += n;
+				} while (at < text.len());
+			}
+			m_id++;
+			var head: std::String = "C ";
+			head.add(m_id);
+			var body: std::String = cwd;
+			body.add("\n");
+			for (const ref a in args)
+				body.add(a).add("\n");
+			if (not this->query(head, cast<const u8*>(body.c_str()), body.len())) {
+				this->stop();
+				return false;
+			}
+			this->busy = true;
+			m_pieces.clear();
+			return true;
+		}
+		// What came, for at most budget_ms: the files dsls asks for answered, the answer's pieces put
+		// together. true: the whole answer came (answer, has_answer).
+		sub poll(var budget_ms: u32) -> bool {
+			if (this->fd < 0)
+				return false;
+			var started: u32 = std::time::millis();
+			var came: bool = false;
+			while (std::time::millis() - started < budget_ms) {
+				var n: i32 = std::fs::read(this->fd, m_in, std::host::MaxMessage, std::fs::ReadFlags.NoWait);
+				if (n == std::SystemErrors.WouldBlock)
+					break;
+				if (n <= 0) {
+					this->stop();
+					this->failed = n < 0 ? n : std::HostErrors.BadMessage;
+					break;
+				}
+				var size: u32 = cast<u32>(n);
+				var kind: u8 = m_in[0];
+				if (std::host::is_request(kind)) {
+					if (std::fs::write(this->fd, m_out, std::host::answer(m_in, size, m_out)) < 0) {
+						this->stop();
+						break;
+					}
+				}
+				else if (kind == std::host::Kinds.Exit) {
+					this->stop();
+					this->failed = std::ProcessErrors.Terminated;		// (dsls ended: it crashed)
+					break;
+				}
+				else if (kind == DATA) {
+					// "<id> <more>\n<piece>"
+					var eol: u32 = 1;
+					while (eol < size and m_in[eol] != '\n')
+						eol++;
+					var head: std::String;
+					for (var i: u32 = 1; i < eol; i++)
+						head.addChar(m_in[i]);
+					var space: i32 = head.indexOf(cast<u8>(' '));
+					if (space < 0 or eol >= size)
+						continue;
+					var id: std::String = head.new_substr(0, space);
+					var more: bool = head.new_substr(cast<u32>(space) + 1) == "1";
+					for (var i: u32 = eol + 1; i < size; i++)
+						m_pieces.addChar(m_in[i]);
+					if (not more) {
+						var mine: std::String;
+						mine.add(m_id);
+						if (id == mine) {
+							this->answer = m_pieces;
+							this->has_answer = true;
+							this->busy = false;
+							came = true;
+						}
+						m_pieces.clear();
+					}
+				}
+				// (Out, Err: nothing)
+			}
+			return came;
+		}
+	}
+}

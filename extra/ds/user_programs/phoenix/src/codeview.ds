@@ -30,6 +30,7 @@ namespace phoenix::__internal {
 		priv var m_settings: Settings* = null;
 		priv var m_find: std::String;			// shown wherever it is
 		priv var m_drag: i32 = 0;				// what the button that is down drags: 1 the text, 2 and 3 the bars
+		priv var m_tip: bool = false;			// (hover: a problem's tip is shown)
 		priv var m_lines_mode: bool = false;	// (a triple click, or the numbers: whole lines)
 		priv var m_widest: i32 = 0;				// the longest line (for the bar at the bottom), and when that was
 		priv var m_widest_version: u32 = 0;
@@ -107,6 +108,25 @@ namespace phoenix::__internal {
 			var row: i32 = m_doc->line_at_row(m_doc->row_of(m_doc->top) + y);
 			var col: i32 = std::math::max(m_doc->left + x - this->gutter(), 0);
 			return Place.new(this->index_at(m_doc->line(row), col), row);
+		}
+
+		// The mouse over x, y (-1: it went): over a problem, its tip (where the backend draws them).
+		sub hover(var x: i32, var y: i32) {
+			var text: std::String;
+			if (m_doc != null and x >= this->gutter() and y >= 0 and y < this->text_height() and x < m_area.w - 1 and not m_doc->problems.empty()) {
+				var p: Place = this->place_at(x, y);
+				// (the cell must be the character's: not after the line's end)
+				var i: i32 = m_doc->problem_at(p.y, p.x);
+				if (i >= 0 and this->column(m_doc->line(p.y), p.x) <= m_doc->left + x - this->gutter())
+					text = m_doc->problems[cast<u32>(i)].text;
+				if (i >= 0 and not text.empty() and dcurses::show_tip(m_area.x + x, m_area.y + y, text)) {
+					m_tip = true;
+					return;
+				}
+			}
+			if (m_tip)
+				dcurses::hide_tip();
+			m_tip = false;
 		}
 
 		// ---- The cursor and the selection ----
@@ -872,6 +892,8 @@ namespace phoenix::__internal {
 					else this->scroll_rows(-e.steps * 3);
 				}
 				is dcurses::MouseKinds.Released { m_drag = 0; }
+				is dcurses::MouseKinds.Moved { if (m_drag == 0) this->hover(e.x, e.y); }
+				is dcurses::MouseKinds.Left { this->hover(-1, -1); }
 				is dcurses::MouseKinds.Pressed {
 					this->focus();
 					if (e.button == std::MouseButtons.Right) {
@@ -1105,6 +1127,15 @@ namespace phoenix::__internal {
 				// The selection goes on to the next line: a cell for the end of this one.
 				if (selecting and y >= a.y and y < b.y and col >= d.left and col < d.left + w)
 					canvas.put(g + col - d.left, row, ' ', dcurses::ThemeColors.SelectionText, active ? cast<u32>(dcurses::ThemeColors.Selection) : cast<u32>(dcurses::ThemeColors.SelectionInactive));
+				// What dsls found on it: a wavy line under it (where the backend draws marks: Phoenix Neo).
+				for (const ref p in d.problems) {
+					if (p.y != y)
+						continue;
+					var from: i32 = std::math::max(this->column(line, p.x), d.left);
+					var to: i32 = std::math::min(this->column(line, p.x + p.length), d.left + w);
+					if (to > from)
+						canvas.mark(g + from - d.left, row, to - from, p.severity == 1 ? dcurses::Marks.Error : dcurses::Marks.Warning);
+				}
 				// A fold: " ... " and its last line's text (and again, while that line starts a fold too).
 				var z: i32 = y;
 				while (folded and col < d.left + w) {

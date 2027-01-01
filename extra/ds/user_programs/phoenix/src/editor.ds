@@ -59,6 +59,11 @@ namespace phoenix::__internal {
 		var side_folder: std::String;				// the files at the side: the project's folder, or F3's
 		var side_width: i32 = 26;					// ... their width (the session keeps it)
 		var autosave_timer: u32 = 0;				// (0: none)
+		var checker: Checker;						// the host's dsls (Host::analysis)
+		var check_key: u32 = 0;						// the texts as the last look saw them (their versions), and when they changed
+		var check_changed: u32 = 0;
+		var check_wanted: bool = false;				// a check is owed (the texts changed since the last one began)
+		var check_said: bool = false;				// (why dsls can't check: said once)
 		var settings: Settings;
 		var project: Project;
 		var docs: std::Vector<std::Ptr<Document>>;
@@ -270,6 +275,22 @@ namespace phoenix::__internal {
 			}
 			if (current >= 0) {
 				ref d = *docs[cast<u32>(current)].get();
+				// dsls's: what it found on the cursor's line, and how many in all
+				var on: i32 = d.problem_on(d.cursor.y);
+				if (on >= 0 and text.empty())
+					text.add(d.problems[cast<u32>(on)].text).add("   ");
+				if (not d.problems.empty()) {
+					var errors: u32 = 0;
+					for (const ref p in d.problems) {
+						if (p.severity == 1)
+							errors++;
+					}
+					var warnings: u32 = d.problems.size() - errors;
+					if (errors > 0)
+						text.add(errors).add(errors == 1 ? " error   " : " errors   ");
+					if (warnings > 0)
+						text.add(warnings).add(warnings == 1 ? " warning   " : " warnings   ");
+				}
 				text.add("Ln ").add(d.cursor.y + 1).add(", Col ").add(view->column(d.line(d.cursor.y), d.cursor.x) + 1);
 				text.add("   ").add(d.language.is_empty() ? "Text" : d.language.name().c_str());
 				text.add("   ").add(settings.use_tabs ? "Tabs " : "Spaces ").add(settings.tab_width);
@@ -489,6 +510,143 @@ namespace phoenix::__internal {
 			return true;
 		}
 		sub save() { if (this->doc() != null) this->save_doc(*this->doc(), false); }
+
+		// ---- Checks: the host's dsls, as the program is typed (Host::analysis; checker.ds) ----
+		sub start_checks() {
+			if (host == null or not host->analysis() or not app.draws_marks())
+				return;
+			check_wanted = true;
+			check_changed = std::time::millis();
+			app.every(40, *this, Phoenix::check_tick);
+		}
+		// (every 40 ms: what came, for 12 ms at most; a check once the texts went 500 ms without a change)
+		sub check_tick() {
+			if (checker.poll(12))
+				this->use_answer();
+			var key: u32 = cast<u32>(current) * 7919 + docs.size() * 104729;
+			for (var i: u32 = 0; i < docs.size(); i++)
+				key += docs[i]->version * (i + 1) + cast<u32>(docs[i]->path.len());
+			var now: u32 = std::time::millis();
+			if (key != check_key) {
+				check_key = key;
+				check_changed = now;
+				check_wanted = true;
+			}
+			if (not check_wanted or checker.busy or now - check_changed < 500)
+				return;
+			check_wanted = false;
+			var cwd: std::String;
+			var args: std::Vector<std::String>;
+			if (not this->check_arguments(cwd, args))
+				return;
+			// The files that aren't saved: their texts.
+			var paths: std::Vector<std::String>;
+			var texts: std::Vector<std::String>;
+			for (ref p in docs) {
+				if (p->is_modified() and not p->path.empty()) {
+					paths.push(p->path);
+					texts.push(p->text());
+				}
+			}
+			if (not checker.check(cwd, args, paths, texts) and checker.failed != 0 and not check_said) {
+				check_said = true;
+				var text: std::String = "No checks: dsls ";
+				if (checker.failed == std::HostErrors.NoService or checker.failed == std::HostErrors.Disabled)
+					text.add("isn't one of the machine file's host_call services");
+				else
+					text.add(std::error_name(checker.failed));
+				this->say(text);
+			}
+		}
+		// What dsc would build (F7's), and from where. false: nothing to check (a new file, no project).
+		sub check_arguments(var cwd: ref std::String, var args: ref std::Vector<std::String>) -> bool {
+			args.clear();
+			if (project.is_source_package()) {
+				for (const ref line in project.builds) {
+					var words: std::Vector<std::String>;
+					util::split_words(line, words);
+					if (words.empty() or words[0] != "dsc")
+						continue;
+					for (var i: u32 = 1; i < words.size(); i++)
+						args.push(words[i]);
+					for (const ref d in project.defines) {
+						args.push("-D");
+						args.push(d);
+					}
+					cwd = project.root;
+					return true;
+				}
+				return false;
+			}
+			var main: std::String;
+			if (not project.exists() or project.main.empty()) {
+				var d: Document* = this->doc();
+				if (d == null or d->path.empty() or not d->path.endsWith(".ds"))
+					return false;
+				main = d->path;
+			}
+			var program: std::String;
+			project.dsc_arguments(main, args, program);
+			cwd = project.folder;
+			if (not project.exists()) {
+				var p: std::fs::Path = std::fs::Path.new(main.c_str()).parent_path();
+				cwd = p.str();
+			}
+			return true;
+		}
+		// A check's answer: each open file's problems.
+		sub use_answer() {
+			checker.has_answer = false;
+			const ref text = checker.answer;
+			if (text.startsWith("fail ")) {
+				var end: i32 = text.indexOf(cast<u8>('\n'));
+				var said: std::String = "dsls: ";
+				said.add(text.new_substr(5, end));
+				this->say(said);
+				return;
+			}
+			for (ref p in docs)
+				p->problems.clear();
+			var at: i32 = text.indexOf(cast<u8>('\n'));			// (after "ok <ms>")
+			while (at >= 0 and cast<u32>(at) + 1 < text.len()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), cast<u32>(at) + 1);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				var line: std::String = text.new_substr(cast<u32>(at) + 1, end);
+				at = end;
+				// "<severity>\t<line>\t<column>\t<file>\t<message>"
+				var fields: std::Vector<std::String>;
+				var from: u32 = 0;
+				while (fields.size() < 4) {
+					var tab: i32 = line.indexOf(cast<u8>('\t'), from);
+					if (tab < 0)
+						break;
+					fields.push(line.new_substr(from, tab));
+					from = cast<u32>(tab) + 1;
+				}
+				if (fields.size() < 4)
+					continue;
+				for (ref p in docs) {
+					ref d = *p.get();
+					if (d.path != fields[3])
+						continue;
+					var problem: Problem;
+					problem.severity = fields[0].toInt();
+					problem.y = std::math::clamp(fields[1].toInt() - 1, 0, d.count() - 1);
+					const ref source = d.line(problem.y);
+					problem.x = std::math::clamp(fields[2].toInt() - 1, 0, std::math::max(cast<i32>(source.len()) - 1, 0));
+					// (under the word it is on, or the character)
+					var end_x: i32 = problem.x;
+					while (end_x < cast<i32>(source.len()) and util::is_word(source.at(cast<u32>(end_x))))
+						end_x++;
+					problem.length = std::math::max(end_x - problem.x, 1);
+					problem.text = line.new_substr(from);
+					d.problems.push(problem);
+				}
+			}
+			view->invalidate();
+			this->show_status();
+		}
 
 		// ---- Autosave: a file that went settings.autosave ms without a change is saved (one with a path) ----
 		sub start_autosave() {

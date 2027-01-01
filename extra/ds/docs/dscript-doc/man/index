@@ -156,6 +156,7 @@ p	dscript-dsls	dscript-dsls.man		language	DScript: Editor support (dsls)
 a	dsls	dscript-dsls.man		language	DScript: Editor support (dsls)
 h	Configuring dsls	dscript-dsls.man	configuring-dsls	language	DScript: Editor support (dsls)
 h	How analysis works	dscript-dsls.man	how-analysis-works	language	DScript: Editor support (dsls)
+h	In DragonOS	dscript-dsls.man	in-dragonos	language	DScript: Editor support (dsls)
 h	Completion and templates	dscript-dsls.man	completion-and-templates	language	DScript: Editor support (dsls)
 h	Zed	dscript-dsls.man	zed	language	DScript: Editor support (dsls)
 p	dscript-enums	dscript-enums.man		language	DScript: Enums

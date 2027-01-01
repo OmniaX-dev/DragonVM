@@ -23,7 +23,10 @@
 //   MakeDirs path                           -> Answer: 0 (< 0: an error), the directory and the ones above it
 //   Out text, Err text                      (no answer) what the guest prints, on stdout and stderr
 //   Exit code                               (dvm's, the last one) how the service ended (< 0: it crashed, or was ended)
-// Guest -> service: Answer, a result (a word), and the bytes that go with it.
+//   Data bytes                              (no answer) a service's own (dsls: what a check found)
+// Guest -> service: Answer, a result (a word), and the bytes that go with it; or Query bytes, a
+// service's own (dsls: check this), which a service that keeps running waits for (and which the
+// guest only sends while the service isn't asking it anything).
 // The paths are the guest's, as the guest knows them (absolute: the service resolves them, with
 // the cwd it was started in).
 namespace dragon
@@ -43,6 +46,8 @@ namespace dragon
 			inline static constexpr char Out = 'O';
 			inline static constexpr char Err = 'E';
 			inline static constexpr char Exit = 'X';
+			inline static constexpr char Data = 'D';
+			inline static constexpr char Query = 'Q';
 			inline static constexpr char Answer = 'a';
 		};
 

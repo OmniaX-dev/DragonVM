@@ -126,10 +126,26 @@ virt sub draws_marks() -> bool
 @ dcurses::Backend::set_mark_colors: The colors of the marks over text
 
 ```ds
-virt sub set_mark_colors(var normal: u8, var active: u8)
+virt sub set_mark_colors(var normal: u8, var active: u8, var error: u8, var warning: u8)
 ```
 
-The palette's numbers for a `Marks.Across` (a scroll bar across, drawn over what is in its row), as it is and with `Marks.Active`: the theme's dim and accent, given again whenever the theme changes. Does nothing by default.
+The palette's numbers for a `Marks.Across` (a scroll bar across, drawn over what is in its row), as it is and with `Marks.Active`: the theme's dim and accent; for `Marks.Error` and `Marks.Warning`: its bad and warning. Given again whenever the theme changes. Does nothing by default.
+
+@ dcurses::Backend::show_tip: A tip by a cell
+
+```ds
+virt sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
+```
+
+Text in a box of its own by the cell at column x, row y: under it, or over it where there is no room below, in these colors (the palette's numbers; [[dcurses::App::show_tip]] gives the theme's window, window text and window border). Until [[dcurses::Backend::hide_tip]] or another tip; before the present that shows it. `false` by default: it doesn't draw tips (the screen).
+
+@ dcurses::Backend::hide_tip: The tip goes
+
+```ds
+virt sub hide_tip()
+```
+
+Nothing by default.
 
 @ dcurses::Backend::fine_position: Where in its cell the mouse was
 

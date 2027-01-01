@@ -576,6 +576,8 @@ const Marks: struct {
     var TabBar: u8 = 4;       // a strip of tabs, where there is none
     var Tab: u8 = 5;          // a tab: its title in the cells, from a Start
     var TabCurrent: u8 = 6;   // the tab that is seen
+    var Error: u8 = 7;        // a wavy line under the cells: the theme's bad
+    var Warning: u8 = 8;      // ... its warning
     var Kind: u8 = 0x0F;      // (mark & Marks.Kind: its kind)
     var Start: u8 = 0x10;     // a tab's first cell
     var Active: u8 = 0x20;    // a scroll bar in use: the theme's accent
@@ -583,7 +585,7 @@ const Marks: struct {
 };
 ```
 
-A kind and its flags, in a cell's last byte ([[dcurses::Canvas::mark]]). [[dcurses-blaze]]'s window draws them: a thumb as a thin rounded line in the middle of its column, `Across` as a line at the cells' bottom in [[dcurses::Backend::set_mark_colors]]'s colors, a strip of tabs as its terminal's (the titles in Inter, the tab that is seen in its own background and the others on the strip's, a line under them, the one under the mouse lit, the close button's cross on the one that is seen and the one under the mouse).
+A kind and its flags, in a cell's last byte ([[dcurses::Canvas::mark]]). [[dcurses-blaze]]'s window draws them: a thumb as a thin rounded line in the middle of its column, `Across` as a line at the cells' bottom in [[dcurses::Backend::set_mark_colors]]'s colors, a strip of tabs as its terminal's (the titles in Inter, the tab that is seen in its own background and the others on the strip's, a line under them, the one under the mouse lit, the close button's cross on the one that is seen and the one under the mouse), `Error` and `Warning` as a wavy line under the cells (what a check found, as Phoenix Neo's: the theme's bad and warning).
 
 @ dcurses::draws_marks: Whether the backend draws marks
 
@@ -592,6 +594,27 @@ inline sub draws_marks() -> bool
 ```
 
 [[dcurses::Backend::draws_marks]]'s answer while an App is open (`false` when none is): a widget that lays itself out differently there asks it (a row a scroll bar across doesn't take, a strip of tabs one row high).
+
+@ dcurses::show_tip: A tip by a cell
+
+```ds
+sub show_tip(var x: i32, var y: i32, var text: const ref std::String) -> bool
+```
+
+The open App's [[dcurses::App::show_tip]], for a widget: x, y are the screen's (the widget's `area()` plus its own). `false`: no App is open, or its backend doesn't draw tips (the screen). Phoenix Neo's editor, the mouse over an error:
+
+```ds
+if (dcurses::show_tip(m_area.x + x, m_area.y + y, problem.text))
+    m_tip = true;
+```
+
+@ dcurses::hide_tip: The tip goes
+
+```ds
+sub hide_tip()
+```
+
+The open App's [[dcurses::App::hide_tip]] (none open: nothing).
 
 @ dcurses::Canvas::shade: A shadow under something
 

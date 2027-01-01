@@ -27,6 +27,10 @@
 #include "../compiler/Parser.hpp"
 #include "../compiler/CodeGen.hpp"
 #include "../compiler/ConditionBuiltins.hpp"
+#include "../tools/Files.hpp"
+#include "../tools/HostCall.hpp"
+#include "../tools/HostCallClient.hpp"
+#include <chrono>
 #include <ostd/vendor/nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
@@ -52,6 +56,8 @@ namespace
 	// ======================================= Paths =======================================
 	std::string canonical(const std::string& path)
 	{
+		if (dragon::files::isRemote())
+			return dragon::files::canonical(path);		// (--host-call: the guest's paths)
 		std::error_code ec;
 		fs::path p = fs::weakly_canonical(path, ec);
 		return ec ? path : p.string();
@@ -151,6 +157,8 @@ namespace
 		std::vector<std::pair<std::string, std::string>> defines;
 		bool rom { false };
 		bool raw { false };
+		std::vector<std::string> sources;	// --host-call: the files given (a library's: all of them)
+		bool library { false };
 	};
 
 	void applyArgs(Options& o, const std::vector<std::string>& args, const std::string& base)
@@ -203,7 +211,8 @@ namespace
 	{
 		using namespace dscript;
 		json out = { { "files", json::array() }, { "diagnostics", json::array() }, { "entries", json::array() }, { "symbols", json::array() } };
-		const std::vector<std::string> sources = librarySources(root);	// (a library: root is its src folder)
+		// (a library: root is its src folder; --host-call: the files the guest gave)
+		const std::vector<std::string> sources = !o.sources.empty() ? o.sources : dragon::files::isRemote() ? std::vector<std::string>() : librarySources(root);
 		const std::string fallbackFile = sources.empty() ? root : canonical(sources.front());
 		std::map<std::string, std::string> canon;
 		auto l_canon = [&](const std::string& f) -> std::string {
@@ -253,7 +262,7 @@ namespace
 			cg.raw = o.raw;
 			cg.rom = o.rom;
 			cg.analysis = true;
-			cg.library = !sources.empty();
+			cg.library = !sources.empty() || o.library;
 			cg.libraryDeps = pp.libraryDeps();
 			cg.index = &index;
 			CodeGen gen(cg);
@@ -1841,8 +1850,364 @@ namespace
 	}
 }
 
+// ================================ dsls --host-call ===================================
+// A service of DragonOS's (src/tools/HostCall.hpp): Phoenix Neo starts it once and keeps it, and
+// asks it to check a program with Query messages (text, ASCII, a word per line):
+//
+//   T <path>\n<text>       the text of a file that isn't saved (A <path>: more of it, after a T)
+//   C <id>\n<cwd>\n<arg>\n<arg>...   check: dsc's arguments (the files, -I, -L, -D, --lib, --rom,
+//                          --raw; the rest don't matter), relative to cwd. The T's count for this
+//                          check only.
+//
+// It answers a check with Data messages, "<id> <more>\n" and a piece of the answer each (more: 1
+// while more pieces come, 0 on the last one). The answer:
+//
+//   ok <ms>\n                                 or: fail <why>\n
+//   <severity>\t<line>\t<column>\t<file>\t<message>\n    each problem (severity: 1 error, 2 warning)
+//
+// The guest sends nothing else while a check runs: the service asks it for files then (Stat, Read).
+// A check runs in a child, as the server's (the compiler never frees its memory); the libraries'
+// .dlib files it read stay in the service (the same size: not read again), so only the first check
+// of a program waits for them.
+namespace
+{
+	namespace hc = dragon::hostcall;
+
+	struct CachedFile
+	{
+		uint32_t size { 0 };
+		std::string bytes;
+	};
+	std::map<std::string, CachedFile> s_cache;		// .dlib files, by path
+	std::vector<std::string> s_added;				// (the child: what it read that wasn't there)
+	// Paths outside the project that weren't there (where a library's sources could be: dsc looks
+	// for each of its files), not asked again; and the project's folder (the check's cwd).
+	std::set<std::string> s_missing;
+	std::vector<std::string> s_newMissing;			// (the child's)
+	std::string s_project;
+
+	bool endsWith(const std::string& s, const std::string& tail)
+	{
+		return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+	}
+
+	// The guest's files, through the call (as dsc's), the libraries kept.
+	class CachedGuestFiles : public dragon::files::GuestPaths
+	{
+		public:
+			using GuestPaths::GuestPaths;
+
+			// The type (0 none, 1 file, 2 directory) and the size. Each path is asked once in a check
+			// (a check is a child, which starts with none of them).
+			int32_t stat(const std::string& file, uint32_t& size)
+			{
+				auto it = m_stats.find(file);
+				if (it == m_stats.end() && s_missing.count(file) > 0)
+				{
+					size = 0;
+					return -1;
+				}
+				if (it == m_stats.end())
+				{
+					std::string request(1, hc::Kinds::Stat);
+					request += file;
+					const std::string answer = hc::Client::ask(request);
+					it = m_stats.emplace(file, std::make_pair((int32_t)hc::getWord(answer, 0), hc::getWord(answer, 4))).first;
+					if (it->second.first < 0 && file.rfind(s_project, 0) != 0)
+						s_newMissing.push_back(file);
+				}
+				size = it->second.second;
+				return it->second.first;
+			}
+			dragon::files::eType type(const std::string& path) override
+			{
+				uint32_t size = 0;
+				const int32_t t = stat(canonical(path), size);
+				return t == 1 ? dragon::files::eType::File : t == 2 ? dragon::files::eType::Directory : dragon::files::eType::None;
+			}
+			bool read(const std::string& path, std::string& out) override
+			{
+				out.clear();
+				const std::string file = canonical(path);
+				const bool keep = endsWith(file, ".dlib");
+				if (keep)
+				{
+					uint32_t size = 0;
+					if (stat(file, size) != 1)
+						return false;
+					auto it = s_cache.find(file);
+					if (it != s_cache.end() && it->second.size == size)
+					{
+						out = it->second.bytes;
+						return true;
+					}
+				}
+				while (true)
+				{
+					std::string request(1, hc::Kinds::Read);
+					hc::putWord(request, (uint32_t)out.size());
+					hc::putWord(request, hc::MaxData);
+					request += file;
+					const std::string answer = hc::Client::ask(request);
+					const int32_t n = (int32_t)hc::getWord(answer, 0);
+					if (n < 0 || answer.size() < 4 + (size_t)n)
+						return false;
+					out.append(answer, 4, (size_t)n);
+					if ((uint32_t)n < hc::MaxData)
+						break;
+				}
+				if (keep)
+				{
+					s_cache[file] = { (uint32_t)out.size(), out };
+					s_added.push_back(file);
+				}
+				return true;
+			}
+			bool write(const std::string&, const std::string&) override { return false; }
+			bool makeDirs(const std::string&) override { return false; }
+
+		private:
+			std::map<std::string, std::pair<int32_t, uint32_t>> m_stats;
+	};
+
+	void putText(std::string& out, const std::string& text)
+	{
+		hc::putWord(out, (uint32_t)text.size());
+		out += text;
+	}
+	bool getText(const std::string& in, size_t& at, std::string& out)
+	{
+		if (at + 4 > in.size())
+			return false;
+		const uint32_t n = hc::getWord(in, at);
+		at += 4;
+		if (at + n > in.size())
+			return false;
+		out = in.substr(at, n);
+		at += n;
+		return true;
+	}
+
+	// A check, in a child: the analysis's JSON, or false (why says why).
+	bool checkInChild(const std::string& root, const Options& o, const std::map<std::string, std::string>& docs, json& r, std::string& why)
+	{
+		int fds[2];
+		if (pipe(fds) != 0)
+		{
+			why = "no pipe";
+			return false;
+		}
+		const pid_t pid = fork();
+		if (pid == 0)
+		{
+			close(fds[0]);
+			s_added.clear();
+			s_newMissing.clear();
+			std::string data;
+			try
+			{
+				data = analyzeInProcess(root, o, docs).dump(-1, ' ', false, json::error_handler_t::replace);
+			}
+			catch (const std::exception& e)
+			{
+				data = json({ { "error", e.what() } }).dump();
+			}
+			// The JSON, the paths that weren't there, then the libraries it read: path, bytes.
+			std::string out;
+			putText(out, data);
+			std::string missing;
+			for (const std::string& m : s_newMissing)
+				missing += m + "\n";
+			putText(out, missing);
+			for (const std::string& f : s_added)
+			{
+				putText(out, f);
+				putText(out, s_cache[f].bytes);
+			}
+			size_t done = 0;
+			while (done < out.size())
+			{
+				const ssize_t n = write(fds[1], out.data() + done, out.size() - done);
+				if (n <= 0)
+					break;
+				done += (size_t)n;
+			}
+			_exit(0);
+		}
+		close(fds[1]);
+		std::string output;
+		bool ok = false;
+		if (pid > 0)
+		{
+			bool timedOut = false;
+			std::vector<char> buf(1 << 20);
+			while (true)
+			{
+				// (long: the child mostly waits for the guest, which sends the libraries a piece at a time)
+				pollfd p { fds[0], POLLIN, 0 };
+				if (poll(&p, 1, 300000) <= 0)
+				{
+					timedOut = true;
+					kill(pid, SIGKILL);
+					break;
+				}
+				const ssize_t n = read(fds[0], buf.data(), buf.size());
+				if (n <= 0)
+					break;
+				output.append(buf.data(), (size_t)n);
+			}
+			int status = 0;
+			waitpid(pid, &status, 0);
+			ok = !timedOut && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+		}
+		close(fds[0]);
+		std::string data, missing;
+		size_t at = 0;
+		if (!ok || !getText(output, at, data) || !getText(output, at, missing))
+		{
+			why = "the compiler crashed or did not finish";
+			return false;
+		}
+		std::stringstream ms(missing);
+		for (std::string m; std::getline(ms, m); )
+			s_missing.insert(m);
+		std::string path, bytes;
+		while (getText(output, at, path) && getText(output, at, bytes))
+			s_cache[path] = { (uint32_t)bytes.size(), bytes };
+		r = json::parse(data, nullptr, false);
+		if (r.is_discarded() || !r.is_object() || r.contains("error"))
+		{
+			why = (r.is_object() && r.contains("error") && r["error"].is_string()) ? r["error"].get<std::string>() : "the compiler's answer can't be read";
+			return false;
+		}
+		return true;
+	}
+
+	// The answer to "C": the Data messages.
+	void sendAnswer(const std::string& id, const std::string& answer)
+	{
+		const size_t piece = hc::MaxData - 64;
+		size_t at = 0;
+		do
+		{
+			const size_t n = std::min(piece, answer.size() - at);
+			const bool more = at + n < answer.size();
+			std::string message(1, hc::Kinds::Data);
+			message += id + (more ? " 1\n" : " 0\n");
+			message.append(answer, at, n);
+			hc::Client::send(message);
+			at += n;
+		} while (at < answer.size());
+	}
+
+	std::string oneLine(std::string text)
+	{
+		for (char& c : text)
+			if (c == '\n' || c == '\t' || c == '\r')
+				c = ' ';
+		return text;
+	}
+
+	void check(const std::string& id, const std::vector<std::string>& lines, const std::map<std::string, std::string>& docs)
+	{
+		const auto started = std::chrono::steady_clock::now();
+		const std::string cwd = lines.empty() ? "/" : lines[0];
+		s_project = dragon::files::canonical(cwd);
+		if (s_project != "/")
+			s_project += "/";
+		auto l_path = [&](const std::string& p) { return dragon::files::canonical(dragon::files::isAbsolute(p) ? p : dragon::files::join(cwd, p)); };
+		Options o;
+		std::vector<std::string> files;
+		for (size_t i = 1; i < lines.size(); i++)
+		{
+			const std::string& a = lines[i];
+			const bool hasValue = i + 1 < lines.size();
+			if (a == "-I" && hasValue)
+				o.includeDirs.push_back(l_path(lines[++i]));
+			else if (a == "-L" && hasValue)
+				o.libraryDirs.push_back(l_path(lines[++i]));
+			else if (a == "-D" && hasValue)
+			{
+				const std::string d = lines[++i];
+				const size_t eq = d.find('=');
+				o.defines.push_back(eq == std::string::npos ? std::make_pair(d, std::string()) : std::make_pair(d.substr(0, eq), d.substr(eq + 1)));
+			}
+			else if (a == "-o" && hasValue)
+				i++;
+			else if (a == "--lib")
+				o.library = true;
+			else if (a == "--rom")
+				o.rom = o.raw = true;
+			else if (a == "--raw")
+				o.raw = true;
+			else if (endsWith(a, ".ds"))
+				files.push_back(l_path(a));
+		}
+		o.libraryDirs.push_back("/lib");				// (as DragonOS's dsc)
+		std::string answer;
+		json r;
+		std::string why;
+		if (files.empty())
+			answer = "fail no file to check\n";
+		else
+		{
+			if (o.library || files.size() > 1)
+				o.sources = files;
+			if (!checkInChild(files.front(), o, docs, r, why))
+				answer = "fail " + oneLine(why) + "\n";
+		}
+		if (answer.empty())
+		{
+			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+			answer = "ok " + std::to_string(ms) + "\n";
+			for (const json& d : r["diagnostics"])
+			{
+				answer += std::to_string(d.value("severity", 1)) + "\t" + std::to_string(d.value("line", 1)) + "\t" + std::to_string(d.value("column", 1)) + "\t"
+					+ oneLine(d.value("file", "")) + "\t" + oneLine(d.value("message", "")) + "\n";
+			}
+		}
+		sendAnswer(id, answer);
+	}
+
+	int runHostCall(const std::string& cwd)
+	{
+		hc::Client::start(cwd);
+		dragon::files::use(std::make_unique<CachedGuestFiles>(cwd));
+		std::map<std::string, std::string> docs;
+		while (true)
+		{
+			const std::string message = hc::Client::next();
+			if (message[0] != hc::Kinds::Query)
+				continue;						// (an answer for a child that was ended)
+			const size_t eol = message.find('\n');
+			const std::string head = message.substr(1, eol == std::string::npos ? std::string::npos : eol - 1);
+			const std::string body = eol == std::string::npos ? "" : message.substr(eol + 1);
+			if (head.rfind("T ", 0) == 0)
+				docs[dragon::files::canonical(head.substr(2))] = body;
+			else if (head.rfind("A ", 0) == 0)
+				docs[dragon::files::canonical(head.substr(2))] += body;
+			else if (head.rfind("C ", 0) == 0)
+			{
+				std::vector<std::string> lines;
+				std::stringstream ss(body);
+				std::string line;
+				while (std::getline(ss, line))
+					lines.push_back(line);
+				check(head.substr(2), lines, docs);
+				docs.clear();
+			}
+		}
+	}
+}
+
 int main(int argc, char** argv)
 {
+	// dsls --host-call <cwd>: started by dvm for DragonOS's Phoenix Neo (above).
+	if (argc >= 3 && std::string(argv[1]) == "--host-call")
+	{
+		signal(SIGPIPE, SIG_IGN);
+		return runHostCall(argv[2]);
+	}
 	for (int i = 1; i < argc; i++)
 	{
 		const std::string a = argv[i];

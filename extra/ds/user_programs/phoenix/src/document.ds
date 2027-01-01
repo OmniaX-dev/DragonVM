@@ -4,6 +4,7 @@
 // and tells the highlighter which lines changed.
 #import("libstd")
 #import("lumen")
+#include(checker.ds)
 
 namespace phoenix::__internal {
 	struct Place {
@@ -61,6 +62,7 @@ namespace phoenix::__internal {
 		var left: i32 = 0;
 		var version: u32 = 0;					// +1 with each change
 		var folds: std::Vector<Fold>;			// the view's too: the blocks shown on one line, by y (not saved)
+		var problems: std::Vector<Problem>;		// what dsls found (Phoenix Neo's checks), by line; moved with the changes
 		var seen_version: u32 = 0;				// (autosave: the version it last saw, and when it saw it change)
 		var changed_at: u32 = 0;
 
@@ -227,7 +229,41 @@ namespace phoenix::__internal {
 			this->version++;
 			if (not this->folds.empty())
 				this->move_folds(a, b, cast<i32>(new_count) - cast<i32>(old_count), cast<i32>(new_count), at_start, at_end);
+			if (not this->problems.empty())
+				this->move_problems(a, b, cast<i32>(new_count) - cast<i32>(old_count), new_count == 1 and old_count == 1, at_start);
 			return end;
+		}
+		// The problems after a change move with their lines; those on the lines it changed go, but for a change
+		// within one line (they stay until the next check says).
+		priv sub move_problems(var a: const ref Place, var b: const ref Place, var delta: i32, var in_line: bool, var at_start: bool) {
+			var kept: std::Vector<Problem>;
+			for (const ref p in this->problems) {
+				if (p.y > b.y or (p.y == a.y and at_start)) {
+					var moved: Problem = p;
+					moved.y += delta;
+					kept.push(moved);
+				}
+				else if (p.y < a.y or in_line)
+					kept.push(p);
+			}
+			this->problems = kept;
+		}
+		// The problem at x on line y (-1: none).
+		readonly sub problem_at(var y: i32, var x: i32) -> i32 {
+			for (var i: u32 = 0; i < this->problems.size(); i++) {
+				const ref p = this->problems[i];
+				if (p.y == y and x >= p.x and x < p.x + p.length)
+					return cast<i32>(i);
+			}
+			return -1;
+		}
+		// The first problem on line y (-1: none).
+		readonly sub problem_on(var y: i32) -> i32 {
+			for (var i: u32 = 0; i < this->problems.size(); i++) {
+				if (this->problems[i].y == y)
+					return cast<i32>(i);
+			}
+			return -1;
 		}
 		// After a change from a to b (old lines) that left delta more lines: the folds after it move, those
 		// before it stay, those it changed go: but a change on a fold's first line only keeps it where its line

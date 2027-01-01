@@ -27,6 +27,7 @@ class NeoHost ex phoenix::Host {
 	override sub native() -> bool { return this->in_window; }
 	// (like Zed or VS Code: the project as it was left, after a restart too)
 	override sub session_file() -> std::String { return "neo-session.txt"; }
+	override sub analysis() -> bool { return this->in_window; }
 	override sub ready(var app: ref dcurses::App, var bar: ref dcurses::MenuBar) {
 		if (this->in_window)
 			this->window.use_menu_bar(bar);

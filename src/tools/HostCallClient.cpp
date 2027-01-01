@@ -175,23 +175,35 @@ namespace dragon
 		std::string Client::ask(const std::string& request)
 		{
 			flush();							// (what was printed before the request, first)
-			send(request);
-			char size[4];
-			readAll(size, 4);
-			const uint32_t n = getWord(std::string(size, 4), 0);
-			if (n == 0 || n > MaxMessage)
-				std::_Exit(1);
-			std::string answer(n, '\0');
-			readAll(answer.data(), n);
+			hostcall::send(request);
+			const std::string answer = next();
 			if (answer[0] != Kinds::Answer)
 				std::_Exit(1);
 			return answer.substr(1);
 		}
 
+		void Client::send(const std::string& message)
+		{
+			flush();
+			hostcall::send(message);
+		}
+
+		std::string Client::next(void)
+		{
+			char size[4];
+			readAll(size, 4);
+			const uint32_t n = getWord(std::string(size, 4), 0);
+			if (n == 0 || n > MaxMessage)
+				std::_Exit(1);
+			std::string message(n, '\0');
+			readAll(message.data(), n);
+			return message;
+		}
+
 		void Client::print(char kind, const std::string& text)
 		{
 			for (size_t at = 0; at < text.size(); at += MaxData)
-				send(std::string(1, kind) + text.substr(at, MaxData));
+				hostcall::send(std::string(1, kind) + text.substr(at, MaxData));
 		}
 
 		void Client::flush(void)

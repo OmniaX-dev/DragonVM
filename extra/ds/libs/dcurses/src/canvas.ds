@@ -26,6 +26,8 @@ namespace dcurses {
 		var TabBar: u8 = 4;				// a strip of tabs, where there is none (its background)
 		var Tab: u8 = 5;				// a tab: its title in the cells, in its colors; a tab's cells follow its Start
 		var TabCurrent: u8 = 6;			// the tab that is seen
+		var Error: u8 = 7;				// over what is there: a wavy line under the cells (the theme's bad)
+		var Warning: u8 = 8;			// ... in the theme's warning
 		var Kind: u8 = 0x0F;			// (a mark's kind: mark & Marks.Kind)
 		var Start: u8 = 0x10;			// a tab's first cell
 		var Active: u8 = 0x20;			// a scroll bar in use (the theme's accent)

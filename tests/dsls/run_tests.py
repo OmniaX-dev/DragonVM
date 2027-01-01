@@ -413,5 +413,125 @@ with tempfile.TemporaryDirectory() as tmp:
     c.request("shutdown", None)
     c.notify("exit", None)
     c.proc.wait(timeout=10)
+# dsls --host-call: DragonOS's Phoenix Neo's checks (a host call; src/tools/HostCall.hpp). A guest of
+# our own answers its file requests from a folder (the guest's /).
+import struct
+
+
+class Guest:
+    def __init__(self, root):
+        self.root = root
+        self.proc = subprocess.Popen([os.path.join(ROOT, "bin", "dsls"), "--host-call", "/"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.stats = self.reads = self.read_bytes = 0
+
+    def send(self, m):
+        self.proc.stdin.write(struct.pack(">I", len(m)) + m)
+        self.proc.stdin.flush()
+
+    def recv(self):
+        head = self.proc.stdout.read(4)
+        if len(head) < 4:
+            raise RuntimeError("dsls --host-call ended")
+        return self.proc.stdout.read(struct.unpack(">I", head)[0])
+
+    def check(self, cid, cwd, args, texts=None):
+        self.stats = self.reads = self.read_bytes = 0
+        for path, text in (texts or {}).items():
+            data = text.encode()
+            for at in range(0, max(len(data), 1), 30000):       # (in pieces: T, then A)
+                self.send(b"Q" + (b"T " if at == 0 else b"A ") + path.encode() + b"\n" + data[at:at + 30000])
+        self.send(b"QC " + cid.encode() + b"\n" + "\n".join([cwd] + args).encode())
+        answer = b""
+        while True:
+            m = self.recv()
+            kind = m[:1]
+            if kind == b"S":
+                self.stats += 1
+                h = self.root + m[1:].decode()
+                t = 1 if os.path.isfile(h) else 2 if os.path.isdir(h) else -2
+                self.send(b"a" + struct.pack(">iI", t, os.path.getsize(h) if t == 1 else 0))
+            elif kind == b"R":
+                self.reads += 1
+                off, most = struct.unpack(">II", m[1:9])
+                try:
+                    with open(self.root + m[9:].decode(), "rb") as f:
+                        f.seek(off)
+                        d = f.read(most)
+                    self.read_bytes += len(d)
+                    self.send(b"a" + struct.pack(">i", len(d)) + d)
+                except OSError:
+                    self.send(b"a" + struct.pack(">i", -2))
+            elif kind == b"D":
+                head, _, body = m[1:].partition(b"\n")
+                answer += body
+                if head.split()[1] == b"0":
+                    check("a check's answer is for its id", head.split()[0].decode() == cid, head.decode())
+                    break
+        lines = answer.decode().split("\n")
+        return lines[0], [l.split("\t") for l in lines[1:] if l]
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=10)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    os.makedirs(os.path.join(tmp, "p", "lib"))
+    os.makedirs(os.path.join(tmp, "lib"))
+    for name in ("main.ds",):
+        with open(os.path.join(PROJECT, name)) as f:
+            main_text = f.read()
+        with open(os.path.join(tmp, "p", name), "w") as f:
+            f.write(main_text)
+    with open(SHAPES) as f:
+        shapes_text = f.read()
+    with open(os.path.join(tmp, "p", "lib", "shapes.ds"), "w") as f:
+        f.write(shapes_text)
+    g = Guest(tmp)
+    status, problems = g.check("1", "/p", ["main.ds", "-I", "lib", "-o", "main.drx", "-O"])
+    check("host call: a program without problems", status.startswith("ok ") and problems == [], status + str(problems))
+    broken = main_text.replace("pt.x = 1;", "pt.zz = 1;") + "\n// " + "x" * 70000 + "\n"
+    status, problems = g.check("2", "/p", ["main.ds", "-I", "lib"], {"/p/main.ds": broken})
+    check("host call: an unsaved text (in pieces): its error, line and file", len(problems) == 1 and problems[0][0] == "1" and problems[0][1] == "19"
+          and problems[0][3] == "/p/main.ds" and "has no field 'zz'" in problems[0][4], str(problems))
+    status, problems = g.check("3", "/p", ["main.ds", "-I", "lib"])
+    check("host call: the texts count for one check only", problems == [], str(problems))
+    # A library in the guest's /lib: read once, then kept while its size is the same. (Built where the
+    # guest can't see its sources: where they could be is looked for, and not found.)
+    geo = tempfile.mkdtemp()
+    os.makedirs(os.path.join(geo, "geo", "src"))
+    with open(os.path.join(geo, "geo", "src", "geo.ds"), "w") as f:
+        f.write("namespace Geo {\n\tsub area(w: i32, h: i32) -> i32 {\n\t\treturn w * h;\n\t}\n}\n")
+    subprocess.run([os.path.join(ROOT, "bin", "dsc"), "--lib", "src/geo.ds", "-o", os.path.join(tmp, "lib", "geo.dlib")], cwd=os.path.join(geo, "geo"), check=True)
+    with open(os.path.join(tmp, "p", "app.ds"), "w") as f:
+        f.write("#import(\"geo\")\nsub main() -> i32 {\n\treturn Geo::area(2, 3);\n}\n")
+    status, problems = g.check("4", "/p", ["app.ds"])
+    dlib = os.path.getsize(os.path.join(tmp, "lib", "geo.dlib"))
+    check("host call: a library from /lib (-L /lib, as DragonOS's dsc)", status.startswith("ok ") and problems == [] and g.read_bytes >= dlib, status + str(problems) + " %d" % g.read_bytes)
+    first_stats = g.stats
+    status, problems = g.check("5", "/p", ["app.ds"], {"/p/app.ds": "#import(\"geo\")\nsub main() -> i32 {\n\treturn Geo::area(2);\n}\n"})
+    check("host call: the library kept (not read again)", g.read_bytes == 0 and len(problems) == 1, "%d bytes, %s" % (g.read_bytes, problems))
+    check("host call: paths outside the project that weren't there aren't asked again", g.stats < first_stats, "%d, then %d" % (first_stats, g.stats))
+    with open(os.path.join(geo, "geo", "src", "geo.ds"), "a") as f:
+        f.write("namespace Geo {\n\tsub twice(n: i32) -> i32 {\n\t\treturn n * 2;\n\t}\n}\n")
+    subprocess.run([os.path.join(ROOT, "bin", "dsc"), "--lib", "src/geo.ds", "-o", os.path.join(tmp, "lib", "geo.dlib")], cwd=os.path.join(geo, "geo"), check=True)
+    status, problems = g.check("6", "/p", ["app.ds"], {"/p/app.ds": "#import(\"geo\")\nsub main() -> i32 {\n\treturn Geo::twice(2);\n}\n"})
+    check("host call: a library rebuilt (another size) is read again", g.read_bytes > 0 and problems == [], "%d bytes, %s" % (g.read_bytes, problems))
+    # A library's files together (--lib), as a source package's dsc line.
+    os.makedirs(os.path.join(tmp, "q"))
+    with open(os.path.join(tmp, "q", "a.ds"), "w") as f:
+        f.write("namespace q {\n\ttemplate(T) {\n\t\tsub same(var a: T, var b: T) -> bool { return a == b; }\n\t}\n}\n")
+    with open(os.path.join(tmp, "q", "b.ds"), "w") as f:
+        f.write("namespace q {\n\tsub both(var x: u32, var y: u32) -> bool {\n\t\treturn same<u32>(x, y);\n\t}\n}\n")
+    status, problems = g.check("7", "/q", ["a.ds", "b.ds", "--lib", "-o", "q.dlib"])
+    check("host call: a library's files together (--lib)", status.startswith("ok ") and problems == [], status + str(problems))
+    status, problems = g.check("8", "/q", ["-o", "x.drx"])
+    check("host call: no file: fail", status.startswith("fail "), status)
+    g.close()
+    check("host call: it ends when the guest goes", g.proc.returncode is not None)
+    import shutil
+    shutil.rmtree(geo)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

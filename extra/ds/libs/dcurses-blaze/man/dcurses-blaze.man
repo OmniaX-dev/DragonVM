@@ -239,10 +239,24 @@ What [[dcurses::native::WindowBackend::use_native_marks]] said: `true` by defaul
 @ dcurses::native::WindowBackend::set_mark_colors: Backend::set_mark_colors, for a window
 
 ```ds
-override sub set_mark_colors(var normal: u8, var active: u8)
+override sub set_mark_colors(var normal: u8, var active: u8, var error: u8, var warning: u8)
 ```
 
-The colors of a bar across, kept for the next frames. Overrides [[dcurses::Backend::set_mark_colors]].
+The colors of a bar across and of the wavy lines (`Marks.Error`, `Marks.Warning`), kept for the next frames. Overrides [[dcurses::Backend::set_mark_colors]].
+
+@ dcurses::native::WindowBackend::show_tip: Backend::show_tip, for a window
+
+```ds
+override sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
+```
+
+The text in Inter, in lines no wider than 60 cells (cut at a space), in a box with a shadow under the cell (over it, near the bottom), moved left to stay in the window; drawn over everything with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
+
+@ dcurses::native::WindowBackend::hide_tip: Backend::hide_tip, for a window
+
+```ds
+override sub hide_tip()
+```
 
 @ dcurses::native::WindowBackend::fine_position: Backend::fine_position, for a window
 
