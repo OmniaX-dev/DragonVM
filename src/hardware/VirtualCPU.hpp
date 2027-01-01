@@ -6,6 +6,7 @@
 #include <functional>
 #include <atomic>
 #include "IMemoryDevice.hpp"
+#include "MemoryMapper.hpp"
 
 #include  "../tools/GlobalData.hpp"
 
@@ -46,7 +47,7 @@ namespace dragon
 			// otherwise by the int instruction).
 			public: using InterruptListener = std::function<void(u8 intValue, bool hardware, u32 handlerAddress)>;
 			public:
-				VirtualCPU(IMemoryDevice& memory);
+				VirtualCPU(MemoryMapper& memory);
 				// Sets SP and FP to the top of the stack (the last word of the RAM).
 				void setStackTop(u32 stackTop);
 				// Power-on state: every register and flag 0, IP 0, SP / FP at the stack top,
@@ -57,14 +58,42 @@ namespace dragon
 				// `reg` is a register operand (index + view, see data::Registers): a half (RxL /
 				// RxH) reads zero-extended; writes are truncated to the view's width and change
 				// only the view (the whole register for a full view: smaller values are zero-extended).
-				i32 readRegister(u8 reg);
-				i32 writeRegister32(u8 reg, i32 value);
+				inline i32 readRegister(u8 reg) const
+				{
+					if (!data::Registers::isValid(reg)) return 0x00000000; //TODO: Error
+					const u32 value = cast<u32>(m_registers[reg & data::Registers::IndexMask]);
+					switch (reg & data::Registers::ViewMask)
+					{
+						case data::Registers::ViewLow: return cast<i32>(value & 0xFFFF);
+						case data::Registers::ViewHigh: return cast<i32>(value >> 16);
+						default: return cast<i32>(value);
+					}
+				}
+				inline i32 writeRegister32(u8 reg, i32 value)
+				{
+					// (a whole register but FL, whose interrupt flag user mode can't change: at once)
+					if (reg < data::Registers::Last && reg != data::Registers::FL)
+						m_registers[reg] = value;
+					else
+						write_register(reg, cast<u32>(value));
+					return value;
+				}
 				i16 writeRegister16(u8 reg, i16 value);
 				i8 writeRegister8(u8 reg, i8 value);
 
-				i8 fetch8(void);
-				i16 fetch16(void);
-				i32 fetch32(void);
+				// The next bytes at IP (IP moves past them). These and the memory accesses below are
+				// defined in VirtualCPUMemory.hpp (VirtualCPU.cpp and CPUExtensions.cpp use them).
+				inline i8 fetch8(void);
+				inline i16 fetch16(void);
+				inline i32 fetch32(void);
+				// The CPU's accesses to the bus, as the memory map makes them (the offset, the user
+				// checks, the errors), but straight to the RAM when they're all in it.
+				inline i8 memRead8(u32 addr);
+				inline i16 memRead16(u32 addr);
+				inline i32 memRead32(u32 addr);
+				inline i8 memWrite8(u32 addr, i8 value);
+				inline i16 memWrite16(u32 addr, i16 value);
+				inline i32 memWrite32(u32 addr, i32 value);
 
 				// debug_print: the zero-terminated string at addr, to the host's stdout.
 				void debugPrint(u32 addr);
@@ -76,7 +105,7 @@ namespace dragon
 				void pushStackFrame(void);
 				void popStackFrame(void);
 
-				bool readFlag(u8 flg);
+				inline bool readFlag(u8 flg) const { return flg < 32 && ((cast<u32>(m_registers[data::Registers::FL]) >> flg) & 1) != 0; }
 				void setFlag(u8 flg, bool val = true);
 
 				// An interrupt: raised by a device (hardware) or by int. Ignored while interrupts
@@ -102,6 +131,8 @@ namespace dragon
 				// A parked core runs nothing (the others, after a reset). start(): from ip, in
 				// supervisor mode, with interrupts disabled, SP and FP at sp.
 				inline bool isParked(void) const { return m_parked.load(std::memory_order_acquire); }
+				// Changes whenever a core is parked or started (the runtime's list of the cores to run).
+				inline static u32 parkGeneration(void) { return s_parkGeneration.load(std::memory_order_acquire); }
 				void start(u32 ip, u32 sp);
 				// wfi: no instruction until an interrupt is taken.
 				inline void waitForInterrupt(void) { m_waiting = true; }
@@ -169,6 +200,12 @@ namespace dragon
 
 			private:
 				void write_register(u8 reg, u32 value);
+				inline void set_parked(bool parked) { m_parked.store(parked, std::memory_order_release); s_parkGeneration.fetch_add(1, std::memory_order_acq_rel); }
+				// The RAM's address of the n bytes at the bus address addr, when they're all in the
+				// RAM and (with the user checks on) user mode may access them.
+				inline bool ram_address(u32 addr, u32 n, bool write, u32& out);
+				// The extensions by their opcode (Ext01.. Ext16), after m_extensions changed.
+				void index_extensions(void);
 				bool execute_instruction(void);
 				// False (with a CPU_PrivilegedInstruction error) in user mode.
 				bool privileged(const char* what);
@@ -179,6 +216,8 @@ namespace dragon
 				void take_pending(void);
 				// SP is in a stack the CPU knows (the machine's, the kernel's, the user's).
 				bool stack_allowed(u32 sp);
+				// Every address from low to high (low <= high) in one of them.
+				bool stack_allowed(u32 low, u32 high);
 				// Changes the mode, and the memory map's user-mode checks with it.
 				void set_mode(bool supervisor);
 				// The memory map's checks: on while a user-mode instruction runs and CPU control
@@ -187,9 +226,8 @@ namespace dragon
 
 			private:
 				i32 m_registers[data::Registers::Last];
-				ostd::BitField_32 m_tempFlags;
 				u32 m_stackTop { 0 };
-				IMemoryDevice& m_memory;
+				MemoryMapper& m_memory;
 				u32 m_stackFrameSize { 0 };
 				bool m_halt { false };
 				u8 m_currentInst { 0x00 };
@@ -227,8 +265,10 @@ namespace dragon
 				std::atomic<u8> m_pendingIfIdle[32] { };
 				std::atomic<bool> m_hasPending { false };
 				inline static WakeHook s_wakeHook { nullptr };
+				inline static std::atomic<u32> s_parkGeneration { 0 };
 
 				data::CPUExtension* m_extensions[16];
+				data::CPUExtension* m_extensionByCode[16] { };
 				data::CPUExtension* m_currentExtension { nullptr };
 				u8 m_currentExtInst { 0x00 };
 

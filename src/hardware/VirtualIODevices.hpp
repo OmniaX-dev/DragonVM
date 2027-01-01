@@ -336,7 +336,14 @@ namespace dragon
 				// clockRate: cycles per second (MachineTime). Restarts the wall clock.
 				void setTimeSource(eTimeSource source, u32 clockRate);
 				inline eTimeSource getTimeSource(void) const { return m_source; }
+				// One more cycle. The milliseconds, the Unix time and the interrupt follow at each
+				// millisecond's first cycle (MachineTime), or every 256 cycles (WallClock: the host's
+				// clock is read then); the cycles at every cycle.
 				void cycleStep(void);
+				// The milliseconds, the Unix time and the interrupt now (WallClock: the host's clock
+				// is read): the runtime's loop calls it after each batch of cycles, and while the
+				// cores wait.
+				void updateTime(void);
 				u64 getCycles(void) const;
 				u32 getMilliseconds(void) const;
 				// The Unix time at the machine's start (and resets) from now on, instead of the host's
@@ -355,6 +362,12 @@ namespace dragon
 				eTimeSource m_source { eTimeSource::WallClock };
 				u64 m_clockRate { 1 };
 				std::chrono::steady_clock::time_point m_wallStart { std::chrono::steady_clock::now() };
+				// cycleStep: the cycles it last counted, and (MachineTime) the first cycle of the next
+				// millisecond; another count (a reset, the debugger's history) or a write to the
+				// interval (m_recheck: from any core) looks at the time again at once.
+				u64 m_lastCycles { 0 };
+				u64 m_nextMsCycle { 0 };
+				std::atomic<bool> m_recheck { true };
 				u32 m_unixStart { 0 };			// UnixTime at the start / reset
 				bool m_fixedUnixTime { false };
 				u32 m_fixedUnixStart { 0 };
@@ -639,7 +652,7 @@ namespace dragon
 					// A register was written since the last call (from any thread): a transfer may
 					// have to start. With cores in threads of their own, the main thread steps the
 					// disk only when it's busy or this says so (under the device lock).
-					inline bool takeAttention(void) { return m_attention.exchange(false, std::memory_order_acq_rel); }
+					inline bool takeAttention(void) { return m_attention.load(std::memory_order_relaxed) && m_attention.exchange(false, std::memory_order_acq_rel); }
 					// A write of the Signal register steps the controller at once (by the thread that
 					// wrote it, under the device lock), so a Start is taken before the core's next
 					// instruction, as one thread does it (the BIOS waits for Status right after it):
@@ -735,6 +748,9 @@ namespace dragon
 					// their own have their signals done before their next instruction, as the main
 					// thread does between two cycles otherwise. nullptr: nothing (the main thread looks).
 					inline void setSignalHandler(std::function<void(void)> handler) { m_signalHandler = std::move(handler); }
+					// Without a handler: a signal was written since the last call (the main thread does
+					// it after the instruction that wrote it, instead of looking at the register).
+					inline bool takeSignal(void) { return m_signalPending.load(std::memory_order_relaxed) && m_signalPending.exchange(false, std::memory_order_acq_rel); }
 
 				private:
 					// A write at addr..addr + size - 1: calls the signal handler, if it wrote the Signal register.
@@ -744,6 +760,7 @@ namespace dragon
 
 					ostd::serial::SerialIO m_videoMemory;
 					std::function<void(void)> m_signalHandler { nullptr };
+					std::atomic<bool> m_signalPending { false };
 					gpu::GPU m_gpu;
 
 					u32 m_vramStart { 0 };
@@ -771,9 +788,19 @@ namespace dragon
 					ostd::ByteStream* getByteStream(void) override;
 					// Writes the whole chip back to its file.
 					void syncByteStream(void) override;
+					// The system signals (data::CMOSRegisters::SystemSignals) may be set: they were
+					// written (or the chip was loaded, or its bytes handed out) since takeSignals()
+					// last found them 0. The cores look at them before every instruction, only then.
+					inline bool signalsMaybeSet(void) const { return m_signalsMaybeSet.load(std::memory_order_relaxed); }
+					// Their value (and still "maybe set" while it isn't 0).
+					u16 takeSignals(void);
+
+				private:
+					inline void signals_written(u32 addr, u32 size) { if (addr <= data::CMOSRegisters::SystemSignals + 1 && data::CMOSRegisters::SystemSignals < addr + size) m_signalsMaybeSet.store(true, std::memory_order_release); }
 
 				private:
 					ostd::ByteStream m_data;
+					std::atomic<bool> m_signalsMaybeSet { true };
 					u32 m_size { 0 };
 					std::fstream m_dataFile;
 					bool m_initialized { false };

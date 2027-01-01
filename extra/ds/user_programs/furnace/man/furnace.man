@@ -1,0 +1,42 @@
+name: furnace
+section: programs
+summary: Keeps every core busy, to see how fast the machine runs
+see: top, std::Thread
+---
+
+# Synopsis
+
+synopsis: furnace [-n threads] [-t seconds]
+
+# What it does
+
+Starts a thread for each core of the machine (the `cpu` lines of `/dev/stat`), each spinning in a loop of arithmetic, and prints once a second how many loops they did together, and the clock rate that makes: each loop is 12 instructions, and an instruction is a cycle. After 30 seconds the threads stop and it ends.
+
+It's for watching how fast the machine runs with every core at work: `dvm`'s title bar shows the rate of core 0, [[top]] how busy each core is. With `"fixed": false` in the machine file the cores run as fast as the host lets them; with a fixed clock each keeps `cpu.clock.rate`.
+
+```sh
+furnace              # a thread per core, 30 seconds
+furnace -n 1 -t 10   # one thread, 10 seconds
+furnace -t 0         # until stopped (Ctrl+F2)
+```
+
+```
+furnace: 4 threads on 4 cores, 30 s
+1 s: 13844 thousand loops a second, about 166 MHz in all (41 a thread)
+```
+
+# Options
+
+| | |
+|---|---|
+| `-n threads` | how many threads, 1 to 64 (default: one per core) |
+| `-t seconds` | for how long (default 30; 0: until stopped with Ctrl+F2) |
+| `-v` | the version |
+| `-h` | the usage |
+
+# Exit codes
+
+| | |
+|---|---|
+| 0 | It ran for the time |
+| 2 | A wrong option |

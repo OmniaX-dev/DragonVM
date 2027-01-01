@@ -4,6 +4,7 @@
 #include <limits>
 #include "VirtualCPU.hpp"
 #include "../runtime/DragonRuntime.hpp"
+#include "VirtualCPUMemory.hpp"
 
 namespace dragon
 {
@@ -164,7 +165,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.fetch32();
-						mem.write32(vcpu.readRegister(dest_dreg) + offset, value);
+						vcpu.memWrite32(vcpu.readRegister(dest_dreg) + offset, value);
 					}
 					break;
 					case OpCodes::wreg_in_dreg_regoff:
@@ -172,7 +173,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
-						mem.write32(vcpu.readRegister(dest_dreg) + offset, value);
+						vcpu.memWrite32(vcpu.readRegister(dest_dreg) + offset, value);
 					}
 					break;
 					case OpCodes::wreg_in_dreg_immoffb:
@@ -180,7 +181,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.fetch8();
-						mem.write32(vcpu.readRegister(dest_dreg) + offset, value);
+						vcpu.memWrite32(vcpu.readRegister(dest_dreg) + offset, value);
 					}
 					break;
 					case OpCodes::hreg_in_dreg_immoffw:
@@ -188,7 +189,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.fetch32();
-						mem.write16(vcpu.readRegister(dest_dreg) + offset, (u16)value);
+						vcpu.memWrite16(vcpu.readRegister(dest_dreg) + offset, (u16)value);
 					}
 					break;
 					case OpCodes::hreg_in_dreg_regoff:
@@ -196,7 +197,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
-						mem.write16(vcpu.readRegister(dest_dreg) + offset, (u16)value);
+						vcpu.memWrite16(vcpu.readRegister(dest_dreg) + offset, (u16)value);
 					}
 					break;
 					case OpCodes::hreg_in_dreg_immoffb:
@@ -204,7 +205,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.fetch8();
-						mem.write16(vcpu.readRegister(dest_dreg) + offset, (u16)value);
+						vcpu.memWrite16(vcpu.readRegister(dest_dreg) + offset, (u16)value);
 					}
 					break;
 					case OpCodes::breg_in_dreg_immoffw:
@@ -212,7 +213,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.fetch32();
-						mem.write8(vcpu.readRegister(dest_dreg) + offset, (u8)value);
+						vcpu.memWrite8(vcpu.readRegister(dest_dreg) + offset, (u8)value);
 					}
 					break;
 					case OpCodes::breg_in_dreg_regoff:
@@ -220,7 +221,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
-						mem.write8(vcpu.readRegister(dest_dreg) + offset, (u8)value);
+						vcpu.memWrite8(vcpu.readRegister(dest_dreg) + offset, (u8)value);
 					}
 					break;
 					case OpCodes::breg_in_dreg_immoffb:
@@ -228,7 +229,7 @@ namespace dragon
 						u8 dest_dreg = vcpu.fetch8();
 						u32 value = vcpu.readRegister(vcpu.fetch8());
 						u32 offset = vcpu.fetch8();
-						mem.write8(vcpu.readRegister(dest_dreg) + offset, (u8)value);
+						vcpu.memWrite8(vcpu.readRegister(dest_dreg) + offset, (u8)value);
 					}
 					break;
 					case OpCodes::wimm_in_dreg_immoffw:
@@ -238,7 +239,7 @@ namespace dragon
 						u32 offset = vcpu.fetch32();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write32(dest_mem + offset, src_wimm);
+						vcpu.memWrite32(dest_mem + offset, src_wimm);
 					}
 					break;
 					case OpCodes::wimm_in_dreg_regoff:
@@ -248,7 +249,7 @@ namespace dragon
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write32(dest_mem + offset, src_wimm);
+						vcpu.memWrite32(dest_mem + offset, src_wimm);
 					}
 					break;
 					case OpCodes::wimm_in_dreg_immoffb:
@@ -258,7 +259,7 @@ namespace dragon
 						u8 offset = vcpu.fetch8();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write32(dest_mem + offset, src_wimm);
+						vcpu.memWrite32(dest_mem + offset, src_wimm);
 					}
 					break;
 					case OpCodes::bimm_in_dreg_immoffw:
@@ -268,7 +269,7 @@ namespace dragon
 						u32 offset = vcpu.fetch32();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write8(dest_mem + offset, src_bimm);
+						vcpu.memWrite8(dest_mem + offset, src_bimm);
 					}
 					break;
 					case OpCodes::bimm_in_dreg_regoff:
@@ -278,7 +279,7 @@ namespace dragon
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write8(dest_mem + offset, src_bimm);
+						vcpu.memWrite8(dest_mem + offset, src_bimm);
 					}
 					break;
 					case OpCodes::bimm_in_dreg_immoffb:
@@ -288,7 +289,7 @@ namespace dragon
 						u8 offset = vcpu.fetch8();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write8(dest_mem + offset, src_bimm);
+						vcpu.memWrite8(dest_mem + offset, src_bimm);
 					}
 					break;
 					case OpCodes::wdreg_in_dreg_immoffw:
@@ -298,7 +299,7 @@ namespace dragon
 						u32 offset = vcpu.fetch32();
 						
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write32(dest_mem + offset, mem.read32(src_mem));
+						vcpu.memWrite32(dest_mem + offset, vcpu.memRead32(src_mem));
 					}
 					break;
 					case OpCodes::wdreg_in_dreg_regoff:
@@ -308,7 +309,7 @@ namespace dragon
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write32(dest_mem + offset, mem.read32(src_mem));
+						vcpu.memWrite32(dest_mem + offset, vcpu.memRead32(src_mem));
 					}
 					break;
 					case OpCodes::wdreg_in_dreg_immoffb:
@@ -318,7 +319,7 @@ namespace dragon
 						u8 offset = vcpu.fetch8();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write32(dest_mem + offset, mem.read32(src_mem));
+						vcpu.memWrite32(dest_mem + offset, vcpu.memRead32(src_mem));
 					}
 					break;
 					case OpCodes::bdreg_in_dreg_immoffw:
@@ -328,7 +329,7 @@ namespace dragon
 						u32 offset = vcpu.fetch32();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write8(dest_mem + offset, mem.read8(src_mem));
+						vcpu.memWrite8(dest_mem + offset, vcpu.memRead8(src_mem));
 					}
 					break;
 					case OpCodes::bdreg_in_dreg_regoff:
@@ -338,7 +339,7 @@ namespace dragon
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write8(dest_mem + offset, mem.read8(src_mem));
+						vcpu.memWrite8(dest_mem + offset, vcpu.memRead8(src_mem));
 					}
 					break;
 					case OpCodes::bdreg_in_dreg_immoffb:
@@ -348,7 +349,7 @@ namespace dragon
 						u8 offset = vcpu.fetch8();
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
-						mem.write8(dest_mem + offset, mem.read8(src_mem));
+						vcpu.memWrite8(dest_mem + offset, vcpu.memRead8(src_mem));
 					}
 					break;
 					case OpCodes::wimm_in_mem_immoffw:
@@ -357,7 +358,7 @@ namespace dragon
 						i32 src_wimm = vcpu.fetch32();
 						u32 offset = vcpu.fetch32();
 
-						mem.write32(dest_mem + offset, src_wimm);
+						vcpu.memWrite32(dest_mem + offset, src_wimm);
 					}
 					break;
 					case OpCodes::wimm_in_mem_regoff:
@@ -366,7 +367,7 @@ namespace dragon
 						i32 src_wimm = vcpu.fetch32();
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
-						mem.write32(dest_mem + offset, src_wimm);
+						vcpu.memWrite32(dest_mem + offset, src_wimm);
 					}
 					break;
 					case OpCodes::wimm_in_mem_immoffb:
@@ -375,7 +376,7 @@ namespace dragon
 						i32 src_wimm = vcpu.fetch32();
 						u8 offset = vcpu.fetch8();
 
-						mem.write32(dest_mem + offset, src_wimm);
+						vcpu.memWrite32(dest_mem + offset, src_wimm);
 					}
 					break;
 					case OpCodes::bimm_in_mem_immoffw:
@@ -384,7 +385,7 @@ namespace dragon
 						i8 src_bimm = vcpu.fetch8();
 						u32 offset = vcpu.fetch32();
 
-						mem.write8(dest_mem + offset, src_bimm);
+						vcpu.memWrite8(dest_mem + offset, src_bimm);
 					}
 					break;
 					case OpCodes::bimm_in_mem_regoff:
@@ -393,7 +394,7 @@ namespace dragon
 						i8 src_bimm = vcpu.fetch8();
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
-						mem.write8(dest_mem + offset, src_bimm);
+						vcpu.memWrite8(dest_mem + offset, src_bimm);
 					}
 					break;
 					case OpCodes::bimm_in_mem_immoffb:
@@ -402,7 +403,7 @@ namespace dragon
 						i8 src_bimm = vcpu.fetch8();
 						u8 offset = vcpu.fetch8();
 
-						mem.write8(dest_mem + offset, src_bimm);
+						vcpu.memWrite8(dest_mem + offset, src_bimm);
 					}
 					break;
 					case OpCodes::wdreg_immoffw_in_dreg:
@@ -413,7 +414,7 @@ namespace dragon
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						mem.write32(dest_mem, mem.read32(src_mem + offset));
+						vcpu.memWrite32(dest_mem, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::wdreg_regoff_in_dreg:
@@ -424,7 +425,7 @@ namespace dragon
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						mem.write32(dest_mem, mem.read32(src_mem + offset));
+						vcpu.memWrite32(dest_mem, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::wdreg_immoffb_in_dreg:
@@ -435,7 +436,7 @@ namespace dragon
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						mem.write32(dest_mem, mem.read32(src_mem + offset));
+						vcpu.memWrite32(dest_mem, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::bdreg_immoffw_in_dreg:
@@ -446,7 +447,7 @@ namespace dragon
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						mem.write8(dest_mem, mem.read8(src_mem + offset));
+						vcpu.memWrite8(dest_mem, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::bdreg_regoff_in_dreg:
@@ -457,7 +458,7 @@ namespace dragon
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						mem.write8(dest_mem, mem.read8(src_mem + offset));
+						vcpu.memWrite8(dest_mem, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::bdreg_immoffb_in_dreg:
@@ -468,7 +469,7 @@ namespace dragon
 
 						u32 dest_mem = vcpu.readRegister(dest_dreg);
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						mem.write8(dest_mem, mem.read8(src_mem + offset));
+						vcpu.memWrite8(dest_mem, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::wmem_immoffw_in_reg:
@@ -477,7 +478,7 @@ namespace dragon
 						u32 src_mem = vcpu.fetch32();
 						u32 offset = vcpu.fetch32();
 
-						vcpu.writeRegister32(dest_reg, mem.read32(src_mem + offset));
+						vcpu.writeRegister32(dest_reg, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::wmem_regoff_in_reg:
@@ -486,7 +487,7 @@ namespace dragon
 						u32 src_mem = vcpu.fetch32();
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
-						vcpu.writeRegister32(dest_reg, mem.read32(src_mem + offset));
+						vcpu.writeRegister32(dest_reg, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::wmem_immoffb_in_reg:
@@ -494,7 +495,7 @@ namespace dragon
 						u8 dest_reg = vcpu.fetch8();
 						u32 src_mem = vcpu.fetch32();
 						u8 offset = vcpu.fetch8();
-						vcpu.writeRegister32(dest_reg, mem.read32(src_mem + offset));
+						vcpu.writeRegister32(dest_reg, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::bmem_immoffw_in_reg:
@@ -503,7 +504,7 @@ namespace dragon
 						u32 src_mem = vcpu.fetch32();
 						u32 offset = vcpu.fetch32();
 
-						vcpu.writeRegister8(dest_reg, mem.read8(src_mem + offset));
+						vcpu.writeRegister8(dest_reg, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::bmem_regoff_in_reg:
@@ -512,7 +513,7 @@ namespace dragon
 						u32 src_mem = vcpu.fetch32();
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
-						vcpu.writeRegister8(dest_reg, mem.read8(src_mem + offset));
+						vcpu.writeRegister8(dest_reg, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::bmem_immoffb_in_reg:
@@ -521,7 +522,7 @@ namespace dragon
 						u32 src_mem = vcpu.fetch32();
 						u8 offset = vcpu.fetch8();
 
-						vcpu.writeRegister8(dest_reg, mem.read8(src_mem + offset));
+						vcpu.writeRegister8(dest_reg, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::wdreg_immoffw_in_reg:
@@ -531,7 +532,7 @@ namespace dragon
 						u32 offset = vcpu.fetch32();
 
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						vcpu.writeRegister32(dest_reg, mem.read32(src_mem + offset));
+						vcpu.writeRegister32(dest_reg, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::wdreg_regoff_in_reg:
@@ -541,7 +542,7 @@ namespace dragon
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						vcpu.writeRegister32(dest_reg, mem.read32(src_mem + offset));
+						vcpu.writeRegister32(dest_reg, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::wdreg_immoffb_in_reg:
@@ -551,7 +552,7 @@ namespace dragon
 						u8 offset = vcpu.fetch8();
 
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						vcpu.writeRegister32(dest_reg, mem.read32(src_mem + offset));
+						vcpu.writeRegister32(dest_reg, vcpu.memRead32(src_mem + offset));
 					}
 					break;
 					case OpCodes::bdreg_immoffw_in_reg:
@@ -561,7 +562,7 @@ namespace dragon
 						u32 offset = vcpu.fetch32();
 
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						vcpu.writeRegister8(dest_reg, mem.read8(src_mem + offset));
+						vcpu.writeRegister8(dest_reg, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::bdreg_regoff_in_reg:
@@ -571,7 +572,7 @@ namespace dragon
 						u32 offset = vcpu.readRegister(vcpu.fetch8());
 
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						vcpu.writeRegister8(dest_reg, mem.read8(src_mem + offset));
+						vcpu.writeRegister8(dest_reg, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::bdreg_immoffb_in_reg:
@@ -581,7 +582,7 @@ namespace dragon
 						u8 offset = vcpu.fetch8();
 
 						u32 src_mem = vcpu.readRegister(src_dreg);
-						vcpu.writeRegister8(dest_reg, mem.read8(src_mem + offset));
+						vcpu.writeRegister8(dest_reg, vcpu.memRead8(src_mem + offset));
 					}
 					break;
 					case OpCodes::himm_in_dreg_immoffw:
@@ -590,7 +591,7 @@ namespace dragon
 						i16 src_himm = vcpu.fetch16();
 						u32 offset = cast<u32>(vcpu.fetch32());
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
-						mem.write16(dest_mem + offset, src_himm);
+						vcpu.memWrite16(dest_mem + offset, src_himm);
 					}
 					break;
 					case OpCodes::hdreg_in_dreg_immoffw:
@@ -599,7 +600,7 @@ namespace dragon
 						u32 src_mem = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u32 offset = cast<u32>(vcpu.fetch32());
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
-						mem.write16(dest_mem + offset, mem.read16(src_mem));
+						vcpu.memWrite16(dest_mem + offset, vcpu.memRead16(src_mem));
 					}
 					break;
 					case OpCodes::himm_in_mem_immoffw:
@@ -607,7 +608,7 @@ namespace dragon
 						u32 dest_mem = cast<u32>(vcpu.fetch32());
 						i16 src_himm = vcpu.fetch16();
 						u32 offset = cast<u32>(vcpu.fetch32());
-						mem.write16(dest_mem + offset, src_himm);
+						vcpu.memWrite16(dest_mem + offset, src_himm);
 					}
 					break;
 					case OpCodes::hdreg_immoffw_in_dreg:
@@ -617,7 +618,7 @@ namespace dragon
 						u32 offset = cast<u32>(vcpu.fetch32());
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
 						u32 src_mem = cast<u32>(vcpu.readRegister(src_dreg));
-						mem.write16(dest_mem, mem.read16(src_mem + offset));
+						vcpu.memWrite16(dest_mem, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::hmem_immoffw_in_reg:
@@ -625,7 +626,7 @@ namespace dragon
 						u8 dest_reg = vcpu.fetch8();
 						u32 src_mem = cast<u32>(vcpu.fetch32());
 						u32 offset = cast<u32>(vcpu.fetch32());
-						vcpu.writeRegister16(dest_reg, mem.read16(src_mem + offset));
+						vcpu.writeRegister16(dest_reg, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::hdreg_immoffw_in_reg:
@@ -634,7 +635,7 @@ namespace dragon
 						u8 src_dreg = vcpu.fetch8();
 						u32 offset = cast<u32>(vcpu.fetch32());
 						u32 src_mem = cast<u32>(vcpu.readRegister(src_dreg));
-						vcpu.writeRegister16(dest_reg, mem.read16(src_mem + offset));
+						vcpu.writeRegister16(dest_reg, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::himm_in_dreg_regoff:
@@ -643,7 +644,7 @@ namespace dragon
 						i16 src_himm = vcpu.fetch16();
 						u32 offset = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
-						mem.write16(dest_mem + offset, src_himm);
+						vcpu.memWrite16(dest_mem + offset, src_himm);
 					}
 					break;
 					case OpCodes::hdreg_in_dreg_regoff:
@@ -652,7 +653,7 @@ namespace dragon
 						u32 src_mem = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u32 offset = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
-						mem.write16(dest_mem + offset, mem.read16(src_mem));
+						vcpu.memWrite16(dest_mem + offset, vcpu.memRead16(src_mem));
 					}
 					break;
 					case OpCodes::himm_in_mem_regoff:
@@ -660,7 +661,7 @@ namespace dragon
 						u32 dest_mem = cast<u32>(vcpu.fetch32());
 						i16 src_himm = vcpu.fetch16();
 						u32 offset = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
-						mem.write16(dest_mem + offset, src_himm);
+						vcpu.memWrite16(dest_mem + offset, src_himm);
 					}
 					break;
 					case OpCodes::hdreg_regoff_in_dreg:
@@ -670,7 +671,7 @@ namespace dragon
 						u32 offset = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
 						u32 src_mem = cast<u32>(vcpu.readRegister(src_dreg));
-						mem.write16(dest_mem, mem.read16(src_mem + offset));
+						vcpu.memWrite16(dest_mem, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::hmem_regoff_in_reg:
@@ -678,7 +679,7 @@ namespace dragon
 						u8 dest_reg = vcpu.fetch8();
 						u32 src_mem = cast<u32>(vcpu.fetch32());
 						u32 offset = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
-						vcpu.writeRegister16(dest_reg, mem.read16(src_mem + offset));
+						vcpu.writeRegister16(dest_reg, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::hdreg_regoff_in_reg:
@@ -687,7 +688,7 @@ namespace dragon
 						u8 src_dreg = vcpu.fetch8();
 						u32 offset = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u32 src_mem = cast<u32>(vcpu.readRegister(src_dreg));
-						vcpu.writeRegister16(dest_reg, mem.read16(src_mem + offset));
+						vcpu.writeRegister16(dest_reg, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::himm_in_dreg_immoffb:
@@ -696,7 +697,7 @@ namespace dragon
 						i16 src_himm = vcpu.fetch16();
 						u8 offset = cast<u8>(vcpu.fetch8());
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
-						mem.write16(dest_mem + offset, src_himm);
+						vcpu.memWrite16(dest_mem + offset, src_himm);
 					}
 					break;
 					case OpCodes::hdreg_in_dreg_immoffb:
@@ -705,7 +706,7 @@ namespace dragon
 						u32 src_mem = cast<u32>(vcpu.readRegister(vcpu.fetch8()));
 						u8 offset = cast<u8>(vcpu.fetch8());
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
-						mem.write16(dest_mem + offset, mem.read16(src_mem));
+						vcpu.memWrite16(dest_mem + offset, vcpu.memRead16(src_mem));
 					}
 					break;
 					case OpCodes::himm_in_mem_immoffb:
@@ -713,7 +714,7 @@ namespace dragon
 						u32 dest_mem = cast<u32>(vcpu.fetch32());
 						i16 src_himm = vcpu.fetch16();
 						u8 offset = cast<u8>(vcpu.fetch8());
-						mem.write16(dest_mem + offset, src_himm);
+						vcpu.memWrite16(dest_mem + offset, src_himm);
 					}
 					break;
 					case OpCodes::hdreg_immoffb_in_dreg:
@@ -723,7 +724,7 @@ namespace dragon
 						u8 offset = cast<u8>(vcpu.fetch8());
 						u32 dest_mem = cast<u32>(vcpu.readRegister(dest_dreg));
 						u32 src_mem = cast<u32>(vcpu.readRegister(src_dreg));
-						mem.write16(dest_mem, mem.read16(src_mem + offset));
+						vcpu.memWrite16(dest_mem, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::hmem_immoffb_in_reg:
@@ -731,7 +732,7 @@ namespace dragon
 						u8 dest_reg = vcpu.fetch8();
 						u32 src_mem = cast<u32>(vcpu.fetch32());
 						u8 offset = cast<u8>(vcpu.fetch8());
-						vcpu.writeRegister16(dest_reg, mem.read16(src_mem + offset));
+						vcpu.writeRegister16(dest_reg, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					case OpCodes::hdreg_immoffb_in_reg:
@@ -740,7 +741,7 @@ namespace dragon
 						u8 src_dreg = vcpu.fetch8();
 						u8 offset = cast<u8>(vcpu.fetch8());
 						u32 src_mem = cast<u32>(vcpu.readRegister(src_dreg));
-						vcpu.writeRegister16(dest_reg, mem.read16(src_mem + offset));
+						vcpu.writeRegister16(dest_reg, vcpu.memRead16(src_mem + offset));
 					}
 					break;
 					default:

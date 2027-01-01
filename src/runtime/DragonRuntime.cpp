@@ -465,6 +465,7 @@ namespace dragon
 			out.p(" (remap=true)").nl();
 		}
 		memMap.mapDevice(ram, dragon::data::MemoryMapAddresses::Memory_Start, ram_end, true, "RAM", false);
+		memMap.setRam(&ram, dragon::data::MemoryMapAddresses::Memory_Start, ram_end);
 
 		if (info.verboseLoad)
 			out.fg(ostd::ConsoleColors::Magenta).p("  Initializing vCPU reset sequence:").nl();
@@ -508,10 +509,12 @@ namespace dragon
 					out.fg(ostd::ConsoleColors::BrightYellow).p("        ").p(i + 1).p(": ").p(s_extensions[i]->m_name).nl();
 			}
 		}
+		cpu.index_extensions();
 
 		// The other cores: the same extensions and stack top, parked.
 		cpu.setCoreIndex(0);
 		s_extraCores.clear();
+		s_runnableValid = false;			// (it points at them)
 		s_running = nullptr;
 		s_viewedCore = 0;
 		for (u32 c = 1; c < machine_config.cpu_cores; c++)
@@ -520,6 +523,7 @@ namespace dragon
 			core->setCoreIndex(cast<u8>(c));
 			for (i32 i = 0; i < 16; i++)
 				core->m_extensions[i] = cpu.m_extensions[i];
+			core->index_extensions();
 			core->m_debugModeEnabled = cpu.m_debugModeEnabled;
 			core->setStackTop(stack_top);
 			core->reset();
@@ -655,16 +659,43 @@ namespace dragon
 		const u32 resets = s_resetCount;
 		bool result = true;
 		const u32 count = coreCount();
-		for (u32 i = 0; i < count; i++)
+		// Each core that isn't parked, in their order. (The parked ones aren't looked at: the
+		// list changes when one is parked or started; when that happens during this cycle, its
+		// rest goes through every core, as the list would have then.)
+		const u32 generation = hw::VirtualCPU::parkGeneration();
+		if (!s_runnableValid || generation != s_runnableGeneration)
 		{
-			hw::VirtualCPU& c = core(i);
-			if (i > 0 && c.isParked())
-				continue;
-			s_running = &c;
-			result = c.execute() && result;
+			s_runnable.clear();
+			for (u32 i = 0; i < count; i++)
+			{
+				if (i == 0 || !core(i).isParked())
+					s_runnable.push_back(&core(i));
+			}
+			s_runnableGeneration = generation;
+			s_runnableValid = true;
+		}
+		for (hw::VirtualCPU* c : s_runnable)
+		{
+			s_running = c;
+			result = c->execute() && result;
 			s_running = nullptr;
 			if (s_resetCount != resets)
-				break;					// (rebooted: every core starts over)
+				return result;			// (rebooted: every core starts over)
+			if (hw::VirtualCPU::parkGeneration() != generation)
+			{
+				for (u32 i = c->getCoreIndex() + 1u; i < count; i++)
+				{
+					hw::VirtualCPU& other = core(i);
+					if (other.isParked())
+						continue;
+					s_running = &other;
+					result = other.execute() && result;
+					s_running = nullptr;
+					if (s_resetCount != resets)
+						break;
+				}
+				break;
+			}
 		}
 		return result;
 	}
@@ -1022,7 +1053,7 @@ namespace dragon
 	{
 		// loadAddress is an offset in the RAM. DRX programs (dsc's output) are relocated there.
 		ostd::ByteStream code;
-		ostd::Memory::loadByteStreamFromFile(filePath, code);
+		hw::bytes::load_file(filePath, code);
 		std::vector<uint8_t> bytes(code.begin(), code.end());
 		if (drx::isDRX(bytes))
 		{

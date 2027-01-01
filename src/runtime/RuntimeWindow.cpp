@@ -138,8 +138,9 @@ namespace dragon
 
 	void RuntimeWindow::__main_loop(void)
 	{
-		// (with parallel cores, the video card calls it when the Signal register is written)
-		if (!DragonRuntime::parallelCores())
+		// (a signal written: the machine's loop does it after the instruction that wrote it; with
+		// parallel cores, the video card calls it when the Signal register is written)
+		if (!DragonRuntime::parallelCores() && DragonRuntime::vGraphicsInterface.takeSignal())
 			m_display.processSignal();
 		// Events, updates and drawing run on gui::Window's own timers (60 fps); checking them
 		// at most every millisecond keeps the per-cycle cost down at high clock rates.
@@ -173,24 +174,47 @@ namespace dragon
 			DragonRuntime::vGraphicsInterface.setSignalHandler([this](void) { m_display.processSignal(); });
 			disk.setStepOnSignal(true);
 		}
-		auto step = [&](void) {
+		// The cycles run in batches of up to `batch` (at most a tenth of a millisecond of the
+		// machine's time): the window's events, the screen and the clock rate's pacing come around
+		// between two. Within a batch every cycle is whole: the devices that need it after each
+		// instruction get it (the disk's transfer, one block a cycle; a video signal written, done
+		// at once without parallel cores; the timer's cycles), and it ends early when every core
+		// waits for an interrupt (wfi), the machine stopped or an error came.
+		auto& graphics = DragonRuntime::vGraphicsInterface;
+		const u32 batch = (cycleUPS > 0.0 ? std::clamp<u32>(cast<u32>(cycleUPS / 10000.0), 1, 1024) : 1024);
+		auto run_batch = [&](u32 count) {
 			mainLoop();
-			running = DragonRuntime::cycle() && isRunning();
-			if (!parallel)
-				disk.cycleStep();
-			else if (disk.isBusy() || disk.takeAttention())
+			u32 done = 0;
+			while (done < count)
 			{
-				hw::MemoryMapper::DeviceLock lock;
-				disk.cycleStep();
+				running = DragonRuntime::cycle() && isRunning();
+				if (!parallel)
+				{
+					if (disk.isBusy() || disk.takeAttention())
+						disk.cycleStep();
+					if (graphics.takeSignal())
+						m_display.processSignal();
+				}
+				else if (disk.isBusy() || disk.takeAttention())
+				{
+					hw::MemoryMapper::DeviceLock lock;
+					disk.cycleStep();
+				}
+				timer.cycleStep();
+				done++;
+				if (!running || dragon::data::ErrorHandler::hasError())
+					break;
+				if (DragonRuntime::isWaiting() && !disk.isBusy())
+					break;
 			}
-			timer.cycleStep();
-			speedCycles++;
+			timer.updateTime();
+			speedCycles += done;
 		};
 		ostd::StepTimer cycleTimer;
-		cycleTimer.create(cycleUPS, [&](f64 dt) {
-			step();
-			// Every core waits for an interrupt (wfi): the rest of this batch of cycles would
-			// do nothing. The loop below sleeps instead, until one comes.
+		cycleTimer.create(cycleUPS > 0.0 ? cycleUPS / batch : cycleUPS, [&](f64 dt) {
+			run_batch(batch);
+			// Every core waits for an interrupt (wfi): the rest of the cycles due would do
+			// nothing. The loop below sleeps instead, until one comes.
 			if (DragonRuntime::isWaiting() && !disk.isBusy())
 				cycleTimer.reset();
 		});
@@ -223,7 +247,7 @@ namespace dragon
 				// Stopped for good (nothing wakes a halted CPU), or every core waits for an
 				// interrupt (wfi): only the window and the timer go on, without keeping one of
 				// the host's cores busy.
-				step();
+				run_batch(1);
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
 			else

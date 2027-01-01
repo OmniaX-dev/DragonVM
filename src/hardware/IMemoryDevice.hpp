@@ -3,6 +3,7 @@
 #include <ostd/data/Object.hpp>
 #include <vector>
 #include <bit>
+#include <fstream>
 
 namespace dragon
 {
@@ -156,6 +157,24 @@ namespace dragon
 			// one access that is never seen half done. Reads acquire and writes release, so the
 			// guest's cores see each other's writes in order (as on a host with strong ordering).
 			// An unaligned word is a byte at a time. No bounds checks: the caller's.
+			// The whole file, added to out (as ostd::Memory::loadByteStreamFromFile, which reads a
+			// byte at a time: a 16 MiB BIOS took 0.1 s): false if it can't be read or out is empty.
+			inline bool load_file(const String& path, ostd::ByteStream& out)
+			{
+				std::ifstream file(path.cpp_str(), std::ios::binary | std::ios::ate);
+				if (!file)
+					return false;
+				const std::streamoff size = file.tellg();
+				if (size < 0)
+					return false;
+				const size_t at = out.size();
+				out.resize(at + cast<size_t>(size));
+				file.seekg(0);
+				file.read(reinterpret_cast<char*>(out.data() + at), size);
+				out.resize(at + cast<size_t>(file.gcount()));
+				return out.size() > 0;
+			}
+
 			inline u32 big_endian32(u32 v) { if constexpr (std::endian::native == std::endian::little) return __builtin_bswap32(v); else return v; }
 			inline u16 big_endian16(u16 v) { if constexpr (std::endian::native == std::endian::little) return __builtin_bswap16(v); else return v; }
 			inline u8 load8(const i8* p) { return __atomic_load_n(reinterpret_cast<const u8*>(p), __ATOMIC_ACQUIRE); }

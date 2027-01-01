@@ -24,6 +24,10 @@ namespace dragon
 				i32 write32(u32 addr, i32 value) override;
 
 				inline u32 getSize(void) const { return cast<u32>(m_memory.size()); }
+				// For the CPU's direct accesses (VirtualCPUMemory.hpp): the byte at a RAM address (with
+				// the offset: see final_address), and a write's pages marked.
+				inline i8* at(u32 a) { return m_memory.data() + a; }
+				inline void written(u32 a, u32 n) { if (m_trackDirty) m_dirty.markRange(a, n); }
 				ostd::ByteStream* getByteStream(void) override;
 				inline u32 streamAddress(u32 addr) const override { return final_address(addr); }
 				inline void syncByteStream(void) override { m_dirty.markAll(); }

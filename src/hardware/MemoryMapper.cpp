@@ -258,20 +258,6 @@ namespace dragon
 			return reinterpret_cast<u8*>(bytes);
 		}
 
-		bool MemoryMapper::user_allowed_quiet(u32 addr, u32 size, bool write)
-		{
-			const u8 need = (write ? PermissionWrite : PermissionRead);
-			auto l_allowed = [need](u32 a) -> bool {
-				if (s_permissionMap == nullptr)
-					return false;
-				const u32 page = (a & data::AddressMask) >> PageShift;
-				// (the kernel may change the map on another core meanwhile)
-				const u8 bits = __atomic_load_n(&s_permissionMap[page >> 2], __ATOMIC_RELAXED);
-				return ((bits >> ((page & 3) * 2)) & need) != 0;
-			};
-			return l_allowed(addr) && (size == 1 || l_allowed(addr + size - 1));
-		}
-
 		bool MemoryMapper::user_allowed(u32 addr, u32 size, bool write)
 		{
 			if (user_allowed_quiet(addr, size, write))

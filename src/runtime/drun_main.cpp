@@ -150,6 +150,7 @@ static void printScreen(void)
 // Cycles between two VSync interrupts (as the debugger counts them: the config's
 // cpu.clock.rate / display.redraw_rate); 0 = never.
 static u64 s_vsyncCycles = 0;
+static u64 s_nextVsync = 0;		// (cycles % s_vsyncCycles == 0, counted on)
 
 // --keys / --keys-at: typed into the keyboard's buffer (each character a press, its text and a
 // release; no interrupts) when the machine reaches s_keysAt cycles (0: before it starts).
@@ -192,15 +193,20 @@ static bool step(u64& cycles)
 {
 	if (!DragonRuntime::cycle() && DragonRuntime::isPoweredOff())
 		return false;				// (the PowerOff system signal: the machine is off)
-	DragonRuntime::vDiskInterface.cycleStep();
+	// (The disk, when it has a transfer or was written; the video card, when a signal was written.)
+	auto& disk = DragonRuntime::vDiskInterface;
+	if (disk.isBusy() || disk.takeAttention())
+		disk.cycleStep();
 	DragonRuntime::vTimer.cycleStep();
-	processVideoSignal();
+	if (DragonRuntime::vGraphicsInterface.takeSignal())
+		processVideoSignal();
 	cycles++;
 	if (s_keysPending && cycles >= s_keysAt)
 		typeKeys();
 	// As VirtualDisplay raises it: skipped while the previous VSync handler is still running.
-	if (s_vsyncCycles != 0 && cycles % s_vsyncCycles == 0)
+	if (s_vsyncCycles != 0 && cycles == s_nextVsync)
 	{
+		s_nextVsync += s_vsyncCycles;
 		// (The pixel mode's flip too, as the screen does.)
 		if (DragonRuntime::memMap.peek8(data::MemoryMapAddresses::VideoCardInterface_Start + hw::VirtualDisplay::tRegisters::VideoMode) == hw::VirtualDisplay::tVideoModeValues::Pixels)
 			DragonRuntime::vGraphicsInterface.gpu().vsync();
@@ -375,6 +381,7 @@ int main(int argc, char** argv)
 			typeKeys();		// (before the program starts)
 		s_vsyncCycles = (vsyncCycles >= 0 ? (u64)vsyncCycles
 			: std::max<u64>(1, cast<u64>(config.clock_rate_sec) / std::max<u64>(1, config.screen_redraw_rate_per_second)));
+		s_nextVsync = s_vsyncCycles;
 	}
 
 	if (!programPath.empty())

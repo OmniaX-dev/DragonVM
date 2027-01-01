@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IMemoryDevice.hpp"
+#include "VirtualRAM.hpp"
 #include "../tools/GlobalData.hpp"
 #include <ostd/string/String.hpp>
 #include <vector>
@@ -12,7 +13,7 @@ namespace dragon
 	{
 		// The address bus: routes each access to the device mapped at the address. Addresses
 		// are masked to the bus width (data::AddressMask).
-		class MemoryMapper : public IMemoryDevice
+		class MemoryMapper final : public IMemoryDevice
 		{
 			public: struct tMemoryRegion
 			{
@@ -80,8 +81,37 @@ namespace dragon
 				// For the calling thread (each core's thread has its own).
 				inline void setUserChecks(bool on, const u8* map) { s_userChecks = on; s_permissionMap = map; }
 				inline bool areUserChecksOn(void) const { return s_userChecks; }
+				// The checks above, for the calling thread, without the error: user mode may access
+				// the bytes addr .. addr + size - 1 (the first and the last page; size at most a page).
+				inline static bool userAllowedQuiet(u32 addr, u32 size, bool write)
+				{
+					if (s_permissionMap == nullptr)
+						return false;
+					const u8 need = (write ? PermissionWrite : PermissionRead);
+					auto l_allowed = [need](u32 a) -> bool {
+						const u32 page = (a & data::AddressMask) >> PageShift;
+						// (the kernel may change the map on another core meanwhile)
+						const u8 bits = __atomic_load_n(&s_permissionMap[page >> 2], __ATOMIC_RELAXED);
+						return ((bits >> ((page & 3) * 2)) & need) != 0;
+					};
+					return l_allowed(addr) && (size == 1 || l_allowed(addr + size - 1));
+				}
+				inline static bool userChecks(void) { return s_userChecks; }
 				// Removes every mapping.
-				inline void clear(void) { m_regions.clear(); s_lastRegion = nullptr; }
+				inline void clear(void) { m_regions.clear(); s_lastRegion = nullptr; setRam(nullptr, 0, 0); }
+
+				// The RAM's region (mapped remapped, without the device lock), for the CPU's own
+				// accesses, which reach it directly when they're all in it (see VirtualCPU's
+				// memory accesses). No other region may overlap it. nullptr: none.
+				inline void setRam(VirtualRAM* ram, u32 start, u32 end)
+				{
+					m_ram = ram;
+					m_ramStart = start;
+					m_ramSpan = (ram != nullptr ? end - start + 1 : 0);
+				}
+				inline VirtualRAM* ram(void) const { return m_ram; }
+				inline u32 ramStart(void) const { return m_ramStart; }
+				inline u32 ramSpan(void) const { return m_ramSpan; }
 
 				String getMemoryRegionName(u32 address);
 				inline const std::vector<tMemoryRegion>& getRegions(void) const { return m_regions; }
@@ -111,13 +141,16 @@ namespace dragon
 				// The checks above: false (with the error) when user mode may not access the bytes.
 				bool user_allowed(u32 addr, u32 size, bool write);
 				// The same, without the error.
-				bool user_allowed_quiet(u32 addr, u32 size, bool write);
+				inline bool user_allowed_quiet(u32 addr, u32 size, bool write) { return userAllowedQuiet(addr, size, write); }
 				tMemoryRegion* findRegion(u32 address, bool pushError = true);
 				// directSpan / writableSpan: the region and where addr is in its device's ByteStream.
 				i8* span(u32 addr, u32 size, tMemoryRegion*& region, u64& streamAddr);
 
 			private:
 				std::vector<tMemoryRegion> m_regions;
+				VirtualRAM* m_ram { nullptr };
+				u32 m_ramStart { 0 };
+				u32 m_ramSpan { 0 };
 				// What an access depends on, for each thread (the cores in threads of their own run
 				// instructions at the same time): there is one memory map.
 				inline static thread_local bool s_userChecks { false };

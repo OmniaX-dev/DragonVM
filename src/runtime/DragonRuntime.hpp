@@ -164,6 +164,11 @@ namespace dragon
 			inline static MachineLock s_lock;
 			inline static std::vector<std::unique_ptr<data::CPUExtension>> s_extensions;		// (the CPU points at them)
 			inline static std::vector<std::unique_ptr<hw::VirtualCPU>> s_extraCores;		// cores 1, 2, ...
+			// cycle() with one thread: core 0 and the cores that aren't parked, in their order, as
+			// they were at hw::VirtualCPU::parkGeneration() s_runnableGeneration (made again when it changes).
+			inline static std::vector<hw::VirtualCPU*> s_runnable;
+			inline static u32 s_runnableGeneration { 0 };
+			inline static bool s_runnableValid { false };
 			inline static thread_local hw::VirtualCPU* s_running { nullptr };		// (each core's thread: its core)
 			inline static u32 s_viewedCore { 0 };
 

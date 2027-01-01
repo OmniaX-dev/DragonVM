@@ -1,0 +1,135 @@
+// furnace: keeps every core of the machine busy, a thread each spinning in a loop of arithmetic, for a
+// while, and says each second how many loops they did, and the clock rate that makes. For watching how
+// fast the machine runs with all its cores at work (dvm's title bar shows core 0's rate; top each core's).
+//
+//     furnace              a thread per core, 30 seconds
+//     furnace -n 2 -t 0    two threads, until stopped (Ctrl+F2)
+#import("libstd")
+
+const VERSION: string = "0.1.0";
+const MAX_THREADS: u32 = 64;
+const CHECK_EVERY: u32 = 4096;			// loops between two looks at the stop flag
+const LOOP_INSTRUCTIONS: u32 = 12;		// what dsc -O makes of spin's loop (measured with drun): for the MHz
+
+var g_counts: u32[64];					// each thread's rounds of CHECK_EVERY loops so far
+var g_stop: std::Atomic;
+
+sub usage() {
+	std::err.println("Usage: furnace [-n threads] [-t seconds]");
+	std::err.println("  Keeps every core busy, a thread each, and prints the loops a second.");
+	std::err.println("  -n  how many threads (default: one per core; at most 64)");
+	std::err.println("  -t  for how long (default 30; 0: until stopped, Ctrl+F2)");
+	std::err.println("  -v  the version");
+}
+
+// A thread: arithmetic in a loop (a multiply, an add, a shift, an xor), its count in rounds of
+// CHECK_EVERY loops, until the stop flag.
+sub spin(var slot: u32) -> i32 {
+	var x: u32 = slot * 2654435761 + 1;
+	var rounds: u32 = 0;
+	while (g_stop.load() == 0) {
+		for (var i: u32 = 0; i < CHECK_EVERY; i++)
+			x = x * 1103515245 + 12345 ^ (x >> 7);
+		rounds++;
+		g_counts[slot] = rounds;
+	}
+	return cast<i32>(x & 1);
+}
+
+// The machine's cores: the "cpu" lines of /dev/stat (1 if it can't be read).
+sub core_count() -> u32 {
+	var fd: i32 = std::fs::open("/dev/stat");
+	if (fd < 0)
+		return 1;
+	var text: u8[4096];
+	var r: i32 = std::fs::read(fd, &text[0], 4095);
+	std::fs::close(fd);
+	if (r <= 0)
+		return 1;
+	text[r] = 0;
+	var count: u32 = 0;
+	var line_start: bool = true;
+	for (var i: u32 = 0; i < cast<u32>(r); i++) {
+		if (line_start and i + 4 <= cast<u32>(r) and std::memcmp(cast<string>(&text[i]), "cpu ", 4) == 0)
+			count++;
+		line_start = text[i] == '\n';
+	}
+	return count == 0 ? 1 : count;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var threads: u32 = 0;
+	var seconds: u32 = 30;
+	for (var i: u32 = 0; i < argc; i++) {
+		var a: std::String = argv[i];
+		if ((a == "-n" or a == "-t") and i + 1 < argc) {
+			var value: std::String = argv[i + 1];
+			var n: i32 = value.toInt();
+			if (n < 0 or (a == "-n" and (n == 0 or cast<u32>(n) > MAX_THREADS))) {
+				usage();
+				return 2;
+			}
+			if (a == "-n")
+				threads = cast<u32>(n);
+			else
+				seconds = cast<u32>(n);
+			i++;
+		}
+		else if (a == "-v") {
+			std::out.print("furnace ").println(VERSION);
+			return 0;
+		}
+		else if (a == "-h" or a == "--help") {
+			usage();
+			return 0;
+		}
+		else if (i > 0) {
+			usage();
+			return 2;
+		}
+	}
+	var cores: u32 = core_count();
+	if (threads == 0)
+		threads = cores < MAX_THREADS ? cores : MAX_THREADS;
+
+	var workers: std::Vector<std::Thread>;
+	workers.resize(threads);
+	for (var t: u32 = 0; t < threads; t++) {
+		if (workers[t].start(spin, t) != std::Ok) {
+			std::err.print("furnace: thread ").print(t).println(" didn't start");
+			threads = t;
+			break;
+		}
+	}
+	std::out.print("furnace: ").print(threads).print(threads == 1 ? " thread on " : " threads on ").print(cores).print(cores == 1 ? " core" : " cores");
+	if (seconds == 0)
+		std::out.println(", until stopped (Ctrl+F2)");
+	else
+		std::out.print(", ").print(seconds).println(" s");
+
+	var last: u32 = 0;
+	var last_ms: u32 = std::time::millis();
+	var elapsed: u32 = 0;
+	while (seconds == 0 or elapsed < seconds) {
+		std::sleep(1000);
+		elapsed++;
+		var total: u32 = 0;
+		for (var t: u32 = 0; t < threads; t++)
+			total = total + g_counts[t];
+		var now: u32 = std::time::millis();
+		var ms: u32 = now - last_ms;
+		if (ms == 0)
+			ms = 1;
+		// thousands of loops a second: rounds * CHECK_EVERY / 1000 / (ms / 1000)
+		var rate: u32 = (total - last) * CHECK_EVERY / ms;
+		// (an instruction is a cycle: loops * LOOP_INSTRUCTIONS a second are that many Hz, of all the threads)
+		var mhz: u32 = rate * LOOP_INSTRUCTIONS / 1000;
+		std::out.print(elapsed).print(" s: ").print(rate).print(" thousand loops a second, about ").print(mhz).print(" MHz in all (").print(mhz / threads).println(" a thread)");
+		last = total;
+		last_ms = now;
+	}
+	g_stop.store(1);
+	for (var t: u32 = 0; t < threads; t++)
+		workers[t].join();
+	return 0;
+}

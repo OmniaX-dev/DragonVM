@@ -60,8 +60,8 @@ namespace dragon
 
 		void VirtualBIOS::init(const String& biosFilePath)
 		{
-			m_bios.clear();					// (loaded again after a flash: ostd adds to what is there)
-			bool loaded = ostd::Memory::loadByteStreamFromFile(biosFilePath, m_bios);
+			m_bios.clear();					// (loaded again after a flash: load_file adds to what is there)
+			bool loaded = bytes::load_file(biosFilePath, m_bios);
 			if (!loaded)
 				data::ErrorHandler::pushError(data::ErrorCodes::BIOS_FailedToLoad, "Failed to load BIOS data.");
 			const u32 biosSize = data::MemoryMapAddresses::BIOS_End - data::MemoryMapAddresses::BIOS_Start + 1;
@@ -164,6 +164,7 @@ namespace dragon
 		{
 			std::fill(m_data.begin(), m_data.end(), 0x00);
 			m_wallStart = std::chrono::steady_clock::now();
+			m_recheck.store(true, std::memory_order_relaxed);
 			if (m_fixedUnixTime)
 				m_unixStart = m_fixedUnixStart;
 			else
@@ -190,6 +191,7 @@ namespace dragon
 		{
 			m_source = source;
 			m_clockRate = std::max<u64>(1, clockRate);
+			m_recheck.store(true, std::memory_order_relaxed);
 			m_wallStart = std::chrono::steady_clock::now() - std::chrono::milliseconds(getMilliseconds());
 		}
 
@@ -213,9 +215,26 @@ namespace dragon
 			const u64 cycles = getCycles() + 1;
 			bytes::atomic_write32(m_data, tRegisters::CyclesHigh, cast<i32>(cast<u32>(cycles >> 32)));
 			bytes::atomic_write32(m_data, tRegisters::CyclesLow, cast<i32>(cast<u32>(cycles)));
+			const bool counted = (cycles == m_lastCycles + 1);
+			m_lastCycles = cycles;
+			if (counted && !m_recheck.load(std::memory_order_relaxed))
+			{
+				if (m_source == eTimeSource::MachineTime ? cycles < m_nextMsCycle : (cycles & 0xFF) != 0)
+					return;
+			}
+			updateTime();
+		}
+
+		void VirtualTimer::updateTime(void)
+		{
+			m_recheck.store(false, std::memory_order_relaxed);
+			const u64 cycles = getCycles();
 			u64 ms = 0;
 			if (m_source == eTimeSource::MachineTime)
+			{
 				ms = cycles * 1000 / m_clockRate;
+				m_nextMsCycle = ((ms + 1) * m_clockRate + 999) / 1000;		// (the first cycle of the next one)
+			}
 			else
 				ms = cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_wallStart).count());
 			const u32 now = cast<u32>(ms);
@@ -263,6 +282,7 @@ namespace dragon
 				}
 				bytes::atomic_write32(m_data, tRegisters::InterruptInterval, value);
 				bytes::atomic_write32(m_data, tRegisters::NextInterrupt, cast<i32>(getMilliseconds() + cast<u32>(value)));
+				m_recheck.store(true, std::memory_order_relaxed);
 				return value;
 			}
 			data::ErrorHandler::pushError(data::ErrorCodes::Timer_WriteAttempt, String("Attempting to write word to the Timer (read-only). Address: ").add(String::getHexStr(addr, true, 4)));
@@ -1325,12 +1345,16 @@ namespace dragon
 			void Graphics::signal_written(u32 addr, u32 size)
 			{
 				const u32 signal = VirtualDisplay::tRegisters::Signal;
-				if (!m_signalHandler || addr > signal || addr + size <= signal)
+				if (addr > signal || addr + size <= signal)
 					return;
 				i8 value = 0;
 				m_videoMemory.r_Byte(signal, value);
-				if (cast<u8>(value) != VirtualDisplay::tSignalValues::Continue)
+				if (cast<u8>(value) == VirtualDisplay::tSignalValues::Continue)
+					return;
+				if (m_signalHandler)
 					m_signalHandler();
+				else
+					m_signalPending.store(true, std::memory_order_release);
 			}
 
 			bool Graphics::readFlag(u8 flg)
@@ -1570,6 +1594,18 @@ namespace dragon
 				m_dataFile.read((char*)m_data.data(), m_size);
 				m_dataFile.clear();
 				m_initialized = true;
+				m_signalsMaybeSet.store(true, std::memory_order_release);
+			}
+
+			u16 CMOS::takeSignals(void)
+			{
+				// (cleared first: a write after this, from another core, sets it again)
+				if (!m_signalsMaybeSet.exchange(false, std::memory_order_acq_rel) || !m_initialized)
+					return 0;
+				const u16 value = cast<u16>((cast<u16>(bytes::load8(m_data.data() + data::CMOSRegisters::SystemSignals)) << 8) | bytes::load8(m_data.data() + data::CMOSRegisters::SystemSignals + 1));
+				if (value != 0)
+					m_signalsMaybeSet.store(true, std::memory_order_release);
+				return value;
 			}
 
 			i8 CMOS::read8(u32 addr)
@@ -1622,6 +1658,7 @@ namespace dragon
 					return 0;
 				}
 				bytes::store8(m_data.data() + addr, cast<u8>(value));
+				signals_written(addr, 1);
 				m_dataFile.seekp(addr);
 				m_dataFile.write((char*)(&value), sizeof(value));
 				m_dataFile.flush();
@@ -1630,6 +1667,7 @@ namespace dragon
 
 			void CMOS::syncByteStream(void)
 			{
+				m_signalsMaybeSet.store(true, std::memory_order_release);		// (the debugger changed its bytes)
 				if (!m_initialized)
 					return;
 				m_dataFile.seekp(0);
@@ -1664,6 +1702,7 @@ namespace dragon
 
 			ostd::ByteStream* CMOS::getByteStream(void)
 			{
+				m_signalsMaybeSet.store(true, std::memory_order_release);		// (its bytes may change through it)
 				return &m_data;
 			}
 		}

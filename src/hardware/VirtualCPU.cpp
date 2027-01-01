@@ -1,6 +1,7 @@
 #include "VirtualCPU.hpp"
 #include "../tools/GlobalData.hpp"
 #include "../runtime/DragonRuntime.hpp"
+#include "VirtualCPUMemory.hpp"
 
 #include <ostd/io/Memory.hpp>
 #include <cstring>
@@ -11,7 +12,7 @@ namespace dragon
 {
 	namespace hw
 	{
-		VirtualCPU::VirtualCPU(IMemoryDevice& memory) : m_memory(memory)
+		VirtualCPU::VirtualCPU(MemoryMapper& memory) : m_memory(memory)
 		{
 			for (i32 i = 0; i < data::Registers::Last; i++)
 				m_registers[i] = 0;
@@ -48,7 +49,7 @@ namespace dragon
 			m_currentOffset = 0x0000;
 			m_currentExtension = nullptr;
 			m_currentExtInst = 0x00;
-			m_parked = (m_core != 0);
+			set_parked(m_core != 0);
 			m_waiting = false;
 			m_interruptShadow = false;
 			for (u32 i = 0; i < 32; i++)
@@ -67,7 +68,7 @@ namespace dragon
 			m_core = 0;					// (reset parks every core but 0)
 			reset();
 			m_core = core;
-			m_parked = false;
+			set_parked(false);
 			setStackTop(sp);
 			// As switch_stack enters its continuation: called (no arguments) with FP 0, which
 			// ends a backtrace. The entry must not return (it would return to address 0).
@@ -117,18 +118,6 @@ namespace dragon
 				m_hasPending.store(true, std::memory_order_seq_cst);
 		}
 
-		i32 VirtualCPU::readRegister(u8 reg)
-		{
-			if (!data::Registers::isValid(reg)) return 0x00000000; //TODO: Error
-			const u32 value = cast<u32>(m_registers[reg & data::Registers::IndexMask]);
-			switch (reg & data::Registers::ViewMask)
-			{
-				case data::Registers::ViewLow: return cast<i32>(value & 0xFFFF);
-				case data::Registers::ViewHigh: return cast<i32>(value >> 16);
-				default: return cast<i32>(value);
-			}
-		}
-
 		void VirtualCPU::write_register(u8 reg, u32 value)
 		{
 			if (!data::Registers::isValid(reg)) return; //TODO: Error
@@ -154,12 +143,6 @@ namespace dragon
 			}
 		}
 
-		i32 VirtualCPU::writeRegister32(u8 reg, i32 value)
-		{
-			write_register(reg, cast<u32>(value));
-			return value;
-		}
-
 		i16 VirtualCPU::writeRegister16(u8 reg, i16 value)
 		{
 			write_register(reg, cast<u32>(cast<u16>(value)));
@@ -172,33 +155,6 @@ namespace dragon
 			return value;
 		}
 
-		i8 VirtualCPU::fetch8(void)
-		{
-			u32 nextInstAddr = cast<u32>(readRegister(data::Registers::IP));
-			m_currentAddr = nextInstAddr;
-			i8 inst = m_memory.read8(nextInstAddr);
-			writeRegister32(data::Registers::IP, cast<i32>(nextInstAddr + 1));
-			return inst;
-		}
-
-		i16 VirtualCPU::fetch16(void)
-		{
-			u32 nextInstAddr = cast<u32>(readRegister(data::Registers::IP));
-			m_currentAddr = nextInstAddr;
-			i16 inst = m_memory.read16(nextInstAddr);
-			writeRegister32(data::Registers::IP, cast<i32>(nextInstAddr + 2));
-			return inst;
-		}
-
-		i32 VirtualCPU::fetch32(void)
-		{
-			u32 nextInstAddr = cast<u32>(readRegister(data::Registers::IP));
-			m_currentAddr = nextInstAddr;
-			i32 inst = m_memory.read32(nextInstAddr);
-			writeRegister32(data::Registers::IP, cast<i32>(nextInstAddr + data::WordSize));
-			return inst;
-		}
-
 		void VirtualCPU::pushToStack(i32 value)
 		{
 			u32 stackAddr = cast<u32>(readRegister(data::Registers::SP));
@@ -209,14 +165,20 @@ namespace dragon
 				m_halt = true;
 				return;
 			}
-			m_memory.write32(stackAddr, value);
+			memWrite32(stackAddr, value);
 			writeRegister32(data::Registers::SP, cast<i32>(stackAddr - data::WordSize));
 			m_stackFrameSize += data::WordSize;
 		}
 
 		bool VirtualCPU::stack_allowed(u32 sp)
 		{
-			auto l_in = [sp](u32 top, u32 size) { return sp <= top && top - sp < size; };
+			return stack_allowed(sp, sp);
+		}
+
+		bool VirtualCPU::stack_allowed(u32 low, u32 high)
+		{
+			// (both in the same stack: every address between them is in it too)
+			auto l_in = [low, high](u32 top, u32 size) { return high <= top && top - high < size && low <= top && top - low < size; };
 			if (l_in(m_stackTop, cast<u32>(DragonRuntime::vCMOS.read32(data::CMOSRegisters::StackSize))))
 				return true;
 			using CR = VirtualCPUControl::tRegisters;
@@ -240,7 +202,7 @@ namespace dragon
 		{
 			u32 nextSP = cast<u32>(readRegister(data::Registers::SP)) + data::WordSize;
 			writeRegister32(data::Registers::SP, cast<i32>(nextSP));
-			i32 value = m_memory.read32(nextSP);
+			i32 value = memRead32(nextSP);
 			m_stackFrameSize -= data::WordSize;
 			return value;
 		}
@@ -249,19 +211,40 @@ namespace dragon
 		{
 			// The argument count was pushed last (right above SP); the arguments are above it.
 			u32 argStartAddr = cast<u32>(readRegister(data::Registers::SP)) + data::WordSize;
-			u32 argCount = cast<u32>(m_memory.read32(argStartAddr));
+			u32 argCount = cast<u32>(memRead32(argStartAddr));
 			if (argCount == 0)
 				argStartAddr = 0;
 			else
 				argStartAddr += (argCount * data::WordSize);
 
-			for (u8 n = 1; n <= data::Registers::GeneralCount; n++)
-				pushToStack(readRegister(data::Registers::general(n)));
-			pushToStack(readRegister(data::Registers::PP));
-			pushToStack(readRegister(data::Registers::ACC));
-			pushToStack(readRegister(data::Registers::IP));
-			pushToStack(readRegister(data::Registers::FP));
-			pushToStack(cast<i32>(m_stackFrameSize));
+			// The frame's words. When they're all in one stack, SP is checked once for all of them
+			// (otherwise as each push does it: the overflow at the first word outside).
+			constexpr u32 FrameWords = data::Registers::GeneralCount + 5;
+			const u32 sp = cast<u32>(m_registers[data::Registers::SP]);
+			if (sp >= (FrameWords - 1) * data::WordSize && stack_allowed(sp - (FrameWords - 1) * data::WordSize, sp))
+			{
+				u32 at = sp;
+				auto l_push = [&](i32 value) { memWrite32(at, value); at -= data::WordSize; };
+				for (u8 n = 1; n <= data::Registers::GeneralCount; n++)
+					l_push(m_registers[data::Registers::general(n)]);
+				l_push(m_registers[data::Registers::PP]);
+				l_push(m_registers[data::Registers::ACC]);
+				l_push(m_registers[data::Registers::IP]);
+				l_push(m_registers[data::Registers::FP]);
+				l_push(cast<i32>(m_stackFrameSize + (FrameWords - 1) * data::WordSize));
+				m_registers[data::Registers::SP] = cast<i32>(at);
+				m_stackFrameSize += FrameWords * data::WordSize;
+			}
+			else
+			{
+				for (u8 n = 1; n <= data::Registers::GeneralCount; n++)
+					pushToStack(readRegister(data::Registers::general(n)));
+				pushToStack(readRegister(data::Registers::PP));
+				pushToStack(readRegister(data::Registers::ACC));
+				pushToStack(readRegister(data::Registers::IP));
+				pushToStack(readRegister(data::Registers::FP));
+				pushToStack(cast<i32>(m_stackFrameSize));
+			}
 
 			writeRegister32(data::Registers::PP, cast<i32>(argStartAddr));
 			writeRegister32(data::Registers::FP, readRegister(data::Registers::SP));
@@ -286,19 +269,12 @@ namespace dragon
 				popFromStack();
 		}
 
-		bool VirtualCPU::readFlag(u8 flg)
-		{
-			if (flg >= 32) return false;
-			m_tempFlags.value = cast<u32>(readRegister(data::Registers::FL));
-			return ostd::Bits::get(m_tempFlags, flg);
-		}
-
 		void VirtualCPU::setFlag(u8 flg, bool val)
 		{
 			if (flg >= 32) return;
-			m_tempFlags.value = cast<u32>(readRegister(data::Registers::FL));
-			ostd::Bits::val(m_tempFlags, flg, val);
-			writeRegister32(data::Registers::FL, cast<i32>(m_tempFlags.value));
+			const u32 bit = 1u << flg;
+			const u32 value = cast<u32>(m_registers[data::Registers::FL]);
+			writeRegister32(data::Registers::FL, cast<i32>(val ? (value | bit) : (value & ~bit)));
 		}
 
 		bool VirtualCPU::handleInterrupt(u8 intValue, bool hardware)
@@ -493,7 +469,7 @@ namespace dragon
 			m_ramDumped = state.ramDumped;
 			m_isOffsetAddressingEnabled = state.isOffsetAddressingEnabled;
 			m_debugProfilerStarted = state.debugProfilerStarted;
-			m_parked = state.parked;
+			set_parked(state.parked);
 			m_waiting = state.waiting;
 			bool any = false;
 			for (u32 i = 0; i < 32; i++)
@@ -509,18 +485,19 @@ namespace dragon
 		{
 			if (m_currentInst < data::OpCodes::Ext01 || m_currentInst > data::OpCodes::Ext16)
 				return false;
-			for (i32 i = 0; i < 16; i++)
-			{
-				if (m_extensions[i] == nullptr)
-					continue;
-				if (m_extensions[i]->m_code == m_currentInst)
-				{
-					m_currentExtension = m_extensions[i];
-					m_currentExtInst = m_memory.read8(readRegister(data::Registers::IP));
-					return true;
-				}
-			}
-			return false;
+			data::CPUExtension* extension = m_extensionByCode[m_currentInst - data::OpCodes::Ext01];
+			if (extension == nullptr)
+				return false;
+			m_currentExtension = extension;
+			m_currentExtInst = cast<u8>(memRead8(cast<u32>(m_registers[data::Registers::IP])));
+			return true;
+		}
+
+		void VirtualCPU::index_extensions(void)
+		{
+			// (the first one with the code, as the table's order: getExtension)
+			for (i32 c = 0; c < 16; c++)
+				m_extensionByCode[c] = getExtension(cast<u8>(data::OpCodes::Ext01 + c));
 		}
 
 		void VirtualCPU::debugPrint(u32 addr)
@@ -529,7 +506,7 @@ namespace dragon
 			std::string str;
 			for (u32 i = 0; i < DebugPrintMaxLength; i++)
 			{
-				char c = cast<char>(m_memory.read8(addr + i));
+				char c = cast<char>(memRead8(addr + i));
 				if (c == 0) break;
 				str += c;
 			}
@@ -608,17 +585,21 @@ namespace dragon
 			// System signals (CMOS). Read from the CMOS itself, not through the memory map: it
 			// is checked before every instruction, and would take the RAM's place in the
 			// mapper's last-region cache. Before the halt check: a halted CPU can be rebooted.
-			ostd::BitField_16 systemSignals;
-			systemSignals.value = cast<u16>(DragonRuntime::vCMOS.read16(data::CMOSRegisters::SystemSignals));
-			if (ostd::Bits::get(systemSignals, data::SystemSignals::Reboot))
+			// (Only when they may have been written: see CMOS::signalsMaybeSet.)
+			if (DragonRuntime::vCMOS.signalsMaybeSet())
 			{
-				DragonRuntime::requestReset();
-				return true;
-			}
-			if (ostd::Bits::get(systemSignals, data::SystemSignals::PowerOff))
-			{
-				DragonRuntime::requestPowerOff();		// (the core runs nothing more; cycle() ends the run)
-				return true;
+				ostd::BitField_16 systemSignals;
+				systemSignals.value = DragonRuntime::vCMOS.takeSignals();
+				if (ostd::Bits::get(systemSignals, data::SystemSignals::Reboot))
+				{
+					DragonRuntime::requestReset();
+					return true;
+				}
+				if (ostd::Bits::get(systemSignals, data::SystemSignals::PowerOff))
+				{
+					DragonRuntime::requestPowerOff();		// (the core runs nothing more; cycle() ends the run)
+					return true;
+				}
 			}
 			if (m_halt) return true;
 			m_currentExtension = nullptr;
@@ -667,9 +648,9 @@ namespace dragon
 					const u32 record = cast<u32>(readRegister(fetch8()));
 					if (m_drxListener)
 					{
-						const u32 base = cast<u32>(m_memory.read32(record));
-						const u32 size = cast<u32>(m_memory.read32(record + 4));
-						const u64 id = (cast<u64>(cast<u32>(m_memory.read32(record + 8))) << 32) | cast<u32>(m_memory.read32(record + 12));
+						const u32 base = cast<u32>(memRead32(record));
+						const u32 size = cast<u32>(memRead32(record + 4));
+						const u64 id = (cast<u64>(cast<u32>(memRead32(record + 8))) << 32) | cast<u32>(memRead32(record + 12));
 						m_drxListener(true, base, size, id);
 					}
 				}
@@ -725,7 +706,7 @@ namespace dragon
 				{
 					u32 addr = fetch32();
 					i32 literal = fetch32();
-					m_memory.write32(addr, literal);
+					memWrite32(addr, literal);
 				}
 				break;
 				case data::OpCodes::MovRegReg:
@@ -741,14 +722,14 @@ namespace dragon
 					u32 addr = fetch32();
 					u8 srcRegAddr = fetch8();
 					i32 value = readRegister(srcRegAddr);
-					m_memory.write32(addr, value);
+					memWrite32(addr, value);
 				}
 				break;
 				case data::OpCodes::MovMemReg:
 				{
 					u8 destRegAddr = fetch8();
 					u32 addr = fetch32();
-					i32 value = m_memory.read32(addr);
+					i32 value = memRead32(addr);
 					writeRegister32(destRegAddr, value);
 				}
 				break;
@@ -757,7 +738,7 @@ namespace dragon
 					u8 destRegAddr = fetch8();
 					u8 srcRegAddr = fetch8();
 					u32 addr = readRegister(srcRegAddr);
-					i32 value = m_memory.read32(addr);
+					i32 value = memRead32(addr);
 					writeRegister32(destRegAddr, value);
 				}
 				break;
@@ -766,8 +747,8 @@ namespace dragon
 					u32 destAddr = fetch32();
 					u8 srcRegAddr = fetch8();
 					u32 addr = readRegister(srcRegAddr);
-					i32 value = m_memory.read32(addr);
-					m_memory.write32(destAddr, value);
+					i32 value = memRead32(addr);
+					memWrite32(destAddr, value);
 				}
 				break;
 				case data::OpCodes::MovRegDerefReg:
@@ -776,16 +757,16 @@ namespace dragon
 					u8 srcRegAddr = fetch8();
 					i32 value = readRegister(srcRegAddr);
 					u32 addr = readRegister(destRegAddr);
-					m_memory.write32(addr, value);
+					memWrite32(addr, value);
 				}
 				break;
 				case data::OpCodes::MovMemDerefReg:
 				{
 					u8 destRegAddr = fetch8();
 					u32 srcAddr = fetch32();
-					i32 value = m_memory.read32(srcAddr);
+					i32 value = memRead32(srcAddr);
 					u32 addr = readRegister(destRegAddr);
-					m_memory.write32(addr, value);
+					memWrite32(addr, value);
 				}
 				break;
 				case data::OpCodes::MovImmDerefReg:
@@ -793,7 +774,7 @@ namespace dragon
 					u8 destRegAddr = fetch8();
 					i32 value = fetch32();
 					u32 addr = readRegister(destRegAddr);
-					m_memory.write32(addr, value);
+					memWrite32(addr, value);
 				}
 				break;
 				case data::OpCodes::MovDerefRegDerefReg:
@@ -802,15 +783,15 @@ namespace dragon
 					u8 srcRegAddr = fetch8();
 					u32 srcAddr = readRegister(srcRegAddr);
 					u32 destAddr = readRegister(destRegAddr);
-					i32 value = m_memory.read32(srcAddr);
-					m_memory.write32(destAddr, value);
+					i32 value = memRead32(srcAddr);
+					memWrite32(destAddr, value);
 				}
 				break;
 				case data::OpCodes::MovByteImmMem:
 				{
 					u32 addr = fetch32();
 					i8 literal = fetch8();
-					m_memory.write8(addr, literal);
+					memWrite8(addr, literal);
 				}
 				break;
 				case data::OpCodes::MovByteDerefRegMem:
@@ -818,8 +799,8 @@ namespace dragon
 					u32 destAddr = fetch32();
 					u8 srcRegAddr = fetch8();
 					u32 addr = readRegister(srcRegAddr);
-					i8 value = m_memory.read8(addr);
-					m_memory.write8(destAddr, value);
+					i8 value = memRead8(addr);
+					memWrite8(destAddr, value);
 				}
 				break;
 				case data::OpCodes::MovByteRegDerefReg:
@@ -828,16 +809,16 @@ namespace dragon
 					u8 srcRegAddr = fetch8();
 					i32 value = readRegister(srcRegAddr);
 					u32 addr = readRegister(destRegAddr);
-					m_memory.write8(addr, (i8)value);
+					memWrite8(addr, (i8)value);
 				}
 				break;
 				case data::OpCodes::MovByteMemDerefReg:
 				{
 					u8 destRegAddr = fetch8();
 					u32 srcAddr = fetch32();
-					i8 value = m_memory.read8(srcAddr);
+					i8 value = memRead8(srcAddr);
 					u32 addr = readRegister(destRegAddr);
-					m_memory.write8(addr, value);
+					memWrite8(addr, value);
 				}
 				break;
 				case data::OpCodes::MovByteImmDerefReg:
@@ -845,7 +826,7 @@ namespace dragon
 					u8 destRegAddr = fetch8();
 					i8 value = fetch8();
 					u32 addr = readRegister(destRegAddr);
-					m_memory.write8(addr, value);
+					memWrite8(addr, value);
 				}
 				break;
 				case data::OpCodes::MovByteDerefRegDerefReg:
@@ -854,15 +835,15 @@ namespace dragon
 					u8 srcRegAddr = fetch8();
 					u32 srcAddr = readRegister(srcRegAddr);
 					u32 destAddr = readRegister(destRegAddr);
-					i8 value = m_memory.read8(srcAddr);
-					m_memory.write8(destAddr, value);
+					i8 value = memRead8(srcAddr);
+					memWrite8(destAddr, value);
 				}
 				break;
 				case data::OpCodes::MovByteMemReg:
 				{
 					u8 destRegAddr = fetch8();
 					u32 srcAddr = fetch32();
-					i8 value = m_memory.read8(srcAddr);
+					i8 value = memRead8(srcAddr);
 					writeRegister8(destRegAddr, value);
 				}
 				break;
@@ -878,7 +859,7 @@ namespace dragon
 					u8 destRegAddr = fetch8();
 					u8 srcRegAddr = fetch8();
 					u32 srcAddr = readRegister(srcRegAddr);
-					i8 value = m_memory.read8(srcAddr);
+					i8 value = memRead8(srcAddr);
 					writeRegister8(destRegAddr, value);
 				}
 				break;
@@ -887,14 +868,14 @@ namespace dragon
 					u32 addr = fetch32();
 					u8 regAddr = fetch8();
 					i32 value = readRegister(regAddr);
-					m_memory.write8(addr, (i8)(value & 0x00FF));
+					memWrite8(addr, (i8)(value & 0x00FF));
 				}
 				break;
 				case data::OpCodes::MovWordImmMem:
 				{
 					u32 addr = cast<u32>(fetch32());
 					i16 literal = fetch16();
-					m_memory.write16(addr, literal);
+					memWrite16(addr, literal);
 				}
 				break;
 				case data::OpCodes::MovWordDerefRegMem:
@@ -902,7 +883,7 @@ namespace dragon
 					u32 destAddr = cast<u32>(fetch32());
 					u8 srcRegAddr = fetch8();
 					u32 addr = cast<u32>(readRegister(srcRegAddr));
-					m_memory.write16(destAddr, m_memory.read16(addr));
+					memWrite16(destAddr, memRead16(addr));
 				}
 				break;
 				case data::OpCodes::MovWordImmDerefReg:
@@ -910,7 +891,7 @@ namespace dragon
 					u8 destRegAddr = fetch8();
 					i16 value = fetch16();
 					u32 addr = cast<u32>(readRegister(destRegAddr));
-					m_memory.write16(addr, value);
+					memWrite16(addr, value);
 				}
 				break;
 				case data::OpCodes::MovWordRegDerefReg:
@@ -919,16 +900,16 @@ namespace dragon
 					u8 srcRegAddr = fetch8();
 					i32 value = readRegister(srcRegAddr);
 					u32 addr = cast<u32>(readRegister(destRegAddr));
-					m_memory.write16(addr, cast<i16>(value));
+					memWrite16(addr, cast<i16>(value));
 				}
 				break;
 				case data::OpCodes::MovWordMemDerefReg:
 				{
 					u8 destRegAddr = fetch8();
 					u32 srcAddr = cast<u32>(fetch32());
-					i16 value = m_memory.read16(srcAddr);
+					i16 value = memRead16(srcAddr);
 					u32 addr = cast<u32>(readRegister(destRegAddr));
-					m_memory.write16(addr, value);
+					memWrite16(addr, value);
 				}
 				break;
 				case data::OpCodes::MovWordDerefRegDerefReg:
@@ -937,14 +918,14 @@ namespace dragon
 					u8 srcRegAddr = fetch8();
 					u32 srcAddr = cast<u32>(readRegister(srcRegAddr));
 					u32 destAddr = cast<u32>(readRegister(destRegAddr));
-					m_memory.write16(destAddr, m_memory.read16(srcAddr));
+					memWrite16(destAddr, memRead16(srcAddr));
 				}
 				break;
 				case data::OpCodes::MovWordMemReg:
 				{
 					u8 destRegAddr = fetch8();
 					u32 srcAddr = cast<u32>(fetch32());
-					writeRegister16(destRegAddr, m_memory.read16(srcAddr));
+					writeRegister16(destRegAddr, memRead16(srcAddr));
 				}
 				break;
 				case data::OpCodes::MovWordImmReg:
@@ -959,14 +940,14 @@ namespace dragon
 					u8 destRegAddr = fetch8();
 					u8 srcRegAddr = fetch8();
 					u32 srcAddr = cast<u32>(readRegister(srcRegAddr));
-					writeRegister16(destRegAddr, m_memory.read16(srcAddr));
+					writeRegister16(destRegAddr, memRead16(srcAddr));
 				}
 				break;
 				case data::OpCodes::MovWordRegMem:
 				{
 					u32 addr = cast<u32>(fetch32());
 					u8 regAddr = fetch8();
-					m_memory.write16(addr, cast<i16>(readRegister(regAddr)));
+					memWrite16(addr, cast<i16>(readRegister(regAddr)));
 				}
 				break;
 				case data::OpCodes::AddImmReg:
@@ -1423,7 +1404,7 @@ namespace dragon
 					u8 regAddr = fetch8();
 					if (!isInSubRoutine()) break;
 					u32 pp_val = cast<u32>(readRegister(data::Registers::PP));
-					i32 arg_data = m_memory.read32(pp_val);
+					i32 arg_data = memRead32(pp_val);
 					writeRegister32(data::Registers::PP, cast<i32>(pp_val - data::WordSize));
 					writeRegister32(regAddr, arg_data);
 				}
