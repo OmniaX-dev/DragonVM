@@ -29,6 +29,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `MenuShow` | 12 | owner: what was written since `MenuClear` is shown |
 | `TrayAdd` | 13 | item (not 0), the icon's name, the label: a tray item, or the item changed (at most `MaxTrayItems` a client) |
 | `TrayRemove` | 14 | item |
+| `Launch` | 15 | id (the client's), the program's path, the folder it starts in (`""`: the compositor's), the arguments' count (at most `MaxLaunchArgs`), the arguments (each text at most `MaxLaunchText` bytes): the compositor starts the program as its own child, as from its dock. Only for a client of the compositor's user, or root's (by `Hello`'s pid). The answer is `Launched`. Since blaze 0.4.1; an older one answers `Error` |
 
 @ blaze::Events: From the compositor to a client
 
@@ -47,6 +48,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `Error` | 111 | the request's kind, window (or the owner, the item), the error ([[std::SystemErrors]]...) |
 | `Menu` | 112 | owner, id: the user chose that item |
 | `TrayClick` | 113 | item, button: a click on a tray item without a menu |
+| `Launched` | 114 | id, the pid of the program `Launch` started (signed: an error, as `NotPermitted`) |
 
 A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
 
@@ -70,6 +72,8 @@ A client that doesn't read its channel gets no more than 32 messages queued ([[i
 | `MaxMenus` | 8: a menu bar's menus |
 | `MaxMenuItems` | 24: a menu's items (with its separators) |
 | `MaxTrayItems` | 4: a client's tray items |
+| `MaxLaunchText` | 255: `Launch`'s program, folder or argument, in bytes |
+| `MaxLaunchArgs` | 16: `Launch`'s arguments |
 
 @ blaze::MaxAppName: A program's name, 31 bytes at most
 
@@ -96,6 +100,14 @@ See [[blaze::MaxTitle]].
 See [[blaze::MaxTitle]].
 
 @ blaze::MaxTrayItems: A client's tray items, 4 at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxLaunchText: A Launch's texts, 255 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxLaunchArgs: A Launch's arguments, 16 at most
 
 See [[blaze::MaxTitle]].
 
@@ -181,11 +193,12 @@ struct Record {
     readonly inline sub word(var i: u32) -> u32
     readonly inline sub signed(var i: u32) -> i32
     readonly sub text(var i: u32) -> std::String
+    readonly sub text(var i: u32, var max: u32) -> std::String
     readonly inline sub after_text(var i: u32) -> u32
 };
 ```
 
-`start` with a message's bytes ([[std::ipc::receive]]'s; they stay where they are), then `next` until false (the end, or a broken record: the rest is dropped). A Record's `word(i)` is field `i` (0 past the end), `signed(i)` the same as a number with a sign, `text(i)` the text whose length is field `i`, `after_text(i)` the field after it (where a second text starts).
+`start` with a message's bytes ([[std::ipc::receive]]'s; they stay where they are), then `next` until false (the end, or a broken record: the rest is dropped). A Record's `word(i)` is field `i` (0 past the end), `signed(i)` the same as a number with a sign, `text(i)` the text whose length is field `i` (empty if it's longer than `MaxTitle` + 1 bytes; `text(i, max)`: than `max` + 1), `after_text(i)` the field after it (where a second text starts).
 
 @ blaze::Reader::start: The message to read
 

@@ -1,0 +1,15 @@
+p	filetypes	filetypes.man		files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+a	/etc/filetypes	filetypes.man		files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+a	file-types	filetypes.man		files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+a	file-associations	filetypes.man		files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+h	The file	filetypes.man	the-file	files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+h	The types that need no ends	filetypes.man	the-types-that-need-no-ends	files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+h	As it comes	filetypes.man	as-it-comes	files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+h	In a program	filetypes.man	in-a-program	files	/etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+p	open	open.man		programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+a	xdg-open	open.man		programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+a	start	open.man		programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+h	Synopsis	open.man	synopsis	programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+h	What it does	open.man	what-it-does	programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+h	Options	open.man	options	programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+h	Exit status	open.man	exit-status	programs	Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal

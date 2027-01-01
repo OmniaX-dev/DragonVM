@@ -7033,6 +7033,8 @@ Two keys never reach a program. The kernel takes them out when it reads the keyb
 
 They're function keys so that Ctrl+C and Ctrl+Z stay free for what they mean in an editor. They work even if the program never reads keys. dinit itself can't be suspended or ended.
 
+A foreground process that passes programs their keys can ask for them as ordinary keys: `std::video::pass_system_keys(fd, true)` (`PassSystemKeys`, since kernel 0.16.2; only the foreground process may ask). [Blaze](#lib-blaze) does, and passes them to the focused window: the [terminal](#lib-blaze/the-terminal) writes them to its console, where they stop and end the console's own foreground program. So under Blaze, Ctrl+F2 doesn't end Blaze.
+
 ## What a shell does with it
 
 ```ds
@@ -7304,6 +7306,7 @@ The numbers are in `std::SystemCalls`. The wrappers are in namespace `std` if no
 | `0x0110` | `SetUmask` | the mask | the old one | `users::set_umask` |
 | `0x0111` | `ProcessIds` | pid, `Ids*` | 0: another process's ids, as `GetIds` gives its own (anyone may look). Since kernel 0.13.0 | `users::process_ids` |
 | `0x0112` | `SpawnAs` | path, argc, argv, `SpawnOptions*` (`flags: u32`, then a `std::Ids`) | pid: `Spawn`, the child with those ids (real, effective, umask, groups; setuid still counts), the caller stays itself. Root only: [`login`](#os-users) runs the user's shell so, and stays root. Since kernel 0.14.0 | `std::spawn_as` (libstd 0.14.0) |
+| `0x0113` | `ProcessCwd` | pid, buffer, size | its length: another process's working directory, as `GetCwd`. Its user's (real or effective), or any for root (`NotPermitted`); `NoProcess`. The terminal starts a new tab where the shell of the tab that is seen is. Since kernel 0.16.2 | `std::fs::process_cwd` (libstd 0.17.1) |
 
 ::: Spawn's flags
 | Bits | `std::SpawnFlags` | |
@@ -7610,6 +7613,7 @@ What `Ioctl(fd, command, argument)` accepts. Programs normally use the wrappers 
 | 17 | `WaitVSync` | | Until the next redraw. Anyone |
 | 18 | `GetDrawError` | `DrawError*`: code, offset | Which command `WaitDraw`'s last error was about, and why. Anyone. Since kernel 0.12.0 |
 | 19 | `GetPointer` | | Whose pointer the user sees in the pixel mode (`std::video::PointerModes`: 0 both, 1 the guest's, 2 the host's), the machine's [`display.cursor`](#vm-config/the-settings). With 2, a program doesn't draw a pointer of its own (Blaze). Anyone; `std::video::pointer_mode(fd)`. Since kernel 0.16.1 |
+| 20 | `PassSystemKeys` | 1 or 0 | Ctrl+F1 and Ctrl+F2 come to the caller as ordinary keys while it's the foreground process, instead of [suspending or ending it](#os-jobs/the-system-keys) (0: the kernel's again). Only the foreground process (`NotPermitted`). Blaze asks for it, and passes them to the focused window. `std::video::pass_system_keys(fd, pass)`. Since kernel 0.16.2 |
 
 ## Pixels
 
@@ -7753,6 +7757,7 @@ while (running) {
 | `/bin/wingsh` | The [shell](#os-shell): pipelines, `&&` and `\|\|`, aliases, jobs, `*.txt`, `$(...)`, and a [language](#os-wingsh) for scripts |
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, owner, group, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/man` | The manual's pages, which each package brings: `man ls`, `man cp -r` (there), `man -k copy`, and `man` alone a browser with a search. [man](#os-list/man) |
+| `/bin/open` | Opens files with what fits them, as `/etc/filetypes` says: `open notes.txt` is Phoenix Neo in Blaze, phoenix on the text screen. `-t` says what a file is. [open](#os-list/open-and-the-file-types) |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
 | `/bin/touch` | Makes empty files: `touch <file>...`. A file or directory that's there already only gets the current date |
@@ -7786,7 +7791,7 @@ while (running) {
 | `/bin/gfxdemo` | The [pixel mode](#lib-gfx): shapes, sprites with alpha (a batch) and text by the GPU, a plasma by the CPU (a thread on each core, up to 8), painting with the mouse. Keys 1 to 4 (or Tab) for the pages, Esc to end. Not on a new system: `arc -i gfxdemo` |
 | `/bin/compbench` | What a graphical desktop's frames would cost on this machine: one process plays the compositor (a wallpaper, six windows with shadows and title bars, a terminal's text, a cursor, all drawn by the [GPU](#lib-gfx)) and prints the milliseconds a frame (the CPU's list, the GPU, the whole frame, at the screen rate too), then the cycles of a system call, a pipe's message and a CPU copy of a window, and the GPU's commands one at a time. `-s`: 640 x 480; `-o <file>`; `-f <frames>`. Not on a new system: `sudo arc -i compbench` |
 | `/bin/blaze` | The [desktop](#lib-blaze): the compositor and the window manager, with a top bar (menus, a tray, the clock), a dock and a search for apps, for programs with windows. `-e <program> [args] ;` starts programs in it, `-s WxH` the screen's size, `-t <theme>` a theme; Ctrl+Alt+Backspace ends it. Not on a new system: `sudo arc -i blaze` |
-| `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text ([libterm](#lib-term)). `-e <program> [args]`, `-s <columns>x<rows>` |
+| `/bin/terminal` | The [terminal](#lib-blaze/the-terminal) on Blaze: shells in tabs and windows (Ctrl+Shift+T, Ctrl+Shift+N), resizable, with a history and smooth text ([libterm](#lib-term)). `-e <program> [args]`, `-s <columns>x<rows>`, `-d <folder>` (where the first tab starts) |
 | `/bin/blazedemo` | A [Blaze](#lib-blaze) program: windows (`-n` 1 to 4, `-t` a title, `-s WxH`) with a button, a line to type in, a ball that moves a frame at a time and the frames a second, the pointer, the window's size and focus; menus in the top bar (Ctrl+N a new window), an item in the tray. Esc closes a window |
 | `/bin/midimon` | Shows what a MIDI keyboard on the [serial port](#vm-serial) plays, as it's played |
 | `/bin/dsc` | The DScript compiler: the host's, with DragonOS's files. Not on a new system: `arc -i dsc`. [dsc](#os-list/dsc) |
@@ -8252,6 +8257,7 @@ man -p ls > ls.txt      just printed (also when the output isn't the terminal)
 man -k password         the pages, entries and headings with these words
 man -l [-s programs]    every page (of a section)
 man -w ls               where its file is
+man ./notes.man         a page's file, installed or not (a name with a /, or one ending in .man)
 man                     the browser
 ```
 
@@ -8266,6 +8272,31 @@ A page has a name, one of six sections (`programs`, `language`, `library`, `syst
 **The kernel** brings the system's pages (the package `kernel`, in `/share/man/kernel`): `man dragonos` for the overview, then the boot, processes, the scheduler, threads, memory, faults and panics, files and mounts, pipes, the devices and `/dev/tty`, the foreground and the system keys, permissions, the dynamic linker, the shared folder and the machine. Every system call is an entry of its own (`man Spawn`, `man FutexWait`), with its number, arguments, result, errors and who may make it, on the pages `calls-processes`, `calls-files`, `calls-devices`, `calls-threads`, `calls-system` and `calls-disks` (`man syscalls` lists them all). The files' formats are there too: `/etc`, `drx-format`, `drl-format`, `dlib-format`, `dfs` and `dpt-format`.
 
 The pages are in `/share/man/<package>`: a `.man` file for each, and the `index` that man reads. `man man` has all of man's keys and options, and `man man-format` how a page is written: a header, then a text a little like Markdown, with synopses, options and entries that man shows in colors and links. [Making a repository](#arc-make/man-pages) says how a package brings them.
+
+## open and the file types
+
+`open` opens files with the program that fits them. In Blaze that's a window of its own, which Blaze starts (its `Launch` request: the program is Blaze's child, as from the dock, in the folder `open` was in), and `open` ends at once; on the text screen, or for a type with only a text program, it runs in the terminal `open` was typed in, until it ends (started without a terminal, as a file manager would, in a new terminal window):
+
+```text
+open notes.txt          Phoenix Neo in Blaze, phoenix on the text screen
+open .                  a folder: a terminal there
+open page.man           man, in a terminal
+open -t /bin/ls         /bin/ls: Program (program), and what would open it
+open -x notes.txt       the text program, here, also in Blaze
+```
+
+What opens what is `/etc/filetypes` (the `open` package brings it, and arc keeps it once changed): a block for each kind of file.
+
+```text
+type: dscript
+name: DScript source
+ends: .ds .dsh
+icon: file-code
+blaze: phoenix-neo
+text: phoenix
+```
+
+`ends` are the ends of the names (in any case; the longest that fits counts) and `names` whole names; `blaze` is what opens it in Blaze and `text` what opens it in a terminal, a program and its arguments, where `%f` is the file (else it comes last; `%f` alone: the file is a program). `icon` names `/share/icons/<icon>.qoi`, for the file manager to come. `folder`, `program`, `text` and `file` are known without ends: a directory, a DRX program, a file that looks like text, anything else. Your own types, `~/config/filetypes`, come first: a block there with the id of one in `/etc/filetypes` changes only what it says. Programs read them with [`std::filetypes`](#std-users/file-types). `man open`, `man filetypes`.
 
 ## dsc
 
@@ -9305,6 +9336,7 @@ Lines of `name: value`, in blocks with empty lines between them. The first block
 - `serial` goes up by one with each change. Whoever has seen number 12 shouldn't accept 11 anymore: that's an old index, even though its signature is good.
 - The versions of a package are sorted, the newest last.
 - A reader skips fields and kinds it doesn't know.
+- arc reads only the newest version of each package, kind and arch at first: a first look at each block gets its name, kind, arch, version and `provides`, and the others are read when something needs them (an older version asked for, one that fits where the newest doesn't, a library's older interface, `arc -H`). An index has every version ever published, and most are never needed (arc 0.8.1).
 
 ## Libraries and their ABI
 
@@ -10640,6 +10672,7 @@ if (std::fs::list_dir("/bin", entries) >= 0) {
 | `set_last_write_time(path, seconds)` | The date, in Unix time. `std::time::unix_time()` is now |
 | `set_attributes(path, permissions, seconds)` | Both at once |
 | `get_cwd(out)`, `set_cwd(path)` | The working directory, which relative paths start from |
+| `process_cwd(pid, out)` | Another process's working directory: its user's, or any for root (`NotPermitted`). Kernel 0.16.2, libstd 0.17.1 |
 | `stat_fs(path, info)` | Size and free space of the file system |
 
 ## Saving a file safely
@@ -11054,6 +11087,30 @@ if (std::users::check_password("dragon", password) == std::Ok)   // (root only: 
 | `read_login_config(out)` | `/etc/login.cfg` as a `LoginConfig`: `autologin`, `program`, and `program_for(user)` |
 
 `std::fs::set_owner(path, uid, gid)` changes who owns a file (root only), and `std::fs::SpecialPermissions` has `SetUid`, `SetGid` and `Sticky`.
+
+## File types
+
+`std::filetypes` (libstd 0.17.1) reads [`/etc/filetypes`](#os-list/open-and-the-file-types), with the user's `~/config/filetypes` first, and says what a file is and what opens it:
+
+```ds
+var types: std::Vector<std::filetypes::FileType>;
+std::filetypes::read(types);
+var at: i32 = std::filetypes::of(types, path);        // its place in types, or -1
+if (at >= 0) {
+    const ref t = types[cast<u32>(at)];                 // id, name, ends, names, icon, blaze, text
+    var program: std::String;
+    var args: std::Vector<std::String>;
+    if (std::filetypes::command(t.blaze, path, program, args))
+        std::spawn(program, args);                      // what open does in Blaze
+}
+```
+
+| | |
+|---|---|
+| `read(out)` | Every type: the user's, then the system's. A type in both is the user's, with what it doesn't say from the system's |
+| `of(types, path)` | A directory is `folder`; then a type with the file's whole name, then the longest end that fits, in any case; else `program` (a DRX program), `text` (it looks like text) or `file` |
+| `find(types, id)` | The type with that id |
+| `command(line, path, program, args)` | A type's `blaze` or `text` line as a program (a name without `/` is in `/bin`) and its arguments: `%f` is the file, else it comes last |
 </script>
 
 <script type="text/x-dsdoc" data-part="os" data-id="std-input" data-group="libstd" data-title="The keyboard and the mouse">
@@ -11107,7 +11164,7 @@ while (std::read_input(e) >= 0) {                           // keys and mouse, i
 
 ::: Good to know
 - Only the [foreground process](#os-jobs) gets keys. Others get `NotPermitted`.
-- Ctrl+F1 and Ctrl+F2 never arrive.
+- Ctrl+F1 and Ctrl+F2 never arrive, unless the program asked for them (`std::video::pass_system_keys`: [Blaze](#os-jobs/the-system-keys)).
 - Holding a key repeats `Pressed`.
 - The codes are listed with the [keyboard](#vm-keyboard).
 :::
@@ -12214,7 +12271,7 @@ if (e.kind == blaze::EventKinds.Menu)             // e.code: the item's id; e.tr
 
 A window's contents are [shared memory](#os-ipc): the program makes two buffers, gives blaze their descriptors over the channel, draws a frame in one with the GPU and commits it; blaze maps them read-only and copies the committed one to the screen with the GPU. When a newer one is shown the older is the program's again (`Release`), so the program draws in one while blaze shows the other, and never more frames than the screen shows. The size is blaze's to say (`Configure`): while a window is resized, the program draws each size the pointer comes to, a frame at a time, and blaze shows the last one it has until the new one comes.
 
-The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`; the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`. `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
+The messages are records of whole words: `kind << 16 | words`, then the fields; texts as their length, then their bytes. The requests are `Hello` (the protocol's version, 2, the pid, the program's name and its app id), `CreateWindow`, `DestroyWindow`, `SetTitle`, `AddBuffer` (with a descriptor), `RemoveBuffer`, `Commit` (with the changed rectangles), `SetState`, `MenuClear`, `MenuAdd`, `MenuItem`, `MenuShow` (a window's or a tray item's menus, written again whole), `TrayAdd`, `TrayRemove`, `Launch` (blaze starts a program as its own child, as from the dock: `Connection::launch(program, args, folder)`, since libblaze 0.2.2 and blaze 0.4.1; only for blaze's user); the events `Welcome`, `Configure`, `Release`, `FrameDone`, `Focus`, `Key`, `Mouse`, `Enter`, `Leave`, `Close`, `Error` (blaze's answer to a request it refuses: the record's kind and an error code), `Menu`, `TrayClick`, `Launched` (the pid, or an error). `blaze::Message`, `Record` and `Reader` write and read them; `man blaze-protocol` has every field.
 
 A program that ends without a word loses its windows; blaze goes on. One that sends what blaze refuses gets an `Error` and stays connected.
 
@@ -12224,7 +12281,7 @@ A program that ends without a word loses its windows; blaze goes on. One that se
 
 | | |
 |---|---|
-| Ctrl+Shift+T, Ctrl+Shift+N, Ctrl+Shift+W | a new tab, a new window, the tab closed (what runs in it ends) |
+| Ctrl+Shift+T, Ctrl+Shift+N, Ctrl+Shift+W | a new tab (in the folder where the shell of the tab you see is: the kernel's `ProcessCwd`), a new window, the tab closed (what runs in it ends) |
 | Ctrl+Tab, Ctrl+Shift+Tab | the next tab, the one before; with two tabs or more, a bar shows them (a click, the close button or the middle button, +) |
 | Ctrl++, Ctrl+-, Ctrl+0 | the text bigger, smaller (Hack 15, 13, 11), the usual size: the window keeps its size, the console gets more or fewer characters |
 | Shift+PageUp, Shift+PageDown, Shift+Home, Shift+End, the wheel | the history: the last 1000 rows that went off the top. Typing goes back to the end |

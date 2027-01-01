@@ -62,12 +62,13 @@ Alt+Space, or the magnifier in the bar: a line in the middle of the screen, and 
 | an edge or a corner, dragged | resizes it (if the program allows it): the program draws each new size |
 | the red button | asks the program to close the window |
 | the yellow button | minimizes it (Alt+Tab or the dock bring it back) |
-| the green button | maximizes it to the screen below the bar (above the dock when the dock never hides), or back |
+| the green button | maximizes it to the screen below the bar (above the dock when the dock never hides), or back; gray when the window can't be resized, there and in the top bar |
 | a click on the desktop | no window is focused (the bar has the logo then) |
 | Alt+Tab | the next window on top, a minimized one too |
 | Alt+F4 | asks the focused window to close |
 | Alt+Space | the search |
 | Ctrl+Alt+Backspace | blaze ends |
+| Ctrl+F1, Ctrl+F2 | go to the focused window, as other keys ([[std::video::pass_system_keys]]): in a [[terminal]] they stop and end the program in front, as on the text screen. Blaze itself isn't ended by them |
 
 The buttons are on the left; they show their signs while the pointer is over them, and are gray on a window that isn't focused.
 

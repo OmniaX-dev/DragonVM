@@ -56,11 +56,14 @@ namespace input {
 
 	inline sub kind_of(var event: u32) -> u32 { return (event >> 27) & 7; }
 
-	// A system key's event: noted (a press with Ctrl: its action), and kept from the processes.
+	// A system key's event: noted (a press with Ctrl: its action), and kept from the processes. Not while
+	// the foreground process asked for them as keys (PassSystemKeys: Blaze, which passes them on).
 	sub system_key(var e: u32) -> bool {
 		var code: u32 = e & 0xFFFF;
 		var kind: u32 = kind_of(e);
 		if (code != std::SystemKeys.Suspend and code != std::SystemKeys.Terminate)
+			return false;
+		if (video::g_system_keys_pid != 0 and video::g_system_keys_pid == video::foreground() and g_held == 0)
 			return false;
 		var bit: u32 = 1u << (code - std::SystemKeys.Suspend);
 		if (kind == dr::KeyboardEventKinds.Released) {

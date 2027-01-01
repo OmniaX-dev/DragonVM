@@ -70,6 +70,7 @@ drl-format                  (files) The DRL format: a shared library, with its t
 drx-format                  (files) The DRX program formats: DRX1 (static) and DRX2 (with shared libraries)
 lumen-files                 (files) lumen's language files (.lang) and color schemes (.colors)
 man-format                  (files) How a man page is written: the .man format
+filetypes                   (files) /etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
 terminal-config             (files) The terminal's settings: terminal.cfg (a new window's size)
 man: no page for nothere (man -k looks for words)
 1
@@ -145,4 +146,33 @@ See also
     passwd, login, sudo, id, chown
 
 every page is listed
+mine  (files)
+A page of my own
+--------------------------------------------------------------------------------
+
+Mine
+====
+
+    Only this.
+
+/home/test/mine.man
+mine.man: Manual page (man)
+  in Blaze:     /bin/terminal -e man /home/test/mine.man
+  in a terminal: /bin/man /home/test/mine.man
+/bin/ls: Program (program)
+  in Blaze:     /bin/terminal -e /bin/ls
+  in a terminal: /bin/ls
+/home/test: Folder (folder)
+  in Blaze:     /bin/terminal -d /home/test
+/etc/passwd: Settings (settings)
+  in Blaze:     /bin/phoenix-neo /etc/passwd
+  in a terminal: /bin/phoenix /etc/passwd
+/home/test/shell.w: wingsh script (script)
+  in Blaze:     /bin/phoenix-neo /home/test/shell.w
+  in a terminal: /bin/phoenix /home/test/shell.w
+open: nothere: it isn't there
+1
+mine.man: My pages (man)
+  in Blaze:     /bin/terminal -e man /home/test/mine.man
+  in a terminal: /bin/cat /home/test/mine.man -
 done

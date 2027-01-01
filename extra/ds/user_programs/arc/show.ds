@@ -132,6 +132,8 @@ sub search(var words: const ref std::Vector<std::String>) {
 sub show_history(var names: const ref std::Vector<std::String>) {
 	if (not update_indexes())
 		return;
+	for (const ref name in names)
+		read_older_of(name);
 	var first: bool = true;
 	for (const ref name in names) {
 		var versions: std::Vector<Version>;

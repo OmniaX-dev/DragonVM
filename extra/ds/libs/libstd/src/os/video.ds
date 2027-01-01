@@ -79,6 +79,11 @@ namespace std::video {
 	inline sub get_draw_error(var fd: i32, var out: ref DrawError) -> i32 { return std::fs::ioctl(fd, Commands.GetDrawError, cast<u32>(&out)); }
 	// Whose pointer the user sees in the pixel mode (PointerModes, the machine file's display.cursor):
 	// a program that draws a pointer of its own doesn't when it's Host. Both before kernel 0.16.1.
+	// The system keys (Ctrl+F1 suspends the foreground process, Ctrl+F2 ends it) as ordinary keys for this
+	// process while it is the foreground one: a compositor (Blaze) that passes them on to its windows, a
+	// terminal's programs getting them from its console. Only the foreground process may ask (NotPermitted);
+	// kernel 0.16.2 (before: InvalidArgument).
+	inline sub pass_system_keys(var fd: i32, var pass: bool) -> i32 { return std::fs::ioctl(fd, Commands.PassSystemKeys, pass ? 1 : 0); }
 	sub pointer_mode(var fd: i32) -> u32 {
 		var r: i32 = std::fs::ioctl(fd, Commands.GetPointer);
 		return r < 0 ? PointerModes.Both : cast<u32>(r);

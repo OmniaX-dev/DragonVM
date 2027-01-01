@@ -80,6 +80,7 @@ struct Win {
 	var min_h: i32 = 32;
 	var state: u32 = 0;					// blaze::WindowStates
 	var saved: Rect;					// before it was maximized
+	var unminimized: u32 = 0;			// its state before it was minimized (what it comes back to)
 	var mapped: bool = false;			// it has presented once
 	var memory: std::ipc::SharedMemory[blaze::BufferSlots];
 	var surface: gfx::Surface[blaze::BufferSlots];

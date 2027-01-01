@@ -1,0 +1,219 @@
+// The kinds of files (/etc/filetypes, and the user's ~/config/filetypes first): how one is known, its
+// icon, and what opens it, in Blaze and in a terminal. open uses them; a file manager shows the icons.
+//
+//     type: dscript                   (its id: a block starts with it)
+//     name: DScript source            (what it is, for people)
+//     ends: .ds .dsh                  (the file names' ends, in any case)
+//     names: Makefile                 (whole file names)
+//     icon: file-code                 (/share/icons/file-code.qoi)
+//     blaze: phoenix-neo %f           (what opens it in Blaze: %f is the file, else it comes last)
+//     text: phoenix %f                (what opens it in a terminal, or on the text screen)
+//
+// folder, program, text and file are known without a name: a directory, a DRX program, a file that
+// looks like text, anything else.
+namespace std::filetypes {
+	const SystemFile: string = "/etc/filetypes";
+	const UserFile: string = "/config/filetypes";		// in $HOME
+	const Folder: string = "folder";
+	const Program: string = "program";
+	const Text: string = "text";
+	const File: string = "file";
+
+	struct FileType {
+		var id: std::String;
+		var name: std::String;
+		var ends: std::Vector<std::String>;		// in lower case, with their '.'
+		var names: std::Vector<std::String>;
+		var icon: std::String;
+		var blaze: std::String;
+		var text: std::String;
+	};
+
+	namespace __internal {
+		// The words of text, separated by spaces, into out (after what it has).
+		sub add_words(var text: const ref std::String, var out: ref std::Vector<std::String>) {
+			var at: u32 = 0;
+			while (at < text.len()) {
+				while (at < text.len() and (text[at] == ' ' or text[at] == '\t'))
+					at++;
+				var start: u32 = at;
+				while (at < text.len() and text[at] != ' ' and text[at] != '\t')
+					at++;
+				if (at > start) {
+					out.push("");
+					out.back().addBytes(text.c_str() + start, at - start);
+				}
+			}
+		}
+		// A file's types, after those in out. A type whose id is there already gets only what it doesn't
+		// say yet (the user's file is read first: what it says counts). No file: Ok.
+		sub read_file(var path: const ref std::String, var out: ref std::Vector<FileType>) -> i32 {
+			var lines: std::Vector<std::String>;
+			var r: i32 = std::fs::read_lines(path, lines);
+			if (r == std::FsErrors.NotFound)
+				return std::Ok;
+			if (r < 0)
+				return r;
+			var current: i32 = -1;				// the type being read (-1: none)
+			var fill: bool = false;				// it was there already: only what it doesn't have
+			for (const ref line in lines) {
+				var colon: i32 = line.indexOf(':');
+				if (line.empty() or line[0] == '#' or colon <= 0)
+					continue;
+				var key: std::String = line.new_substr(0, colon);
+				key.trim();
+				var value: std::String = line.new_substr(cast<u32>(colon) + 1);
+				value.trim();
+				if (key == "type") {
+					current = -1;
+					if (value.empty())
+						continue;
+					current = find(out, value);
+					fill = current >= 0;
+					if (current < 0) {
+						out.push(FileType.new());
+						out.back().id = value;
+						current = cast<i32>(out.size() - 1);
+					}
+					continue;
+				}
+				if (current < 0)
+					continue;
+				ref t = out[cast<u32>(current)];
+				if (key == "name") { if (not fill or t.name.empty()) t.name = value; }
+				else if (key == "ends") {
+					if (fill and not t.ends.empty())
+						continue;
+					add_words(value, t.ends);
+					for (var i: u32 = 0; i < t.ends.size(); i++)
+						t.ends[i].toLower();
+				}
+				else if (key == "names") { if (not fill or t.names.empty()) add_words(value, t.names); }
+				else if (key == "icon") { if (not fill or t.icon.empty()) t.icon = value; }
+				else if (key == "blaze") { if (not fill or t.blaze.empty()) t.blaze = value; }
+				else if (key == "text") { if (not fill or t.text.empty()) t.text = value; }
+			}
+			return std::Ok;
+		}
+		// Does the start of the file look like text (no 0, few control characters)? And is it a DRX program
+		// (DRX1, or DRX2: one that loads libraries)?
+		sub sniff(var path: const ref std::String, var program: ref bool) -> bool {
+			program = false;
+			var fd: i32 = std::fs::open(path, std::fs::OpenMode.Read);
+			if (fd < 0)
+				return false;
+			var buffer: u8[512];
+			var n: i32 = std::fs::read(fd, &buffer[0], sizeof(buffer));
+			std::fs::close(fd);
+			if (n < 0)
+				return false;
+			if (n >= 4 and buffer[0] == 'D' and buffer[1] == 'R' and buffer[2] == 'X' and buffer[3] >= '1' and buffer[3] <= '9') {
+				program = true;
+				return false;
+			}
+			var odd: u32 = 0;
+			for (var i: u32 = 0; i < cast<u32>(n); i++) {
+				var c: u8 = buffer[i];
+				if (c == 0)
+					return false;
+				if (c < 32 and c != '\n' and c != '\r' and c != '\t' and c != 27)
+					odd++;
+			}
+			return odd * 20 <= cast<u32>(n);	// (at most one in twenty)
+		}
+	}
+
+	// Every type: the user's (~/config/filetypes), then the system's (/etc/filetypes). A type in both is
+	// the user's, with what it doesn't say from the system's. Ok, or an error reading one of them.
+	sub read(var out: ref std::Vector<FileType>) -> i32 {
+		out.clear();
+		var home: std::String;
+		if (std::env::get("HOME", home) and not home.empty()) {
+			home.add(UserFile);
+			var r: i32 = __internal::read_file(home, out);
+			if (r < 0)
+				return r;
+		}
+		var r: i32 = __internal::read_file(SystemFile, out);
+		for (ref t in out) {
+			if (t.name.empty())
+				t.name = t.id;
+		}
+		return r;
+	}
+	// The type with that id: its place in types, or -1.
+	sub find(var types: const ref std::Vector<FileType>, var id: const ref std::String) -> i32 {
+		for (var i: u32 = 0; i < types.size(); i++) {
+			if (types[i].id == id)
+				return cast<i32>(i);
+		}
+		return -1;
+	}
+	// What path is: its place in types, or -1 (none fits, and there is no "file"). A directory is folder;
+	// then a type with the file's name, then the longest end that fits; else program (a DRX program), text
+	// (it looks like text) or file.
+	sub of(var types: const ref std::Vector<FileType>, var path: const ref std::String) -> i32 {
+		if (std::fs::is_dir(path))
+			return find(types, Folder);
+		var slash: i32 = path.lastIndexOf('/');
+		var name: std::String = path.new_substr(cast<u32>(slash + 1));
+		var lower: std::String = name.new_toLower();
+		var best: i32 = -1;
+		var longest: u32 = 0;
+		for (var i: u32 = 0; i < types.size(); i++) {
+			const ref t = types[i];
+			for (const ref n in t.names) {
+				if (n == name)
+					return cast<i32>(i);
+			}
+			for (const ref e in t.ends) {
+				if (e.len() > longest and e.len() < lower.len() and lower.endsWith(e.c_str())) {
+					best = cast<i32>(i);
+					longest = e.len();
+				}
+			}
+		}
+		if (best >= 0)
+			return best;
+		var program: bool = false;
+		var text: bool = __internal::sniff(path, program);
+		var found: i32 = -1;
+		if (program)
+			found = find(types, Program);
+		else if (text)
+			found = find(types, Text);
+		return found >= 0 ? found : find(types, File);
+	}
+	// A command of the file's type (its blaze or text line) for path: the program (a name without '/' is
+	// in /bin; "%f": path itself) and its arguments, a word "%f" replaced by path (else path is the last
+	// one). false: there is no command.
+	sub command(var line: const ref std::String, var path: const ref std::String, var program: ref std::String, var args: ref std::Vector<std::String>) -> bool {
+		program.clear();
+		args.clear();
+		var words: std::Vector<std::String>;
+		__internal::add_words(line, words);
+		if (words.empty())
+			return false;
+		program = words[0];
+		var placed: bool = false;
+		if (program == "%f") {
+			program = path;					// (a program: itself)
+			placed = true;
+		}
+		else if (program.indexOf('/') < 0) {
+			program = "/bin/";
+			program.add(words[0]);
+		}
+		for (var i: u32 = 1; i < words.size(); i++) {
+			if (words[i] == "%f") {
+				args.push(path);
+				placed = true;
+			}
+			else
+				args.push(words[i]);
+		}
+		if (not placed)
+			args.push(path);
+		return true;
+	}
+}

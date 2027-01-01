@@ -83,6 +83,20 @@ The next event for any of the program's windows into `out`, waiting `wait_ms` fo
 
 See [[blaze::Connection::next]].
 
+@ blaze::Connection::launch: The compositor starts a program
+
+```ds
+sub launch(var program: const ref std::String, var args: const ref std::Vector<std::String>, var folder: const ref std::String) -> i32
+```
+
+Blaze starts the program as its own child, as its dock does: it gets Blaze's environment, starts in `folder` (`""`: Blaze's), and the dock shows it starting until it connects. What a file manager (or [[open]]) opens a file with. `program` is a path (a name without `/` is in `/bin`); at most `MaxLaunchArgs` arguments, each text at most `MaxLaunchText` bytes. It waits for the answer; the events that come meanwhile wait for `next()`. The pid, or an error: `NotSupported` (a Blaze before 0.4.1), `TooLong`, `NotPermitted` (the program isn't Blaze's user's), or spawn's (`NotFound`). Since libblaze 0.2.2.
+
+```ds
+var args: std::Vector<std::String>;
+args.push("/home/dragon/notes.txt");
+var pid: i32 = app.launch("phoenix-neo", args, "/home/dragon");
+```
+
 @ blaze::Connection::fd: Its channel's fd
 
 ```ds

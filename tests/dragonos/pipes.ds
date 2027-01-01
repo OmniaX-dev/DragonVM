@@ -65,6 +65,14 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		return 0;
 	}
 
+	// Another process's working directory (kernel 0.16.2): its own, init's (root's: not ours), none
+	var here: std::String;
+	var seen: std::String;
+	std::fs::get_cwd(here);
+	check(std::fs::process_cwd(cast<u32>(std::get_pid()), seen) == cast<i32>(here.len()) and seen == here, "process_cwd: our own");
+	check(std::fs::process_cwd(1, seen) == std::ProcessErrors.NotPermitted, "process_cwd: init's is root's");
+	check(std::fs::process_cwd(60000, seen) == std::ProcessErrors.NoProcess, "process_cwd: no such process");
+
 	// 1. One process
 	var rd: i32 = -1;
 	var wr: i32 = -1;

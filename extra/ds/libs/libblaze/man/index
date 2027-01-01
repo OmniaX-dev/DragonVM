@@ -12,6 +12,8 @@ e	blaze::BufferSlots	blaze-protocol.man	blaze::BufferSlots	library	A window's bu
 e	blaze::MaxMenus	blaze-protocol.man	blaze::MaxMenus	library	A menu bar's menus, 8 at most
 e	blaze::MaxMenuItems	blaze-protocol.man	blaze::MaxMenuItems	library	A menu's items, 24 at most
 e	blaze::MaxTrayItems	blaze-protocol.man	blaze::MaxTrayItems	library	A client's tray items, 4 at most
+e	blaze::MaxLaunchText	blaze-protocol.man	blaze::MaxLaunchText	library	A Launch's texts, 255 bytes at most
+e	blaze::MaxLaunchArgs	blaze-protocol.man	blaze::MaxLaunchArgs	library	A Launch's arguments, 16 at most
 e	blaze::Message	blaze-protocol.man	blaze::Message	library	A channel message being written
 e	blaze::Message::begin	blaze-protocol.man	blaze::Message::begin	library	A record of a kind
 e	blaze::Message::word	blaze-protocol.man	blaze::Message::word	library	A word of the record
@@ -41,6 +43,7 @@ e	blaze::Connection::close	libblaze.man	blaze::Connection::close	library	The con
 e	blaze::Connection::connected	libblaze.man	blaze::Connection::connected	library	Whether it is connected
 e	blaze::Connection::next	libblaze.man	blaze::Connection::next	library	The next event
 e	blaze::Connection::flush	libblaze.man	blaze::Connection::flush	library	The requests sent
+e	blaze::Connection::launch	libblaze.man	blaze::Connection::launch	library	The compositor starts a program
 e	blaze::Connection::fd	libblaze.man	blaze::Connection::fd	library	Its channel's fd
 e	blaze::Connection::pending	libblaze.man	blaze::Connection::pending	library	Whether events wait in it
 e	blaze::Connection::screen_width	libblaze.man	blaze::Connection::screen_width	library	The screen's size

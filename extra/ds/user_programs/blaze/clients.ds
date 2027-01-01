@@ -76,6 +76,10 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 		return;
 	}
 	var id: u32 = rec.word(0);
+	if (kind == blaze::Requests.Launch) {
+		launch_request(c, rec);
+		return;
+	}
 	if (kind == blaze::Requests.CreateWindow) {
 		create_window(c, rec);
 		return;
@@ -122,6 +126,43 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 		set_state(i, rec.word(1));
 	else
 		error(c, kind, id, std::SystemErrors.InvalidArgument);
+}
+
+// Launch: a client has blaze start a program as its child, as the dock does (open, a file manager). Only a
+// client of blaze's own user (its real uid), or root's: blaze runs what it starts as itself. The answer is
+// Launched, with the pid or an error.
+sub launch_request(var c: ref Client, var rec: const ref blaze::Record) {
+	var id: u32 = rec.word(0);
+	var at: u32 = 1;
+	var path: std::String = rec.text(at, blaze::MaxLaunchText);
+	at = rec.after_text(at);
+	var folder: std::String = rec.text(at, blaze::MaxLaunchText);
+	at = rec.after_text(at);
+	var count: u32 = rec.word(at++);
+	var args: std::Vector<std::String>;
+	for (var i: u32 = 0; i < count and i < blaze::MaxLaunchArgs and at < rec.count; i++) {
+		args.push(rec.text(at, blaze::MaxLaunchText));
+		at = rec.after_text(at);
+	}
+	var r: i32 = 0;
+	var ids: std::Ids;
+	if (c.pid <= 0 or std::users::process_ids(cast<u32>(c.pid), ids) != std::Ok or (ids.uid != std::users::uid() and ids.uid != 0))
+		r = std::ProcessErrors.NotPermitted;
+	else if (path.empty() or count > blaze::MaxLaunchArgs)
+		r = std::SystemErrors.InvalidArgument;
+	else {
+		if (path.indexOf('/') < 0) {
+			var bin: std::String = "/bin/";
+			bin.add(path);
+			path = bin;
+		}
+		// (the dock shows it starting as the app of its file's name, as libblaze's connect names it)
+		var slash: i32 = path.lastIndexOf('/');
+		var app: std::String = path.new_substr(cast<u32>(slash + 1));
+		r = run_program(path, args, folder, app);
+	}
+	if (c.out.room(3))
+		c.out.begin(blaze::Events.Launched).word(id).word(cast<u32>(r)).end();
 }
 
 sub create_window(var c: ref Client, var rec: const ref blaze::Record) {

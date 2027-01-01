@@ -18,3 +18,4 @@
 #include(os/host.ds)
 #include(os/users.ds)
 #include(os/ipc.ds)
+#include(os/filetypes.ds)

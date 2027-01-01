@@ -380,7 +380,9 @@ namespace std::video {
 		WaitDraw = 0x10,					// arg: a fence (0: the caller's last list): waits until the GPU has done it
 		WaitVSync = 0x11,					// waits for the next screen redraw (any fd)
 		GetDrawError = 0x12,				// arg: DrawError*: the last error WaitDraw returned, the GPU's own words (any fd)
-		GetPointer = 0x13					// whose pointer the user sees in the pixel mode: PointerModes (any fd; kernel 0.16.1)
+		GetPointer = 0x13,					// whose pointer the user sees in the pixel mode: PointerModes (any fd; kernel 0.16.1)
+		PassSystemKeys = 0x14				// arg: 1 or 0: the machine's Ctrl+F1 and Ctrl+F2 come to the caller as keys while it is
+											// the foreground process, instead of acting (any fd; only the foreground process; kernel 0.16.2)
 	};
 	// GetPointer: the machine's display.cursor. Host: the host's pointer only, so a program in the pixel
 	// mode (Blaze) doesn't draw one of its own; Guest: the host's is hidden over the screen.

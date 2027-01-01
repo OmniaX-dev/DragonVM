@@ -1,0 +1,103 @@
+name: std::filetypes
+section: library
+summary: The kinds of files (/etc/filetypes): what a file is, its icon, and what opens it in Blaze and in a terminal
+aliases: FileType
+see: filetypes, open, std::fs, blaze-apps
+---
+
+# The types
+
+[[filetypes]] (`/etc/filetypes`, and the user's `~/config/filetypes` first) lists the kinds of files: how one is known (the end of its name, or its whole name), its icon, and the commands that open it. [[open]] opens files with them; a file manager shows their icons and names.
+
+```ds
+var types: std::Vector<std::filetypes::FileType>;
+std::filetypes::read(types);
+var at: i32 = std::filetypes::of(types, "/home/dragon/notes.txt");
+if (at >= 0)
+    std::out.println(types[cast<u32>(at)].name);        // Text
+```
+
+@ std::filetypes::FileType: A kind of file
+
+```ds
+struct FileType {
+    var id: std::String;                    // type: text, dscript, folder...
+    var name: std::String;                  // name: for people ("DScript source"); the id when there's none
+    var ends: std::Vector<std::String>;     // ends: ".ds", ".dsh" (in lower case)
+    var names: std::Vector<std::String>;    // names: whole file names ("cmdline")
+    var icon: std::String;                  // icon: /share/icons/<icon>.qoi
+    var blaze: std::String;                 // blaze: what opens it in Blaze ("phoenix-neo %f")
+    var text: std::String;                  // text: what opens it in a terminal ("phoenix")
+};
+```
+
+What [[filetypes]]' block of the type says. [[std::filetypes::command]] makes a program and its arguments of `blaze` or `text`.
+
+@ std::filetypes::read: Every type
+
+```ds
+sub read(var out: ref std::Vector<FileType>) -> i32
+```
+
+The user's types (`$HOME/config/filetypes`), then the system's (`/etc/filetypes`). A type in both is the user's, with what it doesn't say taken from the system's: a block with only `type: man` and `text: cat` changes what opens a page, and its ends stay. `Ok` also without the files (then `out` has fewer, or none); an error reading one of them.
+
+@ std::filetypes::of: What a file is
+
+```ds
+sub of(var types: const ref std::Vector<FileType>, var path: const ref std::String) -> i32
+sub find(var types: const ref std::Vector<FileType>, var id: const ref std::String) -> i32
+```
+
+`of`: the type of the file at `path`, its place in `types`, or -1. A directory is `folder`; then the type with the file's whole name, then the one with the longest end that fits (in any case: `.tar.lz4` before `.lz4`); else `program` (a DRX program: it starts with `DRX1`, or `DRX2` when it loads libraries), `text` (its first 512 bytes have no 0, and at most one in twenty is another control character than a tab, a new line or Esc) or `file`, if they're there. `find`: the type with that id, or -1.
+
+@ std::filetypes::find: The type with an id
+
+See [[std::filetypes::of]].
+
+@ std::filetypes::command: What opens a file, as a program and its arguments
+
+```ds
+sub command(var line: const ref std::String, var path: const ref std::String, var program: ref std::String, var args: ref std::Vector<std::String>) -> bool
+```
+
+A type's `blaze` or `text` line for the file at `path`: the program (a name without `/` is in `/bin`; `%f` alone: the file itself, a program) and its arguments, each word `%f` replaced by `path`; without one, `path` is the last argument. `false`: the line is empty. Ready for [[std::spawn]]:
+
+```ds
+var program: std::String;
+var args: std::Vector<std::String>;
+if (std::filetypes::command(type.blaze, path, program, args))
+    std::spawn(program, args);
+```
+
+@ std::filetypes::SystemFile: Where the types are
+
+```ds
+const SystemFile: string = "/etc/filetypes";
+const UserFile: string = "/config/filetypes";       // after $HOME
+const Folder: string = "folder";
+const Program: string = "program";
+const Text: string = "text";
+const File: string = "file";
+```
+
+The two files [[std::filetypes::read]] reads, and the ids of the types that are known without an end ([[std::filetypes::of]]).
+
+@ std::filetypes::UserFile: The user's types
+
+See [[std::filetypes::SystemFile]].
+
+@ std::filetypes::Folder: The type of a directory
+
+See [[std::filetypes::SystemFile]].
+
+@ std::filetypes::Program: The type of a DRX program
+
+See [[std::filetypes::SystemFile]].
+
+@ std::filetypes::Text: The type of a file that looks like text
+
+See [[std::filetypes::SystemFile]].
+
+@ std::filetypes::File: The type of any other file
+
+See [[std::filetypes::SystemFile]].

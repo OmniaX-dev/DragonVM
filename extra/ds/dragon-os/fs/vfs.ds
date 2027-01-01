@@ -186,6 +186,29 @@ namespace vfs {
 		return cast<i32>(n);
 	}
 
+	// ProcessCwd(pid, out: u8*, capacity) -> its length: another process's working directory, as GetCwd (a
+	// terminal's new tab starts where its shell is). Its user's (real or effective), or root's: NotPermitted
+	// otherwise; NoProcess: there is none. Kernel 0.16.2.
+	sub sys_process_cwd(var pid: u32, var out: u32, var capacity: u32) -> i32 {
+		var p: proc::Process* = proc::find_process(pid);
+		if (p == null or p->state == proc::ProcessState.Zombie)
+			return std::ProcessErrors.NoProcess;
+		var me: dr::dfs::Access* = &proc::g_current->access;
+		if (me->uid != 0 and me->uid != p->ruid and me->uid != p->access.uid)
+			return std::ProcessErrors.NotPermitted;
+		var cwd: u8* = &p->cwd[0];
+		var n: u32 = cwd[0] == 0 ? 1 : std::strlen(cwd);
+		if (capacity < n + 1)
+			return std::SystemErrors.TooLong;
+		if (not proc::user_writable(&proc::g_current->as, out, n + 1))
+			return std::SystemErrors.BadAddress;
+		if (cwd[0] == 0)
+			std::memcpy(cast<void*>(out), "/", 2);
+		else
+			std::memcpy(cast<void*>(out), cwd, n + 1);
+		return cast<i32>(n);
+	}
+
 	// SetCwd(path) -> 0: the working directory (an existing directory; relative: from the old one).
 	sub sys_set_cwd(var path: u32) -> i32 {
 		var r: i32 = copy_path(path);

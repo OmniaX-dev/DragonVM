@@ -183,12 +183,13 @@ sub draw_window(var i: i32) {
 		for (var b: i32 = 0; b < 3; b++) {
 			var br: Rect = win.button(b);
 			var color: u32 = g_theme.button_inactive;
-			if (focused or hover)
+			var disabled: bool = b == 2 and not win.resizable();		// (a zoom it can't do: gray, as on the bar)
+			if ((focused or hover) and not disabled)
 				color = b == 0 ? g_theme.close_color : (b == 1 ? g_theme.minimize_color : g_theme.zoom_color);
-			if (g_pressed_button == b and g_pressed_window == win.serial and not g_pressed_bar)
+			if (g_pressed_button == b and g_pressed_window == win.serial and not g_pressed_bar and not disabled)
 				color = darker(color);
 			g_painter.fill_ellipse(br.x, br.y, br.w, br.h, color);
-			if (hover)
+			if (hover and not disabled)
 				draw_mark(b, br);
 		}
 		// The title, in the middle (cut to what fits between the buttons and the edge).

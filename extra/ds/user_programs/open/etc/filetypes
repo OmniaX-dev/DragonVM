@@ -1,0 +1,102 @@
+# The kinds of files: how each is known, its icon, and what opens it (man filetypes). open uses them,
+# and so will a file manager. ~/config/filetypes has your own, read first: a type there with the id of one
+# here changes only what it says.
+#
+#   type:  its id, which starts its block
+#   name:  what it is, for people
+#   ends:  the ends of the files' names (in any case); the longest that fits counts
+#   names: whole file names
+#   icon:  /share/icons/<icon>.qoi
+#   blaze: what opens it in Blaze (%f: the file; without one, the file comes last)
+#   text:  what opens it in a terminal, or on the text screen
+#
+# folder, program, text and file need no ends: a directory, a DRX program, a file that looks like text
+# (and has no type of its own), anything else.
+
+type: folder
+name: Folder
+icon: folder
+blaze: terminal -d %f
+
+type: program
+name: Program
+ends: .drx
+icon: file-program
+blaze: terminal -e %f
+text: %f
+
+type: dscript
+name: DScript source
+ends: .ds .dsh
+icon: file-code
+blaze: phoenix-neo
+text: phoenix
+
+type: script
+name: wingsh script
+ends: .w .sh
+icon: file-script
+blaze: phoenix-neo
+text: phoenix
+
+type: man
+name: Manual page
+ends: .man
+icon: file-man
+blaze: terminal -e man %f
+text: man
+
+type: settings
+name: Settings
+ends: .cfg .conf .app .ini .json
+names: cmdline passwd group sudoers filetypes repos
+icon: file-settings
+blaze: phoenix-neo
+text: phoenix
+
+type: text
+name: Text
+ends: .txt .md .log .csv
+icon: file-text
+blaze: phoenix-neo
+text: phoenix
+
+type: image
+name: Picture
+ends: .qoi .bmp .png
+icon: file-image
+
+type: font
+name: Font
+ends: .dft
+icon: file-font
+
+type: library
+name: Library
+ends: .dlib .drl
+icon: file-library
+
+type: package
+name: Arcane package
+ends: .arc
+icon: file-package
+
+type: archive
+name: Archive
+ends: .tar
+icon: file-archive
+text: tar -tvf
+
+type: disk
+name: Disk image
+ends: .drd
+icon: file-disk
+
+type: music
+name: MIDI music
+ends: .mid .midi
+icon: file-music
+
+type: file
+name: File
+icon: file

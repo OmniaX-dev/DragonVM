@@ -12,8 +12,6 @@ const BUILD: string = "/arc/build";
 const DSC: string = "/bin/dsc";
 
 var g_source: bool = false;					// --source: built from the source package
-var g_with: std::Vector<std::String>;		// --with a,b: these options on
-var g_without: std::Vector<std::String>;	// --without a,b: these off
 var g_dsc_checked: bool = false;
 
 // ---- Options ----
@@ -37,39 +35,6 @@ sub is_other_build(var p: const ref Package, var installed: const ref Package) -
 			return true;
 	}
 	return false;
-}
-// Each source package's options, and what it needs then: depends gets what building it needs, and the
-// optional packages of the options that are on. The options: as the package has them, then as the
-// installed build had them, then --with and --without, if it was asked for.
-sub prepare_sources() {
-	for (ref p in g_available) {
-		if (p.kind != Kinds.Source)
-			continue;
-		var installed: const Package* = find_installed(p.name);
-		p.options_on.clear();
-		for (const ref o in p.options) {
-			var on: bool = o.on;
-			if (installed != null and installed->built)
-				on = installed->options_on.contains(o.name);
-			if (was_requested(p.name) and g_with.contains(o.name))
-				on = true;
-			if (was_requested(p.name) and g_without.contains(o.name))
-				on = false;
-			if (on) {
-				var name: std::String = o.name;
-				p.options_on.push(name);
-			}
-		}
-		p.runtime = p.depends;
-		for (const ref d in p.build_depends)
-			p.depends.push(d);
-		for (const ref o in p.optionals) {
-			if (p.is_on(o.option)) {
-				p.depends.push(o.what);
-				p.runtime.push(o.what);
-			}
-		}
-	}
 }
 // Every name of --with and --without is an option of a package that was asked for. false: one isn't.
 sub check_option_names() -> bool {
@@ -530,9 +495,13 @@ sub get_source(var names: const ref std::Vector<std::String>) {
 		return;
 	}
 	var best: const Package* = null;
-	for (const ref p in g_available) {
-		if (p.kind == Kinds.Source and p.name == d.name and d.accepts(p.version) and (best == null or is_better(p, *best)))
-			best = &p;
+	for (var pass: u32 = 0; pass < 2 and best == null; pass++) {
+		if (pass == 1 and not read_older_of(d.name))
+			break;								// (an older version: only when the newest isn't the one)
+		for (const ref p in g_available) {
+			if (p.kind == Kinds.Source and p.name == d.name and d.accepts(p.version) and (best == null or is_better(p, *best)))
+				best = &p;
+		}
 	}
 	if (best == null) {
 		complain(d.text(), "there is no source package of it");
@@ -559,8 +528,14 @@ sub get_source(var names: const ref std::Vector<std::String>) {
 		}
 		archive.add(CACHE).add("/");
 	}
-	else
+	else {
+		r = std::fs::make_dirs(place);				// (a folder that isn't there yet: made, as the one in it)
+		if (r < 0 and r != std::FsErrors.Exists) {
+			complain(place, r);
+			return;
+		}
 		archive.add(place).add("/.");
+	}
 	archive.add(best->full_name()).add(".src.arc");
 	if (not get_archive(*best, archive))
 		return;
@@ -616,9 +591,13 @@ sub dev_folders(var p: const ref Package) -> std::Vector<std::String> {
 // The source package of name at that version, in each folder (what was there goes). false: it was said why.
 sub put_dev_sources(var name: const ref std::String, var version: const ref Version, var folders: const ref std::Vector<std::String>) -> bool {
 	var source: const Package* = null;
-	for (const ref p in g_available) {
-		if (p.kind == Kinds.Source and p.name == name and p.version.compare(version) == 0)
-			source = &p;
+	for (var pass: u32 = 0; pass < 2 and source == null; pass++) {
+		if (pass == 1 and not read_older_of(name))
+			break;								// (an older version: only when it isn't the newest)
+		for (const ref p in g_available) {
+			if (p.kind == Kinds.Source and p.name == name and p.version.compare(version) == 0)
+				source = &p;
+		}
 	}
 	if (source == null) {
 		var what: std::String = name;

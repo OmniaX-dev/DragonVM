@@ -140,8 +140,98 @@ sub fetch_index(var repository: const ref Repository, var signature: ref std::St
 	return std::CryptoErrors.BadSignature;
 }
 
-// The index's first lines, and its packages into g_available (number: the repository's). false: it isn't an
-// index that this arc can read.
+// What the first look at an index's block finds: enough to know whether it's the newest of its kind.
+struct Peeked {
+	var at: u32;						// where the block starts in the index
+	var name: u32;						// the name's place in the index, and its length
+	var name_length: u32;
+	var arch: u32;
+	var arch_length: u32;
+	var provides: u32;					// its libraries ("libstd 17, ...")
+	var provides_length: u32;
+	var kind: Kinds = Kinds.Other;
+	var version: Version;
+	var next: u32 = 0xFFFFFFFF;			// the next block with the same name (in the Peeked list)
+	var newest: bool = true;			// of its name, kind and arch, so far
+};
+// Where an older version is: read only when something needs it (read_older_of, read_older).
+struct Older {
+	var repository: u32;
+	var at: u32;
+	var version: Version;
+	var kind: Kinds;
+	var provides: u32;					// in the index, as Peeked
+	var provides_length: u32;
+	var next: u32 = NO_OLDER;			// another one with the same name
+	var read: bool = false;				// it's in g_available now
+};
+const NO_OLDER: u32 = 0xFFFFFFFF;
+var g_indexes: std::Vector<std::String>;	// each repository's index, by its number (g_older points into them)
+var g_older: std::Vector<Older>;
+var g_older_first: std::HashMap<std::String, u32>;	// a name's first in g_older
+
+// The block at text[at]'s name, kind, arch and version, without reading the rest; at goes past it. false:
+// there are no more.
+sub peek_package(var text: const ref std::String, var at: ref u32, var out: ref Peeked) -> bool {
+	var bytes: string = text.c_str();
+	var size: u32 = text.len();
+	var started: bool = false;
+	out.name_length = 0;
+	out.arch_length = 0;
+	out.provides_length = 0;
+	out.kind = Kinds.Binary;
+	out.version.read_bytes("0", 1);
+	while (at < size) {
+		var start: u32 = at;
+		var end: u32 = at;
+		while (end < size and bytes[end] != '\n')
+			end++;
+		at = end + 1;
+		if (end == start) {
+			if (started)
+				break;
+			continue;
+		}
+		var c: u8 = bytes[start];
+		if (c == '#')
+			continue;
+		if (not started)
+			out.at = start;
+		started = true;
+		if (c != 'p' and c != 'v' and c != 'k' and c != 'a')
+			continue;
+		var colon: u32 = start;
+		while (colon < end and bytes[colon] != ':')
+			colon++;
+		if (colon == end)
+			continue;
+		var first: u32 = colon + 1;
+		var last: u32 = end;
+		while (first < last and is_blank(bytes[first]))
+			first++;
+		while (last > first and is_blank(bytes[last - 1]))
+			last--;
+		var v: string = bytes + first;
+		var n: u32 = last - first;
+		var key: string = bytes + start;
+		var k: u32 = colon - start;
+		if (is_field(key, k, "package")) { out.name = first; out.name_length = n; }
+		else if (is_field(key, k, "version")) out.version.read_bytes(v, n);
+		else if (is_field(key, k, "arch")) { out.arch = first; out.arch_length = n; }
+		else if (is_field(key, k, "provides")) { out.provides = first; out.provides_length = n; }
+		else if (is_field(key, k, "kind")) {
+			if (n == 6 and std::memcmp(v, "binary", 6) == 0) out.kind = Kinds.Binary;
+			else if (n == 5 and std::memcmp(v, "group", 5) == 0) out.kind = Kinds.Group;
+			else if (n == 6 and std::memcmp(v, "source", 6) == 0) out.kind = Kinds.Source;
+			else out.kind = Kinds.Other;
+		}
+	}
+	return started;
+}
+
+// The index's first lines, and its packages into g_available (number: the repository's): the newest
+// version of each name, kind and arch; where the others are goes into g_older. false: it isn't an index
+// that this arc can read.
 sub read_index(var index: const ref std::String, var repository: ref Repository, var number: u32) -> bool {
 	var at: u32 = 0;
 	var line: std::String;
@@ -157,20 +247,141 @@ sub read_index(var index: const ref std::String, var repository: ref Repository,
 				repository.serial = cast<u32>(value.toInt());
 		}
 	}
-	// (Each one is read where it stays: a package is big, and an index has hundreds.)
+	// First a look at each block (an index has every version of each package, and most of them are never
+	// needed), then only the newest ones are read.
+	var bytes: string = index.c_str();
+	var blocks: std::Vector<Peeked>;
+	var first_of: std::HashMap<std::String, u32>;		// a name's first block
+	var key: std::String;
 	while (true) {
-		g_available.push(Package.new());
-		ref p = g_available.back();
-		if (not read_package(index, at, p)) {
-			g_available.pop();
+		blocks.push(Peeked.new());
+		var here: u32 = blocks.size() - 1;
+		if (not peek_package(index, at, blocks[here])) {
+			blocks.pop();
 			break;
 		}
-		if (is_valid_name(p.name))
-			p.repository = number;
-		else
+		if (blocks[here].name_length == 0) {
+			blocks.pop();							// (a block without a name: read_package's is dropped too)
+			continue;
+		}
+		key.clear();
+		key.addBytes(bytes + blocks[here].name, blocks[here].name_length);
+		var first: u32* = first_of.get(key);
+		if (first == null) {
+			first_of.set(key, here);
+			continue;
+		}
+		// The others with that name: one of the same kind and arch is older or newer.
+		var i: u32 = *first;
+		var last: u32 = i;
+		while (i != 0xFFFFFFFF) {
+			ref o = blocks[i];
+			if (o.newest and o.kind == blocks[here].kind and o.arch_length == blocks[here].arch_length
+					and std::memcmp(bytes + o.arch, bytes + blocks[here].arch, o.arch_length) == 0) {
+				if (blocks[here].version.compare(o.version) > 0)
+					o.newest = false;
+				else
+					blocks[here].newest = false;
+			}
+			last = i;
+			i = o.next;
+		}
+		blocks[last].next = here;
+	}
+	while (g_indexes.size() <= number)
+		g_indexes.push(std::String.new());
+	g_indexes[number] = index;
+	// (Room for the older ones too: once they are read, what points into g_available still does.)
+	g_available.reserve(g_available.size() + blocks.size());
+	// (Each one is read where it stays: a package is big.)
+	for (const ref b in blocks) {
+		if (not b.newest) {
+			var older: Older;
+			older.repository = number;
+			older.at = b.at;
+			older.version = b.version;
+			older.kind = b.kind;
+			older.provides = b.provides;
+			older.provides_length = b.provides_length;
+			key.clear();
+			key.addBytes(bytes + b.name, b.name_length);
+			var first: u32* = g_older_first.get(key);
+			if (first != null) {
+				older.next = *first;
+				*first = g_older.size();
+			}
+			else
+				g_older_first.set(key, g_older.size());
+			g_older.push(older);
+			continue;
+		}
+		var from: u32 = b.at;
+		g_available.push(Package.new());
+		ref p = g_available.back();
+		if (not read_package(index, from, p) or not is_valid_name(p.name))
 			g_available.pop();
+		else
+			p.repository = number;
 	}
 	return true;
+}
+// An older version, after the others in g_available (once).
+sub read_older_at(var i: u32) {
+	if (g_older[i].read)
+		return;
+	g_older[i].read = true;
+	var at: u32 = g_older[i].at;
+	var repository: u32 = g_older[i].repository;
+	g_available.push(Package.new());
+	ref p = g_available.back();
+	if (not read_package(g_indexes[repository], at, p) or not is_valid_name(p.name))
+		g_available.pop();
+	else
+		p.repository = repository;
+}
+// The older versions of name (what read_index left for later). false: there were none left to read.
+sub read_older_of(var name: const ref std::String) -> bool {
+	var first: u32* = g_older_first.get(name);
+	var any: bool = false;
+	for (var i: u32 = first == null ? NO_OLDER : *first; i != NO_OLDER; i = g_older[i].next) {
+		any = any or not g_older[i].read;
+		read_older_at(i);
+	}
+	return any;
+}
+// Those that have a library with that interface number (what the index says they provide). false: none
+// was read.
+sub read_older_providing(var library: const ref std::String, var number: const ref std::String) -> bool {
+	var any: bool = false;
+	for (var i: u32 = 0; i < g_older.size(); i++) {
+		const ref o = g_older[i];
+		if (o.read or o.provides_length == 0)
+			continue;
+		var p: string = g_indexes[o.repository].c_str() + o.provides;
+		var at: u32 = 0;
+		var start: u32 = 0;
+		var end: u32 = 0;
+		var found: bool = false;
+		while (not found and next_item(p, o.provides_length, at, start, end)) {
+			var space: u32 = start;
+			while (space < end and p[space] != ' ')
+				space++;
+			found = space < end and space - start == library.len() and end - space - 1 == number.len()
+				and std::memcmp(p + start, library.c_str(), library.len()) == 0
+				and std::memcmp(p + space + 1, number.c_str(), number.len()) == 0;
+		}
+		if (found) {
+			read_older_at(i);
+			any = true;
+		}
+	}
+	return any;
+}
+sub clear_available() {
+	g_available.clear();
+	g_indexes.clear();
+	g_older.clear();
+	g_older_first.clear();
 }
 // Only the serial: it goes up by one with each change.
 sub serial_of(var index: const ref std::String) -> u32 {
@@ -193,7 +404,7 @@ sub cache_path(var repository: const ref Repository) -> std::String {
 // All the indexes, as they are now. One that can't be reached: the one from the last time. What went wrong
 // is said. false: there is nothing to work with.
 sub update_indexes() -> bool {
-	g_available.clear();
+	clear_available();
 	if (g_repositories.empty()) {
 		complain("there are no repositories yet: arc --add-url <url> adds one");
 		return false;
@@ -292,7 +503,7 @@ sub add_repository(var text: const ref std::String) {
 		complain(added.url, r);
 		return;
 	}
-	g_available.clear();
+	clear_available();
 	if (not read_index(index, added, 0)) {
 		complain(added.url, "this arc can't read its index. A newer one may");
 		return;

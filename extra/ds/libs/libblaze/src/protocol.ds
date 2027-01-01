@@ -17,6 +17,8 @@ namespace blaze {
 	const MaxMenuItems: u32 = 24;			// a menu's items (separators too)
 	const MaxTrayItems: u32 = 4;			// a client's
 	const TrayOwner: u32 = 0x80000000;		// a menu's owner with this bit: a tray item (else a window)
+	const MaxLaunchText: u32 = 255;			// Launch: the program's path, the folder, an argument, in bytes
+	const MaxLaunchArgs: u32 = 16;
 
 	// From a client to the compositor.
 	const Requests: struct {
@@ -34,6 +36,7 @@ namespace blaze {
 		var MenuShow: u32 = 12;			// owner: the menus written are complete (the bar shows them)
 		var TrayAdd: u32 = 13;			// item, then the icon's name (/share/icons/<name>.qoi) and a label: a tray item, or the item changed
 		var TrayRemove: u32 = 14;		// item
+		var Launch: u32 = 15;			// id (the client's), then the program's path, the folder it starts in ("": blaze's), the arguments' count, the arguments (texts of at most MaxLaunchText): blaze starts it as its own child (libblaze 0.2.2, blaze 0.4.1; an older blaze answers Error)
 	};
 	// From the compositor to a client.
 	const Events: struct {
@@ -50,6 +53,7 @@ namespace blaze {
 		var Error: u32 = 111;			// request, window, error (std::SystemErrors)
 		var Menu: u32 = 112;			// owner, id: the user chose that item
 		var TrayClick: u32 = 113;		// item, button: a click on a tray item without a menu
+		var Launched: u32 = 114;		// id, then the pid of the program started (signed: an error)
 	};
 	const MenuFlags: struct {
 		var Separator: u32 = 1;			// a line between items (no label)
@@ -132,13 +136,14 @@ namespace blaze {
 		readonly inline sub signed(var i: u32) -> i32 { return cast<i32>(this->word(i)); }
 		// The field after the text at field i (the next one's).
 		readonly inline sub after_text(var i: u32) -> u32 { return i >= this->count ? this->count : i + 1 + (this->words[i] + 3) / 4; }
-		// The text whose length is field i (empty if it goes past the record).
-		readonly sub text(var i: u32) -> std::String {
+		// The text whose length is field i (empty if it goes past the record, or is longer than max + 1).
+		readonly inline sub text(var i: u32) -> std::String { return this->text(i, MaxTitle); }
+		readonly sub text(var i: u32, var max: u32) -> std::String {
 			var out: std::String;
 			if (i >= this->count)
 				return out;
 			var n: u32 = this->words[i];
-			if (n > MaxTitle + 1 or i + 1 + (n + 3) / 4 > this->count)
+			if (n > max + 1 or i + 1 + (n + 3) / 4 > this->count)
 				return out;
 			var bytes: const u8* = cast<const u8*>(&this->words[i + 1]);
 			for (var k: u32 = 0; k < n; k++)

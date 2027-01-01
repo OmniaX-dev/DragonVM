@@ -472,6 +472,22 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 				list(APPEND APP_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/${PACKAGE_NAME}/app/${ICON_NAME} /share/icons/${ICON_NAME})
 			endforeach()
 		endif()
+		# A program's settings: its etc/ folder, copied to <package>/etc (install: <package>/etc/<file> ->
+		# /etc/<file>), and put on the disk when it has none yet (what was changed there stays, as arc keeps it).
+		if(IS_DIRECTORY ${PACKAGE_DIR}/etc AND NOT PACKAGE_DIR STREQUAL "${DS_SOURCE_DIR}/dragon-os")
+			file(STRINGS ${PACKAGE_TXT} PACKAGE_LINE REGEX "^package:")
+			string(REGEX REPLACE "^package:[ \t]*" "" PACKAGE_NAME "${PACKAGE_LINE}")
+			string(STRIP "${PACKAGE_NAME}" PACKAGE_NAME)
+			file(GLOB PACKAGE_ETC CONFIGURE_DEPENDS ${PACKAGE_DIR}/etc/*)
+			list(APPEND APP_STEPS
+				COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/${PACKAGE_NAME}/etc
+				COMMAND ${CMAKE_COMMAND} -E copy_directory ${PACKAGE_DIR}/etc ${OUT}/${PACKAGE_NAME}/etc)
+			foreach(ETC_FILE ${PACKAGE_ETC})
+				get_filename_component(ETC_NAME ${ETC_FILE} NAME)
+				list(APPEND APP_STEPS COMMAND ${CMAKE_COMMAND} -DDTOOLS=${DTOOLS} -DIMAGE=dragon/disk.drd -DPARTITION=2
+					-DFILE=${OUT}/${PACKAGE_NAME}/etc/${ETC_NAME} -DTARGET=/etc/${ETC_NAME} -P ${CMAKE_SOURCE_DIR}/cmake/PutIfMissing.cmake)
+			endforeach()
+		endif()
 	endforeach()
 	# --cover: every public name of the libraries has its page or entry (a library's package has them in its man/;
 	# libcore's and libstd's are in docs/dscript-doc, with the language's).

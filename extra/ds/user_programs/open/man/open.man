@@ -1,0 +1,36 @@
+name: open
+section: programs
+summary: Opens files with the program that fits them: in Blaze, a window of its own; else in the terminal
+aliases: xdg-open, start
+see: filetypes, std::filetypes, blaze, terminal, phoenix-neo
+---
+
+# Synopsis
+
+synopsis: open [-t] [-x] <file>...
+
+# What it does
+
+Opens each file with what its type says ([[filetypes]]: `/etc/filetypes`, and your `~/config/filetypes` first). In [[blaze]], that's the type's `blaze` program, in a window of its own, and `open` ends at once. Blaze starts it, as from its dock ([[blaze::Connection::launch]]): the program is Blaze's child, with Blaze's environment, in the folder `open` was in (with a Blaze before 0.4.1, `open` starts it itself). Outside Blaze (the text screen), or for a type with only a `text` program, it's that one, in the terminal `open` runs in, until it ends; with no terminal of its own (a file manager started it), in a new [[terminal]] window.
+
+```sh
+open notes.txt          # Phoenix Neo in Blaze, phoenix on the text screen
+open main.ds page.man   # each with its own
+open .                  # a folder: a terminal there (until there's a file manager)
+open -t /bin/ls         # /bin/ls: Program (program)
+```
+
+What a file is: a folder; a type with its whole name (`cmdline`), or with the longest end of its name that fits (`.ds`, in any case); else a DRX program, a file that looks like text, or any file ([[std::filetypes::of]]).
+
+# Options
+
+-t
+    Only says what each file is, and what would open it in Blaze and in a terminal.
+-x
+    The `text` program, here, also in Blaze: `open -x notes.txt` edits it in this terminal.
+-v
+    Its version.
+
+# Exit status
+
+0 when every file was opened; 1 when one wasn't there, had no type, or nothing opens it (it says why); 2 for a wrong option.

@@ -417,6 +417,14 @@ sub current_path() -> Path
 
 Where relative paths start; a spawned process starts in its parent's. `get_cwd`: into `out`, its length or an error. `set_cwd` changes it (`cd`): an existing directory, absolute or relative to the current one (`..`). `current_path`: as a Path (`""` when there's no memory).
 
+@ std::fs::process_cwd: Another process's working directory
+
+```ds
+sub process_cwd(var pid: u32, var out: ref std::String) -> i32
+```
+
+Into `out`, as [[std::fs::get_cwd]] for the caller: its length, or an error. Only a process of the caller's own user (real or effective), or any for root: `NotPermitted` otherwise; `NoProcess` when there is none. The terminal starts a new tab where the shell of the tab that is seen is. Kernel 0.16.2 (before: `NoSuchCall`).
+
 @ std::fs::set_cwd: Changes the working directory
 
 See [[std::fs::get_cwd]].

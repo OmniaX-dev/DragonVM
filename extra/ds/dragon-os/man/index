@@ -115,6 +115,7 @@ e	SetGroups	calls-processes.man	SetGroups	calls	Sets the caller's other groups
 e	SetUmask	calls-processes.man	SetUmask	calls	Sets what's taken away from new files' permissions
 e	ProcessIds	calls-processes.man	ProcessIds	calls	Another process's user, groups and umask
 e	SpawnAs	calls-processes.man	SpawnAs	calls	Starts a program as another user
+e	ProcessCwd	calls-processes.man	ProcessCwd	calls	Another process's working directory
 h	The calls	calls-processes.man	the-calls	calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
 h	Spawn's flags	calls-processes.man	spawn-s-flags	calls	The system calls of processes: Exit, Spawn, Wait, Kill, the working directory, the environment, the ids
 p	calls-system	calls-system.man		calls	The system calls of memory, the system, random numbers and time: AllocPages, SysInfo, ProcessList, Restart, Random, TimeMillis...

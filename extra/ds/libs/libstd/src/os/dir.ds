@@ -92,6 +92,15 @@ namespace std::fs {
 			out = cast<string>(&buffer[0]);
 		return r;
 	}
+	// Another process's working directory (its user's, or root: NotPermitted otherwise; NoProcess): its
+	// length, or an error. Kernel 0.16.2 (before: NoSuchCall).
+	sub process_cwd(var pid: u32, var out: ref std::String) -> i32 {
+		var buffer: u8[MaxPath];
+		var r: i32 = syscall4(SystemCalls.ProcessCwd, pid, cast<u32>(&buffer[0]), MaxPath);
+		if (r >= 0)
+			out = cast<string>(&buffer[0]);
+		return r;
+	}
 	// Changes it ("cd"): an existing directory, absolute or relative to the current one ("..").
 	inline sub set_cwd(var path: const ref std::String) -> i32 {
 		return syscall4(SystemCalls.SetCwd, cast<u32>(path.c_str()));

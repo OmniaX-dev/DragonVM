@@ -200,7 +200,8 @@ class Pager ex Reader {
 }
 
 // The page in the pager. 0, 1 (it couldn't), or 3: the user wants the browser, on the page browse says.
-sub run_pager(var lib: ref Library, var at: i32, var place: const ref std::String, var browse: ref i32) -> i32 {
+// The page at (an entry of lib), or the file's (file: a .man file that may not be one of lib's).
+sub run_pager(var lib: ref Library, var at: i32, var place: const ref std::String, var browse: ref i32, var file: const ref std::String) -> i32 {
 	var p: Pager;
 	var r: ref Reader = p;
 	p.lib = &lib;
@@ -232,7 +233,7 @@ sub run_pager(var lib: ref Library, var at: i32, var place: const ref std::Strin
 	p.app.bind("Alt+Right", r, Reader::go_forward);
 	p.app.bind("b", p, Pager::browser);
 	p.app.update();
-	if (not p.open_entry(at, place)) {
+	if (not (file.empty() ? p.open_entry(at, place) : p.open_path(file, place, true))) {
 		std::err.print("man: ").println(p.problem);
 		return 1;
 	}

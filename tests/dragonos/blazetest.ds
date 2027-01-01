@@ -1,9 +1,11 @@
 // Blaze (the compositor) and libblaze in the running DragonOS: run_tests.sh puts this program in
 // /home/test/blazetest.drx, and wingsh's config.w runs it. It starts /bin/blaze in the foreground and is
 // its client: the protocol's answers (Welcome, Configure, Focus, FrameDone, the buffers given back),
-// the states, what it refuses, a second blaze, a client that dies, blaze's end.
+// the states, menus and tray items, a program blaze launches, what it refuses, a second blaze, a client
+// that dies, blaze's end.
 //     blazetest            every check, one line each ("ok" or "FAIL"), then "failures: <n>"
 //     blazetest client     connects, shows a window, ends without closing anything
+//     blazetest sleeper    is there for three seconds (what blaze launches)
 #import("libstd")
 #import("libgfx")
 #import("libblaze")
@@ -82,6 +84,10 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		var mode: std::String = argv[0];
 		if (mode == "client")
 			return client();
+		if (mode == "sleeper") {			// (launched by blaze: there for a while)
+			std::sleep(3000);
+			return 0;
+		}
 	}
 	var r: i32 = g_app.connect("Test");
 	check(r == std::FsErrors.NotFound, "no blaze: connect says NotFound");
@@ -182,6 +188,23 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	tray.destroy();
 	check(not tray.valid(), "the tray item destroyed");
 	forget_events();
+
+	// Launch: blaze starts a program as its own child (libblaze 0.2.2), in the folder asked for
+	var largs: std::Vector<std::String>;
+	largs.push("sleeper");
+	var launched: i32 = g_app.launch("/home/test/blazetest.drx", largs, "/share");
+	var parent: u32 = 0;
+	var list: std::Vector<std::ProcessInfo>;
+	std::process_list(list);
+	for (const ref info in list) {
+		if (launched > 0 and info.pid == cast<u32>(launched))
+			parent = info.parent;
+	}
+	var there: std::String;
+	check(launched > 0 and parent == cast<u32>(blaze_pid), "launch: blaze's child");
+	check(launched > 0 and std::fs::process_cwd(cast<u32>(launched), there) > 0 and there == "/share", "launch: in the folder asked for");
+	check(g_app.launch("/home/test/not-there", largs, "") == std::FsErrors.NotFound, "launch: a program that isn't there: NotFound");
+	check(g_app.launch("blazetest.drx", largs, "/home/test/not-there") == std::FsErrors.NotFound, "launch: a folder that isn't there: NotFound");
 
 	// What it refuses: a raw client's requests for a window it doesn't have, a buffer without its fd
 	var raw: i32 = std::ipc::connect(blaze::ServiceName);

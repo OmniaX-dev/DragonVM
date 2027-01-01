@@ -181,7 +181,7 @@ A program that imports libstd gets its `__assert_fail`: it prints `Assertion fai
 | `Suspend` | Ctrl+F1 | the foreground process stops ([[std::stop]]) and its parent is the foreground again |
 | `Terminate` | Ctrl+F2 | the foreground process ends, as `std::kill(pid, ProcessErrors.Terminated)` |
 
-With either Ctrl. No program ever gets them (nor their releases). They act on the foreground process, not on `/dev/video`'s owner or init. They're F-keys so that Ctrl+Z, Ctrl+C and the others stay the programs' (undo, copy).
+With either Ctrl. No program gets them (nor their releases), unless the foreground process asked for them ([[std::video::pass_system_keys]]: Blaze, which passes them to the focused window; in a terminal they act on its console's foreground program). They act on the foreground process, not on `/dev/video`'s owner or init. They're F-keys so that Ctrl+Z, Ctrl+C and the others stay the programs' (undo, copy).
 
 # Ids
 

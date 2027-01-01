@@ -54,6 +54,7 @@ touch
 chmod
 tar
 hydra
+open
 
 # The network
 fetch

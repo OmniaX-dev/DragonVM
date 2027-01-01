@@ -137,24 +137,33 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		if (where or print) return usage();
 		return run_browser(lib, -1, place);
 	}
-	var at: i32 = resolve(lib, name, section);
-	if (at < 0)
-		return 1;
-	var e: ManEntry = lib.entry(cast<u32>(at));
+	// A page's file (a path, or a name ending in .man), installed or not: man ./notes.man (open does so).
+	var file: std::String;
+	if ((name.indexOf('/') >= 0 or name.endsWith(".man")) and std::fs::is_file(name))
+		file = std::fs::absolute(name).str();
+	var at: i32 = -1;
+	var path: std::String = file;
+	if (file.empty()) {
+		at = resolve(lib, name, section);
+		if (at < 0)
+			return 1;
+		var e: ManEntry = lib.entry(cast<u32>(at));
+		path = lib.path_of(e);
+		if (place.empty())
+			place = e.anchor;
+	}
 	if (where) {
-		std::out.println(lib.path_of(e));
+		std::out.println(path);
 		return 0;
 	}
-	if (place.empty())
-		place = e.anchor;
-	if (browser)
+	if (browser and file.empty())
 		return run_browser(lib, at, place);
 	var tty: bool = std::out.is_tty();
 	if (print or not tty) {
 		var doc: Doc;
-		var r: i32 = doc.load(lib.path_of(e));
+		var r: i32 = doc.load(path);
 		if (r < 0) {
-			std::err.print("man: ").print(lib.path_of(e)).print(": ").println(std::error_name(r));
+			std::err.print("man: ").print(path).print(": ").println(std::error_name(r));
 			return 1;
 		}
 		doc.copy_links = false;
@@ -171,7 +180,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		return 0;
 	}
 	var browse: i32 = -1;
-	var r: i32 = run_pager(lib, at, place, browse);
+	var r: i32 = run_pager(lib, at, place, browse, file);
 	if (r == 3) {						// (b: the same page in the browser, once the pager is gone)
 		var none: std::String;
 		return run_browser(lib, browse, none);

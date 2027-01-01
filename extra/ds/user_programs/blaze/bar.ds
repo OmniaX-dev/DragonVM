@@ -228,12 +228,13 @@ sub draw_bar_buttons() {
 	for (var b: i32 = 0; b < 3; b++) {
 		var br: Rect = bar_button(b);
 		var color: u32 = b == 0 ? g_theme.close_color : (b == 1 ? g_theme.minimize_color : g_theme.zoom_color);
-		if (b == 2 and not window_at(f).resizable())
+		var disabled: bool = b == 2 and not window_at(f).resizable();
+		if (disabled)
 			color = g_theme.button_inactive;
-		if (g_pressed_bar and g_pressed_button == b)
+		if (g_pressed_bar and g_pressed_button == b and not disabled)
 			color = darker(color);
 		g_painter.fill_ellipse(br.x, br.y, br.w, br.h, color);
-		if (g_bar_hover)
+		if (g_bar_hover and not disabled)
 			draw_mark(b, br);
 	}
 }

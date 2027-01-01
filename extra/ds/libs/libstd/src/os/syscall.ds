@@ -26,6 +26,7 @@ namespace std {
 		SetUmask = 0x0110,
 		ProcessIds = 0x0111,
 		SpawnAs = 0x0112,
+		ProcessCwd = 0x0113,
 
 		AllocPages = 0x0200,
 		FreePages = 0x0201,

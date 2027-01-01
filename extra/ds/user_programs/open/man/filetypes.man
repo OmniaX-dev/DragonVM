@@ -1,0 +1,57 @@
+name: filetypes
+section: files
+summary: /etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+aliases: /etc/filetypes, file-types, file-associations
+see: open, std::filetypes, blaze-apps, /etc
+---
+
+# The file
+
+`/etc/filetypes` says what kinds of files there are, and what opens each: [[open]] reads it, and so will a file manager, which shows the types' names and icons. The [[open]] package brings it; [[arc]] keeps it when you changed it. Your own, `~/config/filetypes`, is read first: a type there with the id of one in `/etc/filetypes` changes what it says (what your block doesn't say stays as `/etc/filetypes` has it), a new one adds to them:
+
+```
+# ~/config/filetypes: text files in hydra, in Blaze and out of it
+type: text
+blaze: terminal -e hydra %f
+text: hydra
+```
+
+A type is a block of `name: value` lines (`#` begins a comment), which starts with `type:`:
+
+```
+type: dscript
+name: DScript source
+ends: .ds .dsh
+icon: file-code
+blaze: phoenix-neo
+text: phoenix
+```
+
+| | |
+|---|---|
+| `type` | its id: it starts the block |
+| `name` | what it is, for people (the id when there's none) |
+| `ends` | the ends of the files' names, separated by spaces, in any case: `.ds`. The longest that fits counts, so `.tar.lz4` can have a type of its own next to `.lz4` |
+| `names` | whole file names, as they are: `cmdline passwd` |
+| `icon` | its icon: `/share/icons/<icon>.qoi`, as an app's ([[blaze-apps]]). The file manager will show it |
+| `blaze` | what opens it in Blaze: a program (a name without `/` is in `/bin`) and its arguments. `%f` is the file; without one, the file comes last. `terminal -e <program> %f` runs a text program in a window |
+| `text` | what opens it in a terminal, or on the text screen, the same way. `%f` alone: the file is itself a program |
+
+A type without `blaze` is opened with its `text` program in Blaze too; one with neither has only its name and icon.
+
+# The types that need no ends
+
+| | |
+|---|---|
+| `folder` | a directory |
+| `program` | a DRX program without a type of its own by name (the programs in `/bin` have no ends): its first bytes are `DRX1` or `DRX2` |
+| `text` | a file without a type by name that looks like text |
+| `file` | any other file |
+
+# As it comes
+
+`folder` (a terminal there), `program` (it runs, in a terminal), `dscript` (`.ds`, `.dsh`), `script` (`.w`, `.sh`), `settings` (`.cfg`, `.app`, `cmdline`, `passwd`...) and `text` (`.txt`, `.md`, `.log`) open in [[phoenix-neo]] and [[phoenix]]; `man` (`.man`) in [[man]]; `archive` (`.tar`) lists what is in it. `image`, `font`, `library`, `package`, `disk`, `music` and `file` have a name and an icon, and nothing opens them yet. The icons themselves aren't there yet either: `/share/icons` has the apps'.
+
+# In a program
+
+[[std::filetypes]] reads the files and says what a file is: [[std::filetypes::read]], [[std::filetypes::of]], and [[std::filetypes::command]] for the program and its arguments.

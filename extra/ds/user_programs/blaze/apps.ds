@@ -189,7 +189,22 @@ sub run_command(var line: const ref std::String, var app: const ref std::String)
 	var args: std::Vector<std::String>;
 	for (var k: u32 = 1; k < words.size(); k++)
 		args.push(words[k]);
+	var none: std::String;
+	return run_program(path, args, none, app);
+}
+// A program started, in folder ("": blaze's own), the dock showing app starting until it connects. Its
+// pid, or an error.
+sub run_program(var path: const ref std::String, var args: const ref std::Vector<std::String>, var folder: const ref std::String, var app: const ref std::String) -> i32 {
+	var back: std::String;
+	if (not folder.empty()) {
+		std::fs::get_cwd(back);
+		var r: i32 = std::fs::set_cwd(folder);
+		if (r != std::Ok)
+			return r;
+	}
 	var pid: i32 = std::spawn(path, args, false);
+	if (not folder.empty())
+		std::fs::set_cwd(back);
 	if (pid < 0) {
 		std::err.print("blaze: ").print(path).print(": ").println(std::error_name(pid));
 		return pid;

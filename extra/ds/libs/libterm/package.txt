@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the library does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: libterm
-version: 0.1.0-1
+version: 0.1.0-2
 summary: Terminals on Blaze: a virtual console and its program, its cells drawn in a window, the window's keys and mouse as input
 depends: libcore >= 0.14, libstd >= 0.16, libgfx >= 0.5, libblaze >= 0.2.1, font-hack, kernel >= 0.16
 install: lib/libterm.drl -> /lib/libterm.drl

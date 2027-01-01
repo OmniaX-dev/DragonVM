@@ -56,7 +56,7 @@ The high byte of a number is its group, the low byte the call. Each name is an e
 | Group | Calls | Page |
 |---|---|---|
 | `0x00` | [[Exit]], [[Print]] | [[calls-processes]] |
-| `0x01` | [[GetPid]], [[GetParentPid]], [[Yield]], [[Spawn]], [[Wait]], [[Sleep]], [[Kill]], [[Stop]], [[Resume]], [[GetCwd]], [[SetCwd]], [[GetEnv]], [[SetEnv]], [[GetIds]], [[SetIds]], [[SetGroups]], [[SetUmask]], [[ProcessIds]], [[SpawnAs]] | [[calls-processes]] |
+| `0x01` | [[GetPid]], [[GetParentPid]], [[Yield]], [[Spawn]], [[Wait]], [[Sleep]], [[Kill]], [[Stop]], [[Resume]], [[GetCwd]], [[SetCwd]], [[GetEnv]], [[SetEnv]], [[GetIds]], [[SetIds]], [[SetGroups]], [[SetUmask]], [[ProcessIds]], [[SpawnAs]], [[ProcessCwd]] | [[calls-processes]] |
 | `0x02` | [[AllocPages]], [[FreePages]] | [[calls-system]] |
 | `0x02` | [[ShmCreate]], [[ShmMap]], [[ShmUnmap]] | [[calls-ipc]] |
 | `0x03` | [[ReadKey]], [[ReadInput]] | [[calls-devices]] |

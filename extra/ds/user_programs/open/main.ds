@@ -1,0 +1,246 @@
+// open: opens files with the program that fits them (the types: /etc/filetypes, std::filetypes). In Blaze,
+// a type's blaze program, in a window of its own, which Blaze starts (its child, as from the dock); else
+// its text program, in the terminal open runs in (or in a new terminal, when open has none).
+//     open notes.txt                 phoenix-neo notes.txt in Blaze, phoenix on the text screen
+//     open -t notes.txt              only says what it is and what would open it
+#import("libstd")
+
+const VERSION: string = "0.1.0";
+
+sub usage() -> i32 {
+	std::err.println("usage: open [-t] [-x] <file>...");
+	std::err.println("  -t   only say what each file is, and what would open it");
+	std::err.println("  -x   the text program, here, also in Blaze");
+	return 2;
+}
+
+// Does Blaze run (its channel can be reached)?
+sub blaze_runs() -> bool {
+	var fd: i32 = std::ipc::connect("blaze");
+	if (fd < 0)
+		return false;
+	std::fs::close(fd);
+	return true;
+}
+
+// ---- Blaze starts it ----
+// Blaze's Launch request, as libblaze's Connection::launch sends it (man blaze-protocol). open speaks it
+// itself: libblaze isn't on a system without Blaze, and open is.
+const HELLO: u32 = 1;
+const LAUNCH: u32 = 15;
+const WELCOME: u32 = 101;
+const ERROR: u32 = 111;
+const LAUNCHED: u32 = 114;
+const PROTOCOL: u32 = 2;
+const MAX_TEXT: u32 = 255;
+const MAX_ARGS: u32 = 16;
+
+// A text into a record: its length, then its bytes in words.
+sub add_text(var words: ref std::Vector<u32>, var text: const ref std::String) {
+	var n: u32 = text.len();
+	words.push(n);
+	for (var i: u32 = 0; i < n; i += 4) {
+		var w: u32 = 0;
+		for (var k: u32 = 0; k < 4; k++)
+			w = (w << 8) | (i + k < n ? cast<u32>(text[i + k]) : 0);
+		words.push(w);
+	}
+}
+// A record's first word, once its words are there (from start on).
+sub close_record(var words: ref std::Vector<u32>, var start: u32) {
+	words[start] = words[start] | (words.size() - start);
+}
+// Blaze starts program (its child, as from the dock: Blaze's environment), in folder. The pid, or an
+// error: NotSupported (a Blaze before 0.4.1), TooLong, NotPermitted, spawn's.
+sub blaze_launch(var program: const ref std::String, var args: const ref std::Vector<std::String>, var folder: const ref std::String) -> i32 {
+	if (program.len() > MAX_TEXT or folder.len() > MAX_TEXT or args.size() > MAX_ARGS)
+		return std::SystemErrors.TooLong;
+	for (const ref a in args) {
+		if (a.len() > MAX_TEXT)
+			return std::SystemErrors.TooLong;
+	}
+	var words: std::Vector<u32>;
+	words.push(HELLO << 16);
+	words.push(PROTOCOL);
+	words.push(cast<u32>(std::get_pid()));
+	var name: std::String = "open";
+	add_text(words, name);
+	add_text(words, name);
+	close_record(words, 0);
+	var start: u32 = words.size();
+	words.push(LAUNCH << 16);
+	words.push(1);						// (its id)
+	add_text(words, program);
+	add_text(words, folder);
+	words.push(args.size());
+	for (const ref a in args)
+		add_text(words, a);
+	close_record(words, start);
+	if (words.size() - start > 256)
+		return std::SystemErrors.TooLong;
+	var fd: i32 = std::ipc::connect("blaze");
+	if (fd < 0)
+		return fd;
+	defer std::fs::close(fd);
+	var r: i32 = std::ipc::send(fd, cast<const void*>(words.data()), words.size() * 4);
+	if (r < 0)
+		return r;
+	// The answers: Welcome, then Launched (or an older Blaze's Error), within five seconds.
+	var buffer: std::Vector<u8>;
+	var fds: std::Vector<i32>;
+	var began: u32 = std::time::millis();
+	while (std::time::millis() - began < 5000) {
+		var entries: std::Vector<std::ipc::PollEntry>;
+		var e: std::ipc::PollEntry = { fd, std::ipc::PollFlags.Readable, 0 };
+		entries.push(e);
+		if (std::ipc::poll(entries, 500) <= 0)
+			continue;
+		var n: i32 = std::ipc::receive(fd, buffer, fds, false);
+		for (const ref f in fds)
+			std::fs::close(f);
+		if (n == std::SystemErrors.WouldBlock)
+			continue;
+		if (n <= 0)
+			return std::FileErrors.BrokenPipe;
+		var got: const u32* = cast<const u32*>(buffer.data());
+		var count: u32 = cast<u32>(n) / 4;
+		var at: u32 = 0;
+		while (at < count) {
+			var kind: u32 = got[at] >> 16;
+			var size: u32 = got[at] & 0xFFFF;
+			if (size == 0 or at + size > count)
+				break;
+			if (kind == WELCOME and size > 1 and got[at + 1] != PROTOCOL)
+				return std::FileErrors.NotSupported;
+			if (kind == LAUNCHED and size > 2 and got[at + 1] == 1)
+				return cast<i32>(got[at + 2]);
+			if (kind == ERROR and size > 1 and got[at + 1] == LAUNCH)
+				return std::FileErrors.NotSupported;
+			at += size;
+		}
+	}
+	return std::SystemErrors.TimedOut;
+}
+
+sub complain(var path: const ref std::String, var why: const ref std::String) {
+	std::err.print("open: ").print(path).print(": ").println(why);
+}
+
+// The command's words on one line, for -t.
+sub command_text(var line: const ref std::String, var path: const ref std::String) -> std::String {
+	var program: std::String;
+	var args: std::Vector<std::String>;
+	var out: std::String;
+	if (not std::filetypes::command(line, path, program, args))
+		return out;
+	out = program;
+	for (const ref a in args)
+		out.add(" ").add(a);
+	return out;
+}
+
+// Starts it in Blaze and goes on (a window of its own): Blaze starts it, in the folder open is in; with
+// a Blaze that can't, open does. 0, or an error.
+sub launch(var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32 {
+	var here: std::String;
+	std::fs::get_cwd(here);
+	var pid: i32 = blaze_launch(program, args, here);
+	if (pid == std::FileErrors.NotSupported or pid == std::SystemErrors.TooLong)		// (not after a TimedOut: it may have started)
+		pid = std::spawn(program, args);
+	return pid < 0 ? pid : std::Ok;
+}
+// Runs it here, at the keyboard, until it ends (as a shell does). 0, or an error.
+sub run_here(var program: const ref std::String, var args: const ref std::Vector<std::String>) -> i32 {
+	var pid: i32 = std::spawn(program, args, true);
+	if (pid < 0)
+		return pid;
+	var code: i32 = 0;
+	var stopped: bool = false;
+	std::wait(pid, code, stopped);
+	return std::Ok;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var tell: bool = false;
+	var here: bool = false;
+	var files: std::Vector<std::String>;
+	for (var i: u32 = 0; i < argc; i++) {
+		var arg: std::String = argv[i];
+		if (arg == "-t") tell = true;
+		else if (arg == "-x") here = true;
+		else if (arg == "-v") { std::out.print("open ").println(VERSION); return 0; }
+		else if (arg == "-h" or arg == "--help") { usage(); return 0; }
+		else if (arg.startsWith("-") and arg.len() > 1) return usage();
+		else files.push(arg);
+	}
+	if (files.empty())
+		return usage();
+	var types: std::Vector<std::filetypes::FileType>;
+	var r: i32 = std::filetypes::read(types);
+	if (r < 0) {
+		complain(std::filetypes::SystemFile, std::error_name(r));
+		return 1;
+	}
+	var in_blaze: bool = blaze_runs();
+	var console: bool = std::in.is_tty();
+	var status: i32 = 0;
+	for (const ref file in files) {
+		var path: std::String = std::fs::absolute(file).str();
+		if (not std::fs::exists(path)) {
+			complain(file, "it isn't there");
+			status = 1;
+			continue;
+		}
+		var at: i32 = std::filetypes::of(types, path);
+		if (at < 0) {
+			complain(file, "no type in /etc/filetypes fits it");
+			status = 1;
+			continue;
+		}
+		const ref t = types[cast<u32>(at)];
+		if (tell) {
+			std::out.print(file).print(": ").print(t.name).print(" (").print(t.id).println(")");
+			if (not t.blaze.empty())
+				std::out.print("  in Blaze:     ").println(command_text(t.blaze, path));
+			if (not t.text.empty())
+				std::out.print("  in a terminal: ").println(command_text(t.text, path));
+			if (t.blaze.empty() and t.text.empty())
+				std::out.println("  nothing opens it");
+			continue;
+		}
+		var program: std::String;
+		var args: std::Vector<std::String>;
+		if (in_blaze and not here and std::filetypes::command(t.blaze, path, program, args))
+			r = launch(program, args);
+		else if (std::filetypes::command(t.text, path, program, args)) {
+			if (console)
+				r = run_here(program, args);
+			else if (in_blaze) {
+				// (No terminal of its own: a new one runs it.)
+				var words: std::Vector<std::String>;
+				words.push("-e");
+				words.push(program);
+				for (const ref a in args)
+					words.push(a);
+				r = launch("/bin/terminal", words);
+			}
+			else {
+				complain(file, "there is no terminal to open it in");
+				status = 1;
+				continue;
+			}
+		}
+		else {
+			var why: std::String = "nothing opens a ";
+			why.add(t.name).add(in_blaze ? "" : " outside Blaze").add(" (blaze: and text: in /etc/filetypes)");
+			complain(file, why);
+			status = 1;
+			continue;
+		}
+		if (r < 0) {
+			complain(program, std::error_name(r));
+			status = 1;
+		}
+	}
+	return status;
+}

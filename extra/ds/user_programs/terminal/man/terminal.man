@@ -7,7 +7,7 @@ see: blaze, terminal-config, wingsh, consoles, /dev/tty, std::terminal, font-hac
 
 # Synopsis
 
-synopsis: terminal [-e <program> [<argument>...]] [-s <columns>x<rows>]
+synopsis: terminal [-d <folder>] [-s <columns>x<rows>] [-e <program> [<argument>...]]
 
 # What it does
 
@@ -15,6 +15,7 @@ A window of [[blaze]]'s with a shell in it: your shell (`$SHELL`, else the one `
 
 | Option | |
 |---|---|
+| `-d <folder>` | the first tab starts there, not in your home folder ([[open]] opens a folder so) |
 | `-e <program> [<argument>...]` | the first tab runs this instead of the shell (a name without `/` is in `/bin`); the rest of the line is its arguments. New tabs run the shell |
 | `-s <columns>x<rows>` | the window's size in characters (else the settings': 110 x 30, [[terminal-config]]) |
 | `-v` | its version |
@@ -25,7 +26,7 @@ From Blaze: the dock, the search (Alt+Space, "terminal"), or `blaze -e terminal`
 
 | | |
 |---|---|
-| Ctrl+Shift+T | a new tab |
+| Ctrl+Shift+T | a new tab, in the folder where the shell of the tab you see is |
 | Ctrl+Shift+N | a new window |
 | Ctrl+Shift+W | closes the tab (what runs in it ends) |
 | Ctrl+Tab, Ctrl+Shift+Tab | the next tab, the one before |
@@ -33,7 +34,7 @@ From Blaze: the dock, the search (Alt+Space, "terminal"), or `blaze -e terminal`
 | Shift+PageUp, Shift+PageDown | the history: a screen up, down |
 | Shift+Home, Shift+End | its top, back to the end |
 
-Every other key goes to the program in front: Ctrl+D (the end of its input) too, and Ctrl+F1 and Ctrl+F2, which stop and end it as on the machine's keyboard. Typing scrolls back to the end. The menus in Blaze's top bar have the same: Shell, View, and Tabs, which lists the tabs.
+Every other key goes to the program in front: Ctrl+D (the end of its input) too, and Ctrl+F1 and Ctrl+F2, which stop and end it as on the machine's keyboard (Blaze passes them on: [[std::video::pass_system_keys]]). Typing scrolls back to the end. The menus in Blaze's top bar have the same: Shell, View, and Tabs, which lists the tabs.
 
 # The mouse
 

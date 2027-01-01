@@ -34,7 +34,7 @@
 #include(clients.ds)
 #include(wm.ds)
 
-const VERSION: string = "0.4.0";
+const VERSION: string = "0.4.1";
 
 sub usage() -> i32 {
 	std::err.println("usage: blaze [-e <program> [<argument>...] ;]... [-s <width>x<height>] [-t <theme>]");
@@ -128,6 +128,9 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_width = cast<i32>(g_screen.width());
 	g_height = cast<i32>(g_screen.height());
 	g_show_pointer = std::video::pointer_mode(g_screen.fd()) != std::video::PointerModes.Host;
+	// Ctrl+F1 and Ctrl+F2 are keys for the focused window (the terminal passes them to its console, where they
+	// suspend or end its program), not the kernel's for Blaze itself (kernel 0.16.2; before, they act on Blaze).
+	std::video::pass_system_keys(g_screen.fd(), true);
 	load_config();
 	if (theme.empty())
 		theme = g_config_theme;

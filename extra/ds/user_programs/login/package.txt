@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: login
-version: 0.3.0-1
+version: 0.3.0-2
 summary: Asks who uses the system, and starts their shell
 depends: libcore, libstd >= 0.14, kernel >= 0.13, wingsh
 install: programs/login.drx -> /bin/login

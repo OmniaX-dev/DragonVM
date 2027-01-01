@@ -885,6 +885,20 @@ e	std::CryptoErrors	std-errors.man	std::CryptoErrors	library	Group 6: hashes and
 e	std::HostErrors	std-errors.man	std::HostErrors	library	Group 7: host calls
 h	How errors work	std-errors.man	how-errors-work	library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
 h	The groups	std-errors.man	the-groups	library	The error codes: one set for the whole system, std::Ok, error_name and error_group_name, every group and code
+p	std::filetypes	std-filetypes.man		library	The kinds of files (/etc/filetypes): what a file is, its icon, and what opens it in Blaze and in a terminal
+a	FileType	std-filetypes.man		library	The kinds of files (/etc/filetypes): what a file is, its icon, and what opens it in Blaze and in a terminal
+e	std::filetypes::FileType	std-filetypes.man	std::filetypes::FileType	library	A kind of file
+e	std::filetypes::read	std-filetypes.man	std::filetypes::read	library	Every type
+e	std::filetypes::of	std-filetypes.man	std::filetypes::of	library	What a file is
+e	std::filetypes::find	std-filetypes.man	std::filetypes::find	library	The type with an id
+e	std::filetypes::command	std-filetypes.man	std::filetypes::command	library	What opens a file, as a program and its arguments
+e	std::filetypes::SystemFile	std-filetypes.man	std::filetypes::SystemFile	library	Where the types are
+e	std::filetypes::UserFile	std-filetypes.man	std::filetypes::UserFile	library	The user's types
+e	std::filetypes::Folder	std-filetypes.man	std::filetypes::Folder	library	The type of a directory
+e	std::filetypes::Program	std-filetypes.man	std::filetypes::Program	library	The type of a DRX program
+e	std::filetypes::Text	std-filetypes.man	std::filetypes::Text	library	The type of a file that looks like text
+e	std::filetypes::File	std-filetypes.man	std::filetypes::File	library	The type of any other file
+h	The types	std-filetypes.man	the-types	library	The kinds of files (/etc/filetypes): what a file is, its icon, and what opens it in Blaze and in a terminal
 p	std::fs	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
 a	fs	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
 a	files	std-fs.man		library	Files and directories: open, read, write, whole files, listing, copying, removing, permissions, mounts, pipes
@@ -935,6 +949,7 @@ e	std::fs::read_dir	std-fs.man	std::fs::read_dir	library	A directory's next entr
 e	std::fs::make_dir	std-fs.man	std::fs::make_dir	library	Makes a directory
 e	std::fs::make_dirs	std-fs.man	std::fs::make_dirs	library	Makes a directory and those above it
 e	std::fs::get_cwd	std-fs.man	std::fs::get_cwd	library	The working directory
+e	std::fs::process_cwd	std-fs.man	std::fs::process_cwd	library	Another process's working directory
 e	std::fs::set_cwd	std-fs.man	std::fs::set_cwd	library	Changes the working directory
 e	std::fs::current_path	std-fs.man	std::fs::current_path	library	The working directory, as a Path
 e	std::fs::home_path	std-fs.man	std::fs::home_path	library	The user's directory
@@ -1756,6 +1771,7 @@ e	std::video::draw	std-video.man	std::video::draw	library	GPU commands to run
 e	std::video::wait_draw	std-video.man	std::video::wait_draw	library	Waits until the GPU has done a list
 e	std::video::get_draw_error	std-video.man	std::video::get_draw_error	library	Which command failed, and why
 e	std::video::pointer_mode	std-video.man	std::video::pointer_mode	library	Whose pointer the user sees
+e	std::video::pass_system_keys	std-video.man	std::video::pass_system_keys	library	Ctrl+F1 and Ctrl+F2 as keys
 e	std::video::PointerModes	std-video.man	std::video::PointerModes	library	What pointer_mode says
 e	std::video::DrawList	std-video.man	std::video::DrawList	library	Draw's argument
 e	std::video::DrawError	std-video.man	std::video::DrawError	library	What get_draw_error says

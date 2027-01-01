@@ -213,6 +213,7 @@ sub set_state(var i: i32, var state: u32) {
 	damage(w.extent());
 	var c: Client* = client_of(w.client);
 	if (state == blaze::WindowStates.Minimized) {
+		w.unminimized = w.state;
 		w.state = state;
 		if (g_focus == w.serial)
 			focus_top();
@@ -221,6 +222,16 @@ sub set_state(var i: i32, var state: u32) {
 		return;
 	}
 	if (w.state == blaze::WindowStates.Minimized) {
+		// Shown again: as it was (maximized: still, its saved place kept for when it comes out of it).
+		if (w.unminimized == blaze::WindowStates.Maximized) {
+			w.state = blaze::WindowStates.Maximized;
+			maximize_geometry(i);
+			if (c != null)
+				configure(*c, w);
+			focus(w.serial);
+			mark_bar();
+			return;
+		}
 		w.state = blaze::WindowStates.Normal;
 		if (state == blaze::WindowStates.Normal) {
 			if (c != null)

@@ -21,6 +21,7 @@ Every package brings its own pages: a program says how it's used, a library desc
 - `man cp -r` (or `man cp#-r`) shows it from the description of `-r`: the place can be an option, a heading or an entry of the page.
 - `man std::fs::read_text` shows the page of libstd's files at that sub: a library's names are each an entry of their page.
 - `man` alone opens the browser, where you look for pages, and go from one to another.
+- `man ./notes.man` shows a page's file, installed or not: a name with a `/`, or one that ends in `.man`, that is a file ([[open]] opens `.man` files so). Its links to other pages work as on any page.
 
 A name that isn't found is looked for in any case (`man LS`), and then `man` suggests names that look like it. A name that is on several pages (a program and a topic) needs `-s <section>`, and `man` lists them.
 

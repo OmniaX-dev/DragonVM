@@ -1,7 +1,7 @@
 #!/bin/bash
 # DragonOS itself, booted: what only the running system can show (pipes between processes, #!
 # scripts, threads, the pixel mode, libimg, users and permissions: pipes.ds, threads.ds, pixels.ds, images.ds, users.ds; shared memory, channels and poll: ipc.ds; the desktop (blaze, libblaze): blazetest.ds; dcurses' backends and TerminalView: dcurses.ds; wingsh's pipelines, aliases, $(...), globs: shell.w; its
-# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; flash: flash.w; man and the pages:
+# language: lang.w; users, sudo, su, passwd and the user tool: accounts.w; flash: flash.w; man and the pages, open and the file types:
 # man.w; their output compared with shell.expected, lang.expected, accounts.expected, flash.expected and
 # man.expected).
 # A copy of the build's disk gets the test programs in /home/test (dragon's: the build's user, logged in

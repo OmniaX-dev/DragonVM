@@ -48,6 +48,7 @@ namespace video {
 	var g_shows_own: bool = false;				// the card has a process's palette
 	var g_vsync_count: u32 = 0;					// VSync interrupts so far (on_vsync)
 	var g_foreground: u32 = 0;					// named by SetForeground (0: nobody named: the owner is)
+	var g_system_keys_pid: u32 = 0;				// PassSystemKeys: the process that gets Ctrl+F1 and F2 as keys while in the foreground
 	var g_pixels_pid: u32 = 0;					// the process whose pixels the card shows (0: the text)
 	var g_waiters: u32 = 0;						// threads blocked in WaitDraw or WaitVSync
 	var g_missed: bool = false;					// a GPU or vsync interrupt came in kernel mode (wake_video_waiters)
@@ -493,6 +494,15 @@ namespace video {
 		}
 		if (command == std::video::Commands.GetVSyncCount)
 			return cast<i32>(g_vsync_count & 0x7FFFFFFF);	// (31 bits: never mistaken for an error)
+		if (command == std::video::Commands.PassSystemKeys) {
+			if (p->pid != foreground())
+				return std::ProcessErrors.NotPermitted;
+			if (arg != 0)
+				g_system_keys_pid = p->pid;
+			else if (g_system_keys_pid == p->pid)
+				g_system_keys_pid = 0;
+			return std::Ok;
+		}
 		if (command == std::video::Commands.GetPointer)		// (the machine's display.cursor)
 			return cast<i32>((*cast<u8*>(dr::CMOSRegisters.MachineFlags) & dr::MachineFlags.CursorMode) >> 1);
 		if (command == std::video::Commands.GetPixelInfo)
