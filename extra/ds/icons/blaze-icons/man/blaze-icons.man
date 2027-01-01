@@ -1,7 +1,7 @@
 name: blaze-icons
 section: files
 summary: The icons of Blaze's apps, in /share/icons
-see: blaze, blaze-apps
+see: blaze, blaze-apps, symbolic-icons
 ---
 
 # What it has

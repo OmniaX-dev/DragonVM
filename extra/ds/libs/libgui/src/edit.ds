@@ -167,6 +167,12 @@ namespace gui {
 			m.item(1, "Undo", "Ctrl+Z").item(2, "Redo", "Ctrl+Y").separator();
 			m.item(3, "Cut", "Ctrl+X").item(4, "Copy", "Ctrl+C").item(5, "Paste", "Ctrl+V").item(6, "Delete").separator();
 			m.item(7, "Select all", "Ctrl+A");
+			m.set_icon(1, "edit-undo");
+			m.set_icon(2, "edit-redo");
+			m.set_icon(3, "edit-cut");
+			m.set_icon(4, "edit-copy");
+			m.set_icon(5, "edit-paste");
+			m.set_icon(6, "edit-delete");
 			m.set_enabled(1, writable and this->can_undo());
 			m.set_enabled(2, writable and this->can_redo());
 			m.set_enabled(3, writable and selected and not m_password);

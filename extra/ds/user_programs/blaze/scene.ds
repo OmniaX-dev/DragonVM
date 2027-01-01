@@ -11,6 +11,10 @@ inline sub imax(var a: i32, var b: i32) -> i32 { return a > b ? a : b; }
 inline sub overlaps(var a: const ref Rect, var b: const ref Rect) -> bool {
 	return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h;
 }
+// Is b all within a?
+inline sub covers(var a: const ref Rect, var b: const ref Rect) -> bool {
+	return b.x >= a.x and b.y >= a.y and b.x + b.w <= a.x + a.w and b.y + b.h <= a.y + a.h;
+}
 inline sub inside(var r: const ref Rect, var x: i32, var y: i32) -> bool {
 	return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
 }

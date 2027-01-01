@@ -152,7 +152,7 @@ namespace gui {
 		override sub preferred_width() -> i32 {
 			ref t = theme();
 			var w: i32 = 0;
-			var icon: const gfx::Surface* = cached_image(m_icon);
+			var icon: const gfx::Surface* = icon_image(m_icon, 16, t.text);
 			if (icon != null)
 				w += this->icon_size();
 			if (not m_text.empty())
@@ -191,8 +191,9 @@ namespace gui {
 				fill = down ? t.control_pressed : (hover ? t.control_hover : t.control);
 			p.round_frame(0, 0, w, h, t.control_radius, border, fill);
 			// The icon and the text, together in the middle.
-			var icon: const gfx::Surface* = cached_image(m_icon);
-			var is: i32 = icon != null ? this->icon_size() : 0;
+			// (a symbolic icon in the text's color)
+			var is: i32 = icon_image(m_icon, 16, text) != null ? this->icon_size() : 0;
+			var icon: const gfx::Surface* = is > 0 ? icon_image(m_icon, is, text) : null;
 			ref f = font();
 			var label: std::String = m_text;
 			var chevron: i32 = m_menu.get() != null ? 14 : 0;
@@ -253,7 +254,12 @@ namespace gui {
 		}
 		priv readonly sub icon_size() -> i32 {
 			var h: i32 = m_area.h > 0 ? m_area.h : theme().control_height;
-			return m_text.empty() ? std::math::min(std::math::max(h - 8, 12), 24) : 16;
+			if (not m_text.empty())
+				return 16;
+			// (a symbolic icon at one of its own sizes: 16, or 24 in a button 32 high or more)
+			if (symbolic_icon(m_icon, 16, 0xFFFFFFFFu) != null)
+				return h - 8 >= 24 ? 24 : 16;
+			return std::math::min(std::math::max(h - 8, 12), 24);
 		}
 	};
 

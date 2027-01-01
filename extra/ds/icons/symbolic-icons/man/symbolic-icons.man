@@ -1,0 +1,42 @@
+name: symbolic-icons
+section: files
+summary: One-color icons for buttons, toolbars, menus and title bars, in /share/icons/symbolic
+see: libgui, gui-widgets, gui-titlebar, blaze-icons, blaze
+---
+
+# What it has
+
+Small icons of one color for what programs do: new, open, save, undo, copy, back, refresh, settings... They are white, their shape in the alpha, in two sizes: `/share/icons/symbolic/16/<name>.qoi` (16 x 16) and `/share/icons/symbolic/24/<name>.qoi` (24 x 24). [[libgui]] and [[blaze]] draw them in the theme's colors: a button's text color (dim when it's disabled), a menu's (the accent's text on the item under the mouse), a title bar's. So they follow the theme, dark or light, as the text does ([[gui::symbolic_icon]]).
+
+```ds
+var none: std::String;
+bar.add_button(1, none, "document-new").set_tooltip("New");    // a ToolBar's button: the icon only
+win.add_title_button(2, "view-refresh", "Reload");             // in Blaze's title bar
+menu.item(3, "Copy", "Ctrl+C").set_icon(3, "edit-copy");
+```
+
+A name that isn't one of them is an icon of `/share/icons` (an app's, in its own colors: [[blaze-icons]]).
+
+| Name | |
+|---|---|
+| `document-new`, `document-open`, `document-save`, `document-print`, `document-edit`, `document-open-recent` | a page with a plus, an open folder, a disk, a printer, a pencil, a clock |
+| `text-x-generic`, `image-x-generic`, `folder`, `folder-new` | a page with lines, a picture, a folder, a folder with a plus |
+| `edit-undo`, `edit-redo`, `edit-cut`, `edit-copy`, `edit-paste`, `edit-delete`, `user-trash` | arrows back and on, scissors, two pages, a clipboard, a bin |
+| `edit-find`, `system-search`, `zoom-in`, `zoom-out` | a magnifier; with a plus, a minus |
+| `edit-clear`, `window-close`, `list-add`, `list-remove`, `object-select` | an x, a plus, a minus, a check |
+| `go-previous`, `go-next`, `go-up`, `go-down`, `go-home` | arrows, a house |
+| `pan-start`, `pan-end`, `pan-up`, `pan-down` | chevrons |
+| `view-refresh`, `view-fullscreen`, `view-grid`, `view-list`, `view-filter` | a turning arrow, four corners, squares, a list, a funnel |
+| `open-menu`, `view-more`, `view-more-horizontal` | three lines, three dots down, three dots across |
+| `preferences-system`, `preferences-desktop-theme` | sliders, a half-filled circle |
+| `help-about`, `dialog-information`, `help-contents`, `dialog-warning`, `dialog-error` | an i, a ?, a triangle with !, an x in a circle |
+| `media-playback-start`, `media-playback-pause`, `media-playback-stop` | play, pause, stop |
+| `starred`, `bookmark-new`, `mail-message`, `emblem-shared`, `insert-link` | a star, a bookmark, a letter, share, a chain |
+| `folder-download`, `send-to` | an arrow into a tray, out of it |
+| `avatar-default`, `system-lock-screen`, `system-shutdown`, `computer`, `utilities-terminal`, `x-office-calendar` | a person, a lock, the power sign, a screen, a prompt, a calendar |
+
+The names are the freedesktop icon names, where there is one.
+
+# Adding one
+
+In the sources, `extra/ds/icons/symbolic-icons/scripts/draw.py` draws them all: each is strokes and fills on a grid of 24 x 24 units (the strokes 2 pixels wide at 24, 1.5 at 16, with round ends). A new one is a function there; `python3 draw.py` writes `icons/16` and `icons/24`, and `draw.py sheet.png` a picture of them all to look at. The next build puts them on the test disk.

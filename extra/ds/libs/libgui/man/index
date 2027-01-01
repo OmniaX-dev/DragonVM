@@ -420,6 +420,9 @@ e	gui::Image::preferred_height	gui-widgets.man	gui::Image::preferred_height	libr
 e	gui::Image::draw	gui-widgets.man	gui::Image::draw	library	Widget::draw, for a Image
 e	gui::ImageFit	gui-widgets.man	gui::ImageFit	library	How a picture fills its widget
 e	gui::cached_image	gui-widgets.man	gui::cached_image	library	The picture of that name (a path, or an icon's name), read the first time
+e	gui::symbolic_icon	gui-widgets.man	gui::symbolic_icon	library	A one-color icon, in the color asked for
+e	gui::icon_image	gui-widgets.man	gui::icon_image	library	A button's or a menu's icon: symbolic in a color, else a picture
+e	gui::SymbolicFolder	gui-widgets.man	gui::SymbolicFolder	library	Where the symbolic icons are
 e	gui::forget_image	gui-widgets.man	gui::forget_image	library	A cached picture read again next time
 e	gui::draw_image	gui-widgets.man	gui::draw_image	library	Surface drawn in x, y, w x h the way fit says (blended by its alpha)
 e	gui::CachedImage	gui-widgets.man	gui::CachedImage	library	A picture cached_image() read

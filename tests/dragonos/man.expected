@@ -72,6 +72,7 @@ drx-format                  (files) The DRX program formats: DRX1 (static) and D
 lumen-files                 (files) lumen's language files (.lang) and color schemes (.colors)
 man-format                  (files) How a man page is written: the .man format
 filetypes                   (files) /etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
+symbolic-icons              (files) One-color icons for buttons, toolbars, menus and title bars, in /share/icons/symbolic
 terminal-config             (files) The terminal's settings: terminal.cfg (a new window's size)
 man: no page for nothere (man -k looks for words)
 1

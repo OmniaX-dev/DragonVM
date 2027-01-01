@@ -9197,7 +9197,7 @@ A program has a page with its name, in the section `programs`: how it's started,
 
 **A library's pages describe all of it.** The build checks each library with `man-check --cover <library.dlib>`: every public name of its interface ([`dtools dlib-interface`](#vm-dtools)), its namespaces, structs and classes, subs and methods, enums, constants and aliases, must be a page, an alias or an entry. Private members, names with `__`, constructors, operators, fields, and the constants inside a type aren't asked for. A name added to a library without its entry stops the build, with the list of those missing.
 
-**A graphical program can bring its app entry,** so that [Blaze](#lib-blaze/apps-and-icons)'s dock and search have it: an `app` folder next to the `package.txt`, with `<id>.app` (`name:`, `exec:`, `icon:`, `keywords:`, `summary:` lines). The build copies the folder to `<package>/app` in `bin/ds-out/release` and puts them on the test machine's disk; the package installs them. The icons are one package, `blaze-icons` (`extra/ds/icons/blaze-icons`): every `.qoi` in its `icons` folder is installed in `/share/icons` (`install: blaze-icons/icons -> /share/icons`) and put on the disk, so an icon is added by putting it there, and the program's package depends on it. (An `app/<name>.qoi` of the program's own still works, for a package of someone else's.)
+**A graphical program can bring its app entry,** so that [Blaze](#lib-blaze/apps-and-icons)'s dock and search have it: an `app` folder next to the `package.txt`, with `<id>.app` (`name:`, `exec:`, `icon:`, `keywords:`, `summary:` lines). The build copies the folder to `<package>/app` in `bin/ds-out/release` and puts them on the test machine's disk; the package installs them. The icons are one package, `blaze-icons` (`extra/ds/icons/blaze-icons`): every `.qoi` in its `icons` folder is installed in `/share/icons` (`install: blaze-icons/icons -> /share/icons`) and put on the disk, so an icon is added by putting it there, and the program's package depends on it. (An `app/<name>.qoi` of the program's own still works, for a package of someone else's.) The icons for buttons, toolbars and menus are another, `symbolic-icons` (`extra/ds/icons/symbolic-icons`): one color, 16 x 16 and 24 x 24, in `/share/icons/symbolic`, drawn by its `scripts/draw.py`.
 
 ```text
 depends: libblaze, blaze-icons
@@ -12392,7 +12392,7 @@ The keyboard goes to the widget with the focus: a click gives it to the one unde
 | | |
 |---|---|
 | `Label` | text, lines at `\n`, "..." when too long; bold, dim |
-| `Button` | text and an icon (by its name, `/share/icons`); Normal, Accent or Flat; checkable |
+| `Button` | text and an icon (by its name, `/share/icons`), or an icon alone (an icon button, square); Normal, Accent or Flat; checkable |
 | `CheckBox`, `RadioButton` + `RadioGroup` | checked, or Mixed (tristate); one choice of a group (the arrows move it) |
 | `Slider`, `ProgressBar` | a value from min to max, across or up and down; how far, or (indeterminate) that it goes on |
 | `TextEdit` | a line typed: the caret and a selection (Shift, the mouse, double and triple clicks), the clipboard, undo and redo (Ctrl+Z, Ctrl+Y), a placeholder, a password, read only, a maximum length; it scrolls |
@@ -12403,6 +12403,15 @@ The keyboard goes to the widget with the focus: a click gives it to the one unde
 | `Spacer`, `Separator` | room; a line |
 
 A widget's `set_tooltip(text)` shows when the mouse rests on it (600 ms).
+
+**Symbolic icons** are small icons of one color for what programs do (`document-new`, `document-save`, `edit-undo`, `edit-copy`, `go-previous`, `view-refresh`, `preferences-system`, `help-about`, about 60 with the freedesktop names: `man symbolic-icons`), white in `/share/icons/symbolic/16` and `/24`. A button, a toolbar's button, a menu's item and a title bar item draw one in their text's color (dim when disabled, the accent's text on a menu's chosen item), so it follows the theme; another name is a picture of `/share/icons`, in its own colors. `gui::symbolic_icon(name, size, color)` gives one colored, `gui::icon_image` either.
+
+```ds
+var none: std::String;
+bar.add_button(1, none, "document-new").set_tooltip("New");    // an icon button
+win.add_title_button(2, "view-refresh", "Reload");             // in Blaze's title bar
+menu.set_icon(3, "edit-copy");
+```
 
 ## Menus and popups
 

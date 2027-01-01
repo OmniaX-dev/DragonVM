@@ -8,6 +8,9 @@
 
 namespace gui {
 	const IconsFolder: string = "/share/icons";
+	// Symbolic icons: one color (white, the shape in its alpha), 16 x 16 in <folder>/16, 24 x 24 in /24
+	// (the symbolic-icons package); drawn in the color asked for (symbolic_icon, icon_image).
+	const SymbolicFolder: string = "/share/icons/symbolic";
 
 	enum ImageFit: u8 {
 		None,			// its own size, centered (cut when larger)
@@ -23,7 +26,15 @@ namespace gui {
 	};
 
 	namespace __internal {
+		// A symbolic icon asked for before: found again without making its path (it is drawn every frame).
+		struct SymbolicIcon {
+			var name: std::String;
+			var px: u32 = 0;
+			var color: u32 = 0;
+			var surface: const gfx::Surface* = null;	// (in g_images; null: there's none)
+		};
 		var g_images: std::Vector<std::Ptr<CachedImage>>;
+		var g_symbolic: std::Vector<std::Ptr<SymbolicIcon>>;
 
 		// Where an image's name is: a path (with a '/'), or an icon's name.
 		sub image_path(var name: const ref std::String) -> std::String {
@@ -58,7 +69,73 @@ namespace gui {
 		__internal::g_images.push(std::Ptr<CachedImage>.new(p.release()));
 		return c->ok ? &c->surface : null;
 	}
+	namespace __internal {
+		// symbolic_icon's first time: the white one read, a copy in color made (both kept in g_images).
+		sub load_symbolic(var name: const ref std::String, var px: u32, var color: u32) -> const gfx::Surface* {
+			if (name.indexOf('/') >= 0)
+				return null;
+			var base: std::String = SymbolicFolder;
+			base.add("/").add(px).add("/").add(name.c_str()).add(".qoi");
+			var white: const gfx::Surface* = cached_image(base);
+			if (white == null)
+				return null;
+			var key: std::String = base;
+			key.add("#").add(color);
+			for (var i: u32 = 0; i < __internal::g_images.size(); i++) {
+				var c: CachedImage* = __internal::g_images[i].get();
+				if (c->key == key)
+					return c->ok ? &c->surface : null;
+			}
+			var p: std::Ptr<CachedImage> = std::new<CachedImage>();
+			p->key = key;
+			var w: u32 = white->width();
+			var h: u32 = white->height();
+			p->ok = p->surface.create(w, h) == std::Ok;
+			if (p->ok) {
+				var rgb: u32 = color & 0x00FFFFFFu;
+				var ca: u32 = color >> 24;
+				for (var y: u32 = 0; y < h; y++) {
+					var from: const u32* = cast<const u32*>(white->address() + y * white->pitch());
+					var to: u32* = cast<u32*>(p->surface.address() + y * p->surface.pitch());
+					for (var x: u32 = 0; x < w; x++) {
+						var a: u32 = (from[x] >> 24) * ca / 255;
+						to[x] = a == 0 ? 0u : ((a << 24) | rgb);
+					}
+				}
+			}
+			var c: CachedImage* = p.get();
+			__internal::g_images.push(std::Ptr<CachedImage>.new(p.release()));
+			return c->ok ? &c->surface : null;
+		}
+	}
+	// The symbolic icon of that name, size pixels high or near it (16 below 20, else 24; draw it scaled to
+	// size), in color (its alpha too): read and colored the first time. null: there's none.
+	sub symbolic_icon(var name: const ref std::String, var size: i32, var color: u32) -> const gfx::Surface* {
+		if (name.empty())
+			return null;
+		var px: u32 = size < 20 ? 16u : 24u;
+		for (var i: u32 = 0; i < __internal::g_symbolic.size(); i++) {
+			var k: __internal::SymbolicIcon* = __internal::g_symbolic[i].get();
+			if (k->color == color and k->px == px and k->name == name)
+				return k->surface;
+		}
+		var p: std::Ptr<__internal::SymbolicIcon> = std::new<__internal::SymbolicIcon>();
+		p->name = name;
+		p->px = px;
+		p->color = color;
+		p->surface = __internal::load_symbolic(name, px, color);
+		var found: const gfx::Surface* = p->surface;
+		__internal::g_symbolic.push(std::Ptr<__internal::SymbolicIcon>.new(p.release()));
+		return found;
+	}
+	// An icon for a button, a menu, a toolbar: the symbolic icon of that name in color, else the picture
+	// (cached_image: its own colors). null: neither.
+	sub icon_image(var name: const ref std::String, var size: i32, var color: u32) -> const gfx::Surface* {
+		var s: const gfx::Surface* = symbolic_icon(name, size, color);
+		return s != null ? s : cached_image(name);
+	}
 	sub forget_image(var name: const ref std::String) {
+		__internal::g_symbolic.clear();			// (they point into g_images)
 		for (var i: u32 = 0; i < __internal::g_images.size(); i++) {
 			if (__internal::g_images[i]->key == name) {
 				__internal::g_images.erase(i);

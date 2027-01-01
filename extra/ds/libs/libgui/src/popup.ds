@@ -79,7 +79,7 @@ namespace gui {
 							p.blend(true).line(11, cy, 14, cy + 3, color, 2).line(14, cy + 3, 20, cy - 4, color, 2).blend(false);
 						}
 						else if (not it.icon.empty()) {
-							var img: const gfx::Surface* = cached_image(it.icon);
+							var img: const gfx::Surface* = icon_image(it.icon, 16, color);
 							if (img != null)
 								p.draw_scaled(*img, 8, y + (ih - 16) / 2, 16, 16, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
 						}

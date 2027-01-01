@@ -130,18 +130,25 @@ sub round_top(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var co
 		.fill_ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color);
 }
 
-// One window: its shadow, border, title bar and buttons, its contents.
+// One window: its shadow, border, title bar and buttons, its contents. Only what this pass (g_pass)
+// reaches: the pointer moving over a window is a pass within its contents, which are all it needs.
 sub draw_window(var i: i32) {
 	var win: ref Win = window_at(i);
 	if (win.is_popup) {
 		draw_popup_window(win);
 		return;
 	}
+	var contents: Rect = rect(win.x, win.y, win.w, win.h);
+	if (covers(contents, g_pass)) {
+		draw_contents(win);
+		return;
+	}
 	var focused: bool = win.serial == g_focus;
 	var f: Rect = win.frame();
-	// The shadow: rounded layers, each a little larger, together darker toward the window.
+	// The shadow: rounded layers, each a little larger, together darker toward the window (not when the
+	// pass is within the frame, below its rounded corners).
 	var s: i32 = focused ? g_theme.shadow_size : g_theme.shadow_inactive_size;
-	if (win.state == blaze::WindowStates.Maximized)
+	if (win.state == blaze::WindowStates.Maximized or covers(rect(f.x, f.y + g_theme.corner, f.w, f.h - g_theme.corner), g_pass))
 		s = 0;
 	g_painter.blend(true);
 	var layers: i32 = imin(6, s);
@@ -154,6 +161,9 @@ sub draw_window(var i: i32) {
 	if (win.framed()) {
 		var r: i32 = g_theme.corner;
 		round_top(f.x, f.y, f.w, f.h, r, focused ? g_theme.border : g_theme.border_inactive);
+	}
+	if (win.framed() and overlaps(win.title_bar(), g_pass)) {
+		var r: i32 = g_theme.corner;
 		round_top(f.x + 1, f.y + 1, f.w - 2, win.title_h(), r - 1, focused ? g_theme.title_active : g_theme.title_inactive);
 		// The buttons, with their signs while the pointer is over them.
 		var hover: bool = g_hover_buttons == win.serial;
@@ -196,7 +206,12 @@ sub draw_window(var i: i32) {
 			g_painter.text(g_bold, f.x + (f.w - tw) / 2, ty, title, focused ? g_theme.title_text : g_theme.title_dim_text);
 		}
 	}
-	// The contents: the buffer shown, the rest (a resize the program hasn't caught up with) blank.
+	if (overlaps(contents, g_pass))
+		draw_contents(win);
+}
+
+// A window's contents: the buffer shown, the rest (a resize the program hasn't caught up with) blank.
+sub draw_contents(var win: ref Win) {
 	var shown_w: i32 = 0;
 	var shown_h: i32 = 0;
 	if (win.current >= 0) {

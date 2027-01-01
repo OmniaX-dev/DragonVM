@@ -484,6 +484,35 @@ sub toolbar() {
 	check(img.surface() != null and img.preferred_width() == 48, "Image: an icon by its name");
 	check(gui::cached_image("terminal") == img.surface(), "... read once");
 	check(gui::cached_image("no-such-icon") == null, "... no such icon: null");
+	// Symbolic icons: colored as asked, two sizes; icon_image falls back to a picture.
+	var sym: const gfx::Surface* = gui::symbolic_icon("edit-copy", 16, 0xFF112233);
+	var colored: bool = false;
+	var clear: bool = false;
+	if (sym != null) {
+		for (var y: i32 = 0; y < 16; y++)
+			for (var x: i32 = 0; x < 16; x++) {
+				var px: u32 = sym->get_pixel(x, y);
+				if (px == 0xFF112233)
+					colored = true;
+				if (px == 0)
+					clear = true;
+			}
+	}
+	check(sym != null and sym->width() == 16 and colored and clear, "symbolic_icon: 16 x 16, in the color asked for");
+	check(gui::symbolic_icon("edit-copy", 16, 0xFF112233) == sym and gui::symbolic_icon("edit-copy", 16, 0xFFFFFFFF) != sym, "... kept for that color, another for another");
+	var big: const gfx::Surface* = gui::symbolic_icon("edit-copy", 24, 0x80FF0000);
+	var half: bool = false;
+	if (big != null)
+		for (var y: i32 = 0; y < 24; y++)
+			for (var x: i32 = 0; x < 24; x++)
+				if (big->get_pixel(x, y) == 0x80FF0000)
+					half = true;
+	check(big != null and big->width() == 24 and half, "... 24 x 24 from 20 up; the color's alpha too");
+	check(gui::symbolic_icon("terminal", 16, 0xFFFFFFFF) == null and gui::icon_image("terminal", 16, 0xFFFFFFFF) == gui::cached_image("terminal"), "icon_image: not a symbolic one: the picture");
+	check(gui::symbolic_icon("no-such-icon", 16, 0xFFFFFFFF) == null and gui::icon_image("no-such-icon", 16, 0xFFFFFFFF) == null, "... neither: null");
+	var none: std::String;
+	ref ib = col.add(std::new<gui::Button>(none, "document-save"));
+	check(ib.preferred_width() == gui::theme().control_height, "an icon button: square");
 }
 
 // How long frames take (printed; not checked).

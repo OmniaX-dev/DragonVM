@@ -349,7 +349,11 @@ sub draw_title_items(var w: ref Win, var focused: bool) {
 			g_painter.blend(false);
 		}
 		var color: u32 = disabled ? g_widgets.disabled_text : (focused ? g_theme.title_text : g_theme.title_dim_text);
-		if (not e.icon.empty()) {
+		// (a symbolic icon: in the title's color, 16 x 16; another picture: its own colors, dimmed)
+		var sym: const gfx::Surface* = gui::symbolic_icon(e.icon, 16, color);
+		if (sym != null)
+			g_painter.draw(*sym, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, gfx::BlitMode.Alpha);
+		else if (not e.icon.empty()) {
 			var size: i32 = imin(18, r.h - 6);
 			g_painter.draw_scaled(icon(e.icon), r.x + (r.w - size) / 2, r.y + (r.h - size) / 2, size, size, gfx::Sampler.Bilinear, gfx::BlitMode.Alpha);
 			if (disabled or not focused) {

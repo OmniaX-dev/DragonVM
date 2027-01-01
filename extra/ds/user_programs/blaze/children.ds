@@ -295,6 +295,9 @@ sub draw_popup_window(var w: ref Win) {
 	var s: i32 = tip ? 5 : 10;
 	g_painter.blend(true);
 	var corner: i32 = tip ? 5 : g_theme.menu_corner;
+	// (no shadow when the pass is within it, away from its rounded corners: the pointer over a menu)
+	if (covers(rect(w.x, w.y + corner, w.w, w.h - 2 * corner), g_pass) or covers(rect(w.x + corner, w.y, w.w - 2 * corner, w.h), g_pass))
+		s = 0;
 	var layers: i32 = imin(5, s);
 	for (var k: i32 = layers; k >= 1; k--) {
 		var e: i32 = s * k / layers;

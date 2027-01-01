@@ -10,15 +10,15 @@ synopsis: guidemo [-t <theme>]
 
 # What it does
 
-A window on [[blaze]] with [[libgui]]'s widgets in it. Its title bar has Reset, Own theme, About and a search box that finds a tab by its name (maximized: they are in the top bar, the buttons in the menu of the program's name; [[gui-titlebar]]); then tabs:
+A window on [[blaze]] with [[libgui]]'s widgets in it. Its title bar has Reset, Own theme and About (icon buttons: [[symbolic-icons]]) and a search box that finds a tab by its name (maximized: they are in the top bar, the buttons in the menu of the program's name; [[gui-titlebar]]); then tabs:
 
 | Tab | |
 |---|---|
-| Buttons | buttons (the default one: Enter; an accent one, a checkable one, Share: a button with a menu, a disabled one), check boxes (the first is Mixed while only some of the others are checked), radio buttons |
+| Buttons | buttons (the default one: Enter; an accent one, a checkable one, Share: a button with a menu, a disabled one; icon buttons, an icon with a text), check boxes (the first is Mixed while only some of the others are checked), radio buttons |
 | Values | a slider and a progress bar that follows it, a ComboBox that says what the bar shows, an indeterminate progress bar, an upright slider, a list that scrolls |
 | Text | text edits: a name (Enter greets it), a password, one of eight characters at most, one read only, one disabled; the right button: their menu |
 | Canvas | drawn by the program: a wheel that turns (an App timer), dots where the mouse draws; the right button: a menu (clear the dots, turning, a submenu of dots' sizes) |
-| Images | icons by their names, and one fitted three ways |
+| Images | icons by their names, symbolic icons in the theme's colors, and one fitted three ways |
 | Dialogs | message boxes (a message, a question, confirm, a warning; an error shown without waiting), a name to type, Options (a modal dialog of its own), a dialog that isn't modal |
 
 The buttons have tooltips ([[gui-menus]]).

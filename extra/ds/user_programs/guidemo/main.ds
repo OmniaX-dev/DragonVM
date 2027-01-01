@@ -142,14 +142,32 @@ sub buttons_page(var d: ref Demo, var page: ref gui::Box) {
 	t.on_change(d, toggled);
 	t.set_tooltip("It stays down until it's clicked again");
 	s = "Share";
-	ref share = row.add(std::new<gui::Button>(s));
+	ref share = row.add(std::new<gui::Button>(s, "emblem-shared"));
 	ref sm = share.set_menu(std::new<gui::Menu>());
 	sm.item(SHARE_COPY, "Copy a link", "Ctrl+L").item(SHARE_MAIL, "Send by mail").separator().item(SHARE_PRINT, "Print...");
+	sm.set_icon(SHARE_COPY, "insert-link");
+	sm.set_icon(SHARE_MAIL, "mail-message");
+	sm.set_icon(SHARE_PRINT, "document-print");
 	sm.on_choose(d, share_chosen);
 	d.share_menu = &sm;
 	share.set_tooltip("A button with a menu");
 	s = "Disabled";
 	row.add(std::new<gui::Button>(s)).set_enabled(false);
+	ref icons = page.add(std::new<gui::Box>(gui::Direction.Row));
+	var none: std::String;
+	var tips: string[] = { "New", "Open", "Save" };
+	var icon_names: string[] = { "document-new", "document-open", "document-save" };
+	for (var i: u32 = 0; i < 3; i++) {
+		s = icon_names[i];
+		ref ib = icons.add(std::new<gui::Button>(none, s));
+		ib.set_tooltip(tips[i]);
+		ib.on_activate(d, clicked);
+	}
+	s = "Refresh";
+	icons.add(std::new<gui::Button>(s, "view-refresh")).on_activate(d, clicked);
+	s = "Disabled";
+	ref dis = icons.add(std::new<gui::Button>(s, "edit-delete"));
+	dis.set_enabled(false);
 	s = "Not clicked yet";
 	d.clicks_label = &page.add(std::new<gui::Label>(s));
 	d.clicks_label->set_dim(true);
@@ -403,6 +421,7 @@ sub canvas_page(var d: ref Demo, var page: ref gui::Box) {
 	d.canvas->on_mouse_event(d, canvas_mouse);
 	ref cm = d.canvas->set_context_menu(std::new<gui::Menu>());
 	cm.item(CANVAS_CLEAR, "Clear the dots").check(CANVAS_TURN, "Turning", true).separator();
+	cm.set_icon(CANVAS_CLEAR, "edit-clear");
 	ref dots = cm.submenu("Dots");
 	dots.check(CANVAS_SMALL, "Small", true).check(CANVAS_LARGE, "Large", false);
 	cm.on_choose(d, canvas_chosen);
@@ -429,6 +448,20 @@ sub images_page(var d: ref Demo, var page: ref gui::Box) {
 		s = icons[i];
 		col.add(std::new<gui::Image>(s)).set_align(gui::Align.Center);
 		col.add(std::new<gui::Label>(s)).set_text_align(gui::Align.Center);
+	}
+	s = "Symbolic icons (/share/icons/symbolic), in the theme's colors";
+	page.add(std::new<gui::Label>(s)).set_bold(true);
+	ref syms = page.add(std::new<gui::Box>(gui::Direction.Row));
+	syms.set_spacing(2);
+	var names: string[] = { "document-new", "document-open", "document-save", "edit-undo", "edit-redo", "edit-cut", "edit-copy",
+		"edit-paste", "edit-delete", "edit-find", "go-previous", "go-next", "go-home", "view-refresh", "view-grid", "view-list",
+		"preferences-system", "help-about", "dialog-warning", "starred", "folder", "utilities-terminal" };
+	var none: std::String;
+	for (var i: u32 = 0; i < 22; i++) {
+		s = names[i];
+		ref ib = syms.add(std::new<gui::Button>(none, s));
+		ib.set_style(gui::ButtonStyles.Flat);
+		ib.set_tooltip(s);
 	}
 	page.add(std::new<gui::Separator>());
 	s = "The same one fitted: None, Contain, Stretch";
@@ -741,13 +774,12 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	// without Blaze's title items, a toolbar at the window's top.
 	var none: std::String;
 	var s: std::String = "Reset";
-	d.window.add_title_button(cast<u32>(TOOL_RESET), none, s);
-	d.window.add_title_separator();
+	d.window.add_title_button(cast<u32>(TOOL_RESET), "view-refresh", s);
 	s = "Own theme";
-	d.window.add_title_toggle(cast<u32>(TOOL_THEME), none, s, false);
+	d.window.add_title_toggle(cast<u32>(TOOL_THEME), "preferences-desktop-theme", s, false);
 	d.window.add_title_space();
 	s = "About";
-	d.window.add_title_button(cast<u32>(TOOL_ABOUT), none, s);
+	d.window.add_title_button(cast<u32>(TOOL_ABOUT), "help-about", s);
 	d.window.set_title_search(TOOL_SEARCH, "Find a tab", 150);
 	d.window.on_title_item(d, tool);
 	d.window.on_search(d, search);

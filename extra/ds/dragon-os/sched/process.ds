@@ -648,11 +648,31 @@ namespace proc {
 				return true;
 			if (ptr + size < ptr)
 				return false;                                                   // wraps around the address space
-			var page: u32 = ptr & ~(PAGE_SIZE - 1);
-			while (page < ptr + size) {
-				if ((dr::cpu::page_permissions(as->map, page) & permission) == 0)
+			if (ptr + size > 0x10000000) {
+				var page: u32 = ptr & ~(PAGE_SIZE - 1);
+				while (page < ptr + size) {
+					if ((dr::cpu::page_permissions(as->map, page) & permission) == 0)
+						return false;
+					page += PAGE_SIZE;
+				}
+				return true;
+			}
+			// The map's bytes: 2 bits a page, 4 pages a byte; a whole byte at once where it can (a frame
+			// of 1366 x 768 is 1025 pages, checked at each present).
+			var map: u8* = as->map;
+			var all: u8 = cast<u8>(permission * 0x55);
+			var p: u32 = ptr / PAGE_SIZE;
+			var last: u32 = (ptr + size - 1) / PAGE_SIZE;
+			while (p <= last) {
+				if ((p & 3) == 0 and p + 3 <= last) {
+					if ((map[p >> 2] & all) != all)
+						return false;
+					p += 4;
+					continue;
+				}
+				if (((map[p >> 2] >> ((p & 3) * 2)) & permission) == 0)
 					return false;
-				page += PAGE_SIZE;
+				p++;
 			}
 			return true;
 		}

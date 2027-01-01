@@ -135,7 +135,13 @@ enum ButtonStyles: u8 {
 class Button ex Widget
 ```
 
-A button: on_activate's handler when it is clicked (or Space, Enter while it has the keyboard). Checkable: it stays down (is_checked()) until clicked again; on_change too.
+A button: on_activate's handler when it is clicked (or Space, Enter while it has the keyboard). Checkable: it stays down (is_checked()) until clicked again; on_change too. With an icon and no text it is an icon button, square (the toolbars' and the title bars' kind: give it a tooltip). A symbolic icon ([[symbolic-icons]]) is drawn in the button's text color, 16 x 16 (24 x 24 in a button 32 high or more), dim when it's disabled; another picture in its own colors.
+
+```ds
+var none: std::String;
+row.add(std::new<gui::Button>(none, "document-save")).set_tooltip("Save");   // an icon button
+row.add(std::new<gui::Button>("Refresh", "view-refresh"));                   // an icon and a text
+```
 
 @ gui::Button::set_text: Its text
 
@@ -525,6 +531,30 @@ sub cached_image(var name: const ref std::String) -> const gfx::Surface*
 ```
 
 The picture of that name (a path, or an icon's name), read the first time; null: there's none, or it isn't a picture. It stays while the program runs (forget_image(): not any more).
+
+@ gui::symbolic_icon: A one-color icon, in the color asked for
+
+```ds
+sub symbolic_icon(var name: const ref std::String, var size: i32, var color: u32) -> const gfx::Surface*
+```
+
+The symbolic icon of that name ([[symbolic-icons]]: `/share/icons/symbolic/16/<name>.qoi` or `/24/`), the one near size (16 below 20, else 24: draw it scaled to size), in color (its alpha too): read and colored the first time, then kept. null: there's none. A Button, a ToolBar's button, a menu's item and the title bar's items draw their icons so, in their text's color.
+
+@ gui::icon_image: A button's or a menu's icon: symbolic in a color, else a picture
+
+```ds
+sub icon_image(var name: const ref std::String, var size: i32, var color: u32) -> const gfx::Surface*
+```
+
+The symbolic icon of that name in color ([[gui::symbolic_icon]]), else the picture ([[gui::cached_image]]: an app's icon, in its own colors). null: neither.
+
+@ gui::SymbolicFolder: Where the symbolic icons are
+
+```ds
+const SymbolicFolder: string = "/share/icons/symbolic";
+```
+
+16 x 16 ones in its `16` folder, 24 x 24 in `24` ([[symbolic-icons]]).
 
 @ gui::forget_image: A cached picture read again next time
 
