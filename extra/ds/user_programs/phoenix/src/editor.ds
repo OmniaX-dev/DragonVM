@@ -76,6 +76,8 @@ namespace phoenix::__internal {
 		var libraries_failed: std::Vector<std::String>;
 		var library_checking: std::String;
 		var hover_path: std::String;				// (the file the hover asked about)
+		var completion_path: std::String;			// (the file and line completion asked about)
+		var completion_y: i32 = 0;
 		var settings: Settings;
 		var project: Project;
 		var docs: std::Vector<std::Ptr<Document>>;
@@ -206,6 +208,7 @@ namespace phoenix::__internal {
 			edit.add("Find the one before", "Shift+F3", *this, Phoenix::find_previous);
 			edit.add("Go to line...", "Ctrl+G", *this, Phoenix::go_to_line);
 			if (host != null and host->analysis() and app.draws_marks()) {		// (dsls: start_checks)
+				edit.add("Complete", "Ctrl+Space", *this, Phoenix::complete_here);
 				edit.add("Go to definition", "F12", *this, Phoenix::go_to_definition);
 				edit.add("Back", "Alt+Left", *this, Phoenix::go_back);
 			}
@@ -537,6 +540,7 @@ namespace phoenix::__internal {
 			app.bind("F12", *this, Phoenix::go_to_definition);
 			app.bind("Alt+Left", *this, Phoenix::go_back);
 			view->on_definition(*this, Phoenix::go_to_definition);
+			view->use_completion(true);
 			check_wanted = true;
 			check_changed = std::time::millis();
 			app.every(40, *this, Phoenix::check_tick);
@@ -548,6 +552,8 @@ namespace phoenix::__internal {
 					this->use_definition();
 				else if (checker.answer_kind == 'H')
 					this->use_hover();
+				else if (checker.answer_kind == 'K')
+					this->use_completion();
 				else if (not library_checking.empty())
 					this->use_library_answer();
 				else
@@ -561,6 +567,13 @@ namespace phoenix::__internal {
 				check_key = key;
 				check_changed = now;
 				check_wanted = true;
+			}
+			// Completion: at once, with the texts as they are (dsls checks them itself)
+			var want_at: Place;
+			var asked: bool = false;
+			if (not checker.busy and view->completion_wanted(want_at, asked)) {
+				this->ask_completion(want_at, asked);
+				return;
 			}
 			// F12: once the last check is of the texts as they are (one at once, else)
 			if (wanted_definition and not checker.busy and not check_wanted) {
@@ -611,6 +624,56 @@ namespace phoenix::__internal {
 					text.add(std::error_name(checker.failed));
 				this->say(text);
 			}
+		}
+		// Ctrl+Space (Edit > Complete): what could be typed at the cursor.
+		sub complete_here() { view->request_completion(); }
+		// Completion asked of dsls: the program as F7 would build it, the file's text (and the others not saved).
+		sub ask_completion(var at: const ref Place, var asked: bool) {
+			var d: Document* = this->doc();
+			var cwd: std::String;
+			var args: std::Vector<std::String>;
+			if (d == null or d->path.empty() or not this->check_arguments(cwd, args)) {
+				view->show_completion(-1, 0);
+				return;
+			}
+			var paths: std::Vector<std::String>;
+			var texts: std::Vector<std::String>;
+			for (ref p in docs) {
+				if (not p->path.empty() and (p->is_modified() or p.get() == d)) {
+					paths.push(p->path);
+					texts.push(p->text());
+				}
+			}
+			if (not checker.complete(cwd, args, paths, texts, d->path, at.y + 1, at.x + 1, asked)) {
+				view->show_completion(-1, 0);
+				return;
+			}
+			completion_path = d->path;
+			completion_y = at.y;
+		}
+		// Its answer: the rows, for the list (the view keeps them).
+		sub use_completion() {
+			checker.has_answer = false;
+			const ref text = checker.answer;
+			var d: Document* = this->doc();
+			ref items = view->completion_items();
+			items.clear();
+			var eol: i32 = text.indexOf(cast<u8>('\n'));
+			if (not text.startsWith("ok ") or eol < 0 or d == null or d->path != completion_path) {
+				view->show_completion(-1, 0);
+				return;
+			}
+			var x0: i32 = text.new_substr(3, eol).toInt() - 1;
+			var at: u32 = cast<u32>(eol) + 1;
+			while (at < text.len()) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), at);
+				if (end < 0)
+					end = cast<i32>(text.len());
+				if (cast<u32>(end) > at)
+					items.push(text.new_substr(at, end));
+				at = cast<u32>(end) + 1;
+			}
+			view->show_completion(completion_y, x0);
 		}
 		// F12 (and Ctrl+click): where the name at the cursor is declared, asked of dsls.
 		sub go_to_definition() {
@@ -697,17 +760,16 @@ namespace phoenix::__internal {
 			}
 			if (fields.size() < 5)
 				return;
-			var tip: std::String;
+			var declaration: std::Vector<std::String>;
 			var at: u32 = cast<u32>(eol) + 1;
 			while (at < text.len()) {
 				var end: i32 = text.indexOf(cast<u8>('\n'), at);
 				if (end < 0)
 					end = cast<i32>(text.len());
-				if (not tip.empty())
-					tip.add("\n");
-				tip.add("\t").add(text.new_substr(at, end));
+				declaration.push(text.new_substr(at, end));
 				at = cast<u32>(end) + 1;
 			}
+			var tip: std::String = this->colored_code(declaration, d->language);
 			// (declared in another file: which, and its line; a library's: its name too)
 			const ref file = fields[3];
 			if (not file.empty() and file != d->path) {
@@ -718,6 +780,38 @@ namespace phoenix::__internal {
 					tip.add(" (").add(library.new_substr(11)).add(")");
 			}
 			view->show_info(fields[0].toInt() - 1, fields[1].toInt() - 1, fields[2].toInt(), tip);
+		}
+		// Lines of code for a tip (dcurses: code lines start with a tab), in lumen's colors (the language's, the
+		// settings' scheme; dcurses::tip_color).
+		sub colored_code(var lines: const ref std::Vector<std::String>, var language: const ref lumen::Language) -> std::String {
+			var tip: std::String;
+			var kinds: std::Vector<u8>;
+			var state: u32 = 0;
+			const ref scheme = settings.scheme;
+			for (const ref line in lines) {
+				if (not tip.empty())
+					tip.add("\n");
+				tip.add("\t");
+				if (language.is_empty()) {
+					tip.add(line);
+					continue;
+				}
+				state = language.color_line(line, state, kinds);
+				var color: i32 = -1;
+				for (var i: u32 = 0; i < line.len(); i++) {
+					var kind: u32 = cast<u32>(kinds[i]);
+					var now: i32 = scheme.is_set(kind) ? cast<i32>(scheme.colors[kind]) : -1;
+					if (now != color) {
+						if (now < 0)
+							tip.add(dcurses::tip_plain());
+						else
+							tip.add(dcurses::tip_color(cast<u8>(now)));
+						color = now;
+					}
+					tip.addChar(line.at(i));
+				}
+			}
+			return tip;
 		}
 		// A library's sources from arc --dev ("/share/src/<library>"), the file's; "": not one.
 		sub library_root(var path: const ref std::String) -> std::String {
@@ -1800,7 +1894,7 @@ namespace phoenix::__internal {
 				"Text: Shift with the arrows selects, Ctrl+arrows go by words, Home twice: the line's start. Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V (without a selection: the line, which Ctrl+V puts on a line of its own, below the cursor's after Ctrl+C, above after Ctrl+X), Ctrl+A all. Tab and Shift+Tab indent the selected lines, Ctrl+/ makes them comments, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up/Down moves them.\n\n"
 				"Folds: Ctrl+[ shows the block the line opens (or the one the cursor is in) on one line, \"sub main() { ... }\"; Ctrl+] opens it again, Ctrl+Shift+[ folds all, Ctrl+Shift+] unfolds all. The mark beside the numbers does it too, a click on the ... opens it. A fold moves, copies and deletes as one line; typing in it opens it.\n\n"
 				"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
-				"Phoenix Neo (with the host's dsls): what it finds as you type has a wavy line under it, its message over it with the mouse. F12 or Ctrl+click goes where the name is declared (a library's sources: sudo arc --dev <library>, opened read-only), Alt+Left back. The mouse resting on a name shows its declaration. A red dot on a tab: its file has errors.\n\n"
+				"Phoenix Neo (with the host's dsls): what it finds as you type has a wavy line under it, its message over it with the mouse. F12 or Ctrl+click goes where the name is declared (a library's sources: sudo arc --dev <library>, opened read-only), Alt+Left back. The mouse resting on a name shows its declaration. After a '.', '->', '::' or a name's second letter (or Ctrl+Space), a list of what could be typed there: Up and Down choose, Enter or Tab takes it, Esc closes it. A red dot on a tab: its file has errors.\n\n"
 				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
 				"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 		}

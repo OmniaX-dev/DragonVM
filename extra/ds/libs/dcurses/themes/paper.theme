@@ -48,3 +48,4 @@ folded = selection_inactive
 tab_bar = menu
 tab = side
 tab_current = window
+error_line = 224

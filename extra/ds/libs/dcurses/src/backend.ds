@@ -4,6 +4,22 @@
 #include(panel.ds)
 
 namespace dcurses {
+	// In a tip's code line: TIP_COLOR and two hex digits, what follows is in that palette number's color;
+	// TIP_PLAIN, in the tip's text color again (dcurses::tip_color, tip_plain).
+	const TIP_COLOR: u8 = 0x01;
+	const TIP_PLAIN: u8 = 0x02;
+
+	// A list's colors (show_list; the palette's numbers): the theme's window, window text, window border,
+	// selection, selection text, dim.
+	struct ListColors {
+		var back: u8;
+		var text: u8;
+		var border: u8;
+		var chosen: u8;
+		var chosen_text: u8;
+		var dim: u8;
+	};
+
 	abstract class Backend {
 		// Takes it: its size, in cells, into columns and rows. Ok, or an error.
 		pure sub start(var columns: ref i32, var rows: ref i32) -> i32;
@@ -36,10 +52,20 @@ namespace dcurses {
 		virt sub set_mark_colors(var normal: u8, var active: u8, var error: u8, var warning: u8) { }
 		// A tip: text in a box of its own by the cell at column x, row y (under it, or over it where there is
 		// no room), in these colors (the palette's numbers: the theme's window, window text and border),
-		// until hide_tip or another one. Before the present that shows it. false: it doesn't draw tips (the
-		// screen).
+		// until hide_tip or another one. Before the present that shows it. Its lines end at \n; one that starts
+		// with a tab is code, in the cells' font, its colors changed by TIP_COLOR and TIP_PLAIN. false: it
+		// doesn't draw tips (the screen).
 		virt sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool { return false; }
 		virt sub hide_tip() { }
+		// A list over the cells (a completion's): its rows under the cell at column x, row y, or over it where
+		// there is no room, their text from column x on. rows: those shown, each "<text>\t<kind>\t<detail>"
+		// (kind: a letter, in a badge before the text; detail: after it, dim); chosen: the one chosen among
+		// them (-1: none); first, total: where they are among all (the bar on its right). area: the cells it
+		// covers. Until hide_list or another one; before the present that shows it. false: it doesn't draw
+		// lists (the screen).
+		virt sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32,
+			var colors: const ref ListColors, var area: ref Rect) -> bool { return false; }
+		virt sub hide_list() { }
 		// Where in its cell the last mouse event was, in hundredths of the cell across (x) and down (y).
 		// false: it can't say (the screen).
 		virt sub fine_position(var x: ref i32, var y: ref i32) -> bool { return false; }

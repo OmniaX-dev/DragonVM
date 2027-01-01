@@ -32,6 +32,7 @@
 #include "../tools/HostCallClient.hpp"
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <set>
 #include <ostd/vendor/nlohmann/json.hpp>
 #include <filesystem>
@@ -1292,21 +1293,16 @@ namespace
 		return c.start.file == file && before(c.start, line, column) && !before(c.end, line, column - 1);
 	}
 
-	std::shared_ptr<CompletionModel> Server::completionWithoutLine(const std::string& root, const std::string& file, int line, const std::string& replacement)
+	// The text with its line (from 1) replaced; replacement "": without the line, but with its braces
+	// (if (p.x) { -> {): the blocks stay balanced. false: it hasn't that line.
+	bool withLineReplaced(std::string& text, int line, const std::string& replacement)
 	{
-		std::map<std::string, std::string> docs = m_docs;
-		std::string text;
-		auto doc = docs.find(file);
-		if (doc != docs.end())
-			text = doc->second;
-		else if (!readFile(file, text))
-			return nullptr;
 		size_t start = 0;
 		for (int i = 1; i < line; i++)
 		{
 			start = text.find('\n', start);
 			if (start == std::string::npos)
-				return nullptr;
+				return false;
 			start++;
 		}
 		size_t end = text.find('\n', start);
@@ -1316,13 +1312,26 @@ namespace
 			text.replace(start, end - start, replacement);
 		else
 		{
-			// Without the line, but with its braces (if (p.x) { -> {): the blocks stay balanced.
 			for (size_t i = start; i < end; i++)
 			{
 				if (text[i] != '{' && text[i] != '}' && text[i] != '\t' && text[i] != '\r')
 					text[i] = ' ';
 			}
 		}
+		return true;
+	}
+
+	std::shared_ptr<CompletionModel> Server::completionWithoutLine(const std::string& root, const std::string& file, int line, const std::string& replacement)
+	{
+		std::map<std::string, std::string> docs = m_docs;
+		std::string text;
+		auto doc = docs.find(file);
+		if (doc != docs.end())
+			text = doc->second;
+		else if (!readFile(file, text))
+			return nullptr;
+		if (!withLineReplaced(text, line, replacement))
+			return nullptr;
 		docs[file] = text;
 		std::string key = root;
 		for (const auto& d : docs)
@@ -1346,37 +1355,71 @@ namespace
 		return model;
 	}
 
-	json Server::completion(const json& params)
+	// A line of text (from 1; "" past the end).
+	std::string lineOf(const std::string& text, int line)
+	{
+		size_t start = 0;
+		for (int i = 1; i < line; i++)
+		{
+			start = text.find('\n', start);
+			if (start == std::string::npos)
+				return "";
+			start++;
+		}
+		size_t end = text.find('\n', start);
+		std::string s = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+		if (!s.empty() && s.back() == '\r')
+			s.pop_back();
+		return s;
+	}
+
+	// What completion offers at a place: the LSP's (Server::completion) and the host call's (K). The models
+	// come from the asker: the program as it is (when it parsed), the program with the line replaced (""
+	// : without it, its braces kept), the last one that parsed.
+	struct CompletionItem
+	{
+		std::string label;
+		int kind { -1 };		// CompletionSymbol's kind (-1: a keyword, a built-in type)
+		std::string hover;		// its declaration (overloads: each, a line apart)
+		int group { 0 };		// 0 locals and words of the place, 1 members, 2 globals, 3 defines, 4 keywords and types
+	};
+	struct CompletionAsk
+	{
+		std::string file;
+		std::string text;
+		int line { 1 };			// (from 1)
+		size_t cursor { 0 };	// the byte in the line (from 0)
+		bool invoked { true };	// asked for (not after a '.', '>' or ':' typed)
+		std::function<std::shared_ptr<CompletionModel>()> current;
+		std::function<std::shared_ptr<CompletionModel>(const std::string&)> withoutLine;
+		std::function<std::shared_ptr<CompletionModel>()> lastParsed;
+	};
+
+	// false: nothing there (a comment, a string, a directive, a number); start: where the name being typed
+	// starts (the byte in the line, from 0).
+	bool completeAt(const CompletionAsk& ask, std::vector<CompletionItem>& items, size_t& startOut)
 	{
 		using namespace dscript;
 		typedef CompletionSymbol CS;
-		const std::string file = uriToPath(params.at("textDocument").at("uri").get<std::string>());
-		const int line = params.at("position").at("line").get<int>(), character = params.at("position").at("character").get<int>();
-		const json context = params.value("context", json::object());
-		const bool invoked = context.value("triggerKind", 1) == 1;
-		json items = json::array();
-		const json none = { { "isIncomplete", true }, { "items", items } };
-
-		std::string text;
-		auto doc = m_docs.find(file);
-		if (doc != m_docs.end())
-			text = doc->second;
-		else if (!readFile(file, text))
-			return none;
-		const std::string lineStr = lineText(file, line + 1);
-		const size_t cursor = std::min((size_t)std::max(0, toColumn(file, line, character) - 1), lineStr.size());
+		const std::string& file = ask.file;
+		const std::string& text = ask.text;
+		const int line = ask.line - 1;
+		const bool invoked = ask.invoked;
+		const std::string lineStr = lineOf(text, line + 1);
+		const size_t cursor = std::min(ask.cursor, lineStr.size());
 		if (notCode(text, line + 1, cursor))
-			return none;
+			return false;
 		const std::string head = lineStr.substr(0, cursor);
 		const size_t firstChar = head.find_first_not_of(" \t");
 		if (firstChar != std::string::npos && head[firstChar] == '#')
-			return none;	// a directive
+			return false;	// a directive
 		size_t start = cursor;
 		while (start > 0 && isIdentChar(head[start - 1]))
 			start--;
+		startOut = start;
 		const std::string prefix = head.substr(start);
 		if (!prefix.empty() && std::isdigit((unsigned char)prefix[0]))
-			return none;
+			return false;
 		const std::string rest = rtrim(head.substr(0, start));
 
 		// What comes before the name being typed.
@@ -1393,10 +1436,9 @@ namespace
 		else if (std::regex_search(rest, declType))
 			where = TypeName;
 		if (where == General && prefix.empty() && !invoked)
-			return none;	// ':' / '>' not after a name
+			return false;	// ':' / '>' not after a name
 
-		Analysis& a = fresh(file);
-		std::shared_ptr<CompletionModel> model = a.parsed ? a.completion : nullptr;
+		std::shared_ptr<CompletionModel> model = ask.current();
 		if (!model)
 		{
 			// The line as far as the name's chain (its '.' / '->' / '::' and the name being
@@ -1418,15 +1460,17 @@ namespace
 			if (where != TypeName && rtrim(kept).size() > 0 && rtrim(kept).back() != '{' && rtrim(kept).back() != '}' && rtrim(kept).back() != ';')
 			{
 				kept += std::string(std::max(0, parens), ')') + ";" + braces;
-				model = completionWithoutLine(chooseRoot(file), file, line + 1, kept);
+				model = ask.withoutLine(kept);
 			}
 		}
 		if (!model)
-			model = a.parsed ? a.completion : completionWithoutLine(chooseRoot(file), file, line + 1);
+			model = ask.current();
 		if (!model)
-			model = a.completion;	// the last one that parsed
+			model = ask.withoutLine("");
 		if (!model)
-			return none;
+			model = ask.lastParsed();
+		if (!model)
+			return true;
 		const Completion& data = model->data;
 
 		// Where the cursor is: the sub (the innermost), or the namespace block.
@@ -1634,8 +1678,6 @@ namespace
 		std::map<std::string, size_t> seen;
 		std::string lowerPrefix = prefix;
 		std::transform(lowerPrefix.begin(), lowerPrefix.end(), lowerPrefix.begin(), ::tolower);
-		const json editRange = { { "start", { { "line", line }, { "character", toCharacter(file, curLine, (int)start + 1) } } },
-								 { "end", { { "line", line }, { "character", character } } } };
 		auto l_add = [&](const std::string& label, int kind, const std::string& hover, int group) {
 			size_t p = 0;
 			for (char c : label)
@@ -1648,30 +1690,14 @@ namespace
 			auto it = seen.find(label);
 			if (it != seen.end())
 			{
-				// Overloads: every signature in the documentation.
-				json& item = items[it->second];
-				if (!hover.empty() && item.contains("documentation"))
-				{
-					std::string doc = item["documentation"]["value"].get<std::string>();
-					doc.insert(doc.size() - 4, "\n" + hover);
-					item["documentation"]["value"] = doc;
-				}
+				// Overloads: every signature.
+				CompletionItem& item = items[it->second];
+				if (!hover.empty() && !item.hover.empty())
+					item.hover += "\n" + hover;
 				return;
 			}
-			static const int lspKinds[] = { 9, 22, 13, 25, 21, 6, 3, 2, 3, 5, 20, 6, 6, 21 };
-			json item = { { "label", label }, { "kind", kind < 0 ? 14 : lspKinds[kind] },
-						  { "sortText", std::to_string(group) + label }, { "textEdit", { { "range", editRange }, { "newText", label } } } };
-			if (!hover.empty())
-			{
-				std::string detail = hover.substr(0, hover.find('\n'));
-				const size_t brace = detail.find(" {");
-				if (brace != std::string::npos)
-					detail.erase(brace);
-				item["detail"] = detail;
-				item["documentation"] = { { "kind", "markdown" }, { "value", "```dscript\n" + hover + "\n```" } };
-			}
 			seen[label] = items.size();
-			items.push_back(item);
+			items.push_back({ label, kind, hover, group });
 		};
 		auto l_visible = [&](const CS* s) { return !s->isPrivate || privs.count(s->parent) > 0; };
 		auto l_addMembers = [&](const std::string& owner, std::initializer_list<int> kinds) {
@@ -1720,7 +1746,7 @@ namespace
 			std::string before = rest;
 			for (int l = line, n = 0; l >= 1 && n < 6; l--, n++)
 			{
-				const std::string above = lineText(file, l);
+				const std::string above = lineOf(text, l);
 				if (above.find_first_of(";}") != std::string::npos)
 					break;
 				before = above + " " + before;
@@ -1851,6 +1877,51 @@ namespace
 					l_addMembers(v.s.substr(4), { CS::Field, CS::Method });
 			}
 		}
+		return true;
+	}
+
+	json Server::completion(const json& params)
+	{
+		const std::string file = uriToPath(params.at("textDocument").at("uri").get<std::string>());
+		const int line = params.at("position").at("line").get<int>(), character = params.at("position").at("character").get<int>();
+		const json context = params.value("context", json::object());
+		json items = json::array();
+		const json none = { { "isIncomplete", true }, { "items", items } };
+		CompletionAsk ask;
+		ask.file = file;
+		auto doc = m_docs.find(file);
+		if (doc != m_docs.end())
+			ask.text = doc->second;
+		else if (!readFile(file, ask.text))
+			return none;
+		ask.line = line + 1;
+		ask.cursor = (size_t)std::max(0, toColumn(file, line, character) - 1);
+		ask.invoked = context.value("triggerKind", 1) == 1;
+		ask.current = [&]() { Analysis& a = fresh(file); return a.parsed ? a.completion : nullptr; };
+		ask.withoutLine = [&](const std::string& replacement) { return completionWithoutLine(chooseRoot(file), file, line + 1, replacement); };
+		ask.lastParsed = [&]() { return fresh(file).completion; };
+		std::vector<CompletionItem> found;
+		size_t start = 0;
+		if (!completeAt(ask, found, start))
+			return none;
+		const json editRange = { { "start", { { "line", line }, { "character", toCharacter(file, line + 1, (int)start + 1) } } },
+								 { "end", { { "line", line }, { "character", character } } } };
+		static const int lspKinds[] = { 9, 22, 13, 25, 21, 6, 3, 2, 3, 5, 20, 6, 6, 21 };
+		for (const CompletionItem& f : found)
+		{
+			json item = { { "label", f.label }, { "kind", f.kind < 0 ? 14 : lspKinds[f.kind] },
+						  { "sortText", std::to_string(f.group) + f.label }, { "textEdit", { { "range", editRange }, { "newText", f.label } } } };
+			if (!f.hover.empty())
+			{
+				std::string detail = f.hover.substr(0, f.hover.find('\n'));
+				const size_t brace = detail.find(" {");
+				if (brace != std::string::npos)
+					detail.erase(brace);
+				item["detail"] = detail;
+				item["documentation"] = { { "kind", "markdown" }, { "value", "```dscript\n" + f.hover + "\n```" } };
+			}
+			items.push_back(item);
+		}
 		return { { "isIncomplete", false }, { "items", items } };
 	}
 }
@@ -1867,6 +1938,8 @@ namespace
 //                          from 1), by the last check that had the file (the last four are kept, one
 //                          for each set of arguments: the program's, a library's sources')
 //   H <id>\n<file>\t<line>\t<column>   what is there: its declaration (the type, the signature)
+//   K <id>\n<file>\t<line>\t<column>\t<asked>\n<cwd>\n<arg>...   what could be typed there (completion):
+//                          the file's text sent (T) first, the arguments as C's (see complete())
 //
 // It answers a check with Data messages, "<id> <more>\n" and a piece of the answer each (more: 1
 // while more pieces come, 0 on the last one). The answer:
@@ -1877,7 +1950,8 @@ namespace
 // and a G with "ok <file>\t<line>\t<column>\n", "none\n", or "nosource <library>\t<file>\n" (it is
 // in a library whose sources aren't in /share/src: arc --dev <library>); an H with "none\n" or
 // "ok <line>\t<column>\t<length>\t<declared in>\t<its line>\n" (the name's place; the file empty when
-// it's the language's) and the declaration's text, lines.
+// it's the language's) and the declaration's text, lines; a K with "none\n" or "ok <column>\n" and
+// "<name>\t<kind>\t<declaration>\n" each.
 //
 // The guest sends nothing else while a check or a G runs: the service asks it for files then (Stat,
 // Read). The libraries' sources are looked for in /share/src/<library> first (arc --dev puts them
@@ -1914,6 +1988,7 @@ namespace
 		dscript::Index index;
 		std::set<std::string> files;
 		std::map<std::string, std::pair<std::string, bool>> sources;
+		std::shared_ptr<CompletionModel> completion;	// (when it parsed)
 	};
 	std::deque<Kept> s_kept;
 	const size_t MostKept = 4;
@@ -2183,16 +2258,15 @@ namespace
 		return text;
 	}
 
-	void check(const std::string& id, const std::vector<std::string>& lines, const std::map<std::string, std::string>& docs)
+	// A check's folder and dsc's arguments (lines: the folder first): the options and the files; key: the
+	// check's (the kept ones').
+	void checkArguments(const std::vector<std::string>& lines, Options& o, std::vector<std::string>& files, std::string& key)
 	{
-		const auto started = std::chrono::steady_clock::now();
 		const std::string cwd = lines.empty() ? "/" : lines[0];
 		s_project = dragon::files::canonical(cwd);
 		if (s_project != "/")
 			s_project += "/";
 		auto l_path = [&](const std::string& p) { return dragon::files::canonical(dragon::files::isAbsolute(p) ? p : dragon::files::join(cwd, p)); };
-		Options o;
-		std::vector<std::string> files;
 		for (size_t i = 1; i < lines.size(); i++)
 		{
 			const std::string& a = lines[i];
@@ -2219,6 +2293,24 @@ namespace
 				files.push_back(l_path(a));
 		}
 		o.libraryDirs.push_back("/lib");				// (as DragonOS's dsc)
+		if (o.library || files.size() > 1)
+			o.sources = files;
+		key = cwd;
+		for (size_t i = 1; i < lines.size(); i++)
+			key += "\n" + lines[i];
+	}
+
+	// K's models: the program with the line replaced (the last few; a check forgets them).
+	std::vector<std::pair<std::string, std::shared_ptr<CompletionModel>>> s_lineModels;
+
+	void check(const std::string& id, const std::vector<std::string>& lines, const std::map<std::string, std::string>& docs)
+	{
+		const auto started = std::chrono::steady_clock::now();
+		Options o;
+		std::vector<std::string> files;
+		std::string key;
+		checkArguments(lines, o, files, key);
+		s_lineModels.clear();
 		std::string answer;
 		json r;
 		std::string why;
@@ -2226,20 +2318,17 @@ namespace
 			answer = "fail no file to check\n";
 		else
 		{
-			if (o.library || files.size() > 1)
-				o.sources = files;
 			if (!checkInChild(files.front(), o, docs, r, why))
 				answer = "fail " + oneLine(why) + "\n";
 		}
 		if (answer.empty())
 		{
-			// (for G and H: what the names are, and where the libraries' sources are)
-			std::string key = cwd;
-			for (size_t i = 1; i < lines.size(); i++)
-				key += "\n" + lines[i];
+			// (for G, H and K: what the names are, and where the libraries' sources are)
+			std::shared_ptr<CompletionModel> parsedBefore;
 			for (auto it = s_kept.begin(); it != s_kept.end(); ++it)
 				if (it->key == key)
 				{
+					parsedBefore = it->completion;
 					s_kept.erase(it);
 					break;
 				}
@@ -2256,6 +2345,13 @@ namespace
 				k.files.insert(f);
 			for (const auto& s : r["sources"])
 				k.sources[s[0].get<std::string>()] = { s[1].get<std::string>(), s[2].get<bool>() };
+			if (r.value("parsed", false) && r.contains("completion"))
+			{
+				k.completion = std::make_shared<CompletionModel>();
+				k.completion->load(r["completion"]);
+			}
+			else
+				k.completion = parsedBefore;		// (the last one that parsed)
 			while (s_kept.size() > MostKept)
 				s_kept.pop_back();
 			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
@@ -2321,6 +2417,146 @@ namespace
 		sendAnswer(id, answer);
 	}
 
+	// K: what could be typed at "<file>\t<line>\t<column>\t<asked>" (the column: the byte's, from 1; asked: 1
+	// asked for, 0 after a '.', '>' or ':' typed), then the check's folder and dsc's arguments (as C's), with
+	// the texts sent (T; the file's is needed). The program is checked again with the line closed where
+	// the cursor is (or without it; other lines of the file that don't parse without them too, up to
+	// three checks), else the last check's that parsed is used: "ok <column where the name being typed
+	// starts>\n" and "<name>\t<kind>\t<its declaration's first line>\n" each (the best first; kind: k a
+	// keyword or type, n namespace, s struct, e enum, t alias, c constant, v variable, f sub, m method, d
+	// field), or "none\n" (a comment, a string).
+	const size_t MostItems = 400;
+
+	void complete(const std::string& id, const std::vector<std::string>& lines, const std::map<std::string, std::string>& docs)
+	{
+		std::string answer = "none\n";
+		std::vector<std::string> place;
+		if (!lines.empty())
+		{
+			std::stringstream ss(lines[0]);
+			for (std::string part; std::getline(ss, part, '\t'); )
+				place.push_back(part);
+		}
+		CompletionAsk ask;
+		if (place.size() >= 4)
+		{
+			ask.file = dragon::files::canonical(place[0]);
+			ask.line = std::atoi(place[1].c_str());
+			ask.cursor = (size_t)std::max(0, std::atoi(place[2].c_str()) - 1);
+			ask.invoked = place[3] == "1";
+		}
+		auto doc = docs.find(ask.file);
+		if (doc != docs.end())
+			ask.text = doc->second;
+		Options o;
+		std::vector<std::string> files;
+		std::string key;
+		checkArguments(std::vector<std::string>(lines.begin() + (lines.empty() ? 0 : 1), lines.end()), o, files, key);
+		if (ask.file.empty() || doc == docs.end() || files.empty())
+		{
+			sendAnswer(id, answer);
+			return;
+		}
+		ask.current = []() { return std::shared_ptr<CompletionModel>(); };
+		ask.withoutLine = [&](const std::string& replacement) {
+			std::map<std::string, std::string> texts = docs;
+			if (!withLineReplaced(texts[ask.file], ask.line, replacement))
+				return std::shared_ptr<CompletionModel>();
+			std::string modelKey = key;
+			for (const auto& d : texts)
+				modelKey += "\n" + std::to_string(d.first.size()) + d.first + std::to_string(d.second.size()) + d.second;
+			for (const auto& m : s_lineModels)
+				if (m.first == modelKey)
+					return m.second;
+			// (another line of the file that doesn't parse, being typed too: without it as well, a few times)
+			std::shared_ptr<CompletionModel> model;
+			std::set<int> blanked { ask.line };
+			for (int attempt = 0; attempt < 3 && !model; attempt++)
+			{
+				json r;
+				std::string why;
+				if (!checkInChild(files.front(), o, texts, r, why))
+					break;
+				if (r.value("parsed", false) && r.contains("completion"))
+				{
+					model = std::make_shared<CompletionModel>();
+					model->load(r["completion"]);
+					break;
+				}
+				int other = 0;
+				for (const json& d : r["diagnostics"])
+				{
+					const int l = d.value("line", 0);
+					if (d.value("severity", 1) == 1 && d.value("file", "") == ask.file && l > 0 && blanked.count(l) == 0)
+					{
+						other = l;
+						break;
+					}
+				}
+				if (other == 0 || !withLineReplaced(texts[ask.file], other, ""))
+					break;
+				blanked.insert(other);
+				// (an error is often said at the next line's first word: "';' expected ..., found 'return'")
+				for (int l = other - 1; l >= 1; l--)
+				{
+					const std::string above = lineOf(texts[ask.file], l);
+					if (above.find_first_not_of(" \t{}") == std::string::npos)
+						continue;
+					if (blanked.count(l) == 0)
+					{
+						withLineReplaced(texts[ask.file], l, "");
+						blanked.insert(l);
+					}
+					break;
+				}
+			}
+			s_lineModels.insert(s_lineModels.begin(), { modelKey, model });
+			if (s_lineModels.size() > 4)
+				s_lineModels.pop_back();
+			return model;
+		};
+		ask.lastParsed = [&]() {
+			for (const Kept& k : s_kept)
+				if (k.key == key)
+					return k.completion;
+			return std::shared_ptr<CompletionModel>();
+		};
+		std::vector<CompletionItem> items;
+		size_t start = 0;
+		if (completeAt(ask, items, start))
+		{
+			// The best first: the name begun as it is typed, then in any case, then with other letters
+			// between; then locals, members, globals, keywords; then by name.
+			const std::string line = lineOf(ask.text, ask.line);
+			const std::string prefix = line.substr(std::min(start, line.size()), ask.cursor - std::min(start, ask.cursor));
+			std::string lower = prefix;
+			std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+			auto l_lower = [](std::string t) { std::transform(t.begin(), t.end(), t.begin(), ::tolower); return t; };
+			auto l_rank = [&](const CompletionItem& c) { return c.label.rfind(prefix, 0) == 0 ? 0 : l_lower(c.label).rfind(lower, 0) == 0 ? 1 : 2; };
+			std::stable_sort(items.begin(), items.end(), [&](const CompletionItem& a, const CompletionItem& b) {
+				const int ra = l_rank(a), rb = l_rank(b);
+				if (ra != rb)
+					return ra < rb;
+				if (a.group != b.group)
+					return a.group < b.group;
+				const std::string la = l_lower(a.label), lb = l_lower(b.label);
+				return la != lb ? la < lb : a.label < b.label;
+			});
+			static const char kinds[] = "nsetcvfmfdcvvc";
+			answer = "ok " + std::to_string(start + 1) + "\n";
+			for (size_t i = 0; i < items.size() && i < MostItems; i++)
+			{
+				const CompletionItem& c = items[i];
+				std::string detail = c.hover.substr(0, c.hover.find('\n'));
+				const size_t brace = detail.find(" {");
+				if (brace != std::string::npos)
+					detail.erase(brace);
+				answer += c.label + "\t" + (c.kind < 0 || c.kind >= 14 ? 'k' : kinds[c.kind]) + "\t" + oneLine(detail) + "\n";
+			}
+		}
+		sendAnswer(id, answer);
+	}
+
 	int runHostCall(const std::string& cwd)
 	{
 		hc::Client::start(cwd);
@@ -2353,6 +2589,16 @@ namespace
 				definition(head.substr(2), body);
 			else if (head.rfind("H ", 0) == 0)
 				hoverAt(head.substr(2), body);
+			else if (head.rfind("K ", 0) == 0)
+			{
+				std::vector<std::string> lines;
+				std::stringstream ss(body);
+				std::string line;
+				while (std::getline(ss, line))
+					lines.push_back(line);
+				complete(head.substr(2), lines, docs);
+				docs.clear();
+			}
 		}
 	}
 }

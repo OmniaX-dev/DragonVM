@@ -31,6 +31,8 @@ e	dcurses::native::WindowBackend::draws_marks	dcurses-blaze.man	dcurses::native:
 e	dcurses::native::WindowBackend::set_mark_colors	dcurses-blaze.man	dcurses::native::WindowBackend::set_mark_colors	library	Backend::set_mark_colors, for a window
 e	dcurses::native::WindowBackend::show_tip	dcurses-blaze.man	dcurses::native::WindowBackend::show_tip	library	Backend::show_tip, for a window
 e	dcurses::native::WindowBackend::hide_tip	dcurses-blaze.man	dcurses::native::WindowBackend::hide_tip	library	Backend::hide_tip, for a window
+e	dcurses::native::WindowBackend::show_list	dcurses-blaze.man	dcurses::native::WindowBackend::show_list	library	Backend::show_list, for a window
+e	dcurses::native::WindowBackend::hide_list	dcurses-blaze.man	dcurses::native::WindowBackend::hide_list	library	Backend::hide_list, for a window
 e	dcurses::native::WindowBackend::fine_position	dcurses-blaze.man	dcurses::native::WindowBackend::fine_position	library	Backend::fine_position, for a window
 e	dcurses::native::WindowBackend::set_cursor_blink	dcurses-blaze.man	dcurses::native::WindowBackend::set_cursor_blink	library	Backend::set_cursor_blink, for a window
 e	dcurses::native::WindowBackend::take_close	dcurses-blaze.man	dcurses::native::WindowBackend::take_close	library	Backend::take_close, for a window

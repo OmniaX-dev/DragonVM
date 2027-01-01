@@ -52,3 +52,4 @@ folded = #0000c0
 tab_bar = field
 tab = background
 tab_current = folded
+error_line = #600000

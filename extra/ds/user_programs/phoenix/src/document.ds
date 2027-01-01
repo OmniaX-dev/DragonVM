@@ -267,6 +267,14 @@ namespace phoenix::__internal {
 			return -1;
 		}
 		// The first problem on line y (-1: none).
+		// Whether lines y0 to y1 have an error (not only warnings): a line, or a fold's row.
+		readonly sub has_error_in(var y0: i32, var y1: i32) -> bool {
+			for (const ref p in this->problems) {
+				if (p.y >= y0 and p.y <= y1 and p.severity == 1)
+					return true;
+			}
+			return false;
+		}
 		readonly sub problem_on(var y: i32) -> i32 {
 			for (var i: u32 = 0; i < this->problems.size(); i++) {
 				if (this->problems[i].y == y)

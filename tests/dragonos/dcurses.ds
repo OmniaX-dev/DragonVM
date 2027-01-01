@@ -38,6 +38,10 @@ class TestBackend ex dcurses::Backend {
 	var tip: std::String;				// show_tip's ("": hidden), where
 	var tip_x: i32 = -1;
 	var tip_y: i32 = -1;
+	var list: std::Vector<std::String>;		// show_list's (none: hidden), the chosen one, its colors
+	var list_chosen: i32 = -1;
+	var list_total: i32 = 0;
+	var list_chosen_color: u8 = 0;
 
 	sub new() { }
 	override sub draws_cursor() -> bool { return true; }
@@ -49,6 +53,18 @@ class TestBackend ex dcurses::Backend {
 		return true;
 	}
 	override sub hide_tip() { this->tip.clear(); }
+	override sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32,
+		var colors: const ref dcurses::ListColors, var area: ref dcurses::Rect) -> bool {
+		this->list.clear();
+		for (const ref r in rows)
+			this->list.push(r);
+		this->list_chosen = chosen;
+		this->list_total = total;
+		this->list_chosen_color = colors.chosen;
+		area = dcurses::Rect.new(x - 2, y + 1, 20, cast<i32>(rows.size()));
+		return true;
+	}
+	override sub hide_list() { this->list.clear(); }
 	override sub set_mark_colors(var normal: u8, var active: u8, var error: u8, var warning: u8) { this->mark_colors++; }
 	override sub fine_position(var x: ref i32, var y: ref i32) -> bool {
 		x = 37;
@@ -315,6 +331,22 @@ sub main(var argc: u32, var argv: string*) -> i32 {
 	t.backend.push(std::InputKinds.KeyPressed, 'a');
 	t.app.step(10);
 	check(t.backend.tip.empty(), "show_tip: a key hides it");
+	var colored: std::String = dcurses::tip_color(0xA5);
+	check(colored.len() == 3 and colored.at(0) == dcurses::TIP_COLOR and colored.at(1) == 'a' and colored.at(2) == '5'
+		and dcurses::tip_plain().len() == 1 and dcurses::tip_plain().at(0) == dcurses::TIP_PLAIN, "tip_color, tip_plain: the marks");
+	// A list: the backend's, until hide_list (a key doesn't: the widget's keys)
+	var rows: std::Vector<std::String>;
+	rows.push(str("length\tm\tsub length() -> i32"));
+	rows.push(str("x\td\tvar x: i32"));
+	var area: dcurses::Rect;
+	check(dcurses::show_list(10, 5, rows, 1, 0, 7, area) and t.backend.list.size() == 2 and t.backend.list[1] == "x\td\tvar x: i32" and t.backend.list_chosen == 1
+		and t.backend.list_total == 7 and t.backend.list_chosen_color == dcurses::resolve(dcurses::ThemeColors.Selection), "show_list: to the backend, in the theme's selection");
+	check(area.x == 8 and area.y == 6 and area.h == 2, "show_list: the area it covers");
+	t.backend.push(std::InputKinds.KeyPressed, 'a');
+	t.app.step(10);
+	check(t.backend.list.size() == 2, "show_list: a key leaves it");
+	dcurses::hide_list();
+	check(t.backend.list.empty(), "hide_list: to the backend");
 	var error_mark: u8 = dcurses::Marks.Error;
 	check(error_mark == 7 and dcurses::Marks.Warning == 8 and (error_mark & dcurses::Marks.Kind) == error_mark, "Marks: Error and Warning are kinds");
 

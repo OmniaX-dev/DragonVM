@@ -250,12 +250,27 @@ The colors of a bar across and of the wavy lines (`Marks.Error`, `Marks.Warning`
 override sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
 ```
 
-The text in Inter, a line that starts with a tab in the cells' font (code), in lines no wider than 72 cells (cut at a space; `\n` ends one, an empty one is half as high, 16 at most), in a box with a shadow under the cell (over it, near the bottom), moved left to stay in the window; drawn over everything with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
+The text in Inter, a line that starts with a tab in the cells' font (code, in the colors its `TIP_COLOR` marks give), in lines no wider than 72 cells (cut at a space; `\n` ends one, an empty one is half as high, 16 at most), in a box with a shadow under the cell (over it, near the bottom), moved left to stay in the window; drawn over everything with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
 
 @ dcurses::native::WindowBackend::hide_tip: Backend::hide_tip, for a window
 
 ```ds
 override sub hide_tip()
+```
+
+@ dcurses::native::WindowBackend::show_list: Backend::show_list, for a window
+
+```ds
+override sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32,
+    var colors: const ref dcurses::ListColors, var area: ref dcurses::Rect) -> bool
+```
+
+The list on whole cells: as wide as its widest text and detail (18 to 72 cells), under the row (over it, near the bottom), moved left to stay in the window; a badge two cells wide before the text (the kind's letter on a square of its color: f and m purple, v and d blue, s, e and t orange, c green, others grey; k: no letter), the text in the cells' font, the detail in Inter, dim, cut with "..."; a thin bar on the right when there are more rows than shown; a shadow. Drawn over everything but a tip with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_list]].
+
+@ dcurses::native::WindowBackend::hide_list: Backend::hide_list, for a window
+
+```ds
+override sub hide_list()
 ```
 
 @ dcurses::native::WindowBackend::fine_position: Backend::fine_position, for a window

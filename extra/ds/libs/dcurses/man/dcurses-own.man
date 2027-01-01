@@ -617,6 +617,47 @@ sub hide_tip()
 
 The open App's [[dcurses::App::hide_tip]] (none open: nothing).
 
+@ dcurses::tip_color: Colors in a tip's code
+
+```ds
+sub tip_color(var color: u8) -> std::String
+```
+
+What to put in a tip's code line (one that starts with a tab) before the characters to draw in that color (the palette's number): [[dcurses::TIP_COLOR]] and the number in two hex digits. Phoenix Neo's hover colors a declaration so, with lumen's kinds and the editor's scheme:
+
+```ds
+tip.add("\t").add(dcurses::tip_color(scheme.colors[lumen::Kinds.Keyword])).add("sub").add(dcurses::tip_plain()).add(" main() -> i32");
+```
+
+@ dcurses::tip_plain: Back to a tip's own color
+
+```ds
+sub tip_plain() -> std::String
+```
+
+[[dcurses::TIP_PLAIN]]: what follows in a tip's code line is in the tip's text color again.
+
+@ dcurses::show_list: A list over the cells
+
+```ds
+sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32, var area: ref Rect) -> bool
+```
+
+The open App's [[dcurses::App::show_list]], for a widget: x, y are the screen's. The widget keeps the rows, the chosen one and where the shown ones start, takes the keys (Up, Down, Enter, Esc) and the mouse on area, and shows the list again when they change. Phoenix Neo's completion:
+
+```ds
+if (not dcurses::show_list(x, y, rows, m_chosen - m_list_top, m_list_top, cast<i32>(m_shown.size()), m_list_area))
+    this->close_completion();
+```
+
+@ dcurses::hide_list: The list goes
+
+```ds
+sub hide_list()
+```
+
+The open App's [[dcurses::App::hide_list]] (none open: nothing).
+
 @ dcurses::Canvas::shade: A shadow under something
 
 ```ds

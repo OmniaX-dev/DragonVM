@@ -457,6 +457,15 @@ class Guest:
         self.send(b"QH " + cid.encode() + b"\n" + ("%s\t%d\t%d" % (path, line, column)).encode())
         return "\n".join(self.answer(cid)).rstrip("\n")
 
+    def complete(self, cid, path, line, column, asked, cwd, args, texts):
+        self.stats = self.reads = self.read_bytes = 0
+        self.asked = []
+        for p, text in texts.items():
+            self.send(b"QT " + p.encode() + b"\n" + text.encode())
+        self.send(b"QK " + cid.encode() + b"\n" + "\n".join(["%s\t%d\t%d\t%d" % (path, line, column, asked), cwd] + args).encode())
+        lines = [l for l in self.answer(cid) if l]
+        return lines[0], [l.split("\t") for l in lines[1:]]
+
     def answer(self, cid):
         answer = b""
         while True:
@@ -565,6 +574,27 @@ with tempfile.TemporaryDirectory() as tmp:
     answer = g.hover("21", lib, 8, 10)
     check("host call: H in a library's file", answer.startswith("ok 8\t10\t1\t" + lib + "\t7\n") and "n: i32" in answer, answer)
     check("host call: the program's check is still kept", g.definition("22", "/p/app.ds", 6, 9) == "ok /p/app.ds\t2\t5", g.definition("22b", "/p/app.ds", 6, 9))
+    # K: completion, with the line being typed (it doesn't parse: checked again closed at the cursor).
+    typed = "#import(\"geo\")\nstruct Point {\n\tvar x: i32;\n\tvar y: i32;\n\tsub len() -> i32 { return x + y; }\n};\nsub main() -> i32 {\n\tvar pt: Point;\n\tvar total: i32 = 0;\n\tpt.\n\treturn 0;\n}\n"
+    head, items = g.complete("23", "/p/app.ds", 10, 5, 0, "/p", ["app.ds"], {"/p/app.ds": typed})
+    names = [i[0] for i in items]
+    check("host call: K: a struct's members after '.'", head == "ok 5" and sorted(names) == ["len", "x", "y"] and dict((i[0], i[1]) for i in items) == {"len": "m", "x": "d", "y": "d"}, head + str(items))
+    check("host call: K: a member's declaration", any(i[0] == "len" and "len() -> i32" in i[2] for i in items), str(items))
+    head, items = g.complete("24", "/p/app.ds", 10, 4, 1, "/p", ["app.ds"], {"/p/app.ds": typed.replace("\tpt.\n", "\tto\n")})
+    check("host call: K: a name begun: the local that starts so first", head == "ok 2" and items and items[0][0] == "total" and items[0][1] == "v", head + str(items[:5]))
+    head, items = g.complete("25", "/p/app.ds", 10, 7, 0, "/p", ["app.ds"], {"/p/app.ds": typed.replace("\tpt.\n", "\tGeo::\n")})
+    check("host call: K: a library's namespace after '::'", head == "ok 7" and {"area", "twice"} <= set(i[0] for i in items) and all(i[1] == "f" for i in items), head + str(items))
+    head, items = g.complete("26", "/p/app.ds", 10, 7, 1, "/p", ["app.ds"], {"/p/app.ds": typed.replace("\tpt.\n", "\t// pt.\n")})
+    check("host call: K: in a comment: none", head == "none", head + str(items))
+    head, items = g.complete("27", "/p/app.ds", 10, 5, 0, "/p", ["app.ds"], {})
+    check("host call: K: without the file's text: none", head == "none", head + str(items))
+    broken = "#import(\"geo\")\nsub half(var n: i32) -> i32 {\n\treturn n / 2;\n}\nsub main() -> i32 {\n\treturn half(Geo::twice(2)) +;\n\n}\n"
+    status, problems = g.check("28", "/p", ["app.ds"], {"/p/app.ds": broken})
+    head, items = g.complete("29", "/p/app.ds", 7, 1, 1, "/p", ["app.ds"], {"/p/app.ds": broken})
+    check("host call: K: a program that doesn't parse: the last check's that did", head == "ok 1" and "half" in [i[0] for i in items], head + str(items[:5]))
+    other = typed.replace("\tpt.\n", "\tstd::ou\n\tto\n")
+    head, items = g.complete("30", "/p/app.ds", 11, 4, 1, "/p", ["app.ds"], {"/p/app.ds": other})
+    check("host call: K: another line that doesn't parse: without it too (the locals are there)", head == "ok 2" and items and items[0][0] == "total", head + str(items[:5]))
     # A library's files together (--lib), as a source package's dsc line.
     os.makedirs(os.path.join(tmp, "q"))
     with open(os.path.join(tmp, "q", "a.ds"), "w") as f:

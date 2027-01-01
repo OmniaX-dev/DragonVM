@@ -36,6 +36,7 @@ Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc.
 | Ctrl+Backspace, Ctrl+Delete | A word |
 | Ctrl+F, Ctrl+H, F3, Shift+F3, Ctrl+G | Find, replace, the next one, the one before, a line |
 | F12, Ctrl+click, Alt+Left | (Phoenix Neo, with dsls: [[phoenix-neo]]) Where the name is declared, and back |
+| Ctrl+Space | (Phoenix Neo, with dsls) What could be typed at the cursor, in a list (it also comes after a `.`, `->`, `::` or a name's second letter): Up, Down, Page Up and Page Down choose, Enter or Tab takes it, Esc closes it |
 | F5 | Saves everything, builds with `dsc` and runs the program in the Run panel (see below) |
 | F7, F8 | Builds here: Output (F8) is emptied, then has what `dsc` says, where Enter on an error goes to its line |
 | F9 | The Run panel: shown and given the keyboard, then the keyboard back to the editor, then hidden |

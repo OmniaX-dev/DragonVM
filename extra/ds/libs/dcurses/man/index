@@ -8,6 +8,8 @@ e	dcurses::App::draws_cursor	dcurses.man	dcurses::App::draws_cursor	library	Whet
 e	dcurses::App::draws_marks	dcurses.man	dcurses::App::draws_marks	library	Whether its backend draws marks
 e	dcurses::App::show_tip	dcurses.man	dcurses::App::show_tip	library	A tip by a cell
 e	dcurses::App::hide_tip	dcurses.man	dcurses::App::hide_tip	library	The tip goes
+e	dcurses::App::show_list	dcurses.man	dcurses::App::show_list	library	A list over the cells
+e	dcurses::App::hide_list	dcurses.man	dcurses::App::hide_list	library	The list goes
 e	dcurses::App::set_cursor_blink	dcurses.man	dcurses::App::set_cursor_blink	library	Whether a cursor the backend draws blinks
 e	dcurses::App::on_close	dcurses.man	dcurses::App::on_close	library	What a close of the backend does
 e	dcurses::App::shutdown	dcurses.man	dcurses::App::shutdown	library	Gives the screen back
@@ -72,6 +74,11 @@ e	dcurses::Backend::draws_marks	dcurses-backend.man	dcurses::Backend::draws_mark
 e	dcurses::Backend::set_mark_colors	dcurses-backend.man	dcurses::Backend::set_mark_colors	library	The colors of the marks over text
 e	dcurses::Backend::show_tip	dcurses-backend.man	dcurses::Backend::show_tip	library	A tip by a cell
 e	dcurses::Backend::hide_tip	dcurses-backend.man	dcurses::Backend::hide_tip	library	The tip goes
+e	dcurses::TIP_COLOR	dcurses-backend.man	dcurses::TIP_COLOR	library	A color in a tip's code
+e	dcurses::TIP_PLAIN	dcurses-backend.man	dcurses::TIP_PLAIN	library	Back to a tip's color
+e	dcurses::ListColors	dcurses-backend.man	dcurses::ListColors	library	A list's colors
+e	dcurses::Backend::show_list	dcurses-backend.man	dcurses::Backend::show_list	library	A list over the cells
+e	dcurses::Backend::hide_list	dcurses-backend.man	dcurses::Backend::hide_list	library	The list goes
 e	dcurses::Backend::fine_position	dcurses-backend.man	dcurses::Backend::fine_position	library	Where in its cell the mouse was
 e	dcurses::ScreenBackend	dcurses-backend.man	dcurses::ScreenBackend	library	The screen
 e	dcurses::ScreenBackend::start	dcurses-backend.man	dcurses::ScreenBackend::start	library	Backend::start, for the screen
@@ -334,6 +341,10 @@ e	dcurses::Marks	dcurses-own.man	dcurses::Marks	library	What a backend may draw 
 e	dcurses::draws_marks	dcurses-own.man	dcurses::draws_marks	library	Whether the backend draws marks
 e	dcurses::show_tip	dcurses-own.man	dcurses::show_tip	library	A tip by a cell
 e	dcurses::hide_tip	dcurses-own.man	dcurses::hide_tip	library	The tip goes
+e	dcurses::tip_color	dcurses-own.man	dcurses::tip_color	library	Colors in a tip's code
+e	dcurses::tip_plain	dcurses-own.man	dcurses::tip_plain	library	Back to a tip's own color
+e	dcurses::show_list	dcurses-own.man	dcurses::show_list	library	A list over the cells
+e	dcurses::hide_list	dcurses-own.man	dcurses::hide_list	library	The list goes
 e	dcurses::Canvas::shade	dcurses-own.man	dcurses::Canvas::shade	library	A shadow under something
 e	dcurses::Symbols	dcurses-own.man	dcurses::Symbols	library	Characters by name: checks, blocks, arrows, lines (code page 437)
 h	Widgets of your own	dcurses-own.man	widgets-of-your-own	library	dcurses: widgets of your own: Widget and what to override, Canvas, the mouse, Symbols

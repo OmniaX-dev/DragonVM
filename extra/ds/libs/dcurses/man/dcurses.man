@@ -153,6 +153,20 @@ The backend draws text in a box of its own by the cell at column x, row y of the
 sub hide_tip()
 ```
 
+@ dcurses::App::show_list: A list over the cells
+
+```ds
+sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32, var area: ref Rect) -> bool
+```
+
+The backend draws a list (a completion's) under the cell at column x, row y of the screen, or over it, in the theme's window colors, the chosen row in its selection's ([[dcurses::Backend::show_list]]: the rows, `"<text>\t<kind>\t<detail>"`), until [[dcurses::App::hide_list]] or another list. The keys and the mouse stay the widget's: area says which cells the list covers. `false`: its backend doesn't draw lists (the screen). A widget without the App: [[dcurses::show_list]].
+
+@ dcurses::App::hide_list: The list goes
+
+```ds
+sub hide_list()
+```
+
 @ dcurses::App::set_cursor_blink: Whether a cursor the backend draws blinks
 
 ```ds

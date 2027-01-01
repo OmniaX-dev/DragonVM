@@ -137,12 +137,61 @@ The palette's numbers for a `Marks.Across` (a scroll bar across, drawn over what
 virt sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
 ```
 
-Text in a box of its own by the cell at column x, row y (lines end at `\n`; a line that starts with a tab is code: in the cells' font, without the tab): under it, or over it where there is no room below, in these colors (the palette's numbers; [[dcurses::App::show_tip]] gives the theme's window, window text and window border). Until [[dcurses::Backend::hide_tip]] or another tip; before the present that shows it. `false` by default: it doesn't draw tips (the screen).
+Text in a box of its own by the cell at column x, row y (lines end at `\n`; a line that starts with a tab is code: in the cells' font, without the tab, colored by [[dcurses::TIP_COLOR]] and [[dcurses::TIP_PLAIN]]): under it, or over it where there is no room below, in these colors (the palette's numbers; [[dcurses::App::show_tip]] gives the theme's window, window text and window border). Until [[dcurses::Backend::hide_tip]] or another tip; before the present that shows it. `false` by default: it doesn't draw tips (the screen).
 
 @ dcurses::Backend::hide_tip: The tip goes
 
 ```ds
 virt sub hide_tip()
+```
+
+Nothing by default.
+
+@ dcurses::TIP_COLOR: A color in a tip's code
+
+```ds
+const TIP_COLOR: u8 = 0x01;
+const TIP_PLAIN: u8 = 0x02;
+```
+
+In a tip's code line (one that starts with a tab), `TIP_COLOR` and two hex digits (a palette number) color what follows; `TIP_PLAIN` is the tip's text color again. Neither is drawn, nor counts in the line's width. [[dcurses::tip_color]] and [[dcurses::tip_plain]] make them.
+
+@ dcurses::TIP_PLAIN: Back to a tip's color
+
+```ds
+const TIP_PLAIN: u8 = 0x02;
+```
+
+See [[dcurses::TIP_COLOR]].
+
+@ dcurses::ListColors: A list's colors
+
+```ds
+struct ListColors {
+    var back: u8;
+    var text: u8;
+    var border: u8;
+    var chosen: u8;
+    var chosen_text: u8;
+    var dim: u8;
+};
+```
+
+The palette's numbers a list is drawn in ([[dcurses::Backend::show_list]]): [[dcurses::App::show_list]] gives the theme's window, window text, window border, selection, selection text and dim.
+
+@ dcurses::Backend::show_list: A list over the cells
+
+```ds
+virt sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32,
+    var colors: const ref ListColors, var area: ref Rect) -> bool
+```
+
+A list (a completion's) under the cell at column x, row y, or over it where there is no room below, the rows' text starting at column x. rows: the ones shown, each `"<text>\t<kind>\t<detail>"` (kind: a letter, drawn in a badge before the text; detail: after it, dim, cut where there is no room); chosen: the one chosen among them, in the selection's colors (-1: none); first and total: where those rows are among all of them (a bar on its right when there are more). area: the cells it covers, for the widget's mouse. Until [[dcurses::Backend::hide_list]] or another list; before the present that shows it. `false` by default: it doesn't draw lists (the screen).
+
+@ dcurses::Backend::hide_list: The list goes
+
+```ds
+virt sub hide_list()
 ```
 
 Nothing by default.

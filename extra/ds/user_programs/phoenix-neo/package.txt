@@ -2,9 +2,9 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: phoenix-neo
-version: 0.1.0-2
+version: 0.1.0-3
 summary: Phoenix in a window of its own on Blaze: its menus in the top bar, the Run panel, a dock entry
-depends: libcore, libstd >= 0.16, phoenix >= 0.5, dcurses >= 0.2.1, dcurses-blaze >= 0.1.1, libterm >= 0.1, libblaze >= 0.2.1, libgfx >= 0.5, lumen, blaze-icons, font-hack, kernel >= 0.16
+depends: libcore, libstd >= 0.16, phoenix >= 0.6, dcurses >= 0.2.2, dcurses-blaze >= 0.1.2, libterm >= 0.1, libblaze >= 0.2.1, libgfx >= 0.5, lumen, blaze-icons, font-hack, kernel >= 0.16
 install: programs/phoenix-neo.drx -> /bin/phoenix-neo
 install: phoenix-neo/app/phoenix-neo.app -> /share/apps/phoenix-neo.app
 install: phoenix-neo/man -> /share/man/phoenix-neo

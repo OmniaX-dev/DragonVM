@@ -12,6 +12,9 @@
 // <column>", "none", or "nosource <library>\t<file>" (its sources aren't in /share/src: arc --dev).
 // "H <id>\n<file>\t<line>\t<column>": what is there, "ok <line>\t<column>\t<length>\t<declared in>\t<its
 // line>\n" and its declaration's lines, or "none".
+// "K <id>\n<file>\t<line>\t<column>\t<asked>\n<cwd>\n<dsc's arguments>" (after the T's, the file's among them):
+// what could be typed there, "ok <column where the name starts>\n" and "<name>\t<kind>\t<declaration>\n" each
+// (the best first), or "none".
 #import("libstd")
 
 namespace phoenix::__internal {
@@ -34,7 +37,7 @@ namespace phoenix::__internal {
 		var busy: bool = false;				// a check was sent, its answer hasn't all come
 		var answer: std::String;			// the answer, once it came (take it with take_answer)
 		var has_answer: bool = false;
-		var answer_kind: u8 = 0;			// 'C' a check's, 'G' a definition's, 'H' a hover's
+		var answer_kind: u8 = 0;			// 'C' a check's, 'G' a definition's, 'H' a hover's, 'K' a completion's
 		priv var m_id: u32 = 0;
 		priv var m_kind: u8 = 0;
 		priv var m_pieces: std::String;
@@ -93,8 +96,41 @@ namespace phoenix::__internal {
 		// Check: dsc's arguments from cwd, with these files' texts instead of what is saved. false: it can't
 		// be now (a check is still on; the call can't be had, or went).
 		sub check(var cwd: const ref std::String, var args: const ref std::Vector<std::String>, var paths: const ref std::Vector<std::String>, var texts: const ref std::Vector<std::String>) -> bool {
-			if (this->busy or this->start() < 0)
+			if (this->busy or this->start() < 0 or not this->send_texts(paths, texts))
 				return false;
+			m_id++;
+			var head: std::String = "C ";
+			head.add(m_id);
+			return this->send_at(head, "", cwd, args, 'C');
+		}
+		// What could be typed at line, column (from 1; the byte's) of path (its text among texts), the program
+		// checked as check's (asked: Ctrl+Space; else after a '.', '->', '::' or a name begun). false: not now.
+		sub complete(var cwd: const ref std::String, var args: const ref std::Vector<std::String>, var paths: const ref std::Vector<std::String>, var texts: const ref std::Vector<std::String>,
+			var path: const ref std::String, var line: i32, var column: i32, var asked: bool) -> bool {
+			if (this->busy or this->start() < 0 or not this->send_texts(paths, texts))
+				return false;
+			m_id++;
+			var head: std::String = "K ";
+			head.add(m_id);
+			var place: std::String = path;
+			place.add("\t").add(line).add("\t").add(column).add(asked ? "\t1\n" : "\t0\n");
+			return this->send_at(head, place, cwd, args, 'K');
+		}
+		priv sub send_at(var head: const ref std::String, var first: const ref std::String, var cwd: const ref std::String, var args: const ref std::Vector<std::String>, var kind: u8) -> bool {
+			var body: std::String = first;
+			body.add(cwd).add("\n");
+			for (const ref a in args)
+				body.add(a).add("\n");
+			if (not this->query(head, cast<const u8*>(body.c_str()), body.len())) {
+				this->stop();
+				return false;
+			}
+			this->busy = true;
+			m_kind = kind;
+			m_pieces.clear();
+			return true;
+		}
+		priv sub send_texts(var paths: const ref std::Vector<std::String>, var texts: const ref std::Vector<std::String>) -> bool {
 			const PIECE: u32 = 60000;
 			for (var i: u32 = 0; i < paths.size(); i++) {
 				const ref text = texts[i];
@@ -110,20 +146,6 @@ namespace phoenix::__internal {
 					at += n;
 				} while (at < text.len());
 			}
-			m_id++;
-			var head: std::String = "C ";
-			head.add(m_id);
-			var body: std::String = cwd;
-			body.add("\n");
-			for (const ref a in args)
-				body.add(a).add("\n");
-			if (not this->query(head, cast<const u8*>(body.c_str()), body.len())) {
-				this->stop();
-				return false;
-			}
-			this->busy = true;
-			m_kind = 'C';
-			m_pieces.clear();
 			return true;
 		}
 		// Where what is at line, column (from 1; the byte's) of path is declared, by the last check. false: not

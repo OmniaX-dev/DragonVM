@@ -67,6 +67,7 @@ namespace dcurses {
 		TabBar,				// a strip of tabs, where there is none (a window's: dcurses::Marks)
 		Tab,				// ... a tab that isn't seen
 		TabCurrent,			// ... the one that is
+		ErrorLine,			// a line of code with an error in it
 		End
 	};
 	const THEME_COLORS: u32 = cast<u32>(ThemeColors.End) - FIRST_THEME_COLOR;
@@ -78,7 +79,7 @@ namespace dcurses {
 			"button", "button_text", "button_focused", "button_focused_text", "window", "window_text", "window_border", "shadow", "shadow_back",
 			"menu", "menu_text", "menu_selected", "menu_selected_text", "bar", "bar_text", "bar_key", "track",
 			"good", "warning", "bad", "info", "series1", "series2", "series3", "series4", "series5", "series6",
-			"side", "gutter", "gutter_marks", "folded", "tab_bar", "tab", "tab_current"
+			"side", "gutter", "gutter_marks", "folded", "tab_bar", "tab", "tab_current", "error_line"
 		};
 		const BORDER_NAMES: string[] = { "theme", "none", "single", "double", "double_top", "double_sides", "block", "shade", "ascii" };
 		const BORDER_COUNT: u32 = 9;
@@ -98,7 +99,7 @@ namespace dcurses {
 			"good=#59d38c\nwarning=#ffc857\nbad=#ff6b6b\ninfo=#5ea1ff\n"
 			"series1=#5ea1ff\nseries2=#ffc857\nseries3=#59d38c\nseries4=#ff6b6b\nseries5=#c792ea\nseries6=#4fd1c5\n"
 			"side=#0b0f19\ngutter=#121827\ngutter_marks=#151c2d\nfolded=#16223a\n"
-			"tab_bar=side\ntab=background\ntab_current=gutter_marks\n"
+			"tab_bar=side\ntab=background\ntab_current=gutter_marks\nerror_line=52\n"
 			"border_style=single\nwindow_border_style=double\nmenu_border_style=single\nshadows=true\ntitle_align=start\n";
 	}
 

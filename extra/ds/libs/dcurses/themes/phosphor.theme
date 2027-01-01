@@ -50,3 +50,4 @@ folded = #0b2814
 tab_bar = side
 tab = background
 tab_current = gutter_marks
+error_line = #2a0c0a

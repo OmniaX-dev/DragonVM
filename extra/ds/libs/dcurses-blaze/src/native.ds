@@ -79,6 +79,13 @@ namespace dcurses::native {
 		priv var m_tip_x: i32 = 0;
 		priv var m_tip_y: i32 = 0;
 		priv var m_tip_colors: u8[3];					// its background, text and border
+		priv var m_list: std::Vector<std::String>;		// show_list's rows (none: no list), their cells (m_list_area)
+		priv var m_list_area: dcurses::Rect;
+		priv var m_list_text_x: i32 = 0;				// (the column their text starts at)
+		priv var m_list_chosen: i32 = -1;
+		priv var m_list_first: i32 = 0;
+		priv var m_list_total: i32 = 0;
+		priv var m_list_colors: dcurses::ListColors;
 		priv var m_fine_x: i32 = -1;					// the last mouse event, in its cell (fine_position)
 		priv var m_fine_y: i32 = -1;
 		priv var m_hover_tab: i32 = -1;					// the first cell of the tab under the mouse (-1: none)
@@ -312,6 +319,48 @@ namespace dcurses::native {
 			m_tip.clear();
 			this->draw();
 		}
+		// The list on whole cells: a badge (2 cells) before its text's column, the names in the cells' font,
+		// their details after them in Inter; under the row, or over it.
+		override sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32,
+			var colors: const ref dcurses::ListColors, var area: ref dcurses::Rect) -> bool {
+			if (not m_ui.valid() or m_cells == null)
+				return false;
+			m_list.clear();
+			var names: i32 = 0;
+			var details: i32 = 0;						// (pixels)
+			for (const ref row in rows) {
+				m_list.push(row);
+				var tab: i32 = row.indexOf(cast<u8>('\t'));
+				var name_end: i32 = tab < 0 ? cast<i32>(row.len()) : tab;
+				names = std::math::max(names, name_end);
+				var second: i32 = tab < 0 ? -1 : row.indexOf(cast<u8>('\t'), cast<u32>(tab) + 1);
+				if (second >= 0 and cast<u32>(second) + 1 < row.len())
+					details = std::math::max(details, cast<i32>(m_ui.width(row.new_substr(cast<u32>(second) + 1))));
+			}
+			var detail_cells: i32 = details > 0 ? std::math::min((details + m_cw - 1) / m_cw, 48) + 2 : 0;
+			var w: i32 = std::math::max(std::math::min(2 + names + detail_cells + 2, std::math::min(72, m_shown_columns)), std::math::min(18, m_shown_columns));
+			var left: i32 = std::math::max(0, std::math::min(x - 2, m_shown_columns - w));
+			var n: i32 = cast<i32>(m_list.size());
+			var top: i32 = y + 1;
+			if (top + n > m_shown_rows and y - n >= 0)
+				top = y - n;
+			n = std::math::min(n, m_shown_rows - top);
+			m_list_area = dcurses::Rect.new(left, top, w, n);
+			m_list_text_x = left + 2;
+			m_list_chosen = chosen;
+			m_list_first = first;
+			m_list_total = total;
+			m_list_colors = colors;
+			area = m_list_area;
+			this->draw();
+			return true;
+		}
+		override sub hide_list() {
+			if (m_list.empty())
+				return;
+			m_list.clear();
+			this->draw();
+		}
 		override sub fine_position(var x: ref i32, var y: ref i32) -> bool {
 			if (m_fine_x < 0)
 				return false;
@@ -404,6 +453,8 @@ namespace dcurses::native {
 			if (m_native_marks)
 				this->paint_marks();
 			this->paint_cursor();
+			if (not m_list.empty())
+				this->paint_list();
 			if (not m_tip.empty())
 				this->paint_tip();
 			m_window.present(m_painter, x, y, w, h);
@@ -500,12 +551,20 @@ namespace dcurses::native {
 				m_painter.fill_rect(x + i, y + dy, 1, 1, color);
 			}
 		}
+		priv static sub hex_digit(var c: u8) -> u32 {
+			if (c >= '0' and c <= '9') return cast<u32>(c - '0');
+			if (c >= 'a' and c <= 'f') return cast<u32>(c - 'a' + 10);
+			if (c >= 'A' and c <= 'F') return cast<u32>(c - 'A' + 10);
+			return 0;
+		}
 		// show_tip's: its text in Inter, in lines no wider than 60 cells (cut where there is a space), in a box
 		// under its cell, or over it when there is no room below; moved left to stay in the window.
 		priv sub paint_tip() {
 			var most: i32 = std::math::min(72 * m_cw, m_shown_columns * m_cw - 16);
 			var lines: std::Vector<std::String>;
 			var code: std::Vector<bool>;				// (a line that started with a tab: the cells' font)
+			var colors: std::Vector<i32>;				// (a code line's characters' colors, -1: the tip's; from starts[i])
+			var starts: std::Vector<u32>;
 			var widest: i32 = 0;
 			var h: i32 = 10;
 			var from: u32 = 0;
@@ -515,13 +574,31 @@ namespace dcurses::native {
 				var rest: std::String = m_tip.new_substr(from, cast<i32>(end));
 				from = end + 1;
 				var is_code: bool = rest.startsWith("\t");
-				if (is_code)
-					rest = rest.new_substr(1);
+				var first: u32 = colors.size();			// (this line's colors: dcurses::TIP_COLOR, TIP_PLAIN)
+				if (is_code) {
+					var plain: std::String;
+					var color: i32 = -1;
+					for (var i: u32 = 1; i < rest.len(); i++) {
+						var c: u8 = rest.at(i);
+						if (c == dcurses::TIP_COLOR and i + 2 < rest.len()) {
+							color = cast<i32>(hex_digit(rest.at(i + 1)) * 16 + hex_digit(rest.at(i + 2)));
+							i += 2;
+						}
+						else if (c == dcurses::TIP_PLAIN)
+							color = -1;
+						else {
+							plain.addChar(c);
+							colors.push(color);
+						}
+					}
+					rest = plain;
+				}
 				var font: gfx::Font* = is_code ? &m_font : &m_ui;
 				if (rest.empty()) {						// (an empty line: half of one)
 					h += cast<i32>(font->line_height()) / 2;
 					lines.push(rest);
 					code.push(is_code);
+					starts.push(first);
 					continue;
 				}
 				while (not rest.empty() and lines.size() < 16) {
@@ -540,6 +617,8 @@ namespace dcurses::native {
 					h += cast<i32>(font->line_height());
 					lines.push(line);
 					code.push(is_code);
+					starts.push(first);
+					first += n;
 				}
 			}
 			var w: i32 = widest + 16;
@@ -558,9 +637,101 @@ namespace dcurses::native {
 					ty += cast<i32>(font->line_height()) / 2;
 					continue;
 				}
-				m_painter.text(*font, x + 8, ty, lines[i], m_palette[cast<u32>(m_tip_colors[1])]);
+				var ink: u32 = m_palette[cast<u32>(m_tip_colors[1])];
+				if (not code[i] or starts[i] >= colors.size())
+					m_painter.text(*font, x + 8, ty, lines[i], ink);
+				else {
+					// (its runs of one color each)
+					const ref line = lines[i];
+					var tx: i32 = x + 8;
+					var j: u32 = 0;
+					while (j < line.len()) {
+						var k: u32 = starts[i] + j;
+						var color: i32 = k < colors.size() ? colors[k] : -1;
+						var end: u32 = j + 1;
+						while (end < line.len() and starts[i] + end < colors.size() and colors[starts[i] + end] == color)
+							end++;
+						var run: std::String = line.new_substr(j, cast<i32>(end));
+						m_painter.text(*font, tx, ty, run, color < 0 ? ink : m_palette[cast<u32>(color)]);
+						tx += cast<i32>(font->width(run));
+						j = end;
+					}
+				}
 				ty += cast<i32>(font->line_height());
 			}
+		}
+		// A kind's color (a list's badges): subs and methods, variables and fields, types, constants, the rest.
+		priv static sub kind_color(var kind: u8) -> u32 {
+			if (kind == 'f' or kind == 'm') return 0xFFB180D7;
+			if (kind == 'v' or kind == 'd') return 0xFF4FA6E8;
+			if (kind == 's' or kind == 'e' or kind == 't') return 0xFFE2A03A;
+			if (kind == 'c') return 0xFF4EC9A8;
+			return 0xFF8C8C8C;
+		}
+		// show_list's: a box on its cells, a shadow; the chosen row in the selection's colors.
+		priv sub paint_list() {
+			const ref c = m_list_colors;
+			var x: i32 = m_list_area.x * m_cw;
+			var y: i32 = m_list_area.y * m_ch;
+			var w: i32 = m_list_area.w * m_cw;
+			var h: i32 = m_list_area.h * m_ch;
+			var bg: u32 = m_palette[cast<u32>(c.back)];
+			m_painter.fill_rect(x + 2, y + 3, w, h, 0x50000000)
+				.fill_rect(x, y, w, h, bg)
+				.clip(x, y, w, h);
+			var bar: bool = m_list_total > m_list_area.h;
+			var text_x: i32 = m_list_text_x * m_cw;
+			var right: i32 = x + w - (bar ? 10 : 6);
+			for (var i: i32 = 0; i < m_list_area.h; i++) {
+				const ref row = m_list[cast<u32>(i)];
+				var ry: i32 = y + i * m_ch;
+				var chosen: bool = i == m_list_chosen;
+				var back: u32 = bg;
+				if (chosen) {
+					back = m_palette[cast<u32>(c.chosen)];
+					m_painter.fill_rect(x + 1, ry, w - 2, m_ch, back);
+				}
+				var tab: i32 = row.indexOf(cast<u8>('\t'));
+				var name: std::String = row.new_substr(0, tab);
+				var kind: u8 = tab >= 0 and cast<u32>(tab) + 1 < row.len() ? row.at(cast<u32>(tab) + 1) : 'k';
+				var second: i32 = tab < 0 ? -1 : row.indexOf(cast<u8>('\t'), cast<u32>(tab) + 1);
+				// (the badge: the kind's letter in its color, on a square of it)
+				var color: u32 = kind_color(kind);
+				var side: i32 = std::math::min(m_ch - 4, 2 * m_cw - 4);
+				var bx: i32 = text_x - 2 * m_cw + (2 * m_cw - side) / 2 - 1;
+				var by: i32 = ry + (m_ch - side) / 2;
+				m_painter.fill_rect(bx, by, side, side, mix(back, color, 70));
+				if (kind != 'k') {
+					var letter: std::String;
+					letter.addChar(kind);
+					var lw: i32 = cast<i32>(m_ui.width(letter));
+					m_painter.text(m_ui, bx + (side - lw) / 2, by + (side - cast<i32>(m_ui.line_height())) / 2, letter, color);
+				}
+				var fg: u32 = m_palette[cast<u32>(chosen ? c.chosen_text : c.text)];
+				m_painter.text(m_font, text_x, ry, name, fg);
+				if (second >= 0 and cast<u32>(second) + 1 < row.len()) {
+					var detail: std::String = row.new_substr(cast<u32>(second) + 1);
+					var dx: i32 = text_x + (cast<i32>(name.len()) + 2) * m_cw;
+					var room: i32 = right - dx;
+					if (room > 2 * m_cw) {
+						var fit: u32 = m_ui.fit(detail, cast<u32>(room));
+						if (fit < detail.len()) {
+							detail = detail.new_substr(0, fit > 3 ? fit - 3 : 0);
+							detail.rtrim();
+							detail.add("...");
+						}
+						var dim: u32 = chosen ? mix(fg, back, 80) : m_palette[cast<u32>(c.dim)];
+						m_painter.text(m_ui, dx, ry + (m_ch - cast<i32>(m_ui.line_height())) / 2, detail, dim);
+					}
+				}
+			}
+			if (bar) {
+				// (where the rows shown are among all: a thin thumb on the right)
+				var th: i32 = std::math::max(h * m_list_area.h / m_list_total, 6);
+				var ty: i32 = y + (h - th) * m_list_first / std::math::max(m_list_total - m_list_area.h, 1);
+				m_painter.fill_rect(x + w - 6, ty + 2, 3, th - 4, m_palette[cast<u32>(c.dim)]);
+			}
+			m_painter.no_clip().rect(x, y, w, h, m_palette[cast<u32>(c.border)]);
 		}
 		// A scroll bar's thumb in a cell: a thin line in the middle of its column, round where it ends.
 		priv sub paint_thumb(var column: i32, var row: i32) {

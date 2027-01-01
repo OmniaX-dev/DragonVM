@@ -284,6 +284,23 @@ namespace dcurses {
 				m_backend->hide_tip();
 			m_tip = false;
 		}
+		// A list by the cell at column x, row y of the screen (a completion's: the backend draws it over
+		// everything, under the cell or over it, in the theme's window colors), until hide_list: see
+		// Backend::show_list. Keys and the mouse stay the widget's (area: the cells it covers). false: the
+		// backend doesn't draw lists.
+		sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32, var area: ref Rect) -> bool {
+			if (m_backend == null)
+				return false;
+			var colors: ListColors;
+			colors.back = resolve(ThemeColors.Window);
+			colors.text = resolve(ThemeColors.WindowText);
+			colors.border = resolve(ThemeColors.WindowBorder);
+			colors.chosen = resolve(ThemeColors.Selection);
+			colors.chosen_text = resolve(ThemeColors.SelectionText);
+			colors.dim = resolve(ThemeColors.Dim);
+			return m_backend->show_list(x, y, rows, chosen, first, total, colors, area);
+		}
+		sub hide_list() { if (m_backend != null) m_backend->hide_list(); }
 		// Whether that cursor blinks (the backend's choice at first).
 		sub set_cursor_blink(var blink: bool) { if (m_backend != null) m_backend->set_cursor_blink(blink); }
 		sub redraw() {
@@ -931,4 +948,22 @@ namespace dcurses {
 	// doesn't draw tips).
 	sub show_tip(var x: i32, var y: i32, var text: const ref std::String) -> bool { return __internal::g_app != null and __internal::g_app->show_tip(x, y, text); }
 	sub hide_tip() { if (__internal::g_app != null) __internal::g_app->hide_tip(); }
+	// In a tip's code line (one that starts with a tab): what follows is in that color (the palette's number),
+	// as a program colors code (Phoenix: lumen's); tip_plain: in the tip's own text color again.
+	sub tip_color(var color: u8) -> std::String {
+		const HEX: string = "0123456789abcdef";
+		var s: std::String;
+		s.addChar(TIP_COLOR).addChar(HEX[color >> 4]).addChar(HEX[color & 15]);
+		return s;
+	}
+	sub tip_plain() -> std::String {
+		var s: std::String;
+		s.addChar(TIP_PLAIN);
+		return s;
+	}
+	// The App's show_list and hide_list, for a widget (false: no App is open, or its backend doesn't draw lists).
+	sub show_list(var x: i32, var y: i32, var rows: const ref std::Vector<std::String>, var chosen: i32, var first: i32, var total: i32, var area: ref Rect) -> bool {
+		return __internal::g_app != null and __internal::g_app->show_list(x, y, rows, chosen, first, total, area);
+	}
+	sub hide_list() { if (__internal::g_app != null) __internal::g_app->hide_list(); }
 }

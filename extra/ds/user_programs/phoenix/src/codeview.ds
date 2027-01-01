@@ -25,6 +25,8 @@ namespace phoenix::__internal {
 		}
 	}
 
+	const LIST_ROWS: i32 = 10;					// (a completion list's rows, at most)
+
 	class CodeView ex dcurses::Widget {
 		priv var m_doc: Document* = null;
 		priv var m_settings: Settings* = null;
@@ -43,6 +45,23 @@ namespace phoenix::__internal {
 		priv var m_info_x1: i32 = 0;
 		priv var m_on_definition: dcurses::Handler;	// Ctrl+click (the cursor put there first)
 		priv var m_has_on_definition: bool = false;
+		// Completion (use_completion: Phoenix Neo's, the editor asks dsls): wanted at the cursor (taken once by
+		// completion_wanted), asked, then the list: line m_list_y from m_list_x0 (where the name starts; -1: no
+		// list), its rows ("<name>\t<kind>\t<detail>"), those that fit what is typed, the one chosen.
+		priv var m_completes: bool = false;
+		priv var m_want: bool = false;
+		priv var m_want_asked: bool = false;
+		priv var m_waiting: bool = false;
+		priv var m_list_y: i32 = -1;
+		priv var m_list_x0: i32 = 0;
+		priv var m_items: std::Vector<std::String>;
+		priv var m_shown: std::Vector<u32>;
+		priv var m_chosen: i32 = 0;
+		priv var m_list_top: i32 = 0;
+		priv var m_list_area: dcurses::Rect;	// (the cells it covers, the screen's)
+		priv var m_list_shown: bool = false;	// (shown as it is now: not again until it changes or moves)
+		priv var m_list_at_x: i32 = 0;
+		priv var m_list_at_y: i32 = 0;
 		priv var m_lines_mode: bool = false;	// (a triple click, or the numbers: whole lines)
 		priv var m_widest: i32 = 0;				// the longest line (for the bar at the bottom), and when that was
 		priv var m_widest_version: u32 = 0;
@@ -53,6 +72,7 @@ namespace phoenix::__internal {
 
 		sub new(var settings: Settings*) { m_settings = settings; }
 		sub set_document(var doc: Document*) {
+			this->close_completion();
 			m_doc = doc;
 			this->invalidate();
 		}
@@ -193,6 +213,207 @@ namespace phoenix::__internal {
 			m_resting = false;
 			m_info = false;
 			m_tip = false;
+		}
+
+		// ---- Completion: a list of what could be typed (Phoenix Neo's, from dsls) ----
+		sub use_completion(var on: bool) { m_completes = on; }
+		readonly inline sub completing() -> bool { return m_list_y >= 0; }
+		// Completion wanted at the cursor (asked: Ctrl+Space; else after a '.', '->', '::', or a name's second
+		// letter): once, then the answer is waited for (show_completion), until the cursor goes elsewhere.
+		sub completion_wanted(var at: ref Place, var asked: ref bool) -> bool {
+			if (not m_want or m_doc == null)
+				return false;
+			m_want = false;
+			m_waiting = true;
+			at = m_doc->cursor;
+			asked = m_want_asked;
+			return true;
+		}
+		// Completion asked for (Ctrl+Space).
+		sub request_completion() { this->want_completion(true); }
+		priv sub want_completion(var asked: bool) {
+			if (m_completes and not this->locked() and not this->has_selection()) {
+				m_want = true;
+				m_want_asked = asked;
+			}
+		}
+		// Where the answer goes (the editor fills it, then show_completion).
+		inline sub completion_items() -> ref std::Vector<std::String> { return m_items; }
+		// The answer: completion_items for line y from x0 (where the name being typed starts), shown if the
+		// cursor is still there.
+		sub show_completion(var y: i32, var x0: i32) {
+			if (not m_waiting or m_doc == null or m_doc->cursor.y != y or m_doc->cursor.x < x0 or this->has_selection() or m_items.empty()) {
+				m_waiting = false;
+				m_items.clear();
+				return;
+			}
+			m_waiting = false;
+			m_list_y = y;
+			m_list_x0 = x0;
+			this->filter();
+		}
+		sub close_completion() {
+			m_want = false;
+			m_waiting = false;
+			if (m_list_y < 0)
+				return;
+			m_list_y = -1;
+			m_items.clear();
+			m_shown.clear();
+			m_list_shown = false;
+			dcurses::hide_list();
+		}
+		// How a row's name fits what is typed: 0 it starts so, 1 in another case, 2 its letters are in it in
+		// order (any case), -1 not.
+		priv static sub fits(var row: const ref std::String, var typed: const ref std::String) -> i32 {
+			var n: u32 = 0;
+			while (n < row.len() and row.at(n) != '\t')
+				n++;
+			if (typed.len() > n)
+				return -1;
+			var same: bool = true;
+			var folded: bool = true;
+			for (var i: u32 = 0; i < typed.len(); i++) {
+				var a: u8 = row.at(i);
+				var b: u8 = typed.at(i);
+				if (a != b)
+					same = false;
+				if (a >= 'A' and a <= 'Z') a += 32;
+				if (b >= 'A' and b <= 'Z') b += 32;
+				if (a != b) {
+					folded = false;
+					break;
+				}
+			}
+			if (same) return 0;
+			if (folded) return 1;
+			var k: u32 = 0;
+			for (var i: u32 = 0; i < n and k < typed.len(); i++) {
+				var a: u8 = row.at(i);
+				var b: u8 = typed.at(k);
+				if (a >= 'A' and a <= 'Z') a += 32;
+				if (b >= 'A' and b <= 'Z') b += 32;
+				if (a == b)
+					k++;
+			}
+			return k == typed.len() ? 2 : -1;
+		}
+		// The rows that fit what is typed from m_list_x0 to the cursor, the best first (none: no list).
+		priv sub filter() {
+			var d: ref Document = *m_doc;
+			if (d.cursor.y != m_list_y or d.cursor.x < m_list_x0) {
+				this->close_completion();
+				return;
+			}
+			var typed: std::String = d.line(m_list_y).new_substr(cast<u32>(m_list_x0), d.cursor.x);
+			m_shown.clear();
+			var kinds: std::Vector<i32>;
+			for (const ref row in m_items)
+				kinds.push(fits(row, typed));
+			for (var pass: i32 = 0; pass < 3; pass++) {
+				for (var i: u32 = 0; i < m_items.size(); i++) {
+					if (kinds[i] == pass)
+						m_shown.push(i);
+				}
+			}
+			if (m_shown.empty()) {
+				this->close_completion();
+				return;
+			}
+			m_chosen = 0;
+			m_list_top = 0;
+			m_list_shown = false;
+			this->invalidate();
+		}
+		priv sub choose(var i: i32) {
+			var n: i32 = cast<i32>(m_shown.size());
+			m_chosen = std::math::clamp(i, 0, n - 1);
+			if (m_chosen < m_list_top)
+				m_list_top = m_chosen;
+			if (m_chosen >= m_list_top + LIST_ROWS)
+				m_list_top = m_chosen - LIST_ROWS + 1;
+			m_list_shown = false;
+			this->invalidate();
+		}
+		// The chosen name instead of what is typed of it (and the rest of the word after the cursor).
+		priv sub accept_completion() {
+			var d: ref Document = *m_doc;
+			const ref row = m_items[m_shown[cast<u32>(m_chosen)]];
+			var tab: i32 = row.indexOf(cast<u8>('\t'));
+			var name: std::String = row.new_substr(0, tab);
+			var end: Place = d.cursor;
+			const ref line = d.line(end.y);
+			while (end.x < cast<i32>(line.len()) and util::is_word(line.at(cast<u32>(end.x))))
+				end.x++;
+			var from: Place(m_list_x0, m_list_y);
+			this->close_completion();
+			d.replace(from, end, name);
+			this->changed();
+		}
+		// The list's keys (true: taken). Another key closes it.
+		priv sub completion_key(var e: const ref std::InputEvent) -> bool {
+			var plain: bool = not e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt | std::KeyModifiers.Shift);
+			if (plain) {
+				switch (e.code) {
+					is std::data::KeyCodes.UpArrow { this->choose(m_chosen == 0 ? cast<i32>(m_shown.size()) - 1 : m_chosen - 1); return true; }
+					is std::data::KeyCodes.DownArrow { this->choose(m_chosen + 1 == cast<i32>(m_shown.size()) ? 0 : m_chosen + 1); return true; }
+					is std::data::KeyCodes.PageUp { this->choose(m_chosen - LIST_ROWS); return true; }
+					is std::data::KeyCodes.PageDown { this->choose(m_chosen + LIST_ROWS); return true; }
+					is std::data::KeyCodes.Return or std::data::KeyCodes.KeyPadEnter or std::data::KeyCodes.Tab { this->accept_completion(); return true; }
+					is std::data::KeyCodes.Escape { this->close_completion(); return true; }
+					is std::data::KeyCodes.Backspace {
+						this->backspace(false);
+						this->filter();
+						return true;
+					}
+				}
+			}
+			this->close_completion();
+			return false;
+		}
+		// Where the list goes (under the start of the name, on the screen), shown again when it changed or moved.
+		priv sub place_list() {
+			var d: ref Document = *m_doc;
+			var row: i32 = d.row_of(m_list_y) - d.row_of(d.top);
+			var column: i32 = this->column(d.line(m_list_y), m_list_x0) - d.left;
+			if (not this->has_focus() or row < 0 or row >= this->text_height() or column < 0 or column >= this->text_width()) {
+				this->close_completion();
+				return;
+			}
+			var x: i32 = m_area.x + this->gutter() + column;
+			var y: i32 = m_area.y + row;
+			if (m_list_shown and x == m_list_at_x and y == m_list_at_y)
+				return;
+			var rows: std::Vector<std::String>;
+			var end: i32 = std::math::min(m_list_top + LIST_ROWS, cast<i32>(m_shown.size()));
+			for (var i: i32 = m_list_top; i < end; i++)
+				rows.push(m_items[m_shown[cast<u32>(i)]]);
+			if (not dcurses::show_list(x, y, rows, m_chosen - m_list_top, m_list_top, cast<i32>(m_shown.size()), m_list_area)) {
+				this->close_completion();
+				return;
+			}
+			m_list_shown = true;
+			m_list_at_x = x;
+			m_list_at_y = y;
+		}
+		// The mouse on the list (the screen's cell x, y): a row's press takes it, the wheel scrolls. false: not on it.
+		priv sub completion_mouse(var e: const ref dcurses::MouseEvent) -> bool {
+			var x: i32 = m_area.x + e.x;
+			var y: i32 = m_area.y + e.y;
+			if (not m_list_shown or x < m_list_area.x or x >= m_list_area.x + m_list_area.w or y < m_list_area.y or y >= m_list_area.y + m_list_area.h)
+				return false;
+			if (e.kind == dcurses::MouseKinds.Wheel) {
+				var n: i32 = cast<i32>(m_shown.size());
+				m_list_top = std::math::clamp(m_list_top - e.steps * 3, 0, std::math::max(n - LIST_ROWS, 0));
+				m_chosen = std::math::clamp(m_chosen, m_list_top, std::math::min(m_list_top + LIST_ROWS, n) - 1);
+				m_list_shown = false;
+				this->invalidate();
+			}
+			else if (e.kind == dcurses::MouseKinds.Pressed and e.button == std::MouseButtons.Left) {
+				this->choose(m_list_top + y - m_list_area.y);
+				this->accept_completion();
+			}
+			return true;
 		}
 
 		// ---- The cursor and the selection ----
@@ -807,6 +1028,31 @@ namespace phoenix::__internal {
 		override sub takes_text() -> bool { return true; }
 		override sub wanted_height(var width: i32) -> i32 { return -1; }
 		override sub on_text(var c: u8) -> bool {
+			var listed: bool = this->completing();
+			var taken: bool = this->typed(c);
+			if (not taken or not m_completes or m_doc == null)
+				return taken;
+			// Completion: the list follows what is typed of the name; a '.', '->', '::' or a name's second letter
+			// asks for one.
+			var d: ref Document = *m_doc;
+			const ref line = d.line(d.cursor.y);
+			var x: i32 = d.cursor.x;
+			var prev: u8 = x >= 2 ? line.at(cast<u32>(x - 2)) : 0;
+			if (listed and util::is_word(c)) {
+				this->filter();
+				return true;
+			}
+			if (util::is_word(c) and (m_want or m_waiting))
+				return true;						// (the list, when it comes, fits what is typed by then)
+			this->close_completion();
+			if (c == '.' or (c == '>' and prev == '-') or (c == ':' and prev == ':'))
+				this->want_completion(false);
+			else if (util::is_word(c) and x >= 2 and util::is_word(prev) and (x < 3 or not util::is_word(line.at(cast<u32>(x - 3))))
+				and not (prev >= '0' and prev <= '9'))
+				this->want_completion(true);
+			return true;
+		}
+		priv sub typed(var c: u8) -> bool {
 			this->stop_rest();
 			if (m_doc == null or c < ' ' or c == 0x7F)
 				return false;
@@ -866,6 +1112,14 @@ namespace phoenix::__internal {
 			this->stop_rest();
 			if (m_doc == null)
 				return false;
+			if (this->completing() and this->completion_key(e))
+				return true;
+			m_want = false;
+			m_waiting = false;
+			if (m_completes and e.has(std::KeyModifiers.Ctrl) and e.code == ' ') {
+				this->want_completion(true);
+				return true;
+			}
 			var d: ref Document = *m_doc;
 			var shift: bool = e.has(std::KeyModifiers.Shift);
 			var ctrl: bool = e.has(std::KeyModifiers.Ctrl);
@@ -972,6 +1226,20 @@ namespace phoenix::__internal {
 			var d: ref Document = *m_doc;
 			if (e.kind == dcurses::MouseKinds.Pressed or e.kind == dcurses::MouseKinds.Wheel)
 				this->stop_rest();
+			if (this->completing() and (e.kind == dcurses::MouseKinds.Pressed or e.kind == dcurses::MouseKinds.Wheel)) {
+				if (this->completion_mouse(e))
+					return true;
+				if (e.kind == dcurses::MouseKinds.Pressed)
+					this->close_completion();
+			}
+			if (this->completing() and e.kind == dcurses::MouseKinds.Moved) {
+				var sx: i32 = m_area.x + e.x;
+				var sy: i32 = m_area.y + e.y;
+				if (sx >= m_list_area.x and sx < m_list_area.x + m_list_area.w and sy >= m_list_area.y and sy < m_list_area.y + m_list_area.h) {
+					this->hover(-1, -1);		// (no tips over the list)
+					return true;
+				}
+			}
 			var bar_x: i32 = m_area.w - 1;
 			var bar_y: i32 = this->has_bottom_bar() ? m_area.h - 1 : -1;
 			switch (e.kind) {
@@ -1159,7 +1427,8 @@ namespace phoenix::__internal {
 				var current: bool = y == d.cursor.y;
 				var folded: bool = d.fold_at(y) >= 0;
 				var row_bg: u32 = bg;
-				if (current and not selecting) row_bg = dcurses::ThemeColors.Field;
+				if (d.has_error_in(y, next - 1)) row_bg = dcurses::ThemeColors.ErrorLine;	// (a fold's row: any of its lines)
+				else if (current and not selecting) row_bg = dcurses::ThemeColors.Field;
 				else if (folded) row_bg = dcurses::ThemeColors.Folded;
 				canvas.fill(g, row, w, 1, row_bg);
 				// The gutter: the numbers, then the folds' marks (the theme's gutter and gutter_marks).
@@ -1270,6 +1539,8 @@ namespace phoenix::__internal {
 							canvas.tint(g + cx, row, 1, dcurses::ThemeColors.AccentText, dcurses::ThemeColors.Accent);
 				}
 			}
+			if (this->completing())
+				this->place_list();
 			// The bars.
 			canvas.scroll_bar(m_area.w - 1, 0, h, d.rows() + h / 2, h, d.row_of(d.top), bg, active);
 			if (this->has_bottom_bar())
