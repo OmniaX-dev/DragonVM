@@ -468,14 +468,14 @@ sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var
 sub text_grid(var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
 sub text_grid(var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
 sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
-sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter
+sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true, var cell_height: u32 = 0) -> ref Painter
 readonly inline sub grid_width(var columns: u32) -> u32
 readonly inline sub grid_height(var rows: u32) -> u32
 readonly inline sub grid_width(var font: const ref Font, var columns: u32) -> u32
 readonly inline sub grid_height(var font: const ref Font, var rows: u32) -> u32
 ```
 
-`columns` x `rows` cells in one command (the GPU's `TextGrid`, [[std::gpu]]), each a cell of the font, from `x`, `y` (the top left). `cells` has a `u32` a cell, row by row ([[gfx::text_cell]]: the character, its foreground and its background, as palette numbers). The colors are the screen's palette's, or `palette`'s (256 colors, `0xAARRGGBB`); on an `Indexed8` target the numbers are the colors. `first_row` is the cells' row drawn at the top: the rows are a ring, so a scroll by one line is `first_row + 1` and the new line written over the old top row, without moving the others. `background`: false, only the ink.
+`columns` x `rows` cells in one command (the GPU's `TextGrid`, [[std::gpu]]), each a cell of the font, from `x`, `y` (the top left). `cells` has a `u32` a cell, row by row ([[gfx::text_cell]]: the character, its foreground and its background, as palette numbers). The colors are the screen's palette's, or `palette`'s (256 colors, `0xAARRGGBB`); on an `Indexed8` target the numbers are the colors. `first_row` is the cells' row drawn at the top: the rows are a ring, so a scroll by one line is `first_row + 1` and the new line written over the old top row, without moving the others. `background`: false, only the ink. `cell_height` (in a font, from a pointer): cells that tall instead of the font's line height, the glyphs in their middle (at most 255; 0: the line height), as dcurses-blaze draws a taller row of tabs.
 
 ```ds
 var cells: std::Vector<u32>;

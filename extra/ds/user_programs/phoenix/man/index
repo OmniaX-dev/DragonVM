@@ -8,15 +8,19 @@ e	phoenix::Host::ready	libphoenix.man	phoenix::Host::ready	library	The editor is
 e	phoenix::Host::title	libphoenix.man	phoenix::Host::title	library	The file being edited changed
 e	phoenix::Host::closing	libphoenix.man	phoenix::Host::closing	library	The editor quits
 e	phoenix::Host::session_file	libphoenix.man	phoenix::Host::session_file	library	Where the editor keeps what was open
+e	phoenix::Host::font_size	libphoenix.man	phoenix::Host::font_size	library	The text's size, where the Host can change it
+e	phoenix::Host::set_font_size	libphoenix.man	phoenix::Host::set_font_size	library	The text that size
 e	phoenix::Host::analysis	libphoenix.man	phoenix::Host::analysis	library	Whether the program is checked as it is typed
 h	libphoenix	libphoenix.man	libphoenix	library	Phoenix's editor as a library: phoenix::main with a Host, which opens the App and gets the menus and the title
 p	phoenix	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 a	ide	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 a	phoenix.proj	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+a	.phoenix	phoenix.man		programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 h	Synopsis	phoenix.man	synopsis	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 h	What it does	phoenix.man	what-it-does	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	The folder's session	phoenix.man	session	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 h	The keys	phoenix.man	the-keys	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 h	The Run panel	phoenix.man	run	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
-h	The project: phoenix.proj	phoenix.man	project	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
+h	The project: .phoenix/phoenix.proj	phoenix.man	project	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 h	A source package's folder	phoenix.man	a-source-package-s-folder	programs	A code editor with the mouse, tabs and the project's files, which builds with F5
 h	Settings	phoenix.man	settings	programs	A code editor with the mouse, tabs and the project's files, which builds with F5

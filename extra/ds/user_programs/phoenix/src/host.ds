@@ -4,7 +4,7 @@
 #import("dcurses")
 
 namespace phoenix {
-	const VERSION: string = "0.6.0";
+	const VERSION: string = "0.7.0";
 	const DSC: string = "/bin/dsc";
 	// The program F5 starts in the Run panel (or on the screen) to build and run: phoenix --run <plan>.
 	const RUNNER: string = "/bin/phoenix";
@@ -33,5 +33,10 @@ namespace phoenix {
 		// "host_call": { "services": [..., "dsls"] }): a wavy line under what it finds, a tip over it. Only
 		// where the App's backend draws marks and tips (Phoenix Neo's window).
 		virt sub analysis() -> bool { return false; }
+		// The text's size in pixels where the Host's App can change it (Phoenix Neo's window: the cells' font,
+		// and the tabs', tips' and lists' with it): 0 where it can't.
+		virt sub font_size() -> u32 { return 0; }
+		// The text that size: 0, or an error (NotSupported: it can't; a size the font hasn't: the file's error).
+		virt sub set_font_size(var pixels: u32) -> i32 { return std::FileErrors.NotSupported; }
 	}
 }

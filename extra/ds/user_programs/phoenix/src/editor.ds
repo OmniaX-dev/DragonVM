@@ -57,6 +57,7 @@ namespace phoenix::__internal {
 		var app: dcurses::App;
 		var host: Host* = null;
 		var side_folder: std::String;				// the files at the side: the project's folder, or F3's
+		var folder_opened: bool = false;			// ... opened as a folder (not a file's): it keeps a session
 		var side_width: i32 = 26;					// ... their width (the session keeps it)
 		var autosave_timer: u32 = 0;				// (0: none)
 		var checker: Checker;						// the host's dsls (Host::analysis)
@@ -229,6 +230,12 @@ namespace phoenix::__internal {
 			view_menu.add("Code colors...", "", *this, Phoenix::choose_colors);
 			if (app.draws_cursor())
 				view_menu.add("Cursor...", "", *this, Phoenix::choose_cursor);
+			if (host != null and host->font_size() != 0) {
+				view_menu.add_separator();
+				view_menu.add("Larger text", "Ctrl+=", *this, Phoenix::text_larger);
+				view_menu.add("Smaller text", "Ctrl+-", *this, Phoenix::text_smaller);
+				view_menu.add("Normal text size", "Ctrl+0", *this, Phoenix::text_normal);
+			}
 			ref text_menu = menu.add_menu("&Text");
 			tabs_item = &text_menu.add("Indent with tabs", "", *this, Phoenix::toggle_tabs);
 			text_menu.add("Tab width...", "", *this, Phoenix::choose_tab_width);
@@ -282,6 +289,12 @@ namespace phoenix::__internal {
 			app.bind("Ctrl+PageUp", *this, Phoenix::previous_tab);
 			app.bind("Ctrl+PageDown", *this, Phoenix::next_tab);
 			app.bind("Esc", *this, Phoenix::escape);
+			if (host != null and host->font_size() != 0) {
+				app.bind("Ctrl+=", *this, Phoenix::text_larger);
+				app.bind("Ctrl++", *this, Phoenix::text_larger);
+				app.bind("Ctrl+-", *this, Phoenix::text_smaller);
+				app.bind("Ctrl+0", *this, Phoenix::text_normal);
+			}
 		}
 
 		// ---- The status bar ----
@@ -393,13 +406,34 @@ namespace phoenix::__internal {
 		}
 		sub open_folder() {
 			var path: std::String = project.folder;
-			if (not dcurses::ask("Open a folder", "Its files go to the side, and its phoenix.proj builds:", path) or path.empty())
+			if (not dcurses::ask("Open a folder", "Its files go to the side, and its .phoenix/phoenix.proj builds:", path) or path.empty())
 				return;
 			if (not std::fs::is_dir(path)) {
 				dcurses::error("Open a folder", "That isn't a folder.");
 				return;
 			}
-			this->set_folder(path);
+			// (the folder's session: what was open in it, instead of these files)
+			var p: std::fs::Path = std::fs::absolute(path);
+			var session: std::String;
+			if (std::fs::read_text(folder_session_path(p.str()), session) >= 0) {
+				for (ref d in docs) {
+					if (not this->may_close(*d.get()))
+						return;
+				}
+				this->save_session();
+				docs.clear();
+				current = -1;
+				this->show_doc(-1);
+				if (not this->apply_session(session, p.str()))
+					this->set_folder(p.str());
+			}
+			else {
+				this->save_session();
+				this->set_folder(p.str());
+			}
+			folder_opened = true;
+			if (docs.empty())
+				this->show_doc(-1);
 		}
 		sub set_folder(var path: const ref std::String) {
 			project.find(path);
@@ -486,7 +520,7 @@ namespace phoenix::__internal {
 			this->say(said.add(name));
 		}
 		// F3 in the tree: the chosen folder (a file's own) is the one at the side, and the project is found
-		// from it (its phoenix.proj, or one above it: then the tree still shows only the chosen folder).
+		// from it (its .phoenix/phoenix.proj, or one above it: then the tree still shows only the chosen folder).
 		sub root_at_chosen() {
 			var node: i32 = tree->selected();
 			if (node < 0)
@@ -540,6 +574,7 @@ namespace phoenix::__internal {
 			app.bind("F12", *this, Phoenix::go_to_definition);
 			app.bind("Alt+Left", *this, Phoenix::go_back);
 			view->on_definition(*this, Phoenix::go_to_definition);
+			view->on_zoom(*this, Phoenix::text_zoomed);
 			view->use_completion(true);
 			check_wanted = true;
 			check_changed = std::time::millis();
@@ -1072,7 +1107,10 @@ namespace phoenix::__internal {
 			app.quit();
 		}
 
-		// ---- The session: what was open when it quit (a Host's session_file: Phoenix Neo's) ----
+		// ---- The session: what was open when it quit ----
+		// In the folder it had open, .phoenix/session.txt (when it was opened as a folder, or has a .phoenix
+		// already): opening that folder again opens its files again. And where the Host says (session_file:
+		// Phoenix Neo's), the same: started without files, it opens the folder that was open last.
 		//     # Phoenix's session: what was open when it last quit
 		//     folder = /home/dragon/game
 		//     side = 30                      the files' width
@@ -1088,10 +1126,11 @@ namespace phoenix::__internal {
 			var path: std::fs::Path = std::fs::home_path() / "config/phoenix" / name.c_str();
 			return path.str();
 		}
-		sub save_session() {
-			var path: std::String = this->session_path();
-			if (path.empty())
-				return;
+		static sub folder_session_path(var folder: const ref std::String) -> std::String {
+			var path: std::fs::Path = std::fs::Path.new(folder.c_str()) / PROJECT_FOLDER / "session.txt";
+			return path.str();
+		}
+		sub session_text() -> std::String {
 			if (side->is_visible() and side->width() > 0)
 				side_width = side->width();
 			var text: std::String = "# Phoenix's session: what was open when it last quit\n";
@@ -1115,17 +1154,66 @@ namespace phoenix::__internal {
 				n++;
 			}
 			text.add("current = ").add(shown).add("\n");
+			return text;
+		}
+		sub save_session() {
+			if (side_folder.empty())
+				return;
+			var text: std::String = this->session_text();
+			// (the folder's: not in one that was only a file's, unless it has a .phoenix; quietly not where it
+			// can't be written)
+			var dot: std::fs::Path = std::fs::Path.new(side_folder.c_str()) / PROJECT_FOLDER;
+			if (folder_opened or std::fs::is_dir(dot.str())) {
+				var r: i32 = std::fs::make_dirs(dot.str());
+				if (r >= 0 or r == std::FsErrors.Exists)
+					std::fs::write_text(folder_session_path(side_folder), text);
+			}
+			var path: std::String = this->session_path();
+			if (path.empty())
+				return;
 			var folder: std::fs::Path = std::fs::home_path() / "config/phoenix";
 			std::fs::make_dirs(folder.str());
 			std::fs::write_text(path, text);
 		}
-		// What was open when it last quit, open again. false: there is no session (or its folder is gone).
+		// What was open when it last quit (the Host's session), open again: the folder, and what its own
+		// session has (else the Host's files). false: there is none (or its folder is gone).
 		sub restore_session() -> bool {
 			var path: std::String = this->session_path();
 			var text: std::String;
 			if (path.empty() or std::fs::read_text(path, text) < 0)
 				return false;
-			var folder: std::String;
+			var at: i32 = text.indexOf("\nfolder = ");
+			if (at >= 0) {
+				var end: i32 = text.indexOf(cast<u8>('\n'), cast<u32>(at) + 1);
+				var folder: std::String = text.new_substr(cast<u32>(at) + 10, end);
+				folder.trim();
+				if (this->restore_folder(folder))
+					return true;
+			}
+			var none: std::String;
+			if (not this->apply_session(text, none))
+				return false;
+			folder_opened = true;
+			return true;
+		}
+		// The folder, and what was open in it when it last quit (its .phoenix/session.txt). false: it has none.
+		sub restore_folder(var path: const ref std::String) -> bool {
+			var p: std::fs::Path = std::fs::absolute(path);
+			var text: std::String;
+			if (not std::fs::is_dir(p.str()) or std::fs::read_text(folder_session_path(p.str()), text) < 0)
+				return false;
+			if (not this->apply_session(text, p.str()))
+				return false;
+			folder_opened = true;
+			return true;
+		}
+		// A session's text opened: in folder ("": the one it says). false: no folder (or it's gone).
+		sub apply_session(var text: const ref std::String, var in_folder: const ref std::String) -> bool {
+			if (not in_folder.empty()) {
+				project.find(in_folder);
+				this->show_folder(in_folder);
+			}
+			var folder: std::String = in_folder;
 			var shown: i32 = -1;
 			var at: u32 = 0;
 			var opened: std::Vector<i32>;			// (each file's place in docs)
@@ -1144,6 +1232,8 @@ namespace phoenix::__internal {
 				key.trim();
 				value.trim();
 				if (key == "folder") {
+					if (not folder.empty())
+						continue;					// (the folder's own session: wherever it is now)
 					if (not std::fs::is_dir(value))
 						return false;
 					folder = value;
@@ -1431,6 +1521,34 @@ namespace phoenix::__internal {
 			view->invalidate();
 			settings.save();
 		}
+		// ---- The text's size (where the Host can change it: Phoenix Neo's window) ----
+		sub text_larger() { this->text_size(1); }
+		sub text_smaller() { this->text_size(-1); }
+		sub text_normal() { this->text_size(0); }
+		sub text_zoomed() { this->text_size(view->zoom_steps()); }
+		// A pixel larger or smaller (the next size the font has), or the normal size (0); kept in the settings.
+		sub text_size(var step: i32) {
+			if (host == null or host->font_size() == 0)
+				return;
+			var pixels: i32 = step == 0 ? DEFAULT_FONT_SIZE : cast<i32>(host->font_size()) + step;
+			while (pixels >= MIN_FONT_SIZE and pixels <= MAX_FONT_SIZE) {
+				if (host->set_font_size(cast<u32>(pixels)) == std::Ok) {
+					settings.font_size = pixels == DEFAULT_FONT_SIZE ? 0 : pixels;
+					settings.save();
+					var said: std::String = "Text size ";
+					this->say(said.add(pixels).add(" px"));
+					return;
+				}
+				if (step == 0)
+					return;
+				pixels += step;
+			}
+		}
+		// The settings' size at the start (a size the font hasn't: its own).
+		sub use_font_size() {
+			if (settings.font_size != 0 and host != null and host->font_size() != 0)
+				host->set_font_size(cast<u32>(settings.font_size));
+		}
 		sub choose_colors() {
 			var names: std::Vector<std::String> = lumen::list_schemes();
 			var automatic: std::String = "auto (as the theme)";
@@ -1483,7 +1601,7 @@ namespace phoenix::__internal {
 			return true;
 		}
 		// ---- Building only what changed ----
-		// The sources' names, sizes and times: each .ds file and phoenix.proj in the folder (the project's, or
+		// The sources' names, sizes and times: each .ds file (and an old phoenix.proj) in the folder (the project's, or
 		// the file's), its folders too (8 deep, not those that start with a ".").
 		sub sources_of(var folder: const ref std::String, var depth: u32, var out: ref std::String) {
 			var entries: std::Vector<std::fs::DirEntry>;
@@ -1518,6 +1636,10 @@ namespace phoenix::__internal {
 				folder = main.parent_path().str();
 			}
 			this->sources_of(folder, 0, out);
+			// (.phoenix/phoenix.proj: the scan leaves out folders that start with a ".")
+			var info: std::fs::FileInfo;
+			if (project.exists() and std::fs::stat(project.file, info) >= 0)
+				out.add(project.file).add(" ").add(info.size).add(" ").add(info.modified).add("\n");
 			return out;
 		}
 		readonly sub key_of(var args: const ref std::Vector<std::String>) -> std::String {
@@ -1884,7 +2006,7 @@ namespace phoenix::__internal {
 				return;
 			}
 			this->refresh_tree();
-			this->say("phoenix.proj saved");
+			this->say(".phoenix/phoenix.proj saved");
 		}
 
 		// ---- Help ----
@@ -1895,7 +2017,7 @@ namespace phoenix::__internal {
 				"Folds: Ctrl+[ shows the block the line opens (or the one the cursor is in) on one line, \"sub main() { ... }\"; Ctrl+] opens it again, Ctrl+Shift+[ folds all, Ctrl+Shift+] unfolds all. The mark beside the numbers does it too, a click on the ... opens it. A fold moves, copies and deletes as one line; typing in it opens it.\n\n"
 				"Find: Ctrl+F, Ctrl+H replace, F3 the next one, Ctrl+G a line. Esc closes Find and Output.\n\n"
 				"Phoenix Neo (with the host's dsls): what it finds as you type has a wavy line under it, its message over it with the mouse. F12 or Ctrl+click goes where the name is declared (a library's sources: sudo arc --dev <library>, opened read-only), Alt+Left back. The mouse resting on a name shows its declaration. After a '.', '->', '::' or a name's second letter (or Ctrl+Space), a list of what could be typed there: Up and Down choose, Enter or Tab takes it, Esc closes it. A red dot on a tab: its file has errors.\n\n"
-				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
+				"Build: F5 builds with dsc and runs the program in the Run panel, a console of its own (F9: the keyboard back to the editor, again: the panel hidden; F5, F7, F8, F9 and Ctrl+Q stay the editor's while it has the keyboard; Esc closes it once the program ended). With the project setting Keep its output off it goes by itself when the program ended well; with The whole screen on, F5 gives the program the screen and a key comes back. F7 builds here (F8: Output, emptied first, Enter on an error goes to it). Neither builds again when nothing changed since the last build. Build > Project settings makes .phoenix/phoenix.proj: also where F5 runs the program, and wingsh scripts before dsc (F5 and F7) and after the program (when it ended with 0). The files at the side follow the folder within a second.\n\n"
 				"Mouse: click, drag, double click a word, triple click (or the numbers) whole lines, Shift+click, the wheel (Shift: across), the bars, the right button.");
 		}
 		sub about() {

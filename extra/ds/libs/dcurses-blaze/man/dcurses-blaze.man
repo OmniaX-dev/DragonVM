@@ -96,7 +96,28 @@ Before `open_with`. [[dcurses::native::DEFAULT_COLUMNS]] x `DEFAULT_ROWS` if not
 sub set_font_size(var size: u32) -> ref WindowBackend
 ```
 
-Before `open_with`: 0 Hack at 11 pixels, 1 (the default) at 13, 2 at 15.
+Before `open_with`: 0 Hack at 11 pixels, 1 (the default) at 13, 2 at 15 (the mono font of [[fonts.conf]]).
+
+@ dcurses::native::WindowBackend::set_font_pixels: The font in pixels, also while open
+
+```ds
+sub set_font_pixels(var pixels: u32) -> i32
+readonly sub font_pixels() -> u32
+```
+
+The cells in [[fonts.conf]]'s `mono` font at `pixels` (Hack has 11, 13 and 15; Fira Code's `firacode-mono` 11 to 16, 18 and 20), and the text of tabs, tips and lists in its `ui` font two pixels smaller (at least 11, or the largest smaller size it has). Before `open_with` it is only kept (a size the font hasn't: the default); while open the fonts change at once, the window keeps its size and the App is laid out again for the cells that fit now (a `std::terminal::ResizeKey` press). An error: there is no such font, and the one before stays. `font_pixels`: the size now. Phoenix Neo's View > Larger text and Ctrl+wheel use it.
+
+@ dcurses::native::WindowBackend::set_maximized: Whether it opens maximized
+
+```ds
+sub set_maximized(var maximized: bool) -> ref WindowBackend
+```
+
+Before `open_with`. `true`: the window opens maximized (the screen below Blaze's top bar); the App is laid out again for that size as soon as Blaze says it (a `std::terminal::ResizeKey` press). [[dcurses::native::WindowBackend::set_size]]'s size is the one it has when it's made normal again. `false` (the default): that size. Phoenix Neo opens maximized.
+
+@ dcurses::native::WindowBackend::font_pixels: The cells' font size in pixels
+
+See [[dcurses::native::WindowBackend::set_font_pixels]].
 
 @ dcurses::native::WindowBackend::set_app_id: The dock's entry it belongs to
 
@@ -120,7 +141,7 @@ Before `open_with`. `true` (the default): it draws them over the text, in the sh
 sub use_native_marks(var native: bool) -> ref WindowBackend
 ```
 
-Before `open_with`. `true` (the default): it draws the marks widgets put on cells ([[dcurses::Marks]]): scroll bars as thin rounded lines (a bar across over the bottom of the last row, which stays the text's), strips of tabs as the terminal's, in Inter 11 (`font-inter`; without it they stay cells), the tab under the mouse lit and its close button shown, a dot on the right of a tab marked `Dot` (in the error marks' color). `false`: the cells are all there is, as on the screen.
+Before `open_with`. `true` (the default): it draws the marks widgets put on cells ([[dcurses::Marks]]): scroll bars as thin rounded lines (a bar across over the bottom of the last row, which stays the text's), strips of tabs as the terminal's, in the `ui` font (Inter 11 with the default size; without it they stay cells), a row with tabs a few pixels taller than the others (the window has room for one such row), the tab under the mouse lit and its close button shown, a dot on the right of a tab marked `Dot` (in the error marks' color). `false`: the cells are all there is, as on the screen.
 
 @ dcurses::native::WindowBackend::connection: Its connection to Blaze
 
@@ -250,7 +271,7 @@ The colors of a bar across and of the wavy lines (`Marks.Error`, `Marks.Warning`
 override sub show_tip(var x: i32, var y: i32, var text: const ref std::String, var bg: u8, var fg: u8, var border: u8) -> bool
 ```
 
-The text in Inter, a line that starts with a tab in the cells' font (code, in the colors its `TIP_COLOR` marks give), in lines no wider than 72 cells (cut at a space; `\n` ends one, an empty one is half as high, 16 at most), in a box with a shadow under the cell (over it, near the bottom), moved left to stay in the window; drawn over everything with each frame. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
+The text in Inter, a line that starts with a tab in the cells' font (code, in the colors its `TIP_COLOR` marks give), in lines no wider than 72 cells (cut at a space; `\n` ends one, an empty one is half as high; a code line's tabs after its first are 4 spaces), in a box with a shadow under the cell (over it, when there is more room there), moved left to stay in the window; drawn over everything with each frame. The mouse may go onto it (it isn't the App's there: the tip stays); taller than the room it has, it shows what fits with a thin bar on the right, and the wheel over it scrolls. `false` without Inter (font-inter). Overrides [[dcurses::Backend::show_tip]].
 
 @ dcurses::native::WindowBackend::hide_tip: Backend::hide_tip, for a window
 

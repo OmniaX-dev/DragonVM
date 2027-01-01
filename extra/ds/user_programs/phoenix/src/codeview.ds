@@ -45,6 +45,10 @@ namespace phoenix::__internal {
 		priv var m_info_x1: i32 = 0;
 		priv var m_on_definition: dcurses::Handler;	// Ctrl+click (the cursor put there first)
 		priv var m_has_on_definition: bool = false;
+		priv var m_on_zoom: dcurses::Handler;		// Ctrl+wheel (zoom_steps: 1 larger, -1 smaller)
+		priv var m_has_on_zoom: bool = false;
+		priv var m_zoom: i32 = 0;
+		priv var m_laid_rows: i32 = 0;			// the text's rows when last laid out
 		// Completion (use_completion: Phoenix Neo's, the editor asks dsls): wanted at the cursor (taken once by
 		// completion_wanted), asked, then the list: line m_list_y from m_list_x0 (where the name starts; -1: no
 		// list), its rows ("<name>\t<kind>\t<detail>"), those that fit what is typed, the one chosen.
@@ -145,6 +149,10 @@ namespace phoenix::__internal {
 		// What Ctrl+click does, after putting the cursor there (Phoenix Neo: go to the definition).
 		template(T) { sub on_definition(var target: ref T, var handler: sub(ref T)) { m_on_definition.set(target, handler); m_has_on_definition = true; } }
 		template(T) { sub on_definition(var target: ref T, var handler: sub(T*)) { m_on_definition.set(target, handler); m_has_on_definition = true; } }
+		// What Ctrl+wheel does (the text larger or smaller: zoom_steps says which).
+		template(T) { sub on_zoom(var target: ref T, var handler: sub(ref T)) { m_on_zoom.set(target, handler); m_has_on_zoom = true; } }
+		template(T) { sub on_zoom(var target: ref T, var handler: sub(T*)) { m_on_zoom.set(target, handler); m_has_on_zoom = true; } }
+		readonly inline sub zoom_steps() -> i32 { return m_zoom; }
 		// The mouse over x, y (-1: it went): over a problem, its tip (where the backend draws them).
 		sub hover(var x: i32, var y: i32) {
 			var text: std::String;
@@ -454,6 +462,16 @@ namespace phoenix::__internal {
 		priv sub move_rows(var rows: i32, var selecting: bool) {
 			var y: i32 = m_doc->line_at_row(std::math::clamp(m_doc->row_of(m_doc->cursor.y) + rows, 0, m_doc->rows() - 1));
 			this->move_to(Place.new(this->index_at(m_doc->line(y), m_doc->wish), y), selecting, true);
+		}
+		// (taller or shorter: a window resized, the text's size changed) the cursor stays in view, if it was.
+		override sub layout() {
+			var rows: i32 = this->text_height();
+			if (m_doc != null and m_laid_rows > 0 and rows != m_laid_rows) {
+				var row: i32 = m_doc->row_of(m_doc->cursor.y) - m_doc->row_of(m_doc->top);
+				if (row >= 0 and row < m_laid_rows)
+					this->show_cursor();
+			}
+			m_laid_rows = rows;
 		}
 		sub show_cursor() {
 			if (m_doc == null)
@@ -1244,7 +1262,13 @@ namespace phoenix::__internal {
 			var bar_y: i32 = this->has_bottom_bar() ? m_area.h - 1 : -1;
 			switch (e.kind) {
 				is dcurses::MouseKinds.Wheel {
-					if ((e.modifiers & std::KeyModifiers.Shift) != 0) this->scroll_across(d.left - e.steps * 4);
+					if ((e.modifiers & std::KeyModifiers.Ctrl) != 0) {
+						if (m_has_on_zoom and e.steps != 0) {
+							m_zoom = e.steps > 0 ? 1 : -1;
+							m_on_zoom.call();
+						}
+					}
+					else if ((e.modifiers & std::KeyModifiers.Shift) != 0) this->scroll_across(d.left - e.steps * 4);
 					else this->scroll_rows(-e.steps * 3);
 				}
 				is dcurses::MouseKinds.Released { m_drag = 0; }

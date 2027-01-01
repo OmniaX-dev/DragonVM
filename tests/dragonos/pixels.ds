@@ -530,6 +530,20 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(first.get_pixel(20, 2) == gfx::Colors.Black and count(first, grid_colors[100]) == 0 and count(first, grid_colors[41]) >= 32, "without the background: only the ink");
 	p.begin(first).clear(gfx::Colors.Black).clip(0, 0, 8, 32).text_grid(hack, 0, 0, fcells, 4, 2, grid_colors).no_clip().wait();
 	check(first.get_pixel(12, 2) == gfx::Colors.Black and first.get_pixel(2, 2) != gfx::Colors.Black, "the clip");
+	// (a taller cell: the background all of it, the glyph in its middle: a row of tabs in dcurses-blaze)
+	p.begin(first).clear(gfx::Colors.Black).text_grid(hack, 0, 0, &fcells[4], 4, 1, 16, grid_colors, 0, true, 24).wait();
+	var tall_line: i32 = -1;
+	for (var y: i32 = 0; y < 32 and tall_line < 0; y++)
+		if (first.get_pixel(3, y) == grid_colors[41])
+			tall_line = y;
+	var plain_line: i32 = -1;
+	for (var y: i32 = 16; y < 32 and plain_line < 0; y++)
+		if (grid.get_pixel(3, y) == grid_colors[41])
+			plain_line = y - 16;
+	check(p.result() == std::Ok and first.get_pixel(3, 23) != gfx::Colors.Black and first.get_pixel(3, 24) == gfx::Colors.Black and tall_line == plain_line + 4,
+		"text_grid's cell_height: cells 24 tall, the glyph 4 lower (in the middle)");
+	if (tall_line != plain_line + 4)
+		std::out.print("     line at ").print(tall_line).print(", at ").print(plain_line).println(" in a 16-pixel cell");
 	grid.destroy();
 	first.destroy();
 

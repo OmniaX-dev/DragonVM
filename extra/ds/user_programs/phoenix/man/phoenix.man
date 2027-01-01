@@ -1,7 +1,7 @@
 name: phoenix
 section: programs
 summary: A code editor with the mouse, tabs and the project's files, which builds with F5
-aliases: ide, phoenix.proj
+aliases: ide, phoenix.proj, .phoenix
 see: phoenix-neo, libphoenix, hydra, dsc, arc, dcurses-terminal
 ---
 
@@ -18,6 +18,10 @@ phoenix                     the files of this folder
 phoenix main.ds util.ds     these files
 phoenix projects/hello      that folder
 ```
+
+# The folder's session {#session}
+
+A folder opened as one (`phoenix projects/hello`, File > Open folder, or started where one was) keeps what was open in it when Phoenix quit, in `.phoenix/session.txt`: the files (each with its cursor, scroll and folds), the one that was seen, and the width of the files at the side. Opening that folder again opens them again; File > Open folder closes the files that were open first (asking about changes). `phoenix` without files opens the session of the folder it starts in, if it has one; a folder that was only an opened file's keeps none, unless it has a `.phoenix` already. A folder Phoenix can't write to keeps none, quietly.
 
 Not on a new system: `sudo arc -i phoenix`, which brings dcurses, lumen and dsc. The editor itself is a library, [[libphoenix]], in the same package: `/bin/phoenix` is it on the screen, and [[phoenix-neo]] is it in a window of its own on Blaze.
 
@@ -56,9 +60,9 @@ F5 builds and runs in a panel at the bottom: a console of its own ([[dcurses::Te
 
 What runs there is `phoenix --run ~/config/phoenix/run.plan`: F5 writes the steps (dsc, then the program; a source package's build lines), and that process does them one after the other, as F5 did on the screen before Phoenix 0.4.0. A program for the pixel mode, in text mode, needs the screen: the project's `screen = true` (Project settings: "The whole screen") makes F5 give the screen to it and come back after a key, as before. [[phoenix-neo]] always uses the panel: a graphical program opens its window on Blaze.
 
-# The project: phoenix.proj {#project}
+# The project: .phoenix/phoenix.proj {#project}
 
-Without one, F5 builds the file being edited: `dsc file.ds -o file.drx -O --dynamic`, then runs it. Build > Project settings writes `phoenix.proj` in the folder; Phoenix looks for one from the folder it opened, then above it.
+Without one, F5 builds the file being edited: `dsc file.ds -o file.drx -O --dynamic`, then runs it. Build > Project settings writes `.phoenix/phoenix.proj` in the folder (the folder that `.phoenix` is in is the project's); Phoenix looks for one from the folder it opened, then above it. A `phoenix.proj` in the folder itself, as Phoenix 0.6 and older wrote it, is read too, and moved into `.phoenix` when the settings are saved.
 
 ```text
 # Phoenix project
@@ -78,7 +82,7 @@ after = check.w         a wingsh script after the program
 
 The scripts' paths are from the project's folder; `before` runs there, before dsc, for F5 and F7 (it ended with another code than 0: no build, as dsc failing), but not when nothing changed since the last build; `after` runs where the program ran, once it ended with 0 (not after a failed build, nor a program that ended with another code).
 
-F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file and `phoenix.proj` of the folder with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
+F5 and F7 don't build again when nothing changed since the last build that worked, whichever key made it: the same dsc arguments, no file saved in Phoenix since, the program as that build left it, and every `.ds` file of the folder and `phoenix.proj` with the same size and time. F5 then runs the program at once, F7 says "Up to date". A source package's build lines always run.
 
 `wait = false` (Project settings: "Keep its output after it" off) closes the Run panel as soon as the program ends with 0: for a graphical program, whose window was what there was to see. After a failed build, or a program that ended with another code, it stays. With `screen = true` it decides whether a key comes back; that key, and what was typed while the program ran, don't go to the editor.
 
@@ -110,3 +114,4 @@ That's the way to build the kernel, Drake and the BIOS in Phoenix. A `phoenix.pr
 | `cursor` | `beam` | `beam`, `block` or `underline`: in [[phoenix-neo]]'s window, which draws the cursor (View > Cursor). On the screen it's a cell in the theme's accent |
 | `cursor_blink` | `true` | ... and whether it blinks |
 | `autosave` | `0` | a file is saved once it has gone this many ms without a change (0: never; File > Autosave...). Only files with a name; a save that fails says so and tries again after another delay |
+| `font_size` | `0` | the text's size in pixels, the tabs' too, in [[phoenix-neo]]'s window (View > Larger text, Smaller text, Normal text size; Ctrl+=, Ctrl+-, Ctrl+0; Ctrl+wheel over the text): 8 to 24, the sizes [[fonts.conf]]'s mono font has (Hack 11, 13, 15; Fira Code 11 to 16, 18, 20). 0: its own, 13 |

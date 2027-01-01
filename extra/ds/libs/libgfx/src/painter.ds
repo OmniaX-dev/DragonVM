@@ -730,7 +730,8 @@ namespace gfx {
 		// A grid of text cells in a smooth font (GPU version 6, GlyphGrid): each cell font's advance of
 		// 'M' wide and its line height tall, its background, then its character's glyph in its
 		// foreground, blended as text() with a font is (within the cell). A monospaced font is meant.
-		// palette: 256 colors, or empty for the screen's.
+		// palette: 256 colors, or empty for the screen's. cell_height (from a pointer): the cells that tall
+		// instead (0: the line height; taller: the glyphs in their middle, as a taller row of tabs has them).
 		sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const ref std::Vector<u32>, var columns: u32, var rows: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
 			if (cells.size() < columns * rows) {
 				this->m_result = std::SystemErrors.InvalidArgument;
@@ -738,10 +739,12 @@ namespace gfx {
 			}
 			return this->text_grid(font, x, y, cells.data(), columns, rows, 0, palette, first_row, background);
 		}
-		sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true) -> ref Painter {
+		sub text_grid(var font: const ref Font, var x: i32, var y: i32, var cells: const u32*, var columns: u32, var rows: u32, var pitch: u32, var palette: const ref std::Vector<u32>, var first_row: u32 = 0, var background: bool = true, var cell_height: u32 = 0) -> ref Painter {
 			if (columns == 0 or rows == 0)
 				return *this;
-			if (not font.valid() or columns > std::gpu::MaxGridSide or rows > std::gpu::MaxGridSide or (pitch != 0 and pitch < columns * 4)
+			if (cell_height == 0)
+				cell_height = font.line_height();
+			if (not font.valid() or columns > std::gpu::MaxGridSide or rows > std::gpu::MaxGridSide or (pitch != 0 and pitch < columns * 4) or cell_height > 255
 					or (palette.size() != 0 and palette.size() < 256)) {
 				this->m_result = std::SystemErrors.InvalidArgument;
 				return *this;
@@ -749,7 +752,7 @@ namespace gfx {
 			this->command(std::gpu::Commands.GlyphGrid, 12, background ? 0 : std::gpu::Flags.NoBackground);
 			this->put(font.address()); this->put(cast<u32>(cells)); this->put(columns); this->put(rows); this->put(pitch);
 			this->put(cast<u32>(x + this->m_ox)); this->put(cast<u32>(y + this->m_oy)); this->put(palette.size() == 0 ? 0 : cast<u32>(palette.data()));
-			this->put(first_row % rows); this->put(font.advance('M')); this->put(font.line_height());
+			this->put(first_row % rows); this->put(font.advance('M')); this->put(cell_height);
 			return *this;
 		}
 		// How wide and tall text_grid() draws columns x rows cells.

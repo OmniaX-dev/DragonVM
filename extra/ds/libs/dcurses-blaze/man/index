@@ -10,6 +10,9 @@ e	dcurses::native::WindowBackend	dcurses-blaze.man	dcurses::native::WindowBacken
 e	dcurses::native::WindowBackend::set_title	dcurses-blaze.man	dcurses::native::WindowBackend::set_title	library	The window's title
 e	dcurses::native::WindowBackend::set_size	dcurses-blaze.man	dcurses::native::WindowBackend::set_size	library	The window's size at first, in cells
 e	dcurses::native::WindowBackend::set_font_size	dcurses-blaze.man	dcurses::native::WindowBackend::set_font_size	library	The font
+e	dcurses::native::WindowBackend::set_font_pixels	dcurses-blaze.man	dcurses::native::WindowBackend::set_font_pixels	library	The font in pixels, also while open
+e	dcurses::native::WindowBackend::set_maximized	dcurses-blaze.man	dcurses::native::WindowBackend::set_maximized	library	Whether it opens maximized
+e	dcurses::native::WindowBackend::font_pixels	dcurses-blaze.man	dcurses::native::WindowBackend::font_pixels	library	The cells' font size in pixels
 e	dcurses::native::WindowBackend::set_app_id	dcurses-blaze.man	dcurses::native::WindowBackend::set_app_id	library	The dock's entry it belongs to
 e	dcurses::native::WindowBackend::use_native_cursor	dcurses-blaze.man	dcurses::native::WindowBackend::use_native_cursor	library	Whether it draws the widgets' cursors
 e	dcurses::native::WindowBackend::use_native_marks	dcurses-blaze.man	dcurses::native::WindowBackend::use_native_marks	library	Whether it draws the cells' marks

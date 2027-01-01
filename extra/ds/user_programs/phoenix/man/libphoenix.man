@@ -93,11 +93,24 @@ After the questions about unsaved changes, before the App ends.
 virt sub session_file() -> std::String
 ```
 
-A file's name in `~/config/phoenix` (`""` by default: none, as `/bin/phoenix`). When it quits, the editor writes there the folder at the side, the open files (each with its cursor, scroll and folds) and the one that was seen, and the files' width; started without files, it opens all that again (a folder that is gone: as without a session). Phoenix Neo's is `neo-session.txt`:
+A file's name in `~/config/phoenix` (`""` by default: none, as `/bin/phoenix`). When it quits, the editor writes there the folder at the side, the open files (each with its cursor, scroll and folds) and the one that was seen, and the files' width; started without files, it opens that folder again, with what its own session has (`.phoenix/session.txt`, which every Phoenix keeps in a folder opened as one), else these files (a folder that is gone: as without a session). Phoenix Neo's is `neo-session.txt`:
 
 ```ds
 override sub session_file() -> std::String { return "neo-session.txt"; }
 ```
+
+@ phoenix::Host::font_size: The text's size, where the Host can change it
+
+```ds
+virt sub font_size() -> u32
+virt sub set_font_size(var pixels: u32) -> i32
+```
+
+`font_size`: the text's size in pixels, or 0 (the default) where it can't be changed; then View has no Larger text, Smaller text and Normal text size (Ctrl+=, Ctrl+-, Ctrl+0; Ctrl+wheel over the text), and the setting `font_size` does nothing. `set_font_size`: 0, or an error (the default's `NotSupported`; a size the font hasn't). Phoenix Neo's are its window's ([[dcurses::native::WindowBackend::set_font_pixels]]): the cells, and the tabs, tips and lists with them.
+
+@ phoenix::Host::set_font_size: The text that size
+
+See [[phoenix::Host::font_size]].
 
 @ phoenix::Host::analysis: Whether the program is checked as it is typed
 

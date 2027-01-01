@@ -48,6 +48,10 @@ namespace dcurses::native {
 		priv var m_columns: i32 = DEFAULT_COLUMNS;		// what it asks for at first
 		priv var m_rows: i32 = DEFAULT_ROWS;
 		priv var m_size: u32 = term::DEFAULT_SIZE;		// hack 11, 13, 15
+		priv var m_maximized: bool = false;				// set_maximized: it opens maximized
+		priv var m_pixels: u32 = 0;						// the cells' font in pixels (set_font_pixels; 0: by m_size)
+		priv var m_tab_extra: i32 = 0;					// how much taller than a cell a row of tabs is (pixels)
+		priv var m_row_top: std::Vector<i32>;			// each row's top, and the last one's bottom (as last presented)
 		priv var m_cw: i32 = 8;
 		priv var m_ch: i32 = 16;
 		priv var m_cells: const u32* = null;			// the last ones shown
@@ -79,6 +83,18 @@ namespace dcurses::native {
 		priv var m_tip_x: i32 = 0;
 		priv var m_tip_y: i32 = 0;
 		priv var m_tip_colors: u8[3];					// its background, text and border
+		priv var m_tip_laid: bool = false;				// its lines (lay_tip), for a window m_tip_columns wide:
+		priv var m_tip_columns: i32 = 0;
+		priv var m_tip_lines: std::Vector<std::String>;
+		priv var m_tip_code: std::Vector<bool>;			// (a line that started with a tab: the cells' font)
+		priv var m_tip_ink: std::Vector<i32>;			// (a code line's characters' colors, -1: the tip's; from m_tip_starts[i])
+		priv var m_tip_starts: std::Vector<u32>;
+		priv var m_tip_heights: std::Vector<i32>;
+		priv var m_tip_widest: i32 = 0;
+		priv var m_tip_total: i32 = 0;					// (all the lines' heights)
+		priv var m_tip_scroll: i32 = 0;					// the first line shown (the wheel over it scrolls)
+		priv var m_tip_most: i32 = 0;					// ... at most
+		priv var m_tip_box: dcurses::Rect;				// where it was drawn (pixels: w 0, nowhere)
 		priv var m_list: std::Vector<std::String>;		// show_list's rows (none: no list), their cells (m_list_area)
 		priv var m_list_area: dcurses::Rect;
 		priv var m_list_text_x: i32 = 0;				// (the column their text starts at)
@@ -109,6 +125,40 @@ namespace dcurses::native {
 		}
 		sub set_font_size(var size: u32) -> ref WindowBackend {
 			m_size = size < term::FONT_SIZES ? size : term::FONT_SIZES - 1;
+			m_pixels = 0;
+			return *this;
+		}
+		// The cells' font in pixels (/etc/fonts.conf's mono at that size; the tabs', tips' and lists' text
+		// two pixels smaller): before App.open_with, or while open (the App is laid out again: the window
+		// keeps its size, more or fewer cells fit). An error: there is no such font (the one before stays).
+		sub set_font_pixels(var pixels: u32) -> i32 {
+			if (not m_window.valid()) {
+				m_pixels = pixels;
+				return std::Ok;
+			}
+			var before: u32 = this->font_pixels();
+			var r: i32 = this->load_fonts(pixels);
+			if (r != std::Ok) {
+				this->load_fonts(before);
+				return r;
+			}
+			m_pixels = pixels;
+			m_tip_laid = false;
+			m_row_top.clear();
+			var e: std::InputEvent;
+			e.kind = std::InputKinds.KeyPressed;
+			e.code = std::terminal::ResizeKey;
+			e.modifiers = 0;
+			e.x = 0;
+			e.y = 0;
+			m_queue.push(e);
+			return std::Ok;
+		}
+		readonly sub font_pixels() -> u32 { return m_pixels != 0 ? m_pixels : 11 + 2 * m_size; }
+		// Before App.open_with: whether the window opens maximized (the screen below the top bar; the App is
+		// laid out again once Blaze says so). Its size (set_size) is what it has when it's made normal.
+		sub set_maximized(var maximized: bool) -> ref WindowBackend {
+			m_maximized = maximized;
 			return *this;
 		}
 		// The dock's entry it belongs to (a .app's id: /share/apps/<id>.app), the name Blaze knows it by.
@@ -186,28 +236,32 @@ namespace dcurses::native {
 
 		// ---- dcurses::Backend ----
 		override sub start(var columns: ref i32, var rows: ref i32) -> i32 {
-			var r: i32 = m_font.load_role("mono", 11 + 2 * m_size);
+			var r: i32 = this->load_fonts(this->font_pixels());
+			if (r != std::Ok and m_pixels != 0) {
+				m_pixels = 0;						// (a size the font hasn't: the default one)
+				r = this->load_fonts(this->font_pixels());
+			}
 			if (r != std::Ok)
 				return r;
-			m_cw = cast<i32>(m_font.advance('M'));
-			m_ch = cast<i32>(m_font.line_height());
-			if (m_native_marks and not m_ui.valid())
-				m_ui.load_role("ui", 11);			// (none: tabs are drawn as cells)
 			r = m_app_id.empty() ? m_conn.connect(m_title) : m_conn.connect(m_title, m_app_id);
 			if (r != std::Ok)
 				return r;
 			// (no bigger than the screen below the bar, nor than a console)
 			var most_columns: i32 = cast<i32>(m_conn.screen_width()) / m_cw - 1;
-			var most_rows: i32 = (cast<i32>(m_conn.screen_height()) - 56) / m_ch;
+			var most_rows: i32 = (cast<i32>(m_conn.screen_height()) - 56 - m_tab_extra) / m_ch;
 			if (most_columns > cast<i32>(std::terminal::MaxColumns)) most_columns = cast<i32>(std::terminal::MaxColumns);
 			if (most_rows > cast<i32>(std::terminal::MaxRows)) most_rows = cast<i32>(std::terminal::MaxRows);
 			var c: i32 = m_columns < most_columns ? m_columns : most_columns;
 			var rw: i32 = m_rows < most_rows ? m_rows : most_rows;
-			r = m_window.create(m_conn, m_title, cast<u32>(c * m_cw), cast<u32>(rw * m_ch), blaze::WindowFlags.Resizable,
-				MIN_COLUMNS * cast<u32>(m_cw), MIN_ROWS * cast<u32>(m_ch));
+			r = m_window.create(m_conn, m_title, cast<u32>(c * m_cw), cast<u32>(rw * m_ch + m_tab_extra), blaze::WindowFlags.Resizable,
+				MIN_COLUMNS * cast<u32>(m_cw), MIN_ROWS * cast<u32>(m_ch) + cast<u32>(m_tab_extra));
 			if (r != std::Ok) {
 				m_conn.close();
 				return r;
+			}
+			if (m_maximized) {
+				m_window.set_state(blaze::WindowStates.Maximized);
+				m_conn.flush();
 			}
 			term::screen_palette(m_palette);
 			m_close = false;
@@ -227,7 +281,7 @@ namespace dcurses::native {
 			if (not m_window.valid())
 				return false;
 			columns = cast<i32>(m_window.width()) / m_cw;
-			rows = cast<i32>(m_window.height()) / m_ch;
+			rows = (cast<i32>(m_window.height()) - m_tab_extra) / m_ch;	// (room for a row of tabs, taller)
 			if (columns < 1) columns = 1;
 			if (rows < 1) rows = 1;
 			return true;
@@ -236,6 +290,7 @@ namespace dcurses::native {
 			m_cells = cells;
 			m_shown_columns = columns;
 			m_shown_rows = rows;
+			this->find_rows();
 			this->draw();
 			if (m_bar != null and this->item_state() != m_menu_state)
 				this->send_menus();
@@ -304,7 +359,10 @@ namespace dcurses::native {
 				return false;
 			if (text == m_tip and x == m_tip_x and y == m_tip_y)
 				return true;
+			if (text != m_tip)
+				m_tip_scroll = 0;
 			m_tip = text;
+			m_tip_laid = false;
 			m_tip_x = x;
 			m_tip_y = y;
 			m_tip_colors[0] = bg;
@@ -317,6 +375,7 @@ namespace dcurses::native {
 			if (m_tip.empty())
 				return;
 			m_tip.clear();
+			m_tip_box.w = 0;
 			this->draw();
 		}
 		// The list on whole cells: a badge (2 cells) before its text's column, the names in the cells' font,
@@ -430,12 +489,84 @@ namespace dcurses::native {
 				var outside_ok: bool = e.input != std::InputKinds.MouseMoved and e.input != std::InputKinds.MouseWheel;
 				if (e.input == std::InputKinds.MouseMoved and e.code != 0)
 					outside_ok = true;				// (dragged: to the nearest cell)
-				this->pointer_at(e.x, e.y);
-				if (not term::cell_of(e.x, e.y, 0, 0, m_cw, m_ch, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), outside_ok, position))
+				// (over a tip, or between it and its cell: the tip's, the wheel scrolls it; not the App's, which
+				// would take it away)
+				if (this->over_tip(e.x, e.y)) {
+					if (e.input == std::InputKinds.MouseWheel and m_tip_most > 0) {
+						var wheel: std::InputEvent;
+						if (term::input_of(e, 0, wheel)) {
+							m_tip_scroll = std::math::clamp(m_tip_scroll - wheel.wheel_steps() * 3, 0, m_tip_most);
+							this->draw();
+						}
+					}
+					return false;
+				}
+				var vy: i32 = this->cell_y(e.y);
+				this->pointer_at(e.x, vy);
+				if (not term::cell_of(e.x, vy, 0, 0, m_cw, m_ch, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), outside_ok, position))
 					return false;
 				return term::input_of(e, position, out);
 			}
 			return false;
+		}
+		// ---- The rows: a row with tabs is m_tab_extra taller ----
+		// The fonts at pixels (the cells' mono, the tabs' ui two smaller, else smaller still), the cells' size.
+		priv sub load_fonts(var pixels: u32) -> i32 {
+			var r: i32 = m_font.load_role("mono", pixels);
+			if (r != std::Ok)
+				return r;
+			m_cw = cast<i32>(m_font.advance('M'));
+			m_ch = cast<i32>(m_font.line_height());
+			m_tab_extra = 0;
+			if (not m_native_marks)
+				return std::Ok;
+			m_ui.clear();
+			var ui: i32 = std::math::max(cast<i32>(pixels) - 2, 11);
+			while (ui >= 8 and m_ui.load_role("ui", cast<u32>(ui)) != std::Ok)
+				ui--;
+			if (not m_ui.valid())
+				m_ui.load_role("ui", 11);			// (none: tabs are drawn as cells)
+			if (m_ui.valid())
+				m_tab_extra = std::math::clamp(cast<i32>(m_ui.line_height()) + 10 - m_ch, 4, 255 - m_ch);
+			return std::Ok;
+		}
+		priv sub find_rows() {
+			m_row_top.resize(cast<u32>(m_shown_rows + 1));
+			var top: i32 = 0;
+			for (var r: i32 = 0; r < m_shown_rows; r++) {
+				m_row_top[cast<u32>(r)] = top;
+				top += m_ch + (this->has_tabs(r) ? m_tab_extra : 0);
+			}
+			m_row_top[cast<u32>(m_shown_rows)] = top;
+		}
+		priv readonly sub has_tabs(var row: i32) -> bool {
+			if (m_tab_extra == 0 or m_cells == null)
+				return false;
+			for (var c: i32 = 0; c < m_shown_columns; c++) {
+				var k: u8 = this->kind_at(c, row);
+				if (k >= dcurses::Marks.TabBar and k <= dcurses::Marks.TabCurrent)
+					return true;
+			}
+			return false;
+		}
+		// A row's top in pixels, and how tall it is.
+		priv readonly sub top(var row: i32) -> i32 {
+			if (row >= 0 and cast<u32>(row) < m_row_top.size())
+				return m_row_top[cast<u32>(row)];
+			return row * m_ch;
+		}
+		priv readonly inline sub tall(var row: i32) -> i32 { return this->top(row + 1) - this->top(row); }
+		// A pixel's y as if every row were a cell tall (what term::cell_of and fine_position take).
+		priv readonly sub cell_y(var y: i32) -> i32 {
+			if (m_row_top.size() < 2 or y < 0)
+				return y;
+			var last: i32 = cast<i32>(m_row_top.size()) - 1;
+			if (y >= m_row_top[cast<u32>(last)])
+				return last * m_ch + y - m_row_top[cast<u32>(last)];
+			var r: i32 = 0;
+			while (r + 1 < last and m_row_top[cast<u32>(r + 1)] <= y)
+				r++;
+			return r * m_ch + (y - m_row_top[cast<u32>(r)]) * m_ch / std::math::max(this->tall(r), 1);
 		}
 		priv sub draw() { this->draw_part(0, 0, 0, 0); }
 		// Everything, and Blaze told that this part changed (w 0: all of it).
@@ -447,9 +578,19 @@ namespace dcurses::native {
 				return;
 			// (what the cells don't cover, on the right and below: the first cell's background)
 			var bg: u32 = m_palette[(m_cells[0] >> 8) & 0xFF];
-			m_painter.begin(surface).clear(bg)
-				.text_grid(m_font, 0, 0, m_cells, cast<u32>(m_shown_columns), cast<u32>(m_shown_rows), cast<u32>(m_shown_columns * 4), m_palette)
-				.blend(true);
+			m_painter.begin(surface).clear(bg);
+			// (the rows a cell tall in one grid each run of them; a taller row of tabs alone, its cells taller)
+			var r: i32 = 0;
+			while (r < m_shown_rows) {
+				var end: i32 = r + 1;
+				var h: i32 = this->tall(r);
+				while (h == m_ch and end < m_shown_rows and this->tall(end) == m_ch)
+					end++;
+				m_painter.text_grid(m_font, 0, this->top(r), &m_cells[cast<u32>(r * m_shown_columns)], cast<u32>(m_shown_columns), cast<u32>(end - r),
+					cast<u32>(m_shown_columns * 4), m_palette, 0, true, h == m_ch ? 0 : cast<u32>(h));
+				r = end;
+			}
+			m_painter.blend(true);
 			if (m_native_marks)
 				this->paint_marks();
 			this->paint_cursor();
@@ -520,14 +661,14 @@ namespace dcurses::native {
 							end++;
 						var active: bool = (cell & cast<u32>(dcurses::Marks.Active)) != 0;
 						var color: u32 = (m_palette[cast<u32>(active ? m_mark_active : m_mark_normal)] & 0x00FFFFFF) | 0xD0000000;
-						m_painter.fill_rect(column * m_cw + 2, row * m_ch + m_ch - 4, (end - column) * m_cw - 4, 3, color);
+						m_painter.fill_rect(column * m_cw + 2, this->top(row + 1) - 4, (end - column) * m_cw - 4, 3, color);
 						column = end;
 					}
 					else if (kind == dcurses::Marks.Error or kind == dcurses::Marks.Warning) {
 						var end: i32 = column + 1;
 						while (end < m_shown_columns and this->kind_at(end, row) == kind)
 							end++;
-						this->paint_wave(column * m_cw, row * m_ch + m_ch - 3, (end - column) * m_cw, m_palette[cast<u32>(kind == dcurses::Marks.Error ? m_mark_error : m_mark_warning)]);
+						this->paint_wave(column * m_cw, this->top(row + 1) - 3, (end - column) * m_cw, m_palette[cast<u32>(kind == dcurses::Marks.Error ? m_mark_error : m_mark_warning)]);
 						column = end;
 					}
 					else if (kind >= dcurses::Marks.TabBar and kind <= dcurses::Marks.TabCurrent) {
@@ -557,24 +698,28 @@ namespace dcurses::native {
 			if (c >= 'A' and c <= 'F') return cast<u32>(c - 'A' + 10);
 			return 0;
 		}
-		// show_tip's: its text in Inter, in lines no wider than 60 cells (cut where there is a space), in a box
-		// under its cell, or over it when there is no room below; moved left to stay in the window.
-		priv sub paint_tip() {
+		// show_tip's lines: its text in Inter, cut where there is a space to be no wider than 72 cells; a line
+		// that starts with a tab in the cells' font, in its colors (dcurses::TIP_COLOR, TIP_PLAIN), the tabs
+		// after that first one as 4 spaces (the indent of a struct's members).
+		priv sub lay_tip() {
+			m_tip_laid = true;
+			m_tip_columns = m_shown_columns;
+			m_tip_lines.clear();
+			m_tip_code.clear();
+			m_tip_ink.clear();
+			m_tip_starts.clear();
+			m_tip_heights.clear();
+			m_tip_widest = 0;
+			m_tip_total = 0;
 			var most: i32 = std::math::min(72 * m_cw, m_shown_columns * m_cw - 16);
-			var lines: std::Vector<std::String>;
-			var code: std::Vector<bool>;				// (a line that started with a tab: the cells' font)
-			var colors: std::Vector<i32>;				// (a code line's characters' colors, -1: the tip's; from starts[i])
-			var starts: std::Vector<u32>;
-			var widest: i32 = 0;
-			var h: i32 = 10;
 			var from: u32 = 0;
-			while (from <= m_tip.len() and lines.size() < 16) {
+			while (from <= m_tip.len() and m_tip_lines.size() < 400) {
 				var eol: i32 = m_tip.indexOf(cast<u8>('\n'), from);
 				var end: u32 = eol < 0 ? m_tip.len() : cast<u32>(eol);
 				var rest: std::String = m_tip.new_substr(from, cast<i32>(end));
 				from = end + 1;
 				var is_code: bool = rest.startsWith("\t");
-				var first: u32 = colors.size();			// (this line's colors: dcurses::TIP_COLOR, TIP_PLAIN)
+				var first: u32 = m_tip_ink.size();
 				if (is_code) {
 					var plain: std::String;
 					var color: i32 = -1;
@@ -586,22 +731,28 @@ namespace dcurses::native {
 						}
 						else if (c == dcurses::TIP_PLAIN)
 							color = -1;
+						else if (c == '\t') {
+							for (var k: u32 = 0; k < 4; k++) {
+								plain.addChar(' ');
+								m_tip_ink.push(color);
+							}
+						}
 						else {
 							plain.addChar(c);
-							colors.push(color);
+							m_tip_ink.push(color);
 						}
 					}
 					rest = plain;
 				}
 				var font: gfx::Font* = is_code ? &m_font : &m_ui;
 				if (rest.empty()) {						// (an empty line: half of one)
-					h += cast<i32>(font->line_height()) / 2;
-					lines.push(rest);
-					code.push(is_code);
-					starts.push(first);
+					m_tip_lines.push(rest);
+					m_tip_code.push(is_code);
+					m_tip_starts.push(first);
+					m_tip_heights.push(cast<i32>(font->line_height()) / 2);
 					continue;
 				}
-				while (not rest.empty() and lines.size() < 16) {
+				while (not rest.empty() and m_tip_lines.size() < 400) {
 					var n: u32 = font->fit(rest, cast<u32>(most));
 					if (n == 0)
 						n = 1;
@@ -613,43 +764,83 @@ namespace dcurses::native {
 					var line: std::String = rest.new_substr(0, n);
 					rest = rest.new_substr(n);
 					line.rtrim();
-					widest = std::math::max(widest, cast<i32>(font->width(line)));
-					h += cast<i32>(font->line_height());
-					lines.push(line);
-					code.push(is_code);
-					starts.push(first);
+					m_tip_widest = std::math::max(m_tip_widest, cast<i32>(font->width(line)));
+					m_tip_lines.push(line);
+					m_tip_code.push(is_code);
+					m_tip_starts.push(first);
+					m_tip_heights.push(cast<i32>(font->line_height()));
 					first += n;
 				}
 			}
-			var w: i32 = widest + 16;
+			for (const ref h in m_tip_heights)
+				m_tip_total += h;
+		}
+		// Whether x, y (the window's pixels) is on the tip, or between it and its cell.
+		priv readonly sub over_tip(var x: i32, var y: i32) -> bool {
+			if (m_tip.empty() or m_tip_box.w <= 0 or x < m_tip_box.x or x >= m_tip_box.x + m_tip_box.w)
+				return false;
+			var y0: i32 = m_tip_box.y;
+			var y1: i32 = m_tip_box.y + m_tip_box.h;
+			if (y0 >= this->top(m_tip_y + 1))
+				y0 = this->top(m_tip_y + 1);			// (below its cell)
+			else
+				y1 = this->top(m_tip_y);				// (above it)
+			return y >= y0 and y < y1;
+		}
+		// show_tip's: its lines in a box under its cell, or over it when there is more room there; moved left
+		// to stay in the window. Taller than the room: what fits, from m_tip_scroll, and a thin bar.
+		priv sub paint_tip() {
+			if (not m_tip_laid or m_tip_columns != m_shown_columns)
+				this->lay_tip();
+			var bottom: i32 = this->top(m_shown_rows);
+			var below: i32 = bottom - this->top(m_tip_y + 1) - 7;
+			var above: i32 = this->top(m_tip_y) - 7;
+			var inner: i32 = m_tip_total + 10;
+			var under: bool = inner <= below or below >= above;
+			var h: i32 = std::math::min(inner, std::math::max(under ? below : above, 40));
+			// (the first line the last ones fit from: how far it scrolls)
+			m_tip_most = 0;
+			if (inner > h) {
+				var fit: i32 = 0;
+				var i: i32 = cast<i32>(m_tip_heights.size());
+				while (i > 0 and fit + m_tip_heights[cast<u32>(i - 1)] <= h - 10) {
+					fit += m_tip_heights[cast<u32>(i - 1)];
+					i--;
+				}
+				m_tip_most = i;
+			}
+			m_tip_scroll = std::math::clamp(m_tip_scroll, 0, m_tip_most);
+			var bar: bool = m_tip_most > 0;
+			var w: i32 = m_tip_widest + (bar ? 22 : 16);
 			var x: i32 = std::math::max(4, std::math::min(m_tip_x * m_cw - 8, m_shown_columns * m_cw - w - 4));
-			var y: i32 = (m_tip_y + 1) * m_ch + 3;
-			if (y + h > m_shown_rows * m_ch)
-				y = std::math::max(0, m_tip_y * m_ch - h - 3);
+			var y: i32 = under ? this->top(m_tip_y + 1) + 3 : std::math::max(0, this->top(m_tip_y) - h - 3);
+			m_tip_box = dcurses::Rect.new(x, y, w, h);
 			var bg: u32 = m_palette[cast<u32>(m_tip_colors[0])];
+			var ink: u32 = m_palette[cast<u32>(m_tip_colors[1])];
 			m_painter.fill_rect(x + 2, y + 3, w, h, 0x50000000)			// (a shadow)
 				.fill_rect(x, y, w, h, bg)
-				.rect(x, y, w, h, m_palette[cast<u32>(m_tip_colors[2])]);
+				.clip(x + 1, y + 1, w - 2, h - 2);
 			var ty: i32 = y + 5;
-			for (var i: u32 = 0; i < lines.size(); i++) {
-				var font: gfx::Font* = code[i] ? &m_font : &m_ui;
-				if (lines[i].empty()) {
-					ty += cast<i32>(font->line_height()) / 2;
+			for (var i: u32 = cast<u32>(m_tip_scroll); i < m_tip_lines.size(); i++) {
+				if (bar and ty + m_tip_heights[i] > y + h - 3)
+					break;
+				var font: gfx::Font* = m_tip_code[i] ? &m_font : &m_ui;
+				const ref line = m_tip_lines[i];
+				if (line.empty()) {
+					ty += m_tip_heights[i];
 					continue;
 				}
-				var ink: u32 = m_palette[cast<u32>(m_tip_colors[1])];
-				if (not code[i] or starts[i] >= colors.size())
-					m_painter.text(*font, x + 8, ty, lines[i], ink);
+				if (not m_tip_code[i] or m_tip_starts[i] >= m_tip_ink.size())
+					m_painter.text(*font, x + 8, ty, line, ink);
 				else {
 					// (its runs of one color each)
-					const ref line = lines[i];
 					var tx: i32 = x + 8;
 					var j: u32 = 0;
 					while (j < line.len()) {
-						var k: u32 = starts[i] + j;
-						var color: i32 = k < colors.size() ? colors[k] : -1;
+						var k: u32 = m_tip_starts[i] + j;
+						var color: i32 = k < m_tip_ink.size() ? m_tip_ink[k] : -1;
 						var end: u32 = j + 1;
-						while (end < line.len() and starts[i] + end < colors.size() and colors[starts[i] + end] == color)
+						while (end < line.len() and m_tip_starts[i] + end < m_tip_ink.size() and m_tip_ink[m_tip_starts[i] + end] == color)
 							end++;
 						var run: std::String = line.new_substr(j, cast<i32>(end));
 						m_painter.text(*font, tx, ty, run, color < 0 ? ink : m_palette[cast<u32>(color)]);
@@ -657,8 +848,16 @@ namespace dcurses::native {
 						j = end;
 					}
 				}
-				ty += cast<i32>(font->line_height());
+				ty += m_tip_heights[i];
 			}
+			if (bar) {
+				// (where the lines shown are: a thin thumb on the right)
+				var track: i32 = h - 8;
+				var th: i32 = std::math::max(track * (h - 10) / std::math::max(m_tip_total, 1), 10);
+				var at: i32 = y + 4 + (track - th) * m_tip_scroll / m_tip_most;
+				m_painter.fill_rect(x + w - 7, at, 3, th, (ink & 0x00FFFFFF) | 0x80000000);
+			}
+			m_painter.no_clip().rect(x, y, w, h, m_palette[cast<u32>(m_tip_colors[2])]);
 		}
 		// A kind's color (a list's badges): subs and methods, variables and fields, types, constants, the rest.
 		priv static sub kind_color(var kind: u8) -> u32 {
@@ -672,9 +871,9 @@ namespace dcurses::native {
 		priv sub paint_list() {
 			const ref c = m_list_colors;
 			var x: i32 = m_list_area.x * m_cw;
-			var y: i32 = m_list_area.y * m_ch;
+			var y: i32 = this->top(m_list_area.y);
 			var w: i32 = m_list_area.w * m_cw;
-			var h: i32 = m_list_area.h * m_ch;
+			var h: i32 = this->top(m_list_area.y + m_list_area.h) - y;
 			var bg: u32 = m_palette[cast<u32>(c.back)];
 			m_painter.fill_rect(x + 2, y + 3, w, h, 0x50000000)
 				.fill_rect(x, y, w, h, bg)
@@ -684,7 +883,7 @@ namespace dcurses::native {
 			var right: i32 = x + w - (bar ? 10 : 6);
 			for (var i: i32 = 0; i < m_list_area.h; i++) {
 				const ref row = m_list[cast<u32>(i)];
-				var ry: i32 = y + i * m_ch;
+				var ry: i32 = this->top(m_list_area.y + i);
 				var chosen: bool = i == m_list_chosen;
 				var back: u32 = bg;
 				if (chosen) {
@@ -738,8 +937,8 @@ namespace dcurses::native {
 			var color: u32 = this->fg_of(this->cell(column, row));
 			var w: i32 = m_cw >= 8 ? 4 : 3;
 			var x: i32 = column * m_cw + (m_cw - w) / 2;
-			var top: i32 = row * m_ch;
-			var bottom: i32 = top + m_ch;
+			var top: i32 = this->top(row);
+			var bottom: i32 = this->top(row + 1);
 			var first: bool = row == 0 or this->kind_at(column, row - 1) != dcurses::Marks.BarThumb;
 			var last: bool = row + 1 >= m_shown_rows or this->kind_at(column, row + 1) != dcurses::Marks.BarThumb;
 			if (first) top += 2;
@@ -759,7 +958,8 @@ namespace dcurses::native {
 		// cells' background (the strip, the tabs that aren't seen, the one that is), a line under all but the one
 		// that is seen, the one under the mouse lit.
 		priv sub paint_tabs(var row: i32, var from: i32, var end: i32) {
-			var y: i32 = row * m_ch;
+			var y: i32 = this->top(row);
+			var th: i32 = this->tall(row);			// (taller than a cell: m_tab_extra)
 			var strip: u32 = this->bg_of(this->cell(from, row));
 			var ink: u32 = this->fg_of(this->cell(from, row));	// (the tabs' text, for the lines and the light)
 			for (var c: i32 = end - 1; c >= from; c--) {
@@ -770,7 +970,7 @@ namespace dcurses::native {
 					ink = this->fg_of(this->cell(c, row));
 			}
 			var line: u32 = mix(strip, ink, 72);
-			m_painter.fill_rect(from * m_cw, y, (end - from) * m_cw, m_ch, strip).fill_rect(from * m_cw, y + m_ch - 1, (end - from) * m_cw, 1, line);
+			m_painter.fill_rect(from * m_cw, y, (end - from) * m_cw, th, strip).fill_rect(from * m_cw, y + th - 1, (end - from) * m_cw, 1, line);
 			var c: i32 = from;
 			while (c < end) {
 				var kind: u8 = this->kind_at(c, row);
@@ -787,13 +987,13 @@ namespace dcurses::native {
 				var w: i32 = (stop - c) * m_cw;
 				var bg: u32 = this->bg_of(this->cell(c, row));
 				if (current)
-					m_painter.fill_rect(x, y, w, m_ch, bg);
+					m_painter.fill_rect(x, y, w, th, bg);
 				else
-					m_painter.fill_rect(x, y, w, m_ch - 1, hover ? mix(bg, ink, 40) : bg);
+					m_painter.fill_rect(x, y, w, th - 1, hover ? mix(bg, ink, 40) : bg);
 				// (a line between two tabs that aren't seen)
 				var next_current: bool = stop < end and this->kind_at(stop, row) == dcurses::Marks.TabCurrent;
 				if (not current and not next_current and stop < end and this->kind_at(stop, row) == dcurses::Marks.Tab)
-					m_painter.fill_rect(x + w - 1, y + 3, 1, m_ch - 6, line);
+					m_painter.fill_rect(x + w - 1, y + 4, 1, th - 8, line);
 				// The title: the cells' characters but the close button's, in the color of its first one.
 				var title: std::String;
 				var color: u32 = 0;
@@ -821,17 +1021,17 @@ namespace dcurses::native {
 					if (n < title.len())
 						title.substr(0, cast<i32>(n));
 					var tw: i32 = cast<i32>(m_ui.width(title));
-					m_painter.text(m_ui, x + (w - tw) / 2, y + (m_ch - cast<i32>(m_ui.line_height())) / 2, title, color);
+					m_painter.text(m_ui, x + (w - tw) / 2, y + (th - cast<i32>(m_ui.line_height())) / 2, title, color);
 				}
 				// (Dot: a dot on the right, where the close button's room is on the left)
 				if ((this->cell(c, row) & cast<u32>(dcurses::Marks.Dot)) != 0) {
 					var dr: i32 = std::math::max(m_ch / 5, 2);
 					var dx: i32 = x + w - (close >= 0 ? (close_end + 1 - c) * m_cw : 2 * m_cw) / 2 - m_cw / 2;
-					m_painter.fill_ellipse(dx - dr, y + m_ch / 2 - dr, 2 * dr, 2 * dr, m_palette[cast<u32>(m_mark_error)]);
+					m_painter.fill_ellipse(dx - dr, y + th / 2 - dr, 2 * dr, 2 * dr, m_palette[cast<u32>(m_mark_error)]);
 				}
 				if (close >= 0 and (current or hover)) {
 					var cx: i32 = (close + close_end + 1) * m_cw / 2;
-					var cy: i32 = y + m_ch / 2;
+					var cy: i32 = y + th / 2;
 					var r: i32 = m_ch / 2 - 2;
 					if (hover and m_hover_close)
 						m_painter.fill_ellipse(cx - r, cy - r, 2 * r, 2 * r, mix(bg, ink, 48));
@@ -871,7 +1071,7 @@ namespace dcurses::native {
 			var cell: u32 = m_cells[cast<u32>(m_cursor_y * m_shown_columns + m_cursor_x)];
 			var fg: u32 = m_palette[cast<u32>(m_cursor_color)];
 			var x: i32 = m_cursor_x * m_cw;
-			var y: i32 = m_cursor_y * m_ch;
+			var y: i32 = this->top(m_cursor_y);
 			if (m_cursor_shape == dcurses::CursorShapes.Beam)
 				m_painter.fill_rect(x, y, 2, m_ch, fg);
 			else if (m_cursor_shape == dcurses::CursorShapes.Underline)
@@ -887,7 +1087,7 @@ namespace dcurses::native {
 		priv sub draw_cursor_cell() {
 			if (not m_native_cursor or not this->cursor_in_cells())
 				return;
-			this->draw_part(m_cursor_x * m_cw, m_cursor_y * m_ch, cast<u32>(m_cw), cast<u32>(m_ch));
+			this->draw_part(m_cursor_x * m_cw, this->top(m_cursor_y), cast<u32>(m_cw), cast<u32>(this->tall(m_cursor_y)));
 		}
 	}
 }

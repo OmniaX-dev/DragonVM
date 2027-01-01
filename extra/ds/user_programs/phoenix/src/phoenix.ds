@@ -45,6 +45,7 @@ namespace phoenix {
 		editor.start_autosave();
 		editor.start_checks();
 		editor.app.set_cursor_blink(editor.settings.cursor_blink);	// (a cursor the backend draws: Phoenix Neo's)
+		editor.use_font_size();
 		editor.app.on_close(editor, __internal::Phoenix::quit);		// (a window's close button: as Ctrl+Q)
 		host.ready(editor.app, *editor.menu_bar);
 		// The project: of the folder given, or of the first file's, or of this one.
@@ -58,9 +59,16 @@ namespace phoenix {
 				folder = parent.str();
 			}
 		}
-		// (without files: what was open when it last quit, if the Host keeps that: Phoenix Neo)
-		if (not paths.empty() or not editor.restore_session()) {
+		// Without files: what was open when it last quit, if the Host keeps that (Phoenix Neo), else this
+		// folder's session (.phoenix/session.txt). A folder alone: its session.
+		var only_folders: bool = true;
+		for (const ref path in paths)
+			only_folders = only_folders and std::fs::is_dir(path);
+		if (paths.empty() and editor.restore_session()) { }
+		else if (only_folders and editor.restore_folder(folder)) { }
+		else {
 			editor.set_folder(folder);
+			editor.folder_opened = not paths.empty() and only_folders;
 			for (const ref path in paths) {
 				if (not std::fs::is_dir(path))
 					editor.open_path(path);

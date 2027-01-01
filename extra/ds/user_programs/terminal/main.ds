@@ -15,7 +15,7 @@
 
 const VERSION: string = "0.2.0";
 const PAD: i32 = 6;							// around the text
-const TAB_H: i32 = 16;						// the tab bar (with two tabs or more)
+const TAB_H: i32 = 24;						// the tab bar (with two tabs or more)
 const TAB_MAX_W: i32 = 220;
 const PLUS_W: i32 = 26;						// the tab bar's "+"
 const MAX_TABS: u32 = 16;					// the kernel's consoles at most, in all

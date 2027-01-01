@@ -1,4 +1,6 @@
-// project.ds - a project: phoenix.proj in its folder, which says how F5 and F7 build it.
+// project.ds - a project: .phoenix/phoenix.proj in its folder, which says how F5 and F7 build it (the
+// .phoenix folder has the project's session too: editor.ds). One in the folder itself, as older Phoenixes
+// wrote it, is read, and moved into .phoenix when saved.
 //
 //     # Phoenix project
 //     main = main.ds            what dsc compiles (its #includes come with it)
@@ -18,7 +20,8 @@
 //     after =                   a wingsh script that F5 runs after the program, where it ran: only when it
 //                               ended with 0
 //
-// Paths are from the project's folder. Without a phoenix.proj, F5 and F7 build the file being edited.
+// Paths are from the project's folder (the one .phoenix is in). Without a phoenix.proj, F5 and F7 build
+// the file being edited.
 //
 // A source package's folder (arc -g, or one of extra/ds) builds as arc builds it: with the build: lines of
 // its source.txt (other/info/dragon.html#arc-make/source-packages), run from the folder that its paths
@@ -28,6 +31,9 @@
 #import("dcurses")
 
 namespace phoenix::__internal {
+	const PROJECT_FOLDER: string = ".phoenix";		// in a project's folder: its phoenix.proj, its session
+	const PROJECT_FILE: string = "phoenix.proj";
+
 	namespace util {
 		// A field of a description next to it ("" if there is none).
 		sub field_of(var folder: const ref std::String, var name: string, var field: string) -> std::String {
@@ -134,7 +140,7 @@ namespace phoenix::__internal {
 
 	class Project {
 		var folder: std::String;				// where the files are (the sidebar's), and dsc runs
-		var file: std::String;					// its phoenix.proj ("": there is none)
+		var file: std::String;					// its .phoenix/phoenix.proj ("": there is none)
 		var main: std::String;
 		var output: std::String;
 		var optimize: bool = true;
@@ -165,9 +171,12 @@ namespace phoenix::__internal {
 			this->defines.clear();
 			var at: std::fs::Path = std::fs::absolute(start);
 			while (true) {
-				var file: std::fs::Path = at / "phoenix.proj";
+				var file: std::fs::Path = at / PROJECT_FOLDER / PROJECT_FILE;
 				if (std::fs::is_file(file.str()))
 					return this->load(file.str()) >= 0;
+				var old: std::fs::Path = at / PROJECT_FILE;	// (where older Phoenixes wrote it)
+				if (std::fs::is_file(old.str()))
+					return this->load(old.str()) >= 0;
 				var source: std::fs::Path = at / "source.txt";
 				if (std::fs::is_file(source.str()) and this->load_source(source.str()) >= 0) {
 					this->folder = std::fs::absolute(start).str();
@@ -255,7 +264,10 @@ namespace phoenix::__internal {
 				return r;
 			var p: std::fs::Path = std::fs::absolute(path);
 			this->file = p.str();
-			this->folder = p.parent_path().str();
+			var parent: std::fs::Path = p.parent_path();
+			if (parent.filename().str() == PROJECT_FOLDER)
+				parent = parent.parent_path();
+			this->folder = parent.str();
 			this->root = this->folder;
 			this->main = "";
 			this->output = "";
@@ -290,11 +302,15 @@ namespace phoenix::__internal {
 			}
 			return std::Ok;
 		}
+		// In .phoenix (made if there is none); one in the folder itself moves there.
 		sub save() -> i32 {
-			if (this->file.empty()) {
-				var p: std::fs::Path = std::fs::Path.new(this->folder.c_str()) / "phoenix.proj";
-				this->file = p.str();
-			}
+			var old: std::String = this->file;
+			var p: std::fs::Path = std::fs::Path.new(this->folder.c_str()) / PROJECT_FOLDER;
+			var r: i32 = std::fs::make_dirs(p.str());
+			if (r < 0 and r != std::FsErrors.Exists)
+				return r;
+			p = p / PROJECT_FILE;
+			this->file = p.str();
 			var text: std::String = "# Phoenix project (other/info/dragon.html#os-list/phoenix)\n";
 			text.add("main = ").add(this->main).add("\n");
 			text.add("output = ").add(this->output).add("\n");
@@ -308,7 +324,10 @@ namespace phoenix::__internal {
 			text.add("directory = ").add(this->directory).add("\n");
 			text.add("before = ").add(this->before).add("\n");
 			text.add("after = ").add(this->after).add("\n");
-			return std::fs::write_text(this->file, text);
+			r = std::fs::write_text(this->file, text);
+			if (r >= 0 and not old.empty() and old != this->file)
+				std::fs::remove(old);
+			return r;
 		}
 		// A path of the project's ("main.ds") from its folder.
 		readonly sub path_of(var name: const ref std::String) -> std::String {

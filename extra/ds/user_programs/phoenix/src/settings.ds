@@ -10,11 +10,17 @@
 //                               Neo's window); on the screen it's a cell in the accent's colors
 //     cursor_blink = true       ... and whether it blinks
 //     autosave = 0              a file is saved once it went so many ms without a change (0: never)
+//     font_size = 0             the text's size in pixels, tabs too, where the App's backend can change it
+//                               (Phoenix Neo's window: View > Larger text, Ctrl+wheel); 0: its own (13)
 #import("libstd")
 #import("lumen")
 #import("dcurses")
 
 namespace phoenix::__internal {
+	const MIN_FONT_SIZE: i32 = 8;			// font_size's (pixels; only those /etc/fonts.conf's mono font has work)
+	const MAX_FONT_SIZE: i32 = 24;
+	const DEFAULT_FONT_SIZE: i32 = 13;		// (dcurses-blaze's own)
+
 	sub cursor_name(var shape: dcurses::CursorShapes) -> string {
 		if (shape == dcurses::CursorShapes.Block)
 			return "block";
@@ -31,6 +37,7 @@ namespace phoenix::__internal {
 		var cursor: dcurses::CursorShapes = dcurses::CursorShapes.Beam;
 		var cursor_blink: bool = true;
 		var autosave: i32 = 0;					// ms (0: off)
+		var font_size: i32 = 0;					// pixels (0: the backend's own)
 		var colors: std::String;				// "": auto
 		var scheme: lumen::Scheme;				// (use_colors loads it)
 
@@ -44,6 +51,7 @@ namespace phoenix::__internal {
 			this->cursor = dcurses::CursorShapes.Beam;
 			this->cursor_blink = true;
 			this->autosave = 0;
+			this->font_size = 0;
 			var lines: std::Vector<std::String>;
 			var first: std::String;
 			if (std::fs::read_lines(settings_path(), lines) >= 0) {
@@ -84,6 +92,12 @@ namespace phoenix::__internal {
 				this->autosave = value.toInt();
 				return "";
 			}
+			if (name == "font_size") {
+				if (not value.isInt() or (value.toInt() != 0 and (value.toInt() < MIN_FONT_SIZE or value.toInt() > MAX_FONT_SIZE)))
+					return "font_size is 0 (the window's own) or 8 to 24";
+				this->font_size = value.toInt();
+				return "";
+			}
 			if (name == "cursor") {
 				if (value == "beam") this->cursor = dcurses::CursorShapes.Beam;
 				else if (value == "block") this->cursor = dcurses::CursorShapes.Block;
@@ -121,6 +135,7 @@ namespace phoenix::__internal {
 			text.add("cursor = ").add(cursor_name(this->cursor)).add("\n");
 			text.add("cursor_blink = ").add(this->cursor_blink ? "true" : "false").add("\n");
 			text.add("autosave = ").add(this->autosave).add("\n");
+			text.add("font_size = ").add(this->font_size).add("\n");
 			text.add("colors = ").add(this->colors.empty() ? "auto" : this->colors.c_str()).add("\n");
 			return std::fs::write_text(settings_path(), text);
 		}

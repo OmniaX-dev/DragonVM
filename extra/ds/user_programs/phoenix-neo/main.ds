@@ -17,7 +17,7 @@ class NeoHost ex phoenix::Host {
 	var shown: std::String;					// the window's title now
 
 	sub new() {
-		this->window.set_title("Phoenix").set_size(COLUMNS, ROWS).set_app_id("phoenix-neo");
+		this->window.set_title("Phoenix").set_size(COLUMNS, ROWS).set_app_id("phoenix-neo").set_maximized(true);	// (COLUMNS x ROWS: made normal)
 	}
 	// The window; the screen when there is no Blaze.
 	override sub open(var app: ref dcurses::App) -> i32 {
@@ -28,6 +28,8 @@ class NeoHost ex phoenix::Host {
 	// (like Zed or VS Code: the project as it was left, after a restart too)
 	override sub session_file() -> std::String { return "neo-session.txt"; }
 	override sub analysis() -> bool { return this->in_window; }
+	override sub font_size() -> u32 { return this->in_window ? this->window.font_pixels() : 0; }
+	override sub set_font_size(var pixels: u32) -> i32 { return this->in_window ? this->window.set_font_pixels(pixels) : std::FileErrors.NotSupported; }
 	override sub ready(var app: ref dcurses::App, var bar: ref dcurses::MenuBar) {
 		if (this->in_window)
 			this->window.use_menu_bar(bar);
