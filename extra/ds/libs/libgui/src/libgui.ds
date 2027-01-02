@@ -44,6 +44,8 @@
 //     tabs.ds         TabPanel, ToolBar
 //     lists.ds        ItemView, ListView, DetailsList, ListItem, Column
 //     tree.ds         TreeView, TreeNode
+//     places.ds       Sidebar: places in sections (a file manager's left side)
+//     pathbar.ds      PathBar, PathEdit: a path as buttons, or a text box
 //     split.ds        Splitter, StatusBar
 //     textarea.ds     TextArea
 //     popup.ds        MenuView, ComboBox, TooltipView: what popups show
@@ -70,6 +72,8 @@
 #include(tabs.ds)
 #include(lists.ds)
 #include(tree.ds)
+#include(places.ds)
+#include(pathbar.ds)
 #include(split.ds)
 #include(textarea.ds)
 #include(popup.ds)

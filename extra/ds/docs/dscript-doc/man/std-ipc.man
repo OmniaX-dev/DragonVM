@@ -203,6 +203,26 @@ Its bytes into the buffer (or `data`, made as long), its fds into `fds` (new fds
 - TooLong: more bytes than `capacity`; the message stays for the next call ([[std::ipc::MaxBytes]] of room is always enough).
 - TooMany: the process has no room for its fds; it stays too.
 
+@ std::ipc::peer: Who has a channel's other end
+
+```ds
+sub peer(var fd: i32, var out: ref PeerInfo) -> i32
+```
+
+The ids of the process the other end was made for, as they were then ([[std::ipc::PeerInfo]]): for a listener's end (from [[std::ipc::accept]]), the process that connected; for an end from [[std::ipc::connect]], the one listening; for [[std::ipc::channel_pair]]'s, the one that made the pair. A server knows so who its client is (Blaze shows its password prompt only to root programs: [[blaze-password]]), and a client its server. 0, or an error: NotSupported (not a channel's end), BadHandle, BadAddress. Kernel 0.17.0.
+
+@ std::ipc::PeerInfo: A channel's other end's ids
+
+```ds
+struct PeerInfo {
+    var pid: u32;
+    var uid: u32;     // its real uid: who started it
+    var euid: u32;    // its effective uid: whose rights it has (a setuid program's: its owner's)
+};
+```
+
+See [[std::ipc::peer]].
+
 @ std::ipc::poll: Waits until one of several fds is ready
 
 ```ds

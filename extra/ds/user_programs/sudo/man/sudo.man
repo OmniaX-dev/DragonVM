@@ -2,13 +2,13 @@ name: sudo
 section: programs
 summary: Runs a command as root, or as another user
 aliases: sudoers, /etc/sudoers
-see: su, login, user, id, chmod
+see: su, login, user, id, chmod, blaze-password
 ---
 
 # Synopsis
 
-synopsis: sudo [-u <user>] [-S] <command> [<argument>...]
-synopsis: sudo [-u <user>] [-S] -s
+synopsis: sudo [-u <user>] [-S | -A] <command> [<argument>...]
+synopsis: sudo [-u <user>] [-S | -A] -s
 synopsis: sudo -k
 
 # What it does
@@ -31,6 +31,11 @@ sudo is setuid root (`-rwsr-xr-x`, the package's `mode: /bin/sudo 4755`). If it 
     The user's shell, from `/etc/passwd`, instead of a command.
 -S
     The password from stdin's first line, without the keyboard: for scripts.
+-A
+    The password from Blaze's prompt, over everything on the screen, for a program of the desktop
+    without a terminal (Unicorn mounting a partition): the command and the user it runs as are shown.
+    A wrong one is asked again in the same prompt; Esc or Cancel: sudo says "cancelled" and does
+    nothing (exit code 1). Without Blaze: "no Blaze runs". Since sudo 0.2.0 ([[blaze-password]]).
 -k
     Forgets the password, so the next sudo asks again.
 

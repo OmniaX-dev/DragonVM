@@ -542,6 +542,61 @@ def _(ic):
     stadium(15.7, 8.3, 3, 3, -45)
 
 
+# ---- A file manager's (libgui's Sidebar, PathBar, Unicorn) ----
+@icon("view-list-details")
+def _(ic):
+    for y in (6, 12, 18):
+        ic.line((3.5, y), (9, y)).line((12.5, y), (20.5, y))
+
+
+@icon("user-home")
+def _(ic):
+    ic.line((3, 11.5), (12, 3.5), (21, 11.5))
+    ic.line((5.5, 9.5), (5.5, 20), (18.5, 20), (18.5, 9.5))
+    ic.line((10, 20), (10, 14.5), (14, 14.5), (14, 20))
+
+
+@icon("user-desktop")
+def _(ic):
+    ic.rect(3, 3.5, 18, 17, 2).line((3, 16.5), (21, 16.5))
+    ic.box(6, 6.5, 3, 3, 0.8).box(6, 11, 3, 3, 0.8)
+
+
+@icon("folder-documents")
+def _(ic):
+    ic.line((3, 19), (3, 5), (9, 5), (11, 7), (21, 7), (21, 19), closed=True)
+    ic.line((8, 12), (16, 12)).line((8, 15.5), (13.5, 15.5))
+
+
+@icon("folder-remote")
+def _(ic):
+    ic.line((3, 14), (3, 4), (9, 4), (11, 6), (21, 6), (21, 14), closed=True)
+    ic.line((12, 14), (12, 19)).line((4, 19), (20, 19)).dot(12, 19, 2)
+
+
+@icon("drive-harddisk")
+def _(ic):
+    ic.rect(3, 7, 18, 10, 2).line((6.5, 12), (11, 12)).dot(17, 12, 1.4)
+
+
+@icon("drive-removable-media")
+def _(ic):
+    ic.rect(7, 9, 10, 12, 2).line((9.5, 9), (9.5, 3.5), (14.5, 3.5), (14.5, 9))
+    ic.line((11, 6), (11, 6.5)).line((13, 6), (13, 6.5))
+
+
+@icon("media-eject")
+def _(ic):
+    ic.line((5, 14), (12, 6), (19, 14), closed=True).line((5, 18.5), (19, 18.5))
+
+
+@icon("user-trash-full")
+def _(ic):
+    ic.line((3, 6), (21, 6)).line((9, 6), (9, 3.5), (15, 3.5), (15, 6))
+    ic.line((5.5, 6), (6.5, 20), (7.5, 21), (16.5, 21), (17.5, 20), (18.5, 6))
+    ic.box(8.5, 10, 7, 8.5, 1)
+
+
 def write_all():
     for size in (16, 24):
         folder = os.path.join(OUT, str(size))

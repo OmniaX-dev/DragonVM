@@ -965,6 +965,177 @@ sub lists() {
 	check(d.scroll_x() > 0, "columns wider than it: it scrolls across");
 }
 
+// One click, marks, the middle button; ListView's Columns; TabPanel's auto hide; PathBar; Sidebar.
+struct PathWatch {
+	var bar: gui::PathBar* = null;
+	var n: i32 = 0;
+	var last: std::String;
+};
+sub path_went(var w: ref PathWatch) { w.n++; w.last = w.bar->target_path(); }
+sub file_widgets() {
+	var host: gui::TestHost;
+	host.open(300, 200);
+	var enters: Counter;
+	var middles: Counter;
+	ref col = host.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref list = col.add(std::new<gui::ListView>());
+	for (var i: i32 = 1; i <= 60; i++) {
+		var s: std::String = "file ";
+		s.add(i);
+		list.add_item(s, "text-x-generic");
+	}
+	list.set_selection_mode(gui::SelectionModes.Multiple);
+	list.on_activate(enters, count);
+	list.on_middle_click(middles, count);
+	host.frame();
+	var rh: i32 = gui::theme().row_height;
+	// One click
+	check(not list.single_click() and not list.select_marks(), "ItemView: two clicks and no marks by default");
+	host.click(50, 1 + rh / 2);
+	check(enters.n == 0 and list.current() == 0, "two clicks: one only chooses");
+	host.advance(1000);
+	list.set_single_click(true);
+	host.click(50, 1 + rh + rh / 2);
+	check(enters.n == 1 and list.current() == 1, "one click: opened when the button comes up");
+	host.advance(1000);
+	host.click(50, 1 + 2 * rh + rh / 2, 1, std::KeyModifiers.LeftCtrl);
+	check(enters.n == 1 and list.selected_count() == 2, "... with Ctrl: only chosen");
+	host.advance(1000);
+	host.click(50, 1 + 4 * rh + rh / 2, 1, std::KeyModifiers.LeftShift);
+	check(enters.n == 1 and list.selected_count() == 3 and list.is_selected(2) and list.is_selected(4), "... with Shift: a range (from the Ctrl+click), not opened");
+	host.advance(1000);
+	host.click(50, 1 + 5 * rh + rh / 2, std::MouseButtons.Middle);
+	check(middles.n == 1 and list.middle_index() == 5 and enters.n == 1 and list.selected_count() == 3, "a middle click: on_middle_click, the selection as it was");
+	// Marks
+	list.set_select_marks(true);
+	list.clear_selection();
+	host.frame();
+	host.advance(1000);
+	host.click(1 + 6 + 8, 1 + 3 * rh + rh / 2);
+	check(enters.n == 1 and list.is_selected(3), "a click on the mark: chosen, not opened");
+	host.advance(1000);
+	host.click(1 + 6 + 8, 1 + 6 * rh + rh / 2);
+	check(enters.n == 1 and list.is_selected(3) and list.is_selected(6) and list.selected_count() == 2, "... another: added");
+	host.advance(1000);
+	host.click(1 + 6 + 8, 1 + 3 * rh + rh / 2);
+	check(not list.is_selected(3) and list.selected_count() == 1, "... again: taken out");
+	list.set_select_marks(false);
+	host.advance(1000);
+	host.click(1 + 6 + 8, 1 + 3 * rh + rh / 2);
+	check(enters.n == 2, "marks off: the same click opens");
+	// Columns
+	list.set_single_click(false);
+	list.set_mode(gui::ListModes.Columns);
+	host.frame();
+	var rows: i32 = (200 - 2 - gui::theme().scroll_bar_width) / rh;
+	check(list.item_at(20, 1 + rh / 2) == 0 and list.item_at(20, 1 + rh + rh / 2) == 1, "Columns: down the first column");
+	var w0: i32 = list.item_rect(0).w;
+	check(w0 >= 64 and w0 <= 400 and list.item_at(w0 + 10, 1 + rh / 2) == rows, "... then the next (the rows the height takes, less the bar across)");
+	host.click(20, 1 + rh / 2);
+	host.key(std::data::KeyCodes.RightArrow);
+	check(list.current() == rows, "... Right: a column on");
+	host.key(std::data::KeyCodes.End);
+	check(list.current() == 59 and list.scroll_x() > 0 and list.scroll_y() == 0, "... End: scrolled across to the last, not down");
+	host.key(std::data::KeyCodes.Home);
+	check(list.scroll_x() == 0, "... Home: back");
+	host.wheel(150, 50, -2);
+	check(list.scroll_x() > 0, "... the wheel scrolls across");
+	host.frame();
+
+	// TabPanel: the tabs only with two pages
+	var host2: gui::TestHost;
+	host2.open(300, 150);
+	ref tp = host2.window.set_root(std::new<gui::TabPanel>());
+	tp.set_auto_hide(true);
+	ref one = tp.add_tab("One", std::new<gui::Button>("first"));
+	host2.frame();
+	check(not tp.tabs_shown() and one.area().y == 0 and one.area().h == 150, "TabPanel auto hide: one page has all the room");
+	ref two = tp.insert_tab(0, "Zero", std::new<gui::Button>("zero"));
+	host2.frame();
+	check(tp.tabs_shown() and tp.count() == 2 and tp.title(0) == "Zero" and tp.selected() == 1 and one.area().y > 0, "... insert_tab: two, the tabs shown, the selected one stays");
+	tp.remove_tab(0);
+	host2.frame();
+	check(not tp.tabs_shown() and one.area().y == 0, "... one again: hidden");
+	tp.set_max_tab_width(60);
+	var long_title: std::String = "A long long long title";
+	tp.set_title(0, long_title);
+	tp.set_auto_hide(false);
+	host2.frame();
+	check(host2.window.frames() > 0, "a title longer than the most a tab takes: drawn cut");
+
+	// PathBar
+	var host3: gui::TestHost;
+	host3.open(400, 100);
+	var watch: PathWatch;
+	ref col3 = host3.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref bar = col3.add(std::new<gui::PathBar>());
+	ref other = col3.add(std::new<gui::TextEdit>());
+	watch.bar = &bar;
+	bar.on_navigate(watch, path_went);
+	bar.set_path("/home/dragon/");
+	host3.frame();
+	check(bar.path() == "/home/dragon", "PathBar: the path, without the / at its end");
+	var by: i32 = bar.y() + bar.area().h / 2;
+	var home_x: i32 = bar.x() + 3 + cast<i32>(gui::font().width("/")) + 16 + 14 + 6;
+	host3.click(home_x, by);
+	check(watch.n == 1 and watch.last == "/home", "a folder's button: on_navigate, its path");
+	host3.click(bar.x() + 8, by);
+	check(watch.n == 2 and watch.last == "/", "the root's");
+	host3.click(bar.x() + bar.area().w - bar.area().h / 2, by);
+	check(bar.editing() and other.has_focus() == false, "the pencil: a text box");
+	host3.type("/tmp");
+	host3.key(std::data::KeyCodes.Return);
+	check(not bar.editing() and watch.n == 3 and watch.last == "/tmp", "... Enter: on_navigate with what was typed");
+	bar.edit();
+	host3.type("/nowhere");
+	host3.key(std::data::KeyCodes.Escape);
+	check(not bar.editing() and watch.n == 3, "... Esc: the buttons back, nothing done");
+	bar.edit();
+	host3.click(other.x() + 5, other.y() + 5);
+	check(not bar.editing() and watch.n == 3 and other.has_focus(), "... a click elsewhere: the same");
+	var deep: std::String = "/share/icons/symbolic/24/more/folders/than/fit/here";
+	bar.set_path(deep);
+	host3.frame();
+	host3.click(bar.x() + bar.area().w - bar.area().h - 20, by);
+	check(watch.n == 4 and watch.last == deep, "a path too long: the last folder is still there");
+
+	// Sidebar
+	var host4: gui::TestHost;
+	host4.open(200, 240);
+	var opened: Counter;
+	var ejects: Counter;
+	ref col4 = host4.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	ref side = col4.add(std::new<gui::Sidebar>());
+	side.add_section("Pinned").takes_drops = true;
+	side.add_place("Home", "user-home", "/home/dragon");
+	side.add_place("Programs", "folder", "/bin");
+	side.add_section("Devices");
+	side.add_place("Files", "drive-harddisk", "/mnt/files").action = "media-eject";
+	side.items_changed();
+	side.on_activate(opened, count);
+	side.on_action(ejects, count);
+	host4.frame();
+	check(side.single_click() and not side.selectable(0) and side.selectable(1), "Sidebar: one click; headings aren't chosen");
+	host4.click(50, rh / 2);
+	check(opened.n == 0 and side.current() < 0, "a heading clicked: nothing");
+	host4.click(50, rh + rh / 2);
+	check(opened.n == 1 and side.current() == 1, "a place: opened");
+	host4.advance(1000);
+	host4.click(50, rh / 2);
+	check(side.current() == 1 and side.is_selected(1), "... a heading after: the place stays chosen");
+	host4.key(std::data::KeyCodes.DownArrow);
+	host4.key(std::data::KeyCodes.DownArrow);
+	check(side.current() == 4, "Down: past the heading");
+	side.select_path("/bin");
+	check(side.current() == 2 and opened.n == 1, "select_path: chosen, not opened");
+	host4.advance(1000);
+	host4.click(200 - 18, 4 * rh + rh / 2);
+	check(ejects.n == 1 and side.action_index() == 4 and opened.n == 1, "the action icon: on_action, not opened");
+	check(side.section_of(2) == 0 and side.section_end(0) == 3 and side.find_section("Devices") == 3, "sections");
+	side.select_path("/nowhere");
+	check(side.selected_count() == 0, "select_path of no place: none chosen");
+}
+
 sub tree() {
 	var host: gui::TestHost;
 	host.open(240, 200);
@@ -1306,6 +1477,7 @@ sub main() -> i32 {
 	dialogs();
 	title_items();
 	lists();
+	file_widgets();
 	tree();
 	splitter();
 	text_area();

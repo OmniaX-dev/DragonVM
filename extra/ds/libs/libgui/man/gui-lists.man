@@ -1,7 +1,7 @@
 name: gui-lists
 section: library
-summary: libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
-see: libgui, gui-widgets, gui-layout, gui-dnd, gui-theme
+summary: libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+see: libgui, gui-widgets, gui-layout, gui-dnd, gui-theme, gui-files
 ---
 
 # Lists
@@ -34,7 +34,9 @@ home.add("Documents", "folder").has_children = true;  // its children come when 
 tree.on_expand(app, App::read_folder);                // tree.expanded_node()
 ```
 
-**The mouse.** A click chooses an item (and gives the list the keyboard); with Ctrl it goes in or out of the selection, with Shift the items from the last one to it are selected (SelectionModes.Multiple). A press on an empty place draws a rectangle: the items it crosses are selected (with Ctrl, added). A double click is `on_activate`. The wheel scrolls. A right click chooses the item under it, then the context menu shows.
+**The mouse.** A click chooses an item (and gives the list the keyboard); with Ctrl it goes in or out of the selection, with Shift the items from the last one to it are selected (SelectionModes.Multiple). A press on an empty place draws a rectangle: the items it crosses are selected (with Ctrl, added). A double click is `on_activate`. The wheel scrolls. A right click chooses the item under it, then the context menu shows. A middle click is `on_middle_click` (`middle_index()`: the item; a file manager opens a tab), the selection as it was.
+
+**One click** (`set_single_click(true)`, a file manager's way): a click on an item opens it (`on_activate`) when the button comes up, if the mouse didn't drag it and no Ctrl or Shift was held; Ctrl and Shift still choose, as does a rectangle. `set_select_marks(true)` adds a round mark on the item under the mouse and on the selected ones (`mark_rect`): a click on it puts the item in the selection or takes it out without opening it. Marks are off by default.
 
 **The keys.** Up and Down (in a grid also Left and Right), Home, End, Page Up, Page Down move the current item; with Shift the selection grows, with Ctrl only the current item moves, and Ctrl+Space puts it in the selection or takes it out. Ctrl+A selects all of them. Enter is `on_activate`. A letter goes to the next item that starts with it; letters typed soon after each other find an item that starts with all of them. A TreeView: Right opens a node (again: its first child), Left closes it (again: its parent).
 
@@ -55,6 +57,9 @@ struct ListItem {
 	var data: u32 = 0;						// the program's
 	var dim: bool = false;					// drawn dim (a hidden file, one cut)
 	var selected: bool = false;
+	var heading: bool = false;				// a Sidebar's section heading (not chosen)
+	var action: std::String;				// a Sidebar's icon on the right, clicked: on_action ("media-eject")
+	var takes_drops: bool = false;			// a Sidebar's: drops on it (a place), or between its places (a heading)
 };
 ```
 
@@ -71,10 +76,10 @@ Single (the default): a click or a key chooses one item. Multiple: Ctrl and Shif
 @ gui::ListModes: A ListView's look
 
 ```ds
-enum ListModes: u8 { List, Icons };
+enum ListModes: u8 { List, Icons, Columns };
 ```
 
-List: rows with a small icon and the text. Icons: a grid of cells (96 x 86 by default), a large icon with the text under it in two lines at most.
+List: rows with a small icon and the text. Icons: a grid of cells (96 x 86 by default), a large icon with the text under it in two lines at most. Columns: the rows go down as far as the height takes, then on in the next column, each column as wide as its widest text (64 to 400 pixels); it scrolls across (a bar at the bottom, the wheel), Left and Right go a column.
 
 # ItemView
 
@@ -285,6 +290,49 @@ sub scroll_to(var y: i32)
 readonly sub item_at(var x: i32, var y: i32) -> i32
 ```
 
+@ gui::ItemView::set_single_click: Items open with one click (on_activate when the button comes up), not two
+
+```ds
+sub set_single_click(var on: bool)
+```
+
+Off by default. A click with Ctrl or Shift, or one that dragged, only chooses; Enter still opens.
+
+@ gui::ItemView::single_click: Do items open with one click?
+
+```ds
+readonly inline sub single_click() -> bool
+```
+
+@ gui::ItemView::set_select_marks: A mark on the item under the mouse and on the selected ones, to choose without opening (with one click)
+
+```ds
+sub set_select_marks(var on: bool)
+```
+
+Off by default; drawn only with `set_single_click(true)`. A click on the mark puts the item in the selection or takes it out (Multiple), and opens nothing.
+
+@ gui::ItemView::select_marks: Are the marks drawn?
+
+```ds
+readonly inline sub select_marks() -> bool
+```
+
+@ gui::ItemView::on_middle_click: An item was clicked with the middle button
+
+```ds
+template(T) sub on_middle_click(var target: ref T, var handler: sub(ref T))
+template(T) sub on_middle_click(var target: ref T, var handler: sub(T*))
+```
+
+`middle_index()` says which; the selection doesn't change.
+
+@ gui::ItemView::middle_index: The item on_middle_click's handler is for (-1: none)
+
+```ds
+readonly inline sub middle_index() -> i32
+```
+
 @ gui::ItemView::set_drag_enabled: The selected items can be dragged
 
 ```ds
@@ -412,6 +460,36 @@ virt readonly sub step(var index: i32, var code: u32) -> i32
 ```
 
 Up and Down: the item before and after (a grid: Left, Right too, Up and Down a row).
+
+@ gui::ItemView::selectable: Can the item be chosen? (true)
+
+```ds
+virt readonly sub selectable(var index: u32) -> bool
+```
+
+A kind of list says no for items that are only seen (a Sidebar's headings): clicks and keys pass them by, a rectangle and Ctrl+A leave them out.
+
+@ gui::ItemView::reveal_across: Scrolled across so that r shows (reveal_item's; nothing by default)
+
+```ds
+virt sub reveal_across(var r: const ref Rect)
+```
+
+r in the items' pixels. A list that scrolls across (ListView's Columns) overrides it.
+
+@ gui::ItemView::mark_rect: Where an item's select mark is, in r (the widget's pixels)
+
+```ds
+virt readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect
+```
+
+16 x 16 at r's left, in the middle of its height; a grid's cell has it at its top left.
+
+@ gui::ItemView::draw_mark: Draws a select mark, filled with a check when the item is selected
+
+```ds
+prot sub draw_mark(var p: ref gfx::Painter, var t: const ref Theme, var r: const ref Rect, var selected: bool)
+```
 
 @ gui::ItemView::header_height: Pixels above the items that aren't items (0)
 
@@ -643,15 +721,15 @@ Overrides [[gui::Widget::drag_done]].
 
 # ListView
 
-@ gui::ListView: Items in rows (a small icon, the text) or icons in a grid
+@ gui::ListView: Items in rows (a small icon, the text), icons in a grid, or columns scrolled across
 
 ```ds
 class ListView ex ItemView
 ```
 
-Rows of the theme's `row_height`; in a grid, cells of `set_cell_size`, as many across as fit, the text under the icon in two lines at most.
+Rows of the theme's `row_height`; in a grid, cells of `set_cell_size`, as many across as fit, the text under the icon in two lines at most; in Columns, rows down the height, then the next column (each as wide as its widest text), scrolled across.
 
-@ gui::ListView::set_mode: Rows (List) or a grid (Icons)
+@ gui::ListView::set_mode: Rows (List), a grid (Icons) or columns (Columns)
 
 ```ds
 sub set_mode(var mode: ListModes)
@@ -670,6 +748,76 @@ sub set_cell_size(var width: i32, var height: i32)
 ```
 
 At least 32 x 32; wider when there's room: the cells share the width.
+
+@ gui::ListView::mark_rect: ItemView::mark_rect, for a ListView
+
+```ds
+override readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect
+```
+
+Overrides [[gui::ItemView::mark_rect]].
+
+@ gui::ListView::scroll_x_to: Columns: scrolled across to x pixels (as far as it goes)
+
+```ds
+sub scroll_x_to(var x: i32)
+```
+
+@ gui::ListView::scroll_x: ItemView::scroll_x, for a ListView
+
+```ds
+override readonly sub scroll_x() -> i32
+```
+
+Overrides [[gui::ItemView::scroll_x]].
+
+@ gui::ListView::hbar_room: ItemView::hbar_room, for a ListView
+
+```ds
+override readonly sub hbar_room() -> i32
+```
+
+Overrides [[gui::ItemView::hbar_room]].
+
+@ gui::ListView::reveal_across: ItemView::reveal_across, for a ListView
+
+```ds
+override sub reveal_across(var r: const ref Rect)
+```
+
+Overrides [[gui::ItemView::reveal_across]].
+
+@ gui::ListView::child_count: Widget::child_count, for a ListView
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::ListView::child: Widget::child, for a ListView
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::ListView::layout: Widget::layout, for a ListView
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::ListView::on_mouse: Widget::on_mouse, for a ListView
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
 
 @ gui::ListView::item_rect: ItemView::item_rect, for a ListView
 

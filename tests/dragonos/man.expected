@@ -43,11 +43,20 @@ See also
 /share/man/cat/cat.man
 /share/man/sudo/sudo.man
 std::users > Passwords      (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
+blaze-password              (library) Blaze's password prompt for root programs: blaze::PasswordPrompt (sudo -A)
 dcurses::TextEdit::set_password (library) The characters are seen as *, and can't be copied
 std::users::hash_password   (library) A password, as /etc/shadow keeps it
 std::users::password_matches (library) Whether a password is what a hash was made of
 std::users::check_password  (library) Whether a password is the user's
 std::users::read_password   (library) A password typed at the keyboard
+blaze::PasswordPrompt       (library) The connection to Blaze's prompt
+blaze::PasswordPrompt::open (library) To Blaze
+blaze::PasswordPrompt::ask  (library) A password from the prompt
+blaze::PasswordPrompt::close (library) The connection closed
+blaze::PasswordPrompt::opened (library) Whether it's connected
+blaze::PasswordCancelled    (library) ask's answer when the prompt was cancelled
+blaze::MaxPassword          (library) A password typed in the prompt, 127 bytes at most
+blaze::PasswordFlags        (library) AskPassword's flags
 gui::TextEdit::set_password (library) The characters are seen as `*`, and can't be copied
 user > user password        (programs) Lists, adds, removes and changes users
 std::users                  (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
@@ -56,6 +65,7 @@ su                          (programs) Becomes another user, with their password
 uid                         (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 setuid                      (library) Users and groups: who a process is, its ids and groups, /etc/passwd and /etc/group, passwords, sudo, login
 std::users::DefaultRounds   (library) hash_password's rounds: 1000
+blaze::MaxPromptText        (library) AskPassword's command, 255 bytes at most
 arc-package                 (files) A package's description: package.txt and source.txt, for dtools repo
 blaze-apps                  (files) App entries and icons: how a graphical program is in Blaze's dock and search, and how its package brings them
 blaze-config                (files) Blaze's settings: blaze.cfg (the theme, the title bars, the bar's buttons) and dock.cfg (the dock's apps, its hiding, its icons)

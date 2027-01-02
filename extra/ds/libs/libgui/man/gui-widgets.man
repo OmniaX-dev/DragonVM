@@ -1363,6 +1363,42 @@ template(T) sub add_tab(var title: const ref std::String, var page: own std::Ptr
 
 A page with that title (the first one added is selected); given back as a reference.
 
+@ gui::TabPanel::insert_tab: A page with that title at index (the tabs after it move right)
+
+```ds
+template(T) sub insert_tab(var index: u32, var title: const ref std::String, var page: own std::Ptr<T>) -> ref T
+```
+
+The selected page stays selected (a new tab next to the current one: `insert_tab(selected() + 1, ...)`, then `select`).
+
+@ gui::TabPanel::set_auto_hide: The tabs shown only while there are two pages or more
+
+```ds
+sub set_auto_hide(var on: bool)
+```
+
+Off by default. With one page, the page has all the room (a file manager's tabs, a browser's).
+
+@ gui::TabPanel::auto_hide: Do the tabs hide with one page?
+
+```ds
+readonly inline sub auto_hide() -> bool
+```
+
+@ gui::TabPanel::tabs_shown: Are the tabs shown now?
+
+```ds
+readonly inline sub tabs_shown() -> bool
+```
+
+@ gui::TabPanel::set_max_tab_width: A tab's width at most, in pixels (0: as wide as its title, the default)
+
+```ds
+sub set_max_tab_width(var width: i32)
+```
+
+A longer title ends in "...".
+
 @ gui::TabPanel::remove_tab: Takes the page out, and destroys it
 
 ```ds

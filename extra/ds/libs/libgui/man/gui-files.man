@@ -1,0 +1,479 @@
+name: gui-files
+section: library
+summary: libgui's file manager pieces: PathBar (a path as buttons, or a text box) and Sidebar (places in sections)
+see: libgui, gui-lists, gui-dnd, gui-widgets, symbolic-icons, guidemo
+---
+
+# A file manager's widgets
+
+Two widgets for programs that browse folders (a file manager, an open or save dialog): a **PathBar** shows where the program is, "/ > home > dragon", each folder a button; a **Sidebar** lists places to go to in sections, "Pinned", "Devices". With a ListView in its Columns, Icons or List mode or a DetailsList ([[gui-lists]]), set to open items with one click, they make the browsing part of one.
+
+```ds
+struct Browser {
+    var bar: gui::PathBar* = null;
+    var side: gui::Sidebar* = null;
+};
+sub go(var b: ref Browser) { show(b, b.bar->target_path()); }       // a button, or a path typed
+sub place(var b: ref Browser) {
+    show(b, b.side->item(cast<u32>(b.side->current())).path);
+}
+...
+b.bar = &col.add(std::new<gui::PathBar>());
+b.bar->set_path("/home/dragon");
+b.bar->on_navigate(b, go);
+
+b.side = &row.add(std::new<gui::Sidebar>());
+b.side->add_section("Pinned").takes_drops = true;                    // folders dropped there: pinned
+b.side->add_place("Home", "user-home", "/home/dragon").takes_drops = true;
+b.side->add_section("Devices");
+b.side->add_place("Files", "drive-harddisk", "/mnt/files").action = "media-eject";
+b.side->items_changed();
+b.side->on_activate(b, place);
+```
+
+**The path bar.** Each folder of the path is a button, the last one in bold; arrows in the theme's accent between them. A click on one goes there (`on_navigate`, `target_path()`), a middle click asks for a new tab (`on_middle_click`). When the path is too long, the folders after / go into a "..." button's menu, nearest first. The pencil on the right (or a double click on an empty part, or `edit()`, a file manager's Ctrl+L) makes it a text box with the path selected: Enter goes to what is typed (`on_navigate`: the program checks that it is a folder), Esc or a click elsewhere puts the buttons back. Files can be dropped on its folders (`set_drop_kinds`, `on_drop`, `drop_path()`).
+
+**The sidebar.** A section's heading is an item with `heading` set: drawn dim and bold, never chosen (the keys and the mouse pass it by). Places are items with an icon (symbolic icons: user-home, user-desktop, folder-documents, drive-harddisk, drive-removable-media, folder-remote, user-trash), a name and a path. One click opens a place (`on_activate`); `select_path()` shows the place the program is in, without it. A place's `action` is an icon on its right, drawn brighter under the mouse; a click on it is `on_action` (ejecting a disk). A right click tells `on_context` which place it is on (`context_index()`) before its context menu shows, and chooses nothing. Drags: a place can be dragged (to another window: its folder, linked); a heading with `takes_drops` takes drops between its places (the program pins the folders, or reorders a place dragged within: `drop_from_self()`), a place with `takes_drops` takes them on itself (`drop_on_item()`: files copied or moved there, to the trash). `on_drop`'s handler does the work: `drop_index()` is the place, or the place before which a new one goes.
+
+# PathBar
+
+@ gui::PathBar: A folder's path as buttons, or a text box to type one
+
+```ds
+class PathBar ex Widget
+```
+
+As wide as it is given (part(1)), as tall as a control. See the page's start.
+
+@ gui::PathBar::set_path: The folder it shows ("" or a relative path: /)
+
+```ds
+sub set_path(var path: const ref std::String)
+```
+
+A / at its end is dropped. While it is edited, the text box gets the path too.
+
+@ gui::PathBar::path: The folder it shows
+
+```ds
+readonly inline sub path() -> const ref std::String
+```
+
+@ gui::PathBar::target_path: Where on_navigate's (or on_middle_click's) handler is asked to go
+
+```ds
+readonly inline sub target_path() -> const ref std::String
+```
+
+A button's path, the "..." menu's choice, or the text typed (trimmed, as typed: it may not exist).
+
+@ gui::PathBar::on_navigate: A button was clicked, or a path typed and Enter pressed
+
+```ds
+template(T) sub on_navigate(var target: ref T, var handler: sub(ref T))
+template(T) sub on_navigate(var target: ref T, var handler: sub(T*))
+```
+
+`target_path()` says where; the handler goes there and calls `set_path`, or says why not.
+
+@ gui::PathBar::on_middle_click: A button was clicked with the middle button (a new tab)
+
+```ds
+template(T) sub on_middle_click(var target: ref T, var handler: sub(ref T))
+template(T) sub on_middle_click(var target: ref T, var handler: sub(T*))
+```
+
+`target_path()`: its folder.
+
+@ gui::PathBar::edit: The path in a text box, selected, with the keyboard
+
+```ds
+sub edit()
+```
+
+What had the keyboard gets it back when the edit ends.
+
+@ gui::PathBar::editing: Is it a text box now?
+
+```ds
+readonly inline sub editing() -> bool
+```
+
+@ gui::PathBar::cancel_edit: The buttons back, nothing done
+
+```ds
+sub cancel_edit()
+```
+
+@ gui::PathBar::set_drop_kinds: What can be dropped on its folders: DragKinds (0: nothing, the default)
+
+```ds
+sub set_drop_kinds(var kinds: u32)
+```
+
+Only with an `on_drop` handler. Copy unless Shift or the drag says otherwise ([[gui::drag_action]]).
+
+@ gui::PathBar::on_drop: Something was dropped on one of its folders
+
+```ds
+template(T) sub on_drop(var target: ref T, var handler: sub(ref T))
+template(T) sub on_drop(var target: ref T, var handler: sub(T*))
+```
+
+`drop_path()`, `drop_data()`, `drop_action()` say what and where.
+
+@ gui::PathBar::drop_path: The folder something was dropped on
+
+```ds
+readonly inline sub drop_path() -> const ref std::String
+```
+
+@ gui::PathBar::drop_data: What was dropped
+
+```ds
+readonly inline sub drop_data() -> const ref DragData
+```
+
+@ gui::PathBar::drop_action: What to do with the drop: DragActions Copy, Move or Link
+
+```ds
+readonly inline sub drop_action() -> u32
+```
+
+@ gui::PathBar::edit_button: Where the pencil is (the widget's pixels)
+
+```ds
+prot readonly sub edit_button() -> Rect
+```
+
+@ gui::PathBar::more_button: Where the "..." button is, after the root's button that ends at x
+
+```ds
+prot readonly sub more_button(var x: i32) -> Rect
+```
+
+@ gui::PathBar::place: Each button's x and width, and the first folder after / that is shown
+
+```ds
+prot readonly sub place(var xs: ref std::Vector<i32>, var ws: ref std::Vector<i32>) -> i32
+```
+
+Those between / and it go in the "..." menu; the last folder is always shown, cut if it must be.
+
+@ gui::PathBar::part_at: The button at x, y: a folder's index, or -1 (none), -2 ("..."), -3 (the pencil)
+
+```ds
+prot readonly sub part_at(var x: i32, var y: i32) -> i32
+```
+
+@ gui::PathBar::draw_button: A button's look: hovered, pressed, or lit (a drop on it)
+
+```ds
+prot sub draw_button(var p: ref gfx::Painter, var t: const ref Theme, var r: const ref Rect, var part: i32, var lit: bool)
+```
+
+@ gui::PathBar::draw_arrow: The arrow after a button that ends at x, in the accent's color
+
+```ds
+prot sub draw_arrow(var p: ref gfx::Painter, var t: const ref Theme, var x: i32, var h: i32)
+```
+
+@ gui::PathBar::show_more: The "..." button's menu: the folders that don't fit
+
+```ds
+prot sub show_more()
+```
+
+@ gui::PathBar::child_count: Widget::child_count, for a PathBar
+
+```ds
+override sub child_count() -> u32
+```
+
+Overrides [[gui::Widget::child_count]].
+
+@ gui::PathBar::child: Widget::child, for a PathBar
+
+```ds
+override sub child(var i: u32) -> Widget*
+```
+
+Overrides [[gui::Widget::child]].
+
+@ gui::PathBar::preferred_width: Widget::preferred_width, for a PathBar
+
+```ds
+override sub preferred_width() -> i32
+```
+
+Overrides [[gui::Widget::preferred_width]].
+
+@ gui::PathBar::preferred_height: Widget::preferred_height, for a PathBar
+
+```ds
+override sub preferred_height() -> i32
+```
+
+Overrides [[gui::Widget::preferred_height]].
+
+@ gui::PathBar::layout: Widget::layout, for a PathBar
+
+```ds
+override sub layout()
+```
+
+Overrides [[gui::Widget::layout]].
+
+@ gui::PathBar::hit: Widget::hit, for a PathBar
+
+```ds
+override sub hit(var x: i32, var y: i32) -> bool
+```
+
+Overrides [[gui::Widget::hit]].
+
+@ gui::PathBar::draw: Widget::draw, for a PathBar
+
+```ds
+override sub draw(var p: ref gfx::Painter, var t: const ref Theme)
+```
+
+Overrides [[gui::Widget::draw]].
+
+@ gui::PathBar::on_mouse: Widget::on_mouse, for a PathBar
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::PathBar::on_hover: Widget::on_hover, for a PathBar
+
+```ds
+override sub on_hover(var hovered: bool)
+```
+
+Overrides [[gui::Widget::on_hover]].
+
+@ gui::PathBar::drag_over: Widget::drag_over, for a PathBar
+
+```ds
+override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+Overrides [[gui::Widget::drag_over]].
+
+@ gui::PathBar::drag_leave: Widget::drag_leave, for a PathBar
+
+```ds
+override sub drag_leave()
+```
+
+Overrides [[gui::Widget::drag_leave]].
+
+@ gui::PathBar::drop: Widget::drop, for a PathBar
+
+```ds
+override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+Overrides [[gui::Widget::drop]].
+
+@ gui::PathEdit: The text box a PathBar is while it is edited
+
+```ds
+class PathEdit ex TextEdit
+```
+
+Enter and Esc end the edit (going, or not), and so does losing the keyboard.
+
+@ gui::PathEdit::on_focus: Widget::on_focus, for a PathEdit
+
+```ds
+override sub on_focus(var focused: bool)
+```
+
+Overrides [[gui::Widget::on_focus]].
+
+@ gui::PathEdit::on_key: Widget::on_key, for a PathEdit
+
+```ds
+override sub on_key(var e: const ref KeyEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_key]].
+
+# Sidebar
+
+@ gui::Sidebar: Places in sections, opened with one click
+
+```ds
+class Sidebar ex ItemView
+```
+
+An [[gui::ItemView]] without a frame, one click opening (`set_single_click`), the selection Single, drags of its places on, files taken (`set_drop_kinds(DragKinds.Files)`). The items are [[gui::ListItem]]s: `heading`, `action` and `takes_drops` are its fields. See the page's start.
+
+@ gui::Sidebar::add_section: A section's heading at the end: given back
+
+```ds
+sub add_section(var title: const ref std::String) -> ref ListItem
+```
+
+Set `takes_drops` on it to take drops between its places.
+
+@ gui::Sidebar::add_place: A place at the end (in the last section): given back
+
+```ds
+sub add_place(var name: const ref std::String, var icon: const ref std::String, var path: const ref std::String) -> ref ListItem
+```
+
+Then `items_changed()` once the places are in.
+
+@ gui::Sidebar::insert_place: A place at index: given back
+
+```ds
+sub insert_place(var index: u32, var name: const ref std::String, var icon: const ref std::String, var path: const ref std::String) -> ref ListItem
+```
+
+@ gui::Sidebar::select_path: The place with that path chosen (none has it: none is), without on_activate
+
+```ds
+sub select_path(var path: const ref std::String)
+```
+
+@ gui::Sidebar::section_of: The heading above an item (-1: none)
+
+```ds
+readonly sub section_of(var index: u32) -> i32
+```
+
+@ gui::Sidebar::section_end: Past the last place under a heading
+
+```ds
+readonly sub section_end(var heading: u32) -> u32
+```
+
+The places of a section are `heading + 1` to it.
+
+@ gui::Sidebar::find_section: The first heading with that title (-1: none)
+
+```ds
+readonly sub find_section(var title: const ref std::String) -> i32
+```
+
+@ gui::Sidebar::on_action: A place's action icon was clicked
+
+```ds
+template(T) sub on_action(var target: ref T, var handler: sub(ref T))
+template(T) sub on_action(var target: ref T, var handler: sub(T*))
+```
+
+`action_index()` says which; the place isn't opened.
+
+@ gui::Sidebar::action_index: The place on_action's handler is for
+
+```ds
+readonly inline sub action_index() -> i32
+```
+
+@ gui::Sidebar::on_context: A right click, before the context menu shows
+
+```ds
+template(T) sub on_context(var target: ref T, var handler: sub(ref T))
+template(T) sub on_context(var target: ref T, var handler: sub(T*))
+```
+
+`context_index()` says which place (-1: none, or a heading); the handler can change the menu's items (Unpin, Eject). Nothing is chosen.
+
+@ gui::Sidebar::context_index: The place a right click was on (-1: none)
+
+```ds
+readonly inline sub context_index() -> i32
+```
+
+@ gui::Sidebar::on_action_icon: Is x on the item's action icon?
+
+```ds
+prot readonly sub on_action_icon(var index: u32, var x: i32) -> bool
+```
+
+@ gui::Sidebar::place_drop: Where a drop at x, y goes: on a place (its middle half), or between places of a section that takes them
+
+```ds
+prot readonly sub place_drop(var x: i32, var y: i32, var out_index: ref i32, var out_on: ref bool) -> bool
+```
+
+false: nowhere.
+
+@ gui::Sidebar::selectable: ItemView::selectable, for a Sidebar
+
+```ds
+override readonly sub selectable(var index: u32) -> bool
+```
+
+Overrides [[gui::ItemView::selectable]].
+
+@ gui::Sidebar::item_rect: ItemView::item_rect, for a Sidebar
+
+```ds
+override readonly sub item_rect(var index: u32) -> Rect
+```
+
+Overrides [[gui::ItemView::item_rect]].
+
+@ gui::Sidebar::content_height: ItemView::content_height, for a Sidebar
+
+```ds
+override readonly sub content_height() -> i32
+```
+
+Overrides [[gui::ItemView::content_height]].
+
+@ gui::Sidebar::index_at: ItemView::index_at, for a Sidebar
+
+```ds
+override readonly sub index_at(var x: i32, var y: i32) -> i32
+```
+
+Overrides [[gui::ItemView::index_at]].
+
+@ gui::Sidebar::draw_item: ItemView::draw_item, for a Sidebar
+
+```ds
+override sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect)
+```
+
+Overrides [[gui::ItemView::draw_item]].
+
+@ gui::Sidebar::make_drag: ItemView::make_drag, for a Sidebar
+
+```ds
+override sub make_drag(var out: ref DragData)
+```
+
+Overrides [[gui::ItemView::make_drag]].
+
+@ gui::Sidebar::on_mouse: Widget::on_mouse, for a Sidebar
+
+```ds
+override sub on_mouse(var e: const ref MouseEvent) -> bool
+```
+
+Overrides [[gui::Widget::on_mouse]].
+
+@ gui::Sidebar::drag_over: Widget::drag_over, for a Sidebar
+
+```ds
+override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32
+```
+
+Overrides [[gui::Widget::drag_over]].
+
+@ gui::Sidebar::drop: Widget::drop, for a Sidebar
+
+```ds
+override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool
+```
+
+Overrides [[gui::Widget::drop]].

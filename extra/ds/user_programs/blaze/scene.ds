@@ -69,6 +69,7 @@ struct Client {
 	var name: std::String;
 	var app: std::String;				// its app id (Hello)
 	var pid: i32 = 0;
+	var euid: u32 = 0xFFFFFFFF;			// its effective uid when it connected (std::ipc::peer): root's may ask for a password
 	var out: blaze::Message;			// events not sent yet
 	var alive: bool = true;
 	var tray: std::Vector<std::Ptr<TrayEntry>>;

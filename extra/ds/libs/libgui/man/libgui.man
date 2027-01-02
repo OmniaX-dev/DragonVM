@@ -1,7 +1,7 @@
 name: libgui
 section: library
 summary: libgui: windows with widgets on Blaze (retained: made once, changed, drawn when they change), in Blaze's theme
-see: gui-layout, gui-widgets, gui-lists, gui-textarea, gui-menus, gui-dialogs, gui-titlebar, gui-dnd, gui-theme, libblaze, libgfx, blaze, guidemo
+see: gui-layout, gui-widgets, gui-lists, gui-files, gui-textarea, gui-menus, gui-dialogs, gui-titlebar, gui-dnd, gui-theme, libblaze, libgfx, blaze, guidemo
 ---
 
 # libgui
@@ -37,7 +37,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 }
 ```
 
-A program has one [[gui::App]]: its connection to Blaze, the theme, the timers, and the loop (`run()`). A [[gui::Window]] holds one root widget, which takes all of it; containers hold the others ([[gui-layout]]: Box, Panel, FreePanel, ScrollPanel, Splitter, TabPanel). Besides the widgets of [[gui-widgets]] there are lists and trees ([[gui-lists]]: ListView, DetailsList, TreeView), a TextArea for text of many lines ([[gui-textarea]]) and a StatusBar. What a widget does is told to the program through handlers: a sub and its target, set with `on_activate`, `on_change` and the like ([[gui::Handler]]); the sub asks the widget what happened (its `value()`, `is_checked()`, `text()`).
+A program has one [[gui::App]]: its connection to Blaze, the theme, the timers, and the loop (`run()`). A [[gui::Window]] holds one root widget, which takes all of it; containers hold the others ([[gui-layout]]: Box, Panel, FreePanel, ScrollPanel, Splitter, TabPanel). Besides the widgets of [[gui-widgets]] there are lists and trees ([[gui-lists]]: ListView, DetailsList, TreeView), a path bar and a sidebar of places for programs that browse folders ([[gui-files]]), a TextArea for text of many lines ([[gui-textarea]]) and a StatusBar. What a widget does is told to the program through handlers: a sub and its target, set with `on_activate`, `on_change` and the like ([[gui::Handler]]); the sub asks the widget what happened (its `value()`, `is_checked()`, `text()`).
 
 The keyboard goes to the widget that has the focus (a click gives it to the one under the mouse that takes it; Tab and Shift+Tab move it). A key it doesn't take goes to its parents, then the window: Tab, Enter (the default button), Esc (the cancel button), then the window's `on_key` handler (shortcuts). A press of the mouse goes to the widget under it, or the first of its parents that takes it; the drag and the release go to that one too.
 

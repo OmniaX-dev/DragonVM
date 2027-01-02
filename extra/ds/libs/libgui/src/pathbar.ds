@@ -1,0 +1,406 @@
+// PathBar: a folder's path as buttons, "/ > home > dragon": a click on one goes there (on_navigate,
+// target_path()), a middle click too (on_middle_click: a new tab), the arrows between them in the
+// accent's color. An edit button on the right (a double click on an empty part, or edit()) makes it
+// a text box with the path: Enter goes to what is typed, Esc or a click elsewhere puts the buttons
+// back. A path too long for it: the first folders after / go into a "..." button's menu. Files can be
+// dropped on its folders (set_drop_kinds, on_drop: drop_path()).
+//
+//     ref bar = col.add(std::new<gui::PathBar>());
+//     bar.set_path("/home/dragon");
+//     bar.on_navigate(app, App::go);              // app.go: bar.target_path()
+#include(edit.ds)
+
+namespace gui {
+	namespace __internal {
+		// A PathBar's parts (its hover, its press): a folder's button is its index.
+		const NoPart: i32 = -1;
+		const MorePart: i32 = -2;
+		const EditPart: i32 = -3;
+		const Arrow: i32 = 14;							// between two buttons
+	}
+
+	// The text box a PathBar is while it's edited: it tells the bar when it's done.
+	class PathEdit ex TextEdit {
+		prot var m_bar: PathBar* = null;
+
+		sub new(var bar: PathBar*) { m_bar = bar; }
+		override sub on_focus(var focused: bool) {
+			TextEdit::on_focus(focused);
+			if (not focused and m_bar != null)
+				m_bar->__edit_done(false);
+		}
+		override sub on_key(var e: const ref KeyEvent) -> bool {
+			if (e.code == std::data::KeyCodes.Escape) {
+				m_bar->__edit_done(false);
+				return true;
+			}
+			if (e.code == std::data::KeyCodes.Return or e.code == std::data::KeyCodes.KeyPadEnter) {
+				m_bar->__edit_done(true);
+				return true;
+			}
+			return TextEdit::on_key(e);
+		}
+	};
+
+	class PathBar ex Widget {
+		prot var m_path: std::String;
+		prot var m_names: std::Vector<std::String>;		// "/" first, then each folder's name
+		prot var m_paths: std::Vector<std::String>;		// the path each goes to
+		prot var m_hover: i32 = -1;						// a button (__internal::NoPart: none)
+		prot var m_pressed: i32 = -1;
+		prot var m_editing: bool = false;
+		prot var m_edit: std::Ptr<PathEdit>;
+		prot var m_return_focus: Widget* = null;		// what had the keyboard before the edit
+		prot var m_target: std::String;
+		prot var m_on_navigate: Handler;
+		prot var m_on_middle: Handler;
+		prot var m_more: Menu;							// the folders that don't fit
+		prot var m_drop_kinds: u32 = 0;
+		prot var m_drop_at: i32 = -1;					// the folder a drag is over
+		prot var m_drop_path: std::String;
+		prot var m_drop_data: DragData;
+		prot var m_drop_action: u32 = 0;
+		prot var m_on_drop: Handler;
+
+		sub new() {
+			m_edit = std::new<PathEdit>(this);
+			m_edit->m_parent = this;
+			m_edit->m_visible = false;
+			m_width = part(1);
+			m_more.on_choose(*this, PathBar::more_chosen);
+		}
+
+		// ---- The path ----
+		// The folder it shows ("" or a relative one: "/").
+		sub set_path(var path: const ref std::String) {
+			m_path = path;
+			if (m_path.empty() or m_path[0] != '/')
+				m_path = "/";
+			while (m_path.len() > 1 and m_path[m_path.len() - 1] == '/')
+				m_path.substr(0, cast<i32>(m_path.len()) - 1);
+			m_names.clear();
+			m_paths.clear();
+			var root: std::String("/");
+			m_names.push(root);
+			m_paths.push(root);
+			var at: u32 = 1;
+			var n: u32 = m_path.len();
+			while (at < n) {
+				var end: u32 = at;
+				while (end < n and m_path[end] != '/')
+					end++;
+				if (end > at) {
+					m_names.push(m_path.new_substr(at, cast<i32>(end)));
+					m_paths.push(m_path.new_substr(0, cast<i32>(end)));
+				}
+				at = end + 1;
+			}
+			m_hover = __internal::NoPart;
+			if (m_editing)
+				m_edit->set_text(m_path);
+			this->invalidate();
+		}
+		readonly inline sub path() -> const ref std::String { return m_path; }
+		// Where on_navigate's handler is asked to go: a button's path, or what was typed.
+		readonly inline sub target_path() -> const ref std::String { return m_target; }
+		template(T) { sub on_navigate(var target: ref T, var handler: sub(ref T)) { m_on_navigate.set(target, handler); } }
+		template(T) { sub on_navigate(var target: ref T, var handler: sub(T*)) { m_on_navigate.set(target, handler); } }
+		// A middle click on a button (target_path(): its folder).
+		template(T) { sub on_middle_click(var target: ref T, var handler: sub(ref T)) { m_on_middle.set(target, handler); } }
+		template(T) { sub on_middle_click(var target: ref T, var handler: sub(T*)) { m_on_middle.set(target, handler); } }
+
+		// ---- The text box ----
+		// The path in a text box, all of it selected, with the keyboard (Ctrl+L in a file manager).
+		sub edit() {
+			if (m_editing)
+				return;
+			var w: Window* = this->window();
+			m_return_focus = w != null ? w->focused_widget() : null;
+			m_editing = true;
+			m_edit->m_visible = true;
+			m_edit->set_text(m_path);
+			this->request_layout();
+			this->invalidate();
+			this->layout();
+			m_edit->select_all();
+			m_edit->focus();
+		}
+		readonly inline sub editing() -> bool { return m_editing; }
+		// The buttons back, nothing done.
+		sub cancel_edit() { this->__edit_done(false); }
+		// (the text box: done, and Enter or not)
+		sub __edit_done(var go: bool) {
+			if (not m_editing)
+				return;
+			m_editing = false;
+			var typed: std::String = m_edit->text();
+			typed.trim();
+			var w: Window* = this->window();
+			if (w != null and m_edit->has_focus()) {
+				var back: Widget* = m_return_focus;
+				m_return_focus = null;
+				w->set_focus(back != null and back != m_edit.get() ? back : null);
+			}
+			m_edit->m_visible = false;
+			this->request_layout();
+			this->invalidate();
+			if (go and not typed.empty()) {
+				m_target = typed;
+				m_on_navigate.call();
+			}
+		}
+
+		// ---- Drops ----
+		// Drags of these DragKinds can be dropped on its folders (0: none): on_drop's handler takes them
+		// (drop_path(): the folder; drop_data(), drop_action()).
+		sub set_drop_kinds(var kinds: u32) { m_drop_kinds = kinds; }
+		template(T) { sub on_drop(var target: ref T, var handler: sub(ref T)) { m_on_drop.set(target, handler); } }
+		template(T) { sub on_drop(var target: ref T, var handler: sub(T*)) { m_on_drop.set(target, handler); } }
+		readonly inline sub drop_path() -> const ref std::String { return m_drop_path; }
+		readonly inline sub drop_data() -> const ref DragData { return m_drop_data; }
+		readonly inline sub drop_action() -> u32 { return m_drop_action; }
+
+		// ---- Widget ----
+		override sub child_count() -> u32 { return 1; }
+		override sub child(var i: u32) -> Widget* { return m_edit.get(); }
+		override sub preferred_width() -> i32 { return 240; }
+		override sub preferred_height() -> i32 { return theme().control_height; }
+		override sub layout() {
+			var h: i32 = m_area.h;
+			m_edit->set_area(Rect.new(m_area.x, m_area.y, std::math::max(m_area.w - h - 2, 0), h));
+		}
+		override sub hit(var x: i32, var y: i32) -> bool { return not m_editing or x >= m_area.w - m_area.h - 2; }
+		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
+			var w: i32 = m_area.w;
+			var h: i32 = m_area.h;
+			var eb: Rect = this->edit_button();
+			this->draw_button(p, t, eb, __internal::EditPart, m_editing);
+			var sym: std::String("document-edit");
+			__internal::draw_icon(p, sym, eb.x + (eb.w - 16) / 2, eb.y + (eb.h - 16) / 2, 16, m_editing ? t.accent : t.dim_text);
+			if (m_editing)
+				return;
+			p.round_frame(0, 0, eb.x - 2, h, t.field_radius, t.field_border, t.field);
+			ref f = font();
+			var xs: std::Vector<i32>;
+			var ws: std::Vector<i32>;
+			var first: i32 = this->place(xs, ws);
+			var ty: i32 = (h - cast<i32>(f.line_height())) / 2;
+			var last: i32 = cast<i32>(m_names.size()) - 1;
+			var x: i32 = 0;
+			for (var i: i32 = 0; i <= last; i++) {
+				if (i > 0 and i < first)
+					continue;
+				var r: Rect = Rect.new(xs[cast<u32>(i)], 3, ws[cast<u32>(i)], h - 6);
+				this->draw_button(p, t, r, i, i == m_drop_at);
+				if (i == last) {
+					ref b = bold_font();
+					var label: std::String = __internal::elide(b, m_names[cast<u32>(i)], r.w - 12);
+					p.text(b, r.x + (r.w - cast<i32>(b.width(label))) / 2, ty, label, t.text);
+				}
+				else {
+					var label: std::String = __internal::elide(f, m_names[cast<u32>(i)], r.w - 12);
+					p.text(f, r.x + (r.w - cast<i32>(f.width(label))) / 2, ty, label, __internal::text_color(*this, t));
+				}
+				x = r.right();
+				// The "..." button after the root when folders don't fit.
+				if (i == 0 and first > 1) {
+					this->draw_arrow(p, t, x, h);
+					var mr: Rect = this->more_button(xs[0] + ws[0]);
+					this->draw_button(p, t, mr, __internal::MorePart, false);
+					var dots: std::String("...");
+					p.text(f, mr.x + (mr.w - cast<i32>(f.width(dots))) / 2, ty, dots, t.text);
+					x = mr.right();
+				}
+				if (i < last)
+					this->draw_arrow(p, t, x, h);
+			}
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			var part: i32 = this->part_at(e.x, e.y);
+			if (e.kind == MouseKinds.Moved) {
+				if (part != m_hover) {
+					m_hover = part;
+					this->invalidate();
+				}
+				return true;
+			}
+			if (e.kind == MouseKinds.Pressed) {
+				if (e.button == std::MouseButtons.Middle and part >= 0) {
+					m_target = m_paths[cast<u32>(part)];
+					m_on_middle.call();
+					return true;
+				}
+				if (e.button != std::MouseButtons.Left)
+					return false;
+				if (part == __internal::NoPart and e.clicks == 2 and not m_editing) {
+					this->edit();
+					return true;
+				}
+				m_pressed = part;
+				this->invalidate();
+				return true;
+			}
+			if (e.kind == MouseKinds.Released) {
+				var was: i32 = m_pressed;
+				m_pressed = __internal::NoPart;
+				this->invalidate();
+				if (was != part)
+					return true;
+				if (part == __internal::EditPart) {
+					if (m_editing)
+						this->__edit_done(false);
+					else
+						this->edit();
+				}
+				else if (part == __internal::MorePart)
+					this->show_more();
+				else if (part >= 0) {
+					m_target = m_paths[cast<u32>(part)];
+					m_on_navigate.call();
+				}
+				return true;
+			}
+			return e.kind == MouseKinds.Dragged;
+		}
+		override sub on_hover(var hovered: bool) {
+			if (not hovered and m_hover != __internal::NoPart) {
+				m_hover = __internal::NoPart;
+				this->invalidate();
+			}
+		}
+		override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+			if ((d.kinds & m_drop_kinds) == 0 or not m_on_drop.is_set() or m_editing)
+				return 0;
+			var part: i32 = this->part_at(x, y);
+			if (part != m_drop_at) {
+				m_drop_at = part;
+				this->invalidate();
+			}
+			if (part < 0)
+				return 0;
+			return drag_action(d.actions, modifiers, DragActions.Copy);
+		}
+		override sub drag_leave() {
+			if (m_drop_at != __internal::NoPart) {
+				m_drop_at = __internal::NoPart;
+				this->invalidate();
+			}
+		}
+		override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool {
+			var part: i32 = this->part_at(x, y);
+			m_drop_at = __internal::NoPart;
+			this->invalidate();
+			if (part < 0)
+				return false;
+			m_drop_path = m_paths[cast<u32>(part)];
+			m_drop_data = d;
+			m_drop_action = action;
+			m_on_drop.call();
+			return true;
+		}
+
+		// ---- Inside ----
+		prot readonly sub edit_button() -> Rect { return Rect.new(m_area.w - m_area.h, 0, m_area.h, m_area.h); }
+		// Where the "..." button is, after the root's (ending at x).
+		prot readonly sub more_button(var x: i32) -> Rect {
+			var w: i32 = cast<i32>(font().width("...")) + 16;
+			return Rect.new(x + __internal::Arrow, 3, w, m_area.h - 6);
+		}
+		// Each button's x and width (xs, ws), and the first folder after the root that is shown (those
+		// between go in the "..." menu; the last is always shown, cut if it must be).
+		prot readonly sub place(var xs: ref std::Vector<i32>, var ws: ref std::Vector<i32>) -> i32 {
+			ref f = font();
+			ref b = bold_font();
+			var n: u32 = m_names.size();
+			xs.clear();
+			ws.clear();
+			for (var i: u32 = 0; i < n; i++) {
+				xs.push(0);
+				var tw: u32 = i + 1 == n ? b.width(m_names[i]) : f.width(m_names[i]);
+				ws.push(cast<i32>(tw) + 16);
+			}
+			var room: i32 = this->edit_button().x - 2 - 6;
+			var total: i32 = 3;
+			for (var i: u32 = 0; i < n; i++)
+				total += ws[i] + (i > 0 ? __internal::Arrow : 0);
+			var first: i32 = 1;
+			var more: i32 = cast<i32>(f.width("...")) + 16 + __internal::Arrow;
+			while (total > room and first < cast<i32>(n) - 1) {
+				total -= ws[cast<u32>(first)] + __internal::Arrow;
+				if (first == 1)
+					total += more;
+				first++;
+			}
+			if (total > room and n > 0)
+				ws[n - 1] = std::math::max(ws[n - 1] - (total - room), 40);
+			var x: i32 = 3;
+			for (var i: u32 = 0; i < n; i++) {
+				if (i > 0 and cast<i32>(i) < first)
+					continue;
+				xs[i] = x;
+				x += ws[i] + __internal::Arrow;
+				if (i == 0 and first > 1)
+					x += more;
+			}
+			return first;
+		}
+		prot readonly sub part_at(var x: i32, var y: i32) -> i32 {
+			if (this->edit_button().contains(x, y))
+				return __internal::EditPart;
+			if (m_editing or y < 0 or y >= m_area.h)
+				return __internal::NoPart;
+			var xs: std::Vector<i32>;
+			var ws: std::Vector<i32>;
+			var first: i32 = this->place(xs, ws);
+			for (var i: u32 = 0; i < m_names.size(); i++) {
+				if (i > 0 and cast<i32>(i) < first)
+					continue;
+				if (x >= xs[i] and x < xs[i] + ws[i])
+					return cast<i32>(i);
+			}
+			if (first > 1 and this->more_button(xs[0] + ws[0]).contains(x, y))
+				return __internal::MorePart;
+			return __internal::NoPart;
+		}
+		prot sub draw_button(var p: ref gfx::Painter, var t: const ref Theme, var r: const ref Rect, var part: i32, var lit: bool) {
+			var back: u32 = 0;
+			if (lit)
+				back = t.selection;
+			else if (m_pressed == part and m_hover == part)
+				back = t.control_pressed;
+			else if (m_hover == part)
+				back = t.control_hover;
+			if (back != 0)
+				p.fill_round_rect(r.x, r.y, r.w, r.h, t.control_radius, back);
+		}
+		// The arrow after a button that ends at x.
+		prot sub draw_arrow(var p: ref gfx::Painter, var t: const ref Theme, var x: i32, var h: i32) {
+			var cx: i32 = x + __internal::Arrow / 2 - 1;
+			var cy: i32 = h / 2;
+			p.blend(true).smooth(true).line(cx - 2, cy - 4, cx + 2, cy, t.accent, 2).line(cx + 2, cy, cx - 2, cy + 4, t.accent, 2).blend(false);
+		}
+		prot sub show_more() {
+			var xs: std::Vector<i32>;
+			var ws: std::Vector<i32>;
+			var first: i32 = this->place(xs, ws);
+			m_more.clear();
+			var folder: std::String("folder");
+			for (var i: i32 = first - 1; i >= 1; i--) {
+				m_more.item(cast<u32>(i), m_names[cast<u32>(i)]);
+				m_more.set_icon(cast<u32>(i), folder);
+			}
+			var w: Window* = this->window();
+			if (w == null or first <= 1)
+				return;
+			var mr: Rect = this->more_button(xs[0] + ws[0]);
+			w->show_menu_below(m_more, Rect.new(m_area.x + mr.x, m_area.y + mr.y, mr.w, mr.h));
+		}
+		priv sub more_chosen() {
+			var i: u32 = m_more.chosen();
+			if (i >= m_paths.size())
+				return;
+			m_target = m_paths[i];
+			m_on_navigate.call();
+		}
+	};
+}

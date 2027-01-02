@@ -66,6 +66,69 @@ h	Drag and drop	gui-dnd.man	drag-and-drop	library	libgui's drag and drop: text a
 h	What is dragged	gui-dnd.man	what-is-dragged	library	libgui's drag and drop: text and files dragged within a window, to another window, to another program (through Blaze)
 h	Widgets	gui-dnd.man	widgets	library	libgui's drag and drop: text and files dragged within a window, to another window, to another program (through Blaze)
 h	The window	gui-dnd.man	the-window	library	libgui's drag and drop: text and files dragged within a window, to another window, to another program (through Blaze)
+p	gui-files	gui-files.man		library	libgui's file manager pieces: PathBar (a path as buttons, or a text box) and Sidebar (places in sections)
+e	gui::PathBar	gui-files.man	gui::PathBar	library	A folder's path as buttons, or a text box to type one
+e	gui::PathBar::set_path	gui-files.man	gui::PathBar::set_path	library	The folder it shows ("" or a relative path: /)
+e	gui::PathBar::path	gui-files.man	gui::PathBar::path	library	The folder it shows
+e	gui::PathBar::target_path	gui-files.man	gui::PathBar::target_path	library	Where on_navigate's (or on_middle_click's) handler is asked to go
+e	gui::PathBar::on_navigate	gui-files.man	gui::PathBar::on_navigate	library	A button was clicked, or a path typed and Enter pressed
+e	gui::PathBar::on_middle_click	gui-files.man	gui::PathBar::on_middle_click	library	A button was clicked with the middle button (a new tab)
+e	gui::PathBar::edit	gui-files.man	gui::PathBar::edit	library	The path in a text box, selected, with the keyboard
+e	gui::PathBar::editing	gui-files.man	gui::PathBar::editing	library	Is it a text box now?
+e	gui::PathBar::cancel_edit	gui-files.man	gui::PathBar::cancel_edit	library	The buttons back, nothing done
+e	gui::PathBar::set_drop_kinds	gui-files.man	gui::PathBar::set_drop_kinds	library	What can be dropped on its folders: DragKinds (0: nothing, the default)
+e	gui::PathBar::on_drop	gui-files.man	gui::PathBar::on_drop	library	Something was dropped on one of its folders
+e	gui::PathBar::drop_path	gui-files.man	gui::PathBar::drop_path	library	The folder something was dropped on
+e	gui::PathBar::drop_data	gui-files.man	gui::PathBar::drop_data	library	What was dropped
+e	gui::PathBar::drop_action	gui-files.man	gui::PathBar::drop_action	library	What to do with the drop: DragActions Copy, Move or Link
+e	gui::PathBar::edit_button	gui-files.man	gui::PathBar::edit_button	library	Where the pencil is (the widget's pixels)
+e	gui::PathBar::more_button	gui-files.man	gui::PathBar::more_button	library	Where the "..." button is, after the root's button that ends at x
+e	gui::PathBar::place	gui-files.man	gui::PathBar::place	library	Each button's x and width, and the first folder after / that is shown
+e	gui::PathBar::part_at	gui-files.man	gui::PathBar::part_at	library	The button at x, y: a folder's index, or -1 (none), -2 ("..."), -3 (the pencil)
+e	gui::PathBar::draw_button	gui-files.man	gui::PathBar::draw_button	library	A button's look: hovered, pressed, or lit (a drop on it)
+e	gui::PathBar::draw_arrow	gui-files.man	gui::PathBar::draw_arrow	library	The arrow after a button that ends at x, in the accent's color
+e	gui::PathBar::show_more	gui-files.man	gui::PathBar::show_more	library	The "..." button's menu: the folders that don't fit
+e	gui::PathBar::child_count	gui-files.man	gui::PathBar::child_count	library	Widget::child_count, for a PathBar
+e	gui::PathBar::child	gui-files.man	gui::PathBar::child	library	Widget::child, for a PathBar
+e	gui::PathBar::preferred_width	gui-files.man	gui::PathBar::preferred_width	library	Widget::preferred_width, for a PathBar
+e	gui::PathBar::preferred_height	gui-files.man	gui::PathBar::preferred_height	library	Widget::preferred_height, for a PathBar
+e	gui::PathBar::layout	gui-files.man	gui::PathBar::layout	library	Widget::layout, for a PathBar
+e	gui::PathBar::hit	gui-files.man	gui::PathBar::hit	library	Widget::hit, for a PathBar
+e	gui::PathBar::draw	gui-files.man	gui::PathBar::draw	library	Widget::draw, for a PathBar
+e	gui::PathBar::on_mouse	gui-files.man	gui::PathBar::on_mouse	library	Widget::on_mouse, for a PathBar
+e	gui::PathBar::on_hover	gui-files.man	gui::PathBar::on_hover	library	Widget::on_hover, for a PathBar
+e	gui::PathBar::drag_over	gui-files.man	gui::PathBar::drag_over	library	Widget::drag_over, for a PathBar
+e	gui::PathBar::drag_leave	gui-files.man	gui::PathBar::drag_leave	library	Widget::drag_leave, for a PathBar
+e	gui::PathBar::drop	gui-files.man	gui::PathBar::drop	library	Widget::drop, for a PathBar
+e	gui::PathEdit	gui-files.man	gui::PathEdit	library	The text box a PathBar is while it is edited
+e	gui::PathEdit::on_focus	gui-files.man	gui::PathEdit::on_focus	library	Widget::on_focus, for a PathEdit
+e	gui::PathEdit::on_key	gui-files.man	gui::PathEdit::on_key	library	Widget::on_key, for a PathEdit
+e	gui::Sidebar	gui-files.man	gui::Sidebar	library	Places in sections, opened with one click
+e	gui::Sidebar::add_section	gui-files.man	gui::Sidebar::add_section	library	A section's heading at the end: given back
+e	gui::Sidebar::add_place	gui-files.man	gui::Sidebar::add_place	library	A place at the end (in the last section): given back
+e	gui::Sidebar::insert_place	gui-files.man	gui::Sidebar::insert_place	library	A place at index: given back
+e	gui::Sidebar::select_path	gui-files.man	gui::Sidebar::select_path	library	The place with that path chosen (none has it: none is), without on_activate
+e	gui::Sidebar::section_of	gui-files.man	gui::Sidebar::section_of	library	The heading above an item (-1: none)
+e	gui::Sidebar::section_end	gui-files.man	gui::Sidebar::section_end	library	Past the last place under a heading
+e	gui::Sidebar::find_section	gui-files.man	gui::Sidebar::find_section	library	The first heading with that title (-1: none)
+e	gui::Sidebar::on_action	gui-files.man	gui::Sidebar::on_action	library	A place's action icon was clicked
+e	gui::Sidebar::action_index	gui-files.man	gui::Sidebar::action_index	library	The place on_action's handler is for
+e	gui::Sidebar::on_context	gui-files.man	gui::Sidebar::on_context	library	A right click, before the context menu shows
+e	gui::Sidebar::context_index	gui-files.man	gui::Sidebar::context_index	library	The place a right click was on (-1: none)
+e	gui::Sidebar::on_action_icon	gui-files.man	gui::Sidebar::on_action_icon	library	Is x on the item's action icon?
+e	gui::Sidebar::place_drop	gui-files.man	gui::Sidebar::place_drop	library	Where a drop at x, y goes: on a place (its middle half), or between places of a section that takes them
+e	gui::Sidebar::selectable	gui-files.man	gui::Sidebar::selectable	library	ItemView::selectable, for a Sidebar
+e	gui::Sidebar::item_rect	gui-files.man	gui::Sidebar::item_rect	library	ItemView::item_rect, for a Sidebar
+e	gui::Sidebar::content_height	gui-files.man	gui::Sidebar::content_height	library	ItemView::content_height, for a Sidebar
+e	gui::Sidebar::index_at	gui-files.man	gui::Sidebar::index_at	library	ItemView::index_at, for a Sidebar
+e	gui::Sidebar::draw_item	gui-files.man	gui::Sidebar::draw_item	library	ItemView::draw_item, for a Sidebar
+e	gui::Sidebar::make_drag	gui-files.man	gui::Sidebar::make_drag	library	ItemView::make_drag, for a Sidebar
+e	gui::Sidebar::on_mouse	gui-files.man	gui::Sidebar::on_mouse	library	Widget::on_mouse, for a Sidebar
+e	gui::Sidebar::drag_over	gui-files.man	gui::Sidebar::drag_over	library	Widget::drag_over, for a Sidebar
+e	gui::Sidebar::drop	gui-files.man	gui::Sidebar::drop	library	Widget::drop, for a Sidebar
+h	A file manager's widgets	gui-files.man	a-file-manager-s-widgets	library	libgui's file manager pieces: PathBar (a path as buttons, or a text box) and Sidebar (places in sections)
+h	PathBar	gui-files.man	pathbar	library	libgui's file manager pieces: PathBar (a path as buttons, or a text box) and Sidebar (places in sections)
+h	Sidebar	gui-files.man	sidebar	library	libgui's file manager pieces: PathBar (a path as buttons, or a text box) and Sidebar (places in sections)
 p	gui-layout	gui-layout.man		library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel, Splitter, StatusBar; the mouse and the keys
 e	gui::Rect	gui-layout.man	gui::Rect	library	A rectangle: x, y, w, h
 e	gui::Rect::right	gui-layout.man	gui::Rect::right	library	The first column after it (x + w)
@@ -261,7 +324,7 @@ h	FreePanel	gui-layout.man	freepanel	library	libgui: Widget, sizes and places; B
 h	Spacer and Separator	gui-layout.man	spacer-and-separator	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel, Splitter, StatusBar; the mouse and the keys
 h	ScrollPanel	gui-layout.man	scrollpanel	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel, Splitter, StatusBar; the mouse and the keys
 h	Splitter and StatusBar	gui-layout.man	splitter-and-statusbar	library	libgui: Widget, sizes and places; Box, Panel, FreePanel, Spacer, Separator, ScrollPanel, Splitter, StatusBar; the mouse and the keys
-p	gui-lists	gui-lists.man		library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+p	gui-lists	gui-lists.man		library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
 e	gui::ListItem	gui-lists.man	gui::ListItem	library	An item of a ListView or a DetailsList
 e	gui::SelectionModes	gui-lists.man	gui::SelectionModes	library	One item at a time, or many
 e	gui::ListModes	gui-lists.man	gui::ListModes	library	A ListView's look
@@ -294,6 +357,12 @@ e	gui::ItemView::reveal_item	gui-lists.man	gui::ItemView::reveal_item	library	Sc
 e	gui::ItemView::scroll_y	gui-lists.man	gui::ItemView::scroll_y	library	Pixels of the items above the view
 e	gui::ItemView::scroll_to	gui-lists.man	gui::ItemView::scroll_to	library	Scrolled to y (as far as it goes)
 e	gui::ItemView::item_at	gui-lists.man	gui::ItemView::item_at	library	The item at x, y (the widget's pixels; -1: none)
+e	gui::ItemView::set_single_click	gui-lists.man	gui::ItemView::set_single_click	library	Items open with one click (on_activate when the button comes up), not two
+e	gui::ItemView::single_click	gui-lists.man	gui::ItemView::single_click	library	Do items open with one click?
+e	gui::ItemView::set_select_marks	gui-lists.man	gui::ItemView::set_select_marks	library	A mark on the item under the mouse and on the selected ones, to choose without opening (with one click)
+e	gui::ItemView::select_marks	gui-lists.man	gui::ItemView::select_marks	library	Are the marks drawn?
+e	gui::ItemView::on_middle_click	gui-lists.man	gui::ItemView::on_middle_click	library	An item was clicked with the middle button
+e	gui::ItemView::middle_index	gui-lists.man	gui::ItemView::middle_index	library	The item on_middle_click's handler is for (-1: none)
 e	gui::ItemView::set_drag_enabled	gui-lists.man	gui::ItemView::set_drag_enabled	library	The selected items can be dragged
 e	gui::ItemView::set_drop_kinds	gui-lists.man	gui::ItemView::set_drop_kinds	library	What can be dropped on it: DragKinds (0: nothing, the default)
 e	gui::ItemView::set_drop_on_items	gui-lists.man	gui::ItemView::set_drop_on_items	library	Drops go on the item under the pointer (a folder), not between items
@@ -311,6 +380,10 @@ e	gui::ItemView::content_height	gui-lists.man	gui::ItemView::content_height	libr
 e	gui::ItemView::index_at	gui-lists.man	gui::ItemView::index_at	library	The item at x, y of the items' pixels (-1: none)
 e	gui::ItemView::draw_item	gui-lists.man	gui::ItemView::draw_item	library	Draws item index in r (the widget's pixels)
 e	gui::ItemView::step	gui-lists.man	gui::ItemView::step	library	Where an arrow key goes from index
+e	gui::ItemView::selectable	gui-lists.man	gui::ItemView::selectable	library	Can the item be chosen? (true)
+e	gui::ItemView::reveal_across	gui-lists.man	gui::ItemView::reveal_across	library	Scrolled across so that r shows (reveal_item's; nothing by default)
+e	gui::ItemView::mark_rect	gui-lists.man	gui::ItemView::mark_rect	library	Where an item's select mark is, in r (the widget's pixels)
+e	gui::ItemView::draw_mark	gui-lists.man	gui::ItemView::draw_mark	library	Draws a select mark, filled with a check when the item is selected
 e	gui::ItemView::header_height	gui-lists.man	gui::ItemView::header_height	library	Pixels above the items that aren't items (0)
 e	gui::ItemView::scroll_x	gui-lists.man	gui::ItemView::scroll_x	library	Pixels scrolled across (0)
 e	gui::ItemView::draw_header	gui-lists.man	gui::ItemView::draw_header	library	Draws what is above the items
@@ -340,10 +413,19 @@ e	gui::ItemView::drag_over	gui-lists.man	gui::ItemView::drag_over	library	Widget
 e	gui::ItemView::drag_leave	gui-lists.man	gui::ItemView::drag_leave	library	Widget::drag_leave, for an ItemView
 e	gui::ItemView::drop	gui-lists.man	gui::ItemView::drop	library	Widget::drop, for an ItemView
 e	gui::ItemView::drag_done	gui-lists.man	gui::ItemView::drag_done	library	Widget::drag_done, for an ItemView
-e	gui::ListView	gui-lists.man	gui::ListView	library	Items in rows (a small icon, the text) or icons in a grid
-e	gui::ListView::set_mode	gui-lists.man	gui::ListView::set_mode	library	Rows (List) or a grid (Icons)
+e	gui::ListView	gui-lists.man	gui::ListView	library	Items in rows (a small icon, the text), icons in a grid, or columns scrolled across
+e	gui::ListView::set_mode	gui-lists.man	gui::ListView::set_mode	library	Rows (List), a grid (Icons) or columns (Columns)
 e	gui::ListView::mode	gui-lists.man	gui::ListView::mode	library	Its ListModes
 e	gui::ListView::set_cell_size	gui-lists.man	gui::ListView::set_cell_size	library	The grid's cells (96 x 86)
+e	gui::ListView::mark_rect	gui-lists.man	gui::ListView::mark_rect	library	ItemView::mark_rect, for a ListView
+e	gui::ListView::scroll_x_to	gui-lists.man	gui::ListView::scroll_x_to	library	Columns: scrolled across to x pixels (as far as it goes)
+e	gui::ListView::scroll_x	gui-lists.man	gui::ListView::scroll_x	library	ItemView::scroll_x, for a ListView
+e	gui::ListView::hbar_room	gui-lists.man	gui::ListView::hbar_room	library	ItemView::hbar_room, for a ListView
+e	gui::ListView::reveal_across	gui-lists.man	gui::ListView::reveal_across	library	ItemView::reveal_across, for a ListView
+e	gui::ListView::child_count	gui-lists.man	gui::ListView::child_count	library	Widget::child_count, for a ListView
+e	gui::ListView::child	gui-lists.man	gui::ListView::child	library	Widget::child, for a ListView
+e	gui::ListView::layout	gui-lists.man	gui::ListView::layout	library	Widget::layout, for a ListView
+e	gui::ListView::on_mouse	gui-lists.man	gui::ListView::on_mouse	library	Widget::on_mouse, for a ListView
 e	gui::ListView::item_rect	gui-lists.man	gui::ListView::item_rect	library	ItemView::item_rect, for a ListView
 e	gui::ListView::content_height	gui-lists.man	gui::ListView::content_height	library	ItemView::content_height, for a ListView
 e	gui::ListView::index_at	gui-lists.man	gui::ListView::index_at	library	ItemView::index_at, for a ListView
@@ -423,12 +505,12 @@ e	gui::TreeView::drag_over	gui-lists.man	gui::TreeView::drag_over	library	Widget
 e	gui::TreeView::drag_leave	gui-lists.man	gui::TreeView::drag_leave	library	Widget::drag_leave, for a TreeView
 e	gui::TreeView::drop	gui-lists.man	gui::TreeView::drop	library	Widget::drop, for a TreeView
 e	gui::TreeView::drag_done	gui-lists.man	gui::TreeView::drag_done	library	Widget::drag_done, for a TreeView
-h	Lists	gui-lists.man	lists	library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
-h	Items	gui-lists.man	items	library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
-h	ItemView	gui-lists.man	itemview	library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
-h	ListView	gui-lists.man	listview	library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
-h	DetailsList	gui-lists.man	detailslist	library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
-h	TreeView	gui-lists.man	treeview	library	libgui's lists: ListView (rows or icons), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+h	Lists	gui-lists.man	lists	library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+h	Items	gui-lists.man	items	library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+h	ItemView	gui-lists.man	itemview	library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+h	ListView	gui-lists.man	listview	library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+h	DetailsList	gui-lists.man	detailslist	library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
+h	TreeView	gui-lists.man	treeview	library	libgui's lists: ListView (rows, icons or columns), DetailsList (columns under headers), TreeView; selection, keys, drag and drop
 p	gui-menus	gui-menus.man		library	libgui's popups: Menu (context menus, a button's menu, submenus), ComboBox, tooltips
 e	gui::Menu	gui-menus.man	gui::Menu	library	Items to choose one of: a context menu, a button's menu, a submenu
 e	gui::Menu::at	gui-menus.man	gui::Menu::at	library	Its item at index
@@ -800,6 +882,11 @@ e	gui::BlinkMs	gui-widgets.man	gui::BlinkMs	library	How long the caret is seen, 
 e	gui::MaxUndo	gui-widgets.man	gui::MaxUndo	library	How many steps a TextEdit can undo
 e	gui::TabPanel	gui-widgets.man	gui::TabPanel	library	Pages, one seen at a time, chosen by their tabs
 e	gui::TabPanel::add_tab	gui-widgets.man	gui::TabPanel::add_tab	library	A page with that title (the first one added is selected)
+e	gui::TabPanel::insert_tab	gui-widgets.man	gui::TabPanel::insert_tab	library	A page with that title at index (the tabs after it move right)
+e	gui::TabPanel::set_auto_hide	gui-widgets.man	gui::TabPanel::set_auto_hide	library	The tabs shown only while there are two pages or more
+e	gui::TabPanel::auto_hide	gui-widgets.man	gui::TabPanel::auto_hide	library	Do the tabs hide with one page?
+e	gui::TabPanel::tabs_shown	gui-widgets.man	gui::TabPanel::tabs_shown	library	Are the tabs shown now?
+e	gui::TabPanel::set_max_tab_width	gui-widgets.man	gui::TabPanel::set_max_tab_width	library	A tab's width at most, in pixels (0: as wide as its title, the default)
 e	gui::TabPanel::remove_tab	gui-widgets.man	gui::TabPanel::remove_tab	library	Takes the page out, and destroys it
 e	gui::TabPanel::count	gui-widgets.man	gui::TabPanel::count	library	How many pages
 e	gui::TabPanel::selected	gui-widgets.man	gui::TabPanel::selected	library	The page seen (-1: none)

@@ -19,6 +19,10 @@
 //     TooLong: the buffer (or the fds' array) is too small: the sizes it needs are written, and the
 //     message stays for the next call. A waiting receiver gets the message the moment it's sent.
 //   - Messages still queued when their end goes are dropped, and the fds they carried closed.
+//   - ChannelPeer(fd, out) -> 0: who has the other end (kernel 0.17.0): the pid, real uid and
+//     effective uid of the process that connected (for a listener's end), or that listened (for a
+//     connecting end), or that made the pair, as they were then. So a server knows a client's ids
+//     (Blaze: only a root program's password prompt), and a client the server's.
 //
 // Poll(entries, count, timeout) -> how many entries are ready (0: the time ran out): each entry an
 // fd and what it waits for (POLL_READABLE, POLL_WRITABLE), and what it got. Readable: a channel's
@@ -76,6 +80,15 @@ namespace ipc {
 		var last: u32;						// ... and the newest (NONE: none)
 		var count: u32;
 		var waiter: proc::Thread*;			// blocked in ChannelReceive on it (null: none)
+		var pid: u32;						// who it was made for (ChannelPeer tells the other end)
+		var uid: u32;
+		var euid: u32;
+	};
+	// ChannelPeer's answer.
+	struct PeerInfo {
+		var pid: u32;
+		var uid: u32;
+		var euid: u32;
 	};
 	struct Channel {
 		var used: bool;
@@ -87,6 +100,9 @@ namespace ipc {
 		var backlog: u32[BACKLOG];			// channels whose end 0 waits to be accepted (end 1 is the client's)
 		var count: u32;
 		var waiter: proc::Thread*;			// blocked in ChannelAccept (null: none)
+		var pid: u32;						// who listens (the accepted ends': ChannelPeer)
+		var uid: u32;
+		var euid: u32;
 	};
 
 	var g_messages: Message[MAX_MESSAGES];
@@ -229,6 +245,29 @@ namespace ipc {
 		return std::SystemErrors.TooMany;
 	}
 
+	// An end made for p (its ids, for ChannelPeer).
+	sub own_end(var e: End*, var p: proc::Process*) {
+		e->pid = p->pid;
+		e->uid = p->ruid;
+		e->euid = p->access.uid;
+	}
+
+	// ChannelPeer(fd, out: PeerInfo*) -> 0: the ids of who has the other end of the channel.
+	sub sys_channel_peer(var fd: u32, var out: u32) -> i32 {
+		var p: proc::Process* = proc::g_current;
+		var h: i32 = channel_handle(p, fd);
+		if (h < 0)
+			return h;
+		if (not proc::user_writable(&p->as, out, sizeof(PeerInfo)))
+			return std::SystemErrors.BadAddress;
+		var peer: End* = peer_of(cast<u32>(h));
+		var info: PeerInfo* = cast<PeerInfo*>(out);
+		info->pid = peer->pid;
+		info->uid = peer->uid;
+		info->euid = peer->euid;
+		return std::Ok;
+	}
+
 	// An end's last fd closed: what was queued for it dropped; the channel is free once both ends are.
 	sub close_end(var handle: u32) {
 		var e: End* = end_of(handle);
@@ -305,6 +344,8 @@ namespace ipc {
 			close_end(cast<u32>(number) * 2 + 1);
 			return std::SystemErrors.TooMany;
 		}
+		own_end(&channel_of(cast<u32>(number) * 2)->ends[0], p);
+		own_end(&channel_of(cast<u32>(number) * 2)->ends[1], p);
 		*cast<u32*>(out) = cast<u32>(give_fd(p, a));
 		*cast<u32*>(out + 4) = cast<u32>(give_fd(p, b));
 		return std::Ok;
@@ -511,6 +552,9 @@ namespace ipc {
 			std::memcpy(&l->name[0], &buffer[0], NAME_MAX);
 			l->count = 0;
 			l->waiter = null;
+			l->pid = p->pid;
+			l->uid = p->ruid;
+			l->euid = p->access.uid;
 			f->handle = i;
 			return vfs::set_file(p, fd, f, vfs::FileKind.Device, vfs::Devices.Listener, std::fs::OpenMode.Read);
 		}
@@ -552,6 +596,11 @@ namespace ipc {
 			close_end(cast<u32>(number) * 2 + 1);
 			return std::SystemErrors.TooMany;
 		}
+		var c: Channel* = &g_channels[cast<u32>(number)];
+		own_end(&c->ends[1], p);
+		c->ends[0].pid = l->pid;
+		c->ends[0].uid = l->uid;
+		c->ends[0].euid = l->euid;
 		l->backlog[l->count] = cast<u32>(number);
 		l->count++;
 		if (l->waiter != null) {

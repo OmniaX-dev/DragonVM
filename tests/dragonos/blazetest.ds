@@ -260,6 +260,22 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	g_app.flush();
 	check(not wait_for(blaze::EventKinds.Error, 0, 800, e) and not wait_for(blaze::EventKinds.DragDone, c.id(), 300, e), "DragStatus and DropDone without a drag: ignored");
 	c.destroy();
+
+	// The password prompt (blaze 0.6.0, kernel 0.17.0): the channel's peer is blaze, this user's; a
+	// program that isn't root's may not ask
+	check(g_app.has(blaze::Features.Password), "Welcome: the Password feature");
+	var peer: std::ipc::PeerInfo;
+	check(std::ipc::peer(g_app.fd(), peer) == std::Ok and peer.uid == std::users::uid() and peer.euid == std::users::euid() and peer.pid > 0, "std::ipc::peer: blaze, started by this user");
+	var not_channel: std::ipc::PeerInfo;
+	check(std::ipc::peer(1, not_channel) == std::FileErrors.NotSupported, "std::ipc::peer: not a channel, NotSupported");
+	var prompt: blaze::PasswordPrompt;
+	check(prompt.open() == std::Ok and prompt.opened(), "PasswordPrompt::open: this user's blaze");
+	var pw: std::String;
+	var user: std::String = "test";
+	var root: std::String = "root";
+	var what: std::String = "id";
+	check(prompt.ask(user, root, what, false, pw) == std::ProcessErrors.NotPermitted and pw.empty(), "PasswordPrompt::ask from a program that isn't root's: NotPermitted, nothing shown");
+	prompt.close();
 	forget_events();
 
 	// Launch: blaze starts a program as its own child (libblaze 0.2.2), in the folder asked for

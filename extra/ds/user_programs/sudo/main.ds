@@ -6,6 +6,7 @@
 //     sudo -u dragon id        as dragon
 //     sudo -s                  root's shell
 //     sudo -S whoami           the password from stdin's first line (echo "..." | sudo -S ...: a script)
+//     sudo -A mount ...        the password from Blaze's prompt (a program without a terminal: Unicorn)
 //     sudo -k                  the password is asked again next time
 //
 // After a right password it isn't asked again for 5 minutes (until the machine starts again, or sudo -k):
@@ -13,6 +14,7 @@
 // "group <name>", and nopasswd after it (std::users::may_sudo). The command keeps the working directory
 // and the environment, but HOME, USER, LOGNAME and SHELL are the other user's.
 #include(../common/session.ds)
+#include(../../libs/libblaze/src/password.ds)
 
 const STAMP_DIR: string = "/var/sudo";
 const STAMP_SECONDS: u32 = 300;
@@ -64,8 +66,9 @@ sub stamp(var uid: u32) {
 }
 
 sub usage() -> i32 {
-	std::err.println("Usage: sudo [-u <user>] [-S] <command> [arguments ...]   a command as root, or as that user");
-	std::err.println("       sudo [-u <user>] -s                              their shell");
+	std::err.println("Usage: sudo [-u <user>] [-S | -A] <command> [arguments ...]   a command as root, or as that user");
+	std::err.println("       sudo [-u <user>] -s                                   their shell");
+	std::err.println("       -S: the password from stdin; -A: from Blaze's prompt");
 	std::err.println("       sudo -k                                          the password is asked again next time");
 	return 2;
 }
@@ -73,6 +76,7 @@ sub usage() -> i32 {
 sub main(var argc: u32, var argv: u8**) -> i32 {
 	var target_name: std::String("root");
 	var from_stdin: bool = false;
+	var from_blaze: bool = false;
 	var shell: bool = false;
 	var i: u32 = 0;
 	while (i < argc) {
@@ -83,6 +87,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 		}
 		else if (arg == "-S")
 			from_stdin = true;
+		else if (arg == "-A")
+			from_blaze = true;
 		else if (arg == "-s")
 			shell = true;
 		else if (arg == "-k") {
@@ -122,6 +128,38 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	if (not std::users::may_sudo(me.name, nopasswd)) {
 		var text: std::String(me.name);
 		return fail(text.add(" may not use sudo (/etc/sudoers)"));
+	}
+	if (not nopasswd and not fresh(ids.uid) and from_blaze) {
+		// Blaze's prompt: the command shown as it will run.
+		var prompt: blaze::PasswordPrompt;
+		var r: i32 = prompt.open();
+		if (r == std::FsErrors.NotFound)
+			return fail(std::String.new("no Blaze runs to ask for the password (-A)"));
+		if (r != std::Ok)
+			return fail(std::String.new(std::error_name(r)));
+		var command: std::String;
+		if (shell)
+			command = "a shell";
+		for (var k: u32 = i; k < argc; k++) {
+			if (not command.empty())
+				command.add(" ");
+			command.add(cast<string>(argv[k]));
+		}
+		var right: bool = false;
+		for (var t: u32 = 0; t < TRIES and not right; t++) {
+			var password: std::String;
+			r = prompt.ask(me.name, target.name, command, t > 0, password);
+			if (r == blaze::PasswordCancelled)
+				return fail("cancelled");
+			if (r != std::Ok)
+				return fail(std::String.new(std::error_name(r)));
+			right = std::users::check_password(me.name, password) == std::Ok;
+			if (not right)
+				std::sleep(1000);
+		}
+		if (not right)
+			return fail("no right password");
+		stamp(ids.uid);
 	}
 	if (not nopasswd and not fresh(ids.uid)) {
 		var prompt: std::String("[sudo] password for ");

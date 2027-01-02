@@ -21,5 +21,7 @@
 //
 //     protocol.ds     what the client and the compositor say (Message, Record, Reader: the compositor's too)
 //     client.ds       Connection, Window, Event
+//     password.ds     PasswordPrompt: Blaze asks for a password (for sudo -A; only libstd)
 #include(protocol.ds)
 #include(client.ds)
+#include(password.ds)

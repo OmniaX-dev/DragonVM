@@ -102,6 +102,7 @@ namespace std {
 		ChannelSend = 0x0D04,
 		ChannelReceive = 0x0D05,
 		Poll = 0x0D06,
+		ChannelPeer = 0x0D07,
 
 		ConsoleCreate = 0x0E00,
 		ConsoleResize = 0x0E01,

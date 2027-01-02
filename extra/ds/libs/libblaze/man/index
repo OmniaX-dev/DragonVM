@@ -1,3 +1,11 @@
+p	blaze-password	blaze-password.man		library	Blaze's password prompt for root programs: blaze::PasswordPrompt (sudo -A)
+e	blaze::PasswordPrompt	blaze-password.man	blaze::PasswordPrompt	library	The connection to Blaze's prompt
+e	blaze::PasswordPrompt::open	blaze-password.man	blaze::PasswordPrompt::open	library	To Blaze
+e	blaze::PasswordPrompt::ask	blaze-password.man	blaze::PasswordPrompt::ask	library	A password from the prompt
+e	blaze::PasswordPrompt::close	blaze-password.man	blaze::PasswordPrompt::close	library	The connection closed
+e	blaze::PasswordPrompt::opened	blaze-password.man	blaze::PasswordPrompt::opened	library	Whether it's connected
+e	blaze::PasswordCancelled	blaze-password.man	blaze::PasswordCancelled	library	ask's answer when the prompt was cancelled
+h	What it is	blaze-password.man	what-it-is	library	Blaze's password prompt for root programs: blaze::PasswordPrompt (sudo -A)
 p	blaze-protocol	blaze-protocol.man		library	What a Blaze client and the compositor say: requests, events, the records of a channel message
 a	blaze-records	blaze-protocol.man		library	What a Blaze client and the compositor say: requests, events, the records of a channel message
 e	blaze::Requests	blaze-protocol.man	blaze::Requests	library	From a client to the compositor
@@ -19,6 +27,9 @@ e	blaze::MaxItemText	blaze-protocol.man	blaze::MaxItemText	library	A title bar i
 e	blaze::MaxSearchText	blaze-protocol.man	blaze::MaxSearchText	library	The search box's text, 63 bytes at most
 e	blaze::MaxDragText	blaze-protocol.man	blaze::MaxDragText	library	A drag's item, 255 bytes at most
 e	blaze::MaxDragItems	blaze-protocol.man	blaze::MaxDragItems	library	A drag's items, 256 at most
+e	blaze::MaxPromptText	blaze-protocol.man	blaze::MaxPromptText	library	AskPassword's command, 255 bytes at most
+e	blaze::MaxPassword	blaze-protocol.man	blaze::MaxPassword	library	A password typed in the prompt, 127 bytes at most
+e	blaze::PasswordFlags	blaze-protocol.man	blaze::PasswordFlags	library	AskPassword's flags
 e	blaze::Features	blaze-protocol.man	blaze::Features	library	What a compositor can do besides version 2's requests
 e	blaze::DragActions	blaze-protocol.man	blaze::DragActions	library	What can be done with what is dragged
 e	blaze::DragKinds	blaze-protocol.man	blaze::DragKinds	library	What is dragged

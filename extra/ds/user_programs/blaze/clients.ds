@@ -21,6 +21,9 @@ sub accept_clients() {
 		}
 		c->fd = fd;
 		c->number = g_next_client++;
+		var peer: std::ipc::PeerInfo;
+		if (std::ipc::peer(fd, peer) == std::Ok)
+			c->euid = peer.euid;
 		g_clients.push(std::Ptr<Client>.new(c.release()));
 	}
 }
@@ -67,7 +70,7 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 		// (then the theme's name: libgui draws with it; and what this blaze can do: Features; older
 		// clients read only the first three)
 		c.out.begin(blaze::Events.Welcome).word(blaze::ProtocolVersion).word(cast<u32>(g_width)).word(cast<u32>(g_height)).text(g_theme_name)
-			.word(blaze::Features.Popups | blaze::Features.Dialogs | blaze::Features.TitleItems | blaze::Features.DragDrop).end();
+			.word(blaze::Features.Popups | blaze::Features.Dialogs | blaze::Features.TitleItems | blaze::Features.DragDrop | blaze::Features.Password).end();
 		if (rec.word(0) != blaze::ProtocolVersion)
 			return;					// (it closes: another version)
 		c.pid = rec.signed(1);
@@ -81,6 +84,10 @@ sub request(var c: ref Client, var rec: const ref blaze::Record) {
 	var id: u32 = rec.word(0);
 	if (kind == blaze::Requests.Launch) {
 		launch_request(c, rec);
+		return;
+	}
+	if (kind == blaze::Requests.AskPassword) {
+		prompt_request(c, rec);
 		return;
 	}
 	if (kind == blaze::Requests.CreateWindow) {
@@ -389,6 +396,7 @@ sub drop_client(var k: u32) {
 	}
 	if (g_popup == POP_MENU and g_pop_client == number)
 		close_popup();
+	prompt_forget(number);
 	g_clients.erase(k);
 	mark_bar();
 	mark_dock();

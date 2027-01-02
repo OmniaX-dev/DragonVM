@@ -2,9 +2,10 @@
 // search box that finds a tab), then tabs: Buttons (buttons, check boxes, radio buttons, a button's
 // menu), Values (sliders, progress bars, a ComboBox, a list that scrolls), Text (text edits, their
 // context menu), Canvas (drawn by the program, the mouse on it, its context menu), Images (icons,
-// fitted), Dialogs (message boxes, a line to type, a dialog of its own, modal or not), Files (the disk's
-// folders in a tree beside their files in columns or icons, a splitter between; files dragged to a
-// folder, or out to another window) and Notes (a TextArea; snippets dragged into it, its text dragged
+// fitted), Dialogs (message boxes, a line to type, a dialog of its own, modal or not), Files (places in a
+// sidebar and the disk's folders in a tree beside their files in details, columns or icons, a path bar
+// above, a splitter between; opened by a click or two, marks on the items or not; files dragged to a
+// folder, a path bar's folder or a pinned place, folders pinned by dropping them, or out to another window) and Notes (a TextArea; snippets dragged into it, its text dragged
 // out). A status bar at the bottom. It draws with
 // Blaze's theme and follows it; "Own theme" puts the demo's theme file on top
 // (/share/guidemo/demo.theme). Tooltips say what the buttons do.
@@ -88,9 +89,14 @@ struct Demo {
 	var tree: gui::TreeView* = null;
 	var details: gui::DetailsList* = null;
 	var icons: gui::ListView* = null;
+	var columns: gui::ListView* = null;
+	var places: gui::Sidebar* = null;
+	var path_bar: gui::PathBar* = null;
 	var details_button: gui::Button* = null;
+	var columns_button: gui::Button* = null;
 	var icons_button: gui::Button* = null;
-	var folder_label: gui::Label* = null;
+	var single_click: gui::CheckBox* = null;
+	var marks: gui::CheckBox* = null;
 	var folder: std::String;
 	var entries: std::Vector<FileEntry>;
 	// Notes
@@ -770,6 +776,7 @@ sub show_entries(var d: ref Demo) {
 	}
 	d.details->clear();
 	d.icons->clear();
+	d.columns->clear();
 	for (var k: u32 = 0; k < order.size(); k++) {
 		ref e = d.entries[order[k]];
 		var icon: std::String = icon_of(e);
@@ -786,16 +793,24 @@ sub show_entries(var d: ref Demo) {
 		cell.path = e.path;
 		cell.data = order[k];
 		cell.dim = row.dim;
+		ref line = d.columns->add_item(e.name, icon);
+		line.path = e.path;
+		line.data = order[k];
+		line.dim = row.dim;
 	}
 	d.details->items_changed();
 	d.icons->items_changed();
+	d.columns->items_changed();
 	var s: std::String;
 	s.add(d.entries.size()).add(d.entries.size() == 1 ? " item" : " items");
 	set_info(d, s);
 }
-sub show_folder(var d: ref Demo, var folder: const ref std::String) {
+// (path may be an entry's, or an item's: copied first, the entries and the lists are made again)
+sub show_folder(var d: ref Demo, var path: const ref std::String) {
+	var folder: std::String = path;
 	d.folder = folder;
-	d.folder_label->set_text(folder);
+	d.path_bar->set_path(folder);
+	d.places->select_path(folder);
 	d.entries.clear();
 	var list: std::Vector<std::fs::DirEntry>;
 	var r: i32 = std::fs::list_dir(folder, list);
@@ -814,6 +829,7 @@ sub show_folder(var d: ref Demo, var folder: const ref std::String) {
 	}
 	d.details->set_empty_text(s);
 	d.icons->set_empty_text(s);
+	d.columns->set_empty_text(s);
 	show_entries(d);
 }
 sub folder_chosen(var d: ref Demo) {
@@ -846,6 +862,112 @@ sub file_activated(var d: ref Demo, var list: ref gui::ItemView) {
 }
 sub details_activated(var d: ref Demo) { file_activated(d, *d.details); }
 sub icons_activated(var d: ref Demo) { file_activated(d, *d.icons); }
+sub columns_activated(var d: ref Demo) { file_activated(d, *d.columns); }
+// A middle click: a file manager opens a tab (the demo says so).
+sub file_middle(var d: ref Demo, var list: ref gui::ItemView) {
+	var i: i32 = list.middle_index();
+	if (i < 0)
+		return;
+	var s: std::String = "Would open ";
+	s.add(list.item(cast<u32>(i)).text).add(" in a new tab (a middle click)");
+	set_status(d, s);
+}
+sub details_middle(var d: ref Demo) { file_middle(d, *d.details); }
+sub icons_middle(var d: ref Demo) { file_middle(d, *d.icons); }
+sub columns_middle(var d: ref Demo) { file_middle(d, *d.columns); }
+// Where the path bar's button, or what was typed in it, goes.
+sub path_navigate(var d: ref Demo) {
+	var path: std::String = d.path_bar->target_path();
+	if (not std::fs::is_dir(path)) {
+		var s: std::String = "No such folder: ";
+		s.add(path);
+		set_status(d, s);
+		return;
+	}
+	show_folder(d, path);
+}
+sub path_middle(var d: ref Demo) {
+	var s: std::String = "Would open ";
+	s.add(d.path_bar->target_path()).add(" in a new tab (a middle click)");
+	set_status(d, s);
+}
+sub path_dropped(var d: ref Demo) { dropped_files(d, d.path_bar->drop_data(), d.path_bar->drop_action(), d.path_bar->drop_path()); }
+// A place chosen in the sidebar.
+sub place_chosen(var d: ref Demo) {
+	var i: i32 = d.places->current();
+	if (i >= 0 and d.places->item(cast<u32>(i)).path != d.folder)
+		show_folder(d, d.places->item(cast<u32>(i)).path);
+}
+sub place_middle(var d: ref Demo) {
+	var i: i32 = d.places->middle_index();
+	if (i < 0)
+		return;
+	var s: std::String = "Would open ";
+	s.add(d.places->item(cast<u32>(i)).text).add(" in a new tab (a middle click)");
+	set_status(d, s);
+}
+sub place_action(var d: ref Demo) {
+	var i: i32 = d.places->action_index();
+	if (i < 0)
+		return;
+	var s: std::String = "Would eject ";
+	s.add(d.places->item(cast<u32>(i)).text);
+	set_status(d, s);
+}
+// Dropped on the sidebar: on a place (files to it), or between the pinned ones (folders pinned; the
+// pinned ones moved: reordered).
+sub place_dropped(var d: ref Demo) {
+	var at: i32 = d.places->drop_index();
+	if (d.places->drop_on_item()) {
+		dropped_files(d, d.places->drop_data(), d.places->drop_action(), d.places->item(cast<u32>(at)).path);
+		return;
+	}
+	ref data = d.places->drop_data();
+	if (d.places->drop_from_self()) {
+		var from: i32 = d.places->current();
+		if (from < 0 or from == at or from + 1 == at)
+			return;
+		var name: std::String = d.places->item(cast<u32>(from)).text;
+		var icon: std::String = d.places->item(cast<u32>(from)).icon;
+		var path: std::String = d.places->item(cast<u32>(from)).path;
+		d.places->remove_item(cast<u32>(from));
+		if (from < at)
+			at--;
+		d.places->insert_place(cast<u32>(at), name, icon, path).takes_drops = true;
+		d.places->items_changed();
+		d.places->select_path(d.folder);
+		return;
+	}
+	var pinned: u32 = 0;
+	for (var i: u32 = 0; i < data.files.size(); i++) {
+		if (not std::fs::is_dir(data.files[i]))
+			continue;					// (folders only)
+		var name: std::String = data.files[i].new_substr(cast<u32>(data.files[i].lastIndexOf('/') + 1));
+		if (name.empty())
+			name = "/";
+		d.places->insert_place(cast<u32>(at) + pinned, name, "folder", data.files[i]).takes_drops = true;
+		pinned++;
+	}
+	d.places->items_changed();
+	d.places->select_path(d.folder);
+	var s: std::String;
+	if (pinned == 0)
+		s = "Only folders can be pinned";
+	else
+		s.add("Pinned ").add(pinned).add(pinned == 1 ? " folder" : " folders");
+	set_status(d, s);
+}
+sub click_changed(var d: ref Demo) {
+	var single: bool = d.single_click->is_checked();
+	var marks: bool = d.marks->is_checked();
+	d.details->set_single_click(single);
+	d.icons->set_single_click(single);
+	d.columns->set_single_click(single);
+	d.details->set_select_marks(marks);
+	d.icons->set_select_marks(marks);
+	d.columns->set_select_marks(marks);
+	d.marks->set_enabled(single);
+}
 sub files_selected(var d: ref Demo, var list: ref gui::ItemView) {
 	var n: u32 = list.selected_count();
 	var s: std::String;
@@ -869,15 +991,28 @@ sub files_selected(var d: ref Demo, var list: ref gui::ItemView) {
 }
 sub details_selected(var d: ref Demo) { files_selected(d, *d.details); }
 sub icons_selected(var d: ref Demo) { files_selected(d, *d.icons); }
+sub columns_selected(var d: ref Demo) { files_selected(d, *d.columns); }
 sub files_sorted(var d: ref Demo) { show_entries(d); }
-sub set_files_mode(var d: ref Demo, var icons: bool) {
-	d.details->set_visible(not icons);
-	d.icons->set_visible(icons);
-	d.details_button->set_checked(not icons);
-	d.icons_button->set_checked(icons);
+// 0: details, 1: columns, 2: icons
+sub set_files_mode(var d: ref Demo, var mode: i32) {
+	d.details->set_visible(mode == 0);
+	d.columns->set_visible(mode == 1);
+	d.icons->set_visible(mode == 2);
+	d.details_button->set_checked(mode == 0);
+	d.columns_button->set_checked(mode == 1);
+	d.icons_button->set_checked(mode == 2);
 }
-sub details_mode(var d: ref Demo) { set_files_mode(d, false); }
-sub icons_mode(var d: ref Demo) { set_files_mode(d, true); }
+sub details_mode(var d: ref Demo) { set_files_mode(d, 0); }
+sub columns_mode(var d: ref Demo) { set_files_mode(d, 1); }
+sub icons_mode(var d: ref Demo) { set_files_mode(d, 2); }
+// The list shown.
+sub files_list(var d: ref Demo) -> gui::ItemView* {
+	if (d.icons->is_visible())
+		return d.icons;
+	if (d.columns->is_visible())
+		return d.columns;
+	return d.details;
+}
 // What a drop would do, said (the demo changes no files).
 sub dropped_files(var d: ref Demo, var data: const ref gui::DragData, var action: u32, var where: const ref std::String) {
 	var s: std::String = action == gui::DragActions.Move ? "Would move " : "Would copy ";
@@ -905,27 +1040,86 @@ sub list_dropped(var d: ref Demo, var list: ref gui::ItemView) {
 }
 sub details_dropped(var d: ref Demo) { list_dropped(d, *d.details); }
 sub icons_dropped(var d: ref Demo) { list_dropped(d, *d.icons); }
+sub columns_dropped(var d: ref Demo) { list_dropped(d, *d.columns); }
+// A list's options, the same for the three.
+sub list_options(var d: ref Demo, var list: ref gui::ItemView) {
+	list.set_selection_mode(gui::SelectionModes.Multiple);
+	list.set_drag_enabled(true);
+	list.set_drop_kinds(gui::DragKinds.Files);
+	list.set_drop_on_items(true);
+	list.set_single_click(true);
+}
+sub add_place(var d: ref Demo, var name: const ref std::String, var icon: const ref std::String, var path: const ref std::String) {
+	if (std::fs::is_dir(path))
+		d.places->add_place(name, icon, path).takes_drops = true;
+}
 
 sub files_page(var d: ref Demo, var page: ref gui::Box) {
 	page.set_padding(gui::theme().padding);
 	ref bar = page.add(std::new<gui::Box>(gui::Direction.Row));
 	var s: std::String = "Details";
-	d.details_button = &bar.add(std::new<gui::Button>(s, "view-list"));
+	var none: std::String;
+	d.details_button = &bar.add(std::new<gui::Button>(none, "view-list-details"));
+	d.details_button->set_tooltip(s);
 	d.details_button->set_checkable(true);
 	d.details_button->on_activate(d, details_mode);
+	s = "List";
+	d.columns_button = &bar.add(std::new<gui::Button>(none, "view-list"));
+	d.columns_button->set_tooltip(s);
+	d.columns_button->set_checkable(true);
+	d.columns_button->on_activate(d, columns_mode);
 	s = "Icons";
-	d.icons_button = &bar.add(std::new<gui::Button>(s, "view-grid"));
+	d.icons_button = &bar.add(std::new<gui::Button>(none, "view-grid"));
+	d.icons_button->set_tooltip(s);
 	d.icons_button->set_checkable(true);
 	d.icons_button->on_activate(d, icons_mode);
-	s = "/";
-	d.folder_label = &bar.add(std::new<gui::Label>(s));
-	d.folder_label->set_dim(true);
-	d.folder_label->set_width(gui::part(1));
+	d.path_bar = &bar.add(std::new<gui::PathBar>());
+	d.path_bar->on_navigate(d, path_navigate);
+	d.path_bar->on_middle_click(d, path_middle);
+	d.path_bar->set_drop_kinds(gui::DragKinds.Files);
+	d.path_bar->on_drop(d, path_dropped);
+	s = "One click";
+	d.single_click = &bar.add(std::new<gui::CheckBox>(s, true));
+	d.single_click->set_tooltip("Items open with one click (else two)");
+	d.single_click->on_activate(d, click_changed);
+	s = "Marks";
+	d.marks = &bar.add(std::new<gui::CheckBox>(s));
+	d.marks->set_tooltip("A mark on the item under the mouse chooses it without opening it");
+	d.marks->on_activate(d, click_changed);
 
 	ref split = page.add(std::new<gui::Splitter>(gui::Orientation.Horizontal));
 	split.set_position(170);
 	split.set_min_sizes(90, 160);
-	d.tree = &split.set_first(std::new<gui::TreeView>());
+	ref left = split.set_first(std::new<gui::Box>(gui::Direction.Column));
+	left.set_spacing(0);
+	d.places = &left.add(std::new<gui::Sidebar>());
+	d.places->set_height(gui::fixed(gui::theme().row_height * 9));
+	s = "Pinned";
+	d.places->add_section(s).takes_drops = true;
+	var home: std::String;
+	if (not std::env::get("HOME", home) or home.empty())
+		home = "/";
+	s = "Home";
+	add_place(d, s, "user-home", home);
+	s = "Desktop";
+	add_place(d, s, "user-desktop", child_path(home, "Desktop"));
+	s = "Documents";
+	add_place(d, s, "folder-documents", child_path(home, "Documents"));
+	s = "Programs";
+	add_place(d, s, "folder", "/bin");
+	s = "Devices";
+	d.places->add_section(s);
+	s = "System";
+	d.places->add_place(s, "drive-harddisk", "/");
+	s = "Host";
+	if (std::fs::is_dir("/mnt/host"))
+		d.places->add_place(s, "folder-remote", "/mnt/host").action = "media-eject";
+	d.places->items_changed();
+	d.places->on_activate(d, place_chosen);
+	d.places->on_middle_click(d, place_middle);
+	d.places->on_action(d, place_action);
+	d.places->on_drop(d, place_dropped);
+	d.tree = &left.add(std::new<gui::TreeView>());
 	s = "Computer";
 	ref top = d.tree->root().add(s, "computer");
 	top.path = "/";
@@ -944,24 +1138,27 @@ sub files_page(var d: ref Demo, var page: ref gui::Box) {
 	d.details->add_column(s, 90, gui::Align.End);
 	s = "Type";
 	d.details->add_column(s, 80);
-	d.details->set_selection_mode(gui::SelectionModes.Multiple);
+	list_options(d, *d.details);
 	d.details->on_sort(d, files_sorted);
 	d.details->on_activate(d, details_activated);
 	d.details->on_change(d, details_selected);
-	d.details->set_drag_enabled(true);
-	d.details->set_drop_kinds(gui::DragKinds.Files);
-	d.details->set_drop_on_items(true);
 	d.details->on_drop(d, details_dropped);
+	d.details->on_middle_click(d, details_middle);
+	d.columns = &right.add(std::new<gui::ListView>());
+	d.columns->set_mode(gui::ListModes.Columns);
+	list_options(d, *d.columns);
+	d.columns->on_activate(d, columns_activated);
+	d.columns->on_change(d, columns_selected);
+	d.columns->on_drop(d, columns_dropped);
+	d.columns->on_middle_click(d, columns_middle);
 	d.icons = &right.add(std::new<gui::ListView>());
 	d.icons->set_mode(gui::ListModes.Icons);
-	d.icons->set_selection_mode(gui::SelectionModes.Multiple);
+	list_options(d, *d.icons);
 	d.icons->on_activate(d, icons_activated);
 	d.icons->on_change(d, icons_selected);
-	d.icons->set_drag_enabled(true);
-	d.icons->set_drop_kinds(gui::DragKinds.Files);
-	d.icons->set_drop_on_items(true);
 	d.icons->on_drop(d, icons_dropped);
-	set_files_mode(d, false);
+	d.icons->on_middle_click(d, icons_middle);
+	set_files_mode(d, 0);
 	d.tree->expand(top, true);
 	d.tree->select(&top);
 	s = "/";
@@ -1096,10 +1293,7 @@ sub tab_changed(var d: ref Demo) {
 	// (the second field: the files' selection, the caret's line; empty elsewhere)
 	var none: std::String;
 	if (title == "Files")
-		if (d.icons->is_visible())
-			files_selected(d, *d.icons);
-		else
-			files_selected(d, *d.details);
+		files_selected(d, *files_list(d));
 	else if (title == "Notes")
 		notes_changed(d);
 	else

@@ -1,0 +1,272 @@
+// The password prompt (AskPassword: sudo -A): over everything, the screen dimmed, the keys and the
+// mouse its own until the password is typed (Enter, Authenticate) or the prompt cancelled (Esc,
+// Cancel). Only a root program may ask (its channel's peer euid: Client.euid), so no other program
+// can show one to catch a password; what is typed goes only to it. Several at once: one after the
+// other. The asking program gone: its prompt too.
+const PROMPT_W: i32 = 420;
+const PROMPT_PAD: i32 = 22;
+const PROMPT_FIELD: i32 = 32;
+const PROMPT_BUTTON_H: i32 = 30;
+const PROMPT_BUTTON_W: i32 = 112;
+const PROMPT_DIM: u32 = 0x80000000;
+
+struct PromptRequest {
+	var client: u32 = 0;				// Client.number
+	var id: u32 = 0;
+	var retry: bool = false;
+	var user: std::String;
+	var target: std::String;
+	var command: std::String;
+};
+
+var g_prompts: std::Vector<PromptRequest>;	// the first is shown
+var g_prompt_text: std::String;				// what's typed (never drawn: a dot for each byte)
+var g_prompt_hover: i32 = -1;				// 0 Cancel, 1 Authenticate
+var g_prompt_pressed: i32 = -1;
+
+inline sub prompt_open() -> bool { return not g_prompts.empty(); }
+
+sub prompt_request(var c: ref Client, var rec: const ref blaze::Record) {
+	var id: u32 = rec.word(0);
+	if (c.euid != std::users::Root) {
+		error(c, blaze::Requests.AskPassword, id, std::ProcessErrors.NotPermitted);
+		return;
+	}
+	var p: PromptRequest;
+	p.client = c.number;
+	p.id = id;
+	p.retry = (rec.word(1) & blaze::PasswordFlags.Retry) != 0;
+	var at: u32 = 2;
+	p.user = rec.text(at, blaze::MaxAppName);
+	at = rec.after_text(at);
+	p.target = rec.text(at, blaze::MaxAppName);
+	at = rec.after_text(at);
+	p.command = rec.text(at, blaze::MaxPromptText);
+	// The same program asking again (a wrong password): in its place, the text cleared.
+	for (var i: u32 = 0; i < g_prompts.size(); i++) {
+		if (g_prompts[i].client == c.number) {
+			g_prompts[i] = p;
+			if (i == 0)
+				prompt_reset();
+			return;
+		}
+	}
+	g_prompts.push(p);
+	if (g_prompts.size() == 1)
+		prompt_begin();
+}
+
+// The first one shown: what was going on (a menu, a drag, a button held) let go.
+sub prompt_begin() {
+	close_popup();
+	if (dragging_items())
+		dnd_cancel();
+	g_grab = 0;
+	g_drag = DRAG_NONE;
+	prompt_reset();
+}
+sub prompt_reset() {
+	prompt_clear_text();
+	g_prompt_hover = -1;
+	g_prompt_pressed = -1;
+	damage_all();
+}
+sub prompt_clear_text() {
+	// (the bytes overwritten, not only forgotten)
+	var bytes: u8* = g_prompt_text.data();
+	for (var i: u32 = 0; i < g_prompt_text.len(); i++)
+		bytes[i] = ' ';
+	g_prompt_text.clear();
+}
+
+// The answer to the shown one, which goes; the next is shown.
+sub prompt_answer(var answered: bool) {
+	if (g_prompts.empty())
+		return;
+	var p: ref PromptRequest = g_prompts[0];
+	var c: Client* = client_of(p.client);
+	if (c != null) {
+		if (not answered)
+			prompt_clear_text();
+		if (c->out.room(6 + blaze::MaxPassword / 4))
+			c->out.begin(blaze::Events.Password).word(p.id).word(answered ? 1 : 0).text(g_prompt_text, blaze::MaxPassword).end();
+		var r: i32 = c->out.send(c->fd);			// (now: not kept with the others' events)
+		if (r < 0 and r != std::SystemErrors.WouldBlock)
+			c->alive = false;
+	}
+	prompt_clear_text();
+	g_prompts.erase(0);
+	if (not g_prompts.empty())
+		prompt_begin();
+	else {
+		damage_all();
+		g_layout_changed = true;
+	}
+}
+
+// A client gone: its prompts too.
+sub prompt_forget(var client: u32) {
+	var i: u32 = 0;
+	while (i < g_prompts.size()) {
+		if (g_prompts[i].client != client) {
+			i++;
+			continue;
+		}
+		g_prompts.erase(i);
+		if (i == 0) {
+			if (g_prompts.empty()) {
+				prompt_clear_text();
+				damage_all();
+			}
+			else
+				prompt_begin();
+		}
+	}
+}
+
+sub prompt_rect() -> Rect {
+	var h: i32 = PROMPT_PAD + 28 + 10 + 2 * cast<i32>(g_font.line_height()) + 16 + cast<i32>(g_font.line_height()) + 6 + PROMPT_FIELD + 8
+		+ cast<i32>(g_font.line_height()) + 12 + PROMPT_BUTTON_H + PROMPT_PAD;
+	var w: i32 = imin(PROMPT_W, g_width - 20);
+	return rect((g_width - w) / 2, imax(g_theme.bar_height + 10, (g_height - h) * 2 / 5), w, h);
+}
+sub prompt_field_rect(var r: const ref Rect) -> Rect {
+	var y: i32 = r.y + PROMPT_PAD + 28 + 10 + 2 * cast<i32>(g_font.line_height()) + 16 + cast<i32>(g_font.line_height()) + 6;
+	return rect(r.x + PROMPT_PAD, y, r.w - 2 * PROMPT_PAD, PROMPT_FIELD);
+}
+// Cancel (0) and Authenticate (1).
+sub prompt_button_rect(var r: const ref Rect, var b: i32) -> Rect {
+	var y: i32 = r.y + r.h - PROMPT_PAD - PROMPT_BUTTON_H;
+	var x: i32 = r.x + r.w - PROMPT_PAD - (2 - b) * PROMPT_BUTTON_W - (1 - b) * 10;
+	return rect(x, y, PROMPT_BUTTON_W, PROMPT_BUTTON_H);
+}
+sub prompt_button_at(var x: i32, var y: i32) -> i32 {
+	var r: Rect = prompt_rect();
+	for (var b: i32 = 0; b < 2; b++)
+		if (inside(prompt_button_rect(r, b), x, y))
+			return b;
+	return -1;
+}
+
+sub prompt_key(var e: const ref std::InputEvent) {
+	if (e.kind == std::InputKinds.Text) {
+		if (e.code >= 32 and e.code < 256 and e.code != 127 and g_prompt_text.len() < blaze::MaxPassword and not e.has(std::KeyModifiers.Ctrl | std::KeyModifiers.Alt)) {
+			g_prompt_text.addChar(cast<u8>(e.code));
+			damage(prompt_rect());
+		}
+		return;
+	}
+	if (e.kind != std::InputKinds.KeyPressed)
+		return;
+	var code: u32 = e.code;
+	if (code == std::data::KeyCodes.Escape)
+		prompt_answer(false);
+	else if (code == std::data::KeyCodes.Return or code == std::data::KeyCodes.KeyPadEnter)
+		prompt_answer(true);
+	else if (code == std::data::KeyCodes.Backspace and g_prompt_text.len() > 0) {
+		if (e.has(std::KeyModifiers.Ctrl))
+			prompt_clear_text();
+		else {
+			g_prompt_text.data()[g_prompt_text.len() - 1] = ' ';
+			g_prompt_text.substr(0, cast<i32>(g_prompt_text.len()) - 1);
+		}
+		damage(prompt_rect());
+	}
+}
+
+sub prompt_mouse(var e: const ref std::InputEvent) {
+	var b: i32 = prompt_button_at(g_pointer_x, g_pointer_y);
+	if (b != g_prompt_hover) {
+		g_prompt_hover = b;
+		damage(prompt_rect());
+	}
+	if (e.kind == std::InputKinds.MousePressed and e.code == 1) {
+		g_prompt_pressed = b;
+		damage(prompt_rect());
+	}
+	else if (e.kind == std::InputKinds.MouseReleased and e.code == 1) {
+		var was: i32 = g_prompt_pressed;
+		g_prompt_pressed = -1;
+		damage(prompt_rect());
+		if (was >= 0 and was == b)
+			prompt_answer(b == 1);
+	}
+}
+
+sub lighter(var c: u32) -> u32 {
+	return (c & 0xFF000000) | ((((c >> 16) & 0xFF) + (255 - ((c >> 16) & 0xFF)) / 5) << 16) | ((((c >> 8) & 0xFF) + (255 - ((c >> 8) & 0xFF)) / 5) << 8) | ((c & 0xFF) + (255 - (c & 0xFF)) / 5);
+}
+// s cut to room pixels of font (with "..." at its end).
+sub prompt_fit(var font: const ref gfx::Font, var s: const ref std::String, var room: i32) -> std::String {
+	var out: std::String = s;
+	if (cast<i32>(font.width(out)) <= room)
+		return out;
+	var n: u32 = font.fit(out, cast<u32>(imax(room - cast<i32>(font.width("...")), 0)));
+	out.substr(0, cast<i32>(n));
+	out.add("...");
+	return out;
+}
+
+// The dimmed screen (of the pass) and the prompt.
+sub draw_prompt() {
+	g_painter.blend(true).fill_rect(g_pass.x, g_pass.y, g_pass.w, g_pass.h, PROMPT_DIM).blend(false);
+	var p: ref PromptRequest = g_prompts[0];
+	var r: Rect = prompt_rect();
+	if (not overlaps(panel_extent(r, 16), g_pass))
+		return;
+	panel(r, g_theme.menu_corner + 4, g_theme.menu_border, (g_theme.menu_color & 0xFFFFFF) | 0xFF000000, 16);
+	var x: i32 = r.x + PROMPT_PAD;
+	var room: i32 = r.w - 2 * PROMPT_PAD;
+	var y: i32 = r.y + PROMPT_PAD;
+	// The title, with a lock.
+	var lock: std::String("system-lock-screen");
+	var sym: const gfx::Surface* = gui::symbolic_icon(lock, 24, g_theme.accent);
+	var tx: i32 = x;
+	if (sym != null) {
+		g_painter.draw(*sym, x, y + 2, gfx::BlitMode.Alpha);
+		tx += 34;
+	}
+	var title: std::String("Authentication required");
+	g_painter.text(g_medium_bold, tx, y + (28 - cast<i32>(g_medium_bold.line_height())) / 2, title, g_theme.menu_text);
+	y += 28 + 10;
+	// What will run, and as whom.
+	var what: std::String("A program wants to run this as ");
+	what.add(p.target.c_str()).add(":");
+	g_painter.text(g_font, x, y, prompt_fit(g_font, what, room), g_theme.menu_dim_text);
+	y += cast<i32>(g_font.line_height());
+	g_painter.text(g_bold, x, y, prompt_fit(g_bold, p.command, room), g_theme.menu_text);
+	y += cast<i32>(g_font.line_height()) + 16;
+	// The field: a dot for each byte typed, and the caret.
+	var label: std::String("Password for ");
+	label.add(p.user.c_str());
+	g_painter.text(g_font, x, y, prompt_fit(g_font, label, room), g_theme.menu_text);
+	var f: Rect = prompt_field_rect(r);
+	g_painter.round_frame(f.x, f.y, f.w, f.h, 6, g_theme.accent, g_widgets.field, 2);
+	var dot: i32 = 8;
+	var step: i32 = 12;
+	var shown: i32 = imin(cast<i32>(g_prompt_text.len()), (f.w - 24) / step);
+	var dx: i32 = f.x + 12;
+	for (var i: i32 = 0; i < shown; i++)
+		g_painter.fill_ellipse(dx + i * step, f.y + (f.h - dot) / 2, dot, dot, g_theme.menu_text);
+	var caret: i32 = dx + shown * step + (shown > 0 ? 1 : 0);
+	g_painter.fill_rect(caret, f.y + 7, 2, f.h - 14, g_theme.accent);
+	y = f.y + f.h + 8;
+	// A wrong one before.
+	if (p.retry) {
+		var wrong: std::String("Wrong password. Try again.");
+		g_painter.text(g_font, x, y, wrong, g_widgets.error);
+	}
+	// The buttons.
+	for (var b: i32 = 0; b < 2; b++) {
+		var br: Rect = prompt_button_rect(r, b);
+		var back: u32 = b == 1 ? g_theme.accent : g_widgets.control;
+		if (g_prompt_hover == b)
+			back = b == 1 ? lighter(back) : g_widgets.control_hover;
+		if (g_prompt_pressed == b and g_prompt_hover == b)
+			back = b == 1 ? darker(g_theme.accent) : g_widgets.control_pressed;
+		g_painter.fill_round_rect(br.x, br.y, br.w, br.h, 7, back);
+		var text: std::String(b == 1 ? "Authenticate" : "Cancel");
+		var color: u32 = b == 1 ? g_theme.accent_text : g_widgets.text;
+		g_painter.text(g_font, br.x + (br.w - cast<i32>(g_font.width(text))) / 2, br.y + (br.h - cast<i32>(g_font.line_height())) / 2, text, color);
+	}
+}

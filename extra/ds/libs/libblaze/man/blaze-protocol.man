@@ -39,6 +39,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `DragItem` | 22 | window, a text (at most `MaxDragText` bytes): a file's path, or a part of the text (a longer text: more items, in order) |
 | `DragStatus` | 23 | window, action: after a `DragOver`, what the window would do with the drag there (one of the actions allowed; 0: it doesn't take it). The label shows it (a "+": a copy) |
 | `DropDone` | 24 | window, action: after a `Drop`, what the window did with it (0: nothing). The compositor sends it to the source as `DragDone`; without an answer in 3 seconds, or when the window goes away, the source gets `DragDone` 0 |
+| `AskPassword` | 25 | id, flags ([[blaze::PasswordFlags]]), whose password (a user's name), as whom the command will run, the command (texts of at most [[blaze::MaxAppName]], [[blaze::MaxAppName]], [[blaze::MaxPromptText]]): the compositor asks for the password over everything, the screen dimmed, with the keys and the mouse its own until it's typed or cancelled; the answer is `Password`. Only from a root program (the channel's peer, [[std::ipc::peer]], has euid 0: sudo, which is setuid); another one gets `Error` NotPermitted. Several programs asking: one after the other. libblaze: [[blaze::PasswordPrompt]]. Since blaze 0.6.0 |
 
 @ blaze::Events: From the compositor to a client
 
@@ -69,6 +70,7 @@ A window's contents are shared memory ([[std::ipc::SharedMemory]]): the client m
 | `Drop` | 123 | window, x, y, action (its last `DragStatus`), kinds, count: dropped there; the count `DropItem`s follow (the compositor sends them as the channel has room). The answer is `DropDone` |
 | `DropItem` | 124 | window, a text: an item of the drag |
 | `DragDone` | 125 | window, action: the drag the window started ended: what the window it was dropped on did (0: nothing, or cancelled, or not started). Move: the source takes what was dragged away |
+| `Password` | 126 | id (`AskPassword`'s), answered (1: typed, Enter or Authenticate; 0: cancelled, Esc or Cancel), the text (at most [[blaze::MaxPassword]] bytes; empty when cancelled). Sent at once, not kept with the other events |
 
 A client that doesn't read its channel gets no more than 32 messages queued ([[ipc]]): the compositor keeps what it can't send for later and drops the mouse's moves first.
 
@@ -156,6 +158,20 @@ See [[blaze::MaxTitle]].
 
 See [[blaze::MaxTitle]].
 
+@ blaze::MaxPromptText: AskPassword's command, 255 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::MaxPassword: A password typed in the prompt, 127 bytes at most
+
+See [[blaze::MaxTitle]].
+
+@ blaze::PasswordFlags: AskPassword's flags
+
+| | |
+|---|---|
+| `Retry` (1) | the last password was wrong: the prompt says so ("Wrong password. Try again.") |
+
 @ blaze::Features: What a compositor can do besides version 2's requests
 
 | | |
@@ -164,6 +180,7 @@ See [[blaze::MaxTitle]].
 | `Dialogs` (2) | `SetParent` |
 | `TitleItems` (4) | `TitleItems`, `TitleItem`, `TitleSearch` |
 | `DragDrop` (8) | `StartDrag`, `DragItem`, `DragStatus`, `DropDone` |
+| `Password` (16) | `AskPassword` (blaze 0.6.0) |
 
 `Welcome`'s word after the theme's name; 0 from a blaze before 0.5.0 (libblaze: [[blaze::Connection::features]]).
 

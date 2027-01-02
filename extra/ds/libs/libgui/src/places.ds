@@ -1,0 +1,222 @@
+// Sidebar: places in sections, a file manager's left side: a heading ("Pinned", "Devices") and its
+// places (an icon, a name, a path). A click opens one (on_activate: current(), the item's path); a
+// middle click too (on_middle_click); a right click tells on_context which (context_index()) before
+// its context menu shows, without choosing it. select_path() shows where the program is. A place can
+// have an icon on its right (action: "media-eject"), clicked: on_action (action_index()). Drags: a
+// section that takes drops (set_takes_drops on its heading) takes them between its places (pinning
+// a folder; its own places dragged: reordered, drop_from_self()); a place that takes them (a folder,
+// the trash) takes them on itself (drop_on_item()). on_drop's handler does it.
+//
+//     ref side = split.add(std::new<gui::Sidebar>());
+//     side.add_section("Pinned").takes_drops = true;
+//     side.add_place("Home", "user-home", "/home/dragon");
+//     side.add_section("Devices");
+//     side.add_place("Files", "drive-harddisk", "/mnt/files").action = "media-eject";
+//     side.on_activate(app, App::place_chosen);   // side.item(side.current()).path
+#include(lists.ds)
+
+namespace gui {
+	class Sidebar ex ItemView {
+		prot var m_action: i32 = -1;
+		prot var m_context: i32 = -1;
+		prot var m_on_action: Handler;
+		prot var m_on_context: Handler;
+
+		sub new() {
+			m_single_click = true;
+			m_framed = false;
+			m_drag_enabled = true;
+			m_drop_kinds = DragKinds.Files;
+		}
+
+		// ---- Sections and places ----
+		// A section's heading at the end: given back (takes_drops: folders can be dropped between its places).
+		sub add_section(var title: const ref std::String) -> ref ListItem {
+			var none: std::String;
+			ref it = this->insert_item(m_items.size(), title, none);
+			it.heading = true;
+			return it;
+		}
+		// A place at the end (the last section's), or at index.
+		sub add_place(var name: const ref std::String, var icon: const ref std::String, var path: const ref std::String) -> ref ListItem {
+			return this->insert_place(m_items.size(), name, icon, path);
+		}
+		sub insert_place(var index: u32, var name: const ref std::String, var icon: const ref std::String, var path: const ref std::String) -> ref ListItem {
+			ref it = this->insert_item(index, name, icon);
+			it.path = path;
+			return it;
+		}
+		// The place whose path that is chosen (none has it: none is), without on_activate.
+		sub select_path(var path: const ref std::String) {
+			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (not m_items[i]->heading and m_items[i]->path == path) {
+					this->select(cast<i32>(i));
+					return;
+				}
+			}
+			this->set_only(-1);
+		}
+		// The heading above a place (-1: none), and the places under a heading: from, to (past the last).
+		readonly sub section_of(var index: u32) -> i32 {
+			for (var i: i32 = cast<i32>(std::math::min(index, m_items.size())); i >= 0; i--)
+				if (cast<u32>(i) < m_items.size() and m_items[cast<u32>(i)]->heading)
+					return i;
+			return -1;
+		}
+		readonly sub section_end(var heading: u32) -> u32 {
+			var i: u32 = heading + 1;
+			while (i < m_items.size() and not m_items[i]->heading)
+				i++;
+			return i;
+		}
+		// The first heading with that title (-1: none).
+		readonly sub find_section(var title: const ref std::String) -> i32 {
+			for (var i: u32 = 0; i < m_items.size(); i++)
+				if (m_items[i]->heading and m_items[i]->text == title)
+					return cast<i32>(i);
+			return -1;
+		}
+		// A place's action icon was clicked: action_index() says which.
+		template(T) { sub on_action(var target: ref T, var handler: sub(ref T)) { m_on_action.set(target, handler); } }
+		template(T) { sub on_action(var target: ref T, var handler: sub(T*)) { m_on_action.set(target, handler); } }
+		readonly inline sub action_index() -> i32 { return m_action; }
+		// A right click, before the context menu shows (the handler can change the menu's items).
+		template(T) { sub on_context(var target: ref T, var handler: sub(ref T)) { m_on_context.set(target, handler); } }
+		template(T) { sub on_context(var target: ref T, var handler: sub(T*)) { m_on_context.set(target, handler); } }
+		readonly inline sub context_index() -> i32 { return m_context; }
+
+		// ---- ItemView ----
+		override readonly sub selectable(var index: u32) -> bool { return index < m_items.size() and not m_items[index]->heading; }
+		override readonly sub item_rect(var index: u32) -> Rect {
+			var rh: i32 = theme().row_height;
+			return Rect.new(0, cast<i32>(index) * rh, this->view().w, rh);
+		}
+		override readonly sub content_height() -> i32 { return cast<i32>(m_items.size()) * theme().row_height; }
+		override readonly sub index_at(var x: i32, var y: i32) -> i32 {
+			if (y < 0)
+				return -1;
+			var i: i32 = y / theme().row_height;
+			return i < cast<i32>(m_items.size()) ? i : -1;
+		}
+		override sub draw_item(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) {
+			var it: const ListItem* = m_items[index].get();
+			ref f = font();
+			if (it->heading) {
+				ref b = bold_font();
+				p.text(b, r.x + 12, r.bottom() - cast<i32>(b.line_height()) - 3, __internal::elide(b, it->text, r.w - 20), t.dim_text);
+				return;
+			}
+			this->draw_selection(p, t, index, r);
+			var color: u32 = this->item_color(index, t);
+			var x: i32 = r.x + 14;
+			if (not it->icon.empty()) {
+				__internal::draw_icon(p, it->icon, x, r.y + (r.h - 16) / 2, 16, it->selected ? t.accent : color);
+				x += 24;
+			}
+			var right: i32 = r.right() - 8;
+			if (not it->action.empty()) {
+				right -= 20;
+				var hover: bool = cast<i32>(index) == m_hover;
+				__internal::draw_icon(p, it->action, right + 2, r.y + (r.h - 16) / 2, 16, hover ? t.text : t.dim_text);
+			}
+			p.text(f, x, r.y + __internal::text_top(r.h), __internal::elide(f, it->text, right - x - 4), color);
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			if (e.kind == MouseKinds.Pressed) {
+				var at: i32 = this->item_at(e.x, e.y);
+				if (e.button == std::MouseButtons.Right) {
+					// (the place it's for, not chosen: the sidebar shows where the program is)
+					m_context = at >= 0 and this->selectable(cast<u32>(at)) ? at : -1;
+					m_on_context.call();
+					return true;
+				}
+				if (e.button == std::MouseButtons.Left and at >= 0 and this->on_action_icon(cast<u32>(at), e.x)) {
+					m_action = at;
+					m_on_action.call();
+					return true;
+				}
+				// (a heading, or below the places: nothing; the place the program is in stays chosen)
+				if (e.button == std::MouseButtons.Left and (at < 0 or not this->selectable(cast<u32>(at))))
+					return true;
+			}
+			return ItemView::on_mouse(e);
+		}
+		override sub make_drag(var out: ref DragData) {
+			ItemView::make_drag(out);
+			// (a place: its folder, linked or moved where it's dropped; reordered here)
+			out.actions = DragActions.Link | DragActions.Move;
+		}
+		override sub drag_over(var d: const ref DragData, var x: i32, var y: i32, var modifiers: u32) -> u32 {
+			if ((d.kinds & m_drop_kinds) == 0 or not m_on_drop.is_set())
+				return 0;
+			var index: i32 = -1;
+			var on: bool = false;
+			if (not this->place_drop(x, y, index, on)) {
+				this->drag_leave();
+				return 0;
+			}
+			if (index != m_drop_index or on != m_drop_on) {
+				m_drop_index = index;
+				m_drop_on = on;
+				this->invalidate();
+			}
+			if (this->drop_from_self())
+				return on ? 0 : DragActions.Move;
+			return drag_action(d.actions, modifiers, on ? DragActions.Move : DragActions.Link);
+		}
+		override sub drop(var d: const ref DragData, var x: i32, var y: i32, var action: u32) -> bool {
+			var index: i32 = -1;
+			var on: bool = false;
+			var ok: bool = this->place_drop(x, y, index, on);
+			m_drop_index = -1;
+			this->invalidate();
+			if (not ok)
+				return false;
+			m_drop_data = d;
+			m_drop_action = action;
+			m_drop_index = index;
+			m_drop_on = on;
+			m_on_drop.call();
+			m_drop_index = -1;
+			return true;
+		}
+
+		// ---- Inside ----
+		prot readonly sub on_action_icon(var index: u32, var x: i32) -> bool {
+			if (m_items[index]->heading or m_items[index]->action.empty())
+				return false;
+			var v: Rect = this->view();
+			return x >= v.right() - 8 - 22 and x < v.right() - 4;
+		}
+		// Where a drop at x, y goes: on a place that takes drops (its middle half), or between the places
+		// of a section that takes them. false: nowhere.
+		prot readonly sub place_drop(var x: i32, var y: i32, var out_index: ref i32, var out_on: ref bool) -> bool {
+			var v: Rect = this->view();
+			var cy: i32 = y - v.y + m_scroll;
+			var rh: i32 = std::math::max(theme().row_height, 1);
+			var at: i32 = this->index_at(0, cy);
+			var n: i32 = cast<i32>(m_items.size());
+			if (at < 0)
+				at = n;					// (below the last: after it)
+			out_on = false;
+			if (at < n) {
+				var it: const ListItem* = m_items[cast<u32>(at)].get();
+				var within: i32 = cy - at * rh;
+				if (not it->heading and it->takes_drops and not this->drop_from_self() and within >= rh / 4 and within < rh - rh / 4) {
+					out_index = at;
+					out_on = true;
+					return true;
+				}
+				// (the gap before it, or after it: the half it's in; after a heading: its first place)
+				out_index = it->heading ? at + 1 : (within >= rh / 2 ? at + 1 : at);
+			}
+			else
+				out_index = n;
+			// The section the gap is in takes drops?
+			var heading: i32 = this->section_of(cast<u32>(std::math::max(out_index - 1, 0)));
+			if (out_index > 0 and out_index <= n and cast<u32>(out_index - 1) < m_items.size() and m_items[cast<u32>(out_index - 1)]->heading)
+				heading = out_index - 1;
+			return heading >= 0 and m_items[cast<u32>(heading)]->takes_drops;
+		}
+	};
+}

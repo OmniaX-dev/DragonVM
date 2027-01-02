@@ -2,7 +2,10 @@
 // columns, under headers that sort and resize). Both are ItemViews: items, a selection (one, or many:
 // Ctrl and Shift with the mouse and the keys, a rectangle drawn from an empty place), the keys (the
 // arrows, Home, End, Page Up, Page Down; a letter: the next item that starts with it; Enter:
-// on_activate), their own scroll bar, drawing only the rows that show, and drag and drop.
+// on_activate), their own scroll bar, drawing only the rows that show, and drag and drop. A click can
+// open an item (set_single_click: the file manager's way; else a double click), with a mark on the
+// item under the pointer to select it without opening it (set_select_marks); a middle click tells
+// on_middle_click.
 //
 //     ref list = col.add(std::new<gui::ListView>());
 //     list.add_item("Documents", "folder");
@@ -15,7 +18,8 @@ namespace gui {
 	enum SelectionModes: u8 { Single, Multiple };
 	enum ListModes: u8 {
 		List,			// rows: a small icon, the text
-		Icons			// a grid: a large icon, the text under it
+		Icons,			// a grid: a large icon, the text under it
+		Columns			// rows from the top down, then the next column: each as wide as its widest text, scrolled across
 	};
 
 	// An item of a ListView or a DetailsList.
@@ -27,6 +31,11 @@ namespace gui {
 		var data: u32 = 0;						// the program's
 		var dim: bool = false;					// drawn dim (a hidden file, one cut)
 		var selected: bool = false;
+		// A Sidebar's: a section's heading (not selected; drops: between its places), an icon
+		// clicked on its right (media-eject), drops on it (a folder, the trash)
+		var heading: bool = false;
+		var action: std::String;
+		var takes_drops: bool = false;
 	};
 
 	namespace __internal {
@@ -174,6 +183,12 @@ namespace gui {
 		prot var m_done_action: u32 = 0;
 		prot var m_on_drop: Handler;
 		prot var m_on_drag_done: Handler;
+		// A click opens (the file manager's way), the marks that select without opening, the middle button
+		prot var m_single_click: bool = false;
+		prot var m_marks: bool = false;
+		prot var m_press_plain: bool = false;			// (the press had no Ctrl or Shift: its release may open it)
+		prot var m_middle: i32 = -1;
+		prot var m_on_middle: Handler;
 
 		sub new() {
 			m_vbar = std::new<ScrollBar>(Orientation.Vertical);
@@ -258,6 +273,17 @@ namespace gui {
 		sub set_empty_text(var text: const ref std::String) { m_empty_text = text; this->invalidate(); }
 		// A border and the field's color around it (the default), or not (a file manager's).
 		sub set_framed(var framed: bool) { m_framed = framed; this->request_layout(); }
+		// A click (without Ctrl or Shift, not dragged) opens an item (on_activate), not a double click.
+		sub set_single_click(var on: bool) { m_single_click = on; this->invalidate(); }
+		readonly inline sub single_click() -> bool { return m_single_click; }
+		// With set_single_click: a round mark on the item under the pointer (and on the selected ones):
+		// a click on it selects the item, or takes it out of the selection, without opening it.
+		sub set_select_marks(var on: bool) { m_marks = on; this->invalidate(); }
+		readonly inline sub select_marks() -> bool { return m_marks; }
+		// A middle click on an item (a folder opened in a new tab): middle_index() says which.
+		template(T) { sub on_middle_click(var target: ref T, var handler: sub(ref T)) { m_on_middle.set(target, handler); } }
+		template(T) { sub on_middle_click(var target: ref T, var handler: sub(T*)) { m_on_middle.set(target, handler); } }
+		readonly inline sub middle_index() -> i32 { return m_middle; }
 
 		// ---- The selection ----
 		sub set_selection_mode(var mode: SelectionModes) {
@@ -315,6 +341,8 @@ namespace gui {
 				return;
 			var any: bool = false;
 			for (var i: u32 = 0; i < m_items.size(); i++) {
+				if (not this->selectable(i))
+					continue;
 				if (not m_items[i]->selected)
 					any = true;
 				m_items[i]->selected = true;
@@ -344,6 +372,7 @@ namespace gui {
 			if (r.bottom() > s + vh) s = r.bottom() - vh;
 			if (r.y < s) s = r.y;
 			this->scroll_to(s);
+			this->reveal_across(r);
 		}
 		readonly inline sub scroll_y() -> i32 { return m_scroll; }
 		sub scroll_to(var y: i32) {
@@ -438,6 +467,12 @@ namespace gui {
 		virt sub draw_header(var p: ref gfx::Painter, var t: const ref Theme) { }
 		// Pixels at the bottom of the view that a bar across takes.
 		virt readonly sub hbar_room() -> i32 { return 0; }
+		// Can the item be selected (and opened)? A heading between items can't.
+		virt readonly sub selectable(var index: u32) -> bool { return true; }
+		// The view scrolled across so that r (the items' pixels) shows (a kind that scrolls across).
+		virt sub reveal_across(var r: const ref Rect) { }
+		// Where an item's select mark is (set_select_marks), r being the item's place (the widget's pixels).
+		virt readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect { return Rect.new(r.x + 6, r.y + (r.h - 16) / 2, 16, 16); }
 
 		// ---- Widget ----
 		override sub child_count() -> u32 { return 1; }
@@ -470,13 +505,18 @@ namespace gui {
 				var top: i32 = p.clip_y() - p.origin_y() + m_scroll;
 				var bottom: i32 = top + p.clip_h();
 				var sx: i32 = this->scroll_x();
+				var left: i32 = p.clip_x() - p.origin_x() + sx;
+				var right: i32 = left + p.clip_w();
+				var marks: bool = m_marks and m_single_click;
 				for (var i: u32 = 0; i < m_items.size(); i++) {
 					var r: Rect = this->item_rect(i);
-					if (r.bottom() <= top or r.y >= bottom)
+					if (r.bottom() <= top or r.y >= bottom or r.right() <= left or r.x >= right)
 						continue;
 					r.x -= sx;
 					r.y -= m_scroll;
 					this->draw_item(p, t, i, r);
+					if (marks and this->selectable(i) and (cast<i32>(i) == m_hover or m_items[i]->selected))
+						this->draw_mark(p, t, i, r);
 				}
 				if (m_items.empty() and not m_empty_text.empty()) {
 					ref f = font();
@@ -534,12 +574,41 @@ namespace gui {
 						this->set_current(at);
 					return true;
 				}
+				if (at >= 0 and not this->selectable(cast<u32>(at)))
+					at = -1;
+				if (e.button == std::MouseButtons.Middle) {
+					if (at < 0 or not m_on_middle.is_set())
+						return false;
+					m_middle = at;
+					m_on_middle.call();
+					return true;
+				}
 				if (e.button != std::MouseButtons.Left)
 					return false;
 				m_press = at;
 				m_press_x = e.x;
 				m_press_y = e.y;
 				m_press_alone = false;
+				m_press_plain = not ctrl and not shift;
+				// (its select mark: in or out of the selection, not opened)
+				if (at >= 0 and m_marks and m_single_click) {
+					var r: Rect = this->item_rect(cast<u32>(at));
+					r.x += v.x - this->scroll_x();
+					r.y += v.y - m_scroll;
+					if (this->mark_rect(cast<u32>(at), r).contains(e.x, e.y)) {
+						if (m_selection == SelectionModes.Multiple) {
+							m_items[cast<u32>(at)]->selected = not m_items[cast<u32>(at)]->selected;
+							m_anchor = at;
+							this->set_current(at);
+							this->changed();
+						}
+						else
+							this->set_only(m_items[cast<u32>(at)]->selected ? -1 : at);
+						m_press = -1;
+						this->invalidate();
+						return true;
+					}
+				}
 				if (at >= 0) {
 					if (ctrl) {
 						m_items[cast<u32>(at)]->selected = not m_items[cast<u32>(at)]->selected;
@@ -556,7 +625,7 @@ namespace gui {
 					else
 						this->set_only(at);
 					this->invalidate();
-					if (e.clicks == 2 and not ctrl and not shift)
+					if (e.clicks == 2 and not ctrl and not shift and not m_single_click)
 						this->activated();
 					return true;
 				}
@@ -597,6 +666,13 @@ namespace gui {
 			if (e.kind == MouseKinds.Released) {
 				if (m_press_alone and m_press >= 0)
 					this->set_only(m_press);
+				// (a click on an item, not dragged: opened)
+				if (m_single_click and m_press >= 0 and m_press_plain and e.button == std::MouseButtons.Left and this->item_at(e.x, e.y) == m_press) {
+					this->set_only(m_press);
+					m_press = -1;
+					this->activated();
+					return true;
+				}
 				m_press = -1;
 				m_press_alone = false;
 				if (m_band) {
@@ -644,6 +720,17 @@ namespace gui {
 				else { return false; }
 			}
 			to = std::math::clamp(to, 0, n - 1);
+			// (past what can't be selected, the way it went; none: it stays)
+			var dir: i32 = to < m_current ? -1 : 1;
+			while (to >= 0 and to < n and not this->selectable(cast<u32>(to)))
+				to += dir;
+			if (to < 0 or to >= n) {
+				to = m_current >= 0 ? m_current : 0;
+				while (to < n and not this->selectable(cast<u32>(to)))
+					to++;
+				if (to >= n)
+					return true;
+			}
 			if (e.shift() and multiple)
 				this->select_range(m_anchor < 0 ? to : m_anchor, to);
 			else if (e.ctrl() and multiple)
@@ -670,7 +757,7 @@ namespace gui {
 				start++;
 			for (var k: u32 = 0; k < n; k++) {
 				var i: u32 = (start + k) % n;
-				if (this->starts_with(m_items[i]->text, m_find)) {
+				if (this->selectable(i) and this->starts_with(m_items[i]->text, m_find)) {
 					this->select(cast<i32>(i));
 					return true;
 				}
@@ -740,6 +827,8 @@ namespace gui {
 		}
 		// index alone selected (-1: none), the keys there, Shift's start there.
 		prot sub set_only(var index: i32) {
+			if (index >= 0 and (index >= cast<i32>(m_items.size()) or not this->selectable(cast<u32>(index))))
+				index = -1;
 			var any: bool = false;
 			for (var i: u32 = 0; i < m_items.size(); i++) {
 				var want: bool = cast<i32>(i) == index;
@@ -758,7 +847,7 @@ namespace gui {
 			var lo: i32 = std::math::min(from, to);
 			var hi: i32 = std::math::max(from, to);
 			for (var i: u32 = 0; i < m_items.size(); i++)
-				m_items[i]->selected = cast<i32>(i) >= lo and cast<i32>(i) <= hi;
+				m_items[i]->selected = cast<i32>(i) >= lo and cast<i32>(i) <= hi and this->selectable(i);
 			m_anchor = from;
 			m_current = to;
 			this->invalidate();
@@ -771,7 +860,7 @@ namespace gui {
 			for (var i: u32 = 0; i < m_items.size(); i++) {
 				var in: bool = not this->item_rect(i).common(band).is_empty();
 				var base: bool = i < m_band_base.size() and m_band_base[i];
-				var want: bool = in != base;
+				var want: bool = in != base and this->selectable(i);
 				if (m_items[i]->selected != want) {
 					m_items[i]->selected = want;
 					any = true;
@@ -861,6 +950,21 @@ namespace gui {
 			m_anchor = m_current;
 			this->items_changed();
 		}
+		// An item's select mark (set_select_marks): a check in a circle, the accent's when it's selected.
+		prot sub draw_mark(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) {
+			var m: Rect = this->mark_rect(index, r);
+			var on: bool = m_items[index]->selected;
+			p.blend(true).smooth(true);
+			if (on)
+				p.fill_ellipse(m.x, m.y, m.w, m.h, t.accent);
+			else
+				p.fill_ellipse(m.x, m.y, m.w, m.h, t.field).ellipse(m.x, m.y, m.w, m.h, t.control_border, 1);
+			var c: u32 = on ? t.accent_text : t.dim_text;
+			var cx: i32 = m.x + m.w / 2;
+			var cy: i32 = m.y + m.h / 2;
+			p.line(cx - 4, cy, cx - 1, cy + 3, c, 2).line(cx - 1, cy + 3, cx + 4, cy - 3, c, 2);
+			p.blend(false);
+		}
 		// The selected look behind an item: the accent (dimmer without the keyboard), or the hover's.
 		prot sub draw_selection(var p: ref gfx::Painter, var t: const ref Theme, var index: u32, var r: const ref Rect) {
 			var it: const ListItem* = m_items[index].get();
@@ -880,15 +984,31 @@ namespace gui {
 		}
 	};
 
-	// Items in rows (an icon, the text), or as large icons in a grid (ListModes.Icons).
+	// Items in rows (an icon, the text), as large icons in a grid (ListModes.Icons), or in columns
+	// scrolled across (ListModes.Columns: down the first, then the next, each as wide as its widest text).
 	class ListView ex ItemView {
 		prot var m_mode: ListModes = ListModes.List;
 		prot var m_cell_width: i32 = 96;			// Icons: a cell's width and height
 		prot var m_cell_height: i32 = 86;
+		// Columns: the rows a column has, where each column starts (and the last one's end), the bar across
+		prot var m_rows: i32 = 1;
+		prot var m_col_x: std::Vector<i32>;
+		prot var m_sx: i32 = 0;
+		prot var m_hbar: std::Ptr<ScrollBar>;
 
-		sub new() { }
+		sub new() {
+			m_hbar = std::new<ScrollBar>(Orientation.Horizontal);
+			m_hbar->m_parent = this;
+			m_hbar->m_visible = false;
+			m_hbar->on_change(*this, ListView::hbar_moved);
+		}
 		sub set_mode(var mode: ListModes) {
 			m_mode = mode;
+			m_sx = 0;
+			if (mode == ListModes.Columns)
+				this->measure_columns();
+			else
+				m_hbar->m_visible = false;
 			this->request_layout();
 			this->invalidate();
 			this->reveal_item(m_current);
@@ -897,10 +1017,74 @@ namespace gui {
 		// Icons: a cell's size (96 x 86: a 48 pixel icon, two lines of text).
 		sub set_cell_size(var width: i32, var height: i32) { m_cell_width = std::math::max(width, 32); m_cell_height = std::math::max(height, 32); this->request_layout(); }
 
+		// Columns: scrolled across to x pixels.
+		sub scroll_x_to(var x: i32) {
+			x = std::math::clamp(x, 0, std::math::max(this->columns_width() - this->view().w, 0));
+			if (x == m_sx)
+				return;
+			m_sx = x;
+			m_hbar->set_value(x);
+			this->invalidate();
+		}
+
+		override sub child_count() -> u32 { return 2; }
+		override sub child(var i: u32) -> Widget* {
+			if (i == 0)
+				return m_vbar.get();
+			return m_hbar.get();
+		}
+		override sub layout() {
+			if (m_mode != ListModes.Columns) {
+				m_hbar->m_visible = false;
+				ItemView::layout();
+				return;
+			}
+			this->measure_columns();
+			ItemView::layout();
+			var v: Rect = this->view();
+			m_sx = std::math::clamp(m_sx, 0, std::math::max(this->columns_width() - v.w, 0));
+			m_hbar->set_range(this->columns_width(), v.w);
+			m_hbar->set_value(m_sx);
+			m_hbar->set_step(60);
+			m_hbar->set_area(Rect.new(m_area.x + v.x, m_area.y + v.bottom(), v.w, theme().scroll_bar_width));
+		}
+		override sub on_mouse(var e: const ref MouseEvent) -> bool {
+			// (Columns: the wheel scrolls across)
+			if (m_mode == ListModes.Columns and e.kind == MouseKinds.Wheel) {
+				var before: i32 = m_sx;
+				this->scroll_x_to(m_sx - e.steps * 60);
+				return m_sx != before;
+			}
+			return ItemView::on_mouse(e);
+		}
+		override readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect {
+			if (m_mode == ListModes.Icons)
+				return Rect.new(r.x + 6, r.y + 6, 16, 16);
+			return ItemView::mark_rect(index, r);
+		}
+		override readonly sub scroll_x() -> i32 { return m_mode == ListModes.Columns ? m_sx : 0; }
+		override readonly sub hbar_room() -> i32 { return m_hbar.get() != null and m_hbar->m_visible ? theme().scroll_bar_width : 0; }
+		override sub reveal_across(var r: const ref Rect) {
+			if (m_mode != ListModes.Columns)
+				return;
+			var vw: i32 = this->view().w;
+			var x: i32 = m_sx;
+			if (r.right() > x + vw) x = r.right() - vw;
+			if (r.x < x) x = r.x;
+			this->scroll_x_to(x);
+		}
 		override readonly sub item_rect(var index: u32) -> Rect {
 			if (m_mode == ListModes.List) {
 				var rh: i32 = theme().row_height;
 				return Rect.new(0, cast<i32>(index) * rh, this->view().w, rh);
+			}
+			if (m_mode == ListModes.Columns) {
+				var rh: i32 = theme().row_height;
+				var col: u32 = index / cast<u32>(m_rows);
+				var row: i32 = cast<i32>(index % cast<u32>(m_rows));
+				if (col + 1 < m_col_x.size())
+					return Rect.new(m_col_x[col], row * rh, m_col_x[col + 1] - m_col_x[col], rh);
+				return Rect.new(cast<i32>(col) * 160, row * rh, 160, rh);			// (not measured yet)
 			}
 			var cols: i32 = this->columns();
 			var cw: i32 = this->cell_w(cols);
@@ -910,6 +1094,8 @@ namespace gui {
 			var n: i32 = cast<i32>(m_items.size());
 			if (m_mode == ListModes.List)
 				return n * theme().row_height;
+			if (m_mode == ListModes.Columns)
+				return std::math::min(n, m_rows) * theme().row_height;
 			var cols: i32 = this->columns_for(this->view_with_bar().w - theme().scroll_bar_width);
 			return ((n + cols - 1) / cols) * m_cell_height;
 		}
@@ -919,6 +1105,18 @@ namespace gui {
 			var i: i32 = -1;
 			if (m_mode == ListModes.List)
 				i = y / theme().row_height;
+			else if (m_mode == ListModes.Columns) {
+				var row: i32 = y / theme().row_height;
+				if (row >= m_rows)
+					return -1;
+				var col: i32 = -1;
+				for (var c: u32 = 0; c + 1 < m_col_x.size(); c++)
+					if (x >= m_col_x[c] and x < m_col_x[c + 1])
+						col = cast<i32>(c);
+				if (col < 0)
+					return -1;
+				i = col * m_rows + row;
+			}
 			else {
 				var cols: i32 = this->columns();
 				var col: i32 = x / this->cell_w(cols);
@@ -931,6 +1129,11 @@ namespace gui {
 		override readonly sub step(var index: i32, var code: u32) -> i32 {
 			if (m_mode == ListModes.List)
 				return ItemView::step(index, code);
+			if (m_mode == ListModes.Columns) {
+				if (code == std::data::KeyCodes.LeftArrow) return index - m_rows >= 0 ? index - m_rows : 0;
+				if (code == std::data::KeyCodes.RightArrow) return index + m_rows < cast<i32>(m_items.size()) ? index + m_rows : cast<i32>(m_items.size()) - 1;
+				return ItemView::step(index, code);
+			}
 			var cols: i32 = this->columns();
 			if (code == std::data::KeyCodes.LeftArrow) return index - 1;
 			if (code == std::data::KeyCodes.RightArrow) return index + 1;
@@ -942,7 +1145,7 @@ namespace gui {
 			var it: const ListItem* = m_items[index].get();
 			var color: u32 = this->item_color(index, t);
 			ref f = font();
-			if (m_mode == ListModes.List) {
+			if (m_mode == ListModes.List or m_mode == ListModes.Columns) {
 				this->draw_selection(p, t, index, r);
 				var x: i32 = r.x + 8;
 				if (not it->icon.empty()) {
@@ -967,6 +1170,43 @@ namespace gui {
 		}
 
 		// ---- Inside ----
+		// Columns: as many rows as the height takes (less the bar across when they're wider than the
+		// view), each column as wide as its widest text (and its icon), 64 to 400 pixels.
+		priv sub measure_columns() {
+			var v: Rect = this->view_with_bar();
+			var rh: i32 = std::math::max(theme().row_height, 1);
+			m_rows = std::math::max(v.h / rh, 1);
+			this->measure_widths();
+			if (this->columns_width() > v.w) {
+				m_rows = std::math::max((v.h - theme().scroll_bar_width) / rh, 1);
+				this->measure_widths();
+				m_hbar->m_visible = true;
+			}
+			else
+				m_hbar->m_visible = false;
+		}
+		priv sub measure_widths() {
+			ref f = font();
+			m_col_x.clear();
+			var x: i32 = 0;
+			m_col_x.push(0);
+			var n: u32 = m_items.size();
+			var rows: u32 = cast<u32>(m_rows);
+			for (var first: u32 = 0; first < n; first += rows) {
+				var most: i32 = 0;
+				for (var i: u32 = first; i < n and i < first + rows; i++) {
+					var w: i32 = cast<i32>(f.width(m_items[i]->text)) + (m_items[i]->icon.empty() ? 0 : 22);
+					most = std::math::max(most, w);
+				}
+				x += std::math::clamp(most + 24, 64, 400);
+				m_col_x.push(x);
+			}
+		}
+		priv readonly sub columns_width() -> i32 { return m_col_x.empty() ? 0 : m_col_x[m_col_x.size() - 1]; }
+		priv sub hbar_moved() {
+			m_sx = m_hbar->value();
+			this->invalidate();
+		}
 		priv readonly sub columns_for(var width: i32) -> i32 { return std::math::max(width / m_cell_width, 1); }
 		priv readonly sub columns() -> i32 { return this->columns_for(this->view().w); }
 		priv readonly sub cell_w(var cols: i32) -> i32 { return std::math::max(this->view().w / cols, m_cell_width); }

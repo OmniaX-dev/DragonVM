@@ -4,6 +4,7 @@
 //     ref tabs = col.add(std::new<gui::TabPanel>());
 //     ref page = tabs.add_tab("General", std::new<gui::Box>(gui::Direction.Column));
 //     tabs.on_change(app, App::tab_changed);      // tabs.selected(): which
+//     tabs.set_auto_hide(true);                   // the tabs only with two pages or more (a file manager's)
 #include(scroll.ds)
 
 namespace gui {
@@ -17,6 +18,8 @@ namespace gui {
 		prot var m_pressed_close: i32 = -1;
 		prot var m_closing: i32 = -1;
 		prot var m_on_close: Handler;
+		prot var m_auto_hide: bool = false;
+		prot var m_max_tab: i32 = 0;				// a tab's width at most (0: its title's); longer titles end in "..."
 
 		sub new() {
 			m_width = part(1);
@@ -27,15 +30,28 @@ namespace gui {
 		// A page with that title (the first one added is selected); given back as a reference.
 		template(T) { sub add_tab(var title: const ref std::String, var page: own std::Ptr<T>) -> ref T {
 			var p: T* = page.release();
-			m_titles.push(title);
-			m_pages.push(std::Ptr<Widget>.new(p));
-			this->adopt(p);
-			p->m_visible = false;
-			if (m_selected < 0)
-				this->select(0);
-			this->invalidate();
+			this->put_tab(m_pages.size(), title, p);
 			return *p;
 		} }
+		// The same at index (the tabs after it move right; the selected one stays selected).
+		template(T) { sub insert_tab(var index: u32, var title: const ref std::String, var page: own std::Ptr<T>) -> ref T {
+			var p: T* = page.release();
+			this->put_tab(index, title, p);
+			return *p;
+		} }
+		priv sub put_tab(var index: u32, var title: const ref std::String, var p: Widget*) {
+			index = std::math::min(index, m_pages.size());
+			m_titles.insert(index, title);
+			m_pages.insert(index, std::Ptr<Widget>.new(p));
+			this->adopt(p);
+			p->m_visible = false;
+			if (m_selected >= cast<i32>(index))
+				m_selected++;
+			if (m_selected < 0)
+				this->select(0);
+			this->request_layout();
+			this->invalidate();
+		}
 		// Takes the page out, and destroys it.
 		sub remove_tab(var index: i32) {
 			if (index < 0 or index >= cast<i32>(m_pages.size()))
@@ -87,6 +103,13 @@ namespace gui {
 		template(T) { sub on_close(var target: ref T, var handler: sub(ref T)) { m_on_close.set(target, handler); } }
 		template(T) { sub on_close(var target: ref T, var handler: sub(T*)) { m_on_close.set(target, handler); } }
 		readonly inline sub closing_tab() -> i32 { return m_closing; }
+		// The tabs shown only while there are two pages or more (one page: all the room is its).
+		sub set_auto_hide(var on: bool) { m_auto_hide = on; this->request_layout(); this->invalidate(); }
+		readonly inline sub auto_hide() -> bool { return m_auto_hide; }
+		// Are the tabs shown now?
+		readonly inline sub tabs_shown() -> bool { return not m_auto_hide or m_pages.size() > 1; }
+		// A tab's width at most, in pixels (0: as wide as its title); a longer title ends in "...".
+		sub set_max_tab_width(var width: i32) { m_max_tab = std::math::max(width, 0); this->invalidate(); }
 
 		// ---- Widget ----
 		// (all the pages: the ones not selected aren't visible)
@@ -116,6 +139,8 @@ namespace gui {
 		override sub can_focus() -> bool { return m_pages.size() > 0; }
 		override sub draw(var p: ref gfx::Painter, var t: const ref Theme) {
 			var s: i32 = this->strip_height();
+			if (s == 0)
+				return;
 			p.fill_rect(0, 0, m_area.w, s, t.panel);
 			p.fill_rect(0, s - 1, m_area.w, 1, t.separator);
 			ref f = font();
@@ -135,7 +160,7 @@ namespace gui {
 				var color: u32 = selected ? t.text : t.dim_text;
 				if (not this->is_enabled())
 					color = t.disabled_text;
-				p.text(f, x + 12, (s - cast<i32>(f.line_height())) / 2 + 1, m_titles[i], color);
+				p.text(f, x + 12, (s - cast<i32>(f.line_height())) / 2 + 1, __internal::elide(f, m_titles[i], w - 24 - (m_closable ? 20 : 0)), color);
 				if (m_closable) {
 					var cx: i32 = x + w - 20;
 					var cy: i32 = s / 2 - 7;
@@ -229,13 +254,14 @@ namespace gui {
 				this->remove_tab(index);
 			m_closing = -1;
 		}
-		priv readonly sub strip_height() -> i32 { return theme().control_height + 8; }
+		priv readonly sub strip_height() -> i32 { return this->tabs_shown() ? theme().control_height + 8 : 0; }
 		priv sub show_selected() {
 			for (var i: u32 = 0; i < m_pages.size(); i++)
 				m_pages[i]->m_visible = cast<i32>(i) == m_selected;
 		}
 		priv readonly sub tab_width(var i: u32) -> i32 {
-			return cast<i32>(font().width(m_titles[i])) + 24 + (m_closable ? 20 : 0);
+			var w: i32 = cast<i32>(font().width(m_titles[i])) + 24 + (m_closable ? 20 : 0);
+			return m_max_tab > 0 ? std::math::min(w, m_max_tab) : w;
 		}
 		priv readonly sub tabs_width() -> i32 {
 			var w: i32 = 4;

@@ -1338,6 +1338,8 @@ e	std::ipc::accept	std-ipc.man	std::ipc::accept	library	The oldest connection wa
 e	std::ipc::channel_pair	std-ipc.man	std::ipc::channel_pair	library	A channel's two ends, without a name
 e	std::ipc::send	std-ipc.man	std::ipc::send	library	One message to the other end
 e	std::ipc::receive	std-ipc.man	std::ipc::receive	library	The oldest message
+e	std::ipc::peer	std-ipc.man	std::ipc::peer	library	Who has a channel's other end
+e	std::ipc::PeerInfo	std-ipc.man	std::ipc::PeerInfo	library	A channel's other end's ids
 e	std::ipc::poll	std-ipc.man	std::ipc::poll	library	Waits until one of several fds is ready
 e	std::ipc::PollEntry	std-ipc.man	std::ipc::PollEntry	library	An fd poll waits on
 e	std::ipc::PollFlags	std-ipc.man	std::ipc::PollFlags	library	What a poll entry waits for, and what it found

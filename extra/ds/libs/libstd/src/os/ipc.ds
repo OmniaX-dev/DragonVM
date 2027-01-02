@@ -157,6 +157,19 @@ namespace std::ipc {
 		return r;
 	}
 
+	// Who has a channel's other end: the ids of the process it was made for, as they were then (the
+	// one that connected, for a listener's end; the one listening, for a connecting end; the one that
+	// made the pair). A setuid program's euid is its owner's. (kernel 0.17.0)
+	struct PeerInfo {
+		var pid: u32;
+		var uid: u32;						// its real uid: who started it
+		var euid: u32;						// its effective uid: whose rights it has
+	};
+	// fd's other end's ids into out. 0, or an error (NotSupported: fd isn't a channel's end).
+	sub peer(var fd: i32, var out: ref PeerInfo) -> i32 {
+		return syscall4(SystemCalls.ChannelPeer, cast<u32>(fd), cast<u32>(&out));
+	}
+
 	// ---- Poll ----
 
 	// Until one of entries is ready for what it wants (each entry's ready says what it got: Closed

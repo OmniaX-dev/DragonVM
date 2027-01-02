@@ -24,6 +24,8 @@ namespace blaze {
 	const MaxSearchText: u32 = 63;			// the title bar's search box
 	const MaxDragText: u32 = 255;			// a DragItem's or DropItem's text, in bytes
 	const MaxDragItems: u32 = 256;			// a drag's items (a longer text: more items)
+	const MaxPromptText: u32 = 255;			// AskPassword's command, in bytes
+	const MaxPassword: u32 = 127;			// Password's text, in bytes
 
 	// What a blaze can do besides version 2's requests: Welcome's word after the theme's name (0: an
 	// older blaze, without them).
@@ -32,6 +34,7 @@ namespace blaze {
 		var Dialogs: u32 = 2;			// SetParent
 		var TitleItems: u32 = 4;		// TitleItems, TitleItem, TitleSearch
 		var DragDrop: u32 = 8;			// StartDrag, DragItem, DragStatus, DropDone
+		var Password: u32 = 16;			// AskPassword (blaze 0.6.0)
 	};
 
 	// From a client to the compositor.
@@ -60,6 +63,7 @@ namespace blaze {
 		var DragItem: u32 = 22;			// window, then a text (at most MaxDragText): a file's path, or a part of the text
 		var DragStatus: u32 = 23;		// window, action: what the window would do with the drag where it is now (0: it doesn't take it), after a DragOver
 		var DropDone: u32 = 24;			// window, action: what the window did with the Drop (0: nothing); blaze tells the source (DragDone)
+		var AskPassword: u32 = 25;		// id, flags (PasswordFlags), then whose password (a user's name), as whom it will run, the command (texts: MaxAppName, MaxAppName, MaxPromptText): blaze asks for it over everything, holding the keys (answered by Password). Only from a root program (the channel's peer euid 0: sudo, setuid); another one gets Error NoAccess
 	};
 	// From the compositor to a client.
 	const Events: struct {
@@ -88,6 +92,11 @@ namespace blaze {
 		var Drop: u32 = 123;			// window, x, y (signed), action, kinds, count: dropped there, with the action its DragStatus said; the next count DropItem records are what was dragged (answered by DropDone)
 		var DropItem: u32 = 124;		// window, then a text
 		var DragDone: u32 = 125;		// window: the drag it started ended: action (what the window it was dropped on did; 0: nothing, or cancelled)
+		var Password: u32 = 126;		// id, answered (1: typed, 0: cancelled), then the text (at most MaxPassword)
+	};
+	// AskPassword's flags.
+	const PasswordFlags: struct {
+		var Retry: u32 = 1;				// the last one was wrong (the prompt says so)
 	};
 	// What can be done with what is dragged (StartDrag says which it allows, DragStatus and Drop which).
 	const DragActions: struct {

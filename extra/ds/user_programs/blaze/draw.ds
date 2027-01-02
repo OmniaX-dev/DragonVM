@@ -310,6 +310,8 @@ sub compose() {
 			draw_tooltip();
 		if (overlaps(g_dnd_shown, r))
 			draw_dnd_label();
+		if (prompt_open())
+			draw_prompt();
 		if (overlaps(cursor, r))
 			g_painter.draw(g_cursor, g_pointer_x, g_pointer_y, gfx::BlitMode.Alpha);
 	}

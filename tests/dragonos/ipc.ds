@@ -268,6 +268,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	var a: i32 = -1;
 	var b: i32 = -1;
 	check(std::ipc::channel_pair(a, b) == std::Ok and a >= 3 and b >= 3 and a != b, "channel_pair");
+	var peer: std::ipc::PeerInfo;
+	check(std::ipc::peer(a, peer) == std::Ok and peer.pid == cast<u32>(std::get_pid()) and peer.uid == std::users::uid() and peer.euid == std::users::euid(), "peer: a pair's other end is this process's (kernel 0.17.0)");
 	receive_text(b, fds, r, false);
 	check_result(r, std::SystemErrors.WouldBlock, "empty: WouldBlock");
 	check(send_text(a, "one") == std::Ok and send_text(a, "two") == std::Ok and send_text(b, "back") == std::Ok, "send three");
@@ -432,6 +434,8 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	pid = std::spawn(me, args);
 	s = std::ipc::accept(listener);
 	check(s >= 3, "accept waits for a client");
+	var client_peer: std::ipc::PeerInfo;
+	check(std::ipc::peer(s, client_peer) == std::Ok and client_peer.pid == cast<u32>(pid) and client_peer.uid == std::users::uid(), "peer: the accepted end's is the client process");
 	check(receive_text(s, fds, r) == "hello" and fds.size() == 1, "its hello and its object");
 	var theirs: std::ipc::SharedMemory;
 	check(fds.size() == 1 and theirs.open(fds[0], false) == std::Ok and theirs.size() == 4096 and cast<u32*>(theirs.data())[0] == 0x12345678, "its object, mapped read-only here");
