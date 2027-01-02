@@ -19,7 +19,7 @@ namespace blaze {
 	const TrayOwner: u32 = 0x80000000;		// a menu's owner with this bit: a tray item (else a window)
 	const MaxLaunchText: u32 = 255;			// Launch: the program's path, the folder, an argument, in bytes
 	const MaxLaunchArgs: u32 = 16;
-	const MaxTitleItems: u32 = 12;			// a window's title bar items (TitleItem)
+	const MaxTitleItems: u32 = 20;			// a window's title bar items (TitleItem)
 	const MaxItemText: u32 = 31;			// a title bar item's icon name and label, in bytes
 	const MaxSearchText: u32 = 63;			// the title bar's search box
 	const MaxDragText: u32 = 255;			// a DragItem's or DropItem's text, in bytes

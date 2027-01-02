@@ -1,0 +1,7 @@
+# Unicorn's context menu: a folder opened in Phoenix Neo (man unicorn-actions)
+name: Open in Phoenix
+icon: phoenix-neo
+for: folder
+many: no
+run: phoenix-neo %f
+order: 20

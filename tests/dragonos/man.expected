@@ -86,6 +86,8 @@ man-format                  (files) How a man page is written: the .man format
 filetypes                   (files) /etc/filetypes: the kinds of files, how each is known, its icon, and what opens it in Blaze and in a terminal
 symbolic-icons              (files) One-color icons for buttons, toolbars, menus and title bars, in /share/icons/symbolic
 terminal-config             (files) The terminal's settings: terminal.cfg (a new window's size)
+unicorn-actions             (files) Unicorn's context menu: actions that packages and users add (.action files), and hiding entries
+unicorn-config              (files) Unicorn's settings in ~/config/unicorn: unicorn.cfg, pins, folders, menu.cfg
 man: no page for nothere (man -k looks for words)
 1
 man: ls has no nowhere

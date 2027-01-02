@@ -84,8 +84,12 @@ namespace session {
 	// starting (negative). When it stops (Ctrl+F1), this process stops too, so that the shell that started it
 	// gets its prompt back; when that one says fg, it gets the foreground back and goes on.
 	// keep_going: there is no one to give it back to (login): it goes on at once.
+	// A caller without the screen (Blaze started it: sudo -A) starts it as it is, not in the foreground.
 	sub run(var program: const ref std::String, var args: const ref std::Vector<std::String>, var keep_going: bool) -> i32 {
-		return run_pid(std::spawn(program, args, true), keep_going);
+		var pid: i32 = std::spawn(program, args, true);
+		if (pid == std::ProcessErrors.NotPermitted)
+			pid = std::spawn(program, args, false);
+		return run_pid(pid, keep_going);
 	}
 	// The same, for a program started already (pid; negative: the error that kept it from starting).
 	sub run_pid(var pid: i32, var keep_going: bool) -> i32 {

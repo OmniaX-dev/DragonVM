@@ -7771,6 +7771,7 @@ while (running) {
 | `/bin/ls` | What's in a directory: `ls [-n] [path]...`. An entry a line, directories first, with permissions, owner, group, size and date (UTC). Names that start with a dot are shown like any other. `-n`: only the names |
 | `/bin/man` | The manual's pages, which each package brings: `man ls`, `man cp -r` (there), `man -k copy`, and `man` alone a browser with a search. [man](#os-list/man) |
 | `/bin/open` | Opens files with what fits them, as `/etc/filetypes` says: `open notes.txt` is Phoenix Neo in Blaze, phoenix on the text screen. `-t` says what a file is. [open](#os-list/open-and-the-file-types) |
+| `/bin/unicorn` | The file manager, on Blaze: folders in tabs, a sidebar of pinned folders and drives, grid, list and details views, This PC's drives (mounted by opening them), a context menu that packages add to. [Unicorn](#os-list/unicorn) |
 | `/bin/cat` | Shows files: `cat [-p] [file]...`. What doesn't fit on the screen is shown [a page at a time](#os-list/the-keys-of-cat). Without a file (or with `-`): stdin. `-p`, or an output that isn't the terminal: just prints |
 | `/bin/mkdir` | Makes directories: `mkdir [-p] <path>...`. `-p`: also the missing ones above it, and no error if it's there already |
 | `/bin/touch` | Makes empty files: `touch <file>...`. A file or directory that's there already only gets the current date |
@@ -8298,7 +8299,7 @@ The pages are in `/share/man/<package>`: a `.man` file for each, and the `index`
 
 ```text
 open notes.txt          Phoenix Neo in Blaze, phoenix on the text screen
-open .                  a folder: a terminal there
+open .                  a folder: in Unicorn
 open page.man           man, in a terminal
 open -t /bin/ls         /bin/ls: Program (program), and what would open it
 open -x notes.txt       the text program, here, also in Blaze
@@ -8315,7 +8316,17 @@ blaze: phoenix-neo
 text: phoenix
 ```
 
-`ends` are the ends of the names (in any case; the longest that fits counts) and `names` whole names; `blaze` is what opens it in Blaze and `text` what opens it in a terminal, a program and its arguments, where `%f` is the file (else it comes last; `%f` alone: the file is a program). `icon` names `/share/icons/<icon>.qoi`, for the file manager to come. `folder`, `program`, `text` and `file` are known without ends: a directory, a DRX program, a file that looks like text, anything else. Your own types, `~/config/filetypes`, come first: a block there with the id of one in `/etc/filetypes` changes only what it says. Programs read them with [`std::filetypes`](#std-users/file-types). `man open`, `man filetypes`.
+`ends` are the ends of the names (in any case; the longest that fits counts) and `names` whole names; `blaze` is what opens it in Blaze and `text` what opens it in a terminal, a program and its arguments, where `%f` is the file (else it comes last; `%f` alone: the file is a program). `icon` names a symbolic icon (`file-code`, `file-image`...: [symbolic icons](#lib-gui)), which [Unicorn](#os-list/unicorn) shows; another name is a picture of `/share/icons`. `folder`, `program`, `text` and `file` are known without ends: a directory, a DRX program, a file that looks like text, anything else. Your own types, `~/config/filetypes`, come first: a block there with the id of one in `/etc/filetypes` changes only what it says. Programs read them with [`std::filetypes`](#std-users/file-types). `man open`, `man filetypes`.
+
+## Unicorn
+
+Unicorn is the file manager, a window on [Blaze](#lib-blaze): `unicorn` opens your home folder, `unicorn <folder>...` those, and `open <folder>` a folder (the folder type's program in `/etc/filetypes`). It is in the dock and the search.
+
+On the left, the sidebar: **Pinned** (Home, Desktop, Documents and the Trash at first: a folder dropped there, or "Pin to Sidebar" in its context menu, is pinned; a pin is dragged to another place, renamed or unpinned from its menu) and **Devices**: This PC, and Host while the host's folder is mounted (its eject icon unmounts it). On the right, the folder: a path bar (each folder a button; the pencil or Ctrl+L types a path), and its files in one of three views: Grid (large icons), List (names in columns that go across, each as wide as its longest name) and Details (Name, Size, Type, Modified; a click on a header sorts; a folder's size is counted in the background). Each folder remembers its view and order once changed; View > Use This View for All Folders makes one everyone's. A second tab (Ctrl+T, a middle click on a folder) shows the tab bar. There is no status bar.
+
+The title bar has Back, Forward, Up, the three views, Copy, Cut and Paste (with the file operations, to come), New Folder, Terminal Here and a search box that narrows the folder to the names that have what is typed; the title itself is hidden, and the global menu (File, Edit, View, Go, Help) has the rest. A click opens a file or goes into a folder (two clicks with "double" in the Preferences); Ctrl+click, Shift+click and a rectangle from an empty place choose files, and so does the round mark on an item (the Preferences turn it off). A file opens with its type's program; a program is run, asked about first (the default) or opened as text. **This PC** shows the mounts as tiles with how full they are, and the partitions with files that aren't mounted: opening one mounts it at `/mnt/<label>` through [`sudo -A`](#os-users/sudo), Blaze asking for your password.
+
+The context menu is Unicorn's entries and **actions**: `.action` files in `/share/unicorn/actions` (a package's: phoenix-neo brings "Open in Phoenix" for folders) and `~/config/unicorn/actions` (yours), each a name, an icon, what it's for (`folder`, `file`, `any`, `here`, or file type ids) and the command to run (`%f` the file, `%F` all of them, `%d` the folder), in a terminal or as root if it says so. `~/config/unicorn/menu.cfg` hides entries (`hide: open-terminal`). A package brings files for `/share` in a `share` folder next to its `package.txt`: the build copies it to `<package>/share` and puts each file on the disk. Unicorn's settings are in `~/config/unicorn` (`unicorn.cfg`, `pins`, `folders`). `man unicorn`, `man unicorn-actions`, `man unicorn-config`.
 
 ## dsc
 
@@ -12435,7 +12446,7 @@ The keyboard goes to the widget with the focus: a click gives it to the one unde
 
 A widget's `set_tooltip(text)` shows when the mouse rests on it (600 ms).
 
-**Symbolic icons** are small icons of one color for what programs do (`document-new`, `document-save`, `edit-undo`, `edit-copy`, `go-previous`, `view-refresh`, `preferences-system`, `help-about`, `user-home`, `drive-harddisk`, `media-eject`, about 75 with the freedesktop names: `man symbolic-icons`), white in `/share/icons/symbolic/16` and `/24`. A button, a toolbar's button, a menu's item and a title bar item draw one in their text's color (dim when disabled, the accent's text on a menu's chosen item), so it follows the theme; another name is a picture of `/share/icons`, in its own colors. `gui::symbolic_icon(name, size, color)` gives one colored, `gui::icon_image` either.
+**Symbolic icons** are small icons of one color for what programs do (`document-new`, `document-save`, `edit-undo`, `edit-copy`, `go-previous`, `view-refresh`, `preferences-system`, `help-about`, `user-home`, `drive-harddisk`, `media-eject`, the file types' `file-code`, `file-image` and the rest, about 90 with the freedesktop names: `man symbolic-icons`), white in `/share/icons/symbolic/16` and `/24`. A button, a toolbar's button, a menu's item and a title bar item draw one in their text's color (dim when disabled, the accent's text on a menu's chosen item), so it follows the theme; another name is a picture of `/share/icons`, in its own colors. `gui::symbolic_icon(name, size, color)` gives one colored, `gui::icon_image` either.
 
 ```ds
 var none: std::String;

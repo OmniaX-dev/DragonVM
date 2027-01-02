@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: su
-version: 0.1.0-11
+version: 0.1.1-1
 summary: Another user's shell, after their password
 depends: libcore, libstd >= 0.13, kernel >= 0.13
 install: programs/su.drx -> /bin/su

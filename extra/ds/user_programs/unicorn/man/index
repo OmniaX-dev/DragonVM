@@ -1,0 +1,10 @@
+p	unicorn	unicorn.man		programs	The file manager: folders in tabs, a sidebar of places, grid, list and details views, This PC's drives
+h	Synopsis	unicorn.man	synopsis	programs	The file manager: folders in tabs, a sidebar of places, grid, list and details views, This PC's drives
+h	What it does	unicorn.man	what-it-does	programs	The file manager: folders in tabs, a sidebar of places, grid, list and details views, This PC's drives
+h	Keys	unicorn.man	keys	programs	The file manager: folders in tabs, a sidebar of places, grid, list and details views, This PC's drives
+p	unicorn-actions	unicorn-actions.man		files	Unicorn's context menu: actions that packages and users add (.action files), and hiding entries
+h	Actions	unicorn-actions.man	actions	files	Unicorn's context menu: actions that packages and users add (.action files), and hiding entries
+h	Hiding entries	unicorn-actions.man	hiding-entries	files	Unicorn's context menu: actions that packages and users add (.action files), and hiding entries
+p	unicorn-config	unicorn-config.man		files	Unicorn's settings in ~/config/unicorn: unicorn.cfg, pins, folders, menu.cfg
+h	The files	unicorn-config.man	the-files	files	Unicorn's settings in ~/config/unicorn: unicorn.cfg, pins, folders, menu.cfg
+h	unicorn.cfg	unicorn-config.man	unicorn-cfg	files	Unicorn's settings in ~/config/unicorn: unicorn.cfg, pins, folders, menu.cfg

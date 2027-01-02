@@ -50,7 +50,7 @@ A type without `blaze` is opened with its `text` program in Blaze too; one with 
 
 # As it comes
 
-`folder` (a terminal there), `program` (it runs, in a terminal), `dscript` (`.ds`, `.dsh`), `script` (`.w`, `.sh`), `settings` (`.cfg`, `.app`, `cmdline`, `passwd`...) and `text` (`.txt`, `.md`, `.log`) open in [[phoenix-neo]] and [[phoenix]]; `man` (`.man`) in [[man]]; `archive` (`.tar`) lists what is in it. `image`, `font`, `library`, `package`, `disk`, `music` and `file` have a name and an icon, and nothing opens them yet. The icons themselves aren't there yet either: `/share/icons` has the apps'.
+`folder` (in [[unicorn]]), `program` (it runs, in a terminal), `dscript` (`.ds`, `.dsh`), `script` (`.w`, `.sh`), `settings` (`.cfg`, `.app`, `cmdline`, `passwd`...) and `text` (`.txt`, `.md`, `.log`) open in [[phoenix-neo]] and [[phoenix]]; `man` (`.man`) in [[man]]; `archive` (`.tar`) lists what is in it. `image`, `font`, `library`, `package`, `disk`, `music` and `file` have a name and an icon, and nothing opens them yet. The icons are symbolic icons ([[symbolic-icons]]: `file-code`, `file-image`...), which [[unicorn]] shows.
 
 # In a program
 

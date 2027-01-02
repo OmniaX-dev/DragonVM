@@ -2,7 +2,7 @@
 # bin/ds-out/release. A published version never changes: when the program does, raise the version;
 # when it was only compiled again (a library changed), the number after the "-".
 package: passwd
-version: 0.1.0-11
+version: 0.1.1-1
 summary: A new password for yourself
 depends: libcore, libstd >= 0.13, kernel >= 0.13
 install: programs/passwd.drx -> /bin/passwd

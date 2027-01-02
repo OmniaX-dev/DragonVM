@@ -1,0 +1,550 @@
+// Unicorn: the file manager. A sidebar of places (Pinned, This PC, Host), tabs (the tab bar only with two
+// or more), each a folder with its path bar above its files: a grid of icons, a list in columns, or
+// details with the folders' sizes. The title bar has Back, Forward, Up, the views, Copy, Cut, Paste, New
+// Folder, Terminal Here and a search box that filters the folder; the global menu has the rest.
+//     unicorn [<folder>...]       those folders in tabs (none: the home folder)
+// Settings: ~/config/unicorn (settings.ds); the context menu's actions: actions.ds.
+#import("libstd")
+#import("libgfx")
+#import("libblaze")
+#import("libgui")
+#include(settings.ds)
+#include(tab.ds)
+#include(sizes.ds)
+#include(drives.ds)
+#include(actions.ds)
+#include(opening.ds)
+#include(places.ds)
+#include(prefs.ds)
+
+const VERSION: string = "0.1.0";
+
+// The title bar's items.
+const T_BACK: u32 = 1;
+const T_FORWARD: u32 = 2;
+const T_UP: u32 = 3;
+const T_GRID: u32 = 4;
+const T_LIST: u32 = 5;
+const T_DETAILS: u32 = 6;
+const T_COPY: u32 = 7;
+const T_CUT: u32 = 8;
+const T_PASTE: u32 = 9;
+const T_NEW_FOLDER: u32 = 10;
+const T_TERMINAL: u32 = 11;
+const T_SEARCH: u32 = 12;
+
+// The global menu's.
+const G_NEW_WINDOW: u32 = 101;
+const G_NEW_TAB: u32 = 102;
+const G_NEW_FOLDER: u32 = 103;
+const G_TERMINAL: u32 = 104;
+const G_CLOSE_TAB: u32 = 105;
+const G_QUIT: u32 = 106;
+const G_SELECT_ALL: u32 = 110;
+const G_COPY_PATH: u32 = 111;
+const G_PREFERENCES: u32 = 112;
+const G_VIEW: u32 = 120;				// + Views
+const G_SORT: u32 = 130;				// + SortKeys
+const G_DESCENDING: u32 = 140;
+const G_FOLDERS_FIRST: u32 = 141;
+const G_HIDDEN: u32 = 142;
+const G_SIZES: u32 = 143;
+const G_ALL_FOLDERS: u32 = 144;
+const G_RELOAD: u32 = 145;
+const G_BACK: u32 = 150;
+const G_FORWARD: u32 = 151;
+const G_UP: u32 = 152;
+const G_HOME: u32 = 153;
+const G_PC: u32 = 154;
+const G_TRASH: u32 = 155;
+const G_LOCATION: u32 = 156;
+const G_ABOUT: u32 = 160;
+
+class Unicorn {
+	var app: gui::App;
+	var window: gui::Window;
+	var settings: Settings;
+	var types: std::Vector<std::filetypes::FileType>;
+	var folder_type: i32 = -1;
+	var actions: std::Vector<Action>;
+	var hidden_ids: std::Vector<std::String>;
+	var side: gui::Sidebar* = null;
+	var tab_panel: gui::TabPanel* = null;
+	var tabs: std::Vector<std::Ptr<Tab>>;		// as the TabPanel's pages are
+	var place_menu: gui::Menu* = null;		// the sidebar's context menu
+	var place_index: i32 = -1;
+	var host_path: std::String;
+	// A mount asked for (drives.ds): where, the tab that goes there, since when
+	var mount_wait: std::String;
+	var mount_tab: Tab* = null;
+	var mount_since: u32 = 0;
+	var trash_empty: bool = true;
+
+	sub new() { }
+
+	// ---- The tabs ----
+	sub current() -> Tab* {
+		var i: i32 = tab_panel != null ? tab_panel->selected() : -1;
+		return i >= 0 and cast<u32>(i) < tabs.size() ? tabs[cast<u32>(i)].get() : null;
+	}
+	// A tab with that folder, after the current one; shown when show.
+	sub new_tab(var path: const ref std::String, var show: bool) {
+		var at: u32 = tab_panel->count() == 0 ? 0 : cast<u32>(tab_panel->selected() + 1);
+		var title: std::String = base_name(path);
+		ref box = tab_panel->insert_tab(at, title, std::new<gui::Box>(gui::Direction.Column));
+		tabs.insert(at, std::new<Tab>());
+		var tp: Tab* = tabs[at].get();
+		tp->build(box);
+		if (not tp->go(path, false)) {
+			var home: std::String = settings.home;
+			tp->go(home, false);
+		}
+		if (show or tab_panel->count() == 1)
+			tab_panel->select(cast<i32>(at));
+		this->tab_changed(*tp);
+	}
+	sub close_tab(var index: i32) {
+		if (tab_panel->count() <= 1) {
+			app.quit();
+			return;
+		}
+		if (index < 0 or cast<u32>(index) >= tabs.size())
+			return;
+		if (mount_tab == tabs[cast<u32>(index)].get())
+			mount_tab = null;
+		tab_panel->remove_tab(index);
+		tabs.erase(cast<u32>(index));
+		this->tab_selected();
+	}
+	sub tab_closing() { this->close_tab(tab_panel->closing_tab()); }
+	// Another tab shown: the title bar, the sidebar and the search box follow.
+	sub tab_selected() {
+		var t: Tab* = this->current();
+		if (t == null)
+			return;
+		window.set_search_text(t->filter);
+		this->tab_changed(*t);
+		t->focus_view();
+	}
+	// The tab's folder or view changed: what shows it follows.
+	sub tab_changed(var t: ref Tab) {
+		for (var i: u32 = 0; i < tabs.size(); i++) {
+			if (tabs[i].get() == &t)
+				tab_panel->set_title(i, t.title());
+		}
+		t.path_bar->set_path(t.path);
+		if (&t != this->current())
+			return;
+		var title: std::String = t.title();
+		window.set_title(title);
+		window.set_title_enabled(T_BACK, not t.back.empty());
+		window.set_title_enabled(T_FORWARD, not t.forward.empty());
+		window.set_title_enabled(T_UP, t.path != "/" and not t.at_pc());
+		window.set_title_checked(T_GRID, t.view == Views.Grid);
+		window.set_title_checked(T_LIST, t.view == Views.List);
+		window.set_title_checked(T_DETAILS, t.view == Views.Details);
+		window.set_title_enabled(T_NEW_FOLDER, not t.at_pc());
+		side->select_path(t.path);
+		this->send_menu();
+	}
+	sub selection_changed(var t: ref Tab) { }
+
+	// ---- Settings that change every tab ----
+	sub set_hidden(var on: bool) {
+		settings.hidden = on;
+		settings_save(settings);
+		for (var i: u32 = 0; i < tabs.size(); i++)
+			tabs[i]->reload();
+		this->send_menu();
+	}
+	sub settings_changed() {
+		settings_save(settings);
+		for (var i: u32 = 0; i < tabs.size(); i++) {
+			tabs[i]->apply_click();
+			tabs[i]->reload();
+		}
+		this->send_menu();
+	}
+	// The current tab's view and order for every folder (their own views forgotten).
+	sub view_for_all() {
+		var t: Tab* = this->current();
+		if (t == null or t->at_pc())
+			return;
+		settings.view = t->view;
+		settings.sort = t->sort;
+		settings.ascending = t->ascending;
+		settings.folders.clear();
+		settings_save(settings);
+		folders_save(settings);
+		for (var i: u32 = 0; i < tabs.size(); i++) {
+			ref o = *tabs[i].get();
+			if (&o != t and not o.at_pc()) {
+				o.load_view();
+				o.show_view();
+				this->tab_changed(o);
+			}
+		}
+	}
+
+	// ---- Pins ----
+	sub pinned(var path: const ref std::String) -> bool {
+		for (const ref p in settings.pins) {
+			if (p.path == path)
+				return true;
+		}
+		return false;
+	}
+	sub toggle_pin(var path: const ref std::String) {
+		for (var i: u32 = 0; i < settings.pins.size(); i++) {
+			if (settings.pins[i].path == path) {
+				settings.pins.erase(i);
+				pins_save(settings);
+				fill_places(*this);
+				return;
+			}
+		}
+		var p: Pin;
+		p.path = path;
+		settings.pins.push(p);
+		pins_save(settings);
+		fill_places(*this);
+	}
+
+	// ---- Types ----
+	sub icon_of(var e: const ref Entry) -> std::String {
+		if (e.type >= 0 and cast<u32>(e.type) < types.size() and not types[cast<u32>(e.type)].icon.empty())
+			return types[cast<u32>(e.type)].icon;
+		var s: std::String = e.folder ? "folder" : "text-x-generic";
+		return s;
+	}
+	sub type_name(var type: i32) -> std::String {
+		if (type >= 0 and cast<u32>(type) < types.size())
+			return types[cast<u32>(type)].name;
+		var s: std::String = "File";
+		return s;
+	}
+
+	// ---- Programs ----
+	// Blaze starts program in folder (its child, as from the dock). The pid, or an error (said).
+	sub launch(var program: const ref std::String, var args: const ref std::Vector<std::String>, var folder: const ref std::String) -> i32 {
+		var pid: i32 = app.connection().launch(program, args, folder);
+		if (pid < 0) {
+			var s: std::String = base_name(program);
+			s.add(" couldn't be started: ").add(std::error_name(pid));
+			gui::message(window, "Unicorn", s, gui::MessageIcons.Error);
+		}
+		return pid;
+	}
+
+	// ---- The title bar ----
+	sub title_item() {
+		var t: Tab* = this->current();
+		if (t == null)
+			return;
+		var id: u32 = window.title_item_id();
+		if (id == T_BACK) t->go_back();
+		else if (id == T_FORWARD) t->go_forward();
+		else if (id == T_UP) t->go_up();
+		else if (id == T_GRID) t->set_view(Views.Grid);
+		else if (id == T_LIST) t->set_view(Views.List);
+		else if (id == T_DETAILS) t->set_view(Views.Details);
+		else if (id == T_NEW_FOLDER) new_folder(*t);
+		else if (id == T_TERMINAL) open_terminal(t->folder());
+		// (a toggle clicked while on: it stays on)
+		this->tab_changed(*t);
+	}
+	// The search box: the folder's files whose names have what is typed.
+	sub search() {
+		var t: Tab* = this->current();
+		if (t == null)
+			return;
+		var text: std::String = window.search_text();
+		text.toLower();
+		if (text == t->filter)
+			return;
+		t->filter = text;
+		t->fill();
+	}
+
+	// ---- The global menu ----
+	sub send_menu() {
+		var t: Tab* = this->current();
+		var m: blaze::Menu;
+		var s: std::String = "File";
+		m.menu(s);
+		s = "New Window"; m.item(G_NEW_WINDOW, s, "Ctrl+N");
+		s = "New Tab"; m.item(G_NEW_TAB, s, "Ctrl+T");
+		s = "New Folder"; m.item(G_NEW_FOLDER, s, "Ctrl+Shift+N");
+		s = "Open Terminal Here"; m.item(G_TERMINAL, s, "F4");
+		m.separator();
+		s = "Close Tab"; m.item(G_CLOSE_TAB, s, "Ctrl+W");
+		s = "Quit"; m.item(G_QUIT, s, "Ctrl+Q");
+		s = "Edit";
+		m.menu(s);
+		s = "Select All"; m.item(G_SELECT_ALL, s, "Ctrl+A");
+		s = "Copy Path"; m.item(G_COPY_PATH, s, "Ctrl+Shift+C");
+		m.separator();
+		s = "Preferences..."; m.item(G_PREFERENCES, s);
+		s = "View";
+		m.menu(s);
+		var view: Views = t != null ? t->view : settings.view;
+		var sort: SortKeys = t != null ? t->sort : settings.sort;
+		var up: bool = t != null ? t->ascending : settings.ascending;
+		s = "Grid"; m.check(G_VIEW + cast<u32>(Views.Grid), s, view == Views.Grid, "Ctrl+1");
+		s = "List"; m.check(G_VIEW + cast<u32>(Views.List), s, view == Views.List, "Ctrl+2");
+		s = "Details"; m.check(G_VIEW + cast<u32>(Views.Details), s, view == Views.Details, "Ctrl+3");
+		m.separator();
+		s = "Sort by Name"; m.check(G_SORT + cast<u32>(SortKeys.Name), s, sort == SortKeys.Name);
+		s = "Sort by Size"; m.check(G_SORT + cast<u32>(SortKeys.Size), s, sort == SortKeys.Size);
+		s = "Sort by Type"; m.check(G_SORT + cast<u32>(SortKeys.Type), s, sort == SortKeys.Type);
+		s = "Sort by Modified"; m.check(G_SORT + cast<u32>(SortKeys.Modified), s, sort == SortKeys.Modified);
+		s = "Descending"; m.check(G_DESCENDING, s, not up);
+		s = "Folders First"; m.check(G_FOLDERS_FIRST, s, settings.folders_first);
+		m.separator();
+		s = "Show Hidden Files"; m.check(G_HIDDEN, s, settings.hidden, "Ctrl+H");
+		s = "Folder Sizes"; m.check(G_SIZES, s, settings.folder_sizes);
+		m.separator();
+		s = "Use This View for All Folders"; m.item(G_ALL_FOLDERS, s);
+		s = "Reload"; m.item(G_RELOAD, s, "F5");
+		s = "Go";
+		m.menu(s);
+		s = "Back"; m.item(G_BACK, s, "Alt+Left");
+		s = "Forward"; m.item(G_FORWARD, s, "Alt+Right");
+		s = "Up"; m.item(G_UP, s, "Alt+Up");
+		m.separator();
+		s = "Home"; m.item(G_HOME, s, "Alt+Home");
+		s = "This PC"; m.item(G_PC, s);
+		s = "Trash"; m.item(G_TRASH, s);
+		m.separator();
+		s = "Location..."; m.item(G_LOCATION, s, "Ctrl+L");
+		s = "Help";
+		m.menu(s);
+		s = "About Unicorn"; m.item(G_ABOUT, s);
+		window.set_menu(m);
+	}
+	sub menu() { this->command(window.menu_id()); }
+	// A menu's command (the keys' too).
+	sub command(var id: u32) {
+		var t: Tab* = this->current();
+		if (t == null)
+			return;
+		if (id == G_NEW_WINDOW) {
+			var args: std::Vector<std::String>;
+			args.push(t->folder());
+			var program: std::String = "/bin/unicorn";
+			this->launch(program, args, settings.home);
+		}
+		else if (id == G_NEW_TAB) this->new_tab(t->folder(), true);
+		else if (id == G_NEW_FOLDER) new_folder(*t);
+		else if (id == G_TERMINAL) open_terminal(t->folder());
+		else if (id == G_CLOSE_TAB) this->close_tab(tab_panel->selected());
+		else if (id == G_QUIT) app.quit();
+		else if (id == G_SELECT_ALL) { if (not t->at_pc()) { t->items()->select_all(); t->items()->focus(); } }
+		else if (id == G_COPY_PATH) {
+			var paths: std::Vector<std::String>;
+			t->selected_paths(paths);
+			if (paths.empty())
+				paths.push(t->path);
+			var text: std::String;
+			for (var i: u32 = 0; i < paths.size(); i++) {
+				if (i > 0) text.add("\n");
+				text.add(paths[i]);
+			}
+			std::clipboard::set(text);
+		}
+		else if (id == G_PREFERENCES) show_preferences(*this);
+		else if (id >= G_VIEW and id < G_VIEW + 3) t->set_view(cast<Views>(id - G_VIEW));
+		else if (id >= G_SORT and id < G_SORT + 4) t->set_sort(cast<SortKeys>(id - G_SORT), t->ascending);
+		else if (id == G_DESCENDING) t->set_sort(t->sort, not t->ascending);
+		else if (id == G_FOLDERS_FIRST) { settings.folders_first = not settings.folders_first; this->settings_changed(); }
+		else if (id == G_HIDDEN) this->set_hidden(not settings.hidden);
+		else if (id == G_SIZES) { settings.folder_sizes = not settings.folder_sizes; this->settings_changed(); }
+		else if (id == G_ALL_FOLDERS) this->view_for_all();
+		else if (id == G_RELOAD) { t->reload(); fill_places(*this); }
+		else if (id == G_BACK) t->go_back();
+		else if (id == G_FORWARD) t->go_forward();
+		else if (id == G_UP) t->go_up();
+		else if (id == G_HOME) { var h: std::String = settings.home; t->go(h, true); }
+		else if (id == G_PC) { var pc: std::String = PcPath; t->go(pc, true); }
+		else if (id == G_TRASH) t->go(trash_files(settings), true);
+		else if (id == G_LOCATION) t->path_bar->edit();
+		else if (id == G_ABOUT) {
+			var s: std::String = "Unicorn ";
+			s.add(VERSION).add(": DragonOS's file manager.\n\nSettings in ~/config/unicorn; the context menu's actions in /share/unicorn/actions and ~/config/unicorn/actions (man unicorn).");
+			gui::message(window, "About Unicorn", s);
+		}
+	}
+	// Keys no widget took.
+	sub key() { shortcut(window.last_key()); }
+
+	// ---- Timers ----
+	// The folders' sizes, a few milliseconds at a time.
+	sub sizes_tick() {
+		var t: Tab* = this->current();
+		if (t != null and t->sizes.busy())
+			t->sizes.step(12);
+	}
+	// Every two seconds: the folder changed? a mount asked for is there? the trash's icon.
+	sub check_tick() {
+		var t: Tab* = this->current();
+		if (t != null)
+			t->check();
+		if (not mount_wait.empty()) {
+			var mounts: std::Vector<std::fs::MountInfo>;
+			std::fs::list_mounts(mounts);
+			var found: bool = false;
+			for (const ref m in mounts) {
+				var p: std::String = &m.path[0];
+				if (p == mount_wait)
+					found = true;
+			}
+			if (found) {
+				if (mount_tab != null)
+					mount_tab->go(mount_wait, true);
+				mount_wait.clear();
+				fill_places(*this);
+			}
+			else if (std::time::millis() - mount_since > 120000)
+				mount_wait.clear();
+		}
+		var empty: bool = std::fs::is_empty(trash_files(settings));
+		var host: bool = std::fs::is_dir("/mnt/host") and not std::fs::is_empty("/mnt/host");
+		var host_shown: bool = not host_path.empty();
+		if (empty != trash_empty or host != host_shown) {
+			trash_empty = empty;
+			fill_places(*this);
+		}
+	}
+};
+
+var g_u: Unicorn* = null;
+
+// Unicorn's keys, before the lists' own (true: taken).
+sub shortcut(var k: const ref gui::KeyEvent) -> bool {
+	ref u = *g_u;
+	var t: Tab* = u.current();
+	if (t == null)
+		return false;
+	var c: u32 = k.code;
+	if (k.alt()) {
+		if (c == std::data::KeyCodes.LeftArrow) { t->go_back(); return true; }
+		if (c == std::data::KeyCodes.RightArrow) { t->go_forward(); return true; }
+		if (c == std::data::KeyCodes.UpArrow) { t->go_up(); return true; }
+		if (c == std::data::KeyCodes.Home) { u.command(G_HOME); return true; }
+		return false;
+	}
+	if (c == std::data::KeyCodes.Backspace and not k.ctrl()) { t->go_back(); return true; }
+	if (c == std::data::KeyCodes.F5) { u.command(G_RELOAD); return true; }
+	if (c == std::data::KeyCodes.F4) { u.command(G_TERMINAL); return true; }
+	if (k.ctrl()) {
+		if (k.shift() and k.is_ctrl('n')) { u.command(G_NEW_FOLDER); return true; }
+		if (k.shift() and k.is_ctrl('c')) { u.command(G_COPY_PATH); return true; }
+		if (k.is_ctrl('n')) { u.command(G_NEW_WINDOW); return true; }
+		if (k.is_ctrl('t')) { u.command(G_NEW_TAB); return true; }
+		if (k.is_ctrl('w')) { u.command(G_CLOSE_TAB); return true; }
+		if (k.is_ctrl('q')) { u.command(G_QUIT); return true; }
+		if (k.is_ctrl('h')) { u.command(G_HIDDEN); return true; }
+		if (k.is_ctrl('l')) { u.command(G_LOCATION); return true; }
+		if (c == '1') { t->set_view(Views.Grid); return true; }
+		if (c == '2') { t->set_view(Views.List); return true; }
+		if (c == '3') { t->set_view(Views.Details); return true; }
+	}
+	return false;
+}
+
+sub main(var argc: u32, var argv: u8**) -> i32 {
+	var folders: std::Vector<std::String>;
+	for (var i: u32 = 1; i < argc; i++) {
+		var a: std::String = argv[i];
+		if (a == "-h" or a == "--help") {
+			std::out.println("usage: unicorn [<folder>...]");
+			return 0;
+		}
+		folders.push(a);
+	}
+	var u: ref Unicorn = *std::new<Unicorn>().release();
+	g_u = &u;
+	settings_load(u.settings);
+	std::filetypes::read(u.types);
+	u.folder_type = std::filetypes::find(u.types, std::filetypes::Folder);
+	load_actions(u);
+	var name: std::String = "Unicorn";
+	var id: std::String = "unicorn";
+	if (u.app.start(name, id) != std::Ok) {
+		std::err.println("unicorn: no desktop (start it in Blaze)");
+		return 1;
+	}
+	if (u.window.open(u.app, name, 900, 560, blaze::WindowFlags.Resizable, 480, 320) != std::Ok) {
+		std::err.println("unicorn: no window");
+		return 1;
+	}
+	// The title bar: Back Forward Up | Grid List Details | Copy Cut Paste | New Folder ... Terminal | search
+	var s: std::String = "Back";
+	u.window.add_title_button(T_BACK, "go-previous", s);
+	s = "Forward";
+	u.window.add_title_button(T_FORWARD, "go-next", s);
+	s = "Up";
+	u.window.add_title_button(T_UP, "go-up", s);
+	u.window.add_title_separator();
+	s = "Grid";
+	u.window.add_title_toggle(T_GRID, "view-grid", s, false);
+	s = "List";
+	u.window.add_title_toggle(T_LIST, "view-list", s, false);
+	s = "Details";
+	u.window.add_title_toggle(T_DETAILS, "view-list-details", s, false);
+	u.window.add_title_separator();
+	s = "Copy";
+	u.window.add_title_button(T_COPY, "edit-copy", s);
+	s = "Cut";
+	u.window.add_title_button(T_CUT, "edit-cut", s);
+	s = "Paste";
+	u.window.add_title_button(T_PASTE, "edit-paste", s);
+	u.window.add_title_separator();
+	s = "New Folder";
+	u.window.add_title_button(T_NEW_FOLDER, "folder-new", s);
+	u.window.add_title_space();
+	s = "Terminal Here";
+	u.window.add_title_button(T_TERMINAL, "utilities-terminal", s);
+	u.window.set_title_search(T_SEARCH, "Search", 170);
+	u.window.set_title_hidden(true);
+	// (copying and moving come with the file operations)
+	u.window.set_title_enabled(T_COPY, false);
+	u.window.set_title_enabled(T_CUT, false);
+	u.window.set_title_enabled(T_PASTE, false);
+	u.window.on_title_item(u, Unicorn::title_item);
+	u.window.on_search(u, Unicorn::search);
+
+	ref split = u.window.set_root(std::new<gui::Splitter>(gui::Orientation.Horizontal));
+	split.set_position(190);
+	split.set_min_sizes(120, 260);
+	u.side = &split.set_first(std::new<gui::Sidebar>());
+	u.side->set_single_click(true);
+	u.side->on_activate(u, place_activated);
+	u.side->on_middle_click(u, place_middle);
+	u.side->on_action(u, place_action);
+	u.side->on_drop(u, place_dropped);
+	u.side->on_context(u, place_context);
+	u.place_menu = &u.side->set_context_menu(std::new<gui::Menu>());
+	u.place_menu->on_choose(u, place_menu_chosen);
+	u.tab_panel = &split.set_second(std::new<gui::TabPanel>());
+	u.tab_panel->set_auto_hide(true);
+	u.tab_panel->set_closable(true);
+	u.tab_panel->set_max_tab_width(200);
+	u.tab_panel->on_close(u, Unicorn::tab_closing);
+	u.tab_panel->on_change(u, Unicorn::tab_selected);
+	if (folders.empty())
+		folders.push(u.settings.home);
+	for (var i: u32 = 0; i < folders.size(); i++)
+		u.new_tab(folders[i], i == 0);
+	fill_places(u);
+	u.trash_empty = std::fs::is_empty(trash_files(u.settings));
+	u.window.on_menu(u, Unicorn::menu);
+	u.window.on_key(u, Unicorn::key);
+	u.app.add_timer(40, u, Unicorn::sizes_tick);
+	u.app.add_timer(2000, u, Unicorn::check_tick);
+	u.send_menu();
+	u.current()->focus_view();
+	var code: i32 = u.app.run();
+	std::exit(code);			// (no destructors for the files' strings: quicker)
+	return code;
+}

@@ -191,7 +191,7 @@ struct Launch {
 	var since: u32 = 0;			// std::time::millis
 };
 var g_launches: std::Vector<Launch>;
-const LAUNCH_WAIT: u32 = 15000;	// then it's forgotten (a program that has no window)
+const LAUNCH_WAIT: u32 = 15000;	// then it's forgotten (a program that has no window; one that ends: at once)
 
 // A command line: the program (a name without '/' is in /bin) and its arguments, started. Its pid, or
 // an error.
@@ -265,6 +265,40 @@ sub forget_launches() {
 		else
 			i++;
 	}
+}
+// The children that ended, collected by a thread of their own (std::wait blocks): no zombies left, and a
+// launch that ends without connecting (sudo, a script) leaves the dock at once.
+var g_ended: std::Vector<i32>;
+var g_ended_lock: std::Mutex;
+var g_reaper: std::Thread;
+sub reaper(var arg: u32) -> i32 {
+	while (true) {
+		var code: i32 = 0;
+		var pid: i32 = std::wait(-1, code);
+		if (pid < 0) {
+			std::sleep(500);			// (no child now: look again later)
+			continue;
+		}
+		g_ended_lock.lock();
+		g_ended.push(pid);
+		g_ended_lock.unlock();
+	}
+	return 0;
+}
+sub start_reaper() {
+	if (g_reaper.start(reaper, 0, 8192) != std::Ok)
+		std::err.println("blaze: no thread to collect the programs it starts");
+}
+// The launches of the children that ended (from the main loop).
+sub children_ended() {
+	if (not g_ended_lock.try_lock())
+		return;
+	var pids: std::Vector<i32>;
+	while (not g_ended.empty())
+		pids.push(g_ended.pop());
+	g_ended_lock.unlock();
+	for (var i: u32 = 0; i < pids.size(); i++)
+		launched(pids[i]);
 }
 // A client said its pid: its launch is over.
 sub launched(var pid: i32) {

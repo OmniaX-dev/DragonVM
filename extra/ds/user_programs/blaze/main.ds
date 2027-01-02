@@ -162,6 +162,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	damage_all();			// (the other frame too)
 	start(programs);
 
+	start_reaper();
 	var entries: std::Vector<std::ipc::PollEntry>;
 	var e: std::InputEvent;
 	var dock_wait: i32 = -1;
@@ -204,6 +205,7 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 			else
 				drop_client(k);
 		}
+		children_ended();
 		forget_launches();
 		update_dock();
 		dock_wait = update_dock_hiding();

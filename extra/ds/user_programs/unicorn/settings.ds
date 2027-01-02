@@ -1,0 +1,258 @@
+// Unicorn's settings, in ~/config/unicorn:
+//     unicorn.cfg     name: value lines (the preferences, the default view)
+//     pins            the pinned folders, a path a line (then a tab and the name shown, if it has one)
+//     folders         the views remembered for folders: "<view> <sort> <order> <path>" a line
+//     menu.cfg        the context menu's entries hidden ("hide: <id>" lines; actions.ds)
+
+enum Views: u8 { Grid, List, Details };
+enum SortKeys: u8 { Name, Size, Type, Modified };
+// What a click on a program does.
+enum ProgramRuns: u8 { Ask, Run, Open };
+
+const ViewNames: string[3] = { "grid", "list", "details" };
+const SortNames: string[4] = { "name", "size", "type", "modified" };
+const RunNames: string[3] = { "ask", "run", "open" };
+
+// A folder's own view.
+struct FolderView {
+	var path: std::String;
+	var view: Views = Views.Details;
+	var sort: SortKeys = SortKeys.Name;
+	var ascending: bool = true;
+};
+
+struct Pin {
+	var path: std::String;
+	var name: std::String;			// "": the folder's name
+};
+
+struct Settings {
+	var home: std::String;
+	var folder: std::String;		// ~/config/unicorn
+	// unicorn.cfg
+	var single_click: bool = true;
+	var marks: bool = true;
+	var programs: ProgramRuns = ProgramRuns.Ask;
+	var hidden: bool = false;
+	var folders_first: bool = true;
+	var folder_sizes: bool = true;
+	var view: Views = Views.Details;		// folders without their own
+	var sort: SortKeys = SortKeys.Name;
+	var ascending: bool = true;
+	// pins, folders
+	var pins: std::Vector<Pin>;
+	var folders: std::Vector<FolderView>;
+};
+
+sub index_of(var names: const string*, var count: u32, var text: const ref std::String) -> i32 {
+	for (var i: u32 = 0; i < count; i++) {
+		if (text == names[i])
+			return cast<i32>(i);
+	}
+	return -1;
+}
+sub yes(var text: const ref std::String) -> bool { return text == "yes" or text == "true" or text == "on" or text == "1"; }
+sub yes_no(var on: bool) -> string { return on ? "yes" : "no"; }
+sub join_path(var folder: const ref std::String, var name: const ref std::String) -> std::String {
+	var p: std::String = folder;
+	if (not p.endsWith("/"))
+		p.addChar('/');
+	p.add(name);
+	return p;
+}
+// The last part of a path ("/" for the root).
+sub base_name(var path: const ref std::String) -> std::String {
+	var end: i32 = cast<i32>(path.len());
+	while (end > 1 and path[cast<u32>(end - 1)] == '/')
+		end--;
+	var slash: i32 = end - 1;
+	while (slash >= 0 and path[cast<u32>(slash)] != '/')
+		slash--;
+	var name: std::String = path.new_substr(cast<u32>(slash + 1), end);
+	if (name.empty())
+		name = "/";
+	return name;
+}
+// The folder a path is in ("/" stays "/").
+sub parent_of(var path: const ref std::String) -> std::String {
+	var slash: i32 = path.lastIndexOf('/');
+	var p: std::String;
+	if (slash <= 0)
+		p = "/";
+	else
+		p = path.new_substr(0, slash);
+	return p;
+}
+
+sub settings_load(var s: ref Settings) {
+	if (not std::env::get("HOME", s.home) or s.home.empty())
+		s.home = "/";
+	s.folder = join_path(join_path(s.home, "config"), "unicorn");
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(join_path(s.folder, "unicorn.cfg"), lines) >= 0) {
+		for (ref line in lines) {
+			line.trim();
+			var colon: i32 = line.indexOf(':');
+			if (line.empty() or line[0] == '#' or colon < 0)
+				continue;
+			var key: std::String = line.new_substr(0, colon);
+			var value: std::String = line.new_substr(cast<u32>(colon + 1));
+			key.trim();
+			value.trim();
+			if (key == "click")
+				s.single_click = value != "double";
+			else if (key == "marks")
+				s.marks = yes(value);
+			else if (key == "programs") {
+				var r: i32 = index_of(&RunNames[0], 3, value);
+				if (r >= 0) s.programs = cast<ProgramRuns>(r);
+			}
+			else if (key == "hidden")
+				s.hidden = yes(value);
+			else if (key == "folders_first")
+				s.folders_first = yes(value);
+			else if (key == "folder_sizes")
+				s.folder_sizes = yes(value);
+			else if (key == "view") {
+				var v: i32 = index_of(&ViewNames[0], 3, value);
+				if (v >= 0) s.view = cast<Views>(v);
+			}
+			else if (key == "sort") {
+				var k: i32 = index_of(&SortNames[0], 4, value);
+				if (k >= 0) s.sort = cast<SortKeys>(k);
+			}
+			else if (key == "order")
+				s.ascending = value != "down";
+		}
+	}
+	// The pins: Home, Desktop, Documents and the trash when there is no file yet (the folders made).
+	lines.clear();
+	if (std::fs::read_lines(join_path(s.folder, "pins"), lines) >= 0) {
+		for (ref line in lines) {
+			if (line.empty() or line[0] == '#')
+				continue;
+			var p: Pin;
+			var tab: i32 = line.indexOf('\t');
+			if (tab >= 0) {
+				p.path = line.new_substr(0, tab);
+				p.name = line.new_substr(cast<u32>(tab + 1));
+			}
+			else
+				p.path = line;
+			s.pins.push(p);
+		}
+	}
+	else {
+		var p: Pin;
+		p.path = s.home;
+		p.name = "Home";
+		s.pins.push(p);
+		var desktop: std::String = join_path(s.home, "Desktop");
+		var documents: std::String = join_path(s.home, "Documents");
+		std::fs::make_dirs(desktop);
+		std::fs::make_dirs(documents);
+		p.path = desktop;
+		p.name.clear();
+		s.pins.push(p);
+		p.path = documents;
+		s.pins.push(p);
+		p.path = trash_files(s);
+		p.name = "Trash";
+		s.pins.push(p);
+	}
+	std::fs::make_dirs(trash_files(s));
+	// The folders' views
+	lines.clear();
+	if (std::fs::read_lines(join_path(s.folder, "folders"), lines) >= 0) {
+		for (ref line in lines) {
+			var words: std::Vector<std::String>;
+			var at: u32 = 0;
+			// (three words, then the path: it may have spaces)
+			for (var k: u32 = 0; k < 3; k++) {
+				while (at < line.len() and line[at] == ' ')
+					at++;
+				var from: u32 = at;
+				while (at < line.len() and line[at] != ' ')
+					at++;
+				words.push(line.new_substr(from, cast<i32>(at)));
+			}
+			while (at < line.len() and line[at] == ' ')
+				at++;
+			var f: FolderView;
+			f.path = line.new_substr(at);
+			var v: i32 = index_of(&ViewNames[0], 3, words[0]);
+			var k: i32 = index_of(&SortNames[0], 4, words[1]);
+			if (v < 0 or k < 0 or f.path.empty())
+				continue;
+			f.view = cast<Views>(v);
+			f.sort = cast<SortKeys>(k);
+			f.ascending = words[2] != "down";
+			s.folders.push(f);
+		}
+	}
+}
+// The trash's files: ~/.trash/files (file operations put there what is deleted).
+sub trash_files(var s: const ref Settings) -> std::String { return join_path(join_path(s.home, ".trash"), "files"); }
+
+sub settings_save(var s: const ref Settings) {
+	std::fs::make_dirs(s.folder);
+	var t: std::String = "# Unicorn's settings (its Preferences write them).\n";
+	t.add("click: ").add(s.single_click ? "single" : "double").add("\n");
+	t.add("marks: ").add(yes_no(s.marks)).add("\n");
+	t.add("programs: ").add(RunNames[cast<u32>(s.programs)]).add("\n");
+	t.add("hidden: ").add(yes_no(s.hidden)).add("\n");
+	t.add("folders_first: ").add(yes_no(s.folders_first)).add("\n");
+	t.add("folder_sizes: ").add(yes_no(s.folder_sizes)).add("\n");
+	t.add("view: ").add(ViewNames[cast<u32>(s.view)]).add("\n");
+	t.add("sort: ").add(SortNames[cast<u32>(s.sort)]).add("\n");
+	t.add("order: ").add(s.ascending ? "up" : "down").add("\n");
+	std::fs::write_text(join_path(s.folder, "unicorn.cfg"), t);
+}
+sub pins_save(var s: const ref Settings) {
+	std::fs::make_dirs(s.folder);
+	var t: std::String;
+	for (const ref p in s.pins) {
+		t.add(p.path);
+		if (not p.name.empty())
+			t.add("\t").add(p.name);
+		t.add("\n");
+	}
+	std::fs::write_text(join_path(s.folder, "pins"), t);
+}
+sub folders_save(var s: const ref Settings) {
+	std::fs::make_dirs(s.folder);
+	var t: std::String;
+	for (const ref f in s.folders)
+		t.add(ViewNames[cast<u32>(f.view)]).add(" ").add(SortNames[cast<u32>(f.sort)]).add(" ").add(f.ascending ? "up" : "down").add(" ").add(f.path).add("\n");
+	std::fs::write_text(join_path(s.folder, "folders"), t);
+}
+// A folder's own view (-1: it has none).
+sub folder_view(var s: const ref Settings, var path: const ref std::String) -> i32 {
+	for (var i: u32 = 0; i < s.folders.size(); i++) {
+		if (s.folders[i].path == path)
+			return cast<i32>(i);
+	}
+	return -1;
+}
+// The view a folder has now remembered (the same as the default: forgotten).
+sub remember_view(var s: ref Settings, var path: const ref std::String, var view: Views, var sort: SortKeys, var ascending: bool) {
+	var i: i32 = folder_view(s, path);
+	if (view == s.view and sort == s.sort and ascending == s.ascending) {
+		if (i >= 0) {
+			s.folders.erase(cast<u32>(i));
+			folders_save(s);
+		}
+		return;
+	}
+	if (i < 0) {
+		var f: FolderView;
+		f.path = path;
+		s.folders.push(f);
+		i = cast<i32>(s.folders.size()) - 1;
+	}
+	ref f = s.folders[cast<u32>(i)];
+	f.view = view;
+	f.sort = sort;
+	f.ascending = ascending;
+	folders_save(s);
+}

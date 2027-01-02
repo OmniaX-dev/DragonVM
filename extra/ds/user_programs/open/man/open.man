@@ -16,7 +16,7 @@ Opens each file with what its type says ([[filetypes]]: `/etc/filetypes`, and yo
 ```sh
 open notes.txt          # Phoenix Neo in Blaze, phoenix on the text screen
 open main.ds page.man   # each with its own
-open .                  # a folder: a terminal there (until there's a file manager)
+open .                  # a folder: in Unicorn
 open -t /bin/ls         # /bin/ls: Program (program)
 ```
 

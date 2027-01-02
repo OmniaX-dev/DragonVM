@@ -483,7 +483,7 @@ r in the items' pixels. A list that scrolls across (ListView's Columns) override
 virt readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect
 ```
 
-16 x 16 at r's left, in the middle of its height; a grid's cell has it at its top left.
+18 x 18 at r's left, in the middle of its height, over the small icon; a grid's cell has it at its top left (16 x 16).
 
 @ gui::ItemView::draw_mark: Draws a select mark, filled with a check when the item is selected
 

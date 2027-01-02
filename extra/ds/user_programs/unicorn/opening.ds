@@ -1,0 +1,107 @@
+// Opening files: the program of the file's type (/etc/filetypes: its blaze line, else its text line in
+// a terminal), which Blaze starts in the file's folder. A program is run, asked about, or opened as
+// text, as the Preferences say.
+
+// Opens a file (type: its place in g_u->types).
+sub open_file(var path: const ref std::String, var type: i32) {
+	ref u = *g_u;
+	var t: const std::filetypes::FileType* = type >= 0 ? &u.types[cast<u32>(type)] : null;
+	if (t != null and t->id == std::filetypes::Program) {
+		if (u.settings.programs == ProgramRuns.Open) {
+			open_as_text(path);
+			return;
+		}
+		if (u.settings.programs == ProgramRuns.Ask) {
+			var q: std::String = "\"";
+			q.add(base_name(path)).add("\" is a program. Run it?");
+			if (not gui::ask(u.window, "Unicorn", q))
+				return;
+		}
+		var none: std::Vector<std::String>;
+		u.launch(path, none, parent_of(path));
+		return;
+	}
+	var line: std::String;
+	var in_terminal: bool = false;
+	if (t != null) {
+		line = t->blaze;
+		if (line.empty() and not t->text.empty()) {
+			line = t->text;
+			in_terminal = true;
+		}
+	}
+	if (line.empty()) {
+		var s: std::String = "Nothing opens ";
+		s.add(t != null ? t->name.c_str() : "this kind of file").add(" files (/etc/filetypes)");
+		gui::message(u.window, "Unicorn", s);
+		return;
+	}
+	run_line(line, path, in_terminal);
+}
+// A type's command line for path, in a terminal or not.
+sub run_line(var line: const ref std::String, var path: const ref std::String, var in_terminal: bool) {
+	var program: std::String;
+	var args: std::Vector<std::String>;
+	if (not std::filetypes::command(line, path, program, args))
+		return;
+	if (in_terminal) {
+		args.insert(0, program);
+		var e: std::String = "-e";
+		args.insert(0, e);
+		program = "/bin/terminal";
+	}
+	g_u->launch(program, args, parent_of(path));
+}
+// As text: the text type's program (Phoenix Neo).
+sub open_as_text(var path: const ref std::String) {
+	ref u = *g_u;
+	var i: i32 = std::filetypes::find(u.types, std::filetypes::Text);
+	if (i < 0)
+		return;
+	ref t = u.types[cast<u32>(i)];
+	if (not t.blaze.empty())
+		run_line(t.blaze, path, false);
+	else if (not t.text.empty())
+		run_line(t.text, path, true);
+}
+sub open_terminal(var folder: const ref std::String) {
+	var args: std::Vector<std::String>;
+	var d: std::String = "-d";
+	args.push(d);
+	args.push(folder);
+	var program: std::String = "/bin/terminal";
+	g_u->launch(program, args, folder);
+}
+// A new folder in the tab's folder: its name asked, then chosen in the list.
+sub new_folder(var t: ref Tab) {
+	if (t.at_pc())
+		return;
+	var name: std::String = "New Folder";
+	var n: u32 = 2;
+	while (std::fs::exists(join_path(t.path, name))) {
+		name = "New Folder ";
+		name.add(n++);
+	}
+	if (not gui::ask_text(g_u->window, "New Folder", "The new folder's name:", name))
+		return;
+	name.trim();
+	if (name.empty())
+		return;
+	if (name.indexOf('/') >= 0) {
+		gui::message(g_u->window, "New Folder", "A name can't have a /.", gui::MessageIcons.Error);
+		return;
+	}
+	var path: std::String = join_path(t.path, name);
+	var r: i32 = std::fs::make_dir(path);
+	if (r < 0) {
+		var s: std::String = "It can't be made: ";
+		s.add(std::error_name(r));
+		gui::message(g_u->window, "New Folder", s, gui::MessageIcons.Error);
+		return;
+	}
+	t.reload();
+	var sel: std::Vector<std::String>;
+	sel.push(path);
+	t.select_paths(sel);
+	t.focus_view();
+}

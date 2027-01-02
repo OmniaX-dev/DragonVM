@@ -46,7 +46,7 @@ At the bottom, in the middle: the pinned apps, in their order, then after a line
 
 It hides as `dock.cfg` says ([[blaze-config]]): by default while a window is over it, sliding down out of sight, and back up when none is; a maximized window then fills the screen below the bar. Hidden, it comes back while the pointer is at the bottom of the screen under it, and stays while the pointer is on it or its menu is open. It can also hide always, or never (maximized windows stop above it). Its icons are 40 pixels, unless the settings or the theme say otherwise.
 
-An app is a program with an entry in `/share/apps` ([[blaze-apps]]); a program without one is in the dock while it has windows, with an icon made from its name.
+An app is a program with an entry in `/share/apps` ([[blaze-apps]]); a program without one is in the dock while it has windows, with an icon made from its name. An app Blaze starts (from the dock, the search, or a program's `Launch`: [[open]], [[unicorn]]) shows as starting until it connects, it ends, or 15 seconds pass; a program without an entry (sudo, a shell) doesn't show while starting. Blaze collects the programs it started when they end, so none is left as a zombie.
 
 # The search
 

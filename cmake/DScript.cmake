@@ -489,6 +489,24 @@ function(ds_add_env TARGET MODE ASM_FLAGS)
 				list(APPEND APP_STEPS COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/${PACKAGE_NAME}/app/${ICON_NAME} /share/icons/${ICON_NAME})
 			endforeach()
 		endif()
+		# Files a package puts in /share: its share/ folder, copied to <package>/share (install:
+		# <package>/share/<path> -> /share/<path>) and put on the disk a file at a time (folders of several
+		# packages: Unicorn's context menu actions in /share/unicorn/actions).
+		if(IS_DIRECTORY ${PACKAGE_DIR}/share)
+			file(STRINGS ${PACKAGE_TXT} PACKAGE_LINE REGEX "^package:")
+			string(REGEX REPLACE "^package:[ \t]*" "" PACKAGE_NAME "${PACKAGE_LINE}")
+			string(STRIP "${PACKAGE_NAME}" PACKAGE_NAME)
+			file(GLOB_RECURSE PACKAGE_SHARE CONFIGURE_DEPENDS RELATIVE ${PACKAGE_DIR}/share ${PACKAGE_DIR}/share/*)
+			list(APPEND APP_STEPS
+				COMMAND ${CMAKE_COMMAND} -E rm -rf ${OUT}/${PACKAGE_NAME}/share
+				COMMAND ${CMAKE_COMMAND} -E copy_directory ${PACKAGE_DIR}/share ${OUT}/${PACKAGE_NAME}/share)
+			foreach(SHARE_FILE ${PACKAGE_SHARE})
+				get_filename_component(SHARE_DIR ${SHARE_FILE} DIRECTORY)
+				list(APPEND APP_STEPS
+					COMMAND ${DTOOLS} dfs dragon/disk.drd 2 mkdir -p /share/${SHARE_DIR}
+					COMMAND ${DTOOLS} dfs dragon/disk.drd 2 put ${OUT}/${PACKAGE_NAME}/share/${SHARE_FILE} /share/${SHARE_FILE})
+			endforeach()
+		endif()
 		# A program's settings: its etc/ folder, copied to <package>/etc (install: <package>/etc/<file> ->
 		# /etc/<file>), and put on the disk when it has none yet (what was changed there stays, as arc keeps it).
 		if(IS_DIRECTORY ${PACKAGE_DIR}/etc AND NOT PACKAGE_DIR STREQUAL "${DS_SOURCE_DIR}/dragon-os")

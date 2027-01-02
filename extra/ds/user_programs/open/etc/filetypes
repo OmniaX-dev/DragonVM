@@ -16,7 +16,7 @@
 type: folder
 name: Folder
 icon: folder
-blaze: terminal -d %f
+blaze: unicorn %f
 
 type: program
 name: Program

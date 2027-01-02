@@ -36,8 +36,10 @@ A name that isn't one of them is an icon of `/share/icons` (an app's, in its own
 | `avatar-default`, `system-lock-screen`, `system-shutdown`, `computer`, `utilities-terminal`, `x-office-calendar` | a person, a lock, the power sign, a screen, a prompt, a calendar |
 | `view-list-details`, `user-home`, `user-desktop`, `folder-documents`, `folder-remote` | columns of lines, a house, a screen with icons, a folder with lines, a folder on a network |
 | `drive-harddisk`, `drive-removable-media`, `media-eject`, `user-trash-full` | a disk, a memory stick, eject, a bin with something in it |
+| `file`, `file-text`, `file-code`, `file-script`, `file-program`, `file-man`, `file-settings` | a page; with lines, brackets, a prompt; a window with a prompt, an open book, a gear |
+| `file-image`, `file-font`, `file-library`, `file-package`, `file-archive`, `file-disk`, `file-music` | a page with a picture, an A; books, a box, a page with a zipper, a disk, a note |
 
-The names are the freedesktop icon names, where there is one.
+The names are the freedesktop icon names, where there is one; the `file-` ones are the file types' of `/etc/filetypes` ([[filetypes]]).
 
 # Adding one
 

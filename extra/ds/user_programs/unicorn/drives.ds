@@ -1,0 +1,297 @@
+// This PC: what is mounted as tiles (a name, where it is, a bar of how full it is), and the partitions
+// with files that aren't, which are mounted when they are opened (in /mnt/<label>, through sudo -A:
+// mounting is root's). A mount other than / can be unmounted from its context menu.
+
+struct Drive {
+	var name: std::String;
+	var source: std::String;		// disk0p2, host, ram
+	var path: std::String;			// where it is mounted ("": it isn't)
+	var total: u32 = 0;
+	var free: u32 = 0;
+	var sizes_known: bool = false;	// (the shared folder's may be more than 32 bits say)
+	var read_only: bool = false;
+	var icon: std::String;
+};
+
+const TileWidth: i32 = 270;
+const TileHeight: i32 = 74;
+const TileGap: i32 = 14;
+
+class DrivesView ex gui::Widget {
+	var tab: Tab* = null;
+	var drives: std::Vector<Drive>;
+	var hover: i32 = -1;
+	var pressed: i32 = -1;
+	var chosen: i32 = -1;			// the context menu's
+	var menu: std::Ptr<gui::Menu>;
+	var mounts_seen: u32 = 0;		// how many mounts there were (check(): again when it changes)
+
+	sub new() {
+		m_width = gui::part(1);
+		m_height = gui::part(1);
+		menu = std::new<gui::Menu>();
+		menu->on_choose(*this, DrivesView::menu_chosen);
+	}
+
+	// The mounts and the partitions read again.
+	sub refresh() {
+		drives.clear();
+		var mounts: std::Vector<std::fs::MountInfo>;
+		std::fs::list_mounts(mounts);
+		mounts_seen = mounts.size();
+		for (const ref m in mounts) {
+			var d: Drive;
+			d.path = &m.path[0];
+			d.source = &m.source[0];
+			d.read_only = m.read_only != 0;
+			var info: std::fs::FsInfo;
+			if (std::fs::stat_fs(d.path, info) >= 0) {
+				d.total = info.total_bytes;
+				d.free = info.free_bytes;
+				d.sizes_known = info.total_bytes != 0xFFFFFFFF;
+				d.name = &info.label[0];
+			}
+			if (d.path == "/")
+				d.name = "System";
+			else if (d.source == "host")
+				d.name = "Host";
+			else if (d.name.empty())
+				d.name = base_name(d.path);
+			d.icon = d.source == "host" ? "folder-remote" : (d.path == "/" ? "drive-harddisk" : "drive-removable-media");
+			drives.push(d);
+		}
+		var parts: std::Vector<std::fs::PartitionInfo>;
+		std::fs::list_partitions(parts);
+		for (const ref p in parts) {
+			if (p.mounted != 0 or p.has_files == 0)
+				continue;
+			var d: Drive;
+			d.source = &p.source[0];
+			d.name = &p.label[0];
+			if (d.name.empty())
+				d.name = d.source;
+			d.total = p.size;
+			d.read_only = p.read_only != 0;
+			d.icon = "drive-harddisk";
+			drives.push(d);
+		}
+		hover = -1;
+		pressed = -1;
+		this->invalidate();
+	}
+	// The two-second check: the mounts changed?
+	sub check() {
+		var mounts: std::Vector<std::fs::MountInfo>;
+		std::fs::list_mounts(mounts);
+		if (mounts.size() != mounts_seen)
+			this->refresh();
+	}
+
+	// ---- Widget ----
+	override sub can_focus() -> bool { return true; }
+	override sub preferred_width() -> i32 { return TileWidth + 2 * TileGap; }
+	override sub preferred_height() -> i32 { return TileHeight + 2 * TileGap; }
+	override sub draw(var p: ref gfx::Painter, var t: const ref gui::Theme) {
+		p.fill_rect(0, 0, m_area.w, m_area.h, t.field);
+		ref bold = gui::bold_font();
+		ref f = gui::font();
+		var y0: i32 = TileGap;
+		var title: std::String = "Drives";
+		p.text(bold, TileGap, y0, title, t.dim_text);
+		for (var i: u32 = 0; i < drives.size(); i++) {
+			var r: gui::Rect = this->tile_rect(i);
+			ref d = drives[i];
+			var back: u32 = t.control;
+			if (cast<i32>(i) == pressed and cast<i32>(i) == hover)
+				back = t.control_pressed;
+			else if (cast<i32>(i) == hover)
+				back = t.control_hover;
+			p.fill_round_rect(r.x, r.y, r.w, r.h, t.control_radius + 2, back);
+			var mounted: bool = not d.path.empty();
+			gui::__internal::draw_icon(p, d.icon, r.x + 14, r.y + (r.h - 32) / 2, 32, mounted ? t.text : t.dim_text);
+			var tx: i32 = r.x + 60;
+			var tw: i32 = r.right() - 12 - tx;
+			p.text(bold, tx, r.y + 10, gui::__internal::elide(bold, d.name, tw), t.text);
+			var line: std::String;
+			if (not mounted)
+				line.add("Not mounted: open it to mount (").add(size_text(d.total)).add(")");
+			else if (d.sizes_known)
+				line.add(size_text(d.free)).add(" free of ").add(size_text(d.total));
+			else
+				line.add(d.path);
+			if (mounted and d.read_only)
+				line.add(", read only");
+			p.text(f, tx, r.y + 12 + cast<i32>(bold.line_height()), gui::__internal::elide(f, line, tw), t.dim_text);
+			// How full it is
+			if (mounted and d.sizes_known and d.total > 0) {
+				var by: i32 = r.bottom() - 16;
+				p.fill_round_rect(tx, by, tw, 6, 3, t.field_border);
+				var used: u32 = d.total - d.free;
+				var fw: i32 = cast<i32>(used / 1024 * cast<u32>(tw) / std::math::max(d.total / 1024, cast<u32>(1)));
+				var color: u32 = used / 10 > d.total / 100 * 9 ? t.error : t.accent;
+				if (fw > 0)
+					p.fill_round_rect(tx, by, std::math::max(fw, 6), 6, 3, color);
+			}
+		}
+		if (drives.empty()) {
+			var none: std::String = "Nothing is mounted";
+			p.text(f, TileGap, y0 + 30, none, t.dim_text);
+		}
+	}
+	override sub on_mouse(var e: const ref gui::MouseEvent) -> bool {
+		var at: i32 = this->tile_at(e.x, e.y);
+		if (e.kind == gui::MouseKinds.Moved) {
+			if (at != hover) {
+				hover = at;
+				this->invalidate();
+			}
+			return true;
+		}
+		if (e.kind == gui::MouseKinds.Pressed) {
+			if (e.button == std::MouseButtons.Right) {
+				chosen = at;
+				return true;
+			}
+			if (e.button == std::MouseButtons.Middle) {
+				if (at >= 0 and not drives[cast<u32>(at)].path.empty())
+					g_u->new_tab(drives[cast<u32>(at)].path, false);
+				return true;
+			}
+			pressed = at;
+			this->invalidate();
+			if (at >= 0 and not g_u->settings.single_click and e.clicks == 2)
+				this->open(cast<u32>(at));
+			return true;
+		}
+		if (e.kind == gui::MouseKinds.Released) {
+			var was: i32 = pressed;
+			pressed = -1;
+			this->invalidate();
+			if (was >= 0 and was == at and g_u->settings.single_click)
+				this->open(cast<u32>(at));
+			return true;
+		}
+		return false;
+	}
+	override sub on_hover(var hovered: bool) {
+		if (not hovered and hover >= 0) {
+			hover = -1;
+			this->invalidate();
+		}
+	}
+	override sub on_key(var e: const ref gui::KeyEvent) -> bool { return shortcut(e); }
+	override sub context_menu() -> gui::Menu* {
+		menu->clear();
+		if (chosen < 0 or cast<u32>(chosen) >= drives.size())
+			return null;
+		ref d = drives[cast<u32>(chosen)];
+		if (d.path.empty())
+			menu->item(1, "Mount");
+		else {
+			menu->item(2, "Open");
+			menu->item(3, "Open in New Tab");
+			if (d.path != "/")
+				menu->separator().item(4, "Unmount");
+		}
+		return menu.get();
+	}
+
+	// ---- Inside ----
+	sub tile_rect(var i: u32) -> gui::Rect {
+		var per_row: i32 = std::math::max((m_area.w - TileGap) / (TileWidth + TileGap), 1);
+		var col: i32 = cast<i32>(i) % per_row;
+		var row: i32 = cast<i32>(i) / per_row;
+		var top: i32 = TileGap + cast<i32>(gui::bold_font().line_height()) + 10;
+		return gui::Rect.new(TileGap + col * (TileWidth + TileGap), top + row * (TileHeight + TileGap), TileWidth, TileHeight);
+	}
+	sub tile_at(var x: i32, var y: i32) -> i32 {
+		for (var i: u32 = 0; i < drives.size(); i++) {
+			if (this->tile_rect(i).contains(x, y))
+				return cast<i32>(i);
+		}
+		return -1;
+	}
+	sub open(var i: u32) {
+		ref d = drives[i];
+		if (not d.path.empty()) {
+			tab->go(d.path, true);
+			return;
+		}
+		mount_drive(d.source, d.name, *tab);
+	}
+	sub menu_chosen() {
+		if (chosen < 0 or cast<u32>(chosen) >= drives.size())
+			return;
+		ref d = drives[cast<u32>(chosen)];
+		var id: u32 = menu->chosen();
+		if (id == 1 or id == 2)
+			this->open(cast<u32>(chosen));
+		else if (id == 3)
+			g_u->new_tab(d.path, false);
+		else if (id == 4)
+			unmount_drive(d.path);
+	}
+};
+
+// A name for a folder in /mnt: the label's letters, digits, '-' and '_'.
+sub mount_name(var label: const ref std::String) -> std::String {
+	var s: std::String;
+	for (var i: u32 = 0; i < label.len(); i++) {
+		var c: u8 = label[i];
+		if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '-' or c == '_')
+			s.addChar(c);
+		else if (c == ' ')
+			s.addChar('-');
+	}
+	if (s.empty())
+		s = "disk";
+	return s;
+}
+// Mounts source at /mnt/<its name> as root (sudo -A: Blaze asks for the password), then the tab goes
+// there once it's there (the timer looks, for two minutes).
+sub mount_drive(var source: const ref std::String, var label: const ref std::String, var t: ref Tab) {
+	var where: std::String = "/mnt/";
+	where.add(mount_name(label));
+	var n: u32 = 2;
+	var base: std::String = where;
+	while (std::fs::exists(where) and not std::fs::is_empty(where)) {
+		where = base;
+		where.add("-").add(n++);
+	}
+	var line: std::String = "mkdir -p ";
+	line.add(where).add(" && mount ").add(source).add(" ").add(where);
+	var args: std::Vector<std::String>;
+	var a: std::String = "-A";
+	args.push(a);
+	a = "/bin/wingsh";
+	args.push(a);
+	a = "-c";
+	args.push(a);
+	args.push(line);
+	var sudo: std::String = "/bin/sudo";
+	if (g_u->launch(sudo, args, g_u->settings.home) < 0)
+		return;
+	g_u->mount_wait = where;
+	g_u->mount_tab = &t;
+	g_u->mount_since = std::time::millis();
+}
+// Takes the mount away as root (the tabs in it go to This PC first: a folder in use can't be).
+sub unmount_drive(var path: const ref std::String) {
+	var prefix: std::String = path;
+	prefix.add("/");
+	for (var i: u32 = 0; i < g_u->tabs.size(); i++) {
+		ref t = *g_u->tabs[i].get();
+		if (t.path == path or t.path.startsWith(prefix.c_str())) {
+			var pc: std::String = PcPath;
+			t.go(pc, true);
+		}
+	}
+	var args: std::Vector<std::String>;
+	var a: std::String = "-A";
+	args.push(a);
+	a = "/bin/umount";
+	args.push(a);
+	args.push(path);
+	var sudo: std::String = "/bin/sudo";
+	g_u->launch(sudo, args, g_u->settings.home);
+}

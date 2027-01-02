@@ -156,7 +156,8 @@ sub update_dock() {
 			add_dock_item(client.app, client.name, false);
 	}
 	for (var i: u32 = 0; i < g_launches.size(); i++)
-		add_dock_item(g_launches[i].id, g_launches[i].id, false);
+		if (find_app(g_launches[i].id) >= 0)	// (only an app's: not sudo, a shell, umount)
+			add_dock_item(g_launches[i].id, g_launches[i].id, false);
 	var n: i32 = cast<i32>(g_dock.size());
 	if (n == 0) {
 		g_dock_rect = rect(0, g_height, 0, 0);

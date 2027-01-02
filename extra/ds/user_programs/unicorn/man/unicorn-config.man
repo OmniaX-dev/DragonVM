@@ -1,0 +1,33 @@
+name: unicorn-config
+section: files
+summary: Unicorn's settings in ~/config/unicorn: unicorn.cfg, pins, folders, menu.cfg
+see: unicorn, unicorn-actions
+---
+
+# The files
+
+Unicorn ([[unicorn]]) keeps its settings in `~/config/unicorn`. Its Preferences and menus write them; they can be changed by hand while it isn't running.
+
+| File | |
+|---|---|
+| `unicorn.cfg` | the preferences, `name: value` lines (below) |
+| `pins` | the pinned folders, a path a line, then a tab and the name shown if it isn't the folder's. Without the file: Home, Desktop, Documents (both made if they aren't there) and the Trash |
+| `folders` | the folders with their own view: `<view> <sort> <order> <path>` a line |
+| `menu.cfg` | the context menu's entries hidden: `hide: <id>` lines ([[unicorn-actions]]) |
+| `actions/` | your own actions ([[unicorn-actions]]) |
+
+The trash is `~/.trash/files`.
+
+# unicorn.cfg
+
+| Name | Values | |
+|---|---|---|
+| `click` | `single`, `double` | items open with one click or two (single) |
+| `marks` | `yes`, `no` | a mark on items to choose them without opening (with one click; yes) |
+| `programs` | `ask`, `run`, `open` | a program opened: asked about, run, or opened as text (ask) |
+| `hidden` | `yes`, `no` | the files whose names start with a dot shown (no) |
+| `folders_first` | `yes`, `no` | folders before files (yes) |
+| `folder_sizes` | `yes`, `no` | the folders' sizes counted in the details (yes) |
+| `view` | `grid`, `list`, `details` | the view of folders without their own (details) |
+| `sort` | `name`, `size`, `type`, `modified` | their order (name) |
+| `order` | `up`, `down` | ascending or descending (up) |

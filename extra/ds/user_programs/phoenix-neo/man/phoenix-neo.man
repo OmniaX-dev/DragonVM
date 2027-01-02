@@ -1,7 +1,7 @@
 name: phoenix-neo
 section: programs
 summary: Phoenix in a window of its own on Blaze: its menus in the top bar, the Run panel, a dock entry
-see: phoenix, libphoenix, blaze, dcurses-blaze
+see: phoenix, libphoenix, blaze, dcurses-blaze, unicorn-actions
 ---
 
 # Synopsis
@@ -22,6 +22,6 @@ With the host's dsls (the machine file's `"host_call": { "services": [..., "dsls
 
 F5 builds and runs in the Run panel (see [[phoenix]]): a graphical program opens its window on Blaze, its output stays in the panel, and with the project's `wait = false` the panel goes when it ended well. A project's `screen = true` has no screen to give here: F5 uses the panel.
 
-The dock and the search have it as "Phoenix" (`/share/apps/phoenix-neo.app`, its icon `/share/icons/phoenix-neo.qoi`: [[blaze-apps]]). Without Blaze it is Phoenix on the screen.
+The dock and the search have it as "Phoenix" (`/share/apps/phoenix-neo.app`, its icon `/share/icons/phoenix-neo.qoi`: [[blaze-apps]]). Without Blaze it is Phoenix on the screen. In [[unicorn]], a folder's context menu has "Open in Phoenix" (`/share/unicorn/actions/phoenix-neo.action`: [[unicorn-actions]]).
 
 Not on a new system: `sudo arc -i phoenix-neo`, which brings phoenix, dcurses-blaze and libterm. Its settings and projects are Phoenix's.

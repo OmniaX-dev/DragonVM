@@ -1,0 +1,78 @@
+// Edit > Preferences: how items open, marks, hidden files, folders first, the folders' sizes, and what a
+// program does when it's opened. Each change applies at once (and is saved).
+
+class Prefs {
+	var dialog: gui::Dialog;
+	var single: gui::CheckBox* = null;
+	var marks: gui::CheckBox* = null;
+	var hidden: gui::CheckBox* = null;
+	var first: gui::CheckBox* = null;
+	var sizes: gui::CheckBox* = null;
+	var programs: gui::ComboBox* = null;
+
+	sub new() { }
+	sub changed() {
+		ref s = g_u->settings;
+		s.single_click = single->is_checked();
+		s.marks = marks->is_checked();
+		s.hidden = hidden->is_checked();
+		s.folders_first = first->is_checked();
+		s.folder_sizes = sizes->is_checked();
+		if (programs->selected() >= 0)
+			s.programs = cast<ProgramRuns>(programs->selected());
+		marks->set_enabled(s.single_click);
+		g_u->settings_changed();
+	}
+	sub close() { dialog.done(1); }
+};
+
+sub show_preferences(var u: ref Unicorn) {
+	var p: ref Prefs = *std::new<Prefs>().release();
+	if (p.dialog.open(u.window, "Preferences", 400, 300) != std::Ok)
+		return;
+	ref col = p.dialog.window.set_root(std::new<gui::Box>(gui::Direction.Column));
+	col.set_padding(18);
+	col.set_spacing(8);
+	var s: std::String = "Opening";
+	col.add(std::new<gui::Label>(s)).set_bold(true);
+	s = "Open items with one click (else two)";
+	p.single = &col.add(std::new<gui::CheckBox>(s, u.settings.single_click));
+	s = "A mark on items, to choose them without opening";
+	p.marks = &col.add(std::new<gui::CheckBox>(s, u.settings.marks));
+	p.marks->set_enabled(u.settings.single_click);
+	ref row = col.add(std::new<gui::Box>(gui::Direction.Row));
+	s = "A program opened:";
+	row.add(std::new<gui::Label>(s)).set_align(gui::Align.Center);
+	p.programs = &row.add(std::new<gui::ComboBox>());
+	s = "Ask first";
+	p.programs->add(s);
+	s = "Run it";
+	p.programs->add(s);
+	s = "Open it as text";
+	p.programs->add(s);
+	p.programs->set_selected(cast<i32>(u.settings.programs));
+	s = "Files";
+	col.add(std::new<gui::Label>(s)).set_bold(true);
+	s = "Show hidden files";
+	p.hidden = &col.add(std::new<gui::CheckBox>(s, u.settings.hidden));
+	s = "Folders before files";
+	p.first = &col.add(std::new<gui::CheckBox>(s, u.settings.folders_first));
+	s = "Count the folders' sizes (Details)";
+	p.sizes = &col.add(std::new<gui::CheckBox>(s, u.settings.folder_sizes));
+	col.add(std::new<gui::Spacer>());
+	ref bar = col.add(std::new<gui::Box>(gui::Direction.Row));
+	bar.set_content_align(gui::Align.End);
+	s = "Close";
+	ref close = bar.add(std::new<gui::Button>(s));
+	close.set_width(gui::fixed(84));
+	close.on_activate(p, Prefs::close);
+	p.dialog.window.set_default_button(close);
+	p.dialog.window.set_cancel_button(close);
+	p.single->on_activate(p, Prefs::changed);
+	p.marks->on_activate(p, Prefs::changed);
+	p.hidden->on_activate(p, Prefs::changed);
+	p.first->on_activate(p, Prefs::changed);
+	p.sizes->on_activate(p, Prefs::changed);
+	p.programs->on_change(p, Prefs::changed);
+	p.dialog.exec();
+}

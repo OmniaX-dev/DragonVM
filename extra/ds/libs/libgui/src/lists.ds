@@ -472,7 +472,7 @@ namespace gui {
 		// The view scrolled across so that r (the items' pixels) shows (a kind that scrolls across).
 		virt sub reveal_across(var r: const ref Rect) { }
 		// Where an item's select mark is (set_select_marks), r being the item's place (the widget's pixels).
-		virt readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect { return Rect.new(r.x + 6, r.y + (r.h - 16) / 2, 16, 16); }
+		virt readonly sub mark_rect(var index: u32, var r: const ref Rect) -> Rect { return Rect.new(r.x + 7, r.y + (r.h - 18) / 2, 18, 18); }		// (over the small icon)
 
 		// ---- Widget ----
 		override sub child_count() -> u32 { return 1; }

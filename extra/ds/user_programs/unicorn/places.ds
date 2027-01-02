@@ -1,0 +1,161 @@
+// The sidebar: Pinned (folders the user pinned: dropped there, or "Pin to Sidebar"; dragged to reorder),
+// then Devices (This PC, and Host when the host's folder is mounted).
+
+const P_OPEN_TAB: u32 = 1;
+const P_UNPIN: u32 = 2;
+const P_RENAME: u32 = 3;
+const P_EJECT: u32 = 4;
+
+// The sidebar's places made again (the selection: the current tab's folder).
+sub fill_places(var u: ref Unicorn) {
+	ref side = *u.side;
+	side.clear();
+	var s: std::String = "Pinned";
+	side.add_section(s).takes_drops = true;
+	var trash: std::String = trash_files(u.settings);
+	for (const ref p in u.settings.pins) {
+		var name: std::String = pin_name(p);
+		var icon: std::String = "folder";
+		if (p.path == u.settings.home)
+			icon = "user-home";
+		else if (p.path == trash)
+			icon = std::fs::is_empty(trash) ? "user-trash" : "user-trash-full";
+		else if (p.path == join_path(u.settings.home, "Desktop"))
+			icon = "user-desktop";
+		else if (p.path == join_path(u.settings.home, "Documents"))
+			icon = "folder-documents";
+		else if (p.path == join_path(u.settings.home, "Downloads"))
+			icon = "folder-download";
+		ref it = side.add_place(name, icon, p.path);
+		it.dim = not std::fs::is_dir(p.path);
+	}
+	s = "Devices";
+	side.add_section(s);
+	s = "This PC";
+	var pc: std::String = PcPath;
+	side.add_place(s, "computer", pc);
+	var mounts: std::Vector<std::fs::MountInfo>;
+	std::fs::list_mounts(mounts);
+	u.host_path.clear();
+	for (const ref m in mounts) {
+		var source: std::String = &m.source[0];
+		if (source == "host") {
+			u.host_path = &m.path[0];
+			s = "Host";
+			side.add_place(s, "folder-remote", u.host_path).action = "media-eject";
+			break;
+		}
+	}
+	side.items_changed();
+	if (u.current() != null)
+		side.select_path(u.current()->path);
+}
+// The name a pin shows.
+sub pin_name(var p: const ref Pin) -> std::String {
+	if (p.name.empty())
+		return base_name(p.path);
+	return p.name;
+}
+// The place an item of the sidebar is: a pin's index (-1: not a pin).
+sub pin_of(var u: const ref Unicorn, var index: i32) -> i32 {
+	var devices: i32 = u.side->find_section("Devices");
+	if (index <= 0 or (devices >= 0 and index >= devices))
+		return -1;
+	return index - 1;
+}
+
+sub place_activated(var u: ref Unicorn) {
+	var i: i32 = u.side->current();
+	if (i < 0 or u.current() == null)
+		return;
+	var path: std::String = u.side->item(cast<u32>(i)).path;
+	u.current()->go(path, true);
+	u.current()->focus_view();
+}
+sub place_middle(var u: ref Unicorn) {
+	var i: i32 = u.side->middle_index();
+	if (i >= 0)
+		u.new_tab(u.side->item(cast<u32>(i)).path, false);
+}
+sub place_action(var u: ref Unicorn) {
+	var i: i32 = u.side->action_index();
+	if (i >= 0)
+		unmount_drive(u.side->item(cast<u32>(i)).path);
+}
+// The right button on a place: its menu made for it.
+sub place_context(var u: ref Unicorn) {
+	ref m = *u.place_menu;
+	m.clear();
+	u.place_index = u.side->context_index();
+	if (u.place_index < 0)
+		return;
+	m.item(P_OPEN_TAB, "Open in New Tab");
+	if (pin_of(u, u.place_index) >= 0)
+		m.separator().item(P_RENAME, "Rename...").item(P_UNPIN, "Unpin");
+	else if (not u.side->item(cast<u32>(u.place_index)).action.empty())
+		m.separator().item(P_EJECT, "Unmount");
+}
+sub place_menu_chosen(var u: ref Unicorn) {
+	var i: i32 = u.place_index;
+	if (i < 0 or cast<u32>(i) >= u.side->count())
+		return;
+	var path: std::String = u.side->item(cast<u32>(i)).path;
+	var id: u32 = u.place_menu->chosen();
+	if (id == P_OPEN_TAB)
+		u.new_tab(path, false);
+	else if (id == P_UNPIN)
+		u.toggle_pin(path);
+	else if (id == P_EJECT)
+		unmount_drive(path);
+	else if (id == P_RENAME) {
+		var p: i32 = pin_of(u, i);
+		if (p < 0)
+			return;
+		ref pin = u.settings.pins[cast<u32>(p)];
+		var name: std::String = pin_name(pin);
+		if (not gui::ask_text(u.window, "Rename", "The name shown in the sidebar:", name))
+			return;
+		name.trim();
+		if (name == base_name(pin.path))
+			pin.name.clear();
+		else
+			pin.name = name;
+		pins_save(u.settings);
+		fill_places(u);
+	}
+}
+// Dropped between the pinned places: folders pinned there, or a pin moved.
+sub place_dropped(var u: ref Unicorn) {
+	ref side = *u.side;
+	var at: i32 = pin_of(u, side.drop_index());
+	if (at < 0)
+		at = side.drop_index() <= 0 ? 0 : cast<i32>(u.settings.pins.size());
+	if (side.drop_on_item())
+		return;
+	if (side.drop_from_self()) {
+		var from: i32 = pin_of(u, side.current());
+		if (from < 0 or from == at or from + 1 == at)
+			return;
+		var p: Pin = u.settings.pins[cast<u32>(from)];
+		u.settings.pins.erase(cast<u32>(from));
+		if (from < at)
+			at--;
+		u.settings.pins.insert(cast<u32>(at), p);
+	}
+	else {
+		ref data = side.drop_data();
+		var pinned: u32 = 0;
+		for (const ref f in data.files) {
+			if (not std::fs::is_dir(f) or u.pinned(f))
+				continue;		// (folders only, once)
+			var p: Pin;
+			p.path = f;
+			u.settings.pins.insert(cast<u32>(at) + pinned, p);
+			pinned++;
+		}
+		if (pinned == 0)
+			return;
+	}
+	pins_save(u.settings);
+	fill_places(u);
+}

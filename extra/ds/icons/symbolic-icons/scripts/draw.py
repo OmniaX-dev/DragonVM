@@ -597,6 +597,95 @@ def _(ic):
     ic.box(8.5, 10, 7, 8.5, 1)
 
 
+# ---- File types (/etc/filetypes' icons): a page with a mark of what it holds ----
+@icon("file")
+def _(ic):
+    page(ic)
+
+
+@icon("file-text")
+def _(ic):
+    page(ic)
+    ic.line((9, 12), (15, 12)).line((9, 15), (15, 15)).line((9, 18), (13, 18))
+
+
+@icon("file-code")
+def _(ic):
+    page(ic)
+    ic.line((10.5, 11.5), (8.5, 14.5), (10.5, 17.5)).line((13.5, 11.5), (15.5, 14.5), (13.5, 17.5))
+
+
+@icon("file-script")
+def _(ic):
+    page(ic)
+    ic.line((9, 12), (11.5, 14.5), (9, 17)).line((12.5, 17.5), (15.5, 17.5))
+
+
+@icon("file-program")
+def _(ic):
+    ic.rect(3, 5, 18, 15, 2).line((3, 9), (21, 9))
+    ic.dot(5.8, 7, 0.9).dot(8.4, 7, 0.9)
+    ic.line((8, 12.5), (10.5, 15), (8, 17.5)).line((12.5, 17.5), (16, 17.5))
+
+
+@icon("file-man")
+def _(ic):
+    ic.line((12, 6.5), (12, 20)).line((12, 6.5), (7, 4.5), (3, 4.5), (3, 18), (7, 18), (12, 20))
+    ic.line((12, 6.5), (17, 4.5), (21, 4.5), (21, 18), (17, 18), (12, 20))
+
+
+@icon("file-settings")
+def _(ic):
+    page(ic)
+    ic.circle(12, 15, 2.2)
+    for a in range(0, 360, 60):
+        r = math.radians(a)
+        ic.line((12 + 3.3 * math.cos(r), 15 + 3.3 * math.sin(r)), (12 + 4.3 * math.cos(r), 15 + 4.3 * math.sin(r)))
+
+
+@icon("file-image")
+def _(ic):
+    page(ic)
+    ic.line((8.5, 19), (11, 15), (13, 17), (14.5, 15.5), (16, 17.5)).dot(10, 11.5, 1.1)
+
+
+@icon("file-font")
+def _(ic):
+    page(ic)
+    ic.line((9, 18), (12, 11), (15, 18)).line((10.3, 15.5), (13.7, 15.5))
+
+
+@icon("file-library")
+def _(ic):
+    ic.rect(3.5, 4, 4.5, 16, 1).rect(9.75, 4, 4.5, 16, 1)
+    ic.line((16.2, 5.2), (20.6, 4.2), (21.5, 19), (18.5, 19.7), closed=True)
+
+
+@icon("file-package")
+def _(ic):
+    ic.line((12, 3), (20, 7), (20, 17), (12, 21), (4, 17), (4, 7), closed=True)
+    ic.line((4, 7), (12, 11), (20, 7)).line((12, 11), (12, 21)).line((8, 5), (16, 9))
+
+
+@icon("file-archive")
+def _(ic):
+    page(ic)
+    for y in (4.5, 7.5, 10.5):
+        ic.line((10.5, y), (12, y)).line((12, y + 1.5), (13.5, y + 1.5))
+    ic.rect(10, 14, 4, 4.5, 1)
+
+
+@icon("file-disk")
+def _(ic):
+    ic.rect(3, 5, 18, 14, 2).circle(12, 12, 4).dot(12, 12, 1).line((17.5, 16.5), (17.5, 16.6))
+
+
+@icon("file-music")
+def _(ic):
+    page(ic)
+    ic.line((13.5, 17), (13.5, 11), (16, 12)).circle(11.8, 17, 1.8)
+
+
 def write_all():
     for size in (16, 24):
         folder = os.path.join(OUT, str(size))

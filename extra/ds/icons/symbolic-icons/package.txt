@@ -4,7 +4,7 @@
 # scripts/draw.py draws them all (not installed): change it and run it, then raise the number after the
 # "-" (the version when an icon goes). With nothing to build, the binary package is its own source.
 package: symbolic-icons
-version: 0.2.0-1
+version: 0.3.0-1
 summary: One-color icons for buttons, toolbars, menus and title bars, in /share/icons/symbolic
 install: symbolic-icons/icons -> /share/icons/symbolic
 install: symbolic-icons/man -> /share/man/symbolic-icons

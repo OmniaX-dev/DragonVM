@@ -1,0 +1,10 @@
+# The Arcane package (the format: other/info/dragon.html#arc-make). The install: paths start from
+# bin/ds-out/release. A published version never changes: when the program does, raise the version;
+# when it was only compiled again (a library changed), the number after the "-".
+package: unicorn
+version: 0.1.0-1
+summary: The file manager: folders in tabs, a sidebar of places, grid, list and details views, drives
+depends: libcore >= 0.15, libstd >= 0.18, libgfx >= 0.8, libblaze >= 0.4, libgui >= 0.2, libimg >= 0.1, open, sudo >= 0.2.1, terminal, blaze-icons, symbolic-icons >= 0.3, font-inter, kernel >= 0.17
+install: programs/unicorn.drx -> /bin/unicorn
+install: unicorn/app/unicorn.app -> /share/apps/unicorn.app
+install: unicorn/man -> /share/man/unicorn

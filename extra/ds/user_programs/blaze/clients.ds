@@ -303,6 +303,7 @@ sub commit(var c: ref Client, var i: i32, var rec: const ref blaze::Record) {
 			focus(w.serial);
 		damage(w.extent());
 		mark_dock();
+		mark_bar();			// (focused before it showed: its buttons, title and menus in the bar now)
 	}
 	else if (count == 0 or count > blaze::MaxDamage)
 		damage(rect(w.x, w.y, w.w, w.h));

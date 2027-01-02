@@ -1,0 +1,48 @@
+name: unicorn
+section: programs
+summary: The file manager: folders in tabs, a sidebar of places, grid, list and details views, This PC's drives
+see: unicorn-actions, unicorn-config, filetypes, open, sudo, blaze, terminal, gui-files
+---
+
+# Synopsis
+
+synopsis: unicorn [<folder>...]
+
+# What it does
+
+A window on [[blaze]] for going through folders and opening files. The folders given open in tabs (none: the home folder). `open` opens a folder in it ([[filetypes]]: the folder type's program).
+
+**The window.** On the left, the sidebar: **Pinned** (Home, Desktop, Documents and the Trash at first; a folder dropped between them, or "Pin to Sidebar" in a folder's context menu, is pinned there; dragged, a pin moves; its context menu renames or unpins it), then **Devices**: This PC, and Host while the host's shared folder is mounted (its eject icon unmounts it). On the right, the folder: its path bar (`/ > home > dragon`: a click on a folder goes there, the pencil or Ctrl+L types a path, `~` is the home folder), then its files. The tab bar shows only with two tabs or more (Ctrl+T, a middle click on a folder, "Open in New Tab"); a middle click on a tab, or its x, closes it.
+
+**The title bar** has Back, Forward and Up; Grid, List and Details; Copy, Cut and Paste (with the file operations, later); New Folder; on the right Terminal Here (a [[terminal]] in the folder) and a search box that shows only the files whose names have what is typed. The window's title is hidden; maximized, they are in Blaze's top bar. The global menu (File, Edit, View, Go, Help) has the rest.
+
+**The views.** Grid: large icons. List: names in columns that go across, each as wide as its longest name (it scrolls sideways). Details: Name, Size, Type and Modified; a click on a header sorts by it; a folder's size is what is in it, counted in the background. Folders come first (View > Folders First). Each folder remembers its view and order once they're changed; View > Use This View for All Folders makes the current one everyone's (and forgets the folders' own). Hidden files (names that start with a dot) show with Ctrl+H.
+
+**Opening.** A click opens a file or goes into a folder (two clicks, with "double" in the Preferences). Ctrl+click and Shift+click choose files, and so does a rectangle drawn from an empty place; with the marks on (the Preferences), the round mark on an item chooses it without opening it. A file opens with its type's program ([[filetypes]], in Blaze); a program is run, asked about first (the default), or opened as text. The context menu (the right button) has Unicorn's entries and the actions that packages and you add ([[unicorn-actions]]).
+
+**This PC** shows the mounts as tiles, how full each is, and the partitions that have files but aren't mounted: opening one mounts it in `/mnt/<its label>` as root ([[sudo]] -A: Blaze asks for your password), then goes there. A mount's context menu unmounts it.
+
+Unicorn looks at the folder shown every two seconds and reads it again when it changed.
+
+# Keys
+
+| Key | |
+|---|---|
+| Enter | open what is chosen |
+| Backspace, Alt+Left | back |
+| Alt+Right | forward |
+| Alt+Up | the folder above |
+| Alt+Home | the home folder |
+| Ctrl+L | type a path |
+| Ctrl+1, Ctrl+2, Ctrl+3 | grid, list, details |
+| Ctrl+H | hidden files shown or not |
+| Ctrl+T, Ctrl+W | a new tab, the tab closed (the last one: Unicorn quits) |
+| Ctrl+Tab | the next tab |
+| Ctrl+N | a new window |
+| Ctrl+Shift+N | a new folder |
+| Ctrl+Shift+C | the paths of what is chosen (or of the folder) copied |
+| Ctrl+A | all chosen |
+| F4 | a terminal in the folder |
+| F5 | read again |
+| letters | the next file whose name starts with them |
+| Ctrl+Q | quit |

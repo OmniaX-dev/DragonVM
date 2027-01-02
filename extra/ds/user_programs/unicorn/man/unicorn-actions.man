@@ -1,0 +1,49 @@
+name: unicorn-actions
+section: files
+summary: Unicorn's context menu: actions that packages and users add (.action files), and hiding entries
+see: unicorn, unicorn-config, filetypes, sudo
+---
+
+# Actions
+
+Unicorn's context menu ([[unicorn]]) has its own entries, then the actions that fit what it was opened on. An action is a file: `/share/unicorn/actions/<id>.action`, which a package installs (phoenix-neo's "Open in Phoenix" for folders), or `~/config/unicorn/actions/<id>.action`, your own. One of yours with a package's id changes it; with `hide: yes` it takes it away.
+
+```text
+# ~/config/unicorn/actions/count-lines.action
+name: Count lines
+icon: utilities-terminal
+for: text dscript
+run: wingsh -c "cat %F | wc -l; read"
+terminal: yes
+```
+
+| Line | |
+|---|---|
+| `name:` | its text in the menu |
+| `icon:` | a symbolic icon's name ([[symbolic-icons]]), or an icon of `/share/icons` |
+| `for:` | what it shows for, words: `folder`, `file`, `any` (either), `here` (the folder shown, with nothing chosen: the menu of an empty place), or file types' ids from [[filetypes]] (`text`, `dscript`, `image`...). Each file chosen must fit one |
+| `run:` | the command: `%f` the first file, `%F` all of them (one argument each), `%d` the folder shown. A program without `/` is in `/bin` |
+| `many:` | `no`: only with one file chosen (yes) |
+| `terminal:` | `yes`: in a [[terminal]] window |
+| `sudo:` | `yes`: as root, through [[sudo]] -A (Blaze asks for the password) |
+| `submenu:` | in a submenu of that name, with the others that name it |
+| `order:` | its place among the actions (50; smaller first, then by name) |
+| `hide:` | `yes`: not shown |
+
+Blaze starts the command in the folder shown.
+
+# Hiding entries
+
+`~/config/unicorn/menu.cfg` has `hide: <id>` lines: an action's id, or one of Unicorn's entries:
+
+| Id | Entry |
+|---|---|
+| `open` | Open |
+| `open-tab` | Open in New Tab (folders) |
+| `open-text` | Open as Text (files) |
+| `open-terminal` | Open in Terminal (a folder) |
+| `pin` | Pin to Sidebar, Unpin from Sidebar (a folder) |
+| `copy-path` | Copy Path |
+| `new-folder` | New Folder (an empty place) |
+| `terminal-here` | Open Terminal Here (an empty place) |
+| `view`, `sort`, `hidden` | View, Sort By, Show Hidden Files (an empty place) |

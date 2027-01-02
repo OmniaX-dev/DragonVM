@@ -1,0 +1,82 @@
+// The folders' sizes in the details: what is in each folder, counted a few milliseconds at a time (a
+// timer, so the window keeps answering), the folders shown first, top to bottom.
+
+struct SizeCounter {
+	var tab: Tab* = null;
+	var queue: std::Vector<u32>;			// the entries still to count
+	var at: u32 = 0;						// the next of the queue
+	var current: i32 = -1;					// the entry being counted
+	var stack: std::Vector<std::String>;	// its folders still to read
+	var total: u32 = 0;
+	var counted: bool = false;				// some finished since the last step (the list drawn again)
+
+	readonly inline sub busy() -> bool { return tab != null; }
+
+	sub start(var t: ref Tab) {
+		this->stop();
+		for (var k: u32 = 0; k < t.order.size(); k++) {
+			var i: u32 = t.order[k];
+			if (t.entries[i].folder and not t.entries[i].counted)
+				queue.push(i);
+		}
+		if (not queue.empty())
+			tab = &t;
+	}
+	sub stop() {
+		tab = null;
+		queue.clear();
+		at = 0;
+		current = -1;
+		stack.clear();
+		total = 0;
+	}
+	// Counts for up to budget milliseconds.
+	sub step(var budget: u32) {
+		if (tab == null)
+			return;
+		var began: u32 = std::time::millis();
+		while (std::time::millis() - began < budget) {
+			if (current < 0) {
+				if (at >= queue.size()) {
+					this->done();
+					return;
+				}
+				current = cast<i32>(queue[at++]);
+				stack.clear();
+				stack.push(tab->entries[cast<u32>(current)].path);
+				total = 0;
+			}
+			if (stack.empty()) {
+				ref e = tab->entries[cast<u32>(current)];
+				e.size = total;
+				e.counted = true;
+				tab->size_counted(cast<u32>(current));
+				counted = true;
+				current = -1;
+				continue;
+			}
+			var dir: std::String = stack.pop();
+			var list: std::Vector<std::fs::DirEntry>;
+			if (std::fs::list_dir(dir, list) < 0)
+				continue;
+			for (var i: u32 = 0; i < list.size(); i++) {
+				if (list[i].type == std::fs::FileTypes.Directory) {
+					var name: std::String = &list[i].name[0];
+					stack.push(join_path(dir, name));
+				}
+				else if (list[i].type == std::fs::FileTypes.File)
+					total += list[i].size;
+			}
+		}
+		if (counted) {
+			tab->sizes_shown();
+			counted = false;
+		}
+	}
+	priv sub done() {
+		if (counted)
+			tab->sizes_shown();
+		counted = false;
+		this->stop();
+	}
+};

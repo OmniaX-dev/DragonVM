@@ -22,7 +22,7 @@ e	blaze::MaxMenuItems	blaze-protocol.man	blaze::MaxMenuItems	library	A menu's it
 e	blaze::MaxTrayItems	blaze-protocol.man	blaze::MaxTrayItems	library	A client's tray items, 4 at most
 e	blaze::MaxLaunchText	blaze-protocol.man	blaze::MaxLaunchText	library	A Launch's texts, 255 bytes at most
 e	blaze::MaxLaunchArgs	blaze-protocol.man	blaze::MaxLaunchArgs	library	A Launch's arguments, 16 at most
-e	blaze::MaxTitleItems	blaze-protocol.man	blaze::MaxTitleItems	library	A window's title bar items, 12 at most
+e	blaze::MaxTitleItems	blaze-protocol.man	blaze::MaxTitleItems	library	A window's title bar items, 20 at most
 e	blaze::MaxItemText	blaze-protocol.man	blaze::MaxItemText	library	A title bar item's texts, 31 bytes at most
 e	blaze::MaxSearchText	blaze-protocol.man	blaze::MaxSearchText	library	The search box's text, 63 bytes at most
 e	blaze::MaxDragText	blaze-protocol.man	blaze::MaxDragText	library	A drag's item, 255 bytes at most

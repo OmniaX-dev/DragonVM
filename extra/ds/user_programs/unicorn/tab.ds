@@ -1,0 +1,625 @@
+// A tab: the folder it shows (or This PC), its history, its files, and how they are seen: a grid of
+// icons, a list in columns across, or details (Name, Size, Type, Modified). The files are read when the
+// folder changes, and again when the folder's time changes (a check every two seconds).
+
+// A file of the folder a tab shows.
+struct Entry {
+	var name: std::String;
+	var path: std::String;
+	var folder: bool = false;
+	var size: u32 = 0;				// a folder's: what is in it, once counted (sizes.ds)
+	var counted: bool = false;		// a folder's size is known
+	var modified: u32 = 0;
+	var type: i32 = -1;				// in g_u->types
+	var hidden: bool = false;		// its name starts with '.'
+};
+
+// The place a tab shows that isn't a folder.
+const PcPath: string = "/This PC";
+
+// The details: a DetailsList whose context menu is made when it's asked for, and whose keys go to
+// Unicorn's shortcuts first.
+class FileDetails ex gui::DetailsList {
+	var tab: Tab* = null;
+	override sub context_menu() -> gui::Menu* { return tab->make_menu(); }
+	override sub on_key(var e: const ref gui::KeyEvent) -> bool {
+		if (shortcut(e))
+			return true;
+		return gui::DetailsList::on_key(e);
+	}
+	override sub make_drag(var out: ref gui::DragData) {
+		gui::DetailsList::make_drag(out);
+		out.actions = gui::DragActions.Copy | gui::DragActions.Move | gui::DragActions.Link;
+	}
+};
+// The grid and the list in columns.
+class FileList ex gui::ListView {
+	var tab: Tab* = null;
+	override sub context_menu() -> gui::Menu* { return tab->make_menu(); }
+	override sub on_key(var e: const ref gui::KeyEvent) -> bool {
+		if (shortcut(e))
+			return true;
+		return gui::ListView::on_key(e);
+	}
+	override sub make_drag(var out: ref gui::DragData) {
+		gui::ListView::make_drag(out);
+		out.actions = gui::DragActions.Copy | gui::DragActions.Move | gui::DragActions.Link;
+	}
+};
+
+class Tab {
+	var page: gui::Box* = null;			// its page in the TabPanel
+	var path_bar: gui::PathBar* = null;
+	var details: FileDetails* = null;
+	var list: FileList* = null;
+	var pc: DrivesView* = null;
+	var path: std::String;				// PcPath: This PC
+	var back: std::Vector<std::String>;
+	var forward: std::Vector<std::String>;
+	var entries: std::Vector<Entry>;
+	var order: std::Vector<u32>;		// the entries shown, in their order
+	var row_of: std::Vector<i32>;		// an entry's row (-1: not shown)
+	var view: Views = Views.Details;
+	var sort: SortKeys = SortKeys.Name;
+	var ascending: bool = true;
+	var filter: std::String;			// the search box's text, in lower case
+	var error: i32 = 0;					// the folder couldn't be read
+	var modified: u32 = 0;				// the folder's time when it was read
+	var menu: std::Ptr<gui::Menu>;
+	var menu_paths: std::Vector<std::String>;	// what the context menu is for (the selection, or the folder)
+	var menu_here: bool = false;		// the context menu is the folder's (nothing selected)
+	var sizes: SizeCounter;
+
+	sub new() { }
+
+	// The page's widgets (in the TabPanel's new page).
+	sub build(var box: ref gui::Box) {
+		page = &box;
+		box.set_spacing(0);
+		ref top = box.add(std::new<gui::Box>(gui::Direction.Row));
+		top.set_padding(6);
+		path_bar = &top.add(std::new<gui::PathBar>());
+		path_bar->on_navigate(*this, Tab::path_chosen);
+		path_bar->on_middle_click(*this, Tab::path_middle);
+		path_bar->set_drop_kinds(gui::DragKinds.Files);
+		path_bar->on_drop(*this, Tab::path_dropped);
+		box.add(std::new<gui::Separator>());
+		details = &box.add(std::new<FileDetails>());
+		details->tab = this;
+		var s: std::String = "Name";
+		details->add_column(s, 260);
+		s = "Size";
+		details->add_column(s, 90, gui::Align.End);
+		s = "Type";
+		details->add_column(s, 120);
+		s = "Modified";
+		details->add_column(s, 140);
+		details->on_sort(*this, Tab::header_sorted);
+		list = &box.add(std::new<FileList>());
+		list->tab = this;
+		pc = &box.add(std::new<DrivesView>());
+		pc->tab = this;
+		menu = std::new<gui::Menu>();
+		menu->on_choose(*this, Tab::menu_chosen);
+		setup_list(*details);
+		setup_list(*list);
+		details->on_activate(*this, Tab::details_activated);
+		list->on_activate(*this, Tab::list_activated);
+		details->on_middle_click(*this, Tab::details_middle);
+		list->on_middle_click(*this, Tab::list_middle);
+		details->on_drop(*this, Tab::details_dropped);
+		list->on_drop(*this, Tab::list_dropped);
+		details->on_change(*this, Tab::selection_changed);
+		list->on_change(*this, Tab::selection_changed);
+		this->apply_click();
+	}
+	// The click settings in the lists.
+	sub apply_click() {
+		details->set_single_click(g_u->settings.single_click);
+		list->set_single_click(g_u->settings.single_click);
+		details->set_select_marks(g_u->settings.marks);
+		list->set_select_marks(g_u->settings.marks);
+	}
+	// The list the files are in now.
+	sub items() -> gui::ItemView* {
+		if (view == Views.Details)
+			return details;
+		return list;
+	}
+	readonly inline sub at_pc() -> bool { return path == PcPath; }
+	// Its folder (This PC: the home folder), for a terminal, a new tab, a program.
+	readonly sub folder() -> std::String {
+		if (path == PcPath)
+			return g_u->settings.home;
+		return path;
+	}
+	// Its title: the folder's name.
+	readonly sub title() -> std::String {
+		if (path == PcPath) {
+			var t: std::String = "This PC";
+			return t;
+		}
+		if (path == g_u->settings.home) {
+			var t: std::String = "Home";
+			return t;
+		}
+		return base_name(path);
+	}
+
+	// ---- Going places ----
+	// To a folder (or This PC); remembered in the history (back) when remember.
+	sub go(var where: const ref std::String, var remember: bool) -> bool {
+		var target: std::String = where;
+		if (target != PcPath) {
+			var full: std::fs::Path = std::fs::absolute(target);
+			target = full.str();
+			if (target.empty())
+				target = "/";
+			if (not std::fs::is_dir(target)) {
+				var s: std::String = "There is no folder ";
+				s.add(target);
+				gui::message(g_u->window, "Unicorn", s, gui::MessageIcons.Error);
+				return false;
+			}
+		}
+		if (remember and not path.empty() and path != target) {
+			back.push(path);
+			forward.clear();
+		}
+		var changed: bool = path != target;
+		path = target;
+		if (changed and not filter.empty()) {
+			// (the search box is a folder's: empty in the next)
+			filter.clear();
+			if (g_u->current() == this) {
+				var none: std::String;
+				g_u->window.set_search_text(none);
+			}
+		}
+		this->load_view();
+		this->read();
+		this->show_view();
+		if (changed) {
+			this->items()->scroll_to(0);
+			this->items()->clear_selection();
+		}
+		g_u->tab_changed(*this);
+		return true;
+	}
+	sub go_back() {
+		if (back.empty())
+			return;
+		forward.push(path);
+		var to: std::String = back.pop();
+		this->go(to, false);
+	}
+	sub go_forward() {
+		if (forward.empty())
+			return;
+		back.push(path);
+		var to: std::String = forward.pop();
+		this->go(to, false);
+	}
+	sub go_up() {
+		if (path == PcPath or path == "/")
+			return;
+		var came: std::String = path;
+		this->go(parent_of(path), true);
+		// (the folder it came from chosen)
+		for (var i: u32 = 0; i < entries.size(); i++) {
+			if (entries[i].path == came and row_of[i] >= 0) {
+				this->items()->select(row_of[i]);
+				break;
+			}
+		}
+	}
+
+	// The path bar: a folder's button, or a path typed (~ is the home folder).
+	sub path_chosen() {
+		var where: std::String = path_bar->target_path();
+		if (where == "~" or where.startsWith("~/")) {
+			var full: std::String = g_u->settings.home;
+			full.add(where.new_substr(1));
+			where = full;
+		}
+		if (this->go(where, true))
+			this->focus_view();
+	}
+	sub path_middle() { g_u->new_tab(path_bar->target_path(), false); }
+	sub path_dropped() {
+		var s: std::String = "Copying and moving files comes with Unicorn's file operations";
+		gui::message(g_u->window, "Unicorn", s);
+	}
+
+	// ---- The view ----
+	// The view this folder has (its own, or the default).
+	sub load_view() {
+		ref s = g_u->settings;
+		var i: i32 = folder_view(s, path);
+		if (i >= 0) {
+			view = s.folders[cast<u32>(i)].view;
+			sort = s.folders[cast<u32>(i)].sort;
+			ascending = s.folders[cast<u32>(i)].ascending;
+		}
+		else {
+			view = s.view;
+			sort = s.sort;
+			ascending = s.ascending;
+		}
+	}
+	sub set_view(var v: Views) {
+		if (v == view)
+			return;
+		var sel: std::Vector<std::String>;
+		this->selected_paths(sel);
+		view = v;
+		this->show_view();
+		this->select_paths(sel);
+		if (path != PcPath)
+			remember_view(g_u->settings, path, view, sort, ascending);
+		g_u->tab_changed(*this);
+	}
+	sub set_sort(var key: SortKeys, var up: bool) {
+		sort = key;
+		ascending = up;
+		var sel: std::Vector<std::String>;
+		this->selected_paths(sel);
+		this->fill();
+		this->select_paths(sel);
+		if (path != PcPath)
+			remember_view(g_u->settings, path, view, sort, ascending);
+		g_u->tab_changed(*this);
+	}
+	// The widget of the view seen, the others hidden.
+	sub show_view() {
+		var pc_shown: bool = path == PcPath;
+		pc->set_visible(pc_shown);
+		details->set_visible(not pc_shown and view == Views.Details);
+		list->set_visible(not pc_shown and view != Views.Details);
+		if (view == Views.Grid)
+			list->set_mode(gui::ListModes.Icons);
+		else if (view == Views.List)
+			list->set_mode(gui::ListModes.Columns);
+		this->fill();
+		if (pc_shown)
+			pc->refresh();
+		var w: gui::Window* = page->window();
+		if (w != null and w->focused_widget() != null and not w->focused_widget()->is_shown())
+			this->focus_view();
+	}
+	sub focus_view() {
+		if (path == PcPath)
+			pc->focus();
+		else
+			this->items()->focus();
+	}
+
+	// ---- The files ----
+	// The folder's files, read again.
+	sub read() {
+		entries.clear();
+		sizes.stop();
+		error = 0;
+		if (path == PcPath)
+			return;
+		var info: std::fs::FileInfo;
+		if (std::fs::stat(path, info) >= 0)
+			modified = info.modified;
+		var list_: std::Vector<std::fs::DirEntry>;
+		var r: i32 = std::fs::list_dir(path, list_);
+		if (r < 0) {
+			error = r;
+			return;
+		}
+		ref types = g_u->types;
+		entries.reserve(list_.size());
+		for (var i: u32 = 0; i < list_.size(); i++) {
+			var e: Entry;
+			e.name = &list_[i].name[0];
+			e.path = join_path(path, e.name);
+			e.folder = list_[i].type == std::fs::FileTypes.Directory;
+			e.size = list_[i].size;
+			e.hidden = e.name.startsWith(".");
+			var fi: std::fs::FileInfo;
+			if (std::fs::stat(e.path, fi) >= 0)
+				e.modified = fi.modified;
+			e.type = e.folder ? g_u->folder_type : type_of_file(types, e.name, e.path);
+			if (e.folder)
+				e.size = 0;
+			entries.push(e);
+		}
+	}
+	// Read again if the folder changed (the two-second check), the selection and the scroll kept.
+	sub check() {
+		if (path == PcPath) {
+			pc->check();
+			return;
+		}
+		var info: std::fs::FileInfo;
+		if (std::fs::stat(path, info) < 0) {
+			// (gone: to the nearest folder that is still there)
+			var up: std::String = parent_of(path);
+			while (up != "/" and not std::fs::is_dir(up))
+				up = parent_of(up);
+			this->go(up, false);
+			return;
+		}
+		if (info.modified == modified)
+			return;
+		this->reload();
+	}
+	sub reload() {
+		var sel: std::Vector<std::String>;
+		this->selected_paths(sel);
+		var y: i32 = this->items()->scroll_y();
+		this->read();
+		this->fill();
+		this->select_paths(sel);
+		this->items()->scroll_to(y);
+		g_u->tab_changed(*this);
+	}
+	// Is the entry shown (hidden files, the search box)?
+	readonly sub shown(var e: const ref Entry) -> bool {
+		if (e.hidden and not g_u->settings.hidden)
+			return false;
+		if (filter.empty())
+			return true;
+		var lower: std::String = e.name.new_toLower();
+		return lower.contains(filter.c_str());
+	}
+	// The lists filled with the entries shown, in order.
+	sub fill() {
+		order.clear();
+		row_of.clear();
+		for (var i: u32 = 0; i < entries.size(); i++) {
+			row_of.push(-1);
+			if (this->shown(entries[i]))
+				order.push(i);
+		}
+		sort_entries(entries, order, sort, ascending, g_u->settings.folders_first);
+		details->clear();
+		list->clear();
+		var count: u32 = order.size();
+		if (path != PcPath) {
+			var l: gui::ItemView* = this->items();
+			var in_details: bool = view == Views.Details;
+			for (var k: u32 = 0; k < count; k++) {
+				var i: u32 = order[k];
+				ref e = entries[i];
+				row_of[i] = cast<i32>(k);
+				var icon: std::String = g_u->icon_of(e);
+				ref it = l->add_item(e.name, icon);
+				it.path = e.path;
+				it.data = i;
+				it.dim = e.hidden;
+				if (in_details) {
+					it.cells.push(size_cell(e));
+					it.cells.push(g_u->type_name(e.type));
+					it.cells.push(time_text(e.modified));
+				}
+			}
+			if (in_details)
+				details->sort_by(cast<i32>(sort), ascending);		// (the header's mark: header_sorted sees the same order)
+		}
+		var empty: std::String = "This folder is empty";
+		if (error < 0) {
+			empty = "It can't be read: ";
+			empty.add(std::error_name(error));
+		}
+		else if (not filter.empty())
+			empty = "Nothing here has that name";
+		details->set_empty_text(empty);
+		list->set_empty_text(empty);
+		details->items_changed();
+		list->items_changed();
+		// The folders' sizes, counted in the background (details only).
+		sizes.stop();
+		if (path != PcPath and view == Views.Details and g_u->settings.folder_sizes)
+			sizes.start(*this);
+	}
+	// A header clicked: that column's order.
+	sub header_sorted() {
+		var c: i32 = details->sort_column_index();
+		var key: SortKeys = SortKeys.Name;
+		if (c == 1) key = SortKeys.Size;
+		else if (c == 2) key = SortKeys.Type;
+		else if (c == 3) key = SortKeys.Modified;
+		if (key == sort and details->sort_ascending() == ascending)
+			return;					// (fill's own sort_by)
+		this->set_sort(key, details->sort_ascending());
+	}
+	// A folder's size counted: its cell.
+	sub size_counted(var i: u32) {
+		if (i >= row_of.size() or row_of[i] < 0 or view != Views.Details)
+			return;
+		ref it = details->edit_item(cast<u32>(row_of[i]));
+		if (it.cells.size() > 0)
+			it.cells[0] = size_cell(entries[i]);
+	}
+	sub sizes_shown() { details->invalidate(); }
+
+	// ---- The selection ----
+	sub selected_paths(var out: ref std::Vector<std::String>) {
+		out.clear();
+		if (path == PcPath)
+			return;
+		var rows: std::Vector<u32>;
+		this->items()->selection(rows);
+		for (var i: u32 = 0; i < rows.size(); i++)
+			out.push(this->items()->item(rows[i]).path);
+	}
+	sub select_paths(var paths: const ref std::Vector<std::String>) {
+		if (paths.empty() or path == PcPath)
+			return;
+		var l: gui::ItemView* = this->items();
+		var first: bool = true;
+		for (var k: u32 = 0; k < l->count(); k++) {
+			if (paths.contains(l->item(k).path)) {
+				if (first)
+					l->select(cast<i32>(k));
+				else
+					l->set_selected(k, true);
+				first = false;
+			}
+		}
+	}
+	sub selection_changed() { g_u->selection_changed(*this); }
+	// The entry of a row of the list seen.
+	sub entry_at(var row: i32) -> Entry* {
+		var l: gui::ItemView* = this->items();
+		if (row < 0 or cast<u32>(row) >= l->count())
+			return null;
+		var i: u32 = l->item(cast<u32>(row)).data;
+		return i < entries.size() ? &entries[i] : null;
+	}
+
+	// ---- Opening ----
+	sub details_activated() { this->activated(*details); }
+	sub list_activated() { this->activated(*list); }
+	sub activated(var l: ref gui::ItemView) {
+		// (Enter on many: each file opened, the first folder gone to)
+		var rows: std::Vector<u32>;
+		l.selection(rows);
+		if (rows.empty() and l.current() >= 0)
+			rows.push(cast<u32>(l.current()));
+		var folder: std::String;
+		for (var k: u32 = 0; k < rows.size(); k++) {
+			var e: Entry* = this->entry_at(cast<i32>(rows[k]));
+			if (e == null)
+				continue;
+			if (e->folder) {
+				if (folder.empty())
+					folder = e->path;
+			}
+			else
+				open_file(e->path, e->type);
+		}
+		if (not folder.empty())
+			this->go(folder, true);
+	}
+	sub details_middle() { this->middle(*details); }
+	sub list_middle() { this->middle(*list); }
+	sub middle(var l: ref gui::ItemView) {
+		var e: Entry* = this->entry_at(l.middle_index());
+		if (e != null and e->folder)
+			g_u->new_tab(e->path, false);
+		else if (e != null)
+			open_file(e->path, e->type);
+	}
+
+	// ---- Drops (the files' own operations come later: only the trash and pins so far) ----
+	sub details_dropped() { this->dropped(*details); }
+	sub list_dropped() { this->dropped(*list); }
+	sub dropped(var l: ref gui::ItemView) {
+		if (l.drop_from_self() and not l.drop_on_item())
+			return;
+		var s: std::String = "Copying and moving files comes with Unicorn's file operations";
+		gui::message(g_u->window, "Unicorn", s);
+	}
+
+	// ---- The context menu ----
+	sub make_menu() -> gui::Menu* {
+		this->selected_paths(menu_paths);
+		menu_here = menu_paths.empty();
+		if (menu_here)
+			menu_paths.push(path);
+		build_context_menu(*menu.get(), *this);
+		return menu.get();
+	}
+	sub menu_chosen() { context_chosen(*this, menu->chosen()); }
+};
+
+sub setup_list(var l: ref gui::ItemView) {
+	l.set_framed(false);
+	l.set_selection_mode(gui::SelectionModes.Multiple);
+	l.set_drag_enabled(true);
+	l.set_drop_kinds(gui::DragKinds.Files);
+	l.set_drop_on_items(true);
+}
+
+// ---- Sorting ----
+// The entries' order: folders first (when asked), then by the key; names in people's order.
+sub entry_before(var a: const ref Entry, var b: const ref Entry, var key: SortKeys, var ascending: bool, var folders_first: bool) -> bool {
+	if (folders_first and a.folder != b.folder)
+		return a.folder;
+	var c: i32 = 0;
+	if (key == SortKeys.Size)
+		c = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
+	else if (key == SortKeys.Modified)
+		c = a.modified < b.modified ? -1 : (a.modified > b.modified ? 1 : 0);
+	else if (key == SortKeys.Type)
+		c = a.type < b.type ? -1 : (a.type > b.type ? 1 : 0);
+	if (c == 0)
+		c = gui::__internal::natural_compare(a.name, b.name);
+	return ascending ? c < 0 : c > 0;
+}
+// A merge sort of the indexes (folders of thousands of files: n log n, no entries copied).
+sub sort_entries(var entries: const ref std::Vector<Entry>, var order: ref std::Vector<u32>, var key: SortKeys, var ascending: bool, var folders_first: bool) {
+	var n: u32 = order.size();
+	if (n < 2)
+		return;
+	var tmp: std::Vector<u32>;
+	tmp.resize(n);
+	var width: u32 = 1;
+	while (width < n) {
+		var lo: u32 = 0;
+		while (lo < n) {
+			var mid: u32 = std::math::min(lo + width, n);
+			var hi: u32 = std::math::min(lo + 2 * width, n);
+			var i: u32 = lo;
+			var j: u32 = mid;
+			var k: u32 = lo;
+			while (i < mid and j < hi) {
+				if (entry_before(entries[order[j]], entries[order[i]], key, ascending, folders_first))
+					tmp[k++] = order[j++];
+				else
+					tmp[k++] = order[i++];
+			}
+			while (i < mid)
+				tmp[k++] = order[i++];
+			while (j < hi)
+				tmp[k++] = order[j++];
+			lo = hi;
+		}
+		for (var m: u32 = 0; m < n; m++)
+			order[m] = tmp[m];
+		width *= 2;
+	}
+}
+
+// ---- Texts ----
+sub size_text(var size: u32) -> std::String {
+	var s: std::String;
+	if (size < 1024)
+		s.add(size).add(size == 1 ? " byte" : " bytes");
+	else if (size < 1024 * 1024)
+		s.add(size / 1024).addChar('.').add((size % 1024) * 10 / 1024).add(" KB");
+	else if (size < 1024 * 1024 * 1024)
+		s.add(size / (1024 * 1024)).addChar('.').add((size % (1024 * 1024)) * 10 / (1024 * 1024)).add(" MB");
+	else
+		s.add(size / (1024 * 1024 * 1024)).addChar('.').add((size % (1024 * 1024 * 1024)) / (1024 * 1024 * 103)).add(" GB");
+	return s;
+}
+sub size_cell(var e: const ref Entry) -> std::String {
+	if (not e.folder)
+		return size_text(e.size);
+	var s: std::String;
+	if (e.counted)
+		s = size_text(e.size);
+	else if (g_u->settings.folder_sizes)
+		s = "...";
+	return s;
+}
+sub time_text(var seconds: u32) -> std::String {
+	var s: std::String;
+	if (seconds == 0)
+		return s;
+	var when: std::time::DateTime = std::time::DateTime.new(seconds);
+	s = when.new_format("YYYY-MM-DD HH:Min").toString();
+	return s;
+}
+// A file's type by its name, without reading it (the types with names and ends; else program for a
+// .drx, text or file by a look at its first bytes only for small folders: too slow for thousands).
+sub type_of_file(var types: const ref std::Vector<std::filetypes::FileType>, var name: const ref std::String, var path: const ref std::String) -> i32 {
+	return std::filetypes::of(types, path);
+}

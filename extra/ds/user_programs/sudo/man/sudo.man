@@ -35,7 +35,7 @@ sudo is setuid root (`-rwsr-xr-x`, the package's `mode: /bin/sudo 4755`). If it 
     The password from Blaze's prompt, over everything on the screen, for a program of the desktop
     without a terminal (Unicorn mounting a partition): the command and the user it runs as are shown.
     A wrong one is asked again in the same prompt; Esc or Cancel: sudo says "cancelled" and does
-    nothing (exit code 1). Without Blaze: "no Blaze runs". Since sudo 0.2.0 ([[blaze-password]]).
+    nothing (exit code 1). Without Blaze: "no Blaze runs". Since sudo 0.2.0 ([[blaze-password]]). A sudo that Blaze started has no screen of its own, so the command runs without taking the screen (before 0.2.1: "not permitted").
 -k
     Forgets the password, so the next sudo asks again.
 

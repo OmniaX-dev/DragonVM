@@ -1,0 +1,353 @@
+// The context menu: Unicorn's own entries, and actions that packages and the user add. An action is a
+// file, /share/unicorn/actions/<id>.action (a package's) or ~/config/unicorn/actions/<id>.action (the
+// user's: the same id changes a package's, "hide: yes" takes it away):
+//
+//     name: Open in Phoenix           the menu's text
+//     icon: phoenix-neo               a symbolic icon's name, or /share/icons/<name>.qoi
+//     for: folder                     what it shows for: folder, file, any (either), here (the folder
+//                                     shown, nothing selected), or file types' ids (dscript text image)
+//     run: phoenix-neo %f             the command: %f the first of them, %F all of them, %d the folder shown
+//     many: no                        only with one selected (yes: the default)
+//     terminal: yes                   in a terminal window
+//     sudo: yes                       as root (sudo -A: Blaze asks for the password)
+//     submenu: Open with              in a submenu of that name
+//     order: 20                       its place among the actions (50; smaller first)
+//
+// ~/config/unicorn/menu.cfg hides Unicorn's own entries or actions: "hide: <id>" lines. Unicorn's are
+// open, open-tab, open-text, open-terminal, pin, copy-path, new-folder, terminal-here, view, sort, hidden.
+
+struct Action {
+	var id: std::String;
+	var name: std::String;
+	var icon: std::String;
+	var kinds: std::Vector<std::String>;
+	var run: std::String;
+	var many: bool = true;
+	var terminal: bool = false;
+	var sudo: bool = false;
+	var submenu: std::String;
+	var order: i32 = 50;
+	var hidden: bool = false;
+};
+
+const SystemActions: string = "/share/unicorn/actions";
+
+// The context menu's ids: Unicorn's own, then the actions' (ActionIds + their index).
+const M_OPEN: u32 = 1;
+const M_OPEN_TAB: u32 = 2;
+const M_OPEN_TEXT: u32 = 3;
+const M_OPEN_TERMINAL: u32 = 4;
+const M_PIN: u32 = 5;
+const M_COPY_PATH: u32 = 6;
+const M_NEW_FOLDER: u32 = 7;
+const M_TERMINAL_HERE: u32 = 8;
+const M_VIEW: u32 = 10;				// + Views
+const M_SORT: u32 = 20;				// + SortKeys
+const M_DESCENDING: u32 = 30;
+const M_HIDDEN: u32 = 31;
+const ActionIds: u32 = 1000;
+
+sub read_action(var path: const ref std::String, var id: const ref std::String, var out: ref Action) -> bool {
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(path, lines) < 0)
+		return false;
+	out.id = id;
+	for (ref line in lines) {
+		line.trim();
+		var colon: i32 = line.indexOf(':');
+		if (line.empty() or line[0] == '#' or colon < 0)
+			continue;
+		var key: std::String = line.new_substr(0, colon);
+		var value: std::String = line.new_substr(cast<u32>(colon + 1));
+		key.trim();
+		value.trim();
+		if (key == "name") out.name = value;
+		else if (key == "icon") out.icon = value;
+		else if (key == "run") out.run = value;
+		else if (key == "submenu") out.submenu = value;
+		else if (key == "many") out.many = yes(value);
+		else if (key == "terminal") out.terminal = yes(value);
+		else if (key == "sudo") out.sudo = yes(value);
+		else if (key == "hide") out.hidden = yes(value);
+		else if (key == "order") {
+			var n: i32 = 0;
+			if (std::atoi(value.c_str(), &n))
+				out.order = n;
+		}
+		else if (key == "for") {
+			out.kinds.clear();
+			var words: std::Vector<std::String>;
+			std::filetypes::__internal::add_words(value, words);
+			for (const ref w in words)
+				out.kinds.push(w);
+		}
+	}
+	return true;
+}
+// The actions of a folder (the same id: the later one wins).
+sub read_actions_in(var folder: const ref std::String, var out: ref std::Vector<Action>) {
+	var list: std::Vector<std::fs::DirEntry>;
+	if (std::fs::list_dir(folder, list) < 0)
+		return;
+	for (var i: u32 = 0; i < list.size(); i++) {
+		var name: std::String = &list[i].name[0];
+		if (not name.endsWith(".action"))
+			continue;
+		var id: std::String = name.new_substr(0, cast<i32>(name.len()) - 7);
+		var a: Action;
+		if (not read_action(join_path(folder, name), id, a))
+			continue;
+		var at: i32 = -1;
+		for (var k: u32 = 0; k < out.size(); k++) {
+			if (out[k].id == id)
+				at = cast<i32>(k);
+		}
+		if (at >= 0)
+			out[cast<u32>(at)] = a;
+		else
+			out.push(a);
+	}
+}
+// All of them, in order, and menu.cfg's hidden ids.
+sub load_actions(var u: ref Unicorn) {
+	u.actions.clear();
+	read_actions_in(SystemActions, u.actions);
+	read_actions_in(join_path(u.settings.folder, "actions"), u.actions);
+	// (in order: by order, then by name; few, so one at a time)
+	var sorted: std::Vector<Action>;
+	for (const ref a in u.actions) {
+		if (a.hidden or a.name.empty() or a.run.empty())
+			continue;
+		var at: u32 = 0;
+		while (at < sorted.size() and (sorted[at].order < a.order or (sorted[at].order == a.order and gui::__internal::natural_compare(sorted[at].name, a.name) <= 0)))
+			at++;
+		var copy: Action = a;
+		sorted.insert(at, copy);
+	}
+	u.actions = sorted;
+	u.hidden_ids.clear();
+	var lines: std::Vector<std::String>;
+	if (std::fs::read_lines(join_path(u.settings.folder, "menu.cfg"), lines) >= 0) {
+		for (ref line in lines) {
+			line.trim();
+			if (line.startsWith("hide:")) {
+				var id: std::String = line.new_substr(5);
+				id.trim();
+				u.hidden_ids.push(id);
+			}
+		}
+	}
+}
+sub shown_id(var u: const ref Unicorn, var id: string) -> bool {
+	var s: std::String = id;
+	return not u.hidden_ids.contains(s);
+}
+
+// Does the action fit the menu's paths?
+sub action_fits(var a: const ref Action, var t: const ref Tab) -> bool {
+	if (t.menu_here)
+		return a.kinds.contains("here");
+	if (not a.many and t.menu_paths.size() > 1)
+		return false;
+	for (const ref p in t.menu_paths) {
+		var folder: bool = std::fs::is_dir(p);
+		var ok: bool = a.kinds.contains("any") or (folder and a.kinds.contains("folder")) or (not folder and a.kinds.contains("file"));
+		if (not ok and not folder) {
+			var type: i32 = std::filetypes::of(g_u->types, p);
+			ok = type >= 0 and a.kinds.contains(g_u->types[cast<u32>(type)].id);
+		}
+		if (not ok)
+			return false;
+	}
+	return true;
+}
+
+// The menu for the tab's menu_paths (the selection), or its folder (menu_here).
+sub build_context_menu(var m: ref gui::Menu, var t: ref Tab) {
+	ref u = *g_u;
+	m.clear();
+	var sep: bool = false;			// a separator before the next entry
+	var any: bool = false;
+	var one: bool = t.menu_paths.size() == 1;
+	var all_folders: bool = true;
+	var all_files: bool = true;
+	if (not t.menu_here) {
+		for (const ref p in t.menu_paths) {
+			if (std::fs::is_dir(p))
+				all_files = false;
+			else
+				all_folders = false;
+		}
+	}
+	if (not t.menu_here) {
+		if (shown_id(u, "open")) { m.item(M_OPEN, "Open"); any = true; }
+		if (all_folders and shown_id(u, "open-tab")) { m.item(M_OPEN_TAB, "Open in New Tab"); any = true; }
+		if (all_files and shown_id(u, "open-text")) { m.item(M_OPEN_TEXT, "Open as Text"); any = true; }
+		if (one and all_folders and shown_id(u, "open-terminal")) { m.item(M_OPEN_TERMINAL, "Open in Terminal"); m.set_icon(M_OPEN_TERMINAL, "utilities-terminal"); any = true; }
+	}
+	else {
+		if (shown_id(u, "new-folder")) { m.item(M_NEW_FOLDER, "New Folder"); m.set_icon(M_NEW_FOLDER, "folder-new"); any = true; }
+		if (shown_id(u, "terminal-here")) { m.item(M_TERMINAL_HERE, "Open Terminal Here"); m.set_icon(M_TERMINAL_HERE, "utilities-terminal"); any = true; }
+	}
+	sep = any;
+	// The actions
+	var subs: std::Vector<std::String>;
+	for (var i: u32 = 0; i < u.actions.size(); i++) {
+		ref a = u.actions[i];
+		if (not shown_id(u, a.id.c_str()) or not action_fits(a, t))
+			continue;
+		if (sep) {
+			m.separator();
+			sep = false;
+		}
+		if (a.submenu.empty()) {
+			m.item(ActionIds + i, a.name);
+			if (not a.icon.empty())
+				m.set_icon(ActionIds + i, a.icon);
+		}
+		else if (not subs.contains(a.submenu)) {
+			// (the submenu with all its actions, where the first is)
+			subs.push(a.submenu);
+			ref sm = m.submenu(a.submenu);
+			for (var k: u32 = i; k < u.actions.size(); k++) {
+				ref b = u.actions[k];
+				if (b.submenu == a.submenu and shown_id(u, b.id.c_str()) and action_fits(b, t)) {
+					sm.item(ActionIds + k, b.name);
+					if (not b.icon.empty())
+						sm.set_icon(ActionIds + k, b.icon);
+				}
+			}
+		}
+		any = true;
+	}
+	if (any)
+		sep = true;
+	if (not t.menu_here and one and all_folders and shown_id(u, "pin")) {
+		if (sep) { m.separator(); sep = false; }
+		m.item(M_PIN, u.pinned(t.menu_paths[0]) ? "Unpin from Sidebar" : "Pin to Sidebar");
+		any = true;
+	}
+	if (t.menu_here) {
+		if (shown_id(u, "view")) {
+			if (sep) { m.separator(); sep = false; }
+			ref v = m.submenu("View");
+			v.check(M_VIEW + cast<u32>(Views.Grid), "Grid", t.view == Views.Grid);
+			v.check(M_VIEW + cast<u32>(Views.List), "List", t.view == Views.List);
+			v.check(M_VIEW + cast<u32>(Views.Details), "Details", t.view == Views.Details);
+			any = true;
+		}
+		if (shown_id(u, "sort")) {
+			if (sep) { m.separator(); sep = false; }
+			ref s = m.submenu("Sort By");
+			s.check(M_SORT + cast<u32>(SortKeys.Name), "Name", t.sort == SortKeys.Name);
+			s.check(M_SORT + cast<u32>(SortKeys.Size), "Size", t.sort == SortKeys.Size);
+			s.check(M_SORT + cast<u32>(SortKeys.Type), "Type", t.sort == SortKeys.Type);
+			s.check(M_SORT + cast<u32>(SortKeys.Modified), "Modified", t.sort == SortKeys.Modified);
+			s.separator().check(M_DESCENDING, "Descending", not t.ascending);
+			any = true;
+		}
+		if (shown_id(u, "hidden")) {
+			if (sep) { m.separator(); sep = false; }
+			m.check(M_HIDDEN, "Show Hidden Files", u.settings.hidden);
+			any = true;
+		}
+	}
+	if (shown_id(u, "copy-path")) {
+		if (any) m.separator();
+		m.item(M_COPY_PATH, t.menu_paths.size() > 1 ? "Copy Paths" : "Copy Path");
+	}
+}
+
+// An entry of the context menu chosen.
+sub context_chosen(var t: ref Tab, var id: u32) {
+	ref u = *g_u;
+	if (id == M_OPEN) {
+		var folder: std::String;
+		for (const ref p in t.menu_paths) {
+			if (std::fs::is_dir(p)) {
+				if (folder.empty())
+					folder = p;
+			}
+			else
+				open_file(p, std::filetypes::of(u.types, p));
+		}
+		if (not folder.empty())
+			t.go(folder, true);
+	}
+	else if (id == M_OPEN_TAB) {
+		for (const ref p in t.menu_paths)
+			u.new_tab(p, false);
+	}
+	else if (id == M_OPEN_TEXT) {
+		for (const ref p in t.menu_paths)
+			open_as_text(p);
+	}
+	else if (id == M_OPEN_TERMINAL or id == M_TERMINAL_HERE)
+		open_terminal(t.menu_paths[0]);
+	else if (id == M_PIN)
+		u.toggle_pin(t.menu_paths[0]);
+	else if (id == M_COPY_PATH) {
+		var text: std::String;
+		for (var i: u32 = 0; i < t.menu_paths.size(); i++) {
+			if (i > 0)
+				text.add("\n");
+			text.add(t.menu_paths[i]);
+		}
+		std::clipboard::set(text);
+	}
+	else if (id == M_NEW_FOLDER)
+		new_folder(t);
+	else if (id >= M_VIEW and id < M_VIEW + 3)
+		t.set_view(cast<Views>(id - M_VIEW));
+	else if (id >= M_SORT and id < M_SORT + 4)
+		t.set_sort(cast<SortKeys>(id - M_SORT), t.ascending);
+	else if (id == M_DESCENDING)
+		t.set_sort(t.sort, not t.ascending);
+	else if (id == M_HIDDEN)
+		u.set_hidden(not u.settings.hidden);
+	else if (id >= ActionIds and id - ActionIds < u.actions.size())
+		run_action(u.actions[id - ActionIds], t);
+}
+
+// Runs an action for the menu's paths.
+sub run_action(var a: const ref Action, var t: const ref Tab) {
+	var words: std::Vector<std::String>;
+	std::filetypes::__internal::add_words(a.run, words);
+	if (words.empty())
+		return;
+	var args: std::Vector<std::String>;
+	for (var i: u32 = 0; i < words.size(); i++) {
+		ref w = words[i];
+		if (w == "%f")
+			args.push(t.menu_paths[0]);
+		else if (w == "%F") {
+			for (const ref p in t.menu_paths)
+				args.push(p);
+		}
+		else if (w == "%d")
+			args.push(t.path);
+		else
+			args.push(w);
+	}
+	var program: std::String = args[0];
+	args.erase(0);
+	if (program.indexOf('/') < 0) {
+		var full: std::String = "/bin/";
+		full.add(program);
+		program = full;
+	}
+	var folder: std::String = t.folder();
+	if (a.terminal) {
+		args.insert(0, program);
+		var e: std::String = "-e";
+		args.insert(0, e);
+		program = "/bin/terminal";
+	}
+	if (a.sudo) {
+		args.insert(0, program);
+		var flag: std::String = "-A";
+		args.insert(0, flag);
+		program = "/bin/sudo";
+	}
+	g_u->launch(program, args, folder);
+}
