@@ -315,7 +315,7 @@ sub draw(var t: ref Term) {
 	var surface: ref gfx::Surface = t.window.surface();
 	if (not surface.valid())
 		return;
-	g_painter.begin(surface).clear(BACKGROUND).blend(true);
+	g_painter.begin(surface).clear(BACKGROUND).blend(true).smooth(true);
 	var top: i32 = t.bar();
 	if (top > 0)
 		draw_tabs(t);

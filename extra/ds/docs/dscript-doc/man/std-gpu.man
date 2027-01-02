@@ -59,6 +59,7 @@ inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32
 | `Triangle` | 0x19 | mode (TriangleModes), then 3 corners of CornerWords (Corner) |
 | `ClearDepth` | 0x1A | value (0 near .. 0xFFFF far): the depth surface, in the clip |
 | `TriangleList` | 0x1B | address, count, mode: entries of 3 corners (TriangleEntryWords) |
+| `RoundRect` | 0x1C | x, y, w, h, radius, color, thickness (0: filled), softness (0: one pixel), corners (RoundCorners; 0: all): smooth edges, blended (Version 8) |
 | `Blit` | 0x20 | sx, sy, w, h, dx, dy, mode (BlitModes), key |
 | `CopyRect` | 0x21 | sx, sy, w, h, dx, dy: within the target |
 | `BlitList` | 0x22 | address, count: entries of 8 words (source \| mode << 16, sx, sy, w, h, dx, dy, key) |
@@ -85,6 +86,21 @@ inline sub header(var command: u32, var words: u32, var flags: u32 = 0) -> u32
 | `Table` | 0x04 | SetTarget, SetSource, SetDepth: 2 words, an index into the surface table |
 | `DepthTest` | 0x10 | Triangle, TriangleList, DrawTriangles: a pixel only where its z <= the depth surface's |
 | `DepthWrite` | 0x20 | ... and its z written there |
+| `Smooth` | 0x40 | Line, FillEllipse, Ellipse: smooth edges (Version 8) |
+
+With `Smooth` (and always for `RoundRect`) each pixel's coverage is how far its center is from the shape's edge, within a pixel: the color's alpha times it, blended whatever `Blend` says (`ARGB32`; on `Indexed8` the color's number where it is at least half). A smooth line is a band `thickness` wide round at its ends, an ellipse's border `thickness` pixels inside it. `RoundRect` draws a rectangle whose corners have that radius (at most half its width and height), filled or its border `thickness` pixels inside it; with a `softness` its edge fades over that many pixels instead, half inside and half outside (a shadow: one command, however soft). `corners` says which corners are round ([[std::gpu::RoundCorners]]), the others square. libgfx: [[gfx::Painter::smooth]], [[gfx::Painter::fill_round_rect]].
+
+@ std::gpu::RoundCorners: Which corners RoundRect rounds
+
+| Member | Value | |
+|---|---|---|
+| `All` | 0x0 | all four |
+| `TopLeft` | 0x1 | |
+| `TopRight` | 0x2 | |
+| `BottomRight` | 0x4 | |
+| `BottomLeft` | 0x8 | |
+| `Top` | 0x3 | the top two (a window's frame) |
+| `Bottom` | 0xC | the bottom two |
 
 @ std::gpu::BlitModes: How a blit copies
 
@@ -173,7 +189,7 @@ enum Formats: u32 { Indexed8 = 0, ARGB32 = 1, Depth16 = 2 };
 | `MaxConstants` | 4096 | the shaders' constants, in words |
 | `MaxCommandWords` | 65535 | a command's length at most (16 bits) |
 | `MaxGridSide` | 4096 | TextGrid's columns and rows at most |
-| `Version` | 7 | the commands' version: 3 has textures, triangles, depth and shaders, 4 TextGrid, 5 GlyphRun, 6 GlyphGrid, 7 version 2 fonts (glyphs at fractions of pixels, kerning, edges blended in linear light: [[gfx::Font]]) |
+| `Version` | 8 | the commands' version: 3 has textures, triangles, depth and shaders, 4 TextGrid, 5 GlyphRun, 6 GlyphGrid, 7 version 2 fonts (glyphs at fractions of pixels, kerning, edges blended in linear light: [[gfx::Font]]), 8 smooth shapes (`Smooth`, `RoundRect`) |
 | `ShaderHeaderWords` | 8 | a shader binary's header |
 
 @ std::gpu::RectEntryWords: A GPU constant

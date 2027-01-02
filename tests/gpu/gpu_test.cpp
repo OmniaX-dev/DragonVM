@@ -1905,6 +1905,142 @@ static void test_glyph_font2(void)
 	CHECK_EQ(px(2, 7), 0xFF000000u);
 }
 
+// Smooth shapes (version 8): coverage from the distance to the edge, blended.
+static void clear_argb(Image& img, u32 v)
+{
+	for (i32 y = 0; y < img.surface.height; y++)
+		for (i32 x = 0; x < img.surface.width; x++)
+			put_argb(img, x, y, v);
+}
+static bool partial(u32 v, u32 bg, u32 fg) { return v != bg && v != fg; }
+static void test_smooth_shapes(void)
+{
+	g_test = "smooth ellipses";
+	const u32 bg = 0xFF000000, fg = 0xFFFFFFFF;
+	Image e(40, 40, eFormat::ARGB32);
+	clear_argb(e, bg);
+	smoothEllipse(e.context(), 5, 5, 30, 30, fg, 0);
+	CHECK_EQ(e.at(20, 20), fg);
+	CHECK_EQ(e.at(2, 20), bg);
+	CHECK((e.at(5, 20) & 0xFF) >= 0xF0);			// (the edge at the pixel's left side: nearly all covered)
+	int edges = 0, full = 0;
+	for (i32 y = 0; y < 40; y++)
+		for (i32 x = 0; x < 40; x++)
+		{
+			edges += partial(e.at(x, y), bg, fg);
+			full += e.at(x, y) == fg;
+			CHECK_EQ(e.at(x, y), e.at(39 - x, y));	// (symmetric)
+			CHECK_EQ(e.at(x, y), e.at(x, 39 - y));
+		}
+	CHECK(edges > 40 && edges < 160);			// (a ring of pixels between)
+	CHECK(full > 640 && full < 720);			// (pi * 15^2 = 707: the edge pixels aren't full)
+	// A border: nothing in the middle, its pixels within the filled ellipse's.
+	Image r(40, 40, eFormat::ARGB32);
+	clear_argb(r, bg);
+	smoothEllipse(r.context(), 5, 5, 30, 30, fg, 2);
+	CHECK_EQ(r.at(20, 20), bg);
+	CHECK_EQ(r.at(20, 6), fg);
+	int outside = 0;
+	for (i32 y = 0; y < 40; y++)
+		for (i32 x = 0; x < 40; x++)
+			outside += r.at(x, y) != bg && e.at(x, y) == bg;
+	CHECK_EQ(outside, 0);
+	// Indexed8: the pixels at least half covered.
+	Image i8(40, 40, eFormat::Indexed8);
+	smoothEllipse(i8.context(), 5, 5, 30, 30, 7, 0);
+	CHECK(i8.count(7) > 680 && i8.count(7) < 730);
+
+	g_test = "smooth lines";
+	Image l(20, 20, eFormat::ARGB32);
+	clear_argb(l, bg);
+	smoothLine(l.context(), 2, 10, 17, 10, fg, 1);
+	CHECK_EQ(l.at(2, 10), fg);
+	CHECK_EQ(l.at(17, 10), fg);
+	CHECK_EQ(l.at(10, 9), bg);
+	CHECK_EQ(l.at(10, 11), bg);
+	CHECK_EQ(l.at(1, 10), bg);
+	clear_argb(l, bg);
+	smoothLine(l.context(), 2, 2, 17, 12, fg, 2);			// (slanted: edges between)
+	int mixed = 0;
+	for (i32 y = 0; y < 20; y++)
+		for (i32 x = 0; x < 20; x++)
+			mixed += partial(l.at(x, y), bg, fg);
+	CHECK(mixed > 10);
+	CHECK_EQ(l.at(0, 19), bg);
+
+	g_test = "round rects";
+	Image b(40, 30, eFormat::ARGB32);
+	clear_argb(b, bg);
+	smoothRoundRect(b.context(), 5, 5, 30, 20, 6, fg, 0, 0);
+	CHECK_EQ(b.at(20, 15), fg);
+	CHECK_EQ(b.at(20, 5), fg);								// (the straight top: its row all covered)
+	CHECK_EQ(b.at(20, 4), bg);
+	CHECK_EQ(b.at(5, 5), bg);								// (the corner cut)
+	CHECK(partial(b.at(6, 6), bg, fg) || b.at(6, 6) == bg);
+	CHECK_EQ(b.at(34, 15), fg);
+	CHECK_EQ(b.at(35, 15), bg);
+	for (i32 y = 0; y < 30; y++)
+		for (i32 x = 0; x < 40; x++)
+			CHECK_EQ(b.at(x, y), b.at(39 - x, y));			// (symmetric)
+	// A border: the middle untouched, the edge full.
+	clear_argb(b, bg);
+	smoothRoundRect(b.context(), 5, 5, 30, 20, 6, fg, 1, 0);
+	CHECK_EQ(b.at(20, 15), bg);
+	CHECK_EQ(b.at(20, 5), fg);
+	CHECK_EQ(b.at(20, 6), bg);
+	CHECK_EQ(b.at(5, 15), fg);
+	// Soft: a shadow's fade, half at the edge, none past half the softness.
+	clear_argb(b, 0xFFFFFFFF);
+	smoothRoundRect(b.context(), 10, 10, 20, 10, 0, 0xFF000000, 0, 8);
+	CHECK_EQ(b.at(20, 15), 0xFF000000);
+	CHECK_EQ(b.at(20, 4), 0xFFFFFFFF);
+	const u32 at_edge = b.at(20, 9) & 0xFF, inside = b.at(20, 11) & 0xFF;
+	CHECK(at_edge > 0x80 && at_edge < 0xF0 && inside < at_edge);
+	// Alpha: blended, the same over the whole inside.
+	clear_argb(b, bg);
+	smoothRoundRect(b.context(), 5, 5, 30, 20, 4, 0x80FFFFFF, 0, 0);
+	CHECK_EQ(b.at(20, 15), b.at(10, 10));
+	CHECK_EQ(b.at(20, 15), 0xFF808080);
+	// The clip: nothing outside.
+	clear_argb(b, bg);
+	tContext clipped = b.context();
+	clipped.setClip(0, 0, 20, 30);
+	smoothRoundRect(clipped, 5, 5, 30, 20, 6, fg, 0, 4);
+	CHECK_EQ(b.at(25, 15), bg);
+	CHECK_EQ(b.at(15, 15), fg);
+
+	g_test = "smooth commands";
+	Machine m;
+	const u32 frame = Machine::Base + 0x10000;
+	m.gpu.writeRegister(tRegisters::PixelWidth, 64);
+	m.gpu.writeRegister(tRegisters::PixelHeight, 64);
+	m.gpu.writeRegister(tRegisters::PixelFormat, eFormat::ARGB32);
+	m.gpu.writeRegister(tRegisters::FrameAddr, frame);
+	m.gpu.writeRegister(tRegisters::RingAddr, m.ring);
+	m.gpu.writeRegister(tRegisters::RingSize, m.size);
+	m.command(tCommands::SetTarget, { 0, 0, 0, 0, 0 });
+	m.command(tCommands::Clear, { bg });
+	m.command(tCommands::FillEllipse, { 2, 2, 20, 20, fg }, tFlags::Smooth);
+	m.command(tCommands::RoundRect, { 30, 30, 30, 30, 8, fg, 0, 0, 0 });
+	m.command(tCommands::RoundRect, { 30, 2, 30, 20, 8, fg, 0, 0, 3 });			// (only the top corners round)
+	m.command(tCommands::Line, { 0, 62, 63, 62, fg, 1 }, tFlags::Smooth);
+	CHECK(m.wait_idle());
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Status), 0);
+	auto px = [&](u32 x, u32 y) { return m.get32(frame + (y * 64 + x) * 4); };
+	CHECK_EQ(px(12, 12), fg);
+	CHECK(partial(px(3, 7), bg, fg) || partial(px(4, 6), bg, fg));
+	CHECK_EQ(px(45, 45), fg);
+	CHECK_EQ(px(30, 30), bg);
+	CHECK_EQ(px(30, 2), bg);
+	CHECK_EQ(px(30, 21), fg);
+	CHECK_EQ(px(59, 21), fg);
+	CHECK_EQ(px(59, 2), bg);
+	CHECK_EQ(px(31, 62), fg);
+	CHECK_EQ(px(31, 61), bg);
+	CHECK_EQ(m.gpu.readRegister(tRegisters::Version), VersionValue);
+	CHECK(VersionValue >= 8);
+}
+
 static void test_speed(void)
 {
 	g_test = "speed";
@@ -1948,6 +2084,7 @@ int main(void)
 	test_glyph_run();
 	test_glyph_grid();
 	test_glyph_font2();
+	test_smooth_shapes();
 	test_speed();
 	if (g_failures == 0)
 		std::printf("gpu_test: all %d checks passed\n", g_checks);

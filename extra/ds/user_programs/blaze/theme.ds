@@ -21,8 +21,8 @@ struct Theme {
 	var logo_outer: u32 = 0xFFFF6B2C;
 	var logo_inner: u32 = 0xFFFFC34D;
 	// Windows
-	var title_height: i32 = 20;
-	var toolbar_height: i32 = 38;				// a title bar with items (buttons, a search box: libgui's)
+	var title_height: i32 = 28;
+	var toolbar_height: i32 = 32;				// a title bar with items (buttons, a search box: libgui's)
 	var corner: i32 = 9;						// the title bar's rounded corners
 	var title_active: u32 = 0xFF2C2C30;
 	var title_inactive: u32 = 0xFF242427;

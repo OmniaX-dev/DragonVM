@@ -298,11 +298,7 @@ sub draw_popup_window(var w: ref Win) {
 	// (no shadow when the pass is within it, away from its rounded corners: the pointer over a menu)
 	if (covers(rect(w.x, w.y + corner, w.w, w.h - 2 * corner), g_pass) or covers(rect(w.x + corner, w.y, w.w - 2 * corner, w.h), g_pass))
 		s = 0;
-	var layers: i32 = imin(5, s);
-	for (var k: i32 = layers; k >= 1; k--) {
-		var e: i32 = s * k / layers;
-		round_rect(w.x - e, w.y - e + s / 2, w.w + 2 * e, w.h + 2 * e, corner + e, (((g_theme.shadow >> 24) / cast<u32>(layers + 3)) << 24) | (g_theme.shadow & 0xFFFFFF));
-	}
+	soft_shadow(w.x, w.y, w.w, w.h, corner, s, s / 2);
 	if (w.current >= 0) {
 		var buffer: ref gfx::Surface = w.surface[cast<u32>(w.current)];
 		g_painter.source(buffer).blit(0, 0, imin(cast<i32>(buffer.width()), w.w), imin(cast<i32>(buffer.height()), w.h), w.x, w.y, gfx::BlitMode.Alpha);

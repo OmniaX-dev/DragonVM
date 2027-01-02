@@ -194,18 +194,31 @@ sub draw_logo(var lx: i32, var ly: i32) {
 		.fill_ellipse(lx - 6, ly - 3, 13, 11, g_theme.logo_outer)
 		.fill_ellipse(lx - 3, ly + 1, 7, 6, g_theme.logo_inner);
 }
-// The power symbol, centered at cx, cy: a ring open at the top, and a line down into it.
-const POWER_SIN: i32[] = { 707, 924, 1000, 924, 707, 383, 0, -383, -707, -924, -1000, -924, -707 };
-const POWER_COS: i32[] = { -707, -383, 0, 383, 707, 924, 1000, 924, 707, 383, 0, -383, -707 };
-sub draw_power(var cx: i32, var cy: i32, var color: u32, var size: i32) {
-	var r: i32 = size * 6 / 14;
-	g_painter.blend(true);
-	for (var k: u32 = 0; k + 1 < 13; k++)
-		g_painter.line(cx + POWER_SIN[k] * r / 1000, cy + POWER_COS[k] * r / 1000, cx + POWER_SIN[k + 1] * r / 1000, cy + POWER_COS[k + 1] * r / 1000, color, 2);
-	g_painter.line(cx, cy - r - 1, cx, cy, color, 2).blend(false);
+// A symbolic icon (symbolic-icons: 16, or 24 from a size of 18) centered at cx, cy in color. false: it
+// isn't there.
+sub draw_symbolic(var name: string, var cx: i32, var cy: i32, var color: u32, var size: i32) -> bool {
+	var px: i32 = size >= 18 ? 24 : 16;
+	var id: std::String = name;
+	var sym: const gfx::Surface* = gui::symbolic_icon(id, px, color);
+	if (sym == null)
+		return false;
+	g_painter.draw(*sym, cx - px / 2, cy - px / 2, gfx::BlitMode.Alpha);
+	return true;
 }
-// A magnifying glass, centered at cx, cy.
+// The power symbol, centered at cx, cy: system-shutdown, else a ring open at the top and a line down
+// into it.
+sub draw_power(var cx: i32, var cy: i32, var color: u32, var size: i32) {
+	if (draw_symbolic("system-shutdown", cx, cy, color, size))
+		return;
+	var r: i32 = size * 6 / 14;
+	g_painter.blend(true).ellipse(cx - r, cy - r, 2 * r + 1, 2 * r + 1, color, 2)
+		.fill_rect(cx - 3, cy - r - 1, 7, r / 2 + 2, g_theme.bar_color)
+		.line(cx, cy - r - 1, cx, cy, color, 2).blend(false);
+}
+// A magnifying glass, centered at cx, cy: system-search, else a ring and a handle.
 sub draw_magnifier(var cx: i32, var cy: i32, var color: u32, var size: i32) {
+	if (draw_symbolic("system-search", cx, cy, color, size))
+		return;
 	var r: i32 = size * 5 / 14;
 	g_painter.blend(true).ellipse(cx - r - 2, cy - r - 2, 2 * r + 1, 2 * r + 1, color, 2)
 		.line(cx + r / 2, cy + r / 2, cx + size / 2, cy + size / 2, color, 2).blend(false);

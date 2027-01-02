@@ -246,11 +246,7 @@ sub draw_dock() {
 	var r: Rect = dock_now();
 	var corner: i32 = imin(g_theme.dock_corner, r.h / 2);
 	g_painter.blend(true);
-	var layers: i32 = 3;
-	for (var k: i32 = layers; k >= 1; k--) {
-		var e: i32 = 8 * k / layers;
-		round_rect(r.x - e, r.y - e + 4, r.w + 2 * e, r.h + 2 * e, corner + e, ((g_theme.shadow >> 24) / cast<u32>(layers + 2)) << 24);
-	}
+	soft_shadow(r.x, r.y, r.w, r.h, corner, 8, 4);
 	round_rect(r.x, r.y, r.w, r.h, corner, g_theme.dock_color);
 	g_painter.fill_rect(r.x + corner, r.y, r.w - 2 * corner, 1, g_theme.dock_border);
 	var s: i32 = g_theme.dock_icon;

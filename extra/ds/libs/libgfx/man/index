@@ -119,6 +119,8 @@ e	gfx::Painter::pop_area	gfx-painter.man	gfx::Painter::pop_area	library	Back to 
 e	gfx::Painter::font	gfx-painter.man	gfx::Painter::font	library	text()'s font
 e	gfx::Painter::default_font	gfx-painter.man	gfx::Painter::default_font	library	The screen's font again
 e	gfx::Painter::blend	gfx-painter.man	gfx::Painter::blend	library	Alpha blending, or not
+e	gfx::Painter::smooth	gfx-painter.man	gfx::Painter::smooth	library	Smooth edges, or not
+e	gfx::Painter::is_smooth	gfx-painter.man	gfx::Painter::is_smooth	library	Whether shapes are smooth
 e	gfx::Painter::depth	gfx-painter.man	gfx::Painter::depth	library	The triangles' depth surface
 e	gfx::Painter::depth_at	gfx-painter.man	gfx::Painter::depth_at	library	A table's surface as the depth surface
 e	gfx::Painter::no_depth	gfx-painter.man	gfx::Painter::no_depth	library	No depth surface
@@ -132,6 +134,7 @@ e	gfx::Painter::fill_ellipse	gfx-painter.man	gfx::Painter::fill_ellipse	library	
 e	gfx::Painter::ellipse	gfx-painter.man	gfx::Painter::ellipse	library	The ellipse's border
 e	gfx::Painter::fill_circle	gfx-painter.man	gfx::Painter::fill_circle	library	A filled circle
 e	gfx::Painter::fill_round_rect	gfx-painter.man	gfx::Painter::fill_round_rect	library	A rectangle with rounded corners
+e	gfx::Painter::soft_round_rect	gfx-painter.man	gfx::Painter::soft_round_rect	library	A rounded rectangle with a soft edge
 e	gfx::Painter::round_rect	gfx-painter.man	gfx::Painter::round_rect	library	A rounded rectangle's border
 e	gfx::Painter::round_frame	gfx-painter.man	gfx::Painter::round_frame	library	A rounded rectangle, filled, with a border
 e	gfx::Painter::round_shadow	gfx-painter.man	gfx::Painter::round_shadow	library	A soft shadow under a rounded rectangle

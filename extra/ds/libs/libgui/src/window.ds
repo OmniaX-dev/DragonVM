@@ -412,7 +412,7 @@ namespace gui {
 				return std::SystemErrors.InvalidArgument;
 			ref p = m_painter;
 			ref t = theme();
-			p.begin(*target).clip(r.x, r.y, r.w, r.h).blend(false);
+			p.begin(*target).clip(r.x, r.y, r.w, r.h).blend(false).smooth(true);		// (smooth circles and lines: radio buttons, marks)
 			p.fill_rect(0, 0, m_width, m_height, m_is_popup ? 0u : t.window_background);		// (a popup's corners: clear)
 			if (m_root.get() != null)
 				this->draw_widget(m_root.get(), p, r, 0, 0);

@@ -130,6 +130,7 @@ namespace dragon
 				inline static constexpr u8 FillRectList = 0x18;		// addr, count: entries of 5 words (x, y, w, h, color)
 				inline static constexpr u8 Triangle = 0x19;			// mode, then 3 corners of 6 words: x, y (16.16 pixels), z (0..65535), u, v (16.16 texels), color
 				inline static constexpr u8 ClearDepth = 0x1A;		// value: the depth surface in the clip
+				inline static constexpr u8 RoundRect = 0x1C;		// x, y, w, h, radius, color, thickness (0: filled), softness (0: a pixel), corners (0: all): smooth, blended (version 8)
 				inline static constexpr u8 TriangleList = 0x1B;		// addr, count, mode: entries of 18 words (3 corners as Triangle's)
 				inline static constexpr u8 Blit = 0x20;				// sx, sy, w, h, dx, dy, mode (eBlit), key
 				inline static constexpr u8 CopyRect = 0x21;			// sx, sy, w, h, dx, dy (within the target)
@@ -150,6 +151,7 @@ namespace dragon
 				inline static constexpr u32 Table = 0x04;			// SetTarget, SetSource, SetDepth: word 1 is an index into the surface table
 				inline static constexpr u32 DepthTest = 0x10;		// Triangle, TriangleList: a pixel only if its z <= the depth surface's
 				inline static constexpr u32 DepthWrite = 0x20;		// ... and its z written there
+				inline static constexpr u32 Smooth = 0x40;			// Line, FillEllipse, Ellipse: smooth edges, blended (version 8)
 			};
 			// Triangle's mode word: bits 0-4 the sampler (Rasterizer's eSampler), bit 8 textured (the
 			// source, times the corners' colors; else the colors alone).
@@ -161,7 +163,7 @@ namespace dragon
 			// 1366 x 768, 1600 x 900, 1920 x 1080) and anything between.
 			inline constexpr u32 MinWidth = 16, MinHeight = 16, MaxWidth = 1920, MaxHeight = 1080;
 			inline constexpr u32 IdValue = 0x47505530;			// "GPU0"
-			inline constexpr u32 VersionValue = 7;			// 4: TextGrid. 5: GlyphRun. 6: GlyphGrid. 7: version 2 fonts (phases, kerning, linear blending)
+			inline constexpr u32 VersionValue = 8;			// 4: TextGrid. 5: GlyphRun. 6: GlyphGrid. 7: version 2 fonts (phases, kerning, linear blending). 8: smooth shapes (Smooth, RoundRect)
 			inline constexpr u32 MaxCallDepth = 4;				// Calls in lists in lists ...
 			inline constexpr u32 NoSource = 0xFFFF;				// BlitList: the current source (SetSource), not the table's
 			inline constexpr u32 PermissionMapBytes = 16384;	// the CPU's: 65536 pages of 4 KiB, 2 bits each

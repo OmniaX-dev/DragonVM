@@ -149,7 +149,7 @@ sub item_rect(var w: const ref Win, var e: const ref TitleEntry) -> Rect {
 	var f: Rect = w.frame();
 	var h: i32 = button_height(w);
 	if (e.kind == blaze::TitleItemKinds.Search)
-		h = imin(h, 26);
+		h = imin(w.title_h() - 8, 24);		// (a little taller than the buttons)
 	return rect(f.x + e.x, f.y + 1 + (w.title_h() - h) / 2, e.w, h);
 }
 // The item at x, y of the window's title bar (-1: none; separators and spaces aren't).

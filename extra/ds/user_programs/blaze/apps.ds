@@ -133,9 +133,7 @@ sub make_icon(var name: const ref std::String, var out: ref gfx::Surface) {
 	var s: i32 = cast<i32>(ICON_SIZE);
 	var r: i32 = 11;
 	g_icon_painter.begin(out).clear(0)
-		.fill_rect(r, 2, s - 2 * r, s - 4, color).fill_rect(2, r, s - 4, s - 2 * r, color)
-		.fill_ellipse(2, 2, 2 * r, 2 * r, color).fill_ellipse(s - 2 - 2 * r, 2, 2 * r, 2 * r, color)
-		.fill_ellipse(2, s - 2 - 2 * r, 2 * r, 2 * r, color).fill_ellipse(s - 2 - 2 * r, s - 2 - 2 * r, 2 * r, 2 * r, color);
+		.fill_round_rect(2, 2, s - 4, s - 4, r, color);
 	var letter: std::String;
 	if (name.len() > 0) {
 		var c: u8 = bytes[0];

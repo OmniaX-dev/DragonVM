@@ -144,6 +144,19 @@ namespace dragon
 			void drawLine(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, u32 color, i32 thickness);
 			void fillEllipse(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color);
 			void drawEllipse(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color, i32 thickness);
+			// Smooth shapes (GPU version 8: the Smooth flag, RoundRect): each pixel's coverage from how far
+			// its center is from the shape's edge, the color's alpha times it, always blended (ARGB32; on
+			// Indexed8 the color's index where it is at least half).
+			// The ellipse in the rectangle, filled (thickness 0) or its border thickness pixels inside it.
+			void smoothEllipse(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color, i32 thickness);
+			// From the center of pixel (x1, y1) to the center of (x2, y2): a band thickness wide, round at
+			// its ends.
+			void smoothLine(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, u32 color, i32 thickness);
+			// A rectangle with corners of radius r (at most half its width and height), filled (thickness 0)
+			// or its border thickness pixels inside it; softness > 0: its edge fades over that many pixels,
+			// half inside, half outside (a shadow), else over one. corners: which are round (bits: 1 top left,
+			// 2 top right, 4 bottom right, 8 bottom left; 0: all), the others square.
+			void smoothRoundRect(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, i32 r, u32 color, i32 thickness, i32 softness, u32 corners = 0);
 			// The corners at the centers of the pixels.
 			void fillTriangle(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, i32 x3, i32 y3, u32 color);
 			// Corners anywhere (in pixels: the pixel (x, y) has its center at x + 0.5, y + 0.5).

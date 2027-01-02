@@ -156,6 +156,19 @@ sub blend(var on: bool) -> ref Painter
 
 The shapes after it, on `ARGB32` targets: colors with alpha below 255 are mixed with what is there.
 
+@ gfx::Painter::smooth: Smooth edges, or not
+
+```ds
+sub smooth(var on: bool) -> ref Painter
+readonly inline sub is_smooth() -> bool
+```
+
+Lines, ellipses and circles after it with smooth edges (GPU version 8, [[std::gpu::Flags]] `Smooth`): a pixel the edge goes through is covered in part, the color's alpha times that, blended whatever [[gfx::Painter::blend]] says; a smooth line is round at its ends. `false` (as a Painter starts): every pixel all or nothing, as before. Rounded rectangles are always smooth. libgui's windows, Blaze, dcurses-blaze and the terminal draw with it on. `is_smooth`: whether it's on.
+
+@ gfx::Painter::is_smooth: Whether shapes are smooth
+
+See [[gfx::Painter::smooth]].
+
 # Depth
 
 @ gfx::Painter::depth: The triangles' depth surface
@@ -241,13 +254,18 @@ See [[gfx::Painter::fill_ellipse]].
 @ gfx::Painter::fill_round_rect: A rectangle with rounded corners
 
 ```ds
-sub fill_round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) -> ref Painter
-sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32, var thickness: i32 = 1) -> ref Painter
+sub fill_round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32, var corners: u32 = 0) -> ref Painter
+sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32, var thickness: i32 = 1, var corners: u32 = 0) -> ref Painter
+sub soft_round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var softness: i32, var color: u32, var corners: u32 = 0) -> ref Painter
 sub round_frame(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var border: u32, var fill: u32, var thickness: i32 = 1) -> ref Painter
 sub round_shadow(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var size: i32, var color: u32) -> ref Painter
 ```
 
-The corners' radius is r (smaller for a small rectangle). Every pixel is drawn once, so with `blend(true)` a color with alpha is even; each corner is drawn in a clip of its own within the clip there is, which is put back. `round_rect`: the border only, thickness pixels inside it. `round_frame`: fill inside a border (a color whose alpha is 0 isn't drawn; one with alpha is blended). `round_shadow`: a soft shadow under the rectangle, size pixels of layers around it that together are color (its alpha: the darkest), a little lower (size / 2), blended. Since libgfx 0.6.0.
+The corners' radius is r (smaller for a small rectangle). Each is one GPU command (`RoundRect`, version 8: [[std::gpu::Commands]]): the edges smooth, always blended (a color with alpha is even all over). `corners`: which are round ([[std::gpu::RoundCorners]]; 0, all), the others square: `RoundCorners.Top` for a window's frame. `round_rect`: the border only, thickness pixels inside it. `soft_round_rect`: its edge fades over softness pixels (at most 255), half inside and half outside it. `round_frame`: fill inside a border (a color whose alpha is 0 isn't drawn; one with alpha is blended; under an opaque border the fill reaches the edge). `round_shadow`: a soft shadow under the rectangle, color (its alpha: the darkest) at its edge fading to nothing size pixels away, a little lower (size / 2). Since libgfx 0.6.0; smooth since 0.8.0.
+
+@ gfx::Painter::soft_round_rect: A rounded rectangle with a soft edge
+
+See [[gfx::Painter::fill_round_rect]].
 
 @ gfx::Painter::round_rect: A rounded rectangle's border
 

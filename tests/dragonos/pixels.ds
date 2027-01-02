@@ -158,6 +158,19 @@ sub main(var argc: u32, var argv: u8**) -> i32 {
 	check(count(s, gfx::Colors.Green) == 64 and s.get_pixel(63, 0) == gfx::Colors.Yellow, "Line and Pixels");
 	p.fill_ellipse(0, 0, 64, 48, gfx::Colors.White).wait();
 	check(s.get_pixel(32, 24) == gfx::Colors.White and s.get_pixel(0, 0) == gfx::Colors.Blue, "FillEllipse: inside, not the corners");
+	// Smooth shapes (GPU version 8): the edges' pixels in between, always blended
+	p.clear(gfx::Colors.Black).smooth(true).fill_ellipse(0, 0, 64, 48, gfx::Colors.White).smooth(false).wait();
+	var between: u32 = 0;
+	for (var y: i32 = 0; y < 48; y++)
+		for (var x: i32 = 0; x < 64; x++)
+			if (s.get_pixel(x, y) != gfx::Colors.White and s.get_pixel(x, y) != gfx::Colors.Black)
+				between++;
+	check(p.is_smooth() == false and s.get_pixel(32, 24) == gfx::Colors.White and between > 40, "Painter::smooth: an ellipse's edge blended");
+	p.clear(gfx::Colors.Black).fill_round_rect(4, 4, 40, 30, 10, gfx::Colors.White, std::gpu::RoundCorners.Top).wait();
+	check(s.get_pixel(20, 20) == gfx::Colors.White and s.get_pixel(4, 4) == gfx::Colors.Black and s.get_pixel(4, 33) == gfx::Colors.White and s.get_pixel(43, 33) == gfx::Colors.White, "fill_round_rect: the top corners round, the bottom square");
+	p.clear(gfx::Colors.White).soft_round_rect(16, 16, 32, 16, 0, 12, gfx::Colors.Black).wait();
+	var fade: u32 = s.get_pixel(32, 12) & 0xFF;
+	check(s.get_pixel(32, 24) == gfx::Colors.Black and s.get_pixel(32, 2) == gfx::Colors.White and fade > 0x40 and fade < 0xF0, "soft_round_rect: a soft edge");
 	p.clip(0, 0, 32, 48).clear(gfx::Colors.Black).no_clip().wait();
 	check(s.get_pixel(31, 3) == gfx::Colors.Black and s.get_pixel(32, 3) != gfx::Colors.Black, "SetClip");
 	p.clear(gfx::Colors.Black).blend(true).fill_rect(0, 0, 64, 48, gfx::argb(128, 255, 255, 255)).blend(false).wait();

@@ -66,6 +66,7 @@ namespace dragon
 						case tCommands::FillEllipse: return 6;
 						case tCommands::Ellipse: return 7;
 						case tCommands::FillTriangle: return 8;
+						case tCommands::RoundRect: return 10;
 						case tCommands::Pixels: return 2;
 						case tCommands::Blit: return 9;
 						case tCommands::CopyRect: return 7;
@@ -613,14 +614,32 @@ namespace dragon
 						drawRect(ctx, s(1), s(2), s(3), s(4), w(5), s(6));
 						break;
 					case tCommands::Line:
-						drawLine(ctx, s(1), s(2), s(3), s(4), w(5), std::min(s(6), 1024));
+						if ((flags & tFlags::Smooth) != 0)
+							smoothLine(ctx, s(1), s(2), s(3), s(4), w(5), std::clamp(s(6), 1, 1024));
+						else
+							drawLine(ctx, s(1), s(2), s(3), s(4), w(5), std::min(s(6), 1024));
 						break;
 					case tCommands::FillEllipse:
-						bands(ctx, s(1), s(2), s(3), s(4), [&](const tContext& c) { fillEllipse(c, s(1), s(2), s(3), s(4), w(5)); });
+						if ((flags & tFlags::Smooth) != 0)
+							bands(ctx, s(1) - 1, s(2) - 1, s(3) + 2, s(4) + 2, [&](const tContext& c) { smoothEllipse(c, s(1), s(2), s(3), s(4), w(5), 0); });
+						else
+							bands(ctx, s(1), s(2), s(3), s(4), [&](const tContext& c) { fillEllipse(c, s(1), s(2), s(3), s(4), w(5)); });
 						break;
 					case tCommands::Ellipse:
-						drawEllipse(ctx, s(1), s(2), s(3), s(4), w(5), s(6));
+						if ((flags & tFlags::Smooth) != 0)
+							smoothEllipse(ctx, s(1), s(2), s(3), s(4), w(5), std::max(s(6), 1));
+						else
+							drawEllipse(ctx, s(1), s(2), s(3), s(4), w(5), s(6));
 						break;
+					case tCommands::RoundRect:
+					{
+						// (softness: at most 255 pixels; the fade reaches half of it past the rectangle)
+						const i32 soft = std::clamp(s(8), 0, 255), reach = soft / 2 + 2;
+						bands(ctx, s(1) - reach, s(2) - reach, s(3) + 2 * reach, s(4) + 2 * reach, [&](const tContext& c) {
+							smoothRoundRect(c, s(1), s(2), s(3), s(4), s(5), w(6), std::max(s(7), 0), soft, w(9));
+						});
+						break;
+					}
 					case tCommands::FillTriangle:
 						fillTriangle(ctx, s(1), s(2), s(3), s(4), s(5), s(6), w(7));
 						break;

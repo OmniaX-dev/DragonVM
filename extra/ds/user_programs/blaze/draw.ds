@@ -79,7 +79,7 @@ sub make_wallpaper() -> i32 {
 		}
 		std::err.print("blaze: ").print(g_wallpaper_path).print(": ").println(std::error_name(p));
 	}
-	g_painter.begin(g_wallpaper);
+	g_painter.begin(g_wallpaper).smooth(true);
 	var a: u32 = g_theme.wallpaper_top;
 	var b: u32 = g_theme.wallpaper_bottom;
 	var band: i32 = 4;
@@ -100,34 +100,27 @@ sub make_wallpaper() -> i32 {
 	return g_painter.wait();
 }
 
-// A rectangle with rounded corners (radius r), every pixel drawn once: with blend(true), a color
-// with alpha is even (libgfx's: each corner its own clip within the pass's).
+// A rectangle with rounded corners (radius r), smooth, blended (the GPU's RoundRect).
 inline sub round_rect(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
 	g_painter.fill_round_rect(x, y, w, h, r, color);
 }
+// A soft shadow under a rounded rectangle: the theme's shadow color at its edge, fading to nothing
+// size pixels away, down pixels lower.
+sub soft_shadow(var x: i32, var y: i32, var w: i32, var h: i32, var corner: i32, var size: i32, var down: i32) {
+	if (size > 0)
+		g_painter.soft_round_rect(x - size / 2, y - size / 2 + down, w + size, h + size, corner + size / 2, size, g_theme.shadow);
+}
 // A panel: its shadow, a border (1 pixel) and its color inside, rounded.
 sub panel(var r: const ref Rect, var corner: i32, var border: u32, var color: u32, var shadow: i32) {
-	g_painter.blend(true);
-	var layers: i32 = imin(5, shadow);
-	for (var k: i32 = layers; k >= 1 and shadow > 0; k--) {
-		var e: i32 = shadow * k / layers;
-		round_rect(r.x - e, r.y - e + shadow / 2, r.w + 2 * e, r.h + 2 * e, corner + e, (((g_theme.shadow >> 24) / cast<u32>(layers + 3)) << 24) | (g_theme.shadow & 0xFFFFFF));
-	}
-	g_painter.blend((border >> 24) != 0xFF);
-	round_rect(r.x, r.y, r.w, r.h, corner, border);
-	g_painter.blend((color >> 24) != 0xFF);
-	round_rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, corner - 1, color);
-	g_painter.blend(false);
+	soft_shadow(r.x, r.y, r.w, r.h, corner, shadow, shadow / 2);
+	g_painter.round_frame(r.x, r.y, r.w, r.h, corner, border, color);
 }
 // What a panel with that shadow covers.
 inline sub panel_extent(var r: const ref Rect, var shadow: i32) -> Rect { return rect(r.x - shadow, r.y - shadow, r.w + 2 * shadow, r.h + 2 * shadow + shadow / 2); }
 
 // A rectangle with rounded top corners (radius r).
-sub round_top(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
-	g_painter.fill_rect(x + r, y, w - 2 * r, r, color)
-		.fill_rect(x, y + r, w, h - r, color)
-		.fill_ellipse(x, y, 2 * r, 2 * r, color)
-		.fill_ellipse(x + w - 2 * r, y, 2 * r, 2 * r, color);
+inline sub round_top(var x: i32, var y: i32, var w: i32, var h: i32, var r: i32, var color: u32) {
+	g_painter.fill_round_rect(x, y, w, h, r, color, std::gpu::RoundCorners.Top);
 }
 
 // One window: its shadow, border, title bar and buttons, its contents. Only what this pass (g_pass)
@@ -145,19 +138,12 @@ sub draw_window(var i: i32) {
 	}
 	var focused: bool = win.serial == g_focus;
 	var f: Rect = win.frame();
-	// The shadow: rounded layers, each a little larger, together darker toward the window (not when the
-	// pass is within the frame, below its rounded corners).
+	// The shadow: soft, darker toward the window (not when the pass is within the frame, below its
+	// rounded corners).
 	var s: i32 = focused ? g_theme.shadow_size : g_theme.shadow_inactive_size;
 	if (win.state == blaze::WindowStates.Maximized or covers(rect(f.x, f.y + g_theme.corner, f.w, f.h - g_theme.corner), g_pass))
 		s = 0;
-	g_painter.blend(true);
-	var layers: i32 = imin(6, s);
-	var alpha: u32 = (g_theme.shadow >> 24) / cast<u32>(imax(layers, 0) + 1);
-	for (var k: i32 = layers; k >= 1; k--) {
-		var e: i32 = s * k / layers;
-		round_rect(f.x - e, f.y - e + s / 3, f.w + 2 * e, f.h + 2 * e, g_theme.corner + e, (alpha << 24) | (g_theme.shadow & 0xFFFFFF));
-	}
-	g_painter.blend(false);
+	soft_shadow(f.x, f.y, f.w, f.h, g_theme.corner, s, s / 3);
 	if (win.framed()) {
 		var r: i32 = g_theme.corner;
 		round_top(f.x, f.y, f.w, f.h, r, focused ? g_theme.border : g_theme.border_inactive);
@@ -290,7 +276,7 @@ sub compose() {
 	// came since.
 	if (g_presented and std::video::vsync_count(g_screen.fd()) == g_presented_at)
 		g_screen.wait_vsync();
-	g_painter.begin(g_screen.back());
+	g_painter.begin(g_screen.back()).smooth(true);		// (smooth circles and lines: the buttons, the marks)
 	var cursor: Rect = cursor_rect(g_pointer_x, g_pointer_y);
 	var bar_rect: Rect = bar();
 	var dock_rect: Rect = dock_extent();

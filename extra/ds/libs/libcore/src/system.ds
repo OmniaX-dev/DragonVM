@@ -542,6 +542,7 @@ namespace std::gpu {
 		var Triangle: u32				= 0x19;		// mode (TriangleModes), then 3 corners of CornerWords (Corner)
 		var ClearDepth: u32				= 0x1A;		// value (0 near .. 0xFFFF far): the depth surface, in the clip
 		var TriangleList: u32			= 0x1B;		// address, count, mode: entries of 3 corners (TriangleEntryWords)
+		var RoundRect: u32				= 0x1C;		// x, y, w, h, radius, color, thickness (0: filled), softness (0: one pixel), corners (RoundCorners; 0: all): smooth edges, blended (Version 8)
 		var Blit: u32					= 0x20;		// sx, sy, w, h, dx, dy, mode (BlitModes), key
 		var CopyRect: u32				= 0x21;		// sx, sy, w, h, dx, dy: within the target
 		var BlitList: u32				= 0x22;		// address, count: entries of 8 words (source | mode << 16, sx, sy, w, h, dx, dy, key)
@@ -559,6 +560,17 @@ namespace std::gpu {
 		var Table: u32					= 0x04;		// SetTarget, SetSource, SetDepth: 2 words, an index into the surface table
 		var DepthTest: u32				= 0x10;		// Triangle, TriangleList, DrawTriangles: a pixel only where its z <= the depth surface's
 		var DepthWrite: u32				= 0x20;		// ... and its z written there
+		var Smooth: u32					= 0x40;		// Line, FillEllipse, Ellipse: smooth edges, blended (Version 8)
+	};
+	// RoundRect's corners that are round (the others square).
+	const RoundCorners: struct {
+		var All: u32					= 0x0;
+		var TopLeft: u32				= 0x1;
+		var TopRight: u32				= 0x2;
+		var BottomRight: u32			= 0x4;
+		var BottomLeft: u32				= 0x8;
+		var Top: u32					= 0x3;
+		var Bottom: u32					= 0xC;
 	};
 	enum BlitModes: u32 { Copy = 0, ColorKey = 1, Alpha = 2 };
 	// How a texture is read (StretchBlit, a textured triangle, a shader's tex): bits of a sampler.
@@ -615,7 +627,7 @@ namespace std::gpu {
 	const MaxConstants: u32 = 4096;
 	const MaxGridSide: u32 = 4096;					// TextGrid's columns and rows at most
 	const MaxCommandWords: u32 = 65535;				// a command's length at most (the header included: 16 bits)
-	const Version: u32 = 7;							// 3: textures, triangles, depth, shaders; 4: TextGrid; 5: GlyphRun; 6: GlyphGrid; 7: version 2 fonts
+	const Version: u32 = 8;							// 3: textures, triangles, depth, shaders; 4: TextGrid; 5: GlyphRun; 6: GlyphGrid; 7: version 2 fonts; 8: smooth shapes (Smooth, RoundRect)
 
 	// A shader sub's binary (dsc: shader(compute, x, y) sub name(var params: const ref P) { ... }):
 	// the sub's name is one of these, its header, with the instructions after it (libgfx's Painter

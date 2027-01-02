@@ -1044,6 +1044,7 @@ a	gpu	std-gpu.man		library	The GPU's commands, for /dev/video's Draw: the comman
 e	std::gpu::header	std-gpu.man	std::gpu::header	library	A command's first word
 e	std::gpu::Commands	std-gpu.man	std::gpu::Commands	library	The GPU's commands, and their arguments
 e	std::gpu::Flags	std-gpu.man	std::gpu::Flags	library	A command's flags
+e	std::gpu::RoundCorners	std-gpu.man	std::gpu::RoundCorners	library	Which corners RoundRect rounds
 e	std::gpu::BlitModes	std-gpu.man	std::gpu::BlitModes	library	How a blit copies
 e	std::gpu::Sampler	std-gpu.man	std::gpu::Sampler	library	How a texture is read
 e	std::gpu::TriangleModes	std-gpu.man	std::gpu::TriangleModes	library	Triangle's mode

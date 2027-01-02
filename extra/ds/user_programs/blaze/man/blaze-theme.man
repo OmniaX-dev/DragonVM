@@ -51,8 +51,8 @@ A theme has libgui's colors and sizes too (`control`, `field`, `selection`, `con
 | | |
 |---|---|
 | `bar_height` | the top bar (26) |
-| `title_height`, `corner` | a window's title bar (20; the settings' `title_height` goes over it), its rounded corners (9) |
-| `toolbar_height` | a title bar with a program's items in it (38; not below `title_height`) |
+| `title_height`, `corner` | a window's title bar (28; the settings' `title_height` goes over it), its rounded corners (9) |
+| `toolbar_height` | a title bar with a program's items in it (32; not below `title_height`) |
 | `shadow_size`, `shadow_inactive_size` | a window's shadow, focused (14) or not (8) |
 | `resize_margin` | outside the border: where dragging resizes (6) |
 | `button_size`, `button_gap`, `button_left` | the buttons (12), between them (8), from the window's left (12) |

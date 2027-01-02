@@ -23,7 +23,7 @@ const BAR_BUTTONS_MAXIMIZED: u32 = 2;	// while the focused window is maximized
 
 var g_config_theme: std::String = "dark";
 var g_bar_buttons: u32 = BAR_BUTTONS_FOCUSED;
-var g_bar_title: bool = true;			// a maximized window's title in the middle of the bar (blaze.cfg's bar_title)
+var g_bar_title: bool = false;			// a maximized window's title in the middle of the bar (blaze.cfg's bar_title)
 var g_title_height: i32 = 0;		// the title bars (0: the theme's)
 var g_pinned: std::Vector<std::String>;	// the dock's apps, in order (ids)
 var g_dock_hide: u32 = HIDE_SMART;

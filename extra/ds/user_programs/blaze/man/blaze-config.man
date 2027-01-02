@@ -25,11 +25,11 @@ Blaze writes into your file what you change from its menus: the theme (the logo'
 | | |
 |---|---|
 | `theme: <name>` | the theme: `/share/blaze/themes/<name>.theme` or `~/config/blaze/themes/<name>.theme` ([[blaze-theme]]); `dark` at first. `blaze -t` chooses another for one run |
-| `title_height: <pixels>` | the windows' title bars, 14 to 60; without it, the theme's (20). The buttons get smaller to fit a thin one |
+| `title_height: <pixels>` | the windows' title bars, 14 to 60; without it, the theme's (28). The buttons get smaller to fit a thin one |
 | `bar_buttons: focused` | the focused window's buttons are also on the left of the top bar, where the logo is when no window is focused; a maximized window has no title bar or border (the bar is its title bar): the default |
 | `bar_buttons: maximized` | the same, only while the focused window is maximized; the logo otherwise |
 | `bar_buttons: never` | the logo is always there, and maximized windows keep their title bars |
-| `bar_title: true` | a maximized window with its buttons in the bar has its title in the middle of the bar: the default. `false`: no title there |
+| `bar_title: false` | a maximized window with its buttons in the bar has no title in the middle of the bar: the default. `true`: its title there |
 
 # dock.cfg
 

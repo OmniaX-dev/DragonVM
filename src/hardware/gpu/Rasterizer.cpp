@@ -269,6 +269,178 @@ namespace dragon
 				}
 			}
 
+			namespace
+			{
+				// A pixel covered by cover (0..1) of color: the color's alpha times it, blended.
+				inline void coverPixel(const tContext& ctx, u8* row, i32 x, u32 color, double cover)
+				{
+					if (cover <= 0.0 || x < ctx.clip.x0 || x >= ctx.clip.x1)
+						return;
+					if (ctx.target.format == eFormat::Indexed8)
+					{
+						if (cover >= 0.5)
+							row[x] = static_cast<u8>(color & 0xFF);
+						return;
+					}
+					const u32 a = static_cast<u32>((color >> 24) * std::min(cover, 1.0) + 0.5);
+					if (a == 0)
+						return;
+					u8* p = row + static_cast<std::size_t>(x) * 4;
+					put32(p, a == 255 ? color : blendOver((a << 24) | (color & 0xFFFFFF), get32(p)));
+				}
+				// How much of a pixel whose center is d pixels outside an edge is in (a box filter's, nearly).
+				inline double edgeCover(double d) { return std::clamp(0.5 - d, 0.0, 1.0); }
+				// A band from the edge (d 0) to thickness inside it.
+				inline double bandCover(double d, double thickness) { return std::max(0.0, edgeCover(d) + edgeCover(-d - thickness) - 1.0); }
+				// The color with its alpha times cover (a span that is all covered alike).
+				inline u32 scaledAlpha(u32 color, double cover)
+				{
+					return (static_cast<u32>((color >> 24) * std::min(cover, 1.0) + 0.5) << 24) | (color & 0xFFFFFF);
+				}
+				// A span alike, blended (the Smooth shapes always blend).
+				inline void coverSpan(const tContext& ctx, i32 y, i32 x0, i32 x1, u32 color, double cover)
+				{
+					if (cover <= 0.0)
+						return;
+					if (ctx.target.format == eFormat::Indexed8)
+					{
+						if (cover >= 0.5)
+							fillSpan(ctx, y, x0, x1, color);
+						return;
+					}
+					tContext blended = ctx;
+					blended.blend = true;
+					fillSpan(blended, y, x0, x1, scaledAlpha(color, cover));
+				}
+			}
+
+			void smoothEllipse(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, u32 color, i32 thickness)
+			{
+				if (w <= 0 || h <= 0)
+					return;
+				const double rx = w / 2.0, ry = h / 2.0, cx = x + rx, cy = y + ry;
+				const double t = thickness > 0 ? thickness : 0.0;
+				// (iq's distance to an ellipse, nearly: f / |grad f|, exact enough within a pixel of the edge)
+				auto distance = [&](double px, double py) {
+					const double k0 = std::hypot(px / rx, py / ry), k1 = std::hypot(px / (rx * rx), py / (ry * ry));
+					return k1 == 0.0 ? -std::min(rx, ry) : k0 * (k0 - 1.0) / k1;
+				};
+				const i32 y0 = clamp_i32(std::max<i64>(y - 1, ctx.clip.y0)), y1 = clamp_i32(std::min<i64>(static_cast<i64>(y) + h + 1, ctx.clip.y1));
+				for (i32 row = y0; row < y1; row++)
+				{
+					i64 ox0 = 0, ox1 = 0;
+					if (!ellipse_span(x - 1, y - 1, w + 2, h + 2, row, ox0, ox1))
+						continue;
+					// (the pixels well inside: all covered, or none of a border's)
+					i64 ix0 = 0, ix1 = 0;
+					const i32 inset = thickness > 0 ? static_cast<i32>(t) + 2 : 2;
+					const bool inner = w > 2 * inset && h > 2 * inset && ellipse_span(x + inset, y + inset, w - 2 * inset, h - 2 * inset, row, ix0, ix1);
+					if (!inner)
+						ix0 = ix1 = ox1;
+					u8* line = ctx.target.row(row);
+					const double py = row + 0.5 - cy;
+					for (i64 px = std::max<i64>(ox0, ctx.clip.x0); px < std::min<i64>(ox1, ctx.clip.x1); px++)
+					{
+						if (px >= ix0 && px < ix1)
+						{
+							if (thickness <= 0)
+								coverSpan(ctx, row, static_cast<i32>(ix0), static_cast<i32>(ix1), color, 1.0);
+							px = ix1 - 1;
+							continue;
+						}
+						const double d = distance(px + 0.5 - cx, py);
+						coverPixel(ctx, line, static_cast<i32>(px), color, thickness > 0 ? bandCover(d, t) : edgeCover(d));
+					}
+				}
+			}
+
+			void smoothLine(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, u32 color, i32 thickness)
+			{
+				const double half = std::max(thickness, 1) / 2.0;
+				const double ax = x1 + 0.5, ay = y1 + 0.5, bx = x2 + 0.5, by = y2 + 0.5;
+				const double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+				const i64 left = static_cast<i64>(std::floor(std::min(ax, bx) - half - 1)), right = static_cast<i64>(std::ceil(std::max(ax, bx) + half + 1));
+				const i64 top = static_cast<i64>(std::floor(std::min(ay, by) - half - 1)), bottom = static_cast<i64>(std::ceil(std::max(ay, by) + half + 1));
+				const i32 r0 = clamp_i32(std::max<i64>(top, ctx.clip.y0)), r1 = clamp_i32(std::min<i64>(bottom, ctx.clip.y1));
+				const i32 c0 = clamp_i32(std::max<i64>(left, ctx.clip.x0)), c1 = clamp_i32(std::min<i64>(right, ctx.clip.x1));
+				for (i32 row = r0; row < r1; row++)
+				{
+					u8* line = ctx.target.row(row);
+					const double py = row + 0.5;
+					for (i32 col = c0; col < c1; col++)
+					{
+						// (the distance to the segment, less half its thickness)
+						const double px = col + 0.5;
+						const double k = len2 == 0.0 ? 0.0 : std::clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0.0, 1.0);
+						coverPixel(ctx, line, col, color, edgeCover(std::hypot(px - ax - k * dx, py - ay - k * dy) - half));
+					}
+				}
+			}
+
+			void smoothRoundRect(const tContext& ctx, i32 x, i32 y, i32 w, i32 h, i32 r, u32 color, i32 thickness, i32 softness, u32 corners)
+			{
+				if ((corners & 0xF) == 0)
+					corners = 0xF;
+				if (w <= 0 || h <= 0)
+					return;
+				const double rr = std::clamp<double>(r, 0.0, std::min(w, h) / 2.0);
+				const double soft = softness > 0 ? softness : 0.0;
+				const double t = thickness > 0 ? thickness : 0.0;
+				const double hw = w / 2.0, hh = h / 2.0, cx = x + hw, cy = y + hh;
+				auto cover = [&](double d) {
+					double c;
+					if (soft > 0.0)
+					{
+						const double u = std::clamp(0.5 - d / soft, 0.0, 1.0);
+						c = u * u * (3.0 - 2.0 * u);			// (smooth, from s/2 outside to s/2 inside)
+					}
+					else
+						c = edgeCover(d);
+					return thickness > 0 ? std::max(0.0, c + edgeCover(-d - t) - 1.0) : c;
+				};
+				// (the distance from the rounded box's edge, below 0 inside: its quarter's corner round or square)
+				auto distance = [&](double px, double py) {
+					const u32 quarter = py < cy ? (px < cx ? 1u : 2u) : (px < cx ? 8u : 4u);
+					const double rq = (corners & quarter) != 0 ? rr : 0.0;
+					const double qx = std::abs(px - cx) - (hw - rq), qy = std::abs(py - cy) - (hh - rq);
+					return std::hypot(std::max(qx, 0.0), std::max(qy, 0.0)) + std::min(std::max(qx, qy), 0.0) - rq;
+				};
+				const i64 reach = static_cast<i64>(std::ceil(soft / 2.0)) + 1;
+				// The pixels inside by more than the corner, the fade and the border: all covered (filled), or
+				// none (a border).
+				const i64 deep = static_cast<i64>(std::ceil(std::max({ rr, soft / 2.0, t }))) + 1;
+				const i64 ix0 = static_cast<i64>(x) + deep, ix1 = static_cast<i64>(x) + w - deep;
+				const i64 iy0 = static_cast<i64>(y) + deep, iy1 = static_cast<i64>(y) + h - deep;
+				const i32 r0 = clamp_i32(std::max<i64>(static_cast<i64>(y) - reach, ctx.clip.y0)), r1 = clamp_i32(std::min<i64>(static_cast<i64>(y) + h + reach, ctx.clip.y1));
+				const i32 c0 = clamp_i32(std::max<i64>(static_cast<i64>(x) - reach, ctx.clip.x0)), c1 = clamp_i32(std::min<i64>(static_cast<i64>(x) + w + reach, ctx.clip.x1));
+				for (i32 row = r0; row < r1; row++)
+				{
+					u8* line = ctx.target.row(row);
+					const double py = row + 0.5;
+					const bool middle = row >= iy0 && row < iy1 && ix0 < ix1;
+					// Along a straight stretch of the top or the bottom the distance is the row's alone: one span.
+					const i64 sx0 = static_cast<i64>(std::ceil(cx - (hw - rr))), sx1 = static_cast<i64>(std::floor(cx + (hw - rr)));
+					const bool straight = !middle && sx0 < sx1 && (py < y + rr || py > y + h - rr);
+					for (i32 col = c0; col < c1; col++)
+					{
+						if (middle && col >= ix0 && col < ix1)
+						{
+							if (thickness <= 0)
+								coverSpan(ctx, row, col, clamp_i32(ix1), color, 1.0);
+							col = clamp_i32(ix1) - 1;
+							continue;
+						}
+						if (straight && col >= sx0 && col < sx1)
+						{
+							coverSpan(ctx, row, col, clamp_i32(sx1), color, cover(std::abs(py - cy) - hh));	// (the same whatever the corners)
+							col = clamp_i32(sx1) - 1;
+							continue;
+						}
+						coverPixel(ctx, line, col, color, cover(distance(col + 0.5, py)));
+					}
+				}
+			}
+
 			void fillTriangle(const tContext& ctx, i32 x1, i32 y1, i32 x2, i32 y2, i32 x3, i32 y3, u32 color)
 			{
 				fillTriangleF(ctx, x1 + 0.5f, y1 + 0.5f, x2 + 0.5f, y2 + 0.5f, x3 + 0.5f, y3 + 0.5f, color);

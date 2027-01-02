@@ -578,7 +578,7 @@ namespace dcurses::native {
 				return;
 			// (what the cells don't cover, on the right and below: the first cell's background)
 			var bg: u32 = m_palette[(m_cells[0] >> 8) & 0xFF];
-			m_painter.begin(surface).clear(bg);
+			m_painter.begin(surface).clear(bg).smooth(true);
 			// (the rows a cell tall in one grid each run of them; a taller row of tabs alone, its cells taller)
 			var r: i32 = 0;
 			while (r < m_shown_rows) {
